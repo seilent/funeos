@@ -186,35 +186,6 @@ gpu() {
   $B chown 0:1030 /dev/kgsl-3d0
   $B chmod 660 /dev/kgsl-3d0
 }
-trusted() {
-  [ ! -L $1 ] && [ -O $1 ] || return 1
-  P=$($B ls -ldn $1) || return 1
-  case "$P" in
-    ?????w* | ????????w*) return 1 ;;
-  esac
-}
-clockat() {
-  F=$UD/funeos/clock.offset
-  [ -f $F ] || return
-  if ! trusted $UD/funeos || ! trusted $F; then
-    log "clock.offset untrusted, clock not set"
-    return
-  fi
-  O= S=
-  read -r O < $F
-  read -r S < /sys/class/rtc/rtc0/since_epoch
-  for V in "$O" "$S"; do
-    case "$V" in
-      "" | *[!0-9]* | 0?* | ????????????*) log "clock not set: offset '$O', rtc '$S'"; return ;;
-    esac
-  done
-  echo $((S + O))
-}
-clock() {
-  T=$(clockat)
-  [ -n "$T" ] || return
-  $B date -s @$T > /dev/null 2>&1 || log "clock not set to @$T"
-}
 pmic() {
   $B dmesg | $B sed -n "/PMIC@SID0.*ower-$1 reason/{s/.*PMIC@SID0:* *//;s/^Power-$1 reason: //;p;}" |
     $B tail -n 1 | $B cut -c1-160
@@ -301,7 +272,7 @@ startrec() {
     log "start record not written: no $KC"
     return
   fi
-  T=$(clockat)
+  T=$(clockat log $UD/funeos)
   read -r ID < /proc/sys/kernel/random/boot_id
   read -r UP X < /proc/uptime
   ON=$(pmic on)
@@ -541,6 +512,7 @@ $B ln -s $B /bin/busybox
 PATH=/bin:/m500w
 export PATH
 . /usr/libexec/funeos-bounded.sh
+. /usr/libexec/funeos-m500-clock.sh
 log "rel start"
 $B mkdir /m500.ld
 for PASS in 1 2 3 4 5 6; do
@@ -722,6 +694,7 @@ if [ $UM = 1 ]; then
     esac
   fi
 fi
+clock log $UD/funeos
 if [ -n "$REQ" ]; then
   menu $REQ
   settle
@@ -735,6 +708,7 @@ while [ $UM = 0 ]; do
     $B chmod 700 $UD/funeos/update
     startrec < /dev/null &
     SR=$!
+    clock log $UD/funeos
     if [ $JR != 0 ]; then
       startwait $SR
       menu journal
@@ -742,7 +716,6 @@ while [ $UM = 0 ]; do
     fi
   fi
 done
-clock
 RS=0
 [ -x $UD/rootfs/start ] && RS=1
 ADB=0

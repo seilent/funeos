@@ -47,6 +47,8 @@ const std::vector<RescueRow> kTable = {
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "the version on the card, in place of this one"},
+    {"settings", "settings", kRescueM500, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
+    {"data", "data", kRescueM500, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"logs", "copy logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs"}, 300,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueM500, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
@@ -83,8 +85,8 @@ const std::vector<RescueRow> kTable = {
 
     {"backup", "back up to the card", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"backup"}, 300,
      {"back up to the card?"}, A::Row, "Wi-Fi, Bluetooth pairings and logins are left out"},
-    {"backup", "back up to the card", kRescueNw | kRescueA105 | kRescueDx160 | kRescueR4, P::Data, S::DataCard,
-     K::Write, 0, P::None, kDatafw, {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
+    {"backup", "back up to the card", kRescueNw | kRescueA105 | kRescueM500 | kRescueDx160 | kRescueR4, P::Data,
+     S::DataCard, K::Write, 0, P::None, kDatafw, {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
      "Wi-Fi, Bluetooth pairings and logins are left out"},
     {"backup", "back up to the card", kRescueAp80, P::Data, S::DataCard, K::Write, 0, P::None, kDatafw,
      {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row, "Bluetooth pairings and logins are left out"},
@@ -334,7 +336,8 @@ std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::
     std::vector<std::string> av;
     if (!r.helper)
         return av;
-    av.push_back(r.helper);
+    bool rec = rescue_board() == kRescueM500 && strcmp(r.helper, kDatafw) == 0;
+    av.push_back(rec ? kM500Rec : r.helper);
     for (const char* a : r.args)
         if (a)
             av.push_back(strcmp(a, "<board>") == 0    ? board::kName

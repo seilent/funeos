@@ -454,6 +454,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else {
         return false;
     }
+    if (head(l, "an update or install waits"))
+        sub = std::string(rescue_start_name()) + " once first";
+    if (head(l, "install not finished"))
+        sub = l;
     return true;
 }
 
@@ -1832,7 +1836,7 @@ void Rescue::tick(int64_t now)
             card_new_ = false;
         card_was_ = here;
         if (rescue_board() == kRescueM500 && !run_.live() && job_ == Job::None && !asking_ && !page_.confirming() &&
-            !page_.list_open()) {
+            !page_.list_open() && !page_.sheet_open()) {
             RescueCard c = read_card(env_);
             if (c.state != card_.state || c.why != card_.why) {
                 const auto& rows = page_.rows();

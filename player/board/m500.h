@@ -184,7 +184,7 @@ constexpr bool kBoostDriftFree = true;
 constexpr uint32_t kDriftKhz = 1344000;
 constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpufreq/policy0",
                                                     "/sys/devices/system/cpu/cpufreq/policy4"};
-constexpr uint32_t kBoostKhz = 0;
+constexpr uint32_t kBoostKhz = 1516800;
 constexpr const char* kBoostWakeNode = "/dev/cpu_dma_latency";
 constexpr const char* kGpuFloorNode = "/sys/class/devfreq/5900000.qcom,kgsl-3d0";
 constexpr uint64_t kGpuFloorHz = 785000000;

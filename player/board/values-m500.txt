@@ -125,7 +125,7 @@ trait kBoostDriftFree 1
 trait kBoostSteadyPct 0
 trait kDriftKhz 1344000
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0","/sys/devices/system/cpu/cpufreq/policy4"}
-trait kBoostKhz 0
+trait kBoostKhz 1516800
 trait kBoostWakeNode "/dev/cpu_dma_latency"
 trait kGpuFloorNode "/sys/class/devfreq/5900000.qcom,kgsl-3d0"
 trait kGpuFloorHz 785000000

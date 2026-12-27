@@ -288,6 +288,10 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ)
 [[ $board == ap80 ]] && shot_list+=(npalbum:1000:title:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy
     npalbum:1000:titlenext:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy npalbum:1000:titlenav:@Ễg_Ấy_Ễg_Ấy_Ễg_Ấy)
+[[ $board == v1 || $board == ap80 ]] && shot_list+=(np:1000:4:npbottom nphour:1000:npbottom nptitle:1000:npbottom
+    btnp:1000:npbottom btnp:1000:art:npbottom gswipe:48:np:npbottom lyind:1000:short:npbottom lyind:1000:mode:npbottom
+    lyind:1000:plain:npbottom npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ:npbottom
+    settings:500:focus:npbuttons)
 [[ $board == v1 ]] && shot_list+=(npalbum:1000:clear:@Köln_Köln_Köln_Köln npalbum:1000:cut:@Ģirģa_Ģirģa_Ģirģa_Ģirģa)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
     bookhist:500:sheet:qpoff)

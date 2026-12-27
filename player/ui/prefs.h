@@ -34,6 +34,7 @@ enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class LyricsStyle : uint8_t { Text, MV };
 enum class ArtistsBy : uint8_t { Album, Track };
 enum class NoSynced : uint8_t { Saver, Text };
+enum class NpButtons : uint8_t { Side, Bottom };
 enum class Resume : uint8_t { Off, Track, Position };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class SaverMode : uint8_t { Off, On, Charge };
@@ -131,6 +132,7 @@ struct Prefs {
     bool saver_lyrics_scene = false;
     bool saver_blur = false, saver_half = false;
     bool np_when_idle = true;
+    NpButtons np_buttons = NpButtons::Side;
     bool quickplay = true;
     bool jack_detect = true;
     bool artist_photo = true;
@@ -201,7 +203,7 @@ struct Prefs {
                nothing_subtext == o.nothing_subtext &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold_set == o.hold_set && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
-               clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && saver_half == o.saver_half && np_when_idle == o.np_when_idle && quickplay == o.quickplay &&
+               clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && saver_half == o.saver_half && np_when_idle == o.np_when_idle && np_buttons == o.np_buttons && quickplay == o.quickplay &&
                jack_detect == o.jack_detect && artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && mv_random == o.mv_random && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && kana_keys == o.kana_keys && accent_keys == o.accent_keys && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
@@ -280,6 +282,7 @@ const char* nav_order_shown(NavOrder v);
 const char* lyrics_style_shown(LyricsStyle v);
 const char* artists_shown(ArtistsBy v);
 const char* no_synced_shown(NoSynced v);
+const char* np_buttons_shown(NpButtons v);
 const char* nav_button_shown(NavButton v);
 bool output_bt(const Prefs& p, bool jack_in);
 bool pick_stands(const Prefs& p, bool detect);

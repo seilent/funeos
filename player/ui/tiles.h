@@ -41,8 +41,8 @@ constexpr fx kPlayingArt = 2 * kQpTile + tok::qpGutter;
 constexpr int nearest_thumb(int side)
 {
     int best = kThumbSizes[0];
-    for (int s : kThumbSizes)
-        if ((s > side ? s - side : side - s) < (best > side ? best - side : side - best))
+    for (int i = 0; i < kThumbBase; i++)
+        if (int s = kThumbSizes[i]; (s > side ? s - side : side - s) < (best > side ? best - side : side - best))
             best = s;
     return best;
 }

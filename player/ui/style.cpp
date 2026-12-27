@@ -8292,7 +8292,7 @@ void Style::write_cells()
                                                              : tiles_.cover_slot(cl.id);
         if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
-        int thumb = i < kCellHero && !cl.photo ? std_px(kNpArt)
+        int thumb = i < kCellHero && !cl.photo ? np_art_px()
                     : i >= kCellRow            ? std_px(kGridTile)
                                                : std_px(tok::tileL);
         const Image* img = full             ? full.get()

@@ -5,6 +5,7 @@
 
 #include "../bt/core.h"
 #include "../gfx/canvas.h"
+#include "../lib/thumbs.h"
 
 namespace fd {
 
@@ -25,7 +26,7 @@ struct BtPhone {
 struct PhoneArt {
     uint32_t serial = 0, gen = 0;
     std::string address, handle;
-    Image np, saver;
+    Image np, np_row, saver;
     std::vector<uint8_t> jpg;
     uint32_t crc = 0;
     int w = 0, h = 0;
@@ -34,6 +35,7 @@ struct PhoneArt {
     {
         return serial && !np.mem.empty() && address == addr && handle == img;
     }
+    const Image& cover() const { return np_bottom() ? np_row : np; }
     bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 

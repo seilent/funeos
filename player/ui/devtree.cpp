@@ -562,7 +562,7 @@ DevTree::Surf::Hit DevTree::Surf::nav_hit(App& a, int64_t now, const Event& in, 
         return {};
     fx al[NavBar::kSlots];
     a.nav_alpha(now, al);
-    a.nav_.set_rings(np);
+    a.nav_.set_rings(np && !np_lay().column);
     int s = a.nav_.hit(e.x, e.y, al);
     a.nav_.set_rings(false);
     return s >= 0 ? Hit{SNav, s} : Hit{};
@@ -1148,7 +1148,7 @@ void DevTree::Surf::nav()
     a.nav_alpha(now, al);
     Rect r[NavBar::kSlots];
     bool on[NavBar::kSlots];
-    a.nav_.set_rings(np);
+    a.nav_.set_rings(np && !np_lay().column);
     for (int i = 0; i < NavBar::kSlots; i++) {
         fx x0 = 0, y0 = 0, x1 = 0, y1 = 0;
         on[i] = a.nav_.rect_of(i, al, x0, y0, x1, y1);

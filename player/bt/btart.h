@@ -30,7 +30,7 @@ struct BtArtEvent {
     uint32_t serial = 0;
     std::string address, handle;
     bool ok = false;
-    Image np, saver;
+    Image np, np_row, saver;
     std::vector<uint8_t> jpg;
     uint32_t crc = 0;
     int w = 0, h = 0;

@@ -6154,6 +6154,7 @@ private:
     void np_drop_view();
     void np_hold_view(bool land);
     void nav_apply(bool on);
+    void np_form_step();
     void draw_np_variant(int64_t now, Presenter& p);
     int eq_output() const { return bt_sending_ ? 1 : 0; }
 

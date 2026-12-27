@@ -3227,7 +3227,7 @@ void shot_phone_art(App& app)
     Thumbs th;
     th.want = 0;
     for (int i = 0; i < kThumbCount; i++)
-        if (kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt))
+        if (i >= kThumbBase || kThumbSizes[i] == std_px(kNpArt) || kThumbSizes[i] == std_px(tok::saverArt))
             th.want |= 1u << i;
     if (path.empty() || !read_file(path, b, 1 << 20) || !a.init(kBtArtArena) ||
         decode_art_mem(b.data(), b.size(), a, th, &why) != ArtStatus::Ok) {
@@ -3243,7 +3243,10 @@ void shot_phone_art(App& app)
     e.handle = "0000001";
     e.ok = true;
     for (int i = 0; i < kThumbCount; i++) {
-        Image* img = th.px[i] == std_px(kNpArt) ? &e.np : th.px[i] == std_px(tok::saverArt) ? &e.saver : nullptr;
+        Image* img = i >= kThumbBase                     ? &e.np_row
+                     : th.px[i] == std_px(kNpArt)        ? &e.np
+                     : th.px[i] == std_px(tok::saverArt) ? &e.saver
+                                                         : nullptr;
         if (img)
             thumb_image(th.mem[i].data(), th.px[i], *img);
     }
@@ -6469,6 +6472,15 @@ std::string fonts_dir();
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
     }
+    auto np_bottom_at = std::find(f.begin() + 1, f.end(), "npbottom");
+    if (np_bottom_at != f.end()) {
+        f.erase(np_bottom_at);
+        Prefs pr = shot_prefs.get();
+        pr.np_buttons = NpButtons::Bottom;
+        g_np_bottom = kNpForms;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+    }
     auto menu_off_at = std::find(f.begin() + 1, f.end(), "menuoff");
     if (menu_off_at != f.end()) {
         f.erase(menu_off_at);
@@ -8290,7 +8302,7 @@ std::string fonts_dir();
             int back = 1500, up = at + 1250;
             up += (kStep - (up + back) % kStep) % kStep;
             acts.push_back({at, [&app, back](int) { app.shot_np_return_after(back); }});
-            std_tap(up - 50, fx_int(120), tok::npTitleY);
+            std_tap(up - 50, fx_int(120), np_lay().title_y);
             at = up + back;
         }
         end = at + num(1, 0);
@@ -9213,7 +9225,7 @@ std::string fonts_dir();
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
-                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"replaygain", K::Replaygain},
+                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"npbuttons", K::NpButtons}, {"replaygain", K::Replaygain},
                 {"normalization", K::Normalization},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},
@@ -9499,7 +9511,7 @@ std::string fonts_dir();
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"normalization", K::Normalization},
                 {"quickplay", K::Quickplay},
-                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"keyboard", K::Keyboard}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
+                {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"npbuttons", K::NpButtons}, {"keyboard", K::Keyboard}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
                 {"powermenu", K::PowerMenu},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
                 {"saver", K::Saver},             {"format", K::Format},
@@ -12748,8 +12760,8 @@ std::string fonts_dir();
                 drag(at, 160, 150, pts);
             } else if (how == "npjitter" || how == "npjitterart" || how == "npvert") {
                 bool vert = how == "npvert";
-                int ax = (int)((tok::npArtX + tok::npArt / 2) >> kFxBits);
-                int ay = (int)((tok::npArtTop + tok::npArt / 2) >> kFxBits);
+                int ax = (int)((tok::npArtX + np_lay().art / 2) >> kFxBits);
+                int ay = (int)((tok::npArtTop + np_lay().art / 2) >> kFxBits);
                 int x = how == "npjitter" ? (int)((tok::npArtX / 2) >> kFxBits) : ax, dx = how == "npjitter" ? 3 : -3;
                 std::vector<std::pair<int, int>> pts = {{x + dx, ay}, {x + dx, ay}};
                 if (vert) {
@@ -13567,7 +13579,7 @@ std::string fonts_dir();
                 int back = 1500, up = at + 1250;
                 up += (kStep - (up + back) % kStep) % kStep;
                 acts.push_back({at, [&app, back](int) { app.shot_np_return_after(back); }});
-                std_tap(up - 50, fx_int(120), tok::npTitleY);
+                std_tap(up - 50, fx_int(120), np_lay().title_y);
                 acts.push_back({up + 400, [&app](int t) {
                                     fprintf(stderr, "funeos: t8: queue %s at %d ms\n",
                                             app.top() == PageId::Queue ? "open" : "not open", t);
@@ -14592,7 +14604,7 @@ std::string fonts_dir();
         bool mode = how == "mode";
         acts.push_back({at, [&app, lrc, mode](int) { app.shot_lyrics(shot_lyric(lrc), mode); }});
         if (how == "press" || how == "tap") {
-            fx mx = NowPlaying::kMarkX, my = NowPlaying::kMarkY;
+            fx mx = np_lay().mark_x, my = np_lay().mark_y;
             std_ev(at + 20, Ev::TouchDown, mx, my);
             if (how == "tap")
                 std_ev(at + 70, Ev::TouchUp, mx, my);
@@ -15300,7 +15312,7 @@ std::string fonts_dir();
             acts.push_back({open, [&app](int t) { app.open_now_playing(t); }});
             acts.push_back({open, [&app, back](int) { app.shot_np_return_after(back); }});
             acts.push_back({open + 50, [touch](int t) { touch(Ev::TouchUp, t); }});
-            std_tap(land - 50, fx_int(120), tok::npTitleY);
+            std_tap(land - 50, fx_int(120), np_lay().title_y);
             end = land + back + num(1, 0);
         }
     } else if (kind == "press") {
@@ -19649,7 +19661,7 @@ std::string fonts_dir();
                         "playing, three swipes up and a Bluetooth device, 27400 ms; "
                         "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
-                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
+                        "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
                         "a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the receiver page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
@@ -22488,7 +22500,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return r;
         if (!remote_track(t)) {
             const Image* tile = nullptr;
-            r.ready = tiles.cover(t, std_px(kNpArt), false, tile, r.key) != CoverTile::Wait;
+            r.ready = tiles.cover(t, np_art_px(), false, tile, r.key) != CoverTile::Wait;
             r.job.snap = player.library();
             return r;
         }

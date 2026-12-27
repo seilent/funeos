@@ -9,6 +9,7 @@
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
 #include "../gfx/wrap.h"
+#include "../lib/thumbs.h"
 #include "../lib/util.h"
 #include "../sys/wall.h"
 #include "accent.h"
@@ -73,6 +74,7 @@ const char* key_sub(SettingsPage::Key k)
             "open it " + std::to_string(tok::settings_npReturn >> kFxBits) + " s after the last touch or key";
         return note.c_str();
     }
+    case K::NpButtons: return "next to the cover or under it";
     case K::LyricsStyle: return "how lyrics show on now playing";
     case K::NoSynced: return "for songs without synced lyrics";
     case K::MvStyle: return "the look of static mv";
@@ -351,6 +353,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::SaverBlur:
     case Key::SaverFps:
     case Key::NpWhenIdle:
+    case Key::NpButtons:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::MvStyle:
@@ -537,6 +540,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
     row(Key::SaverFps, "saver fps", prefs_.saver_half ? "30 fps" : "60 fps", false);
     row(Key::NpWhenIdle, "now playing when idle", prefs_.np_when_idle ? "on" : "off", false);
+    if (kNpForms)
+        row(Key::NpButtons, "now playing buttons", np_buttons_shown(prefs_.np_buttons), false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
         row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", held(Key::ArtistPhoto));
@@ -1191,6 +1196,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SaverBlur:
     case Key::SaverFps:
     case Key::NpWhenIdle:
+    case Key::NpButtons:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::MvStyle:
@@ -1356,6 +1362,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SaverBlur:
     case Key::SaverFps:
     case Key::NpWhenIdle:
+    case Key::NpButtons:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::Artists:
@@ -1556,6 +1563,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return !p.saver_half;
     case Key::NpWhenIdle:
         return p.np_when_idle;
+    case Key::NpButtons:
+        return (int)p.np_buttons;
     case Key::LyricsStyle:
         return (int)p.lyrics_style;
     case Key::NoSynced:
@@ -1754,6 +1763,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::NpWhenIdle:
         p.np_when_idle = v != 0;
+        break;
+    case Key::NpButtons:
+        p.np_buttons = (NpButtons)v;
         break;
     case Key::LyricsStyle:
         p.lyrics_style = (LyricsStyle)v;

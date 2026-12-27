@@ -53,6 +53,7 @@ screens|saverLyricsScene|saverLyricsScene|toggle|LYRICS SCENE|off,on|OFF,ON||||
 screens|saverBlur|saverBlur|toggle|SAVER BLUR|off,on|OFF,ON||||
 screens|saverFps|saverFps|choice|SAVER FPS|30,60|30 FPS,60 FPS||||
 screens|nowPlayingWhenIdle|nowPlayingWhenIdle|toggle|NOW PLAYING WHEN IDLE|off,on|OFF,ON||||
+screens|npButtons|npButtons|choice|NOW PLAYING BUTTONS|side,bottom|SIDE,BOTTOM||||boardOnly
 screens|quickplay|quickplay|toggle|QUICKPLAY|off,on|OFF,ON||||
 screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 screens|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||

@@ -612,6 +612,7 @@ void App::start(int64_t now)
     set_content_bottom(nav_bottom());
     nav_.set_order(prefs().nav_order);
     np_.set_nav(prefs().nav_bar);
+    np_form_step();
     fonts_.begin_frame(-1);
     std::vector<uint8_t> rec;
     if (!home_record_.empty() && read_file(home_record_, rec, 16))
@@ -11316,7 +11317,7 @@ void App::lyrics_follow(int64_t now)
         lyr_hand_track_ = kNone;
     bool art = true;
     if (phase_ == Phase::Np && np_.lyrics_shown() && player_)
-        art = tiles_.track(player_->track(), std_px(kNpArt)) || !tiles_.pending();
+        art = tiles_.track(player_->track(), np_art_px()) || !tiles_.pending();
     if (!lyrics_follow_due())
         return;
     if (off_ || saver_.shown() || lock_shown_) {
@@ -15473,8 +15474,8 @@ std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
 const Image* App::saver_thumb(SvcArtState* svc)
 {
     if (phone_track_)
-        return art_.matches(phone_view_) ? &art_.np : nullptr;
-    return player_ ? tiles_.track(seen_track(), std_px(kNpArt), SvcArtPrio::Now, svc) : nullptr;
+        return art_.matches(phone_view_) ? &art_.cover() : nullptr;
+    return player_ ? tiles_.track(seen_track(), np_art_px(), SvcArtPrio::Now, svc) : nullptr;
 }
 
 Saver::Art App::saver_art()
@@ -15522,12 +15523,12 @@ Saver::Art App::saver_art()
             const Image* tile = nullptr;
             uint64_t k = 0;
             wait = wait || svc == SvcArtState::Wanted ||
-                   (svc == SvcArtState::Ready && tiles_.cover(t, std_px(kNpArt), false, tile, k) == CoverTile::Wait);
+                   (svc == SvcArtState::Ready && tiles_.cover(t, np_art_px(), false, tile, k) == CoverTile::Wait);
         }
     } else if (player_) {
         const Image* tile = nullptr;
         uint64_t k = 0;
-        CoverTile c = tiles_.cover(t, std_px(kNpArt), false, tile, k);
+        CoverTile c = tiles_.cover(t, np_art_px(), false, tile, k);
         none = c == CoverTile::None;
         wait = wait || c == CoverTile::Wait;
     }
@@ -15666,7 +15667,7 @@ void App::saver_np(int64_t now)
     if (!art && !phone_track_ && player_ && !remote_track(seen_track())) {
         const Image* tile = nullptr;
         uint64_t key = 0;
-        art = tiles_.cover(seen_track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
+        art = tiles_.cover(seen_track(), np_art_px(), false, tile, key) == CoverTile::None;
     }
     bool zoom = std::strcmp(tok::motion_npWakeZoom, "zoom") == 0;
     if (np_restart_) {
@@ -16481,7 +16482,7 @@ Xform App::wake_xf(int band, int64_t now) const
 {
     if (band == NowPlaying::kWakeTitle || band == NowPlaying::kWakeNext)
         return zoom_xf(wake_scale(band, now), fx_int(px(tok::npWakeTitleX)),
-                       fx_int(px(tok::npTitleY + tok::npWakeTitleDrop)));
+                       fx_int(px(np_lay().title_y + tok::npWakeTitleDrop)));
     Rect ar = np_.art_rect();
     fx ax = fx_int(ar.x0 + ar.x1) / 2, ay = fx_int(ar.y0 + ar.y1) / 2;
     if (band == NowPlaying::kWakeArt)
@@ -17172,7 +17173,7 @@ bool App::sv_art(bool& none)
     if (!art && !phone_track_ && player_ && !remote_track(seen_track())) {
         const Image* tile = nullptr;
         uint64_t key = 0;
-        art = none = tiles_.cover(seen_track(), std_px(kNpArt), false, tile, key) == CoverTile::None;
+        art = none = tiles_.cover(seen_track(), np_art_px(), false, tile, key) == CoverTile::None;
     }
     return art;
 }
@@ -18757,7 +18758,7 @@ uint64_t App::cover_lay_want()
         return 0;
     const Image* tile = nullptr;
     uint64_t key = 0;
-    if (tiles_.cover(seen_track(), std_px(tok::npArt), true, tile, key) != CoverTile::Ready)
+    if (tiles_.cover(seen_track(), np_art_px(), true, tile, key) != CoverTile::Ready)
         return 0;
     if (tile != cover_tile_ || key != cover_key_) {
         cover_tile_ = tile;
@@ -20308,9 +20309,27 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
 #else
     nav_apply(p.nav_bar);
 #endif
+    np_form_step();
     if (p.nav_order != nav_order || p.nav_button != nav_button ||
         (p.bt_radio != radio && p.nav_bar && p.nav_button == NavButton::Bluetooth))
         full_redraw("apply_prefs_2");
+}
+
+void App::np_form_step()
+{
+    if constexpr (kNpForms) {
+        bool bottom = prefs().np_buttons == NpButtons::Bottom;
+        if (bottom == np_bottom() || finger_ || touch_down_ || np_moving() || move_.live() || wake_.t0 >= 0 ||
+            t16_bd_ || var_at_ >= 0 || np_.slide_busy())
+            return;
+        np_drop_view();
+        np_.forget_view();
+        np_.next_ahead(false);
+        g_np_bottom = bottom;
+        ahead_key_ = AheadKey{};
+        ahead_pin_ = kNone;
+        full_redraw("np_buttons");
+    }
 }
 
 void App::nav_apply(bool on)
@@ -38631,7 +38650,7 @@ void App::ask_art(uint32_t track)
 {
     if (track == kNone)
         track = player_->track();
-    if (np_.variant() || !tiles_.first(track, std_px(tok::npArt))) {
+    if (np_.variant() || !tiles_.first(track, np_art_px())) {
         drop_art_ask();
         return;
     }
@@ -38874,6 +38893,7 @@ void App::tick_at(int64_t now, bool frame_only)
 {
     System sys(*this);
     now_ = now;
+    np_form_step();
     if (!style_on()) {
         if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
             np_.invalidate("drop_owed", true);
@@ -41189,7 +41209,7 @@ void App::cover_tick(int64_t now)
     const Image* tile = nullptr;
     uint64_t key = 0, want = 0;
     bool phone = phone_track();
-    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, std_px(kNpArt), bd_view_, tile, key);
+    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, np_art_px(), bd_view_, tile, key);
     if (st == CoverTile::Ready && (tile != cover_tile_ || key != cover_key_)) {
         cover_tile_ = tile;
         cover_key_ = key;
@@ -41284,7 +41304,7 @@ void App::fold_tick(int64_t now)
     const Image* tile = nullptr;
     if (want && !b->folded && board::kBackdropRows && cover && player_) {
         uint64_t key = 0;
-        CoverTile st = tiles_.cover(player_->track(), std_px(tok::npArt), false, tile, key);
+        CoverTile st = tiles_.cover(player_->track(), np_art_px(), false, tile, key);
         if (st != CoverTile::Ready || tile != cover_tile_ || key != cover_key_ || cover_pic_ != b->key)
             tile = nullptr;
     }
@@ -41388,7 +41408,7 @@ bool App::ahead_admit(size_t bytes)
 
 void App::ahead_tick(int64_t now)
 {
-    const int side = std_px(kNpArt);
+    const int side = np_art_px();
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     AheadKey k;
     std::vector<uint32_t> t;
@@ -74907,6 +74927,7 @@ void App::phone_art(BtArtEvent e)
             return;
         art_.handle = e.handle;
         art_.np = std::move(e.np);
+        art_.np_row = std::move(e.np_row);
         art_.saver = std::move(e.saver);
         art_.jpg = std::move(e.jpg);
         art_.crc = e.crc;
@@ -76595,7 +76616,7 @@ void App::nav_glyph_ops(Frame& f, const NavBar::Look& l, int a256, bool rings)
     nav_atlas(l.custom);
     const NavAtlas& n = nav_atlas_;
     int cy = px(NavBar::top() + tok::navH / 2) + l.y, half = n.cell / 2;
-    nav_.set_rings(rings);
+    nav_.set_rings(rings && !np_lay().column);
     for (int s = 0; s < NavBar::kSlots; s++) {
         int ga = alpha256(l.alpha[s]) * a256 / 256;
         int as[2] = {alpha256(fx_mul(tok::alpha_mid, l.alpha[s])) * a256 / 256,
@@ -76793,7 +76814,7 @@ void App::draw_strip(Canvas& c, int64_t now)
         return;
     c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,
             alpha256(fx_mul(a, tok::scrim_overlay_alpha)));
-    nav_.set_rings(true);
+    nav_.set_rings(!np_lay().column);
     nav_.draw(c, glyphs_, l, alpha256(a));
     nav_.set_rings(false);
 }
@@ -76872,7 +76893,7 @@ bool App::bar_touch(const Event& in, int64_t now, int& act)
             return true;
         fx a[NavBar::kSlots];
         nav_alpha(now, a);
-        nav_.set_rings(np);
+        nav_.set_rings(np && !np_lay().column);
         bar_slot_ = nav_.hit(e.x, e.y, a);
         nav_.set_rings(false);
         if (bar_slot_ >= 0)

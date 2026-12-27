@@ -283,7 +283,7 @@ constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262
 constexpr long kMemFloorKb = 0;
 constexpr MemPlay kMemPlay{12680, 2800};
 constexpr ArtPin kArtPin{4346512, 1200784};
-constexpr int kThumbPx[] = {174, 111, 150, 84, 19, 98};
+constexpr int kThumbPx[] = {174, 111, 150, 84, 19, 98, 114};
 constexpr bool kArtAhead = true;
 constexpr long kAheadFloorKb = 12288;
 constexpr long kAheadSwitchKb = 5888;

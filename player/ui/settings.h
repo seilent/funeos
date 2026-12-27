@@ -176,6 +176,7 @@ public:
         SaverBlur,
         SaverFps,
         NpWhenIdle,
+        NpButtons,
         LyricsStyle,
         NoSynced,
         MvStyle,

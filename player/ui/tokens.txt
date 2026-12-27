@@ -785,6 +785,11 @@ npRingCx0 31.2 u
 npRingCx1 120 u
 npRingCx2 208.8 u
 npRingColumn 1 bool
+npArtRow 76 u
+npProgressYRow 200 u
+npTitleYRow 238 u
+npSeekBandX1Row 100 u
+npSeekBandBottomRow 219.8 u
 npBtGlyph 64 u
 seekStepMs 10000 ms
 seekHoldMs 400 ms

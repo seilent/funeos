@@ -4156,7 +4156,7 @@ struct ZmNp {
 
     ZmNp()
     {
-        constexpr NpLay l = np_lay();
+        constexpr NpLay l = np_form(false);
         art = Rect{px(l.art_x), px(l.art_top), px(l.art_x + l.art), px(l.art_top + l.art)}.intersect(kScreen);
         std::vector<uint32_t> rgb((size_t)(art.x1 - art.x0) * (art.y1 - art.y0));
         noise(rgb.data(), rgb.size());
@@ -4220,7 +4220,7 @@ struct ZmBands {
 
     explicit ZmBands(const ZmNp& np)
     {
-        constexpr NpLay l = np_lay();
+        constexpr NpLay l = np_form(false);
         const char* env = getenv("FUNEOS_FONTS");
         font = std::string(env ? env : "/usr/share/funeos/fonts") + "/selawk.ttf";
         Canvas c(layer);

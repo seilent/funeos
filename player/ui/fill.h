@@ -60,7 +60,8 @@ inline CapFill fill_caps(App& app, TileCache& tiles, Fonts& fonts)
     if (big != kNone)
         tiles.get(big, kThumbMax);
     size_t album = 0;
-    for (int px : kThumbSizes) {
+    for (int i = 0; i < kThumbBase; i++) {
+        int px = kThumbSizes[i];
         size_t b = (size_t)px * px * sizeof(Pix);
         album += board::kMem.ledger ? page_round(b) : b + 64;
     }
@@ -68,8 +69,8 @@ inline CapFill fill_caps(App& app, TileCache& tiles, Fonts& fonts)
     for (uint32_t a = 0; a < snap->albums() && want < tiles.room() + album; a++) {
         if (!snap->album(a).art_kind)
             continue;
-        for (int px : kThumbSizes)
-            tiles.get(a, px);
+        for (int i = 0; i < kThumbBase; i++)
+            tiles.get(a, kThumbSizes[i]);
         want += album;
     }
     f.tiles = tiles.waiting() - asked;

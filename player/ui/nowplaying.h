@@ -70,28 +70,28 @@ struct NpLay {
     bool column, land;
 };
 
-constexpr NpLay np_lay()
+constexpr NpLay np_form(bool bottom)
 {
     const bool land = landscape();
     NpLay l{};
-    l.art = land ? tok::npArtLand : tok::npArt;
+    l.art = land ? tok::npArtLand : bottom ? tok::npArtRow : tok::npArt;
     l.art_x = land ? tok::npArtXLand : tok::npArtX;
     l.art_top = land ? tok::npArtTopLand : tok::npArtTop;
     l.bar_gap = land ? tok::npProgressYLand - tok::npArtTopLand - tok::npArtLand : tok::npBarGap;
-    l.progress_y = land ? tok::npProgressYLand : tok::npProgressY;
+    l.progress_y = land ? tok::npProgressYLand : bottom ? tok::npProgressYRow : tok::npProgressY;
     l.time_y = land ? tok::npTimeBaselineLand : tok::npTimeBaseline;
     l.text_x = land ? tok::npTextXLand : tok::npTextX;
     l.text_right = land ? tok::canvasW - tok::edge : tok::npTextRight;
     l.from_y = land ? tok::npFromBaselineLand : tok::npFromBaseline;
     l.artist_y = land ? tok::npArtistYLand : tok::npArtistY;
     l.album_y = land ? tok::npAlbumYLand : tok::npAlbumY;
-    l.title_y = land ? tok::npTitleYLand : tok::npTitleY;
+    l.title_y = land ? tok::npTitleYLand : bottom ? tok::npTitleYRow : tok::npTitleY;
     l.next_x = land ? tok::npTextXLand + tok::npNextIndentLand : tok::npTextX + tok::npNextIndent;
-    l.next_y = land ? tok::npNextBaselineLand : tok::npTitleY + tok::npNextDrop;
+    l.next_y = land ? tok::npNextBaselineLand : l.title_y + tok::npNextDrop;
     l.next_pitch = land ? tok::npNextLinePitchLand : tok::npNextLinePitch;
     l.ring_y = land ? tok::npRingYLand : tok::npRingY;
     l.ring_nav_y = land ? tok::npRingYLand - tok::npRingY + tok::npRingNavY : tok::npRingNavY;
-    l.column = tok::npRingColumn != 0;
+    l.column = kNpForms && !bottom;
     l.land = land;
     l.ring_x[0] = l.column ? tok::npRingCx2 : land ? tok::npRingCx0Land : tok::npRingCx0;
     l.ring_x[1] = l.column ? tok::npRingCx2 : land ? tok::npRingCx1Land : tok::npRingCx1;
@@ -103,8 +103,8 @@ constexpr NpLay np_lay()
     l.lyric_nav_bottom = l.column ? tok::canvasH - tok::navH : l.lyric_bottom;
     l.lyric_cap = land ? tok::canvasW - tok::scrollbar_width : tok::scrollbar_x;
     l.seek_x0 = land ? tok::npSeekBandX0Land : tok::npSeekBandX0;
-    l.seek_x1 = land ? tok::npSeekBandX1Land : tok::npSeekBandX1;
-    l.seek_bottom = land ? tok::npSeekBandBottomLand : tok::npSeekBandBottom;
+    l.seek_x1 = land ? tok::npSeekBandX1Land : bottom ? tok::npSeekBandX1Row : tok::npSeekBandX1;
+    l.seek_bottom = land ? tok::npSeekBandBottomLand : bottom ? tok::npSeekBandBottomRow : tok::npSeekBandBottom;
     l.mark_art = land || l.column ? 0 : 1;
     l.mark_dx = land       ? tok::canvasW - tok::edge - tok::npRing
                 : l.column ? tok::npRingCx2 - tok::npRing / 2
@@ -125,6 +125,10 @@ constexpr NpLay np_lay()
     l.next_nav_count = (land ? tok::npNextCountLand : tok::npNextNavCount) >> kFxBits;
     return l;
 }
+
+inline constexpr NpLay kNpForm[2] = {np_form(false), np_form(kNpForms)};
+
+inline const NpLay& np_lay() { return kNpForm[np_bottom()]; }
 
 class NowPlaying {
 public:
@@ -1089,7 +1093,7 @@ public:
     bool phone_rings() const { return phone_shown(); }
     bool ring_area(int i, fx& x0, fx& y0, fx& x1, fx& y1) const
     {
-        const NpLay l = np_lay();
+        const NpLay& l = np_lay();
         const fx* r = l.ring_x;
         if (i < 0 || i > 2 || !ring_shown(i))
             return false;
@@ -1120,9 +1124,9 @@ public:
             y1 = slot_edge(4);
             return x0 < x1 && y0 < y1;
         }
-        fx half = tok::npMarkHit / 2, my = kMarkY + np_lay().mark_art * art_du();
-        x0 = std::max(kMarkX - half, np_lay().art_x + np_lay().art);
-        x1 = std::min(kMarkX + half, tok::canvasW);
+        fx half = tok::npMarkHit / 2, my = np_lay().mark_y + np_lay().mark_art * art_du();
+        x0 = std::max(np_lay().mark_x - half, np_lay().art_x + np_lay().art);
+        x1 = std::min(np_lay().mark_x + half, tok::canvasW);
         y0 = my - half;
         y1 = my + half;
         return x0 < x1;
@@ -1162,7 +1166,6 @@ public:
                                     case_of(tok::type_npViewNext_case), tok::type_npViewNext_alpha, tok::tracking};
     static constexpr Role kTimeRole{tok::type_npViewTime_size, weight_of(tok::type_npViewTime_style),
                                     case_of(tok::type_npViewTime_case), tok::type_npViewTime_alpha, tok::tracking};
-    static constexpr fx kMarkX = np_lay().mark_x, kMarkY = np_lay().mark_y;
 
     static constexpr int kNoLyrics = -2;
     struct ColumnRow {
@@ -1271,7 +1274,7 @@ private:
     fx art_du() const;
     int art_side() const;
     int art_row_side() const;
-    int art_cut() const { return std_px(tok::npArt) - art_side(); }
+    int art_cut() const { return np_art_px() - art_side(); }
     int under_dy() const { return art_dy() - art_cut(); }
     int title_dy() const;
     int title_add() const;
@@ -1981,7 +1984,7 @@ private:
     };
     struct RestLook {
         fx back = 0, mark = 0;
-        bool mark_on = false, glyph = false;
+        bool mark_on = false, glyph = false, column = false;
         int n = 0, size = 0, ring_y = 0, art_y = 0, side = 0, slot[4] = {};
         RingLook ring[3];
     };
@@ -2121,7 +2124,7 @@ private:
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
                 const Player* player, bool ahead = false);
 
-constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }
+constexpr int np_strip_lines() { return std::max(kNpForm[0].next_count, kNpForm[0].next_nav_count); }
 
 constexpr int np_strip_parts() { return (board::kGlUpSpans > 0 ? 12 : 9) + np_strip_lines(); }
 
@@ -2131,7 +2134,7 @@ constexpr int np_strip_rows()
     int one = (std_to_px(tok::npRepeatOneR) + kOne - 1) >> kFxBits;
     int side = w - w / 2 + std::max(w / 2, one + std_px(tok::npRepeatOne) / 2);
     int next = face_rows(std::max(std_text_px(NowPlaying::kNextRole.size), std_text_px(role::npCount.size)));
-    int from = face_rows(std_text_px(role::sectionLabel.size)), art = std_px(np_lay().art);
+    int from = face_rows(std_text_px(role::sectionLabel.size)), art = std_px(std::max(kNpForm[0].art, kNpForm[1].art));
     int rows = from + art + w + 2 * side + np_strip_lines() * next;
     int glow = std_px(tok::pressGlowDilate) + std_px(tok::pressGlow);
     int title = face_rows(std_text_px(NowPlaying::kTitleRole.size)) + 2 * glow;

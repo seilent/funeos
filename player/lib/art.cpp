@@ -8900,7 +8900,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     int64_t t1 = stamp();
     bool asked = board::kArtAskedFirst && j.list && !fill;
     Thumbs th;
-    th.want = began && thumbs && !asked ? src.want & (area ? kAreaThumbs : ~0u) : 0;
+    th.want = began && thumbs && !asked ? src.want & ~thumbs_unused() & (area ? kAreaThumbs : ~0u) : 0;
     for (int i = 0; area && i < kThumbCount; i++)
         if ((th.want >> i & 1) && thumb_kept(area_thumbs_, kThumbSizes[i], src))
             th.want &= ~(1u << i);
@@ -9012,7 +9012,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         fills_.erase(std::remove_if(fills_.begin(), fills_.end(), same), fills_.end());
         kept_.erase(std::remove_if(kept_.begin(), kept_.end(), same), kept_.end());
         pre_missed_.erase(std::remove_if(pre_missed_.begin(), pre_missed_.end(), same), pre_missed_.end());
-        uint32_t rest = src.want & ~th.want & ((1u << kThumbCount) - 1);
+        uint32_t rest = src.want & ~thumbs_unused() & ~th.want & ((1u << kThumbCount) - 1);
         if (!writable && thumbs && !area && gen == gen_.load()) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
             q.push_back(j);

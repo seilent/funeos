@@ -15,6 +15,7 @@
 #include "../lib/chglog.h"
 #include "../lib/ident.h"
 #include "../lib/persist.h"
+#include "../lib/thumbs.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "accent.h"
@@ -46,6 +47,7 @@ const char* kNavOrders[] = {"backLeft", "backRight"};
 const char* kLyricsStyles[] = {"text", "mv"};
 const char* kArtistsBy[] = {"album", "track"};
 const char* kNoSynced[] = {"saver", "text"};
+const char* kNpButtons[] = {"side", "bottom"};
 const char* kNavButtonWords[] = {"play", "np", "bt", "next", "shuffle", "search", "settings"};
 const char* kSaverModes[] = {"off", "on", "charge"};
 const char* kLedSlotKeys[] = {"ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
@@ -325,6 +327,8 @@ const char* no_synced_shown(NoSynced v)
     return w[(int)v];
 }
 
+const char* np_buttons_shown(NpButtons v) { return kNpButtons[(int)v]; }
+
 const char* nav_order_shown(NavOrder v)
 {
     static const char* const w[] = {"back left", "back right"};
@@ -505,6 +509,8 @@ std::string prefs_text(const Prefs& p)
     kv("batteryPercent", p.battery_percent ? "on" : "off");
     kv("statusVolume", p.status_volume ? "on" : "off");
     kv("nowPlayingWhenIdle", p.np_when_idle ? "on" : "off");
+    if (kNpForms)
+        kv("npButtons", kNpButtons[(int)p.np_buttons]);
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
     kv("lyricsStyle", kLyricsStyles[(int)p.lyrics_style]);
@@ -924,6 +930,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "nowPlayingWhenIdle") {
             if (v == "on" || v == "off")
                 p.np_when_idle = v == "on";
+        } else if (k == "npButtons") {
+            p.np_buttons = kNpForms && v == kNpButtons[1] ? NpButtons::Bottom : NpButtons::Side;
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

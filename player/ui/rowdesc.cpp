@@ -306,6 +306,11 @@ RowDesc desc(K k, BtRole role)
         return words("saverFps", kind::choice, true, {"30", "60"}, {"30 FPS", "60 FPS"});
     case K::NpWhenIdle:
         return words("nowPlayingWhenIdle", kind::toggle, true, toggle, toggle_words);
+    case K::NpButtons: {
+        RowDesc d = words("npButtons", kind::choice, true, {"side", "bottom"}, {"SIDE", "BOTTOM"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
     case K::LyricsStyle:
@@ -474,6 +479,7 @@ bool web_row(K k)
     case K::SaverBlur:
     case K::SaverFps:
     case K::NpWhenIdle:
+    case K::NpButtons:
     case K::Quickplay:
     case K::ArtistPhoto:
     case K::LyricsStyle:

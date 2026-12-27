@@ -66209,7 +66209,7 @@ void App::link_hold(int64_t now)
     if (!page || up)
         rx_left_ = false;
     bool away = style_on() ? peer && rx_standing() && !page : gone && link_held_;
-    if (board::kSleep && (!board::kSleepAuto || sleep_facts_.flag) && away && !awake_told_ && !off_) {
+    if (suspend_offered() && prefs().when_idle == WhenIdle::Sleep && away && !awake_told_ && !off_) {
         awake_told_ = true;
         toast_.show(now, d->alias.empty() ? d->address : d->alias, "keeping the player on, shorter battery life");
     }

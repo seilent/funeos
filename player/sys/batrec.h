@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -142,7 +143,8 @@ private:
         if (!f.found) {
             f.found = true;
             f.mv = field(f.supply, "voltage_now");
-            f.ma = field(f.supply, "current_now");
+            if constexpr (!*board::kAxpReg)
+                f.ma = field(f.supply, "current_now");
             f.temp = field(f.supply, "temp");
             f.soc = zone(f.supply, "mtktscpu");
         }

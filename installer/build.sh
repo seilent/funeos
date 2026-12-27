@@ -395,7 +395,7 @@ objects() {
     local dir=$1 cxx=$2 cc=$3
     shift 3
     local mflags=(-I"$mbt_dir/include" -iquote "$here/core" "-DMBEDTLS_CONFIG_FILE=\"installer_mbedtls.h\"")
-    local flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
+    local flags=(-std=c++17 -Os -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
         -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
     local c s o
     if ((lsmode == 0)); then
@@ -413,10 +413,10 @@ objects() {
         pool object "$dir/obj/core_$s.o" "$cxx" "${flags[@]}" -c "$here/core/$s.cpp"
         objs+=("$dir/obj/core_$s.o")
     done
-    pool object "$dir/obj/sig.o" "$cxx" "${flags[@]}" -c "$repo/player/sig/sig.cpp"
+    pool object "$dir/obj/sig.o" "$cxx" "${flags[@]}" -O2 -c "$repo/player/sig/sig.cpp"
     objs+=("$dir/obj/sig.o")
     for c in "${play[@]}"; do
-        pool object "$dir/obj/${c##*/}.o" "$cxx" "${flags[@]}" -c "$repo/player/$c.cpp"
+        pool object "$dir/obj/${c##*/}.o" "$cxx" "${flags[@]}" -O2 -c "$repo/player/$c.cpp"
         objs+=("$dir/obj/${c##*/}.o")
     done
     pool object "$dir/obj/core_usbdev.o" "$cxx" "${flags[@]}" -I"$dir/libusb/include/libusb-1.0" -c "$here/core/usbdev.cpp"

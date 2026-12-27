@@ -23954,7 +23954,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_BOARD_A105
         if (!card_up.load())
             gpt_carded = false;
-        else if (!gpt_carded && !disk_id.empty()) {
+        else if (!gpt_carded && !disk_id.empty() && sys && sys->card_rw()) {
             gpt_carded = true;
             std::string dst = dirs.root + "/" + kCardDir + "/a105-gpt/" + disk_id;
             persist.call(dst, [&persist, dst, src = dirs.data + "/setup"] {

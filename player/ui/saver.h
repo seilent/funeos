@@ -1007,7 +1007,7 @@ private:
         int nofit_by = -1;
         uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
-        int marks = 0, hidden = 0;
+        int marks = 0, hidden = 0, sunk = 0;
         int64_t line = 0;
         bool missed = false;
         uint8_t rung = 0;
@@ -1033,7 +1033,7 @@ private:
         int64_t asked_at = -1, first_at = -1;
         int64_t read_p = -1, read_at = 0;
         bool read = false, read_run = false;
-        bool finer = false;
+        bool finer = false, eased = false, tried = false;
         int over = 0;
         uint32_t late_caps = 0;
     };
@@ -1155,6 +1155,9 @@ private:
     void lay_again(int64_t now);
     void lay_round();
     void lay_finer();
+    bool easy() const;
+    bool ease();
+    static bool sinks(const Lane& l);
     void rewind();
     void keep_best();
     static bool lost(const Lane& l);

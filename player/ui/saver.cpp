@@ -53,7 +53,7 @@ Saver::Spec trailing(Saver::Spec s)
 fx full_size(const Saver::Spec& sp) { return sp.full ? sp.full->size : sp.size; }
 
 constexpr fx kMarkedSize = (fx)(0.82 * kOne), kHungMarkedSize = (fx)(0.56 * kOne), kStackedMarks = (fx)(0.95 * kOne),
-             kHiddenByMarks = (fx)(0.24 * kOne);
+             kHiddenByMarks = (fx)(0.24 * kOne), kHiddenUnderCap = (fx)(0.10 * kOne);
 
 Saver::Spec stepped(Saver::Spec s, fx high, fx marked = kMarkedSize)
 {
@@ -1885,8 +1885,9 @@ const std::vector<Saver::Spec>& Saver::specs()
                 tok::saverH1Shift, tok::motion_saverH1Entry, tok::motion_saverH1Fade, 0, false, false, false, 0,
                 tok::saverH1Roll),
         FD_LANE(H, H3, 0, Album, Title, kReg, kReg, tok::saverRowE, true, Plain),
-        FD_LANX(H, H4, 0, Title, None, kSemi, kSemi, tok::saverGiant, true, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                true, false, false, 0, 0, false, false, false, true),
+        stepped(FD_LANX(H, H4, 0, Title, None, kSemi, kSemi, tok::saverGiant, true, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                        0, 0, true, false, false, 0, 0, false, false, false, true),
+                kHiddenUnderCap, kHungMarkedSize),
         FD_LANE(H, H5, 0, Artist, None, kBold, kBold, tok::saverLargeBlack, true, Plain),
         FD_LANX(H, H6, 0, Album, Title, kReg, kReg, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, 0, tok::saverH6Gap,
                 0, 0, 0, 0, false, false, false, tok::saverH6Split),
@@ -1909,8 +1910,9 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANX(K, K4, 0, Title, Time, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 5),
         FD_LANE(K, K5, 0, Album, Title, kSemi, kSemi, tok::saverLarge, true, Plain),
         FD_LANE(K, K6, 0, Art, None, kSemi, kSemi, tok::saverTileK6, false, Plain),
-        FD_LANX(P, P1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Slide, 0, 0, 0, 0, 0, 0, 0,
-                tok::saverP1Shift, tok::motion_saverP1Entry, tok::motion_saverP1Fade, 0, true),
+        stepped(FD_LANX(P, P1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Slide, 0, 0, 0, 0, 0, 0, 0,
+                        tok::saverP1Shift, tok::motion_saverP1Entry, tok::motion_saverP1Fade, 0, true),
+                kHiddenByMarks, kHungMarkedSize),
         FD_LANX(P, P2, 0, Album, Title, kSemi, kSemi, tok::saverSmall, true, Plain, 0, 0, 0, 3, 0, 0, tok::saverP2Gap,
                 0, 0, 0, 0, false, false, false, tok::saverP2Split),
         FD_LANE(P, P3, 0, Title, None, kSemi, kSemi, tok::saverLargeCjk, true, Plain),
@@ -2210,6 +2212,8 @@ void Saver::say_search(const Search& q, int64_t at) const
                  (int)std::lround(100.0 * l.spec->size / full_size(*l.spec)));
         how += one;
     }
+    if (laid.eased)
+        how += ", eased";
     const char* kind = !q.done ? " due" : q.warm ? " ahead" : q.again ? " again" : "";
     long long first = q.s.first_steps_, more = q.s.laid_steps_ + q.s.pair_steps_ - q.s.first_steps_;
     log_info("funeos: saver place %s%s rounds %d, steps %lld and %lld, %.1f ms, slices %d, longest %.1f ms, "
@@ -2385,7 +2389,7 @@ void Saver::show(int64_t now, int64_t at)
         log_info("funeos: saver lead taken\n");
     }
     ar_.latch_due = false;
-    if (sliced_ && overlaps()) {
+    if (sliced_ && (overlaps() || easy())) {
         log_info("funeos: saver lead %s laid again\n", name(ar_.scene));
         seek_words(ar_.scene_at);
     }
@@ -3372,7 +3376,7 @@ void Saver::lay_scene(int64_t now)
     ar_.read_at = now;
     ar_.read_run = run_ && run_();
     ar_.read = true;
-    ar_.finer = false;
+    ar_.finer = ar_.eased = ar_.tried = false;
     for (Lane& l : ar_.lanes) {
         l.sized = nullptr;
         l.rung = 0;
@@ -3424,16 +3428,47 @@ void Saver::rewind()
 void Saver::keep_best()
 {
     best_ = std::make_unique<Arranged>(ar_);
-    best_->read = false;
+    best_->read = best_->tried = false;
+}
+
+bool Saver::easy() const
+{
+    return !ar_.tried && unplaced() && std::any_of(ar_.lanes.begin(), ar_.lanes.end(), sinks);
+}
+
+bool Saver::ease()
+{
+    if (!easy())
+        return false;
+    for (Lane& l : ar_.lanes) {
+        l.sized = nullptr;
+        l.rung = 0;
+    }
+    ar_.finer = false;
+    ar_.eased = ar_.tried = true;
+    return true;
 }
 
 void Saver::lay_finer()
 {
-    int left = unplaced(), safe = 0;
-    bool best = false, kept = false;
+    int left = unplaced(), safe = 0, most = kFinerRounds;
+    bool best = false, kept = false, plain = false;
     safe_owed_ = overlaps();
     keep_best();
     ar_.finer = true;
+    auto spent = [&] { return laid_steps_ + pair_steps_ - first_steps_; };
+    auto more = [&] {
+        if (std::exchange(plain, false)) {
+            first_steps_ += spent();
+            return ar_.finer = true;
+        }
+        if (rounds_ < most && spent() < kFinerSteps && smaller_lanes())
+            return true;
+        plain = ease();
+        most = plain ? rounds_ + kFinerRounds + 1 : most;
+        first_steps_ += plain ? spent() : 0;
+        return plain;
+    };
     try {
         if (safe_owed_)
             safe = lay_safe();
@@ -3446,13 +3481,18 @@ void Saver::lay_finer()
             rounds_++;
             int now = unplaced();
             best = now < left && (!safe || !text_lost(ar_));
+            if (ar_.eased) {
+                best = best || (now == left && text_lost(*best_) && !text_lost(ar_));
+                for (Lane& l : ar_.lanes)
+                    l.missed = l.missed || lost(l);
+            }
             left = std::min(left, std::max(now, (int)(safe && text_lost(ar_))));
             if (best && left) {
                 keep_best();
                 kept = true;
             }
-        } while (left && !enough_ && rounds_ < kFinerRounds &&
-                 laid_steps_ + pair_steps_ - first_steps_ < kFinerSteps && smaller_lanes());
+        } while (left && !enough_ && more());
+        best_->tried = best_->tried || (ar_.tried && !enough_);
         if (left && !enough_ && !(safe && kept))
             best = lay_yielding(std::exchange(best, false), safe);
     } catch (const Enough&) {
@@ -3471,6 +3511,8 @@ void Saver::lay_finer()
     }
     best_.reset();
 }
+
+bool Saver::sinks(const Lane& l) { return !l.skip && l.sunk && l.spec->top && l.spec->full; }
 
 const Saver::Spec& Saver::full_spec(const Lane& l) { return l.spec->full ? *l.spec->full : *l.spec; }
 
@@ -4733,11 +4775,12 @@ double Saver::guard_room(const Lane& l, double b0, double b1, int dir) const
     double wide = sp.src == Src::Art ? l.t.ink1 : 0;
     for (const G& g : l.t.g)
         wide = std::max(wide, (double)(g.box.x1 - g.box.x0));
-    double most = cut(t0, t1), floor = std::min(wide, outer(t0, t1)), half = in(t0, t1) / 2;
+    double sunk = giant && !ar_.eased && sinks(l) ? l.sunk : 0;
+    double most = cut(t0, t1), floor = std::min(wide, outer(t0, t1)), half = in(t0 + sunk, t1) / 2;
     auto ok = [&](double d) {
         double a = b0 + dir * d, b = b1 + dir * d;
         if (giant)
-            return in(a, b) >= half - 1e-6;
+            return in(a + sunk, b) >= half - 1e-6;
         return cut(a, b) <= most + 1e-6 && (!turned(sp.angle) || outer(a, b) >= floor - 1e-6);
     };
     if (!ok(0))
@@ -5483,7 +5526,7 @@ void Saver::read_marks(Lane& l) const
     const Spec& sp = *l.spec;
     if (sp.top && (l.w[0].drop.n || l.w[1].drop.n))
         return;
-    l.marks = l.hidden = 0;
+    l.marks = l.hidden = l.sunk = 0;
     l.line = (int64_t)l.t.top * kOne;
     if (sp.top && (sp.low || sp.full)) {
         int y = 0;
@@ -5517,7 +5560,8 @@ void Saver::read_marks(Lane& l) const
                 std::nth_element(tops.begin(), mid, tops.end());
                 shown = *mid;
             }
-            l.hidden = std::max(0, shown - l.t.top);
+            l.sunk = std::max(0, shown - l.t.top);
+            l.hidden = std::max(0, shown - (sp.cap ? (int)(cap_top(l) / kOne) : l.t.top));
         }
         if (sp.full && l.marks < y && y < 0)
             l.line = std::max((int64_t)y * kOne, cap_top(l));

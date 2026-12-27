@@ -3,7 +3,7 @@ declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300 [a
 stockfiles=$here/stockfiles.txt
 kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
-ourmods=(exfat.ko funeos-card.ko funeos-uac.ko funeos-ncm.ko)
+ourmods=(exfat.ko funeos-card.ko funeos-uac.ko funeos-ncm.ko funeos-swi.ko)
 wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
 package wifi || wifimods=()
 mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$kpins")

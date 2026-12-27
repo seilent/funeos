@@ -15,6 +15,25 @@ nvp() {
     esac
 }
 
+swi() {
+    local k=$r/lib/modules/funeos-swi.ko m=$r/data/funeos-swi.load s n e
+    s=$(md5sum < "$k")
+    n=$(grep -c -x -F -e "$s" "$m")
+    if [ "${n:-0}" -ge 2 ]; then
+        e="not loaded, two loads in a row did not end"
+    elif ! echo "$s" >> "$m"; then
+        e="not loaded, no mark on /data"
+    else
+        sync
+        "$r/sbin/insmod" "$k" && e=loaded || e="not loaded"
+        rm -f "$m"
+        sync
+        [ "${n:-0}" = 0 ] || e="$e, the load before did not end"
+    fi
+    say "${k##*/} $e"
+    echo "$(cut -d' ' -f1 "$r/proc/uptime") funeos-s12: ${k##*/} $e" >> "$r/tmp/funeos/funeos.log"
+}
+
 unused_pcm() {
     local f a b kb=0
     for f in "$r"/proc/asound/card0/pcm*/sub0/prealloc; do
@@ -38,6 +57,7 @@ wifi_mods() {
 
 start() {
     local n k
+    swi
     n=$(nvp)
     if [ -n "$n" ]; then
         "$r/sbin/insmod" "$r/lib/modules/icx_nvp_emmc.ko" storage_name="$n" || say "icx_nvp_emmc.ko not loaded"

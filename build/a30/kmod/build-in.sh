@@ -181,6 +181,16 @@ ncm() {
     [[ -f $d/funeos-ncm.ko ]] || { echo "kernel: oot/ncm built no funeos-ncm.ko" >&2; exit 1; }
     arm-eabi-strip --strip-debug -o "$o/modules/funeos-ncm.ko" "$d/funeos-ncm.ko"
 }
+swi() {
+    local t=$1 d=$o/oot/swi
+    mkdir -p "$d"
+    cp "$a/swi/Makefile" "$a/swi/funeos-swi.c" "$d/"
+    echo "kernel: make M=oot/swi modules"
+    "${MK[@]}" -C "$t" M="$d" modules 2>&1 | tee "$o/swi.log"
+    ! grep -E 'Section mismatch|warning:' "$o/swi.log" || { echo "kernel: oot/swi warns" >&2; exit 1; }
+    [[ -f $d/funeos-swi.ko ]] || { echo "kernel: oot/swi built no funeos-swi.ko" >&2; exit 1; }
+    arm-eabi-strip --strip-debug -o "$o/modules/funeos-swi.ko" "$d/funeos-swi.ko"
+}
 gadget() {
     local t=$1 p
     rm -rf "${o:?}/gadget"
@@ -196,6 +206,7 @@ case $card in
         "${MK[@]}" -C "$src" M="$d" modules
         uac "$src"
         ncm "$src"
+        swi "$src"
         gadget "$src"
         ;;
     zx300)
@@ -221,6 +232,7 @@ case $card in
         "${MK[@]}" -C "$zs" M="$d" FUNEOS_CARD_ZX300=y modules
         uac "$zs"
         ncm "$zs"
+        swi "$zs"
         gadget "$zs"
         ;;
     *)

@@ -27,6 +27,7 @@ rebuilt wm_key.ko icx_key.tar.gz 477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f0
 load mtk_wmt_detect.ko S10_a30_early
 load mtk_stp_wmt_soc.ko wmt_loader
 load mtk_stp_bt_soc.ko wmt_loader
+load funeos-swi.ko S12_a30_mods
 load icx_nvp_emmc.ko S12_a30_mods
 load wm_key.ko S12_a30_mods
 load cxd3778gf_dnc_core.ko S12_a30_mods

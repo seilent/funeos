@@ -77,7 +77,7 @@ fsck() {
 journal() {
     local l
     [ -f "$r/usr/libexec/funeos-datafw" ] || return 0
-    sh "$r/usr/libexec/funeos-datafw" journal mark < /dev/null 2>&1 | while IFS= read -r l; do
+    { sh "$r/usr/libexec/funeos-datafw" journal mark || echo "journal exit $?"; } < /dev/null 2>&1 | while IFS= read -r l; do
         say "$l"
     done
 }

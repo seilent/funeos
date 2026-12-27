@@ -142,6 +142,9 @@ model() {
             ;;
     esac
     [ "$(cat "$f" 2> /dev/null)" = "$m" ] && return
+    if [ -e "$r/data/funeos.old" ] || [ -e "$r/data/funeos.new" ]; then
+        [ -d "$r/data/funeos" ] || { say "data folder not settled, model not written"; return; }
+    fi
     if mkdir -p "$r/data/funeos" && echo "$m" > "$f.tmp" && sync && mv -f "$f.tmp" "$f" && sync; then
         say "model $m in /data/funeos/model"
     else

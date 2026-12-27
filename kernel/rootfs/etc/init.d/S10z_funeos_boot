@@ -57,7 +57,7 @@ start() {
     if data; then
         migrate
         mount=mounted
-        mkdir -p "$f"
+        [ -e "$f.old" ] || [ -e "$f.new" ] || mkdir -p "$f"
         drop
         zram=$(flag $zram nozram)
         cpufreq=$(flag $cpufreq nocpufreq)

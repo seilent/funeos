@@ -162,7 +162,7 @@ pstore() {
         elif has '^Oops#'; then
             kind=oops
         fi
-        if mkdir -p "$kc" && echo "$seen" > "$kc/seen.tmp" && mv -f "$kc/seen.tmp" "$kc/seen"; then
+        if { [ -d "$kc" ] || mkdir "$kc"; } && echo "$seen" > "$kc/seen.tmp" && mv -f "$kc/seen.tmp" "$kc/seen"; then
             bounded_run 30 say /dev/null : sync || say "$kc/seen not synced"
         else
             say "$kc/seen not written"

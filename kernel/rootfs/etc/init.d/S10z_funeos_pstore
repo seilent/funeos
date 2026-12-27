@@ -47,7 +47,7 @@ put() {
 }
 
 data_ok() {
-    grep -qx -e 'data mounted' -e 'data late' "$ks" 2> /dev/null
+    grep -qx -e 'data mounted' -e 'data late' "$ks" 2> /dev/null && [ -d "$f" ]
 }
 
 is_wdt() {

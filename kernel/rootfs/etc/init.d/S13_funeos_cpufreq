@@ -11,7 +11,8 @@ on() {
 
 start() {
     if on cpufreq; then
-        insmod "$r/module_driver/v1_cpufreq.ko" > /dev/null 2>&1 || :
+        insmod "$r/module_driver/v1_cpufreq.ko" > /dev/null 2>&1 ||
+            echo "funeos-cpufreq: v1_cpufreq.ko not loaded" > "$r/dev/kmsg"
     fi
 }
 

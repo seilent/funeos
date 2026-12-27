@@ -1,0 +1,22 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] mips: x1600: leave the clock change enable bit clear after
+ suspend
+
+The resume code sets CPCCR bit 22 to bring the CPU divider back and left
+it set. The bus clock driver writes the CPU and the L2 divider one after
+the other and sets the bit only when both are in place, so after a
+suspend each write could take effect by itself. Clear the bit once the
+change is done, as the driver does.
+---
+--- a/arch/mips/xburst/soc-x1600/pm.c
++++ b/arch/mips/xburst/soc-x1600/pm.c
+@@ -363,6 +363,9 @@
+ 		cpm_outl(val, CPM_CPCCR);
+ 
+ 		while (cpm_inl(CPM_CPCSR) & 1);
++
++		val &= ~(1 << 22);
++		cpm_outl(val, CPM_CPCCR);
+ 	}
+ 
+ #ifdef PM_TEST

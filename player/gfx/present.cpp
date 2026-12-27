@@ -86,18 +86,26 @@ void turn_tiles(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back,
 #ifdef FD_FB_ROTATED
 namespace {
 
-bool page_cached()
+void copy_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m)
+{
+    uint32_t* d = fb.mem_row(0) + (kMemH - m.y1);
+    for (int y = m.x0; y < m.x1; y++)
+        copy_px(d + (size_t)y * kMemH, back.row(y) + (kMemH - m.y1), m.y1 - m.y0);
+}
+
+int driver_param(const char* name)
 {
     std::string p = board::kernel().flip_marker;
     size_t at = p.rfind('/');
     if (at == std::string::npos)
-        return false;
-    FILE* f = fopen((p.substr(0, at + 1) + "cached").c_str(), "re");
+        return 0;
+    FILE* f = fopen((p.substr(0, at + 1) + name).c_str(), "re");
     int v = 0;
-    bool on = f && fscanf(f, "%d", &v) == 1 && v == 1;
+    if (!f || fscanf(f, "%d", &v) != 1)
+        v = 0;
     if (f)
         fclose(f);
-    return on;
+    return v;
 }
 
 constexpr int64_t kTeDMax = 8700000;
@@ -244,7 +252,8 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
     len_ = fix.smem_len;
     map_ = map;
     if (own_) {
-        cached_ = page_cached();
+        cached_ = driver_param("cached") == 1;
+        rows_ = (driver_param("scan") & 0xff) != 0;
         map_ = mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
         if (map_ == MAP_FAILED) {
             map_ = nullptr;
@@ -252,7 +261,9 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
             return false;
         }
         if (cached_)
-            fprintf(stderr, "funeos: fb mapped cached, turned in tiles\n");
+            fprintf(stderr, "funeos: fb mapped cached%s\n", rows_ ? "" : ", turned in tiles");
+        if (rows_)
+            fprintf(stderr, "funeos: fb page in rows, not turned\n");
     }
     size_t page = (size_t)var_.yres * fix.line_length;
     const char* marker = board::kernel().flip_marker;
@@ -362,7 +373,9 @@ void RotPresenter::copy_tiles(PanelTiles& t, Rect m, bool solid)
     constexpr int s = PanelTiles::kSide;
     uint64_t in = tile_cols(m);
     auto turn = [&](Rect r) {
-        if (cached_)
+        if (rows_)
+            copy_rows(fb_, back_, r);
+        else if (cached_)
             turn_tiles(fb_, back_, r);
         else
             turn_rows(fb_, back_, r, band_.data());

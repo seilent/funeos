@@ -2602,6 +2602,11 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.u32(r::durationMs, row.dur_ms);
         if (row.has_spot)
             w.u32(r::spotMs, row.spot_ms);
+        if (keyed && !web && view == vw::albumTracks && row.track != kNone) {
+            const LibTrack& tr = lib.snap->track(row.track);
+            if (tr.track_no && !lib.snap->book_album(tr.album))
+                w.u16(r::trackNo, tr.track_no);
+        }
         if (web && row.track != kNone) {
             const LibTrack& tr = lib.snap->track(row.track);
             w.u8(r::codec, tr.codec);

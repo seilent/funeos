@@ -37,6 +37,7 @@ struct Role {
             s.ink_cap = px(ink_cap);
             s.ink_x64 = (to_px(ink_x) + 512) >> 10;
             s.ink_room = px(tok::canvasW);
+            s.ink_low = px(tok::pivotTop) - px(ink_cap);
         }
 #ifndef FD_ALSA
         s.name = name;
@@ -51,6 +52,7 @@ struct Role {
             s.ink_cap = std_px(ink_cap);
             s.ink_x64 = std64(ink_x);
             s.ink_room = std_px(tok::canvasW);
+            s.ink_low = std_px(tok::pivotTop) - std_px(ink_cap);
         }
 #ifndef FD_ALSA
         s.name = name;

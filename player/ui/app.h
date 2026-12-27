@@ -7346,7 +7346,7 @@ private:
             std::string text;
             TextStyle st;
             WordPath path;
-            fx s = kOne, x = 0, y = 0, a = 0;
+            fx s = kOne, x = 0, y = 0, a = 0, rest = kOne;
         } fade[2];
         int64_t fade_at = 0;
         bool fade_live = false, leave_lit = false;

@@ -8371,6 +8371,11 @@ void App::home_item_done(int64_t now, const char* by)
     menu_stale_ = staled(by);
 }
 
+static int opening_of(PageId id)
+{
+    return id == PageId::Settings ? (int)App::kOpenSettings : id == PageId::Hub ? (int)App::kOpenMusic : -1;
+}
+
 void App::select(int64_t now)
 {
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
@@ -8380,6 +8385,7 @@ void App::select(int64_t now)
         log_event("funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
+    opening(opening_of(id));
     if (!press_take(id, focus_)) {
         int64_t at = prof::mono_ns();
         item_open(id, now);
@@ -40265,6 +40271,8 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(jump_wake());
+    if (openings_pending_ && openings_quiet())
+        take(std::max(now_ + 16, openings_at()));
     if constexpr (board::kHomeWordsRest)
         if (!style_on() && forms_.word_morph && !off_ && !saver_shown() && !lock_shown_ &&
             press_from_ == PressFrom::None && !move_.live()) {
@@ -42757,10 +42765,79 @@ void App::mem_regions(std::vector<MemRegion>& out) const
             search_regions(*x, out);
 }
 
+void App::opening(int k)
+{
+    if (k < 0 || !opening_begin_ || (openings_seen_ >> k & 1))
+        return;
+    openings_seen_ |= (uint8_t)(1u << k);
+    openings_on_ |= (uint8_t)(1u << k);
+    openings_kept_ &= (uint8_t)~(1u << k);
+    opening_begin_(k);
+}
+
+void App::openings_watch(bool rest)
+{
+    int k = over_ == Over::PullDown                       ? (int)kOpenPull
+            : phase_ == Phase::Page && !stack_.empty() ? opening_of(top())
+                                                       : -1;
+    if (k >= 0) {
+        openings_seen_ |= (uint8_t)(1u << k);
+        openings_shown_ |= (uint8_t)(openings_on_ & (1u << k));
+    }
+    for (int i = 0; openings_kept_ && i < kOpenings; i++)
+        if ((openings_kept_ >> i & 1) && (k >= 0 || (phase_ != Phase::Home && phase_ != Phase::HomeEnter))) {
+            opening_end_(i, false);
+            openings_kept_ &= (uint8_t)~(1u << i);
+            openings_seen_ |= (uint8_t)(1u << i);
+        }
+    for (int i = 0; rest && i < kOpenings; i++)
+        if (openings_on_ >> i & 1) {
+            bool opened = openings_shown_ >> i & 1;
+            if (opened)
+                opening_end_(i, true);
+            openings_on_ &= (uint8_t)~(1u << i);
+            openings_shown_ &= (uint8_t)~(1u << i);
+            if (!opened) {
+                openings_seen_ &= (uint8_t)~(1u << i);
+                openings_kept_ |= (uint8_t)(1u << i);
+            }
+        }
+}
+
+bool App::openings_quiet() const
+{
+    return !style_on() && phase_ == Phase::Home && !off_ && !saver_shown() && !lock_shown_ && over_ == Over::None &&
+           press_from_ == PressFrom::None && !touch_down_ && !move_.live() && !pan_moving_ && hub_.library() &&
+           (!all_up_ || all_up_()) && !animating(false);
+}
+
+int64_t App::openings_at() const
+{
+    return std::max({last_input_, openings_song_at_, openings_quiet_at_ < 0 ? now_ : openings_quiet_at_}) +
+           kOpeningsStillMs;
+}
+
+bool App::openings_still(int64_t now)
+{
+    uint32_t t = player_ ? player_->track() : kNone;
+    if (t != openings_track_) {
+        openings_track_ = t;
+        openings_song_at_ = now;
+    }
+    if (!openings_quiet()) {
+        openings_quiet_at_ = -1;
+        return false;
+    }
+    if (openings_quiet_at_ < 0)
+        openings_quiet_at_ = now;
+    return now >= openings_at();
+}
+
 void App::open_pulldown(int64_t now)
 {
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
+    opening(kOpenPull);
     now_ = now;
     over_stand(now);
     const char* owed = animating_term(false);
@@ -42817,6 +42894,8 @@ bool App::pull_event(const Event& e, int64_t now)
         pd_at_ = e.ms;
         if (pd_arm_ && over_ == Over::None && toast_.hit(now, e.x, e.y))
             toast_.down(now);
+        if (pd_arm_ && over_ == Over::None)
+            opening(kOpenPull);
         if (pd_arm_ && over_ == Over::None)
             press_event(e);
         if (pd_arm_ && over_ == Over::None)
@@ -52619,6 +52698,7 @@ void App::move_prepare(int item, int row, int64_t now)
         if (!item_page(item, to))
             return;
         press_from_ = PressFrom::Home;
+        opening(opening_of(to));
         if (!board::kWordResident || (backend_.gpu_on() && !backend_.cpu_run())) {
             if (forms_.word_morph)
                 home_press_words(item, to, now);
@@ -52874,6 +52954,8 @@ void App::pull_prepare(int item, int64_t now)
         return;
     press_from_ = PressFrom::Pull;
     press_item_ = item;
+    if (to == PageId::Settings)
+        opening(kOpenSettings);
     if constexpr (Backend::kWarm)
         if (!in_stack(to)) {
             if (to == PageId::Bt)
@@ -54158,6 +54240,8 @@ void App::move_start(MoveKind k, int64_t now)
 #endif
     if (move_.live())
         move_stop(true);
+    if (!np_move(k) && !mv_.to_home && (mv_.from_home || mv_.to == PageId::Settings))
+        opening(opening_of(mv_.to));
     if (!np_move(k))
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
     if (mv_.to_home && !np_move(k)) {

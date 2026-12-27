@@ -21928,6 +21928,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     MemRes memres;
     memres.set_on(log_info_on() && FD_DEV_FLAG(dev_dir, "memres"));
     EnterPages enter_pages(paths().data + "/enter.pages");
+    FirstPages first_pages(paths().data + "/first.pages");
+    unsigned first_pages_beats = 0;
+    app.set_openings([&first_pages](int k) { first_pages.begin(k); },
+                     [&first_pages](int k, bool opened) { first_pages.end(k, opened); });
+    static_assert((int)App::kOpenPull == FirstPages::Pull && (int)App::kOpenSettings == FirstPages::Settings &&
+                  (int)App::kOpenMusic == FirstPages::Music && (int)App::kOpenings == FirstPages::kKinds);
     if constexpr (board::kStyleUi)
         app.set_key_down([&in](bool on) { in.want_key_down(on); });
     app.set_input_waiting([&in] {
@@ -23446,6 +23452,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                             app.covers_fit(gate.avail_kb(), gate.floor_kb() - board::kMemFloorKb + board::kTilesFreeKb);
                     if (mem_step == GateStep::Low)
                         app.memory_low(gate.avail_kb());
+                    if (first_pages.holds()) {
+                        long kb = board::kMemFloorKb > 0       ? gate.avail_kb()
+                                  : ++first_pages_beats % 3 == 0 ? mem::available_kb("/proc/meminfo")
+                                                                 : -1;
+                        if (kb >= 0 && kb < board::kAheadFloorKb + FirstPages::kRoomKb)
+                            first_pages.give_back();
+                    }
                     if (mem_step == GateStep::Exit) {
                         gate_exit = true;
                         running = false;
@@ -24478,6 +24491,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (app.enter_waiting())
             enter_pages.begin();
         app.set_enter_reading(enter_pages.reading());
+        first_pages.still(app.openings_still(now_ns() / 1000000));
+        app.set_openings_pending(first_pages.pending());
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold());
@@ -24810,6 +24825,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (enter_pages.recording() && !app.home_enter_on() && app.probe_rest() && in.all_up())
             enter_pages.end();
+        app.openings_watch(app.probe_rest() && in.all_up());
         bool frame_wait = false;
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;

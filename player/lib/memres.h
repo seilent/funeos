@@ -1,10 +1,16 @@
 #pragma once
+#include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace fd {
@@ -76,6 +82,8 @@ public:
     bool reading() const { return reading_.load(std::memory_order_acquire); }
 
 private:
+    friend class FirstPages;
+    using Offs = std::map<std::string, std::vector<uint64_t>>;
     struct Map {
         uintptr_t a, b;
         uint64_t off, ino;
@@ -89,6 +97,8 @@ private:
     };
     static std::vector<Map> maps();
     static std::string exe_key();
+    static Offs fresh(const std::vector<Map>& from, size_t& opened, size_t& dropped);
+    static size_t run_text(Offs& offs, const std::string& lead, std::string& out, size_t& runs);
     static void fill(std::vector<Fill> list);
 
     std::string file_, key_;
@@ -96,6 +106,70 @@ private:
     double start_ms_ = 0;
     bool begun_ = false, recording_ = false;
     std::atomic<bool> reading_{false};
+    std::thread th_;
+};
+
+class FirstPages {
+public:
+    enum Kind { Pull, Settings, Music, kKinds };
+    static constexpr long kRoomKb = 3072;
+    explicit FirstPages(std::string file) : file_(std::move(file)) {}
+    FirstPages(const FirstPages&) = delete;
+    FirstPages& operator=(const FirstPages&) = delete;
+    ~FirstPages();
+    void still(bool on);
+    bool pending() const { return !started_ || (!still_.load() && (left_.load() || records_.load())); }
+    void begin(int k);
+    void end(int k, bool opened);
+    void give_back();
+    bool holds() const { return holds_.load(); }
+
+private:
+    using Maps = std::vector<EnterPages::Map>;
+    struct Snap {
+        Maps maps;
+        int64_t at_us;
+    };
+    struct Part {
+        EnterPages::Offs offs;
+        int tries = 0;
+        bool again = true;
+    };
+    struct Done {
+        int kind;
+        long reads;
+        bool opened, full;
+        std::shared_ptr<const Snap> from;
+    };
+    static constexpr int kTries = 5, kSnapMs = 15000, kSnapOldMs = 20000;
+    static constexpr size_t kStepPages = 8, kMostPages = 1536, kMostHeld = 768, kFewPages = 8;
+    static constexpr uint64_t kHoldBytes = 128ull << 20;
+    static const char* name(int k);
+    void load();
+    void save();
+    std::vector<EnterPages::Fill> list(size_t& listed) const;
+    void work();
+    bool ahead();
+    size_t hold(const Maps& in, const EnterPages::Fill& f, int& why);
+    void let_go();
+    bool owed() const { return back_.load() && !held_.empty(); }
+    void watch();
+    void snap();
+    void finish(Done d);
+    bool wait();
+
+    std::string file_, key_;
+    std::array<Part, kKinds> parts_;
+    std::array<std::shared_ptr<const Snap>, kKinds> from_;
+    std::shared_ptr<const Snap> snap_;
+    std::array<long, kKinds> reads_{};
+    std::array<bool, kKinds> want_{};
+    std::vector<std::pair<void*, size_t>> held_;
+    std::atomic<bool> left_{true}, still_{false}, records_{false}, back_{false}, holds_{false};
+    bool started_ = false, stop_ = false, stilled_ = false, slept_ = false;
+    std::vector<Done> done_;
+    std::mutex mu_;
+    std::condition_variable cv_;
     std::thread th_;
 };
 

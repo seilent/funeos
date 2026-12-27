@@ -2112,6 +2112,15 @@ public:
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
     bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on && !run_on(); }
     void set_enter_reading(bool on) { enter_reading_ = on; }
+    enum Opening { kOpenPull, kOpenSettings, kOpenMusic, kOpenings };
+    void set_openings(std::function<void(int)> begin, std::function<void(int, bool)> end)
+    {
+        opening_begin_ = std::move(begin);
+        opening_end_ = std::move(end);
+    }
+    void openings_watch(bool rest);
+    bool openings_still(int64_t now);
+    void set_openings_pending(bool on) { openings_pending_ = on; }
     bool take_sliced()
     {
         bool s = sliced_;
@@ -6887,6 +6896,16 @@ private:
         int ticks = 0;
     } enter_wait_;
     bool enter_reading_ = false;
+    void opening(int k);
+    bool openings_quiet() const;
+    int64_t openings_at() const;
+    static constexpr int64_t kOpeningsStillMs = 3000;
+    std::function<void(int)> opening_begin_;
+    std::function<void(int, bool)> opening_end_;
+    uint8_t openings_seen_ = 0, openings_on_ = 0, openings_shown_ = 0, openings_kept_ = 0;
+    bool openings_pending_ = false;
+    uint32_t openings_track_ = kNone;
+    int64_t openings_song_at_ = 0, openings_quiet_at_ = -1;
     bool pan_held_ = false;
     int64_t pan_held_at_ = -1;
     int64_t pan_menu_at_ = -1;

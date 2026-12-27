@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <chrono>
 #include <climits>
 #include <cstdio>
 #include <cstring>
@@ -11,12 +12,16 @@
 #include <link.h>
 #include <map>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/sysinfo.h>
 #include <sys/utsname.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/plat.h"
 #include "../core/prof.h"
 #include "index.h"
@@ -531,19 +536,13 @@ void EnterPages::fill(std::vector<Fill> list)
     }
 }
 
-void EnterPages::end()
+EnterPages::Offs EnterPages::fresh(const std::vector<Map>& from, size_t& opened, size_t& dropped)
 {
-    if (!recording_)
-        return;
-    recording_ = false;
-    int64_t t0 = mono_us();
     const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
-    std::vector<Map> now = maps();
-    std::map<std::string, std::vector<uint64_t>> offs;
-    size_t opened = 0, dropped = 0;
-    for (const Map& m : now) {
+    Offs offs;
+    for (const Map& m : maps()) {
         const Map* was = nullptr;
-        for (const Map& w : start_)
+        for (const Map& w : from)
             if (w.a == m.a && w.b == m.b && w.ino == m.ino && w.off == m.off) {
                 was = &w;
                 break;
@@ -558,23 +557,41 @@ void EnterPages::end()
         }
         opened += !was;
     }
-    std::vector<Map>().swap(start_);
-    std::string out = "enterpages 1 " + key_ + "\n";
-    size_t pages = 0, runs = 0;
+    return offs;
+}
+
+size_t EnterPages::run_text(Offs& offs, const std::string& lead, std::string& out, size_t& runs)
+{
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    size_t pages = 0;
     for (auto& [path, v] : offs) {
         std::sort(v.begin(), v.end());
         v.erase(std::unique(v.begin(), v.end()), v.end());
         std::vector<MemRes::Run> rs;
         for (uint64_t o : v)
-            MemRes::run_add(rs, o, (size_t)page);
+            MemRes::run_add(rs, o, page);
         for (const MemRes::Run& r : rs) {
             char b[48];
             snprintf(b, sizeof b, "%llx %zu ", (unsigned long long)r.off, r.pages);
-            out += b + path + "\n";
+            out += lead + b + path + "\n";
         }
         pages += v.size();
         runs += rs.size();
     }
+    return pages;
+}
+
+void EnterPages::end()
+{
+    if (!recording_)
+        return;
+    recording_ = false;
+    int64_t t0 = mono_us();
+    size_t opened = 0, dropped = 0, runs = 0;
+    Offs offs = fresh(start_, opened, dropped);
+    std::vector<Map>().swap(start_);
+    std::string out = "enterpages 1 " + key_ + "\n";
+    size_t pages = run_text(offs, "", out, runs);
     if (!write_atomic(file_, out.data(), out.size(), "", board::kDataMode)) {
         fprintf(stderr, "funeos: enter pages: %s: %s\n", file_.c_str(), strerror(errno));
         return;
@@ -584,6 +601,372 @@ void EnterPages::end()
                  "%zu pages not kept, at %lld ms, cost %.2f and %.2f ms\n",
                  pages, runs, offs.size(), opened, dropped, (long long)(mono_us() / 1000), start_ms_,
                  (double)(mono_us() - t0) / 1000.0);
+}
+
+const char* FirstPages::name(int k)
+{
+    static const char* const n[] = {"pull", "settings", "music"};
+    static_assert(sizeof n / sizeof n[0] == kKinds);
+    return n[k];
+}
+
+FirstPages::~FirstPages()
+{
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        stop_ = true;
+    }
+    cv_.notify_all();
+    if (th_.joinable())
+        th_.join();
+}
+
+void FirstPages::load()
+{
+    key_ = EnterPages::exe_key();
+    if (key_.empty()) {
+        fprintf(stderr, "funeos: first pages: /proc/self/exe: %s\n", strerror(errno));
+        return;
+    }
+    int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0) {
+        if (errno != ENOENT)
+            fprintf(stderr, "funeos: first pages: %s: %s\n", file_.c_str(), strerror(errno));
+        return;
+    }
+    ::close(fd);
+    std::string s = read_proc(file_.c_str()), head = "firstpages 1 " + key_ + "\n";
+    if (s.compare(0, head.size(), head) != 0)
+        return;
+    const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+    std::array<Part, kKinds> got;
+    size_t all = 0;
+    for (size_t p = head.size(); p < s.size();) {
+        size_t e = s.find('\n', p);
+        if (e == std::string::npos)
+            e = s.size();
+        std::string l = s.substr(p, e - p);
+        p = e + 1;
+        int k = -1, tries = 0, again = 0, at = 0;
+        unsigned long long off = 0;
+        size_t n = 0;
+        if (sscanf(l.c_str(), "part %d %d %d", &k, &tries, &again) == 3 && k >= 0 && k < kKinds) {
+            got[(size_t)k].tries = tries;
+            got[(size_t)k].again = again;
+            continue;
+        }
+        if (sscanf(l.c_str(), "%d %llx %zu %n", &k, &off, &n, &at) < 3 || k < 0 || k >= kKinds || at <= 0 || !n ||
+            (size_t)at >= l.size() || n > 4 * kMostPages - all) {
+            fprintf(stderr, "funeos: first pages: %s: a bad line, recorded again\n", file_.c_str());
+            return;
+        }
+        all += n;
+        std::vector<uint64_t>& v = got[(size_t)k].offs[l.substr((size_t)at)];
+        for (size_t i = 0; i < n; i++)
+            v.push_back(off + i * page);
+    }
+    parts_ = std::move(got);
+}
+
+void FirstPages::save()
+{
+    std::string out = "firstpages 1 " + key_ + "\n";
+    size_t runs = 0;
+    for (int k = 0; k < kKinds; k++) {
+        Part& p = parts_[(size_t)k];
+        char b[48];
+        snprintf(b, sizeof b, "part %d %d %d\n", k, p.tries, (int)p.again);
+        out += b;
+        snprintf(b, sizeof b, "%d ", k);
+        EnterPages::run_text(p.offs, b, out, runs);
+    }
+    if (!write_atomic(file_, out.data(), out.size(), "", board::kDataMode))
+        fprintf(stderr, "funeos: first pages: %s: %s\n", file_.c_str(), strerror(errno));
+}
+
+void FirstPages::still(bool on)
+{
+    if (on && !started_) {
+        started_ = true;
+        th_ = std::thread([this] { work(); });
+        plat::name_thread(th_.native_handle(), "fd-firstpg");
+    }
+    if (on == still_.load())
+        return;
+    if (!on) {
+        still_.store(false);
+        return;
+    }
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        still_.store(true);
+        stilled_ = true;
+    }
+    cv_.notify_all();
+}
+
+std::vector<EnterPages::Fill> FirstPages::list(size_t& listed) const
+{
+    EnterPages::Offs all;
+    for (const Part& p : parts_)
+        for (const auto& [path, v] : p.offs)
+            all[path].insert(all[path].end(), v.begin(), v.end());
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    std::vector<EnterPages::Fill> out;
+    listed = 0;
+    for (auto& [path, v] : all) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        for (uint64_t o : v) {
+            if (listed++ >= kMostPages)
+                continue;
+            if (!out.empty() && out.back().path == path && out.back().pages < kStepPages &&
+                out.back().off + out.back().pages * page == o)
+                out.back().pages++;
+            else
+                out.push_back({path, o, 1});
+        }
+    }
+    return out;
+}
+
+bool FirstPages::wait()
+{
+    for (;;) {
+        std::vector<Done> got;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            slept_ = slept_ || !still_.load();
+            cv_.wait(lk, [&] { return stop_ || !done_.empty() || owed() || still_.load(); });
+            if (stop_)
+                return false;
+            got.swap(done_);
+        }
+        if (owed())
+            let_go();
+        for (Done& d : got)
+            finish(std::move(d));
+        if (still_.load())
+            return true;
+    }
+}
+
+void FirstPages::work()
+{
+    setpriority(PRIO_PROCESS, 0, 19);
+    load();
+    bool any = false;
+    for (size_t k = 0; !key_.empty() && k < kKinds; k++)
+        any = (want_[k] = parts_[k].again) || any;
+    records_.store(any);
+    if (ahead())
+        watch();
+}
+
+size_t FirstPages::hold(const Maps& in, const EnterPages::Fill& f, int& why)
+{
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    uint64_t off = f.off;
+    const uint64_t end = f.off + f.pages * page;
+    size_t got = 0;
+    while (off < end) {
+        auto m = std::find_if(in.begin(), in.end(), [&](const EnterPages::Map& x) {
+            return x.path == f.path && off >= x.off && off < x.off + (x.b - x.a);
+        });
+        if (m == in.end())
+            break;
+        void* at = (void*)(m->a + (uintptr_t)(off - m->off));
+        const size_t size = (size_t)std::min<uint64_t>(end - off, m->off + (m->b - m->a) - off);
+        if (mlock(at, size) != 0) {
+            why = errno;
+            munlock(at, size);
+            break;
+        }
+        held_.push_back({at, size});
+        got += size / page;
+        off += size;
+    }
+    return got;
+}
+
+void FirstPages::let_go()
+{
+    size_t bytes = 0;
+    for (const auto& [at, size] : held_)
+        bytes += munlock(at, size) == 0 ? size : 0;
+    std::vector<std::pair<void*, size_t>>().swap(held_);
+    holds_.store(false);
+    std::shared_ptr<const Snap> old;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        snap_.swap(old);
+    }
+    log_event("funeos: first pages: memory low, %zu kB no longer held\n", bytes >> 10);
+}
+
+void FirstPages::give_back()
+{
+    if (back_.exchange(true))
+        return;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+    }
+    cv_.notify_all();
+}
+
+void FirstPages::snap()
+{
+    std::shared_ptr<const Snap> m = std::make_shared<const Snap>(Snap{EnterPages::maps(), mono_us()});
+    std::lock_guard<std::mutex> lk(mu_);
+    snap_.swap(m);
+}
+
+void FirstPages::watch()
+{
+    for (;;) {
+        std::vector<Done> got;
+        bool due = false;
+        {
+            std::unique_lock<std::mutex> lk(mu_);
+            if (records_.load() && still_.load())
+                due = !cv_.wait_for(lk, std::chrono::milliseconds(kSnapMs),
+                                    [&] { return stop_ || !done_.empty() || stilled_ || owed(); }) ||
+                      stilled_;
+            else
+                cv_.wait(lk, [&] { return stop_ || !done_.empty() || owed() || stilled_; });
+            if (stop_)
+                return;
+            due = due || stilled_;
+            stilled_ = false;
+            got.swap(done_);
+        }
+        if (owed())
+            let_go();
+        for (Done& d : got)
+            finish(std::move(d));
+        if (due && records_.load() && still_.load())
+            snap();
+    }
+}
+
+bool FirstPages::ahead()
+{
+    size_t listed = 0, pages = 0, misses = 0, held = 0;
+    std::vector<EnterPages::Fill> steps = list(listed);
+    struct sysinfo si = {};
+    const bool small = !steps.empty() && sysinfo(&si) == 0 && (uint64_t)si.totalram * si.mem_unit < kHoldBytes;
+    Maps in;
+    int why = 0;
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    std::vector<char> buf(kStepPages * page);
+    std::string at;
+    int fd = -1;
+    int64_t t0 = mono_us();
+    for (const EnterPages::Fill& f : steps) {
+        if (!wait()) {
+            if (fd >= 0)
+                ::close(fd);
+            return false;
+        }
+        if (f.path != at) {
+            if (fd >= 0)
+                ::close(fd);
+            at = f.path;
+            fd = ::open(at.c_str(), O_RDONLY | O_CLOEXEC);
+        }
+        ssize_t r = -1;
+        while (fd >= 0 && (r = pread(fd, buf.data(), f.pages * page, (off_t)f.off)) < 0 && errno == EINTR) {
+        }
+        if (r > 0)
+            pages += ((size_t)r + page - 1) / page;
+        else
+            misses++;
+        if (r <= 0 || !small || back_.load() || held + f.pages > kMostHeld)
+            continue;
+        if (in.empty() || std::exchange(slept_, false))
+            in = EnterPages::maps();
+        held += hold(in, f, why);
+        holds_.store(held > 0);
+    }
+    if (fd >= 0)
+        ::close(fd);
+    left_.store(false, std::memory_order_release);
+    if (misses)
+        fprintf(stderr, "funeos: first pages: %zu of %zu steps unread\n", misses, steps.size());
+    if (why)
+        fprintf(stderr, "funeos: first pages: mlock: %s, %zu of %zu pages held\n", strerror(why), held, listed);
+    if (log_info_on() && !steps.empty())
+        log_info("funeos: first pages read ahead %zu of %zu pages, %zu held, in %zu steps in %.2f ms, cpu %.2f ms\n",
+                 pages, listed, held, steps.size(), (double)(mono_us() - t0) / 1000.0, (double)prof::use_now().cpu / 1e6);
+    return true;
+}
+
+void FirstPages::begin(int k)
+{
+    std::shared_ptr<const Snap>& from = from_[(size_t)k];
+    if (!from) {
+        std::lock_guard<std::mutex> lk(mu_);
+        from = snap_;
+    }
+    if (from && mono_us() - from->at_us > kSnapOldMs * 1000LL)
+        from.reset();
+    reads_[(size_t)k] = prof::use_now().majflt;
+}
+
+void FirstPages::end(int k, bool opened)
+{
+    std::shared_ptr<const Snap> from = std::exchange(from_[(size_t)k], nullptr);
+    if (!opened)
+        from.reset();
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        done_.push_back({k, prof::use_now().majflt - reads_[(size_t)k], opened, !left_.load(), std::move(from)});
+    }
+    cv_.notify_all();
+}
+
+void FirstPages::finish(Done d)
+{
+    Part& p = parts_[(size_t)d.kind];
+    size_t files = 0, maps = 0, lost = 0;
+    const char* what = d.full ? "read ahead before" : "before the read ahead";
+    if (d.from && want_[(size_t)d.kind]) {
+        EnterPages::Offs all = p.offs;
+        size_t was = 0, now = 0;
+        for (const auto& [path, v] : p.offs)
+            was += v.size();
+        for (auto& [path, v] : EnterPages::fresh(d.from->maps, maps, lost)) {
+            if (path.compare(path.rfind('/') + 1, std::string::npos, kLibFile) == 0)
+                continue;
+            files += v.size();
+            std::vector<uint64_t>& to = all[path];
+            to.insert(to.end(), v.begin(), v.end());
+        }
+        for (auto& [path, v] : all) {
+            std::sort(v.begin(), v.end());
+            v.erase(std::unique(v.begin(), v.end()), v.end());
+            now += v.size();
+        }
+        what = "recorded";
+        if (now > kMostPages)
+            what = "too many pages, not kept";
+        else
+            p.offs = std::move(all);
+        p.tries++;
+        p.again = p.tries < kTries && (now > kMostPages || now > was + kFewPages || lost > kFewPages);
+        save();
+    }
+    want_[(size_t)d.kind] = false;
+    records_.store(std::find(want_.begin(), want_.end(), true) != want_.end());
+    std::shared_ptr<const Snap> old;
+    if (!records_.load()) {
+        std::lock_guard<std::mutex> lk(mu_);
+        snap_.swap(old);
+    }
+    if (log_info_on() && d.opened)
+        log_info("funeos: first pages %s: %ld storage reads in the ui thread, %s, %zu file pages new, %zu pages of %zu "
+                 "maps not kept\n",
+                 name(d.kind), d.reads, what, files, lost, maps);
 }
 
 }

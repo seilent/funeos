@@ -273,11 +273,32 @@ struct Stream {
     }
 };
 
+void lin_axis(int src, int dst, int i, int& a, int& b, int& f)
+{
+    int64_t pos = ((int64_t)(2 * i + 1) * src * 256) / (2 * dst) - 128;
+    pos = std::clamp<int64_t>(pos, 0, (int64_t)(src - 1) * 256);
+    a = (int)(pos >> 8);
+    b = std::min(a + 1, src - 1);
+    f = (int)(pos & 255);
+}
+
+inline uint32_t mix4(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int wx, int wy)
+{
+    uint32_t v = 0;
+    for (int s = 16; s >= 0; s -= 8) {
+        int top = (int)(a >> s & 0xFF) * (256 - wx) + (int)(b >> s & 0xFF) * wx;
+        int bot = (int)(c >> s & 0xFF) * (256 - wx) + (int)(d >> s & 0xFF) * wx;
+        v |= (uint32_t)((top * (256 - wy) + bot * wy + 32768) >> 16) << s;
+    }
+    return v;
+}
+
 struct Accum {
     int S = 0, m = 0, x0 = 0, y0 = 0;
     uint32_t* sum = nullptr;
     uint16_t* cx = nullptr;
     uint32_t* small = nullptr;
+    int* xs = nullptr;
 
     bool init(Arena& a, int w, int h, int target)
     {
@@ -287,7 +308,10 @@ struct Accum {
         y0 = (h - m) / 2;
         if (m < S) {
             small = (uint32_t*)a.alloc((size_t)m * m * 4);
-            return small != nullptr;
+            xs = (int*)a.alloc((size_t)S * 3 * sizeof(int));
+            for (int x = 0; x < S && xs; x++)
+                lin_axis(m, S, x, xs[x * 3], xs[x * 3 + 1], xs[x * 3 + 2]);
+            return small && xs;
         }
         sum = (uint32_t*)a.alloc((size_t)S * S * 3 * 4);
         cx = (uint16_t*)a.alloc((size_t)S * 2);
@@ -330,9 +354,15 @@ struct Accum {
         if (small && !out)
             return nullptr;
         if (small) {
-            for (int y = 0; y < S; y++)
-                for (int x = 0; x < S; x++)
-                    out[(size_t)y * S + x] = small[(size_t)(y * m / S) * m + x * m / S] & 0xFFFFFF;
+            for (int y = 0; y < S; y++) {
+                int up, low, wy;
+                lin_axis(m, S, y, up, low, wy);
+                const uint32_t *p = small + (size_t)up * m, *q = small + (size_t)low * m;
+                for (int x = 0; x < S; x++) {
+                    const int* i = xs + x * 3;
+                    out[(size_t)y * S + x] = mix4(p[i[0]], p[i[1]], q[i[0]], q[i[1]], i[2], wy);
+                }
+            }
             return out;
         }
         out = sum;
@@ -1012,15 +1042,6 @@ void put_backdrop(void* p, int y, const JSAMPLE* rgb)
         b.mem[b.index(x, y)] = (uint32_t)rgb[x * 3] << 16 | (uint32_t)rgb[x * 3 + 1] << 8 | rgb[x * 3 + 2];
 }
 
-void lin_axis(int src, int dst, int i, int& a, int& b, int& f)
-{
-    int64_t pos = ((int64_t)(2 * i + 1) * src * 256) / (2 * dst) - 128;
-    pos = std::clamp<int64_t>(pos, 0, (int64_t)(src - 1) * 256);
-    a = (int)(pos >> 8);
-    b = std::min(a + 1, src - 1);
-    f = (int)(pos & 255);
-}
-
 template <class S> bool bilinear(Arena& ar, const S& src, int sw, int sh, int W, int H, PixSink& out)
 {
     JSAMPLE* line = (JSAMPLE*)ar.alloc((size_t)W * 3);
@@ -1034,13 +1055,9 @@ template <class S> bool bilinear(Arena& ar, const S& src, int sw, int sh, int W,
         lin_axis(sh, H, y, y0, y1, wy);
         for (int x = 0; x < W; x++) {
             int x0 = xs[x * 3], x1 = xs[x * 3 + 1], wx = xs[x * 3 + 2];
-            uint32_t a = src(x0, y0), b = src(x1, y0), c = src(x0, y1), d = src(x1, y1);
-            for (int k = 0; k < 3; k++) {
-                int s = 16 - 8 * k;
-                int top = (int)(a >> s & 0xFF) * (256 - wx) + (int)(b >> s & 0xFF) * wx;
-                int bot = (int)(c >> s & 0xFF) * (256 - wx) + (int)(d >> s & 0xFF) * wx;
-                line[x * 3 + k] = (JSAMPLE)((top * (256 - wy) + bot * wy + 32768) >> 16);
-            }
+            uint32_t v = mix4(src(x0, y0), src(x1, y0), src(x0, y1), src(x1, y1), wx, wy);
+            for (int k = 0; k < 3; k++)
+                line[x * 3 + k] = (JSAMPLE)(v >> (16 - 8 * k));
         }
         out.put(out.ctx, y, line);
     }

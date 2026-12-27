@@ -1,3 +1,5 @@
+import { biquad } from './eq.js';
+
 const BLEND_S = 0.05;
 const DONE_MS = 80;
 const DRIVES = { low: 1, mid: 2, high: 3 };
@@ -7,12 +9,21 @@ const STEP_MB = 2000 * Math.log10(2);
 const CATHODE = 1500 / 100e3;
 const INTER = 0.08;
 const ROUNDS = 3;
+const BASS_DB = 5;
 const T1 = { half: 1761, top: 543, step: 1 / 64 };
 const T2 = { half: 824, top: 776, step: 0.25 };
 let tables = null;
 
+function volumeDb(n) {
+  return n >= 34 ? (n - 100) / 2 : n - 67;
+}
+
 export function volumeGain(n) {
-  return n <= 0 ? 0 : 10 ** ((n >= 34 ? (n - 100) / 2 : n - 67) / 20);
+  return n <= 0 ? 0 : 10 ** (volumeDb(n) / 20);
+}
+
+export function makeup(n, mode) {
+  return 10 ** (Math.min(BASS_DB * mode, -volumeDb(Math.max(1, n))) / 20);
 }
 
 export function rung(tube, p, mode, applied) {
@@ -148,6 +159,21 @@ export function width(ctx, percent) {
       nodes.push(g);
     }
   return { in: split, out: join, nodes };
+}
+
+export function bass(ctx, mode, up) {
+  const from = gain(ctx, 10 ** (-BASS_DB * mode / 20));
+  const shelf = { type: 'highShelf', hz: 150, gain: -5, q: 0.7 };
+  const peak = { type: 'peak', hz: 70, gain: BASS_DB * mode, q: 1 };
+  const to = gain(ctx, up);
+  const nodes = [from];
+  for (const b of [shelf, peak]) {
+    const c = biquad(b, ctx.sampleRate);
+    nodes.push(ctx.createIIRFilter([c[0], c[1], c[2]], [1, c[3], c[4]]));
+  }
+  nodes.push(to);
+  link(...nodes);
+  return { in: from, out: to, nodes };
 }
 
 export class Stage {

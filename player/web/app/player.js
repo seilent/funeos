@@ -5,7 +5,7 @@ import { fold } from './auth.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
-import { Stage, rung, tube, volumeGain, width } from './sound.js';
+import { Stage, bass, makeup, rung, tube, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
 import { Feed } from './alac/alacfeed.js';
 
@@ -20,6 +20,7 @@ const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
 const GAIN_MB = 5100;
 const VOL_S = 0.05;
+const BASS = { on: 1, plus: 2 };
 const SEEK_MS = 500;
 const CUE_MS = 300;
 const VOL_STEP = 5;
@@ -124,6 +125,8 @@ export class Player {
     this.rg = 'off';
     this.tube = 'off';
     this.width = 'off';
+    this.bass = 0;
+    this.lift = null;
     this.level = 'off';
     this.mode = 'off';
     this.pick = 'off';
@@ -151,6 +154,7 @@ export class Player {
       this.rg = setting(b.text, 'replaygain');
       this.tube = setting(b.text, 'tube');
       this.width = setting(b.text, 'stereoWidth');
+      this.bass = BASS[setting(b.text, 'fbass')] || 0;
       this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
       this.regain();
       this.shape();
@@ -1214,7 +1218,7 @@ export class Player {
     this.warm = new Stage(this.ctx);
     this.mix.connect(this.warm.in);
     this.out = this.ctx.createGain();
-    this.out.gain.value = this.loud();
+    this.out.gain.value = volumeGain(this.shown());
     this.out.connect(this.ctx.destination);
     this.space = new Stage(this.ctx);
     this.space.out.connect(this.out);
@@ -1404,17 +1408,28 @@ export class Player {
     const parts = [];
     if (this.width !== 'off' && (!this.play || this.play.channels === 2))
       parts.push([this.width, () => width(this.ctx, +this.width)]);
-    this.space.set(parts.map((p) => p[0]).join(' '), () => parts.map((p) => p[1]()));
+    if (this.bass)
+      parts.push(['bass ' + this.bass, () => {
+        const part = bass(this.ctx, this.bass, makeup(this.shown(), this.bass));
+        this.lift = part.out.gain;
+        return part;
+      }]);
+    this.space.set(parts.map((p) => p[0]).join(' '), () => {
+      this.lift = null;
+      return parts.map((p) => p[1]());
+    });
   }
 
-  loud() {
-    return volumeGain(Math.round(this.vol * 100));
+  shown() {
+    return Math.round(this.vol * 100);
   }
 
   volume(pct) {
     this.vol = Math.max(0, Math.min(1, pct / 100));
     if (this.ctx)
-      this.out.gain.setTargetAtTime(this.loud(), this.ctx.currentTime, VOL_S);
+      this.out.gain.setTargetAtTime(volumeGain(this.shown()), this.ctx.currentTime, VOL_S);
+    if (this.lift)
+      this.lift.setTargetAtTime(makeup(this.shown(), this.bass), this.ctx.currentTime, VOL_S);
     this.sample(false);
   }
 

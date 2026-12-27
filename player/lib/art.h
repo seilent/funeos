@@ -441,6 +441,7 @@ struct LayDone {
     uint64_t key = 0;
     uint32_t crc = 0;
     bool ok = false, held = false, none = false, cancelled = false;
+    long need = 0;
     std::shared_ptr<Image> dst;
 };
 
@@ -1174,7 +1175,7 @@ private:
     std::deque<LayDone> lay_done_;
     std::atomic<size_t> lay_peak_{0}, lay_render_peak_{0}, lay_render_bytes_{0}, fly_bytes_{0};
     int lay_polls_ = 0;
-    bool lay_yield_ = false;
+    long lay_short_ = 0;
     std::atomic<uint32_t> lays_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;

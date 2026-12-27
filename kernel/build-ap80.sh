@@ -32,7 +32,10 @@ patches=(
     ap80-sfc.patch
     ap80-progress.patch
     ap80-usbphy.patch
-    ap80-power.patch
+    ap80-axp.patch
+    ap80-gauge.patch
+    ap80-jack.patch
+    ap80-rtc.patch
     ap80-fb.patch
     ap80-pwm.patch
     ap80-ring.patch

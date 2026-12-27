@@ -114,18 +114,21 @@ def config(path, level):
         "CONFIG_CMDLINE_BOOL": "y", "CONFIG_MTD_CMDLINE_PARTS": "y", "CONFIG_PANIC_TIMEOUT": "0",
         "CONFIG_WATCHDOG_NOWAYOUT": "y", "CONFIG_INGENIC_WDT": "y", "CONFIG_MTD_INGENIC_SFC_AP80_CLAMP": "y",
         "CONFIG_AP80_RESET": "y", "CONFIG_AP80_USBPHY": "y", "CONFIG_BUILTIN_DTB": "y", "CONFIG_DT_AP80": "y",
-        "CONFIG_AP80_CARD_POWER": "y", "CONFIG_NLS_CODEPAGE_936": "y",
+        "CONFIG_AP80_AXP": "y", "CONFIG_BATTERY_AP80": "y", "CONFIG_SWITCH_AP80_JACK": "y",
+        "CONFIG_RTC_DRV_AP80": "y", "CONFIG_RTC_HCTOSYS": "y", "CONFIG_NLS_CODEPAGE_936": "y",
     }
     for k, v in need.items():
         if c.get(k) != v:
             fail("%s=%s, want %s" % (k, c.get(k, "off"), v))
-    for k in ("CONFIG_CMDLINE_OVERRIDE", "CONFIG_MTD_UBI_FASTMAP", "CONFIG_RTC_CLASS", "CONFIG_INGENIC_EFUSE_V1",
+    for k in ("CONFIG_CMDLINE_OVERRIDE", "CONFIG_MTD_UBI_FASTMAP", "CONFIG_RTC_SYSTOHC", "CONFIG_INGENIC_EFUSE_V1",
               "CONFIG_INGENIC_SFCNAND_FMW", "CONFIG_FLASH_RESERVED_PART", "CONFIG_MTD_NAND_ECC_BCH",
-              "CONFIG_MTD_PARTITIONED_MASTER"):
+              "CONFIG_MTD_PARTITIONED_MASTER", "CONFIG_REGULATOR", "CONFIG_BATTERY_CW2015", "CONFIG_SWITCH_GPIO",
+              "CONFIG_I2C_CHARDEV"):
         if k in c:
             fail("%s must be off" % k)
-    if [k for k in c if k.startswith("CONFIG_RTC_DRV_")]:
-        fail("an RTC driver is on")
+    rtc = [k for k in c if k.startswith("CONFIG_RTC_DRV_") and k != "CONFIG_RTC_DRV_AP80"]
+    if rtc:
+        fail("an RTC driver besides ours is on: " + " ".join(rtc))
     if level == "m1" and "CONFIG_MTD_UBI" in c:
         fail("CONFIG_MTD_UBI must be off at level m1")
     secs = int(c.get("CONFIG_AP80_HEAD_WDT_SECS", "0"))
@@ -187,9 +190,14 @@ def dtb(path):
         if not m:
             fail("no %s node in the DTB" % name)
         return m.group(1)
-    for n in ("rtc@0x10003000", "efuse@0x13540000"):
-        if 'status = "disabled";' not in node(n):
-            fail("%s not disabled" % n)
+    if 'status = "disabled";' not in node("efuse@0x13540000"):
+        fail("efuse@0x13540000 not disabled")
+    for n, want in (("rtc@0x10003000", "hidizs,ap80-rtc"), ("pmic@34", "hidizs,ap80-axp192"),
+                    ("gauge@62", "hidizs,ap80-cw2015"), ("headset-jack", "hidizs,ap80-jack")):
+        if 'compatible = "%s";' % want not in node(n) or 'status = "disabled";' in node(n):
+            fail("%s is not %s or is disabled" % (n, want))
+    if len(re.findall(r"\n\t*pmic@", s)) != 1 or len(re.findall(r"\breg = <0x34>;", s)) != 1:
+        fail("want one node at 0x34, the power chip")
     if "clocks = " not in node("tcu@0x10002000"):
         fail("tcu node has no clocks")
     if 'compatible = "ingenic,watchdog";' not in node("watchdog@0x10002000"):
@@ -229,7 +237,7 @@ def main():
     print("check: cmdline " + line)
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
-    print("check: dtb rtc and efuse disabled, tcu clocks, watchdog node, otg gate_otg clock, phy vbus gpio and no id gpio, msc0 dontcare")
+    print("check: dtb efuse disabled, our rtc, pmic, gauge and jack, tcu clocks, watchdog node, otg gate_otg clock, phy vbus gpio and no id gpio, msc0 dontcare")
 
 
 main()

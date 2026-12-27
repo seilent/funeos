@@ -1,0 +1,118 @@
+Subject: switch: ap80: the headphone jack on a pin of the AXP192
+
+diff --git a/drivers/switch/Kconfig b/drivers/switch/Kconfig
+--- a/drivers/switch/Kconfig
++++ b/drivers/switch/Kconfig
+@@ -12,4 +12,8 @@ config SWITCH_GPIO
+ 	help
+ 	  Say Y here to enable GPIO based switch support.
+ 
++config SWITCH_AP80_JACK
++	bool "Hidizs AP80 headphone jack"
++	depends on SWITCH=y && AP80_AXP
++
+ endif # SWITCH
+diff --git a/drivers/switch/Makefile b/drivers/switch/Makefile
+--- a/drivers/switch/Makefile
++++ b/drivers/switch/Makefile
+@@ -1,4 +1,5 @@
+ # Switch Class Driver
+ obj-$(CONFIG_SWITCH)		+= switch_class.o
+ obj-$(CONFIG_SWITCH_GPIO)	+= switch_gpio.o
++obj-$(CONFIG_SWITCH_AP80_JACK)	+= ap80_jack.o
+ 
+diff --git a/drivers/switch/ap80_jack.c b/drivers/switch/ap80_jack.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/switch/ap80_jack.c
+@@ -0,0 +1,90 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/power/ap80-axp.h>
++#include <linux/switch.h>
++#include <linux/workqueue.h>
++
++#define AP80_JACK_POLL_MS	200
++#define AP80_JACK_READS		3
++
++struct ap80_jack {
++	struct device *dev;
++	struct switch_dev sdev;
++	struct delayed_work work;
++	int reads;
++	bool fault;
++};
++
++static void ap80_jack_work(struct work_struct *work)
++{
++	struct ap80_jack *jack = container_of(to_delayed_work(work), struct ap80_jack, work);
++	int state = ap80_axp_jack();
++
++	if (state < 0) {
++		if (!jack->fault)
++			dev_err(jack->dev, "read: %d, state %d kept\n", state, switch_get_state(&jack->sdev));
++		jack->reads = 0;
++	} else if (state == switch_get_state(&jack->sdev)) {
++		jack->reads = 0;
++	} else if (++jack->reads == AP80_JACK_READS) {
++		jack->reads = 0;
++		switch_set_state(&jack->sdev, state);
++	}
++	jack->fault = state < 0;
++	schedule_delayed_work(&jack->work, msecs_to_jiffies(AP80_JACK_POLL_MS));
++}
++
++static int ap80_jack_probe(struct platform_device *pdev)
++{
++	struct ap80_jack *jack;
++	int state, ret;
++
++	jack = devm_kzalloc(&pdev->dev, sizeof(*jack), GFP_KERNEL);
++	if (!jack)
++		return -ENOMEM;
++	state = ap80_axp_jack();
++	if (state < 0) {
++		dev_err(&pdev->dev, "read: %d, no jack\n", state);
++		return state;
++	}
++	jack->dev = &pdev->dev;
++	jack->sdev.name = "headset";
++	INIT_DELAYED_WORK(&jack->work, ap80_jack_work);
++	platform_set_drvdata(pdev, jack);
++	ret = switch_dev_register(&jack->sdev);
++	if (ret)
++		return ret;
++	switch_set_state(&jack->sdev, state);
++	dev_info(&pdev->dev, "headset %d\n", state);
++	schedule_delayed_work(&jack->work, msecs_to_jiffies(AP80_JACK_POLL_MS));
++	return 0;
++}
++
++static void ap80_jack_shutdown(struct platform_device *pdev)
++{
++	struct ap80_jack *jack = platform_get_drvdata(pdev);
++
++	cancel_delayed_work_sync(&jack->work);
++}
++
++static const struct of_device_id ap80_jack_of_match[] = {
++	{ .compatible = "hidizs,ap80-jack" },
++	{ }
++};
++
++static struct platform_driver ap80_jack_driver = {
++	.probe = ap80_jack_probe,
++	.shutdown = ap80_jack_shutdown,
++	.driver = {
++		.name = "ap80-jack",
++		.of_match_table = ap80_jack_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80_jack_driver);

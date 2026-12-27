@@ -1,0 +1,514 @@
+Subject: power: ap80: the CW2015 battery gauge
+
+diff --git a/drivers/power/Kconfig b/drivers/power/Kconfig
+--- a/drivers/power/Kconfig
++++ b/drivers/power/Kconfig
+@@ -521,6 +521,10 @@ config AP80_AXP
+ 	bool "Hidizs AP80 power chip, AXP192"
+ 	depends on SOC_X1000 && OF && GPIOLIB && I2C=y
+ 
++config BATTERY_AP80
++	bool "Hidizs AP80 battery gauge, CW2015"
++	depends on AP80_AXP
++
+ source "drivers/power/reset/Kconfig"
+ 
+ endif # POWER_SUPPLY
+diff --git a/drivers/power/Makefile b/drivers/power/Makefile
+--- a/drivers/power/Makefile
++++ b/drivers/power/Makefile
+@@ -11,6 +11,7 @@ obj-$(CONFIG_PDA_POWER)		+= pda_power.o
+ obj-$(CONFIG_APM_POWER)		+= apm_power.o
+ obj-$(CONFIG_AXP20X_POWER)	+= axp20x_usb_power.o
+ obj-$(CONFIG_AP80_AXP)		+= ap80_axp.o
++obj-$(CONFIG_BATTERY_AP80)	+= ap80_gauge.o
+ obj-$(CONFIG_MAX8925_POWER)	+= max8925_power.o
+ obj-$(CONFIG_WM831X_BACKUP)	+= wm831x_backup.o
+ obj-$(CONFIG_WM831X_POWER)	+= wm831x_power.o
+diff --git a/drivers/power/ap80_gauge.c b/drivers/power/ap80_gauge.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/power/ap80_gauge.c
+@@ -0,0 +1,482 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/delay.h>
++#include <linux/i2c.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/power/ap80-axp.h>
++#include <linux/power_supply.h>
++#include <linux/workqueue.h>
++
++#define CW_VERSION		0x00
++#define CW_VOLTAGE		0x02
++#define CW_LEVEL		0x04
++#define CW_EMPTY		0x06
++#define CW_EMPTY_MASK		0x1fff
++#define CW_CONFIG		0x08
++#define CW_CONFIG_ALERT		0xf8
++#define CW_CONFIG_PROFILE	BIT(1)
++#define CW_MODE			0x0a
++#define CW_MODE_SLEEP		0xc0
++#define CW_MODE_RESTART		0x0f
++#define CW_PROFILE		0x10
++#define CW_PROFILE_SIZE		64
++#define CW_MEMORY		0x4f
++#define CW_MEMORY_SET		BIT(7)
++
++#define CW_READ_TRIES		3
++#define CW_STARTS		5
++#define CW_LEVEL_TRIES		30
++#define CW_FULL_LOW		96
++#define CW_FULL_POLLS		421
++#define CW_HIGH_POLLS		41
++#define CW_ZERO_POLLS		1801
++#define CW_VOLTAGE_STEP		100
++
++struct ap80_gauge_state {
++	int level;
++	int status;
++	int voltage;
++	int empty;
++};
++
++struct ap80_gauge {
++	struct i2c_client *client;
++	struct power_supply *psy;
++	struct delayed_work work;
++	struct mutex lock;
++	struct ap80_gauge_state now;
++	struct ap80_gauge_state told;
++	bool ready;
++	bool valid;
++	int starts;
++	int fault;
++	int memory;
++	int best;
++	int still;
++	int high;
++	int zero;
++};
++
++static const u8 ap80_gauge_profile[CW_PROFILE_SIZE] = {
++	0x15, 0x7a, 0x76, 0x72, 0x67, 0x63, 0x5b, 0x5a, 0x56, 0x52, 0x4e, 0x3e, 0x2b, 0x42, 0x5b, 0x56,
++	0x4b, 0x43, 0x3c, 0x36, 0x39, 0x44, 0x50, 0x58, 0x53, 0x3c, 0x0b, 0x85, 0x05, 0x09, 0x27, 0x4b,
++	0x59, 0x5a, 0x60, 0x64, 0x39, 0x18, 0xa5, 0x09, 0x00, 0x60, 0x52, 0x87, 0x8f, 0x91, 0x94, 0x52,
++	0x82, 0x8c, 0x92, 0x96, 0x7a, 0xca, 0xff, 0xcb, 0x2f, 0x7d, 0x64, 0xa5, 0xb5, 0x08, 0x40, 0x29,
++};
++
++static int ap80_gauge_read(struct ap80_gauge *g, u8 reg)
++{
++	int i, ret = 0;
++
++	for (i = 0; i < CW_READ_TRIES; i++) {
++		ret = i2c_smbus_read_byte_data(g->client, reg);
++		if (ret >= 0)
++			break;
++	}
++	return ret;
++}
++
++static int ap80_gauge_read_word(struct ap80_gauge *g, u8 reg)
++{
++	int i, ret = 0;
++
++	for (i = 0; i < CW_READ_TRIES; i++) {
++		ret = i2c_smbus_read_word_swapped(g->client, reg);
++		if (ret >= 0)
++			break;
++	}
++	return ret;
++}
++
++static int ap80_gauge_write(struct ap80_gauge *g, u8 reg, u8 val)
++{
++	return i2c_smbus_write_byte_data(g->client, reg, val);
++}
++
++static int ap80_gauge_same(struct ap80_gauge *g, int count)
++{
++	int i, ret;
++
++	for (i = 0; i < count; i++) {
++		ret = ap80_gauge_read(g, CW_PROFILE + i);
++		if (ret < 0)
++			return ret;
++		if (ret != ap80_gauge_profile[i])
++			return 0;
++	}
++	return 1;
++}
++
++static int ap80_gauge_load(struct ap80_gauge *g)
++{
++	int i, mode, ret;
++
++	mode = ap80_gauge_read(g, CW_MODE);
++	if (mode < 0)
++		return mode;
++	if ((mode & CW_MODE_SLEEP) == CW_MODE_SLEEP)
++		return -EBUSY;
++	for (i = 0; i < CW_PROFILE_SIZE; i++) {
++		ret = ap80_gauge_write(g, CW_PROFILE + i, ap80_gauge_profile[i]);
++		if (ret)
++			return ret;
++	}
++	ret = ap80_gauge_same(g, CW_PROFILE_SIZE);
++	if (ret <= 0)
++		return ret ? ret : -EIO;
++
++	ret = ap80_gauge_read(g, CW_CONFIG);
++	if (ret < 0)
++		return ret;
++	ret = ap80_gauge_write(g, CW_CONFIG, (ret & ~CW_CONFIG_ALERT) | CW_CONFIG_PROFILE);
++	if (ret)
++		return ret;
++	ret = ap80_gauge_read(g, CW_CONFIG);
++	if (ret < 0)
++		return ret;
++	if (!(ret & CW_CONFIG_PROFILE))
++		return -EIO;
++
++	ret = ap80_gauge_write(g, CW_MODE, mode | CW_MODE_RESTART);
++	if (ret)
++		return ret;
++	msleep(20);
++	ret = ap80_gauge_write(g, CW_MODE, mode & ~CW_MODE_RESTART);
++	if (ret)
++		return ret;
++	msleep(100);
++	dev_info(&g->client->dev, "profile loaded\n");
++	return 0;
++}
++
++static int ap80_gauge_start(struct ap80_gauge *g)
++{
++	int i, ret;
++
++	ret = ap80_gauge_write(g, CW_MODE, 0);
++	if (ret)
++		return ret;
++	ret = ap80_gauge_read(g, CW_CONFIG);
++	if (ret >= 0 && (ret & CW_CONFIG_ALERT))
++		ret = ap80_gauge_write(g, CW_CONFIG, ret & ~CW_CONFIG_ALERT);
++	if (ret < 0)
++		return ret;
++	ret = ap80_gauge_read(g, CW_CONFIG);
++	if (ret < 0)
++		return ret;
++	ret = ret & CW_CONFIG_PROFILE ? ap80_gauge_same(g, CW_PROFILE_SIZE - 1) : 0;
++	if (!ret)
++		ret = ap80_gauge_load(g);
++	if (ret < 0)
++		return ret;
++
++	msleep(20);
++	for (i = 0; i < CW_LEVEL_TRIES; i++) {
++		if (i)
++			msleep(120);
++		ret = ap80_gauge_read(g, CW_LEVEL);
++		if (ret < 0)
++			return ret;
++		if (ret <= 100)
++			break;
++	}
++	if (i == CW_LEVEL_TRIES) {
++		ap80_gauge_write(g, CW_MODE, CW_MODE_SLEEP);
++		return -ETIMEDOUT;
++	}
++
++	g->memory = ap80_gauge_read(g, CW_MEMORY);
++	if (g->memory < 0)
++		return g->memory;
++	if (g->memory == ap80_gauge_profile[CW_PROFILE_SIZE - 1]) {
++		g->memory = CW_FULL_LOW;
++		ret = ap80_gauge_write(g, CW_MEMORY, g->memory);
++		if (ret)
++			return ret;
++	}
++	g->best = 0;
++	g->still = 0;
++	g->high = 0;
++	g->zero = 0;
++	dev_info(&g->client->dev, "ready, full memory %02x\n", g->memory);
++	return 0;
++}
++
++static int ap80_gauge_restart(struct ap80_gauge *g, const char *why)
++{
++	int ret;
++
++	dev_warn(&g->client->dev, "%s, restart\n", why);
++	g->ready = false;
++	ret = ap80_gauge_write(g, CW_MODE, CW_MODE_SLEEP);
++	msleep(20);
++	return ret ? ret : -EAGAIN;
++}
++
++static int ap80_gauge_remember(struct ap80_gauge *g, int soc, bool cable)
++{
++	int memory, ret;
++
++	if (!cable || soc < CW_FULL_LOW) {
++		g->best = 0;
++		g->still = 0;
++		return 0;
++	}
++	if (soc > g->best) {
++		g->best = soc;
++		g->still = 0;
++	} else if (g->still < CW_FULL_POLLS) {
++		g->still++;
++	}
++	if (soc >= 100)
++		memory = 100;
++	else if (g->still == CW_FULL_POLLS)
++		memory = g->best | CW_MEMORY_SET;
++	else
++		return 0;
++	if (memory == g->memory)
++		return 0;
++	ret = ap80_gauge_write(g, CW_MEMORY, memory);
++	if (!ret)
++		g->memory = memory;
++	return ret;
++}
++
++static int ap80_gauge_level(struct ap80_gauge *g, int fine)
++{
++	int full = g->memory & ~CW_MEMORY_SET, level, part;
++
++	if (!(g->memory & CW_MEMORY_SET) || full < CW_FULL_LOW || full > 100)
++		full = 100;
++	fine = fine * 100 / full;
++	level = fine / 256;
++	part = fine % 256;
++	if (level >= 100)
++		return 100;
++	if (fine && g->valid && abs(level - g->now.level) <= 1 && (part < 77 || part > 179))
++		return g->now.level;
++	return level;
++}
++
++static int ap80_gauge_voltage(struct ap80_gauge *g)
++{
++	int i, v[3];
++
++	for (i = 0; i < ARRAY_SIZE(v); i++) {
++		v[i] = ap80_gauge_read_word(g, CW_VOLTAGE);
++		if (v[i] < 0)
++			return v[i];
++	}
++	return clamp(v[2], min(v[0], v[1]), max(v[0], v[1])) * 312 / 1024;
++}
++
++static int ap80_gauge_poll(struct ap80_gauge *g)
++{
++	struct ap80_gauge_state s;
++	int mode, fine, cable, ret;
++
++	mode = ap80_gauge_read(g, CW_MODE);
++	if (mode < 0)
++		return mode;
++	if ((mode & CW_MODE_SLEEP) == CW_MODE_SLEEP)
++		return ap80_gauge_restart(g, "asleep");
++	cable = ap80_axp_cable();
++	if (cable < 0)
++		return cable;
++	fine = ap80_gauge_read_word(g, CW_LEVEL);
++	if (fine < 0)
++		return fine;
++	if (fine >> 8 > 100) {
++		if (++g->high >= CW_HIGH_POLLS)
++			return ap80_gauge_restart(g, "level over 100");
++		return 0;
++	}
++	g->high = 0;
++	g->zero = cable && !(fine >> 8) ? g->zero + 1 : 0;
++	if (g->zero >= CW_ZERO_POLLS)
++		return ap80_gauge_restart(g, "level 0 on the cable");
++	ret = ap80_gauge_remember(g, fine >> 8, cable);
++	if (ret)
++		return ret;
++
++	s.voltage = ap80_gauge_voltage(g);
++	if (s.voltage < 0)
++		return s.voltage;
++	s.empty = ap80_gauge_read_word(g, CW_EMPTY);
++	if (s.empty < 0)
++		return s.empty;
++	s.empty &= CW_EMPTY_MASK;
++	s.level = ap80_gauge_level(g, fine);
++	if (!cable)
++		s.status = POWER_SUPPLY_STATUS_DISCHARGING;
++	else if (s.level < 100)
++		s.status = POWER_SUPPLY_STATUS_CHARGING;
++	else
++		s.status = POWER_SUPPLY_STATUS_FULL;
++
++	mutex_lock(&g->lock);
++	g->now = s;
++	ret = !g->valid || s.level != g->told.level || s.status != g->told.status || s.empty != g->told.empty ||
++	      abs(s.voltage - g->told.voltage) > CW_VOLTAGE_STEP;
++	g->valid = true;
++	mutex_unlock(&g->lock);
++	g->starts = 0;
++	if (ret) {
++		g->told = s;
++		power_supply_changed(g->psy);
++	}
++	return 0;
++}
++
++static void ap80_gauge_work(struct work_struct *work)
++{
++	struct ap80_gauge *g = container_of(to_delayed_work(work), struct ap80_gauge, work);
++	struct device *dev = &g->client->dev;
++	unsigned long delay = HZ;
++	int ret = 0;
++
++	if (!g->ready) {
++		g->starts++;
++		ret = ap80_gauge_start(g);
++		g->ready = !ret;
++		if (ret)
++			dev_err(dev, "start %d: %d\n", g->starts, ret);
++	}
++	if (g->ready)
++		ret = ap80_gauge_poll(g);
++	if (ret && (g->valid || (g->ready && ret != g->fault)))
++		dev_err(dev, "no level: %d\n", ret);
++	g->fault = ret;
++	if (ret && g->valid) {
++		mutex_lock(&g->lock);
++		g->valid = false;
++		mutex_unlock(&g->lock);
++		power_supply_changed(g->psy);
++	}
++	if (!g->ready) {
++		if (g->starts >= CW_STARTS) {
++			dev_err(dev, "%d starts without a level, gauge off\n", g->starts);
++			return;
++		}
++		delay = msecs_to_jiffies(200);
++	}
++	schedule_delayed_work(&g->work, delay);
++}
++
++static int ap80_gauge_get(struct power_supply *psy, enum power_supply_property psp, union power_supply_propval *val)
++{
++	struct ap80_gauge *g = power_supply_get_drvdata(psy);
++	struct ap80_gauge_state s;
++	bool valid;
++
++	mutex_lock(&g->lock);
++	s = g->now;
++	valid = g->valid;
++	mutex_unlock(&g->lock);
++	if (psp == POWER_SUPPLY_PROP_TECHNOLOGY) {
++		val->intval = POWER_SUPPLY_TECHNOLOGY_LION;
++		return 0;
++	}
++	if (!valid)
++		return -ENODATA;
++
++	switch (psp) {
++	case POWER_SUPPLY_PROP_CAPACITY:
++		val->intval = s.level;
++		return 0;
++	case POWER_SUPPLY_PROP_STATUS:
++		val->intval = s.status;
++		return 0;
++	case POWER_SUPPLY_PROP_PRESENT:
++		val->intval = s.voltage > 0;
++		return 0;
++	case POWER_SUPPLY_PROP_VOLTAGE_NOW:
++		val->intval = s.voltage * 1000;
++		return 0;
++	case POWER_SUPPLY_PROP_TIME_TO_EMPTY_NOW:
++		val->intval = s.empty;
++		return 0;
++	default:
++		return -EINVAL;
++	}
++}
++
++static enum power_supply_property ap80_gauge_props[] = {
++	POWER_SUPPLY_PROP_CAPACITY,
++	POWER_SUPPLY_PROP_STATUS,
++	POWER_SUPPLY_PROP_PRESENT,
++	POWER_SUPPLY_PROP_VOLTAGE_NOW,
++	POWER_SUPPLY_PROP_TIME_TO_EMPTY_NOW,
++	POWER_SUPPLY_PROP_TECHNOLOGY,
++};
++
++static const struct power_supply_desc ap80_gauge_desc = {
++	.name = "battery",
++	.type = POWER_SUPPLY_TYPE_BATTERY,
++	.properties = ap80_gauge_props,
++	.num_properties = ARRAY_SIZE(ap80_gauge_props),
++	.get_property = ap80_gauge_get,
++};
++
++static int ap80_gauge_probe(struct i2c_client *client, const struct i2c_device_id *id)
++{
++	struct device *dev = &client->dev;
++	struct power_supply_config cfg = { };
++	struct ap80_gauge *g;
++	int ret;
++
++	g = devm_kzalloc(dev, sizeof(*g), GFP_KERNEL);
++	if (!g)
++		return -ENOMEM;
++	g->client = client;
++	mutex_init(&g->lock);
++	INIT_DELAYED_WORK(&g->work, ap80_gauge_work);
++	i2c_set_clientdata(client, g);
++
++	ret = ap80_gauge_read(g, CW_VERSION);
++	if (ret < 0) {
++		dev_err(dev, "no gauge: %d\n", ret);
++		return ret;
++	}
++	dev_info(dev, "version %02x\n", ret);
++	cfg.drv_data = g;
++	g->psy = devm_power_supply_register(dev, &ap80_gauge_desc, &cfg);
++	if (IS_ERR(g->psy))
++		return PTR_ERR(g->psy);
++	schedule_delayed_work(&g->work, msecs_to_jiffies(50));
++	return 0;
++}
++
++static void ap80_gauge_shutdown(struct i2c_client *client)
++{
++	struct ap80_gauge *g = i2c_get_clientdata(client);
++
++	cancel_delayed_work_sync(&g->work);
++}
++
++static const struct i2c_device_id ap80_gauge_id[] = {
++	{ "ap80-cw2015", 0 },
++	{ }
++};
++
++static const struct of_device_id ap80_gauge_of_match[] = {
++	{ .compatible = "hidizs,ap80-cw2015" },
++	{ }
++};
++
++static struct i2c_driver ap80_gauge_driver = {
++	.probe = ap80_gauge_probe,
++	.shutdown = ap80_gauge_shutdown,
++	.id_table = ap80_gauge_id,
++	.driver = {
++		.name = "ap80-cw2015",
++		.of_match_table = ap80_gauge_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_driver(ap80_gauge_driver, i2c_add_driver);

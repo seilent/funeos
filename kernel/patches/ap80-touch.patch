@@ -1,7 +1,6 @@
 Subject: input: ap80: the Goodix GT5688 touch panel, off with the screen
 
 diff --git a/drivers/input/touchscreen/Kconfig b/drivers/input/touchscreen/Kconfig
-index 2d2b6f2..25fa9d5 100644
 --- a/drivers/input/touchscreen/Kconfig
 +++ b/drivers/input/touchscreen/Kconfig
 @@ -91,6 +91,10 @@ config TOUCHSCREEN_AD7879_SPI
@@ -10,16 +9,15 @@ index 2d2b6f2..25fa9d5 100644
  
 +config TOUCHSCREEN_AP80
 +	bool "Hidizs AP80 touch panel, Goodix GT5688"
-+	depends on SOC_X1000 && OF && GPIOLIB && I2C=y
++	depends on SOC_X1000 && OF && GPIOLIB && I2C=y && AP80_AXP
 +
  config TOUCHSCREEN_AR1021_I2C
  	tristate "Microchip AR1021 i2c touchscreen"
  	depends on I2C && OF
 diff --git a/drivers/input/touchscreen/Makefile b/drivers/input/touchscreen/Makefile
-index 0af053a..76717ac 100644
 --- a/drivers/input/touchscreen/Makefile
 +++ b/drivers/input/touchscreen/Makefile
-@@ -13,6 +13,7 @@ obj-$(CONFIG_TOUCHSCREEN_AD7879)	+= ad7879.o
+@@ -13,6 +13,7 @@ obj-$(CONFIG_TOUCHSCREEN_AD7879)	+= ad78
  obj-$(CONFIG_TOUCHSCREEN_AD7879_I2C)	+= ad7879-i2c.o
  obj-$(CONFIG_TOUCHSCREEN_AD7879_SPI)	+= ad7879-spi.o
  obj-$(CONFIG_TOUCHSCREEN_ADS7846)	+= ads7846.o
@@ -29,10 +27,9 @@ index 0af053a..76717ac 100644
  obj-$(CONFIG_TOUCHSCREEN_AUO_PIXCIR)	+= auo-pixcir-ts.o
 diff --git a/drivers/input/touchscreen/ap80_touch.c b/drivers/input/touchscreen/ap80_touch.c
 new file mode 100644
-index 0000000..3d2e3f8
 --- /dev/null
 +++ b/drivers/input/touchscreen/ap80_touch.c
-@@ -0,0 +1,331 @@
+@@ -0,0 +1,297 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -46,6 +43,7 @@ index 0000000..3d2e3f8
 +#include <linux/interrupt.h>
 +#include <linux/module.h>
 +#include <linux/of_gpio.h>
++#include <linux/power/ap80-axp.h>
 +#include <linux/workqueue.h>
 +#include <asm/unaligned.h>
 +
@@ -59,18 +57,8 @@ index 0000000..3d2e3f8
 +#define AP80_TOUCH_TRIES	5
 +#define AP80_TOUCH_RESTARTS	3
 +
-+#define AP80_AXP_ADDR		0x34
-+#define AP80_AXP_GPIO0		0x90
-+#define AP80_AXP_GPIO0_MASK	0x07
-+#define AP80_AXP_GPIO0_LDO	0x02
-+#define AP80_AXP_GPIO0_LOW	0x05
-+#define AP80_AXP_LDOIO0		0x91
-+#define AP80_AXP_LDOIO0_MASK	0xf0
-+#define AP80_AXP_LDOIO0_3V3	0xf0
-+
 +struct ap80_touch {
 +	struct i2c_client *client;
-+	struct i2c_adapter *axp;
 +	struct input_dev *input;
 +	struct work_struct work;
 +	int rst_gpio;
@@ -118,18 +106,6 @@ index 0000000..3d2e3f8
 +	struct i2c_msg msg = { .addr = ts->client->addr, .len = sizeof(buf), .buf = buf };
 +
 +	return ap80_touch_xfer(ts, &msg, 1);
-+}
-+
-+static int ap80_touch_axp(struct ap80_touch *ts, u8 reg, u8 mask, u8 val)
-+{
-+	union i2c_smbus_data data;
-+	int ret;
-+
-+	ret = i2c_smbus_xfer(ts->axp, AP80_AXP_ADDR, 0, I2C_SMBUS_READ, reg, I2C_SMBUS_BYTE_DATA, &data);
-+	if (ret)
-+		return ret;
-+	data.byte = (data.byte & ~mask) | val;
-+	return i2c_smbus_xfer(ts->axp, AP80_AXP_ADDR, 0, I2C_SMBUS_WRITE, reg, I2C_SMBUS_BYTE_DATA, &data);
 +}
 +
 +static void ap80_touch_release(struct ap80_touch *ts)
@@ -189,7 +165,7 @@ index 0000000..3d2e3f8
 +
 +	gpio_direction_output(ts->int_gpio, 0);
 +	gpio_direction_output(ts->rst_gpio, 0);
-+	ret = ap80_touch_axp(ts, AP80_AXP_GPIO0, AP80_AXP_GPIO0_MASK, AP80_AXP_GPIO0_LOW);
++	ret = ap80_axp_touch(false);
 +	if (ret)
 +		dev_err(&ts->client->dev, "supply off: %d\n", ret);
 +}
@@ -208,9 +184,7 @@ index 0000000..3d2e3f8
 +	const char *step;
 +	int ret;
 +
-+	ret = ap80_touch_axp(ts, AP80_AXP_LDOIO0, AP80_AXP_LDOIO0_MASK, AP80_AXP_LDOIO0_3V3);
-+	if (!ret)
-+		ret = ap80_touch_axp(ts, AP80_AXP_GPIO0, AP80_AXP_GPIO0_MASK, AP80_AXP_GPIO0_LDO);
++	ret = ap80_axp_touch(true);
 +	if (ret) {
 +		dev_err(&ts->client->dev, "supply on: %d, touch off\n", ret);
 +		return ret;
@@ -288,7 +262,6 @@ index 0000000..3d2e3f8
 +static int ap80_touch_probe(struct i2c_client *client, const struct i2c_device_id *id)
 +{
 +	struct device *dev = &client->dev;
-+	struct device_node *np;
 +	struct input_dev *input;
 +	struct ap80_touch *ts;
 +	int ret;
@@ -313,14 +286,6 @@ index 0000000..3d2e3f8
 +		return ts->irq;
 +	}
 +
-+	np = of_parse_phandle(dev->of_node, "hidizs,axp-bus", 0);
-+	if (!np)
-+		return -EINVAL;
-+	ts->axp = of_get_i2c_adapter_by_node(np);
-+	of_node_put(np);
-+	if (!ts->axp)
-+		return -EPROBE_DEFER;
-+
 +	input->name = "GT9XX-TS";
 +	input->phys = "input/ts";
 +	input->id.bustype = BUS_I2C;
@@ -334,10 +299,8 @@ index 0000000..3d2e3f8
 +	ret = input_register_device(input);
 +	if (!ret)
 +		ret = ap80_touch_start(ts);
-+	if (ret) {
-+		i2c_put_adapter(ts->axp);
++	if (ret)
 +		return ret;
-+	}
 +	dev_info(dev, "GT%.4s version %02x%02x, config %*ph\n", ts->id, ts->id[5], ts->id[4],
 +		 (int)sizeof(ts->config), ts->config);
 +	WRITE_ONCE(ap80_touch, ts);
@@ -365,7 +328,6 @@ index 0000000..3d2e3f8
 +};
 +builtin_driver(ap80_touch_driver, i2c_add_driver);
 diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/ap80fb.c
-index da51932..de75748 100644
 --- a/drivers/video/fbdev/ingenic/ap80fb.c
 +++ b/drivers/video/fbdev/ingenic/ap80fb.c
 @@ -10,6 +10,7 @@
@@ -384,7 +346,7 @@ index da51932..de75748 100644
  		p->powered = true;
  	}
  	step = ap80fb_init(p);
-@@ -450,6 +452,7 @@ static int ap80fb_sleep(struct ap80fb *p)
+@@ -450,6 +452,7 @@ static int ap80fb_sleep(struct ap80fb *p
  	gpio_set_value(p->rst_gpio, 0);
  	gpio_set_value(p->rd_gpio, 0);
  	ret = ap80fb_pins(p, p->pins_off);
@@ -394,7 +356,6 @@ index da51932..de75748 100644
  }
 diff --git a/include/linux/input/ap80-touch.h b/include/linux/input/ap80-touch.h
 new file mode 100644
-index 0000000..3b76bd0
 --- /dev/null
 +++ b/include/linux/input/ap80-touch.h
 @@ -0,0 +1,19 @@

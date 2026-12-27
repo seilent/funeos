@@ -100,6 +100,10 @@
 		hidizs,ring2-gpio = <&gpb 8 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 	};
 
+	headset-jack {
+		compatible = "hidizs,ap80-jack";
+	};
+
 	ingenic-ap80 {
 		compatible = "hidizs,ap80-sound";
 		hidizs,cpu-dai = <&i2s>;
@@ -140,7 +144,10 @@
 };
 
 &rtc {
-	status = "disabled";
+	compatible = "hidizs,ap80-rtc";
+	clocks = <&clock CLK_GATE_RTC>;
+	clock-names = "gate_rtc";
+	status = "okay";
 };
 
 &efuse {
@@ -190,7 +197,6 @@
 		reg = <0x5d>;
 		hidizs,int-gpio = <&gpc 21 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
 		hidizs,rst-gpio = <&gpd 3 GPIO_ACTIVE_HIGH INGENIC_GPIO_NOBIAS>;
-		hidizs,axp-bus = <&i2c2>;
 	};
 };
 
@@ -212,9 +218,20 @@
 &i2c2 {
 	status = "okay";
 	clock-frequency = <400000>;
-	timeout = <1000>;
+	timeout = <50>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&i2c2_pd>;
+
+	pmic@34 {
+		compatible = "hidizs,ap80-axp192";
+		reg = <0x34>;
+		hidizs,irq-gpio = <&gpc 23 GPIO_ACTIVE_LOW INGENIC_GPIO_PULLEN>;
+	};
+
+	gauge@62 {
+		compatible = "hidizs,ap80-cw2015";
+		reg = <0x62>;
+	};
 };
 
 &otg {

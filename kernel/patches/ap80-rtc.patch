@@ -1,0 +1,242 @@
+Subject: rtc: ap80: the X1000 clock, no alarm
+
+diff --git a/drivers/rtc/Kconfig b/drivers/rtc/Kconfig
+--- a/drivers/rtc/Kconfig
++++ b/drivers/rtc/Kconfig
+@@ -1464,6 +1464,10 @@ config RTC_DRV_MPC5121
+ 	  This driver can also be built as a module. If so, the module
+ 	  will be called rtc-mpc5121.
+ 
++config RTC_DRV_AP80
++	bool "Hidizs AP80 clock, X1000 RTC"
++	depends on SOC_X1000 && OF
++
+ config RTC_DRV_JZ4740
+ 	tristate "Ingenic JZ4740 SoC"
+ 	depends on MACH_JZ4740
+diff --git a/drivers/rtc/Makefile b/drivers/rtc/Makefile
+--- a/drivers/rtc/Makefile
++++ b/drivers/rtc/Makefile
+@@ -26,6 +26,7 @@ obj-$(CONFIG_RTC_DRV_AB3100)	+= rtc-ab31
+ obj-$(CONFIG_RTC_DRV_AB8500)	+= rtc-ab8500.o
+ obj-$(CONFIG_RTC_DRV_ABB5ZES3)	+= rtc-ab-b5ze-s3.o
+ obj-$(CONFIG_RTC_DRV_ABX80X)	+= rtc-abx80x.o
++obj-$(CONFIG_RTC_DRV_AP80)	+= rtc-ap80.o
+ obj-$(CONFIG_RTC_DRV_ARMADA38X)	+= rtc-armada38x.o
+ obj-$(CONFIG_RTC_DRV_AS3722)	+= rtc-as3722.o
+ obj-$(CONFIG_RTC_DRV_AT32AP700X)+= rtc-at32ap700x.o
+diff --git a/drivers/rtc/rtc-ap80.c b/drivers/rtc/rtc-ap80.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/rtc/rtc-ap80.c
+@@ -0,0 +1,210 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/clk.h>
++#include <linux/io.h>
++#include <linux/iopoll.h>
++#include <linux/kernel.h>
++#include <linux/module.h>
++#include <linux/platform_device.h>
++#include <linux/rtc.h>
++
++#define AP80_RTC_CONTROL	0x00
++#define AP80_RTC_READY		BIT(7)
++#define AP80_RTC_RUN		BIT(0)
++#define AP80_RTC_SECONDS	0x04
++#define AP80_RTC_ALARM		0x08
++#define AP80_RTC_DIVIDER	0x0c
++#define AP80_RTC_DIVIDER_MASK	0xffff
++#define AP80_RTC_DIVIDER_1HZ	0x7fff
++#define AP80_RTC_MARK		0x34
++#define AP80_RTC_MARK_VALID	0x52544356
++#define AP80_RTC_UNLOCK		0x3c
++#define AP80_RTC_UNLOCK_KEY	0xa55a
++#define AP80_RTC_UNLOCKED	BIT(31)
++#define AP80_RTC_FIRST_TIME	1408622400
++#define AP80_RTC_READ_TRIES	100
++#define AP80_RTC_WAIT_US	100000
++
++struct ap80_rtc {
++	struct device *dev;
++	void __iomem *base;
++};
++
++static const u8 ap80_rtc_shown[] = { 0x00, 0x04, 0x08, 0x0c, 0x20, 0x24, 0x28, 0x2c, 0x30, 0x34, 0x48 };
++
++static int ap80_rtc_read(struct ap80_rtc *rtc, u8 reg, u32 *val)
++{
++	u32 last = readl(rtc->base + reg);
++	int i;
++
++	for (i = 0; i < AP80_RTC_READ_TRIES; i++) {
++		*val = readl(rtc->base + reg);
++		if (*val == last)
++			return 0;
++		last = *val;
++	}
++	dev_err(rtc->dev, "register %02x: no two equal reads\n", reg);
++	return -EIO;
++}
++
++static int ap80_rtc_wait(struct ap80_rtc *rtc, u8 reg, u32 bit)
++{
++	u32 val;
++
++	return readl_poll_timeout(rtc->base + reg, val, val & bit, 50, AP80_RTC_WAIT_US);
++}
++
++static int ap80_rtc_write(struct ap80_rtc *rtc, u8 reg, u32 val)
++{
++	int ret;
++
++	ret = ap80_rtc_wait(rtc, AP80_RTC_CONTROL, AP80_RTC_READY);
++	if (ret)
++		goto fail;
++	writel(AP80_RTC_UNLOCK_KEY, rtc->base + AP80_RTC_UNLOCK);
++	ret = ap80_rtc_wait(rtc, AP80_RTC_UNLOCK, AP80_RTC_UNLOCKED);
++	if (!ret)
++		ret = ap80_rtc_wait(rtc, AP80_RTC_CONTROL, AP80_RTC_READY);
++	if (ret)
++		goto fail;
++	writel(val, rtc->base + reg);
++	ret = ap80_rtc_wait(rtc, AP80_RTC_CONTROL, AP80_RTC_READY);
++	if (!ret)
++		return 0;
++fail:
++	dev_err(rtc->dev, "register %02x: write %d\n", reg, ret);
++	return ret;
++}
++
++static int ap80_rtc_read_time(struct device *dev, struct rtc_time *tm)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++	u32 seconds;
++	int ret;
++
++	ret = ap80_rtc_read(rtc, AP80_RTC_SECONDS, &seconds);
++	if (ret)
++		return ret;
++	rtc_time64_to_tm(seconds, tm);
++	return rtc_valid_tm(tm);
++}
++
++static int ap80_rtc_set_time(struct device *dev, struct rtc_time *tm)
++{
++	struct ap80_rtc *rtc = dev_get_drvdata(dev);
++	time64_t want = rtc_tm_to_time64(tm);
++	u32 seconds;
++	int ret;
++
++	if (want < 0 || want > INT_MAX)
++		return -EINVAL;
++	ret = ap80_rtc_write(rtc, AP80_RTC_SECONDS, want);
++	if (!ret)
++		ret = ap80_rtc_read(rtc, AP80_RTC_SECONDS, &seconds);
++	if (ret)
++		return ret;
++	if (seconds - (u32)want > 1) {
++		dev_err(dev, "time written %08x, reads %08x\n", (u32)want, seconds);
++		return -EIO;
++	}
++	return 0;
++}
++
++static const struct rtc_class_ops ap80_rtc_ops = {
++	.read_time = ap80_rtc_read_time,
++	.set_time = ap80_rtc_set_time,
++};
++
++static int ap80_rtc_start(struct ap80_rtc *rtc)
++{
++	static const struct {
++		u8 reg;
++		u32 val;
++	} start[] = {
++		{ AP80_RTC_DIVIDER, AP80_RTC_DIVIDER_1HZ },
++		{ AP80_RTC_SECONDS, AP80_RTC_FIRST_TIME },
++		{ AP80_RTC_ALARM, 0 },
++		{ AP80_RTC_CONTROL, AP80_RTC_RUN },
++		{ AP80_RTC_MARK, AP80_RTC_MARK_VALID },
++	};
++	u32 mark, divider;
++	int i, ret;
++
++	ret = ap80_rtc_read(rtc, AP80_RTC_MARK, &mark);
++	if (!ret)
++		ret = ap80_rtc_read(rtc, AP80_RTC_DIVIDER, &divider);
++	if (ret)
++		return ret;
++	if (mark == AP80_RTC_MARK_VALID && (divider & AP80_RTC_DIVIDER_MASK) == AP80_RTC_DIVIDER_1HZ)
++		return 0;
++	dev_warn(rtc->dev, "clock lost its power, mark %08x divider %08x, started at 2014-08-21 12:00\n", mark, divider);
++	for (i = 0; i < ARRAY_SIZE(start) && !ret; i++)
++		ret = ap80_rtc_write(rtc, start[i].reg, start[i].val);
++	if (!ret)
++		ret = ap80_rtc_read(rtc, AP80_RTC_MARK, &mark);
++	if (!ret && mark != AP80_RTC_MARK_VALID)
++		ret = -EIO;
++	return ret;
++}
++
++static int ap80_rtc_probe(struct platform_device *pdev)
++{
++	struct device *dev = &pdev->dev;
++	char line[ARRAY_SIZE(ap80_rtc_shown) * 12 + 1];
++	struct rtc_device *rtc_dev;
++	struct ap80_rtc *rtc;
++	struct clk *clk;
++	int i, len = 0, ret;
++	u32 val;
++
++	rtc = devm_kzalloc(dev, sizeof(*rtc), GFP_KERNEL);
++	if (!rtc)
++		return -ENOMEM;
++	rtc->dev = dev;
++	platform_set_drvdata(pdev, rtc);
++	rtc->base = devm_ioremap_resource(dev, platform_get_resource(pdev, IORESOURCE_MEM, 0));
++	if (IS_ERR(rtc->base))
++		return PTR_ERR(rtc->base);
++	clk = devm_clk_get(dev, "gate_rtc");
++	if (IS_ERR(clk))
++		return PTR_ERR(clk);
++	ret = clk_prepare_enable(clk);
++	if (ret)
++		return ret;
++
++	for (i = 0; i < ARRAY_SIZE(ap80_rtc_shown); i++) {
++		ret = ap80_rtc_read(rtc, ap80_rtc_shown[i], &val);
++		if (ret)
++			goto off;
++		len += scnprintf(line + len, sizeof(line) - len, " %02x=%08x", ap80_rtc_shown[i], val);
++	}
++	dev_info(dev, "found%s\n", line);
++	ret = ap80_rtc_start(rtc);
++	if (ret)
++		goto off;
++	rtc_dev = devm_rtc_device_register(dev, "ap80-rtc", &ap80_rtc_ops, THIS_MODULE);
++	ret = PTR_ERR_OR_ZERO(rtc_dev);
++	if (!ret)
++		return 0;
++off:
++	dev_err(dev, "no clock: %d\n", ret);
++	return ret;
++}
++
++static const struct of_device_id ap80_rtc_of_match[] = {
++	{ .compatible = "hidizs,ap80-rtc" },
++	{ }
++};
++
++static struct platform_driver ap80_rtc_driver = {
++	.probe = ap80_rtc_probe,
++	.driver = {
++		.name = "ap80-rtc",
++		.of_match_table = ap80_rtc_of_match,
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80_rtc_driver);

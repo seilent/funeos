@@ -55035,6 +55035,7 @@ void App::move_start(MoveKind k, int64_t now)
         m.np_nav_look = req.np_nav_look;
     }
     m.seq = ++move_seq_;
+    m.leave_depth = stack_.size();
     whole_at_ = 0;
     scroll_land_move(m);
     m.t0 = now;
@@ -56834,8 +56835,8 @@ void App::move_retarget(int64_t now)
     bool tile = mv_.tile_on && cur(Part::Tile, Prop::A) > 0;
     int old_leave = mv_.leave, old_arrive = mv_.arrive;
     bool under_ok =
-        mv_.leave_drawn && !mv_.leave_held && mv_.leave_stamp == page_warm(mv_.from) && !mv_.from_home &&
-        mv_.leave_owed == false;
+        mv_.leave_depth + 1 == stack_.size() && mv_.leave_drawn && !mv_.leave_held &&
+        mv_.leave_stamp == page_warm(mv_.from) && !mv_.from_home && mv_.leave_owed == false;
     bool arrive_on = mv_.arrive_on;
     std::string zoom = mv_.zoom;
     TextStyle zoom_st = mv_.zoom_st;

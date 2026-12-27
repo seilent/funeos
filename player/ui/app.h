@@ -7311,6 +7311,7 @@ private:
         bool from_home = false, to_home = false;
         int item = -1, leave = 0, arrive = 1, slice = 0, slices = 2;
         uint32_t seq = 0;
+        size_t leave_depth = 0;
         bool leave_owed = false, arrive_ok = false, arrive_owed = false, arrive_on = false, taken = false;
         int8_t lacks = -1;
         uint32_t landed = 0;

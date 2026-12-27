@@ -1029,7 +1029,7 @@ void Style::prepare(int64_t now)
     idle_step(now);
     late_step(now);
     Screen top = stack_.back().screen;
-    if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!drawn_ || (top != Screen::Home && top != Screen::Np)))
+    if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!drawn_ || !posted_ || (top != Screen::Home && top != Screen::Np)))
         track_land(now);
     bool folds = top == Screen::Np && fold_side(front_);
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && folds)

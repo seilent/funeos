@@ -1253,6 +1253,7 @@ public:
     void set_shown(bool shown, int64_t)
     {
         drawn_ = shown;
+        posted_ = posted_ && shown;
         if (!shown) {
             tab_drop();
             pull_drop();
@@ -1467,6 +1468,7 @@ public:
     bool due() const { return seq_ != posted_seq_; }
     void posted()
     {
+        posted_ = drawn_;
         posted_seq_ = seq_;
         if (!swas_.shown)
             scrub_since_ = -1;
@@ -3586,7 +3588,7 @@ private:
     bool soft_back_ = false, soft_home_ = false;
     std::string in_by_;
     int ahead_ = 0;
-    bool landed_ = false, drawn_ = false;
+    bool landed_ = false, drawn_ = false, posted_ = false;
     Now prov_;
     uint32_t prov_from_ = kNone, prov_id_ = 0;
     bool prov_on_ = false, primed_ = false, prov_cut_ = false;

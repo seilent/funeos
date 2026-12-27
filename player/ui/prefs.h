@@ -33,6 +33,8 @@ enum class Normalization : uint8_t { Off, Normal, Quiet };
 enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class Bass : uint8_t { Off, On, Plus };
+enum class DcPhase : uint8_t { Off, ALow, AStandard, AHigh, BLow, BStandard, BHigh };
+enum class Vinyl : uint8_t { Off, Standard, Arm, Turntable, Surface };
 enum class LyricsStyle : uint8_t { Text, MV };
 enum class ArtistsBy : uint8_t { Album, Track };
 enum class NoSynced : uint8_t { Saver, Text };
@@ -210,6 +212,8 @@ struct Prefs {
     Tube tube = Tube::Off;
     Bass bass = Bass::Off;
     bool dsee = false;
+    DcPhase dc_phase = DcPhase::Off;
+    Vinyl vinyl = Vinyl::Off;
     int width = kWidths[0];
     Resume resume = Resume::Position;
     bool companion = false;
@@ -249,7 +253,7 @@ struct Prefs {
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
                dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&
                max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && normalization == o.normalization && crossfade_s == o.crossfade_s &&
-               crossfeed == o.crossfeed && tube == o.tube && bass == o.bass && dsee == o.dsee && width == o.width && resume == o.resume &&
+               crossfeed == o.crossfeed && tube == o.tube && bass == o.bass && dsee == o.dsee && dc_phase == o.dc_phase && vinyl == o.vinyl && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&
                bt_receiver == o.bt_receiver &&

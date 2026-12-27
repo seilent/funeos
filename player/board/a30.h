@@ -402,10 +402,13 @@ constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
 constexpr int kFxId = 1066;
 constexpr double kFxShare = 11.3;
+constexpr double kFxDcShare = 0.8;
+constexpr double kFxVinylShare = 4.1;
 constexpr const char* kFxRoot = "/usr/libexec/funeos-fx";
 constexpr const char* kFxLib = "/usr/lib/funeos/fx/libSoundServiceFw.so";
 constexpr const char* kFxSha = "2f4110acb2175c09c3cba62cda0cc7f588169bf8a434a53157e5668819806204";
 constexpr const char* kFxTables = "/usr/lib/funeos/fx/DseeAi_HP_ICX1291";
+constexpr const char* kFxVinyl = "/usr/lib/funeos/fx/vinylcoeff.csv";
 constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #define FD_IMAGE_NOTICE 1
 #if defined(FD_BOARD_A50)

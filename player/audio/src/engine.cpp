@@ -1224,6 +1224,12 @@ bool Engine::lpa_idle(bool& idle, bool& deep) const
     return true;
 }
 
+static double fx_share(const FxFacts& w)
+{
+    namespace b = fd::board;
+    return (w.dsee ? b::kFxShare : 0) + ((w.dc ? b::kFxDcShare : 0) + (w.vinyl ? b::kFxVinylShare : 0)) * w.rate / 44100;
+}
+
 int Engine::cpu_need() const
 {
     if (live_on_.load(std::memory_order_relaxed))
@@ -2130,7 +2136,7 @@ void Engine::decode_loop()
     const RecHeader *fx_plain = nullptr, *fx_before = nullptr;
     PcmFormat fx_fmt;
     bool fx_flows = false, fx_late = false;
-    uint32_t fx_seen = 0;
+    uint32_t fx_seen = 0, fx_was = 0;
     bool fx_dead = false;
     std::string next_path;
     bool end_pending = false;
@@ -2859,30 +2865,34 @@ void Engine::decode_loop()
     };
     auto fx_facts = [&]() {
         FxFacts w;
-        if (!fx_port_ || !fx_on_.load(std::memory_order_acquire) || fx_failed_.load(std::memory_order_relaxed) || !dec ||
-            dec->dsd() || speed != kStretchUnity || !dac_route() || !FxStage::fits(dec->format()))
-            return w;
-        Lossy l = dec->lossy();
-        if (l.kind == LossyKind::None)
+        uint32_t on = fx_port_ ? fx_on_.load(std::memory_order_acquire) : 0;
+        if (!on || fx_failed_.load(std::memory_order_relaxed) || !dec || dec->dsd() || speed != kStretchUnity ||
+            !dac_route() || !FxStage::fits(dec->format()))
             return w;
         const PcmFormat& f = dec->format();
-        StreamSource* s = ra->current_stream();
-        if (!l.kbps && dec->length() && !(s && s->start_frame())) {
-            int64_t n = s ? s->size() : ra->current() ? ra->current()->size() : 0;
-            l.kbps = n > 0 ? uint32_t(uint64_t(n) * 8 * f.rate / dec->length() / 1000) : 0;
+        w.dc = uint8_t(on >> 8);
+        w.vinyl = uint8_t(on >> 16);
+        Lossy l = (on & 1) && FxStage::fits_dsee(f.rate) ? dec->lossy() : Lossy{};
+        if (l.kind != LossyKind::None) {
+            StreamSource* s = ra->current_stream();
+            if (!l.kbps && dec->length() && !(s && s->start_frame())) {
+                int64_t n = s ? s->size() : ra->current() ? ra->current()->size() : 0;
+                l.kbps = n > 0 ? uint32_t(uint64_t(n) * 8 * f.rate / dec->length() / 1000) : 0;
+            }
+            w.dsee = true;
+            w.codec = l.kbps ? int32_t(l.kind) : -1;
+            w.kbps = l.kbps ? int32_t(l.kbps * 2 / f.channels) : -1;
         }
-        w.rate = f.rate;
-        w.codec = l.kbps ? int32_t(l.kind) : -1;
-        w.kbps = l.kbps ? int32_t(l.kbps * 2 / f.channels) : -1;
+        w.rate = w.on() ? f.rate : 0;
         return w;
     };
     auto fx_set = [&](const FxFacts& w) {
         fx_want = w;
-        put_need(fx_need_, w.on() ? uint32_t(std::ceil(fd::board::kFxShare)) : 0);
+        put_need(fx_need_, uint32_t(std::ceil(fx_share(w))));
     };
     auto fx_wait = [&]() {
         StreamSource* s = dec ? ra->current_stream() : nullptr;
-        fx_late = fx_want.on() && s && s->timed();
+        fx_late = fx_want.dsee && s && s->timed();
     };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
@@ -3789,7 +3799,9 @@ void Engine::decode_loop()
                 fprintf(stderr, "funeos: sound effects stopped: %s\n", fx->why().c_str());
             fx_failed_.store(fx_dead, std::memory_order_relaxed);
             note_event();
-            bool ends = fx && (fx_dead || !fx_on_.load(std::memory_order_relaxed)), cut = ends && fx->active();
+            uint32_t on = fx_on_.load(std::memory_order_relaxed);
+            bool ends = fx && (fx_dead || !on), cut = fx && (fx_dead || on != fx_was) && fx->active();
+            fx_was = on;
             if (ends)
                 fx->off();
             fx_seen = n;
@@ -4220,7 +4232,7 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = gain_q;
                 r->tube = tube_k;
-                set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
+                set_eqb(r, dec->eq_load() + fx_share(fx_now));
                 r->start_frame = at;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
@@ -4292,7 +4304,7 @@ void Engine::decode_loop()
                 r->frames = m;
                 r->gain_q = kXfadeGain;
                 r->tube = std::min(tail_tube, tube_k);
-                set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
+                set_eqb(r, dec->eq_load() + fx_share(fx_now));
                 r->start_frame = frame;
                 r->stream = gen_stream;
                 r->fresh = gen_fresh;
@@ -4314,7 +4326,7 @@ void Engine::decode_loop()
         r->frames = uint32_t(n);
         r->gain_q = mixed ? kXfadeGain : gain_q;
         r->tube = mixed ? std::min(tail_tube, tube_k) : tube_k;
-        set_eqb(r, dec->eq_load() + (fx_now.on() ? fd::board::kFxShare : 0));
+        set_eqb(r, dec->eq_load() + fx_share(fx_now));
         r->start_frame = frame;
         r->stream = gen_stream;
         r->fresh = gen_fresh;

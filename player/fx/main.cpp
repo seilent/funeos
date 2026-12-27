@@ -73,6 +73,14 @@ bool give(const FxReply& r)
     return n == (long)sizeof r;
 }
 
+bool fits(const FxAsk& a)
+{
+    bool low = a.rate == 44100 || a.rate == 48000;
+    if (!low && a.rate != 88200 && a.rate != 96000 && a.rate != 176400 && a.rate != 192000)
+        return false;
+    return a.dc <= kFxDcTypes && a.vinyl <= kFxVinylTypes && (a.dsee ? low : a.dc || a.vinyl);
+}
+
 int serve(FxArea& area)
 {
     uint32_t seq = 0, rate = 0;
@@ -86,9 +94,9 @@ int serve(FxArea& area)
         FxReply r;
         r.seq = seq = a.seq;
         r.op = a.op;
-        if (a.op == FxOp::Set && (a.rate == 44100 || a.rate == 48000)) {
+        if (a.op == FxOp::Set && fits(a)) {
             rate = 0;
-            r.status = fx_set(area, a.rate, a.codec, a.kbps, r.delay);
+            r.status = fx_set(area, a, r.delay);
             if (!r.status)
                 rate = a.rate;
         } else if (a.op == FxOp::Run && rate && a.frames && a.frames <= kFxFrames && a.frames % kFxBlock == 0) {

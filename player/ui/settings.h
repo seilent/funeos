@@ -49,7 +49,7 @@ struct SettingsInfo {
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     bool no_output = false, bass_quiet = false;
-    bool fx = false, fx_failed = false, fx_jack = true;
+    bool fx = false, fx_vinyl = false, fx_failed = false, fx_jack = true;
     int sleep_left = 0;
     bool sleep_end = false, end_track = false;
     int64_t card_free = -1, card_total = -1;
@@ -94,7 +94,7 @@ struct SettingsInfo {
                zone_known == o.zone_known && zone_first == o.zone_first && zone_s == o.zone_s &&
                zone_place == o.zone_place &&
                bt_role == o.bt_role && headset == o.headset &&
-               nos == o.nos && bass_quiet == o.bass_quiet && fx == o.fx && fx_failed == o.fx_failed && fx_jack == o.fx_jack &&
+               nos == o.nos && bass_quiet == o.bass_quiet && fx == o.fx && fx_vinyl == o.fx_vinyl && fx_failed == o.fx_failed && fx_jack == o.fx_jack &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
                no_output == o.no_output && end_track == o.end_track && sleep == o.sleep && suspend == o.suspend &&
                rescue == o.rescue && reboot == o.reboot && sleep_lost == o.sleep_lost &&
@@ -225,6 +225,8 @@ public:
         Tube,
         Bass,
         Dsee,
+        DcPhase,
+        Vinyl,
         NavBar,
         NavOrder,
         NavButton,
@@ -431,6 +433,7 @@ public:
     Rect pane_area() const { return content_rect(); }
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
+    static bool fx_key(Key k) { return k == Key::Dsee || k == Key::DcPhase || k == Key::Vinyl; }
     static const char* pivot_name(int p);
     static bool pivot_shown(int p);
     static uint32_t held_bit(Key k);

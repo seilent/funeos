@@ -398,10 +398,13 @@ trait kFsckMemKb 15360
 trait kUpdateKind Ap80Iso
 trait kFxId 0
 trait kFxShare 0
+trait kFxDcShare 0
+trait kFxVinylShare 0
 trait kFxRoot ""
 trait kFxLib ""
 trait kFxSha ""
 trait kFxTables ""
+trait kFxVinyl ""
 trait kUpdateFile "ap80.upt"
 trait kSignFile "ap80.upt"
 trait kUpdateOther "update.upt"

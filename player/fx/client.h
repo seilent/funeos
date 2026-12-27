@@ -13,7 +13,7 @@ constexpr int64_t kFxAnswerMs = 1000;
 constexpr uint64_t kFxAs = 32ull << 20;
 
 struct FxPaths {
-    std::string exe, root, lib, tables, run_dir;
+    std::string exe, root, lib, tables, vinyl, run_dir;
     int id = 0;
 };
 
@@ -27,9 +27,10 @@ public:
     bool start(int nice) override;
     void stop() override;
     bool running() const override { return pid_ > 0; }
+    bool has_vinyl() const override { return !p_.vinyl.empty(); }
     int fd() const override { return ctl_; }
     int64_t answer_ms() const override { return ready_ ? kFxAnswerMs : kFxStartMs; }
-    bool set(uint32_t rate, int32_t codec, int32_t kbps) override;
+    bool set(const fa::FxFacts& f) override;
     bool run(uint32_t frames) override;
     fa::FxAnswer take() override;
     float* in() override { return area_->in; }
@@ -40,6 +41,7 @@ public:
 private:
     bool area_open();
     bool tables_read();
+    bool vinyl_read(uint32_t type);
     bool ask(FxAsk& a);
     bool fail(const char* step);
 
@@ -47,7 +49,7 @@ private:
     pid_t pid_ = -1;
     int ctl_ = -1, area_fd_ = -1;
     FxArea* area_ = nullptr;
-    uint32_t seq_ = 0, frames_ = 0;
+    uint32_t seq_ = 0, frames_ = 0, vinyl_ = 0;
     FxOp op_ = FxOp::Ready;
     FxAsk set_;
     bool ready_ = false, due_ = false;

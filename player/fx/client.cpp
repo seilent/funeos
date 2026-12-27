@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/mman.h>
@@ -16,6 +17,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../lib/util.h"
 #include "../svc/spawn.h"
 
 namespace fd {
@@ -40,6 +42,17 @@ bool read_whole(const std::string& path, void* to, size_t n)
     }
     ::close(f);
     return ok;
+}
+
+bool vinyl_whole(size_t w)
+{
+    static constexpr struct {
+        uint16_t from, to;
+    } kWhole[] = {{0, 62}, {204, 205}, {211, 222}, {272, 352}, {494, 503}, {505, 601}, {833, 894}};
+    for (const auto& r : kWhole)
+        if (w >= r.from && w < r.to)
+            return true;
+    return false;
 }
 
 }
@@ -98,6 +111,47 @@ bool FxClient::tables_read()
 {
     return read_whole(p_.tables + ".bin", area_->table, sizeof area_->table) &&
            read_whole(p_.tables + ".dcfg", area_->words, sizeof area_->words);
+}
+
+bool FxClient::vinyl_read(uint32_t type)
+{
+    if (vinyl_ == type)
+        return true;
+    std::vector<uint8_t> t;
+    if (!read_file(p_.vinyl, t, 1 << 18, O_NOFOLLOW))
+        return false;
+    t.push_back(0);
+    auto *at = reinterpret_cast<const char*>(t.data()), *last = at + t.size() - 1;
+    std::string head = std::to_string(type);
+    while (at < last) {
+        const char* end = static_cast<const char*>(memchr(at, '\n', (size_t)(last - at)));
+        end = end ? end : last;
+        const char* cell = static_cast<const char*>(memchr(at, ',', (size_t)(end - at)));
+        std::string name(at, cell ? cell : at);
+        name.erase(name.find_last_not_of(' ') + 1);
+        if (name != head) {
+            at = end + 1;
+            continue;
+        }
+        for (size_t w = 0; w < kFxVinylWords; w++) {
+            if (!cell)
+                return false;
+            const char* from = cell + 1;
+            char* to;
+            if (vinyl_whole(w)) {
+                area_->vinyl[w] = (uint32_t)strtoll(from, &to, 10);
+            } else {
+                float v = strtof(from, &to);
+                memcpy(&area_->vinyl[w], &v, sizeof v);
+            }
+            if (to == from || to > end)
+                return false;
+            cell = static_cast<const char*>(memchr(to, ',', (size_t)(end - to)));
+        }
+        vinyl_ = type;
+        return true;
+    }
+    return false;
 }
 
 bool FxClient::start(int nice)
@@ -167,7 +221,7 @@ void FxClient::stop()
         }
     }
     pid_ = -1;
-    seq_ = frames_ = 0;
+    seq_ = frames_ = vinyl_ = 0;
     ready_ = due_ = false;
 }
 
@@ -187,13 +241,19 @@ bool FxClient::ask(FxAsk& a)
     return true;
 }
 
-bool FxClient::set(uint32_t rate, int32_t codec, int32_t kbps)
+bool FxClient::set(const fa::FxFacts& f)
 {
+    errno = 0;
+    if (f.vinyl && !vinyl_read(f.vinyl))
+        return fail("its vinyl table was not read");
     FxAsk a;
     a.op = FxOp::Set;
-    a.rate = rate;
-    a.codec = codec;
-    a.kbps = kbps;
+    a.rate = f.rate;
+    a.codec = f.codec;
+    a.kbps = f.kbps;
+    a.dsee = f.dsee;
+    a.dc = f.dc;
+    a.vinyl = f.vinyl;
     set_ = a;
     return ask(a);
 }
@@ -237,8 +297,8 @@ fa::FxAnswer FxClient::take()
         out.frames = r.frames;
         out.delay = r.delay;
         if (op_ == FxOp::Set)
-            log_info("funeos: sound effects set to %u Hz, codec %d, %d kbps, delay %u\n", set_.rate, set_.codec, set_.kbps,
-                     r.delay);
+            log_info("funeos: sound effects set to %u Hz, codec %d, %d kbps, delay %u, dsee hx %u, dc phase %u, vinyl %u\n",
+                     set_.rate, set_.codec, set_.kbps, r.delay, set_.dsee, set_.dc, set_.vinyl);
         return out;
     }
 }

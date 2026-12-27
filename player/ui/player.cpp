@@ -922,13 +922,15 @@ bool Player::bass_quiet(bool headset_volume) const
     return host_ || (!usb_ && (eng_ && !eng_->next_dac() ? headset_volume : fixed_));
 }
 
-void Player::set_dsee(bool on)
+void Player::set_effects(bool dsee, DcPhase dc, Vinyl vinyl)
 {
-    if (on == dsee_ || !has_fx())
+    if ((dsee == dsee_ && dc == dc_phase_ && vinyl == vinyl_) || !has_fx())
         return;
-    dsee_ = on;
-    eng_->set_fx(on);
-    log_event("funeos: dsee hx %s\n", on ? "on" : "off");
+    dsee_ = dsee;
+    dc_phase_ = dc;
+    vinyl_ = vinyl;
+    eng_->set_fx({dsee, (uint8_t)dc, (uint8_t)vinyl});
+    log_event("funeos: dsee hx %s, dc phase %d, vinyl %d\n", dsee ? "on" : "off", (int)dc, (int)vinyl);
 }
 
 bool Player::take_fx_failed()

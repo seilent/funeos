@@ -374,10 +374,13 @@ constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
 constexpr int kFxId = 1066;
 constexpr double kFxShare = 14.3;
+constexpr double kFxDcShare = 0.7;
+constexpr double kFxVinylShare = 1.9;
 constexpr const char* kFxRoot = "/usr/libexec/funeos-fx";
 constexpr const char* kFxLib = "/vendor/lib64/hw/audio.primary.icx1293.so";
 constexpr const char* kFxSha = "951c4c5606ca1cd1c3e01a1d98d97dcce36d929658c679f0b9883df760728065";
 constexpr const char* kFxTables = "/vendor/etc/DseeAi_ICX1295";
+constexpr const char* kFxVinyl = "/vendor/etc/vinylcoeff.csv";
 constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;
 #define FD_IMAGE_NOTICE 1
 constexpr const char* kUpdateFile = "a105.upt";

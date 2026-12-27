@@ -10,15 +10,6 @@
 
 namespace fa {
 
-struct FxFacts {
-    uint32_t rate = 0;
-    int32_t codec = -1;
-    int32_t kbps = -1;
-    bool on() const { return rate != 0; }
-    bool operator==(const FxFacts& o) const { return rate == o.rate && codec == o.codec && kbps == o.kbps; }
-    bool operator!=(const FxFacts& o) const { return !(*this == o); }
-};
-
 enum class FxStep : uint8_t { Idle, Moved, Answer, Room, Failed };
 
 class FxStage {
@@ -30,6 +21,7 @@ public:
     explicit FxStage(FxPort& port) : port_(port), tail_(new float[size_t(kRamp) * 2]) {}
 
     static bool fits(const PcmFormat& f);
+    static bool fits_dsee(uint32_t rate) { return rate == 44100 || rate == 48000; }
     bool active() const { return cur_.on() || own_ready_ || holds() || state_ != State::Idle; }
     bool holds() const { return !segs_.empty(); }
     bool free() const { return !own_ready_; }
@@ -64,7 +56,8 @@ private:
     void keep_plain(const RecHeader* r);
     void spare(const float* out, uint32_t frames);
     bool short_tail() const;
-    void blend(const float* in, float level, const PcmFormat& f, uint32_t frames, uint8_t* p);
+    bool leaving() const { return own_ready_ && flows_ && cur_.on(); }
+    void blend(const float* in, const PcmFormat& f, uint32_t frames, uint8_t* p);
     FxStep opened(uint32_t delay);
 
     FxPort& port_;

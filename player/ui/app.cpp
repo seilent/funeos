@@ -23772,6 +23772,7 @@ SettingsInfo App::settings_info() const
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.bass_quiet = player_ && player_->bass_quiet(d && d->absolute);
     i.fx = player_ && player_->has_fx();
+    i.fx_vinyl = player_ && player_->has_vinyl();
     i.fx_failed = player_ && player_->fx_failed();
     i.fx_jack = !player_ || player_->fx_jack();
     i.led = led_ok_;
@@ -28625,7 +28626,7 @@ void App::style_set_feed()
                                (s.key == K::Rescan && card_mounted()));
             if (acts)
                 style_toggle(r, s.key);
-            if (s.key == K::Dsee && s.value == "stopped") {
+            if (SettingsPage::fx_key(s.key) && s.value == "stopped") {
                 r.toggle = false;
                 r.n = 0;
                 r.pos = -1;
@@ -40570,7 +40571,7 @@ void App::player_prefs(const Prefs& p)
     player_->set_crossfeed(p.crossfeed);
     player_->set_tube(p.tube);
     player_->set_bass(p.bass);
-    player_->set_dsee(p.dsee);
+    player_->set_effects(p.dsee, p.dc_phase, p.vinyl);
     player_->set_width(p.width);
     player_->set_play_through(p.play_through);
 }
@@ -41679,7 +41680,7 @@ void App::poll_player(int64_t now)
     if (player_->take_jack_out() && !(toast_.visible(now) && toast_.artist() == "no headphones"))
         toast_.show(now, "no headphones", "plug them in to play");
     if (player_->take_fx_failed())
-        toast_.show(now, "dsee hx", "stopped");
+        toast_.show(now, "sound effects", "stopped");
     bool playing = player_->playing();
     if (playing && !was_playing_) {
         bt_want(false);

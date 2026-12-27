@@ -189,6 +189,19 @@ RowDesc desc(K k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::DcPhase: {
+        RowDesc d = words("dcPhase", kind::choice, true,
+                          {"off", "aLow", "aStandard", "aHigh", "bLow", "bStandard", "bHigh"},
+                          {"OFF", "A LOW", "A STANDARD", "A HIGH", "B LOW", "B STANDARD", "B HIGH"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
+    case K::Vinyl: {
+        RowDesc d = words("vinyl", kind::choice, true, {"off", "standard", "arm", "turntable", "surface"},
+                          {"OFF", "STANDARD", "ARM RESONANCE", "TURNTABLE", "SURFACE NOISE"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Width: {
         std::vector<std::string> v, w;
         for (int n : kWidths) {
@@ -480,6 +493,8 @@ bool web_row(K k)
     case K::Tube:
     case K::Bass:
     case K::Dsee:
+    case K::DcPhase:
+    case K::Vinyl:
     case K::Width:
     case K::Replaygain:
     case K::Normalization:

@@ -8,8 +8,6 @@ namespace fa {
 
 namespace {
 
-constexpr float kFxLevel = 0.94406f;
-
 void to_float(const uint8_t* p, const PcmFormat& f, uint32_t n, float* out)
 {
     uint32_t ch = f.channels, k = n * ch;
@@ -66,7 +64,8 @@ void put_sample(uint8_t* p, uint32_t bytes, float v)
 
 bool FxStage::fits(const PcmFormat& f)
 {
-    return (f.rate == 44100 || f.rate == 48000) && (f.channels == 1 || f.channels == 2) && f.bytes >= 2 &&
+    bool rate = fits_dsee(f.rate) || f.rate == 88200 || f.rate == 96000 || f.rate == 176400 || f.rate == 192000;
+    return rate && (f.channels == 1 || f.channels == 2) && f.bytes >= 2 &&
            f.bytes <= 4 && !(f.pad & kDopFlag) && !dsd_class(f);
 }
 
@@ -149,7 +148,7 @@ FxStep FxStage::send(uint32_t frames)
 
 FxStep FxStage::set(const FxFacts& f, int nice)
 {
-    if ((!port_.running() && !port_.start(nice)) || !port_.set(f.rate, f.codec, f.kbps))
+    if ((!port_.running() && !port_.start(nice)) || !port_.set(f))
         return FxStep::Failed;
     asked_ = f;
     wait_ms_ = port_.answer_ms();
@@ -189,7 +188,7 @@ bool FxStage::emit(PcmRing& ring, const std::function<void(RecHeader*)>& commit)
             r->fmt = f;
             r->frames = n;
             r->start_frame = s.h.start_frame + (s.h.frames - s.left);
-            blend(port_.out() + size_t(out_at_) * 2, kFxLevel, f, n, rec_payload(r));
+            blend(port_.out() + size_t(out_at_) * 2, f, n, rec_payload(r));
             commit(r);
         }
         s.left -= n;
@@ -203,8 +202,7 @@ bool FxStage::emit(PcmRing& ring, const std::function<void(RecHeader*)>& commit)
 void FxStage::spare(const float* out, uint32_t frames)
 {
     uint32_t n = std::min(frames, kRamp - tail_got_);
-    for (uint32_t i = 0; i < n * 2; i++)
-        tail_[tail_got_ * 2 + i] = out[i] * kFxLevel;
+    memcpy(tail_.get() + size_t(tail_got_) * 2, out, size_t(n) * 8);
     tail_got_ += n;
 }
 
@@ -214,13 +212,13 @@ bool FxStage::short_tail() const
            tail_got_ < std::min(kRamp, reinterpret_cast<const RecHeader*>(own_.get())->frames);
 }
 
-void FxStage::blend(const float* in, float level, const PcmFormat& f, uint32_t frames, uint8_t* p)
+void FxStage::blend(const float* in, const PcmFormat& f, uint32_t frames, uint8_t* p)
 {
     for (uint32_t i = 0; i < frames; i++) {
         bool old = tail_at_ < tail_n_;
         float w = old ? weight(tail_at_, tail_n_) : 1.0f;
         for (uint32_t c = 0; c < f.channels; c++) {
-            float v = in[i * 2 + c] * level;
+            float v = in[i * 2 + c];
             if (old)
                 v = v * w + tail_[tail_at_ * 2 + c] * (1.0f - w);
             put_sample(p + (size_t(i) * f.channels + c) * f.bytes, f.bytes, v);
@@ -252,7 +250,7 @@ bool FxStage::copy(PcmRing& ring, const std::function<void(RecHeader*)>& commit)
         tail_n_ = std::min(tail_got_, o->frames);
         tail_at_ = 0;
         to_float(rec_payload(o), o->fmt, tail_n_, port_.in());
-        blend(port_.in(), 1.0f, r->fmt, tail_n_, rec_payload(r));
+        blend(port_.in(), r->fmt, tail_n_, rec_payload(r));
     }
     tail_n_ = tail_got_ = 0;
     leaves_ = false;
@@ -266,7 +264,7 @@ FxStep FxStage::opened(uint32_t delay)
 {
     fill_ = 0;
     cut_ = delay;
-    if (!delay) {
+    if (!delay && !asked_.dc && !asked_.vinyl) {
         passed_ = asked_;
         cur_ = FxFacts{};
         past_n_ = 0;
@@ -333,11 +331,11 @@ FxStep FxStage::step(PcmRing& ring, bool drain, int nice, const std::function<vo
             feed();
             return fill_ == kFxPortFrames ? (fill_ = 0, send(kFxPortFrames)) : FxStep::Moved;
         }
-        if (!own_seg_ && !holds() && !short_tail())
+        if (!own_seg_ && !holds() && !short_tail() && !leaving())
             return w.on() ? set(w, nice) : copy(ring, commit) ? (cur_ = FxFacts{}, FxStep::Moved) : FxStep::Room;
         drain = true;
     }
-    if (drain && (holds() || short_tail())) {
+    if (drain && (holds() || short_tail() || leaving())) {
         uint32_t n = 0;
         if (own_ready_ && flows_) {
             auto* o = reinterpret_cast<const RecHeader*>(own_.get());

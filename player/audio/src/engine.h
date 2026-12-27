@@ -477,9 +477,11 @@ public:
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
     void set_fx_port(FxPort* p) { fx_port_ = p; }
     bool has_fx() const { return fx_port_ != nullptr; }
-    void set_fx(bool on)
+    bool has_vinyl() const { return fx_port_ && fx_port_->has_vinyl(); }
+    void set_fx(FxWant w)
     {
-        fx_on_.store(on, std::memory_order_relaxed);
+        fx_on_.store(uint32_t(w.dsee) | uint32_t(w.dc) << 8 | uint32_t(has_vinyl() ? w.vinyl : 0) << 16,
+                     std::memory_order_relaxed);
         fx_seq_.fetch_add(1, std::memory_order_release);
         dec_w_.wake_all();
     }
@@ -1110,7 +1112,8 @@ private:
     std::atomic<uint32_t> cmd_done_{0};
     std::atomic<uint32_t> xfade_ms_{0};
     FxPort* fx_port_ = nullptr;
-    std::atomic<bool> fx_on_{false}, fx_failed_{false};
+    std::atomic<uint32_t> fx_on_{0};
+    std::atomic<bool> fx_failed_{false};
     std::atomic<uint32_t> fx_seq_{0}, fx_need_{0};
     std::atomic<bool> fading_{false};
     std::atomic<int> xfeed_want_{0};

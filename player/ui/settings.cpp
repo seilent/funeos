@@ -63,6 +63,8 @@ const char* key_sub(SettingsPage::Key k)
     case K::Crossfeed: return "blend left and right on the jack";
     case K::Tube: return "add tube harmonics on the jack";
     case K::Dsee: return "more treble in MP3 and AAC, shorter battery life";
+    case K::DcPhase: return "bass closer to an analog amp";
+    case K::Vinyl: return "add the hum and crackle of a record player";
     case K::Width: return "widen or narrow the stereo on the jack";
     case K::Replaygain: return "even out volume with ReplayGain tags";
     case K::Normalization: return "even out songs with no ReplayGain tags";
@@ -135,6 +137,8 @@ const char* kNormalizationNames[] = {"off", "normal", "quiet"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kBassNames[] = {"off", "fbass", "fbass+"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
+const char* kDcPhaseNames[] = {"off", "a low", "a standard", "a high", "b low", "b standard", "b high"};
+const char* kVinylNames[] = {"off", "standard", "arm resonance", "turntable", "surface noise"};
 static_assert(board::kFilterStage || sizeof board::kFilters / sizeof *board::kFilters ==
                                           (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
@@ -339,6 +343,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Tube:
     case Key::Bass:
     case Key::Dsee:
+    case Key::DcPhase:
+    case Key::Vinyl:
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
@@ -498,8 +504,15 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::Crossfeed, "crossfeed", kCrossfeedNames[(int)prefs_.crossfeed], false);
     row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
-    if (!host && board::kFxId > 0 && info_.fx)
-        row(Key::Dsee, "dsee hx", !prefs_.dsee ? "off" : info_.fx_failed ? "stopped" : "on", false);
+    if (!host && board::kFxId > 0 && info_.fx) {
+        auto fx = [&](Key k, const char* title, bool on, const char* value) {
+            row(k, title, on && info_.fx_failed ? "stopped" : value, false);
+        };
+        fx(Key::Dsee, "dsee hx", prefs_.dsee, prefs_.dsee ? "on" : "off");
+        fx(Key::DcPhase, "dc phase linearizer", prefs_.dc_phase != DcPhase::Off, kDcPhaseNames[(int)prefs_.dc_phase]);
+        if (info_.fx_vinyl)
+            fx(Key::Vinyl, "vinyl processor", prefs_.vinyl != Vinyl::Off, kVinylNames[(int)prefs_.vinyl]);
+    }
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
     row(Key::Normalization, "normalization", kNormalizationNames[(int)prefs_.normalization], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
@@ -724,7 +737,7 @@ void SettingsPage::row_words(SRow& r) const
         r.sub = "quieter on this output";
     if (r.key == Key::Rescan && info_.scan_room && !info_.scanning)
         r.sub = kNoRoom;
-    if (r.key == Key::Dsee && prefs_.dsee && (info_.fx_failed || !info_.fx_jack))
+    if (fx_key(r.key) && get(r.key, prefs_) && (info_.fx_failed || !info_.fx_jack))
         r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
     r.cut = scrob_named(r.key);
     if (r.swatch || r.cut)
@@ -734,7 +747,7 @@ void SettingsPage::row_words(SRow& r) const
         r.words.push_back("checking");
     else if (r.key == Key::EjectCard)
         r.words.push_back("ejecting");
-    else if (r.key == Key::Dsee)
+    else if (fx_key(r.key))
         r.words.push_back("stopped");
     else if (r.key == Key::CopyLogs)
         r.words.push_back("copying 888 s");
@@ -1386,6 +1399,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Tube:
     case Key::Bass:
     case Key::Dsee:
+    case Key::DcPhase:
+    case Key::Vinyl:
     case Key::Width:
     case Key::UsbMode:
     case Key::BtCodec:
@@ -1458,6 +1473,12 @@ std::vector<int> SettingsPage::codes(Key k) const
         break;
     case Key::Tube:
         n = fa::kTubeDrives + 1;
+        break;
+    case Key::DcPhase:
+        n = (int)DcPhase::BHigh + 1;
+        break;
+    case Key::Vinyl:
+        n = (int)Vinyl::Surface + 1;
         break;
     case Key::OutputPriority:
         if (!info_.jack_detect)
@@ -1624,6 +1645,10 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.bass;
     case Key::Dsee:
         return p.dsee;
+    case Key::DcPhase:
+        return (int)p.dc_phase;
+    case Key::Vinyl:
+        return (int)p.vinyl;
     case Key::Width:
         return p.width;
     case Key::Artists:
@@ -1820,6 +1845,12 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Dsee:
         p.dsee = v != 0;
+        break;
+    case Key::DcPhase:
+        p.dc_phase = (DcPhase)v;
+        break;
+    case Key::Vinyl:
+        p.vinyl = (Vinyl)v;
         break;
     case Key::Width:
         p.width = v;

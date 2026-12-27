@@ -396,10 +396,13 @@ trait kFsckMemKb 0
 trait kUpdateKind None
 trait kFxId 0
 trait kFxShare 0
+trait kFxDcShare 0
+trait kFxVinylShare 0
 trait kFxRoot ""
 trait kFxLib ""
 trait kFxSha ""
 trait kFxTables ""
+trait kFxVinyl ""
 trait kUpdateFile ""
 trait kUpdateOther ""
 trait kRecoveryNames {""}

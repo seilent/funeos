@@ -22,6 +22,8 @@ effects|crossfeed|crossfeed|choice|CROSSFEED|off,default,chuMoy,janMeier|OFF,DEF
 effects|tube|tube|choice|TUBE|off,low,mid,high|OFF,LOW,MID,HIGH||||
 effects|stereoWidth|stereoWidth|choice|STEREO WIDTH|off,50,75,125,150,200|OFF,50%,75%,125%,150%,200%||||
 effects|dseeHx|dseeHx|toggle|DSEE HX|off,on|OFF,ON||||boardOnly
+effects|dcPhase|dcPhase|choice|DC PHASE LINEARIZER|off,aLow,aStandard,aHigh,bLow,bStandard,bHigh|OFF,A LOW,A STANDARD,A HIGH,B LOW,B STANDARD,B HIGH||||boardOnly
+effects|vinyl|vinyl|choice|VINYL PROCESSOR|off,standard,arm,turntable,surface|OFF,STANDARD,ARM RESONANCE,TURNTABLE,SURFACE NOISE||||boardOnly
 effects|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM||||
 effects|normalization|normalization|choice|NORMALIZATION|off,normal,quiet|OFF,NORMAL,QUIET||||
 effects|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||

@@ -23298,14 +23298,18 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fp.root = board::kFxRoot;
         fp.lib = board::kFxLib;
         fp.tables = board::kFxTables;
+        fp.vinyl = board::kFxVinyl;
         fp.run_dir = paths().run;
         fp.id = board::kFxId;
         if (FD_DEV_FLAG(dev_dir, "fx/root")) {
             fp.root = FD_DEV_PATH(dev_dir, "fx/root");
             fp.lib = FD_DEV_PATH(dev_dir, "fx/library");
             fp.tables = FD_DEV_PATH(dev_dir, "fx/tables");
+            fp.vinyl = FD_DEV_PATH(dev_dir, "fx/vinyl");
         }
         fp.exe = fp.root + "/" + kFxName;
+        if (access(fp.vinyl.c_str(), R_OK) != 0)
+            fp.vinyl.clear();
         if (access(fp.exe.c_str(), X_OK) == 0 && access(fp.lib.c_str(), R_OK) == 0 &&
             access((fp.tables + ".bin").c_str(), R_OK) == 0 && access((fp.tables + ".dcfg").c_str(), R_OK) == 0) {
             fx = std::make_unique<FxClient>(fp);

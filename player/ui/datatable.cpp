@@ -154,6 +154,8 @@ const std::vector<DataKey>& data_keys()
         {"crossfeed", U, false, true},
         {"tube", U, false, true},
         {"dseeHx", U, true},
+        {"dcPhase", U, true},
+        {"vinyl", U, true},
         {"stereoWidth", U, false, false, true},
         {"companion", S},
         {"scrobble", U},

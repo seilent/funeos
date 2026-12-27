@@ -318,7 +318,7 @@ std::vector<std::string> App::import_rows() const
 {
     SettingsInfo i = settings_info();
     i.held = 0;
-    i.jack_reads = i.full_scale = i.led = i.fx = i.sleep = i.charge = i.speed = i.streaming = i.boot_own = true;
+    i.jack_reads = i.full_scale = i.led = i.fx = i.fx_vinyl = i.sleep = i.charge = i.speed = i.streaming = i.boot_own = true;
     std::vector<std::string> out;
     for (const LiveRow& r : live_rows(fonts_, open_rows(Prefs{}), i))
         if (r.d.settable())

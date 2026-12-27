@@ -321,7 +321,8 @@ public:
     void set_tube(Tube t);
     void set_bass(Bass b);
     bool bass_quiet(bool headset_volume) const;
-    void set_dsee(bool on);
+    void set_effects(bool dsee, DcPhase dc, Vinyl vinyl);
+    bool has_vinyl() const { return eng_ && eng_->has_vinyl(); }
     bool has_fx() const { return eng_ && eng_->has_fx(); }
     bool fx_failed() const { return eng_ && eng_->fx_failed(); }
     bool take_fx_failed();
@@ -919,6 +920,8 @@ private:
 #else
     bool over_limit(int, int) const { return false; }
 #endif
+    DcPhase dc_phase_ = DcPhase::Off;
+    Vinyl vinyl_ = Vinyl::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;
     std::mutex eq_mu_;

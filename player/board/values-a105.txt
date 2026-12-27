@@ -401,10 +401,13 @@ trait kFsckMemKb 0
 trait kUpdateKind A105Ab
 trait kFxId 1066
 trait kFxShare 14.3
+trait kFxDcShare 0.7
+trait kFxVinylShare 1.9
 trait kFxRoot "/usr/libexec/funeos-fx"
 trait kFxLib "/vendor/lib64/hw/audio.primary.icx1293.so"
 trait kFxSha "951c4c5606ca1cd1c3e01a1d98d97dcce36d929658c679f0b9883df760728065"
 trait kFxTables "/vendor/etc/DseeAi_ICX1295"
+trait kFxVinyl "/vendor/etc/vinylcoeff.csv"
 trait kUpdateFile "a105.upt"
 trait kUpdateOther "update.upt"
 trait kRecoveryNames {"a105.upt"}

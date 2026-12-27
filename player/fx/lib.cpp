@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <elf.h>
+#include <string>
+#include <string_view>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -31,7 +33,9 @@ namespace fd {
 namespace {
 
 #ifdef __aarch64__
-#define FX_DSEE "DPFDSX"
+constexpr const char *kDseeName = "DPFDSX", *kVinylName = "Vinyl";
+constexpr uint32_t kDcAt[] = {0x10efcc, 0x10f068, 0x10f1e0, 0x10f050};
+static_assert(std::string_view(board::kFxSha).substr(0, 16) == "951c4c5606ca1cd1", "kDcAt holds for one library alone");
 using Ehdr = Elf64_Ehdr;
 using Phdr = Elf64_Phdr;
 using Dyn = Elf64_Dyn;
@@ -39,16 +43,19 @@ using Sym = Elf64_Sym;
 constexpr unsigned kStubMax = 512, kStubWords = 6;
 constexpr size_t kWork = 0x40000, kScratch = 0x20000;
 #else
-#define FX_DSEE "DSX"
+constexpr const char *kDseeName = "DSX", *kDcName = "DCPhaseLinearizer", *kVinylName = "RealVinyl";
 using Ehdr = Elf32_Ehdr;
 using Phdr = Elf32_Phdr;
 using Dyn = Elf32_Dyn;
 using Sym = Elf32_Sym;
 constexpr unsigned kStubMax = 1024, kStubWords = 4;
 constexpr size_t kWork = 0x2c39c, kScratch = 0x4000;
-constexpr uint32_t kDseeId = 6000;
+constexpr uint32_t kDseeId = 6000, kDcId = 30000;
 #endif
 constexpr size_t kParam = 0xeaa8, kPage = 4096;
+constexpr size_t kDcWork = 0x60, kDcScratch = 0x400;
+constexpr size_t kVinylWork = 0xc340, kVinylScratch = 0x14010;
+constexpr float kDseeLevel = 0.94406f, kDcLevel = 0.79433f, kVinylLevel = 0.89125f;
 
 uint8_t* base;
 size_t span;
@@ -58,13 +65,15 @@ size_t nsyms;
 uint32_t* stubs;
 unsigned nstubs;
 const char* stub_name[kStubMax];
-uintptr_t guard_word;
+uintptr_t guard_word, no_file;
 
-int (*do_init)(void*, void*, size_t, void*, size_t);
-int (*do_set)(void*, void*, size_t, int);
-int (*do_exec)(void*, void*);
+struct Calls {
+    int (*init)(void*, void*, size_t, void*, size_t);
+    int (*set)(void*, void*, size_t, int);
+    int (*exec)(void*, void*);
+    int (*reset)(void*);
+};
 int (*do_delay)(void*, int);
-int (*do_reset)(void*);
 
 bool refuse(const char* what)
 {
@@ -83,6 +92,9 @@ bool refuse(const char* what)
     fprintf(stderr, "funeos-fx: the library wrote over its stack\n");
     _exit(104);
 }
+
+int no_print(void*, const char*, ...) { return 0; }
+size_t no_write(const void*, size_t, size_t, void*) { return 0; }
 
 template <typename F>
 void* at(F* f)
@@ -128,6 +140,10 @@ void* bound(const char* n)
         {"__aeabi_idiv", at(__aeabi_idiv)},
         {"__aeabi_idivmod", at(__aeabi_idivmod)},
 #endif
+        {"fprintf", at(no_print)},
+        {"fwrite", at(no_write)},
+        {"stdout", &no_file},
+        {"stderr", &no_file},
         {"__stack_chk_fail", at(guard_fail)},
         {"__stack_chk_guard", &guard_word},
     };
@@ -275,6 +291,29 @@ bool find(const char* n, F*& f)
     return false;
 }
 
+bool find_calls(const char* x, Calls& c)
+{
+    std::string n(x);
+    return find(("EffectInit" + n).c_str(), c.init) && find(("EffectSetParam" + n).c_str(), c.set) &&
+           find(("EffectExecute" + n).c_str(), c.exec) && find(("EffectReset" + n).c_str(), c.reset);
+}
+
+bool find_dc(Calls& c)
+{
+#ifdef __aarch64__
+    for (uint32_t a : kDcAt)
+        if (!inside(a, 4))
+            return refuse("the dc phase calls lie outside the library");
+    c.init = reinterpret_cast<decltype(c.init)>(base + kDcAt[0]);
+    c.set = reinterpret_cast<decltype(c.set)>(base + kDcAt[1]);
+    c.exec = reinterpret_cast<decltype(c.exec)>(base + kDcAt[2]);
+    c.reset = reinterpret_cast<decltype(c.reset)>(base + kDcAt[3]);
+    return true;
+#else
+    return find_calls(kDcName, c);
+#endif
+}
+
 bool same_file(const uint8_t* f, size_t n)
 {
     uint8_t h[32];
@@ -415,69 +454,58 @@ static_assert(offsetof(Block, out) == 0x28 && offsetof(Block, channels) == 0x50 
               "the library's block");
 #endif
 
-Handle handle;
-Block block;
-alignas(64) uint8_t work[(kWork + 63) & ~(size_t)63];
-alignas(64) uint8_t scratch[kScratch];
-alignas(64) uint32_t param[(kParam + 3) / 4];
+alignas(64) uint8_t dsee_work[(kWork + 63) & ~(size_t)63], dsee_scratch[kScratch];
+alignas(64) uint8_t dc_work[kDcWork], dc_scratch[kDcScratch];
+alignas(64) uint8_t vinyl_work[kVinylWork], vinyl_scratch[kVinylScratch + 16];
+alignas(64) uint32_t dsee_param[(kParam + 3) / 4], dc_param[4], vinyl_param[kFxVinylWords];
 
-}
-
-bool fx_lib_open(int fd)
-{
-    struct stat st;
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
-        return refuse("no library file");
-    size_t n = (size_t)st.st_size;
-    void* f = mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
-    if (f == MAP_FAILED)
-        return refuse("the library was not mapped");
-    auto* b = static_cast<const uint8_t*>(f);
-    bool ok = same_file(b, n) && guard_ready() && load(b, n) && find("EffectInit" FX_DSEE, do_init) &&
-              find("EffectSetParam" FX_DSEE, do_set) && find("EffectExecute" FX_DSEE, do_exec) &&
-              find("EffectGetDelaySize" FX_DSEE, do_delay) && find("EffectReset" FX_DSEE, do_reset);
-    munmap(f, n);
-    return ok;
-}
-
-int fx_set(const FxArea& a, uint32_t rate, int32_t codec, int32_t kbps, uint32_t& delay)
-{
-    memset(work, 0, sizeof work);
-    memset(scratch, 0, sizeof scratch);
-    memset(param, 0, sizeof param);
-    handle = Handle{};
-#ifdef __arm__
-    handle.id = kDseeId;
+struct Part {
+    const char* name;
+    uint32_t id;
+    uint8_t* work;
+    size_t work_n;
+    uint8_t* scratch;
+    size_t scratch_n, scratch_room;
+    Calls c{};
+    Handle h{};
+    bool on = false;
+};
+#ifdef __aarch64__
+constexpr uint32_t kDseeId = 0, kDcId = 0;
 #endif
-    bool known = codec >= 0;
-    param[0] = 3;
-    param[1] = 2;
-    param[2] = param[3] = rate;
-    param[4] = known ? (uint32_t)codec : ~0u;
-    param[5] = known ? rate : ~0u;
-    param[6] = known ? 0 : ~0u;
-    param[7] = known ? (uint32_t)kbps : ~0u;
-    param[8] = a.words[0];
-    param[9] = a.words[1];
-    param[10] = a.words[2];
-    param[12] = a.words[3];
-    param[13] = a.words[4];
-    static_assert(18 * 4 + kFxTable == kParam, "the table ends the parameters");
-    memcpy(param + 18, a.table, kFxTable);
-    if (int e = (int16_t)do_init(&handle, work, kWork, scratch, kScratch))
-        return e;
-    if (int e = (int16_t)do_set(&handle, param, kParam, 1))
-        return e;
-    int d = do_delay(&handle, (int)kFxBlock);
-    if (d < 0 || d > (int)rate)
-        return -1;
-    delay = d ? (uint32_t)d - 1 : 0;
-    return (int16_t)do_reset(&handle);
+Part dsee{"dsee hx", kDseeId, dsee_work, kWork, dsee_scratch, kScratch, kScratch};
+Part dc{"dc phase", kDcId, dc_work, kDcWork, dc_scratch, kDcScratch, kDcScratch};
+Part vinyl{"vinyl", 0, vinyl_work, kVinylWork, vinyl_scratch, kVinylScratch, kVinylScratch + 16};
+
+int said(const Part& p, const char* step, int e)
+{
+    int16_t s = (int16_t)e;
+    if (s)
+        fprintf(stderr, "funeos-fx: %s answered %d to its %s\n", p.name, s, step);
+    return s;
 }
 
-int fx_run(const float* in, float* out, uint32_t rate)
+int begin(Part& p, void* param, size_t n)
 {
-    block = Block{};
+    memset(p.work, 0, p.work_n);
+    memset(p.scratch, 0, p.scratch_room);
+    p.h = Handle{};
+#ifdef __arm__
+    p.h.id = p.id;
+#endif
+    int e = said(p, "start", p.c.init(&p.h, p.work, p.work_n, p.scratch, p.scratch_n));
+    return e ? e : said(p, "settings", p.c.set(&p.h, param, n, 1));
+}
+
+void scale(float* p, float by)
+{
+    for (uint32_t i = 0; i < kFxBlock * 2; i++)
+        p[i] *= by;
+}
+
+int exec(Part& p, const float* in, float* out, uint32_t rate)
+{
+    Block block{};
 #ifdef __aarch64__
     alignas(64) static float left[2][kFxBlock], right[2][kFxBlock];
     for (uint32_t i = 0; i < kFxBlock; i++) {
@@ -499,7 +527,7 @@ int fx_run(const float* in, float* out, uint32_t rate)
     block.map1 = 4;
     for (uint32_t& r : block.role)
         r = 1;
-    if (int e = (int16_t)do_exec(&handle, &block))
+    if (int e = said(p, "block", p.c.exec(&p.h, &block)))
         return e;
     for (uint32_t i = 0; i < kFxBlock; i++) {
         out[i * 2] = left[1][i];
@@ -515,8 +543,100 @@ int fx_run(const float* in, float* out, uint32_t rate)
     block.bits = block.valid = 32;
     block.form = block.layout = 1;
     block.rate = (int32_t)rate;
-    return (int16_t)do_exec(&handle, &block);
+    return said(p, "block", p.c.exec(&p.h, &block));
 #endif
+}
+
+}
+
+bool fx_lib_open(int fd)
+{
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+        return refuse("no library file");
+    size_t n = (size_t)st.st_size;
+    void* f = mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    if (f == MAP_FAILED)
+        return refuse("the library was not mapped");
+    auto* b = static_cast<const uint8_t*>(f);
+    bool ok = same_file(b, n) && guard_ready() && load(b, n) && find_calls(kDseeName, dsee.c) &&
+              find((std::string("EffectGetDelaySize") + kDseeName).c_str(), do_delay) && find_dc(dc.c) &&
+              find_calls(kVinylName, vinyl.c);
+    munmap(f, n);
+    return ok;
+}
+
+int fx_set(const FxArea& a, const FxAsk& q, uint32_t& delay)
+{
+    delay = 0;
+    dsee.on = dc.on = vinyl.on = false;
+    if (q.dsee) {
+        bool known = q.codec >= 0;
+        uint32_t* p = dsee_param;
+        memset(p, 0, sizeof dsee_param);
+        p[0] = 3;
+        p[1] = 2;
+        p[2] = p[3] = q.rate;
+        p[4] = known ? (uint32_t)q.codec : ~0u;
+        p[5] = known ? q.rate : ~0u;
+        p[6] = known ? 0 : ~0u;
+        p[7] = known ? (uint32_t)q.kbps : ~0u;
+        p[8] = a.words[0];
+        p[9] = a.words[1];
+        p[10] = a.words[2];
+        p[12] = a.words[3];
+        p[13] = a.words[4];
+        static_assert(18 * 4 + kFxTable == kParam, "the table ends the parameters");
+        memcpy(p + 18, a.table, kFxTable);
+        if (int e = begin(dsee, p, kParam))
+            return e;
+        int d = do_delay(&dsee.h, (int)kFxBlock);
+        if (d < 0 || d > (int)q.rate)
+            return -1;
+        if (int e = said(dsee, "reset", dsee.c.reset(&dsee.h)))
+            return e;
+        delay = d ? (uint32_t)d - 1 : 0;
+        dsee.on = delay != 0;
+    }
+    if (q.dc) {
+        uint32_t shelf = q.dc <= kFxDcTypes / 2 ? 2 : 3;
+        dc_param[0] = q.rate;
+        dc_param[1] = (q.dc - 1) % (kFxDcTypes / 2) + 1;
+        dc_param[2] = dc_param[3] = shelf;
+        if (int e = begin(dc, dc_param, sizeof dc_param))
+            return e;
+        if (int e = said(dc, "reset", dc.c.reset(&dc.h)))
+            return e;
+        dc.on = true;
+    }
+    if (q.vinyl) {
+        memcpy(vinyl_param, a.vinyl, sizeof vinyl_param);
+        if (int e = begin(vinyl, vinyl_param, sizeof vinyl_param))
+            return e;
+        if (int e = said(vinyl, "reset", vinyl.c.reset(&vinyl.h)))
+            return e;
+        vinyl.on = true;
+    }
+    return 0;
+}
+
+int fx_run(const float* in, float* out, uint32_t rate)
+{
+    if (!dsee.on)
+        memcpy(out, in, kFxBlock * 8);
+    else if (int e = exec(dsee, in, out, rate))
+        return e;
+    if (dsee.on || dc.on)
+        scale(out, (dsee.on ? kDseeLevel : 1.0f) * (dc.on ? kDcLevel : 1.0f));
+    if (dc.on)
+        if (int e = exec(dc, out, out, rate))
+            return e;
+    if (vinyl.on) {
+        if (int e = exec(vinyl, out, out, rate))
+            return e;
+        scale(out, kVinylLevel);
+    }
+    return 0;
 }
 
 }
@@ -531,7 +651,7 @@ bool fx_lib_open(int)
     return false;
 }
 
-int fx_set(const FxArea&, uint32_t, int32_t, int32_t, uint32_t&) { return -1; }
+int fx_set(const FxArea&, const FxAsk&, uint32_t&) { return -1; }
 int fx_run(const float*, float*, uint32_t) { return -1; }
 
 }

@@ -4274,6 +4274,10 @@ private:
     bool vol_track(int64_t now);
     void hud_page(Frame& f, const char* label, uint16_t first);
     int64_t wake_end() const;
+    static constexpr int kLandSlices = 3;
+    static constexpr int64_t kLandGapMs = 50;
+    uint64_t np_land_seq_ = 0;
+    int64_t wake_drew_ = 0;
     void wake_land();
     bool wake_input(const Event& e);
     bool exit_input(const Event& e);

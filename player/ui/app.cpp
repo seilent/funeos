@@ -18634,7 +18634,10 @@ bool App::wake_prep(int64_t now)
         return false;
     wake_.held = wake_.held && sv_gpu();
     if (phase_ != Phase::Np || move_.live() || lock_shown_ || now >= wake_end()) {
+        bool rests = phase_ == Phase::Np && !move_.live() && !lock_shown_ && !backend_.gpu_on() &&
+                     wake_.stage != Saver::Stage::Out && now - wake_drew_ <= kLandGapMs;
         wake_land();
+        np_land_seq_ = rests ? frame_seq_ : 0;
         np_mask(false);
         return false;
     }
@@ -18689,6 +18692,7 @@ bool App::draw_wake(int64_t now, Presenter& p)
     saver_tail(f, now);
     Frame& g = mv_wake() ? mv_sheet(f, now) : f;
     saver_show(g, p, now, sv_gpu(), &g != &f ? &f : nullptr);
+    wake_drew_ = now;
     return true;
 }
 
@@ -64022,9 +64026,10 @@ Rect App::page_direct(int64_t now, Presenter& p)
 
 Rect App::np_show(int64_t now, Presenter& p)
 {
+    bool lands = np_land_seq_ == frame_seq_ && !toast_.visible(now) && !np_.backdrop_fading(now);
     Frame& f = backend_.next();
     f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None,
-            (page_full_ ? kFrameFull : 0u) | (np_.lyrics_shown() && !np_.lyric_whole() ? kFrameRest : 0u));
+            (page_full_ && !lands ? kFrameFull : 0u) | (np_.lyrics_shown() && !np_.lyric_whole() ? kFrameRest : 0u));
     {
         prof::Scope po(prof::NpOps);
         uint16_t first = op_ids(OpFamily::Np).first;
@@ -64058,6 +64063,7 @@ Rect App::np_show(int64_t now, Presenter& p)
     ShowOpts o;
     o.commit = true;
     o.extra = page_full_ ? kScreen : Rect{};
+    o.slices = lands ? kLandSlices : 1;
     page_full_ = false;
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
     if (sh == fd::Shown::Held && !o.extra.empty())

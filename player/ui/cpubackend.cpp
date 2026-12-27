@@ -83,7 +83,8 @@ Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
 {
     prof::Scope pd(prof::FrameDiff);
     DamageList l;
-    Rect d = frame_damage(base(), f, src, sc_, &l).unite(pend_).unite(extra);
+    own_ = frame_damage(base(), f, src, sc_, &l);
+    Rect d = own_.unite(pend_).unite(extra);
     still_n_ = 0;
     if constexpr (kTilesOut<Presenter>)
         if (!l.whole && 2 * area(d.intersect(kScreen)) >= area(kScreen)) {
@@ -242,17 +243,34 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
     pend_ = held;
 }
 
+Rect CpuBackend::slice(Frame& f, int n)
+{
+    slices_ = n > 1 ? n : own_.empty() ? slices_ : 0;
+    if (slices_ < 2)
+        return {};
+    Rect all = f.damage;
+    f.damage.y1 = all.y0 + (all.y1 - all.y0) / slices_--;
+    still_n_ = 0;
+    return {all.x0, f.damage.y1, all.x1, all.y1};
+}
+
 Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t, FrameHooks& h, const ShowOpts& o)
 {
+    Rect left;
     if (o.commit) {
         f.damage = diff(f, src, o.extra);
         if (f.damage.empty())
             return Shown::None;
+        left = slice(f, o.slices);
     } else {
-        still_n_ = 0;
+        still_n_ = slices_ = 0;
         owe(f);
     }
     shown(f, o.commit, cpu(f, src, p, h, o.sole));
+    if (!left.empty()) {
+        pend_ = pend_.unite(left);
+        due_ = true;
+    }
     return Shown::Cpu;
 }
 

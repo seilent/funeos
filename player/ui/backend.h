@@ -123,6 +123,7 @@ struct ShowOpts {
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
+    int slices = 1;
     const std::function<bool()>* stop = nullptr;
     Frame* plain = nullptr;
 };
@@ -282,6 +283,7 @@ public:
         draws_++;
         pend_ = stray_ = kScreen;
         due_ = false;
+        slices_ = 0;
     }
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     int warm_rows(const Frame& f, const FrameSources& src) { return frame_warm_rows(f, src, sc_); }
@@ -355,6 +357,7 @@ private:
         std::vector<uint16_t> ids;
     };
     static constexpr int kStills = 4;
+    Rect slice(Frame& f, int n);
     template <class P> void tell(P& p, bool all, const DamageList& parts, uint32_t was);
     void place();
     void place(const WarmSet& s, uint16_t id);
@@ -363,9 +366,9 @@ private:
     std::vector<uint16_t> visited_;
     Frame fr_[2];
     int fi_ = 0;
-    Rect pend_, owed_;
+    Rect pend_, owed_, own_;
     Rect stills_[kStills];
-    int still_n_ = 0;
+    int still_n_ = 0, slices_ = 0;
     uint32_t take_ = 0;
     FrameScratch sc_;
     int64_t band_ns_ = 0;

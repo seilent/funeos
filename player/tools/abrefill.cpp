@@ -203,21 +203,8 @@ int avbcheck(int n, char** a)
 
 int bootscreen(int n, char** a)
 {
-    std::string op = n == 1 ? a[0] : "";
-    if (op != "show" && op != "fune" && op != "stock")
-        return usage();
-    auto say = [](const std::string& line) {
-        printf("%s\n", line.c_str());
-        fflush(stdout);
-    };
-    if (op == "show") {
-        for (const std::string& line : fd::screen_facts(fd::screen_io()))
-            say("bootscreen " + line);
-        return 0;
-    }
-    for (int sig : {SIGTERM, SIGHUP, SIGINT, SIGQUIT, SIGPIPE})
-        signal(sig, SIG_IGN);
-    return (int)fd::screen_run(op == "fune", say);
+    int rc = n == 1 ? fd::screen_verb(a[0]) : -1;
+    return rc < 0 ? usage() : rc;
 }
 
 int disk_verb(const std::string& op, int n, char** a)

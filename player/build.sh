@@ -1340,7 +1340,7 @@ compile() {
         -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt,upttext}.cpp.o \
-        "$ob"/sys_{bootscreen,ext4}.cpp.o "$ob"/zlib_*.o \
+        "$ob"/sys_{bootscreen,bootscreen_a105,ext4}.cpp.o "$ob"/zlib_*.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     local wrk=()
     [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o")

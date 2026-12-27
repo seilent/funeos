@@ -75,7 +75,7 @@ hook_kernel() {
             add 644 "$1" etc/funeos/ab.conf a105
             add 644 "$repo/build/a105/rootfs/etc/funeos/board" etc/funeos/board a105
             add 644 "$repo/build/a105/stock.txt" etc/funeos/stock.txt a105
-            add 644 "$repo/build/a105/bootscreen.bmp.gz" etc/funeos/bootscreen.bmp.gz a105
+            add 644 "$repo/build/lib/bootscreen.bmp.gz" etc/funeos/bootscreen.bmp.gz a105
             for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
                 compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
                 for f in "$d"/*.txt; do

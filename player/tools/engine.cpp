@@ -76,6 +76,7 @@
 #include "../lib/scan.h"
 #include "../lib/search.h"
 #include "../lib/section.h"
+#include "../lib/shelf.h"
 #include "../lib/sizeword.h"
 #include "../lib/tags.h"
 #include "../lib/treefs.h"

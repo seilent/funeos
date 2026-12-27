@@ -24,7 +24,7 @@ out=(
     lrcstore.cpp lrcstore.h lyricfind.h md5.h memres.cpp memres.h nwa.h nwaset.h persist.cpp persist.h playlog.cpp
     playlog.h
     remote.cpp remote.h render.cpp render.h rkboot.h rksha1.h rules.cpp rules.txt seal.cpp seal.h search.cpp search.h
-    sizeword.h svcplay.cpp svcplay.h thumbs.h tz.cpp tz.h tzdata.h upt.h watch.cpp watch.h
+    shelf.cpp shelf.h sizeword.h svcplay.cpp svcplay.h thumbs.h tz.cpp tz.h tzdata.h upt.h watch.cpp watch.h
 )
 declare -A on
 for f in "${in[@]}"; do on[$f]=in; done

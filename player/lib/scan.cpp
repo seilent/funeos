@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -24,6 +25,7 @@
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
+#include "shelf.h"
 #include "tags.h"
 #include "treefs.h"
 #include "util.h"
@@ -537,11 +539,16 @@ bool raw_logic(const std::string& why)
     return false;
 }
 
+bool epub_name(const std::string& n)
+{
+    return board::kReader && n.size() > 5 && strcasecmp(n.c_str() + n.size() - 5, ".epub") == 0;
+}
+
 bool walk_uses(const std::string& n)
 {
     return format_of(n.c_str()) != Format::None || art_rank(n.c_str()) > 0 ||
            (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0) || is_playlist(n.c_str()) ||
-           !lone_tmp(n).empty() || eq_file_kind(n.c_str());
+           !lone_tmp(n).empty() || eq_file_kind(n.c_str()) || epub_name(n);
 }
 
 bool is_lrc(const std::string& n) { return n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".lrc") == 0; }
@@ -686,6 +693,14 @@ private:
     bool known(const std::string& rel, int64_t& mtime, int64_t& size) const;
     bool walk();
     void eq_file(const std::string& rel, const std::string& name, int kind);
+    void epub_file(const std::string& rel, const TreeEnt& t);
+    bool hand_epubs()
+    {
+        if (!o_.on_epubs || o_.on_epubs(st_))
+            return true;
+        st_.sum_why = "epub list";
+        return false;
+    }
     bool file(const std::string& rel, const char* name, int64_t mtime, int64_t size, uint32_t dir, const Sheet* sheet);
     bool add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
              const std::vector<std::string>& artist_names);
@@ -740,7 +755,7 @@ private:
     Stages stages_;
     uint64_t gen0_ = 0;
     std::vector<std::pair<std::string, uint64_t>> cues_;
-    size_t eq_seen_[2] = {};
+    size_t eq_seen_[2] = {}, epub_seen_ = 0;
     ScanStats& st_;
     std::vector<std::string> touched_, parents_;
     std::atomic<int>* found_ = nullptr;
@@ -1770,6 +1785,17 @@ void Scan::eq_file(const std::string& rel, const std::string& name, int kind)
                 kind == 1 ? "parametric" : "graphic", cap);
 }
 
+void Scan::epub_file(const std::string& rel, const TreeEnt& t)
+{
+    std::string path = rel.empty() ? t.name : rel + "/" + t.name;
+    if (path.size() > PATH_MAX)
+        return;
+    if (epub_seen_++ < kShelfCap)
+        st_.epubs.push_back({std::move(path), t.size, t.mtime});
+    else if (epub_seen_ == kShelfCap + 1)
+        fprintf(stderr, "funeos: scan: more than %zu epub files, the first %zu kept\n", kShelfCap, kShelfCap);
+}
+
 bool Scan::walk()
 {
     st_.side_lrc = !use_cap_ || !o_.confirm;
@@ -1855,6 +1881,8 @@ bool Scan::walk()
                     files.push_back(&t);
                 else if (cue)
                     cues.push_back(&t);
+                else if (epub_name(n))
+                    epub_file(rel, t);
                 else if (is_playlist(n.c_str()))
                     st_.playlists.push_back(rel.empty() ? n : rel + "/" + n);
                 else if (!lone_tmp(n).empty() && !named(ents, lone_tmp(n)))
@@ -2509,7 +2537,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                 o_.partial = true;
                 o_.touched = std::move(touched);
                 set_touched();
-            } else if (r == 0 && cues_equal(t)) {
+            } else if (r == 0 && (!o_.on_epubs || o_.epubs_kept) && cues_equal(t)) {
                 loaded = staged(stages_.load, [&] { return load_old(); });
                 if (loaded) {
                     st_.tracks = old_->tracks();
@@ -2569,7 +2597,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     if (!writing_ && unchanged()) {
         st_.unchanged = true;
         staged(stages_.splits, [&] { write_splits(persist); });
-        close_window(old_->head().paths_stamp, persist);
+        if (hand_epubs())
+            close_window(old_->head().paths_stamp, persist);
         done(ScanStatus::Done);
         return old_;
     }
@@ -2649,7 +2678,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         snap = std::move(mapped);
     }
     staged(stages_.splits, [&] { write_splits(persist); });
-    close_window(snap->head().paths_stamp, persist);
+    if (hand_epubs())
+        close_window(snap->head().paths_stamp, persist);
     staged(stages_.remap, [&] {
         move_rule(*snap, new_of);
         album_moves(*snap, new_of);

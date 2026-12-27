@@ -77,6 +77,7 @@ lib lib/ogg.cpp
 lib lib/rules.cpp
 lib lib/scan.cpp
 lib lib/search.cpp
+lib lib/shelf.cpp reader
 lib lib/section.cpp
 lib lib/svcplay.cpp
 lib lib/tags.cpp

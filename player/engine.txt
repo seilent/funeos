@@ -140,6 +140,7 @@ lib/search.cpp
 lib/search.h
 lib/section.cpp
 lib/section.h
+lib/shelf.h
 lib/sizeword.h
 lib/tags.cpp
 lib/tags.h

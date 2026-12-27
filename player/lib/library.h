@@ -22,6 +22,7 @@
 #include "playlists.h"
 #include "scan.h"
 #include "search.h"
+#include "shelf.h"
 #include "sizeword.h"
 
 namespace fd {
@@ -221,6 +222,10 @@ private:
     void hand_lists(PlaylistSet set, uint32_t gen);
     void relist(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
+    void shelf_load(bool area);
+    void shelf_watch(ScanOptions& so, bool area);
+    bool shelf_merge(bool area, const ScanOptions& so, ScanStats& st);
+    bool shelf_save(bool area);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
     std::shared_ptr<const Snapshot> first_ids(const std::shared_ptr<const Snapshot>& s, bool& left);
     std::shared_ptr<const Snapshot> keep_ids(const Snapshot& s, IdsPass p, bool last);
@@ -279,6 +284,13 @@ private:
     bool answer_ok_ = true;
     CardView ready_card_;
     MountSeq mseq_;
+    struct Shelf {
+        std::vector<ShelfRow> rows;
+        std::string dir;
+        bool kept = false;
+        uint64_t seq = 0;
+    };
+    Shelf shelf_[2];
     CardStore store_;
     std::string dir_;
     CardId id_;

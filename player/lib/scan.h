@@ -17,6 +17,8 @@ class Persist;
 
 constexpr size_t kEqFilesMax = 512;
 
+struct ScanStats;
+
 using BadFiles = std::map<std::string, std::pair<int64_t, int64_t>>;
 constexpr size_t kBadMax = 4096;
 
@@ -49,6 +51,8 @@ struct ScanOptions {
     uint64_t drop_seq = 0;
     bool art_ids = false;
     const BadFiles* bad = nullptr;
+    std::function<bool(ScanStats& st)> on_epubs;
+    bool epubs_kept = false;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
@@ -112,7 +116,7 @@ struct ScanStats {
     AlbumMoves moves;
     IdMoves ids, moved;
     TagMoves tags;
-    std::vector<SideFile> side;
+    std::vector<SideFile> side, epubs;
     std::vector<std::string> walked;
 };
 

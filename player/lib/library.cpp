@@ -598,6 +598,91 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     eq_gen_ = gen;
 }
 
+void Library::shelf_load(bool area)
+{
+    if constexpr (board::kReader) {
+        Shelf& b = shelf_[area];
+        if (persist_ && b.seq)
+            persist_->wait_done(b.seq);
+        b.dir = area ? area_o_.data_dir : dir_;
+        b.kept = !b.dir.empty() && load_shelf(b.dir, "", b.rows);
+        if (!b.kept)
+            b.rows.clear();
+    }
+}
+
+void Library::shelf_watch(ScanOptions& so, bool area)
+{
+    if constexpr (board::kReader) {
+        so.epubs_kept = shelf_[area].kept;
+        so.on_epubs = [this, area, &so](ScanStats& st) { return shelf_merge(area, so, st); };
+    }
+}
+
+bool Library::shelf_merge(bool area, const ScanOptions& so, ScanStats& st)
+{
+    Shelf& b = shelf_[area];
+    std::vector<SideFile> found;
+    found.swap(st.epubs);
+    std::sort(found.begin(), found.end(), [](const SideFile& x, const SideFile& y) { return x.path < y.path; });
+    std::vector<ShelfRow> rows;
+    rows.reserve(found.size());
+    size_t at = 0, fresh = 0, gone = 0;
+    auto pass = [&](ShelfRow& r) {
+        if (rows.size() < kShelfCap && not_read_has(st.not_read, r.path))
+            rows.push_back(std::move(r));
+        else
+            gone++;
+    };
+    for (SideFile& f : found) {
+        while (at < b.rows.size() && b.rows[at].path < f.path)
+            pass(b.rows[at++]);
+        if (!rows.empty() && rows.back().path == f.path)
+            continue;
+        ShelfRow* old = at < b.rows.size() && b.rows[at].path == f.path ? &b.rows[at++] : nullptr;
+        if (rows.size() >= kShelfCap)
+            continue;
+        if (old && !so.reparse && old->size == f.size && old->mtime == f.mtime) {
+            rows.push_back(std::move(*old));
+            continue;
+        }
+        ShelfRow r;
+        r.path = std::move(f.path);
+        r.size = f.size;
+        r.mtime = f.mtime;
+        rows.push_back(std::move(r));
+        fresh++;
+    }
+    while (at < b.rows.size())
+        pass(b.rows[at++]);
+    b.rows = std::move(rows);
+    b.dir = so.data_dir;
+    if (fresh || gone || !b.kept)
+        b.kept = shelf_save(area);
+    log_info("funeos: shelf%s %zu epub files, %zu new or changed, %zu gone\n", area ? " internal" : "", b.rows.size(),
+             fresh, gone);
+    return b.kept;
+}
+
+bool Library::shelf_save(bool area)
+{
+    if constexpr (board::kReader) {
+        Shelf& b = shelf_[area];
+        std::vector<uint8_t> v = shelf_bytes(b.rows, "");
+        std::string path = b.dir + "/" + kShelfFile;
+        if (!persist_) {
+            if (write_atomic(path, v.data(), v.size(), "", board::kDataMode))
+                return true;
+            fprintf(stderr, "funeos: shelf: %s not written: %s\n", path.c_str(), strerror(errno));
+            return false;
+        }
+        b.seq = persist_->write(path, std::move(v), "", board::kDataMode);
+        persist_->wait_done(b.seq);
+        return persist_->done_below() > b.seq && persist_->take_failed({b.seq}).empty();
+    }
+    return true;
+}
+
 void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area)
 {
     if (area) {
@@ -853,6 +938,7 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
             mseq_.answer = known ? CardAnswer::Yes : CardAnswer::No;
     }
     signal_fd(efd_);
+    shelf_load(false);
     std::shared_ptr<const Snapshot> s;
     if (known) {
         boot_gate("load");
@@ -963,6 +1049,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
 {
     found_ = 0;
     ScanStats st;
+    shelf_watch(so, true);
     std::shared_ptr<const Snapshot> next = scan_library(so, area_, persist_, &found_, st);
     std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
     log_info("funeos: scan internal%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read in %lld ms, peak "
@@ -1051,6 +1138,8 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     }
     store_.claim(dir_, c);
     store_.prune(dir_);
+    if (adopted || id_.fs.empty())
+        shelf_load(false);
     if (adopted) {
         std::string err;
         std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
@@ -1079,6 +1168,7 @@ void Library::run()
         store_.finish_tmp();
     if (!cards_) {
         dir_ = o_.data_dir;
+        shelf_load(false);
         cur = Snapshot::load(o_.data_dir, &err);
         if (cur) {
             log_event("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
@@ -1088,6 +1178,7 @@ void Library::run()
         }
     }
     if (area_on_) {
+        shelf_load(true);
         area_ = Snapshot::load(area_o_.data_dir, &err, area_o_.rel_prefix);
         if (area_)
             log_event("funeos: library %u internal tracks from %s\n", area_->tracks(), area_o_.data_dir.c_str());
@@ -1244,6 +1335,7 @@ void Library::run()
                 publish_artists(v);
         };
         ScanStats st;
+        shelf_watch(so, false);
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)
             raw_fails_ = st.raw_fails;

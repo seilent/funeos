@@ -20,14 +20,16 @@
 #include "index.h"
 #include "persist.h"
 #include "scan.h"
+#include "shelf.h"
 #include "util.h"
 
 namespace fd {
 
-const char* const kCardFiles[16] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
+const char* const kCardFiles[17] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
                                     "queue.bin",   kSpotFile,       "paths.bin",   kTreeFile,
                                     kArtSumFile,   kEqFilesFile,    kReparseFile,  "seekidx.bin",
-                                    kBooksFile,    kAlbumIdsFile,   kRulesFile,    "plays.bin"};
+                                    kBooksFile,    kAlbumIdsFile,   kRulesFile,    "plays.bin",
+                                    "shelf.bin"};
 
 namespace {
 
@@ -202,7 +204,7 @@ uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
 {
     uint64_t files = size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) + size_of(dir + "/queue.bin") +
                      size_of(dir + "/seekidx.bin") + size_of(dir + "/" + kBooksFile) +
-                     size_of(dir + "/" + kAlbumIdsFile);
+                     size_of(dir + "/" + kAlbumIdsFile) + size_of(dir + "/" + kShelfFile);
     return std::max(floor, files + margin) + kLauncherMargin;
 }
 

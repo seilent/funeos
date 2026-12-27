@@ -967,31 +967,38 @@ dreboot_save() {
     "$r/usr/bin/funeos-syncfs" "$r/data" < /dev/null >> "$log" 2>&1
 }
 
+stuck_msg() {
+    local x="turn it off and on again" h=$hung
+    [ "$stucksaid" != "$child" ] || return 0
+    stucksaid=$child
+    [ $fam != mt8590 ] || x="hold power for 12 s to restart"
+    echo $blv 2> /dev/null > "$bl"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "not responding" "$x"
+    hung=$h
+}
+
 dreboot() {
-    local x p h why=${1:-in D}
+    local x p h off= why=${1:-in D}
+    [ ! -e "$t/funeos.poweroff" ] || off=1
     if reboot_held; then
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot"
         return 1
     fi
-    if ! reboot_hold_ok "$d/dreboot" && [ ! -e "$t/funeos.poweroff" ]; then
+    if ! reboot_hold_ok "$d/dreboot" && [ -z "$off" ]; then
         say "child $child $why, reboot held off (last $hold_last, now ${hold_now:-?})"
-        [ "$stucksaid" != "$child" ] || return 1
-        stucksaid=$child
-        x="turn it off and on again"
-        [ $fam != mt8590 ] || x="hold power for 12 s to restart"
-        h=$hung
-        echo $blv 2> /dev/null > "$bl"
-        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "not responding" "$x"
-        hung=$h
+        stuck_msg
         return 1
     fi
     x=
     read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
-    put "$d/dreboot" "$hold_now${x:+ $x}" ||
-        { say "child $child $why, stamp not written, no reboot"; return 1; }
-    say "child $child $why for 60 s, rebooting"
+    if ! put "$d/dreboot" "$hold_now${x:+ $x}" && [ -z "$off" ]; then
+        say "child $child $why, stamp not written, no reboot"
+        stuck_msg
+        return 1
+    fi
+    say "child $child $why for 60 s, $([ -n "$off" ] && echo powering off || echo rebooting)"
     h=$hung
-    [ "$why" = "in D" ] && [ $fam != mt8590 ] &&
+    [ "$why" = "in D" ] && [ $fam != mt8590 ] && [ -z "$off" ] &&
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "card not responding, restarting"
     bounded_for 30 dreboot_save
     hung=$h
@@ -1008,7 +1015,7 @@ dreboot() {
         return 0
     fi
     charge_on dreboot
-    if [ -e "$t/funeos.poweroff" ]; then
+    if [ -n "$off" ] || [ -e "$t/funeos.poweroff" ]; then
         wdt_stop
         "$r/sbin/poweroff" -n -f
     else

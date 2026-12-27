@@ -2509,6 +2509,31 @@ fx Style::dip_q(int64_t now) const
     return dip_.out >= 0 ? fx_mul(dip_.from, kOne - part(now - dip_.out)) : part(now - dip_.at);
 }
 
+void Style::pull_pick(int row, int64_t now)
+{
+    pr_.pick = row;
+    pr_.pick_at = now + kPressRest;
+    pr_.pick_out = -1;
+    bump(pl_[kPlD], kPickSlot);
+    pr_.pick_ver = pl_[kPlD].ver;
+    seq_++;
+}
+
+void Style::pull_unpick(bool acts, int64_t now)
+{
+    if (pr_.pick < 0 || pr_.pick_out >= 0)
+        return;
+    seq_++;
+    if (!acts && now < pr_.pick_at) {
+        pr_.pick = -1;
+        return;
+    }
+    pr_.pick_at = std::min(pr_.pick_at, now);
+    int64_t out = acts ? std::max(now, pr_.pick_at + ms_of(tok::rail_answerMs)) : now;
+    pr_.pick_lo = pull_pick_left(out);
+    pr_.pick_out = out;
+}
+
 void Style::press_start(int row, int64_t now, bool rests)
 {
     Rect b;

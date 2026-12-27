@@ -1339,7 +1339,7 @@ static_assert(!board::kStyleUi || (px_of(tok::rail_artCoverTop) * 2 + kRowSide =
 
 constexpr int kPullTake = 200, kPullGive = kPowerLag + ms_of(tok::rail_pageMs) - kPullTake;
 constexpr double kPullNeed = 0.36, kListFrom = 0.38, kListSpan = 0.54, kListLag = 0.08,
-                 kListLast = 0.96, kMarkFrom = 0.5, kMarkSpan = 0.4;
+                 kListLast = 0.96, kPickGone = 6, kMarkFrom = 0.5, kMarkSpan = 0.4;
 
 int card_to(int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); }
 
@@ -2127,10 +2127,18 @@ int Style::pull_row_at(int y) const
     return row < (int)pshow_.dev.size() ? row : -1;
 }
 
+int Style::pull_pick_left(int64_t now) const
+{
+    int rx0 = px_of(tok::rail_x0), ms = ms_of(tok::rail_answerMs);
+    bool out = pr_.pick_out >= 0 && now >= pr_.pick_out;
+    fx t = soft(std::clamp<int64_t>(now - (out ? pr_.pick_out : pr_.pick_at), 0, ms), ms);
+    return card_to(out ? pr_.pick_lo : rx0, out ? rx0 : px_of(tok::rail_focusX), t);
+}
+
 Style::PullRing Style::pull_ring() const
 {
     if (!pr_.ask)
-        return {(int)pshow_.dev.size()};
+        return {(int)pshow_.dev.size(), 0, kDevSlots};
     if (qu_.scrolls)
         return quest_ring(qu_);
     int from = (int)(qu_.title.size() + qu_.info.size()) + qu_.n, slots = kPullSlots - from;
@@ -2606,9 +2614,13 @@ void Style::pull_devs(int64_t now)
     pull_widths();
     const std::vector<PullDev>& is = pshow_.dev;
     int lo = std::max(0, pr_.win - kPullAbove), n = (int)std::max(was.size(), is.size());
-    for (int i = lo; i < std::min(n, pr_.win - kPullAbove + kPullSlots); i++)
+    for (int i = lo; i < std::min(n, pr_.win - kPullAbove + kDevSlots); i++)
         if (i >= (int)was.size() || i >= (int)is.size() || !(was[(size_t)i] == is[(size_t)i]))
-            bump(pl_[kPlD], text_slot(i % kPullSlots));
+            bump(pl_[kPlD], text_slot(i % kDevSlots));
+    if (pr_.pick >= 0) {
+        bump(pl_[kPlD], kPickSlot);
+        pr_.pick_ver = pl_[kPlD].ver;
+    }
     pos64 lim = pull_limit();
     pr_.sc.set_limit(lim);
     pr_.sc.set(std::clamp<pos64>(pr_.sc.pos(), 0, lim));
@@ -2704,6 +2716,13 @@ void Style::pull_step(int64_t now)
         return;
     if (pr_.drag)
         pull_led(now);
+    if (pr_.pick >= 0) {
+        if (pr_.touch != kTouchList)
+            pull_unpick(false, now);
+        if (pr_.ask || (pr_.pick_out >= 0 && now - pr_.pick_out >= ms_of(tok::rail_answerMs)))
+            pr_.pick = -1;
+        seq_++;
+    }
     if (pr_.hide && pull_edge(now) <= kPullX0 * (1 - kPullNeed)) {
         pr_.hide = false;
         pr_.hide_at = -1;
@@ -2872,6 +2891,9 @@ Act Style::pull_event(const Event& e, int64_t now)
             pr_.touch = kTouchList;
             pr_.tap = !pr_.sc.grab(e.ms);
             pr_.path = at < 0 ? std::string() : pshow_.dev[(size_t)at].path;
+            pr_.pick = -1;
+            if (at >= 0 && pr_.tap && edge <= kScreen.x0 && pl_[kPlD].whole)
+                pull_pick(at, now);
             pr_.scroll = false;
             pr_.vy.clear();
             pr_.vy.add(e.ms, e.y);
@@ -2962,6 +2984,7 @@ Act Style::pull_event(const Event& e, int64_t now)
         }
         bool moves = pr_.slid && st != Gesture::State::Vertical;
         if (moves || st != Gesture::State::Pending) {
+            pull_unpick(false, now);
             pr_.hold = -1;
             if (wh_.press >= 0 && !wh_.play && wh_.lift < 0)
                 menu_lift(now);
@@ -2986,6 +3009,7 @@ Act Style::pull_event(const Event& e, int64_t now)
     bool full = (pr_.slid ? pr_.base : pull_edge(now)) <= kScreen.x0;
     bool card = kind == kTouchList && tap && pr_.tap && full && card_at(x, y, now);
     int row = kind == kTouchList && tap && pr_.tap && full && !card && pl_[kPlD].whole ? pull_row_at(y) : -1;
+    pull_unpick(row >= 0 && pshow_.dev[(size_t)row].path == pr_.path, now);
     bool held = pr_.bed_at >= 0 && now - pr_.bed_at >= (pr_.bed ? kBedTap : ms_of(tok::input_keyHoldMs));
     pr_.first = false;
     pr_.g.reset();
@@ -4414,7 +4438,18 @@ void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now
     for (int i = 0; i < n; i++) {
         int r = r0 + i, y = top + r * pitch - off, w = pr_.state_w[(size_t)r], cut = w ? x1 - w - kPullGap : x1;
         double share = come(y + kTextSlotH);
-        Rect s = text_slot(r % kPullSlots);
+        Rect s = text_slot(r % kDevSlots), band;
+        if (r == pr_.pick && now >= pr_.pick_at) {
+            int from_y = y - kTextSlotDy + px_of(tok::rail_focusInset);
+            double g = std::clamp(1 - (1 - share) * kPickGone, 0.0, 1.0);
+            band = Rect{rx0 - (int)std::lround((rx0 - pull_pick_left(now)) * g), from_y, rx0,
+                        from_y + pitch - 2 * px_of(tok::rail_focusInset)}.intersect(view);
+        }
+        if (Op* b = band.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kListIds))) {
+            b->src = band;
+            b->rgb = roles_.key;
+        }
+        bool inked = !band.empty() && share >= 1 && p.whole >= pr_.pick_ver;
         Op o;
         o.kind = OpKind::Quad;
         o.layer = kStyD;
@@ -4424,7 +4459,17 @@ void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now
         for (int k = 0; k < (w ? 2 : 1); k++) {
             o.id = (uint16_t)(first + kDevIds + 2 * i + k);
             o.src = {k ? x1 - w : s.x0, s.y0, k ? x1 : cut, s.y1};
-            slant(f, o, Rect{o.src.x0, y, o.src.x1, y + kTextSlotH}.intersect(view), share, px_of(tok::rail_x0));
+            Rect at = Rect{o.src.x0, y, o.src.x1, y + kTextSlotH}.intersect(view);
+            at.x1 = inked ? std::min(at.x1, band.x0) : at.x1;
+            slant(f, o, at, share, rx0);
+        }
+        if (Op* b = inked ? f.add(OpKind::Quad, (uint16_t)(first + kListIds + 1)) : nullptr) {
+            b->layer = kStyD;
+            b->version = p.ver;
+            b->stand = p.stand();
+            b->src = kPickSlot;
+            b->xf = Xform::at(0, fx_int(y - kPickSlot.y0));
+            b->clip = Rect{band.x0, y, rx0, y + kTextSlotH}.intersect(band);
         }
     }
 }
@@ -4434,16 +4479,19 @@ void Style::paint_pull_list(Canvas& c) const
     const Roles& r = roles_;
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
     int lo = std::max(0, pr_.win - kPullAbove), n = (int)pshow_.dev.size();
-    for (int i = lo; i < std::min(n, pr_.win - kPullAbove + kPullSlots); i++) {
-        Rect s = text_slot(i % kPullSlots);
+    auto line = [&](int i, Rect s, uint32_t name, uint32_t state) {
         if (c.clip().intersect(s).empty())
-            continue;
+            return;
         const PullDev& d = pshow_.dev[(size_t)i];
         int base = s.y0 - kTextSlotDy + px_of(tok::rail_textBaseline);
-        int w64 = draw_line(c, kTextValue, d.state, x1, base, r.text2, true);
+        int w64 = draw_line(c, kTextValue, d.state, x1, base, state, true);
         draw_line(c, kPullName, fit(kPullName, d.name, (x1 - x0) * 64 - (w64 ? w64 + kPullGap * 64 : 0)), x0, base,
-                  r.light, false);
-    }
+                  name, false);
+    };
+    for (int i = lo; i < std::min(n, pr_.win - kPullAbove + kDevSlots); i++)
+        line(i, text_slot(i % kDevSlots), r.light, r.text2);
+    if (pr_.pick >= 0 && pr_.pick < n)
+        line(pr_.pick, kPickSlot, r.on_key, r.on_key);
 }
 
 void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
@@ -8983,7 +9031,8 @@ bool Style::answering(int64_t now) const
             (wh_.press >= 0 && (wh_.lift >= 0 || runs(wh_.press_at, now, in_ms))))
             return true;
     }
-    if (pr_.on && (!pull_rest(now) || (wh_.press >= 0 && (wh_.lift >= 0 || runs(wh_.press_at, now, in_ms)))))
+    bool pressed = pr_.pick >= 0 || (wh_.press >= 0 && (wh_.lift >= 0 || runs(wh_.press_at, now, in_ms)));
+    if (pr_.on && (!pull_rest(now) || pressed))
         return true;
     if (due_.n >= 0 || keys_.fades)
         return true;

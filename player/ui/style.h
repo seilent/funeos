@@ -344,11 +344,12 @@ constexpr Rect kPullNext{0, kPullNextY, kPortraitW, kPullNextY + kNextRows * kNe
 constexpr int rows_fit(fx top, fx pitch) { return (kPortraitH - px_of(top) + px_of(pitch) - 1) / px_of(pitch); }
 constexpr int kArtRowsFit = rows_fit(tok::rail_artTop, tok::rail_artPitch);
 constexpr int kTextRowsFit = rows_fit(tok::rail_textTop, tok::rail_textPitch);
-constexpr int kPullSlots = 24, kPullAbove = 5;
+constexpr int kPullSlots = 24, kPullAbove = 5, kDevSlots = kPullSlots - 1;
+constexpr Rect kPickSlot = text_slot(kDevSlots);
 static_assert(!board::kStyleUi ||
-                  (kPullSlots >= kTextRowsFit + 1 + 2 * kPullAbove &&
+                  (kDevSlots >= kTextRowsFit + 1 + 2 * kPullAbove &&
                    text_slot(kPullSlots).y1 <= kPortraitH),
-              "the pull's device rows keep a ring above its status head's slots");
+              "the pull's device rows keep a ring above the pressed row's slot and its status head's slots");
 
 constexpr int kNpSlots = 3, kNpSlotH = 416;
 constexpr int kUpWay = 1004;
@@ -1961,6 +1962,9 @@ private:
         int64_t led = -1, hide_at = -1;
         fx hide0 = 0;
         bool hide = false, joined = false;
+        int pick = -1, pick_lo = 0;
+        int64_t pick_at = -1, pick_out = -1;
+        uint32_t pick_ver = 0;
         uint32_t head_ver = 0;
         bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;
@@ -2933,6 +2937,9 @@ private:
     }
     void pull_end();
     int pull_row_at(int y) const;
+    void pull_pick(int row, int64_t now);
+    void pull_unpick(bool acts, int64_t now);
+    int pull_pick_left(int64_t now) const;
     pos64 pull_limit() const;
     void pull_lay();
     void pull_widths();

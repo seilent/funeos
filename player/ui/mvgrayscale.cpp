@@ -31,6 +31,7 @@ constexpr MvLayout gray_column(MvPart at)
     k.halo = 150;
     k.glow = kGrayGlow;
     k.glow_em = mv_fr(0.12);
+    k.shaded = true;
     return k;
 }
 
@@ -50,6 +51,7 @@ constexpr std::array<MvLayout, 4> gray_layouts()
     sub.rgb = kGrayInk;
     sub.rgb_light = kGrayInk;
     sub.halo = 0;
+    sub.shaded = true;
     a[kGrayRight] = gray_column({MvPlace::Home, mv_fr(0.92), mv_fr(0.12), mv_anchor(kMvRight, kMvTop)});
     a[kGrayLeft] = gray_column({MvPlace::Home, mv_fr(0.08), mv_fr(0.12), mv_anchor(kMvLeft, kMvTop)});
     MvLayout& row = a[kGrayRow];
@@ -70,6 +72,7 @@ constexpr std::array<MvLayout, 4> gray_layouts()
     row.halo = 150;
     row.glow = kGrayGlow;
     row.glow_em = mv_fr(0.12);
+    row.shaded = true;
     return a;
 }
 

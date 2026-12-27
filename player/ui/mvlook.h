@@ -144,7 +144,7 @@ struct MvLayout {
     uint8_t flat = kMvNone;
     bool own_y = false;
     fx win_dy = 0;
-    bool box_fade = false;
+    bool box_fade = false, shaded = false;
 };
 
 struct MvEvent {

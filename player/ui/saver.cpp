@@ -21535,6 +21535,9 @@ bool Saver::mv_take_pick(MvSlot& s)
     uint32_t ink = lay ? mv_ink(*lay, s.pick) : 0;
     s.legible = lay && look->engine &&
                 (card || s.page >= 0 ? mv_legible(*lay, ink, s.px, kMvF) : mv_legible(*lay, ink, s.least, s.prof));
+    const bool lit = lay && !card && lay->shaded &&
+                     contrast_of(luma_of(ink), mv_lab_r((s.pick.hi + 16) / 116)) < mv_num(tok::mvLit);
+    s.legible = s.legible || lit;
     if (lay && !card && lay->glow && !s.legible && ink == lay->rgb_light) {
         s.pick.ring0 = 0;
         s.pick.ring1 = std::max(1.0, lay->glow_em / 65536.0 * s.px);
@@ -21554,6 +21557,11 @@ bool Saver::mv_take_pick(MvSlot& s)
         }
     };
     settle(s.pick);
+    if (lit) {
+        s.pick.halo_a = std::max(s.pick.halo_a, alpha256(tok::mvLitA));
+        s.pick.ring0 = mv_cap(std_to_px(fx_mul(tok::mvLitHalo, kMvF))) / 65536.0;
+        s.pick.ring1 = mv_cap(std_to_px(fx_mul(tok::mvLitFade, kMvF))) / 65536.0;
+    }
     s.grounds.clear();
     for (uint16_t e = 0; card && look && e < look->n_events; e++) {
         const MvEvent& ev = look->events[e];

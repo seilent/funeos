@@ -1402,6 +1402,10 @@ mvHaloFade 1.6 u
 mvHaloDark 20 luma
 mvLegible 24 u
 mvLegibleA 0.625 alpha
+mvLit 2 ratio
+mvLitA 0.5 alpha
+mvLitHalo 1 u
+mvLitFade 3 u
 mvGrid 16 count
 mvBands 8 count
 mvFlash 0.97 alpha

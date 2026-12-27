@@ -4096,7 +4096,7 @@ void SvcManager::take_done(int64_t now)
             break;
         case Job::Art: {
             Slot& s = slot(d.id);
-            if (s.art_waiting && !s.art_wait.picture && s.art_wait.ref == d.ref)
+            if (s.art_waiting && !s.art_wait.picture && s.art_wait.key() == d.ref)
                 s.art_waiting = false;
             if (d.card) {
                 art_free_ = d.free;
@@ -4120,8 +4120,11 @@ void SvcManager::take_done(int64_t now)
                 if (o_.on_art)
                     o_.on_art(d.id, d.ref);
             } else {
-                if (!d.why.empty() && s.art_dir == d.text && !s.clearing)
+                if (!d.why.empty() && s.art_dir == d.text && !s.clearing) {
                     s.art_failed[d.ref] = art_frame_ + 1;
+                    if (d.ref.back() == '@')
+                        art_miss(s, d.ref, now, kSvcLargeMissMs);
+                }
                 if (o_.on_art_end)
                     o_.on_art_end();
             }
@@ -6281,7 +6284,7 @@ bool SvcManager::art_missed(Slot& s, const std::string& ref, int64_t now)
     return false;
 }
 
-void SvcManager::art_miss(Slot& s, const std::string& ref, int64_t now)
+void SvcManager::art_miss(Slot& s, const std::string& ref, int64_t now, int64_t for_ms)
 {
     while (s.art_miss_order.size() >= kSvcArtMisses) {
         auto it = s.art_miss.find(s.art_miss_order.front().first);
@@ -6289,7 +6292,7 @@ void SvcManager::art_miss(Slot& s, const std::string& ref, int64_t now)
             s.art_miss.erase(it);
         s.art_miss_order.pop_front();
     }
-    int64_t until = now + o_.art_miss_ms;
+    int64_t until = now + for_ms;
     s.art_miss[ref] = until;
     s.art_miss_order.push_back({ref, until});
 }
@@ -6325,7 +6328,7 @@ void SvcManager::lyric_miss(Slot& s, uint64_t key, int64_t now)
 bool SvcManager::art_want(Slot& s, ArtWant w)
 {
     for (ArtWant& o : s.art_wants)
-        if (o.ref == w.ref && o.picture == w.picture) {
+        if (o.same(w)) {
             o.prio = std::min(o.prio, w.prio);
             o.frame = std::max(o.frame, w.frame);
             o.after = std::max(o.after, w.after);
@@ -6350,10 +6353,10 @@ bool SvcManager::art_want(Slot& s, ArtWant w)
 
 bool SvcManager::art_out(Slot& s, const std::string& id, const ArtWant& w)
 {
-    if (s.art_waiting && s.art_wait.ref == w.ref && s.art_wait.picture == w.picture)
+    if (s.art_waiting && s.art_wait.same(w))
         return true;
     Run* r = run_of(id);
-    if (!r || !r->art.on || r->art.want.ref != w.ref || r->art.want.picture != w.picture)
+    if (!r || !r->art.on || !r->art.want.same(w))
         return false;
     ArtWant& o = r->art.want;
     o.prio = std::min(o.prio, w.prio);
@@ -6400,10 +6403,10 @@ void SvcManager::art_ask(Run& r, int64_t now)
     for (auto it = s.art_wants.begin(); it != s.art_wants.end(); ++it) {
         if (it->after > now || (it->picture ? o_.picture_px <= 0 : !covers))
             continue;
-        if (offline && (it->picture || art_parked(s, it->ref)))
+        if (offline && (it->picture || it->large || art_parked(s, it->ref)))
             continue;
         if (!it->picture) {
-            auto f = s.art_files.find(svc_art_name(it->ref, o_.cover_px));
+            auto f = s.art_files.find(svc_art_name(it->ref, art_px(*it)));
             uint64_t own = f != s.art_files.end() ? std::min(s.art_bytes, f->second.size) : 0;
             if (art_free_err_ != 0 || art_free_ + s.art_bytes - own < room) {
                 held = true;
@@ -6443,7 +6446,7 @@ void SvcManager::art_send(Run& r, uint32_t offset, int64_t now)
     namespace t = sp::tag::ART_GET;
     LinkWriter w;
     w.str(t::art, r.art.want.ref)
-        .u16(t::px, (uint16_t)(r.art.want.picture ? o_.picture_px : o_.cover_px))
+        .u16(t::px, (uint16_t)art_px(r.art.want))
         .u32(t::offset, offset)
         .u32(t::gen, r.art.gen);
     r.art.seq = ++r.seq;
@@ -6487,12 +6490,12 @@ void SvcManager::art_error(Run& r, uint8_t code, int64_t now)
     case sp::err::notFound:
     case sp::err::tooBig:
     case sp::err::badValue:
-        art_miss(s, a.want.ref, now);
+        art_miss(s, a.want.key(), now);
         art_end(r, false, false, now);
         return;
     case sp::err::noNetwork:
         if (!link_up_)
-            art_park(s, a.want.ref);
+            art_park(s, a.want.key());
         art_end(r, true, link_up_, now);
         return;
     case sp::err::busy:
@@ -6527,6 +6530,8 @@ void SvcManager::art_end(Run& r, bool keep, bool count, int64_t now)
     r.art = Run::ArtOut();
     if (keep && !s.clearing && !(count && ++w.misses >= 2))
         art_want(s, std::move(w));
+    else if (w.large && !s.clearing && !art_missed(s, w.key(), now))
+        art_miss(s, w.key(), now, kSvcLargeMissMs);
     if (o_.on_art_end)
         o_.on_art_end();
     art_ask(r, now);
@@ -6553,7 +6558,7 @@ void SvcManager::art_complete(Run& r, int64_t now)
     bool ok = jpeg_info(b.data(), b.size(), iw, ih, progressive) && iw >= 1 && ih >= 1 && iw <= kSvcArtMaxSide &&
               ih <= kSvcArtMaxSide;
     if (!ok && !s.art_dir.empty())
-        art_miss(s, w.ref, now);
+        art_miss(s, w.key(), now);
     if (!ok || s.art_dir.empty()) {
         art_ask(r, now);
         return;
@@ -6561,9 +6566,9 @@ void SvcManager::art_complete(Run& r, int64_t now)
     Job j;
     j.kind = Job::Art;
     j.id = r.id;
-    j.ref = w.ref;
+    j.ref = w.key();
     j.text = j.card_dir = s.art_dir;
-    j.paths = {svc_art_name(w.ref, o_.cover_px)};
+    j.paths = {svc_art_name(w.ref, art_px(w))};
     j.blob = std::move(b);
     j.floor = (uint64_t)r.m.card_floor_mb << 20;
     std::vector<std::pair<uint64_t, std::string>> by_use;
@@ -6658,34 +6663,40 @@ void SvcManager::art_poll(int64_t now)
 }
 
 SvcArtState SvcManager::art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
-                                  SvcArtFile& out)
+                                  SvcArtFile& out, bool large)
 {
-    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || o_.cover_px <= 0 || !enabled_ || !art_on(id))
+    const int px = large ? o_.large_px : o_.cover_px;
+    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || px <= 0 || !enabled_ || !art_on(id))
         return SvcArtState::Missed;
     Slot& s = slot(id);
     if (s.clearing)
         return SvcArtState::Missed;
-    std::string name = svc_art_name(ref, o_.cover_px);
+    std::string name = svc_art_name(ref, px);
     auto f = s.art_files.find(name);
     if (f != s.art_files.end() && !s.art_dir.empty()) {
         out.path = svc_art_path(s.art_dir, id, name);
         out.size = (int64_t)f->second.size;
         out.mtime = f->second.mtime;
-        out.px = o_.cover_px;
-        if (prio != SvcArtPrio::Queue)
+        out.px = px;
+        if (large || prio != SvcArtPrio::Queue)
             f->second.use = ++s.art_use;
         return SvcArtState::Ready;
     }
-    if (auto fail = s.art_failed.find(ref); fail != s.art_failed.end()) {
+    ArtWant w;
+    w.ref = ref;
+    w.large = large;
+    if (auto fail = s.art_failed.find(w.key()); fail != s.art_failed.end()) {
         fail->second = std::max(fail->second, frame);
         return SvcArtState::Missed;
     }
-    if (art_missed(s, ref, now_))
+    if (art_missed(s, w.key(), now_) || (large && !link_up_))
         return SvcArtState::Missed;
-    ArtWant w;
-    w.ref = ref;
     w.prio = prio;
     w.frame = frame;
+    if (large)
+        s.art_wants.erase(std::remove_if(s.art_wants.begin(), s.art_wants.end(),
+                                         [&](const ArtWant& o) { return o.large && o.ref != ref; }),
+                          s.art_wants.end());
     if (art_out(s, id, w))
         return SvcArtState::Wanted;
     if (!art_want(s, std::move(w)))
@@ -6695,25 +6706,29 @@ SvcArtState SvcManager::art_cover(const std::string& id, const std::string& ref,
     return SvcArtState::Wanted;
 }
 
-SvcArtState SvcManager::art_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const
+SvcArtState SvcManager::art_peek(const std::string& id, const std::string& ref, SvcArtFile& out, bool large) const
 {
-    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || o_.cover_px <= 0 || !enabled_ || !art_on(id))
+    const int px = large ? o_.large_px : o_.cover_px;
+    if (ref.empty() || ref.size() > 64 || !svc_art_ref_ok(ref) || px <= 0 || !enabled_ || !art_on(id))
         return SvcArtState::Missed;
     auto it = slots_.find(id);
     if (it == slots_.end() || it->second.clearing)
         return SvcArtState::Missed;
     const Slot& s = it->second;
-    auto f = s.art_files.find(svc_art_name(ref, o_.cover_px));
+    auto f = s.art_files.find(svc_art_name(ref, px));
     if (f != s.art_files.end() && !s.art_dir.empty()) {
         out.path = svc_art_path(s.art_dir, id, f->first);
         out.size = (int64_t)f->second.size;
         out.mtime = f->second.mtime;
-        out.px = o_.cover_px;
+        out.px = px;
         return SvcArtState::Ready;
     }
-    if (s.art_failed.count(ref))
+    ArtWant w;
+    w.ref = ref;
+    w.large = large;
+    if (s.art_failed.count(w.key()) || (large && !link_up_))
         return SvcArtState::Missed;
-    auto m = s.art_miss.find(ref);
+    auto m = s.art_miss.find(w.key());
     return m != s.art_miss.end() && now_ < m->second ? SvcArtState::Missed : SvcArtState::Wanted;
 }
 

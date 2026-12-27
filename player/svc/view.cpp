@@ -387,14 +387,14 @@ void SvcStream::lyrics_get(const std::string& id, uint64_t key)
 }
 
 SvcArtState SvcStream::cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
-                             SvcArtFile& out)
+                             SvcArtFile& out, bool large)
 {
-    return m ? m->art_cover(id, ref, prio, frame, out) : SvcArtState::Missed;
+    return m ? m->art_cover(id, ref, prio, frame, out, large) : SvcArtState::Missed;
 }
 
-SvcArtState SvcStream::peek(const std::string& id, const std::string& ref, SvcArtFile& out) const
+SvcArtState SvcStream::peek(const std::string& id, const std::string& ref, SvcArtFile& out, bool large) const
 {
-    return m ? m->art_peek(id, ref, out) : SvcArtState::Missed;
+    return m ? m->art_peek(id, ref, out, large) : SvcArtState::Missed;
 }
 
 void SvcStream::unwant(const std::string& id, const std::string& ref)

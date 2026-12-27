@@ -665,13 +665,13 @@ bool TileCache::phone_ready(uint32_t track, int px, ArtSource& out)
 }
 
 bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
-                          SvcArtState* state)
+                          SvcArtState* state, bool large)
 {
     SvcArtFile f;
     probe_svc_ = probe_svc_ || probe_;
     SvcArtState st = !svc_art_ || ref.empty()       ? SvcArtState::Missed
-                     : probe_ || quiet_ || showing_ ? svc_art_->peek(id, ref, f)
-                                                    : svc_art_->cover(id, ref, prio, frame_, f);
+                     : probe_ || quiet_ || showing_ ? svc_art_->peek(id, ref, f, large)
+                                                    : svc_art_->cover(id, ref, prio, frame_, f, large);
     if (state)
         *state = st;
     if (st != SvcArtState::Ready)
@@ -1383,8 +1383,12 @@ bool TileCache::saver_source(uint32_t track, ArtSource& out)
 {
     if (remote_track(track)) {
         std::string id, ref;
-        return phone_ready(track, kSaverSlot, out) ||
-               (remote_ && remote_(track, id, ref) && svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out));
+        if (phone_ready(track, kSaverSlot, out))
+            return true;
+        SvcArtState st = SvcArtState::Missed;
+        return remote_ && remote_(track, id, ref) &&
+               (svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out, &st, true) ||
+                (st == SvcArtState::Missed && svc_ready(id, ref, kSaverSlot, SvcArtPrio::Queue, out)));
     }
     ArtSource alt;
     return resolve(track, out, alt) && out.kind != ArtKind::None;

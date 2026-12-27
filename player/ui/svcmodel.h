@@ -107,8 +107,11 @@ class SvcArt {
 public:
     virtual ~SvcArt() {}
     virtual SvcArtState cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
-                              SvcArtFile& out) = 0;
-    virtual SvcArtState peek(const std::string&, const std::string&, SvcArtFile&) const { return SvcArtState::Missed; }
+                              SvcArtFile& out, bool large = false) = 0;
+    virtual SvcArtState peek(const std::string&, const std::string&, SvcArtFile&, bool = false) const
+    {
+        return SvcArtState::Missed;
+    }
     virtual void unwant(const std::string&, const std::string&) {}
     virtual bool artist(const std::string& id, const std::string& ref, const std::string& name) = 0;
     virtual void bad(const std::string& id, const std::string& ref) = 0;

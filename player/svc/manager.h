@@ -117,7 +117,7 @@ struct SvcOptions {
     int64_t play_wait_ms = kSvcPlayWaitMs, play_sent_ms = kSvcPlaySentMs;
     std::string download_id = "tidal";
     int64_t download_ms = 90000;
-    int cover_px = 0, picture_px = 0;
+    int cover_px = 0, large_px = 0, picture_px = 0;
     int art_first_ms = 45000, art_next_ms = (int)svcproto::requestTimeoutMs, art_busy_ms = 30000;
     int64_t art_miss_ms = 24ll * 3600 * 1000, lyric_miss_ms = 24ll * 3600 * 1000;
     size_t lyric_misses = kSvcLyricMisses, lyric_asks = kSvcLyricAsks;
@@ -188,6 +188,7 @@ struct SvcStageResult {
 };
 
 constexpr size_t kSvcArtWants = 32;
+constexpr int64_t kSvcLargeMissMs = 600000;
 constexpr size_t kSvcReportsQueued = 16;
 constexpr size_t kSvcActsQueued = 16;
 constexpr size_t kSvcRefreshQueued = 16;
@@ -360,8 +361,8 @@ public:
     void track_info(const std::string& id, const std::vector<uint64_t>& keys);
     void lyrics_get(const std::string& id, uint64_t key);
     SvcArtState art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
-                          SvcArtFile& out);
-    SvcArtState art_peek(const std::string& id, const std::string& ref, SvcArtFile& out) const;
+                          SvcArtFile& out, bool large = false);
+    SvcArtState art_peek(const std::string& id, const std::string& ref, SvcArtFile& out, bool large = false) const;
     bool art_artist(const std::string& id, const std::string& ref, const std::string& name);
     void art_bad(const std::string& id, const std::string& ref);
     void art_good(const std::string& id, const std::string& ref);
@@ -480,9 +481,11 @@ private:
         std::string ref, name;
         SvcArtPrio prio = SvcArtPrio::Tile;
         uint64_t frame = 0, order = 0;
-        bool picture = false;
+        bool picture = false, large = false;
         int misses = 0, restarts = 0;
         int64_t after = 0;
+        std::string key() const { return large ? ref + '@' : ref; }
+        bool same(const ArtWant& o) const { return ref == o.ref && picture == o.picture && large == o.large; }
     };
     struct ArtFile {
         uint64_t size = 0, use = 0;
@@ -762,11 +765,13 @@ private:
     void push_pages(Run& r);
     bool art_on(const std::string& id) const;
     bool art_missed(Slot& s, const std::string& ref, int64_t now);
-    void art_miss(Slot& s, const std::string& ref, int64_t now);
+    void art_miss(Slot& s, const std::string& ref, int64_t now) { art_miss(s, ref, now, o_.art_miss_ms); }
+    void art_miss(Slot& s, const std::string& ref, int64_t now, int64_t for_ms);
     void art_park(Slot& s, const std::string& ref);
     bool art_parked(const Slot& s, const std::string& ref) const;
     bool lyric_missed(Slot& s, uint64_t key, int64_t now);
     void lyric_miss(Slot& s, uint64_t key, int64_t now);
+    int art_px(const ArtWant& w) const { return w.picture ? o_.picture_px : w.large ? o_.large_px : o_.cover_px; }
     bool art_want(Slot& s, ArtWant w);
     bool art_out(Slot& s, const std::string& id, const ArtWant& w);
     void art_ask(Run& r, int64_t now);

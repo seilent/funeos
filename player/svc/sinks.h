@@ -24,6 +24,13 @@ LrcCode svc_lyrics_put(const std::string& card_dir, const std::string& id, uint6
                        int64_t now_s);
 
 std::string svc_art_name(const std::string& ref, int px);
+constexpr int svc_art_side(int px)
+{
+    int side = 80;
+    while (side < px)
+        side *= 2;
+    return side;
+}
 std::string svc_art_path(const std::string& card_dir, const std::string& id, const std::string& name);
 bool svc_art_put(const std::string& path, const std::vector<uint8_t>& b, int64_t now_s, int64_t& mtime);
 std::vector<SvcArtListed> svc_art_list(const std::string& card_dir, const std::string& id);

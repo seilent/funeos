@@ -3097,7 +3097,8 @@ struct ShotArt : SvcArt {
     ArtService* art = nullptr;
     bool pictures = false;
     std::set<std::string> asked;
-    SvcArtState cover(const std::string&, const std::string& ref, SvcArtPrio, uint64_t, SvcArtFile& out) override
+    SvcArtState cover(const std::string&, const std::string& ref, SvcArtPrio, uint64_t, SvcArtFile& out,
+                      bool) override
     {
         static const char* const files[] = {"prog320.jpg", "prog160.jpg", "prog750.jpg", "prog750s444.jpg"};
         std::string path = dir + "/" + files[hash64(ref) % 4];
@@ -22497,6 +22498,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 svc_app->svc_lyrics_ready(svc_track_path(id, key));
         };
         svo.cover_px = kThumbMax;
+        svo.large_px = kSaverLaneMax * 10 > svc_art_side(kThumbMax) * 11 ? kSaverSlot : 0;
         svo.picture_px = board::kBackdropH;
         svo.on_art = [&svc_app, &svc_cover](const std::string& id, const std::string& ref) {
             if (svc_app)

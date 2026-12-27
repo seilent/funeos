@@ -487,7 +487,7 @@ private:
     const ArtSource* source(uint32_t album);
     bool phone_ready(uint32_t track, int px, ArtSource& out);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
-                   SvcArtState* state = nullptr);
+                   SvcArtState* state = nullptr, bool large = false);
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool track_sources(uint32_t track, ArtSource& src, ArtSource& album);

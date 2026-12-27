@@ -1,0 +1,51 @@
+Two fixes for a connect to another network right after one was lost. Without them the join result is dropped (sme.c,
+WARN_ON(!bss)) and wi-fi stays without an address, because the loss of the old network is reported after the new name is
+stored, which clears the new name.
+gl_cfg80211.c: a connect starts with the driver disconnected when no network is joined, so no old loss is reported later. The
+driver still counts itself as connected after a lost network until its delayed report, also when it has reported a failed
+connect in between.
+sme.c, nl80211.c: a connect to another network is refused with -EALREADY while a network is joined, a backport of upstream
+commit 51e13359cd5ea34acc62c90627603352956380af, "cfg80211: fix connect/disconnect edge cases": its name check in
+cfg80211_connect, only while current_bss is set. wpa_supplicant disconnects on that answer and connects again. Added: the
+queued events are handled before the connect.
+
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -8240,6 +8240,8 @@
+ 		       sizeof(connect.vht_capa));
+ 	}
+ 
++	cfg80211_process_wdev_events(dev->ieee80211_ptr);
++
+ 	wdev_lock(dev->ieee80211_ptr);
+ 	err = cfg80211_connect(rdev, dev, &connect, connkeys, NULL);
+ 	wdev_unlock(dev->ieee80211_ptr);
+--- a/net/wireless/sme.c
++++ b/net/wireless/sme.c
+@@ -922,6 +922,11 @@
+ 		wdev->connect_keys = NULL;
+ 	}
+ 
++	if (wdev->current_bss &&
++	    (wdev->ssid_len != connect->ssid_len ||
++	     memcmp(wdev->ssid, connect->ssid, wdev->ssid_len)))
++		return -EALREADY;
++
+ 	cfg80211_oper_and_ht_capa(&connect->ht_capa_mask,
+ 				  rdev->wiphy.ht_capa_mod_mask);
+ 
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_cfg80211.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_cfg80211.c
+@@ -889,6 +889,12 @@
+ 	DBGLOG(REQ, INFO, ("[wlan] mtk_cfg80211_connect 0x%p %d\n",
+ 		   sme->ie, sme->ie_len));
+ 
++	if (!ndev->ieee80211_ptr->current_bss &&
++	    prGlueInfo->eParamMediaStateIndicated != PARAM_MEDIA_STATE_DISCONNECTED) {
++		netif_carrier_off(ndev);
++		prGlueInfo->eParamMediaStateIndicated = PARAM_MEDIA_STATE_DISCONNECTED;
++	}
++
+     if (prGlueInfo->prAdapter->rWifiVar.rConnSettings.eOPMode > NET_TYPE_AUTO_SWITCH)
+ 		eOpMode = NET_TYPE_AUTO_SWITCH;
+ 	else 

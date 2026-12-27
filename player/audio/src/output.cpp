@@ -2814,7 +2814,7 @@ void Engine::output_loop()
                 port_new = false;
             }
         }
-        if (!rested && !silent_ && !line_mute_.load())
+        if (!rested && !silent_ && !line_mute_.load() && !coax)
             mix_sync(MixMute, 0);
         if (on_dac) {
             vol_set = std::min(vol_set, dac_cap_.load());
@@ -5048,7 +5048,8 @@ void Engine::output_loop()
                     mix_sync(MixMute, 1);
                 } else if (open && sink_->dac() && !silent_ && !line_mute_.load()) {
                     mix_sync(MixFade, FadeHold);
-                    mix_sync(MixMute, 0);
+                    if (fd::board::kOutputPortCoax < 0 || port_cur != fd::board::kOutputPortCoax)
+                        mix_sync(MixMute, 0);
                     arm_fade();
                 }
                 continue;

@@ -1885,6 +1885,8 @@ void App::still_tick(Presenter& p, bool was_moving)
     still_seq_ = p.posted_seq();
     still_up_ = up;
     still_ = moved || !animating() ? 0 : still_ + 1;
+    if (sprite_wake_ >= 0 && sprite_wake_ <= now_ && !animating())
+        sprite_wake_ = now_ + 1;
 }
 
 void App::still_held()

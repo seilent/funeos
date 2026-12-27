@@ -209,6 +209,13 @@ inline uint32_t lpa_shallow(uint32_t rate, uint32_t card_rate, uint32_t period, 
     return std::min(buffer, std::max(3 * period, card));
 }
 
+constexpr uint32_t kLpaStartMs = 360;
+
+inline uint32_t lpa_start_fill(uint32_t rate, uint32_t start, uint32_t top)
+{
+    return std::min(top, std::max(start, uint32_t(uint64_t(rate) * kLpaStartMs / 1000)));
+}
+
 inline int64_t lpa_refill_wait_ns(int64_t now, int64_t step_at, int64_t period)
 {
     return std::clamp(step_at + period - kLpaPollNs - now, kLpaPollNs, std::max(period, kLpaPollNs));
@@ -847,6 +854,7 @@ private:
     static int64_t stream_step_ns() { return int64_t(stream_step_ms_.load(std::memory_order_relaxed)) * 1000000; }
     inline static std::atomic<int64_t (*)(clockid_t)> clock_fn_{nullptr};
     std::atomic<bool> long_want_{false};
+    std::atomic<uint32_t> lpa_start_{0};
     std::atomic<bool> lpa_on_{false};
     SeqWords<16> lpa_words_;
     bool lpa_idle_ = false;

@@ -43,6 +43,7 @@ constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
 constexpr int64_t kSinkCushionNs = 93000000;
+constexpr uint32_t kLpaCopyFrames = 16384;
 constexpr bool kStartFloor = fd::board::kCpuBoost && !fd::board::kBoostMotionOnly;
 constexpr uint64_t kRingFillMs = 6000;
 constexpr uint64_t kRingFillMin = 1 << 20;
@@ -3818,9 +3819,17 @@ void Engine::decode_loop()
             start_up_ = pace.phase == StartPace::Phase::Upper;
             starts_.fetch_add(1, std::memory_order_release);
         }
+        if constexpr (fd::board::kLpaStartBytes > 0) {
+            uint64_t frame = uint64_t(fb) * speed;
+            uint32_t start = uint32_t(lpa_start_.load(std::memory_order_acquire) * frame / kStretchUnity);
+            uint32_t low = uint32_t(kLpaCopyFrames * frame / kStretchUnity);
+            if (int n = pace.ease(start, low, put_new - filled, put_new, rate * speed / kStretchUnity,
+                                  fd::board::kStartCostPct, mono_ns()))
+                act.nice = n;
+        }
         bool upper = pace.phase == StartPace::Phase::Upper;
-        bool today =
-            !act.nice && !upper && slow_ok && nice == 10 && (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
+        bool today = !act.nice && !upper && !pace.easing() && slow_ok && nice == 10 &&
+                     (!nice_mark || ring_.used_bytes() <= cap - nice_mark);
         if (act.nice || today)
             set_nice(today ? -5 : act.nice);
         if (act.nice == 10)

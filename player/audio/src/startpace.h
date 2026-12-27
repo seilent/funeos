@@ -19,16 +19,18 @@ struct StartPace {
     Phase phase = Phase::Off;
     uint32_t at = 0, put = 0;
     int64_t cpu = 0, unit = 0, audio = 0, from = -1;
-    bool holding = false;
+    int64_t out_at = -1;
+    bool holding = false, eased = false;
 
     bool on() const { return phase == Phase::Fill || phase == Phase::Upper; }
     bool measuring() const { return phase == Phase::Armed || phase == Phase::Fill; }
+    bool easing() const { return phase == Phase::Fill && eased; }
 
     void arm(bool want)
     {
         phase = want ? Phase::Armed : Phase::Off;
-        from = -1;
-        holding = false;
+        from = out_at = -1;
+        holding = eased = false;
     }
 
     void end_track()
@@ -44,6 +46,8 @@ struct StartPace {
             at = rec_at;
             put = put_before;
             cpu = unit = audio = 0;
+            out_at = -1;
+            eased = false;
         }
         if (phase == Phase::Fill) {
             cpu += cost;
@@ -59,6 +63,25 @@ struct StartPace {
         return unit * kStartShareDen / kStartShareNum <= low_ns - sink_ns - kStartSpareNs;
     }
 
+    int ease(uint32_t start, uint32_t low, uint32_t took, uint32_t put_new, uint64_t rate, int pct, int64_t now)
+    {
+        if (phase != Phase::Fill || !start || took < start)
+            return 0;
+        if (out_at < 0)
+            out_at = now;
+        uint64_t played = uint64_t(std::clamp<int64_t>(now - out_at, 0, 10000000000)) * rate / 1000000000;
+        uint32_t ahead = put_new - uint32_t(std::min<uint64_t>(put_new, played));
+        if (!eased && ahead >= start && cheap(pct) && fits(int64_t(uint64_t(start / 2) * 1000000000 / rate), 0)) {
+            eased = true;
+            return 10;
+        }
+        if (eased && ahead <= low) {
+            eased = false;
+            return -5;
+        }
+        return 0;
+    }
+
     Step step(uint32_t high, uint32_t filled, uint32_t put_new, uint32_t cap, int nice, int pct, int64_t low_ns,
               int64_t sink_ns)
     {
@@ -68,7 +91,7 @@ struct StartPace {
         if (phase == Phase::Fill && filled >= high) {
             phase = cheap(pct) && fits(low_ns, sink_ns) ? Phase::Upper : Phase::Off;
             s.decided = true;
-            s.nice = phase == Phase::Upper ? 10 : 0;
+            s.nice = phase == Phase::Upper ? 10 : eased ? -5 : 0;
         } else if (phase == Phase::Upper && nice == 10 && filled <= high / 2) {
             s.nice = -5;
             s.back = true;

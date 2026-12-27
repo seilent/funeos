@@ -2057,7 +2057,11 @@ void Engine::output_loop()
     };
 
     auto arm_fade = [&]() {
-        fade_at = sink_->dac() ? written + (lng ? lp_shallow : std::max(1u, info.buffer)) : 0;
+        uint32_t fill_to = fd::board::kLpaStartBytes ? lpa_start_fill(orate, start_frames, lp_shallow) : lp_shallow;
+        if constexpr (fd::board::kLpaStartBytes > 0)
+            lpa_start_.store(lng && orate ? uint32_t(uint64_t(fill_to) * fmt.rate / orate) : 0,
+                            std::memory_order_release);
+        fade_at = sink_->dac() ? written + (lng ? fill_to : std::max(1u, info.buffer)) : 0;
         fade_sent = sent;
         started_ns = 0;
     };

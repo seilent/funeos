@@ -799,6 +799,10 @@ if [ $RS = 1 ]; then
   $B mount --bind /tmp $UD/rootfs/tmp
   $B mount --bind /proc $UD/rootfs/proc
   $B mount --bind /sys $UD/rootfs/sys
+  if [ -d $UD/funeos-wadb ] && trusted $UD/funeos-wadb; then
+    $B mkdir -p $UD/rootfs/data/funeos-wadb
+    $B mount --bind $UD/funeos-wadb $UD/rootfs/data/funeos-wadb
+  fi
   $B mount --bind $UD/funeos $UD/rootfs/data/funeos
   $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
   SP=$!

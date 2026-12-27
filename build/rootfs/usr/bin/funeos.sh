@@ -1281,7 +1281,76 @@ gpu_floor() {
     ( gpu_put < /dev/null > /dev/null 2>&1 3>&- & )
 }
 
+charger_read() {
+    "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -n 90 | sed -n "s/.*value  i=$1 ====  *//p" | tail -n 1
+}
+
+charger_put() {
+    local i=0 v=
+    while [ $i -lt 3 ]; do
+        i=$((i + 1))
+        case $1 in
+            input:48) echo 0x00-0x48 ;;
+            charge:1a) echo 0x03-0x1a ;;
+        esac 2> /dev/null > "$chg"
+        v=$(charger_read "$2")
+        [ "$v" = "${1#*:}" ] && return 0
+        say "charger $1 not taken, it reads ${v:-nothing}, try $i of 3"
+        sleep 1
+    done
+    return 1
+}
+
+charger_back() {
+    local k=$d/charge.bridge b= x= i n
+    [ -e "$k" ] || return 0
+    read -r b 2> /dev/null < "$k"
+    read -r x 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    if [ -z "$b" ] || [ "$b" != "$x" ]; then
+        say "charger record of an earlier start dropped, the kernel has set the charger since"
+        rm -f "$k"
+        return 0
+    fi
+    cat "$chg" < /dev/null > /dev/null 2>&1
+    i=$(charger_read 0)
+    n=$(charger_read 3)
+    if [ -z "$i" ] || [ -z "$n" ]; then
+        say "charger not read, 00 ${i:-nothing}, 03 ${n:-nothing}, its record kept, $1"
+        return 0
+    fi
+    [ "$n" = 1a ] || charger_put charge:1a 3 || return 0
+    case $i in
+        48 | 58 | 66 | 7f) ;;
+        *) charger_put input:48 0 || return 0 ;;
+    esac
+    say "charger back after usb audio, $1"
+    rm -f "$k"
+}
+
+bridge_off() {
+    local m= x i=0 h=$hung f=$r/sys/class/codec/codec_mode chg=$r/sys/bus/i2c/devices/0-006a/charge_info
+    read -r m x 2> /dev/null < "$f"
+    while [ "$m" = 3 ] && [ $i -lt 3 ]; do
+        i=$((i + 1))
+        bounded_for 5 sh -c 'echo 1 > "$1"' sh "$f"
+        hung=$h
+        if [ -n "$bleft" ]; then
+            say "usb audio bridge left on, codec mode 1 not answered after 5 s, $1"
+            return 0
+        fi
+        read -r m x 2> /dev/null < "$f"
+        if [ "$m" = 1 ]; then
+            say "usb audio bridge left on, codec mode 1 written, $1"
+        else
+            say "usb audio bridge left on, codec mode 1 not taken, it reads ${m:-nothing}, try $i of 3, $1"
+            sleep 1
+        fi
+    done
+    [ "$m" = 3 ] || charger_back "$1"
+}
+
 charge_on() {
+    [ $fam != dx160 ] || bridge_off "$1"
     [ $fam = m500 ] || return 0
     if echo 1 2> /dev/null > "$r/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"; then
         say "charge enable 1 written, $1"

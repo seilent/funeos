@@ -225,10 +225,17 @@ int pair_kind(int x, int z, bool tile)
 
 bool blank_cp(uint32_t c) { return c == ' ' || c == '\t' || c == 0x3000; }
 
+bool thai_lead(uint32_t c) { return (c >= 0xE40 && c <= 0xE44) || (c >= 0xEC0 && c <= 0xEC4); }
+
+bool thai_tail(uint32_t c) { return c == 0xE30 || c == 0xE32 || c == 0xE45 || c == 0xEB0 || c == 0xEB2 || c == 0xEBD; }
+
+bool thai_tied(uint32_t prev, uint32_t c) { return thai_lead(prev) || (thai_tail(c) && c != prev); }
+
 bool comb_cp(uint32_t c)
 {
-    return mark_cp(c) && c != 0x200D && c != 0x3099 && c != 0x309A && !(c >= 0x20DD && c <= 0x20E4) &&
-           !(c >= 0xFE00 && c <= 0xFE0F) && !(c >= 0xE0100 && c <= 0xE01EF);
+    return mark_cp(c) && !(c >= 0xE00 && c <= 0xEFF) && c != 0x200D && c != 0x3099 && c != 0x309A &&
+           !(c >= 0x20DD && c <= 0x20E4) && !(c >= 0xFE00 && c <= 0xFE0F) &&
+           !(c >= 0xE0100 && c <= 0xE01EF);
 }
 
 bool greek_cap(uint32_t c)
@@ -298,16 +305,40 @@ uint32_t cluster_end(std::string_view s, uint32_t b)
         if (d >= 0x1F1E6 && d <= 0x1F1FF)
             p = q;
     }
+    while (thai_lead(c) && p < e) {
+        const char* q = p;
+        uint32_t d = utf8_next(q, e);
+        if (blank_cp(d))
+            break;
+        c = d;
+        p = q;
+    }
     bool zwj = false;
     while (p < e) {
         const char* q = p;
         uint32_t d = utf8_next(q, e);
-        if (!zwj && !mark_cp(d) && !(d >= 0x1F3FB && d <= 0x1F3FF))
+        if (!zwj && !mark_cp(d) && !(thai_tail(d) && d != c) && !(d >= 0x1F3FB && d <= 0x1F3FF))
             break;
         zwj = d == 0x200D;
+        c = d;
         p = q;
     }
     return (uint32_t)(p - s.data());
+}
+
+std::vector<uint32_t> cut_places(std::string_view t)
+{
+    std::vector<uint32_t> at;
+    uint32_t prev = 0;
+    for (const char *p = t.data(), *e = p + t.size(); p < e;) {
+        uint32_t b = (uint32_t)(p - t.data()), c = utf8_next(p, e);
+        if (mark_cp(c))
+            continue;
+        if (b > 0 && !blank_cp(c) && !thai_tied(prev, c))
+            at.push_back(b);
+        prev = c;
+    }
+    return at;
 }
 
 std::string first_char(const std::string& s) { return s.substr(0, cluster_end(s, 0)); }
@@ -940,7 +971,7 @@ bool mv_tied(uint32_t prev, uint32_t c)
 {
     if (blank_cp(prev))
         return false;
-    if (opens(prev))
+    if (opens(prev) || thai_tied(prev, c))
         return true;
     if (mv_small(c) && c != 0x30F5 && c != 0x30F6)
         return cjk_cp(prev) && !mv_shut(prev);
@@ -16827,12 +16858,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
 GlyphRun Saver::mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail, uint32_t* kept,
                         Dir d, int west64)
 {
-    std::vector<uint32_t> at;
-    for (const char *p = t.data(), *e = p + t.size(); p < e;) {
-        uint32_t b = (uint32_t)(p - t.data()), c = utf8_next(p, e);
-        if (b > 0 && !blank_cp(c) && !mark_cp(c))
-            at.push_back(b);
-    }
+    std::vector<uint32_t> at = cut_places(t);
     auto dots = [&](uint32_t b) { return std::string(stripped(t.substr(0, b))) + "…" + std::string(tail); };
     auto in = std::partition_point(at.begin(), at.end(), [&](uint32_t b) {
         return mv_run(st, dots(b), d, west64).width64 <= (int64_t)width * 64;
@@ -19380,12 +19406,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                         return in_col(q) && q.byte >= y.m0 && q.byte < y.m1 && q.run != r;
                     });
                     full[(size_t)r] = !cross;
-                    std::vector<uint32_t> at;
-                    for (const char *p = t.data(), *e = p + t.size(); p < e;) {
-                        uint32_t b = (uint32_t)(p - t.data()), cp = utf8_next(p, e);
-                        if (b > 0 && !blank_cp(cp) && !mark_cp(cp))
-                            at.push_back(b);
-                    }
+                    std::vector<uint32_t> at = cut_places(t);
                     auto dots = [&](uint32_t b) { return std::string(stripped(t.substr(0, b))) + "…"; };
                     auto in = std::partition_point(at.begin(), at.end(), [&](uint32_t b) {
                         return y0 + col_len(fonts_.vertical(ts, dots(b), 0, p64)) <= c.a1;
@@ -21611,12 +21632,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         shown = UINT32_MAX;
         if (v.height64 <= (int64_t)high * 64)
             return v;
-        std::vector<uint32_t> at;
-        for (const char *p = t.data(), *e = p + t.size(); p < e;) {
-            uint32_t b = (uint32_t)(p - t.data()), c = utf8_next(p, e);
-            if (b > 0 && !blank_cp(c) && !mark_cp(c))
-                at.push_back(b);
-        }
+        std::vector<uint32_t> at = cut_places(t);
         auto dots = [&](uint32_t b) {
             return fonts_.vertical(vs, std::string(stripped(std::string_view(t).substr(0, b))) + "…", 0, vs.px * 64);
         };

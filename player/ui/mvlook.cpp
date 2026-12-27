@@ -169,7 +169,9 @@ bool mark_cp(uint32_t c)
 {
     return (c >= 0x300 && c <= 0x36F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) ||
            (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFE20 && c <= 0xFE2F) ||
-           c == 0x200D || c == 0x3099 || c == 0x309A || (c >= 0xE0100 && c <= 0xE01EF);
+           c == 0x200D || c == 0x3099 || c == 0x309A || (c >= 0xE0100 && c <= 0xE01EF) || c == 0xE31 ||
+           (c >= 0xE33 && c <= 0xE3A) || (c >= 0xE47 && c <= 0xE4E) || c == 0xEB1 || (c >= 0xEB3 && c <= 0xEBC) ||
+           (c >= 0xEC8 && c <= 0xECE);
 }
 
 int mv_units(std::string_view s)

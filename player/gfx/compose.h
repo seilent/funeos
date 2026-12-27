@@ -275,6 +275,7 @@ void copy_scaled_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F,
 template <class F = LiveF, class L = LiveL>
 void copy_affine_toward(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L>& dst, Rect clip, const double* h,
                         uint32_t toward, int a256, const ToneT<F>* tone = nullptr);
+template <class F> inline constexpr bool kRowBlend = std::is_same_v<F, R565> || board::kMvMixRows > 0;
 struct CoverRuns {
     std::vector<uint32_t> at;
     std::vector<uint16_t> x;
@@ -326,10 +327,12 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         std::vector<uint8_t> done;
     };
     struct Blend {
-        SurfaceT<F, L> level{};
+        SurfaceT<F, L> level{}, under{};
+        const ToneT<F>* tone = nullptr;
+        fx scale = 0, tx = 0, ty = 0;
         uint32_t wp = 0, wb = 0, k[3] = {};
         T veil = 0;
-        int veil_a = 0, from = 0, done = 0, tag[2] = {-1, -1}, lo[2] = {}, hi[2] = {};
+        int veil_a = 0, from = 0, done = 0, rows_held = 0, tag[2] = {-1, -1}, lo[2] = {}, hi[2] = {};
         std::vector<T> px;
         std::vector<uint32_t> rows;
     };
@@ -346,7 +349,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
     std::vector<const uint32_t*> ln;
     std::vector<int64_t> us;
     Kept kept;
-    bool keep = false, out_only = false;
+    bool keep = false, out_only = false, exact = false;
 
     size_t bytes() const
     {

@@ -95,6 +95,7 @@ constexpr bool kWarpPrefetch = false;
 constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = false;
 constexpr bool kMvGpu = false;
+constexpr int kMvMixRows = 0;
 constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 170;
 constexpr int kFlingTailPx = 0;

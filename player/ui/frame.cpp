@@ -815,10 +815,10 @@ bool mix_quad(const Op& q, const LayerRef& l)
 bool level_twin(const Op& a, const Op& b, const FrameSources& src)
 {
     LayerRef l;
-    return std::is_same_v<LiveF, R565> && a.a >= 256 && b.kind == OpKind::Quad && b.a > 0 && b.a < 256 &&
+    return kRowBlend<LiveF> && a.a >= 256 && b.kind == OpKind::Quad && b.a > 0 && b.a < 256 &&
            b.sample == Sample::Linear && b.xf.scale == a.xf.scale && b.xf.x == a.xf.x && b.xf.y == a.xf.y &&
            same_rect(a.src, b.src) && same_rect(a.clip, b.clip) && !toned(a) && !toned(b) && src.layer(b.layer, l) &&
-           l.blurred && mix_quad(b, l);
+           l.blurred && (!l.crisp || std::is_same_v<LiveF, R565>) && mix_quad(b, l);
 }
 
 template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn);
@@ -3477,6 +3477,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 fx tx = q.xf.x + q.xf.scale * lr.ox, ty = q.xf.y + q.xf.scale * lr.oy;
                 bool smooth = q.sample == Sample::Linear, grid = smooth && lr.blurred;
                 sc.mv_used = sc.mv_used || smooth;
+                cr.exact = lr.crisp;
                 double h[9];
                 if (q.xf.hom && affine_h(q, lr, h)) {
                     const Op* v = pl->vf >= 0 && k + 1 >= pl->vs ? &f.ops[pl->vf] : nullptr;

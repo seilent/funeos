@@ -22,6 +22,7 @@ constexpr bool kMoveHeadRow = false;
 constexpr int kNpStartMs = 120;
 constexpr int kFlingTailPx = 0;
 constexpr int kTouchReportMs = 0;
+constexpr int kMvMixRows = 0;
 constexpr int kMvGroundMax = kScreenH;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;

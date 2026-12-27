@@ -23602,6 +23602,7 @@ bool Saver::mv_layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Opaque;
         r.gen = j->gen;
         r.second = r.blurred = true;
+        r.crisp = j->r[0] == 0;
         return true;
     }
     if (id == kMvGrey) {

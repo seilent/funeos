@@ -258,6 +258,8 @@ void Flow::piece(Run& r)
     uint32_t end = block_end(r.block);
     const void* nl = memchr(t + r.at, '\n', std::min<size_t>(end - r.at, kFlowPiece + 1));
     r.seg = nl ? (uint32_t)((const char*)nl - t) : end;
+    if (r.pic < alone_.size() && alone_[r.pic].block == r.block)
+        r.seg = std::min(r.seg, std::max(r.at + 1, r_->pic[alone_[r.pic].pic].text));
     r.pb = r.at;
     r.pe = cut_at(r.at, r.seg);
     r.laid = r.whole = true;
@@ -610,18 +612,34 @@ void Flow::find_pics()
         uint32_t t = block_start(a.block), e = block_end(a.block);
         while (t < e && (memchr(" \t\n", r_->text[t], 3) || (t + 2 <= e && memcmp(r_->text + t, "\xC2\xA0", 2) == 0)))
             t += r_->text[t] == '\xC2' ? 2 : 1;
-        if (t < e)
-            continue;
+        const BlobStyle& s = r_->style[p.style];
+        const BlobStyle& text = block_style(a.block);
+        int px = px_of(s);
+        int64_t box[4];
+        for (int d = 0; d < 4; d++)
+            box[d] = len_px(s.box[d], pct_of(s, kLenBox0 + d), px, d & 1 ? look_.h : look_.w);
         int64_t w = std::max<int64_t>(1, ((int64_t)p.w * look_.unit + kHalf) >> kFxBits);
         int64_t h = std::max<int64_t>(1, ((int64_t)p.h * look_.unit + kHalf) >> kFxBits);
-        if (w > look_.w) {
-            h = std::max<int64_t>(1, h * look_.w / w);
-            w = look_.w;
-        }
-        if (h > look_.h) {
-            w = std::max<int64_t>(1, w * look_.h / h);
-            h = look_.h;
-        }
+        auto wide = [&](int64_t to) {
+            h = std::max<int64_t>(1, h * to / w);
+            w = to;
+        };
+        auto tall = [&](int64_t to) {
+            w = std::max<int64_t>(1, w * to / h);
+            h = to;
+        };
+        if (box[1] > 0)
+            tall(box[1]);
+        if (box[0] > 0 && (box[1] <= 0 || w > box[0]))
+            wide(box[0]);
+        for (int64_t to : {box[2], (int64_t)look_.w})
+            if (to > 0 && w > to)
+                wide(to);
+        for (int64_t to : {box[3], (int64_t)look_.h})
+            if (to > 0 && h > to)
+                tall(to);
+        if (t < e && (look_.vertical ? w : h) <= pitch_of(text, px_of(text)))
+            continue;
         a.w = (int)w;
         a.h = (int)h;
         alone_.push_back(a);

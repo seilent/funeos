@@ -1052,6 +1052,8 @@ def chapter(title, at, mid=''):
     return head + xhtml % (title, '<h1>%s</h1>' % title + ''.join(para(at + i) for i in range(3)) + mid +
                            ''.join(para(at + i) for i in range(3, 6)))
 
+mid = ('<p><img src="in.jpg" alt=""/>%s</p><p>%s<img src="in.jpg" alt="" style="height: 1em"/>%s</p>'
+       % (run(kana, 4, 12, 7), run(fill, 9, 12, 1), run(kana, 2, 12, 5)))
 illust = head + (
     '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja"><head><title>絵</title>'
     '<meta name="viewport" content="width=800, height=1200"/></head><body>'
@@ -1096,7 +1098,7 @@ with zipfile.ZipFile(dst, 'w') as z:
     add(z, 'OEBPS/style.css', css.encode())
     add(z, 'OEBPS/c1.xhtml', chapter('一', 0).encode())
     add(z, 'OEBPS/illust.xhtml', illust.encode())
-    add(z, 'OEBPS/c2.xhtml', chapter('二', 6, '<p><img src="in.jpg" alt=""/></p>').encode())
+    add(z, 'OEBPS/c2.xhtml', chapter('二', 6, mid).encode())
     add(z, 'OEBPS/cover.jpg', open(cover, 'rb').read(), True)
     add(z, 'OEBPS/fig.jpg', open(fig, 'rb').read(), True)
     add(z, 'OEBPS/in.jpg', open(cover, 'rb').read())

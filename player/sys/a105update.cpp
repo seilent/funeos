@@ -1205,7 +1205,16 @@ UpdEnd Engine::finish()
     if (stop("reset"))
         return UpdEnd::Reboot;
     log("finished, funeos slot reset");
-    return clear("ok");
+    UpdEnd end = clear("ok");
+    if (r_.kind != RecKind::Install || end != UpdEnd::Reboot || !h_.start_screen)
+        return end;
+    std::string mark = env_.run_dir + "/funeos.writing";
+    if (!write_atomic(mark, "", 0))
+        log(mark + " not written");
+    show("finishing", true);
+    h_.start_screen();
+    unlink(mark.c_str());
+    return end;
 }
 
 bool Engine::hash_slot(bool* equal, uint8_t* boot)

@@ -93,6 +93,7 @@ struct UpdHooks {
     std::function<bool(uint8_t src, std::string& root)> mount;
     std::function<void(uint8_t src)> umount;
     std::function<bool(const char* stage)> stop;
+    std::function<void()> start_screen;
     std::function<int(const std::vector<std::string>& argv, int64_t ms, std::string& out, bool& cut, int& sig)> run;
 };
 

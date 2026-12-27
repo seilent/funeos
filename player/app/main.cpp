@@ -5029,6 +5029,7 @@ InstallRun::Io install_io(const UpdEnv& e, const std::string& run, int& dog, int
         h.show = [&self](const UpdShow& s) { self->show(s); };
         h.screen_off = [&self] { self->screen_off(); };
         h.power = [&self] { return self->power(); };
+        h.start_screen = [] { screen_run(true, say_line); };
         return upd_pick(e, h, why);
     };
     io.capacity = [] {

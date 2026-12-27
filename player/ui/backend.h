@@ -297,6 +297,13 @@ public:
     bool ok() const { return ok_; }
     bool due() const { return due_; }
     static constexpr void drop_held() {}
+    static constexpr bool book_waits() { return false; }
+    static constexpr bool book_take() { return true; }
+    static constexpr void book_over() {}
+    static constexpr bool book_back() { return false; }
+    static constexpr bool book_out() { return false; }
+    static constexpr bool book_shorts() { return false; }
+    static constexpr uint32_t book_short(const uint32_t*) { return 0; }
     static constexpr bool word_rooms() { return false; }
     static constexpr void word_room(int, int) {}
     static constexpr bool word_short(int, int, int) { return false; }

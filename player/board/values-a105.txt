@@ -457,6 +457,7 @@ trait kGlBoard 1
 trait kGlLoader Bgal
 trait kGlBufDir ""
 trait kGlBufKb 0
+trait kGpuBookBufs 0
 trait kGlUpSpans 0
 trait kGlReadOut 0
 trait kGlOwnAhead 380

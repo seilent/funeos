@@ -47,18 +47,18 @@ constexpr GpuFail flat_fail_of(GpuWhy fw)
     return fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
 }
 
-void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
+void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner, int bufs)
 {
     static int high[kGpuClassesAll] = {};
     if (!log_info_on() || cls < 0 || cls >= kGpuClassesAll)
         return;
     int n = 0;
     for (size_t i = 0; i < of.size() && i < owner.size(); i++)
-        n += of[i] == cls && owner[i] != 0;
+        n += of[i] == cls && owner[i] != 0 && owner[i] != -2;
     if (n <= high[cls])
         return;
     high[cls] = n;
-    log_info("funeos: gl class %d high %d of %d\n", cls, n, kGpuClassCounts[(size_t)cls]);
+    log_info("funeos: gl class %d high %d of %d\n", cls, n, bufs);
 }
 
 int64_t sprite_rows(const Sprite& sp, int y0, int y1, uint32_t* dst, int stride)
@@ -444,6 +444,15 @@ bool GlBackend::open()
     pool_ = std::move(bufs);
     pool_cls_ = std::move(cls);
     owner_.assign(pool_.size(), 0);
+    if constexpr (board::kGpuBookBufs > 0) {
+        book_at_ = 0;
+        for (size_t i = 0; i < pool_cls_.size(); i++)
+            if (pool_cls_[i] == kClsScreen)
+                book_at_ = i + 1;
+        book_at_ -= board::kGpuBookBufs;
+        for (size_t i = book_at_; !book_out_ && i < book_at_ + board::kGpuBookBufs; i++)
+            owner_[i] = kHeldBack;
+    }
     std::vector<int> live((size_t)kGpuKeys);
     std::vector<uint8_t> kinds((size_t)(kCopyClasses > 0 ? kGpuKeys : 0));
     for (int k = 1; k <= kGpuKeys; k++) {
@@ -531,7 +540,7 @@ void GlBackend::demand(int cls, int key)
     }
     demand_high_ = std::max(demand_high_, n);
     log_info("funeos: gl class %d demand %d high %d of %d\n", cls, n, demand_high_,
-             classes_[(size_t)cls].bufs);
+             class_bufs(cls));
 }
 
 void GlBackend::named_high(const char* label)
@@ -557,7 +566,7 @@ void GlBackend::named_high(const char* label)
     named_ = std::max(named_, own);
     named_all_ = std::max(named_all_, all);
     log_info("funeos: gl class %d named %d of %d, %d with the frame before, in %s\n", kClsScreen, own,
-             kGpuClassCounts[(size_t)kClsScreen], all, label);
+             class_bufs(kClsScreen), all, label);
 }
 
 void GlBackend::say_sent(const char* label)
@@ -615,7 +624,7 @@ bool GlBackend::bind(int key, int tiers, bool quiet)
     table_.assign(key, got, n);
     demand(cls, key);
     if constexpr (board::kGlLoss == board::GlLoss::End)
-        class_census(cls, pool_cls_, owner_);
+        class_census(cls, pool_cls_, owner_, class_bufs(cls));
     return true;
 }
 
@@ -657,7 +666,7 @@ bool GlBackend::bind_packed(int key, int tiers)
         packs_.push_back(PackRec{i, {}});
         p = (int)packs_.size() - 1;
         if constexpr (board::kGlLoss == board::GlLoss::End)
-            class_census(gpu_key_def(key).cls, pool_cls_, owner_);
+            class_census(gpu_key_def(key).cls, pool_cls_, owner_, class_bufs(gpu_key_def(key).cls));
     }
     int q = free_q(p);
     PackRec& pk = packs_[(size_t)p];
@@ -693,7 +702,7 @@ bool GlBackend::bind_stacked(int key, int tiers, bool quiet)
         packs_.push_back(PackRec{i, {}});
         p = (int)packs_.size() - 1;
         if constexpr (board::kGlLoss == board::GlLoss::End)
-            class_census(cls, pool_cls_, owner_);
+            class_census(cls, pool_cls_, owner_, class_bufs(cls));
     }
     PackRec& pk = packs_[(size_t)p];
     pk.key[lv] = (uint16_t)key;
@@ -1354,6 +1363,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         GpuSlotSize s = shape(k);
         GpuKeyDef d = gpu_key_def(k);
         bool own = d.layer ? d.layer == layer : !gpu_text_key(layer);
+        own = own && (!gpu_book_row(k) || (layer >= kReadPage0 && layer < kReadPage0 + kReadPages));
         return d.kind == kind && !d.piece && own && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h &&
                (cover || !s.fold);
     };
@@ -2488,6 +2498,108 @@ bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuW
         if (gpu_stacked(key))
             w.stride = table_.pitch(key, master_[(size_t)key].l.t.w);
     return true;
+}
+
+bool GlBackend::book_waits() const
+{
+    if constexpr (board::kGpuBookBufs > 0)
+        return open_ && p_->gpu_giving();
+    return false;
+}
+
+bool GlBackend::book_shorts() const
+{
+    if (open_ && p_->gpu_gave())
+        return true;
+    return std::any_of(table_.shorts().begin(), table_.shorts().end(), [&](const SlotTable::ShortKey& k) {
+        int s = layer_of(k.key) - kReadPage0;
+        return s >= 0 && s < kReadPages;
+    });
+}
+
+uint32_t GlBackend::book_short(const uint32_t* from)
+{
+    uint32_t out = 0;
+    if constexpr (board::kGlUpSpans > 0)
+        if (open_)
+            p_->gpu_gave_read();
+    for (const SlotTable::ShortKey& k : table_.take_short())
+        if (int s = layer_of(k.key) - kReadPage0; s >= 0 && s < kReadPages && k.version >= from[s])
+            out |= 1u << s;
+    return out;
+}
+
+bool GlBackend::book_take()
+{
+    if constexpr (board::kGlUpSpans > 0)
+        if (open_)
+            p_->gpu_gave_read();
+    table_.take_short();
+    if constexpr (board::kGpuBookBufs > 0) {
+        if (!open_)
+            return true;
+        uint32_t ids[std::max(board::kGpuBookBufs, 1)];
+        int n = 0;
+        for (size_t i = book_at_; i < book_at_ + board::kGpuBookBufs; i++)
+            if (owner_[i] == kHeldBack)
+                ids[n++] = pool_[i].id;
+        if (n && !p_->gpu_book_room(ids, n))
+            return false;
+        for (size_t i = book_at_; i < book_at_ + board::kGpuBookBufs; i++)
+            if (owner_[i] == kHeldBack)
+                owner_[i] = 0;
+        table_.given_clear();
+        book_out_ = true;
+        pool_gen_++;
+    }
+    if (open_)
+        p_->gpu_book(true);
+    return true;
+}
+
+void GlBackend::book_over()
+{
+    if (open_)
+        p_->gpu_book(false);
+}
+
+bool GlBackend::book_back()
+{
+    if constexpr (board::kGpuBookBufs > 0) {
+        if (!open_ || !book_out_)
+            return false;
+        uint32_t done = p_->gpu_done_seq();
+        bool left = false;
+        for (size_t i = book_at_; i < book_at_ + board::kGpuBookBufs; i++) {
+            if (owner_[i] == kHeldBack)
+                continue;
+            std::vector<uint16_t> keys;
+            if (owner_[i] > 0)
+                keys.push_back((uint16_t)owner_[i]);
+            for (const PackRec& pk : packs_)
+                for (uint16_t k : pk.key)
+                    if (pk.buf == (int)i && k)
+                        keys.push_back(k);
+            if (std::any_of(keys.begin(), keys.end(), [&](uint16_t k) {
+                    return resident(k) || keep(k) || pinned(k) || table_.sampled(k, done);
+                })) {
+                left = true;
+                continue;
+            }
+            for (uint16_t k : keys)
+                evict(k);
+            if (owner_[i] != 0) {
+                left = true;
+                continue;
+            }
+            owner_[i] = kHeldBack;
+            table_.wipe_drop(pool_[i].id);
+            p_->gpu_give(pool_[i].id);
+            return true;
+        }
+        book_out_ = left;
+    }
+    return false;
 }
 
 void GlBackend::word_room(int w, int h)
@@ -4408,7 +4520,7 @@ void GlBackend::grow(int key, uint32_t layer, uint32_t version, bool stamp)
     r.n = 2;
     demand(cls, key);
     if constexpr (board::kGlLoss == board::GlLoss::End)
-        class_census(cls, pool_cls_, owner_);
+        class_census(cls, pool_cls_, owner_, class_bufs(cls));
 }
 
 void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool view)

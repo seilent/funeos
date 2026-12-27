@@ -456,6 +456,7 @@ trait kGlBoard 3
 trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
 trait kGlBufKb 193540
+trait kGpuBookBufs 5
 trait kGlUpSpans 384
 trait kGlReadOut 0
 trait kGlOwnAhead 0

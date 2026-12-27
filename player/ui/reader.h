@@ -204,6 +204,7 @@ public:
     uint32_t base(int slot) const { return slot_[slot].base; }
     uint32_t pics(int slot) const { return slot_[slot].pics; }
     void retry_chrome();
+    void starve(int slot);
     int chrome_bands(Rect* out) const;
     bool paint(Canvas& c, int slot, int ox, int oy);
     void paint_text(Canvas& c, uint32_t rgb);
@@ -221,7 +222,7 @@ private:
         bool operator!=(const Pos& o) const { return !(*this == o); }
     };
     struct Slot {
-        Pos pos;
+        Pos pos, shed, tried;
         bool laid = false, chrome = false, vertical = false, set = false, bare = false, again = false,
              blank = false;
         uint32_t ver = 0, base = 0, pics = 0, got = 0;
@@ -310,6 +311,7 @@ private:
     bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false,
          seek_mark_ = false;
     char stand_line_[32] = {};
+    uint32_t stand_item_ = kReadNone, stand_src_ = 0;
     News due_ = News::None;
     Slot slot_[kReadSlots];
     Pos pos_, jump_;

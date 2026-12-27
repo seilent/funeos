@@ -80,6 +80,7 @@ constexpr bool kArmProven = false;
 constexpr int kFrameOps = 96;
 constexpr uint32_t kInkColsUs = 2000;
 constexpr long kGlBufKb = 0;
+constexpr int kGpuBookBufs = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;
 constexpr bool kReader = false;
 constexpr bool kBootLogoOwn = false;

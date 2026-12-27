@@ -72,7 +72,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
                  alloc_.pool().make(b, w, gpu_alloc_h(classes[i]),
                                     classes[i].group ? GpuUse::Group
                                     : classes[i].top ? GpuUse::Word
-                                                     : GpuUse::Layer);
+                                    : j >= classes[i].bufs - classes[i].book ? GpuUse::Book
+                                                                             : GpuUse::Layer);
             if (ok && b.pitch % GpuAlloc::kPitchAlign) {
                 fprintf(stderr, "funeos: gl class %zu pitch %u is not a multiple of 64\n", i, b.pitch);
                 ok = false;
@@ -295,6 +296,8 @@ void GpuDevice::gpu_service()
         log_info("funeos: gl imports sent at %lld ms, %d targets and %zu pool buffers\n",
                  (long long)(now_ns() / 1000000), ntgt(), pool_.size());
     }
+    if constexpr (board::kGpuBookBufs > 0)
+        gpu_gives(g);
     struct Lost {
         size_t i;
         bool again, spans;

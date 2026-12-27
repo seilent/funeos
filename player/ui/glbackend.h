@@ -231,6 +231,12 @@ constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuId
 constexpr int kGpuPageSnapKey = kGpuIdKey0 + (int)kGpuBaseDefs.size() - 1;
 constexpr int kGpuTextKey0 = kGpuKeys - kGpuTexts + 1;
 
+constexpr bool gpu_book_row(int key)
+{
+    constexpr int from = kGpuIdKey0 + (int)(kGpuBaseDefs.size() + kGpuStyleRows);
+    return board::kGpuBookBufs > 0 && key >= from && key < from + (int)kGpuReadRows;
+}
+
 constexpr bool gpu_text(int key) { return key >= kGpuTextKey0 && key <= kGpuKeys; }
 
 constexpr int gpu_text_key(uint16_t layer)
@@ -556,6 +562,10 @@ constexpr bool gpu_kind_rows_fit()
 }
 
 static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of one kind");
+static_assert(board::kGpuBookBufs == 0 ||
+                  gpu_id_row_bufs(kClsScreen, GpuKind::Painted) - 2 * (int)kGpuReadRows <=
+                      kGpuClassCounts[(size_t)kClsScreen] - board::kGpuBookBufs,
+              "with no book open the screen class holds every painted row but the book's");
 
 constexpr bool gpu_text_rows_hold()
 {
@@ -1171,6 +1181,18 @@ public:
 #endif
     bool due() const { return due_ || cpu_.due(); }
     void drop_held();
+    bool book_waits() const;
+    bool book_take();
+    void book_over();
+    bool book_back();
+    bool book_out() const { return book_out_; }
+    bool book_shorts() const;
+    uint32_t book_short(const uint32_t* from);
+    int class_bufs(int cls) const
+    {
+        int held = cls == kClsScreen ? (int)std::count(owner_.begin(), owner_.end(), kHeldBack) : 0;
+        return classes_[(size_t)cls].bufs - held;
+    }
     bool word_rooms() const { return glproto::kPackWords && open_; }
     void word_room(int w, int h);
     bool word_short(int cols, int rows, int half) const;
@@ -1493,6 +1515,9 @@ private:
     SlotTable table_;
     std::vector<SlotBuf> pool_;
     std::vector<int> pool_cls_, owner_;
+    static constexpr int kHeldBack = -2;
+    size_t book_at_ = 0;
+    bool book_out_ = false;
     std::vector<PackRec> packs_;
     int pack_hint_ = 0;
     bool place_ = true;

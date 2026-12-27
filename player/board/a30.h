@@ -491,6 +491,7 @@ constexpr int kGpuCountsPress[] = {2, 2, 2};
 constexpr int kGpuCountsStyle[] = {0, 0, 0};
 constexpr long kGpuPoolKb = 207636;
 constexpr long kGlBufKb = 193540;
+constexpr int kGpuBookBufs = 5;
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
                                  GlRoute::Held, GlRoute::End, GlRoute::Layer, GlRoute::LastWhole};
 constexpr uint32_t kGlNeed = 0;

@@ -3478,6 +3478,7 @@ private:
     void read_style(int64_t now);
     void read_end(int64_t now);
     void read_release(int64_t now);
+    void read_give(int64_t now);
     void read_warm(int64_t now);
     bool read_whole(int slot) const;
     uint32_t read_shown_ver() const;
@@ -9117,7 +9118,12 @@ private:
     static constexpr int64_t kReadIdle = -3, kReadStart = -2, kReadRing = -1;
     std::shared_ptr<const ShelfList> shelf_, pending_shelf_;
     uint64_t read_key_ = 0;
-    int64_t read_ask_ = kReadIdle;
+    int64_t read_ask_ = kReadIdle, read_give_at_ = 0;
+    struct ReadLater {
+        std::string path;
+        uint64_t size = 0;
+        int64_t mtime = 0;
+    } read_later_;
     int read_row_ = -1;
     bool read_play_ = false;
     std::string read_name_;
@@ -9126,7 +9132,8 @@ private:
     int64_t read_at_ms_ = 0, read_saved_ms_ = -(1LL << 40), read_keep_at_ = -1, read_pages_ms_ = 0, read_open_at_ = 0;
     uint64_t read_shelf_ = 0, read_contents_ = 0;
     uint32_t read_pages_rev_ = 0;
-    bool read_unit_ = false, read_met_ = false, read_fresh_ = false, read_leave_ = false;
+    bool read_unit_ = false, read_met_ = false, read_fresh_ = false, read_leave_ = false,
+         read_giving_ = false;
     bool contents_gone_ = false, read_toc_ = false;
     std::shared_ptr<const BookGrid> style_grid_;
     std::shared_ptr<const Snapshot> style_grid_lib_;

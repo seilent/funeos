@@ -1,4 +1,4 @@
-#include "gpudev.h"
+#include "present.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -23,6 +23,7 @@ namespace gp = glproto;
 static_assert(board::kGlUpSpans >= (int)(kGlMaxDraws * kGlSrcs), "a tail entry for every source a frame samples");
 static_assert(board::kGlBufKb > 0, "a shm file board sizes the tmpfs its buffer files live in");
 constexpr long kWordFloorKb = 12288;
+constexpr size_t kGpuShorts = 64;
 static_assert(!gp::kPackWords || kWordFloorKb >= board::kAheadFloorKb, "a title word leaves free what a cover leaves");
 
 bool ShmFile::attach(const char* dir)
@@ -74,7 +75,8 @@ bool ShmFile::make(GpuBuf& b, int w, int h, GpuUse use)
     unlink(path);
     if (!e && ftruncate(rw, (off_t)bytes) != 0)
         e = errno;
-    if (!e && !(gp::kPackWords && use == GpuUse::Word) && fallocate(rw, 0, 0, (off_t)bytes) != 0)
+    bool later = gp::kPackWords && (use == GpuUse::Word || use == GpuUse::Book);
+    if (!e && !later && fallocate(rw, 0, 0, (off_t)bytes) != 0)
         e = errno;
     void* p = e || dump ? nullptr : mmap(nullptr, (size_t)bytes, PROT_READ | PROT_WRITE, MAP_SHARED, rw, 0);
     if (!e && p == MAP_FAILED)
@@ -240,7 +242,7 @@ void SlotTable::respan(const gp::Span* s, size_t n)
                     span_join(b, r, s[i].lanes);
                     held = true;
                 }
-        if (!held)
+        if (!held && std::find(given_.begin(), given_.end(), s[i].id) == given_.end())
             wipe_.push_back(s[i]);
     }
 }
@@ -253,17 +255,21 @@ void SlotTable::missed(const gp::Missed& m, int n, bool kept)
         redirty(&m.s.id, 1);
         respan(&m.s, 1);
     }
-    if ((!kept && n != 1) || lines >= kMissedLines)
+    if (!kept && n != 1)
         return;
-    lines++;
     int key = 0;
-    uint32_t layer = 0;
+    uint32_t layer = 0, version = 0;
     for (const Slot& sl : slots_)
         for (int j = 0; sl.on && j < sl.n; j++)
             if (const Rec& b = sl.b[j]; b.id == m.s.id && (!b.stacked || b.oy == (int)m.s.top)) {
                 key = b.slot;
                 layer = b.layer;
+                version = b.version;
             }
+    if (kept && key && m.err == gp::kNoMemory && shorts_.size() < kGpuShorts)
+        shorts_.push_back({key, version});
+    if (lines++ >= kMissedLines)
+        return;
     fprintf(stderr, "funeos: gl upload missed: buffer %u key %d layer %u rows %d to %d, gl 0x%x, %s\n", m.s.id, key,
             layer, m.s.y0, m.s.y1, m.err,
             kept ? "not sent again until its next rows are taken" : "sent again");
@@ -288,6 +294,15 @@ void SlotTable::wipe_fit(const Rec& b)
                                [&](const gp::Span& w) { return w.id == b.id && (w.steps != 0) != b.stacked; }),
                 wipe_.end());
 }
+
+void SlotTable::wipe_drop(uint32_t id)
+{
+    wipe_.erase(std::remove_if(wipe_.begin(), wipe_.end(), [id](const gp::Span& w) { return w.id == id; }),
+                wipe_.end());
+    given_.push_back(id);
+}
+
+void SlotTable::given_clear() { given_.clear(); }
 
 int SlotTable::wipe_take(int room, int64_t& left)
 {
@@ -516,6 +531,8 @@ bool GlClient::missed(const gp::Missed& m)
 {
     constexpr int kMissedAsks = 8;
     constexpr int64_t kMissedGapNs = 10000000000;
+    if (auto it = imps_.find(m.s.id); it != imps_.end() && it->second.forgetting)
+        return true;
     const gp::SpansT<1> one{1, {m.s}};
     auto info_of = [&](uint32_t id) {
         if (!imported(id))
@@ -539,14 +556,19 @@ bool GlClient::missed(const gp::Missed& m)
     s.x1 = std::max(s.x1, m.s.x1);
     s.lanes |= m.s.lanes;
     at->m.err = m.err;
-    at->sent = 0;
+    bool again = std::exchange(at->sent, 0) && m.err == gp::kNoMemory;
     int64_t t = now();
     if (t - std::exchange(at->at, t) > kMissedGapNs) {
         at->n = 0;
         at->kept = false;
     }
-    if (at->kept)
+    if (at->kept) {
+        if (again) {
+            missed_out_.push_back(*at);
+            missed_out_.back().again = true;
+        }
         return true;
+    }
     at->kept = ++at->n > kMissedAsks;
     missed_out_.push_back(*at);
     return true;
@@ -646,6 +668,78 @@ bool GpuDevice::gpu_text_short(const uint32_t* ids, int n)
     return true;
 }
 
+bool GpuDevice::gpu_book_room(const uint32_t* ids, int n)
+{
+    uint64_t need = 0;
+    for (const PoolBuf& b : pool_) {
+        struct stat st = {};
+        uint64_t size = (uint64_t)b.pitch * (uint64_t)b.h;
+        if (std::find(ids, ids + n, b.id) != ids + n && fstat(b.fd, &st) == 0)
+            need += size - std::min(size, (uint64_t)st.st_blocks * 512);
+    }
+    long files = (long)(need >> 10), all = files * GpuAlloc::kCpuCopies, ram = mem::available_kb("/proc/meminfo");
+    struct statfs s = {};
+    bool known = !pool_.empty() && fstatfs(pool_[0].fd, &s) == 0;
+    long left = known ? (long)((uint64_t)s.f_bavail * (uint64_t)s.f_bsize >> 10) : -1;
+    if ((ram < 0 || ram >= all + kWordFloorKb) && left >= files)
+        return true;
+    log_event("funeos: gl book pages: no room, %ld KiB asked, %ld KiB available, %ld KiB stay free, files %ld KiB of "
+              "%ld KiB left\n",
+              all, ram, kWordFloorKb, files, left);
+    return false;
+}
+
+void GpuDevice::gpu_give(uint32_t id)
+{
+    auto at = std::find_if(pool_.begin(), pool_.end(), [&](const PoolBuf& b) { return b.id == id; });
+    if (at == pool_.end())
+        return;
+    Presenter& s = static_cast<Presenter&>(*this);
+    {
+        auto lk = s.scan_lock();
+        gives_in_.push_back({(size_t)(at - pool_.begin()), Give::Forget});
+        giving_++;
+    }
+    s.scan_wake();
+}
+
+bool GpuDevice::gpu_giving()
+{
+    if (giving_.load() == 0)
+        return false;
+    static_cast<Presenter&>(*this).scan_wake();
+    return true;
+}
+
+void GpuDevice::gpu_gives(GlClient& g)
+{
+    {
+        auto lk = static_cast<Presenter&>(*this).scan_lock();
+        gives_.insert(gives_.end(), gives_in_.begin(), gives_in_.end());
+        gives_in_.clear();
+    }
+    for (size_t i = 0; i < gives_.size();) {
+        Give& w = gives_[i];
+        const PoolBuf& b = pool_[w.at];
+        if (w.step == Give::Forget && g.forget(b.id))
+            w.step = Give::Clear;
+        if (w.step == Give::Clear && !g.known(b.id)) {
+            if (madvise(b.px, (size_t)b.pitch * (size_t)b.h, MADV_REMOVE) != 0)
+                fprintf(stderr, "funeos: gl book page %u keeps its memory: %s\n", b.id, strerror(errno));
+            w.step = Give::Import;
+        }
+        if (w.step == Give::Import && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch,
+                                               b.opaque ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888, gp::Role::Layer))
+            w.step = Give::Ack;
+        if (w.step == Give::Ack && g.imported(b.id)) {
+            gives_.erase(gives_.begin() + (long)i);
+            giving_--;
+            continue;
+        }
+        i++;
+    }
+}
+
 void GpuDevice::gpu_word_run()
 {
     constexpr size_t kPage = kGpuPage / sizeof(uint32_t);
@@ -733,11 +827,25 @@ bool GpuDevice::gpu_spans_missed(GlClient& g)
 {
     size_t n = missed_spans_.size();
     g.take_missed(missed_spans_);
-    if (std::any_of(missed_spans_.begin() + (std::ptrdiff_t)n, missed_spans_.end(),
-                    [](const GlMissed& e) { return e.m.err == gp::kNoMemory && e.n > 0; }))
+    auto from = missed_spans_.begin() + (std::ptrdiff_t)n;
+    if (std::any_of(from, missed_spans_.end(),
+                    [](const GlMissed& e) { return e.m.err == gp::kNoMemory && e.n > 0 && !e.again; }))
         gpu_short_.store(true, std::memory_order_release);
-    return std::any_of(missed_spans_.begin() + (std::ptrdiff_t)n, missed_spans_.end(),
-                       [](const GlMissed& e) { return !e.kept; });
+    if (std::any_of(from, missed_spans_.end(), [](const GlMissed& e) { return e.kept && e.m.err == gp::kNoMemory; })) {
+        gpu_gave_.store(true, std::memory_order_release);
+        if (gpu_book_.load(std::memory_order_acquire))
+            static_cast<Presenter&>(*this).scan_event();
+    }
+    return std::any_of(from, missed_spans_.end(), [](const GlMissed& e) { return !e.kept; });
+}
+
+void GpuDevice::gpu_gave_read()
+{
+    if (!gpu_gave_.exchange(false, std::memory_order_acq_rel))
+        return;
+    auto lk = static_cast<Presenter&>(*this).scan_lock();
+    if (table_)
+        gpu_spans_back();
 }
 
 void GpuDevice::gpu_spans_swap()

@@ -19,6 +19,7 @@ struct GpuSlotSize {
     bool group = false;
     int fold = 0;
     int top = 0;
+    int book = 0;
 };
 
 constexpr int gpu_fold_rows(const GpuSlotSize& s) { return s.fold ? (s.h + s.fold - 1) / s.fold : 0; }
@@ -77,8 +78,13 @@ template <int N> struct SlotTail {
     glproto::SpansT<N> tail_;
     std::vector<uint16_t> ahead_;
     std::vector<glproto::Span> wipe_;
+    std::vector<uint32_t> given_;
     int64_t ahead_cap_ = 0;
-    void wipe_clear() { wipe_.clear(); }
+    void wipe_clear()
+    {
+        wipe_.clear();
+        given_.clear();
+    }
 };
 
 template <> struct SlotTail<0> {
@@ -296,6 +302,14 @@ public:
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
     void missed(const glproto::Missed& m, int n, bool kept);
+    void wipe_drop(uint32_t id);
+    void given_clear();
+    struct ShortKey {
+        int key;
+        uint32_t version;
+    };
+    const std::vector<ShortKey>& shorts() const { return shorts_; }
+    std::vector<ShortKey> take_short() { return std::exchange(shorts_, {}); }
     int pitch(int slot, int w);
     void picture(int slot, int w, int h);
     void wipe(int slot);
@@ -362,6 +376,7 @@ private:
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
     void wipe_fit(const Rec& b);
+    std::vector<ShortKey> shorts_;
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn = false);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
     static bool rest_band(const Slot& sl);

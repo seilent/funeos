@@ -607,7 +607,7 @@ void ReaderPage::close()
     for (Slot& s : slot_) {
         uint32_t v = s.ver + 1;
         s = Slot{};
-        s.ver = v;
+        s.ver = s.base = v;
     }
     pos_ = jump_ = Pos{};
     shown_ = 0;
@@ -656,6 +656,8 @@ void ReaderPage::stand()
     if (stand_ || !slot_[shown_].laid)
         return;
     progress(shown_, stand_line_, sizeof stand_line_);
+    if (!spot(stand_item_, stand_src_))
+        stand_item_ = kReadNone;
     stand_ = true;
 }
 
@@ -793,8 +795,13 @@ void ReaderPage::resume(uint32_t spine, uint32_t src)
 
 bool ReaderPage::spot(uint32_t& spine, uint32_t& src) const
 {
-    if (stand_ || !opened_ || !slot_[shown_].laid)
+    if (!opened_ || !slot_[shown_].laid)
         return false;
+    if (stand_) {
+        spine = stand_item_;
+        src = stand_src_;
+        return stand_item_ != kReadNone;
+    }
     const Pos& p = slot_[shown_].pos;
     uint32_t first = src_->firsts()[p.item];
     if (first == kReadNone || first + p.page >= src_->index().n)
@@ -1512,8 +1519,11 @@ bool ReaderPage::work(bool idle)
             seek_item_ = kReadNone;
     }
     int nx = (shown_ + 1) % kReadSlots, pv = (shown_ + 2) % kReadSlots;
-    if (stand_) {
+    if (stand_)
         want_ = nx;
+    if (want_ >= 0 && slot_[want_].shed.item != kReadNone)
+        slot_[want_].tried = std::exchange(slot_[want_].shed, Pos{});
+    if (stand_) {
         aim(nx, true, pos_);
         aim(pv, false, Pos{});
         if (slot_[nx].laid && !filling(nx))
@@ -1541,7 +1551,7 @@ bool ReaderPage::work(bool idle)
     for (int rank = 0; rank < 3; rank++)
         for (int s : order) {
             const Slot& sl = slot_[s];
-            if (sl.pos.item == kReadNone || (sl.laid && (!sl.again || !room)) ||
+            if (sl.pos.item == kReadNone || (s != shown_ && sl.pos == sl.shed) || (sl.laid && (!sl.again || !room)) ||
                 rank != (!sl.laid ? 0 : sl.blank ? 1 : 2))
                 continue;
             busy_ = true;
@@ -1576,6 +1586,15 @@ bool ReaderPage::work(bool idle)
         return paginate() == Step::Need;
     ask_load(held_[0] == pos_.item ? paged_ : pos_.item);
     return false;
+}
+
+void ReaderPage::starve(int s)
+{
+    Slot& sl = slot_[s];
+    if (s == shown_ || (s == want_ && sl.tried == sl.pos))
+        return refuse("gl", "memory", true);
+    sl.shed = sl.pos;
+    aim(s, false, Pos{});
 }
 
 bool ReaderPage::settled() const
@@ -1695,6 +1714,7 @@ void ReaderPage::apply(int s)
     jumping_ = false;
     if (stood)
         seek_item_ = kReadNone;
+    slot_[s].tried = Pos{};
     if (Slot& sl = slot_[s]; std::exchange(sl.bare, false)) {
         sl.again = true;
         sl.got = 0;

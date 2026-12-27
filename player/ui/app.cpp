@@ -71,7 +71,8 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kPowerOweMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int64_t kReadDotsMs = 500;
-constexpr int64_t kReadSettleMs = 2000, kReadSaveMs = 10000, kReadPagesMs = 500;
+constexpr int64_t kReadSettleMs = 2000, kReadSaveMs = 10000, kReadPagesMs = 500,
+                  kReadGiveMs = 1000;
 constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
@@ -5035,7 +5036,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     Rect rr = home_ring_rect(0);
     Rect pk = projected_bounds(panel, qp_projection(0)).intersect(kScreen);
     auto unit = slot_unit;
-    s[kClsScreen] = {gl::kScreenSlotW, gl::kScreenSlotH};
+    s[kClsScreen] = {gl::kScreenSlotW, gl::kScreenSlotH, false, 2, false, 0, 0, board::kGpuBookBufs};
     s[kClsQph] = size(panel, 1);
     s[kClsHalf] = size(kScreen, 1);
     s[kClsMark] = {kPortraitW + 4 + kPortraitW / 2 + 4, 2 * role::watermark.style().px + 4};
@@ -30576,7 +30577,14 @@ void App::wb_event(const Event& e, int64_t now)
 void App::read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now)
 {
     if constexpr (board::kReader) {
-        if (!read_.can_open() || storage_ || off_ || held(PageId::Read)) {
+        if (read_.can_open() && backend_.book_waits()) {
+            read_later_ = {path, size, mtime};
+            read_name_.clear();
+            read_shelf_ = 0;
+            read_fresh_ = false;
+            return;
+        }
+        if (!read_.can_open() || storage_ || off_ || held(PageId::Read) || !backend_.book_take()) {
             toast_.show(now, "book", "busy");
             return;
         }
@@ -30743,8 +30751,19 @@ void App::read_end(int64_t now)
         for (int s = 0; s < kReadSlots; s++)
             ids[s] = (uint16_t)(kReadPage0 + s);
         backend_.drop_layers(ids, kReadSlots);
+        backend_.book_over();
         read_seen_slot_ = read_post_slot_ = -1;
+        read_give_at_ = now + kReadGiveMs;
+        read_giving_ = true;
     }
+}
+
+void App::read_give(int64_t now)
+{
+    if (read_key_ || !backend_.book_out() || now < read_give_at_ || contents_top() || !read_later_.path.empty())
+        return;
+    read_giving_ = backend_.book_back();
+    read_give_at_ = now + 16;
 }
 
 void App::read_release(int64_t now)
@@ -30832,6 +30851,16 @@ void App::read_tick(int64_t now)
         bool moving = move_.live() || pan_moving_ || pan_drag_;
         if constexpr (board::kStyleUi)
             moving = moving || (style_on() && !style_.settled(now));
+        if (!read_later_.path.empty() && !backend_.book_waits()) {
+            ReadLater l = std::exchange(read_later_, {});
+            std::string name = read_name_;
+            uint64_t shelf = read_shelf_;
+            bool fresh = read_fresh_;
+            read_book(l.path, l.size, l.mtime, now);
+            read_name_ = name;
+            read_shelf_ = shelf;
+            read_fresh_ = fresh;
+        }
         contents_tick(now, moving);
         if (!moving)
             read_contents(now);
@@ -30844,7 +30873,24 @@ void App::read_tick(int64_t now)
         }
         if (!read_.live()) {
             read_warm(now);
+            if (!moving)
+                read_give(now);
             return;
+        }
+        uint32_t from[kReadSlots];
+        for (int s = 0; s < kReadSlots; s++)
+            from[s] = read_.base(s);
+        if (uint32_t out = backend_.book_short(from)) {
+            uint16_t ids[kReadSlots];
+            int n = 0;
+            for (int s = 0; s < kReadSlots; s++)
+                if (out >> s & 1) {
+                    read_.starve(s);
+                    ids[n++] = (uint16_t)(kReadPage0 + s);
+                }
+            read_warm(now);
+            if (!read_.failed())
+                backend_.drop_layers(ids, n);
         }
         read_news(now);
         if (!read_.live())
@@ -31244,13 +31290,14 @@ void App::contents_tick(int64_t now, bool moving)
             read_toast_ = ReaderPage::News::None;
         }
         bool in = b && !moving && !storage_ && !off_ && !read_drop_ && !read_key_ && !read_.live() && !reading &&
+                  !backend_.book_waits() &&
                   (card_mounted() || (*board::kUserArea && in_dir(board::kUserArea, b->path)));
         if (in) {
             read_key_ = b->key;
             read_shown_ = false;
             read_contents_ = 0;
             read_toast_ = ReaderPage::News::None;
-            if (read_.can_open())
+            if (read_.can_open() && backend_.book_take())
                 read_open(b->path, (uint64_t)b->size, b->mtime);
             else
                 read_toast_ = ReaderPage::News::Busy;
@@ -42009,8 +42056,15 @@ int64_t App::wake_step() const
         if (on && read_toc_ && read_.toc_rev() != read_pages_rev_ && contents_top() && page_settled() &&
             over_ == Over::None)
             take(std::max(now_ + 16, std::max(read_pages_ms_, last_input_) + kReadPagesMs));
+        if (backend_.book_out() && read_giving_ && !read_key_ && !read_.live() && !move_.live() && !pan_moving_ &&
+            !pan_drag_ && !contents_top())
+            take(std::max(now_ + 16, read_give_at_));
+        if (((contents_top() && !read_key_) || !read_later_.path.empty()) && backend_.book_waits())
+            take(now_ + 16);
         if (on && read_.pic_left() > 0)
             take(now_ + read_.pic_left());
+        if (read_.live() && backend_.book_shorts())
+            take(now_ + 16);
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);

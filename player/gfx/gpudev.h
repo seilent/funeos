@@ -98,6 +98,13 @@ template <int N> struct GpuTails {
         bool quit = false;
         int64_t short_at = 0;
     } words_;
+    struct Give {
+        enum Step : uint8_t { Forget, Clear, Import, Ack };
+        size_t at = 0;
+        Step step = Forget;
+    };
+    std::vector<Give> gives_in_, gives_;
+    std::atomic<int> giving_{0};
 };
 
 template <> struct GpuTails<0> {
@@ -128,6 +135,12 @@ public:
     void gpu_word_room(int w, int h);
     bool gpu_word_short(int cols, int rows, int half) const;
     bool gpu_text_short(const uint32_t* ids, int n);
+    bool gpu_book_room(const uint32_t* ids, int n);
+    bool gpu_gave() const { return gpu_gave_.load(std::memory_order_acquire); }
+    void gpu_gave_read();
+    void gpu_book(bool on) { gpu_book_.store(on, std::memory_order_release); }
+    void gpu_give(uint32_t id);
+    bool gpu_giving();
     GpuPost gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
     bool gpu_rest_copy(uint32_t target, int slot = 0, uint32_t layer = 0, uint32_t version = 0, bool slim = false);
@@ -238,6 +251,7 @@ private:
     bool gpu_drawn(const GlClient& g, uint32_t seq, bool flat, bool& screen);
     bool gpu_mark(const GlClient& g, const char* word);
     void gpu_spans_open();
+    void gpu_gives(GlClient& g);
     void gpu_word_run();
     void gpu_word_stop();
     void gpu_spans_post();
@@ -303,7 +317,7 @@ private:
     std::unique_ptr<GlFrameCmd> posted_;
 #endif
     std::string gpu_off_;
-    std::atomic<bool> gpu_up_{false}, gpu_offed_{false}, gpu_short_{false};
+    std::atomic<bool> gpu_up_{false}, gpu_offed_{false}, gpu_short_{false}, gpu_gave_{false}, gpu_book_{false};
     std::atomic<uint32_t> lost_gen_{0};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, gpu_off_said_ = false;
     GpuStats gstats_;

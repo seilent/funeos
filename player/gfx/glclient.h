@@ -56,7 +56,7 @@ struct GlMissed {
     glproto::Missed m;
     int n = 0;
     uint32_t sent = 0;
-    bool kept = false;
+    bool kept = false, again = false;
     int64_t at = 0;
 };
 
@@ -88,6 +88,7 @@ public:
 
     bool import(uint32_t id, int dmabuf, uint32_t w, uint32_t h, uint32_t pitch, uint32_t fourcc, glproto::Role role);
     bool imported(uint32_t id) const;
+    bool known(uint32_t id) const { return imps_.count(id) > 0; }
     bool forget(uint32_t id);
     GlRefuse frame(uint32_t seq, const GlFrameCmd& cmd);
     GlRefuse spans(uint32_t seq);

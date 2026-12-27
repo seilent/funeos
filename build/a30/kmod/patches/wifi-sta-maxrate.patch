@@ -1,0 +1,12 @@
+--- a/net/wireless/nl80211.c
++++ b/net/wireless/nl80211.c
+@@ -3704,9 +3704,6 @@
+ 					  NL80211_STA_INFO_RX_BITRATE))
+ 			goto nla_put_failure;
+ 	}
+-	if (!nl80211_put_sta_rate(msg, &sinfo->maxtxrate,
+-				  NL80211_STA_INFO_TX_MAXRATE))
+-			goto nla_put_failure;
+ 	if ((sinfo->filled & STATION_INFO_RX_PACKETS) &&
+ 	    nla_put_u32(msg, NL80211_STA_INFO_RX_PACKETS,
+ 			sinfo->rx_packets))

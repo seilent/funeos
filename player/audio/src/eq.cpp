@@ -657,60 +657,123 @@ void eq_reset(EqState& st)
     memset(&st, 0, sizeof st);
 }
 
+enum class EqAcc : uint8_t { One, Two };
+
+#if defined(__mips__)
+constexpr EqAcc kEqAcc = EqAcc::One;
+#else
+constexpr EqAcc kEqAcc = EqAcc::Two;
+#endif
+
 template <int F>
-__attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames, uint32_t stride)
+__attribute__((always_inline)) static inline int32_t hi_clamp(int64_t t)
 {
-    constexpr uint32_t mask = (uint32_t(1) << F) - 1;
-    const int32_t b0 = q.k[0], b1 = q.k[1], b2 = q.k[2], a1 = q.k[3], a2 = q.k[4];
-    int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
-    uint32_t err = uint32_t(st[4]);
-    for (uint32_t i = 0; i < frames; i++, p += stride) {
-        int32_t x = *p;
-        int64_t t = err;
-        t += int64_t(b0) * x;
-        t += int64_t(b1) * x1;
-        t += int64_t(b2) * x2;
-        t -= int64_t(a1) * y1;
-        t -= int64_t(a2) * y2;
-        err = uint32_t(t) & mask;
-        x2 = x1;
-        x1 = x;
-        y2 = y1;
-        y1 = clamp_sig(t >> F);
-        *p = y1;
-    }
-    st[0] = x1;
-    st[1] = x2;
-    st[2] = y1;
-    st[3] = y2;
-    st[4] = int32_t(err);
+    int32_t hi = int32_t(t >> 32);
+    int32_t v = std::max(int32_t((uint32_t(hi) << (32 - F)) | (uint32_t(t) >> F)), -kSigMax);
+    int32_t sg = hi >> 31;
+    int32_t s = (sg ^ kSigMax) - sg;
+    int32_t m = -int32_t(((hi >> (F - 4)) ^ sg) != 0);
+    return v ^ ((v ^ s) & m);
 }
 
-template <int S>
-__attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames, uint32_t stride)
+struct Coef {
+    int32_t k0, k1, k2, k3, k4;
+};
+
+template <EqAcc A>
+__attribute__((always_inline)) static inline int64_t direct_sum(const Coef& k, int32_t x, int32_t x1, int32_t x2,
+                                                                int32_t y1, int32_t y2, uint32_t err)
+{
+    if constexpr (A == EqAcc::Two) {
+        int64_t f = int64_t(err) + int64_t(k.k0) * x + int64_t(k.k2) * x2;
+        int64_t g = int64_t(k.k4) * y2;
+        f += int64_t(k.k1) * x1;
+        g += int64_t(k.k3) * y1;
+        return f - g;
+    } else {
+        int64_t t = int64_t(k.k0) * x;
+        t += int64_t(k.k2) * x2;
+        t -= int64_t(k.k4) * y2;
+        t += int64_t(k.k1) * x1;
+        t -= int64_t(k.k3) * y1;
+        return t + err;
+    }
+}
+
+template <int S, EqAcc A>
+__attribute__((always_inline)) static inline int64_t delta_sum(const Coef& k, int32_t x, int32_t x1, int32_t x2,
+                                                               int32_t y1, int32_t y2, uint32_t err)
 {
     constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
-    constexpr int R = S < 0 ? 0 : S;
-    constexpr int L = S < 0 ? -S : 0;
-    constexpr uint32_t mask = (uint32_t(1) << F) - 1;
-    const int32_t b0 = q.k[0], c1 = q.k[1], c0 = q.k[2], d1 = q.k[3], d0 = q.k[4];
+    int64_t seed = int64_t(err) + int64_t(2 * y1 - y2) * (int64_t(1) << F);
+    int64_t m = int64_t(k.k0) * (x - 2 * x1 + x2);
+    if constexpr (S < 0) {
+        int64_t t = (m >> -S) + seed;
+        t += int64_t(k.k1) * (x1 - x2);
+        t += int64_t(k.k2) * x2;
+        t -= int64_t(k.k4) * y2;
+        t -= int64_t(k.k3) * (y1 - y2);
+        return t;
+    } else if constexpr (S == 0) {
+        if constexpr (A == EqAcc::Two) {
+            int64_t f = seed + m + int64_t(k.k1) * (x1 - x2) + int64_t(k.k2) * x2;
+            int64_t g = int64_t(k.k4) * y2 + int64_t(k.k3) * (y1 - y2);
+            return f - g;
+        } else {
+            int64_t t = seed;
+            t += m;
+            t += int64_t(k.k1) * (x1 - x2);
+            t += int64_t(k.k2) * x2;
+            t -= int64_t(k.k4) * y2;
+            t -= int64_t(k.k3) * (y1 - y2);
+            return t;
+        }
+    } else {
+        int64_t a = int64_t(k.k1) * (x1 - x2);
+        a += int64_t(k.k2) * x2;
+        a -= int64_t(k.k4) * y2;
+        a -= int64_t(k.k3) * (y1 - y2);
+        return (a >> S) + seed + m;
+    }
+}
+
+template <int F, EqAcc A>
+__attribute__((always_inline)) static inline int32_t step_out(int64_t t, uint32_t& err)
+{
+    err = uint32_t(t) & ((uint32_t(1) << F) - 1);
+    if constexpr (A == EqAcc::Two)
+        return clamp_sig(t >> F);
+    else
+        return hi_clamp<F>(t);
+}
+
+template <int F, EqAcc A>
+__attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames,
+                                                 uint32_t stride)
+{
+    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
     uint32_t err = uint32_t(st[4]);
-    for (uint32_t i = 0; i < frames; i++, p += stride) {
+    uint32_t i = 0;
+    for (; i + 2 <= frames; i += 2, p += 2 * stride) {
+        int32_t u = p[0], w = p[stride];
+        int32_t a = step_out<F, A>(direct_sum<A>(k, u, x1, x2, y1, y2, err), err);
+        int32_t b = step_out<F, A>(direct_sum<A>(k, w, u, x1, a, y1, err), err);
+        p[0] = a;
+        p[stride] = b;
+        x2 = u;
+        x1 = w;
+        y2 = a;
+        y1 = b;
+    }
+    if (i < frames) {
         int32_t x = *p;
-        int64_t a = int64_t(c1) * (x1 - x2);
-        a += int64_t(c0) * x2;
-        a -= int64_t(d1) * (y1 - y2);
-        a -= int64_t(d0) * y2;
-        int64_t m = int64_t(b0) * (x - 2 * x1 + x2);
-        int64_t t = (S < 0 ? (m >> L) + a : m + (a >> R)) + err;
-        err = uint32_t(t) & mask;
-        int32_t base = 2 * y1 - y2;
+        int32_t y = step_out<F, A>(direct_sum<A>(k, x, x1, x2, y1, y2, err), err);
+        *p = y;
         x2 = x1;
         x1 = x;
         y2 = y1;
-        y1 = clamp_sig((t >> F) + base);
-        *p = y1;
+        y1 = y;
     }
     st[0] = x1;
     st[1] = x2;
@@ -723,52 +786,74 @@ template <int F, bool P>
 __attribute__((noinline)) static void direct_run(const BiquadQ& q, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames,
                                                  int32_t pre)
 {
-    constexpr uint32_t mask = (uint32_t(1) << F) - 1;
-    const int32_t b0 = q.k[0], b1 = q.k[1], b2 = q.k[2], a1 = q.k[3], a2 = q.k[4];
+    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t lx1 = sl[0], lx2 = sl[1], ly1 = sl[2], ly2 = sl[3];
     int32_t rx1 = sr[0], rx2 = sr[1], ry1 = sr[2], ry2 = sr[3];
-    uint32_t lerr = uint32_t(sl[4]), rerr = uint32_t(sr[4]);
+    uint32_t le = uint32_t(sl[4]), re = uint32_t(sr[4]);
     for (uint32_t i = 0; i < frames; i++, p += 2) {
-        int32_t xl = p[0], xr = p[1];
+        int32_t l = p[0], r = p[1];
         if (P) {
-            xl = clamp_sig((int64_t(xl) * pre) >> kCoefFrac);
-            xr = clamp_sig((int64_t(xr) * pre) >> kCoefFrac);
+            l = clamp_sig((int64_t(l) * pre) >> kCoefFrac);
+            r = clamp_sig((int64_t(r) * pre) >> kCoefFrac);
         }
-        int64_t tl = lerr;
-        tl += int64_t(b0) * xl;
-        tl += int64_t(b1) * lx1;
-        tl += int64_t(b2) * lx2;
-        tl -= int64_t(a1) * ly1;
-        tl -= int64_t(a2) * ly2;
-        int64_t tr = rerr;
-        tr += int64_t(b0) * xr;
-        tr += int64_t(b1) * rx1;
-        tr += int64_t(b2) * rx2;
-        tr -= int64_t(a1) * ry1;
-        tr -= int64_t(a2) * ry2;
-        lerr = uint32_t(tl) & mask;
-        rerr = uint32_t(tr) & mask;
+        int32_t ly = step_out<F, EqAcc::Two>(direct_sum<EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
+        int32_t ry = step_out<F, EqAcc::Two>(direct_sum<EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
+        p[0] = ly;
+        p[1] = ry;
         lx2 = lx1;
-        lx1 = xl;
+        lx1 = l;
         ly2 = ly1;
-        ly1 = clamp_sig(tl >> F);
+        ly1 = ly;
         rx2 = rx1;
-        rx1 = xr;
+        rx1 = r;
         ry2 = ry1;
-        ry1 = clamp_sig(tr >> F);
-        p[0] = ly1;
-        p[1] = ry1;
+        ry1 = ry;
     }
     sl[0] = lx1;
     sl[1] = lx2;
     sl[2] = ly1;
     sl[3] = ly2;
-    sl[4] = int32_t(lerr);
+    sl[4] = int32_t(le);
     sr[0] = rx1;
     sr[1] = rx2;
     sr[2] = ry1;
     sr[3] = ry2;
-    sr[4] = int32_t(rerr);
+    sr[4] = int32_t(re);
+}
+
+template <int S, EqAcc A>
+__attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* st, int32_t* p, uint32_t frames,
+                                                uint32_t stride)
+{
+    constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
+    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
+    int32_t x1 = st[0], x2 = st[1], y1 = st[2], y2 = st[3];
+    uint32_t err = uint32_t(st[4]);
+    for (uint32_t i = 0; i < frames; i++, p += stride) {
+        int32_t x = *p;
+        int32_t y;
+        if constexpr (A == EqAcc::One && S <= 0) {
+            int64_t a = int64_t(k.k1) * (x1 - x2);
+            a += int64_t(k.k2) * x2;
+            a -= int64_t(k.k3) * (y1 - y2);
+            a -= int64_t(k.k4) * y2;
+            int64_t t = (int64_t(k.k0) * (x - 2 * x1 + x2) >> -S) + a + err;
+            err = uint32_t(t) & ((uint32_t(1) << F) - 1);
+            y = clamp_sig((t >> F) + (2 * y1 - y2));
+        } else {
+            y = step_out<F, A>(delta_sum<S, A>(k, x, x1, x2, y1, y2, err), err);
+        }
+        x2 = x1;
+        x1 = x;
+        y2 = y1;
+        y1 = y;
+        *p = y;
+    }
+    st[0] = x1;
+    st[1] = x2;
+    st[2] = y1;
+    st[3] = y2;
+    st[4] = int32_t(err);
 }
 
 template <int S, bool P>
@@ -776,163 +861,132 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
                                                 int32_t pre)
 {
     constexpr int F = S < 0 ? kCoefFrac + S : kCoefFrac;
-    constexpr int R = S < 0 ? 0 : S;
-    constexpr int L = S < 0 ? -S : 0;
-    constexpr uint32_t mask = (uint32_t(1) << F) - 1;
-    const int32_t b0 = q.k[0], c1 = q.k[1], c0 = q.k[2], d1 = q.k[3], d0 = q.k[4];
+    const Coef k{q.k[0], q.k[1], q.k[2], q.k[3], q.k[4]};
     int32_t lx1 = sl[0], lx2 = sl[1], ly1 = sl[2], ly2 = sl[3];
     int32_t rx1 = sr[0], rx2 = sr[1], ry1 = sr[2], ry2 = sr[3];
-    uint32_t lerr = uint32_t(sl[4]), rerr = uint32_t(sr[4]);
+    uint32_t le = uint32_t(sl[4]), re = uint32_t(sr[4]);
     for (uint32_t i = 0; i < frames; i++, p += 2) {
-        int32_t xl = p[0], xr = p[1];
+        int32_t l = p[0], r = p[1];
         if (P) {
-            xl = clamp_sig((int64_t(xl) * pre) >> kCoefFrac);
-            xr = clamp_sig((int64_t(xr) * pre) >> kCoefFrac);
+            l = clamp_sig((int64_t(l) * pre) >> kCoefFrac);
+            r = clamp_sig((int64_t(r) * pre) >> kCoefFrac);
         }
-        int64_t al = int64_t(c1) * (lx1 - lx2);
-        al += int64_t(c0) * lx2;
-        al -= int64_t(d1) * (ly1 - ly2);
-        al -= int64_t(d0) * ly2;
-        int64_t ml = int64_t(b0) * (xl - 2 * lx1 + lx2);
-        int64_t tl = (S < 0 ? (ml >> L) + al : ml + (al >> R)) + lerr;
-        int64_t ar = int64_t(c1) * (rx1 - rx2);
-        ar += int64_t(c0) * rx2;
-        ar -= int64_t(d1) * (ry1 - ry2);
-        ar -= int64_t(d0) * ry2;
-        int64_t mr = int64_t(b0) * (xr - 2 * rx1 + rx2);
-        int64_t tr = (S < 0 ? (mr >> L) + ar : mr + (ar >> R)) + rerr;
-        lerr = uint32_t(tl) & mask;
-        rerr = uint32_t(tr) & mask;
-        int32_t lbase = 2 * ly1 - ly2;
-        int32_t rbase = 2 * ry1 - ry2;
+        int32_t ly = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, l, lx1, lx2, ly1, ly2, le), le);
+        int32_t ry = step_out<F, EqAcc::Two>(delta_sum<S, EqAcc::Two>(k, r, rx1, rx2, ry1, ry2, re), re);
+        p[0] = ly;
+        p[1] = ry;
         lx2 = lx1;
-        lx1 = xl;
+        lx1 = l;
         ly2 = ly1;
-        ly1 = clamp_sig((tl >> F) + lbase);
+        ly1 = ly;
         rx2 = rx1;
-        rx1 = xr;
+        rx1 = r;
         ry2 = ry1;
-        ry1 = clamp_sig((tr >> F) + rbase);
-        p[0] = ly1;
-        p[1] = ry1;
+        ry1 = ry;
     }
     sl[0] = lx1;
     sl[1] = lx2;
     sl[2] = ly1;
     sl[3] = ly2;
-    sl[4] = int32_t(lerr);
+    sl[4] = int32_t(le);
     sr[0] = rx1;
     sr[1] = rx2;
     sr[2] = ry1;
     sr[3] = ry2;
-    sr[4] = int32_t(rerr);
+    sr[4] = int32_t(re);
+}
+
+template <int F, EqAcc A>
+__attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, EqState& st, int32_t* p,
+                                                              uint32_t frames, uint32_t channels, int32_t pre)
+{
+    if constexpr (A == EqAcc::Two) {
+        if (channels == 2) {
+            int32_t* l = st.s[q.slot][0];
+            int32_t* r = st.s[q.slot][1];
+            if (pre != kUnityGain)
+                direct_run<F, true>(q, l, r, p, frames, pre);
+            else
+                direct_run<F, false>(q, l, r, p, frames, pre);
+            return;
+        }
+    }
+    for (uint32_t ch = 0; ch < channels; ch++)
+        direct_run<F, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
+}
+
+template <int S, EqAcc A>
+__attribute__((always_inline)) static inline void delta_band(const BiquadQ& q, EqState& st, int32_t* p, uint32_t frames,
+                                                             uint32_t channels, int32_t pre)
+{
+    if constexpr (A == EqAcc::Two) {
+        if (channels == 2) {
+            int32_t* l = st.s[q.slot][0];
+            int32_t* r = st.s[q.slot][1];
+            if (pre != kUnityGain)
+                delta_run<S, true>(q, l, r, p, frames, pre);
+            else
+                delta_run<S, false>(q, l, r, p, frames, pre);
+            return;
+        }
+    }
+    for (uint32_t ch = 0; ch < channels; ch++)
+        delta_run<S, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
+}
+
+template <EqAcc A>
+__attribute__((always_inline)) static inline void run_row(const EqRateRow& row, EqState& st, int32_t* buf,
+                                                          uint32_t frames, uint32_t channels,
+                                                          int32_t pre = kUnityGain)
+{
+    constexpr uint32_t kSub = 256;
+    for (uint32_t off = 0; off < frames; off += kSub) {
+        uint32_t n = std::min(kSub, frames - off);
+        int32_t* p = buf + off * channels;
+        for (uint32_t b = 0; b < row.count; b++) {
+            const BiquadQ& q = row.bq[b];
+            int32_t g = b ? kUnityGain : pre;
+            if (!q.delta) {
+                if (q.shift == kCoefFrac)
+                    direct_band<kCoefFrac, A>(q, st, p, n, channels, g);
+                else
+                    direct_band<kCoefFrac - 1, A>(q, st, p, n, channels, g);
+                continue;
+            }
+            switch (q.shift) {
+            case 16:
+                delta_band<16, A>(q, st, p, n, channels, g);
+                break;
+            case 12:
+                delta_band<12, A>(q, st, p, n, channels, g);
+                break;
+            case 8:
+                delta_band<8, A>(q, st, p, n, channels, g);
+                break;
+            case 4:
+                delta_band<4, A>(q, st, p, n, channels, g);
+                break;
+            case 0:
+                delta_band<0, A>(q, st, p, n, channels, g);
+                break;
+            case -1:
+                delta_band<-1, A>(q, st, p, n, channels, g);
+                break;
+            default:
+                delta_band<-2, A>(q, st, p, n, channels, g);
+                break;
+            }
+        }
+    }
 }
 
 void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, uint32_t channels, int32_t pre)
 {
-    if (channels == 2 && row.count) {
-        for (uint32_t b = 0; b < row.count; b++) {
-            const BiquadQ& q = row.bq[b];
-            int32_t* l = st.s[q.slot][0];
-            int32_t* r = st.s[q.slot][1];
-            bool g = !b && pre != kUnityGain;
-            if (!q.delta) {
-                if (q.shift == kCoefFrac && g)
-                    direct_run<kCoefFrac, true>(q, l, r, buf, frames, pre);
-                else if (q.shift == kCoefFrac)
-                    direct_run<kCoefFrac, false>(q, l, r, buf, frames, pre);
-                else if (g)
-                    direct_run<kCoefFrac - 1, true>(q, l, r, buf, frames, pre);
-                else
-                    direct_run<kCoefFrac - 1, false>(q, l, r, buf, frames, pre);
-                continue;
-            }
-            switch (q.shift) {
-            case 16:
-                if (g)
-                    delta_run<16, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<16, false>(q, l, r, buf, frames, pre);
-                break;
-            case 12:
-                if (g)
-                    delta_run<12, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<12, false>(q, l, r, buf, frames, pre);
-                break;
-            case 8:
-                if (g)
-                    delta_run<8, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<8, false>(q, l, r, buf, frames, pre);
-                break;
-            case 4:
-                if (g)
-                    delta_run<4, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<4, false>(q, l, r, buf, frames, pre);
-                break;
-            case 0:
-                if (g)
-                    delta_run<0, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<0, false>(q, l, r, buf, frames, pre);
-                break;
-            case -1:
-                if (g)
-                    delta_run<-1, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<-1, false>(q, l, r, buf, frames, pre);
-                break;
-            default:
-                if (g)
-                    delta_run<-2, true>(q, l, r, buf, frames, pre);
-                else
-                    delta_run<-2, false>(q, l, r, buf, frames, pre);
-                break;
-            }
-        }
-        return;
-    }
-    if (pre != kUnityGain)
+    if (pre != kUnityGain && (kEqAcc == EqAcc::One || channels != 2 || !row.count)) {
         gain_run(pre, buf, frames * channels);
-    for (uint32_t b = 0; b < row.count; b++) {
-        const BiquadQ& q = row.bq[b];
-        for (uint32_t ch = 0; ch < channels; ch++) {
-            int32_t* s = st.s[q.slot][ch];
-            int32_t* p = buf + ch;
-            if (!q.delta) {
-                if (q.shift == kCoefFrac)
-                    direct_run<kCoefFrac>(q, s, p, frames, channels);
-                else
-                    direct_run<kCoefFrac - 1>(q, s, p, frames, channels);
-                continue;
-            }
-            switch (q.shift) {
-            case 16:
-                delta_run<16>(q, s, p, frames, channels);
-                break;
-            case 12:
-                delta_run<12>(q, s, p, frames, channels);
-                break;
-            case 8:
-                delta_run<8>(q, s, p, frames, channels);
-                break;
-            case 4:
-                delta_run<4>(q, s, p, frames, channels);
-                break;
-            case 0:
-                delta_run<0>(q, s, p, frames, channels);
-                break;
-            case -1:
-                delta_run<-1>(q, s, p, frames, channels);
-                break;
-            default:
-                delta_run<-2>(q, s, p, frames, channels);
-                break;
-            }
-        }
+        pre = kUnityGain;
     }
+    run_row<kEqAcc>(row, st, buf, frames, channels, pre);
 }
 
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples)

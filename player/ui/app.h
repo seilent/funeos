@@ -7135,8 +7135,9 @@ private:
     static constexpr int kWordSlots = kWordIds / 2;
     static constexpr size_t kPageWords = 4, kChildWords = 2;
     uint32_t page_words_seq_ = 0;
-    static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64, kWordLevel1To = 33.0 / 64;
-    static constexpr fx kWordRaster0From = kOne / 4;
+    static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64;
+    static constexpr double kWordLevel1To = (Backend::spans() ? 49.0 : 33.0) / 64;
+    static constexpr fx kWordRaster0From = kOne / 4, kWordHalfTo = 3 * kOne / 4;
     static constexpr int kWordParts = 12, kWordGapsSeen = 40, kMoveOpsMost = 32 + 2 * (Chrome::kMaxLabels + 1);
     static_assert(kMoveOpsMost + 2 * (kWordParts - 1) <= Frame::kOps, "two words in parts fit the largest move");
     static_assert(op_ids(OpFamily::MoveWord).count == 2 * (kWordParts - 1), "every word part has its op id");
@@ -7156,6 +7157,7 @@ private:
     int word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const;
     static Rect word_slot(int level = 0);
     uint16_t word_fits(int set, int k, int level);
+    bool word_owed(int set);
     bool word_lacks(int cols, int rows, int level);
     bool move_word_up();
     static int slot_unit(int l);

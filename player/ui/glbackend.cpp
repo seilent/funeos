@@ -4188,6 +4188,12 @@ bool GlBackend::pieces_rows(const FrameSources& src, uint16_t layer, Rect at) co
 
 bool GlBackend::copy_owed(uint16_t layer, uint32_t version) const
 {
+    if constexpr (board::kGlUpSpans > 0)
+        if (int word = gpu_master_key(layer)) {
+            bool near = true;
+            copy_left(word, near);
+            return open_ && p_->gpu_up() && !cpu_run() && !(near && layer_whole(layer, version));
+        }
     int key = kCopyClasses > 0 && open_ ? painted_key(layer) : 0;
     return key > 0 && key < (int)paint_.size() && paint_[(size_t)key].known &&
            table_.copy_owed(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);

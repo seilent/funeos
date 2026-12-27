@@ -51630,6 +51630,13 @@ uint16_t App::word_fits(int set, int k, int level)
     return cols <= slot.x1 && rows <= slot.y1 && !word_lacks(cols, rows, level) ? word_id(set, k, level) : 0;
 }
 
+bool App::word_owed(int set)
+{
+    uint16_t id = word_fits(set, 0, 0);
+    const WordSet& w = words_[(size_t)set];
+    return id && backend_.copy_owed(id, word_img(w, 0, 0, w.r[0].cut[0]));
+}
+
 bool App::move_word_up()
 {
     int set = !backend_.gpu_on() || np_move(move_.kind()) ? -1 : word_set(0);
@@ -55613,8 +55620,13 @@ void App::move_ops(Frame& f, int64_t at)
         pr.y = y - fx_mul(fx_int(r.base), pr.scale);
         Rect src{0, 0, r.w, r.h};
         int level = mip_pick(src, pr, kMipSwitch);
-        if (backend_.gpu_on() && !word_fits(set, k, level))
-            return false;
+        bool half = false;
+        if (backend_.gpu_on()) {
+            half = !level && !k && s < kWordHalfTo && word_owed(set) && word_fits(set, 0, 1);
+            level = half ? 1 : level;
+            if (!word_fits(set, k, level))
+                return false;
+        }
         uint16_t layer = word_id(set, k, level, true);
         uint32_t version = word_img(words_[(size_t)set], k, level, r.cut[level]);
         fx right = fx_int(row ? m.row_right : kPortraitW);
@@ -55653,7 +55665,7 @@ void App::move_ops(Frame& f, int64_t at)
             o->xf = Xform::of(to);
             o->a = a;
             o->clip = in;
-            o->sample = word_sample();
+            o->sample = half ? Sample::Linear : word_sample();
             o->level = level;
         }
         return true;

@@ -55,6 +55,10 @@ inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at)
 {
 #if defined(__aarch64__)
     return ::syscall(SYS_pwrite64, (long)fd, p, n, (long)at);
+#elif defined(__mips__) || defined(__arm__)
+    static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__);
+    int64_t off = at;
+    return ::syscall(SYS_pwrite64, (long)fd, p, n, 0L, (long)(uint32_t)off, (long)(off >> 32));
 #else
     return ::pwrite(fd, p, n, at);
 #endif

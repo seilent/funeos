@@ -127,7 +127,7 @@ void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, boo
 {
     boost.hold(now_ms, held && !board::kBoostMotionOnly);
     boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (board::kBoostMovesOnly ? move : motion));
-    if constexpr (board::kBoostSteadyPct > 0)
+    if constexpr (board::kBoostSteadyPct > 0 || board::kDriftKhz > 0)
         boost.steady(steady && !motion);
 }
 

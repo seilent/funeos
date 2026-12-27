@@ -180,6 +180,8 @@ constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = false;
 constexpr bool kBoostMotionOnly = true;
 constexpr bool kBoostAtInput = false;
+constexpr bool kBoostDriftFree = true;
+constexpr uint32_t kDriftKhz = 1344000;
 constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpufreq/policy0",
                                                     "/sys/devices/system/cpu/cpufreq/policy4"};
 constexpr uint32_t kBoostKhz = 0;

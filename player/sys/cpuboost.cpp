@@ -237,7 +237,8 @@ bool CpuBoost::restore(Policy& p)
 unsigned CpuBoost::cap_share() const
 {
     static const unsigned kPercent[kCpuCapSteps + 1] = {100, 75, 50, 35};
-    return std::max(steady_ ? std::min(kPercent[cap_], board::kBoostSteadyPct) : kPercent[cap_], unsigned(need_));
+    bool held = steady_ && board::kBoostSteadyPct > 0;
+    return std::max(held ? std::min(kPercent[cap_], board::kBoostSteadyPct) : kPercent[cap_], unsigned(need_));
 }
 
 void CpuBoost::steady(bool on, bool floor)
@@ -245,6 +246,17 @@ void CpuBoost::steady(bool on, bool floor)
     if (on == steady_ || (on && on_))
         return;
     steady_ = on;
+    if constexpr (board::kDriftKhz > 0) {
+        for (Policy& p : pols_) {
+            if (!floor || p.path.empty())
+                continue;
+            uint64_t top = on ? strtoull(freq(p.max_path).c_str(), nullptr, 10) : 0;
+            std::string v = top ? std::to_string(std::min<uint64_t>(top, board::kDriftKhz)) : p.min;
+            if (put(p, v))
+                log_info("funeos: cpu drift %s, %s min %s\n", on ? "on" : "off", p.name.c_str(), v.c_str());
+        }
+        return;
+    }
     if (on)
         put_caps();
     for (Policy& p : pols_) {
@@ -286,7 +298,7 @@ void CpuBoost::put_caps()
     for (Policy& p : pols_) {
         if (p.mark.empty())
             continue;
-        if (!cap_ && !steady_) {
+        if (!cap_ && !(steady_ && board::kBoostSteadyPct > 0)) {
             if (!p.orig.empty() && !restore(p))
                 cap_stuck_ = true;
             continue;

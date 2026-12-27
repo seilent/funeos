@@ -121,8 +121,9 @@ trait kCpuBoost 1
 trait kBoostMovesOnly 0
 trait kBoostMotionOnly 1
 trait kBoostAtInput 0
-trait kBoostDriftFree 0
+trait kBoostDriftFree 1
 trait kBoostSteadyPct 0
+trait kDriftKhz 1344000
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0","/sys/devices/system/cpu/cpufreq/policy4"}
 trait kBoostKhz 0
 trait kBoostWakeNode "/dev/cpu_dma_latency"

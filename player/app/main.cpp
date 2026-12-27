@@ -25174,12 +25174,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bool finger = kBoostTermOn && app.touch_down() && app.screen_on();
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
-                        drawn || finger, app.move_boost(), App::term_pulls(term) || finger);
+                        drawn || finger, app.move_boost(), App::term_pulls(term) || finger,
+                        board::kDriftKhz > 0 && term == App::kTermDrift);
 #endif
         if constexpr (kGpuFloorOn)
-            gpu_floor.tick(now_ns() / 1000000, drawn && !idles && !app.frames_cpu() ? term
-                                               : app.pictures_wait()                ? "page wait"
-                                                                                    : nullptr);
+            gpu_floor.tick(now_ns() / 1000000,
+                           drawn && !idles && !app.frames_cpu() ? (App::term_pulls(term) ? term : nullptr)
+                           : app.pictures_wait()                ? "page wait"
+                                                                : nullptr);
         bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {
             std::string ph = stats_label(app, nms);

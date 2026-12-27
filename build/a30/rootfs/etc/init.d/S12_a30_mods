@@ -31,6 +31,11 @@ unused_pcm() {
     say "sound buffers of unused streams freed, $kb kB"
 }
 
+wifi_mods() {
+    local w=$r/usr/libexec/funeos-wifi/funeos-wifi
+    [ ! -f "$w" ] || setsid sh "$w" mod load || say "the wi-fi modules are not loaded"
+}
+
 start() {
     local n k
     n=$(nvp)
@@ -46,6 +51,7 @@ start() {
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"
     unused_pcm
+    wifi_mods < /dev/null > /dev/null &
     if [ -e "$r/etc/funeos/devroot" ]; then
         k=$r/tmp/funeos/funeos-boot.kmsg
         ( umask 077; set -C; rm -f "$k" && dmesg > "$k" ) 2> /dev/null ||

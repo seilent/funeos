@@ -293,13 +293,18 @@ wl_gone() {
     ! wl_netdev
 }
 
-mt_up() {
+mt_load() {
     local m e
     for m in $mtmods; do
         mt_loaded $m && continue
         e=$("$r/sbin/insmod" "$here/$m.ko" 2>&1) || { say "power: insmod $m failed: $e"; return 1; }
         say "power: $m loaded"
     done
+    return 0
+}
+
+mt_up() {
+    mt_load || return 1
     wait_for $node_secs wmt_up || { say "power: $wmt not made after mtk_wmt_wifi_soc"; return 1; }
     wl_netdev || echo 1 > "$wmt" || { say "power: $wmt 1 failed"; return 1; }
     wait_for $load_secs wl_netdev || { say "power: no wlan0"; return 1; }
@@ -444,6 +449,7 @@ cmd_mod() {
         dx160:down) bcm_down ;;
         m500:up) qc_up ;;
         m500:down) qc_down ;;
+        a30:load | a40:load | a50:load) mt_load ;;
         a30:up | a40:up | a50:up) mt_up ;;
         a30:down | a40:down | a50:down) mt_down ;;
         *) return 1 ;;

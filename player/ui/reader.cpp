@@ -503,7 +503,6 @@ void ReaderPage::open(const std::string& path, uint64_t size, int64_t mtime)
         name.resize(name.size() - 5);
     char shown[kShownMax];
     title_.assign(shown, shown_cut(name.data(), name.size(), shown, sizeof shown));
-    bottom_ = px(content_bottom());
     gen_ = src_->open(path, size, mtime);
 }
 
@@ -589,11 +588,15 @@ void ReaderPage::show(uint32_t spine)
         aim(s, false, Pos{});
 }
 
-void ReaderPage::set_bottom(int bottom)
+void ReaderPage::set_box(Rect box, Rect text)
 {
-    if (bottom == bottom_)
+    auto same = [](const Rect& a, const Rect& b) {
+        return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1;
+    };
+    if (same(box, box_) && same(text, text_))
         return;
-    bottom_ = bottom;
+    box_ = box;
+    text_ = text;
     if (!opened_ || failed_)
         return;
     if (!stand_ && pos_.item != kReadNone) {
@@ -836,8 +839,8 @@ void ReaderPage::aim(int s, bool has, Pos p)
 FlowLook ReaderPage::look_of(const ItemRuns& r) const
 {
     FlowLook l;
-    l.w = kPortraitW - 2 * margin_;
-    l.h = bottom_ - 2 * margin_;
+    l.w = text_.x1 - text_.x0;
+    l.h = text_.y1 - text_.y0;
     l.body = std_text_px(tok::readBody);
     l.vertical = flow_vertical(r, (ReadMode)src_->model().meta->mode);
     return l;
@@ -970,6 +973,7 @@ ReaderPage::Step ReaderPage::lay(int s)
         return Step::Wait;
     }
     sl.laid = true;
+    sl.vertical = f.vertical();
     if (s == shown_)
         dirty_ = true;
     return Step::Need;
@@ -1192,8 +1196,55 @@ bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
         return true;
     const FlowLaid& l = src_->laid(s);
     PageInk ink(c, InkRole::Plane, kPgTitle);
-    fa_.paint(c, l, ox + margin_, oy + margin_, kWhite);
+    fa_.paint(c, l, ox + text_.x0, oy + text_.y0, kWhite);
     return !slot_[s].chrome || chrome_lines(c, s, ox, oy);
+}
+
+void ReaderPage::paint_text(Canvas& c, uint32_t rgb)
+{
+    if (laid(shown_))
+        fa_.paint(c, src_->laid(shown_), text_.x0, text_.y0, rgb);
+}
+
+int ReaderPage::lines(Rect* out, int cap) const
+{
+    if (!laid(shown_) || cap < 1)
+        return 0;
+    if (slot_[shown_].vertical) {
+        out[0] = {box_.x0, text_.y0, box_.x1, text_.y1};
+        return 1;
+    }
+    const FlowLaid& l = src_->laid(shown_);
+    bool ink[kPortraitH] = {};
+    for (uint32_t i = 0; i < l.n; i++) {
+        int y = text_.y0 + l.g[i].y, y0 = std::clamp(y - l.g[i].px, 0, kPortraitH);
+        std::fill(ink + y0, ink + std::clamp(y + l.g[i].px / 4, y0, kPortraitH), true);
+    }
+    int n = 0, k = 0;
+    for (int y = 0; y < kPortraitH; y++)
+        n += ink[y] && (!y || !ink[y - 1]);
+    int each = (n + cap - 1) / cap;
+    for (int y = 0; y < kPortraitH; y++) {
+        if (!ink[y])
+            continue;
+        int y0 = y;
+        while (y < kPortraitH && ink[y])
+            y++;
+        if (k % each)
+            out[k / each].y1 = y;
+        else
+            out[k / each] = {box_.x0, y0, box_.x1, y};
+        k++;
+    }
+    return each ? (k + each - 1) / each : 0;
+}
+
+std::string ReaderPage::place() const
+{
+    char line[32] = {};
+    if (laid(shown_))
+        progress(shown_, line, sizeof line);
+    return line;
 }
 
 bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
@@ -1209,7 +1260,7 @@ bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
         return head;
     PageInk at(c, InkRole::Sub, kPgStatus);
     TextStyle ts = role::quickplayHint.std_style();
-    int base = bottom_ - std_px(tok::edge) - fonts_.descent(ts.px);
+    int base = box_.y1 - std_px(tok::edge) - fonts_.descent(ts.px);
     return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,
                        alpha256(role::quickplayHint.alpha)) &&
            head;
@@ -1218,9 +1269,9 @@ bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
 int ReaderPage::chrome_bands(Rect* out) const
 {
     TextStyle ts = role::quickplayHint.std_style();
-    int edge = std_px(tok::edge), base = bottom_ - edge - fonts_.descent(ts.px);
+    int edge = std_px(tok::edge), base = box_.y1 - edge - fonts_.descent(ts.px);
     out[0] = Chrome::header_band();
-    out[1] = Rect{0, base - fonts_.ascent(ts.px) - edge, kPortraitW, bottom_};
+    out[1] = Rect{0, base - fonts_.ascent(ts.px) - edge, kPortraitW, box_.y1};
     return 2;
 }
 

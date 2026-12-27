@@ -48,7 +48,7 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
-                                   PageId::Eq, PageId::Rescan, PageId::System};
+                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read};
 constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
 constexpr int kCellRoom = 208 * 624;
@@ -1367,6 +1367,53 @@ bool Style::books_held() const
         return e.screen == Screen::Audiobooks ||
                (e.screen == Screen::Album && s && e.item < s->albums() && s->book_album(e.item));
     });
+}
+
+Rect Style::page_box() const { return {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1}; }
+
+Rect Style::page_text() const
+{
+    int side = px_of(tok::rail_contentX0);
+    return {side, px_of(tok::rail_textTop), px_of(tok::rail_contentX1), kScreen.y1 - side};
+}
+
+uint32_t Style::page_ink() const { return roles_.light; }
+
+void Style::set_read(const std::string& word, const std::string& count)
+{
+    bool named = word != read_word_;
+    if (!named && count == read_count_)
+        return;
+    read_word_ = word;
+    read_count_ = count;
+    for (int k = 0; k < 2; k++) {
+        if (!read_side(sides_[k]))
+            continue;
+        bump(pl_[k], {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), px_of(tok::rail_textTop)});
+        if (named)
+            bump(pl_[pl_of((uint16_t)(kStyL0 + k))], art_slot(kArtSlots));
+    }
+}
+
+void Style::push_read(int row, bool play, int64_t now)
+{
+    push_shared(PageId::Read, now);
+    if (move_.kind != Kind::Push || move_.from != front_ || stack_.back().page != PageId::Read)
+        return;
+    const Side& sd = sides_[front_];
+    if (sd.screen != (int)Screen::Album)
+        return;
+    if (row >= 0)
+        rise(front_, row);
+    else if (play && ctl_h(sd))
+        move_.tile = std::clamp(ctl_top(sd) + kCtlH / 2, px_of(tok::rail_statusH), kPortraitH - 1);
+}
+
+bool Style::head_at(const Event& e) const
+{
+    Event p = std_event(e);
+    return page_rest() && read_side(sides_[front_]) &&
+           hit(p.px_x >> kFxBits, p.px_y >> kFxBits).hit == Hit::Header;
 }
 
 uint32_t Style::epub_held() const
@@ -6208,6 +6255,11 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
         word = sd.view->title_given ? sd.view->title : cased(sd.view->title);
         return true;
     case Screen::Shared:
+        if (read_side(sd)) {
+            word = read_word_;
+            count = read_count_;
+            return !word.empty();
+        }
         if (sign_page(sd) && sd.sign) {
             word = sd.sign->title_given ? sd.sign->title : cased(sd.sign->title);
             count = sign_word_;

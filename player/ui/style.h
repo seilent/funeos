@@ -659,7 +659,7 @@ struct PullFeed {
     }
 };
 
-constexpr int kSharedRows = 16;
+constexpr int kSharedRows = 32;
 
 struct SharedRows {
     PageId page = PageId::Hub;
@@ -1523,6 +1523,12 @@ public:
     bool holds(PageId id) const { return depth_of(id) < depth(); }
     bool holds(Screen s) const;
     uint32_t epub_held() const;
+    Rect page_box() const;
+    Rect page_text() const;
+    uint32_t page_ink() const;
+    void set_read(const std::string& word, const std::string& count);
+    void push_read(int row, bool play, int64_t now);
+    bool head_at(const Event& e) const;
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
     bool page_rest() const { return fed_entry(stack_.back()) && top_rest() && !viewing(); }
@@ -2264,6 +2270,7 @@ private:
     const BookPlace* book_at(uint32_t album) const;
     uint32_t book_mark(const Side& sd) const;
     static bool fed(const Side& sd) { return sd.screen == (int)Screen::Shared && !own_page(sd.page); }
+    static bool read_side(const Side& sd) { return page_side(sd, PageId::Read); }
     static bool page_side(const Side& sd, PageId id) { return sd.screen == (int)Screen::Shared && sd.page == id; }
     static bool set_page(const Side& sd)
     {
@@ -3953,7 +3960,7 @@ private:
     TabValue tval_;
     SetFold set_fold_;
     std::shared_ptr<const SignModel> sgn_;
-    std::string sign_text_, sign_word_;
+    std::string sign_text_, sign_word_, read_word_, read_count_;
     uint32_t sign_ver_ = 0;
     SignRun sg_;
     mutable int sign_built_ = 0;
@@ -4260,6 +4267,12 @@ struct NoStyle {
     bool holds(PageId id) const;
     bool holds(Screen s) const;
     uint32_t epub_held() const;
+    Rect page_box() const;
+    Rect page_text() const;
+    uint32_t page_ink() const;
+    void set_read(const std::string& word, const std::string& count);
+    void push_read(int row, bool play, int64_t now);
+    bool head_at(const Event& e) const;
     bool tops(PageId id) const;
     PageId page_top() const;
     bool page_rest() const;

@@ -26112,8 +26112,11 @@ void App::style_read(int64_t now)
         size_t row = (size_t)style_.act_row();
         const ShelfBook* b = contents_book();
         log_info("funeos: style read row %zu at %lld\n", row, (long long)now);
-        if (b && style_toc_ && style_toc_->key == b->key && row < style_toc_->rows.size())
+        if (b && style_toc_ && style_toc_->key == b->key && row < style_toc_->rows.size()) {
             read_go(style_toc_->rows[row].spine);
+            read_row_ = (int)row;
+            read_play_ = false;
+        }
     }
 }
 
@@ -26135,6 +26138,8 @@ void App::style_ctl(int64_t now)
         }
         if (shelf_album(style_.page_item()) && style_.page() == style::Screen::Album) {
             read_go(kReadRing);
+            read_row_ = -1;
+            read_play_ = true;
             return;
         }
         style::Verbs v;
@@ -26221,6 +26226,16 @@ void App::style_shared_feed()
         Rect body = press_body(id);
         s.page = id;
         s.n = 0;
+        if constexpr (board::kReader)
+            if (id == PageId::Read) {
+                s.n = read_.lines(s.band, style::kSharedRows);
+                for (int i = 0; i < s.n; i++) {
+                    s.value[i] = Rect{};
+                    s.ink[i] = s.band[i];
+                }
+                style_.set_shared(s);
+                return;
+            }
         auto ink = [this](const GlowText& l) {
             Rect b;
             return fonts_.line_box(l.st, l.s.c_str(), l.x64, l.base, b) ? b : Rect{};
@@ -27328,7 +27343,7 @@ void App::style_touch(const Event& e, int64_t now)
                  form = style_.form_at(e, now) || style_.menu_up(now) || style_.pull_up();
             band_held_.clear();
             band_touch_ = rest && band && !form;
-            shared_touch_ = rest && !band && !form;
+            shared_touch_ = rest && !band && !form && !style_.head_at(e);
         } else if (note_down_at_ >= 0 && (e.kind == Ev::TouchUp || !touch_tap(note_x_, note_y_, e.x, e.y))) {
             note_down_at_ = -1;
         }
@@ -28852,6 +28867,10 @@ void App::band_drop()
 
 bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep)
 {
+    if (id == PageId::Read) {
+        read_event(e, now);
+        return true;
+    }
     if (id == PageId::Settings) {
         settings_act(settings_.event(e, now), now);
         if (prep)
@@ -30540,12 +30559,16 @@ void App::wb_event(const Event& e, int64_t now)
 void App::read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now)
 {
     if constexpr (board::kReader) {
-        if (!read_.can_open() || storage_ || off_ || in_stack(PageId::Read)) {
+        if (!read_.can_open() || storage_ || off_ || held(PageId::Read)) {
             toast_.show(now, "book", "busy");
             return;
         }
+        read_fit();
         read_.open(path, size, mtime);
         read_push_ = true;
+        read_row_ = -1;
+        read_play_ = false;
+        read_name_.clear();
         read_from_ = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
         read_depth_ = stack_.size();
         read_shown_ = false;
@@ -30563,7 +30586,7 @@ void App::read_news(int64_t now)
         if (n == ReaderPage::News::None)
             return;
         read_push_ = false;
-        if (read_key_ || in_stack(PageId::Read) || (move_.live() && pending_page_ == PageId::Read)) {
+        if (read_key_ || held(PageId::Read) || (move_.live() && pending_page_ == PageId::Read)) {
             read_toast_ = n;
             return;
         }
@@ -30608,8 +30631,8 @@ void App::read_warm(int64_t now)
         if (s >= 0 && read_.laid(s) && std::find(ids, ids + n, id) == ids + n)
             ids[n++] = id;
     };
-    bool here = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read;
-    bool screen = !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown();
+    bool here = !style_on() && phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read;
+    bool screen = !style_on() && !off_ && !po_ && !storage_ && !lock_shown_ && !boot_logo_shown();
     if (read_.live() && here && screen && !saver_.visible(now)) {
         add(read_.target());
         add(sh);
@@ -30631,6 +30654,8 @@ bool App::read_settled()
             return true;
         if (read_push_ || !read_.settled())
             return false;
+        if (style_on())
+            return read_.want() < 0;
         if (phase_ != Phase::Page || stack_.empty() || top() != PageId::Read)
             return true;
         if (read_.want() >= 0)
@@ -30665,10 +30690,12 @@ void App::read_tick(int64_t now)
         if (read_drop_) {
             radio_leave(PageId::Read, false, now);
             radio_leave(PageId::Read, true, now);
-            read_drop_ = in_stack(PageId::Read);
+            read_drop_ = held(PageId::Read);
             read_shown_ = read_shown_ && read_drop_;
         }
         bool moving = move_.live() || pan_moving_ || pan_drag_;
+        if constexpr (board::kStyleUi)
+            moving = moving || (style_on() && !style_.settled(now));
         contents_tick(now, moving);
         if (read_toast_ != ReaderPage::News::None && read_key_ && contents_top() && over_ == Over::None && !moving) {
             ReaderPage::News n = std::exchange(read_toast_, ReaderPage::News::None);
@@ -30684,10 +30711,10 @@ void App::read_tick(int64_t now)
         read_news(now);
         if (!read_.live())
             return;
-        bool here = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read;
-        if (read_shown_ && !moving && !in_stack(PageId::Read) && read_key_ && !read_.failed()) {
+        bool here = read_here();
+        if (read_shown_ && !moving && !held(PageId::Read) && read_key_ && !read_.failed()) {
             read_shown_ = false;
-        } else if (read_shown_ && !moving && !in_stack(PageId::Read)) {
+        } else if (read_shown_ && !moving && !held(PageId::Read)) {
             read_end(now);
             read_shown_ = false;
             read_toast_ = ReaderPage::News::None;
@@ -30711,7 +30738,8 @@ void App::read_tick(int64_t now)
                 read_end(now);
             return;
         }
-        bool still = calm && !lock_shown_ && !po_ && !saver_.visible(now) && !boot_logo_shown() && !animating(false);
+        bool still = calm && !lock_shown_ && !po_ && !saver_.visible(now) && !boot_logo_shown() &&
+                     (style_on() || !animating(false));
         int t = read_.target(), sh = read_.shown();
         bool idle = !read_.laid(t) || read_ready(t);
         bool worked = still && (here || read_push_) && read_.work(idle);
@@ -30719,6 +30747,12 @@ void App::read_tick(int64_t now)
         if (!read_.live())
             return;
         read_warm(now);
+        if (style_on()) {
+            read_style(now);
+            read_wake_ = (calm && (worked || (read_push_ && read_.ready()) || read_toast_ != ReaderPage::News::None)) ||
+                         (still && here && read_.want() >= 0 && !read_.loading());
+            return;
+        }
         if (read_.ready() && read_whole(sh)) {
             read_seen_slot_ = sh;
             read_seen_ver_ = read_.ver(sh);
@@ -30749,6 +30783,71 @@ void App::read_tick(int64_t now)
         read_wake_ = (calm && (worked || (read_push_ && read_.ready()) || read_toast_ != ReaderPage::News::None)) ||
                      (still && here && w >= 0 && !cut && (!read_.loading() || read_dots(now)));
     }
+}
+
+void App::read_style(int64_t now)
+{
+    if constexpr (board::kReader && board::kStyleUi) {
+        int w = read_.want();
+        if (w >= 0 && read_.laid(w) && read_.aimed(w)) {
+            read_.apply(w);
+            read_.invalidate();
+        }
+        if (read_push_ && read_key_ && !contents_top())
+            read_push_ = false;
+        if (read_push_ && read_.ready() && over_ == Over::None && style_.settled(now)) {
+            read_push_ = false;
+            read_shown_ = true;
+            read_.clean();
+            read_head();
+            style_.push_read(read_row_, read_play_, now);
+        } else if (read_.dirty() && read_.ready() && held(PageId::Read)) {
+            read_.clean();
+            style_.bump_page();
+        }
+        if (held(PageId::Read) && read_.ready() && style_.settled(now))
+            read_head();
+    }
+}
+
+void App::read_fit()
+{
+    if constexpr (board::kReader) {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return read_.set_box(style_.page_box(), style_.page_text());
+        Rect box{0, 0, kPortraitW, px(content_bottom())};
+        read_.set_box(box, read_.inset(box));
+    }
+}
+
+void App::read_head()
+{
+    if constexpr (board::kReader && board::kStyleUi) {
+        std::string word;
+        const BookToc* t = style_toc_ && style_toc_->key == read_key_ ? style_toc_.get() : nullptr;
+        size_t n = t ? t->rows.size() : 0, at = n;
+        for (size_t i = 0; i < n; i++)
+            if (t->rows[i].spine <= read_.spine() && (at == n || t->rows[i].spine > t->rows[at].spine))
+                at = i;
+        if (at < n) {
+            size_t row = read_row_ < 0 ? n : (size_t)read_row_;
+            word = t->label(row < n && t->rows[row].spine == t->rows[at].spine ? row : at);
+        } else if (const ShelfBook* b = shelf_ && read_key_ ? shelf_->of(shelf_->find(read_key_)) : nullptr) {
+            word = b->title;
+        } else {
+            word = read_name_.empty() ? read_.title() : read_name_;
+        }
+        style_.set_read(word, read_.place());
+    }
+}
+
+bool App::read_here() const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return style_.tops(PageId::Read);
+    return phase_ == Phase::Page && !stack_.empty() && top() == PageId::Read;
 }
 
 bool App::read_dots(int64_t now) const
@@ -30783,7 +30882,7 @@ bool App::read_frames() const
 bool App::read_ready(int s) const
 {
     if constexpr (board::kReader)
-        return read_.laid(s) && read_.aimed(s) && read_whole(s);
+        return read_.laid(s) && read_.aimed(s) && (style_on() || read_whole(s));
     return false;
 }
 
@@ -30864,7 +30963,8 @@ void App::read_event(const Event& e, int64_t now)
             user_back(now);
             break;
         case ReaderPage::Act::Chrome:
-            read_.toggle_chrome();
+            if (!style_on())
+                read_.toggle_chrome();
             break;
         case ReaderPage::Act::None:
             break;
@@ -30876,8 +30976,8 @@ bool App::read_key(const Event& e, int64_t now)
 {
     if constexpr (board::kReader) {
         bool hold = e.kind == Ev::PrevHold || e.kind == Ev::NextHold;
-        if ((e.kind != Ev::Prev && e.kind != Ev::Next && !hold) || phase_ != Phase::Page || stack_.empty() ||
-            top() != PageId::Read || (over_ != Over::None && over_ != Over::Volume) || storage_)
+        if ((e.kind != Ev::Prev && e.kind != Ev::Next && !hold) || !read_here() ||
+            (over_ != Over::None && over_ != Over::Volume) || storage_)
             return false;
         if (over_ == Over::Volume) {
             vol_.dismiss();
@@ -30914,10 +31014,14 @@ void App::epub_open(uint64_t key, const std::string& verb, int64_t now)
     if (album == kNone || verb.empty())
         return;
     const ShelfBook& b = *shelf_->of(album);
-    if (read_key_ == b.key)
+    if (read_key_ == b.key) {
         read_go(verb == "read" ? kReadRing : kReadStart);
-    else
+        read_row_ = -1;
+        read_play_ = false;
+    } else {
         read_book(b.path, b.size, b.mtime, now);
+        read_name_ = b.title;
+    }
 }
 
 bool App::shelf_due(int64_t now) const { return board::kReader && pending_shelf_ && library_due(now); }
@@ -30962,6 +31066,9 @@ const ShelfBook* App::contents_book() const
 
 bool App::contents_top() const
 {
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return style_.page() == style::Screen::Album && contents_book();
     return phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album && contents_book();
 }
 
@@ -30969,7 +31076,7 @@ void App::contents_tick(int64_t now, bool moving)
 {
     if constexpr (board::kReader) {
         const ShelfBook* b = contents_book();
-        bool reading = in_stack(PageId::Read) || read_push_;
+        bool reading = held(PageId::Read) || read_push_;
         if (read_key_ && (!b || b->key != read_key_) && !reading && !moving) {
             read_end(now);
             read_shown_ = false;
@@ -30981,6 +31088,7 @@ void App::contents_tick(int64_t now, bool moving)
             read_key_ = b->key;
             read_shown_ = false;
             read_toast_ = ReaderPage::News::None;
+            read_fit();
             if (read_.can_open())
                 read_.open(b->path, (uint64_t)b->size, b->mtime);
             else
@@ -31004,7 +31112,7 @@ void App::contents_tick(int64_t now, bool moving)
 void App::read_go(int64_t ask)
 {
     if constexpr (board::kReader) {
-        if (read_push_ || in_stack(PageId::Read) || !read_key_ || read_.failed())
+        if (read_push_ || held(PageId::Read) || !read_key_ || read_.failed())
             return;
         if (!read_.opened()) {
             read_ask_ = ask;
@@ -41718,8 +41826,8 @@ int64_t App::wake_step() const
     if (page_give_at_ >= 0)
         take(page_give_at_);
     if constexpr (board::kReader) {
-        bool on = read_.live() && !off_ && !storage_ && phase_ == Phase::Page && !stack_.empty() &&
-                  top() == PageId::Read && !lock_shown_ && !po_ && !saver_.visible(now_) && !boot_logo_shown();
+        bool on = read_.live() && !off_ && !storage_ && read_here() && !lock_shown_ && !po_ &&
+                  !saver_.visible(now_) && !boot_logo_shown();
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);
@@ -67183,7 +67291,13 @@ void App::style_page(int64_t now, Presenter& p)
         p.present(d);
 }
 
-void App::shared_paint(Canvas& c, PageId id, int edge) { render_page(id, c, now_, false, false, false, edge); }
+void App::shared_paint(Canvas& c, PageId id, int edge)
+{
+    if constexpr (board::kReader && board::kStyleUi)
+        if (id == PageId::Read)
+            return read_.paint_text(c, style_.page_ink());
+    render_page(id, c, now_, false, false, false, edge);
+}
 
 void App::frame_at(int64_t now, Presenter& p)
 {
@@ -78453,7 +78567,7 @@ void App::nav_layout()
     usb_dac_page_.eq_pane().list().set_bottom(b);
     wifi_page_.list().set_bottom(b);
     if constexpr (board::kReader)
-        read_.set_bottom(px(b));
+        read_fit();
     settings_.fit_bottom();
     drawn_.clear();
     menu_stale_ = peek_stale_ = staled("nav_layout");

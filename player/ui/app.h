@@ -3460,6 +3460,9 @@ private:
     void wb_event(const Event& e, int64_t now);
     void wb_set(int step, int64_t now);
     void read_tick(int64_t now);
+    void read_fit();
+    void read_head();
+    void read_style(int64_t now);
     void read_end(int64_t now);
     void read_release(int64_t now);
     void read_warm(int64_t now);
@@ -3483,6 +3486,7 @@ private:
     bool render_read(Canvas& c);
     Rect update_read(Canvas& c, int64_t now);
     bool read_dots(int64_t now) const;
+    bool read_here() const;
     fx read_dots_top() const;
     void card_run_tick();
     bool run_waits() const
@@ -9100,6 +9104,9 @@ private:
     std::shared_ptr<const ShelfList> shelf_, pending_shelf_;
     uint64_t read_key_ = 0;
     int64_t read_ask_ = kReadIdle;
+    int read_row_ = -1;
+    bool read_play_ = false;
+    std::string read_name_;
     bool contents_gone_ = false, read_toc_ = false;
     std::shared_ptr<const BookGrid> style_grid_;
     std::shared_ptr<const Snapshot> style_grid_lib_;

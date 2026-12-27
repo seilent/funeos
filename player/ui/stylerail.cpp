@@ -5367,6 +5367,8 @@ int Style::lay_rows(int side, PushRow* out) const
         }
     } else if (fed(sd)) {
         const BandRows& b = bands_of_[side];
+        if (read_side(sd))
+            row(px_of(tok::rail_textTop), header_box(sd).unite(count_box(sd)));
         for (int k = 0; b.page == sd.page && b.ver == pl_[side].ver && k < b.n; k++)
             row(b.band[k].y1, b.band[k], true);
         row(kScreen.y1, {}, true);
@@ -5518,6 +5520,10 @@ int Style::page_inks(int side, Rect* out) const
             add({kScreen.x0, r.band[k].y0, px_of(tok::rail_x0), r.band[k].y1});
         if (!whole)
             add({kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1});
+        if (whole && read_side(sd)) {
+            add(header_box(sd));
+            add(count_box(sd));
+        }
         return n;
     }
     for (int i = 0, k = page_boxes(sd, b, ends); i < k; i++)
@@ -11958,7 +11964,7 @@ Rect Style::empty_box(const Side& sd) const
         int y0 = sd.sign && sd.sign->pending ? list_top(sd) : kScreen.y1 - pins(sd) * px_of(tok::rail_textPitch);
         return y0 < kScreen.y1 ? Rect{kScreen.x0, y0, px_of(tok::rail_x0), kScreen.y1} : Rect{};
     }
-    if (!header(sd, word, count) || count.empty() || list_size(sd))
+    if (fed(sd) || !header(sd, word, count) || count.empty() || list_size(sd))
         return {};
     bool art = art_list(sd);
     TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
@@ -13303,7 +13309,7 @@ void Style::paint_header(Canvas& c, const Side& sd) const
                            : draw_line(c, kHeaderCount, count, x1, base, r.text2, true);
     if (!sd.name_off)
         draw_line(c, kHeaderWord, header_fit(word, cw, x1), x0, base, r.light, false);
-    if (!count.empty() && !list_size(sd)) {
+    if (!count.empty() && !list_size(sd) && !fed(sd)) {
         bool art = art_list(sd);
         TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
         int y = row_top(sd, 0) + px_of(art ? tok::rail_artTitleBaseline : tok::rail_textBaseline);
@@ -13389,6 +13395,11 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
             if (Rect s = next_slot(i, k); !c.clip().intersect(s).empty())
                 next_lines(c, slots_[i], k, s.y0 - kNextDy, px_of(tok::rail_nextTextX), px_of(tok::rail_contentX1),
                            false);
+    if (read_side(sd)) {
+        if (!c.clip().intersect(kHeadSlot).empty())
+            draw_line(c, kHeaderWord, header_line(sd), px_of(tok::rail_contentX0), kHeadBase, r.light, false);
+        return;
+    }
     if (!art && !text_list(sd)) {
         paint_name(c, sd);
         HomeLine ls[kHomeLines];
@@ -13958,6 +13969,10 @@ void Style::targets(const Side& sd, F&& f) const
         for (int k = 0; k < kNextRows; k++)
             if (row_song(n, k) && see({Hit::Next, k, n.ahead[k].track}))
                 return;
+        return;
+    }
+    if (read_side(sd)) {
+        see({Hit::Header, 0});
         return;
     }
     if ((!art_list(sd) && !text_list(sd)) || see({Hit::Header, 0}) ||

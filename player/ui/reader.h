@@ -138,7 +138,8 @@ public:
     bool can_open() const { return src_ && src_->run(); }
     void open(const std::string& path, uint64_t size, int64_t mtime);
     void close();
-    void set_bottom(int bottom);
+    void set_box(Rect box, Rect text);
+    Rect inset(Rect box) const { return box.grow(-margin_); }
     bool live() const { return gen_ != 0; }
     bool opened() const { return opened_; }
     bool failed() const { return failed_; }
@@ -152,7 +153,7 @@ public:
     Act event(const Event& e, int64_t now);
     fx cut(int i) const
     {
-        fx w = canvas_w();
+        fx w = box_.x1 >= kPortraitW ? canvas_w() : fx_div(fx_int(box_.x1), ppu());
         return i == 0 ? w / 3 : w - w / 3;
     }
 #if FD_DEVCTL
@@ -183,6 +184,10 @@ public:
     void retry_chrome();
     int chrome_bands(Rect* out) const;
     bool paint(Canvas& c, int slot, int ox, int oy);
+    void paint_text(Canvas& c, uint32_t rgb);
+    int lines(Rect* out, int cap) const;
+    std::string place() const;
+    uint32_t spine() const { return slot_[shown_].pos.item; }
     const std::string& title() const { return title_; }
     bool dirty() const { return dirty_; }
     void clean() { dirty_ = false; }
@@ -196,7 +201,7 @@ private:
     };
     struct Slot {
         Pos pos;
-        bool laid = false, chrome = false;
+        bool laid = false, chrome = false, vertical = false;
         uint32_t ver = 0, base = 0;
     };
     enum class Step : uint8_t { Done, Wait, Need };
@@ -248,7 +253,8 @@ private:
     fx tx_ = 0, ty_ = 0;
     Chrome head_;
     std::string title_;
-    int margin_ = 0, bottom_ = kPortraitH;
+    int margin_ = 0;
+    Rect box_ = kScreen, text_ = kScreen;
 };
 
 }

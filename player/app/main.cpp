@@ -6566,6 +6566,8 @@ std::string fonts_dir();
                 if (w == b.first)
                     pr.nav_button = b.second;
         }
+        if (sf.size() > 2 && sf[0] == "reader" && sf[2].compare(0, 4, "rail") == 0)
+            pr.ui_style = style::UiStyle::Rail;
         if (!sf.empty() && sf[0] == "style") {
             pr.ui_style = style::UiStyle::Rail;
             pr.dynamic_color = sf_has("dynamic");
@@ -6900,7 +6902,8 @@ std::string fonts_dir();
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
     bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
     bool shelf_books =
-        kind == "reader" && f.size() > 2 && (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet");
+        kind == "reader" && f.size() > 2 &&
+        (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet" || f[2].compare(0, 4, "rail") == 0);
     if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books ||
          style_books || shelf_books) &&
         !shot_books(dirs.root, dirs.data, many, book_names, book_kana, shot_prefs.get().books)) {
@@ -9430,7 +9433,46 @@ std::string fonts_dir();
         int at = 2000;
         fx w = canvas_w(), h = canvas_h();
         acts.push_back({at - 100, settle});
-        if (shelf_books) {
+        if (how == "railgrid" || how == "railcontents" || how == "railread") {
+            if (!board::kStyleUi || !snap) {
+                fprintf(stderr, "funeos: shot reader: %s needs the Style UI and a library\n", how.c_str());
+                return 2;
+            }
+            std::shared_ptr<const BookGrid> grid = book_grid(*snap, shelf);
+            int row = 0;
+            while (row < (int)grid->ids.size() && !shelf_album(grid->ids[(size_t)row]))
+                row++;
+            auto touch = [&acts, &app, &broken](int when, int r) {
+                auto spot = std::make_shared<std::pair<fx, fx>>(-1, -1);
+                acts.push_back({when, [&app, &broken, spot, r](int t) {
+                                    Rect b = app.shot_style_rect({style::Hit::Row, r});
+                                    if (b.empty()) {
+                                        fprintf(stderr, "funeos: shot reader: no rail row %d\n", r);
+                                        broken = true;
+                                        return;
+                                    }
+                                    spot->first = fx_div(fx_int((b.x0 + b.x1) / 2), ppu());
+                                    spot->second = fx_div(fx_int((b.y0 + b.y1) / 2), ppu());
+                                    app.event({Ev::TouchDown, t, spot->first, spot->second}, t);
+                                }});
+                acts.push_back({when + 60, [&app, spot](int t) {
+                                    if (spot->first >= 0)
+                                        app.event({Ev::TouchUp, t, spot->first, spot->second}, t);
+                                }});
+            };
+            acts.push_back({600, [&app](int) { app.shot_style(style::Screen::Audiobooks, kNone); }});
+            if (how != "railgrid") {
+                touch(at, row);
+                acts.push_back({at + 1500, settle});
+                at += 1600;
+            }
+            if (how == "railread") {
+                touch(at, 0);
+                acts.push_back({at + 100, settle});
+                acts.push_back({at + 1500, settle});
+                at += 1600;
+            }
+        } else if (shelf_books) {
             at = knob(1000, 1) + 120;
             key(at, Ev::KnobSelect);
             at += 1600;
@@ -9475,7 +9517,8 @@ std::string fonts_dir();
             }
         } else if (how != "page") {
             fprintf(stderr,
-                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|grid|contents|booksheet, not %s\n",
+                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|grid|contents|"
+                    "booksheet|railgrid|railcontents|railread, not %s\n",
                     how.c_str());
             return 2;
         }

@@ -22484,6 +22484,7 @@ SettingsInfo App::settings_info() const
     i.streaming = !stream_m_.rows.empty();
     i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
     i.style_faces = style_faces_;
+    i.styled = style_on();
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.web = web_send_ != nullptr;
     i.backups = !eqs_.backups().empty();

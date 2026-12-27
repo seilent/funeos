@@ -433,8 +433,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     auto held = [this](Key k) { return (info_.held & held_bit(k)) != 0; };
 
     constexpr bool host = board::kHosted;
-    style::UiStyle on = editing_ && edit_key_ == Key::UiStyle ? original_.ui_style : prefs_.ui_style;
-    bool base = !board::kStyleUi || on == style::UiStyle::Base;
+    bool base = !board::kStyleUi || !info_.styled;
     if (!host)
         row(Key::DateTime, "date/time", clock_value(Key::SelectDate) + " " + clock_value(Key::SelectTime), true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);

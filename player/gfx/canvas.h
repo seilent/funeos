@@ -152,6 +152,7 @@ template <class T> struct ArtKeep {
     int ow = 0, oh = 0, x0 = 0, y0 = 0, marked = 0, writes = 0;
     std::vector<T> rgb;
     std::vector<uint8_t> cov, marks;
+    bool rows = false;
 };
 
 enum class InkRole : uint8_t { Plane, Sub, Tile, Row, Own, Stray };

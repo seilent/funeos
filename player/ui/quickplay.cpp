@@ -768,6 +768,7 @@ void Quickplay::page_art(Canvas& c, const Image& img, Rect r, uint32_t gen)
         key = 0;
     if (!key && (page_keep_.key || page_keep_.pend))
         page_keep_ = ArtKeep<Canvas::T>();
+    page_keep_.rows = true;
     c.blit_bilinear(img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256, &page_keep_, key);
 }
 

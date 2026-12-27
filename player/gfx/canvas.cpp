@@ -956,7 +956,8 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
     static ArtKeep<T> tmp;
     ArtKeep<T>* k = &tmp;
     Rect shown = out.intersect(s_.rect());
-    bool whole = part.x0 == shown.x0 && part.y0 == shown.y0 && part.x1 == shown.x1 && part.y1 == shown.y1;
+    bool whole = part.x0 == shown.x0 && part.y0 == shown.y0 && part.x1 == shown.x1 && part.y1 == shown.y1 &&
+                 !(keep->rows && s_.rect().y1 - s_.rect().y0 < lo.y1);
     bool same = keep->w == img.w && keep->h == img.h && keep->ox == local.x0 && keep->oy == local.y0 &&
                 keep->dw == local.x1 - local.x0 && keep->dh == local.y1 - local.y0;
     auto place = [&] {

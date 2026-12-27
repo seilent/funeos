@@ -6323,9 +6323,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 fills += g.op == GlOp::Fill;
             }
             log_info("funeos: gl frame %s: %u draws, %lld kpx, %lld kpx blended, %u linear, %u fills, %d parts, "
-                     "%lld kpx drawn, %lld kpx ground, target %d\n",
+                     "%lld kpx drawn, %lld kpx ground, target %d, copies %u in %u passes, %lld kpx, deep %d\n",
                      run.label, cmd_.count, (long long)(px / 1000), (long long)(blended / 1000), linear, fills,
-                     pp.posted, (long long)(drawn / 1000), (long long)(pp.ground / 1000), pp.target);
+                     pp.posted, (long long)(drawn / 1000), (long long)(pp.ground / 1000), pp.target,
+                     table_.copies().n, table_.copies().passes, (long long)(table_.copies().px / 1000),
+                     p.gpu_flights());
         }
         if (r == GpuPost::Posted) {
             if (part_px >= 0) {

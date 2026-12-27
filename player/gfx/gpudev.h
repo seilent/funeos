@@ -157,6 +157,7 @@ public:
     static inline std::atomic<int> dev_refuse{0};
 #endif
     int gpu_fails() const { return gl_ ? gl_->fail_count() : 0; }
+    int gpu_flights() const { return gpu_in_flight(); }
 
 protected:
     GpuDevice() = default;

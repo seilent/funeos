@@ -134,6 +134,11 @@ public:
     int owed_left() const { return (int)owed_.size(); }
     int owed_rest() const { return owed_rest_; }
     int owed_forced() const { return owed_forced_; }
+    struct CopyTally {
+        uint32_t n = 0, passes = 0, last = 0;
+        int64_t px = 0;
+    };
+    const CopyTally& copies() const { return tally_; }
     int slots() const { return (int)slots_.size(); }
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
@@ -395,6 +400,7 @@ private:
     int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0, once_rows_ = 0, once_least_ = 0;
     uint16_t due_[4] = {}, near_[8] = {};
     int dues_ = 0, nears_ = 0, whole_lines_ = 0;
+    CopyTally tally_;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

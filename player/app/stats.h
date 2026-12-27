@@ -154,7 +154,7 @@ struct FrameRing {
     uint32_t refused[kRefused] = {};
     int refused_n = 0;
     int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
-    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0, none_gen = 0;
+    uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0, none_gen = 0, held_gen = 0;
     bool was_held = false;
     uint32_t budget_us = board::kFrameBudgetUs;
     Seq map[kMap] = {};
@@ -512,6 +512,7 @@ struct FrameRing {
             wait_gen = r.gen;
         }
         was_held = held;
+        held_gen += held;
         if (f.why & kWhyBegin50) {
             bool kept = wait_run >= 0 && runs[wait_run].state != kFree && runs[wait_run].gen == wait_gen;
             (kept ? runs[wait_run] : r).begin50++;
@@ -879,6 +880,10 @@ struct Stats {
     std::string last, pan_last;
     std::pair<uint32_t, std::string> labels[kSeqLabels];
     uint32_t label_gens[kSeqLabels] = {}, last_gen = 0, pan_gen = 0;
+    struct Passed {
+        uint32_t idle = 0, none = 0, held = 0;
+    };
+    Passed label_passed[kSeqLabels], pan_passed;
     int64_t label_inputs[kSeqLabels] = {};
     int label_mhz[kSeqLabels] = {};
     size_t label_at = 0;
@@ -1798,6 +1803,7 @@ struct Stats {
             from = to - kSeqLabels;
         for (uint32_t q = from + 1; q - 1 != to; q++) {
             label_gens[label_at % kSeqLabels] = ring.idle_gen + ring.none_gen;
+            label_passed[label_at % kSeqLabels] = {ring.idle_gen, ring.none_gen, ring.held_gen};
             label_inputs[label_at % kSeqLabels] = input;
             label_mhz[label_at % kSeqLabels] = mhz;
             labels[label_at++ % kSeqLabels] = {q, k};
@@ -1814,10 +1820,12 @@ struct Stats {
         uint32_t gen = 0;
         int64_t input = -1;
         [[maybe_unused]] int mhz = -1;
+        Passed passed;
         for (size_t i = 0; i < kSeqLabels; i++)
             if (labels[i].first == d.seq && !labels[i].second.empty()) {
                 k = labels[i].second;
                 gen = label_gens[i];
+                passed = label_passed[i];
                 input = label_inputs[i];
                 mhz = label_mhz[i];
                 found = true;
@@ -1836,6 +1844,7 @@ struct Stats {
             pan_end = d.end_ns;
             pan_last = k;
             pan_gen = gen;
+            pan_passed = passed;
             return;
         }
         PhaseStats& s = e->second;
@@ -1855,19 +1864,21 @@ struct Stats {
             s.ready_us.push_back((int)(d.ready_ns / 1000));
             if (log_frames_on() && (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))) {
                 GpuUps u = ups.seq == d.seq ? ups : GpuUps{};
+                Passed was = cont ? pan_passed : passed;
                 log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f, "
                          "seq %u, post at %lld us, sent %.1f, done %.1f, lower %.1f, warm %lld, room %lld, room used "
-                         "%lld, window %lld in %.1f ms\n",
+                         "%lld, window %lld in %.1f ms, passed idle %u none %u held %u\n",
                          k.c_str(), run_n, cont ? (d.end_ns - pan_end) / 1e6 : -1.0,
                          cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6,
                          d.seq, (long long)(d.post_ns / 1000), d.sent_ns >= 0 ? d.sent_ns / 1e6 : -1.0,
                          d.done_ns >= 0 ? d.done_ns / 1e6 : -1.0, u.lower >= 0 ? u.lower / 1e6 : -1.0,
                          (long long)u.warm, (long long)u.room, (long long)u.room_used, (long long)u.post,
-                         u.post_ns / 1e6);
+                         u.post_ns / 1e6, passed.idle - was.idle, passed.none - was.none, passed.held - was.held);
             }
         }
 #endif
         gap(s, k, d.end_ns, gen, input, pan_end, pan_last, pan_gen);
+        pan_passed = passed;
     }
 
 #ifdef FD_GL

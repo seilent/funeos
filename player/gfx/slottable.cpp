@@ -993,6 +993,7 @@ bool SlotTable::resolve(GlFrameCmd& c)
 void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
 {
     commits_++;
+    tally_ = CopyTally{};
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
     int due = std::exchange(dues_, 0), nears = std::exchange(nears_, 0);
@@ -1426,6 +1427,10 @@ void SlotTable::copy_say(const char* how, uint32_t seq, const Rec& b, int y0, in
 {
     constexpr int kCopyLines = 512;
     int& lines = drawn ? whole_lines_ : copy_lines_;
+    tally_.passes += !tally_.n || tally_.last != b.id;
+    tally_.n++;
+    tally_.last = b.id;
+    tally_.px += (int64_t)b.w * std::max(y1 - y0, 0);
     if (!log_info_on() || lines >= kCopyLines)
         return;
     log_info("funeos: gl own copy seq %u key %d layer %u ver %u id %u rows %d %d how %s\n", seq, b.slot, b.layer,

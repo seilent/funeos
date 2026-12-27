@@ -284,7 +284,7 @@ bool App::import_bt_free() const
 bool App::import_lacks(const std::string& k, const std::string& v) const
 {
     return (k == "bootLogo" && ((v == "picture" && !board::kBootLogo) || (v == "original" && !board::kBootLogoOwn))) ||
-           (k == "usbMode" && ((v == "mtp" && !board::kMtp) || (v == "web" && !usb_web_listed()))) ||
+           (k == "usbMode" && ((v == "mtp" && !board::mtp()) || (v == "web" && !usb_web_listed()))) ||
            (k == "outputPriority" && v == "newest" && !jack_reads_) ||
            (k == "navButton" && v == "bt" && !board::kBtCleared);
 }

@@ -341,14 +341,14 @@ constexpr bool kExfatTreePass = false;
 constexpr bool kExfatUtf8Charset = false;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
-constexpr const char* kVfatData = "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro";
-constexpr const char* kCardGroup = "iocharset=utf8";
-constexpr const char* kCardMask = "";
+constexpr const char* kVfatData = "codepage=936,iocharset=utf8,utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardGroup = "nodelayed_meta,utf8,noatime,gid=1010,fmask=0007,dmask=0007";
+constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr int kDataMode = 0640;
 constexpr bool kUsbWeb = true;
-constexpr bool kMtp = false;
-constexpr int kMtpId = kMtp ? 1010 : 0;
-constexpr int kMtpUsbBuffer = 0x10000;
+constexpr bool kMtp = true;
+constexpr int kMtpId = 1010;
+constexpr int kMtpUsbBuffer = 0x4000;
 constexpr const char* kUserArea = "";
 inline bool usb_web() { return kUsbWeb && on_configfs(); }
 inline bool mtp() { return kMtp && on_configfs(); }

@@ -214,6 +214,24 @@ web_check() {
     echo "fw: ${web_dir#/}/funeos-web $(md5sum < "$x" | cut -c1-32), uid $wid, $rows files in its manifest, udhcpd as uid $did"
 }
 
+mtp_check() {
+    local root=$1 x=$1/usr/bin/umtprd id f o
+    [[ $(stat -c '%u %g %a' "$x") == "0 0 775" ]] || die "usr/bin/umtprd is not root 0775 in $2"
+    cmp -s "$x" "$ovl/player/usr/bin/umtprd" || die "usr/bin/umtprd of $2 is not the player/mtp/build.sh one"
+    id=$(account_check "$root" mtp "$2" kMtpId) || exit 1
+    for f in vfat.opts:kVfatData card.opts:kCardGroup; do
+        o=$("$src/build/lib/trait.sh" ap80 "${f#*:}") || die "no ${f#*:} in the ap80 board facts"
+        [[ $(cat "$root/etc/funeos/${f%:*}") == "$o" ]] || die "etc/funeos/${f%:*} of $2 differs from ${f#*:}"
+        [[ ,$o, == *,gid=$id,* && ,$o, == *,fmask=0007,* && ,$o, == *,dmask=0007,* && ,$o, == *,noatime,* ]] ||
+            die "the card mount options $o do not carry gid=$id, fmask=0007, dmask=0007 and noatime"
+        case $f in
+            card.opts:*) [[ ,$o, == *,nodelayed_meta,* ]] || die "card.opts does not turn exFAT delayed metadata off" ;;
+            *) [[ ,$o, != *,nodelayed_meta,* ]] || die "vfat.opts carries nodelayed_meta, vfat refuses it" ;;
+        esac
+    done
+    echo "fw: usr/bin/umtprd $(md5sum < "$x" | cut -c1-32), uid $id"
+}
+
 fsck_check() {
     local root=$1 d=$1$fsck_dir x=$1$fsck_dir/fsck.exfat id
     [[ $(stat -c '%u %g %a' "$d" "$x") == "0 0 111"$'\n'"0 0 755" ]] ||
@@ -375,6 +393,7 @@ cmd_verify() {
         host_check "$tmp/rootfs"
         fsck_check "$tmp/rootfs" "the packed $variant rootfs"
         web_check "$tmp/rootfs" "the packed $variant rootfs"
+        mtp_check "$tmp/rootfs" "the packed $variant rootfs"
         login_check "$tmp/rootfs" "the packed $variant rootfs" "$dir/rootfs"
         cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"

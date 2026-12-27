@@ -119,7 +119,7 @@ accounts() {
     for f in passwd group; do
         cat "$work/stock/rootfs/etc/$f" > "$dst/etc/$f"
     done
-    for a in kWebId kDhcpId kFsckId; do
+    for a in kMtpId kWebId kDhcpId kFsckId; do
         n=${a#k} n=${n%Id} n=${n,,}
         id=$("$repo/build/lib/trait.sh" ap80 "$a") || die "no $a in the ap80 board facts"
         ((id > 0)) || die "$a $id in the ap80 board facts, the $n account needs an id above 0"
@@ -153,6 +153,7 @@ player_inputs() {
         "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
+    [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=ap80 player/mtp/build.sh $arch"
     web_budget "$o"
     grep -q "^ours=.*$(md5sum < "$repo/build/ap80/rootfs/etc/funeos/logo.raw" | cut -c1-32)" \
         "$repo/build/ap80/rootfs/etc/init.d/S36_funeos_logo" || die "S36_funeos_logo's ours lacks the md5 of etc/funeos/logo.raw"
@@ -187,7 +188,7 @@ stock_check() {
 
 stage_inputs() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} fonts f exf mtd bb
-    local stock_path stock_sha
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} stock_path stock_sha
     stock_line
     stock_check "$work/$stock_path"
     player_inputs
@@ -224,7 +225,7 @@ stage_rootfs() {
 
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} dst=$ovl/player
-    local fonts f ver exf mtd bb
+    local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} fonts f ver exf mtd bb
     player_inputs
     adbd_file "$dst"
     install -D -m 775 -t "$dst/usr/bin" "${tools[@]/#/$o/$arch/}"
@@ -243,6 +244,7 @@ player_files() {
     ln -s ../bin/busybox "$dst/sbin/mkdosfs"
     fsck_files "$dst" "$exf"
     web_files "$dst" "$o"
+    install -D -m 775 -t "$dst/usr/bin" "$mtp/$arch/umtprd"
     accounts "$dst"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
@@ -263,7 +265,7 @@ player_files() {
         "$bt/bin/funeos-psload"
     install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
     alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
-    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses"
+    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses" "$mtp/licenses"
         "$mtd/licenses" "${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"
     for d in "${lic[@]}"; do

@@ -66,6 +66,8 @@ struct TextStyle {
     int ink_cap = 0;
     int ink_x64 = 0;
     int ink_room = 0;
+    int ink_low = 0;
+    int lift = 0;
 #ifndef FD_ALSA
     const char* name = "";
 #endif
@@ -303,6 +305,7 @@ public:
     bool owes() const;
     TextStyle capped(const TextStyle& st, std::string_view s);
     int cap_px(const TextStyle& st, std::string_view s) { return st.ink_cap ? capped(st, s).px : st.px; }
+    int cap_lift(const TextStyle& st, std::string_view s) { return st.ink_cap ? capped(st, s).lift : st.lift; }
     static int cap_x64(int x64, int p, int px) { return p < px ? (int)((int64_t)x64 * p / px) : x64; }
     int width64(const TextStyle& st, const char* utf8);
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
@@ -707,11 +710,11 @@ private:
     bool ink_row(int face, int px, int gid, InkRow& out);
     struct CapFit {
         uint64_t key = 0;
-        int px = 0;
+        int px = 0, lift = 0;
     };
     static constexpr size_t kCapFits = 64;
     CapFit cap_fits_[kCapFits];
-    bool ink_top64(const TextStyle& st, std::string_view s, int px, int& top64);
+    bool ink_reach64(const TextStyle& st, std::string_view s, int px, int& top64, int& low64);
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;
     std::vector<const Glyph*> run_glyphs_;

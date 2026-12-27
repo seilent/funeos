@@ -59,6 +59,7 @@ public:
     void shift(int64_t d) { at_ += d; }
     int header_w64() const { return header_w64_[(int)case_]; }
     int header_x64() const;
+    int header_base() const;
     void set_header_look(fx x, fx alpha)
     {
         header_x_ = x;
@@ -157,7 +158,7 @@ private:
     int header_x64(int std_row) const;
 
     static_assert((int)Case::Mixed == 2, "one header width per case");
-    int header_w64_[3] = {}, header_px_[3] = {}, header_std_px_ = 0;
+    int header_w64_[3] = {}, header_px_[3] = {}, header_lift_[3] = {}, header_std_px_ = 0;
     Case case_ = role::pageHeader.tcase;
     Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;

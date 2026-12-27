@@ -4747,15 +4747,7 @@ private:
     void arrive_touch(int64_t at);
     void arrive_head();
     uint32_t& buf_ground(LayerBuf& b);
-    uint32_t ver_of(const LayerBuf& b) const
-    {
-        return &b == &np_page_ ? np_page_gen_ | 1u << 31 : layer0_gen_ & ~(1u << 31);
-    }
-    uint32_t under_ver() { return ver_of(layer_[0]); }
-    void under_wrote(LayerBuf& b, Rect r);
-    uint32_t under_named();
     const StackEntry* np_served() const;
-    void np_page_paint(PageId id, Rect r, int64_t at);
     bool np_over_page() const;
     void np_under_warm();
     uint32_t buf_key(LayerBuf& b, const uint8_t* mask);
@@ -7669,18 +7661,17 @@ private:
     void np_page_stamps(PageId id, UnderKey& k);
     void np_page_hold(PageId id, uint32_t serial, const UnderKey* built = nullptr);
     bool np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built);
-    LayerBuf np_page_{1, 1};
     UnderKey np_page_held_;
     Rect np_page_glyph_, np_page_drew_;
     int64_t np_page_retry_at_ = -1, np_page_from_ = -1;
-    DamageLog under_log_, pg_log_, pg_strip_log_;
+    DamageLog pg_log_, pg_strip_log_;
     LayerBuf pg_{1, 1};
     Rect pg_owed_;
     uint32_t pg_gen_ = 0, pg_ground_ = tok::key_layer;
     bool np_under_on_ = false, np_ahead_ = false;
     int np_ahead_on_ = 0;
     bool pg_on_ = false, pg_warm_on_ = false;
-    uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
+    uint32_t entry_serial_ = 0;
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;
     int64_t gpu_ahead_at_ = -1;

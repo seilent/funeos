@@ -42468,7 +42468,7 @@ void App::open_now_playing(int64_t now, bool knob)
             }
         } else {
             np_page_said(stack_.back(), !rest && !lone);
-            pg_on_ = pg_on_ && np_page_holds(stack_.back(), false) && page_focus(top()) == np_page_focus_;
+            pg_on_ = pg_on_ && np_page_holds(stack_.back(), true) && page_focus(top()) == np_page_focus_;
             np_page_on_ = true;
             np_page_glyph_ = {};
             np_page_band_ = {};
@@ -48006,7 +48006,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.key = palette(dark_scheme()).bg;
         r.fmt = LayerFmt::Masked;
         r.gen = app->buf_gen(b);
-        r.bind = LayerBind::Still;
+        r.bind = LayerBind::Live;
         r.landed = true;
         r.secret = !kPageOwn && app->snap_secret_;
         return true;
@@ -48783,16 +48783,8 @@ void App::np_t8_slices(int n)
     move_renders_++;
     if (home)
         return;
-    if (m.np_pg) {
-        pg_owed_ = {};
-        pg_whole(Rect{0, kPortraitH * m.np_from / m.np_slices, kPortraitW, kPortraitH});
-        return;
-    }
-    under_base_ = under_ver();
-    if (const StackEntry* served = np_served(); served && served->id == m.to) {
-        np_page_hold(m.to, served->serial);
-        np_page_held_.n = -1;
-    }
+    pg_owed_ = {};
+    pg_whole(Rect{0, kPortraitH * m.np_from / m.np_slices, kPortraitW, kPortraitH});
 }
 
 bool App::arrive_unbegun() const { return mv_.paint_late && !mv_.arrive_ok && mv_.slice <= 0; }
@@ -53034,8 +53026,7 @@ void App::np_under_warm()
         np_under_on_ = on;
         backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, ids, on ? 1 : 0);
     }
-    if (kPageOwn && !move_.live() && pix_of(pg_).size() > 1 &&
-        (!served || served->id == PageId::Artist || !np_target()))
+    if (kPageOwn && !move_.live() && pix_of(pg_).size() > 1 && (!served || !np_target()))
         pg_free();
     bool parts = kPageOwn && on && pg_on_ && (pg_warm_on_ || pg_owed_.empty());
     if (parts && move_.live() && move_.kind() == MoveKind::T7)
@@ -53050,6 +53041,19 @@ void App::np_under_warm()
         np_ahead_on_ = ahead;
         backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, ahead == 2 ? ids + 1 : ids, ahead);
     }
+}
+
+uint32_t App::pg_named() const
+{
+    const DamageLog& log = pg_log_;
+    uint32_t v = pg_gen_;
+    for (int k = 0; !backend_.layer_whole(kMvPgParts, v); k++) {
+        const DamageLog::Step& st = log.steps[(log.at - 1 - k + 2 * DamageLog::kDepth) % DamageLog::kDepth];
+        if (!page_turn_.whole || v == page_turn_.base || k >= log.n || st.to != v)
+            return pg_gen_;
+        v = st.from;
+    }
+    return v;
 }
 
 int App::pg_pack_rows(uint32_t& v) const
@@ -57784,33 +57788,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             m.np_peek_eye = (w.y0 + w.y1) / 2 + whole(tok::motion_t8PeekEye);
         }
     } else if (t8 && !m.to_home) {
-        m.np_pg = m.to != PageId::Artist;
-        if (m.np_pg)
-            page_bands(m.to, m.np_bands, m.np_legs);
-#ifdef FD_GL
-        const StackEntry* served = np_served();
-        bool held = served && served->id == m.to && np_page_holds(*served, true);
-        if (m.np_pg) {
-            m.np_whole = pg_close();
-            m.np_slice = m.np_whole ? m.np_slices : 0;
-            np_ahead_ = true;
-        } else if (held && np_page_band_.y1 - np_page_band_.y0 <= kPortraitH / kNpOutSlices) {
-            if (!np_page_band_.empty())
-                np_page_land(m.to, kPortraitH);
-            m.np_slice = m.np_slices;
-            m.np_whole = true;
-        } else {
-            m.np_from = held ? np_page_band_.y0 * kNpOutSlices / kPortraitH : 0;
-            np_ahead_ = true;
-            np_page_held_ = {};
-            np_page_band_ = {};
-            np_page_whole_ = false;
-        }
-#endif
-        if (m.np_whole && m.np_nav && !m.np_pg) {
-            np_leave_nav(m.to, m.np_nav_look);
-            under_wrote(under_buf(), NavBar::band());
-        }
+        m.np_pg = kPageOwn || m.to != PageId::Artist;
         if (m.to == PageId::Artist) {
             std::vector<Rect> r;
             std::vector<Part> p;
@@ -57833,8 +57811,13 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
                 m.np_legs.clear();
             }
         }
-        if (!m.np_artist && !m.np_pg)
+        if (!m.np_artist)
             page_bands(m.to, m.np_bands, m.np_legs);
+#ifdef FD_GL
+        m.np_whole = pg_close();
+        m.np_slice = m.np_whole ? m.np_slices : 0;
+        np_ahead_ = true;
+#endif
         if (m.np_pg && !m.np_whole)
             pg_fit();
     } else if (t8 && m.to_home) {
@@ -59530,7 +59513,7 @@ Rect App::pg_thumb()
 bool App::pg_lag() const
 {
     const StackEntry* e = kPageOwn ? np_served() : nullptr;
-    if (!e || e->id == PageId::Artist || !np_page_band_.empty() || (top() != PageId::Np && !presses_rest(now_)))
+    if (!e || !np_page_band_.empty() || (top() != PageId::Np && !presses_rest(now_)))
         return false;
     return !pg_on_ || !pg_owed_.empty() || page_turn_.pieces_gen != pg_gen_ || pg_cuts_due() || pg_thumb_due();
 }
@@ -59600,7 +59583,8 @@ bool App::pg_close()
     MoveCtx& m = mv_;
     const StackEntry* e = np_served();
     bool held = pg_on_ && g.id == m.to && e && e->id == m.to && np_page_holds(*e, true) &&
-                std::equal(g.bands.begin(), g.bands.end(), m.np_bands.begin(), m.np_bands.end(), same_rect);
+                (m.to == PageId::Artist ||
+                 std::equal(g.bands.begin(), g.bands.end(), m.np_bands.begin(), m.np_bands.end(), same_rect));
     if (!held) {
         pg_on_ = false;
         m.np_from = 0;
@@ -59655,6 +59639,12 @@ void App::pg_whole(Rect band)
 void App::pg_list(Rect band)
 {
     PageTurn& g = page_turn_;
+    if (!std::exchange(g.whole, true))
+        g.base = pg_gen_;
+    if (kPageOwn && g.id == PageId::Artist) {
+        g.pieces_gen = pg_gen_;
+        return;
+    }
     {
         prof::Scope ps(prof::PageList);
         PgCuts cs = pg_cuts();
@@ -60698,6 +60688,8 @@ bool App::np_ops(Frame& f, int64_t at)
             o->part = part;
             if (layer == kMvUnder)
                 o->version = under_named();
+            else if (layer == kMvPgParts)
+                o->version = pg_named();
             else if (layer == kMvSubs)
                 o->version = subs_gen_;
         }
@@ -60775,14 +60767,15 @@ bool App::np_ops(Frame& f, int64_t at)
             quad(pane_id(true), kMoveNpPane, m.np_reach, in, v.at(Part::NpUnder, Prop::A, at), true);
             return true;
         }
-        if (m.np_pg) {
+        if (m.np_pg && m.to != PageId::Artist) {
             pg_ops(f, at, in, id);
             return true;
         }
         if (m.to_home)
             peek(pane_id(true));
+        const uint16_t under = m.np_pg ? kMvPgParts : pane_id(true);
         for (size_t i = 0; i < m.np_bands.size() && i < m.np_legs.size(); i++)
-            quad(pane_id(true), (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
+            quad(under, (uint16_t)(kMoveNpUnder + i), m.np_bands[i],
                  m.np_artist && m.np_legs[i] == Part::NpURows ? Xform{} : in, v.at(m.np_legs[i], Prop::A, at), true);
         bool subs = m.to_home && m.subs_drawn,
              ink = m.sub_ink.size() == m.sub_bands.size() && m.sub_gen == buf_gen(move_buf(m.leave));

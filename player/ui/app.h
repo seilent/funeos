@@ -4673,6 +4673,7 @@ private:
     bool pg_close();
     void pg_free();
     const DamageLog* move_log(uint16_t id) const;
+    uint32_t pg_named() const;
     int pg_pack_rows(uint32_t& v) const;
     void page_copy_paint(LayerBuf& b, PageId id, Rect rect, int64_t at);
     void page_draw(PageId id, Canvas& c, Rect rect, int64_t at);
@@ -7558,7 +7559,8 @@ private:
         std::vector<PgPart> parts;
         std::vector<size_t> lands;
         Layer strip{0, 0};
-        uint32_t inks_gen = 0, pieces_gen = 0, covers = 0;
+        uint32_t inks_gen = 0, pieces_gen = 0, covers = 0, base = 0;
+        bool whole = false;
         PrepStamp stamp;
         uint64_t line = 0;
         int64_t sliced = -1, last_ms = 0, at = 0;

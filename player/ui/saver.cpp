@@ -63,9 +63,19 @@ Saver::Spec stepped(Saver::Spec s, fx high, fx marked = kMarkedSize)
 
 constexpr uint8_t kGiantRung = 1;
 
+constexpr bool size_rung(uint8_t c) { return c > kGiantRung; }
+
 Saver::Spec fitted(Saver::Spec s, std::initializer_list<uint8_t> rungs)
 {
     std::copy(rungs.begin(), rungs.end(), s.rungs);
+    return s;
+}
+
+constexpr int kYieldStep = 5, kYieldLeast = 50, kYields = (100 - kYieldLeast) / kYieldStep, kYieldSafe = 5;
+
+Saver::Spec yielding(Saver::Spec s)
+{
+    s.yields = true;
     return s;
 }
 
@@ -77,6 +87,7 @@ bool step_down(std::vector<Saver::Spec>& s)
         n += sp.high >= 0;
         for (uint8_t c : sp.rungs)
             n += c > kGiantRung;
+        n += sp.yields ? (size_t)kYields : 0;
     }
     low.reserve(n);
     for (Saver::Spec& sp : s) {
@@ -95,6 +106,13 @@ bool step_down(std::vector<Saver::Spec>& s)
             low.back().low = nullptr;
             low.back().full = &sp;
             sp.sizes = sp.sizes ? sp.sizes : &low.back();
+        }
+        for (int k = 1; sp.yields && k <= kYields; k++) {
+            low.push_back(sp);
+            low.back().size = (fx)((int64_t)sp.size * (100 - k * kYieldStep) / 100);
+            low.back().low = nullptr;
+            low.back().full = &sp;
+            sp.downs = sp.downs ? sp.downs : &low.back();
         }
     }
     return true;
@@ -1797,12 +1815,12 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANX(D, D5, 45, Art, None, kSemi, kSemi, tok::saverTileD5, false, Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 false, false, false, 0, 0, false, false, false, false, true),
         FD_LANE(D, D6, -45, Art, None, kSemi, kSemi, tok::saverTileD6, false, Plain),
-        stepped(FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0, 0,
-                        tok::saverE1Shift, tok::motion_saverE1Entry, tok::motion_saverE1Fade),
-                kStackedMarks),
-        fitted(FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0,
-                       tok::saverE2Period, 0, 0, 0, 0, 0, false, false, true, 0, 0, true),
-               {kGiantRung, 95, 90, 85}),
+        yielding(stepped(FD_LANX(E, E1, 0, Artist, None, kSemi, kSemi, tok::saverGiant, true, Ease, 0, 0, 0, 0, 0, 0,
+                                 0, tok::saverE1Shift, tok::motion_saverE1Entry, tok::motion_saverE1Fade),
+                         kStackedMarks)),
+        yielding(fitted(FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0,
+                                tok::saverE2Period, 0, 0, 0, 0, 0, false, false, true, 0, 0, true),
+                        {kGiantRung, 95, 90, 85})),
         FD_LANX(E, E3, 0, Artist, None, kSemi, kSemi, tok::saverSmallE, true, Plain, 0, 0, 0, 2, 0, 0, tok::saverE3Gap),
         fitted(named(Spec{E, 0, S::Title, S::Time, role::saverFourth.weight, kBold, tok::type_saverFourth_size,
                           tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline,
@@ -1964,7 +1982,7 @@ void Saver::look() const
 {
     look_at_ = pair_steps_ + kLookSteps;
     pause();
-    if (enough_ && best_)
+    if (enough_ && takeable())
         throw Enough{};
 }
 
@@ -2180,7 +2198,7 @@ bool Saver::next_scene(bool other, int64_t at, int64_t now)
     }
     if (search_ && (search_->again || search_->tile >= 0))
         drop_search("scene");
-    if (search_ && !search_->done && !(search_->s.best_ && now + kLayLeadMs >= at))
+    if (search_ && !search_->done && !(search_->s.takeable() && now + kLayLeadMs >= at))
         return false;
     if (search_ && take(std::max(at, now + kHeldTickMs), now))
         return true;
@@ -2236,6 +2254,7 @@ bool Saver::take(int64_t at, int64_t now)
     smalls_.clear();
     heads_.clear();
     lane_gen_++;
+    strips_ok_ = 0;
     skip_end_ = -1;
     keyed_ = false;
     if (!again)
@@ -2260,7 +2279,7 @@ void Saver::show(int64_t now, int64_t at)
         return;
     if (search_ && search_->warm && search_->at == at && !mv_want_ && search_holds()) {
         int64_t ns = search_->ns;
-        search_->s.enough_ = true;
+        search_->s.enough_ = search_->s.rest_ = true;
         run(*search_, -1);
         search_->ready_at = now;
         log_info("funeos: saver lead rest %.1f ms in one go\n", (search_->ns - ns) / 1e6);
@@ -2325,6 +2344,10 @@ void Saver::show(int64_t now, int64_t at)
         log_info("funeos: saver lead taken\n");
     }
     ar_.latch_due = false;
+    if (sliced_ && overlaps()) {
+        log_info("funeos: saver lead %s laid again\n", name(ar_.scene));
+        seek_words(ar_.scene_at);
+    }
     mark_++;
     prof::Scope ps(prof::SaverAsk);
     want_all(now);
@@ -3308,6 +3331,7 @@ void Saver::lay_scene(int64_t now)
     for (Lane& l : ar_.lanes) {
         l.sized = nullptr;
         l.rung = 0;
+        l.aside = false;
         l.spec = own_spec(l);
     }
     lay_round();
@@ -3315,7 +3339,7 @@ void Saver::lay_scene(int64_t now)
     rounds_ = 0;
     for (Lane& l : ar_.lanes)
         l.missed = lost(l);
-    if (!sliced_ && !enough_ && unplaced())
+    if (!sliced_ && unplaced() && (!enough_ || (overlaps() && !rest_)))
         lay_finer();
     ar_.read = false;
     say_caps(-kNever);
@@ -3360,23 +3384,32 @@ void Saver::keep_best()
 
 void Saver::lay_finer()
 {
-    int left = unplaced();
-    bool best = false;
+    int left = unplaced(), safe = 0;
+    bool best = false, kept = false;
+    safe_owed_ = overlaps();
     keep_best();
     ar_.finer = true;
     try {
+        if (safe_owed_)
+            safe = lay_safe();
         do {
+            if (enough_)
+                break;
             best = false;
             rewind();
             lay_round();
             rounds_++;
             int now = unplaced();
-            best = now < left;
-            left = std::min(left, now);
-            if (best && left)
+            best = now < left && (!safe || !text_lost(ar_));
+            left = std::min(left, std::max(now, (int)(safe && text_lost(ar_))));
+            if (best && left) {
                 keep_best();
+                kept = true;
+            }
         } while (left && !enough_ && rounds_ < kFinerRounds &&
                  laid_steps_ + pair_steps_ - first_steps_ < kFinerSteps && smaller_lanes());
+        if (left && !enough_ && !(safe && kept))
+            best = lay_yielding(std::exchange(best, false), safe);
     } catch (const Enough&) {
         probe_ = false;
         pair_cap_ = judge_hi_ = INT64_MAX;
@@ -3392,6 +3425,96 @@ void Saver::lay_finer()
         lane_gen_++;
     }
     best_.reset();
+}
+
+const Saver::Spec& Saver::full_spec(const Lane& l) { return l.spec->full ? *l.spec->full : *l.spec; }
+
+bool Saver::text_lost(const Arranged& a)
+{
+    return a.over || std::any_of(a.lanes.begin(), a.lanes.end(),
+                                 [](const Lane& l) { return l.spec->src != Src::Art && lost(l); });
+}
+
+bool Saver::overlaps() const
+{
+    return unplaced() && text_lost(ar_) &&
+           std::any_of(ar_.lanes.begin(), ar_.lanes.end(), [](const Lane& l) { return full_spec(l).downs; });
+}
+
+std::vector<int> Saver::downs_from() const
+{
+    std::vector<int> from(ar_.lanes.size(), 0);
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        const Lane& l = ar_.lanes[i];
+        while (full_spec(l).downs && from[i] < kYields - 1 && full_spec(l).downs[from[i]].size >= l.spec->size)
+            from[i]++;
+    }
+    return from;
+}
+
+bool Saver::lay_down(int k, const std::vector<int>& from)
+{
+    for (size_t i = 0; i < ar_.lanes.size(); i++) {
+        Lane& l = ar_.lanes[i];
+        const Spec& own = full_spec(l);
+        l.sized = nullptr;
+        l.rung = 0;
+        l.aside = l.spec->src == Src::Art;
+        if (own.downs && k)
+            l.sized = own.downs + std::min(from[i] + k, kYields) - 1;
+        else if (!own.downs && own.sizes && k > 1)
+            l.sized = own.sizes + std::count_if(own.rungs, std::end(own.rungs), size_rung) - 1;
+    }
+    rewind();
+    lay_round();
+    return !text_lost(ar_);
+}
+
+int Saver::lay_safe()
+{
+    Arranged first = ar_;
+    std::vector<int> from = downs_from();
+    int64_t steps = laid_steps_ + pair_steps_;
+    int safe = 0;
+    for (int k : {kYieldSafe, kYields})
+        if (lay_down(k, from)) {
+            keep_best();
+            safe = k;
+            break;
+        }
+    ar_ = std::move(first);
+    lane_gen_++;
+    first_steps_ += laid_steps_ + pair_steps_ - steps;
+    safe_owed_ = false;
+    return safe;
+}
+
+bool Saver::lay_yielding(bool best, int safe)
+{
+    if (std::none_of(ar_.lanes.begin(), ar_.lanes.end(), [](const Lane& l) { return full_spec(l).downs; }) ||
+        (!safe && !text_lost(*best_)))
+        return best;
+    std::vector<int> from(ar_.lanes.size(), 0);
+    auto fits = [&](int k) {
+        rounds_++;
+        return lay_down(k, from);
+    };
+    if (fits(0))
+        return true;
+    from = downs_from();
+    if (fits(1))
+        return true;
+    int lo = safe == kYields ? kYieldSafe : 1, hi = safe ? safe : kYields + 1;
+    while (hi - lo > 1 && !enough_) {
+        int k = (lo + hi) / 2;
+        if (fits(k)) {
+            keep_best();
+            hi = k;
+        } else {
+            lo = k;
+        }
+    }
+    return false;
 }
 
 int Saver::giant_of(size_t y, bool row) const
@@ -4670,6 +4793,7 @@ void Saver::walk(int64_t from)
     };
     auto fixed = [&](size_t i) { return ar_.lanes[i].t0 <= from || ar_.lanes[i].spec->fixed; };
     auto once = [&](size_t i) { return ar_.lanes[i].spec->src == Src::Art || !ar_.lanes[i].spec->repeat; };
+    auto aside = [&](size_t i) { return ar_.lanes[i].aside && ar_.lanes[i].t0 > from; };
     std::vector<int64_t> wa(n), wb(n);
     std::vector<double> r0(n), r1(n), at(n);
     using Mat = std::vector<std::vector<double>>;
@@ -4806,6 +4930,11 @@ void Saver::walk(int64_t from)
             double s = need - dd(h, f, at, em);
             if (s <= 1e-9)
                 continue;
+            if (aside(h) || aside(f)) {
+                if (short_of(h, f))
+                    pi--;
+                continue;
+            }
             double room[2][8];
             for (size_t i : on)
                 for (int k = 0; k < 2; k++)
@@ -4819,7 +4948,8 @@ void Saver::walk(int64_t from)
                     for (size_t j : on)
                         for (size_t k : on) {
                             double slack = (dir < 0 ? dd(k, j, at, em) : dd(j, k, at, em)) - need;
-                            if (k == j || m[j] <= 0 || slack < -1e-9 || !meet(j, k) || m[j] - slack <= m[k] + 1e-9)
+                            if (k == j || aside(k) || m[j] <= 0 || slack < -1e-9 || !meet(j, k) ||
+                                m[j] - slack <= m[k] + 1e-9)
                                 continue;
                             m[k] = m[j] - slack;
                             by[k] = j;
@@ -4952,7 +5082,7 @@ void Saver::walk(int64_t from)
                 break;
             size_t h = mid(pr.first) <= mid(pr.second) ? pr.first : pr.second, f = h == pr.first ? pr.second : pr.first;
             double over = dd(h, f, at, em) - need;
-            if (over > 1e17)
+            if (over > 1e17 || aside(h) || aside(f))
                 continue;
             int c = (int)std::floor(over / pq + 1e-9);
             bool kept = ar_.lanes[h].spec->spaced || ar_.lanes[f].spec->spaced;
@@ -4973,7 +5103,7 @@ void Saver::walk(int64_t from)
                     more = false;
                     for (size_t j : on)
                         for (size_t k : on) {
-                            if (k == j || m[j] <= 0 || !meet(j, k))
+                            if (k == j || aside(k) || m[j] <= 0 || !meet(j, k))
                                 continue;
                             double ahead = (dir < 0 ? dd(k, j, at, em) : dd(j, k, at, em)) - need;
                             double behind = (dir < 0 ? dd(j, k, at, em) : dd(k, j, at, em)) - need;
@@ -7900,7 +8030,7 @@ void Saver::step(int64_t now)
             next_scene(!after_change_, next_at(), now);
     }
     if (search_ && search_->again) {
-        bool soon = now + kWordSlackMs / 2 >= ar_.scene_at, laid = search_->done || (soon && search_->s.best_);
+        bool soon = now + kWordSlackMs / 2 >= ar_.scene_at, laid = search_->done || (soon && search_->s.takeable());
         if (soon)
             move_by(now + 2 * kWordSlackMs - ar_.scene_at);
         int64_t at = search_->at;

@@ -82,6 +82,8 @@ public:
         bool trails = false;
         uint8_t rungs[4] = {};
         const Spec* sizes = nullptr;
+        bool yields = false;
+        const Spec* downs = nullptr;
     };
     struct Quad {
         Pt p[4];
@@ -1000,7 +1002,7 @@ private:
         bool pieced = false;
         int brk_copy = 0, brk_by = -1;
         int64_t brk_edge = 0, brk_start = 0;
-        bool nofit = false;
+        bool nofit = false, aside = false;
         int nofit_by = -1;
         uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
@@ -1159,6 +1161,14 @@ private:
     static const Spec* own_spec(const Lane& l);
     int giant_of(size_t y, bool row) const;
     bool smaller_lanes();
+    static const Spec& full_spec(const Lane& l);
+    static bool text_lost(const Arranged& a);
+    bool overlaps() const;
+    std::vector<int> downs_from() const;
+    bool lay_down(int k, const std::vector<int>& from);
+    int lay_safe();
+    bool lay_yielding(bool best, int safe);
+    bool takeable() const { return best_ && !safe_owed_; }
     int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
@@ -1879,7 +1889,7 @@ private:
     int64_t slice_end_ = 0, slice_from_ = 0, laid_steps_ = 0, first_steps_ = 0;
     std::unique_ptr<Arranged> best_;
     int rounds_ = 0;
-    bool enough_ = false;
+    bool enough_ = false, rest_ = false, safe_owed_ = false;
     mutable int64_t look_at_ = INT64_MAX, toil_ = 0;
     int nofit_ = 0;
     int64_t judge_lo_ = INT64_MIN, judge_hi_ = INT64_MAX;

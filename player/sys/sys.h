@@ -132,6 +132,7 @@ public:
     {
         return usb_.switch_failed() || (usbnet_.failed() && usb_.effective() == UsbMode::Web);
     }
+    UsbMode usb_failed_mode() const { return usb_.effective(); }
     void set_usb_feedback(bool on) { usb_.set_feedback(on); }
     void usb_resumed() { usb_.resumed(); }
     bool usb_charge_file() const { return usb_.charge_file(); }

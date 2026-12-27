@@ -935,17 +935,21 @@ void LinkServer::poll(int64_t now)
     play_poll(now);
     answers(now);
     pull_poll(now);
+    auto unwanted = [&](const Pending& q) {
+        const Peer* p = peer(q.gen);
+        return q.c.type == proto::msg::ART_GET && !(p && p->s->owes(q.c));
+    };
+    for (auto q = pending_.begin(); art_ && q != pending_.end();)
+        if (unwanted(*q) && art_->art_drop(q->id))
+            q = pending_.erase(q);
+        else
+            ++q;
     for (auto it = peers_.begin(); it != peers_.end();) {
         if ((*it)->s->closed()) {
             log_event("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
-            for (auto q = pending_.begin(); q != pending_.end();)
-                if (art_ && q->gen == (*it)->gen && q->c.type == proto::msg::ART_GET && art_->art_drop(q->id))
-                    q = pending_.erase(q);
-                else
-                    ++q;
 #if FD_NET
             if ((*it)->web)
                 web_closed(**it, now);

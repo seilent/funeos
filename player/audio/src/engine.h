@@ -891,6 +891,13 @@ private:
     uint8_t* hist_ = nullptr;
     int32_t* hist_in_ = nullptr;
     EqSplitState* eq_split_ = nullptr;
+    static constexpr uint32_t kEqFadeFrames = 3840;
+    struct EqFade {
+        EqState st;
+        int32_t buf[kLineRoom + kEqFadeFrames * 2];
+    };
+    EqFade* eq_fade_ = nullptr;
+    EqSplitState* eq_fade_split_ = nullptr;
     StreamStat* stats_ = nullptr;
     std::atomic<uint32_t> nstats_{0};
 

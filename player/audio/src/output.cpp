@@ -7,6 +7,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <utility>
 #include "../../lib/md5.h"
 #include "dither.h"
 #include "dsdrate.h"
@@ -741,7 +742,24 @@ void Engine::output_loop()
     EqState eqst;
     EqSplitState* eqsp = eq_split_;
     bool line_due = false, line_cut = false;
+    EqFade* past = eq_fade_;
+    EqSplitState* past_sp = eq_fade_split_;
+    EqSet* past_set = nullptr;
+    const EqRateRow* past_row = nullptr;
+    bool past_on = false, eq_moved = false;
+    uint32_t past_len = 0, past_done = 0;
+    auto past_end = [&]() {
+        past_on = false;
+        past_done = 0;
+        past_row = nullptr;
+        if (past_set && retired_.push(past_set)) {
+            past_set = nullptr;
+            out_w_.worked();
+        }
+    };
     auto eq_restart = [&]() {
+        past_end();
+        eq_moved = false;
         eq_reset(eqst);
         if (eqsp)
             eq_reset(*eqsp);
@@ -1346,11 +1364,11 @@ void Engine::output_loop()
     auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
 
     auto cmd_ready = [&]() {
-        bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
+        bool eq_due = !retire_pending && !(past_done && open) && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
         return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 ||
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
-               (retire_pending && !retired_.full()) || quit_.load() ||
+               ((retire_pending || (past_set && !past_on)) && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due() ||
                rest_due();
     };
@@ -2190,6 +2208,22 @@ void Engine::output_loop()
             gain_run(to[0], w, frames * ch);
     };
 
+    auto eq_past = [&](const int32_t* w, uint32_t frames, uint32_t ch, bool shift) {
+        int32_t* b = past->buf + kLineRoom;
+        uint32_t samples = frames * ch;
+        int32_t pre = past_row ? eq_preamp(*past_row, ch) : kUnityGain;
+        memcpy(b, w, size_t(samples) * sizeof(int32_t));
+        if (shift && pre != kUnityGain)
+            gain_run(pre, b, samples);
+        if (shift && !past_done)
+            memcpy(past_sp->line, eqsp->line, sizeof eqsp->line);
+        if (shift && !(past_row && eq_split(*past_row, ch)))
+            b = delay_ahead(b, samples, past_sp->line, size_t(kSplitDelay) * ch);
+        if (past_row)
+            eq_run(*past_row, past->st, past_sp, b, frames, ch, shift ? kUnityGain : pre);
+        return b;
+    };
+
     auto line_fill = [&]() {
         uint32_t ch = info.channels, m = std::min(kSplitDelay, hist_count);
         uint32_t at = (hist_head + kHistFrames - m) % kHistFrames;
@@ -2242,6 +2276,12 @@ void Engine::output_loop()
         }
         if (!bypass) {
             tb_block(w, frames);
+            if (past_on && !past_done) {
+                past_len = std::clamp(orate / 100, 1u, uint32_t(kEqFadeFrames));
+                pre_cur = -1;
+            }
+            uint32_t fade = past_on && !dop ? std::min(frames, past_len - past_done) : 0;
+            const int32_t* from = fade ? eq_past(w, fade, ch, shift) : nullptr;
             if (row) {
                 int32_t pre = eq_preamp(*row, ch);
                 bool ramp = pre_cur >= 0 && pre_cur < pre;
@@ -2264,6 +2304,18 @@ void Engine::output_loop()
             }
             if (shift)
                 line_bytes(eqsp->line, kSplitDelay * ch, eqsp->bytes, info.format);
+            if (fade) {
+                uint32_t step = (1u << 30) / past_len, k = past_done * step;
+                for (uint32_t i = 0; i < fade; i++, k += step)
+                    for (uint32_t c = 0; c < ch; c++) {
+                        int32_t& v = w[size_t(i) * ch + c];
+                        int32_t o = from[size_t(i) * ch + c];
+                        v = o + int32_t((int64_t(v) - o) * (k >> 15) >> 15);
+                    }
+                past_done += fade;
+                if (past_done >= past_len)
+                    past_end();
+            }
             wd_block(w, frames);
             xf_block(w, frames);
             if (tapping) {
@@ -3425,6 +3477,7 @@ void Engine::output_loop()
         ra_t = ra_over = 0;
         begin_stat();
         select_row();
+        bool redo = std::exchange(eq_moved, false);
         uint32_t n = replay;
         replay = 0;
         if (quiet) {
@@ -3440,7 +3493,7 @@ void Engine::output_loop()
             if (gain_on && !dop)
                 usb_target(info.channels, hist_want);
             bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
-            if (!dop && (sink_->eq_dac() != replay_dac || mixed || usb_moved))
+            if (!dop && (sink_->eq_dac() != replay_dac || mixed || usb_moved || (redo && n)))
                 rerender(n);
             else
                 rewrite(n);
@@ -3694,17 +3747,33 @@ void Engine::output_loop()
                 retire_pending = nullptr;
                 out_w_.worked();
             }
-            if (retire_pending)
+            if (!past_on)
+                past_end();
+            if (retire_pending || (past_done && open))
                 break;
             EqSet* n = eq_next_[i].exchange(nullptr);
             if (!n)
                 continue;
             out_w_.worked();
-            if (eqs[i] && !retired_.push(eqs[i]))
-                retire_pending = eqs[i];
+            eq_moved = eq_moved || (!open && have_resume && i == int(replay_dac ? EqOut::Dac : EqOut::Pipe));
+            EqSet* gone = eqs[i];
+            if (open && !dop && written && !past_on && !past_set &&
+                i == int(sink_->eq_dac() ? EqOut::Dac : EqOut::Pipe)) {
+                past->st = eqst;
+                if (eqsp)
+                    *past_sp = *eqsp;
+                past_row = row;
+                past_set = gone;
+                past_on = true;
+                gone = nullptr;
+            }
+            if (gone && !retired_.push(gone))
+                retire_pending = gone;
             eqs[i] = n;
             eq_out_[i] = n;
             select_row();
+            if (past_on && open && !past_row && !row)
+                past_end();
             if (open && lng && i == int(EqOut::Dac))
                 dsp_moved = true;
         }
@@ -5479,7 +5548,7 @@ void Engine::output_loop()
         }
         out_w_.worked();
         bool want_bypass = dop || (!ratio.staged() && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
-                                   !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
+                                   !past_on && !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
         if constexpr (fd::board::kHybrid)
             if (!dop && mx_busy())
                 want_bypass = false;
@@ -5569,6 +5638,7 @@ void Engine::output_loop()
         dac_close(false);
     if (retire_pending)
         retired_.push(retire_pending);
+    past_end();
     sink_->bind_recover(nullptr, nullptr);
 }
 

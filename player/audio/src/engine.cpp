@@ -190,6 +190,8 @@ void Engine::mem_regions(const std::function<void(const std::string&, const void
     one("eng.hist", hist_, size_t(kHistFrames) * 2 * 4);
     one("eng.hist.in", hist_in_, size_t(kHistFrames) * 2 * sizeof(*hist_in_));
     one("eng.eq.split", eq_split_, sizeof(*eq_split_));
+    one("eng.eq.fade", eq_fade_, sizeof(*eq_fade_));
+    one("eng.eq.fade.split", eq_fade_split_, sizeof(*eq_fade_split_));
     one("eng.work", work_ - kLineRoom, (size_t(kMaxBlock) * 2 + kLineRoom) * sizeof(*work_));
     one("eng.out", outbuf_ - kLineRoom * 4, (size_t(kMaxBlock) * 2 + kLineRoom) * 4);
     one("eng.live.in", live_in_, size_t(kMaxBlock) * 2 * sizeof(*live_in_));
@@ -202,8 +204,11 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     outbuf_ = new uint8_t[(kMaxBlock * 2 + kLineRoom) * 4] + kLineRoom * 4;
     hist_ = new uint8_t[kHistFrames * 2 * 4];
     hist_in_ = new int32_t[kHistFrames * 2];
-    if (eq_split_rate(384000))
+    if (eq_split_rate(384000)) {
         eq_split_ = new EqSplitState();
+        eq_fade_split_ = new EqSplitState();
+    }
+    eq_fade_ = new EqFade();
     stats_ = new StreamStat[kMaxStreams];
     live_in_ = new int32_t[kMaxBlock * 2];
     live_buf_ = new uint8_t[kChunkBytes + 64];
@@ -261,6 +266,8 @@ Engine::~Engine()
     delete[] hist_;
     delete[] hist_in_;
     delete eq_split_;
+    delete eq_fade_;
+    delete eq_fade_split_;
     delete[] stats_;
     delete[] live_in_;
     delete[] live_buf_;
@@ -284,6 +291,9 @@ bool Engine::lock_image(bool lock)
     lock_range(p, "hist in", hist_in_, hist_in_ + kHistFrames * 2);
     if (eq_split_)
         lock_range(p, "eq split", eq_split_, eq_split_ + 1);
+    lock_range(p, "eq fade", eq_fade_, eq_fade_ + 1);
+    if (eq_fade_split_)
+        lock_range(p, "eq fade", eq_fade_split_, eq_fade_split_ + 1);
     lock_range(p, "stats", stats_, stats_ + kMaxStreams);
     lock_range(p, "live in", live_in_, live_in_ + kMaxBlock * 2);
     if (live_locked_) {

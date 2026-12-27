@@ -10418,6 +10418,7 @@ void App::want_lyrics()
     lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
+    page_np_wake();
 }
 
 void App::lyrics_text()
@@ -11075,6 +11076,7 @@ void App::lyrics_offset_changed()
         np_.lyrics_retimed();
     else
         np_.lyrics_changed();
+    page_np_wake();
 }
 
 #ifndef FD_ALSA
@@ -12418,6 +12420,7 @@ bool App::file_read(FileRead& fr)
     lyrics_text();
     lyrics_loaded();
     np_.lyrics_changed();
+    page_np_wake();
     return true;
 }
 
@@ -17933,8 +17936,7 @@ void App::np_changed(int64_t now)
         np_owed_ = true;
         return;
     }
-    if (over_ != Over::None)
-        page_np_at_ = now;
+    page_np_wake();
     if (!np_sync_change()) {
         np_.track_changed(now);
         return;

@@ -1113,7 +1113,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     if (k.view == PageKey::kApart)
         return k;
     if (k.view == 1) {
-        k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
+        k.line = mix((uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0), lyrics_rev_);
         k.words_pos = at_key ? at_key->words_pos : lyr_live_ ? words_pos_ : sung_ms_;
         k.words = words_seen(k.words_pos).key;
         return k;

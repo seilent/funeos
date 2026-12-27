@@ -4313,6 +4313,11 @@ private:
     KbRequest lyrics_request() const;
     bool over_moves() const;
     void page_np(int64_t now);
+    void page_np_wake()
+    {
+        if (over_ != Over::None)
+            page_np_at_ = now_;
+    }
     bool np_apart_due() const;
     void np_apart(bool open);
     bool page_apart(uint32_t v) const;
@@ -4332,7 +4337,8 @@ private:
     }
     bool page_np_due() const
     {
-        return over_ != Over::None && ((page_np_at_ >= 0 && now_ >= page_np_at_) || strip_moved());
+        return over_ != Over::None && !over_locked() &&
+               ((page_np_at_ >= 0 && now_ >= page_np_at_) || strip_moved());
     }
     void page_home();
     bool page_model_owed();

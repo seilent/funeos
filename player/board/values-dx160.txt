@@ -348,7 +348,7 @@ trait kPcmRateMin 44100
 trait kPcmRateMax 192000
 trait kInternalCardId "RKRK3368I2S"
 trait kCompanionCleared 1
-trait kPcmRateGaps {0}
+trait kPcmRateGaps {64000}
 trait kMixRateMax 192000
 trait kPcmRateList {0}
 trait kPhoneRingKb 5120

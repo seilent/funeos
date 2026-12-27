@@ -34,6 +34,7 @@ static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Cut + 1, "e
 
 const char* const kClsWords[] = {"power", "usb", "fw", "data", "net", "bt", "vol", "chg", "lock", "sys", "ask"};
 constexpr int kClsCount = (int)(sizeof kClsWords / sizeof kClsWords[0]);
+constexpr int64_t kWadbFirstMs = 8000;
 
 const char* const kHitWords[] = {"up", "down", "refused", "dropped", "held", "dragged"};
 
@@ -363,6 +364,21 @@ void DevCtl::wadb()
     if (sscanf(line, "%15[0-9.] %15[0-9.]%c", peer, own, &more) < 2 || (more && more != '\n') ||
         inet_pton(AF_INET, peer, &a) != 1 || inet_pton(AF_INET, own, &b) != 1) {
         fprintf(stderr, "funeos: wadb: %s/auto not read\n", dir.c_str());
+        return;
+    }
+    const std::string first = dir + "/first.sh";
+    int g = con::open_trusted(first, 0, true);
+    if (g >= 0) {
+        ::close(g);
+        std::string out;
+        bool cut = false;
+        int rc = spawn_for({"/bin/sh", first}, kWadbFirstMs, nullptr, out, cut);
+        if (rc != 0) {
+            fprintf(stderr, "funeos: wadb: first.sh ended with %d%s, no start\n", rc, cut ? " at its limit" : "");
+            return;
+        }
+    } else if (errno != ENOENT) {
+        fprintf(stderr, "funeos: wadb: %s refused\n", first.c_str());
         return;
     }
     if (spawn_wait({"/bin/sh", "-c", "\"$0\" \"$@\" > /data/funeos-wadb/out 2>&1 &", prog, peer, key, "0", own}) != 0) {

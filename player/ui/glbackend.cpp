@@ -146,6 +146,18 @@ void GpuBandList::add(Rect b)
     add(u);
 }
 
+void GpuBandList::join_rows()
+{
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++)
+            if (r[i].y0 < r[j].y1 && r[j].y0 < r[i].y1) {
+                r[i] = r[i].unite(r[j]);
+                r[j] = r[--n];
+                i = -1;
+                break;
+            }
+}
+
 namespace {
 
 struct SpanRows {
@@ -4369,18 +4381,23 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     int at = std::clamp((r.view.empty() ? (r.reach.y0 + r.reach.y1) / 2 : r.view.y0) - e.r.y0, lo, hi), first = 0;
     int done = rows(key, id, e.version, &first);
     if (piece && !master && done < 0) {
-        bool all = held(key, id, r.ram);
-        int f = 0, d = all ? h + 2 : rows(key, id, r.ram, &f);
+        bool going = !r.left.empty() && rows(key, id, r.ram) >= 0,
+             all = going ? r.keep_all : held(key, id, r.ram);
+        int f = 0, d = all ? h + 2 : going ? r.keep.y1 : rows(key, id, r.ram, &f);
+        f = going && !all ? r.keep.y0 : f;
         Rect parts[kGpuBands];
-        int n = d > f && !table_.pinned(key) ? damage_parts(src, layer, r.ram, e.version, parts) : -1;
+        int n = d > f && !table_.pinned(key) ? damage_parts(src, layer, going ? r.left_ver : r.ram, e.version, parts)
+                                                : -1;
         int c0 = f > 0 ? f - 1 : 0, c1 = d > h ? h : d - 1;
-        r.left.clear();
+        if (!going || n < 0)
+            r.left.clear();
         r.keep = Rect{0, f, w + 2, d};
         r.keep_all = all;
         r.left_ver = e.version;
         for (int i = 0; i < n; i++)
-            r.left.add(Rect{0, std::clamp(parts[i].y0 - e.r.y0 - 1, c0, c1), w,
-                            std::clamp(parts[i].y1 - e.r.y0 + 1, c0, c1)});
+            r.left.add(Rect{std::clamp(parts[i].x0 - e.r.x0 - 1, 0, w), std::clamp(parts[i].y0 - e.r.y0 - 1, c0, c1),
+                            std::clamp(parts[i].x1 - e.r.x0 + 1, 0, w), std::clamp(parts[i].y1 - e.r.y0 + 1, c0, c1)});
+        r.left.join_rows();
         if (n >= 0 && r.left.empty()) {
             table_.carry(key, id, e.version, all, f, d);
             r.ram = e.version;
@@ -4392,12 +4409,14 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     while (piece || done < h + 2) {
         if (warm_late(budget, 0, 0))
             return;
-        int n = joint_ ? band_rows(w + 2, budget / 2, budget / 2) : band_rows(w + 2, left, budget);
+        bool owe = piece && !r.left.empty(), moved = false;
+        int x0 = owe ? r.left.r[0].x0 : 0, x1 = owe ? r.left.r[0].x1 : w;
+        int n = joint_ ? band_rows(x1 - x0 + 2, budget / 2, budget / 2) : band_rows(x1 - x0 + 2, left, budget);
         n = e.edges ? n - 2 : piece ? std::min(n, kGpuPageBand - 2) : n;
         if (n < 1)
             return;
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
-        bool full = y1 == h, owe = piece && !r.left.empty(), moved = false;
+        bool full = y1 == h;
         if (owe) {
             y0 = r.left.r[0].y0;
             y1 = std::min(y0 + n, r.left.r[0].y1);
@@ -4421,8 +4440,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         int r0 = y0 ? y0 + 1 : 0, r1 = y1 == h ? h + 2 : y1 + 1;
         int ext0 = y0 == 0 && (e.edges || (piece && e.r.y0 > r.reach.y0)),
             ext1 = y1 == h && (e.edges || (piece && e.r.y1 < r.reach.y1));
-        int64_t bytes = master ? 0 : (int64_t)w * (y1 - y0 + ext0 + ext1) * (int64_t)sizeof(uint32_t);
-        int64_t up_bytes = (int64_t)(w + 2) * (r1 - r0) * 4;
+        int64_t bytes = master ? 0 : (int64_t)(x1 - x0) * (y1 - y0 + ext0 + ext1) * (int64_t)sizeof(uint32_t);
+        int64_t up_bytes = (int64_t)(x1 - x0 + 2) * (r1 - r0) * 4;
         if (warm_late(budget, bytes, up_bytes) || left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
             return;
         if (done < 0)
@@ -4451,7 +4470,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             {
                 prof::Scope pp(prof::Paint);
                 Canvas c(band_);
-                Rect lb{0, 0, w, y1 - y0 + ext0 + ext1};
+                Rect lb{x0, 0, x1, y1 - y0 + ext0 + ext1};
                 c.ground(lb, tok::key_layer);
                 c.set_keyed(e.keyed);
                 c.set_clip(lb);
@@ -4482,7 +4501,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         const MipView& v = master ? *lv : pv;
         prof::Scope pc(prof::Copy);
         int gx = e.ground_x1 > 0 && !wr.fold && !master && !piece ? std::min(e.ground_x1, w) : 0;
-        Rect tx{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1};
+        Rect tx{x0 > 0 ? e.r.x0 + x0 : e.r.x0 - 1, e.r.y0 - 1 + r0, x1 < w ? e.r.x0 + x1 : e.r.x1 + 1,
+                e.r.y0 - 1 + r1};
         int tw = lb ? lb->r.y0 : tx.y1;
         int64_t up = gl_pan_cover_at(v, e.r.y0, slot.h, master ? lv->r.y1 - lv->oy : band_.buf.h,
                                      Rect{tx.x0, tx.y0, tx.x1, std::min(tx.y1, tw)}, wr.px, wr.n, wr.stride, wr.fold,

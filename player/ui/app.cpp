@@ -69689,8 +69689,10 @@ void App::rest_art(PageId id)
     };
     Rect lp[DamageLog::kParts];
     int k = 0;
+    ListGeom g;
+    bool lands = backend_.gpu_on() && !backend_.cpu_run() && list_geom(id, g);
     for (size_t i = 0; i < s.cells.size(); i++)
-        if (due(i)) {
+        if (due(i) && !(lands && !(*cells)[i].r.intersect(g.r).empty() && list_lands_at((*cells)[i].r, g))) {
             const Rect& r = (*cells)[i].r;
             rest_bump(r, {}, false);
             if (k < DamageLog::kParts)
@@ -69706,47 +69708,60 @@ void App::rest_art(PageId id)
 void App::list_wait_note(Rect r, const std::vector<TileCache::WaitTile>& keys, bool svc)
 {
     int k = 0;
-    for (int i = 0; i < list_waits_n_; i++)
-        if (!rect_covers(r, list_waits_[i].r))
-            list_waits_[k++] = list_waits_[i];
+    for (int i = 0; i < list_waits_n_; i++) {
+        const ListWait& w = list_waits_[i];
+        bool again = !w.any && !w.key.at.empty() && !r.intersect(w.r).empty();
+        if (!again && !rect_covers(r, w.r))
+            list_waits_[k++] = w;
+    }
     list_waits_n_ = k;
-    if (keys.empty() && !svc)
-        return;
-    if (list_waits_n_ == kListWaits) {
-        ListWait& last = list_waits_[kListWaits - 1];
-        last.r = last.r.unite(r);
-        last.any = true;
-        return;
-    }
-    ListWait& w = list_waits_[list_waits_n_++];
-    w.r = r;
-    w.n = 0;
-    w.svc = svc;
-    w.any = false;
-    for (const TileCache::WaitTile& key : keys) {
-        if (std::any_of(w.key, w.key + w.n, [&](const TileCache::WaitTile& t) { return t.same(key); }))
-            continue;
-        if (w.n == ListWait::kKeys) {
-            w.any = true;
-            break;
+    auto put = [&](const TileCache::WaitTile* key) {
+        Rect at = key && !key->at.empty() ? key->at : r;
+        auto known = [&](const ListWait& w) {
+            return w.keyed == (key != nullptr) && same_rect(w.r, at) && (!key || w.key.same(*key));
+        };
+        if (std::any_of(list_waits_, list_waits_ + list_waits_n_, known))
+            return;
+        if (list_waits_n_ == kListWaits)
+            list_waits_far();
+        if (list_waits_n_ == kListWaits) {
+            ListWait& last = list_waits_[kListWaits - 1];
+            last.r = last.r.unite(at);
+            last.any = true;
+            return;
         }
-        w.key[w.n++] = key;
-    }
+        list_waits_[list_waits_n_++] = {at, key ? *key : TileCache::WaitTile{}, key != nullptr, false};
+    };
+    for (const TileCache::WaitTile& key : keys)
+        put(&key);
+    if (svc)
+        put(nullptr);
+}
+
+void App::list_waits_far()
+{
+    ListGeom g;
+    if (!rest_bound() || !list_geom(rest_id_, g))
+        return;
+    int y0 = g.r.y0 - g.view - 2 * kPortraitH, y1 = g.r.y1 - g.view + 2 * kPortraitH;
+    auto far = [&](const ListWait& w) { return w.r.y1 <= y0 || w.r.y0 >= y1; };
+    list_waits_n_ = (int)(std::remove_if(list_waits_, list_waits_ + list_waits_n_, far) - list_waits_);
 }
 
 void App::list_landed(const TileCache::LandedList* landed)
 {
     Rect at[DamageLog::kParts];
     int n = 0, k = 0;
-    bool late = backend_.gpu_on() && (jump_rides() || list_late_);
+    bool pic = list_run_ && (list_pic_.on || edge_drag());
+    bool late = backend_.gpu_on() && (jump_rides() || (!pic && (list_late_ || !backend_.cpu_run())));
     for (int i = 0; i < list_waits_n_; i++) {
         const ListWait& w = list_waits_[i];
-        bool hit = w.any || (w.svc && !landed);
-        for (int j = 0; !hit && landed && j < w.n; j++)
-            hit = tiles_.lands_wait(*landed, w.key[j]);
+        bool hit = w.any || (landed ? w.keyed && tiles_.lands_wait(*landed, w.key) : !w.keyed);
         if (!hit || late) {
             list_waits_[k] = w;
             list_waits_[k++].any = hit;
+            if (hit && !list_late_)
+                list_late_at_ = now_;
             list_late_ = list_late_ || hit;
         } else if (n < DamageLog::kParts) {
             at[n++] = w.r;
@@ -69757,6 +69772,52 @@ void App::list_landed(const TileCache::LandedList* landed)
     list_waits_n_ = k;
     if (n)
         list_log_at(at, n, true);
+}
+
+void App::list_lands(bool page)
+{
+    ListGeom g;
+    bool pic = list_run_ && (list_pic_.on || edge_drag());
+    bool each = page && !pic && page_gate() && backend_.gpu_on() && !backend_.cpu_run() && list_geom(rest_id_, g);
+    if (each && list_run_) {
+        list_late_at_ = now_;
+        return;
+    }
+    if (each && now_ - list_late_at_ < kListLandMs &&
+        (list_wait_ || list_look_due_ ||
+         !backend_.layer_whole(kPageList, list_ver_, Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view})))
+        return;
+    int n = 0, k = 0;
+    int64_t px = 0;
+    list_late_ = false;
+    list_late_at_ = now_;
+    for (int i = 0; i < list_waits_n_; i++) {
+        const ListWait& w = list_waits_[i];
+        int64_t own = (int64_t)(w.r.x1 - w.r.x0) * (w.r.y1 - w.r.y0);
+        bool take = w.any && (!each || !n || (n < DamageLog::kParts && px + own <= kListLandPx));
+        if (!take) {
+            list_late_ = list_late_ || w.any;
+            list_waits_[k++] = w;
+            continue;
+        }
+        px += own;
+        if (n < DamageLog::kParts)
+            list_put_[n++] = w.r;
+        else
+            list_put_[n - 1] = list_put_[n - 1].unite(w.r);
+    }
+    list_waits_n_ = k;
+    list_put_n_ = n;
+    if (n)
+        list_log_at(list_put_, n, true);
+}
+
+bool App::list_lands_at(Rect r, const ListGeom& g) const
+{
+    Rect at{r.x0, r.y0 - g.view, r.x1, r.y1 - g.view};
+    return std::any_of(list_waits_, list_waits_ + list_waits_n_,
+                       [&](const ListWait& w) { return w.keyed && w.any && same_rect(w.r, at); }) ||
+           std::any_of(list_put_, list_put_ + list_put_n_, [&](const Rect& p) { return rect_covers(p, at); });
 }
 
 ArtCells* App::page_art(PageId id)
@@ -69798,11 +69859,9 @@ void App::page_rest(int64_t now)
         rest_bind(id, stack_.size(), page_key(id));
     list_table_seen();
     rows_tick(now);
-    if (list_late_ && !jump_rides() && (over_ != Over::None || !page_full_)) {
-        list_late_ = false;
-        TileCache::LandedList none;
-        list_landed(&none);
-    }
+    list_put_n_ = 0;
+    if (list_late_ && !jump_rides() && (over_ != Over::None || !page_full_))
+        list_lands(page && rest_owns(id));
     pic_ready(page);
     letter_tick(page, now);
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
@@ -69860,7 +69919,7 @@ void App::page_rest(int64_t now)
             move(u);
         else if (BtPage* b = rest_bt(id))
             move(b);
-        if (!jump_rides() && !list_late_)
+        if (!jump_rides())
             rest_art(id);
     } else if (rest_arrive_) {
         rest_art(rest_id_);
@@ -70104,7 +70163,7 @@ bool App::RestSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 int App::RestSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
     return id == kRestPage   ? app->rest_log_.bands(v0, v1, out, cap)
-           : id == kPageList ? app->list_log_.bands(v0, v1, out, cap)
+           : id == kPageList ? app->list_log_.bands(v0, v1, out, cap, app->backend_.gpu_on())
                              : -1;
 }
 
@@ -72860,6 +72919,9 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
             fonts_.set_budget(budget, press);
         }
     }
+    for (TileCache::WaitTile& w : waited)
+        if (!w.at.empty())
+            w.at = {w.at.x0, w.at.y0 - view, w.at.x1, w.at.y1 - view};
     if (!live)
         list_wait_note(Rect{cl.x0, cl.y0 - oy, cl.x1, cl.y1 - oy}, waited, tiles_.waits() - waits > waited.size());
     owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;

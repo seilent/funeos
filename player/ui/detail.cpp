@@ -786,7 +786,7 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     Rect art{x, top, x + side, top + side};
     const LibAlbum& a = snap_->album(album);
     CoverTile cover = CoverTile::Wait;
-    const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover);
+    const Image* img = tiles_.get_list(album, side, &panes_[0], now, rank, &cover, art);
     if (album != hidden && !twin_)
         art_cells_.push_back({art, side, album, {}, !img});
     if (album != hidden) {

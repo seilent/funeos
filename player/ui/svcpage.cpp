@@ -1086,7 +1086,7 @@ void SvcPage::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide
         int item = rows_[pivot_].item(row, i);
         const SvcRow* sr = item >= 0 ? feed().row((uint32_t)item) : nullptr;
         CoverTile cover = CoverTile::Wait;
-        const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover) : nullptr;
+        const Image* img = sr ? tiles_.service(id_, sr->art, tile, SvcArtPrio::Tile, &cover, t) : nullptr;
         if (sr && !twin_)
             art_cells_.push_back({t, tile, 0xFFFFFFFFu, sr->art, !img});
         PageInk ink(c, InkRole::Tile, kPgTile, tile_line(t));
@@ -1112,7 +1112,7 @@ void SvcPage::draw_album_row(Canvas& c, const SvcRow* r, int top, int row, int64
     int side = std_px(tok::tileL), x = px(tok::hubEdge);
     Rect art{x, top, x + side, top + side};
     CoverTile cover = CoverTile::Wait;
-    const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover) : nullptr;
+    const Image* img = r ? tiles_.service(id_, r->art, side, SvcArtPrio::Tile, &cover, art) : nullptr;
     if (r && !twin_)
         art_cells_.push_back({art, side, 0xFFFFFFFFu, r->art, !img});
     PageInk tile(c, InkRole::Tile, kPgTile, tile_line(art));

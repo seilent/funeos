@@ -151,7 +151,7 @@ public:
     void set_remote(RemoteArt f) { remote_ = std::move(f); }
     void set_phone(PhoneCover f) { phone_ = std::move(f); }
     const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
-                         CoverTile* cover = nullptr);
+                         CoverTile* cover = nullptr, Rect at = {});
     void set_library(std::shared_ptr<const Snapshot> s);
     const Snapshot* library() const { return snap_.get(); }
     size_t waiting() const { return pending_.size(); }
@@ -164,7 +164,8 @@ public:
     uint64_t tracks_lost() const { return tracks_lost_; }
     const Image* peek(uint32_t album, int px);
     uint32_t entry_gen(uint32_t album, int px);
-    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
+    const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr,
+                          Rect at = {});
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
     bool album_source(uint32_t album) { return source(album) != nullptr; }
     CoverTile service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen = nullptr);
@@ -222,6 +223,7 @@ public:
         uint32_t album = 0;
         int px = 0;
         bool svc = false;
+        Rect at;
         bool same(const WaitTile& o) const
         {
             return svc == o.svc && (svc ? key == o.key : album == o.album && px == o.px);

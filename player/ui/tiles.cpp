@@ -285,7 +285,8 @@ uint32_t TileCache::entry_gen(uint32_t album, int px)
     return it != map_.end() && it->second.ok ? it->second.gen : 0;
 }
 
-const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover)
+const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover,
+                                 Rect at)
 {
 #ifndef FD_ALSA
     if (list_ranks_)
@@ -297,7 +298,7 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
             *cover = t;
         waits_ += t == CoverTile::Wait;
         if (t == CoverTile::Wait && wait_sink_)
-            wait_sink_->push_back({0, album, px, false});
+            wait_sink_->push_back({0, album, px, false, at});
         return peek(album, px);
     }
     if (cover)
@@ -700,7 +701,8 @@ bool TileCache::svc_ready(const std::string& id, const std::string& ref, int px,
     return true;
 }
 
-const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, CoverTile* cover)
+const Image* TileCache::service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
+                                CoverTile* cover, Rect at)
 {
     if (mute_) {
         SvcArtState st = SvcArtState::Missed;
@@ -712,7 +714,7 @@ const Image* TileCache::service(const std::string& id, const std::string& ref, i
             *cover = t;
         waits_ += t == CoverTile::Wait;
         if (t == CoverTile::Wait && st == SvcArtState::Ready && wait_sink_)
-            wait_sink_->push_back({k, 0, px, true});
+            wait_sink_->push_back({k, 0, px, true, at});
         return img;
     }
     ArtSource s;

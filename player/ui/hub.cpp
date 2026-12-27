@@ -1138,8 +1138,9 @@ void Hub::draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_foc
             continue;
         }
         CoverTile cover = CoverTile::Wait;
-        const Image* img =
-            grid_art(cell, rank >= 0) ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover) : nullptr;
+        const Image* img = grid_art(cell, rank >= 0)
+                               ? tiles_.get_list(cell.album, tile, &pane, now, rank + i, &cover, t)
+                               : nullptr;
         if (rank >= 0 && cell.album != hidden && grid_art(cell, true) && !twin_)
             art_cells_.push_back({t, tile, cell.album, {}, !img});
         if (rank >= 0 && cell.album != hidden) {
@@ -1318,7 +1319,8 @@ void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& ra
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     ListView& pane = panes_[pivot_];
     each_row_thumb(r, [&](uint32_t album, int x, int side) {
-        const Image* img = tiles_.get_list(album, side, &pane, now, rank++);
+        const Image* img =
+            tiles_.get_list(album, side, &pane, now, rank++, nullptr, Rect{x, y, x + side, y + side});
         if (album != hidden_ && !twin_)
             art_cells_.push_back({Rect{x, y, x + side, y + side}, side, album, {}, !img});
         if (img && album != hidden_) {

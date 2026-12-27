@@ -2441,25 +2441,16 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
         b.span(dst.row(y) + q.x0, page.row(y) + q.x0, n);
 }
 
-struct Scrim5 {
-    uint32_t ia, kc, lw = 0, lr = 0;
+template <class K> struct KeptPair {
+    static constexpr uint32_t kLow = Lanes<uint16_t>::kMask, kHigh = 0x07C0F83Fu;
+    uint32_t lw = 0, lr = 0;
+    int plain = 0;
 
-    Scrim5(uint16_t v, int a5) : ia(32u - (uint32_t)a5), kc(spread565(v) * (uint32_t)a5 + Lanes<uint16_t>::kRound)
-    {
-        lr = pair(0);
-    }
-    uint32_t pair(uint32_t w) const
-    {
-        constexpr uint32_t km = Lanes<uint16_t>::kMask;
-        uint32_t x = ((w & km) * ia + kc) >> 5 & km, y = ((rot16(w) & km) * ia + kc) >> 5 & km;
-        return x | rot16(y);
-    }
-    uint16_t one(uint16_t p) const { return fold565((spread565(p) * ia + kc) >> 5); }
     [[gnu::noinline]] void span(uint16_t* d, const uint16_t* s, int n)
     {
         if (n <= 0)
             return;
-        Scrim5 k = *this;
+        K k = static_cast<const K&>(*this);
         int i = 0;
         if (((uintptr_t)d ^ (uintptr_t)s) & 2) {
             for (; i < n; i++)
@@ -2468,10 +2459,21 @@ struct Scrim5 {
         }
         if ((uintptr_t)d & 2)
             d[i++] = k.one(s[0]);
+        if (plain) {
+            plain--;
+            for (; i + 3 < n; i += 4) {
+                __builtin_prefetch(s + i + 16);
+                uint32_t a = k.pair(*(const PixPair*)(s + i)), b = k.pair(*(const PixPair*)(s + i + 2));
+                *(PixPair*)(d + i) = a;
+                *(PixPair*)(d + i + 2) = b;
+            }
+        }
+        int fresh = 0;
         auto word = [&](int j, uint32_t w) {
             if (w != k.lw) {
                 k.lw = w;
                 k.lr = k.pair(w);
+                fresh++;
             }
             *(PixPair*)(d + j) = k.lr;
         };
@@ -2487,13 +2489,56 @@ struct Scrim5 {
             d[i] = k.one(s[i]);
         lw = k.lw;
         lr = k.lr;
+        if (fresh * 4 > n)
+            plain = 7;
     }
 };
 
-[[gnu::noinline]] void scrim_five(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& dst, Rect q, uint16_t v,
-                                  int k)
+struct Scrim5 : KeptPair<Scrim5> {
+    uint32_t ia, kc, kh;
+
+    Scrim5(uint16_t v, int a5)
+        : ia(32u - (uint32_t)a5), kc(spread565(v) * (uint32_t)a5 + Lanes<uint16_t>::kRound),
+          kh((((uint32_t)v | (uint32_t)v << 16) >> 5 & kHigh) * (uint32_t)a5 + 0x04008010u)
+    {
+        lr = pair(0);
+    }
+    uint32_t pair(uint32_t w) const
+    {
+        return (((w & kLow) * ia + kc) >> 5 & kLow) | (((w >> 5 & kHigh) * ia + kh) & ~kLow);
+    }
+    uint16_t one(uint16_t p) const { return fold565((spread565(p) * ia + kc) >> 5); }
+};
+
+struct Dim5 : KeptPair<Dim5> {
+    uint32_t m, kl, kh, ml, mh;
+    int s = 8;
+
+    explicit Dim5(int a)
+    {
+        int ia = 256 - a, k = 0;
+        while (k = (ia + (1 << (8 - s) >> 1)) >> (8 - s), 31 * k + (1 << (s - 1)) >= 1024)
+            s--;
+        int over = (k << (8 - s)) - ia;
+        auto round = [&](int top) { return (uint32_t)std::max(0, (1 << (s - 1)) - ((top * over * 7 >> 4) >> (8 - s))); };
+        uint32_t rb = round(31), g = round(63), five = (1u << (10 - s)) - 1, six = (1u << (11 - s)) - 1;
+        m = (uint32_t)k;
+        kl = rb | rb << 11 | g << 21;
+        kh = g | rb << 11 | rb << 22;
+        ml = five | five << 11 | six << 21;
+        mh = six << 5 | five << 16 | five << 27;
+        lr = pair(0);
+    }
+    uint32_t pair(uint32_t w) const
+    {
+        return (((w & kLow) * m + kl) >> s & ml) | (((w >> 5 & kHigh) * m + kh) >> (s - 5) & mh);
+    }
+    uint16_t one(uint16_t p) const { return (uint16_t)pair(p); }
+};
+
+template <class K>
+[[gnu::noinline]] void scrim_kept(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& dst, Rect q, K b)
 {
-    Scrim5 b(v, k);
     int n = q.x1 - q.x0;
     for (int y = q.y0; y < q.y1; y++)
         b.span(dst.row(y) + q.x0, page.row(y) + q.x0, n);
@@ -2538,8 +2583,10 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
     int n = q.x1 - q.x0;
     if constexpr (std::is_same_v<F, R565>) {
         if (a > 0 && a < 256) {
-            if (five || motion)
-                scrim_five(page, dst, q, v, alpha5(a));
+            if (five && !v && a >= 128)
+                scrim_kept(page, dst, q, Dim5(a));
+            else if (motion || (five && v))
+                scrim_kept(page, dst, q, Scrim5(v, alpha5(a)));
             else
                 scrim_lanes(page, dst, q, v, a);
             return;

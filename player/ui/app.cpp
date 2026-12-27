@@ -16069,6 +16069,8 @@ bool App::vol_frame(Frame& f, int64_t now, bool track, int64_t at)
         o->src = np_.status_box();
         o->a = np_.status_alpha();
     }
+    if (board::kGround5 && phase_ == Phase::Np && !off_ && !move_.live() && !style_on() && np_.backdrop_runs(now))
+        f.flags |= kFrameFive;
     return drew;
 }
 

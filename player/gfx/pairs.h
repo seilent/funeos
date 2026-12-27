@@ -23,11 +23,11 @@ template <class Fn> inline void pair_span(uint16_t* d, int from, int to, Fn f)
 
 inline uint32_t lerp565_pair(uint32_t dw, uint32_t sw, uint32_t a5)
 {
-    constexpr uint32_t m = 0x07E0F81Fu;
-    uint32_t dx = dw & m, dy = (dw >> 16 | dw << 16) & m, sx = sw & m, sy = (sw >> 16 | sw << 16) & m;
+    constexpr uint32_t m = 0x07E0F81Fu, h = 0x07C0F83Fu;
+    uint32_t dx = dw & m, sx = sw & m;
     uint32_t x = (dx + (((sx - dx) * a5 + 0x02008010u) >> 5)) & m;
-    uint32_t y = (dy + (((sy - dy) * a5 + 0x02008010u) >> 5)) & m;
-    return x | (y >> 16 | y << 16);
+    uint32_t y = ((dw & ~m) + ((sw >> 5 & h) - (dw >> 5 & h)) * a5 + 0x04008010u) & ~m;
+    return x | y;
 }
 
 inline void lerp565_span(uint16_t* d, const uint16_t* u, const uint16_t* o, int x, int x1, int a5)

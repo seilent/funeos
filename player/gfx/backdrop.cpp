@@ -1,6 +1,7 @@
 #include "backdrop.h"
 
 #include <algorithm>
+#include <type_traits>
 
 #include "../core/prof.h"
 #include "pairs.h"
@@ -33,18 +34,6 @@ struct Lerp565 {
         uint32_t g = (((s >> 5 & 0x003F003Fu) + xg) * a + kg) >> 8 & 0x00FF00FFu;
         uint32_t r = (((s >> 11 & 0x001F001Fu) + xr) * a + kb) >> 8 & 0x00FF00FFu;
         return b + (g << 5) + (r << 11) - nd;
-    }
-    void pair2(uint32_t d0, uint32_t s0, uint32_t d1, uint32_t s1, uint32_t& r0, uint32_t& r1) const
-    {
-        uint32_t n0 = ~d0, n1 = ~d1;
-        uint32_t b0 = (((s0 & 0x001F001Fu) + (n0 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
-        uint32_t b1 = (((s1 & 0x001F001Fu) + (n1 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
-        uint32_t g0 = (((s0 >> 5 & 0x003F003Fu) + (n0 >> 5 & 0x003F003Fu)) * a + kg) >> 8 & 0x00FF00FFu;
-        uint32_t g1 = (((s1 >> 5 & 0x003F003Fu) + (n1 >> 5 & 0x003F003Fu)) * a + kg) >> 8 & 0x00FF00FFu;
-        uint32_t x0 = (((s0 >> 11 & 0x001F001Fu) + (n0 >> 11 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
-        uint32_t x1 = (((s1 >> 11 & 0x001F001Fu) + (n1 >> 11 & 0x001F001Fu)) * a + kb) >> 8 & 0x00FF00FFu;
-        r0 = b0 + (g0 << 5) + (x0 << 11) - n0;
-        r1 = b1 + (g1 << 5) + (x1 << 11) - n1;
     }
     void pair2(uint32_t d0, uint32_t s0, uint32_t d1, uint32_t s1, const Blend565& dim, uint32_t& r0,
                uint32_t& r1) const
@@ -133,7 +122,7 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
     };
     uint32_t lc = 0, l1 = 0, l2 = 0, lw = word(0, 0, 0);
     int pairs = (n - i) / 2;
-    if constexpr (C && N == 1) {
+    if constexpr (C && N == 1 && K) {
         volatile PixPair* dq = (volatile PixPair*)(d + i);
         const PixPair* cq = (const PixPair*)(c + i);
         const PixPair* sq = (const PixPair*)(s0 + i);
@@ -141,10 +130,7 @@ void mix_line(uint16_t* d, const uint16_t* c, const uint16_t* s0, const uint16_t
             uint32_t ca = cq[0], sa = sq[0], cb = cq[1], sb = sq[1], ra, rb;
             bool na = ca != lc || sa != l1, nb = cb != ca || sb != sa;
             if (na && nb) {
-                if constexpr (K)
-                    lr0.pair2(ca, sa, cb, sb, dim, ra, rb);
-                else
-                    lr0.pair2(ca, sa, cb, sb, ra, rb);
+                lr0.pair2(ca, sa, cb, sb, dim, ra, rb);
             } else {
                 ra = na ? word(ca, sa, 0) : lw;
                 rb = nb ? word(cb, sb, 0) : ra;
@@ -268,6 +254,26 @@ template <class F, class L> Steps<F, L> steps_of(const BackdropProgramT<F, L>& p
     return st;
 }
 
+int step5(int a, int x, int y)
+{
+    constexpr int kRise[8] = {0, 4, 2, 6, 1, 5, 3, 7};
+    return (a + kRise[(y ^ (x & 2 ? 5 : 0)) & 7]) >> 3;
+}
+
+void cross_line(uint16_t* d, const uint16_t* u, const uint16_t* o, int n, int a5, int b5)
+{
+    int i = 0;
+    if (!(((uintptr_t)d | (uintptr_t)u | (uintptr_t)o) & 3))
+        for (; i + 3 < n; i += 4) {
+            const PixPair *up = (const PixPair*)(u + i), *op = (const PixPair*)(o + i);
+            PixPair* dp = (PixPair*)(d + i);
+            uint32_t a = lerp565_pair(up[0], op[0], (uint32_t)a5), b = lerp565_pair(up[1], op[1], (uint32_t)b5);
+            dp[0] = a;
+            dp[1] = b;
+        }
+    lerp565_span(d, u, o, i, n, a5);
+}
+
 template <bool C, int N, bool K, class F, class L>
 void mix_rect(const CanvasT<F, L>& dst, Rect q, const Steps<F, L>& st)
 {
@@ -277,7 +283,11 @@ void mix_rect(const CanvasT<F, L>& dst, Rect q, const Steps<F, L>& st)
     int n = q.x1 - q.x0;
     for (int y = q.y0; y < q.y1; y++) {
         auto at = [&](const SurfaceT<F, L>& s) -> const T* { return s.px ? s.row(y) + q.x0 : nullptr; };
-        mix_line<C, N, K>(d.row(y) + q.x0, at(st.base), at(st.s[0]), at(st.s[1]), st.mix, n);
+        if constexpr (std::is_same_v<F, R565> && C && N == 1 && !K)
+            cross_line(d.row(y) + q.x0, at(st.base), at(st.s[0]), n, step5(st.mix.a[0], q.x0, y),
+                       step5(st.mix.a[0], q.x0 + 2, y));
+        else
+            mix_line<C, N, K>(d.row(y) + q.x0, at(st.base), at(st.s[0]), at(st.s[1]), st.mix, n);
         if (mask)
             std::fill_n(mask + d.index(q.x0, y), n, (uint8_t)255);
     }

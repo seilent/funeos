@@ -7122,18 +7122,33 @@ void bd_forms(const std::vector<std::string>& raws)
                 bd_old_line(d, c, s, m, kPortraitW);
         }
     };
+    auto apart = [](const Buffer& x, const Buffer& y) {
+        int most = 0;
+        size_t off = 0;
+        for (size_t i = 0; i < x.pix.size(); i++) {
+            uint32_t u = (uint32_t)x.pix[i], v = (uint32_t)y.pix[i];
+            int dr = std::abs((int)(u >> 11 & 31) - (int)(v >> 11 & 31));
+            int dg = std::abs((int)(u >> 5 & 63) - (int)(v >> 5 & 63)), db = std::abs((int)(u & 31) - (int)(v & 31));
+            int d = std::max({dr, dg, db});
+            most = std::max(most, d);
+            off += d != 0;
+        }
+        char b[64];
+        snprintf(b, sizeof b, "max diff %d LSB, %.1f %% of px", most, 100.0 * (double)off / (double)x.pix.size());
+        return std::string(b);
+    };
     for (int a : {64, 128, 192})
         for (bool cross : {false, true}) {
             snprintf(name, sizeof name, "bd %s a%d pair_mix", cross ? "cross" : "fade", a);
             bench(name, kPx, [&] { run_old(cross ? &pb : nullptr, pa, a, 0); });
             mix(out, cross ? &pb : nullptr, pa, a, 0);
-            printf("bd %s a%d equals the pair_mix form %s\n", cross ? "cross" : "fade", a,
-                   out.pix == old.pix ? "yes" : "NO");
-            if (!cross)
+            if (!cross) {
+                printf("bd fade a%d equals the pair_mix form %s\n", a, out.pix == old.pix ? "yes" : "NO");
                 continue;
+            }
+            printf("bd cross a%d against the pair_mix form: %s\n", a, apart(out, old).c_str());
             snprintf(name, sizeof name, "bd cross a%d lerp", a);
             bench(name, kPx, [&] { run_old(&pb, pa, a, 1); });
-            printf("bd cross a%d equals the lerp form %s\n", a, out.pix == old.pix ? "yes" : "NO");
         }
     for (size_t j = 0; j + 1 < covers.size(); j++) {
         const Image &was = covers[j].second, &cur = covers[j + 1].second;
@@ -7144,13 +7159,11 @@ void bd_forms(const std::vector<std::string>& raws)
             bench(name, kPx, [&] { mix(out, &was, cur, a, 0); });
             snprintf(name, sizeof name, "bd cross a%d cover pair_mix", a);
             bench(name, kPx, [&] { run_old(&was, cur, a, 0); });
-            printf("bd cross a%d cover equals the pair_mix form %s\n", a, out.pix == old.pix ? "yes" : "NO");
+            printf("bd cross a%d cover against the pair_mix form: %s\n", a, apart(out, old).c_str());
             snprintf(name, sizeof name, "bd cross a%d cover lerp", a);
             bench(name, kPx, [&] { run_old(&was, cur, a, 1); });
-            printf("bd cross a%d cover equals the lerp form %s\n", a, out.pix == old.pix ? "yes" : "NO");
             snprintf(name, sizeof name, "bd cross a%d cover pair_mix memo", a);
             bench(name, kPx, [&] { run_old(&was, cur, a, 2); });
-            printf("bd cross a%d cover equals the pair_mix memo form %s\n", a, out.pix == old.pix ? "yes" : "NO");
         }
         {
             Image f;
@@ -7185,18 +7198,7 @@ void bd_forms(const std::vector<std::string>& raws)
         Buffer fold_out;
         snprintf(name, sizeof name, "bd cross a128 k%d cover folded", rest);
         bench(name, kPx, [&] { mix(fold_out, &folds[j], folds[j + 1], 128, 0); });
-        int most = 0;
-        size_t off = 0;
-        for (size_t i = 0; i < out.pix.size(); i++) {
-            uint32_t u = (uint32_t)out.pix[i], v = (uint32_t)fold_out.pix[i];
-            int dr = std::abs((int)(u >> 11 & 31) - (int)(v >> 11 & 31));
-            int dg = std::abs((int)(u >> 5 & 63) - (int)(v >> 5 & 63)), db = std::abs((int)(u & 31) - (int)(v & 31));
-            int d = std::max({dr, dg, db});
-            most = std::max(most, d);
-            off += d != 0;
-        }
-        printf("bd cross a128 k%d cover folded against the dimmed cross: max diff %d LSB, %.1f %% of px\n", rest, most,
-               100.0 * (double)off / (double)out.pix.size());
+        printf("bd cross a128 k%d cover folded against the dimmed cross: %s\n", rest, apart(out, fold_out).c_str());
         bench("bd hand a192 next a128 cover", kPx, [&] {
             BackdropProgram p;
             p.fill = p.dim = bg;

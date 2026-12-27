@@ -58,14 +58,16 @@ UptCheck init_check_upt(const std::string& path, const std::atomic<bool>* cancel
         *stamp = {(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino};
     UptHeader head;
     uint8_t sha[32];
-    UptError r = upt_scan(fd, (uint64_t)st.st_size, head, sha, cancel);
+    std::string inside;
+    uint64_t body = sig::fw_body(fd, (uint64_t)st.st_size, inside);
+    UptError r = upt_scan(fd, body, head, sha, cancel);
     close(fd);
     if (r != UptError::Ok)
         return r == UptError::Cancelled ? UptCheck::Cancelled : UptCheck::Bad;
     if (!info)
         return UptCheck::Ok;
     UptSig s;
-    if (upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s) != UptError::Ok)
+    if (upt_sig(path + ".sig", inside, sha, body, head.seq, floor, s) != UptError::Ok)
         return UptCheck::Bad;
     info->sign = s.sign;
     info->version = s.version;

@@ -466,13 +466,12 @@ int check_pack(int in, const std::string& file, Pack& k, bool older)
     if (!read_at(in, head.data(), head.size(), 0))
         return fail(kFile, err("read " + file));
     size_t at = 0;
+    FwForm form = FwForm::None;
+    std::string sig = file + ".sig";
+    FwCheck c = fw_read(in, k.size, sig.c_str(), fd::board::kName, k.st, k.size, form);
     fd::UptFault f = fd::upt_parse(head.data(), k.size, kPack, fd::crc32(head.data(), fd::kUptCrcAt), k.head, at);
     if (f != fd::UptFault::Ok)
         return fail(kFile, file + ": container " + kFaults[(size_t)f] + " at entry " + std::to_string(at));
-    uint64_t body = 0;
-    FwForm form = FwForm::None;
-    std::string sig = file + ".sig";
-    FwCheck c = fw_read(in, k.size, sig.c_str(), fd::board::kName, k.st, body, form, false);
     if (c != FwCheck::Ok)
         return fail(kStatement, form == FwForm::None ? sig + " not read" : std::string("statement ") + fw_reason(c));
     Sha256 whole;

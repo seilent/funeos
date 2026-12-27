@@ -81,6 +81,7 @@ constexpr bool fw_board(std::string_view signed_for, std::string_view board)
 }
 
 bool parse_fw(const uint8_t* p, size_t n, FwStatement& st);
+size_t fw_tail(const uint8_t* end, size_t n, std::string& inside);
 FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
 FwCheck verify_fw(const FwStatement& st);
 FwCheck check_seq(const FwStatement& st, uint32_t floor);
@@ -89,7 +90,8 @@ std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t s
                        FwStatement& st);
 FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, FwStatement& st, uint64_t& image_size,
                 FwForm& form, bool trailer = true);
-bool fw_sidecar(const char* path, FwStatement& st);
+uint64_t fw_body(int fd, uint64_t size, std::string& inside);
+bool fw_statement(const std::string& image, FwStatement& st);
 
 struct SvcStatement {
     uint8_t id[kIdLen] = {};

@@ -159,17 +159,21 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
     return UptError::Ok;
 }
 
-UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size, uint64_t head_seq, uint32_t floor,
-                 UptSig& out)
+UptError upt_sig(const std::string& sig_path, const std::string& inside, const uint8_t* sha, uint64_t size,
+                 uint64_t head_seq, uint32_t floor, UptSig& out)
 {
     out = UptSig{};
-    int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (sfd < 0)
-        return UptError::Ok;
-    struct stat st;
-    std::vector<uint8_t> b(sig::kFwStatementMax + 1);
-    ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
-    close(sfd);
+    std::vector<uint8_t> b(inside.begin(), inside.end());
+    ssize_t n = (ssize_t)b.size();
+    if (inside.empty()) {
+        int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (sfd < 0)
+            return UptError::Ok;
+        struct stat st;
+        b.resize(sig::kFwStatementMax + 1);
+        n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
+        close(sfd);
+    }
     sig::FwStatement s;
     out.why = n > 0 ? sig::fw_problem(b.data(), (size_t)n, board::kName, size, sha, s) : "statement unreadable";
     if (!out.why.empty())
@@ -267,7 +271,9 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         *stamp = {(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino};
     UptHeader head;
     uint8_t sha[32];
-    UptError r = upt_scan(fd, (uint64_t)st.st_size, head, sha, cancel);
+    std::string inside;
+    uint64_t body = sig::fw_body(fd, (uint64_t)st.st_size, inside);
+    UptError r = upt_scan(fd, body, head, sha, cancel);
     close(fd);
     if (r != UptError::Ok)
         return r == UptError::Cancelled ? UptCheck::Cancelled : UptCheck::Bad;
@@ -283,7 +289,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     }
     info->version.clear();
     UptSig s;
-    UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
+    UptError e = upt_sig(path + ".sig", inside, sha, body, head.seq, floor, s);
     std::string why;
     SlotMatch m = SlotMatch::Other;
     if constexpr (board::card_stage(board::kUpdateKind)) {
@@ -375,7 +381,7 @@ void keep_step(uint64_t done, uint64_t all)
         kept.store(done < all ? (int)(done * 100 / all) : 99);
 }
 
-bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io)
+bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io, uint64_t left = UINT64_MAX)
 {
     int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (in < 0)
@@ -388,7 +394,7 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
     std::vector<uint8_t> buf(kChunk);
     uint64_t done = 0, all = 0;
     if constexpr (kNw) {
-        all = file_size(from);
+        all = std::min(file_size(from), left);
         keep_step(done, all);
     }
     while (ok) {
@@ -396,13 +402,14 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
             ok = false;
             break;
         }
-        ssize_t n = read(in, buf.data(), buf.size());
+        ssize_t n = read(in, buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) {
             ok = n == 0;
             break;
         }
+        left -= (uint64_t)n;
         ok = write(out, buf.data(), (size_t)n) == n;
         if constexpr (kNw)
             keep_step(done += (uint64_t)n, all);
@@ -441,7 +448,14 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     } else if (!mkdirs(dir, dir_mode(board::kDataMode))) {
         return "no update dir";
     }
-    uint64_t need = file_size(path) + file_size(path + ".sig");
+    std::string inside;
+    uint64_t body = file_size(path);
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    if (fd >= 0) {
+        body = sig::fw_body(fd, body, inside);
+        close(fd);
+    }
+    uint64_t need = body + (inside.empty() ? file_size(path + ".sig") : inside.size());
     if (need == 0)
         return "no file";
     if (kStage && to != path) {
@@ -455,7 +469,9 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     uint64_t have = avail + file_size(to) + file_size(to + ".sig");
     if (need + (kStage ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
         return "no room";
-    if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
+    if (!copy_part(path, to, io, body) ||
+        !(inside.empty() ? copy_part(path + ".sig", to + ".sig", io)
+                         : write_atomic(to + ".sig", inside.data(), inside.size(), "", board::kDataMode)))
         return io.cancel && io.cancel->load() ? "cancelled" : "copy failed";
     int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     bool ok = d >= 0 && io.sync(d) == 0;

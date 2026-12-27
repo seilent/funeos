@@ -777,7 +777,7 @@ void Rescue::refresh()
     view_.upt_older.clear();
     sig::FwStatement s;
     if (board::kUpdateKind == board::UpdateKind::InitUpt && view_.image &&
-        sig::fw_sidecar((env_.card + "/" + view_.upt + ".sig").c_str(), s) && s.seq < sig::running_seq() &&
+        sig::fw_statement(env_.card + "/" + view_.upt, s) && s.seq < sig::running_seq() &&
         fw_name_ok(s.version))
         view_.upt_older = s.version;
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));

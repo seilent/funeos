@@ -732,6 +732,19 @@ std::string pl_trailer(const std::string& statement)
     return t + std::string(kPlEnd, kMagicLen);
 }
 
+size_t fw_tail(const uint8_t* end, size_t n, std::string& inside)
+{
+    inside.clear();
+    if (n < kFwTrailerTail || memcmp(end + n - kMagicLen, kFwEnd, kMagicLen) != 0)
+        return 0;
+    uint32_t len = 0;
+    Reader r{end + n - kFwTrailerTail, 4};
+    if (!r.le(len) || len == 0 || len > kFwStatementMax || len > n - kFwTrailerTail)
+        return 0;
+    inside.assign((const char*)end + n - kFwTrailerTail - len, len);
+    return kFwTrailerTail + len;
+}
+
 #ifndef _WIN32
 
 namespace {
@@ -816,10 +829,27 @@ FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, F
     return checked(st, board, size);
 }
 
-bool fw_sidecar(const char* path, FwStatement& st)
+uint64_t fw_body(int fd, uint64_t size, std::string& inside)
 {
+    uint8_t tail[kFwStatementMax + kFwTrailerTail];
+    size_t n = (size_t)std::min<uint64_t>(size, sizeof tail);
+    inside.clear();
+    return read_tail(fd, size - n, tail, n) ? size - fw_tail(tail, n, inside) : size;
+}
+
+bool fw_statement(const std::string& image, FwStatement& st)
+{
+    std::string inside;
+    int fd = open(image.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    struct stat fs;
+    if (fd >= 0 && fstat(fd, &fs) == 0 && S_ISREG(fs.st_mode))
+        fw_body(fd, (uint64_t)fs.st_size, inside);
+    if (fd >= 0)
+        close(fd);
+    if (!inside.empty())
+        return parse_fw((const uint8_t*)inside.data(), inside.size(), st);
     uint8_t buf[kFwStatementMax + 1];
-    ssize_t got = read_sidecar(path, buf, sizeof buf);
+    ssize_t got = read_sidecar((image + ".sig").c_str(), buf, sizeof buf);
     return got >= 0 && parse_fw(buf, (size_t)got, st);
 }
 

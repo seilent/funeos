@@ -1242,8 +1242,8 @@ bool image_row(const std::string& path, const char* board, FwImage& m)
     sig::FwStatement s;
     uint64_t body = 0;
     sig::FwForm form;
-    if (sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form,
-                     board::kUpdateKind == board::UpdateKind::Ap80Iso) == sig::FwCheck::Ok) {
+    if (sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form) ==
+        sig::FwCheck::Ok) {
         m.cls = FwClass::Signed;
         m.version = s.version;
         m.seq = s.seq;

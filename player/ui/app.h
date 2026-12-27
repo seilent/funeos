@@ -3012,6 +3012,7 @@ private:
     QpKeys qp_keys() const;
     const QpLists& qp_lists(bool link = false, bool full = false);
     bool pin_room(Kind k, uint64_t key);
+    bool card_sure() const;
     bool pin_sure(const Pin& p, bool card) const;
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
@@ -6561,7 +6562,7 @@ private:
     bool eq_gone_ = false;
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0, play_owed_ = 0;
     uint32_t log_mounts_ = 0, log_gen_ = 0, log_ready_mounts_ = 0;
-    bool lib_ready_ = false, lib_scanned_ = false;
+    bool lib_ready_ = false;
     CardView pending_card_;
     std::string card_dir_, status_, lib_card_;
     bool gone_pop_ = false, unfinished_ = false;

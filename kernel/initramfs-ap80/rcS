@@ -59,7 +59,7 @@ while [ "$n" -lt 10 ] && [ ! -b /dev/mmcblk0 ]; do
     sleep 1
     n=$((n + 1))
 done
-for b in /dev/mmcblk0p1 /dev/mmcblk0; do
+for b in /dev/mmcblk0p[1-9]* /dev/mmcblk0; do
     [ -b "$b" ] || continue
     mount -t exfat -o ro "$b" /mnt/sd 2> /dev/null || mount -t vfat -o ro "$b" /mnt/sd 2> /dev/null
     grep -q ' /mnt/sd ' /proc/mounts && break

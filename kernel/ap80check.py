@@ -121,6 +121,7 @@ def config(path, level):
         "CONFIG_USB_CONFIGFS_NCM": "y", "CONFIG_SND_USB_AUDIO": "y", "CONFIG_RFKILL": "y", "CONFIG_BT_BREDR": "y",
         "CONFIG_BT_RFCOMM": "y", "CONFIG_BT_HCIUART_H4": "y", "CONFIG_BT_AP80_POWER": "y",
         "CONFIG_SERIAL_INGENIC_LARGE_BAUDRATE": "y", "CONFIG_INPUT_UINPUT": "y",
+        "CONFIG_PSTORE_CONSOLE": "y", "CONFIG_PSTORE_PMSG": "y", "CONFIG_PSTORE_RAM": "y", "CONFIG_LOCKUP_DETECTOR": "y",
     }
     for k, v in need.items():
         if c.get(k) != v:
@@ -213,6 +214,10 @@ def dtb(path):
             fail("%s is not %s or is disabled" % (n, want))
     if len(re.findall(r"\n\t*pmic@", s)) != 1 or len(re.findall(r"\breg = <0x34>;", s)) != 1:
         fail("want one node at 0x34, the power chip")
+    if cells("memory", "reg") != [0, 0x4000000] or cells("ramoops@13f0000", "reg") != [0x13f0000, 0x10000]:
+        fail("want 64 MB of memory and the crash records in the 64 KiB at 0x13f0000")
+    if 'compatible = "ramoops";' not in node("ramoops@13f0000") or "unbuffered;" not in node("ramoops@13f0000"):
+        fail("ramoops@13f0000 is not an unbuffered ramoops node")
     if "clocks = " not in node("tcu@0x10002000"):
         fail("tcu node has no clocks")
     if 'compatible = "ingenic,watchdog";' not in node("watchdog@0x10002000"):
@@ -263,7 +268,7 @@ def main():
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
     print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
-          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare")
+          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare, crash records at 0x13f0000")
 
 
 main()

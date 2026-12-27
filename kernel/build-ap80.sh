@@ -15,6 +15,8 @@ patches=(
     0013-mm-set-no-page-block-aside-when-one-is-most-of-a-zone.patch
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
+    0019-pstore-ram-device-tree-binding.patch
+    0021-MIPS-mark-memblock-reserved-pages-PageReserved.patch
     0022-usb-dwc2-IN-NAK-interrupt-only-while-isoc-IN-waits.patch
     0023-usb-dwc2-new-quirk-ep-out-aligned-size.patch
     0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch
@@ -141,7 +143,7 @@ patches=(
     ap80-es9218.patch
 )
 frags=(base ${dev:+"$dev"})
-level=m2
+level=m8
 [[ $dev != initramfs ]] || level=m1
 guard='^CONFIG_[A-Z0-9_]*(MTD|NAND|SFC|UBI|UBIFS|CMDLINE|WATCHDOG|WDT|RTC|EFUSE|AP80|PANIC)[A-Z0-9_]*='
 

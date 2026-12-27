@@ -1,7 +1,9 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
+board=$(cat "$r/etc/funeos/board" 2> /dev/null)
 f=$r/usr/data/funeos
+[ "$board" != ap80 ] || f=$r/data/funeos
 kc=$f/kcrash
 ks=$r/tmp/funeos/funeos-kernel-state
 s=$r/tmp/funeos/funeos-pstore-state
@@ -47,6 +49,10 @@ put() {
 }
 
 data_ok() {
+    if [ "$board" = ap80 ]; then
+        grep -q ' /data ubifs rw' "$r/proc/mounts" && [ -d "$f" ]
+        return
+    fi
     grep -qx -e 'data mounted' -e 'data late' "$ks" 2> /dev/null && [ -d "$f" ]
 }
 
@@ -71,7 +77,22 @@ has() {
 
 classify() {
     reset=
-    if bit $rsr_wdt; then
+    if [ "$board" = ap80 ]; then
+        kind=unknown
+        if bit $rsr_wdt; then
+            if has 'pmsg-ramoops-*' ' rcK: down$'; then
+                kind=reboot
+            elif has 'pmsg-ramoops-*' ' funeos\.sh\[[0-9]*]: dreboot$'; then
+                kind=dreboot
+            elif has 'console-ramoops-*' .; then
+                kind=wdt
+            elif [ $pst = mounted ]; then
+                kind=recovery
+            fi
+        elif bit $rsr_por; then
+            kind=poweron
+        fi
+    elif bit $rsr_wdt; then
         case "$cpspr" in
             0x00003535) kind=reboot ;;
             0x00001a1a) kind=recovery ;;
@@ -164,7 +185,7 @@ arm() {
     else
         armed="yes, no backend"
     fi
-    wd=waiting
+    [ "$board" = ap80 ] || wd=waiting
 }
 
 waiting() {
@@ -209,7 +230,7 @@ start() {
     [ ! -e "$r/dev/pmsg0" ] || be=yes
     rsr=$(reg $rsr_a)
     cpspr=$(reg $cpspr_a)
-    if [ "$cpspr" != none ]; then
+    if [ "$board" != ap80 ] && [ "$cpspr" != none ]; then
         devmem $cpsppr_a 32 0x5a5a && devmem $cpspr_a 32 0 && devmem $cpsppr_a 32 0
     fi > /dev/null 2>&1
     if mount -t pstore -o kmsg_bytes=16384 pstore "$ps" > /dev/null 2>&1; then
@@ -261,7 +282,7 @@ waiter() {
         [ $n -le 600 ] || break
         sleep 1
     done
-    [ "$(reg $rsr_a)" = none ] || devmem $rsr_a 32 0 > /dev/null 2>&1
+    [ "$board" = ap80 ] || [ "$(reg $rsr_a)" = none ] || devmem $rsr_a 32 0 > /dev/null 2>&1
     if grep -q '^wdt waiting$' "$s" 2> /dev/null; then
         sleep $window
         petter
@@ -282,6 +303,7 @@ waiter() {
 }
 
 stop() {
+    [ "$board" != ap80 ] || return 0
     sed -i 's/^wdt waiting$/wdt stopped/' "$s" 2> /dev/null
     p=$(cat "$pid" 2> /dev/null)
     ! is_wdt "$p" || kill -TERM "$p"

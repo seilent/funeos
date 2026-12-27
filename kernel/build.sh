@@ -43,26 +43,37 @@ tree_hash() {
 }
 
 source_assets() {
-    local dst=$1 k=$out/sdk/kernel/kernel-4.4.94 dts=arch/mips/boot/dts/ingenic/x1600_halley6_module_base.dts
-    local t=(tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner)
-    [[ -f $out/sdk/.ok && -d $k && -f $out/tree/$dts ]] || die "no extracted SDK or built tree in $out, run kernel/build.sh first"
+    local dst=$1 level=${2:-} k=$out/sdk/kernel/kernel-4.4.94 dts=arch/mips/boot/dts/ingenic/x1600_halley6_module_base.dts
+    local t=(tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner) own extra=()
+    own=funeos-kernel-$(tree_hash "$level" | cut -c1-12).tar.gz
+    [[ $level == ap80 ]] || extra=(-C "$out/tree" "$dts")
+    [[ -f $out/sdk/.ok && -d $k && ( $level == ap80 || -f $out/tree/$dts ) ]] ||
+        die "no extracted SDK or built tree in $out, run kernel/build.sh first"
     mkdir -p "$dst"
     "${t[@]}" --exclude=.git -C "$(dirname "$k")" -c kernel-4.4.94 | gzip -n > "$dst/ingenic-linux-kernel4.4.94-x1600-v6.0-20240606-kernel.tar.gz"
     "${t[@]}" --exclude='*.pyc' --transform 's|^arch/|kernel/dts/arch/|' \
-        -C "$repo" -c kernel -C "$out/tree" "$dts" | gzip -n > "$dst/funeos-kernel-$(tree_hash | cut -c1-12).tar.gz"
+        -C "$repo" -c kernel "${extra[@]}" | gzip -n > "$dst/$own"
+    if [[ $level == ap80 ]]; then
+        (cd "$dst" && sha256sum ingenic-linux-kernel4.4.94-*-kernel.tar.gz "$own")
+        return
+    fi
     echo "$aic_sha  $aic" | sha256sum -c --status || die "sha256 mismatch for $aic, run kernel/fetch.sh"
     cp "$aic" "$dst/"
-    (cd "$dst" && sha256sum ingenic-linux-kernel4.4.94-*-kernel.tar.gz "funeos-kernel-$(tree_hash | cut -c1-12).tar.gz" \
-        "$(basename "$aic")")
+    (cd "$dst" && sha256sum ingenic-linux-kernel4.4.94-*-kernel.tar.gz "$own" "$(basename "$aic")")
 }
 
 dev=
 case ${1:-all} in
     hash) [[ -z ${2:-} || $2 == ap80 ]] || die "usage: kernel/build.sh hash [ap80]"; tree_hash "${2:-}"; exit 0 ;;
-    source) [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR"; source_assets "$2"; exit 0 ;;
+    source)
+        [[ -n ${2:-} ]] || die "usage: kernel/build.sh source DIR [ap80]"
+        [[ -z ${3:-} || $3 == ap80 ]] || die "usage: kernel/build.sh source DIR [ap80]"
+        source_assets "$2" "${3:-}"
+        exit 0
+        ;;
     parity | all | abineg) level=${1:-all} ;;
     ap80) level=ap80 dev=${2:-} ;;
-    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 [DEV] | hash [ap80] | source DIR]" >&2; exit 2 ;;
+    *) echo "usage: kernel/build.sh [all | parity | abineg | ap80 [DEV] | hash [ap80] | source DIR [ap80]]" >&2; exit 2 ;;
 esac
 [[ -z $dev || ( $dev != base && -f $here/configs/ap80-$dev.config ) ]] || die "no dev fragment kernel/configs/ap80-$dev.config"
 

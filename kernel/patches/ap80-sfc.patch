@@ -15,21 +15,19 @@ index 2c37412..8fb7eb2 100644
  
  
  #define STATUS_SUSPND	(1<<0)
-@@ -355,7 +359,12 @@ static int ingenic_sfcnand_block_isbab(struct mtd_info *mtd, loff_t ofs)
- static int ingenic_sfcnand_block_markbad(struct mtd_info *mtd, loff_t ofs)
- {
- 	struct nand_chip *chip = mtd->priv;
--	int ret = ingenic_sfcnand_block_isbab(mtd, ofs);
-+	int ret;
+@@ -272,7 +276,11 @@ static int ingenic_sfcnand_chip_block_markbad(struct mtd_info *mtd, loff_t ofs)
+ 		} while ((chip->bbt_options & NAND_BBT_SCAN2NDPAGE) && i < 2);
+ 	}
+ 	/* Update flash-based bad block table */
 +#ifdef CONFIG_MTD_INGENIC_SFC_AP80_CLAMP
-+	pr_warn_ratelimited("sfc_nand: markbad at 0x%llx refused\n", (unsigned long long)ofs);
-+	return -EIO;
++	if (chip->bbt) {
++#else
+ 	if (chip->bbt_options & NAND_BBT_USE_FLASH) {
 +#endif
-+	ret = ingenic_sfcnand_block_isbab(mtd, ofs);
- 	if(ret > 0) {
- 		/* If it was bad already, return success and do nothing */
- 			return 0;
-@@ -550,6 +559,13 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
+ 		ret = nand_markbad_bbt(mtd, ofs);
+ 	}
+ 
+@@ -550,6 +558,13 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
  	int32_t ret;
  	/*release protect*/
  	uint8_t feature = 0, status = 0;
@@ -43,7 +41,7 @@ index 2c37412..8fb7eb2 100644
  	if((ret = ingenic_sfc_nand_set_feature(flash, SPINAND_ADDR_PROTECT, feature)))
  		goto exit;
  
-@@ -569,6 +585,12 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
+@@ -569,6 +584,12 @@ static int32_t __init ingenic_sfc_nand_dev_init(struct sfc_flash *flash)
  	}
  	return 0;
  exit:
@@ -56,7 +54,7 @@ index 2c37412..8fb7eb2 100644
  	return ret;
  }
  
-@@ -807,6 +829,67 @@ static int32_t __init ingenic_sfcnand_partition(struct sfc_flash *flash, struct
+@@ -807,6 +828,67 @@ static int32_t __init ingenic_sfcnand_partition(struct sfc_flash *flash, struct
  	return ret;
  }
  
@@ -124,7 +122,7 @@ index 2c37412..8fb7eb2 100644
  int ingenic_sfcnand_register(struct ingenic_sfcnand_device *flash) {
  	list_add_tail(&flash->list, &nand_list);
  	return 0;
-@@ -883,6 +966,9 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
+@@ -883,6 +965,9 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
  	flash->mtd.oobsize = nand_info->param.oobsize;
  	flash->mtd.writebufsize = flash->mtd.writesize;
  	flash->mtd.bitflip_threshold = flash->mtd.ecc_strength = nand_info->param.ecc_max - 1;
@@ -134,7 +132,7 @@ index 2c37412..8fb7eb2 100644
  
  	chip->select_chip = NULL;
  	chip->badblockbits = 8;
-@@ -933,6 +1019,13 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
+@@ -933,6 +1018,13 @@ static int __init ingenic_sfcnand_probe(struct platform_device *pdev)
  		goto free_all;
  	}
  
@@ -163,7 +161,7 @@ index a45e8b0..dab764e 100644
 +	help
 +		Partitions come only from mtdparts= on the command line; with none the probe
 +		registers no mtd. Every partition that starts below 0x1000000, except ones
-+		named kscratch and logopix, is read only. Marking a block bad fails.
++		named kscratch and logopix, is read only.
 +
  config FLASH_RESERVED_PART
  	bool "ingenic flash reserved partitions support."

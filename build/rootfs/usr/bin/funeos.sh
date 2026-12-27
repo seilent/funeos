@@ -5431,7 +5431,7 @@ launch() {
             say "fatcheck.vol partial lines not reopened, retried at the next start"
         fi
     fi
-    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ] ||
+    if { [ $fam = x1600 ] || [ $fam = ap80 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ] ||
         { { [ $fam = a105 ] || [ $fam = mt8590 ]; } && slept_last; }; } && [ $first = 1 ] &&
         [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"

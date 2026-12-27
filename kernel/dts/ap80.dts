@@ -14,6 +14,22 @@
 		reg = <0x00000000 0x4000000>;
 	};
 
+	reserved-memory {
+		#address-cells = <1>;
+		#size-cells = <1>;
+		ranges;
+
+		ramoops@13f0000 {
+			compatible = "ramoops";
+			reg = <0x013f0000 0x10000>;
+			record-size = <0x4000>;
+			console-size = <0x4000>;
+			pmsg-size = <0x4000>;
+			ecc-size = <16>;
+			unbuffered;
+		};
+	};
+
 	extclk: extclk {
 		clock-frequency = <24000000>;
 	};

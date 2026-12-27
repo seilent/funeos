@@ -4207,6 +4207,7 @@ private:
     bool hold_back(const Event& e) const;
     bool held_start(const Event& e) const;
     bool pan_input(const Event& e, int64_t now);
+    void back_input(const Event& e, int64_t now);
     bool turning() const
     {
         return phase_ == Phase::PageExit || phase_ == Phase::PageEnter || phase_ == Phase::HomeExit ||

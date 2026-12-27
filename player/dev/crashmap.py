@@ -128,7 +128,7 @@ def parse(path):
             continue
         r = re.match(r'^crash 1 (\S+)$', line)
         if r:
-            rec = {'prog': r.group(1), 'lines': {}, 'img': [], 'ret': [], 'end': False}
+            rec = {'prog': r.group(1), 'lines': {}, 'img': [], 'ret': [], 'thr': [], 'end': False}
             cur['recs'].append(rec)
             continue
         if rec is None or rec['end']:
@@ -142,6 +142,8 @@ def parse(path):
             rec['img'].append((w[1], num(w[2]), num(w[3])))
         elif w[0] == 'ret':
             rec['ret'] = [v for v in (num(x) for x in w[1:]) if v is not None]
+        elif w[0] == 'thr' and len(w) > 2:
+            rec['thr'].append(w)
         else:
             rec['lines'][w[0]] = w
     return blocks
@@ -257,6 +259,13 @@ def show(blk, forced):
             print('  img %s 0x%x 0x%x' % (name, b, n))
         for w in rec['ret']:
             print('  ret 0x%x %s' % (w, where(w, rec, mp, gl)))
+        for w in rec['thr']:
+            print('  thread %s %s' % (w[1], w[2]))
+            for i in range(3, len(w)):
+                v = num(w[i])
+                if v:
+                    k = w[i - 1] if w[i - 1] in ('pc', 'lr') else 'ret'
+                    print('    %-3s 0x%x %s' % (k, v, where(v, rec, mp, gl)))
         if not rec['end']:
             print('  cut: the block has no end line')
 

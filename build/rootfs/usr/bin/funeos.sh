@@ -532,6 +532,15 @@ hang_dump() {
     crash_seen
 }
 
+hang_ask() {
+    local i=0 a b s y
+    "$r/bin/kill" -ABRT "$child"
+    while [ $i -lt 15 ] && read -r a b s y 2> /dev/null < "$pr/$child/stat" && [ "$s" != Z ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
 hexok() {
     case $1 in
         0x*) case ${1#0x} in '' | *[!0-9a-f]*) return 1 ;; esac ;;
@@ -590,7 +599,7 @@ crash_take() {
     fi
     true > "$tmp" && chmod 600 "$tmp" && tok=1
     [ -e "$l" ] || { true > "$l"; chmod 600 "$l"; }
-    [ -n "$f" ] && [ -s "$f" ] && head -c 8192 "$f" > "$tmp" 2> /dev/null
+    [ -n "$f" ] && [ -s "$f" ] && head -c 16384 "$f" > "$tmp" 2> /dev/null
     {
         echo "$hdr"
         if [ -s "$tmp" ]; then
@@ -3508,6 +3517,7 @@ watch() {
             say "no heartbeat for $polls polls, killing $child"
             dk=0
             [ "$ms" = D ] && dk=1
+            [ $dk = 1 ] || hang_ask
             "$r/bin/kill" -9 "$child"
             killed=1
             [ $dk = 1 ] && [ $dn -ge 3 ] && dkill=1

@@ -42,12 +42,16 @@ constexpr size_t kScan = 16384;
 constexpr size_t kChunk = 4096;
 constexpr int kMaxHits = 32;
 constexpr int kMaxImages = 8;
+constexpr int kMaxThreads = 64;
+constexpr int kThreadHits = 6;
+constexpr size_t kThreadBytes = 5000;
+constexpr int kThreadMs = 20;
 constexpr size_t kHelperCopy = 4096;
 constexpr size_t kHungCap = 1024;
 constexpr size_t kGoneCap = 1792;
 constexpr size_t kEndCap = 256;
 constexpr size_t kHelperCap = 4096 + kHungCap + kGoneCap + kEndCap;
-static_assert(kHelperCap <= 8192, "the launcher copies the first 8192 bytes of a crash record");
+static_assert(kHelperCap + 8192 <= kRecCap && kRecCap == 16384, "the launcher copies 16384 bytes of crash.rec");
 
 struct Image {
     uintptr_t base = 0;
@@ -69,6 +73,11 @@ inline std::atomic<int> g_nimg{0};
 inline char g_head[4096];
 inline char g_tail[1024];
 inline char g_copy[kChunk];
+inline char g_line[256];
+inline size_t g_line_n = 0;
+inline std::atomic<bool> g_asking{false};
+inline std::atomic<int> g_ask{0};
+inline std::atomic<bool> g_told{false};
 
 inline char clean_byte(char c)
 {
@@ -280,6 +289,112 @@ inline bool regs(Out& o, void* ucv, uint64_t& sp)
 #endif
 }
 
+inline void where(void* ucv, uint64_t& pc, uint64_t& lr, uint64_t& sp)
+{
+    const ucontext_t* uc = (const ucontext_t*)ucv;
+#if defined(__aarch64__)
+    pc = uc->uc_mcontext.pc;
+    lr = uc->uc_mcontext.regs[30];
+    sp = uc->uc_mcontext.sp;
+#elif defined(__mips__)
+    pc = uc->uc_mcontext.pc;
+    lr = uc->uc_mcontext.gregs[31];
+    sp = uc->uc_mcontext.gregs[29];
+#elif defined(__arm__)
+    pc = uc->uc_mcontext.arm_pc;
+    lr = uc->uc_mcontext.arm_lr;
+    sp = uc->uc_mcontext.arm_sp;
+#elif defined(__x86_64__)
+    pc = (uint64_t)uc->uc_mcontext.gregs[REG_RIP];
+    sp = (uint64_t)uc->uc_mcontext.gregs[REG_RSP];
+    (void)lr;
+#else
+    (void)uc;
+    (void)pc;
+    (void)lr;
+    (void)sp;
+#endif
+}
+
+inline void tell(int tid, void* uc)
+{
+    int want = tid;
+    if (!g_ask.compare_exchange_strong(want, 0))
+        return;
+    uint64_t pc = 0, lr = 0, sp = 0;
+    where(uc, pc, lr, sp);
+    char name[17] = {};
+    prctl(PR_GET_NAME, name, 0, 0, 0);
+    Out o{g_line, g_line + sizeof g_line - 1};
+    o.key("thr", (uint64_t)tid);
+    o.put(" ");
+    o.name(name);
+    o.put(" ");
+    o.key("pc", pc);
+    o.put(" ");
+    o.key("lr", lr);
+    o.put(" ret");
+    uintptr_t hits[kThreadHits];
+    int n = sp ? scan(Fiber::past_guard((uintptr_t)sp), hits, kThreadHits) : 0;
+    for (int i = 0; i < n; i++) {
+        o.put(" ");
+        o.num(hits[i]);
+    }
+    *o.p++ = '\n';
+    g_line_n = (size_t)(o.p - g_line);
+    g_told.store(true, std::memory_order_release);
+}
+
+inline bool ask(int pid, int tid, size_t& wrote)
+{
+    g_told.store(false);
+    g_ask.store(tid);
+    bool sent = syscall(SYS_tgkill, pid, tid, SIGTRAP) == 0;
+    timespec ms{0, 1000000};
+    for (int i = 0; sent && i < kThreadMs && !g_told.load(std::memory_order_acquire); i++)
+        nanosleep(&ms, nullptr);
+    int want = tid;
+    bool taken = !g_ask.compare_exchange_strong(want, 0);
+    for (int i = 0; taken && i < kThreadMs && !g_told.load(std::memory_order_acquire); i++)
+        nanosleep(&ms, nullptr);
+    if (g_told.load(std::memory_order_acquire)) {
+        write_all(g_fd, g_line, g_line_n);
+        wrote += g_line_n;
+        return true;
+    }
+    Out o{g_tail, g_tail + sizeof g_tail};
+    o.key("thr", (uint64_t)tid);
+    o.put(" silent\n");
+    write_all(g_fd, g_tail, (size_t)(o.p - g_tail));
+    wrote += (size_t)(o.p - g_tail);
+    return !taken;
+}
+
+inline void others()
+{
+    int dir = open("/proc/self/task", O_RDONLY | O_DIRECTORY | O_CLOEXEC), pid = getpid();
+    if (dir < 0)
+        return;
+    int self = (int)syscall(SYS_gettid), left = kMaxThreads;
+    g_asking.store(true);
+    alignas(8) char b[2048];
+    size_t wrote = 0;
+    long n;
+    while (left > 0 && (n = syscall(SYS_getdents64, dir, b, sizeof b)) > 0)
+        for (long at = 0; at < n && left > 0;) {
+            uint16_t len;
+            memcpy(&len, b + at + 16, sizeof len);
+            int tid = 0;
+            for (const char* c = b + at + 19; *c >= '0' && *c <= '9'; c++)
+                tid = tid * 10 + (*c - '0');
+            at += len;
+            if (tid <= 0 || tid == self)
+                continue;
+            left = wrote < kThreadBytes && ask(pid, tid, wrote) ? left - 1 : 0;
+        }
+    close(dir);
+}
+
 inline void record(int sig, siginfo_t* si, void* uc)
 {
     Out o{g_head, g_head + sizeof g_head};
@@ -348,8 +463,11 @@ inline void record(int sig, siginfo_t* si, void* uc)
         t.put(" ");
         t.num(hits[i]);
     }
-    t.put("\nend\n");
+    t.put("\n");
     write_all(g_fd, g_tail, (size_t)(t.p - g_tail));
+    if (si->si_code <= 0 && si->si_pid != getpid())
+        others();
+    write_all(g_fd, "end\n", 4);
     fdatasync(g_fd);
 }
 
@@ -363,6 +481,10 @@ inline void dfl(int sig)
 
 inline void on_fault(int sig, siginfo_t* si, void* uc)
 {
+    if (sig == SIGTRAP && si->si_code == SI_TKILL && g_asking.load() && si->si_pid == getpid()) {
+        tell((int)syscall(SYS_gettid), uc);
+        return;
+    }
     int no = 0;
     if (!g_claim.compare_exchange_strong(no, 1)) {
         timespec t{1, 0};
@@ -492,7 +614,7 @@ inline void install(const char* prog, int fd, const char* version)
     }
     struct sigaction sa {};
     sa.sa_sigaction = on_fault;
-    sa.sa_flags = SA_SIGINFO | SA_ONSTACK;
+    sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESTART;
     sigemptyset(&sa.sa_mask);
     for (int g : kSigs)
         sigaddset(&sa.sa_mask, g);

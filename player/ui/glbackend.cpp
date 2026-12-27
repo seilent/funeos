@@ -3870,7 +3870,7 @@ void GlBackend::strips(const Frame& f, const FrameSources& src, int64_t& budget)
         uint32_t id = gpu_painted_id(k, e.gen);
         int rows = e.r.y1 - e.r.y0, h = rows + 2;
         int64_t bytes = (int64_t)3 * h * (int64_t)sizeof(uint32_t);
-        if (held(k, id, e.version) || budget < bytes)
+        if (held(k, id, e.version) || (board::kGlUpSpans > 0 && budget < bytes))
             continue;
         std::vector<uint32_t>& col = strip_col_;
         col.resize((size_t)h);
@@ -5202,6 +5202,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     tick_own_ = budget;
     tick_from_ = table_.upload();
     ups_.budget = budget;
+    strips(f, src, budget);
     uint64_t pu = table_.upload();
     int64_t left = paint(f, src, warm, nw, budget,
                          unshown_                     ? (int64_t)board::kGpuPoolKb * 1024
@@ -5218,7 +5219,6 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     if (clock)
         budget = tick_left();
     masters(f, src, budget);
-    strips(f, src, budget);
     if (clock)
         budget = tick_left();
     bool paid = owed();

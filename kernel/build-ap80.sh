@@ -16,6 +16,7 @@ patches=(
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
     0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch
+    0118-exfat-free-an-inode-after-an-RCU-grace-period.patch
     0119-tcp-limit-payload-size-of-sacked-skbs.patch
     0120-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
     0121-tcp-add-tcp_min_snd_mss-sysctl.patch

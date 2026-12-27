@@ -1175,6 +1175,8 @@ const std::vector<MotionCase>& motion_cases()
                motion_segs(19340, 700, 300, 700, 330, 10, true, false),
                motion_segs(20800, 700, 330, 700, 330, 1, false, true)})},
         {"settoggle", 5600, {S::Home, 0}, {set_open}},
+        {"setstyle", 4200, {S::Home, 0}, {set_open}},
+        {"setstylemap", 6400, {S::Home, 0}, {set_open}},
         {"setpress", 9600, {S::Home, 0}, {set_open}},
         {"setlevel", 8400, {S::Home, 0},
          join({{set_open}, vol_up(3800), vol_up(4000), vol_up(4200),
@@ -1247,7 +1249,7 @@ const std::vector<MotionCase>& motion_cases()
         {"setnames", 14400, {S::Home, 0}, {}},
         {"setstale", 9400, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {8600, {}, kEdge}}},
         {"setaboutclose", 7000, {S::Home, 0}, {set_open}},
-        {"setswitch", 15800, {S::Home, 0}, {}},
+        {"setswitch", 16600, {S::Home, 0}, {}},
         {"setnarrow", 7000, {S::Home, 0},
          {set_open, {3400, {}, kRaw, Ev::PlayDown}, {3800, {}, kRaw, Ev::PlayHold}, {5400, {}, kEdge}}},
         {"setbalance", 12600, {S::Home, 0},
@@ -17925,7 +17927,7 @@ std::string fonts_dir();
                 int at = 2000;
                 if (part != "header")
                     for (int k = 0; k < 8; k++, at += 800)
-                        page_tap(at, "pivot", part == "pivot" ? arg : arg == "wifi" ? "connect" : "display");
+                        page_tap(at, "pivot", part == "pivot" ? arg : arg == "wifi" ? "connect" : "style");
                 if (part == "row" || part == "sheet")
                     page_tap(at, "row", part == "row" ? arg : "style");
                 if (part == "sheet")
@@ -18521,11 +18523,11 @@ std::string fonts_dir();
                     pick_tap(end - 1200, "picture");
                 }
                 static const std::pair<const char*, SK> set_keys[] = {
-                    {"setvalue", SK::Saver},           {"setvalueup", SK::Saver},
+                    {"setvalue", SK::Resume},           {"setvalueup", SK::Resume},
                     {"setdraft", SK::Replaygain},       {"setstep", SK::Crossfade},
                     {"setstepback", SK::Crossfade},    {"setabout", SK::About},            {"setswapclose", SK::About},
-                    {"setfolders", SK::Folders},       {"setthrough", SK::PlayThrough},    {"setstale", SK::Saver},
-                    {"setaboutclose", SK::About},      {"setnarrow", SK::Saver},           {"setbalance", SK::Balance},
+                    {"setfolders", SK::Folders},       {"setthrough", SK::PlayThrough},    {"setstale", SK::Resume},
+                    {"setaboutclose", SK::About},      {"setnarrow", SK::Resume},           {"setbalance", SK::Balance},
                     {"setbalancehdr", SK::Balance},    {"setbalancepush", SK::Balance},    {"setclock", SK::DateTime},
                     {"setswitch", SK::UiStyle},        {"setzone", SK::DateTime},          {"sethold", SK::Hold},
                     {"setbedtap", SK::Sleep},          {"setmaxvol", SK::MaxVolume},       {"viewleft", SK::Hold},
@@ -18543,13 +18545,14 @@ std::string fonts_dir();
                         set_tap(end + 3400, sk.second, false);
                 }
                 static const std::pair<const char*, const char*> set_sections[] = {
-                    {"setpress", "screens"},
-                    {"settoggle", "screens"}, {"setlevel", "display"}, {"setchoice", "screens"},
+                    {"setpress", "library"},
+                    {"settoggle", "library"}, {"setlevel", "display"}, {"setchoice", "library"},
                     {"setlevelquick", "display"}, {"setlevelends", "display"}, {"setlevelback", "display"},
-                    {"setchoicevol", "screens"}, {"setchoicelong", "screens"}, {"setback", "power"},
-                    {"setchoiceshut", "screens"},
-                    {"setvaluebeside", "screens"}, {"setleveldrag", "display"},
-                    {"setswipe", "output"},   {"setstack", "output"},
+                    {"setchoicevol", "library"}, {"setchoicelong", "style"}, {"setback", "power"},
+                    {"setchoiceshut", "library"},
+                    {"setvaluebeside", "library"}, {"setleveldrag", "display"},
+                    {"setswipe", "output"},   {"setstack", "output"},  {"setstyle", "style"},
+                    {"setstylemap", "style"},
                 };
                 for (const auto& ss : set_sections)
                     if (name == ss.first)
@@ -18564,13 +18567,13 @@ std::string fonts_dir();
                             },
                             "settings row pressed", 700);
                     };
-                    press(end + 2800, SK::SaverBlur);
-                    press(end + 4400, SK::SaverBlur);
-                    press(end + 6000, SK::Saver);
+                    press(end + 2800, SK::Playlists);
+                    press(end + 4400, SK::Playlists);
+                    press(end + 6000, SK::Resume);
                     auto spot = std::make_shared<std::pair<fx, fx>>(-1, -1);
                     acts.push_back({end + 7600, [&app, mid, spot](int t) {
                                         fx x = 0, y = 0;
-                                        int r = app.shot_style_row(SK::SaverBlur);
+                                        int r = app.shot_style_row(SK::Playlists);
                                         if (r < 0 || !mid(app.shot_style_rect({style::Hit::Row, r}), x, y))
                                             return;
                                         *spot = {x, y};
@@ -18585,22 +18588,27 @@ std::string fonts_dir();
                                             app.event(std_event({k, t, spot->first, y}), t);
                                         }});
                 }
+                if (name == "setstylemap")
+                    touch_at(
+                        end + 3400,
+                        [&app, mid](fx& x, fx& y) { return mid(app.shot_style_map(SK::UiStyle), x, y); },
+                        "the map's style section", 1600);
                 if (name == "setmapafter") {
                     for (int at : {2200, 6200, 10600, 17600}) {
-                        set_tap(end + at, SK::Saver, true);
-                        set_tap(end + at + 200, SK::Saver, false);
+                        set_tap(end + at, SK::Resume, true);
+                        set_tap(end + at + 200, SK::Resume, false);
                     }
                     pick_tap(end + 19200, "");
                 }
                 if (name == "settoggle") {
-                    set_tap(end + 2800, SK::SaverBlur, false);
-                    set_tap(end + 4200, SK::SaverBlur, false);
+                    set_tap(end + 2800, SK::Playlists, false);
+                    set_tap(end + 4200, SK::Playlists, false);
                 }
                 if (name.compare(0, 8, "setlevel") == 0)
                     set_tap(end + 2800, SK::Brightness, false);
                 if (name == "setchoice" || name == "setchoiceshut" || name == "setchoicevol" ||
                     name == "setvaluebeside")
-                    set_tap(end + 2800, SK::Saver, false);
+                    set_tap(end + 2800, SK::Resume, false);
                 if (name == "setchoicelong") {
                     app.shot_style_mv(true);
                     acts.push_back({end + 100, [&app, &shot_prefs](int t) {
@@ -18680,7 +18688,7 @@ std::string fonts_dir();
                 if (name == "setstale") {
                     auto seq = std::make_shared<uint32_t>(0);
                     acts.push_back({end + 4400, [&app, seq](int) { *seq = app.shot_over_seq(); }});
-                    set_tap(end + 6200, SK::Saver, false);
+                    set_tap(end + 6200, SK::Resume, false);
                     acts.push_back({end + 7600, [&app, seq](int t) {
                                         bool ok = app.shot_sheet_answer(*seq, app.shot_sheet_row(""), t);
                                         fprintf(stderr, "funeos: shot style stale answer seq %u now %u took %d\n",
@@ -18714,16 +18722,16 @@ std::string fonts_dir();
                     acts.push_back({end + 600, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
                     pick_tap(end + 4800, "FUNE");
                     acts.push_back({end + 8000, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
-                    for (int i = 0; i < 5; i++)
+                    for (int i = 0; i < 6; i++)
                         touch_at(
                             end + 8800 + 700 * i,
-                            [&app](fx& x, fx& y) { return app.shot_page_point("pivot", "display", x, y); },
-                            "fune display pivot");
+                            [&app](fx& x, fx& y) { return app.shot_page_point("pivot", "style", x, y); },
+                            "fune style pivot");
                     touch_at(
-                        end + 12400, [&app](fx& x, fx& y) { return app.shot_page_point("row", "style", x, y); },
+                        end + 13200, [&app](fx& x, fx& y) { return app.shot_page_point("row", "style", x, y); },
                         "fune style row");
                     touch_at(
-                        end + 13200,
+                        end + 14000,
                         [&app](fx& x, fx& y) {
                             int r = app.shot_sheet_row("RAIL");
                             return r >= 0 && app.shot_page_point("sheet", std::to_string(r), x, y);
@@ -19241,11 +19249,11 @@ std::string fonts_dir();
                     }
                 }
                 if (name == "setholdnone") {
-                    set_tap(end + 2000, SK::Saver, true);
+                    set_tap(end + 2000, SK::Resume, true);
                     touch_at(
                         end + 3400,
                         [&app, mid](fx& x, fx& y) {
-                            int r = app.shot_style_row(SK::Saver);
+                            int r = app.shot_style_row(SK::Resume);
                             return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
                         },
                         "settings row held", 800);
@@ -19554,8 +19562,8 @@ std::string fonts_dir();
                                                       t);
                                         }});
                     go_row(end + 7500, SK::Brightness);
-                    go_row(end + 10800, SK::Saver);
-                    set_tap(end + 12400, SK::Saver, false);
+                    go_row(end + 10800, SK::Resume);
+                    set_tap(end + 12400, SK::Resume, false);
                     pick_tap(end + 13700, "");
                     go_row(end + 15200, SK::Eq);
                     set_tap(end + 16800, SK::Eq, false);
@@ -19647,11 +19655,13 @@ std::string fonts_dir();
                         "then moved to y 440 at 10816, 12400 ms; "
                         "setmaphold: a finger held still on the rail at y 900 from 2400 to 4000, one held at y 300 "
                         "from 5000 that moves 30 px and lifts at 6600, a flick at y 1000 at 7600 and a tap at y 560 "
-                        "at 9000, 10400 ms; setmapafter: SAVER tapped at 2400, 6400, 10800 and 17800 and closed by a "
+                        "at 9000, 10400 ms; setmapafter: RESUME tapped at 2400, 6400, 10800 and 17800 and closed by a "
                         "tap beside at 3800, an edge swipe at 7800, by itself, and by a pick at 19200, each with a "
                         "finger held on the rail after it: y 900 at 3920, 300 at 8800, 900 at 15600 and 300 at 19340 "
-                        "moved 30 px, 21600 ms; settoggle: SAVER BLUR tapped at 2800 and 4200, 5600 ms; "
-                        "setpress: the same row pressed for 700 ms at 2800 and 4400 SAVER at 6000, and the "
+                        "moved 30 px, 21600 ms; settoggle: PLAYLISTS tapped at 2800 and 4200, 5600 ms; "
+                        "setstyle: Settings opened at 600, its STYLE section at 2400, 4200 ms; setstylemap: the same, "
+                        "a finger on that section on the rail from 3400 to 5000, 6400 ms; "
+                        "setpress: the same row pressed for 700 ms at 2800 and 4400 RESUME at 6000, and the "
                         "first row again at 7600, given up by a drag at 8300, 9600 ms; "
                         "setlevel: BRIGHTNESS tapped at 2800, VOL+ at 3800, 4000 and 4200, a drag up the level at "
                         "5000, 8400 ms; setlevelquick: the same row and a drag of 6 moves at 4000, 6400 ms; "
@@ -19661,13 +19671,13 @@ std::string fonts_dir();
                         "setlevelback: the same row, VOL- at 3800 and 4000 and an edge swipe at 5000, 6400 ms; "
                         "setmaxvol: the MAX VOLUME pivot at 2000, the row at 3400, VOL- at 4400 and 4700 and nothing "
                         "more, 9600 ms; setpoweron: the same to POWER ON VOLUME, VOL+ at 4400 and 4700 and a tap at "
-                        "x 360, y 312 at 5400, 7000 ms; setchoicevol: SAVER tapped at 2800, VOL+ at 3800, VOL- at "
+                        "x 360, y 312 at 5400, 7000 ms; setchoicevol: RESUME tapped at 2800, VOL+ at 3800, VOL- at "
                         "4400 and 4600 and that tap at 5400, 7000 ms; setbedtap, with sleep999 in the shot "
                         "word: BEDTIME TIMER tapped at 3400 and a tap at x 360, y 312 at 5400, 7000 ms; setchoice: "
-                        "SAVER tapped at 2800, the key below Play at 4000 and Play at 5000, 6400 ms; "
-                        "setchoiceshut: SAVER tapped at 2800 and its choice drawn back to the right at 4200, 6000 ms; "
+                        "RESUME tapped at 2800, the key below Play at 4000 and Play at 5000, 6400 ms; "
+                        "setchoiceshut: RESUME tapped at 2800 and its choice drawn back to the right at 4200, 6000 ms; "
                         "setchoicelong: MV STYLE, listed for this case, tapped at 2800, a drag up its list at 4200 "
-                        "and a pick at 5600, 7600 ms; setvaluebeside: SAVER tapped at 2800, a finger held on a "
+                        "and a pick at 5600, 7600 ms; setvaluebeside: RESUME tapped at 2800, a finger held on a "
                         "value from 3600 and slid off it at 4400, and the page beside at 5600, 6800 ms; "
                         "setvaluescroll: the SCREEN OFF AFTER pivot at 2000, the row at 3400 and a pick at 4800, "
                         "7000 ms; setvaluemenu: the same pivot, the quick menu pulled to its first stop at "
@@ -19693,7 +19703,7 @@ std::string fonts_dir();
                         "output section: a left edge drag at 3000, 5200 ms; setstack, at the output section: a bottom "
                         "edge drag to y 500 at 3000 with VOL+ at 3100 and the key below Play at 3300, 5600 ms; "
                         "setvalue and setdraft: "
-                        "Settings at 600, the SAVER or REPLAYGAIN pivot at 2000, the row at 3400 and a pick at 4800, "
+                        "Settings at 600, the RESUME or REPLAYGAIN pivot at 2000, the row at 3400 and a pick at 4800, "
                         "7000 ms; setstep and setstepback: Settings at 600, the CROSSFADE pivot at 2000, the row at "
                         "3400, VOL+ at 4400 and 4700 and a tap at x 360, y 312 or an edge swipe at 5400, 7000 ms; "
                         "setabout, with what's new set: Settings at 600, the ABOUT pivot at 2000, the row at 3400, a "
@@ -19706,13 +19716,13 @@ std::string fonts_dir();
                         "same to the PLAY THROUGH row, a pick of PLAYLIST at 4800 and a pick at 7000, 9600 ms; "
                         "setnotices: four two line notices 1200 ms apart from 600, 6400 ms; setnames: eleven notices "
                         "with a very long given name 1200 ms apart from 600, 14400 ms; "
-                        "setstale: the same to the SAVER row, the sheet's seq taken at 4400, an edge swipe at 4800, "
+                        "setstale: the same to the RESUME row, the sheet's seq taken at 4400, an edge swipe at 4800, "
                         "the row again at 6200, an answer with the taken seq at 7600 and an edge swipe at 8600, 9400 "
                         "ms; setaboutclose, with the shots' system: the same to the ABOUT row and a signed update "
                         "ready at 4800, 7000 ms; setswitch: Settings opened by the app at 600, the STYLE pivot at "
                         "2000, the row at 3400, a pick of FUNE at 4800, then the base UI's Settings opened at 8000, "
-                        "five taps to its display pivot from 8800, the STYLE row at 12400 and its RAIL row at 13200, "
-                        "15800 ms; the next "
+                        "six taps to its style pivot from 8800, the STYLE row at 13200 and its RAIL row at 14000, "
+                        "16600 ms; the next "
                         "eleven set STYLE by the prefs, FUNE then RAIL, at the times given; switchnp, on Now Playing: "
                         "600, PlayDouble at 3000 and 4000, 6400 ms; switchscroll: a drag 300 px up at 0, 900 and 2700, "
                         "4600 ms; switchboot, with fune in the shot word, which starts in the base UI: RAIL at 600, "
@@ -19727,7 +19737,7 @@ std::string fonts_dir();
                         "storage from 5300 to 6300, 7200 ms; switchask: 600, a signed update ready at 900, its NO "
                         "row at 2600, 3400 and a low battery at 3800, 6000 ms; switchground: 600 with BACKGROUND "
                         "BLACK and 2600 with GRAY, 4800 ms; setnarrow: "
-                        "Settings at 600, the SAVER pivot at 2000, Play pressed at 3400 and held at 3800 and an edge "
+                        "Settings at 600, the RESUME pivot at 2000, Play pressed at 3400 and held at 3800 and an edge "
                         "swipe at 5400, 7000 ms; setbalance: Settings at 600, the BALANCE pivot at 2000, the row at "
                         "3400, VOL+ at 4400, a tap at x 360, y 792 at 5000, the row at 6400, VOL+ at 7400, an edge "
                         "swipe at 8000, the row at 9400, Play pressed at 10400 and held at 10800 and that tap at "
@@ -19773,7 +19783,7 @@ std::string fonts_dir();
                         "swipe at 10800, TEXT at 12200, h, i and done from 13600 to 14600 and edge swipes to Home at "
                         "16200, 17600 and 19000, 20800 ms; setnothingnone, with none in the shot word and no "
                         "Pictures folder: PICTURE at 4800, NONE at 6400 and an edge swipe at 8000, 9400 ms; "
-                        "setholdnone: Settings at 600, the SAVER pivot at "
+                        "setholdnone: Settings at 600, the RESUME pivot at "
                         "2000 and the row held from 3400 to 4200, a hold that opens nothing, 5400 ms; "
                         "the connect cases, on a board with Wi-Fi, open Settings at 600, the row's pivot at 2000 and "
                         "the row at 3400 and log App::secrets' rects; setwifi: Networks at 4800, the connected row at "

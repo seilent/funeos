@@ -93,10 +93,10 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     settings:500:type:time:expand:navon settings:500:type:date:cancel settings:500:type:date:expand:col1:flick
     settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:0:key settings:500:updated:2 settings:500:updated:3
     settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
-    settings:1200:pivot:general settings:1200:pivot:general:navon settings:1200:pivot:output settings:1200:pivot:output:bottom settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit
+    settings:1200:pivot:general settings:1200:pivot:general:navon settings:1200:pivot:output settings:1200:pivot:output:bottom settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:style settings:1200:pivot:style:bottom settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit
     bteq:500:stage bteq:500:stage:up bteq:500:stage:down bteq:500:stage:sheet bteq:500:headphones:correction
-    settings:1200:pivot:screens:bottom:lyricsmv settings:1200:pivot:screens:bottom settings:500:editkey:lyricsstyle
-    settings:500:editkey:nosynced settings:1200:pivot:screens:bottom:lyricsmv:navon
+    settings:1200:pivot:style:lyricsmv:navon settings:1200:pivot:style:bottom:lyricsmv settings:1200:pivot:screens:bottom settings:500:editkey:lyricsstyle
+    settings:500:editkey:nosynced settings:1200:pivot:style:bottom:lyricsmv:navon
     settings:150:pivot:output settings:450:pivot:output settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play playlists:500:make playlists:500:move playlists:500:npsheet playlists:500:npremove playlists:500:npadd playlists:500:npadded playlists:500:qsheet playlists:500:qadd playlists:500:qclear playlists:500:qcleared playlists:500:favclear playlists:500:favcleared
     artist:2500:1:play
@@ -328,7 +328,7 @@ done
 [[ $board == v1 || $board == r1 || $board == a105 || $board == ap80 ]] && shot_list+=("${black_list[@]}"
     settings:2500:bgpick settings:2500:bgpick:accentoff t3:450 settings:500:editkey:background t4h:2500 saver:4000:home
     saver:4000:photo:dark lock:500:bare t8qp:300 t8qp:1500 home:bgdefault settings:1200:pivot:display:bgdefault
-    settings:500:editkey:background:bgdefault settings:1200:pivot:display:accentdefault seek:500:200:accentdefault
+    settings:500:editkey:background:bgdefault settings:1200:pivot:style:accentdefault seek:500:200:accentdefault
     settings:500:accent:accentdefault)
 search_list=(jump:500:search search:500:kb search:500:kblong search:500:kana search:500:artists search:500:albums
     search:500:songs search:500:empty search:500:long search:500:longalbums search:500:longq search:500:sheet search:500:sheetend
@@ -807,7 +807,7 @@ style_list+=(style:np:1000:0:volcap:teal)
     pins5:recent3 pins3:recent9:booksoff pins3:recent9:listsoff:booksoff pinbare:recent3; do
     style_list+=("style:home:1000:1:$style_pins:teal" "style:home:3000:1:$style_pins:toend:teal")
 done
-for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900:0:tap:item:3:pagetap:pivot:power \
+for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900:0:tap:item:3:pagetap:pivot:style 9900:0:tap:item:3:pagetap:pivot:power \
     9900:0:tap:item:3:pagetap:pivot:power:sleep999 3500:0:tap:item:3:pagetap:header 1000:0:rxstay:run60 \
     1000:0:webidle:run60; do
     style_list+=("style:home:$style_page:teal")
@@ -1006,6 +1006,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setmaphold=style:home:1000:0:moves:setmaphold:still:accentoff:black:$hold_scheme
     setmapafter=style:home:1000:0:moves:setmapafter:still:accentoff:black:$hold_scheme
     settoggle=style:home:1000:0:moves:settoggle:still:accentoff:black:$hold_scheme
+    setstyle=style:home:1000:0:moves:setstyle:still:accentoff:black:$hold_scheme
+    setstylemap=style:home:1000:0:moves:setstylemap:still:accentoff:black:$hold_scheme
     setpress=style:home:1000:0:moves:setpress:still:accentoff:black:$hold_scheme
     setlevel=style:home:1000:0:moves:setlevel:still:accentoff:black:$hold_scheme
     setchoice=style:home:1000:0:moves:setchoice:still:accentoff:black:$hold_scheme
@@ -1453,7 +1455,7 @@ if [[ $board == m500 ]]; then
             done
         done
         style_list+=("style:np:1000:0:none:dynamic:rolehex:$style_scheme" "style:home:1000:0:none:dynamic:rolehex:$style_scheme")
-        for style_screen in home:1000:1 albums:1000:1 np:1000:1 home:2000:0:tap:item:3 home:9900:0:tap:item:3:pagetap:pivot:display; do
+        for style_screen in home:1000:1 albums:1000:1 np:1000:1 home:2000:0:tap:item:3 home:9900:0:tap:item:3:pagetap:pivot:style; do
             for style_dyn in "" :dynamic; do
                 for style_ground in "" :black :bgdefault; do
                     style_list+=("style:$style_screen$style_dyn$style_ground:rolehex:$style_scheme")

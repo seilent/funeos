@@ -18942,6 +18942,7 @@ void App::lay_take(LayDone& d, int64_t now)
             ground_laid_ = 0;
         } else if (d.held) {
             photo_room_ = RoomWait{id, lay_cover_kb(), room_seq_, true, true};
+            cover_read_at_ = std::min(cover_read_at_, now - kAheadReadMs);
         } else if (!d.ok && !d.cancelled) {
             cover_lay_none_ = id;
         }
@@ -18952,7 +18953,8 @@ void App::lay_take(LayDone& d, int64_t now)
             lay_none_ = id;
         if (d.held) {
             long frame = (long)(((size_t)kPortraitW * kPortraitH * sizeof(Pix)) >> 10);
-            photo_room_ = RoomWait{id, loan ? lay_need_kb() : lay_need_kb() + frame, room_seq_, true, true};
+            photo_room_ = RoomWait{id, std::max(lay_need_kb(), d.need) + (loan ? 0 : frame), room_seq_, true, true};
+            cover_read_at_ = std::min(cover_read_at_, now - kAheadReadMs);
         }
         return;
     }

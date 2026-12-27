@@ -8259,8 +8259,7 @@ bool ArtService::lay_render_cut(void* p)
     std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);
     if (!l.owns_lock())
         return false;
-    s.lay_yield_ = !s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty();
-    return s.lay_yield_;
+    return !s.jobs_.empty() || s.first_on_ || !s.reads_.empty() || !s.gets_.empty();
 }
 
 ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint32_t crc,
@@ -8325,19 +8324,23 @@ ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint3
         ::close(fd);
         return RowCode::None;
     }
-    if (!cover_room("lay render", key, lay_render_kb())) {
-        ::close(fd);
-        return RowCode::Failed;
-    }
     arena_.reset();
-    lay_yield_ = false;
+    lay_short_ = lay_render_kb();
+    if (!cover_room("lay render", key, lay_short_)) {
+        ::close(fd);
+        return RowCode::Held;
+    }
     RenderPoll poll{lay_render_cut, this};
     std::vector<uint8_t> out;
     RenderStats stats;
     Render rr = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, &stats, &why);
     ::close(fd);
     if (rr == Render::Cut)
-        return lay_cut_.load() ? RowCode::Cut : lay_yield_ ? RowCode::Held : RowCode::Failed;
+        return lay_cut_.load() ? RowCode::Cut : RowCode::Held;
+    if (rr == Render::Held) {
+        lay_short_ = std::max(lay_short_, (long)(stats.want >> 10));
+        return RowCode::Held;
+    }
     if (rr != Render::Ok) {
         source_failed(kind, key, dr, path, "not rendered", why, rr == Render::Refused || rr == Render::Failed);
         return RowCode::Failed;
@@ -8425,6 +8428,7 @@ void ArtService::lay_job(LayAsk& a)
         d.ok = r == RowCode::Ok;
         d.none = r == RowCode::None;
         d.held = r == RowCode::Held;
+        d.need = d.held ? lay_short_ : 0;
         d.cancelled = r == RowCode::Cut;
         if (t0)
             log_info("funeos: lay %016llx rows in %.1f ms, arena peak %zu KiB, heap %zu B\n",

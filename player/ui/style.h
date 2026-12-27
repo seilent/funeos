@@ -1170,6 +1170,7 @@ public:
     int ctl_lit() const { return ctl_lit(sides_[front_]); }
     void set_shared(const SharedRows& s);
     void set_books(std::vector<BookPlace> b);
+    void set_pages(std::shared_ptr<const TocPages> p);
     bool books_held() const;
     bool bands_owed() const;
     void set_settings(const SetModel& m) { feed_page(PageId::Settings, m); }
@@ -1531,6 +1532,7 @@ public:
     bool head_at(const Event& e) const;
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
+    bool row_menu() const { return fold_.on; }
     bool page_rest() const { return fed_entry(stack_.back()) && top_rest() && !viewing(); }
     void set_bands(bool on) { bands_ = on; }
     void set_soft(bool back, bool home)
@@ -3913,6 +3915,7 @@ private:
     SharedRows shared_;
     BandRows bands_of_[2];
     std::vector<BookPlace> books_;
+    std::shared_ptr<const TocPages> pages_at_;
     uint32_t shared_hid_ = 0;
     SetModel set_, pages_[kListPageCount];
     SheetRun sheet_;
@@ -4037,6 +4040,7 @@ struct NoStyle {
     int ctl_lit() const;
     void set_shared(const SharedRows& s);
     void set_books(std::vector<BookPlace> b);
+    void set_pages(std::shared_ptr<const TocPages> p);
     bool books_held() const;
     bool bands_owed() const;
     void set_settings(const SetModel& m);
@@ -4275,6 +4279,7 @@ struct NoStyle {
     bool head_at(const Event& e) const;
     bool tops(PageId id) const;
     PageId page_top() const;
+    bool row_menu() const;
     bool page_rest() const;
     void set_bands(bool on);
     void set_soft(bool back, bool home);

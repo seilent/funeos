@@ -310,10 +310,11 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     bookpage:1000:names:delfile:ask:turnup bookpage:1000:kana bookpage:1000:kana:tag
     bookpage:1000:kana:rows bookpage:1000:kana:tag:rows)
 [[ ${pred[reader]} == 1 ]] && shot_list+=(read:500:vertical read:500:horizontal read:500:ruby reader:500:page
-    reader:500:chrome reader:500:sheet reader:500:turn reader:500:turns reader:500:grid reader:500:contents
+    reader:500:chrome reader:500:sheet reader:500:turn reader:500:turns reader:500:resume
+    reader:500:grid reader:500:contents
     reader:500:booksheet)
 [[ ${pred[reader]} == 1 && ${pred[styleui]} == 1 ]] && shot_list+=(reader:500:railgrid reader:500:railcontents
-    reader:500:railread)
+    reader:500:railread reader:500:railsheet)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff

@@ -9433,7 +9433,7 @@ std::string fonts_dir();
         int at = 2000;
         fx w = canvas_w(), h = canvas_h();
         acts.push_back({at - 100, settle});
-        if (how == "railgrid" || how == "railcontents" || how == "railread") {
+        if (how == "railgrid" || how == "railcontents" || how == "railread" || how == "railsheet") {
             if (!board::kStyleUi || !snap) {
                 fprintf(stderr, "funeos: shot reader: %s needs the Style UI and a library\n", how.c_str());
                 return 2;
@@ -9466,11 +9466,15 @@ std::string fonts_dir();
                 acts.push_back({at + 1500, settle});
                 at += 1600;
             }
-            if (how == "railread") {
+            if (how == "railread" || how == "railsheet") {
                 touch(at, 0);
                 acts.push_back({at + 100, settle});
                 acts.push_back({at + 1500, settle});
                 at += 1600;
+            }
+            if (how == "railsheet") {
+                tap(at, w / 2, h / 2);
+                at += 1000;
             }
         } else if (shelf_books) {
             at = knob(1000, 1) + 120;
@@ -9515,10 +9519,29 @@ std::string fonts_dir();
                 acts.push_back({at + 60, settle});
                 at += 1000;
             }
+        } else if (how == "resume") {
+            for (int i = 0; i < 5; i++) {
+                acts.push_back({at, [&app](int t) { app.event({Ev::Next, t}, t); }});
+                acts.push_back({at + 60, settle});
+                at += 500;
+            }
+            acts.push_back({at, [&app](int t) { app.shot_back(t); }});
+            at += 1000;
+            acts.push_back({at,
+                            [&app, settle, book, size, mtime](int t) {
+                                app.read_book(book, size, mtime, t);
+                                settle(t);
+                            },
+                            false, true});
+            acts.push_back({at + 900, settle});
+            at += 1000;
+            tap(at, w / 2, h / 2);
+            acts.push_back({at + 60, settle});
+            at += 500;
         } else if (how != "page") {
             fprintf(stderr,
-                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|grid|contents|"
-                    "booksheet|railgrid|railcontents|railread, not %s\n",
+                    "funeos: FUNEOS_SHOT_SCREEN reader:MS:page|chrome|sheet|turn|turns|resume|grid|contents|"
+                    "booksheet|railgrid|railcontents|railread|railsheet, not %s\n",
                     how.c_str());
             return 2;
         }

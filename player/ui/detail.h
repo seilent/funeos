@@ -76,6 +76,7 @@ public:
     int spot = -1;
     uint32_t spot_ms = 0;
     std::shared_ptr<const BookToc> toc;
+    std::shared_ptr<const TocPages> pages;
     int count() const override { return toc ? (int)toc->rows.size() : (int)tracks.size(); }
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override { return toc ? (uint64_t)row : s->track(tracks[row]).id >> 1; }
@@ -734,11 +735,8 @@ public:
     const char* word() const { return book_ || epub() ? "books" : "albums"; }
     void set_shelf(std::shared_ptr<const ShelfList> s, int64_t now);
     void set_toc(std::shared_ptr<const BookToc> t, int64_t now);
-    uint32_t toc_spine(int row) const
-    {
-        bool in = rows_.toc && row >= 0 && (size_t)row < rows_.toc->rows.size();
-        return in ? rows_.toc->rows[(size_t)row].spine : kNone;
-    }
+    void set_pages(std::shared_ptr<const TocPages> p, int64_t now);
+    bool toc_row(int row) const { return rows_.toc && row >= 0 && (size_t)row < rows_.toc->rows.size(); }
     void spot_changed();
     bool spot_stale() const;
     Rect spot_tick();

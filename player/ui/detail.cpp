@@ -268,6 +268,8 @@ void TrackRows::fill(int row, Row& out) const
         out.lib_sub = true;
         out.number = std::to_string(row + 1);
         out.primary = toc->label((size_t)row);
+        if (pages && pages->key == toc->key)
+            out.trailing = pages->text((size_t)row);
         return;
     }
     const LibTrack& t = s->track(tracks[row]);
@@ -1618,7 +1620,7 @@ void AlbumPage::set_shelf(std::shared_ptr<const ShelfList> s, int64_t now)
 
 void AlbumPage::set_toc(std::shared_ptr<const BookToc> t, int64_t now)
 {
-    if (!epub() || !t || t->key != key_)
+    if (!epub() || !t || t->key != key_ || (rows_.toc && *rows_.toc == *t))
         return;
     rows_.toc = std::move(t);
     list_.reset_model(&rows_, now, 0);
@@ -1632,6 +1634,15 @@ void AlbumPage::release(int64_t now)
     rows_.s.reset();
     key_ = 0;
     list_.reset_model(&rows_, now, 0);
+}
+
+void AlbumPage::set_pages(std::shared_ptr<const TocPages> p, int64_t now)
+{
+    if (!epub() || !p || p->key != key_)
+        return;
+    rows_.pages = std::move(p);
+    list_.reset_model(&rows_, now);
+    dirty_ = true;
 }
 
 pos64 AlbumPage::text_rise() const

@@ -154,8 +154,10 @@ uint32_t Flow::src_at(uint32_t t) const
 {
     const BlobSpan* s = r_->span;
     const BlobSpan* x = std::upper_bound(s, s + r_->spans, t, span_before);
-    if (x != s && t < x[-1].end)
-        return x[-1].src;
+    if (x != s && t < x[-1].end) {
+        uint32_t src = x[-1].src + (t - x[-1].start);
+        return x == s + r_->spans ? src : std::min(src, x->src);
+    }
     uint32_t b = block_of(t);
     return lead_ && b == 0 ? 0 : r_->block[b - (lead_ ? 1 : 0)].src;
 }

@@ -1424,6 +1424,14 @@ uint32_t Style::epub_held() const
     return kNone;
 }
 
+void Style::set_pages(std::shared_ptr<const TocPages> p)
+{
+    pages_at_ = std::move(p);
+    for (int k = 0; k < 2; k++)
+        if (sides_[k].screen == (int)Screen::Album && shelf_album(sides_[k].item))
+            bump_rows_ink(k);
+}
+
 void Style::set_books(std::vector<BookPlace> b)
 {
     if (b == books_)
@@ -6225,7 +6233,9 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         if (const BookToc* toc = l.toc_of(sd.item)) {
             out.tracked = true;
             out.number = std::to_string(i + 1);
-            out.title = toc->label(i);
+            out.title = toc->label(i, true);
+            if (pages_at_ && pages_at_->key == toc->key)
+                out.time = pages_at_->text(i);
             out.track = kShelfAlbum | i;
             break;
         }

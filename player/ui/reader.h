@@ -27,7 +27,7 @@ static_assert(!board::kReader || ((size_t)board::kReadArenaKb << 10) >= kReadOpe
               "the reader arena holds an open book at its caps and one item's runs");
 
 struct BookNews {
-    enum class Kind : uint8_t { Opened, Item, Moved, Room, Failed };
+    enum class Kind : uint8_t { Opened, Item, Moved, Room, Large, Failed };
     Kind kind = Kind::Failed;
     uint32_t gen = 0, spine = kReadNone, at = 0;
     ReadClass cls = ReadClass::None;
@@ -120,11 +120,11 @@ private:
 class ReaderPage {
 public:
     enum class Act : uint8_t { None, Back, Chrome };
-    enum class News : uint8_t { None, Unreadable, TooLarge, Busy };
+    enum class News : uint8_t { None, Unreadable, TooLarge, Busy, Chapter };
 
     static const char* word(News n)
     {
-        return n == News::Unreadable ? "unreadable" : n == News::TooLarge ? "too large" : "busy";
+        return n == News::Unreadable ? "unreadable" : n == News::TooLarge || n == News::Chapter ? "too large" : "busy";
     }
 
     explicit ReaderPage(Fonts& fonts) : fonts_(fonts), fa_(fonts), fb_(fonts)
@@ -171,7 +171,14 @@ public:
     bool touching() const { return touch_; }
     bool turn(int dir);
     void start_over();
-    void show(uint32_t spine);
+    void show_first();
+    void show_row(uint32_t row);
+    void resume(uint32_t spine, uint32_t src);
+    bool spot(uint32_t& spine, uint32_t& src) const;
+    uint64_t key() const { return src_->key(); }
+    int toc_row(int pressed) const;
+    void toc_pages(std::vector<uint32_t>& out) const;
+    uint32_t toc_rev() const { return toc_rev_; }
     void toggle_chrome();
     int shown() const { return shown_; }
     int want() const { return want_; }
@@ -187,7 +194,6 @@ public:
     void paint_text(Canvas& c, uint32_t rgb);
     int lines(Rect* out, int cap) const;
     std::string place() const;
-    uint32_t spine() const { return slot_[shown_].pos.item; }
     const std::string& title() const { return title_; }
     bool dirty() const { return dirty_; }
     void clean() { dirty_ = false; }
@@ -205,6 +211,11 @@ private:
         uint32_t ver = 0, base = 0;
     };
     enum class Step : uint8_t { Done, Wait, Need };
+    enum class Big : uint8_t { No, Read, Laid };
+    struct TocRow {
+        uint64_t frag = 0;
+        uint32_t spine = 0, label = kReadNone;
+    };
 
     Flow& flow(uint32_t k) { return k ? fb_ : fa_; }
     const Flow& flow(uint32_t k) const { return k ? fb_ : fa_; }
@@ -220,6 +231,18 @@ private:
     uint32_t unpaged(uint32_t after) const;
     bool page_no(const Pos& p, uint32_t& out) const;
     void restart();
+    void come_from();
+    void go(uint32_t item, uint32_t row);
+    void toc_rows();
+    bool wanted(uint32_t item) const;
+    void skip(uint32_t item, Big how);
+    bool barred(uint32_t item);
+    void keep_out(uint32_t item);
+    Step laid_out(uint32_t item, ReadPart part);
+    uint32_t anchor_text(uint32_t item, uint64_t frag) const;
+    uint32_t page_at(uint32_t item, uint32_t text) const;
+    void toc_place(uint32_t item);
+    Step seek_mark();
     bool advance(Pos p, Pos& out, uint32_t& need) const;
     bool retreat(Pos p, Pos& out, uint32_t& need) const;
     void aim(int slot, bool has, Pos p);
@@ -241,10 +264,15 @@ private:
     uint32_t held_[kReadLoads] = {kReadNone, kReadNone};
     uint32_t depth_ = 0;
     uint32_t gen_ = 0, paged_ = 0, rows_ = 0, loading_ = kReadNone, moving_ = kReadNone, seek_item_ = kReadNone;
-    uint32_t seek_text_ = 0;
+    uint32_t seek_text_ = 0, seek_row_ = kReadNone, toc_rev_ = 0;
+    uint32_t back_item_ = kReadNone, back_text_ = 0;
+    std::vector<TocRow> toc_;
+    std::vector<uint32_t> toc_at_;
+    std::vector<Big> big_;
     bool opened_ = false, failed_ = false, roomy_ = true, rtl_ = false, rtl_known_ = false, chrome_ = false,
          jumping_ = false;
-    bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false;
+    bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false,
+         seek_src_ = false, seek_mark_ = false;
     char stand_line_[32] = {};
     News due_ = News::None;
     Slot slot_[kReadSlots];

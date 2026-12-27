@@ -71,6 +71,7 @@ constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kPowerOweMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int64_t kReadDotsMs = 500;
+constexpr int64_t kReadSettleMs = 2000, kReadSaveMs = 10000, kReadPagesMs = 500;
 constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
@@ -8738,7 +8739,10 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     }
     case PageId::Album:
         album_.step(now);
-        return album_.update(c, now);
+        if (Rect d = album_.update(c, now); contents_dots(now))
+            return d.unite(draw_band(read_band_, c, now, -1, {}, read_dots_top(), false));
+        else
+            return d;
     case PageId::AlbumCol:
         albcol_.step(now);
         return albcol_.update(c, now);
@@ -8903,7 +8907,7 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
     case PageId::Artist:
         return artist_.animating(now);
     case PageId::Album:
-        return album_.animating(now);
+        return album_.animating(now) || (contents_dots(now) && band_due(read_band_, now, -1, {}, pan));
     case PageId::AlbumCol:
         return albcol_.animating(now);
     case PageId::Np:
@@ -8976,7 +8980,7 @@ bool App::page_in_motion(PageId id, int64_t now) const
     case PageId::Artist:
         return artist_.in_motion(now);
     case PageId::Album:
-        return album_.in_motion(now);
+        return album_.in_motion(now) || (contents_dots(now) && band_moving(read_band_, -1));
     case PageId::AlbumCol:
         return albcol_.in_motion(now);
     case PageId::Np:
@@ -12839,15 +12843,16 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
     if (&pg == &album_ && album_.epub() && a == DetailPage::Act::Play) {
-        uint32_t spine = album_.toc_spine(album_.pane().focus_row());
+        int row = album_.pane().focus_row();
         if (album_.on_rings())
             read_go(kReadRing);
-        else if (spine != kNone)
-            read_go(spine);
+        else if (album_.toc_row(row))
+            read_go(row);
         return;
     }
     if (const ShelfBook* b = a == DetailPage::Act::PlayAlbum && shelf_ ? shelf_->of(pg.target()) : nullptr) {
         read_book(b->path, b->size, b->mtime, now);
+        read_shelf_ = b->key;
         return;
     }
     switch (a) {
@@ -13949,6 +13954,7 @@ void App::power_off_item(int64_t now)
         fprintf(stderr, "funeos: power off needs the sys layer\n");
         return;
     }
+    read_keep(now, true);
     PowerOff r = sys_->power_off(false);
     if (r == PowerOff::NeedConfirm)
         open_leave(UsbLeave::PowerOff, now);
@@ -26109,11 +26115,17 @@ void App::style_ctl_feed()
 void App::style_read(int64_t now)
 {
     if constexpr (board::kStyleUi) {
-        size_t row = (size_t)style_.act_row();
+        style_read_row((size_t)style_.act_row(), now);
+    }
+}
+
+void App::style_read_row(size_t row, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
         const ShelfBook* b = contents_book();
         log_info("funeos: style read row %zu at %lld\n", row, (long long)now);
         if (b && style_toc_ && style_toc_->key == b->key && row < style_toc_->rows.size()) {
-            read_go(style_toc_->rows[row].spine);
+            read_go((int64_t)row);
             read_row_ = (int)row;
             read_play_ = false;
         }
@@ -29976,7 +29988,10 @@ bool App::style_verb_play(const style::Verbs& v, VerbK k, int64_t now)
         using T = style::Thing;
         std::shared_ptr<const Snapshot> lib = hub_.library();
         if (const ShelfBook* b = v.thing == T::Album ? v.lib.epub(v.id) : nullptr) {
-            epub_open(b->key, "read", now);
+            if (v.screen == style::Screen::Album && v.held.hit == style::Hit::Row)
+                style_read_row((size_t)v.held.n, now);
+            else
+                epub_open(b->key, "read", now);
             return true;
         }
         PlayReq req;
@@ -30155,6 +30170,8 @@ void App::style_more_show(int64_t now)
 
 bool App::style_more_act(const std::string& verb, int64_t now)
 {
+    if (sheet_.read)
+        return false;
     if (!style_verbs_live(more_)) {
         log_info("funeos: style more act refused, the library changed\n");
         close_overlay(now);
@@ -30563,19 +30580,131 @@ void App::read_book(const std::string& path, uint64_t size, int64_t mtime, int64
             toast_.show(now, "book", "busy");
             return;
         }
-        read_fit();
-        read_.open(path, size, mtime);
+        read_open(path, size, mtime);
         read_push_ = true;
         read_row_ = -1;
         read_play_ = false;
         read_name_.clear();
-        read_from_ = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
-        read_depth_ = stack_.size();
+        read_from_ = read_place();
         read_shown_ = false;
         read_toast_ = ReaderPage::News::None;
         read_wait_at_ = -1;
         read_band_ = BusyBand{};
         read_seen_slot_ = read_post_slot_ = -1;
+    }
+}
+
+void App::read_open(const std::string& path, uint64_t size, int64_t mtime)
+{
+    if constexpr (board::kReader) {
+        read_fit();
+        read_file_ = TextSpot{};
+        read_file_.path = hash64(path);
+        read_file_.size = size;
+        read_file_.mtime = mtime;
+        read_file_.spine = kReadNone;
+        read_unit_ = *board::kUserArea && in_dir(board::kUserArea, path);
+        read_met_ = read_fresh_ = false;
+        read_shelf_ = 0;
+        read_at_ = {kReadNone, 0};
+        read_keep_at_ = -1;
+        read_pages_rev_ = 0;
+        read_open_at_ = now_;
+        read_band_ = BusyBand{};
+        read_.open(path, size, mtime);
+    }
+}
+
+std::pair<int, uint64_t> App::read_place() const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return {(int)style_.page() << 8 | (int)style_.page_top(),
+                    (uint64_t)style_.depth() << 32 | style_.page_item()};
+    return {phase_ == Phase::Home || stack_.empty() ? -1 : (int)top(), stack_.size()};
+}
+
+void App::read_meet()
+{
+    if constexpr (board::kReader) {
+        if (read_met_ || !read_.opened() || read_.failed())
+            return;
+        read_met_ = true;
+        read_file_.key = read_.key();
+        const TextSpot* t = marks_ && !read_fresh_ ? marks_->text_spot(read_file_.key, read_unit_) : nullptr;
+        if (!t)
+            return;
+        read_file_.spine = t->spine;
+        read_file_.src = t->src;
+        read_.resume(t->spine, t->src);
+    }
+}
+
+void App::read_keep(int64_t now, bool all)
+{
+    if constexpr (board::kReader) {
+        read_keep_at_ = -1;
+        std::pair<uint32_t, uint32_t> at;
+        if (!marks_ || !read_shown_ || !read_met_ || !read_.spot(at.first, at.second))
+            return;
+        if (at != read_at_) {
+            read_at_ = at;
+            read_at_ms_ = now;
+        }
+        if (at.first == read_file_.spine && at.second == read_file_.src)
+            return;
+        int64_t due = std::max(read_at_ms_ + kReadSettleMs, read_saved_ms_ + kReadSaveMs);
+        if (!all && now < due) {
+            read_keep_at_ = due;
+            return;
+        }
+        int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+        read_file_.spine = at.first;
+        read_file_.src = at.second;
+        read_file_.read = wall_year_ok(wall) ? wall : 0;
+        read_saved_ms_ = now;
+        marks_->set_text_spot(read_file_, read_unit_);
+    }
+}
+
+void App::read_pages(int64_t now)
+{
+    if constexpr (board::kReader) {
+        if (!read_toc_ || read_.toc_rev() == read_pages_rev_ || !contents_top() || !page_settled() ||
+            over_ != Over::None || now - std::max(read_pages_ms_, last_input_) < kReadPagesMs)
+            return;
+        read_pages_ms_ = now;
+        read_pages_rev_ = read_.toc_rev();
+        auto p = std::make_shared<TocPages>();
+        p->key = read_key_;
+        read_.toc_pages(p->at);
+        if constexpr (board::kStyleUi)
+            style_.set_pages(p);
+        album_.set_pages(std::move(p), now);
+    }
+}
+
+void App::read_contents(int64_t now)
+{
+    if constexpr (board::kReader) {
+        if (over_ != Over::None || storage_ || off_)
+            return;
+        if (std::exchange(read_leave_, false) && read_here()) {
+            read_contents_ = read_key_ ? 0 : read_shelf_;
+            pop_page(now);
+            return;
+        }
+        if (!read_contents_ || held(PageId::Read) || !page_settled())
+            return;
+        uint32_t album = shelf_ && books_on() ? shelf_->find(read_contents_) : kNone;
+        read_contents_ = 0;
+        if (!shelf_ || !shelf_->of(album))
+            return;
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.open(style::Screen::Album, album, now);
+        album_.open(hub_.library(), album, player_, now, kNone);
+        push_page(PageId::Album, now);
     }
 }
 
@@ -30585,6 +30714,11 @@ void App::read_news(int64_t now)
         ReaderPage::News n = read_.news();
         if (n == ReaderPage::News::None)
             return;
+        if (n == ReaderPage::News::Chapter) {
+            read_push_ = read_push_ && !read_key_ && !held(PageId::Read);
+            toast_.show(now, "chapter", ReaderPage::word(n));
+            return;
+        }
         read_push_ = false;
         if (read_key_ || held(PageId::Read) || (move_.live() && pending_page_ == PageId::Read)) {
             read_toast_ = n;
@@ -30598,10 +30732,12 @@ void App::read_news(int64_t now)
 void App::read_end(int64_t now)
 {
     if constexpr (board::kReader) {
+        read_keep(now, true);
         read_.close();
         read_key_ = 0;
         read_ask_ = kReadIdle;
         read_toc_ = false;
+        style_toc_.reset();
         read_warm(now);
         uint16_t ids[kReadSlots];
         for (int s = 0; s < kReadSlots; s++)
@@ -30697,6 +30833,8 @@ void App::read_tick(int64_t now)
         if constexpr (board::kStyleUi)
             moving = moving || (style_on() && !style_.settled(now));
         contents_tick(now, moving);
+        if (!moving)
+            read_contents(now);
         if (read_toast_ != ReaderPage::News::None && read_key_ && contents_top() && over_ == Over::None && !moving) {
             ReaderPage::News n = std::exchange(read_toast_, ReaderPage::News::None);
             read_end(now);
@@ -30711,8 +30849,11 @@ void App::read_tick(int64_t now)
         read_news(now);
         if (!read_.live())
             return;
-        bool here = read_here();
+        read_meet();
+        read_keep(now, off_);
+        bool here = read_here(), listed = contents_top();
         if (read_shown_ && !moving && !held(PageId::Read) && read_key_ && !read_.failed()) {
+            read_keep(now, true);
             read_shown_ = false;
         } else if (read_shown_ && !moving && !held(PageId::Read)) {
             read_end(now);
@@ -30731,8 +30872,7 @@ void App::read_tick(int64_t now)
             return;
         }
         bool calm = !moving && !storage_ && !off_;
-        int from = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
-        if (read_push_ && calm && (from != read_from_ || stack_.size() != read_depth_)) {
+        if (read_push_ && calm && read_place() != read_from_) {
             read_push_ = false;
             if (!read_key_)
                 read_end(now);
@@ -30741,12 +30881,13 @@ void App::read_tick(int64_t now)
         bool still = calm && !lock_shown_ && !po_ && !saver_.visible(now) && !boot_logo_shown() &&
                      (style_on() || !animating(false));
         int t = read_.target(), sh = read_.shown();
-        bool idle = !read_.laid(t) || read_ready(t);
-        bool worked = still && (here || read_push_) && read_.work(idle);
+        bool idle = listed || !read_.laid(t) || read_ready(t);
+        bool worked = still && (here || read_push_ || listed) && read_.work(idle);
         read_news(now);
         if (!read_.live())
             return;
         read_warm(now);
+        read_pages(now);
         if (style_on()) {
             read_style(now);
             read_wake_ = (calm && (worked || (read_push_ && read_.ready()) || read_toast_ != ReaderPage::News::None)) ||
@@ -30825,14 +30966,10 @@ void App::read_head()
 {
     if constexpr (board::kReader && board::kStyleUi) {
         std::string word;
-        const BookToc* t = style_toc_ && style_toc_->key == read_key_ ? style_toc_.get() : nullptr;
-        size_t n = t ? t->rows.size() : 0, at = n;
-        for (size_t i = 0; i < n; i++)
-            if (t->rows[i].spine <= read_.spine() && (at == n || t->rows[i].spine > t->rows[at].spine))
-                at = i;
-        if (at < n) {
-            size_t row = read_row_ < 0 ? n : (size_t)read_row_;
-            word = t->label(row < n && t->rows[row].spine == t->rows[at].spine ? row : at);
+        const BookToc* t = style_toc_ && read_key_ && style_toc_->key == read_key_ ? style_toc_.get() : nullptr;
+        int at = t ? read_.toc_row(read_row_) : -1;
+        if (at >= 0 && (size_t)at < t->rows.size()) {
+            word = t->label((size_t)at, true);
         } else if (const ShelfBook* b = shelf_ && read_key_ ? shelf_->of(shelf_->find(read_key_)) : nullptr) {
             word = b->title;
         } else {
@@ -30853,6 +30990,12 @@ bool App::read_here() const
 bool App::read_dots(int64_t now) const
 {
     return read_wait_at_ >= 0 && now - read_wait_at_ >= kReadDotsMs;
+}
+
+bool App::contents_dots(int64_t now) const
+{
+    return board::kReader && read_key_ && !read_.opened() && !read_.failed() && read_open_at_ + kReadDotsMs <= now &&
+           !style_on() && contents_top();
 }
 
 fx App::read_dots_top() const { return content_bottom() - std_u((tok::edge + tok::npProgressThick) / 2); }
@@ -30963,8 +31106,7 @@ void App::read_event(const Event& e, int64_t now)
             user_back(now);
             break;
         case ReaderPage::Act::Chrome:
-            if (!style_on())
-                read_.toggle_chrome();
+            style_on() ? open_read_sheet(now) : read_.toggle_chrome();
             break;
         case ReaderPage::Act::None:
             break;
@@ -31021,10 +31163,19 @@ void App::epub_open(uint64_t key, const std::string& verb, int64_t now)
     } else {
         read_book(b.path, b.size, b.mtime, now);
         read_name_ = b.title;
+        read_shelf_ = b.key;
+        read_fresh_ = verb == "start over";
     }
 }
 
-bool App::shelf_due(int64_t now) const { return board::kReader && pending_shelf_ && library_due(now); }
+bool App::shelf_due(int64_t now) const
+{
+    if (!board::kReader || !pending_shelf_ || !library_due(now))
+        return false;
+    if constexpr (board::kStyleUi)
+        return !style_on() || (style_.settled(now) && !style_.row_menu());
+    return true;
+}
 
 void App::shelf_tick(int64_t now)
 {
@@ -31077,6 +31228,8 @@ void App::contents_tick(int64_t now, bool moving)
     if constexpr (board::kReader) {
         const ShelfBook* b = contents_book();
         bool reading = held(PageId::Read) || read_push_;
+        if (!contents_top())
+            read_ask_ = kReadIdle;
         if (read_key_ && (!b || b->key != read_key_) && !reading && !moving) {
             read_end(now);
             read_shown_ = false;
@@ -31087,20 +31240,25 @@ void App::contents_tick(int64_t now, bool moving)
         if (in) {
             read_key_ = b->key;
             read_shown_ = false;
+            read_contents_ = 0;
             read_toast_ = ReaderPage::News::None;
-            read_fit();
             if (read_.can_open())
-                read_.open(b->path, (uint64_t)b->size, b->mtime);
+                read_open(b->path, (uint64_t)b->size, b->mtime);
             else
                 read_toast_ = ReaderPage::News::Busy;
         }
         if (!read_key_ || !read_.opened() || read_.failed() || !b)
+            return;
+        if (!read_toc_ && moving)
             return;
         if (!read_toc_) {
             auto t = std::make_shared<BookToc>();
             t->key = read_key_;
             read_.toc(*t);
             read_toc_ = true;
+            page_full_ = page_full_ || read_band_.t0 >= 0;
+            read_band_ = BusyBand{};
+            read_shelf_ = read_key_;
             style_toc_ = t;
             album_.set_toc(std::move(t), now);
         }
@@ -31119,10 +31277,9 @@ void App::read_go(int64_t ask)
             return;
         }
         if (ask != kReadRing)
-            read_.show(ask == kReadStart ? kReadNone : (uint32_t)ask);
+            ask == kReadStart ? read_.show_first() : read_.show_row((uint32_t)ask);
         read_push_ = true;
-        read_from_ = phase_ == Phase::Home || stack_.empty() ? -1 : (int)top();
-        read_depth_ = stack_.size();
+        read_from_ = read_place();
         read_shown_ = false;
         read_wait_at_ = -1;
         read_band_ = BusyBand{};
@@ -31137,18 +31294,26 @@ void App::open_read_sheet(int64_t now)
     sheet_.read = true;
     sheet_.title = read_.title();
     sheet_verbs_ = {"start over"};
+    if (read_shelf_)
+        sheet_verbs_.push_back("contents");
     read_.cancel_touch();
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now);
+    if (style_on()) {
+        sheet_.more = sheet_.named = true;
+        more_ = style::Verbs{};
+        more_own_ = more_leave_ = false;
+    }
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.named);
     begin_overlay(Over::Sheet, now);
 }
 
 void App::read_sheet_pick(int i, int64_t now)
 {
     if constexpr (board::kReader) {
-        bool over = i >= 0 && i < (int)sheet_verbs_.size() && sheet_verbs_[(size_t)i] == "start over";
+        std::string verb = i >= 0 && i < (int)sheet_verbs_.size() ? sheet_verbs_[(size_t)i] : std::string();
         close_overlay(now);
-        if (over)
+        if (verb == "start over")
             read_.start_over();
+        read_leave_ = verb == "contents";
     }
 }
 
@@ -41826,8 +41991,15 @@ int64_t App::wake_step() const
     if (page_give_at_ >= 0)
         take(page_give_at_);
     if constexpr (board::kReader) {
-        bool on = read_.live() && !off_ && !storage_ && read_here() && !lock_shown_ && !po_ &&
+        bool on = read_.live() && !off_ && !storage_ && (read_here() || contents_top()) && !lock_shown_ && !po_ &&
                   !saver_.visible(now_) && !boot_logo_shown();
+        if (read_keep_at_ >= 0)
+            take(read_keep_at_);
+        if (on && read_key_ && !read_.opened() && now_ < read_open_at_ + kReadDotsMs)
+            take(read_open_at_ + kReadDotsMs);
+        if (on && read_toc_ && read_.toc_rev() != read_pages_rev_ && contents_top() && page_settled() &&
+            over_ == Over::None)
+            take(std::max(now_ + 16, std::max(read_pages_ms_, last_input_) + kReadPagesMs));
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);
@@ -44949,6 +45121,7 @@ void App::screen_off(int64_t now)
     lock_warm_ = false;
     lock_warm_due_ = lock_pending();
     lock_warm_set();
+    read_keep(now, true);
     if (player_) {
         player_->save_now();
         player_->set_screen_off(true);
@@ -72623,6 +72796,9 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
     if (id == PageId::Rescan) {
         band_ops(f, rescan_band_, now, -1, tok::page_contentTop);
         toast_ops(f, 5, 6, 7);
+    } else if (id == PageId::Album && contents_dots(now)) {
+        band_ops(f, read_band_, now, -1, read_dots_top());
+        toast_ops(f, 5, 6, 7);
     } else {
         toast_ops(f, 4, 5, 6);
     }
@@ -72681,7 +72857,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool pic = list && list_pic_.on && backend_.gpu_on() && !backend_.cpu_run(),
          pic_due = pic && list_pic_.drawn && (pic_stale(g) || backend_.layer_whole(kPageList, list_ver_, list_rows_));
     bool fading = (fade && fade->fading(now)) || letter_moves(id, now), letter = letter_due(now),
-         slid = strip_at(id, now) != strip_at_, band = id == PageId::Rescan,
+         slid = strip_at(id, now) != strip_at_,
+         band = id == PageId::Rescan || (id == PageId::Album && contents_dots(now)),
          beats = beat.draw && (beat.on || pulse_from_);
     DrawMark was;
     page_mark(id, was, false);

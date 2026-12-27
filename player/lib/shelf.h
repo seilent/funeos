@@ -60,17 +60,26 @@ inline std::string shelf_sub(const ShelfBook& b) { return b.creator.empty() ? "E
 
 struct BookToc {
     struct Row {
-        uint32_t at = 0, len = 0, spine = 0;
+        uint32_t at = 0, len = 0;
+        bool operator==(const Row& o) const { return at == o.at && len == o.len; }
     };
     uint64_t key = 0;
     std::string pool;
     std::vector<Row> rows;
 
-    std::string label(size_t i) const
+    bool operator==(const BookToc& o) const { return key == o.key && pool == o.pool && rows == o.rows; }
+    std::string label(size_t i, bool upper = false) const
     {
         const Row& r = rows[i];
-        return r.len ? pool.substr(r.at, r.len) : "chapter " + std::to_string(i + 1);
+        return r.len ? pool.substr(r.at, r.len) : (upper ? "Chapter " : "chapter ") + std::to_string(i + 1);
     }
+};
+
+struct TocPages {
+    uint64_t key = 0;
+    std::vector<uint32_t> at;
+
+    std::string text(size_t i) const { return i < at.size() && at[i] ? std::to_string(at[i]) : std::string(); }
 };
 
 enum class ShelfGot : uint8_t { Done, Run, Room, Stopped, Off };

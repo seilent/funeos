@@ -1178,6 +1178,7 @@ public:
         else
             return -1;
     }
+    void shot_back(int64_t now) { user_back(now); }
     void shot_style_more(bool song, int64_t now)
     {
         style::Verbs v;
@@ -3383,6 +3384,7 @@ private:
     void style_ctl_feed();
     void style_ctl(int64_t now);
     void style_read(int64_t now);
+    void style_read_row(size_t row, int64_t now);
     void style_page_play(int64_t now) { style_page_start(false, now); }
     void style_page_shuffle(int64_t now) { style_page_start(true, now); }
     void style_menu_feed();
@@ -3461,6 +3463,12 @@ private:
     void wb_set(int step, int64_t now);
     void read_tick(int64_t now);
     void read_fit();
+    void read_open(const std::string& path, uint64_t size, int64_t mtime);
+    std::pair<int, uint64_t> read_place() const;
+    void read_meet();
+    void read_keep(int64_t now, bool all);
+    void read_pages(int64_t now);
+    void read_contents(int64_t now);
     void read_head();
     void read_style(int64_t now);
     void read_end(int64_t now);
@@ -3486,6 +3494,7 @@ private:
     bool render_read(Canvas& c);
     Rect update_read(Canvas& c, int64_t now);
     bool read_dots(int64_t now) const;
+    bool contents_dots(int64_t now) const;
     bool read_here() const;
     fx read_dots_top() const;
     void card_run_tick();
@@ -9093,8 +9102,8 @@ private:
     ReadSrc read_src_;
     BusyBand read_band_;
     std::vector<uint16_t> read_warm_;
-    int read_seen_slot_ = -1, read_post_slot_ = -1, read_from_ = -1;
-    size_t read_depth_ = 0;
+    int read_seen_slot_ = -1, read_post_slot_ = -1;
+    std::pair<int, uint64_t> read_from_{-1, 0};
     uint32_t read_seen_ver_ = 0, read_post_ver_ = 0;
     int64_t read_wait_at_ = -1;
     bool read_push_ = false, read_shown_ = false, read_due_ = false, read_wake_ = false, read_owed_ = false,
@@ -9107,6 +9116,12 @@ private:
     int read_row_ = -1;
     bool read_play_ = false;
     std::string read_name_;
+    TextSpot read_file_;
+    std::pair<uint32_t, uint32_t> read_at_{kReadNone, 0};
+    int64_t read_at_ms_ = 0, read_saved_ms_ = -(1LL << 40), read_keep_at_ = -1, read_pages_ms_ = 0, read_open_at_ = 0;
+    uint64_t read_shelf_ = 0, read_contents_ = 0;
+    uint32_t read_pages_rev_ = 0;
+    bool read_unit_ = false, read_met_ = false, read_fresh_ = false, read_leave_ = false;
     bool contents_gone_ = false, read_toc_ = false;
     std::shared_ptr<const BookGrid> style_grid_;
     std::shared_ptr<const Snapshot> style_grid_lib_;

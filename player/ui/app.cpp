@@ -39894,8 +39894,8 @@ void App::handle(Event e, int64_t now)
         adjust_step(adj_side_, e.kind == Ev::Next ? 1 : -1, true, now);
         return;
     }
-    if (prefs().np_hide && phase_ == Phase::Np && (e.kind == Ev::Play || e.kind == Ev::PlayHold ||
-                                                      e.kind == Ev::Prev || e.kind == Ev::Next))
+    if (phase_ == Phase::Np && (e.kind == Ev::Play || e.kind == Ev::PlayHold || e.kind == Ev::Prev ||
+                                e.kind == Ev::Next))
         np_.touched(now);
     if (np_hold(e, now) || (step && pivot_key(e, now)))
         return;

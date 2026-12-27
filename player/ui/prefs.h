@@ -35,6 +35,8 @@ enum class LyricsStyle : uint8_t { Text, MV };
 enum class ArtistsBy : uint8_t { Album, Track };
 enum class NoSynced : uint8_t { Saver, Text };
 enum class NpButtons : uint8_t { Side, Bottom };
+constexpr NpButtons kNpButtonsFirst =
+    tok::npRingColumn != 0 && tok::npArtRow == tok::npArt ? NpButtons::Bottom : NpButtons::Side;
 enum class Resume : uint8_t { Off, Track, Position };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
 enum class SaverMode : uint8_t { Off, On, Charge };
@@ -132,7 +134,7 @@ struct Prefs {
     bool saver_lyrics_scene = false;
     bool saver_blur = false, saver_half = false;
     bool np_when_idle = true;
-    NpButtons np_buttons = NpButtons::Side;
+    NpButtons np_buttons = kNpButtonsFirst;
     bool quickplay = true;
     bool jack_detect = true;
     bool artist_photo = true;

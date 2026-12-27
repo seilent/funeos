@@ -784,7 +784,10 @@ npRingX2 208.8 u
 npRingCx0 31.9 u
 npRingCx1 119.9 u
 npRingCx2 207.4 u
-npRingColumn 0 bool
+npRingColumn 1 bool
+npSlotEnd 278.35 u
+npNextCountSide 5 count
+npNextNavCountSide 3 count
 npArtRow 152.7 u
 npProgressYRow 293.2 u
 npTitleYRow 332.7 u

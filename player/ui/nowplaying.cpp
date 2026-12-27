@@ -46,7 +46,7 @@ Role next_role(bool variant) { return variant ? role::npCount : NowPlaying::kNex
 
 Role time_role() { return NowPlaying::kTimeRole; }
 
-static_assert(kNpArt == kNpForm[0].art && (!kNpForms || tok::npArtRow == kNpForm[1].art),
+static_assert(kNpArt == kNpForm[0].art && (!kNpThumbs || tok::npArtRow == kNpForm[1].art),
               "the now playing thumbnail is the drawn art");
 static_assert(!kQuadDim || (std_to_px(tok::npNextPitch) % kOne == 0 && std_to_px(kNpForm[0].lyric_top) % kOne == 0),
               "a lyric form rests on a whole pixel, so its rows keep one spacing in the layout and in a sheet");
@@ -86,9 +86,8 @@ Rect row_clip(Rect r, bool cut)
     return r;
 }
 
-constexpr int kNextLines = kNpForm[0].next_count;
 fx title_cap() { return np_lay().title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size); }
-static_assert(kNextLines >= 1 && kNextLines <= 3, "next lines fit Shown::later");
+static_assert(kNpNextMost >= 1 && kNpForm[0].next_nav_count <= kNpNextMost, "next lines fit Shown::later");
 static_assert(tok::npNextNavCount >= 0 && tok::npNextNavCount <= tok::npNextCount, "NAV BAR ON next lines");
 
 struct Shade {
@@ -209,7 +208,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
 {
     std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
     uint32_t track = kNone, album = kNone, dur = 0, key = 0;
-    std::string_view artist, album_title, title, next, from, from_tail, img, path, service, art, later[2];
+    std::string_view artist, album_title, title, next, from, from_tail, img, path, service, art, later[kNpNextMost];
     bool book = false, stretch = false, queue = false;
     char count[32] = "";
     if (web) {
@@ -278,7 +277,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     if (queue) {
         uint32_t on = ahead ? 1 : 0;
         next = title_of(player, lib.get(), ahead ? player->upcoming_track(2) : player->next_track());
-        for (int i = 1; i < kNextLines; i++)
+        for (int i = 1; i < np_lay().next_count; i++)
             later[i - 1] = title_of(player, lib.get(), player->upcoming_track((uint32_t)i + 1 + on));
     }
     s.track = track;
@@ -294,8 +293,8 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     put(s.path, path);
     put(s.service, service);
     put(s.art, art);
-    put(s.later[0], later[0]);
-    put(s.later[1], later[1]);
+    for (size_t i = 0; i < s.later.size(); i++)
+        put(s.later[i], later[i]);
     s.book = book;
     s.stretch = stretch;
 }
@@ -3996,7 +3995,7 @@ NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering,
     k.left = nout ? "NO AUDIO OUTPUT" : buffering ? "BUFFERING" : format_time(pos);
     if (dur > 0 && !buffering && !nout)
         k.rem = "-" + format_time(dur - std::min(pos, dur));
-    k.wide = !np_lay().column && dur >= kHourMs;
+    k.wide = !np_lay().narrow && dur >= kHourMs;
     return k;
 }
 
@@ -4525,6 +4524,8 @@ void NowPlaying::wake_bands(Rect* out) const
     int cx = px(np_lay().mark_clip), cb = (d.cut & 1) ? kWakeNext : kWakeTitle;
     if (cb == kWakeNext && (d.cut >> 1 || d.next_n == 0))
         cb = kWakeRings;
+    if (!np_lay().narrow)
+        cb = kWakeTimes;
     for (int i = kWakeArt; i < cb; i++)
         out[i].x1 = cx;
     out[kWakeRings] = {cx, e[kWakeArt], kPortraitW, e[cb]};
@@ -4861,6 +4862,8 @@ void NowPlaying::part_rects(Rect* out) const
         cb = (d.cut & 1) ? 7 : 6;
         if (cb == 7 && (d.cut >> 1 || d.next_n == 0))
             cb = 8;
+        if (np_lay().column && !np_lay().narrow)
+            cb = 5;
     }
     int art = art_dy();
     int top = std::min(px(tok::npArtistY), rise) - fonts_.ascent(ap);
@@ -5170,8 +5173,10 @@ uint64_t NowPlaying::content_key(bool lines) const
     for (uint32_t v : {s.track, s.album, s.dur, s.key})
         mix(v);
     for (const std::string* t : {&s.artist, &s.album_title, &s.title, &s.next, &s.from, &s.img, &s.path, &s.service,
-                                 &s.art, &s.later[0], &s.later[1]})
+                                 &s.art})
         text(*t);
+    for (const std::string& t : s.later)
+        text(t);
     mix(variant_);
     mix((uint64_t)(uintptr_t)art_drawn_);
     mix((uint64_t)art_a_);

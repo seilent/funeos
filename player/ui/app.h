@@ -312,6 +312,7 @@ static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(k
 static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
 constexpr uint16_t kPgStrip0 = kJumpLetter + 1, kPgStrips = 24;
+constexpr uint16_t kNpStrip0 = kPgStrip0 + kPgStrips, kNpStripIds = 24;
 
 enum class LayerBlock : uint8_t {
     Home,
@@ -350,7 +351,7 @@ enum class LayerBlock : uint8_t {
 
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
-                                                            {80, 16},  {96, 16},  {112, 16}, {298, 15},
+                                                            {80, 16},  {96, 16},  {112, 16}, {kNpStrip0, kNpStripIds},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 11},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},

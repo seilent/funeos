@@ -931,7 +931,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             if (v == "on" || v == "off")
                 p.np_when_idle = v == "on";
         } else if (k == "npButtons") {
-            p.np_buttons = kNpForms && v == kNpButtons[1] ? NpButtons::Bottom : NpButtons::Side;
+            p.np_buttons = !kNpForms             ? NpButtons::Side
+                           : v == kNpButtons[1] ? NpButtons::Bottom
+                           : v == kNpButtons[0] ? NpButtons::Side
+                                                : kNpButtonsFirst;
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

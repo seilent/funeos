@@ -35,7 +35,7 @@ struct PhoneArt {
     {
         return serial && !np.mem.empty() && address == addr && handle == img;
     }
-    const Image& cover() const { return np_bottom() ? np_row : np; }
+    const Image& cover() const { return kNpThumbs && np_bottom() ? np_row : np; }
     bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 

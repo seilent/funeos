@@ -67,7 +67,7 @@ struct NpLay {
     fx lyric_x, lyric_top, lyric_bottom, lyric_nav_bottom, lyric_cap, seek_x0, seek_x1, seek_bottom;
     fx mark_dx, mark_dy, mark_x, mark_y, mark_clip;
     int next_count, next_nav_count, mark_art;
-    bool column, land;
+    bool column, land, narrow;
 };
 
 constexpr NpLay np_form(bool bottom)
@@ -92,6 +92,7 @@ constexpr NpLay np_form(bool bottom)
     l.ring_y = land ? tok::npRingYLand : tok::npRingY;
     l.ring_nav_y = land ? tok::npRingYLand - tok::npRingY + tok::npRingNavY : tok::npRingNavY;
     l.column = kNpForms && !bottom;
+    l.narrow = l.column && tok::npSlotEnd + tok::npRing / 2 > l.progress_y + kOne;
     l.land = land;
     l.ring_x[0] = l.column ? tok::npRingCx2 : land ? tok::npRingCx0Land : tok::npRingCx0;
     l.ring_x[1] = l.column ? tok::npRingCx2 : land ? tok::npRingCx1Land : tok::npRingCx1;
@@ -109,24 +110,26 @@ constexpr NpLay np_form(bool bottom)
     l.mark_dx = land       ? tok::canvasW - tok::edge - tok::npRing
                 : l.column ? tok::npRingCx2 - tok::npRing / 2
                            : tok::tileLGutter;
-    l.mark_dy = land ? tok::npNextBaselineLand : l.column ? l.ring_y + tok::npRing / 2 : 0;
+    l.mark_dy = land ? tok::npNextBaselineLand : l.column ? tok::npSlotEnd + tok::npRing / 2 : 0;
     l.mark_x = l.mark_art * (l.art_x + l.art) + l.mark_dx + tok::npRing / 2;
     l.mark_y = l.mark_art * (l.art_top + l.art) + l.mark_dy - tok::npRing / 2;
     l.mark_clip = land || l.column ? l.mark_dx - tok::statusGap : tok::npTextRight;
-    l.time_right = l.column ? l.mark_clip : tok::canvasW - tok::edge;
-    fx top = l.art_top + tok::npRing / 2;
+    l.time_right = l.narrow ? l.mark_clip : tok::canvasW - tok::edge;
+    fx top = l.art_top + tok::npRing / 2, nav_end = std::min(tok::npSlotEnd, l.ring_nav_y);
     for (int i = 0; i < 3; i++) {
-        l.slot_y[i] = l.column ? top + (l.ring_y - top) * i / 3 : l.ring_y;
-        l.slot_nav_y[i] = l.column ? top + (l.ring_nav_y - top) * i / 3 : l.ring_nav_y;
+        l.slot_y[i] = l.column ? top + (tok::npSlotEnd - top) * i / 3 : l.ring_y;
+        l.slot_nav_y[i] = l.column ? top + (nav_end - top) * i / 3 : l.ring_nav_y;
     }
-    l.slot_y[3] = l.column ? l.ring_y : l.mark_y;
-    l.slot_nav_y[3] = l.column ? l.ring_nav_y : l.mark_y;
-    l.next_count = (land ? tok::npNextCountLand : tok::npNextCount) >> kFxBits;
-    l.next_nav_count = (land ? tok::npNextCountLand : tok::npNextNavCount) >> kFxBits;
+    l.slot_y[3] = l.column ? tok::npSlotEnd : l.mark_y;
+    l.slot_nav_y[3] = l.column ? nav_end : l.mark_y;
+    l.next_count = (land ? tok::npNextCountLand : l.column ? tok::npNextCountSide : tok::npNextCount) >> kFxBits;
+    l.next_nav_count = (land ? tok::npNextCountLand : l.column ? tok::npNextNavCountSide : tok::npNextNavCount) >> kFxBits;
     return l;
 }
 
 inline constexpr NpLay kNpForm[2] = {np_form(false), np_form(kNpForms)};
+
+constexpr int kNpNextMost = std::max(kNpForm[0].next_count, kNpForm[1].next_count);
 
 inline const NpLay& np_lay() { return kNpForm[np_bottom()]; }
 
@@ -375,7 +378,8 @@ public:
     Rect glow_box() const;
     int press_boxes(Rect* out, int64_t now) const;
     Rect glow_ink_box() const;
-    static constexpr int kTextBoxH = std::max(902, std_px(fx_div(fx_int(902), fx_int(3))));
+    static constexpr int kTextBoxH = std::max(
+        902, std_px(fx_div(fx_int(902), fx_int(3)) + std::max(0, kNpNextMost - 3) * kNpForm[0].next_pitch));
     static constexpr int kGlowBoxH =
         std::max(178, std_px(fx_div(fx_int(178), fx_int(3)))) +
         ((tok::nameLines >> kFxBits) - 1) * face_rows(std_text_px(tok::type_npViewTitle_size));
@@ -1215,7 +1219,7 @@ public:
         uint32_t dur = 0;
         uint32_t key = 0;
         std::string artist, album_title, title, next, from, img, path, service, art;
-        std::array<std::string, 2> later;
+        std::array<std::string, std::max(kNpNextMost - 1, 1)> later;
         bool book = false, stretch = false;
         bool operator==(const Shown& o) const
         {
@@ -1314,6 +1318,8 @@ private:
     {
         if (i <= 0)
             return np_lay().art_top;
+        if (i >= 4 && !np_lay().narrow)
+            return slot_y(3) + (slot_y(3) - slot_y(2)) / 2;
         if (i >= 4)
             return bottom_band_ ? tok::canvasH - tok::gesture_bottom : tok::canvasH;
         return (slot_y(i - 1) + slot_y(i)) / 2;
@@ -2009,15 +2015,15 @@ private:
     int rest_damage(const RestLook& a, const RestLook& b, Rect* out) const;
     struct Drop {
         std::string artist, album, title, from, next;
-        std::array<std::string, 2> later;
+        std::array<std::string, std::max(kNpNextMost - 1, 1)> later;
         int flags = -1, drop = 0, lift = 0, down = 0, art = 0, side = 0, title_dy = 0, next_n = 0, next_gap = 0,
             cut = 0, split = 0, next_split = 0, next_dy = 0;
         bool album_cut = false, over = false;
         uint32_t laid = 0;
         TextBlock head[4];
         int base[4] = {}, gap[4] = {};
-        TextBlock next_b[3];
-        int next_y[3] = {};
+        TextBlock next_b[kNpNextMost];
+        int next_y[kNpNextMost] = {};
         void room(size_t n)
         {
             for (TextBlock& b : head)
@@ -2141,7 +2147,7 @@ private:
 void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
                 const Player* player, bool ahead = false);
 
-constexpr int np_strip_lines() { return std::max(kNpForm[0].next_count, kNpForm[0].next_nav_count); }
+constexpr int np_strip_lines() { return kNpNextMost; }
 
 constexpr int np_strip_parts() { return (board::kGlUpSpans > 0 ? 12 : 9) + np_strip_lines(); }
 

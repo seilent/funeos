@@ -445,7 +445,7 @@ struct BtArt::State {
         std::string why;
         int a = thumb_index(std_px(kNpArt)), b = thumb_index(std_px(tok::saverArt));
         if (a >= 0 && b >= 0)
-            th.want = 1u << a | 1u << b | (kNpForms ? 1u << kThumbBase : 0);
+            th.want = 1u << a | 1u << b | (kNpThumbs ? 1u << kThumbBase : 0);
         if (!arena.cap() && !arena.init(kBtArtArena)) {
             printf("funeos: btart decode %s: arena not mapped\n", h.c_str());
             post_art(h, nullptr);
@@ -461,7 +461,7 @@ struct BtArt::State {
         Cached c;
         c.handle = h;
         thumb_image(th.mem[a].data(), th.px[a], c.np);
-        if constexpr (kNpForms)
+        if constexpr (kNpThumbs)
             thumb_image(th.mem[kThumbBase].data(), th.px[kThumbBase], c.np_row);
         thumb_image(th.mem[b].data(), th.px[b], c.saver);
         const std::vector<uint8_t>& body = bip->body();

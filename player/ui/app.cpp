@@ -5059,7 +5059,7 @@ bool App::pan_ring_rest()
 
 void App::gpu_ahead_owe()
 {
-    if (gpu_ahead_due_ || !gpu_lag())
+    if (gpu_ahead_due_ || sv_lean_ || !gpu_lag())
         return;
     gpu_ahead_due_ = true;
     if (animating())
@@ -39026,9 +39026,8 @@ bool App::saver_light(int64_t now) const
            (prefs().saver_mode != SaverMode::Charge || (sys_ ? sys_->powered() : host_powered_));
 }
 
-bool App::tick_light(int64_t now) const
+bool App::tick_light(int64_t now, bool sv) const
 {
-    bool sv = saver_light(now);
     bool runs = np_runs(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
@@ -39038,20 +39037,51 @@ bool App::tick_light(int64_t now) const
            !np_commit_ && !(player_ && player_->postponed());
 }
 
-void App::tick_at(int64_t now, bool frame_only)
+bool App::saver_lean(int64_t now) const
 {
-    System sys(*this);
-    now_ = now;
-    np_form_step();
-    if (!style_on()) {
-        if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
-            np_.invalidate("drop_owed", true);
-    }
+    return saver_light(now) && tick_light(now, true) && !ramp_.on() && hold_at_ < 0 && !sv_owed_ && !sv_copy_ &&
+           !np_.kept() && keep_view_at_ < 0 && np_page_from_ < 0 && !saver_.strips_owed() &&
+           !(backend_.gpu_on() && backend_.warm_owed());
+}
+
+void App::saver_lanes(int64_t now)
+{
+    saver_swap_tick(now);
+    saver_.step(now);
+    saver_.ask(now);
+    saver_strips(now);
+}
+
+void App::tick_begin()
+{
     tick_ns_ = prof::mono_ns();
     tick_from_ = wake_ns_ > 0 && wake_ns_ <= tick_ns_ ? wake_ns_ : tick_ns_;
     wake_ns_ = 0;
     tick_ran_ = 0;
     slices_end_ = -1;
+}
+
+void App::tick_at(int64_t now, bool frame_only)
+{
+    System sys(*this);
+    now_ = now;
+    sv_lean_ = frame_only && saver_lean(now);
+    if (sv_lean_) {
+        tick_begin();
+        tick_owed_ = true;
+        sv_ticks_[2]++;
+        np_.follow_song(now);
+        backend_.tick(true);
+        fonts_.begin_frame(kGlyphCap);
+        saver_lanes(now);
+        return;
+    }
+    np_form_step();
+    if (!style_on()) {
+        if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
+            np_.invalidate("drop_owed", true);
+    }
+    tick_begin();
     if (undrawn_ && !animating())
         undrawn_ = 0;
     if (power_owed_ && (off_ || phase_ != power_phase_))
@@ -39364,7 +39394,7 @@ void App::tick_at(int64_t now, bool frame_only)
                     books_hub_.prewarm(now);
             }
     }
-    bool light = frame_only && tick_light(now);
+    bool light = frame_only && tick_light(now, saver_light(now));
     if (move_.live()) {
         mv_ticks_[light]++;
     } else if (np_runs(now)) {
@@ -39375,9 +39405,9 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (saver_.shown() && !saver_.mv()) {
         sv_ticks_[light]++;
-    } else if (sv_ticks_[0] || sv_ticks_[1]) {
-        log_info("funeos: saver ticks: light %u whole %u\n", sv_ticks_[1], sv_ticks_[0]);
-        sv_ticks_[0] = sv_ticks_[1] = 0;
+    } else if (sv_ticks_[0] || sv_ticks_[1] || sv_ticks_[2]) {
+        log_info("funeos: saver ticks: lean %u light %u whole %u\n", sv_ticks_[2], sv_ticks_[1], sv_ticks_[0]);
+        std::fill_n(sv_ticks_, 3, 0u);
     }
     tick_owed_ = light;
     if (!light) {
@@ -39465,12 +39495,8 @@ void App::tick_at(int64_t now, bool frame_only)
     if (light) {
         np_.follow_song(now);
         warm_pass(warm_now_, false);
-        if (saver_.visible(now)) {
-            saver_swap_tick(now);
-            saver_.step(now);
-            saver_.ask(now);
-            saver_strips(now);
-        }
+        if (saver_.visible(now))
+            saver_lanes(now);
         return;
     }
 #ifndef FD_ALSA
@@ -40368,6 +40394,10 @@ int64_t App::saver_boost_at() const
 
 int64_t App::wake_step() const
 {
+    if (sv_lean_ && saver_light(now_)) {
+        int64_t at = saver_step(), whole = whole_at_ + kTickWholeMs + period_ms();
+        return at > now_ && (at - now_ <= kSaverDrawMs || at < whole) ? at : whole;
+    }
     int64_t w = -1;
     auto take = [&](int64_t t) {
         if (t > now_ && (w < 0 || t < w))

@@ -203,6 +203,7 @@ public:
     static constexpr int cells_widest(int w) { return w; }
     static constexpr int64_t cells_rest() { return 0; }
     static constexpr bool picture_waits() { return false; }
+    static constexpr void tick(bool) {}
     static constexpr void cells_spent(int64_t) {}
     static constexpr bool lends_words() { return false; }
     static constexpr bool draws_saver() { return false; }

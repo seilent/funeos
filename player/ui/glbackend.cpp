@@ -5335,7 +5335,10 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     tick_over_ = clock && ((int64_t)(table_.upload() - tick_from_) > std::max<int64_t>(tick_own_, 0) ||
                            prof::mono_ns() >= named_end_);
     named_end_ = -1;
-    h.after(p, budget);
+    const int64_t given = roomy_ && !run_.in_hold ? frame_room(budget) : budget;
+    int64_t rest = given;
+    h.after(p, rest);
+    budget -= given - rest;
     if constexpr (kCopyClasses > 0) {
         uint16_t due[4], due_keys[4];
         int nd = 0;
@@ -5611,7 +5614,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
-    const int64_t at = prof::mono_ns();
+    const int64_t at = room_at_ = prof::mono_ns();
     int64_t end = post_end(at);
     const bool held = run_.in_hold && (!o.spare || start_held()),
                opens = !run_.in_hold && !o.spare && !run_.rest && run_.path == GpuPath::None,
@@ -5633,6 +5636,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         ahead_end_ = -1;
     strict_ = run_.path == GpuPath::None || o.lead >= 0;
     stop_ = o.stop;
+    roomy_ = o.roomy;
     run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
         uploads(f, src, p, budget, cap, h,
@@ -6037,6 +6041,14 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
 }
 
 int64_t GlBackend::begin_budget() const { return kGpuBeginBytes; }
+
+int64_t GlBackend::frame_room(int64_t budget) const
+{
+    if constexpr (board::kGlUpSpans > 0 || board::kGlOwnCopy)
+        return budget;
+    const int64_t end = room_at_ + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs;
+    return std::max(budget, kGpuUpRate * ((end - prof::mono_ns()) / 2) / 1000000);
+}
 
 bool GlBackend::joins(const Frame& f, uint64_t seq) const
 {

@@ -120,6 +120,7 @@ struct ShowOpts {
     bool cpu_run_uploads = true;
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
     bool late_warm = false, late_floor = false, follows = false, quiet = false, quiet_late = false, newest = false;
+    bool roomy = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;

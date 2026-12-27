@@ -69818,6 +69818,7 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
         return false;
     }
     ShowOpts o;
+    o.roomy = true;
     pivot_lead(id, now, o);
     bool serve = false;
     {

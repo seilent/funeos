@@ -1218,6 +1218,7 @@ public:
         int64_t sent = (int64_t)(table_.upload() - ups_.from);
         return std::max<int64_t>(std::min(tick_ - ups_.ahead, ups_.room) - sent, 0);
     }
+    int64_t frame_room(int64_t budget) const;
     bool joins(const Frame& f, uint64_t seq) const;
     bool framed() const { return framed_; }
     bool frames(uint64_t seq) const { return run_.path == GpuPath::Gpu && run_.seq + 1 >= seq; }
@@ -1556,7 +1557,8 @@ private:
     int64_t tick_own_ = 0;
     uint64_t tick_from_ = 0;
     const std::function<bool()>* stop_ = nullptr;
-    bool strict_ = false, tick_over_ = false;
+    bool strict_ = false, tick_over_ = false, roomy_ = false;
+    int64_t room_at_ = 0;
     bool owed_armed_ = false;
     Src src_;
     Run run_;

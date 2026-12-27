@@ -34620,11 +34620,13 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
         sleep_from_ = now;
         return;
     }
+    int64_t idle_ms = (int64_t)idle_after_min() * 60000;
+    bool idle_due = idle_ms > 0 && now - idle_start() >= idle_ms - kSleepAlarmFloorMs;
     if (w.end == SleepEnd::Other || w.end == SleepEnd::Key) {
         finger_ = false;
         wake(now);
     }
-    else if (!timer && wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs)
+    else if (!timer && (!idle_due || (wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs)))
         sleep_from_ = now;
     else if (!cable)
         auto_power_off(timer ? "sleep timer" : "idle shutdown");

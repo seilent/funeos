@@ -79,6 +79,13 @@ prune() {
     done
 }
 
+other_maps() {
+    for m in "$1"/funeos-*.map; do
+        [ -f "$m" ] || continue
+        xz -T1 -c "$m" > "$2/${m##*/}.xz" || return 1
+    done
+}
+
 keep() {
     case $1 in
         rest | push | image) ;;
@@ -87,6 +94,8 @@ keep() {
     out=$2
     [ -f "$out/funeos" ] || quit "no $out/funeos, nothing kept"
     [ -f "$out/funeos.map" ] || quit "no $out/funeos.map, nothing kept"
+    gl=$out
+    [ -f "$out/funeos-gl" ] || [ ! -f "${out%/*}/a32g/funeos-gl" ] || gl=${out%/*}/a32g
     md5=$(md5sum < "$out/funeos" | cut -c1-32)
     mkdir -p "$store" || nostore "store $store not made"
     k=$store/$md5
@@ -94,7 +103,8 @@ keep() {
         t=$store/.tmp.$md5.$$
         rm -rf "${t:?}"
         if mkdir "$t" && xz -T1 -c "$out/funeos.map" > "$t/funeos.map.xz" &&
-            { [ ! -f "$out/funeos-gl" ] || cp "$out/funeos-gl" "$t/funeos-gl"; } &&
+            { [ ! -f "$gl/funeos-gl" ] || cp "$gl/funeos-gl" "$t/funeos-gl"; } &&
+            other_maps "$out" "$t" && { [ "$gl" = "$out" ] || other_maps "$gl" "$t"; } &&
             build_file "$out" > "$t/build" && echo "$1" > "$t/class"; then
             mv -T "$t" "$k" 2> /dev/null || rm -rf "${t:?}"
         else

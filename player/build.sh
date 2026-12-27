@@ -1209,7 +1209,7 @@ compile() {
         [[ $s == svc/floor.cpp ]] && extra=(-I"$out/sig")
         [[ $s == app/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"" -DFUNEOS_SEQ=$seq)
         [[ $s == ui/app.cpp ]] && extra=("-DFUNEOS_KINDS=$kinds")
-        [[ $s == app/rescue_main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
+        [[ $s == app/rescue_main.cpp || $s == web/srv/main.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == tools/gltest.cpp ]] && extra=("-DFUNEOS_VERSION=\"$version\"")
         [[ $s == net/clock.cpp && -n $build_utc ]] && extra=("-DFUNEOS_BUILD_UTC=$build_utc")
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
@@ -1364,14 +1364,14 @@ compile() {
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-glhelper" "$cxx" "$@" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_glhelper,tools_glcommon}.cpp.o \
         -lpthread -lm
-    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
+    [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" -Wl,-Map,"$dir/funeos-gl.map" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         -lpthread -lm
-    [[ $board == dx160 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
+    [[ $board == dx160 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" -Wl,-Map,"$dir/funeos-gl.map" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-dx160,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         "$ob/uncompr.o" "$ob"/zlib_*.o \
         -lpthread -lm
-    [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
+    [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" -Wl,-Map,"$dir/funeos-gl.map" \
         "$ob"/{gfx_bgal,gfx_bgalsyms-m500,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         "$ob/uncompr.o" "$ob"/zlib_*.o -lpthread -lm
     [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
@@ -1406,7 +1406,7 @@ compile() {
         [[ $dir == "$host" ]] || xarch=("${tc_cpu[@]}")
         pool binary "$dir/funeos-svcexe" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/tools/svcexe.c"
         pool binary "$dir/funeos-web" "$cxx" "$@" "${web_objs[@]}" "$ob"/{core_clock,lib_util}.cpp.o "${mobj0[@]}" \
-            -Wl,--gc-sections
+            -Wl,--gc-sections -Wl,-Map,"$dir/funeos-web.map"
         pool binary "$dir/funeos-canvastest" "$cc" -std=gnu23 -O2 -Wall -static "${xarch[@]}" "$here/svc/canvastest/canvastest.c"
     fi
     pool binary "$dir/funeos-mipbench" "$cxx" "$@" "$ob/tools_mipbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,warp,xform}.cpp.o \
@@ -1795,7 +1795,7 @@ gl_a32g() {
     done
     drain
     pool binary "$d/funeos-gl" "${cxx[@]}" "${objs[@]}" -L"$sysroot/usr/lib/$ma" -Wl,-rpath-link,"$sysroot/lib/$ma" \
-        -static-libstdc++ -static-libgcc -ldl -lpthread -lm
+        -static-libstdc++ -static-libgcc -ldl -lpthread -lm -Wl,-Map,"$d/funeos-gl.map"
     drain
     ((lsmode == 0)) || return 0
     "$bin/$tc_host-strip" "$d/funeos-gl"

@@ -121,6 +121,10 @@ def parse(path):
             blocks.append(cur)
             rec = None
             continue
+        if cur is None and line.startswith('crash 1 '):
+            cur = {'head': 'a record with no launcher line', 'kind': '', 'status': '', 'md5': None, 'recs': [],
+                   'none': False}
+            blocks.append(cur)
         if cur is None:
             continue
         if line in ('no player record', 'memory gate') or rec is None and line.startswith('anon '):
@@ -168,7 +172,10 @@ def find_key(blk, rec):
     base = store()
     if blk['md5']:
         p = os.path.join(base, blk['md5'])
-        return (p, False) if os.path.isdir(p) else (None, False)
+        if os.path.isdir(p):
+            return p, False
+        if not rec or rec['prog'] == 'funeos':
+            return None, False
     v = kv(rec, 'version', 'version') if rec else None
     best = None
     for b in glob.glob(os.path.join(base, '*', 'build')):
@@ -195,7 +202,7 @@ def where(word, rec, mp, gl):
         if b <= word < b + n:
             return '%s +0x%x' % (name, word - b)
     base = num(kv(rec, 'base', 'base')) or 0
-    if rec['prog'] == 'funeos-gl':
+    if rec['prog'] == 'funeos-gl' and mp is None:
         t = (kv(rec, 'base', 'text') or '').split('-', 1)
         lo = num(t[0])
         hi = num(t[1]) if len(t) == 2 else None
@@ -235,15 +242,15 @@ def show(blk, forced):
         gl = None
         if forced:
             mp = load(forced)
-        elif key and os.path.isfile(os.path.join(key, 'funeos.map.xz')):
-            mp = load(os.path.join(key, 'funeos.map.xz'))
+        elif key and os.path.isfile(os.path.join(key, rec['prog'] + '.map.xz')):
+            mp = load(os.path.join(key, rec['prog'] + '.map.xz'))
         if key and os.path.isfile(os.path.join(key, 'funeos-gl')):
             gl = os.path.join(key, 'funeos-gl')
         ver = kv(rec, 'version', 'version') or 'none'
         print('  %s thread %s sig %s mark %s hb %s version %s' %
               (rec['prog'], kv(rec, 'pid', 'thread'), kv(rec, 'sig', 'sig'), kv(rec, 'mark', 'mark'),
                kv(rec, 'mark', 'hb'), ver))
-        if rec['prog'] == 'funeos-gl':
+        if rec['prog'] == 'funeos-gl' and mp is None:
             print('  helper copy %s' % gl if gl else '  no helper copy kept')
         elif mp is None:
             print('  no map kept for md5 %s, version %s' % (blk['md5'] or 'none', ver))

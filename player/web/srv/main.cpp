@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../../board/board.h"
+#include "../../core/crash.h"
 #include "../../lib/util.h"
 #include "server.h"
 
@@ -17,6 +18,7 @@ int main()
         return 2;
     }
     int alias = fcntl(5, F_GETFD) >= 0 ? 5 : -1;
+    fd::crash::install("funeos-web", 2, FUNEOS_VERSION);
     std::vector<uint8_t> text;
     std::vector<fd::web::File> files;
     std::string why;

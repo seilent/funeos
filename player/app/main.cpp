@@ -1182,8 +1182,8 @@ const std::vector<MotionCase>& motion_cases()
         {"ctlbook", 5200, {S::Audiobooks, 0}, {{600, {H::Row, 0}}, {2200, {H::Tile, 0}}}},
         {"ctlmore", 7200, {S::Album, 1},
          join({{{600, {H::Tile, 4}}, motion_path(2200, 200, 900, 200, 900, 0)},
-               motion_segs(2800, 300, 900, 300, 780, 60, true, false),
-               motion_segs(3776, 300, 780, 300, 780, 10, false, true),
+               motion_segs(2800, 300, 900, 300, 780, 20, true, false),
+               motion_segs(3136, 300, 780, 300, 780, 20, false, true),
                {{4200, {H::Tile, 4}}, {5600, {}, kEdge}}})},
         {"ctlmoreup", 5800, {S::Album, 1},
          {{600, {H::Tile, 4}}, motion_path(2200, 200, 1272, 200, 960, 30), motion_path(4200, 200, 1272, 200, 640, 14)}},
@@ -1417,7 +1417,7 @@ const std::vector<MotionCase>& motion_cases()
         {"rowfoldrecentend", 4800, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
         {"rowfoldrecentclear", 3600, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
         {"rowfoldrecentartist", 6000, {S::Home, 1, true},
-         {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 4), {4000, {}, kEdge}}},
+         {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 2), {4000, {}, kEdge}}},
         {"rowfoldrecentmid", 3000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 800)}},
         {"rowfoldrecentlow", 6000, {S::Home, 1, true},
          {{600, {}, MotionAct::Drag, Ev::Play, -480},
@@ -19515,7 +19515,7 @@ std::string fonts_dir();
                         "to queue at 600, Play at 2200, an edge swipe at 4600 and Pause at 6400, 8200 ms; ctlsongs: a "
                         "drag up the list at 600 and down at 1800, Shuffle at 3000 and an edge swipe at 5200, 7000 ms; "
                         "ctlbook: Audiobooks row 0 at 600 and Continue at 2200, 5200 ms; ctlmore, from an album's "
-                        "page: More at 600, the page beside at 2200, a slow drag of 120 px up the list at 2800, "
+                        "page: More at 600, the page beside at 2200, a quick drag of 120 px up the list at 2800, "
                         "More at 4200 and an edge swipe at 5600, 7200 ms; ctlmorelong, from album row 0's page: "
                         "the first two, 3800 ms; ctlmoreup: More at 600, a slow swipe up at 2200 (the rail shuts) and "
                         "a second at 4200 (Home), 5800 ms; ctlmoreright: More at 600, a drag of 90 px right at 2200 "

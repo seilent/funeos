@@ -932,7 +932,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     ringfall=style:music:1000:0:play:moves:ringfall:still:accentoff:teal
     folderrise=style:folders:1000:0:flac+live:moves:folderrise:still:accentoff:teal
     foldernp=style:folders:1000:0:flac:moves:foldernp:still:accentoff:$hold_scheme
-    listnp=style:playlist:1000:0:moves:listnp:still:accentoff:$hold_scheme
+    listnp=style:playlist:1000:0:moves:listnp:still:accentoff:black:$hold_scheme
     keynp=style:genres:1000:1:play:moves:keynp:still:accentoff:$hold_scheme
     toastnp=style:genres:1000:1:play:moves:toastnp:still:accentoff:$hold_scheme
     volnp=style:np:1000:1:play:moves:volnp:still:accentoff:$hold_scheme
@@ -1062,46 +1062,46 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setnothing=style:home:1000:0:none:pic:moves:setnothing:still:accentoff:$hold_scheme
     setnothingnone=style:home:1000:0:none:moves:setnothingnone:still:accentoff:$hold_scheme
     setholdnone=style:home:1000:0:moves:setholdnone:still:accentoff:$hold_scheme
-    rowfold=style:albums:1000:0:moves:rowfold:still:accentoff:$hold_scheme
-    rowfoldplay=style:albums:1000:0:moves:rowfoldplay:still:accentoff:$hold_scheme
-    rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:$hold_scheme
-    rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:$hold_scheme
-    rowfoldlowmore=style:albums:1000:0:moves:rowfoldlowmore:still:accentoff:$hold_scheme
-    rowfoldup=style:albums:1000:0:moves:rowfoldup:still:accentoff:$hold_scheme
-    rowfoldphoto=style:artist:1000:0:photos:moves:rowfoldphoto:still:accentoff:$hold_scheme
-    rowfoldmid=style:albums:1000:0:scroll140:moves:rowfoldmid:still:accentoff:$hold_scheme
-    rowfoldplaylist=style:playlist:1000:0:moves:rowfoldplaylist:still:accentoff:$hold_scheme
-    rowfoldsong=style:songs:1000:0:moves:rowfoldsong:still:accentoff:$hold_scheme
-    rowfoldartist=style:songs:1000:0:moves:rowfoldartist:still:accentoff:$hold_scheme
-    rowfoldadd=style:songs:1000:0:moves:rowfoldadd:still:accentoff:$hold_scheme
-    rowfoldgenre=style:genres:1000:0:moves:rowfoldgenre:still:accentoff:$hold_scheme
-    rowfoldbook=style:audiobooks:1000:0:moves:rowfoldbook:still:accentoff:$hold_scheme
+    rowfold=style:albums:1000:0:moves:rowfold:still:accentoff:black:$hold_scheme
+    rowfoldplay=style:albums:1000:0:moves:rowfoldplay:still:accentoff:black:$hold_scheme
+    rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:black:$hold_scheme
+    rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:black:$hold_scheme
+    rowfoldlowmore=style:albums:1000:0:moves:rowfoldlowmore:still:accentoff:black:$hold_scheme
+    rowfoldup=style:albums:1000:0:moves:rowfoldup:still:accentoff:black:$hold_scheme
+    rowfoldphoto=style:artist:1000:0:photos:moves:rowfoldphoto:still:accentoff:black:$hold_scheme
+    rowfoldmid=style:albums:1000:0:scroll140:moves:rowfoldmid:still:accentoff:black:$hold_scheme
+    rowfoldplaylist=style:playlist:1000:0:moves:rowfoldplaylist:still:accentoff:black:$hold_scheme
+    rowfoldsong=style:songs:1000:0:moves:rowfoldsong:still:accentoff:black:$hold_scheme
+    rowfoldartist=style:songs:1000:0:moves:rowfoldartist:still:accentoff:black:$hold_scheme
+    rowfoldadd=style:songs:1000:0:moves:rowfoldadd:still:accentoff:black:$hold_scheme
+    rowfoldgenre=style:genres:1000:0:moves:rowfoldgenre:still:accentoff:black:$hold_scheme
+    rowfoldbook=style:audiobooks:1000:0:moves:rowfoldbook:still:accentoff:black:$hold_scheme
     bookplace=style:audiobooks:1000:0:moves:bookplace:still:accentoff:$hold_scheme
-    rowfoldover=style:audiobooks:1000:0:moves:rowfoldover:still:accentoff:$hold_scheme
-    rowfoldchapter=style:audiobooks:1000:0:moves:rowfoldchapter:still:accentoff:$hold_scheme
-    rowfoldalbumtext=style:playlist:1000:0:moves:rowfoldalbumtext:still:accentoff:$hold_scheme
-    rowfoldrecent=style:home:1000:1:play:recent3:moves:rowfoldrecent:still:accentoff:$hold_scheme
-    rowfoldrecentend=style:home:1000:1:play:recent3:moves:rowfoldrecentend:still:accentoff:$hold_scheme
-    rowfoldrecentclear=style:home:1000:1:play:recent3:moves:rowfoldrecentclear:still:accentoff:$hold_scheme
-    rowfoldrecentartist=style:home:1000:1:play:recent3:moves:rowfoldrecentartist:still:accentoff:$hold_scheme
-    rowfoldrecentmid=style:home:1000:1:play:recent3:moves:rowfoldrecentmid:still:accentoff:$hold_scheme
-    rowfoldrecentlow=style:home:1000:1:play:moves:rowfoldrecentlow:still:accentoff:$hold_scheme
-    rowfoldedge=style:albums:1000:0:moves:rowfoldedge:still:accentoff:$hold_scheme
-    rowfoldmove=style:albums:1000:0:moves:rowfoldmove:still:accentoff:$hold_scheme
-    rowfoldscroll=style:songs:1000:0:moves:rowfoldscroll:still:accentoff:$hold_scheme
-    rowfoldlists=style:playlists:1000:0:moves:rowfoldlists:still:accentoff:$hold_scheme
-    listdrop=style:playlists:1000:0:moves:listdrop:still:accentoff:$hold_scheme
-    listmade=style:playlists:1000:0:moves:listmade:still:accentoff:$hold_scheme
-    listplain=style:playlists:1000:0:moves:listplain:still:accentoff:$hold_scheme
-    rowfoldpinlate=style:albums:1000:0:moves:rowfoldpinlate:still:accentoff:$hold_scheme
-    rowfoldoff=style:albums:1000:0:moves:rowfoldoff:still:accentoff:$hold_scheme
-    rowfoldplaykey=style:albums:1000:1:play:moves:rowfoldplaykey:still:accentoff:$hold_scheme
-    rowfoldkey=style:albums:1000:1:play:moves:rowfoldkey:still:accentoff:$hold_scheme
-    rowfoldqueue=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueue:still:accentoff:$hold_scheme
-    rowfoldqueuego=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueuego:still:accentoff:$hold_scheme
-    rowfoldflip=style:albums:1000:0:moves:rowfoldflip:still:accentoff:$flip_look
-    rowfolddrag=style:albums:1000:0:moves:rowfolddrag:still:accentoff:$hold_scheme
-    rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:$hold_scheme)
+    rowfoldover=style:audiobooks:1000:0:moves:rowfoldover:still:accentoff:black:$hold_scheme
+    rowfoldchapter=style:audiobooks:1000:0:moves:rowfoldchapter:still:accentoff:black:$hold_scheme
+    rowfoldalbumtext=style:playlist:1000:0:moves:rowfoldalbumtext:still:accentoff:black:$hold_scheme
+    rowfoldrecent=style:home:1000:1:play:recent3:moves:rowfoldrecent:still:accentoff:black:$hold_scheme
+    rowfoldrecentend=style:home:1000:1:play:recent3:moves:rowfoldrecentend:still:accentoff:black:$hold_scheme
+    rowfoldrecentclear=style:home:1000:1:play:recent3:moves:rowfoldrecentclear:still:accentoff:black:$hold_scheme
+    rowfoldrecentartist=style:home:1000:1:play:recent3:moves:rowfoldrecentartist:still:accentoff:black:$hold_scheme
+    rowfoldrecentmid=style:home:1000:1:play:recent3:moves:rowfoldrecentmid:still:accentoff:black:$hold_scheme
+    rowfoldrecentlow=style:home:1000:1:play:moves:rowfoldrecentlow:still:accentoff:black:$hold_scheme
+    rowfoldedge=style:albums:1000:0:moves:rowfoldedge:still:accentoff:black:$hold_scheme
+    rowfoldmove=style:albums:1000:0:moves:rowfoldmove:still:accentoff:black:$hold_scheme
+    rowfoldscroll=style:songs:1000:0:moves:rowfoldscroll:still:accentoff:black:$hold_scheme
+    rowfoldlists=style:playlists:1000:0:moves:rowfoldlists:still:accentoff:black:$hold_scheme
+    listdrop=style:playlists:1000:0:moves:listdrop:still:accentoff:black:$hold_scheme
+    listmade=style:playlists:1000:0:moves:listmade:still:accentoff:black:$hold_scheme
+    listplain=style:playlists:1000:0:moves:listplain:still:accentoff:black:$hold_scheme
+    rowfoldpinlate=style:albums:1000:0:moves:rowfoldpinlate:still:accentoff:black:$hold_scheme
+    rowfoldoff=style:albums:1000:0:moves:rowfoldoff:still:accentoff:black:$hold_scheme
+    rowfoldplaykey=style:albums:1000:1:play:moves:rowfoldplaykey:still:accentoff:black:$hold_scheme
+    rowfoldkey=style:albums:1000:1:play:moves:rowfoldkey:still:accentoff:black:$hold_scheme
+    rowfoldqueue=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueue:still:accentoff:black:$hold_scheme
+    rowfoldqueuego=style:np:1000:1:play:pos110:clock:upnext:moves:rowfoldqueuego:still:accentoff:black:$hold_scheme
+    rowfoldflip=style:albums:1000:0:moves:rowfoldflip:still:accentoff:black:$flip_look
+    rowfolddrag=style:albums:1000:0:moves:rowfolddrag:still:accentoff:black:$hold_scheme
+    rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:black:$hold_scheme)
 stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:$hold_scheme
     npnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:$hold_scheme
     npprev=style:np:1000:1:play:pos110:clock:upnext:moves:npprev:still:accentoff:$hold_scheme
@@ -1143,12 +1143,12 @@ stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspac
     npmenu=style:np:1000:1:play:pos110:clock:upnext:moves:npmenu:still:accentoff:$hold_scheme
     npvol=style:np:1000:1:play:pos110:clock:upnext:moves:npvol:still:accentoff:$hold_scheme
     nphold=style:np:1000:1:play:pos110:clock:upnext:moves:nphold:still:accentoff:$hold_scheme
-    nprowhold=style:np:1000:1:play:pos110:clock:upnext:moves:nprowhold:still:accentoff:$hold_scheme
-    rowsnext=style:np:1000:1:play:pos110:clock:upnext:moves:rowsnext:still:accentoff:$hold_scheme
-    rowsmove=style:np:1000:1:play:pos110:clock:upnext:moves:rowsmove:still:accentoff:$hold_scheme
-    rowstwice=style:np:1000:1:play:pos110:clock:upnext:moves:rowstwice:still:accentoff:$hold_scheme
-    rowsadd=style:np:1000:1:play:pos110:clock:upnext:moves:rowsadd:still:accentoff:$hold_scheme
-    rowselse=style:np:1000:1:play:pos110:clock:upnext:moves:rowselse:still:accentoff:$hold_scheme)
+    nprowhold=style:np:1000:1:play:pos110:clock:upnext:moves:nprowhold:still:accentoff:black:$hold_scheme
+    rowsnext=style:np:1000:1:play:pos110:clock:upnext:moves:rowsnext:still:accentoff:black:$hold_scheme
+    rowsmove=style:np:1000:1:play:pos110:clock:upnext:moves:rowsmove:still:accentoff:black:$hold_scheme
+    rowstwice=style:np:1000:1:play:pos110:clock:upnext:moves:rowstwice:still:accentoff:black:$hold_scheme
+    rowsadd=style:np:1000:1:play:pos110:clock:upnext:moves:rowsadd:still:accentoff:black:$hold_scheme
+    rowselse=style:np:1000:1:play:pos110:clock:upnext:moves:rowselse:still:accentoff:black:$hold_scheme)
 [[ $board == m500 ]] &&
     stylemotion_list+=(npdynspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:dynamic:teal
         npdynnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:dynamic:teal)
@@ -1353,7 +1353,7 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     stylemotion_list+=(pullred=style:np:1000:1:play:moves:pullkeys:still:accentoff:red
         pulldyn=style:np:1000:1:play:moves:pullkeys:still:accentoff:dynamic:teal)
 [[ $board == a105 ]] && stylemotion_list+=(setrows=style:home:1000:0:signin:moves:setrows:still:accentoff:red
-    rowfoldvol=style:albums:1000:0:moves:rowfoldvol:still:accentoff:red
+    rowfoldvol=style:albums:1000:0:moves:rowfoldvol:still:accentoff:black:red
     setwifi=style:home:1000:0:moves:setwifi:still:accentoff:$hold_scheme
     setweb=style:home:1000:0:moves:setweb:still:accentoff:$hold_scheme
     setpair=style:home:1000:0:moves:setpair:still:accentoff:$hold_scheme
@@ -1367,7 +1367,7 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     scrobsignteal=style:home:1000:0:moves:scrobsign:still:accentoff:teal
     scrobsignblack=style:home:1000:0:moves:scrobsign:still:accentoff:black:$hold_scheme
     scrobsigndyn=style:home:1000:0:moves:scrobsign:still:accentoff:dynamic:$hold_scheme)
-[[ $board == m500 ]] && stylemotion_list+=(rowfoldvol=style:albums:1000:0:scroll128:moves:rowfoldvol:still:accentoff:teal)
+[[ $board == m500 ]] && stylemotion_list+=(rowfoldvol=style:albums:1000:0:scroll128:moves:rowfoldvol:still:accentoff:black:teal)
 stylemotion_list+=(homeswitch=style:home:1000:1:play:moves:homeswitch:still:accentoff:$hold_scheme
     setswitch=style:home:1000:0:moves:setswitch:still:accentoff:$hold_scheme
     switchnp=style:np:1000:1:play:moves:switchnp:still:accentoff:$hold_scheme

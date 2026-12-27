@@ -3146,8 +3146,10 @@ private:
     int verb_cell(int i) const;
     bool verb_box(int64_t now, Rect& b) const;
     fx verb_hot(int i, int64_t now) const;
-    void ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uint32_t rgb, fx hot, Rect row, int d) const;
+    void ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uint32_t rgb, fx hot, Rect row, int d,
+                  int gone) const;
     int ctl_at(int side, int i, int64_t now) const;
+    int dots_d(int side, int64_t now, int& gone) const;
     bool fold_moving(int64_t now) const;
     int64_t fold_due() const;
     fx fold_g(int64_t now) const;

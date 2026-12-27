@@ -7137,6 +7137,7 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
     const Side& sd = sides_[side];
     uint32_t mask = ctl_mask(sd);
     int y = mask ? ctl_top(sd) : 0, lit = mask ? ctl_lit(sd) : -1, pad = (kCtlH - kCtlSide) / 2;
+    int gone = 0, d = dots_d(side, now, gone);
     Rect row = Rect{kScreen.x0, y, px_of(tok::rail_x0), y + kCtlH}.intersect(view);
     Op* g = !mask || row.empty() ? nullptr : f.add(OpKind::Group, (uint16_t)(first + kOpCtl));
     if (!g)
@@ -7147,14 +7148,22 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
             continue;
         int x = ctl_x(side, i, now), cell = i == kCtlPlay && lit == i && ctl_feed_.playing ? kCtlPause : i;
         ctl_sign(f, first, (uint16_t)(first + 1 + i), square(x, y + pad, kCtlSide), cell,
-                 lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), row,
-                 i == kCtlMore && rail_names(side) ? pull_pose(side, now).d : 0);
+                 lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), row, i == kCtlMore ? d : 0, gone);
     }
     f.add(OpKind::End, 0);
 }
 
+int Style::dots_d(int side, int64_t now, int& gone) const
+{
+    gone = kNameOut;
+    if (int d = pull_pose(side, now).d; d > 0)
+        return d;
+    gone = px_of(tok::rail_menuShift);
+    return side == front_ && menu_g(now) > 0 ? px_of(tok::rail_x0) - open_left(now) : 0;
+}
+
 void Style::ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uint32_t rgb, fx hot, Rect row,
-                     int d) const
+                     int d, int gone) const
 {
     Rect m = ctl_rect(cell);
     Op ground, sign;
@@ -7174,7 +7183,10 @@ void Style::ctl_sign(Frame& f, uint16_t box, uint16_t id, Rect at, int cell, uin
     if (d > 0) {
         Rect cut = row;
         cut.x1 -= d;
-        Tilt t = tilt_of(rail_part(d, 0, kNameOut, cut.x1), cut.x1);
+        int lean = rail_part(d, 0, gone, cut.x1);
+        if (lean >= cut.x1)
+            return;
+        Tilt t = tilt_of(lean, cut.x1);
         if (cut.x1 - ground.src.x0 > t.slide && hot > 0)
             tilt_fill(f, ground, ground.src, t, true, cut);
         if (cut.x1 - at.x0 > t.slide)

@@ -1105,7 +1105,7 @@ bool rampage_on()
 
 }
 
-PresenterT<R565, Rows>::PresenterT() : marker_(board::kernel().flip_marker) {}
+PresenterT<R565, Rows>::PresenterT() = default;
 
 PresenterT<R565, Rows>::~PresenterT()
 {
@@ -1213,8 +1213,7 @@ bool PresenterT<R565, Rows>::attach(int fd, FbIoctl io, void* map, bool threaded
     line_ = (int)fix.line_length / 2;
     page_[0] = (uint16_t*)map_;
     page_[1] = page_[0] + (size_t)kPortraitH * line_;
-    two_ = want_pages_ == Pages::Two ||
-           (want_pages_ == Pages::Auto && board::kFbFlip && access(marker_.c_str(), F_OK) == 0);
+    two_ = want_pages_ == Pages::Two || (want_pages_ == Pages::Auto && board::kFbFlip);
     publish_period();
     if (two_) {
         shown_ = var_.yoffset >= var_.yres ? 1 : 0;

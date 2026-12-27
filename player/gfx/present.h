@@ -377,7 +377,6 @@ public:
     ~PresenterT();
 
     void record(std::vector<PresentCall>* v) { rec_ = v; }
-    void set_marker(const std::string& path) { marker_ = path; }
     bool open(const std::string& spec, bool screen);
     bool open_fb(const std::string& spec, int fd, FbIoctl io, void* map);
     bool open_fb(const std::string& spec, int fd, FbIoctl io, void* map, bool threaded);
@@ -475,7 +474,6 @@ private:
     PresentMode mode_ = PresentMode::Copy;
     bool kick_ = true;
     Pages want_pages_ = Pages::Auto;
-    std::string marker_;
     int fd_ = -1;
     FbIoctl io_ = nullptr;
     bool own_ = false;

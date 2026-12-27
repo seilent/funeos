@@ -332,6 +332,8 @@ run)
     iv=$2
     out=$3
     echo $$ > "$pidf"
+    trap 'rm -f "$pidf" "$me"' EXIT
+    trap 'exit 0' TERM INT HUP
     while :; do
         feed ""
         sleep "$iv" || break

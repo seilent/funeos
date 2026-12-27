@@ -76,6 +76,15 @@ lock() {
     fi
 }
 
+cardir() { D "for m in /usr/data/mnt/sd_0 /mnt/sd_0; do grep -q \" \$m \" /proc/mounts && { echo \$m/funeos/drain; break; }; done; true"; }
+
+clean() {
+    local left
+    left=$(D "sh $dev/drain.sh status 2>/dev/null | head -n 1 | grep -qx 'not running' && rm -f $dev/drain.sh /tmp/funeos-drain.pid; rm -rf /tmp/funeos-drain.log $dev/drain.sh.tmp $mixd; ls -d /tmp/funeos-drain.log /tmp/funeos-drain.pid $dev/drain.sh $dev/drain.sh.tmp $mixd 2>/dev/null; true")
+    [[ -z $left ]] || { echo "drainlog.sh: left on $serial: $left" >&2; exit 1; }
+    echo "drainlog.sh: no drain file left on $serial"
+}
+
 push() {
     local src=$here/drain.sh want have res
     want=$(md5sum < "$src" | cut -c1-32)
@@ -125,20 +134,35 @@ start)
     [[ $(D "sh $dev/drain.sh status 2>/dev/null | head -n 1; true") != running* ]] ||
         { echo "drainlog.sh: already running on $serial" >&2; D "sh $dev/drain.sh status"; exit 1; }
     push
-    push_mixer
-    D "sh $dev/drain.sh start $iv"
+    (push_mixer) || { clean; exit 1; }
+    res=$(D "sh $dev/drain.sh start $iv 2>&1; true")
+    grep -q '^drain\.sh: pid ' <<< "$res" || { echo "$res" >&2; clean; exit 1; }
+    echo "$res"
     ;;
 stop)
     lock
     D "[ -f $dev/drain.sh ] && sh $dev/drain.sh stop || echo 'drainlog.sh: no drain.sh on the device'"
+    ended=0
+    for ((i = 0; i < 50; i++)); do
+        [[ $(D "[ -e $dev/drain.sh ] || [ -e /tmp/funeos-drain.pid ] || echo ended; true") == ended ]] && { ended=1; break; }
+        sleep 0.1
+    done
+    ((ended)) || [[ $(D "sh $dev/drain.sh status 2>/dev/null | head -n 1; true") == "not running" ]] || { echo "drainlog.sh: the drain did not end on $serial: $dev/drain.sh or /tmp/funeos-drain.pid left" >&2; exit 1; }
     D "rm -rf $mixd; true"
+    dir=$(cardir)
+    if [[ -n $dir && -n $(D "ls $dir/*.csv 2>/dev/null; true") ]]; then
+        echo "drainlog.sh: the drain ended, its CSV waits for drainlog.sh pull"
+    else
+        clean
+    fi
     ;;
 status)
     echo "drainlog.sh: $serial on $at"
     D "[ -f $dev/drain.sh ] && sh $dev/drain.sh status || echo 'no drain.sh on the device'"
     ;;
 pull)
-    dir=$(D "sh $dev/drain.sh dir 2>/dev/null; true")
+    lock
+    dir=$(cardir)
     [[ $dir =~ ^/[A-Za-z0-9._/-]+/funeos/drain$ ]] || { echo "drainlog.sh: no card mounted on $serial" >&2; exit 1; }
     mapfile -t csvs < <(D "for f in $dir/*.csv; do [ -f \"\$f\" ] && echo \"\$f\"; done; true")
     ((${#csvs[@]})) || { echo "drainlog.sh: no CSV in $dir" >&2; exit 1; }
@@ -160,5 +184,6 @@ pull)
         fi
         echo "drainlog.sh: $at:$dest/${f##*/}"
     done
+    [[ $(D "[ -e /tmp/funeos-drain.pid ] && echo running; true") == running ]] || clean
     ;;
 esac

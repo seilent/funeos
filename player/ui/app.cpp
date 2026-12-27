@@ -37797,10 +37797,14 @@ void App::warm_hub()
         warm_idle_.push_back({{}, Need::Warm, true, -1, false, front, true});
     else
         front = at;
+    bool settings = !in_stack(PageId::Settings);
     for (PageId id : {at, at == PageId::Hub ? PageId::Books : PageId::Hub})
         if (id == PageId::Hub || books_on())
-            for (int p : hub_at(id).warm_order())
+            for (int p : hub_at(id).warm_order()) {
                 warm_idle_.push_back({{}, Need::Warm, true, p, false, id});
+                if (std::exchange(settings, false))
+                    warm_idle_.push_back({{}, Need::Warm, true, -1, false, PageId::Settings, true});
+            }
     for (int side : {1, -1, 0})
         warm_idle_.push_back({{}, Need::Warm, true, -1, false, front, true, side});
     JumpGrid::warm(letters);
@@ -38037,6 +38041,8 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
                 rows_ahead(w.page, *v, (pos64)w.side * (v->bottom() - v->top()), l);
             else if (v)
                 rows_text(w.page, *v, v->first_drawn(), v->last_visible(), l);
+            else if (w.page == PageId::Settings && !in_stack(PageId::Settings))
+                settings_.warm_first(prefs(), settings_info(), l);
             for (size_t i = l.size(); i-- > 0;)
                 q.push_front({std::move(l[i]), w.need, true});
         } else if (w.t.run) {

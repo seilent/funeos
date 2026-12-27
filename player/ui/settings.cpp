@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <utility>
 
 #include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
@@ -2037,6 +2038,28 @@ std::vector<SettingsPage::Shown> SettingsPage::shown() const
             {r.pivot, r.key, r.title, r.value, r.read_only, r.svc, step || a != Act::None, scrob_named(r.key)});
     }
     return out;
+}
+
+void SettingsPage::warm_first(const Prefs& p, const SettingsInfo& info, std::vector<WarmText>& out)
+{
+    Prefs was = std::exchange(prefs_, p);
+    SettingsInfo had = std::exchange(info_, info);
+    pos64 y = 0;
+    for (const SRow& r : listed_rows()) {
+        if (r.pivot != Pivot::General)
+            continue;
+        if (y >= view())
+            break;
+        warm_add(out, role::pageRowTitle.style(), r.title);
+        warm_add(out, sz().settingsValue.style(), r.value);
+        if (r.key == Key::DateTime)
+            warm_add(out, sz().settingsValue.style(), "0123456789");
+        if (const char* s = key_sub(r.key))
+            warm_add(out, sz().settingsSub.style(), s);
+        y += sz().settingsPitch;
+    }
+    prefs_ = std::move(was);
+    info_ = std::move(had);
 }
 
 bool SettingsPage::step_value(int d, int64_t now) { return set_balance(prefs_.balance + d, now); }

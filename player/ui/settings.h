@@ -421,6 +421,7 @@ public:
     std::vector<Shown> shown() const;
     std::string clock_value(Key k) const;
     std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
+    void warm_first(const Prefs& p, const SettingsInfo& info, std::vector<WarmText>& out);
     uint32_t layouts() const { return layouts_; }
     Act event(const Event& e, int64_t now);
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);

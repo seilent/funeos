@@ -237,6 +237,8 @@ void ListView::refill(int row)
     for (Row& r : slots_)
         if (r.index == row)
             r.index = -1;
+    auto same = [&](const RowLate& w) { return w.row == row; };
+    late_.erase(std::remove_if(late_.begin(), late_.end(), same), late_.end());
     if (row >= 0 && (size_t)row < keys_.size() && keys_[(size_t)row]) {
         keys_[(size_t)row] = 0;
         if (!owed_)
@@ -366,12 +368,24 @@ int ListView::hold_row() const
     return row_ >= first_visible() && row_ <= last_visible() ? row_ : first_visible();
 }
 
+namespace {
+
+fx grown(const RowLines& l)
+{
+    int grow = l.add[0] + l.add[1];
+    return grow ? fx_div(fx_int(grow), ppu()) : 0;
+}
+
+}
+
 void ListView::table_start()
 {
     keys_.clear();
     lines_.clear();
     add_.clear();
     pre_.clear();
+    late_.clear();
+    late_at_ = kLateRows;
     owed_ = 0;
     table_ns_ = 0;
     table_ver_++;
@@ -415,6 +429,8 @@ void ListView::table_fit()
 void ListView::table_view(int anchor)
 {
     table_fit();
+    late_.clear();
+    late_at_ = kLateRows;
     if (!owed_ || !pitch_)
         return;
     int n = (int)keys_.size();
@@ -469,6 +485,14 @@ bool ListView::table_slice(int64_t now)
     uint32_t was = view_ver_;
     bool moved = false, again = false;
     while (owed_ > 0 && t1 - t0 < kWarmPassNs) {
+        bool all = lo_ < 0 && hi_ >= std::min(anchor, n),
+             near = lo_ >= 0 && lo_ < anchor && anchor - lo_ > late_at_;
+        if (!late_.empty() && (all || near)) {
+            late_at_ = near ? 2 * (anchor - lo_) : late_at_;
+            moved = table_land(anchor, shift, aim, reach) || moved;
+            t1 = prof::mono_ns();
+            continue;
+        }
         if (lo_ < 0 && hi_ >= n) {
             if (again)
                 break;
@@ -480,7 +504,14 @@ bool ListView::table_slice(int64_t now)
         int r = up ? lo_-- : hi_++;
         if (keys_[(size_t)r])
             continue;
-        moved = table_row(r, anchor, shift, aim, reach) || moved;
+        reset_row(scratch_);
+        m_->fill(r, scratch_);
+        RowLines l = table_lines(r, scratch_);
+        uint32_t key = row_key(scratch_);
+        if (r < anchor && grown(l) != (add_.empty() ? 0 : add_[(size_t)r]))
+            late_.push_back({r, key, l});
+        else
+            moved = table_put(r, l, key, anchor, shift, aim, reach) || moved;
         t1 = prof::mono_ns();
     }
     table_ns_ += t1 - t0;
@@ -498,10 +529,10 @@ bool ListView::table_row(int row, int anchor, pos64& shift, pos64& aim, pos64& r
 {
     reset_row(scratch_);
     m_->fill(row, scratch_);
-    return table_put(row, scratch_, row_key(scratch_), anchor, shift, aim, reach);
+    return table_put(row, table_lines(row, scratch_), row_key(scratch_), anchor, shift, aim, reach);
 }
 
-bool ListView::table_put(int row, const Row& r, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach)
+RowLines ListView::table_lines(int row, const Row& r)
 {
     RowLines l;
     if (!(box_row && row == 0)) {
@@ -510,6 +541,21 @@ bool ListView::table_put(int row, const Row& r, uint32_t key, int anchor, pos64&
         else
             list_row_lines(*fonts_, r, l);
     }
+    return l;
+}
+
+bool ListView::table_land(int anchor, pos64& shift, pos64& aim, pos64& reach)
+{
+    bool moved = false;
+    for (const RowLate& w : late_)
+        if ((size_t)w.row < keys_.size() && !keys_[(size_t)w.row])
+            moved = table_put(w.row, w.l, w.key, anchor, shift, aim, reach) || moved;
+    std::vector<RowLate>().swap(late_);
+    return moved;
+}
+
+bool ListView::table_put(int row, const RowLines& l, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach)
+{
     if (!keys_[(size_t)row])
         owed_--;
     keys_[(size_t)row] = key;
@@ -530,8 +576,7 @@ bool ListView::table_put(int row, const Row& r, uint32_t key, int anchor, pos64&
         return false;
     lines_[(size_t)row] = l;
     table_ver_++;
-    int grow = l.add[0] + l.add[1];
-    fx u = grow ? fx_div(fx_int(grow), ppu()) : 0;
+    fx u = grown(l);
     pos64 d = (pos64)u - add_[(size_t)row];
     if (!d)
         return false;
@@ -1196,7 +1241,8 @@ Row& ListView::slot(int row)
     if ((size_t)row < keys_.size()) {
         uint32_t key = row_key(*pick);
         pos64 shift = 0, aim = 0, reach = 0;
-        if (keys_[(size_t)row] != key && table_put(row, *pick, key, first_at(scroll_.pos()), shift, aim, reach))
+        if (keys_[(size_t)row] != key &&
+            table_put(row, table_lines(row, *pick), key, first_at(scroll_.pos()), shift, aim, reach))
             table_settle(shift, aim, reach);
         if (!lines_.empty())
             pick->lines = lines_[(size_t)row];

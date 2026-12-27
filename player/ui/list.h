@@ -438,7 +438,9 @@ private:
     bool table_epoch(int64_t now);
     bool table_slice(int64_t now);
     bool table_row(int row, int anchor, pos64& shift, pos64& aim, pos64& reach);
-    bool table_put(int row, const Row& r, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach);
+    RowLines table_lines(int row, const Row& r);
+    bool table_put(int row, const RowLines& l, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach);
+    bool table_land(int anchor, pos64& shift, pos64& aim, pos64& reach);
     void table_settle(pos64 shift, pos64 aim, pos64 reach);
 
     const ListModel* m_ = nullptr;
@@ -475,6 +477,14 @@ private:
     std::vector<RowLines> lines_;
     std::vector<fx> add_;
     std::vector<pos64> pre_;
+    struct RowLate {
+        int row;
+        uint32_t key;
+        RowLines l;
+    };
+    static constexpr int kLateRows = 32;
+    std::vector<RowLate> late_;
+    int late_at_ = kLateRows;
     Row scratch_;
     int lo_ = -1, hi_ = 0, owed_ = 0;
     uint32_t table_ver_ = 0, view_ver_ = 0, view_drawn_ = 0;

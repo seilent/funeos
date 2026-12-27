@@ -1,5 +1,6 @@
 set	module	vendor	file	source
 kernel	-	-	etc/init.d/S10z_funeos_boot	kernel/rootfs/etc/init.d/S10z_funeos_boot
+kernel	-	-	etc/init.d/S10z_funeos_pstore	kernel/rootfs/etc/init.d/S10z_funeos_pstore
 kernel	-	-	etc/init.d/S13_funeos_cpufreq	kernel/rootfs/etc/init.d/S13_funeos_cpufreq
 kernel	-	-	etc/init.d/S21mount_ubifs	kernel/rootfs/etc/init.d/S21mount_ubifs
 base	-	-	etc/init.d/S22_funeos_zram	kernel/rootfs/etc/init.d/S22_funeos_zram

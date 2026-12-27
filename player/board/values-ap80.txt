@@ -288,6 +288,8 @@ trait kChargeTopMa 2000
 trait kChargeStop ""
 trait kChargeStopMv 0
 trait kChargeStartMv 0
+trait kChargeRegs ""
+trait kChargeNow ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000
@@ -408,6 +410,7 @@ trait kFilterCost 0
 trait kChargeLimit 1
 trait kChargeLimitPref "4100"
 trait kChargeLimitWord "4.10 v"
+trait kChargeSpeedRow 1
 trait kRoomByFree 0
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"

@@ -99,6 +99,8 @@ constexpr const char* kChargeCareStock = "";
 constexpr const char* kChargerStatus = "";
 constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
+constexpr const char* kChargeRegs = "";
+constexpr const char* kChargeNow = "";
 constexpr const char* kAxp192Reg = "";
 constexpr int kRechargeMv = 0, kRechargeCareMv = 0;
 constexpr bool kBoostDriftFree = false;
@@ -137,7 +139,8 @@ constexpr int kPortLevelMs = 0;
 constexpr std::array<const char*, 0> kFilterWords{};
 }
 using namespace dflt;
-constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare || *board::kChargeStop;
+constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare || *board::kChargeStop || *board::kChargeRegs;
+constexpr bool kChargeSpeedRow = *kChargeCurrent || *board::kChargeRegs;
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0 || kFilterStage || *board::kFilterFile;
 constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
 constexpr bool kRecoveryMenu =
@@ -177,6 +180,8 @@ static_assert(!fd::board::kPortLevelMs || fd::board::kVolumeLaw == fd::board::Vo
 static_assert(!*fd::board::kChargeStop || (fd::board::kChargeStopMv > fd::board::kChargeStartMv &&
                                            fd::board::kChargeStartMv > 0 && *fd::board::kChargerStatus),
               "a charge switch has its two voltages and a status that follows it");
+static_assert(!*fd::board::kChargeRegs || (*fd::board::kChargeNow && *fd::board::kChargerStatus),
+              "a charger set by register has its measured current and its status");
 static_assert(!fd::board::kOutputRest || fd::board::kOutputRestPort >= 0 || *fd::board::kCodecPower,
               "a board rests its output by a port or by its codec's power");
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),

@@ -291,6 +291,8 @@ trait kChargeTopMa 4520
 trait kChargeStop "/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"
 trait kChargeStopMv 4200
 trait kChargeStartMv 4100
+trait kChargeRegs ""
+trait kChargeNow ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000
@@ -456,6 +458,7 @@ trait kFilterCost 0
 trait kChargeLimit 1
 trait kChargeLimitPref "4200"
 trait kChargeLimitWord "4.20 v"
+trait kChargeSpeedRow 1
 trait kRoomByFree 1
 trait kAdbToggle 0
 trait kAdbScript ""

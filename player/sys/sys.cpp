@@ -106,6 +106,9 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       speed_(speed ? *speed : speed_ops_),
       care_(root + board::kChargeCare, root + board::kChargerStatus, root + board::kCellVoltage),
       stop_(root + board::kChargeStop, root + board::kChargerStatus, data_dir + "/charge.mark"),
+      regs_(ChargeRegs::Paths{root + board::kChargeRegs, root + board::kChargerStatus, root + board::kChargeNow,
+                              root + "/dev/kmsg", run_dir + "/charge.limit", run_dir + "/charge.slow",
+                              run_dir + "/charge.off"}),
       upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
@@ -152,6 +155,8 @@ void Sys::start(int64_t now)
         if (!charge_at_)
             speed_.start();
     }
+    if (*board::kChargeRegs)
+        regs_.start(cable_);
     read_hold();
 #ifdef FD_IMAGE_NOTICE
     read_notice_mark();
@@ -1278,6 +1283,8 @@ void Sys::tick(int64_t now)
         batt_.check(poll);
         if (poll && *board::kChargeStop)
             stop_.poll(cable(), batt_.cell_mv());
+        if (*board::kChargeRegs)
+            regs_.tick(cable(), poll);
         if (poll && *board::kChargerStatus)
             care_.poll(cable());
         if (poll && board::kRechargeMv)

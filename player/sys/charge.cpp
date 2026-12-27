@@ -1,12 +1,18 @@
 #include "charge.h"
 
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
+#include <poll.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../board/board.h"
 #include "../core/clock.h"
@@ -27,6 +33,16 @@ constexpr int kRestPolls = 3, kUnread = -9, kBlindReads = 3;
 constexpr int kAxp192Charge = 0x33, kAxp192Volt = 0x60, kAxp192Volt420 = 0x40, kAxp192Charging = 0x40;
 constexpr int kAxp192DoneUv = 4050000;
 constexpr int kAxp192Ma[16] = {100, 190, 280, 360, 450, 550, 630, 700, 780, 880, 960, 1000, 1080, 1160, 1240, 1320};
+
+struct RegWrite {
+    const char* text;
+    int reg, value;
+};
+constexpr RegWrite kRegLimitOn{"0x06-0x42", 6, 0x42}, kRegLimitOff{"0x06-0x7e", 6, 0x7e};
+constexpr RegWrite kRegSlow{"0x04-0x10", 4, 0x10}, kRegFast{"0x04-0x27", 4, 0x27};
+constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
+constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3;
+constexpr int64_t kRegSeenMs = 300, kRegSlowGapMs = 60000, kRegWarmMs = 300000;
 
 bool node_write(const std::string& path, const std::string& s)
 {
@@ -1049,6 +1065,364 @@ void ChargeStop::follow(int64_t now, bool cable, int mv)
     fprintf(stderr, "funeos: charge enable %d not followed, the charger reads '%s', cell %d then %d mv\n", !stopped_,
             v.c_str(), put_mv_, mv);
     owed_ = !stopped_ && !again_;
+}
+
+namespace {
+
+using RegValues = std::array<int, kRegCount>;
+
+RegValues reg_none()
+{
+    RegValues r;
+    r.fill(-1);
+    return r;
+}
+
+void reg_line(const char* s, RegValues& got)
+{
+    static constexpr char kHead[] = "value  i=";
+    const char* at = strstr(s, kHead);
+    if (!at)
+        return;
+    at += sizeof kHead - 1;
+    char* end;
+    long r = strtol(at, &end, 16);
+    if (end == at || r < 0 || r >= kRegCount)
+        return;
+    at = end + strspn(end, " =");
+    long v = strtol(at, &end, 16);
+    if (end != at && v >= 0 && v <= 0xff)
+        got[(size_t)r] = (int)v;
+}
+
+int kmsg_end(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd >= 0 && ::lseek(fd, 0, SEEK_END) < 0) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+RegValues reg_seen(int kmsg, int wait)
+{
+    char b[8192];
+    RegValues got = reg_none();
+    int64_t until = clock_ms(CLOCK_MONOTONIC) + kRegSeenMs;
+    for (int64_t left = kRegSeenMs; left > 0; left = until - clock_ms(CLOCK_MONOTONIC)) {
+        ssize_t n = ::read(kmsg, b, sizeof b - 1);
+        if (n > 0) {
+            b[n] = 0;
+            reg_line(b, got);
+            continue;
+        }
+        if (n < 0 && (errno == EINTR || errno == EPIPE))
+            continue;
+        if (n == 0 || errno != EAGAIN || got[(size_t)wait] >= 0)
+            break;
+        pollfd p{kmsg, POLLIN, 0};
+        ::poll(&p, 1, (int)left);
+    }
+    return got;
+}
+
+RegValues reg_dump(const ChargeRegs::Paths& p)
+{
+    RegValues got = reg_none();
+    int kmsg = kmsg_end(p.kmsg);
+    if (kmsg < 0)
+        return got;
+    int fd = ::open(p.regs.c_str(), O_RDONLY | O_CLOEXEC);
+    char b[64];
+    if (fd >= 0 && ::read(fd, b, sizeof b) >= 0)
+        got = reg_seen(kmsg, kRegTemp);
+    if (fd >= 0)
+        ::close(fd);
+    ::close(kmsg);
+    return got;
+}
+
+bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string& what, bool& went)
+{
+    went = false;
+    for (int n = 1; n <= kRegTries; n++) {
+        int kmsg = kmsg_end(p.kmsg);
+        errno = 0;
+        bool ok = node_write(p.regs, w.text);
+        int err = errno;
+        int got = ok && kmsg >= 0 ? reg_seen(kmsg, w.reg)[(size_t)w.reg] : -1;
+        if (kmsg >= 0)
+            ::close(kmsg);
+        went = went || ok;
+        if (got == w.value) {
+            log_event("funeos: charge %s, the charger reads %02x\n", what.c_str(), got);
+            return true;
+        }
+        if (!ok) {
+            fprintf(stderr, "funeos: charge %s not written, %s\n", what.c_str(), err ? strerror(err) : "short write");
+            return false;
+        }
+        if (got >= 0) {
+            fprintf(stderr, "funeos: charge %s not taken, the charger reads %02x\n", what.c_str(), got);
+            return false;
+        }
+        fprintf(stderr, "funeos: charge %s written, not seen in the kernel log, try %d of %d\n", what.c_str(), n,
+                kRegTries);
+    }
+    return false;
+}
+
+void reg_mark(bool& v, const std::string& path, bool on)
+{
+    if (v == on)
+        return;
+    v = on;
+    if (!(on ? charge_mark_write(path, "on") : charge_mark_clear(path)))
+        fprintf(stderr, "funeos: %s not %s\n", path.c_str(), on ? "written" : "removed");
+}
+
+}
+
+class ChargeRegs::Work {
+public:
+    explicit Work(const Paths& p)
+        : p_(p), limited_(access(p.limit_mark.c_str(), F_OK) == 0), slowed_(access(p.slow_mark.c_str(), F_OK) == 0),
+          off_(access(p.off_mark.c_str(), F_OK) == 0)
+    {
+    }
+    void step(const Ask& a);
+    bool full() const { return on_ && rest_ >= kRegReads; }
+    bool owed() const { return slowed_ && (off_ || !slow_); }
+
+private:
+    void put_limit();
+    void put_fast();
+    void put_slow(int ma);
+    void give_up();
+
+    const Paths& p_;
+    bool first_ = true, on_ = false, slow_ = false, cable_ = true, again_ = false, limited_, slowed_, off_;
+    int slow_n_ = 0, over_ = 0, rest_ = 0;
+    int64_t slow_at_ = 0, fast_at_ = 0;
+};
+
+void ChargeRegs::Work::step(const Ask& a)
+{
+    bool first = std::exchange(first_, false), limit = first || a.on != on_, speed = first || a.slow != slow_;
+    bool out = a.out || !a.cable || !cable_;
+    on_ = a.on;
+    slow_ = a.slow;
+    cable_ = a.cable;
+    if (out) {
+        again_ = again_ || off_;
+        reg_mark(slowed_, p_.slow_mark, false);
+        reg_mark(off_, p_.off_mark, false);
+    }
+    if (out || speed) {
+        over_ = slow_n_ = 0;
+        slow_at_ = fast_at_ = 0;
+    }
+    if (out || limit)
+        rest_ = 0;
+    if (!off_ && (limit || (again_ && cable_))) {
+        again_ = false;
+        if (on_ || limited_)
+            put_limit();
+    }
+    if (owed())
+        put_fast();
+    if (!a.poll || !cable_ || (!on_ && !slow_))
+        return;
+    int ma = speed_parse(read_small(p_.now));
+    if (slow_ && !off_)
+        put_slow(ma);
+    if (!on_)
+        return;
+    std::string v = trim(read_small(p_.status));
+    rest_ = (v == "Full" && ma <= 0) || (v == "Not charging" && ma == 0) ? rest_ + 1 : 0;
+}
+
+void ChargeRegs::Work::put_limit()
+{
+    if (on_)
+        reg_mark(limited_, p_.limit_mark, true);
+    bool went;
+    if (!reg_write(p_, on_ ? kRegLimitOn : kRegLimitOff,
+                   std::string("limit ") + (on_ ? board::kChargeLimitWord : "off"), went))
+        give_up();
+    else if (!on_)
+        reg_mark(limited_, p_.limit_mark, false);
+}
+
+void ChargeRegs::Work::put_fast()
+{
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    if (fast_at_ && now - fast_at_ < kRegWarmMs)
+        return;
+    fast_at_ = now;
+    RegValues r = reg_dump(p_);
+    int set = r[(size_t)kRegFast.reg], temp = r[kRegTemp] < 0 ? -1 : r[kRegTemp] & kRegTempMask;
+    if (set >= 0 && set != kRegSlow.value) {
+        log_event("funeos: charge speed %d ma not needed, the charger reads %02x\n", board::kChargeFastMa, set);
+        reg_mark(slowed_, p_.slow_mark, false);
+        return;
+    }
+    if (set < 0 || temp <= kRegWarm) {
+        log_event("funeos: charge speed %d ma waits, the charger's temperature reads %s\n", board::kChargeFastMa,
+                  shown(temp, "%02x").c_str());
+        return;
+    }
+    bool went;
+    bool ok = reg_write(p_, kRegFast, "speed " + std::to_string(board::kChargeFastMa) + " ma", went);
+    if (ok || off_)
+        reg_mark(slowed_, p_.slow_mark, false);
+    else
+        give_up();
+}
+
+void ChargeRegs::Work::put_slow(int ma)
+{
+    if (ma <= kRegOverMa) {
+        over_ = 0;
+        slow_n_ = ma < 0 || slow_n_ > kRegSlowMax ? slow_n_ : 0;
+        return;
+    }
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    if (++over_ < kRegReads || slow_n_ > kRegSlowMax || (slow_at_ && now - slow_at_ < kRegSlowGapMs))
+        return;
+    if (++slow_n_ > kRegSlowMax) {
+        fprintf(stderr, "funeos: charge speed %d ma has no effect, still %d ma, not written again until a new plug\n",
+                board::kChargeSlowMa, ma);
+        return;
+    }
+    bool had = slowed_, went;
+    reg_mark(slowed_, p_.slow_mark, true);
+    over_ = 0;
+    slow_at_ = now;
+    if (reg_write(p_, kRegSlow,
+                  "speed " + std::to_string(board::kChargeSlowMa) + " ma at " + std::to_string(ma) + " ma", went))
+        return;
+    if (!went && !had)
+        reg_mark(slowed_, p_.slow_mark, false);
+    give_up();
+}
+
+void ChargeRegs::Work::give_up()
+{
+    fprintf(stderr, "funeos: charge limit and speed are off until a new plug\n");
+    bool went;
+    if (reg_write(p_, kRegLimitOff, "limit off", went))
+        reg_mark(limited_, p_.limit_mark, false);
+    reg_mark(off_, p_.off_mark, true);
+    fast_at_ = 0;
+    if (slowed_)
+        put_fast();
+}
+
+struct ChargeRegs::Shared {
+    Paths p;
+    std::mutex mu;
+    std::condition_variable cv;
+    Ask ask;
+    bool asked = false, busy = false, quit = false;
+    std::atomic<bool> full{false}, owed{false};
+};
+
+ChargeRegs::~ChargeRegs()
+{
+    if (!s_)
+        return;
+    bool busy;
+    {
+        std::lock_guard<std::mutex> l(s_->mu);
+        busy = s_->busy;
+        s_->quit = true;
+        s_->cv.notify_all();
+    }
+    if (busy)
+        th_.detach();
+    else
+        th_.join();
+}
+
+void ChargeRegs::start(bool cable)
+{
+    if (s_)
+        return;
+    if (access(p_.regs.c_str(), W_OK) != 0) {
+        fprintf(stderr, "funeos: charge limit and speed unavailable, %s: %s\n", p_.regs.c_str(), strerror(errno));
+        return;
+    }
+    s_ = std::make_shared<Shared>();
+    s_->p = p_;
+    ask_.cable = cable;
+    th_ = std::thread(run, s_);
+    post();
+}
+
+void ChargeRegs::limit(bool on)
+{
+    if (on == ask_.on)
+        return;
+    ask_.on = on;
+    post();
+}
+
+void ChargeRegs::speed(int ma)
+{
+    bool slow = ma == board::kChargeSlowMa;
+    if (slow == ask_.slow)
+        return;
+    ask_.slow = slow;
+    post();
+}
+
+void ChargeRegs::tick(bool cable, bool poll)
+{
+    if (!s_)
+        return;
+    bool turned = cable != ask_.cable;
+    ask_.cable = cable;
+    ask_.out = turned && !cable;
+    ask_.poll = poll && (s_->owed.load() || (cable && (ask_.on || ask_.slow)));
+    if (turned || ask_.poll)
+        post();
+}
+
+bool ChargeRegs::full() const { return s_ && ask_.on && s_->full.load(); }
+
+void ChargeRegs::post()
+{
+    if (!s_)
+        return;
+    std::lock_guard<std::mutex> l(s_->mu);
+    ask_.out = ask_.out || s_->ask.out;
+    ask_.poll = ask_.poll || s_->ask.poll;
+    s_->ask = ask_;
+    ask_.out = ask_.poll = false;
+    s_->asked = true;
+    s_->cv.notify_all();
+}
+
+void ChargeRegs::run(std::shared_ptr<Shared> s)
+{
+    Work w(s->p);
+    std::unique_lock<std::mutex> l(s->mu);
+    for (;;) {
+        s->cv.wait(l, [&s] { return s->quit || s->asked; });
+        if (s->quit)
+            return;
+        Ask a = s->ask;
+        s->ask.out = s->ask.poll = s->asked = false;
+        s->busy = true;
+        l.unlock();
+        w.step(a);
+        s->full.store(w.full());
+        s->owed.store(w.owed());
+        l.lock();
+        s->busy = false;
+    }
 }
 
 }

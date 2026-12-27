@@ -600,7 +600,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
             prefs_.sleep_pause ? std::to_string(prefs_.sleep_pause) + " min" : std::string("right away"), false);
     if (!host && board::kChargeLimit && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? board::kChargeLimitWord : "off", false);
-    if (!host && *board::kChargeCurrent && info_.speed)
+    if (!host && board::kChargeSpeedRow && info_.speed)
         row(Key::ChargeSpeed, "charge speed", std::to_string(prefs_.charge_speed) + " ma", false);
     if (!host)
         row(Key::LockKnob, "lock volume", prefs_.lock_knob ? "on" : "off", false);

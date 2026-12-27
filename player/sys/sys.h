@@ -315,6 +315,7 @@ public:
     {
         return *board::kChargeCare   ? care_.available()
                : *board::kChargeStop ? stop_.available()
+               : *board::kChargeRegs ? regs_.available()
                                      : charge_.available();
     }
     bool hold() const { return hold_; }
@@ -328,17 +329,30 @@ public:
             stop_.set(on, cable(), batt_.cell_mv());
             return;
         }
+        if (*board::kChargeRegs) {
+            regs_.limit(on);
+            return;
+        }
         cable_ = cable();
         charge_.set(on, cable_);
     }
     void leave();
-    bool speed_ok() const { return speed_.available(); }
-    void set_charge_speed(int ma) { speed_.set(ma); }
+    bool speed_ok() const { return *board::kChargeRegs ? regs_.available() : speed_.available(); }
+    void set_charge_speed(int ma)
+    {
+        if (*board::kChargeRegs)
+            regs_.speed(ma);
+        else
+            speed_.set(ma);
+    }
 
 private:
     enum class KPhase : uint8_t { None, Prep, Format, Start, Run };
 
-    bool charge_full() const { return ((charge_.done() && cable_) || care_.full() || stop_.held()) && cable(); }
+    bool charge_full() const
+    {
+        return ((charge_.done() && cable_) || care_.full() || stop_.held() || regs_.full()) && cable();
+    }
     void power_go()
     {
         if constexpr (board::card_stage(board::kUpdateKind)) {
@@ -441,6 +455,7 @@ private:
     ChargeSpeed speed_;
     ChargeCare care_;
     ChargeStop stop_;
+    ChargeRegs regs_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;

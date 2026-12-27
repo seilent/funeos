@@ -288,6 +288,8 @@ trait kChargeTopMa 2000
 trait kChargeStop ""
 trait kChargeStopMv 0
 trait kChargeStartMv 0
+trait kChargeRegs ""
+trait kChargeNow ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000
@@ -410,6 +412,7 @@ trait kFilterCost 0
 trait kChargeLimit 0
 trait kChargeLimitPref "4200"
 trait kChargeLimitWord "4.20 v"
+trait kChargeSpeedRow 0
 trait kRoomByFree 1
 trait kAdbToggle 0
 trait kAdbScript ""

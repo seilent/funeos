@@ -493,7 +493,7 @@ std::string prefs_text(const Prefs& p)
         kv("sleepAfterPause", std::to_string(p.sleep_pause));
     if (board::kChargeLimit)
         kv("chargeLimit", p.charge_limit ? board::kChargeLimitPref : "off");
-    if (*board::kChargeCurrent)
+    if (board::kChargeSpeedRow)
         kv("chargeSpeed", std::to_string(p.charge_speed));
     kv("lockKnob", p.lock_knob ? "on" : "off");
     kv("powerMenu", p.power_menu ? "on" : "off");
@@ -1009,7 +1009,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "chargeLimit") {
             p.charge_limit = board::kChargeLimit && v == board::kChargeLimitPref;
         } else if (k == "chargeSpeed") {
-            p.charge_speed = *board::kChargeCurrent && v == std::to_string(board::kChargeSlowMa) ? board::kChargeSlowMa
+            p.charge_speed = board::kChargeSpeedRow && v == std::to_string(board::kChargeSlowMa) ? board::kChargeSlowMa
                                                                                                  : board::kChargeFastMa;
         } else if (k == "clock") {
             for (int i = 0; i < 3; i++)

@@ -6656,7 +6656,7 @@ std::string fonts_dir();
     app.start(0);
     app.set_led(*board::kLed != 0);
     app.set_charge(board::kChargeLimit);
-    app.set_speed_ok(*board::kChargeCurrent != 0);
+    app.set_speed_ok(board::kChargeSpeedRow);
     ShotPhone phone;
     int64_t link_t = 0;
     ShotLinkSvc shot_link_svc;

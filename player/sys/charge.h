@@ -1,6 +1,9 @@
 #pragma once
+#include <memory>
 #include <string>
 #include <sys/types.h>
+#include <thread>
+#include <utility>
 
 #include "../board/board.h"
 
@@ -206,6 +209,35 @@ private:
     int blind_ = 0, high_ = 0, put_mv_ = 0;
     bool started_ = false, avail_ = false, on_ = false, full_ = false, stopped_ = false, owed_ = false, again_ = false,
          said_ = false;
+};
+
+class ChargeRegs {
+public:
+    struct Paths {
+        std::string regs, status, now, kmsg, limit_mark, slow_mark, off_mark;
+    };
+    explicit ChargeRegs(Paths p) : p_(std::move(p)) {}
+    ~ChargeRegs();
+    void start(bool cable);
+    void limit(bool on);
+    void speed(int ma);
+    void tick(bool cable, bool poll);
+    bool available() const { return s_ != nullptr; }
+    bool full() const;
+
+private:
+    struct Ask {
+        bool on = false, slow = false, cable = false, out = false, poll = false;
+    };
+    struct Shared;
+    class Work;
+    void post();
+    static void run(std::shared_ptr<Shared> s);
+
+    Paths p_;
+    Ask ask_;
+    std::shared_ptr<Shared> s_;
+    std::thread th_;
 };
 
 }

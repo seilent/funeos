@@ -291,6 +291,8 @@ trait kChargeTopMa 2000
 trait kChargeStop ""
 trait kChargeStopMv 0
 trait kChargeStartMv 0
+trait kChargeRegs ""
+trait kChargeNow ""
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000
@@ -455,6 +457,7 @@ trait kFilterCost 0.0005
 trait kChargeLimit 1
 trait kChargeLimitPref "4080"
 trait kChargeLimitWord "4.08 v"
+trait kChargeSpeedRow 1
 trait kRoomByFree 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"

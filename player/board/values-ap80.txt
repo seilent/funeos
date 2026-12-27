@@ -25,7 +25,7 @@ trait kInputKeys "gpio-keys"
 trait kInputKeyDevs {"gpio-keys"}
 trait kInputAdcKeys ""
 trait kInputRing "sa-ring-keys"
-trait kInputRemote "earpods_adc"
+trait kInputRemote ""
 trait kJackSwitch "/sys/class/switch/headset/state"
 trait kJackSwitch2 ""
 trait kRemoteSw ""

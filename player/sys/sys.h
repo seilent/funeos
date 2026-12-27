@@ -426,7 +426,7 @@ private:
 #ifdef FD_IMAGE_NOTICE
     void read_notice_mark();
 #endif
-    void usb_dac_scan();
+    void usb_dac_scan(bool late = false);
 
     SysReaders& r_;
     SysOps& ops_;
@@ -445,7 +445,7 @@ private:
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
     static constexpr int64_t kCheckMs = 1000, kCheckIdleMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
-                             kHostEndMs = 3000, kChargeWaitMs = 30000;
+                             kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
@@ -461,7 +461,7 @@ private:
     bool hold_ = false;
     int usb_card_ = -1;
     int64_t charge_at_ = 0;
-    int64_t host_end_at_ = 0;
+    int64_t host_end_at_ = 0, usb_node_at_ = 0;
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;

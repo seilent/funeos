@@ -1203,7 +1203,7 @@ void Engine::output_loop()
 
     auto lv_level = [](int n) {
         n = std::clamp(n, 0, kMaxVolume);
-        if constexpr (sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
+        if constexpr (!kDspFineGain && sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
             return n ? std::max(0, kMaxVolume + fd::board::kVolumeIndexDb2[volume_index(n)]) : 0;
         return n;
     };
@@ -2638,7 +2638,7 @@ void Engine::output_loop()
             port_up_.store(port_on, std::memory_order_relaxed);
             lpa_idle_set(false);
             if constexpr (fd::board::kPortLevelMs > 0)
-                port_new = true;
+                port_new = !usb_port();
             else if (kPortSwitch)
                 sleep_us(long(kPortHoldMs) * 1000);
         }
@@ -2677,7 +2677,7 @@ void Engine::output_loop()
                 sink_->close();
                 mix_sync(MixPort, port_cur);
                 port_held = port_cur;
-                port_new = true;
+                port_new = !usb_port();
                 up = sink_->open(o, si, req);
             }
         }
@@ -4938,6 +4938,8 @@ void Engine::output_loop()
                             mix_sync(MixPort, port_cur);
                         }
                         port_held = port_cur;
+                        if constexpr (fd::board::kPortLevelMs > 0)
+                            port_new = !usb_port();
                     }
                 }
                 continue;

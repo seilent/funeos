@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -562,9 +563,21 @@ void Sys::read_hold()
         hold_ = trim(read_small(hold_path_)) == "1";
 }
 
-void Sys::usb_dac_scan()
+void Sys::usb_dac_scan(bool late)
 {
-    int c = usb_sound_card((root_ + "/sys/class/sound").c_str());
+    std::string dir = root_ + "/sys/class/sound";
+    int c = usb_sound_card(dir.c_str());
+    std::string pcm = "/pcmC" + std::to_string(c) + "D0p";
+    struct stat st{};
+    bool wait = c >= 0 && c != usb_card_ &&
+                (stat((root_ + "/dev/snd" + pcm).c_str(), &st) != 0 ||
+                 trim(read_small(dir + pcm + "/dev")) !=
+                     std::to_string(major(st.st_rdev)) + ":" + std::to_string(minor(st.st_rdev)));
+    if (wait && late)
+        fprintf(stderr, "funeos: usb audio card %d has no node after %lld ms\n", c, (long long)kUsbNodeMs);
+    else if (wait)
+        c = -1;
+    usb_node_at_ = !wait || late ? 0 : usb_node_at_ ? usb_node_at_ : -1;
     if (c == usb_card_)
         return;
     if (usb_card_ >= 0) {
@@ -1273,6 +1286,10 @@ void Sys::tick(int64_t now)
         if (poll && !changed && ((charge_.active() && cable_) || charge_.marked()))
             charge_.poll(cable_);
     }
+    if (usb_node_at_ < 0)
+        usb_node_at_ = now + kUsbNodeMs;
+    if (usb_node_at_)
+        usb_dac_scan(now >= usb_node_at_);
     if (host_end_at_ < 0)
         host_end_at_ = now + kHostEndMs;
     if (host_end_at_ && now >= host_end_at_) {
@@ -1285,7 +1302,7 @@ void Sys::tick(int64_t now)
     next_ = std::min(check_at_, usb_at_);
     if (host_end_at_)
         next_ = std::min(next_, host_end_at_);
-    if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting())
+    if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || batt_.waiting() || usb_node_at_)
         next_ = std::min(next_, now + 50);
     if (next_ <= now)
         next_ = now + 50;

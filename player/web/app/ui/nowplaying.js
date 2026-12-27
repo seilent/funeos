@@ -246,6 +246,9 @@ export class NowPlaying {
     this.drawSleep();
     if (this.list) {
       this.list.resize(this.size());
+      if (web && this.app.player.front !== this.front)
+        this.list.scrollTop += (this.app.player.front - this.front) * ROW;
+      this.front = this.app.player.front;
       this.refocus();
     }
   }
@@ -416,6 +419,7 @@ export class NowPlaying {
       });
       this.list.resize(this.size());
       const web = this.app.browser();
+      this.front = this.app.player.front;
       const at = web ? this.app.player.at : (this.app.state || {}).slot;
       if (keep !== undefined)
         this.list.scrollTop = keep;

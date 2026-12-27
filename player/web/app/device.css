@@ -79,6 +79,8 @@
 .sheet .hdr { flex: none; margin-right: 20px; overflow: hidden; color: var(--text-strong); }
 .sheet .hin, .sheet .row { flex: none; height: 25px; display: flex; align-items: center; }
 .sheet .rows { flex: 1; min-height: 0; margin-right: 20px; overflow: auto; display: flex; flex-direction: column; gap: 1px; }
+.sheet .rows { overflow-anchor: none; }
+.sheet .pad { flex: none; }
 .sheet .c { flex: none; padding: 0 5px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sheet .c.fill { flex: 1 1 0; min-width: 150px; }
 .sheet .c.num { text-align: right; }

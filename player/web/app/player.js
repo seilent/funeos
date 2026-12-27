@@ -8,6 +8,8 @@ import { Feed } from './alac/alacfeed.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
+const KEEP = 5000;
+const FULL = 'the browser queue is full';
 export const PLAYS = 'the device is playing';
 const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
@@ -40,8 +42,8 @@ export function originsOf(list) {
   return names.length > 1 ? { origins: names, entryOrigin: entry } : {};
 }
 
-export function windowFrom(at, total) {
-  return total === null || total === undefined ? at : Math.max(0, Math.min(at, total - MAX));
+export function windowFrom(at, total, n = MAX) {
+  return total === null || total === undefined ? at : Math.max(0, Math.min(at, total - n));
 }
 
 function mix(a, from) {
@@ -118,6 +120,13 @@ export class Player {
     this.thruKey = null;
     this.thruStale = null;
     this.waitThru = false;
+    this.load = null;
+    this.more = false;
+    this.head = null;
+    this.tail = null;
+    this.put = null;
+    this.front = 0;
+    this.era = 0;
     this.feeds = new Map();
     this.audio = this.make();
     this.spare = this.make();
@@ -321,21 +330,107 @@ export class Player {
   async playView(view, parent, start) {
     this.wake();
     const at = Math.max(0, start || 0);
-    const p = new Pages(this.app, view, parent);
-    await p.range(at, at + 1);
-    const from = windowFrom(at, p.total);
-    const rows = await p.range(from, from + MAX);
-    p.drop();
-    if (p.error || p.stale) {
-      this.app.fail('play in browser', p.error || { why: 'the library changed' });
+    const p = new Pages(this.app, view, parent).pin();
+    this.dropLoad();
+    this.load = p;
+    const lo = Math.floor(at / p.page) * p.page;
+    let hi = lo;
+    let list = [];
+    do {
+      hi += p.page;
+      await p.range(lo, hi);
+      list = this.numbered(p.rows, lo, hi - lo);
+    } while (!p.gone && !p.error && !p.stale && hi < p.total && hi < at + KEEP &&
+      list.every((r) => r.lib < at || this.blocked(r)));
+    if (this.load !== p)
+      return;
+    this.load = null;
+    if (this.holding || !this.app.browser()) {
+      p.drop();
       return;
     }
-    const list = this.numbered(rows, from, MAX);
-    if (!list.length) {
-      this.app.fail('play in browser', { why: 'nothing to play' });
+    if (p.error || p.stale || !list.length) {
+      p.drop();
+      this.app.fail('play in browser', p.error || { why: p.stale ? 'the library changed' : 'nothing to play' });
+      this.landed();
       return;
     }
+    this.fits(p.total);
+    const from = windowFrom(at, p.total, KEEP);
+    const to = Math.min(p.total, from + KEEP);
+    list = list.filter((r) => r.lib >= from && r.lib < to);
     this.playRows(list, Math.max(0, list.findIndex((r) => r.lib === at)), origin(view, parent));
+    const mine = this.queue.slice().sort((a, b) => a.n - b.n);
+    this.load = p;
+    this.more = hi < to;
+    this.head = mine[0];
+    this.tail = mine[mine.length - 1];
+    await p.range(hi, to);
+    if (this.load !== p)
+      return;
+    this.more = false;
+    const org = origin(view, parent);
+    this.merge(this.numbered(p.rows, hi, to - hi), this.tail, org, false);
+    await p.range(from, lo);
+    if (this.load !== p)
+      return;
+    this.merge(this.numbered(p.rows, from, lo - from), this.head, org, true);
+    this.dropLoad();
+    if (p.error || p.stale)
+      this.app.fail('play in browser', p.error || { why: 'the library changed' });
+    this.landed();
+  }
+
+  dropLoad() {
+    const p = this.load;
+    this.load = null;
+    this.more = false;
+    this.head = null;
+    this.tail = null;
+    this.put = null;
+    if (p)
+      p.drop();
+  }
+
+  merge(rows, by, from, before) {
+    const room = KEEP - this.queue.length;
+    if (rows.length > room)
+      this.app.fail('play in browser', { why: FULL });
+    if (!rows.length || room <= 0) {
+      this.landed();
+      return;
+    }
+    const list = this.fresh(before ? rows.slice(-room) : rows.slice(0, room), from);
+    const r = this.row();
+    const plain = this.queue.slice().sort((a, b) => a.n - b.n);
+    const k = plain.indexOf(by);
+    plain.splice(before ? Math.max(k, 0) : k < 0 ? plain.length : k + 1, 0, ...list);
+    plain.forEach((x, i) => {
+      x.n = i;
+    });
+    this.made = plain.length;
+    this.taken = null;
+    if (!this.shuffle) {
+      this.queue = plain;
+      this.at = r ? plain.indexOf(r) : -1;
+      this.front += before ? list.length : 0;
+    } else {
+      this.queue = this.queue.slice();
+      const lo = Math.min(Math.max(this.at + 2, this.queue.indexOf(this.put) + 1), this.queue.length);
+      for (const x of list)
+        this.queue.splice(lo + Math.floor(Math.random() * (this.queue.length - lo + 1)), 0, x);
+    }
+    this.landed();
+  }
+
+  landed() {
+    if (this.waitThru && !this.thru && (!this.more || this.step(this.at, 1) >= 0)) {
+      this.waitThru = false;
+      this.advance();
+      return;
+    }
+    this.prefetch();
+    this.changed();
   }
 
   numbered(rows, from, n) {
@@ -350,11 +445,20 @@ export class Player {
     return rows.map((r) => Object.assign({}, r, { n: this.made++, origin: from || '' }));
   }
 
+  fits(n) {
+    if (n > KEEP)
+      this.app.fail('play in browser', { why: 'only ' + KEEP + ' of ' + n + ' songs fit' });
+  }
+
   playRows(rows, start, from) {
+    this.fits(rows.length);
+    this.dropLoad();
     this.dropThru();
     this.taken = null;
-    const list = this.fresh(rows, from);
     let i = start || 0;
+    const lo = windowFrom(i, rows.length, KEEP);
+    const list = this.fresh(rows.slice(lo, lo + KEEP), from);
+    i -= lo;
     if (this.shuffle && i < list.length) {
       list.unshift(...list.splice(i, 1));
       mix(list, 1);
@@ -366,22 +470,28 @@ export class Player {
   }
 
   async addView(view, parent) {
-    if (this.queue.length >= MAX) {
-      this.app.fail('add to now playing', { why: 'the browser queue is full' });
+    const room = KEEP - this.queue.length;
+    if (room <= 0) {
+      this.app.fail('add to now playing', { why: FULL });
       return;
     }
-    const p = new Pages(this.app, view, parent);
-    const rows = await p.range(0, MAX - this.queue.length);
+    const p = new Pages(this.app, view, parent).pin();
+    const era = this.era;
+    const rows = await p.range(0, room);
     p.drop();
+    if (era !== this.era)
+      return;
     if (p.error || p.stale) {
       this.app.fail('add to now playing', p.error || { why: 'the library changed' });
       return;
     }
-    this.add(this.numbered(rows, 0, MAX), origin(view, parent));
+    this.add(this.numbered(rows, 0, p.total), origin(view, parent), p.total);
   }
 
-  add(rows, from) {
-    const room = Math.max(0, MAX - this.queue.length);
+  add(rows, from, total = rows.length) {
+    const room = Math.max(0, KEEP - this.queue.length);
+    if (total > room)
+      this.app.fail('add to now playing', { why: FULL });
     const list = this.fresh(rows.slice(0, room), from);
     this.taken = null;
     if (!this.shuffle)
@@ -396,14 +506,17 @@ export class Player {
   }
 
   playNext(rows, from) {
-    const room = Math.max(0, MAX - this.queue.length);
-    if (!room) {
-      this.app.fail('play next', { why: 'the browser queue is full' });
+    const room = Math.max(0, KEEP - this.queue.length);
+    if (rows.length > room)
+      this.app.fail('play next', { why: FULL });
+    if (!room)
       return;
-    }
     const list = this.fresh(rows.slice(0, room), from);
     this.taken = null;
     const r = this.row();
+    this.put = list[list.length - 1];
+    if (r === this.tail)
+      this.tail = this.put;
     const plain = this.queue.slice().sort((a, b) => a.n - b.n);
     plain.splice(r ? plain.indexOf(r) + 1 : 0, 0, ...list);
     plain.forEach((x, k) => {
@@ -418,6 +531,8 @@ export class Player {
   clear() {
     if (this.holding)
       return;
+    this.dropLoad();
+    this.era++;
     this.queue = [];
     this.at = -1;
     this.taken = null;
@@ -471,7 +586,7 @@ export class Player {
     for (let k = 1; k <= n; k++) {
       let j = i + d * k;
       if (j < 0 || j >= n) {
-        if (this.repeat !== 'all')
+        if (this.repeat !== 'all' || (d > 0 && this.more))
           return -1;
         j = (j % n + n) % n;
       }
@@ -552,6 +667,8 @@ export class Player {
     const n = this.queue.length;
     if (this.holding || i === j || i < 0 || j < 0 || i >= n || j >= n)
       return;
+    if (!this.shuffle)
+      this.unedge(i);
     const [r] = this.queue.splice(i, 1);
     this.queue.splice(j, 0, r);
     this.taken = null;
@@ -569,9 +686,22 @@ export class Player {
     this.changed();
   }
 
+  unedge(i) {
+    const r = this.queue[i];
+    if (r !== this.head && r !== this.tail)
+      return;
+    const plain = this.queue.slice().sort((a, b) => a.n - b.n);
+    const k = plain.indexOf(r);
+    if (r === this.head)
+      this.head = plain[k + 1] || null;
+    if (r === this.tail)
+      this.tail = plain[k - 1] || null;
+  }
+
   remove(i) {
     if (this.holding || i < 0 || i >= this.queue.length)
       return;
+    this.unedge(i);
     const was = i === this.at;
     this.queue.splice(i, 1);
     this.taken = null;
@@ -823,6 +953,12 @@ export class Player {
 
   advance() {
     const j = this.step(this.at, 1);
+    if (j < 0 && this.more) {
+      this.end();
+      this.waitThru = true;
+      this.changed();
+      return;
+    }
     this.go(j < 0 ? this.queue.length : j);
   }
 
@@ -894,6 +1030,8 @@ export class Player {
       const j = this.step(this.at, 1);
       if (j >= 0)
         this.go(j);
+      else if (this.more)
+        this.advance(false);
     } else if (name === 'prev') {
       const j = this.position() >= RESTART_MS ? -1 : this.step(this.at, -1);
       if (j >= 0)
@@ -1029,20 +1167,10 @@ export class Player {
       this.landed();
   }
 
-  landed() {
-    if (this.waitThru && !this.thru) {
-      this.waitThru = false;
-      this.advance();
-      return;
-    }
-    this.prefetch();
-    this.changed();
-  }
-
   through() {
     const r = this.row();
-    const want = MAX - (this.queue.length - this.at);
-    if (this.holding || !this.play || this.audio.paused || this.thru || this.repeat !== 'off' ||
+    const want = Math.min(MAX, KEEP - (this.queue.length - this.at));
+    if (this.holding || !this.play || this.audio.paused || this.thru || this.more || this.repeat !== 'off' ||
       this.sleep === 'track' || this.mode === 'off' || !r || this.thruKey === r || want <= 0 ||
       this.step(this.at, 1) >= 0)
       return;
@@ -1056,8 +1184,8 @@ export class Player {
       const from = more ? last.lib + 1 : 0;
       const sent = revOf(this.app);
       const list = last.origin === PICK && last.pick !== this.pick ? '' : last.origin;
-      const p = more ? new Pages(this.app, 'songs', '') :
-        new Pages(this.app, 'through', last.first + '\n' + list + (held ? '\n' + LIBRARY : ''));
+      const p = (more ? new Pages(this.app, 'songs', '') :
+        new Pages(this.app, 'through', last.first + '\n' + list + (held ? '\n' + LIBRARY : ''))).pin();
       this.thru = p;
       const off = p.on(() => {
         if (!p.held || this.thru !== p)
@@ -1117,13 +1245,13 @@ export class Player {
   land(rows, from) {
     if (!rows.length)
       return;
-    const over = rows.length - (MAX - this.queue.length);
+    const over = rows.length - (KEEP - this.queue.length);
     if (over > 0) {
       const cut = Math.min(this.at, over);
-      this.queue.splice(0, cut);
+      this.queue = this.queue.slice(cut);
       this.at -= cut;
     }
-    const block = this.fresh(rows.slice(0, MAX - this.queue.length), from);
+    const block = this.fresh(rows.slice(0, KEEP - this.queue.length), from);
     for (const r of block)
       r.pick = this.pick;
     this.taken = null;
@@ -1259,6 +1387,7 @@ export class Player {
     const playing = !!s0.playing;
     this.holding = true;
     this.unskip();
+    this.dropLoad();
     this.dropThru();
     this.dropPre();
     this.end();
@@ -1399,6 +1528,8 @@ export class Player {
       this.app.request('DRAFT', { kind: 'sleep', minutes }).catch((e) => this.app.fail('bedtime timer', e));
     }
     this.setSleep(null);
+    this.dropLoad();
+    this.era++;
     this.stop();
     this.queue = [];
     this.at = -1;

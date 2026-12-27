@@ -19,6 +19,7 @@ const BOARDS = { a105: 'NW-A105', pb: 'Pocket Block' };
 const LOW = 0.05;
 const PROG_MS = 10000;
 const FILL_MIN = 150;
+const SPARE = 8;
 const GAUGE_W = 495;
 const PICK_ROW = 22;
 const PATH_ROW = 20;
@@ -84,6 +85,46 @@ function dlgButton(text, fn) {
   return b;
 }
 
+function many(body, n, make, top, held, moved) {
+  const head = el('div', 'pad');
+  const foot = el('div', 'pad');
+  const shown = new Map([[0, make(0)]]);
+  add(body, head, shown.get(0), foot);
+  const pitch = foot.offsetTop - shown.get(0).offsetTop;
+  const gap = pitch - shown.get(0).offsetHeight;
+  const size = (pad, rows) => {
+    pad.style.display = rows ? '' : 'none';
+    place(pad, null, null, null, rows * pitch - gap);
+  };
+  const paint = () => {
+    const a = Math.max(0, Math.min(n - 1, Math.floor(body.scrollTop / pitch) - SPARE));
+    const b = Math.min(n, Math.ceil((body.scrollTop + body.clientHeight) / pitch) + SPARE);
+    for (const [i, r] of shown) {
+      const out = i < a || i >= b;
+      r.style.display = out ? 'none' : '';
+      if (out && !held(i)) {
+        r.remove();
+        shown.delete(i);
+      }
+    }
+    let next = foot;
+    for (let i = b - 1; i >= a; i--) {
+      if (!shown.has(i))
+        shown.set(i, make(i));
+      if (shown.get(i).nextSibling !== next)
+        body.insertBefore(shown.get(i), next);
+      next = shown.get(i);
+    }
+    size(head, a);
+    size(foot, n - b);
+  };
+  size(foot, n - 1);
+  body.scrollTop = top + moved * pitch;
+  paint();
+  body.addEventListener('scroll', paint);
+  new ResizeObserver(paint).observe(body);
+}
+
 export function board(key) {
   return BOARDS[key] || String(key || '').toUpperCase();
 }
@@ -116,8 +157,7 @@ export class Device {
         this.drawNote();
     });
     app.player.on(() => {
-      if (this.on() && this.args().sub === 'queue')
-        this.redraw();
+      this.refresh('queue');
     });
     app.on('STATE', (s) => this.state(s));
     for (const t of ['dragend', 'drop', 'dragleave'])
@@ -584,7 +624,7 @@ export class Device {
     body.addEventListener('scroll', () => {
       hin.style.translate = -body.scrollLeft + 'px 0';
     });
-    rows.forEach((r, i) => {
+    const line = (r, i) => {
       const row = el('div', 'row f-sb10' + (r.cls ? ' ' + r.cls : ''));
       row.dataset.fk = 'sheet\n' + i;
       row.style.minWidth = inner;
@@ -615,8 +655,12 @@ export class Device {
         this.app.drag.target(row, r.target);
       if (r.reorder)
         this.app.drag.rows(row, r.reorder.list, i, r.reorder.label, r.reorder.move);
-      body.appendChild(keyed(row));
-    });
+      return keyed(row);
+    };
+    if (opt.many)
+      wrap.fill = (top, held, moved) => many(body, rows.length, (i) => line(opt.many(rows[i], i), i), top, held, moved);
+    else
+      rows.forEach((r, i) => body.appendChild(line(r, i)));
     add(wrap, hdr, body);
     scrollbar(wrap, body, { beside: 10, step: ROW, line: true });
     scrollbar(wrap, body, { beside: 1, step: ROW, across: true, line: true });
@@ -1394,44 +1438,53 @@ export class Device {
         return m.off(r) ? (n ? n + ', ' : '') + (r.why || 'not playable here') : n;
       } },
     ];
+    const rows = p.queue;
+    const now = (i) => p.queue.indexOf(rows[i]);
     const move = (i, j) => {
       if (m.held('move'))
         return;
-      this.qsel = j;
-      p.move(i, j);
+      this.qsel = rows[i];
+      p.move(now(i), now(j));
     };
-    dev.appendChild(this.sheet(cols, p.queue.map((r, i) => ({
+    const line = (r, i) => ({
       item: r,
-      cls: (m.off(r) ? 'off' : '') + (p.active() && i === p.at ? ' playing' : '') + (i === this.qsel ? ' sel' : ''),
+      cls: (m.off(r) ? 'off' : '') + (p.active() && i === p.at ? ' playing' : '') + (r === this.qsel ? ' sel' : ''),
       click: () => {
-        this.qsel = i;
-        this.redraw();
+        this.qsel = r;
+        this.refresh('queue');
       },
       reorder: { list: 'queue', label: r.name, move },
-      dbl: m.off(r) ? null : () => m.playQueue(i),
+      dbl: m.off(r) ? null : () => m.playQueue(now(i)),
       menu: () => [
-        ['Play', m.off(r) ? null : () => m.playQueue(i)],
+        ['Play', m.off(r) ? null : () => m.playQueue(now(i))],
         ['Move up', i > 0 ? () => move(i, i - 1) : null],
         ['Move down', i + 1 < p.queue.length ? () => move(i, i + 1) : null],
         ['Remove', () => {
           this.qsel = undefined;
           if (!m.held('remove'))
-            p.remove(i);
+            p.remove(now(i));
         }],
       ],
-    })), { anim: entering, empty: 'you have no songs in the browser queue',
-      acts: [['play songs from the collection', () => this.app.shell.go('collection')]] }));
+    });
+    const sheet = this.sheet(cols, p.queue, { many: line, anim: entering, empty: 'you have no songs in the browser queue',
+      acts: [['play songs from the collection', () => this.app.shell.go('collection')]] });
+    dev.appendChild(sheet);
+    const drag = this.app.drag;
+    if (sheet.fill)
+      sheet.fill(this.keepTop || 0, (i) => !!drag.cur && drag.cur.list === 'queue' && drag.cur.from === i,
+        entering || this.front === undefined ? 0 : p.front - this.front);
+    this.front = p.front;
+    this.keepTop = 0;
   }
 
   nudge(d) {
     const p = this.app.player;
     if (!this.on() || this.sub(this.args()) !== 'queue' || this.qsel === undefined)
       return;
-    const i = this.qsel;
+    const i = p.queue.indexOf(this.qsel);
     const j = i + d;
-    if (j < 0 || j >= p.queue.length)
+    if (i < 0 || j < 0 || j >= p.queue.length)
       return;
-    this.qsel = j;
     p.move(i, j);
   }
 

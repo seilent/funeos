@@ -25,8 +25,16 @@ export function mime(codec) {
   return (CODECS[codec] || CODECS[0])[1];
 }
 
+const known = new Map();
+
+function plays(m, probe) {
+  if (!known.has(m))
+    known.set(m, probe.canPlayType(m) !== '');
+  return known.get(m);
+}
+
 export function fed(m, probe) {
-  return m === mime(2) && probe.canPlayType(m) === '' && can();
+  return m === mime(2) && !plays(m, probe) && can();
 }
 
 export function blocked(codec, probe) {
@@ -36,7 +44,7 @@ export function blocked(codec, probe) {
   if (!m || !probe)
     return true;
   if (!fed(m, probe))
-    return probe.canPlayType(m) === '';
+    return !plays(m, probe);
   warm();
   return false;
 }

@@ -34,6 +34,7 @@ export class Pages {
     this.ears = new Set();
     this.gone = false;
     this.stale = false;
+    this.pinned = null;
     this.tries = 0;
   }
 
@@ -61,6 +62,11 @@ export class Pages {
     return this.rows[i];
   }
 
+  pin() {
+    this.pinned = revs(this.app, this.view);
+    return this;
+  }
+
   start() {
     this.want(0);
     return this;
@@ -81,7 +87,7 @@ export class Pages {
       let r;
       try {
         r = await this.app.request('LIB_GET', Object.assign(source(this.view, this.parent),
-          { offset: from, count: end - from }, revs(this.app, this.view)));
+          { offset: from, count: end - from }, this.pinned || revs(this.app, this.view)));
       } catch (e) {
         off();
         this.failed(at, e);

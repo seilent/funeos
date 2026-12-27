@@ -23,7 +23,7 @@ namespace fa {
 namespace {
 
 constexpr const char* kCardId = "UAC2Gadget";
-constexpr unsigned kPeriod = 512, kPeriods = 16, kFrameBytes = 8;
+constexpr unsigned kPeriod = 512, kFrameBytes = 8;
 constexpr int kWaitMs = 10;
 constexpr int kNetlinkUac2 = 24;
 constexpr int kDopRate = 176400;
@@ -126,10 +126,10 @@ int UacCapture::start_at(int rate)
     cfg.channels = 2;
     cfg.rate = unsigned(rate);
     cfg.period_size = kPeriod;
-    cfg.period_count = kPeriods;
+    cfg.period_count = periods_;
     cfg.format = PCM_FORMAT_S32_LE;
     cfg.start_threshold = 1;
-    cfg.stop_threshold = kPeriod * kPeriods;
+    cfg.stop_threshold = kPeriod * periods_;
     struct pcm* p = pcm_open(card_, 0, PCM_IN | PCM_NONBLOCK | PCM_NORESTART, &cfg);
     int e = errno;
     if (!p || !pcm_is_ready(p)) {
@@ -273,10 +273,10 @@ int UacCapture::queued()
     timespec at;
     if (pcm_get_htimestamp(pcm_, &avail, &at) != 0)
         return -1;
-    return int(std::min(avail, kPeriod * kPeriods));
+    return int(std::min(avail, kPeriod * periods_));
 }
 
-int UacCapture::capacity() const { return int(kPeriod * kPeriods); }
+int UacCapture::capacity() const { return int(kPeriod * periods_); }
 
 bool GadgetUacDev::pitch_range(int& lo, int& hi) const
 {

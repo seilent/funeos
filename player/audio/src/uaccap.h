@@ -20,7 +20,7 @@ public:
     uint32_t overruns() const override { return overruns_; }
 
 protected:
-    explicit UacCapture(const std::string& root) : root_(root) {}
+    UacCapture(const std::string& root, unsigned periods) : root_(root), periods_(periods) {}
     bool find();
     int card_rate() const;
     void close_pcm();
@@ -37,13 +37,14 @@ protected:
     int rate_ = 0;
 
 private:
+    unsigned periods_;
     int said_ = 0;
     uint32_t overruns_ = 0;
 };
 
 class GadgetUacDev : public UacCapture {
 public:
-    explicit GadgetUacDev(const std::string& root) : UacCapture(root) {}
+    explicit GadgetUacDev(const std::string& root) : UacCapture(root, 16) {}
     ~GadgetUacDev() override { close(); }
     bool open() override;
     void close() override;
@@ -67,7 +68,7 @@ private:
 class SonyUacDev : public UacCapture {
 public:
     explicit SonyUacDev(const std::string& root)
-        : UacCapture(root), tune_(root + "/sys/class/android_usb/android0/f_audio_func/")
+        : UacCapture(root, 32), tune_(root + "/sys/class/android_usb/android0/f_audio_func/")
     {
     }
     ~SonyUacDev() override;

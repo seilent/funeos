@@ -465,6 +465,7 @@ trait kAdbAtStart 0
 trait kGadgetLinkBound 1
 trait kMusicHint "copy music to the card over usb"
 trait kHasHold 0
+trait kUsbHost 0
 trait kImageNotice 0
 trait kGetrandom 1
 trait kExecveat 1

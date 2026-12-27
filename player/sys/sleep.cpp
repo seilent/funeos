@@ -105,7 +105,7 @@ SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir)
     p.spm_wake = root + board::kSpmWake;
     p.spm_lines = root + board::kSpmLines;
     p.spm_timer = root + board::kSpmTimer;
-    if (*board::kUsbRoleRead) {
+    if (*board::kUsbRoleRead && !board::kUsbHost) {
         p.usb_role = root + board::kUsbRoleRead;
         p.usb_set = root + board::kUsbRoleSet;
     }

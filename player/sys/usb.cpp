@@ -65,6 +65,7 @@ const std::vector<std::pair<const char*, const char*>> kBaseIds = {
     {"idVendor", "0x18d1"}, {"idProduct", "0xd002"}, {"bDeviceClass", "0"}, {"bDeviceSubClass", "0"},
     {"bDeviceProtocol", "0"}, {"strings/0x409/manufacturer", board::kUsbMaker},
     {"strings/0x409/product", board::kDeviceName}};
+constexpr bool kModeRole = board::kUsbHost && !*board::kUsbRole;
 constexpr bool kSonyUac = board::kUacKind == board::UacKind::Sony;
 constexpr const char* kGuard = "funeos_uac";
 constexpr int kUacOrder = 5;
@@ -171,7 +172,8 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.proc = root + "/proc";
     p.script = *board::kAdbScript ? root + board::kAdbScript : "";
     p.fail = run_dir + "/funeos.fail";
-    p.role = *board::kUsbRole ? root + board::kUsbRole : "";
+    p.role = *board::kUsbRole ? root + board::kUsbRole : kModeRole ? root + board::kUsbRoleRead : "";
+    p.role_set = kModeRole ? root + board::kUsbRoleSet : p.role;
     p.composite = *board::kUsbComposite ? root + board::kUsbComposite : "";
     p.ntb = root + "/sys/module/usb_f_ncm/parameters/ntb_bounds";
     p.guard = root + "/lib/modules/funeos-uac.ko";
@@ -226,15 +228,24 @@ bool Usb::mtp_left()
     return left;
 }
 
+bool Usb::functions_wait()
+{
+    return board::kernel().gadget == board::Gadget::AndroidUsb && (dac_in_ || host_ || mtp_left());
+}
+
 void Usb::role(bool again)
 {
-    if (!*board::kUsbRole || !exists(p_.role))
+    if (p_.role.empty() || !exists(p_.role) || script_holds() || (kModeRole && role_noted_ && !again))
         return;
-    const char* want = host_ ? "Source" : "Sink";
+    const char* want = kModeRole ? (host_ ? "1" : "0") : host_ ? "Source" : "Sink";
     std::string w = trim(read_small(p_.role));
-    if (w == want && !again)
+    if (w == want && (!again || kModeRole))
         return;
-    if (int e = ops_.put(p_.role, want)) {
+    int e = kModeRole ? ops_.put(p_.role_set, "0") : 0;
+    e = e ? e : ops_.put(p_.role_set, kModeRole ? (host_ ? "2" : "1") : want);
+    if (kModeRole && !e && trim(read_small(p_.role)) != want)
+        e = EIO;
+    if (e) {
         if (!role_noted_) {
             fprintf(stderr, "funeos: usb port role %s, %s not written: %s\n", w.c_str(), want, strerror(e));
             fail_record(p_.fail, "usb", "role " + w + " " + strerror(e));
@@ -248,17 +259,24 @@ void Usb::role(bool again)
 
 bool Usb::set_host(bool on)
 {
-    if (!*board::kUsbRole || !exists(p_.role))
+    if (p_.role.empty() || !exists(p_.role))
         return false;
     if (on == host_)
         return true;
+    if (kModeRole && on && script_holds())
+        return false;
     host_ = on;
     role_noted_ = false;
     role();
     if (!on || !role_noted_)
         return true;
     host_ = false;
-    role();
+    if (kModeRole) {
+        ops_.put(p_.role_set, "0");
+        ops_.put(p_.role_set, "1");
+    } else {
+        role();
+    }
     return false;
 }
 
@@ -374,6 +392,9 @@ void Usb::debug_rebind()
 {
     if (!board::kUsbCleared || !gadget_ready())
         return;
+    rebind_due_ = functions_wait();
+    if (rebind_due_)
+        return;
     log_event("funeos: usb debugging off, the gadget bound again\n");
     rebind();
 }
@@ -422,6 +443,9 @@ void Usb::debug_step()
         adb_done(code);
         return;
     }
+    rebind_due_ = rebind_due_ && !debug_ && current() != UsbMode::Mtp;
+    if (rebind_due_ && !off_retry_ && want_debug_ == debug_ && sd_.lun_empty())
+        debug_rebind();
     if ((dac_in_ || host_) && (off_retry_ || want_debug_ != debug_)) {
         if (!debug_waits_)
             log_event("funeos: usb debug change waits for the usb output to end\n");
@@ -663,7 +687,7 @@ bool Usb::at_rest(int online) const
         return false;
     if (dac_in_ || host_)
         return false;
-    if (watch_ || tries_ || lone_ || stuck_ms_ >= 0 || mtp_busy())
+    if (watch_ || tries_ || lone_ || rebind_due_ || stuck_ms_ >= 0 || mtp_busy())
         return false;
     if (adb_pid_ > 0 || off_pending_ || off_retry_ || off_owed_ || debug_waits_ || mark_waits_ || want_debug_ != debug_)
         return false;
@@ -749,7 +773,7 @@ void Usb::mtp_poll()
         return;
     mtp_->unmount();
     bool recorded = false;
-    if ((exists(c + "ffs.mtp") || !bound()) && !mtp_left()) {
+    if ((exists(c + "ffs.mtp") || !bound()) && !functions_wait()) {
         UsbMode t = target(), to = t == UsbMode::Mtp ? fallback() : t;
         if (int e = bind_set(to, kick ? Owner::Hook : Owner::Writer)) {
             bool up = bound();
@@ -783,6 +807,7 @@ void Usb::mtp_step()
     bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     int64_t now = ops_.now_ms();
     UsbMode to = target();
+    mtp_over_ = droid && host_ && !mtp_->running() && current_ == UsbMode::Mtp && (mtp_over_ || !mtp_left());
     if (to != UsbMode::Mtp) {
         if (to == UsbMode::Web && web_refusal() && mtp_->running()) {
             if (tries_ < 2)
@@ -794,7 +819,7 @@ void Usb::mtp_step()
         } else if (droid && !mtp_->running() && gadget_ready() && current() == UsbMode::Mtp) {
             if (tried_mode_ != to)
                 tries_ = 0;
-            if (tries_ < 2 && !mtp_left()) {
+            if (tries_ < 2 && !functions_wait()) {
                 tries_++;
                 tried_mode_ = to;
                 if (int e = bind_set(to, Owner::Writer)) {
@@ -814,7 +839,7 @@ void Usb::mtp_step()
         if ((mtp_->holding() && !mtp_->area()) || s == SdState::Exported || s == SdState::Formatting ||
             sd_.card_run() || !gadget_ready())
             return;
-        if (droid && (adb_pid_ > 0 || mtp_left()))
+        if (droid && (adb_pid_ > 0 || functions_wait()))
             return;
         if (mtp_hook_ && !mtp_hook_()) {
             if (!waited)
@@ -1212,8 +1237,9 @@ int Usb::web_load()
 
 int Usb::write_set(UsbMode to, bool adb, bool cls)
 {
-    if (mtp_left())
+    if (functions_wait())
         return EBUSY;
+    role();
     if (to != UsbMode::Web)
         return write_functions(to, adb, cls);
     if (int r = web_refusal())

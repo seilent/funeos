@@ -45,7 +45,7 @@ enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
     std::string gadget, udc, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
-        fail, role, composite, ntb, guard, guard_up, uac_card, vm, buddyinfo, module, params;
+        fail, role, role_set, composite, ntb, guard, guard_up, uac_card, vm, buddyinfo, module, params;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 
@@ -67,7 +67,7 @@ public:
     void mtp_quit(int64_t bound_ms);
     UsbMode effective() const;
     bool mtp(bool from_dialog);
-    bool mtp_up() const { return current_ == UsbMode::Mtp; }
+    bool mtp_up() const { return current_ == UsbMode::Mtp && !mtp_over_; }
     bool mtp_waiting() const { return mtp_wait_; }
     bool mtp_busy() const { return mtp_wait_ || (mtp_ && mtp_->running()) || mtp_up(); }
     void set_mtp_hook(std::function<bool()> f) { mtp_hook_ = std::move(f); }
@@ -105,7 +105,11 @@ public:
     bool debug_held() const { return held_; }
     bool storage_waits() const { return storage_waits_; }
     bool adb_down() const { return adb_down_; }
-    void resumed() { role(true); }
+    void resumed()
+    {
+        role_noted_ = false;
+        role(true);
+    }
 
 private:
     std::function<bool()> mtp_hook_;
@@ -142,6 +146,7 @@ private:
     bool bound() const;
     bool cable_waits() const;
     bool mtp_left();
+    bool functions_wait();
     void role(bool again = false);
     void watchdog();
     void feedback();
@@ -199,7 +204,7 @@ private:
     bool stuck_done_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false, mark_waits_ = false;
-    bool dac_in_ = false, host_ = false;
+    bool dac_in_ = false, host_ = false, mtp_over_ = false, rebind_due_ = false;
     bool adb_stopped_ = false;
     const char* adb_verb_ = "";
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;

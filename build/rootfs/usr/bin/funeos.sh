@@ -3384,8 +3384,23 @@ gadget_mt() {
     [ -z "$w" ]
 }
 
+port_device() {
+    local w= p=$r/sys/devices/platform/tcs1421/tcs1421_cfg m=$r/sys/devices/platform/mt_usb/mode
+    if [ $fam = mt8590 ]; then
+        read -r w 2> /dev/null < "$r/sys/class/switch/otg_state/state"
+        [ "$w" = 1 ] || return 0
+        echo 0 2> /dev/null > "$m" && echo 1 2> /dev/null > "$m" && say "usb port back from host" ||
+            say "usb port left as host, mode not written"
+    elif [ -e "$p" ]; then
+        read -r w 2> /dev/null < "$p"
+        [ "$w" = Source ] || return 0
+        echo Sink 2> /dev/null > "$p" && say "usb port back from host" || say "usb port left as host, Sink not written"
+    fi
+}
+
 gadget() {
     local fn=mass_storage,adb a=on
+    port_device
     if [ $fam = mt8590 ]; then
         rm -f "$t/start.ok"
         if mtp_left; then

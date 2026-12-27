@@ -460,7 +460,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
             false);
     if (!host && info_.jack_reads)
         row(Key::JackDetect, "headphone detect", prefs_.jack_detect ? "on" : "off", false);
-    if (!host && *board::kUsbRole)
+    if (!host && board::kUsbHost)
         row(Key::UsbHost, "usb output",
             (editing_ && edit_key_ == Key::UsbHost ? host_draft_ : info_.usb_host) ? "on" : "off", false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);

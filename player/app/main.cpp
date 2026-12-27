@@ -23254,8 +23254,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         std::vector<M3uMove> moves;
         if (rd.safe)
             return;
-        if (sys && sys->mtp_moves(moves))
+        if (sys && sys->mtp_moves(moves)) {
             companion.mtp_moved(moves);
+            sys->mtp_followed();
+        }
         moves.clear();
         if (sys && sys->mtp_area_moves(moves)) {
             companion.area_moved(moves, LogBy::Unknown, true);
@@ -25105,8 +25107,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 batrec->tick(nms, battery_sample());
 #if FD_NET
             std::vector<M3uMove> moves;
-            if (sys->mtp_moves(moves) && !rd.safe)
-                companion.mtp_moved(moves);
+            if (sys->mtp_moves(moves)) {
+                if (!rd.safe)
+                    companion.mtp_moved(moves);
+                sys->mtp_followed();
+            }
             moves.clear();
             if (sys->mtp_area_moves(moves)) {
                 if (!rd.safe)

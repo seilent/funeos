@@ -575,6 +575,7 @@ private:
     void area_end();
     void mtp_follow(int64_t now);
     bool moves_due() const;
+    void moves_owed();
     void run_end();
     void run_changed(const std::vector<std::string>& changed, LogBy by);
     std::shared_ptr<WebCardJob> restore_step(bool area);

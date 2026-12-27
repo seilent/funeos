@@ -161,6 +161,7 @@ public:
     bool mtp_moves(std::vector<M3uMove>& moves) { return mtp_.take_moves(moves); }
     uint32_t mtp_moving() const { return mtp_.moving(); }
     bool mtp_area_moves(std::vector<M3uMove>& moves) { return mtp_.take_area(ops_.now_ms(), moves); }
+    void mtp_followed() { mtp_.followed(); }
     void mtp_area_followed() { mtp_.area_followed(); }
     uint32_t mtp_area_moving() const { return mtp_.area_moving(); }
     bool user_area() const { return mtp_.area(); }

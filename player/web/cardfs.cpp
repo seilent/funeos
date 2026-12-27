@@ -911,6 +911,8 @@ struct WebCards::State {
     std::unique_ptr<Copy> copy;
     uint32_t copy_gen = 0;
     std::atomic<bool> copying{false};
+    std::atomic<bool> owed{false};
+    std::atomic<int> follows{0};
     std::set<std::string> mine;
 
     bool computer_moved()
@@ -1133,6 +1135,8 @@ void WebCards::set_moving(std::function<bool()> f)
     std::lock_guard<std::mutex> l(st_->mu);
     st_->moving = std::move(f);
 }
+
+void WebCards::set_owed(bool owed) { st_->owed = owed; }
 
 void WebCards::set_outer(std::function<uint32_t()> f)
 {
@@ -2558,9 +2562,9 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
     if ((q.op == k::move && !c.inside(q.to, true)) ||
         !std::all_of(q.paths.begin(), q.paths.end(), [&c](const std::string& p) { return c.inside(p); }))
         return job.fail(proto::err::refused, "outside devtest");
-    if (!q.dry && q.op != k::mkdir && st.computer_moved())
+    if (!q.dry && q.op != k::mkdir && (st.computer_moved() || st.follows))
         return job.fail(proto::err::busy, "moves");
-    if (fw_held(st, c))
+    if (fw_held(st, c) || (!q.dry && q.op != k::mkdir && st.owed))
         return job.fail(proto::err::busy, "cardfw");
     int root = open_root(o, c, job);
     if (root < 0)
@@ -3108,7 +3112,15 @@ std::shared_ptr<WebCardJob> WebCards::follow(std::vector<WebMove> moved, std::ve
     q.cached = std::move(cached);
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, q] { run_follow(*st, c, q, *job); });
+    std::shared_ptr<void> open;
+    if (c.area) {
+        st->follows++;
+        open = std::shared_ptr<void>(nullptr, [st](void*) { st->follows--; });
+    }
+    queue(c, job, [st, job, c, q, open]() mutable {
+        run_follow(*st, c, q, *job);
+        open.reset();
+    });
     return job;
 }
 

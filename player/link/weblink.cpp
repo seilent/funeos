@@ -1441,6 +1441,7 @@ void LinkServer::mtp_moved(const std::vector<M3uMove>& moves)
         moves_.clear();
     moves_key_ = key;
     moves_.insert(moves_.end(), moves.begin(), moves.end());
+    moves_owed();
     wake();
 }
 
@@ -1457,6 +1458,12 @@ uint32_t LinkServer::area_waiting() const
 bool LinkServer::moves_due() const
 {
     return cards_ && (follow_ || !moves_.empty()) && cards_->key() == moves_key_;
+}
+
+void LinkServer::moves_owed()
+{
+    if (cards_)
+        cards_->set_owed(moves_due());
 }
 
 void LinkServer::mtp_follow(int64_t now)
@@ -2957,6 +2964,7 @@ void LinkServer::web_poll(int64_t now)
     if (cards_) {
         mtp_follow(now);
         area_lists(now);
+        moves_owed();
     }
     if (!web_)
         return;

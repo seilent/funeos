@@ -22,7 +22,7 @@ std::string file_md5(const std::string& data)
 }
 
 constexpr int64_t kLockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
-constexpr uint64_t kRebootGoneMs = 15000;
+constexpr uint64_t kRebootGoneMs = 15000, kStartScreenMs = 60000;
 
 }
 
@@ -174,6 +174,21 @@ Flow::Step Flow::r2_step(const Seen& s)
             return fail(misc_words(v));
         if (v.record && v.kind == "install")
             return stop("not_installed", kStopNotYet);
+        if (!screen_asked_) {
+            std::string out;
+            int rc = -1;
+            bool ran = false;
+            wait_line("Restoring Sony's boot logo.");
+            for (int i = 0; i < 2 && (!ran || rc > 2) && rc != 64; i++)
+                ran = sh(a, "funeos-abrefill bootscreen stock", out, rc, kStartScreenMs);
+            for (const std::string& l : lines_of(out))
+                io_.log.line("start screen: " + l);
+            if (lost())
+                return reconnect();
+            if (!j_.add("start_screen", ran ? std::to_string(rc) : "unread"))
+                return journal_failed();
+            screen_asked_ = true;
+        }
         if (!j_.has("r2_seen"))
             j_.add("r2_seen", unix_text());
         return to_fastboot(a);
@@ -186,6 +201,7 @@ Flow::Step Flow::r2_step(const Seen& s)
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
     opened();
+    screen_asked_ = false;
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
@@ -303,10 +319,21 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
                                                                "table on this player."
                              : std::string("Put back the player's original partition table.");
     if (!io_.ui.ask(Ask::Restore, text + " funeOS's data and Android's storage are erased, music included. " +
-                                      kKeepConnected + " Go on?"))
+                                      kKeepConnected + " Go on?")) {
+        j_.add("start_screen", "stopped");
         return cancelled();
+    }
     wait_line(kKeepConnected);
     Step w;
+    if (j_.get("start_screen") != "0" && !(j_.has("sony_parts") && !j_.later("start_screen", "sony_parts"))) {
+        std::string left;
+        if (!put_sony_logo(fb, left, w))
+            return w;
+        if (!left.empty())
+            note(left);
+        if (!j_.add("sony_parts", left.empty() ? "logo" : "no logo"))
+            return journal_failed();
+    }
     if (!same) {
         std::string head(kUserdataHead, '\0');
         if (!write(fb, "userdata", head, w))

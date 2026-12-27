@@ -11,6 +11,7 @@
 #include "../../player/lib/md5.h"
 #include "../../player/sig/sig.h"
 #include "../../player/sys/cardlayout.h"
+#include "../../player/sys/ext4.h"
 #include "adb.h"
 #include "evidence.h"
 #include "fastboot.h"
@@ -44,6 +45,10 @@ constexpr const char* kRestoringLocked = "The player may be restoring Android. O
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
+constexpr const char* kSonyLogo = "boot_logo";
+constexpr const char* kSonyLogoFile = "boot_orange.bmp.gz";
+constexpr uint64_t kSonyPartBytes = 8388608, kSonyLogoMax = 36864;
+constexpr unsigned char kSonyLogoEnd[8] = {0x72, 0x96, 0x2e, 0xb8, 0x36, 0x30, 0x2a, 0x00};
 constexpr const char* kA105Kinds[] = {"install", "reinstall", "r1", "r2", "r3", "ra"};
 
 std::string lowered(std::string s)
@@ -2786,13 +2791,68 @@ bool Flow::allowed(const std::string& part) const
         return part == o.f_part("vbmeta") || part == o.f_part("dtbo") || part == o.f_part("boot") ||
                part == o.f_part("system") || part == "misc";
     if (kind_ == "r2")
-        return part == "userdata" || part == "gpt";
+        return part == "userdata" || part == "gpt" || part == kSonyLogo;
     if (kind_ == "r3")
         return part == o.f_part("vbmeta") || (!release_build() && !io_.dev_boot_stock.empty() && part == o.s_part("boot"));
     return false;
 }
 
-bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data, Step& w)
+std::string Flow::sony_logo(const std::string& dir) const
+{
+    std::string list, data, serial;
+    if (!read_file(path_join(dir, "parts.txt"), list))
+        return "";
+    std::string head = std::string("item ") + kSonyLogo + " " + kSonyLogo + " ", tail;
+    for (const std::string& l : lines_of(list)) {
+        if (l.rfind("serial ", 0) == 0)
+            serial = trimmed(l.substr(7));
+        if (l.rfind(head, 0) == 0)
+            tail = trimmed(l);
+    }
+    if (serial != serial_ ||
+        !read_file(path_join(path_join(dir, "parts"), std::string(kSonyLogo) + ".img"), data, kSonyPartBytes) ||
+        data.size() != kSonyPartBytes)
+        return "";
+    Md5 m;
+    m.update(data.data(), data.size());
+    std::string want = " " + std::to_string(kSonyPartBytes) + " " + m.hex();
+    if (tail.size() < want.size() || tail.compare(tail.size() - want.size(), want.size(), want) != 0)
+        return "";
+    auto read = [](void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out) {
+        const std::string& d = *(const std::string*)arg;
+        out.assign(d.begin() + (long)off, d.begin() + (long)(off + n));
+        return true;
+    };
+    Ext4 x{read, &data, data.size()};
+    uint32_t ino = 0;
+    std::vector<uint8_t> node;
+    std::string gz;
+    if (!ext_open(x, false) || !ext_find(x, 2, kSonyLogoFile, ino) || !ino || !ext_inode(x, ino, node) ||
+        !ext_kind(x, node, 0x8000, "no file") || !ext_file(x, node, kSonyLogoMax, gz) || gz.size() < 18)
+        return "";
+    return memcmp(gz.data() + gz.size() - sizeof kSonyLogoEnd, kSonyLogoEnd, sizeof kSonyLogoEnd) == 0 ? data : "";
+}
+
+bool Flow::put_sony_logo(Fastboot& fb, std::string& left, Step& w)
+{
+    std::string data;
+    if (!other_set_)
+        for (const std::string& dir : {folder_, j_.folder()})
+            if (data.empty() && !dir.empty())
+                data = sony_logo(dir);
+    bool refused = false;
+    left = data.empty() ? kStartScreenKept : "";
+    if (!data.empty() && !write(fb, kSonyLogo, data, w, &refused)) {
+        if (!refused)
+            return false;
+        left = kStartScreenRefused;
+    }
+    io_.log.line(std::string("start screen: boot_logo ") +
+                 (refused ? "refused" : data.empty() ? "not written, no backup of Sony's" : "written"));
+    return true;
+}
+
+bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data, Step& w, bool* refused_out)
 {
     if (!allowed(part)) {
         w = fail("This step does not write " + part + ".");
@@ -2832,6 +2892,10 @@ bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data,
     j_.add("fb_write", "done " + part);
     if (r.ok())
         return true;
+    if (refused_out && r.status == FbStatus::Fail && !out_of_step(r)) {
+        *refused_out = true;
+        return false;
+    }
     w = out_of_step(r)               ? desync(fb, "flash:" + part + ": " + fb_reply_text(r), true)
         : r.status == FbStatus::Fail ? fail(refused + journal_shown(r.text) + ").")
                                      : fb_fault(fb, part);

@@ -205,6 +205,10 @@ const char* const kStockCopyNote =
     "The parts funeOS needs from Android were not copied, so some features may not work.";
 const char* const kStockPartsNote =
     "Android on the player is not a known version, so some funeOS features may not work.";
+const char* const kStartScreenKept =
+    "There is no backup of Sony's boot logo on this computer. The fune logo may stay on the player.";
+const char* const kStartScreenRefused =
+    "Sony's boot logo could not be restored. The fune logo may stay on the player.";
 const char* const kGlNote = "funeOS runs without its graphics support, so animations may not be smooth.";
 const char* const kStopRelockPart =
     "This Android is not a known version, so the bootloader cannot be relocked. {0} instead.";

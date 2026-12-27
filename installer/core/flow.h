@@ -377,8 +377,10 @@ private:
     bool rearm(Fastboot& fb, const Orientation& o, Step& w);
     bool f_vars(Fastboot& fb, const Orientation& o, FState* got = nullptr);
     std::string misc_sector() const;
-    bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w);
+    bool write(Fastboot& fb, const std::string& part, const std::string& data, Step& w, bool* refused = nullptr);
     bool allowed(const std::string& part) const;
+    std::string sony_logo(const std::string& dir) const;
+    bool put_sony_logo(Fastboot& fb, std::string& left, Step& w);
     Step funeos_step(const Seen& s);
     Step past_handoff(Adb& a, const Orientation& o, const std::string& mode);
     void hand(const Orientation& o);
@@ -614,6 +616,7 @@ private:
     std::string pick_;
     bool others_said_ = false;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
+    bool screen_asked_ = false;
     bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false, rec_keys_ = false,
          r2_kicked_ = false;
     std::vector<std::string> reads_;

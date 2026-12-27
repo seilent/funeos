@@ -1777,9 +1777,9 @@ public:
     const std::string& move_zoom_word() const { return mv_.zoom; }
     bool morph_leave_shown() const { return mv_.leave_sprite; }
     bool morph_arrive_shown() const { return mv_.arrive_sprite; }
-    static constexpr size_t kWordArea = board::kWordColor      ? (size_t)1 << 21
-                                        : board::kWordResident ? (size_t)1 << 20
-                                                               : (size_t)1 << 19;
+    static constexpr size_t kWordArea = board::kWordColor                          ? (size_t)1 << 21
+                                        : board::kWordResident && !Backend::spans() ? (size_t)1 << 20
+                                                                                    : (size_t)1 << 19;
     uint32_t word_builds() const { return word_builds_; }
     bool holding() const { return hold_at_ >= 0; }
     size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }

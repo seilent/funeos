@@ -54,7 +54,7 @@ Page m500_page(const Journal& j, const std::string& want)
 
 }
 
-const char* page_title(Page p, bool reinstall)
+const char* page_title(Page p)
 {
     switch (p) {
     case Page::Welcome:
@@ -74,7 +74,7 @@ const char* page_title(Page p, bool reinstall)
     case Page::Files:
         return "Backing up files";
     case Page::Unlock:
-        return reinstall ? "Write funeOS" : "Unlock the bootloader and write funeOS";
+        return "Write funeOS";
     case Page::Recovery:
         return "Checking and backing up partitions";
     case Page::Handoff:

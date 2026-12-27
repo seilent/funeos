@@ -48,7 +48,8 @@ enum class SdNote {
     JoinOver,
     ErrorsCheck,
     ErrorsComputer,
-    ReadOnlyCheck
+    ReadOnlyCheck,
+    CardForeign
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;
@@ -330,7 +331,7 @@ public:
     bool format_capped() const;
     FormatFs card_fs() const;
     bool checking() const { return check_ > 0 || !due_.empty(); }
-    bool checkable() const { return formattable() && !checking(); }
+    bool checkable() const { return formattable() && !checking() && foreign_.empty(); }
     bool returning() const { return back_due_ != 0; }
     bool card_ro_check() const;
     bool errors_held() const;
@@ -363,6 +364,8 @@ public:
     bool keeping() const { return keep_; }
     bool card_unfinished() const { return held_; }
     bool recovery_card() const { return rec_; }
+    const std::string& foreign() const { return foreign_; }
+    bool reads_exfat() const;
     bool format_whole() const { return board::kRecoveryCard && cover_; }
 
 private:
@@ -547,6 +550,7 @@ private:
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;
+    std::string foreign_;
     bool rec_ = false, cover_ = false;
     FatVolume ident_;
     std::string ident_cid_;

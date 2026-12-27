@@ -210,6 +210,8 @@ public:
     bool format_too_large() const { return sd_.format_too_large(); }
     bool format_too_small() const { return sd_.format_too_small(); }
     bool card_unfinished() const { return sd_.card_unfinished(); }
+    const std::string& card_foreign() const { return sd_.foreign(); }
+    bool card_exfat() const { return sd_.reads_exfat(); }
     bool card_errors() const { return sd_.errors_held(); }
     bool card_returning() const { return sd_.returning(); }
     bool card_ro_check() const { return sd_.card_ro_check(); }

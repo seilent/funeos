@@ -660,7 +660,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     pv = Pivot::System;
     if (!host && info_.card_why != CardWhy::None)
         row(Key::CardState, "card",
-            info_.card_why == CardWhy::Error && info_.card_ejected ? "ejected" : kCardWords[(int)info_.card_why], true);
+            info_.card_why != CardWhy::Error ? kCardWords[(int)info_.card_why]
+            : info_.card_ejected             ? "ejected"
+            : info_.card_foreign             ? "not supported"
+                                             : kCardWords[(int)CardWhy::Error],
+            true);
     if (!host && info_.card)
         row(Key::ExportSettings, "export settings", "", true);
     if (!host && info_.card && info_.backups)
@@ -726,6 +730,7 @@ void SettingsPage::row_words(SRow& r) const
     else if (r.key == Key::CardState) {
         r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
         r.words.push_back("ejected");
+        r.words.push_back("not supported");
     } else if (r.key == Key::Rescan) {
         r.words.push_back("scanning");
         r.words.push_back("scan failed");

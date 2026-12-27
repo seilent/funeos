@@ -2185,7 +2185,9 @@ struct ShotSys : SysLink {
     bool mounted() const override { return !exp && !unread && !fmt && !rel && !out && !ejected; }
     bool card_ejected() const override { return ejected; }
     std::string card_named() const override { return named; }
+    std::string card_foreign() const override { return foreign; }
     bool ejected = false;
+    std::string foreign;
     std::string named;
     bool releasing() const override { return rel; }
     SdThen releasing_then() const override { return rel_then; }
@@ -6883,7 +6885,8 @@ std::string fonts_dir();
         shot_sys.offered = true;
         app.set_sys(&shot_sys);
     }
-    bool nocard = kind == "nocard" || kind == "cardbad" || kind == "cardejected";
+    bool nocard = kind == "nocard" || kind == "cardbad" || kind == "cardejected" || kind == "cardforeign" ||
+                  kind == "cardlocked";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
     bool held_hub = kind == "hub" && f.size() == 3 && f[2] == "unfinished";
@@ -9758,10 +9761,11 @@ std::string fonts_dir();
                                 }});
                 fk = K::CopyLogs;
             } else if (which == "cardnone" || which == "cardunfinished" || which == "cardbad" ||
-                       which == "cardnonedim") {
+                       which == "cardnonedim" || which == "cardforeign") {
                 shot_sys.out = which == "cardnone" || which == "cardnonedim";
                 shot_sys.held = which == "cardunfinished";
-                shot_sys.unread = which == "cardunfinished" || which == "cardbad";
+                shot_sys.unread = which == "cardunfinished" || which == "cardbad" || which == "cardforeign";
+                shot_sys.foreign = which == "cardforeign" ? "ntfs" : "";
                 app.set_sys(&shot_sys);
                 fk = which == "cardnonedim" ? K::About : K::CardState;
             } else {
@@ -14506,6 +14510,8 @@ std::string fonts_dir();
         bool* state = kind == "nocard"        ? &shot_sys.out
                       : kind == "cardejected" ? &shot_sys.ejected
                                               : &shot_sys.unread;
+        if (kind == "cardforeign" || kind == "cardlocked")
+            shot_sys.foreign = kind == "cardlocked" ? "encrypted" : "ntfs";
         bool t5 = f.size() > 3 && f[3] == "t5";
         if (t5 && (target == "qp" || target == "plpage" || target == "queue")) {
             fprintf(stderr, "funeos: %s:MS:%s takes no t5, only a hub pivot or history does\n", kind.c_str(),
@@ -17533,6 +17539,12 @@ std::string fonts_dir();
                                 app.event({Ev::TouchDown, t, fx_int(120), canvas_h() - fx_int(90)}, t);
                             }});
 #endif
+    } else if (kind == "toast" && f.size() > 2 && (f[2] == "cardforeign" || f[2] == "cardlocked")) {
+        shot_sys.unread = true;
+        shot_sys.foreign = f[2] == "cardlocked" ? "encrypted" : "ntfs";
+        app.set_sys(&shot_sys);
+        acts.push_back({1000, [&app](int t) { app.sys_event({SysEvent::Toast, SdNote::CardForeign}, t); }});
+        end = 1000 + num(1, 0);
     } else if (kind == "toast") {
         enter_hub(kSongPivot);
         int at = knob(2600, 3);

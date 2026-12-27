@@ -1317,6 +1317,9 @@ constexpr NoticeRow kNoticeRows[] = {
     {"*", "64 characters: *", "{S}"},
     {"*", "* characters", "{S}"},
     {"*", "* to *", "{S}"},
+    {"encrypted card not supported", "*", "Encrypted card, decrypt it on a computer"},
+    {"* card not supported", "use fat32 or exfat", "{A} card not supported, use FAT32 or exFAT"},
+    {"* card not supported", "use fat32", "{A} card not supported, use FAT32"},
     {"time zone set to *", "", "Time zone set to {a}"},
     {"* installed", "", "{a} installed"},
 };
@@ -10583,11 +10586,34 @@ std::string App::card_status() const
     case CardWhy::Unfinished:
         return "format not finished";
     case CardWhy::Error:
+        if (std::string t = card_foreign(); !t.empty())
+            return t;
         return sys_->card_ejected() ? "card ejected" : "card error";
     case CardWhy::None:
         break;
     }
     return "";
+}
+
+std::string App::card_foreign() const
+{
+    std::string f = sys_ && !sys_->card_ejected() ? sys_->card_foreign() : "";
+    return f.empty() ? f : f + " card not supported";
+}
+
+SdNote App::card_note() const
+{
+    return sys_->card_out()          ? SdNote::CardOut
+           : sys_->card_unfinished() ? SdNote::FormatUnfinished
+           : card_foreign().empty()  ? SdNote::CardError
+                                     : SdNote::CardForeign;
+}
+
+const char* App::card_formats() const
+{
+    if (sys_ && sys_->card_foreign() == "encrypted")
+        return "decrypt it on a computer";
+    return sys_ && !sys_->card_exfat() ? "use fat32" : "use fat32 or exfat";
 }
 
 std::string App::card_step() const
@@ -10596,6 +10622,8 @@ std::string App::card_step() const
     case CardWhy::Out:
         return "insert a card";
     case CardWhy::Error:
+        if (!card_foreign().empty())
+            return card_formats();
         return sys_->card_ejected() ? "" : "check card or format card in settings";
     case CardWhy::Unfinished:
     case CardWhy::None:
@@ -14910,6 +14938,11 @@ void App::show_note(SdNote n, int64_t now)
                                      {"card repaired", "no errors"}};
     if (n == SdNote::RepairBattery) {
         toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
+        return;
+    }
+    if (n == SdNote::CardForeign) {
+        std::string t = card_foreign();
+        toast_.show(now, t.empty() ? "card not supported" : t, card_formats());
         return;
     }
     if (n == SdNote::MtpUnavailable) {
@@ -22867,6 +22900,7 @@ SettingsInfo App::settings_info() const
         i.card_checking = sys_->card_checking();
         i.card_ejecting = sys_->releasing() && sys_->releasing_then() == SdThen::Eject;
         i.card_ejected = sys_->card_ejected();
+        i.card_foreign = !card_foreign().empty();
         i.card_ejectable = board::kSdManaged && sys_->mounted() && !i.card_ejecting;
         i.usb_debug_held = sys_->usb_debug_held();
         i.usb_host = sys_->usb_host();
@@ -24036,9 +24070,9 @@ void App::open_format_sheet(FormatFs focus, int64_t now)
 
 void App::format_confirm(int64_t now)
 {
-    const char* title = format_mounted_           ? "format card?"
-                        : sys_->card_unfinished() ? "format card again?"
-                                                  : "format unreadable card?";
+    const char* title = format_mounted_ || !card_foreign().empty() ? "format card?"
+                        : sys_->card_unfinished()                  ? "format card again?"
+                                                                   : "format unreadable card?";
     if (sys_->format_whole())
         open_dialog(DialogKind::Format, title, {"everything on the card will be erased", kYes, kNo}, 2, now, 1);
     else
@@ -30172,10 +30206,7 @@ uint32_t App::ask_rescan()
 void App::open_rescan(int64_t now)
 {
     if (!card_mounted()) {
-        show_note(sys_->card_out()          ? SdNote::CardOut
-                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
-                                            : SdNote::CardError,
-                  now);
+        show_note(card_note(), now);
         return;
     }
     uint32_t n = scan_done_ >= scan_req_ ? ask_rescan() : scan_req_;
@@ -30247,10 +30278,7 @@ bool App::rebuild_hold(int64_t now)
         settings_.focus_key() != SettingsPage::Key::Rescan)
         return false;
     if (!card_mounted()) {
-        show_note(sys_->card_out()          ? SdNote::CardOut
-                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
-                                            : SdNote::CardError,
-                  now);
+        show_note(card_note(), now);
         return true;
     }
     format_mounted_ = card_mounted();
@@ -30262,10 +30290,7 @@ bool App::rebuild_hold(int64_t now)
 void App::open_rebuild(int64_t now)
 {
     if (!card_mounted()) {
-        show_note(sys_->card_out()          ? SdNote::CardOut
-                  : sys_->card_unfinished() ? SdNote::FormatUnfinished
-                                            : SdNote::CardError,
-                  now);
+        show_note(card_note(), now);
         return;
     }
     uint32_t n = ask_rebuild();

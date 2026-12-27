@@ -280,6 +280,14 @@ int read_layout(SysOps& ops, const std::string& disk, const std::string& block, 
             return m;
         };
     e = card_layout(r, block, d, &j.lay, &j.text, prefer, music);
+    if (!e && j.lay.fs == "none" && !j.lay.node.empty()) {
+        std::vector<CardPart> parts;
+        if (j.lay.part)
+            parts = card_parts(block, d);
+        j.lay.foreign = card_foreign(r, j.lay.start);
+        for (size_t i = 0; i < parts.size() && j.lay.foreign.empty(); i++)
+            j.lay.foreign = card_foreign(r, parts[i].start);
+    }
     j.rec = !e && board::kRecoveryCard && card_recovery_reads(r, block, d, j.lay, &j.cover);
     ops.drop(fd);
     return e;
@@ -1302,6 +1310,8 @@ void SdMachine::set(SdState s)
     seen_ = false;
     if (s != state_)
         log_event("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
+    if (s == SdState::CardOut)
+        foreign_.clear();
     if (s != SdState::Mounted) {
         dir_key_.clear();
         if (back_due_) {
@@ -1611,6 +1621,7 @@ void SdMachine::begin_mount(Adopt a, RunTrigger t)
     if (a != Adopt::Kept && !(t == RunTrigger::Insert && busy_logged_))
         run_begin(t);
     named_.clear();
+    foreign_.clear();
     kick_ = false;
     mount_failed_ = false;
     io_failed_ = false;
@@ -1749,6 +1760,7 @@ void SdMachine::mount_prepare()
     part_.clear();
     rec_ = cover_ = false;
     mount_type_.clear();
+    foreign_.clear();
     mstep_ = Mstep::Probe;
     std::string node = p_.dev + "/" + d, cid = p_.block + "/" + d + "/device/cid", fcid = fmt_cid_;
     std::string seqf = p_.uevent_seq, block = p_.block;
@@ -1795,6 +1807,7 @@ void SdMachine::probe_done(SdJob& j)
     rec_ = j.rec;
     cover_ = j.cover;
     mount_type_ = card_mount_type(j.lay.fs);
+    foreign_ = j.lay.foreign;
     if (!board::kCardNodesMdev) {
         node_ready();
         return;
@@ -1990,6 +2003,11 @@ void SdMachine::volume_done(SdJob& j)
     mount_now(need, false);
 }
 
+bool SdMachine::reads_exfat() const
+{
+    return (have_cap_ && cap_.type == "exfat") || read_small(p_.filesystems).find("\texfat") != std::string::npos;
+}
+
 void SdMachine::mount_now(bool need, bool ro_only)
 {
     std::string type = mount_type_;
@@ -2000,21 +2018,22 @@ void SdMachine::mount_now(bool need, bool ro_only)
         mount_exit(SdState::Unmounted);
         return;
     }
-    if (type.empty() || (exfat && !(have_cap_ && cap_.type == "exfat") &&
-                         read_small(p_.filesystems).find("\texfat") == std::string::npos)) {
-        std::string what =
-            type.empty() ? part_ + " holds no fat or exfat volume" : "exfat not supported by this kernel";
+    if (type.empty() || (exfat && !reads_exfat())) {
+        std::string what = !type.empty()      ? "exfat not supported by this kernel"
+                           : foreign_.empty() ? part_ + " holds no fat or exfat volume"
+                                              : part_ + " holds " + foreign_ + ", no fat or exfat volume";
         fprintf(stderr, "funeos: sd %s\n", what.c_str());
         ::rmdir(p_.mnt.c_str());
+        bool other = type.empty() && !foreign_.empty();
         if (wp) {
             if (!ro_noted_) {
                 ro_noted_ = true;
                 fprintf(stderr, "funeos: sd %s is read only\n", disk_.c_str());
-                hooks_.note(SdNote::ReadOnly);
+                hooks_.note(other ? SdNote::CardForeign : SdNote::ReadOnly);
             }
         } else {
             if (run_.live)
-                hooks_.note(SdNote::CardError);
+                hooks_.note(other ? SdNote::CardForeign : SdNote::CardError);
             fail_record(p_.fail, "sd", "mount " + what);
             mount_failed_ = true;
         }
@@ -5051,6 +5070,7 @@ bool SdMachine::adopt_fix()
     part_.clear();
     rec_ = cover_ = false;
     mount_type_.clear();
+    foreign_.clear();
     std::string node = p_.dev + "/" + d, block = p_.block;
     io("layout",
        [node, block, d, prefer](SysOps& ops, SdJob& j) { j.rc = {read_layout(ops, node, block, d, j, prefer)}; },
@@ -5063,6 +5083,7 @@ bool SdMachine::adopt_fix()
            rec_ = j.rec;
            cover_ = j.cover;
            mount_type_ = card_mount_type(j.lay.fs);
+           foreign_ = j.lay.foreign;
        });
     adopt_ = Adopt::None;
     mount_at_ = now();

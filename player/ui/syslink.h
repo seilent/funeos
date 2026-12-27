@@ -199,6 +199,8 @@ public:
     virtual bool format_too_large() const = 0;
     virtual bool format_too_small() const { return false; }
     virtual bool card_unfinished() const { return false; }
+    virtual std::string card_foreign() const { return {}; }
+    virtual bool card_exfat() const { return true; }
     virtual bool recovery_card() const { return true; }
     virtual bool format_whole() const { return false; }
     virtual std::string card_id() const = 0;
@@ -332,6 +334,8 @@ public:
     bool format_too_large() const override { return s_.format_too_large(); }
     bool format_too_small() const override { return s_.format_too_small(); }
     bool card_unfinished() const override { return s_.card_unfinished(); }
+    std::string card_foreign() const override { return s_.card_foreign(); }
+    bool card_exfat() const override { return s_.card_exfat(); }
     bool recovery_card() const override { return s_.recovery_card(); }
     bool format_whole() const override { return s_.format_whole(); }
     std::string card_id() const override { return s_.card_id(); }

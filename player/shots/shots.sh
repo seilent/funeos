@@ -419,6 +419,8 @@ shot_list+=(settings:1200:pivot:screens:saveroff settings:1200:pivot:power:off10
 card_list=(nocard:500:artists nocard:500:albums nocard:500:songs nocard:500:genres nocard:500:playlists
     nocard:500:folders cardbad:500:artists cardbad:500:albums cardbad:500:songs nocard:500:qp nocard:500:queue
     nocard:500:plpage nocard:500:history cardbad:500:history cardbad:500:plpage cardbad:500:queue
+    cardforeign:500:albums cardforeign:500:history toast:500:cardforeign
+    cardlocked:500:albums cardlocked:500:history toast:500:cardlocked
     cardejected:500:albums cardejected:500:history settings:1200:pivot:system:ejected
     nocard:0:artists:t5 nocard:500:history:t5)
 shot_list+=("${card_list[@]}")
@@ -549,7 +551,7 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
 row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:cardnone settings:500:row:cardunfinished
-    settings:500:row:cardbad settings:500:row:cardnonedim)
+    settings:500:row:cardbad settings:500:row:cardforeign settings:500:row:cardnonedim)
 shot_list+=("${row_list[@]}")
 log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no kLogCopy for $board" >&2; exit 2; }
 [[ $log_copy != None ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying

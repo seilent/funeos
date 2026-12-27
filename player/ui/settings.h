@@ -34,7 +34,7 @@ struct SettingsInfo {
     bool jack_detect = board::kJackKind != board::JackKind::None;
     bool jack_reads = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
-    bool card_ejectable = false, card_ejecting = false, card_ejected = false;
+    bool card_ejectable = false, card_ejecting = false, card_ejected = false, card_foreign = false;
     bool scan_failed = false;
     int songs = 0, not_read = 0, wifi_saved = -1, history = 0;
     bool scanning = false, usb_failed = false, usb_web = false;
@@ -82,7 +82,7 @@ struct SettingsInfo {
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                card_ejectable == o.card_ejectable && card_ejecting == o.card_ejecting &&
-               card_ejected == o.card_ejected &&
+               card_ejected == o.card_ejected && card_foreign == o.card_foreign &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
                history == o.history && scanning == o.scanning && usb_failed == o.usb_failed && usb_web == o.usb_web &&
                usb_failed_mode == o.usb_failed_mode &&

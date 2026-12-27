@@ -149,11 +149,12 @@ struct Term {
     const char* word;
     const char* shown;
 };
-constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"}, {"aptx", "aptX"},
+constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"}, {"apfs", "APFS"}, {"aptx", "aptX"},
                            {"bluetooth", "Bluetooth"}, {"chu", "Chu"}, {"dop", "DoP"}, {"dsd", "DSD"},
-                           {"eq", "EQ"}, {"exfat", "exFAT"}, {"fat32", "FAT32"}, {"gpu", "GPU"},
+                           {"eq", "EQ"}, {"exfat", "exFAT"}, {"ext2", "ext2"}, {"ext3", "ext3"},
+                           {"ext4", "ext4"}, {"fat32", "FAT32"}, {"gpu", "GPU"}, {"hfs", "HFS"},
                            {"jan", "Jan"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
-                           {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"pcm", "PCM"},
+                           {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"ntfs", "NTFS"}, {"pcm", "PCM"},
                            {"replaygain", "ReplayGain"}, {"sbc", "SBC"}, {"ui", "UI"}, {"usb", "USB"},
                            {"wi-fi", "Wi-Fi"}, {"wip", "WIP"}, {"ip", "IP"}};
 constexpr Term kUnits[] = {{"db", "dB"}, {"dbm", "dBm"}, {"gb", "GB"}, {"ghz", "GHz"}, {"hz", "Hz"}, {"kb", "KB"},

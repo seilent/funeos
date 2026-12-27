@@ -43,6 +43,8 @@ const char* note_name(SdNote n)
         return "card out";
     case SdNote::CardError:
         return "card error";
+    case SdNote::CardForeign:
+        return "card format not supported";
     case SdNote::EjectFirst:
         return "eject on the host first";
     case SdNote::ExportFailed:

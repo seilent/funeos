@@ -17,6 +17,7 @@ struct CardLayout {
     std::string fs = "none", node;
     unsigned part = 0;
     uint64_t start = 0, sectors = 0;
+    std::string foreign;
 };
 
 std::vector<CardPart> card_parts(const std::string& block, const std::string& disk);
@@ -32,6 +33,7 @@ bool card_recovery_reads(FatReader& r, const std::vector<CardPart>& parts, const
 bool card_recovery_reads(FatReader& r, const std::string& block, const std::string& disk, const CardLayout& l,
                          bool* covered = nullptr);
 const char* card_mount_type(const std::string& fs);
+const char* card_foreign(FatReader& r, uint64_t start);
 std::string card_layout_line(const CardLayout& l);
 
 }

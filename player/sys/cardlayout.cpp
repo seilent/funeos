@@ -22,9 +22,21 @@ uint32_t le32(const uint8_t* p)
 
 uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
 
+constexpr uint8_t kBitLocker[16] = {0x3B, 0xD6, 0x67, 0x49, 0x29, 0x2E, 0xD8, 0x4A,
+                                    0x83, 0x99, 0xF6, 0xA3, 0x39, 0xE3, 0xD0, 0x01};
+
+const char* boot_foreign(const uint8_t* s)
+{
+    if (!memcmp(s + 3, "NTFS    ", 8))
+        return "ntfs";
+    if (!memcmp(s + 3, "-FVE-FS-", 8) || !memcmp(s + 424, kBitLocker, 16) || !memcmp(s, "LUKS\xBA\xBE", 6))
+        return "encrypted";
+    return "";
+}
+
 std::string kind(const uint8_t* s)
 {
-    std::string fs = fat_fs(s);
+    std::string fs = *boot_foreign(s) ? "" : fat_fs(s);
     return fs.empty() ? "none" : fs;
 }
 
@@ -78,7 +90,7 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
     }
     if (parts.empty()) {
         std::string fs = kind(s);
-        if (fs == "none" && table(s)) {
+        if (fs == "none" && !*boot_foreign(s) && table(s)) {
             *why = "partition table not listed";
             return EAGAIN;
         }
@@ -215,6 +227,23 @@ const char* card_mount_type(const std::string& fs)
     if (fs == "exfat")
         return "exfat";
     return fs == "fat12" || fs == "fat16" || fs == "fat32" ? "vfat" : "";
+}
+
+const char* card_foreign(FatReader& r, uint64_t start)
+{
+    uint8_t b[2048];
+    if (r.read(start * 512, b, sizeof b))
+        return "";
+    if (const char* f = boot_foreign(b); *f)
+        return f;
+    if (!memcmp(b + 32, "NXSB", 4))
+        return "apfs";
+    const uint8_t* s = b + 1024;
+    if (!memcmp(s, "H+\0\4", 4) || !memcmp(s, "HX\0\5", 4))
+        return "hfs+";
+    if (s[56] != 0x53 || s[57] != 0xEF || le32(s + 24) > 6 || le32(s + 76) > 1)
+        return "";
+    return le32(s + 96) & 0x40 ? "ext4" : le32(s + 92) & 0x4 ? "ext3" : "ext2";
 }
 
 std::string card_layout_line(const CardLayout& l)

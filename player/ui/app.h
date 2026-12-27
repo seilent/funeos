@@ -4377,6 +4377,9 @@ private:
     void area_exits(int64_t now);
     std::string card_status() const;
     std::string card_step() const;
+    std::string card_foreign() const;
+    SdNote card_note() const;
+    const char* card_formats() const;
     void card_gone(int64_t now);
     void card_look(const std::string& status, int64_t now);
     void artist_gone(int64_t now);

@@ -199,7 +199,8 @@ std::string App::logs_card() const
         return std::string();
     if (card_why() == CardWhy::Unfinished)
         return "card not ready";
-    return card_why() == CardWhy::Error && !sys_->card_ejected() ? "card has errors" : card_status();
+    bool bad = card_why() == CardWhy::Error && !sys_->card_ejected() && card_foreign().empty();
+    return bad ? "card has errors" : card_status();
 }
 
 void App::copy_logs(int64_t now)

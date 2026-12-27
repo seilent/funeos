@@ -123,6 +123,7 @@ std::string upd_player_off(const char* tag);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before = {}, const UpdWriter* writer = nullptr,
                     bool older = false);
+std::string upd_disarm(const UpdEnv& env);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
                 const std::function<std::string(const std::string&)>& before = {});
 const char* rec_entry(const uint8_t* sector);

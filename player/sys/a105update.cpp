@@ -930,19 +930,38 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return std::string("misc: ") + ab_error_name(e);
         std::string w = kNw ? nwa_once(env, true) : "";
         if (!w.empty()) {
-            std::string left = nwa_once(env, false);
+            std::string left = upd_disarm(env);
             if (!left.empty())
                 w += ", undo: " + left;
-            bcb_compose(s, BcbCommand::Clear);
-            e = sector_write(env.misc, s, env.io);
-            if (e != AbError::Ok)
-                w += std::string(", misc: ") + ab_error_name(e);
         }
         return w;
     }
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
     return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+}
+
+std::string upd_disarm(const UpdEnv& env)
+{
+    if (env.misc.empty())
+        return "no misc partition";
+    uint8_t s[kMiscSector];
+    AbError e = sector_read(env.misc, s, env.io);
+    if (e != AbError::Ok) {
+        std::string w = nwa_once(env, false);
+        return std::string("misc: ") + ab_error_name(e) + (w.empty() ? "" : ", " + w);
+    }
+    UpdRecord r;
+    if (rec_decode(s, r) != RecRead::Mine || r.kind != RecKind::Update)
+        return "";
+    if (r.state != RecState::Armed)
+        return "the install has begun";
+    std::string w = nwa_once(env, false);
+    bcb_compose(s, BcbCommand::Clear);
+    e = sector_write(env.misc, s, env.io);
+    if (e != AbError::Ok)
+        w += std::string(w.empty() ? "misc: " : ", misc: ") + ab_error_name(e);
+    return w;
 }
 
 namespace {

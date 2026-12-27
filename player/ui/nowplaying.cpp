@@ -1074,11 +1074,11 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
                (variant_ ? '1' : '0');
     };
     k.strip_apart = strip_apart_;
-    uint64_t idle = strip_apart_ ? 0 : (uint32_t)idle_alpha(t);
+    uint64_t idle = strip_apart_ ? 0 : (uint32_t)alpha256(idle_alpha(t));
     bool on[3] = {}, text[3] = {};
     const char* names[3] = {};
     ring_states(on, names, text);
-    k.ring = mix(mix((uint32_t)(knob_shown(t) && !title_focus_ ? ring_ : -1), idle), (uint64_t)svc_heart());
+    k.ring = mix((uint32_t)(knob_shown(t) && !title_focus_ ? ring_ : -1), (uint64_t)svc_heart());
     for (int i = 0; i < 3; i++)
         k.ring = mix(mix(k.ring, h(names[i] ? names[i] : "")),
                      (ring_shown(i) ? 8 : 0) + (on[i] ? 4 : 0) + (text[i] ? 2 : 0) + at(m.ring[i]));

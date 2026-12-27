@@ -109,6 +109,7 @@ constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
+constexpr const char* kCoaxCardId = "";
 constexpr const char* kBridgeNode = "";
 constexpr const char* kBridgeOn = "";
 constexpr const char* kBridgeOff = "";

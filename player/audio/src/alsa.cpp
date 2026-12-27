@@ -64,12 +64,23 @@ bool AlsaSink::usb_card()
     return c >= 0;
 }
 
+bool AlsaSink::coax_card()
+{
+    int c = find_card(sound_dir_.c_str(), fd::board::kCoaxCardId);
+    if (c >= 0)
+        card_ = unsigned(c);
+    return c >= 0;
+}
+
 bool AlsaSink::holder() const
 {
     if (!loader_)
         return false;
+    int card = coax_ ? find_card(sound_dir_.c_str(), fd::board::kCoaxCardId) : int(card_);
+    if (card < 0)
+        return false;
     char path[160];
-    snprintf(path, sizeof path, "%s/controlC%u", dev_dir_.c_str(), card_);
+    snprintf(path, sizeof path, "%s/controlC%d", dev_dir_.c_str(), card);
     int fd = ::open(path, O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
@@ -304,6 +315,13 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         open_err_ = ENODEV;
         last_err_ = open_err_;
         fprintf(stderr, "funeos: pcm open failed: no usb audio card\n");
+        return false;
+    }
+    if (coax_ && !coax_card()) {
+        set_error("no coax card");
+        open_err_ = ENODEV;
+        last_err_ = open_err_;
+        fprintf(stderr, "funeos: pcm open failed: no card %s\n", fd::board::kCoaxCardId);
         return false;
     }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT | PCM_NONBLOCK);
@@ -698,9 +716,10 @@ std::string AlsaSink::params() const
         return "codec loader missing";
     int card = usb_                                     ? fd::usb_sound_card(sound_dir_.c_str())
                : slot_ && *fd::board::kInternalCardId ? find_card(sound_dir_.c_str(), fd::board::kInternalCardId)
+               : coax_                                 ? find_card(sound_dir_.c_str(), fd::board::kCoaxCardId)
                                                       : int(card_);
     if (card < 0)
-        return usb_ ? "no usb audio card" : "no internal card";
+        return usb_ ? "no usb audio card" : coax_ ? "no coax card" : "no internal card";
     struct pcm_params* pp = pcm_params_get(unsigned(card), device_, PCM_OUT);
     if (!pp)
         return "pcm_params_get failed";

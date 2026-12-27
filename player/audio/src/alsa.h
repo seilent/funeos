@@ -22,7 +22,9 @@ class AlsaSink : public Sink {
 public:
     AlsaSink(unsigned card, unsigned device)
         : card_(card), device_(device), slot_(card == fd::board::kPcmCard && device == fd::board::kPcmDevice),
-          usb_(card == kUsbCard), internal_(slot_ ? -1 : 0)
+          usb_(card == kUsbCard),
+          coax_(!slot_ && *fd::board::kCoaxCardId && card == fd::board::kCoaxCard && device == fd::board::kCoaxDevice),
+          internal_(slot_ ? -1 : 0)
     {
     }
     ~AlsaSink() override { close(); }
@@ -93,6 +95,7 @@ public:
 private:
     bool internal_card();
     bool usb_card();
+    bool coax_card();
     bool holder() const;
     bool held();
     uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const;
@@ -109,7 +112,7 @@ private:
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
 
     unsigned card_, device_;
-    bool slot_, usb_;
+    bool slot_, usb_, coax_;
     struct pcm* pcm_ = nullptr;
     SinkInfo info_, pcm_info_;
     PcmFormat in_{};

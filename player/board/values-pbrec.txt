@@ -209,6 +209,7 @@ trait kOutputPortUsb -1
 trait kUsbDacPort -1
 trait kCoaxCard 0
 trait kCoaxDevice 0
+trait kCoaxCardId ""
 trait kUsbWeb 0
 trait kDhcpId 0
 trait kUnitIdFile ""

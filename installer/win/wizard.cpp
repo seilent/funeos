@@ -200,7 +200,7 @@ public:
     {
         Event* e = new Event;
         e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
-        e->page = gate_page(gt, journal(), want_);
+        e->page = installs() ? Page::Unlock : gate_page(gt, journal(), want_);
         e->reinstall = reinstall();
         const char* here = download_ ? kDriverDownloadHere
                            : rk_     ? kDriverRkHere
@@ -214,7 +214,7 @@ public:
     {
         Event* e = new Event;
         e->kind = Ev::Note;
-        e->page = phase_page(journal(), want_);
+        e->page = installs() ? Page::Unlock : phase_page(journal(), want_);
         e->reinstall = reinstall();
         e->text = line;
         post(e);
@@ -332,8 +332,12 @@ public:
 private:
     const Journal& journal() const { return flow_ ? flow_->journal() : empty_; }
 
+    bool installs() const { return flow_ && flow_->own_installs(); }
+
     bool reinstall() const
     {
+        if (installs())
+            return true;
         std::string f = journal().flow_open() ? journal().flow() : "";
         return f == "reinstall" || f == "update";
     }

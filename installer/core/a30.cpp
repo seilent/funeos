@@ -1547,6 +1547,11 @@ bool Flow::a30_own(const Seen& s, Step& w)
     Adb a(usb_, io_.clock, io_.log);
     if (!r || a.open(s.dev) != UsbError::Ok || a.connect(nullptr, kAdbOpenMs) != AdbState::Connected)
         return true;
+    Own own = own_ready(a, s, *r, *r->board);
+    if (own != Own::No) {
+        w = own_ask(a, s, own);
+        return false;
+    }
     FuneosRead f = funeos_read(a);
     a.close();
     return own_version(f, *r, kUpNeedsDownload, false, w);
@@ -1588,6 +1593,8 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
+    if (!a30_own(s, w))
+        return false;
     if (!restore && !finish && !j_.has("space")) {
         const ModelTable& t = model_table(why);
         if (!why.empty()) {
@@ -1613,8 +1620,6 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
-    if (!a30_own(s, w))
-        return false;
     std::istringstream had(j_.get("battery"));
     std::string last, at, last_cid;
     had >> last >> at >> last_cid;

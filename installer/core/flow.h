@@ -174,6 +174,16 @@ struct SetDrop {
     std::vector<std::string> others;
 };
 
+struct OwnRun {
+    const Release* rel = nullptr;
+    const UptBoard* board = nullptr;
+    const char* supply = "";
+    UnitKind kind = UnitKind::None;
+    bool off = false, said = false, sent = false, gone = false, back = false;
+    uint64_t at = 0;
+    std::string disk, id, boot;
+};
+
 struct DxRun {
     DX160Release rel;
     std::vector<uint8_t> logo;
@@ -250,6 +260,7 @@ public:
     FlowResult logs();
     const std::string& key() const { return key_; }
     const Journal& journal() const { return j_; }
+    bool own_installs() const { return ow_.rel != nullptr; }
     const std::vector<std::string>& reads() const { return reads_; }
     const std::string& folder() const { return folder_; }
     const std::string& chosen() const { return io_.folder; }
@@ -588,6 +599,18 @@ private:
     std::string m5_state() const;
 
     void own_unread();
+    enum class Own { Yes, No, Unread, Starting };
+    Own own_ready(Adb& a, const Seen& s, const Release& r, const UptBoard& b);
+    Step own_ask(Adb& a, const Seen& s, Own own);
+    const char* own_words() const;
+    Step own_unseen();
+    Step own_cut(Adb& a, const Seen& s);
+    Step own_turn(const Seen& s);
+    Step own_after(const FuneosRead& f, const std::string& boot, bool home, bool over);
+    Step own_install(Adb& a, const Seen& s, const std::string& boot);
+    Step own_undo(Adb& a);
+    Step own_refused(const std::string& why);
+    Step own_arm(Adb& a, const Seen& s, const std::string& boot);
     bool own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w);
     bool up_tried() const;
     bool up_armed() const;
@@ -599,7 +622,7 @@ private:
     Step up_unseen();
     Step up_funeos(const Seen& s, bool over);
     Step up_recovery(Adb& a, bool over);
-    Step up_push(Adb& a, const Seen& s);
+    Step up_push(Adb& a, const Seen& s, const Release& r, const UptBoard& b);
     Step up_arm(Adb& a, const Seen& s, const std::string& boot);
     Step up_restart(Adb& a, const Seen& s, const std::string& boot, const std::string& cmd);
 
@@ -633,11 +656,12 @@ private:
     DxRun dx_;
     M5Run m5_;
     FuneosRead fune_;
+    OwnRun ow_;
     std::string up_kind_ = "reinstall";
-    uint64_t up_at_ = 0;
-    bool again_asked_ = false, own_read_ = false, own_told_ = false;
-    std::string own_dev_;
-    int own_tries_ = 0;
+    uint64_t up_at_ = 0, own_home_at_ = 0;
+    bool again_asked_ = false, own_read_ = false, own_told_ = false, up_met_ = false;
+    std::string own_dev_, own_boot_;
+    int own_tries_ = 0, own_asks_ = 0;
     int lost_at_ = 0;
     std::vector<std::string> bus_;
     std::vector<UnitKind> a30_modes_;

@@ -175,7 +175,17 @@ const char* const kUpAgain = "funeOS {0} is already on the player.{1} Settings, 
 const char* const kUpNeedsCard = " A microSD card is needed to install it again.";
 const char* const kUpNeedsDownload = " The player has to start in download mode to install it again.";
 const char* const kUpNoDebug =
-    "The funeOS version on the player cannot be checked with USB DEBUGGING off (Settings > connect).";
+    "The funeOS version on the player cannot be checked with USB DEBUGGING off.";
+const char* const kOwnChecks = "The player is checking funeOS. Keep the cable in.";
+const char* const kOwnTurnOn =
+    "The player turns off, then on again to install funeOS. If it is still off after a minute, turn it on. Keep the "
+    "cable in.";
+const char* const kOwnStaysOn = "The player did not turn off. Turn it off and on again, then {0}.";
+const char* const kOwnOther = "This is another player. Connect the first one again.";
+const char* const kOwnRefused = "The update did not start on the player ({0}). {1} to try again.";
+const char* const kOwnNotDone = "funeOS {0} was not installed. The player still has funeOS {1}. {2} to try again.";
+const char* const kOwnUnseen = "funeOS has not started yet. If the player is off, turn it on, then {0}.";
+const char* const kOwnStateArmed = "funeOS can still be installed when the player starts.";
 const char* const kUpOlderPlain = "The player has funeOS {0}, which is newer than {1}.";
 const char* const kUpOlder =
     "The player has funeOS {0}, which is newer than {1}. Older versions can be installed from the player's microSD "

@@ -771,6 +771,11 @@ Flow::Step Flow::dx_funeos(const Seen& s)
         }
         if (!dx_reads(a, w))
             return w;
+        if (want_ == "install" && (dx_.expect.empty() || dx_.key == dx_.expect)) {
+            Own own = own_ready(a, s, dx_.rel, kDX160Board);
+            if (own != Own::No)
+                return own_ask(a, s, own);
+        }
         if (!dx_.why.empty())
             return told(Outcome::Stopped, dx_.why == kDX160Logo ? "logo" : "storage_id", dx_.why, state_name());
         dx_.keyed = true;

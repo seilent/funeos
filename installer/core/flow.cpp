@@ -428,7 +428,7 @@ FlowResult Flow::run()
         Seen s = look();
         if (s.kind == UnitKind::None)
             wait_done("leave");
-        Step st = s.kind == UnitKind::None ? wait_state(s) : dispatch(s);
+        Step st = ow_.rel ? own_turn(s) : s.kind == UnitKind::None ? wait_state(s) : dispatch(s);
         if (bound_ && j_.broken())
             return a30_end(journal_failed().res);
         if (st.kind == 2)
@@ -547,6 +547,10 @@ Flow::Step Flow::now()
 
 Flow::Step Flow::reconnect()
 {
+    if (ow_.rel) {
+        present(Gate::Wait, own_words());
+        return again(kSlowMs);
+    }
     Board b = flow_board();
     if (b == Board::DX160 && dx_.left_at && io_.clock.now_ms() + 1 - dx_.left_at < kDX160WindowMs)
         return again(kSlowMs);
@@ -743,6 +747,8 @@ Flow::Step Flow::cancelled()
 
 std::string Flow::state_name() const
 {
+    if (ow_.sent)
+        return kOwnStateArmed;
     if (!bound_)
         return "Nothing on the player was changed.";
     if (flow_board() == Board::A30)
@@ -1016,7 +1022,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             return dx_none(s);
         } else if (run_board() == Board::M500) {
             return m5_none(s);
-        } else if (kind_ == "update" && up_at_ && io_.clock.now_ms() + 1 - none_since_ >= kHealthyMs) {
+        } else if (kind_ == "update" && (up_armed() || up_met_) && up_at_ &&
+                   io_.clock.now_ms() + 1 - none_since_ >= kHealthyMs) {
             return up_unseen();
         } else if (s.others && !own) {
             show(Gate::OtherBoard);
@@ -1194,8 +1201,9 @@ Flow::Step Flow::session_lost(const Seen& s, bool restore)
     if (++unanswered_ < kLostMax) {
         if (!restore)
             io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
-        bool m5 = s.kind == UnitKind::M500Init;
-        std::string who = s.kind == UnitKind::Funeos || m5 ? "funeOS"
+        bool fune = s.kind == UnitKind::Funeos || s.kind == UnitKind::M500Init || s.kind == UnitKind::A30Funeos ||
+                    s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos || s.kind == UnitKind::DX160Funeos;
+        std::string who = fune                             ? "funeOS"
                           : s.kind == UnitKind::Fastboot   ? "The player's bootloader"
                                                            : "Android";
         wait_line(who + " is reconnecting its USB." + tail);

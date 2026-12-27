@@ -1007,7 +1007,7 @@ private:
         int nofit_by = -1;
         uint8_t slots = 0, stuck = 0, rows = 0, bare = 0, small = 0, spent = 0, late = 0, fresh = 0, caps = 0, said = 0;
         int64_t walk = 0;
-        int marks = 0;
+        int marks = 0, hidden = 0;
         int64_t line = 0;
         bool missed = false;
         uint8_t rung = 0;

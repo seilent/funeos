@@ -19,9 +19,9 @@
 
 #backdrop {
   background:
-    radial-gradient(284px 315px at calc(50% - 15.5px) calc(50% - 19px), var(--qp-glow-0) 0%, var(--qp-glow-1) 37%, var(--qp-glow-2) 70.5%, transparent 100%),
-    radial-gradient(270px 200px at calc(50% + 195.5px) calc(50% - 77px), var(--qp-glow-0) 0%, var(--qp-glow-1) 50%, var(--qp-glow-2) 78%, transparent 100%),
-    radial-gradient(291px 167px at calc(50% - 78.5px) calc(50% - 96px), var(--qp-glow-0) 0%, var(--qp-glow-1) 47%, var(--qp-glow-2) 73.5%, transparent 100%);
+    radial-gradient(284px 315px at calc(50% - 15.5px) 327.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 37%, var(--qp-glow-2) 70.5%, transparent 100%),
+    radial-gradient(270px 200px at calc(50% + 195.5px) 269.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 50%, var(--qp-glow-2) 78%, transparent 100%),
+    radial-gradient(291px 167px at calc(50% - 78.5px) 250.5px, var(--qp-glow-0) 0%, var(--qp-glow-1) 47%, var(--qp-glow-2) 73.5%, transparent 100%);
 }
 #backdrop.np { background: none; }
 

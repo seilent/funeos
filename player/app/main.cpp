@@ -125,6 +125,7 @@
 #include "../bt/spawn.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
+#include "../sys/bootscreen.h"
 #include "../sys/boottarget.h"
 #include "../sys/setup.h"
 #include "../sys/update.h"
@@ -4989,6 +4990,8 @@ UpdEnd recovery_update(Fonts& fonts, const UpdEnv& e, const std::string& run, in
     return end;
 }
 
+void say_line(const std::string& line) { printf("funeos: %s\n", line.c_str()); }
+
 InstallRun::Io install_io(const UpdEnv& e, const std::string& run, int& dog, int64_t& fed,
                           InstallRun*& self, Presenter& p, RecoveryPage& page, int wake)
 {
@@ -5897,6 +5900,10 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
             sync();
             RestoreIo io;
             io.setup_dir = data + "/setup";
+            io.start_screen = [] {
+                if (screen_run(false, say_line) > ScreenEnd::Refused)
+                    screen_run(false, say_line);
+            };
             io.stock_slot = [] {
                 return stock_slot_active(misc_device(), read_text(kAbConfig), read_text("/proc/cmdline"));
             };

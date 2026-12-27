@@ -31,6 +31,7 @@ struct SetupPlan {
 struct RestoreIo {
     std::string setup_dir;
     std::function<bool()> stock_slot, fastboot;
+    std::function<void()> start_screen;
 };
 
 struct FormatIo {

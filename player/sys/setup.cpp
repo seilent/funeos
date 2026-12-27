@@ -534,6 +534,8 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
         if (!originals(k, io.setup_dir, n, op, ob))
             return "no original table";
         GptCopy o = gpt_parse(op, true, n);
+        if (io.start_screen)
+            io.start_screen();
         if (!zero_sectors(d, o.parts[kStockParts - 1].first, kZeroHead))
             return failed("zero write", kNotWritten);
         if (r.state != SetupState::RestoreStarted) {

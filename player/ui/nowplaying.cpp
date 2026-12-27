@@ -1136,6 +1136,12 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     return k;
 }
 
+bool NowPlaying::words_laid() const
+{
+    return lyrics_ && line_track_ == shown_.track && wrap_track_ == lyrics_->track && wrap_shown_ == shown_.track &&
+           slide_at_ < 0 && forms_line_ == line_shown_ && line_shown_ == lyric_index();
+}
+
 Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
 {
     if (a.track != b.track || a.view != b.view || a.look != b.look)
@@ -1158,8 +1164,7 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
         r = r.unite(lyric_band());
     } else if (a.words != b.words) {
         Rect band = lyric_band();
-        bool laid = slide_at_ < 0 && forms_line_ == line_shown_ && line_shown_ == lyric_index();
-        Rect w = laid ? words_rect(a.words_pos, b.words_pos).intersect(kScreen) : band;
+        Rect w = words_laid() ? words_rect(a.words_pos, b.words_pos).intersect(kScreen) : band;
         r = r.unite(w.empty() ? Rect{band.x0, band.y0, band.x0 + 1, band.y0 + 1} : w);
     }
     return r.empty() ? kScreen : r;

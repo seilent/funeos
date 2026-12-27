@@ -1432,6 +1432,7 @@ private:
         bool moving = false, letters = false;
     };
     WordsSeen words_seen(int64_t pos) const;
+    bool words_laid() const;
     static constexpr int64_t kWordsRestMs = 500, kWordsPageMs = 12;
     bool words_moved() const;
     Rect words_rect(int64_t from, int64_t to);

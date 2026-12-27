@@ -103,6 +103,15 @@ bool joliet_root(int fd, Extent& root)
     return false;
 }
 
+bool plain_root(int fd, Extent& root)
+{
+    uint8_t vd[kSector];
+    if (!read_at(fd, (uint64_t)16 * kSector, vd, kSector) || memcmp(vd + 1, "CD001", 5) != 0 || vd[0] != 1)
+        return false;
+    root = {le32(vd + 156 + 2), le32(vd + 156 + 10), true};
+    return true;
+}
+
 std::vector<std::string> lines(const std::string& t)
 {
     std::vector<std::string> out;

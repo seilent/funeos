@@ -6,6 +6,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/hex.h"
 #include "../sig/sig.h"
 #include "isoread.h"
@@ -13,6 +14,8 @@
 namespace fd {
 
 namespace {
+
+constexpr bool kPlainIso = board::kUpdateKind == board::UpdateKind::Ap80Iso;
 
 bool printable(const std::string& s)
 {
@@ -118,8 +121,8 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
     iso::Extent root;
     iso::Dir top;
     std::string text, changes;
-    m.id = iso::joliet_root(fd, root) && iso::read_dir(fd, root, true, top) &&
-           iso::read_text(fd, top, "funeos.id", text) && fw_id_read(text, id);
+    m.id = (kPlainIso ? iso::plain_root(fd, root) : iso::joliet_root(fd, root)) && iso::read_dir(fd, root, !kPlainIso, top) &&
+           iso::read_text(fd, top, kPlainIso ? "FUNEOS.ID" : "funeos.id", text) && fw_id_read(text, id);
     int lines = m.id ? changes_of(fd, top, changes) : 0;
     ::close(fd);
     bool stmt = form == sig::FwForm::Trailer || form == sig::FwForm::Sidecar;
@@ -157,7 +160,7 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
     } else {
         return m;
     }
-    if (m.id && !m.cardfw) {
+    if (m.id && !m.cardfw && !kPlainIso) {
         m.cls = FwClass::Hidden;
         m.hide = FwHide::NoCardfw;
         return m;

@@ -25,6 +25,7 @@ bool extent_md5(int fd, const Extent& e, std::string& out, const std::atomic<boo
 bool read_dir(int fd, const Extent& at, bool joliet, Dir& out);
 bool read_text(int fd, const Dir& files, const std::string& name, std::string& out, uint32_t cap = 4096);
 bool joliet_root(int fd, Extent& root);
+bool plain_root(int fd, Extent& root);
 std::vector<std::string> lines(const std::string& t);
 
 }

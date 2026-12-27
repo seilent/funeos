@@ -1748,6 +1748,44 @@ menu_wait() {
     done
 }
 
+upt_aside() {
+    local o=$t/funeos.uptaside n f= g i=1 w= q= same=no at
+    [ -n "$build" ] || return 0
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
+    for n in $rnames; do
+        [ -n "$f" ] || [ ! -f "$asd/$n" ] || f=$asd/$n
+    done
+    [ -n "$f" ] || return 0
+    at=$(ls -lni "$f" 2> /dev/null)
+    rm -f "$o"
+    bounded_for 20 setsid -- sh -c '"$@" > "$0"' "$o" "$r/usr/bin/funeos-fwsig" --list 0 "$f" || return 0
+    read -r w 2> /dev/null < "$o"
+    rm -f "$o"
+    set -f
+    set -- $w
+    set +f
+    [ $# -ge 12 ] || return 0
+    read -r q 2> /dev/null < "$r/etc/funeos/seq"
+    if [ "$4" = 1 ]; then
+        [ "$7" != "$build" ] || same=yes
+    elif [ "$1" = signed ] && [ -n "$q" ] && [ "$q" != 0 ] && [ "$5" = "$q" ]; then
+        same=yes
+    fi
+    [ $same = yes ] || { say "${f##*/} on the card is not this build, or not read, its name stays"; return 0; }
+    [ -n "$at" ] && [ "$(ls -lni "$f" 2> /dev/null)" = "$at" ] || { say "${f##*/} on the card changed while it was read, its name stays"; return 0; }
+    g=$f.installed
+    while [ -e "$g" ] || [ -L "$g" ]; do
+        g=$f.installed.$i
+        i=$((i + 1))
+    done
+    if bounded mv "$f" "$g" && bounded "$r/usr/bin/funeos-syncfs" "$asd"; then
+        [ ! -f "$f.sig" ] || bounded mv "$f.sig" "$g.sig" || say "${f##*/}.sig not renamed"
+        say "${f##*/} on the card is this build, renamed to ${g##*/}"
+    else
+        say "${f##*/} on the card is this build, not renamed"
+    fi
+}
+
 marks() {
     [ $rmode = 0 ] || return 0
     late "$1"
@@ -1764,6 +1802,7 @@ marks() {
         true > "$t/funeos.n0"
         say healthy
         [ -n "$1" ] || menu_keep
+        [ $fam = ap80 ] && [ $cfs = 1 ] && ( upt_aside & )
     fi
     if [ $seen_s = 0 ] && [ -e "$t/funeos.stop" ]; then
         seen_s=1
@@ -5597,7 +5636,7 @@ launch() {
         fi
         first=0
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
-        for p in $(pidof adbd sys_server); do
+        for p in $(pidof adbd); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
         bin=${pbin:-$r/usr/bin/funeos}

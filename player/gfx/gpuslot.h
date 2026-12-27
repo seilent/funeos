@@ -119,14 +119,16 @@ public:
         slots_.clear();
         stale_.clear();
         owed_.clear();
+        light_.clear();
         rects_.clear();
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
         wipe_clear();
     }
-    void own_owe(std::vector<uint32_t> ids)
+    void own_owe(std::vector<uint32_t> ids, std::vector<uint32_t> light)
     {
         owed_ = std::move(ids);
+        light_ = std::move(light);
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
     }
@@ -366,6 +368,8 @@ private:
     template <class Slots> auto rest_pick(Slots& slots, int pass) const -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
+    int owed_near(uint32_t seq) const;
+    Rec own_made(uint32_t id, uint32_t seq);
     static void kind_set(Slot& sl, uint8_t bits, bool on);
     static int stale_end(const Rec& b) { return b.whole ? b.stale1 : std::min(b.stale1, b.rows); }
     static int copy_end(const Rec& b)
@@ -390,7 +394,7 @@ private:
     bool rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int used, bool busy);
 
     std::vector<Slot> slots_;
-    std::vector<uint32_t> last_, owed_;
+    std::vector<uint32_t> last_, owed_, light_;
     std::vector<std::pair<int, int>> stale_;
     std::vector<GpuOwnRect> rects_;
     int rect_waits_ = 0;

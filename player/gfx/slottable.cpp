@@ -1288,6 +1288,20 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 more = (first || open) && left > kFixed;
             }
         }
+        if (int at = hand && more && quiet_ && !whole ? owed_near(seq) : -1; at >= 0) {
+            uint32_t id = owed_[(size_t)at];
+            owed_.erase(owed_.begin() + at);
+            owed_rest_++;
+            hand_from_ = seq;
+            GlDraw& o = c.draws[c.count++];
+            o = GlDraw{};
+            o.op = GlOp::Quad;
+            o.src[0] = id;
+            o.sub[0] = GlRect{0, 0, 1, 1};
+            o.dirty = 1;
+            Rec r = own_made(id, seq);
+            copy_say("owed", seq, r, 0, r.h);
+        }
     }
     if (opened)
         kind_set(*opened, kSlotOpen, false);
@@ -1367,6 +1381,42 @@ bool SlotTable::edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32
             return true;
         }
     return false;
+}
+
+int SlotTable::owed_near(uint32_t seq) const
+{
+    auto drawn = [&](uint32_t id) {
+        for (const Slot& sl : slots_)
+            for (int j = 0; sl.on && j < sl.n; j++)
+                if (sl.b[j].id == id && sl.b[j].last == seq)
+                    return true;
+        return false;
+    };
+    for (size_t i = 0; owed_go_ && i < owed_.size(); i++)
+        if (uint32_t id = owed_[i];
+            std::find(light_.begin(), light_.end(), id) != light_.end() && own_ready(id) && !drawn(id))
+            return (int)i;
+    return -1;
+}
+
+SlotTable::Rec SlotTable::own_made(uint32_t id, uint32_t seq)
+{
+    Rec r;
+    r.id = id;
+    for (Slot& sl : slots_)
+        for (int j = 0; sl.on && j < sl.n; j++)
+            if (sl.b[j].id == id) {
+                sl.b[j].last = seq;
+                stale_none(sl.b[j]);
+                if (sl.b[j].whole) {
+                    sl.b[j].dirty = false;
+                    sl.b[j].ahead = sl.b[j].rows;
+                }
+                r = sl.b[j];
+            }
+    stale_keep(r);
+    rect_drop(id);
+    return r;
 }
 
 int SlotTable::owed_pick() const
@@ -1467,21 +1517,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
     d.sub[0] = GlRect{0, 0, 1, 1};
     d.dirty = 1;
     if (!pick) {
-        Rec r;
-        r.id = id;
-        for (Slot& sl : slots_)
-            for (int j = 0; sl.on && j < sl.n; j++)
-                if (sl.b[j].id == id) {
-                    sl.b[j].last = seq;
-                    stale_none(sl.b[j]);
-                    if (sl.b[j].whole) {
-                        sl.b[j].dirty = false;
-                        sl.b[j].ahead = sl.b[j].rows;
-                    }
-                    r = sl.b[j];
-                }
-        stale_keep(r);
-        rect_drop(id);
+        Rec r = own_made(id, seq);
         copy_say("owed", seq, r, 0, r.h);
         return true;
     }

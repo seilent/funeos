@@ -106,6 +106,7 @@ constexpr const char* kFbNode = "/dev/fb0";
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;
 constexpr bool kDrmDisableFirst = false;
+constexpr bool kDrmKeepPicture = false;
 constexpr bool kFlipStampNow = false;
 constexpr int kVblankOffMs = 0;
 constexpr const char* kEmmcDisk = "";

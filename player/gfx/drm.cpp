@@ -166,7 +166,7 @@ bool DrmPresenter::drm_setup()
     dpms_prop_ = pick.dpms;
     drm_mode_modeinfo mode = pick.mode;
     period_ns_ = mode.clock ? (int64_t)mode.htotal * mode.vtotal * 1000000 / mode.clock : 16666667;
-    if constexpr (kFlipFallback || board::kDrmDisableFirst)
+    if constexpr (kFlipFallback || board::kDrmDisableFirst || board::kDrmKeepPicture)
         mode_ = mode;
     if (!dpms_prop_) {
         fprintf(stderr, "funeos: drm connector %u has no DPMS property\n", conn_);
@@ -177,13 +177,29 @@ bool DrmPresenter::drm_setup()
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
-    if (!drm_set(buf_[0].fb, mode))
+    kept_ = drm_shown(mode);
+    if (kept_)
+        fprintf(stderr, "funeos: drm keeps the boot logo until the first frame\n");
+    else if (!drm_set(buf_[0].fb, mode))
         return false;
     if constexpr (board::kMsgDrm)
         drm_holder_stop();
     front_ = 0;
     owed_[0] = owed_[1] = kScreen;
     return true;
+}
+
+bool DrmPresenter::drm_shown(const drm_mode_modeinfo& mode)
+{
+    if constexpr (!board::kDrmKeepPicture)
+        return false;
+    drm_mode_crtc c{};
+    c.crtc_id = crtc_;
+    if (drm_io(DRM_IOCTL_MODE_GETCRTC, &c) || !c.mode_valid || !c.fb_id)
+        return false;
+    const drm_mode_modeinfo& m = c.mode;
+    return m.clock == mode.clock && m.hdisplay == mode.hdisplay && m.htotal == mode.htotal &&
+           m.vdisplay == mode.vdisplay && m.vtotal == mode.vtotal && m.flags == mode.flags;
 }
 
 bool DrmPresenter::drm_set(uint32_t fb, const drm_mode_modeinfo& mode)
@@ -507,6 +523,7 @@ int DrmPresenter::drm_page(int b, uint32_t seq)
     f.user_data = seq;
     int64_t t = mono_ns();
     if (dio_(dfd_, DRM_IOCTL_MODE_PAGE_FLIP, &f) == 0) {
+        kept_ = false;
         pending_ = true;
         pend_buf_ = b;
         pend_seq_ = seq;
@@ -1044,7 +1061,11 @@ void DrmPresenter::sleep(bool on)
 #endif
         owed_[0] = owed_[1] = kScreen;
         cpu_full_ = true;
+        bool kept = kept_;
+        kept_ = false;
         lk.unlock();
+        if (kept)
+            drm_set(buf_[0].fb, mode_);
         touch_fb(true);
         drm_dpms(DRM_MODE_DPMS_OFF);
         lk.lock();

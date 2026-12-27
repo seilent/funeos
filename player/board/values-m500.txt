@@ -43,6 +43,7 @@ trait kHoldSwDev "gpio-keys-hiby"
 trait kHoldSwCode 10
 trait kHoldSwOn 1
 trait kDrmDisableFirst 1
+trait kDrmKeepPicture 0
 trait kFlipStampNow 1
 trait kVblankOffMs 0
 trait kTouchRawH 1280

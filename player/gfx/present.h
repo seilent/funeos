@@ -712,6 +712,7 @@ private:
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
     bool drm_setup();
+    bool drm_shown(const drm_mode_modeinfo& mode);
     bool drm_set(uint32_t fb, const drm_mode_modeinfo& mode);
 #ifdef FD_GL
     GpuBuf& drm_buf(int i) { return i < 2 ? buf_[i] : tgt_[i - 2]; }
@@ -791,6 +792,7 @@ private:
     bool stuck_ = false;
     int stuck_buf_ = 0;
     drm_mode_modeinfo mode_{};
+    bool kept_ = false;
     bool dthread_ = false;
     pthread_t dtid_{};
     mutable std::mutex mu_;

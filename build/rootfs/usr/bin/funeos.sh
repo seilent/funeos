@@ -1971,6 +1971,7 @@ plinstall() {
         rc=0
         plslot 30 clean || rc=$?
         say "exit $status, funeos-plslot clean exit $rc${pline:+, $pline}"
+        [ $rc = 0 ] || [ -e "$d/player.result" ] || plresult rescue "$q" "$1"
         return 0
     fi
     case $rc in [1-9] | 1[0-3] | 15) w=$pline ;; esac

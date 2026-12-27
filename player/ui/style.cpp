@@ -6774,7 +6774,7 @@ Act Style::event(const Event& e, int64_t now)
             form_.hold_from = now;
         if (tile != wh_.lit) {
             wh_.turn0 = menu_pos(now);
-            wh_.turn_at = now;
+            wh_.turn_at = wheel_from(now);
             wh_.lit = tile;
             seq_++;
             return Act::None;

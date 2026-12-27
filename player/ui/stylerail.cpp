@@ -1130,13 +1130,17 @@ int Style::open_left(int64_t now) const
     return px_of(tok::rail_x0) - fx_round(fx_mul(fx_int(px_of(tok::rail_menuShift)), menu_g(now)));
 }
 
+static constexpr int64_t kWheelStands = INT64_MAX / 2;
+
 fx Style::menu_pos(int64_t now) const
 {
     int ms = ms_of(tok::rail_panelMs);
+    if (const FormRun* r = menu_run(); r && r->in_at >= 0)
+        now = std::min(now, form_out_at(*r));
     if (!runs(wh_.turn_at, now, ms))
         return fx_int(wh_.lit);
-    return fx_lerp(wh_.turn0, fx_int(wh_.lit),
-                   curve(Curve::Sweep, fx_div(fx_int((int)(now - wh_.turn_at)), fx_int(ms))));
+    int t = (int)std::max<int64_t>(now - wh_.turn_at, 0);
+    return fx_lerp(wh_.turn0, fx_int(wh_.lit), curve(Curve::Sweep, fx_div(fx_int(t), fx_int(ms))));
 }
 
 Rect Style::slot_rows() const
@@ -1161,9 +1165,27 @@ void Style::wheel_to(int i, int64_t now)
 {
     fx d = tile_d(i, now);
     wh_.turn0 = fx_int(i) - d;
-    wh_.turn_at = now;
+    wh_.turn_at = wheel_from(now);
     wh_.lit = i;
     seq_++;
+}
+
+int64_t Style::wheel_from(int64_t now) const
+{
+    if (const FormRun* r = menu_run())
+        return r->in_at < 0 ? -1 : std::max(now, form_land(*r));
+    if (pr_.on && pr_.drag)
+        return kWheelStands;
+    return pr_.on && pr_.set >= 0 ? std::max(now, pr_.set + pr_.ms) : now;
+}
+
+void Style::wheel_wait(int64_t until, int64_t now)
+{
+    fx pos = menu_pos(now);
+    if (pos == fx_int(wh_.lit))
+        return;
+    wh_.turn0 = pos;
+    wh_.turn_at = until;
 }
 
 Rect Style::tile_rect(int i, int64_t now) const
@@ -1171,17 +1193,9 @@ Rect Style::tile_rect(int i, int64_t now) const
     int n = wh_.rows.n, rx0 = px_of(tok::rail_x0);
     if (!wheel_on() || i < 0 || i >= n)
         return {};
-    fx d = tile_d(i, now);
-    Rect s = slot_rows();
-    const board::KeySpan& k = board::kKeySpans[(size_t)span_at(board::kKeyPlay)];
-    fx g = menu_run() ? menu_g(now) : kOne, w = std::max<fx>(0, kOne - std::abs(d));
-    int top = fx_round(fx_lerp(fx_int(k.top), fx_int(s.y0), g)) - s.y0;
-    int bottom = fx_round(fx_lerp(fx_int(k.bottom), fx_int(s.y1), g)) - s.y1;
-    int y = s.y0 + fx_round(fx_mul(fx_int(px_of(tok::rail_textPitch)), d));
-    int y0 = y + fx_round(fx_mul(fx_int(top), w));
-    int y1 = y + px_of(tok::rail_menuTile) + fx_round(fx_mul(fx_int(bottom), w));
+    int y = slot_rows().y0 + fx_round(fx_mul(fx_int(px_of(tok::rail_textPitch)), tile_d(i, now)));
     int x0 = open_left(now) + rx0 - px_of(tok::rail_contentX1);
-    return x0 < rx0 ? Rect{x0, y0, rx0, y1} : Rect{};
+    return x0 < rx0 ? Rect{x0, y, rx0, y + px_of(tok::rail_menuTile)} : Rect{};
 }
 
 int Style::tile_at(int x, int y, int64_t now) const
@@ -1464,6 +1478,7 @@ void Style::pull_ride(int to, fx v, int64_t now)
     pr_.v = v;
     if (d && v && (d > 0) == (v > 0))
         pr_.ms = (int)std::clamp<int64_t>(3 * (int64_t)fx_int(std::abs(d)) / std::abs(v), kPullLeast, pr_.ms);
+    wheel_wait(d ? now + pr_.ms : now, now);
     pr_.from = e;
     pr_.stop = to;
     pr_.drag = false;
@@ -1963,10 +1978,11 @@ void Style::card_list(Frame& f, uint16_t first, const PullCard& c, int64_t now) 
         int k = c.lead + i, own = row_art(sd, k).y0, y = card_to(own, kCardY + in, c.ride);
         Rect at = square(x0 + card_to(0, kCardFan * i, c.ride), y, kRowSide), view = kScreen;
         view.y0 = own < list_top(sd) ? list_top(sd) + y - own : kScreen.y0;
-        if (sd.rings && sd.ring_row == k)
+        if (int a = 256 - (kPullX0 - pull_edge(now)) * 2560 / kPullX0; sd.rings && sd.ring_row == k && a > 0)
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + 3))) {
                 o->src = card_moved(sd.ring_box, at.x0 - x0, y - own);
                 o->rgb = roles_.accent;
+                o->a = a;
                 o->clip = view;
             }
         cell_ops(f, (uint16_t)(first + 4 + i), sd.cell[k % kArtSlots], at, view, 256);
@@ -2388,6 +2404,7 @@ void Style::pull_grab(int64_t now)
 {
     int e = pull_edge(now);
     pull_line((int)(fx_mul(down_y_, tok::u) >> kFxBits), now);
+    wheel_wait(kWheelStands, now);
     pr_.close = pr_.set = -1;
     pr_.drag = true;
     pr_.f = pr_.base = e;
@@ -6989,7 +7006,7 @@ int Style::press_end_x(const Side& sd) const
     return cover_row(sd, press_.row) ? x + art_x(sd) - px_of(tok::rail_contentX0) : x;
 }
 
-Rect Style::press_rows(const Side& sd, int row) const
+Rect Style::press_rows(const Side& sd, int row, int dy) const
 {
     int inset = px_of(tok::rail_focusInset), pitch = px_of(tok::rail_homeItemH), rx0 = px_of(tok::rail_x0);
     if (sd.screen == (int)Screen::Home) {
@@ -6997,12 +7014,12 @@ Rect Style::press_rows(const Side& sd, int row) const
         return home_drawn(sd, {kScreen.x0, top + inset, rx0, top + pitch - inset});
     }
     if (sd.screen == (int)Screen::Np) {
-        int side = (int)(&sd - sides_), top = next_drawn(row, frame_now_).y0 + fold_dy(side, row, frame_now_);
+        int side = (int)(&sd - sides_), top = next_drawn(row, frame_now_).y0 + fold_dy(side, row, frame_now_) + dy;
         int over = std::max(kNextTop + fold_dy(side, -1, frame_now_), px_of(tok::rail_statusH));
         return Rect{kScreen.x0, top + inset, rx0, top + kNextRowH - inset}.intersect(
             {kScreen.x0, over, rx0, kNextFoot});
     }
-    int top = top_of(sd, row) + fold_dy((int)(&sd - sides_), row, frame_now_) + set_dy(sd, row, frame_now_),
+    int top = top_of(sd, row) + fold_dy((int)(&sd - sides_), row, frame_now_) + set_dy(sd, row, frame_now_) + dy,
         h = row_top(sd, row + 1) - row_top(sd, row);
     return Rect{kScreen.x0, top + inset, rx0, top + h - inset}.intersect({kScreen.x0, list_top(sd), rx0, kScreen.y1});
 }
@@ -7024,8 +7041,13 @@ bool Style::press_band(int64_t now, Rect& band) const
 {
     if (press_.row < 0 || press_.side < 0 || press_.opens || press_.turns || now < press_.at)
         return false;
-    Rect r = press_rows(sides_[press_.side], press_.row);
-    int tmove = ms_of(tok::rail_answerMs);
+    const Side& sd = sides_[press_.side];
+    int dy = pull_pose(press_.side, now).d > 0 ? face_pull(sd) : 0, tmove = ms_of(tok::rail_answerMs);
+    if (fold_side(press_.side) && fold_.out >= 0 && fold_.v.held.hit == Hit::Row && fold_.v.held.n == press_.row) {
+        int back = fx_round(fx_mul(fx_int(fold_.cut), fold_.g0)) - fold_cut(now);
+        dy += fold_.below ? -back : back;
+    }
+    Rect r = press_rows(sd, press_.row, dy);
     if (runs(press_.move, now, tmove) && !r.empty()) {
         fx q = curve(Curve::Sweep, fx_div(fx_int((int)(now - press_.move)), fx_int(tmove)));
         r.y0 = fx_round(fx_lerp(fx_int(press_.top0), fx_int(r.y0), q));
@@ -7220,13 +7242,16 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
     Op* g = !mask || row.empty() ? nullptr : f.add(OpKind::Group, (uint16_t)(first + kOpCtl));
     if (!g)
         return;
-    g->clip = row;
+    int up = pull_pose(side, now).d > 0 ? face_pull(sd) : 0;
+    Rect rest = Rect{row.x0, y + up, row.x1, y + up + kCtlH}.intersect(view);
+    g->clip = up > 0 && mask >> kCtlMore & 1 ? row.unite(rest) : row;
     for (int i = 0; i < kCtls; i++) {
         if (!(mask >> i & 1))
             continue;
+        bool more = i == kCtlMore;
         int x = ctl_x(side, i, now), cell = i == kCtlPlay && lit == i && ctl_feed_.playing ? kCtlPause : i;
-        ctl_sign(f, first, (uint16_t)(first + 1 + i), square(x, y + pad, kCtlSide), cell,
-                 lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), row, i == kCtlMore ? d : 0, gone);
+        ctl_sign(f, first, (uint16_t)(first + 1 + i), square(x, y + pad + (more ? up : 0), kCtlSide), cell,
+                 lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), more ? rest : row, more ? d : 0, gone);
     }
     f.add(OpKind::End, 0);
 }
@@ -7283,7 +7308,7 @@ bool Style::pre_on() const { return bshow_.on; }
 int Style::pre_edge(int64_t now) const
 {
     fx level = fx_div(bar_pos(now), fx_int(std::max(bshow_.n - 1, 1)));
-    fx out = bar_over_ && bar_open() ? kOne : bar_g(now);
+    fx out = (bar_over_ && bar_open()) || open_left(now) < px_of(tok::rail_x0) ? kOne : bar_g(now);
     return kScreen.y1 - fx_round(fx_mul(fx_mul(fx_int(kScreen.y1), level), out));
 }
 
@@ -8761,6 +8786,8 @@ bool Style::answering(int64_t now) const
     for (size_t n = 0; n < key_at_.size(); n++)
         if (runs(key_at_[n], now, kms) && !(key_down_[n] && now - key_at_[n] >= kin))
             return true;
+    if (runs(play_low_at_, now, kin))
+        return true;
     bool still = line_span_ >= 0 && key_down_[(size_t)line_span_] && now - line_at_ >= lms &&
                  !runs(line_rise_, now, kin);
     if ((runs(line_at_, now, lms + ms_of(tok::rail_answerMs)) && !still) || bar_moving(now) || fields_moving(now) ||
@@ -9385,7 +9412,12 @@ void Style::press(int key, int64_t now)
         return;
     }
     int lms = ms_of(tok::rail_answerMs), lfade = ms_of(tok::rail_answerMs);
+    bool fresh = !runs(key_at_[(size_t)n], now, 2 * lms + ms_of(tok::rail_keyHold)) && !menu_run();
     fill_back((size_t)n, now);
+    if (key == board::kKeyPlay && fresh)
+        play_low0_ = 0;
+    if (key == board::kKeyPlay && (fresh || play_low_at_ < 0))
+        play_low_at_ = key_at_[(size_t)n] + lms;
     if ((wheel_on() && (key == board::kKeyPrev || key == board::kKeyNext)) || (pr_.on && key == board::kKeyPlay)) {
         if (line_span_ == n)
             line_span_ = -1;
@@ -9422,6 +9454,10 @@ void Style::release(int key, int64_t now)
     log_info("funeos: style key %d up at %lld\n", key, (long long)now);
     int kin = ms_of(tok::rail_answerMs), khold = ms_of(tok::rail_keyHold), lms = ms_of(tok::rail_answerMs);
     int64_t& at = key_at_[(size_t)n];
+    if (key == board::kKeyPlay && runs(play_low_at_, now, kin)) {
+        play_low0_ = play_low(now);
+        play_low_at_ = -1;
+    }
     if (n == sb_.span && sb_.pause >= 0) {
         int64_t d = now - sb_.pause;
         sb_.out += d;
@@ -9493,10 +9529,21 @@ int64_t Style::wheel_t(size_t n, int64_t now) const
     return t;
 }
 
+fx Style::play_low(int64_t now) const
+{
+    int ms = ms_of(tok::rail_answerMs);
+    if (const FormRun* r = menu_run(); r && r->in_at >= 0)
+        return kOne;
+    fx q = play_low_at_ < 0 ? 0 : soft(std::clamp<int64_t>(now - play_low_at_, 0, ms), ms);
+    return fx_lerp(play_low0_, kOne, q);
+}
+
 void Style::wheel_back(int64_t now)
 {
     const FormRun* r = menu_run();
     int n = span_at(board::kKeyPlay);
+    if (r && r->in_at >= 0)
+        wheel_wait(now + ms_of(tok::rail_panelMs), now);
     if (!r || r->in_at < 0 || n < 0 || key_at_[(size_t)n] < 0)
         return;
     key_at_[(size_t)n] = now - wheel_t((size_t)n, now);
@@ -10693,6 +10740,13 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
     }
     int y = hp.bar + dy, h = px_of(tok::rail_homeProgressH);
     Rect track{hp.x, y, pose.d ? hp.x + hp.w : x1, y + h};
+    if (pose.d > 0 && pose.s < kOne) {
+        bool old = pose.s < kHalf;
+        int from = old ? HomePose{}.x : px_of(tok::rail_contentX0), edge = px_of(tok::rail_x0) - pose.d;
+        int dx = fx_round(fx_mul(fx_int(edge - from), curve(Curve::SmoothStep, 2 * (old ? pose.s : kOne - pose.s))));
+        y = (old ? HomePose{}.bar : kHeroUnder) + dy;
+        track = {from + dx, y, (old ? x1 : from + kPullSide) + dx, y + h};
+    }
     int fill = fill_px(hs.pos, hs.len, kHomeSpan), bar_a = line_on(slots_[hs.slot].now) ? 256 : 0;
     if (tm_.at >= 0) {
         const Slot& to = slots_[tm_.to];
@@ -11948,7 +12002,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     bool loud = lfade > 0;
     map_ops(f, (uint16_t)(first + kRailMap), away, (loud ? 256 - lfade : 256) * stays / 256, now);
     if (live && !held_still_ && rest_at_ >= 0 && !busy() && stack_.back().screen == Screen::Home) {
-        int ia = fx_round(fx_mul(fx_int(256), tok::rail_idleA));
+        int ia = fx_round(fx_mul(fx_int(stays), tok::rail_idleA));
         int64_t travel = kScreen.y1 + px_of(tok::rail_idleBand3);
         for (int j = 0; j < kIdleBands; j++) {
             const IdleBand& b = idle_[j];
@@ -11998,7 +12052,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     int fill_alpha = r.fill_a, ink_a = 256, light_a = 0;
     bool lit = lfade > 0 && rx0 + away < rx1;
     int pfade = pre_on() && rx0 + away < rx1 ? fx_round(fx_mul(fx_int(256), bar_g(now))) : 0;
-    bool pre = pfade > 0 && !lit;
+    bool pre = pfade > 0 && !lit, opens = mg > 0;
     int stay = 256 - (lit ? lfade : pfade), song = fill_a(now), pa = 0;
     fx turned = lit ? loudness : 0;
     auto mid = [&](int a, int b) { return fx_round(fx_lerp(fx_int(a), fx_int(b), turned)); };
@@ -12010,15 +12064,17 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             if (stay > 0)
                 prog = bar_ops(f, (uint16_t)(first + kRailProgress), lane, lane, live ? bar_time(bs, now) : -1, true,
                                pa * stay / 256);
-        } else if (lit) {
+        } else if (lit && !opens) {
             from.y0 = kScreen.y1 - (kScreen.y1 - fill_top(now)) * song / 256;
             fill_rgb = key_mix(r.key, r.fill, turned);
             fill_ink = key_mix(r.light, r.on_key, turned);
             fill_alpha = mid(pa, r.fill_a);
             ink_a = mid(song, 256);
             light_a = mid(song, 0);
-        } else if (int top = kScreen.y1 - (kScreen.y1 - fill_top(now)) * stay / 256; top < kScreen.y1) {
+        } else if (int top = kScreen.y1 - (kScreen.y1 - fill_top(now)) * (opens ? 256 : stay) / 256;
+                   top < kScreen.y1 && stay > 0) {
             prog = {lane.x0, top, rx1, kScreen.y1};
+            pa = opens ? pa * stay / 256 : pa;
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailProgress))) {
                 o->src = prog;
                 o->rgb = r.key;
@@ -12026,12 +12082,16 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             }
         }
     }
-    int pf = prog.empty() ? 0 : shown_.now.valid ? song : song * stay / 256;
+    int pf = prog.empty() ? 0 : shown_.now.valid && !opens ? song : song * stay / 256;
     if (lit) {
         int tall = (int)((int64_t)kScreen.y1 * level_now(now) / 100 >> kFxBits);
-        fill = Rect{lane.x0, mid(from.y0, kScreen.y1 - tall), rx1, mid(from.y1, kScreen.y1)};
+        fill = Rect{lane.x0, opens ? kScreen.y1 - tall : mid(from.y0, kScreen.y1 - tall), rx1, kScreen.y1};
     } else if (pre) {
         fill = from;
+    }
+    if (opens && (lit || pre)) {
+        ink_a = lit ? lfade : pfade;
+        fill_alpha = r.fill_a * ink_a / 256;
     }
     auto fill_op = [&] {
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailFill))) {
@@ -12098,13 +12158,13 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         const board::KeySpan& s = board::kKeySpans[(size_t)n];
         Rect lit{rx0 + dx, s.top, rx1 + dx, s.bottom}, clip = rail;
         if ((play || joined) && mg > 0) {
-            Rect slot = slot_rows();
-            int g = rx0 - px_of(tok::rail_contentX1);
-            fx q = joined ? kOne : mg;
-            lit = {joined ? rx0 + dx : std::min(rx0 + dx, edge + g),
-                   fx_round(fx_lerp(fx_int(s.top), fx_int(slot.y0), q)), rx1 + dx,
-                   fx_round(fx_lerp(fx_int(s.bottom), fx_int(slot.y1), q))};
+            lit.x0 = joined ? lit.x0 : std::min(lit.x0, edge + rx0 - px_of(tok::rail_contentX1));
             clip = {edge, kScreen.y0, rx1, kScreen.y1};
+        }
+        if (fx q = kGlyphKeys[i] != board::kKeyPlay ? 0 : joined && mg > 0 ? kOne : play_low(now); q > 0) {
+            Rect slot = slot_rows();
+            lit.y0 = fx_round(fx_lerp(fx_int(s.top), fx_int(slot.y0), q));
+            lit.y1 = fx_round(fx_lerp(fx_int(s.bottom), fx_int(slot.y1), q));
         }
         fx lit_press = play && mg > 0 && wh_.press == wh_.lit ? menu_pressed(now) : 0;
         uint32_t ground = lit_press > 0 ? key_mix(r.accent, r.key, lit_press) : r.accent;

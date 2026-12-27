@@ -1041,6 +1041,12 @@ const std::vector<MotionCase>& motion_cases()
         {"playmenustates", 5200, {S::Np, 1, true},
          join({menu_open, play_tap(1600), turn(2000, true), play_tap(2400), play_tap(2800), turn(3200, true),
                play_tap(3600), turn(4000, true), turn(4400, false)})},
+        {"playmenuturn", 3000, {S::Np, 1, true},
+         join({menu_open, turn(1080, true), turn(1900, true), {{2000, {}, kEdge}}})},
+        {"playmenulet", 1600, {S::Np, 1, true},
+         {{600, {}, kRaw, Ev::PlayDown}, {870, {}, kRaw, Ev::PlayUp}}},
+        {"pullturn", 4600, {S::Home, 1, true},
+         join({{pull}, turn(800, true), turn(2000, true), {motion_path(2080, 100, 900, 100, 900, 0)}})},
         {"playmenuhome", 4000, {S::Home, 1, true}, join({menu_open, play_tap(2000)})},
         {"playmenuhomescroll", 4000, {S::Home, 1, true},
          {{300, {}, MotionAct::Drag, Ev::Play, -400},
@@ -1632,6 +1638,8 @@ const std::vector<MotionCase>& motion_cases()
         {"pullpartslist", 10400, {S::Albums, 1, true}, pull_parts(600)},
         {"pullpartsalbum", 10400, {S::Album, 1, true}, pull_parts(600)},
         {"pullpartsset", 14600, {S::Home, 0}, join({{set_open}, pull_parts(4800)})},
+        {"pullvol", 3600, {S::Np, 1, true},
+         join({vol_up(200), {pull, motion_path(2600, 100, 900, 100, 900, 0)}})},
         {"pulltoggle", 7000, {S::Home, 1, true},
          {pull, motion_path(2000, 560, play_y, 560, play_y, 0), motion_path(3000, 560, play_y, 560, play_y, 0),
           motion_path(4000, 560, play_y + 192, 560, play_y + 192, 0),
@@ -19706,6 +19714,11 @@ std::string fonts_dir();
                         "pullpartshome, pullpartslist, pullpartsalbum and pullpartsset (Home, Albums, an album and "
                         "Settings, there 4200 ms later): the quick menu pulled slowly to its first stop at 600 and to "
                         "the top at 3400, slowly back at 6400 and a tap beside at 9400, 10400 ms; "
+                        "playmenuturn and playmenulet (Now Playing): the play menu's wheel turned while it opens and "
+                        "again as it closes at 2000, 3000 ms; Play let go at 870 before the menu, 1600 ms; "
+                        "pullturn (Home): the quick menu's wheel turned while it opens and as it closes, 4600 ms; "
+                        "pullvol (Now Playing): the volume turned up at 200 and the quick menu pulled over it at 600, a "
+                        "tap beside at 2600, 3600 ms; "
                         "pullreceiver: the quick menu pulled to its Bluetooth list with one known phone, Receiver "
                         "tapped at 2400, the list again at 4000 and Pair a device at 5800, 8000 ms; "
                         "pushlow: Settings opened from a scrolled Home, 4200 ms; coversunk: Music, Albums "

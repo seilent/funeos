@@ -1465,6 +1465,8 @@ public:
         tab_w_ = tab_g_ = 0;
         key_at_.fill(-1);
         key_down_.fill(false);
+        play_low_at_ = -1;
+        play_low0_ = 0;
         rest_at_ = scrub_out_ = line_rise_ = -1;
         hold_clear();
         fold_drop();
@@ -2773,6 +2775,7 @@ private:
     bool line_pose(int64_t now, int& left, int& a) const;
     void fill_back(size_t n, int64_t now);
     int64_t wheel_t(size_t n, int64_t now) const;
+    fx play_low(int64_t now) const;
     void wheel_back(int64_t now);
     bool seek_pose(int64_t now, Rect& band, int& a, Rect& fill, int& fa) const;
     int seek_parts(int64_t now, const Rect& band, Rect* parts, Rect* fills) const;
@@ -2898,6 +2901,8 @@ private:
     fx menu_pos(int64_t now) const;
     fx tile_d(int i, int64_t now) const;
     void wheel_to(int i, int64_t now);
+    void wheel_wait(int64_t until, int64_t now);
+    int64_t wheel_from(int64_t now) const;
     Rect tile_rect(int i, int64_t now) const;
     int tile_at(int x, int y, int64_t now) const;
     Rect slot_rows() const;
@@ -3094,7 +3099,7 @@ private:
     void vol_roll(int pct, int64_t now);
     void vol_step(int64_t now);
     int press_end_x(const Side& sd) const;
-    Rect press_rows(const Side& sd, int row) const;
+    Rect press_rows(const Side& sd, int row, int dy = 0) const;
     int press_left(int64_t now) const;
     bool press_band(int64_t now, Rect& band) const;
     bool press_moving(int64_t now) const;
@@ -3531,6 +3536,8 @@ private:
     Rect mark_ring_;
     int digit_w64_[kDigitCells] = {}, number_w64_[kDigitCells] = {}, time_w64_[kTimeCells] = {};
     std::array<int64_t, board::kKeySpans.size()> key_at_{};
+    int64_t play_low_at_ = -1;
+    fx play_low0_ = 0;
     int line_span_ = -1, vol_ = -1, level_to_ = 0;
     fx level_from_ = 0, tab_w_ = 0, tab_g_ = 0, lv_g_ = 0;
     bool lv_on_ = false;

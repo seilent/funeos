@@ -574,19 +574,21 @@ void Style::fold_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now)
     if (!grp)
         return;
     int top = fold_top(now), y = top + (kCtlH - kCtlSide) / 2, lit = verb_lit();
-    Rect row = view.intersect(fold_map({kScreen.x0, top, px_of(tok::rail_x0), top + kCtlH}, now));
-    grp->clip = row;
+    Rect at = fold_map({kScreen.x0, top, px_of(tok::rail_x0), top + kCtlH}, now), row = view.intersect(at);
+    int up = fold_.more ? fold_lift(now) : 0;
+    Rect rest = view.intersect({at.x0, at.y0 - up, at.x1, at.y1 - up});
+    grp->clip = row.unite(rest);
     for (int i = 0; !row.empty() && i < fold_.v.n; i++) {
         int gone = 0, cell = verb_cell(i), d = cell == kCtlMore && fold_.more ? dots_d(side, now, gone) : 0;
         if (cell < 0)
             continue;
-        Rect at = square(ctl_at(side, verb_slot(i), now), y, kCtlSide);
+        Rect sign = square(ctl_at(side, verb_slot(i), now), d > 0 ? y - up : y, kCtlSide), in = d > 0 ? rest : row;
         fx hot = verb_hot(i, now);
         if (hot > 0)
-            verb_drawn_ = at.grow(kCtlSide / 2).intersect(row);
-        ctl_sign(f, (uint16_t)(first + kVerbRows + (i == verb_.old)), (uint16_t)(first + i), at,
+            verb_drawn_ = sign.grow(kCtlSide / 2).intersect(in);
+        ctl_sign(f, (uint16_t)(first + kVerbRows + (i == verb_.old)), (uint16_t)(first + i), sign,
                  cell == kCtlPlay && lit == cell && ctl_feed_.playing ? kCtlPause : cell,
-                 lit == cell ? roles_.key : roles_.light, hot, row, d, gone);
+                 lit == cell ? roles_.key : roles_.light, hot, in, d, gone);
     }
     f.add(OpKind::End, 0);
 }

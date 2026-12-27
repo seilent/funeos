@@ -75,6 +75,7 @@ static_assert(!kNw || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries
                        upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
                        upt_index("tee") < kUptBoard.entries && upt_index("heads") < kUptBoard.entries),
               "the container holds every record entry, the tee and the heads");
+static_assert(!kNw || kUptJoint, "a player that installs images reads the joint file");
 static_assert(!kRk || (kRecEntries == 2 && kRecBoot == kRecEntries - 1 && upt_index("heads") < kUptBoard.entries &&
                        upt_index("boots") < kUptBoard.entries && upt_index("system") < kUptBoard.entries &&
                        upt_index("logo") < kUptBoard.entries),
@@ -483,6 +484,26 @@ bool nwa_command(const std::vector<uint8_t>& b)
     return false;
 }
 
+std::string nwa_own(const UptHeader& h, const std::string& text, bool texted)
+{
+    std::vector<HeadRow> rows;
+    std::string w = texted ? heads_rows(text, rows) : "heads entry not read";
+    size_t seen = 0;
+    for (const HeadRow& r : rows) {
+        if (!w.empty() || r.kind != "funeos" || r.seq != h.seq)
+            continue;
+        const UptEntry& e = h.e[r.part == kHeadParts[0]   ? upt_index("bootimg")
+                                : r.part == kHeadParts[3] ? upt_index("android")
+                                                          : upt_index("tee")];
+        if (r.length != e.size || r.sha != hex_str(e.sha, sizeof e.sha))
+            w = "the file's " + r.part + " is not the one its heads name";
+        seen++;
+    }
+    if (w.empty() && seen != std::size(kHeadParts))
+        w = "the file's heads do not name its own parts";
+    return w.empty() ? "" : "heads: " + w;
+}
+
 std::string nwa_loader(const UpdEnv& env)
 {
     static constexpr uint8_t kClears[] = {0x06, 0xf0, 0x30, 0x03, 0x10, 0x2b, 0x08, 0xbf, 0x4f, 0xf6,
@@ -710,20 +731,29 @@ std::string nwa_sony_back(const UpdEnv& env)
     return why;
 }
 
-std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
-                        const std::atomic<bool>* cancel)
+bool nwa_text(const std::string& path, const UptHeader& head, std::string& text)
 {
-    std::string text;
     int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     bool read = fd >= 0 && entry_text(fd, head.e[upt_index("heads")], text);
     if (fd >= 0)
         close(fd);
-    return read ? nwa_heads(env, text, seq, {}, {}, cancel) : "heads entry not read";
+    return read;
 }
 
-std::string nwa_fit(const UpdEnv& env, const UptHeader& head)
+std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
+                        const std::atomic<bool>* cancel)
 {
-    std::string w = nwa_layout(env);
+    std::string text;
+    return nwa_text(path, head, text) ? nwa_heads(env, text, seq, {}, {}, cancel) : "heads entry not read";
+}
+
+std::string nwa_fit(const UpdEnv& env, const std::string& path, const UptHeader& head)
+{
+    std::string text;
+    bool texted = nwa_text(path, head, text);
+    std::string w = nwa_own(head, text, texted);
+    if (w.empty())
+        w = nwa_layout(env);
     if (kNw && w.empty())
         w = nwa_form(env);
     if (w.empty()) {
@@ -877,7 +907,9 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if (!r.source)
         return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
     if constexpr (kNw) {
-        std::string w = back ? "" : arm_heads(env, file, h, heads, texted);
+        std::string w = nwa_own(h, heads, texted);
+        if (w.empty() && !back)
+            w = arm_heads(env, file, h, heads, texted);
         if (w.empty())
             w = nwa_tee(env, h, {});
         if (!w.empty())
@@ -1616,6 +1648,12 @@ bool Engine::source(std::string& why)
             if (!m.empty()) {
                 log("model: " + m);
                 why = "model";
+                return false;
+            }
+            m = nwa_own(head_, heads, texted);
+            if (!m.empty()) {
+                log(m);
+                why = "size";
                 return false;
             }
         }

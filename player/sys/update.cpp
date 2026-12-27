@@ -1224,6 +1224,45 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
     return r;
 }
 
+namespace {
+
+bool image_row(const std::string& path, const char* board, FwImage& m)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0 || fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+        if (fd >= 0)
+            ::close(fd);
+        return false;
+    }
+    m.path = path;
+    m.name = base_of(path);
+    m.size = (int64_t)st.st_size;
+    m.mtime = (int64_t)st.st_mtime;
+    sig::FwStatement s;
+    uint64_t body = 0;
+    sig::FwForm form;
+    if (sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form,
+                     board::kUpdateKind == board::UpdateKind::Ap80Iso) == sig::FwCheck::Ok) {
+        m.cls = FwClass::Signed;
+        m.version = s.version;
+        m.seq = s.seq;
+    }
+    ::close(fd);
+    return true;
+}
+
+bool image_before(const FwImage& a, const FwImage& b, uint32_t running)
+{
+    if (a.cls != b.cls || a.cls != FwClass::Signed)
+        return a.cls == FwClass::Signed && b.cls != FwClass::Signed;
+    if ((a.seq == running) != (b.seq == running))
+        return b.seq == running;
+    return a.seq > b.seq;
+}
+
+}
+
 FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint32_t left, const std::string& running,
                FwClock now, const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
 {
@@ -1233,19 +1272,21 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
         L.images = false;
         L.capped = w.capped;
         L.walk_timed = w.timed;
-        std::vector<std::string> at = {card + "/" + board::kUpdateFile};
+        std::vector<std::string> at;
+        if constexpr (kUptJoint != nullptr)
+            at.push_back(card + "/" + kUptJoint->file);
+        at.push_back(card + "/" + board::kUpdateFile);
+        size_t cards = at.size();
         if (board::kUpdateKind == board::UpdateKind::Ap80Iso)
             at.push_back(card + "/" + board::kUpdateOther);
         else if (!data.empty())
             at.push_back(data + "/" + board::kUpdateFile);
-        struct stat st;
-        for (const std::string& p : at) {
-            if (L.recovery_row || lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        for (size_t i = 0; i < at.size(); i++) {
+            FwImage m;
+            if ((L.recovery_row && (!kUptJoint || i >= cards)) || !image_row(at[i], board, m) ||
+                (L.recovery_row && !image_before(m, L.recovery, floor)))
                 continue;
-            L.recovery.path = p;
-            L.recovery.name = base_of(p);
-            L.recovery.size = (int64_t)st.st_size;
-            L.recovery.mtime = (int64_t)st.st_mtime;
+            L.recovery = m;
             L.recovery_row = true;
         }
         if constexpr (board::kPlayerPkg)

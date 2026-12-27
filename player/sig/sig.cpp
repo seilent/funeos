@@ -287,7 +287,7 @@ FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size)
 {
     if (!known(Purpose::Firmware, st.id))
         return FwCheck::Key;
-    if (st.board != board)
+    if (!fw_board(st.board, board))
         return FwCheck::Board;
     if (st.size != size)
         return FwCheck::Size;

@@ -75,6 +75,11 @@ struct FwStatement {
 enum class FwCheck { Ok, Layout, Key, Board, Size, Older, Signature };
 enum class FwForm { None, Trailer, Damaged, Sidecar };
 
+constexpr bool fw_board(std::string_view signed_for, std::string_view board)
+{
+    return signed_for == board || (signed_for == "a345" && (board == "a30" || board == "a40" || board == "a50"));
+}
+
 bool parse_fw(const uint8_t* p, size_t n, FwStatement& st);
 FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
 FwCheck verify_fw(const FwStatement& st);

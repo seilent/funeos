@@ -4,6 +4,8 @@
 #include <cstring>
 #include <iterator>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../sig/sig.h"
@@ -45,6 +47,13 @@ inline constexpr const char* kA50Names[] = {"heads", "windows", "bootimg", "tee"
 inline constexpr uint64_t kA50Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
                            std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50};
+inline constexpr const char* kA345Names[] = {"heads-a30",   "heads-a40",   "heads-a50", "windows",
+                                             "bootimg-a30", "bootimg-a40", "bootimg-a50", "tee-a30",
+                                             "tee-a40",     "tee-a50",     "android"};
+inline constexpr uint64_t kA345Caps[] = {65536,     65536,    65536,    4096,     0x1000000, 0x1000000,
+                                         0x1000000, 0x500000, 0x500000, 0x500000, 0x32000000};
+inline constexpr UptBoard kA345Board = {"a345", "NW-A30, NW-A40 and NW-A50", "a30-a40-a50.upg", "a30-a40-a50.upg.sig",
+                            "FNA345U1", nullptr, std::size(kA345Names), kA345Names, kA345Caps, UINT64_MAX, 0};
 inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"};
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
@@ -61,6 +70,7 @@ static_assert(upt_changes_at(kA105Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA30Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA40Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA50Board) + kUptChangeAt <= kUptCrcAt &&
+              upt_changes_at(kA345Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kDX160Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kM500Board) + kUptChangeAt <= kUptCrcAt);
 
@@ -147,6 +157,39 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
         end = (e.off + e.size + kUptHead - 1) / kUptHead * kUptHead;
     }
     return end == file_size ? UptFault::Ok : UptFault::End;
+}
+
+constexpr size_t upt_own(const UptBoard& joint, const UptBoard& own, size_t i)
+{
+    std::string_view name = own.names[i], board = own.board;
+    for (size_t k = 0; k < joint.entries; k++) {
+        std::string_view n = joint.names[k];
+        if (n == name || (n.size() == name.size() + 1 + board.size() && n.substr(0, name.size()) == name &&
+                          n[name.size()] == '-' && n.substr(name.size() + 1) == board))
+            return k;
+    }
+    return joint.entries;
+}
+
+constexpr bool upt_holds(const UptBoard& joint, const UptBoard& own)
+{
+    for (size_t i = 0; i < own.entries; i++)
+        if (upt_own(joint, own, i) == joint.entries)
+            return false;
+    return true;
+}
+
+static_assert(upt_holds(kA345Board, kA30Board) && upt_holds(kA345Board, kA40Board) && upt_holds(kA345Board, kA50Board),
+              "the joint file holds every entry of the a30, a40 and a50");
+
+inline void upt_take(const UptBoard& joint, const UptBoard& own, UptHeader& h)
+{
+    std::vector<UptEntry> e(own.entries);
+    for (size_t i = 0; i < own.entries; i++) {
+        e[i] = h.e[upt_own(joint, own, i)];
+        e[i].name = own.names[i];
+    }
+    h.e = std::move(e);
 }
 
 }

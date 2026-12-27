@@ -17,10 +17,10 @@ std::string upt_arm_text(const std::string& why)
             bool unknown = why.find(" has no boot row") != std::string::npos;
             return unknown || why == "heads: the unit's parts match no funeos row"
                        ? "installed firmware unknown, use a computer"
-                       : board::kUpdateFile + std::string(" failed the check");
+                       : upt_file_words() + " failed the check";
         }
     }
-    std::string f = board::kUpdateFile;
+    std::string f = upt_file_words();
     if (why.find(" boot tries left, want ") != std::string::npos)
         return "too few boot tries are left";
     if (why == "unsigned, statement key")
@@ -86,14 +86,14 @@ std::string upt_result_text(const std::string& word)
         return upt_arm_text(word.substr(4));
     for (const auto& w : words)
         if (word == w.first)
-            return w.second[0] == ' ' ? board::kUpdateFile + std::string(w.second) : w.second;
+            return w.second[0] == ' ' ? upt_file_words() + w.second : w.second;
     return word;
 }
 
 std::string init_result_text(const std::string& word)
 {
     if (word == "file" || word == "statement" || word == "record")
-        return std::string(board::kUpdateFile) + " failed the check";
+        return upt_file_words() + " failed the check";
     if (word == "slot" || word == "node" || word == "unpack")
         return upt_result_text("write");
     if (word == "part")

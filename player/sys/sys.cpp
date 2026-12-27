@@ -698,7 +698,8 @@ bool Sys::fw_list()
 {
     if (card_changing() || card_run() || upt_.running())
         return false;
-    return fw_.list(upt_root_, upt_floor_, left_seq(), fw_build_, data_ + "/update");
+    return fw_.list(upt_root_, board::lists_image(board::kUpdateKind) ? fw_seq_ : upt_floor_, left_seq(), fw_build_,
+                    data_ + "/update");
 }
 
 bool Sys::fw_check(const FwImage& m)
@@ -1043,7 +1044,7 @@ void Sys::poll_update()
     if (r != UptCheck::Ok) {
         if constexpr (board::a105_card(board::kUpdateKind)) {
             if (r == UptCheck::Bad && !info.why.empty()) {
-                info.title = std::string(board::kUpdateFile) + " not checked";
+                info.title = upt_file_words() + " not checked";
                 info.other = info.why;
                 update_note(UpdateNote::Result, ("bad file, " + info.why).c_str(), info);
                 return;
@@ -1233,6 +1234,11 @@ bool Sys::update_run()
         }
         std::function<std::string()> copy;
         if (!upt_data_) {
+            if (image_armed(*stage_env(sd_.paths()))) {
+                info.other = upt_result_text("arm");
+                update_note(UpdateNote::Result, "an image is armed, its file stays", info);
+                return false;
+            }
             copy_cancel_ = false;
             copy = [this, from = upt_path_, dir] {
                 UptKeepIo io;

@@ -67,10 +67,24 @@ const char* upt_error_name(UptError e)
     return "unknown";
 }
 
-UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
+namespace {
+
+const UptBoard& upt_form(const uint8_t* raw)
+{
+    return kUptJoint && memcmp(raw, kUptJoint->magic, kUptMagic) == 0 ? *kUptJoint : kUptBoard;
+}
+
+void upt_pick_own(const uint8_t* raw, UptHeader& h)
+{
+    const UptBoard& form = upt_form(raw);
+    if (&form != &kUptBoard)
+        upt_take(form, kUptBoard, h);
+}
+
+UptError upt_whole(const uint8_t* raw, uint64_t file_size, UptHeader& out)
 {
     size_t at = 0;
-    switch (upt_parse(raw, file_size, kUptBoard, crc32(raw, kUptCrcAt), out, at)) {
+    switch (upt_parse(raw, file_size, upt_form(raw), crc32(raw, kUptCrcAt), out, at)) {
     case UptFault::Ok:
         return UptError::Ok;
     case UptFault::Magic:
@@ -93,19 +107,30 @@ UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
     return UptError::Layout;
 }
 
+}
+
+UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
+{
+    UptError r = upt_whole(raw, file_size, out);
+    if (r == UptError::Ok)
+        upt_pick_own(raw, out);
+    return r;
+}
+
 UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, const std::atomic<bool>* cancel,
                   const std::function<void()>& tick)
 {
     if (file_size < kUptHead)
         return UptError::Size;
     std::vector<uint8_t> buf(kChunk);
-    if (!read_all(fd, buf.data(), kUptHead, 0))
+    uint8_t raw[kUptHead];
+    if (!read_all(fd, raw, kUptHead, 0))
         return UptError::Io;
-    UptError r = upt_head(buf.data(), file_size, out);
+    UptError r = upt_whole(raw, file_size, out);
     if (r != UptError::Ok)
         return r;
     sig::Sha256 whole;
-    sig::Sha256 part[kUptBoard.entries];
+    std::vector<sig::Sha256> part(out.e.size());
     for (uint64_t at = 0; at < file_size;) {
         if (cancel && cancel->load())
             return UptError::Cancelled;
@@ -115,7 +140,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
         if (!read_all(fd, buf.data(), n, at))
             return UptError::Io;
         whole.add(buf.data(), n);
-        for (size_t i = 0; i < kUptBoard.entries; i++) {
+        for (size_t i = 0; i < part.size(); i++) {
             const UptEntry& e = out.e[i];
             uint64_t a = std::max(at, e.off), b = std::min(at + n, e.off + e.size);
             if (a < b)
@@ -124,12 +149,13 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
         at += n;
     }
     whole.end(sha);
-    for (size_t i = 0; i < kUptBoard.entries; i++) {
+    for (size_t i = 0; i < part.size(); i++) {
         uint8_t got[32];
         part[i].end(got);
         if (memcmp(got, out.e[i].sha, sizeof(got)) != 0)
             return UptError::Hash;
     }
+    upt_pick_own(raw, out);
     return UptError::Ok;
 }
 
@@ -275,7 +301,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
             if (!why.empty())
                 why = "heads: " + why;
             else if constexpr (!kRk)
-                why = nwa_fit(ue, head);
+                why = nwa_fit(ue, path, head);
             m = cancel && cancel->load()  ? SlotMatch::Cancelled
                 : !why.empty()            ? SlotMatch::Failed
                 : !kRk && seq == head.seq ? SlotMatch::Same
@@ -290,7 +316,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
             if constexpr (kRk)
                 why = rk_layout(ue);
             else
-                why = nwa_fit(ue, head);
+                why = nwa_fit(ue, path, head);
             m = why.empty() ? SlotMatch::Other : SlotMatch::Failed;
         }
     } else {
@@ -404,8 +430,9 @@ int upt_kept(bool clear)
 
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
 {
-    std::string name = base_of(path), to = dir + "/" + name;
-    if constexpr (board::card_stage(board::kUpdateKind)) {
+    constexpr bool kStage = board::card_stage(board::kUpdateKind);
+    std::string to = dir + "/" + (kStage ? std::string(board::kUpdateFile) : base_of(path));
+    if constexpr (kStage) {
         struct stat ds;
         if (!mkdirs(dir, 0700))
             return "no update dir";
@@ -417,11 +444,16 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     uint64_t need = file_size(path) + file_size(path + ".sig");
     if (need == 0)
         return "no file";
+    if (kStage && to != path) {
+        unlink(to.c_str());
+        unlink((to + ".sig").c_str());
+        unlink((to + ".part").c_str());
+    }
     uint64_t avail = 0, total = 0;
     if (int e = io.space(dir, avail, total))
         return std::string("statvfs: ") + strerror(e);
     uint64_t have = avail + file_size(to) + file_size(to + ".sig");
-    if (need + (board::card_stage(board::kUpdateKind) ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
+    if (need + (kStage ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
         return "no room";
     if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
         return io.cancel && io.cancel->load() ? "cancelled" : "copy failed";
@@ -439,7 +471,7 @@ std::string upt_keep_text(const std::string& why)
             return "could not save the update, use a computer";
     }
     return why == "no room" ? "not enough room on the dap"
-                            : "could not copy " + std::string(board::kUpdateFile) + " to the dap";
+                            : (kUptJoint ? "could not copy the " : "could not copy ") + upt_file_words() + " to the dap";
 }
 
 std::string upt_confirm_text(const UptInfo& info)
@@ -447,9 +479,9 @@ std::string upt_confirm_text(const UptInfo& info)
     if (board::card_stage(board::kUpdateKind) && info.why == "no statement")
         return std::string(board::kUpdateFile) + ".sig not found";
     if (info.why == "statement key")
-        return std::string(board::kUpdateFile) + " is signed with an unknown key";
+        return upt_file_words() + " is signed with an unknown key";
     if (info.why == upt_error_name(UptError::Seq))
-        return std::string(board::kUpdateFile) + " failed the check";
+        return upt_file_words() + " failed the check";
     return upt_result_text("badsig");
 }
 

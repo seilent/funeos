@@ -37,6 +37,7 @@
 #include "../lib/util.h"
 #include "../svc/proto.h"
 #include "../sys/memgate.h"
+#include "../sys/upttext.h"
 #include "../sys/usbalias.h"
 #include "../sys/wall.h"
 #include "accent.h"
@@ -12511,6 +12512,9 @@ bool App::notice_now() const
 
 bool App::notice_listed() const
 {
+    const FwImage& r = fw_list_.recovery;
+    if (fw_list_.recovery_row && !fw_list_.images && r.cls == FwClass::Signed && r.seq == notice_.st.seq)
+        return true;
     return std::any_of(fw_list_.rows.begin(), fw_list_.rows.end(), [&](const FwImage& m) {
         return !m.package && m.cls == FwClass::Signed && !m.damaged && m.seq == notice_.st.seq;
     });
@@ -15092,7 +15096,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         else if (e.update == UpdateNote::Missing)
             toast_.show(now, "no update", std::string("put ") + board::kUpdateFile + " on the card");
         else if (e.update == UpdateNote::Bad)
-            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " failed the check");
+            toast_.show(now, "update failed", upt_file_words() + " failed the check");
         else
             toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
         break;
@@ -23528,7 +23532,8 @@ std::vector<App::RowItem> App::row_group()
                            !fw_keep_ && m.name == fw_checking_ ? "checking" : fw_value(m), m.name, false, true});
         const FwImage& r = fw_list_.recovery;
         if (fw_list_.recovery_row && !fw_list_.recovery_hidden && !fw_list_.images)
-            out.push_back({SettingsPage::Key::None, EqField::Type, r.name, "", "\nrecovery", false, true});
+            out.push_back({SettingsPage::Key::None, EqField::Type, r.version.empty() ? r.name : "fune " + r.version, "",
+                           "\nrecovery", false, true});
         else if (fw_list_.recovery_row && !fw_list_.recovery_hidden)
             out.push_back({SettingsPage::Key::None, EqField::Type, fw_shown(r.version, r.build, r.name),
                            !fw_keep_ && r.name == fw_checking_ ? "checking" : r.name, "\nrecovery", false, true});

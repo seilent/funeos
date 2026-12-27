@@ -18,6 +18,7 @@ sys/sleeprun.h 3 warn
 sys/sys.cpp 1 warn
 sys/sys.h 3 warn
 sys/update.cpp 5 warn
+sys/upttext.h 1 warn
 tools/fbmsg.cpp 2 warn
 tools/generic.cpp 3 warn
 tools/glcommon.cpp 1 warn

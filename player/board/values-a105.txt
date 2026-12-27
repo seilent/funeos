@@ -115,7 +115,7 @@ trait kRasterTouch 204800
 trait kCpuBoost 1
 trait kBoostMovesOnly 0
 trait kBoostMotionOnly 0
-trait kBoostAtInput 0
+trait kBoostAtInput 1
 trait kBoostDriftFree 0
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0"}
 trait kBoostKhz 0

@@ -13,6 +13,7 @@ constexpr int kBoostIdleMs = 300;
 constexpr int kBoostStartMs = 5000 - kBoostIdleMs;
 constexpr int kCpuCapSteps = 3;
 constexpr int kCpuCapRetryMs = 1000;
+constexpr bool kBoostTermOn = board::kCpuBoost && !board::kBoostMovesOnly && !board::kBoostMotionOnly;
 
 class CpuBoost {
 public:
@@ -121,7 +122,7 @@ template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int6
 template <class B> void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, bool motion)
 {
     boost.hold(now_ms, held && !board::kBoostMotionOnly);
-    boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (!board::kBoostMovesOnly || move));
+    boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (board::kBoostMovesOnly ? move : motion));
 }
 
 }

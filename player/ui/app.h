@@ -1562,6 +1562,7 @@ public:
     int64_t move_shown_at() const { return mv_.shown; }
     const PageMove& page_move() const { return move_; }
     bool page_moving() const { return move_.live(); }
+    bool touch_down() const { return finger_; }
     bool move_boost() const
     {
         int64_t ahead = lyric_boost_at(), start = saver_boost_at();

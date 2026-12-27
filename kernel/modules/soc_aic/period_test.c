@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "aic_period.h"
+#include "aic_pos.h"
 #include "aic_drain.h"
 
 static int rows, failed, cases, mutants, red, dfailed;
@@ -850,6 +851,75 @@ static void drain_cases(void)
 	expect("a record reset at the fallback stop: one record holds the resume", one_record(true), false);
 }
 
+static uint32_t dice(void)
+{
+	static uint32_t x = 20261228;
+
+	x ^= x << 13;
+	x ^= x >> 17;
+	x ^= x << 5;
+	return x;
+}
+
+static void pace(uint32_t period, uint32_t rate, uint32_t fb, uint32_t count, int ppm)
+{
+	uint32_t pb = period * fb, ring = pb * count, pos = 0, part = 0;
+	uint64_t speed = (uint64_t)rate * fb, end = 1000ull * period * 1000000000ull / rate;
+	uint64_t now = 0, tick = aic_next_tick_ns(pb, rate, fb), moved = 0, wiped = 0, told = 0, late = 0;
+	uint64_t cross = 0, reports = 0, ticks = 0, bound = 1100000 + 128ull * 1000000000ull / speed + 200000;
+	uint64_t stall = end / 2, held = 0;
+	int due = 0;
+
+	speed += (int64_t)speed * ppm / 1000000;
+	while (now < end) {
+		uint64_t look = now + 200000 + dice() % (period * 1000000000ull / rate);
+		int timer = tick <= look, cls;
+		uint32_t off = 0, i;
+		struct aic_tick t;
+		uint64_t at;
+
+		now = timer ? tick + dice() % 200000 : look;
+		if (now > stall && !held)
+			held = now;
+		at = now;
+		if (held)
+			at = now > held + 5000000 ? now - 5000000 : held;
+		at = at / 1000 * speed / 1000000 / 128 * 128;
+		if (at && !(at % ring) && dice() & 1)
+			cls = aic_pos_at(ring, 0, ring, &off);
+		else
+			cls = aic_pos_at((uint32_t)(at % ring), 0, ring, &off);
+		aic_pace_step(cls, off, &pos, &part, &due, ring, pb, &t);
+		moved += t.delta;
+		for (i = 0; i < t.n; i++)
+			wiped += t.sp[i].len;
+		cross = moved / pb;
+		if (timer) {
+			ticks++;
+			if (aic_pace_take(&due)) {
+				uint64_t when = cross * pb * 1000000ull / speed * 1000;
+
+				if (held)
+					when += 5000000;
+				reports++;
+				told = cross;
+				if (now > when && now - when > late)
+					late = now - when;
+			}
+			tick = now + aic_next_tick_ns(pb - part, rate, fb);
+		}
+	}
+	rows++;
+	if (wiped != moved || cross < 900 || cross - told > 1 || reports + 2 < cross || reports > cross || late > bound ||
+	    ticks > cross + cross / 20 + 10) {
+		failed++;
+		printf("period_test: FAIL pace period %u rate %u bytes %u ring %u ppm %d: %llu periods, %llu told, %llu ticks, late %llu of %llu ns, wiped %llu of %llu\n",
+		       period, rate, fb, count, ppm, (unsigned long long)cross, (unsigned long long)reports,
+		       (unsigned long long)ticks, (unsigned long long)late, (unsigned long long)bound,
+		       (unsigned long long)wiped, (unsigned long long)moved);
+	}
+}
+
 int main(void)
 {
 	static const uint32_t rates[] = {44100, 48000, 88200, 96000, 176400, 192000};
@@ -872,13 +942,20 @@ int main(void)
 		failed++;
 		printf("period_test: FAIL 512 frames S24 stereo at 44.1 kHz is not 1451247 ns\n");
 	}
-	if (aic_play_interval_ns(1024, 44100, 8) != 5804988 || aic_play_interval_ns(8192, 384000, 8) != 5333333 ||
-	    aic_play_interval_ns(1024, 44100, 4) != 5804988 || aic_play_interval_ns(1024, 44100, 2) != 11609977 ||
-	    aic_play_interval_ns(512, 44100, 8) != 1451247 || aic_play_interval_ns(256, 44100, 8) != 1000000) {
-		failed++;
-		printf("period_test: FAIL playback is not read at a quarter of a period of 20 ms or more\n");
-	}
-	rows += 3;
+	rows += 2;
+	for (p = 0; p < 3; p++)
+		for (r = 0; r < 3; r++) {
+			int ppm = (int)r * 300 - 300;
+
+			for (f = 4; f <= 8; f += 4) {
+				pace(1024 >> p, 44100, f, 2 + p, ppm);
+				pace(1024 >> p, 48000, f, 4, ppm);
+				pace(2048 >> p, 96000, f, 3, ppm);
+				pace(4096 >> p, 192000, f, 4, ppm);
+				pace(8192 >> p, 352800, f, 4, ppm);
+				pace(8192 >> p, 384000, f, 2, ppm);
+			}
+		}
 	drain_cases();
 	printf("period_test: %d rows, %d failed, %d drain cases, %d of %d mutants red, %d failed\n", rows, failed, cases,
 	       red, mutants, dfailed);

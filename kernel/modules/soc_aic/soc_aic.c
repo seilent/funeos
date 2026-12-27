@@ -197,6 +197,9 @@ struct aic_stream {
 	u32 moved;
 	u32 part;
 	u32 period_bytes;
+	spinlock_t pos_lock;
+	int live;
+	int due;
 	int submit_logged;
 	int readout;
 	ktime_t t_prepare, t_trigger, t_work, t_enable;
@@ -846,26 +849,37 @@ static void aic_period_report(struct aic_stream *s)
 	schedule_work(&s->readout_work);
 }
 
-static enum hrtimer_restart aic_hrtimer_callback(struct hrtimer *timer)
+static void aic_play_step(struct aic_stream *s)
 {
-	struct aic_stream *s = &aic_dev.playback;
 	struct aic_tick t;
 	u32 off = 0, i;
 	int cls;
 
-	hrtimer_forward(timer, hrtimer_get_expires(timer), ns_to_ktime(s->period_ns));
+	if (!s->live)
+		return;
 	cls = aic_dma_at(s, DMA_MEM_TO_DEV, &off);
-	aic_tick_step(cls, off, s->dma_pos, s->part, s->buf_bytes, s->period_bytes, &t);
-	if (t.pos == s->dma_pos)
-		return HRTIMER_RESTART;
-	s->dma_pos = t.pos;
+	aic_pace_step(cls, off, &s->dma_pos, &s->part, &s->due, s->buf_bytes, s->period_bytes, &t);
 	s->moved += t.delta;
-	s->part = t.part;
 	for (i = 0; i < t.n; i++) {
 		memset(s->dma_area + t.sp[i].at, 0, t.sp[i].len);
 		dma_cache_sync(NULL, s->dma_area + t.sp[i].at, t.sp[i].len, DMA_TO_DEVICE);
 	}
-	if (t.report)
+}
+
+static enum hrtimer_restart aic_hrtimer_callback(struct hrtimer *timer)
+{
+	struct aic_stream *s = &aic_dev.playback;
+	unsigned long flags;
+	int due;
+	u64 ns;
+
+	spin_lock_irqsave(&s->pos_lock, flags);
+	aic_play_step(s);
+	due = aic_pace_take(&s->due);
+	ns = aic_next_tick_ns(s->period_bytes - s->part, aic_dev.rate, s->frame_bytes);
+	hrtimer_set_expires(timer, ktime_add_ns(ktime_get(), ns));
+	spin_unlock_irqrestore(&s->pos_lock, flags);
+	if (due)
 		aic_period_report(s);
 	return HRTIMER_RESTART;
 }
@@ -992,16 +1006,29 @@ static void aic_cb_unlock(void)
 	mutex_unlock(&aic_dev.mutex);
 }
 
+static void aic_play_live(struct aic_stream *s, int live)
+{
+	unsigned long flags;
+
+	spin_lock_irqsave(&s->pos_lock, flags);
+	s->live = live;
+	s->due = 0;
+	spin_unlock_irqrestore(&s->pos_lock, flags);
+}
+
 static void aic_cb_timer_stop(void)
 {
 	hrtimer_cancel(&aic_dev.playback.timer);
+	aic_play_live(&aic_dev.playback, 0);
 }
 
 static void aic_cb_timer_start(void)
 {
 	struct aic_stream *s = &aic_dev.playback;
 
-	hrtimer_start(&s->timer, ns_to_ktime(s->period_ns), HRTIMER_MODE_REL);
+	aic_play_live(s, 1);
+	hrtimer_start(&s->timer, ns_to_ktime(aic_next_tick_ns(s->period_bytes, aic_dev.rate, s->frame_bytes)),
+		      HRTIMER_MODE_REL);
 }
 
 #ifdef AIC_CODEC_OPS
@@ -1438,7 +1465,7 @@ static void aic_ops_stop(struct aic_stream *s, int cmd)
 		__playback_stop(s, false);
 		goto out;
 	}
-	hrtimer_cancel(&aic_dev.playback.timer);
+	aic_cb_timer_stop();
 	if (cmd != SNDRV_PCM_TRIGGER_STOP + 1) {
 		if (!ops->linger_ok())
 			aic_dop_stop_ring(s);
@@ -2196,8 +2223,7 @@ static int aic_dma_pcm_hw_params(struct snd_pcm_substream *substream,
 	s->dma_range = buffer_bytes;
 	s->buf_bytes = buffer_bytes;
 	s->frame_bytes = snd_pcm_format_physical_width(params_format(params)) * (int)s->channels / 8;
-	period_ns = playback ? aic_play_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes) :
-			       aic_period_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes);
+	period_ns = aic_period_interval_ns(s->period_frames, aic_dev.rate, s->frame_bytes);
 	if (!period_ns) {
 		pr_err("AIC: DMA period of %u bytes at %u Hz is %llu ns, over %u ns\n", s->period_frames,
 		       aic_dev.rate, aic_period_raw_ns(s->period_frames, aic_dev.rate, s->frame_bytes), U32_MAX);
@@ -2271,9 +2297,16 @@ static int aic_dma_pcm_prepare(struct snd_pcm_substream *substream)
 
 static snd_pcm_uframes_t aic_dma_pcm_pointer(struct snd_pcm_substream *substream)
 {
-	u32 pos = substream->stream == SNDRV_PCM_STREAM_PLAYBACK ?
-		  aic_dev.playback.dma_pos : aic_dev.capture.copy_pos;
+	struct aic_stream *s = &aic_dev.playback;
+	unsigned long flags;
+	u32 pos;
 
+	if (substream->stream != SNDRV_PCM_STREAM_PLAYBACK)
+		return bytes_to_frames(substream->runtime, aic_dev.capture.copy_pos);
+	spin_lock_irqsave(&s->pos_lock, flags);
+	aic_play_step(s);
+	pos = s->dma_pos;
+	spin_unlock_irqrestore(&s->pos_lock, flags);
 	return bytes_to_frames(substream->runtime, pos);
 }
 
@@ -2397,6 +2430,7 @@ static int aic_probe(struct platform_device *pdev)
 	aic_dev.capture.dma.type = AIC_DMA_RX;
 	aic_dev.playback.dma.fifo = AIC_PHYS + AICDR;
 	aic_dev.capture.dma.fifo = AIC_PHYS + AICDR;
+	spin_lock_init(&aic_dev.playback.pos_lock);
 	hrtimer_init(&aic_dev.playback.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);
 	aic_dev.playback.timer.function = aic_hrtimer_callback;
 	hrtimer_init(&aic_dev.capture.timer, CLOCK_MONOTONIC, HRTIMER_MODE_REL);

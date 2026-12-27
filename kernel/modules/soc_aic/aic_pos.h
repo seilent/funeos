@@ -65,4 +65,22 @@ static inline void aic_tick_step(int cls, unsigned int off, unsigned int old, un
 	t->n = aic_played(old, off, size, t->sp);
 }
 
+static inline void aic_pace_step(int cls, unsigned int off, unsigned int *pos, unsigned int *part, int *due,
+				 unsigned int size, unsigned int period, struct aic_tick *t)
+{
+	aic_tick_step(cls, off, *pos, *part, size, period, t);
+	*pos = t->pos;
+	*part = t->part;
+	if (t->report)
+		*due = 1;
+}
+
+static inline int aic_pace_take(int *due)
+{
+	int was = *due;
+
+	*due = 0;
+	return was;
+}
+
 #endif

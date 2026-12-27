@@ -415,8 +415,11 @@ export class App {
   }
 
   signOut() {
-    if (this.hello)
+    if (this.hello) {
       store.drop(this.hello.webId);
+      this.player.forget();
+    }
+    this.player.clear();
     this.remembered = false;
     const m = this.main;
     this.main = null;

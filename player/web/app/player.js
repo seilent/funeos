@@ -1,5 +1,7 @@
 import * as L from './link.js';
 import * as codec from './codec.js';
+import * as store from './store.js';
+import { fold } from './auth.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
@@ -10,6 +12,8 @@ const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
 const KEEP = 5000;
 const FULL = 'the browser queue is full';
+const SAVED = 1;
+const SAVED_KEYS = ['name', 'artist', 'album', 'durationMs', 'codec', 'n', 'origin', 'lib', 'pick'];
 export const PLAYS = 'the device is playing';
 const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
@@ -127,6 +131,7 @@ export class Player {
     this.put = null;
     this.front = 0;
     this.era = 0;
+    this.user = '';
     this.feeds = new Map();
     this.audio = this.make();
     this.spare = this.make();
@@ -158,7 +163,26 @@ export class Player {
       this.metaRow = undefined;
       this.stop('lost');
     });
-    addEventListener('pagehide', () => this.stop('page left'));
+    const first = app.on('authed', (r) => {
+      first();
+      this.restore(fold(r.user || ''));
+    });
+    app.on('authed', (r) => {
+      const user = fold(r.user || '');
+      if (this.user && this.user !== user)
+        this.clear();
+      this.user = user;
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden)
+        this.save();
+    });
+    addEventListener('pagehide', () => {
+      if (this.row())
+        this.kept = { row: this.row(), ms: this.position(), playing: false, s: this.seen };
+      this.stop('page left');
+      this.save();
+    });
     const ms = navigator.mediaSession;
     if (ms) {
       const t = app.transport;
@@ -525,6 +549,52 @@ export class Player {
     this.made = Math.max(this.made, plain.length);
     this.queue.splice(this.at + 1, 0, ...list);
     this.prefetch();
+    this.changed();
+  }
+
+  saved() {
+    return store.key(this.app.hello.webId) + '/play';
+  }
+
+  save() {
+    if (!this.app.hello || !this.app.remembered)
+      return;
+    if (!this.queue.length) {
+      this.forget();
+      return;
+    }
+    const rows = this.queue.map((r) => Object.assign({ first: String(r.first) },
+      Object.fromEntries(SAVED_KEYS.map((k) => [k, r[k]]))));
+    const kept = JSON.stringify({ v: SAVED, user: this.user, rows, at: this.at, ms: this.position(),
+      shuffle: this.shuffle, repeat: this.repeat });
+    if (!store.save(this.saved(), kept, store.tab()))
+      this.forget();
+  }
+
+  forget() {
+    store.forget(this.saved(), store.tab());
+  }
+
+  restore(user) {
+    if (this.queue.length)
+      return;
+    try {
+      const o = JSON.parse(store.text(this.saved(), store.tab()));
+      if (!o || o.v !== SAVED || o.user !== user) {
+        this.forget();
+        return;
+      }
+      this.queue = o.rows.map((r) => Object.assign(r, { first: BigInt(r.first) }));
+      this.at = o.at;
+      this.shuffle = o.shuffle;
+      this.repeat = o.repeat;
+      this.made = this.queue.reduce((m, r) => Math.max(m, r.n + 1), 0);
+      if (o.ms && this.row())
+        this.kept = { row: this.row(), ms: o.ms, playing: false, s: null };
+    } catch (e) {
+      this.queue = [];
+      this.at = -1;
+    }
     this.changed();
   }
 
@@ -1291,9 +1361,11 @@ export class Player {
   }
 
   state(s) {
-    if (this.kept && MOVED.some((f) => s[f] !== this.kept.s[f]))
+    if (this.kept && this.kept.s && MOVED.some((f) => s[f] !== this.kept.s[f]))
       this.kept = null;
     this.seen = Object.fromEntries(MOVED.map((f) => [f, s[f]]));
+    if (this.kept && !this.kept.s)
+      this.kept.s = this.seen;
     if (s.playing && !this.holding && (this.play || this.cut || this.pre || this.skipT || this.thru || this.waitThru)) {
       this.end();
       this.unskip();

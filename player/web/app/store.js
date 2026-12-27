@@ -10,22 +10,28 @@ export function area() {
   }
 }
 
+export function tab() {
+  try {
+    return globalThis.sessionStorage || null;
+  } catch (e) {
+    return null;
+  }
+}
+
 export function key(webId) {
   return 'funeos-web/' + hex(webId);
 }
 
-function get(k) {
+function get(k, s = area()) {
   try {
-    const s = area();
     return s ? s.getItem(k) : null;
   } catch (e) {
     return null;
   }
 }
 
-function put(k, v) {
+function put(k, v, s = area()) {
   try {
-    const s = area();
     if (!s)
       return false;
     s.setItem(k, v);
@@ -35,9 +41,8 @@ function put(k, v) {
   }
 }
 
-export function forget(k) {
+export function forget(k, s = area()) {
   try {
-    const s = area();
     if (s)
       s.removeItem(k);
   } catch (e) {
@@ -77,10 +82,10 @@ export function drop(webId) {
   return forget(key(webId));
 }
 
-export function text(k) {
-  return get(k);
+export function text(k, s) {
+  return get(k, s);
 }
 
-export function save(k, v) {
-  return put(k, v);
+export function save(k, v, s) {
+  return put(k, v, s);
 }

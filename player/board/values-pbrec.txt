@@ -279,6 +279,9 @@ trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost ""
 trait kChargeTopMa 2000
+trait kChargeStop ""
+trait kChargeStopMv 0
+trait kChargeStartMv 0
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000

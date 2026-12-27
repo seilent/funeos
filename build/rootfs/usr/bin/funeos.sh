@@ -407,6 +407,7 @@ gl_restart() {
             hung=$h
             card_close 5 glrestart
             hung=$h
+            charge_on "graphics restart"
             [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
             say "sysrq restart not taken, the crash net goes on"
             ;;
@@ -821,6 +822,7 @@ mt_down() {
     say "power off"
     bounded_for 5 off_keep || say "power off mark not written"
     bounded_for 5 sync
+    charge_on poweroff
     "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1
     say "power off failed, exit $?"
 }
@@ -982,6 +984,7 @@ dreboot() {
         mt_off "not responding"
         return 0
     fi
+    charge_on dreboot
     if [ -e "$t/funeos.poweroff" ]; then
         wdt_stop
         "$r/sbin/poweroff" -n -f
@@ -1105,6 +1108,7 @@ taint_reboot() {
     else
         card_close 5 taint
     fi
+    charge_on "taint reboot"
     p=$(wdt_pid) && kill -9 "$p"
     "$r/sbin/reboot" -n -f
     return 0
@@ -1245,6 +1249,15 @@ gpu_put() {
 gpu_floor() {
     [ -n "$gpr" ] || return 0
     ( gpu_put < /dev/null > /dev/null 2>&1 3>&- & )
+}
+
+charge_on() {
+    [ $fam = m500 ] || return 0
+    if echo 1 2> /dev/null > "$r/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"; then
+        say "charge enable 1 written, $1"
+    else
+        say "charge enable 1 not written, $1"
+    fi
 }
 
 codec_trim() {
@@ -1525,6 +1538,7 @@ on_term() {
         done
     fi
     gpu_floor
+    charge_on term
     [ $rmode = 0 ] || lun_clear
     say term
     gate_back
@@ -2220,6 +2234,7 @@ rec_menu() {
         card_close 30 $2
         if bounded "$r/usr/bin/funeos-syncfs" "$r/data"; then
             say "$3, recovery"
+            charge_on reboot
             "$r/sbin/reboot" -n -f
             exit 0
         fi
@@ -3427,10 +3442,12 @@ watch() {
             [ $dk = 1 ] && [ $dn -ge 3 ] && dkill=1
             sleep 2
             [ $dk = 1 ] && main_task && [ "$ms" != Z ] && dkill=1
+            charge_on "player killed"
             group_wait
             break
         fi
     done
+    charge_on "player exit"
     lp_quiet
     if group; then
         say "child $child main thread gone, tasks left:$(group_states)"
@@ -4853,6 +4870,7 @@ launch() {
         exit 1
     fi
     lock_take || exit 0
+    charge_on "launcher start"
     rm -f "$t/funeos.deadend"
     if [ -e "$t/funeos.cardro" ]; then
         bounded "$r/bin/mount" -o remount,rw "$asd" || say "card $asd not remounted rw after its close"
@@ -5256,6 +5274,7 @@ launch() {
             fi
             rm -f "$t/funeos.recovery" "$t/funeos.stop"
             say "exit $status, update armed, reboot"
+            charge_on reboot
             bounded sync || say "sync not done before the reboot"
             "$r/sbin/reboot" -n -f
             exit 0
@@ -5314,6 +5333,7 @@ launch() {
             fix_card off
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
+            charge_on poweroff
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
                 bounded "$r/usr/bin/funeos-syncfs" "$r/data"
                 "$r/sbin/poweroff" -n -f

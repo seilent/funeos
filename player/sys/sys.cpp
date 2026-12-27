@@ -104,6 +104,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       charge_(charge ? *charge : axp_), speed_ops_(root + board::kChargeCurrent, root + board::kAxp192Reg),
       speed_(speed ? *speed : speed_ops_),
       care_(root + board::kChargeCare, root + board::kChargerStatus, root + board::kCellVoltage),
+      stop_(root + board::kChargeStop, root + board::kChargerStatus, data_dir + "/charge.mark"),
       upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
@@ -132,6 +133,8 @@ bool Sys::open() { return sock_.open(); }
 
 void Sys::start(int64_t now)
 {
+    if (*board::kChargeStop)
+        stop_.open();
     batt_.start(now);
     usb_.set_online(batt_.usb());
     cable_ = cable();
@@ -141,6 +144,8 @@ void Sys::start(int64_t now)
     }
     if (*board::kChargeCare)
         care_.start();
+    if (*board::kChargeStop)
+        stop_.start(cable_, batt_.cell_mv());
     if (*board::kChargeCurrent) {
         speed_.probe();
         if (!charge_at_)
@@ -577,6 +582,8 @@ void Sys::leave()
 {
     if (*board::kAxpReg)
         charge_.leave(recovery_ || !poweroff_);
+    if (*board::kChargeStop)
+        stop_.leave();
 }
 
 bool Sys::charge_cable()
@@ -1244,6 +1251,8 @@ void Sys::tick(int64_t now)
         usbnet_.poll(usb_.web_up() && !netoff_);
         bool poll = polls_++ % 5 == 0;
         batt_.check(poll);
+        if (poll && *board::kChargeStop)
+            stop_.poll(cable(), batt_.cell_mv());
         if (poll && *board::kChargerStatus)
             care_.poll(cable());
         if (poll && board::kRechargeMv)

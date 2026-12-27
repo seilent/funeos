@@ -283,6 +283,9 @@ trait kCellVoltage "/sys/class/power_supply/battery/voltage_now"
 trait kChargeCurrent "/sys/class/power_supply/axp_battery/chgmillicur"
 trait kCardHost ""
 trait kChargeTopMa 2000
+trait kChargeStop ""
+trait kChargeStopMv 0
+trait kChargeStartMv 0
 trait kBlockDir "/dev"
 trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000

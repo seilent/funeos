@@ -180,4 +180,32 @@ private:
     bool started_ = false, avail_ = false, on_ = false, full_ = false;
 };
 
+class ChargeStop {
+public:
+    ChargeStop(const std::string& path, const std::string& status, const std::string& mark)
+        : path_(path), status_(status), mark_(mark)
+    {
+    }
+    void open();
+    void start(bool cable, int mv);
+    void set(bool on, bool cable, int mv);
+    void poll(bool cable, int mv);
+    void leave();
+    bool available() const { return avail_; }
+    bool held() const { return full_ && stopped_; }
+
+private:
+    static constexpr int64_t kHoldMs = 600000, kFollowMs = 8000;
+    static constexpr int kHighReads = 2;
+    void hold(bool full);
+    void put(bool on, int mv);
+    void follow(int64_t now, bool cable, int mv);
+
+    std::string path_, status_, mark_;
+    int64_t held_at_ = -kHoldMs, follow_at_ = 0;
+    int blind_ = 0, high_ = 0, put_mv_ = 0;
+    bool started_ = false, avail_ = false, on_ = false, full_ = false, stopped_ = false, owed_ = false, again_ = false,
+         said_ = false;
+};
+
 }

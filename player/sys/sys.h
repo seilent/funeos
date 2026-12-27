@@ -309,12 +309,21 @@ public:
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
     bool battery_ok() const;
     void dispatch(const Uevent& e);
-    bool charge_available() const { return *board::kChargeCare ? care_.available() : charge_.available(); }
+    bool charge_available() const
+    {
+        return *board::kChargeCare   ? care_.available()
+               : *board::kChargeStop ? stop_.available()
+                                     : charge_.available();
+    }
     bool hold() const { return hold_; }
     void set_charge_limit(bool on)
     {
         if (*board::kChargeCare) {
             care_.set(on);
+            return;
+        }
+        if (*board::kChargeStop) {
+            stop_.set(on, cable(), batt_.cell_mv());
             return;
         }
         cable_ = cable();
@@ -327,7 +336,7 @@ public:
 private:
     enum class KPhase : uint8_t { None, Prep, Format, Start, Run };
 
-    bool charge_full() const { return ((charge_.done() && cable_) || care_.full()) && cable(); }
+    bool charge_full() const { return ((charge_.done() && cable_) || care_.full() || stop_.held()) && cable(); }
     void power_go()
     {
         if constexpr (board::card_stage(board::kUpdateKind)) {
@@ -429,6 +438,7 @@ private:
     BoardSpeedOps speed_ops_;
     ChargeSpeed speed_;
     ChargeCare care_;
+    ChargeStop stop_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;

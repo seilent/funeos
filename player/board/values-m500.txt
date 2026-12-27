@@ -275,7 +275,7 @@ trait kChargeCare ""
 trait kChargeCareOn ""
 trait kChargeCareOff ""
 trait kChargeCareStock ""
-trait kChargerStatus ""
+trait kChargerStatus "/sys/class/power_supply/mp2731-charger/status"
 trait kAxp192Reg ""
 trait kRechargeMv 0
 trait kRechargeCareMv 0
@@ -286,6 +286,9 @@ trait kCellVoltage ""
 trait kChargeCurrent "/sys/class/power_supply/mp2731-charger/charge_control_limit"
 trait kCardHost "4784000.sdhci"
 trait kChargeTopMa 4520
+trait kChargeStop "/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"
+trait kChargeStopMv 4200
+trait kChargeStartMv 4100
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000
@@ -448,7 +451,7 @@ trait kFourthKey 0
 trait kFilterRow 1
 trait kFilterStage 0
 trait kFilterCost 0
-trait kChargeLimit 0
+trait kChargeLimit 1
 trait kChargeLimitPref "4200"
 trait kChargeLimitWord "4.20 v"
 trait kRoomByFree 1

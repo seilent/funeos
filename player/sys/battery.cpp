@@ -68,7 +68,7 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
 {
     BatteryPaths p;
     p.capacity = root + board::kBatterySupply + "/capacity";
-    if (board::kLpaSleep || board::kRechargeMv)
+    if (board::kLpaSleep || board::kRechargeMv || *board::kChargeStop)
         p.voltage = root + board::kBatterySupply + "/voltage_now";
     p.status = root + board::kBatterySupply + "/status";
     if (*board::kAcOnline)

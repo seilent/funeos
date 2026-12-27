@@ -285,6 +285,9 @@ trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost "mtk-msdc.1"
 trait kChargeTopMa 2000
+trait kChargeStop ""
+trait kChargeStopMv 0
+trait kChargeStartMv 0
 trait kBlockDir "/dev/block"
 trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000

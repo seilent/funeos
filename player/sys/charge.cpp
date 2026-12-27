@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../lib/util.h"
@@ -945,6 +946,109 @@ void ChargeCare::apply()
         log_event("funeos: charge limit %s, the charger reads %s\n", want, v.c_str());
     else
         fprintf(stderr, "funeos: charge limit %s not set, the charger reads '%s'\n", want, v.c_str());
+}
+
+void ChargeStop::open()
+{
+    avail_ = access(path_.c_str(), F_OK) == 0;
+    if (!avail_) {
+        fprintf(stderr, "funeos: charge limit unavailable, no %s\n", board::kChargeStop);
+        return;
+    }
+    stopped_ = true;
+    put(true, 0);
+}
+
+void ChargeStop::start(bool cable, int mv)
+{
+    started_ = true;
+    std::string side;
+    full_ = charge_mark_read(mark_, &side);
+    poll(cable, mv);
+}
+
+void ChargeStop::set(bool on, bool cable, int mv)
+{
+    if (on == on_)
+        return;
+    on_ = on;
+    poll(cable, mv);
+}
+
+void ChargeStop::poll(bool cable, int mv)
+{
+    if (!started_ || !avail_)
+        return;
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    bool seen = mv >= kCellMinMv && mv <= kCellMaxMv;
+    blind_ = seen ? 0 : blind_ + 1;
+    if (full_ && on_ && blind_ == kBlindReads)
+        fprintf(stderr, "funeos: charge limit off until the cell voltage reads, %d reads failed\n", kBlindReads);
+    high_ = seen && mv >= board::kChargeStopMv ? high_ + 1 : 0;
+    bool low = seen && mv < board::kChargeStartMv && now - held_at_ >= kHoldMs;
+    if (full_ && (!on_ || blind_ >= kBlindReads || low))
+        hold(false);
+    else if (!full_ && on_ && cable && high_ >= kHighReads) {
+        hold(true);
+        held_at_ = now;
+    }
+    bool stop = full_ && cable;
+    if (stop && !stopped_ && seen)
+        put(false, mv);
+    else if (!stop && (stopped_ || owed_))
+        put(true, mv);
+    follow(now, cable, mv);
+}
+
+void ChargeStop::leave()
+{
+    if (!avail_)
+        return;
+    put(true, 0);
+    avail_ = false;
+}
+
+void ChargeStop::hold(bool full)
+{
+    full_ = full;
+    if (!(full ? charge_mark_write(mark_, "held") : charge_mark_clear(mark_)))
+        fprintf(stderr, "funeos: charge marker not %s\n", full ? "written" : "removed");
+}
+
+void ChargeStop::put(bool on, int mv)
+{
+    if (!node_write(path_, on ? "1\n" : "0\n")) {
+        if (!said_)
+            fprintf(stderr, "funeos: charge enable %d not written: %s\n", on, strerror(errno));
+        said_ = true;
+        return;
+    }
+    said_ = false;
+    again_ = on && owed_;
+    owed_ = false;
+    stopped_ = !on;
+    put_mv_ = mv;
+    follow_at_ = clock_ms(CLOCK_BOOTTIME) + kFollowMs;
+    log_event("funeos: charge enable %d written, cell %s mv\n", on, shown(mv > 0 ? mv : -1, "%d").c_str());
+}
+
+void ChargeStop::follow(int64_t now, bool cable, int mv)
+{
+    if (!cable)
+        follow_at_ = 0;
+    if (!follow_at_ || now < follow_at_)
+        return;
+    follow_at_ = 0;
+    std::string v = trim(read_small(status_));
+    if (v == "Discharging")
+        return;
+    if (stopped_ ? v == "Not charging" && mv <= put_mv_ : v == "Charging" || v == "Full") {
+        log_event("funeos: charge enable %d, the charger reads %s, cell %d mv\n", !stopped_, v.c_str(), mv);
+        return;
+    }
+    fprintf(stderr, "funeos: charge enable %d not followed, the charger reads '%s', cell %d then %d mv\n", !stopped_,
+            v.c_str(), put_mv_, mv);
+    owed_ = !stopped_ && !again_;
 }
 
 }

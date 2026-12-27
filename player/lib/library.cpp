@@ -664,6 +664,7 @@ void Library::join_lists(const Snapshot& s, PlaylistSet& out)
             if (holding_.load() || !resolve_area(p, s, dir_, o_.root, o_.fs, not_read))
                 lists_due_ = true;
         }
+    out.not_read = std::move(not_read);
     out.stamp = s.head().paths_stamp;
     if (any && !lists_due_)
         joined_lists_ = std::make_shared<const PlaylistSet>(out);

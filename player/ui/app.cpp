@@ -810,7 +810,7 @@ void App::area_news(const AreaNews& n)
     join_moves(pending_area_ids_, n.ids);
     area_scanned_ = n.scanned;
     area_not_read_ = n.not_read;
-    area_stamp_ = n.area ? n.area->head().paths_stamp : 0;
+    area_stamp_ = n.area && n.area->tracks() ? n.area->head().paths_stamp : 0;
     area_sure_ = false;
     if (pending_ || !lib_area_ || lib_area_ != area_stamp_ || !area_scanned_)
         return;
@@ -842,6 +842,17 @@ QpKeys App::qp_keys() const
     return k;
 }
 
+bool App::card_sure() const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!card_mounted() || !lib || !lib->tracks() || area_rel(lib->prefix()) || pending_ || pending_lists_ ||
+        (card_gen_ && card_gen_() != lib_gen_) || (area_stamp_ && !join_over_ && lib_area_ != area_stamp_))
+        return false;
+    if (hub_.scanning() || scan_done_ < scan_req_ || scan_status_ == ScanStatus::Failed || scan_not_read_)
+        return false;
+    return lists_ && lists_->scanned && lists_->not_read.empty() && lists_->stamp == lib->head().paths_stamp;
+}
+
 bool App::pin_sure(const Pin& p, bool card) const
 {
     int in = marks_->pin_in(p.kind, p.key);
@@ -852,14 +863,15 @@ bool App::pin_room(Kind k, uint64_t key)
 {
     if (!marks_ || marks_->pinned(k, key) || marks_->pins().size() < kQpPinMax)
         return true;
-    if (!lib_scanned_ && !area_sure_)
+    bool card = card_sure();
+    if (!card && !area_sure_)
         return false;
     const std::vector<Pin>& dormant = qp_lists().unresolved;
     bool keep_various = !artist_list();
     uint64_t various = hash64(kVariousArtists);
     for (const Pin& p : marks_->pins())
         if (!(keep_various && p.kind == Kind::Artist && p.key == various) &&
-            pin_sure(p, lib_scanned_) && std::find(dormant.begin(), dormant.end(), p) != dormant.end()) {
+            pin_sure(p, card) && std::find(dormant.begin(), dormant.end(), p) != dormant.end()) {
             Pin old = p;
             static const char* const kIn[] = {"library", "card", "internal storage", "card and internal storage"};
             log_info("funeos: marks: hidden pin %d %016llx of the %s gives its place to a new one\n", (int)old.kind,
@@ -40760,8 +40772,6 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     bool stale = area_stale(), area = area_only();
     std::string status = pages_status();
-    if (lib_scanned_ && (!status.empty() || (card_gen_ && card_gen_() != lib_gen_)))
-        lib_scanned_ = false;
     card_look(status, now);
     bool mounted = !sys_ || sys_->mounted();
     if (fail_.mounted && !mounted)
@@ -66483,8 +66493,6 @@ void App::apply_library(int64_t now)
             s += std::string(" ") + kParts[i] + " " + std::to_string((laps[i + 1] - laps[i]) / 1000);
         log_info("funeos: library taken in %lld us:%s\n", (long long)((laps[lap] - laps[0]) / 1000), s.c_str());
     }
-    lib_scanned_ = hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned) &&
-                   pending_not_read_.empty();
     page_full_ = true;
     if (!delete_exits_.empty())
         delete_exits(std::exchange(delete_exits_, {}), now);

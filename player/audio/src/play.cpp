@@ -132,6 +132,25 @@ bool graphic_stage(const char* s, EqProfile& out)
     return true;
 }
 
+EqSet* build_set(const EqProfile& both, const EqProfile* alone)
+{
+    double t = now_sec();
+    EqSet* set = build_eq_set(&both, alone);
+    printf("EQSET built in %.1f ms", (now_sec() - t) * 1000);
+    for (uint32_t rate : {352800u, 384000u}) {
+        const EqRateRow* r = eq_row(set, rate);
+        printf(", %u low %d %s", rate, eq_split_low(set, both, rate), r && r->split ? "split" : "whole");
+    }
+    printf("\n");
+    return set;
+}
+
+struct Swap {
+    uint64_t at = 0;
+    const char* file = nullptr;
+    EqProfile both, alone;
+};
+
 const char* out_name(OutFormat f)
 {
     return f == OutFormat::S16 ? "S16_LE" : f == OutFormat::S24 ? "S24_LE" : "S32_LE";
@@ -142,7 +161,8 @@ void usage()
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE | --graphic G1,...,G10] [--correction FILE]\n"
                     "       [--seconds S] [--silent] [--tap [--tapfile PATH]] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
-                    "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT] [--exact]\n");
+                    "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT] [--exact]\n"
+                    "       [--swap FRAME FILE] [--eqoff FRAME] [--quiet FRAME] [--cut FRAME]\n");
     if constexpr (fd::board::kLpaIdleWake)
         fprintf(stderr, "       [--deep]\n");
 }
@@ -174,6 +194,8 @@ int main(int argc, char** argv)
     bool deep = false;
     int tapch = -1;
     bool nocap = false;
+    std::vector<Swap> swaps;
+    uint64_t quiet_at = 0, cut_at = 0;
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -235,7 +257,20 @@ int main(int argc, char** argv)
             nocap = true;
         else if (!strcmp(argv[i], "--tapch") && i + 1 < argc)
             tapch = atoi(argv[++i]);
-        else if (argv[i][0] == '-') {
+        else if (!strcmp(argv[i], "--swap") && i + 2 < argc) {
+            Swap s;
+            s.at = strtoull(argv[++i], nullptr, 10);
+            s.file = argv[++i];
+            swaps.push_back(s);
+        } else if (!strcmp(argv[i], "--quiet") && i + 1 < argc) {
+            quiet_at = strtoull(argv[++i], nullptr, 10);
+        } else if (!strcmp(argv[i], "--cut") && i + 1 < argc) {
+            cut_at = strtoull(argv[++i], nullptr, 10);
+        } else if (!strcmp(argv[i], "--eqoff") && i + 1 < argc) {
+            Swap s;
+            s.at = strtoull(argv[++i], nullptr, 10);
+            swaps.push_back(s);
+        } else if (argv[i][0] == '-') {
             usage();
             return 2;
         } else
@@ -311,7 +346,8 @@ int main(int argc, char** argv)
         eng.set_jack(jack_read());
     if (silent)
         printf("output forced to digital silence\n");
-    if ((eqfile && graphic) || (tapfile && !tap) || (tapch != -1 && (!tapfile || tapch < 0 || tapch > 1))) {
+    if ((eqfile && graphic) || (tapfile && !tap) || (tapch != -1 && (!tapfile || tapch < 0 || tapch > 1)) ||
+        (!swaps.empty() && !eqfile && !earfile && !graphic)) {
         usage();
         return 2;
     }
@@ -337,7 +373,18 @@ int main(int argc, char** argv)
         EqProfile both, alone;
         combine_eq(earfile ? &prof[0] : nullptr, user ? &prof[1] : nullptr, both);
         combine_eq(earfile ? &prof[0] : nullptr, nullptr, alone);
-        EqSet* set = build_eq_set(&both, earfile && user ? &alone : nullptr);
+        EqSet* set = build_set(both, earfile && user ? &alone : nullptr);
+        for (Swap& s : swaps) {
+            if (!s.file)
+                continue;
+            EqProfile stage;
+            if (!load_stage(s.file, stage)) {
+                fprintf(stderr, "eq: %s rejected\n", s.file);
+                return 1;
+            }
+            combine_eq(earfile ? &prof[0] : nullptr, &stage, s.both);
+            s.alone = alone;
+        }
         printf("eq: preamp %.1f dB\n", both.preamp);
         printf("eq: loudness %.2f dB\n", eq_loudness(*eq_row(set, 352800), both.preamp));
         eng.set_eq(set);
@@ -414,6 +461,7 @@ int main(int argc, char** argv)
         session.play_slot(0, at_frame, false, at_rate);
     }
 
+    size_t next_swap = 0;
     uint32_t saved_rev = queue.rev() - 1;
     double last_print = t0, last_save = t0, last_jack = t0;
     uint32_t cur_rate = 0;
@@ -516,12 +564,13 @@ int main(int argc, char** argv)
         }
         double t = now_sec();
         bool jack_changed = false;
+        int tick_ms = quiet_at || cut_at ? 2 : 20;
         if (have_jack && headset.fd() >= 0) {
             pollfd pfd{headset.fd(), POLLIN, 0};
-            if (poll(&pfd, 1, 20) > 0)
+            if (poll(&pfd, 1, tick_ms) > 0)
                 jack_changed = headset.handle();
         } else {
-            usleep(20000);
+            usleep(tick_ms * 1000);
         }
         if (have_jack && t - last_jack >= 1) {
             last_jack = t;
@@ -541,6 +590,24 @@ int main(int argc, char** argv)
             skipped = true;
             skip_t = now_sec();
             session.seek(session.position() + uint64_t(skip_s * cur_rate), cur_rate);
+        }
+        while (next_swap < swaps.size() && session.status() == Session::Status::Playing &&
+               session.position() >= swaps[next_swap].at) {
+            const Swap& s = swaps[next_swap++];
+            printf("SWAP %s at %llu\n", s.file ? s.file : "eq off", (unsigned long long)session.position());
+            eng.set_eq(s.file ? build_set(s.both, earfile ? &s.alone : nullptr) : build_eq_set(nullptr));
+        }
+        if (quiet_at && session.status() == Session::Status::Playing && session.position() >= quiet_at) {
+            printf("QUIET at %llu\n", (unsigned long long)session.position());
+            eng.quiet();
+            quiet_at = 0;
+        }
+        if (cut_at && session.status() == Session::Status::Playing && session.position() >= cut_at) {
+            printf("CUT at %llu\n", (unsigned long long)session.position());
+            while (queue.count() > queue.current_slot() + 1)
+                queue.remove_slot(queue.count() - 1);
+            session.requeue();
+            cut_at = 0;
         }
         if (seconds > 0 && t - t0 >= seconds)
             break;

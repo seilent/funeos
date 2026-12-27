@@ -195,6 +195,7 @@ void eq_reset(EqState& st);
 void eq_reset(EqSplitState& st);
 void eq_split_start(EqSplitState& st);
 bool eq_split_rate(uint32_t rate);
+int eq_split_low(const EqSet* set, const EqProfile& profile, uint32_t rate);
 const EqSplit* eq_split(const EqRateRow& row, uint32_t channels);
 int32_t eq_preamp(const EqRateRow& row, uint32_t channels);
 void eq_run(const EqRateRow& row, EqState& st, EqSplitState* ss, int32_t* buf, uint32_t frames, uint32_t channels,

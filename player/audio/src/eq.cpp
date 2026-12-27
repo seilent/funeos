@@ -776,6 +776,18 @@ static EqSplit* split_row(const EqProfile& p, const EqRateRow& row, const EqRate
     return sp;
 }
 
+int eq_split_low(const EqSet* set, const EqProfile& p, uint32_t rate)
+{
+    const EqRateRow* row = eq_split_rate(rate) ? eq_row(set, rate) : nullptr;
+    const EqRateRow* low = row && row->count ? eq_row(set, rate / 2) : nullptr;
+    if (!low || low->count != row->count)
+        return 0;
+    BiquadQ use[kEqSetBands];
+    bool in[kEqSetBands] = {};
+    double gain = 1;
+    return int(split_choose(p, *row, *low, use, in, gain));
+}
+
 EqSet::~EqSet()
 {
     for (EqRateRow& r : rows)

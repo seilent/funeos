@@ -26,6 +26,7 @@ patches=(
     0125-tcp-increment-sk_drops-for-dropped-rx-packets.patch
     0126-tcp-use-an-RB-tree-for-ooo-receive-queue.patch
     0127-tcp-free-batches-of-packets-in-tcp_prune_ofo_queue.patch
+    0129-dma-ingenic-drop-the-cyclic-descriptor-from-the-tasklet-when-it-is-freed.patch
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-x1000-wdt.patch

@@ -954,6 +954,435 @@ __attribute__((noinline)) static void delta_run(const BiquadQ& q, int32_t* sl, i
     sr[4] = int32_t(re);
 }
 
+#if defined(__mips__)
+asm(R"eqs(
+	.pushsection .text.fa_eqs, "ax", @progbits
+	.align 2
+	.set push
+	.set noreorder
+	.set nomacro
+	.set noat
+
+	.macro EQS_D3STEP xs, x1, x2, yc, yo, fr, so, ld
+	mflo $v1
+	mfhi $a0
+	mult $t0, \xs
+	ext $s0, $v1, 0, \fr
+	srl \yc, $v1, \fr
+	madd $t1, \x1
+	ins \yc, $a0, 32-\fr, \fr
+	sra $a0, $a0, \fr-4
+	madd $t2, \x2
+	slt $s1, \yc, $s2
+	movn \yc, $s2, $s1
+	msub $t4, \yo
+	slti $s1, $a0, -1
+	movn \yc, $s2, $s1
+	madd $s0, $s4
+	slti $s1, $a0, 1
+	movz \yc, $s3, $s1
+	msub $t3, \yc
+	sw \yc, \so($a2)
+	.ifnb \ld
+	lw \x2, \ld($a2)
+	.endif
+	.endm
+
+	.macro EQS_DIRECT3 name, lg, fr
+	.globl \name
+	.type \name, @function
+	.ent \name
+\name:
+	addiu $sp, $sp, -24
+	sw $s0, 0($sp)
+	sw $s1, 4($sp)
+	sw $s2, 8($sp)
+	sw $s3, 12($sp)
+	sw $s4, 16($sp)
+	lw $t0, 0($a0)
+	lw $t1, 4($a0)
+	lw $t2, 8($a0)
+	lw $t3, 12($a0)
+	lw $t4, 16($a0)
+	lw $t8, 0($a1)
+	lw $t7, 4($a1)
+	lw $v0, 8($a1)
+	lw $t9, 12($a1)
+	lw $s0, 16($a1)
+	lw $t5, 0($a2)
+	lw $t6, (1<<\lg)($a2)
+	sll $a3, $a3, \lg
+	addu $a3, $a3, $a2
+	addiu $a2, $a2, (1<<\lg)
+	addiu $a3, $a3, (1<<\lg)
+	lui $s2, 0xf000
+	ori $s2, $s2, 1
+	lui $s3, 0x0fff
+	ori $s3, $s3, 0xffff
+	addiu $s4, $zero, 1
+	mtlo $s0
+	mthi $zero
+	madd $t0, $t5
+	madd $t1, $t8
+	madd $t2, $t7
+	lw $t7, (1<<\lg)($a2)
+	msub $t4, $t9
+	msub $t3, $v0
+	addiu $a3, $a3, -(4<<\lg)
+	beq $a2, $a3, 2f
+	nop
+1:
+	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, \fr, -(1<<\lg), (2<<\lg)
+	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, \fr, 0, (3<<\lg)
+	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, \fr, (1<<\lg), (4<<\lg)
+	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, \fr, (2<<\lg)
+	addiu $a2, $a2, (4<<\lg)
+	bnel $a2, $a3, 1b
+	lw $t7, (1<<\lg)($a2)
+2:
+	lw $t7, (1<<\lg)($a2)
+	EQS_D3STEP $t6, $t5, $t8, $t9, $v0, \fr, -(1<<\lg), (2<<\lg)
+	EQS_D3STEP $t7, $t6, $t5, $v0, $t9, \fr, 0
+	EQS_D3STEP $t8, $t7, $t6, $t9, $v0, \fr, (1<<\lg)
+	EQS_D3STEP $t5, $t8, $t7, $v0, $t9, \fr, (2<<\lg)
+	sw $t8, 0($a1)
+	sw $t7, 4($a1)
+	sw $v0, 8($a1)
+	sw $t9, 12($a1)
+	sw $s0, 16($a1)
+	lw $s0, 0($sp)
+	lw $s1, 4($sp)
+	lw $s2, 8($sp)
+	lw $s3, 12($sp)
+	lw $s4, 16($sp)
+	jr $ra
+	addiu $sp, $sp, 24
+	.end \name
+	.size \name, .-\name
+	.endm
+
+	.macro EQS_PH xs, x1, x2, y2, y1, yc, eo, en, fr, so, ld, lo
+	mflo $v0
+	mfhi $v1
+	mtlo \eo
+	mthi $zero
+	madd $t0, \xs
+	ext \en, $v0, 0, \fr
+	srl \yc, $v0, \fr
+	madd $t1, \x1
+	ins \yc, $v1, 32-\fr, \fr
+	sra $a0, $v1, \fr-5
+	madd $t2, \x2
+	addiu $a0, $a0, 1
+	sltiu $a0, $a0, 2
+	msub $t4, \y2
+	beq $a0, $zero, 90\@f
+	nop
+91\@:
+	msub $t3, \y1
+	sw \yc, \so($a3)
+	.ifnb \lo
+	lw \ld, \lo($a3)
+	.endif
+	.pushsection .text.fa_eqs, 1
+90\@:
+	sra $v1, $v1, \fr-4
+	slt $a0, \yc, $a1
+	movn \yc, $a1, $a0
+	slti $a0, $v1, -1
+	movn \yc, $a1, $a0
+	slti $a0, $v1, 1
+	b 91\@b
+	movz \yc, $a2, $a0
+	.popsection
+	.endm
+
+	.macro EQS_LR name, fr
+	.globl \name
+	.type \name, @function
+	.ent \name
+\name:
+	addiu $sp, $sp, -48
+	sw $s0, 0($sp)
+	sw $s1, 4($sp)
+	sw $s2, 8($sp)
+	sw $s3, 12($sp)
+	sw $s4, 16($sp)
+	sw $s5, 20($sp)
+	sw $s6, 24($sp)
+	sw $s7, 28($sp)
+	sw $fp, 32($sp)
+	sw $ra, 36($sp)
+	sw $a1, 40($sp)
+	sw $a2, 44($sp)
+	lw $ra, 64($sp)
+	lw $t0, 0($a0)
+	lw $t1, 4($a0)
+	lw $t2, 8($a0)
+	lw $t3, 12($a0)
+	lw $t4, 16($a0)
+	lw $t8, 0($a1)
+	lw $t7, 4($a1)
+	lw $s4, 8($a1)
+	lw $s3, 12($a1)
+	lw $s7, 16($a1)
+	lw $s2, 0($a2)
+	lw $s1, 4($a2)
+	lw $s6, 8($a2)
+	lw $s5, 12($a2)
+	lw $fp, 16($a2)
+	lw $t5, 0($a3)
+	lw $t9, 4($a3)
+	lw $t6, 8($a3)
+	lw $s0, 12($a3)
+	sll $ra, $ra, 3
+	addu $ra, $ra, $a3
+	lui $a1, 0xf000
+	ori $a1, $a1, 1
+	lui $a2, 0x0fff
+	ori $a2, $a2, 0xffff
+	mtlo $s7
+	mthi $zero
+	madd $t0, $t5
+	madd $t1, $t8
+	madd $t2, $t7
+	lw $t7, 16($a3)
+	msub $t4, $s3
+	msub $t3, $s4
+	addiu $ra, $ra, -32
+	beq $a3, $ra, 2f
+	nop
+1:
+	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $s7, \fr, 0, $s1, 20
+	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $fp, \fr, 4, $t8, 24
+	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $fp, $s7, \fr, 8, $s2, 28
+	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $s7, $fp, \fr, 12, $t5, 32
+	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $s7, \fr, 16, $t9, 36
+	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $fp, \fr, 20, $t6, 40
+	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $fp, $s7, \fr, 24, $s0, 44
+	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $s7, $fp, \fr, 28
+	addiu $a3, $a3, 32
+	bnel $a3, $ra, 1b
+	lw $t7, 16($a3)
+2:
+	lw $t7, 16($a3)
+	EQS_PH $t9, $s2, $s1, $s5, $s6, $s3, $fp, $s7, \fr, 0, $s1, 20
+	EQS_PH $t6, $t5, $t8, $s4, $s3, $s5, $s7, $fp, \fr, 4, $t8, 24
+	EQS_PH $s0, $t9, $s2, $s6, $s5, $s4, $fp, $s7, \fr, 8, $s2, 28
+	EQS_PH $t7, $t6, $t5, $s3, $s4, $s6, $s7, $fp, \fr, 12
+	EQS_PH $s1, $s0, $t9, $s5, $s6, $s3, $fp, $s7, \fr, 16
+	EQS_PH $t8, $t7, $t6, $s4, $s3, $s5, $s7, $fp, \fr, 20
+	EQS_PH $s2, $s1, $s0, $s6, $s5, $s4, $fp, $s7, \fr, 24
+	EQS_PH $t5, $t8, $t7, $s3, $s4, $s6, $s7, $fp, \fr, 28
+	lw $a1, 40($sp)
+	sw $t8, 0($a1)
+	sw $t7, 4($a1)
+	sw $s4, 8($a1)
+	sw $s3, 12($a1)
+	sw $s7, 16($a1)
+	lw $a2, 44($sp)
+	sw $s2, 0($a2)
+	sw $s1, 4($a2)
+	sw $s6, 8($a2)
+	sw $s5, 12($a2)
+	sw $fp, 16($a2)
+	lw $s0, 0($sp)
+	lw $s1, 4($sp)
+	lw $s2, 8($sp)
+	lw $s3, 12($sp)
+	lw $s4, 16($sp)
+	lw $s5, 20($sp)
+	lw $s6, 24($sp)
+	lw $s7, 28($sp)
+	lw $fp, 32($sp)
+	lw $ra, 36($sp)
+	jr $ra
+	addiu $sp, $sp, 48
+	.end \name
+	.size \name, .-\name
+	.endm
+
+	.macro EQS_O3STEP xs, xn, x2, dm, dc, yc, yo, sv, so, ld
+	mflo $s2
+	mfhi $a0
+	mult $t1, \dm
+	ext $s3, $s2, 0, 29
+	srl \yc, $s2, 29
+	madd $t2, \x2
+	ins \yc, $a0, 3, 29
+	sra $s4, $a0, 24
+	msub $t4, \yo
+	addiu $s4, $s4, 1
+	sltiu $s4, $s4, 2
+	madd $s3, $fp
+	beq $s4, $zero, 90\@f
+	nop
+91\@:
+	subu $s4, \yc, \yo
+	msub $t3, $s4
+	sll $s5, \yc, 1
+	subu $s5, $s5, \yo
+	mflo $s2
+	mfhi $a0
+	sw \yc, \so($a2)
+	subu \dm, \xn, \xs
+	.ifnb \ld
+	lw \x2, \ld($a2)
+	.endif
+	srl $s2, $s2, \sv
+	ins $s2, $a0, 32-\sv, \sv
+	sra $a0, $a0, \sv
+	mtlo $s2
+	mthi $a0
+	madd $t0, $v1
+	subu $v1, \dm, \dc
+	madd $s5, $a1
+	.pushsection .text.fa_eqs, 1
+90\@:
+	sra $a0, $a0, 25
+	slt $s4, \yc, $s6
+	movn \yc, $s6, $s4
+	slti $s4, $a0, -1
+	movn \yc, $s6, $s4
+	slti $s4, $a0, 1
+	b 91\@b
+	movz \yc, $s7, $s4
+	.popsection
+	.endm
+
+	.macro EQS_OFFSET3 name, lg, sv
+	.globl \name
+	.type \name, @function
+	.ent \name
+\name:
+	addiu $sp, $sp, -48
+	sw $s0, 0($sp)
+	sw $s1, 4($sp)
+	sw $s2, 8($sp)
+	sw $s3, 12($sp)
+	sw $s4, 16($sp)
+	sw $s5, 20($sp)
+	sw $s6, 24($sp)
+	sw $s7, 28($sp)
+	sw $fp, 32($sp)
+	sw $a1, 36($sp)
+	lw $t0, 0($a0)
+	lw $t1, 4($a0)
+	lw $t2, 8($a0)
+	lw $t3, 12($a0)
+	lw $t4, 16($a0)
+	lw $t8, 0($a1)
+	lw $t7, 4($a1)
+	lw $s1, 8($a1)
+	lw $s0, 12($a1)
+	lw $s3, 16($a1)
+	lw $t5, 0($a2)
+	lw $t6, (1<<\lg)($a2)
+	sll $a3, $a3, \lg
+	addu $a3, $a3, $a2
+	addiu $a2, $a2, (1<<\lg)
+	addiu $a3, $a3, (1<<\lg)
+	lui $s6, 0xf000
+	ori $s6, $s6, 1
+	lui $s7, 0x0fff
+	ori $s7, $s7, 0xffff
+	addiu $fp, $zero, 1
+	sll $fp, $fp, \sv
+	lui $a1, 0x2000
+	subu $v0, $t8, $t7
+	subu $t9, $t5, $t8
+	subu $v1, $t9, $v0
+	mult $s3, $fp
+	madd $t1, $v0
+	madd $t2, $t7
+	msub $t4, $s0
+	subu $s4, $s1, $s0
+	msub $t3, $s4
+	sll $s5, $s1, 1
+	mflo $s2
+	mfhi $a0
+	srl $s2, $s2, \sv
+	ins $s2, $a0, 32-\sv, \sv
+	sra $a0, $a0, \sv
+	mtlo $s2
+	mthi $a0
+	madd $t0, $v1
+	subu $s5, $s5, $s0
+	subu $v0, $t6, $t5
+	madd $s5, $a1
+	subu $v1, $v0, $t9
+	lw $t7, (1<<\lg)($a2)
+	addiu $a3, $a3, -(4<<\lg)
+	beq $a2, $a3, 2f
+	nop
+1:
+	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, \sv, -(1<<\lg), (2<<\lg)
+	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, \sv, 0, (3<<\lg)
+	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, \sv, (1<<\lg), (4<<\lg)
+	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, \sv, (2<<\lg)
+	addiu $a2, $a2, (4<<\lg)
+	bnel $a2, $a3, 1b
+	lw $t7, (1<<\lg)($a2)
+2:
+	lw $t7, (1<<\lg)($a2)
+	EQS_O3STEP $t6, $t7, $t8, $t9, $v0, $s0, $s1, \sv, -(1<<\lg), (2<<\lg)
+	EQS_O3STEP $t7, $t8, $t5, $v0, $t9, $s1, $s0, \sv, 0
+	EQS_O3STEP $t8, $t5, $t6, $t9, $v0, $s0, $s1, \sv, (1<<\lg)
+	EQS_O3STEP $t5, $t6, $t7, $v0, $t9, $s1, $s0, \sv, (2<<\lg)
+	lw $a1, 36($sp)
+	sw $t8, 0($a1)
+	sw $t7, 4($a1)
+	sw $s1, 8($a1)
+	sw $s0, 12($a1)
+	sw $s3, 16($a1)
+	lw $s0, 0($sp)
+	lw $s1, 4($sp)
+	lw $s2, 8($sp)
+	lw $s3, 12($sp)
+	lw $s4, 16($sp)
+	lw $s5, 20($sp)
+	lw $s6, 24($sp)
+	lw $s7, 28($sp)
+	lw $fp, 32($sp)
+	jr $ra
+	addiu $sp, $sp, 48
+	.end \name
+	.size \name, .-\name
+	.endm
+
+	EQS_DIRECT3 fa_eq_direct29_s4, 2, 29
+	EQS_DIRECT3 fa_eq_direct28_s4, 2, 28
+	EQS_LR fa_eq_direct29_lr, 29
+	EQS_LR fa_eq_direct28_lr, 28
+	EQS_OFFSET3 fa_eq_offset16_s4, 2, 16
+	EQS_OFFSET3 fa_eq_offset16_s8, 3, 16
+	EQS_OFFSET3 fa_eq_offset12_s4, 2, 12
+	EQS_OFFSET3 fa_eq_offset12_s8, 3, 12
+	EQS_OFFSET3 fa_eq_offset8_s4, 2, 8
+	EQS_OFFSET3 fa_eq_offset8_s8, 3, 8
+	EQS_OFFSET3 fa_eq_offset4_s4, 2, 4
+	EQS_OFFSET3 fa_eq_offset4_s8, 3, 4
+
+	.set pop
+	.popsection
+)eqs");
+
+extern "C" {
+void fa_eq_direct29_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_direct28_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_direct29_lr(const int32_t* k, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames);
+void fa_eq_direct28_lr(const int32_t* k, int32_t* sl, int32_t* sr, int32_t* p, uint32_t frames);
+void fa_eq_offset16_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset16_s8(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset12_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset12_s8(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset8_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset8_s8(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset4_s4(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+void fa_eq_offset4_s8(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames);
+}
+#endif
+
 template <int F, bool Same, EqAcc A>
 __attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, EqState& st, int32_t* p,
                                                               uint32_t frames, uint32_t channels, int32_t pre)
@@ -969,9 +1398,51 @@ __attribute__((always_inline)) static inline void direct_band(const BiquadQ& q, 
             return;
         }
     }
+#if defined(__mips__)
+    if constexpr (A == EqAcc::One) {
+        uint32_t n = frames & ~3u;
+        if (n) {
+            if (channels == 2)
+                (F == kCoefFrac ? fa_eq_direct29_lr : fa_eq_direct28_lr)(q.k, st.s[q.slot][0], st.s[q.slot][1], p, n);
+            else
+                (F == kCoefFrac ? fa_eq_direct29_s4 : fa_eq_direct28_s4)(q.k, st.s[q.slot][0], p, n);
+            p += n * channels;
+            frames -= n;
+        }
+    }
+#endif
     for (uint32_t ch = 0; ch < channels; ch++)
         direct_run<F, Same, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
 }
+
+#if defined(__mips__)
+template <int S>
+__attribute__((always_inline)) static inline void offset_asm(const int32_t* k, int32_t* st, int32_t* p, uint32_t frames,
+                                                             bool two)
+{
+    if constexpr (S == 16) {
+        if (two)
+            fa_eq_offset16_s8(k, st, p, frames);
+        else
+            fa_eq_offset16_s4(k, st, p, frames);
+    } else if constexpr (S == 12) {
+        if (two)
+            fa_eq_offset12_s8(k, st, p, frames);
+        else
+            fa_eq_offset12_s4(k, st, p, frames);
+    } else if constexpr (S == 8) {
+        if (two)
+            fa_eq_offset8_s8(k, st, p, frames);
+        else
+            fa_eq_offset8_s4(k, st, p, frames);
+    } else {
+        if (two)
+            fa_eq_offset4_s8(k, st, p, frames);
+        else
+            fa_eq_offset4_s4(k, st, p, frames);
+    }
+}
+#endif
 
 template <int S, EqAcc A>
 __attribute__((always_inline)) static inline void delta_band(const BiquadQ& q, EqState& st, int32_t* p, uint32_t frames,
@@ -988,6 +1459,17 @@ __attribute__((always_inline)) static inline void delta_band(const BiquadQ& q, E
             return;
         }
     }
+#if defined(__mips__)
+    if constexpr (A == EqAcc::One && S > 0) {
+        uint32_t n = frames & ~3u;
+        if (n) {
+            for (uint32_t ch = 0; ch < channels; ch++)
+                offset_asm<S>(q.k, st.s[q.slot][ch], p + ch, n, channels == 2);
+            p += n * channels;
+            frames -= n;
+        }
+    }
+#endif
     for (uint32_t ch = 0; ch < channels; ch++)
         delta_run<S, A>(q, st.s[q.slot][ch], p + ch, frames, channels);
 }

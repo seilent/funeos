@@ -5956,7 +5956,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (!edge_ || !edge_holds_ || std::strcmp(edge_label_, f.label) != 0) {
             edge_end("frame");
             if constexpr (kCopyClasses > 0) {
-                edge_ = edge_quiet_;
+                edge_ = edge_quiet_ && !(f.flags & kFramePan);
                 edge_label_ = f.label;
                 edge_holds_ = edge_copies_ = 0;
                 edge_since_ = from;

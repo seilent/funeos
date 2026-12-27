@@ -57669,15 +57669,7 @@ bool App::albcol_cell(PageId id, uint32_t album, Rect& r)
         return false;
     if (id == PageId::AlbumCol)
         return albcol_.art_rect(album, r);
-    if (id == PageId::Artist)
-        return artist_.album_art_rect(artist_.album_row(album), r);
-    if ((id != PageId::Hub && id != PageId::Books) || hub_at(id).pivot() != kAlbumPivot)
-        return false;
-    uint32_t a = kNone;
-    fx press = kOne;
-    Scope scope(page_fit(id), "move");
-    return hub_at(id).grid_tile(r, a, press, now_) && a == album && r.y0 >= px(Hub::clip_top()) &&
-           r.y1 <= px(content_bottom());
+    return id == PageId::Artist && artist_.album_art_rect(artist_.album_row(album), r);
 }
 
 void App::albcol_word(MoveCtx& m, MoveEnds& e, PageId page, bool grow, bool hold)

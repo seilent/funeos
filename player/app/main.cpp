@@ -1240,6 +1240,7 @@ const std::vector<MotionCase>& motion_cases()
         {"setabout", 9200, {S::Home, 0}, {set_open, {6400, {}, kEdge}, {7800, {}, kEdge}}},
         {"setswapclose", 8000, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {6600, {}, kEdge}}},
         {"setfolders", 7600, {S::Home, 0}, {set_open, {4800, {}, kEdge}, {6200, {}, kEdge}}},
+        {"setbattery", 7600, {S::Home, 0}, {set_open, motion_path(5600, 360, 1080, 360, 280, 16)}},
         {"setthrough", 9600, {S::Home, 0}, {set_open}},
         {"setnotices", 6400, {S::Home, 0}, {}},
         {"setnames", 14400, {S::Home, 0}, {}},
@@ -2050,6 +2051,58 @@ void apply_step(const Step& st, int64_t ms, App& app, std::vector<Event>& out)
 }
 #endif
 
+const BatteryUses* shot_battery(const std::string& how, int& level_now)
+{
+    static BatteryUses u;
+    FILE* log = fopen(std::string(FD_DEV_ENV("FUNEOS_BATTERY_LOG", "")).c_str(), "re");
+    if (how == "none") {
+        u = BatteryUses{};
+    } else if (!log) {
+        const std::string used = "6600000 1500000 1500000 12000000 14400000 0 14000 6000 4000 9000 2000 0 0 0 0 0 0 0 "
+                                 "7800000 2100000 64",
+                          empty = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 100";
+        u.parse("1 " + (how == "before" ? empty + " " + used : used + " " + empty) + " -1 0");
+    } else {
+        BatterySample was;
+        double up0 = 0, awake0 = 0;
+        for (char l[1024]; fgets(l, sizeof l, log);) {
+            std::istringstream in(l);
+            std::string wall, k, why, level, name;
+            double up = 0, awake = 0;
+            int v = 0;
+            if (!(in >> wall >> k >> up >> k >> awake >> why >> level))
+                continue;
+            BatterySample s;
+            s.capacity = level[0] == '-' ? -1 : atoi(level.c_str());
+            while (in >> name)
+                if (bool* b = name == "ext"      ? &s.external
+                              : name == "cable"  ? &s.cable
+                              : name == "screen" ? &s.screen
+                              : name == "play"   ? &s.playing
+                              : name == "bt"     ? &s.bt
+                              : name == "wifi"   ? &s.wifi
+                                                 : nullptr;
+                    b && in >> v)
+                    *b = v;
+                else if (name == "saver" && in >> v)
+                    s.saver = (uint8_t)v;
+            int64_t on = (int64_t)((awake - awake0) * 1000), all = (int64_t)((up - up0) * 1000);
+            if (why == "start")
+                u.start();
+            u.step(was, s, on, all - on);
+            was = s;
+            if (s.capacity >= 0)
+                level_now = s.capacity;
+            up0 = up;
+            awake0 = awake;
+        }
+    }
+    if (log)
+        fclose(log);
+    fprintf(stderr, "funeos: battery use %s", u.text().c_str());
+    return &u;
+}
+
 struct ShotSys : SysLink {
     bool exp = false, offered = false, unread = false, out = false, asked = false;
     bool exported() const override { return exp; }
@@ -2089,7 +2142,8 @@ struct ShotSys : SysLink {
     bool recovery_wanted() const override { return recovery; }
     bool live = false, pending = false, wanted = false, recovery = false;
     int kept = 0;
-    int battery() const override { return 72; }
+    int level = 72;
+    int battery() const override { return level; }
     bool charging() const override { return false; }
     bool battery_ok() const override { return true; }
     bool update_check(const std::string&) override { return checking = true; }
@@ -9737,6 +9791,16 @@ std::string fonts_dir();
                 acts.push_back({at + 1100, settle});
                 at += 1100;
             }
+        } else if (how == "battery") {
+            app.set_battery_uses(shot_battery(f.size() > 3 ? f[3] : "", shot_sys.level));
+            app.set_sys(&shot_sys);
+            if (f.size() > 3 && f[3] == "row")
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::Battery, t); }});
+            else
+                open(at, K::Battery);
+            if (f.size() > 4 && f[4] == "end")
+                for (int i = 0; i < 24; i++)
+                    key(at += 120, Ev::KnobCw);
         } else if (how == "folders" || how == "about" || how == "clock") {
             std::string m = f.size() > 3 ? f[3] : "";
             if (how == "about" && (m == "news" || m == "sysnews"))
@@ -18459,7 +18523,7 @@ std::string fonts_dir();
                     {"setswitch", SK::UiStyle},        {"setzone", SK::DateTime},          {"sethold", SK::Hold},
                     {"setbedtap", SK::Sleep},          {"setmaxvol", SK::MaxVolume},       {"viewleft", SK::Hold},
                     {"setpoweron", SK::PowerOnVolume}, {"viewright", SK::Folders},          {"viewup", SK::Hold},
-                    {"viewcancel", SK::About},
+                    {"viewcancel", SK::About},          {"setbattery", SK::Battery},
                     {"viewnest", SK::DateTime},        {"viewkbd", SK::DateTime},
                     {"viewpull", SK::Hold},            {"viewpullkey", SK::About},
                     {"setvaluescroll", SK::ScreenOff}, {"setvaluemenu", SK::ScreenOff},
@@ -18588,6 +18652,10 @@ std::string fonts_dir();
                 if (name == "setvaluemenu") {
                     acts.push_back({end + 4400, [&app](int t) { app.shot_set_press(SK::ScreenOff, t); }});
                     pick_tap(end + 6400, "");
+                }
+                if (name == "setbattery") {
+                    app.set_sys(&shot_sys);
+                    app.set_battery_uses(shot_battery("", shot_sys.level));
                 }
                 if (name == "setabout" || name == "setswapclose")
                     app.set_news(shot_news(name == "setabout" ? "three" : "1"));
@@ -19502,7 +19570,7 @@ std::string fonts_dir();
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled|dragnotes]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|battery[:CASE[:end]]|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled|dragnotes]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|tailgone|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -19620,7 +19688,9 @@ std::string fonts_dir();
                         "setabout, with what's new set: Settings at 600, the ABOUT pivot at 2000, the row at 3400, a "
                         "pick of what's new at 4800 and edge swipes at 6400 and 7800, 9200 ms; setswapclose, with "
                         "what's new set: the same to the ABOUT row, an edge swipe at 4800, what's new opened by the "
-                        "app at 5100 and an edge swipe at 6600, 8000 ms; setfolders: the same to the FOLDERS row and "
+                        "app at 5100 and an edge swipe at 6600, 8000 ms; setbattery: the same to the BATTERY row and "
+                        "a drag up at 5600, 7600 ms; "
+                        "setfolders: the same to the FOLDERS row and "
                         "edge swipes at 4800 and 6200, 7600 ms; setthrough, with the through list Road Trip.m3u8: the "
                         "same to the PLAY THROUGH row, a pick of PLAYLIST at 4800 and a pick at 7000, 9600 ms; "
                         "setnotices: four two line notices 1200 ms apart from 600, 6400 ms; setnames: eleven notices "
@@ -21373,7 +21443,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     capped_append(path, line(), kBatteryLogCap, board::kDataMode);
                 });
             },
+            [&persist, path = dirs.data + "/battery.use"](std::string text) {
+                persist.write(path, {text.begin(), text.end()}, "", board::kDataMode);
+            },
             [io = RealSleepIo{}]() mutable { return BatteryClock{io.wall(), io.boot_ms(), io.mono_ms()}; });
+    if (batrec)
+        batrec->load(read_small(dirs.data + "/battery.use"));
     std::optional<HostPower> host_power;
     if constexpr (board::kHosted) {
         host_power.emplace(BatteryPaths::at("", dev_dir));
@@ -22853,6 +22928,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
     } panel(p, light, st);
     PowerDown pdown(mk, p, panel);
+    if (batrec)
+        app.set_battery_uses(&batrec->uses());
     auto battery_sample = [&] {
         BatterySample s;
         s.capacity = sys->battery_capacity();
@@ -22860,11 +22937,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         s.external = sys->external_power();
         s.cable = sys->cable();
         s.screen = app.screen_on();
-        s.playing = player.playing();
+        s.playing = app.music_on();
         s.bt = app.bt_glyph();
 #if FD_NET
         s.wifi = net && net->link_up();
 #endif
+        s.saver = app.saver_scene();
         return s;
     };
     auto power_off = [&]() {

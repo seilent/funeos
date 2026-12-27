@@ -5706,16 +5706,24 @@ int Style::row_top(const Side& sd, int row) const
     int top = rx_side(sd) ? kRxTop : cols_side(sd) ? cols_top() : px_of(tok::rail_textTop) + ctl;
     if (dev_side(sd))
         top += devs_h(frame_now_);
-    if (int n = (int)set_tops_.size() - 1; set_side(sd) && n >= 0)
-        return top + set_tops_[(size_t)std::clamp(row, 0, n)] + std::max(row - n, 0) * px_of(tok::rail_textPitch);
+    const std::vector<int>* tops = tops_of(sd);
+    if (int n = tops ? (int)tops->size() - 1 : -1; n >= 0)
+        return top + (*tops)[(size_t)std::clamp(row, 0, n)] + std::max(row - n, 0) * px_of(tok::rail_textPitch);
     return top + row * px_of(tok::rail_textPitch);
+}
+
+const std::vector<int>* Style::tops_of(const Side& sd) const
+{
+    if (set_side(sd))
+        return &set_tops_;
+    return (Screen)sd.screen == Screen::View && sd.view && !sd.view->tops.empty() ? &sd.view->tops : nullptr;
 }
 
 int Style::rows_shown(const Side& sd) const
 {
-    if (set_side(sd)) {
+    if (const std::vector<int>* tops = tops_of(sd)) {
         int foot = kScreen.y1 + px64(sd.scroll) - row_top(sd, 0);
-        int n = (int)(std::lower_bound(set_tops_.begin(), set_tops_.end(), foot) - set_tops_.begin());
+        int n = (int)(std::lower_bound(tops->begin(), tops->end(), foot) - tops->begin());
         return std::min(n, list_size(sd));
     }
     if (artist_side(sd)) {
@@ -5871,8 +5879,8 @@ Rect Style::row_slot(const Side& sd, int row, int line) const
 
 int Style::first_row(const Side& sd) const
 {
-    if (set_side(sd)) {
-        int n = (int)(std::upper_bound(set_tops_.begin(), set_tops_.end(), px64(sd.scroll)) - set_tops_.begin());
+    if (const std::vector<int>* tops = tops_of(sd)) {
+        int n = (int)(std::upper_bound(tops->begin(), tops->end(), px64(sd.scroll)) - tops->begin());
         return std::clamp(n - 1, 0, list_size(sd));
     }
     if (artist_side(sd)) {
@@ -5955,8 +5963,11 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
             out.edit = !v.fields && v.edit >= 0 && i == v.edit;
             if (!out.value.empty() && (size_t)i < v.value_given.size() && v.value_given[(size_t)i])
                 out.value = value_fit(sd, out.title, out.value);
-            if (const SetRow* q = set_row(sd, row); q && q->pos >= 0)
+            const SetRow* q = set_row(sd, row);
+            if (q && q->pos >= 0)
                 set_value(*q, out);
+            out.head = q && q->key == kRowHead;
+            out.line = out.line && !out.head && !(q && q->fact);
         } else if (sd.item == kNone) {
             const SetModel& m = model(sd);
             int p = m.pivots[(size_t)row];

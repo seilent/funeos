@@ -656,13 +656,13 @@ struct SetRow {
     int verb = -1;
     bool toggle = false;
     int pos = -1, n = 0, zero = 0, base = 0;
-    bool picks = false;
+    bool picks = false, fact = false;
     bool operator==(const SetRow& o) const
     {
         return title == o.title && value == o.value && svc == o.svc && key == o.key && acts == o.acts &&
                title_given == o.title_given && value_given == o.value_given && value_cut == o.value_cut &&
                line == o.line && opens == o.opens && verb == o.verb && toggle == o.toggle && pos == o.pos &&
-               n == o.n && zero == o.zero && picks == o.picks;
+               n == o.n && zero == o.zero && picks == o.picks && fact == o.fact;
     }
 };
 
@@ -797,6 +797,7 @@ struct View {
     bool kb = false, fold = false, pick = false, rail = false, steps = false, scale = false, typed = false,
          acts = false, choice = false, page_name = false;
     std::vector<SetRow> sets;
+    std::vector<int> tops;
     uint32_t under = 0, after = 0;
 };
 
@@ -2610,6 +2611,7 @@ private:
     bool text_list(const Side& sd) const;
     bool scrolls(const Side& sd) const { return sd.screen == (int)Screen::Home || art_list(sd) || text_list(sd); }
     int row_top(const Side& sd, int row) const;
+    const std::vector<int>* tops_of(const Side& sd) const;
     uint32_t ctl_mask(const Side& sd) const;
     int ctl_h(const Side& sd) const { return ctl_mask(sd) ? kCtlH : 0; }
     int ctl_top(const Side& sd) const

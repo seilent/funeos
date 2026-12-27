@@ -72,6 +72,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     settings:500:imported
     home:full:slide:50 home:full:slideup:50
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:date
+    settings:500:battery settings:500:battery:before settings:500:battery:none settings:500:battery:real:end settings:500:battery:row
     settings:500:type:time settings:500:type:date:expand:col2:nov settings:500:type:time:12h settings:500:about:full
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:time:done
     settings:500:type:date:done settings:500:type:sheet:12h settings:500:type:date:collapsed
@@ -1020,6 +1021,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setabout=style:home:1000:0:moves:setabout:still:accentoff:$hold_scheme
     setswapclose=style:home:1000:0:moves:setswapclose:still:accentoff:$hold_scheme
     setfolders=style:home:1000:0:moves:setfolders:still:accentoff:$hold_scheme
+    setbattery=style:home:1000:0:moves:setbattery:still:accentoff:$hold_scheme
     setthrough=style:home:1000:0:moves:setthrough:still:accentoff:$hold_scheme
     setnotices=style:home:1000:0:moves:setnotices:still:accentoff:$hold_scheme
     setnames=style:home:1000:0:moves:setnames:still:accentoff:$hold_scheme

@@ -2732,6 +2732,9 @@ public:
     void screen_off(int64_t now);
     void wake(int64_t now);
     void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
+    void set_battery_uses(const BatteryUses* u) { battery_uses_ = u; }
+    uint8_t saver_scene() const;
+    bool music_on() const;
     void set_pass_facts(bool power, bool usb_audio)
     {
         pass_power_ = power;
@@ -2872,10 +2875,12 @@ private:
         bool line = false, mixed = false;
         std::string sub = {};
         int clock = -1;
+        bool head = false, fact = false;
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
-                   line == o.line && mixed == o.mixed && sub == o.sub && clock == o.clock;
+                   line == o.line && mixed == o.mixed && sub == o.sub && clock == o.clock &&
+                   head == o.head && fact == o.fact;
         }
         bool same(const RowItem& o) const
         {
@@ -6758,6 +6763,10 @@ private:
     Phase power_phase_ = Phase::Home;
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
+    const BatteryUses* battery_uses_ = nullptr;
+    BatteryTally battery_used_, battery_before_;
+    int battery_level_ = -1;
+    bool battery_over_ = false;
     PreloadFacts pre_facts_;
     bool pass_power_ = false, usb_audio_ = false, pass_wait_ = false;
     int64_t off_at_ = 0, sleep_from_ = 0, on_at_ = -1;

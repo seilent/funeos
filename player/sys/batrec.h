@@ -13,22 +13,13 @@
 
 #include "../board/board.h"
 #include "../lib/util.h"
+#include "battuse.h"
 
 namespace fd {
 
 constexpr size_t kBatteryLogCap = 128 * 1024;
 constexpr int64_t kBatteryLogMs = 300000, kBatteryLevelGapMs = 60000, kBatteryCheckMs = 1000;
 constexpr int64_t kBatterySleptMs = 60000;
-
-struct BatterySample {
-    int capacity = -1;
-    bool charging = false, external = false, cable = false, screen = false, playing = false, bt = false, wifi = false;
-    bool operator==(const BatterySample& o) const
-    {
-        return capacity == o.capacity && charging == o.charging && external == o.external && cable == o.cable &&
-               screen == o.screen && playing == o.playing && bt == o.bt && wifi == o.wifi;
-    }
-};
 
 struct BatteryClock {
     int64_t wall = 0, up_ms = 0, awake_ms = 0;
@@ -37,11 +28,18 @@ struct BatteryClock {
 class BatteryRecord {
 public:
     BatteryRecord(std::string supply, std::function<void(std::function<std::string()>)> write,
-                  std::function<BatteryClock()> clock)
-        : files_(std::make_shared<Files>()), write_(std::move(write)), clock_(std::move(clock))
+                  std::function<void(std::string)> save, std::function<BatteryClock()> clock)
+        : files_(std::make_shared<Files>()), write_(std::move(write)), save_(std::move(save)), clock_(std::move(clock))
     {
         files_->supply = std::move(supply);
     }
+
+    void load(const std::string& text)
+    {
+        if (!uses_.parse(text) && !text.empty())
+            printf("funeos: battery.use not read, %zu bytes\n", text.size());
+    }
+    const BatteryUses& uses() const { return uses_; }
 
     bool due(int64_t now_ms) const { return !seen_ || now_ms >= check_; }
 
@@ -67,18 +65,33 @@ public:
         slept_ms_ = slept;
         if (!why)
             return;
+        count(s, c);
         last_ = s;
         at_ = now_ms;
         write_(line(why, s, c));
     }
 
-    void mark(const char* why, const BatterySample& s) { write_(line(why, s, clock_())); }
+    void mark(const char* why, const BatterySample& s)
+    {
+        BatteryClock c = clock_();
+        count(s, c);
+        last_ = s;
+        write_(line(why, s, c));
+    }
 
 private:
     struct Files {
         std::string supply, mv, ma, temp, soc;
         bool found = false;
     };
+
+    void count(const BatterySample& s, const BatteryClock& c)
+    {
+        int64_t awake = c.awake_ms - said_.awake_ms, slept = c.up_ms - said_.up_ms - awake;
+        if (uses_.step(last_, s, awake, slept))
+            save_(uses_.text());
+        said_ = c;
+    }
 
     static std::string scaled(const std::string& path, long long div, bool tenths, const char* unit)
     {
@@ -161,15 +174,19 @@ private:
         std::string tail = std::string(" ext") + bit(s.external) + " cable" + bit(s.cable) + " charging" +
                            bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) +
                            " wifi" + bit(s.wifi);
-        return [f = files_, head = std::move(head), tail = std::move(tail)] {
+        std::string end = " saver " + std::to_string(s.saver);
+        return [f = files_, head = std::move(head), tail = std::move(tail), end = std::move(end)] {
             std::string mid = reads(*f);
-            return head + mid + tail + soc(*f);
+            return head + mid + tail + soc(*f) + end;
         };
     }
 
     std::shared_ptr<Files> files_;
     std::function<void(std::function<std::string()>)> write_;
+    std::function<void(std::string)> save_;
     std::function<BatteryClock()> clock_;
+    BatteryUses uses_;
+    BatteryClock said_;
     BatterySample last_;
     int64_t at_ = -1, check_ = 0, slept_ms_ = 0;
     bool seen_ = false;

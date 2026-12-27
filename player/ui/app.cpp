@@ -11205,6 +11205,16 @@ bool App::mv_up() const
            !kbd_.active() && !rx_leave_ && wake_.t0 < 0;
 }
 
+uint8_t App::saver_scene() const
+{
+    return !screen_on() || !saver_.shown() ? 0 : saver_.mv() ? 2 : 1;
+}
+
+bool App::music_on() const
+{
+    return (player_ && player_->playing()) || phone_.active || (web_track() && web_now_.playing);
+}
+
 bool App::mv_ahead() const
 {
     return prefs().lyrics_style == LyricsStyle::MV && (phase_ == Phase::Np || phase_ == Phase::NpEnter) &&
@@ -22402,6 +22412,11 @@ SettingsInfo App::settings_info() const
         i.card_ejected = sys_->card_ejected();
         i.card_ejectable = board::kSdManaged && sys_->mounted() && !i.card_ejecting;
         i.usb_debug_held = sys_->usb_debug_held();
+        i.battery = sys_->battery();
+        i.used = battery_used_;
+        i.used_before = battery_before_;
+        i.used_level = battery_level_;
+        i.used_over = battery_over_;
     }
     about_info(i);
     i.logs = board::kLogCopy != board::LogCopy::None && i.sys &&
@@ -22792,6 +22807,13 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             about_card(now);
             settings_.set_info(settings_info(), now);
         }
+        if (settings_.focus_key() == SettingsPage::Key::Battery && battery_uses_) {
+            battery_used_ = battery_uses_->now();
+            battery_before_ = battery_uses_->before();
+            battery_over_ = battery_uses_->over();
+            battery_level_ = sys_ ? sys_->battery() : -1;
+            settings_.set_info(settings_info(), now);
+        }
         open_row_sheet(settings_.focus_key(),
                        settings_.focus_key() == SettingsPage::Key::About ? SettingsPage::Key::Update
                                                                          : SettingsPage::Key::None,
@@ -23030,7 +23052,7 @@ std::vector<App::RowItem> App::row_group()
             clock_rows(out);
         for (const SettingsPage::Item& i : settings_.group(sheet_.row_key))
             if (!clock || i.key == SettingsPage::Key::Zone)
-                out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed});
+                out.push_back({i.key, EqField::Type, i.title, i.value, "", i.line, i.mixed, "", -1, i.head, i.fact});
         if (style_on() && sheet_.row_key == SettingsPage::Key::About)
             for (RowItem& r : out)
                 if (const char* name = r.key == SettingsPage::Key::Version  ? "version"
@@ -27320,7 +27342,8 @@ void App::style_view_feed()
                 r.title = it.title;
                 r.value = it.value;
                 r.value_given = i < v.value_given.size() && v.value_given[i];
-                r.key = style::kViewKey + (int)i;
+                r.key = it.head ? style::kRowHead : style::kViewKey + (int)i;
+                r.fact = it.fact;
                 r.svc = it.title;
                 if (const EqPane* q = sheet_.band ? band_pane() : nullptr)
                     style_band_level(r, *q, sheet_.band_no, it.field);

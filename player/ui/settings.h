@@ -11,6 +11,7 @@
 #include "../core/tween.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../sys/battuse.h"
 #include "prefs.h"
 #include "rows.h"
 #include "scrobrow.h"
@@ -58,6 +59,9 @@ struct SettingsInfo {
     bool logs_busy = false;
     uint32_t held = 0;
     CardWhy card_why = CardWhy::None;
+    int battery = -1, used_level = -1;
+    bool used_over = false;
+    BatteryTally used, used_before;
     std::string firmware;
     std::vector<SettingsService> services;
     ScrobRowView scrob[kScrobRowSvcs];
@@ -94,7 +98,8 @@ struct SettingsInfo {
                web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
-               card_why == o.card_why &&
+               card_why == o.card_why && battery == o.battery && used == o.used && used_before == o.used_before &&
+               used_level == o.used_level && used_over == o.used_over &&
                services == o.services && scrob[0] == o.scrob[0] && scrob[1] == o.scrob[1] &&
                go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105
@@ -304,6 +309,8 @@ public:
         HoldLowPower,
         Keyboard,
         AccentKeys,
+        Battery,
+        BatteryUsed,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
@@ -316,10 +323,11 @@ public:
     struct Item {
         Key key = Key::None;
         std::string title, value;
-        bool line = false, mixed = false;
+        bool line = false, mixed = false, head = false, fact = false;
         bool operator==(const Item& o) const
         {
-            return key == o.key && title == o.title && value == o.value && line == o.line && mixed == o.mixed;
+            return key == o.key && title == o.title && value == o.value && line == o.line && mixed == o.mixed &&
+                   head == o.head && fact == o.fact;
         }
     };
     struct Shown {
@@ -417,6 +425,7 @@ public:
     Key edit_key() const { return edit_key_; }
     std::vector<Item> group(Key opener) const;
     static std::vector<Item> about_items(const SettingsInfo& info, Fonts& fonts);
+    static std::vector<Item> battery_items(const SettingsInfo& info);
     static constexpr int32_t kZoneMinS = -12 * 3600, kZoneMaxS = 14 * 3600, kZoneStepS = 15 * 60;
     std::vector<Shown> shown() const;
     std::string clock_value(Key k) const;

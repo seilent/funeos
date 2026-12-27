@@ -297,6 +297,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::KanaKeys:
     case K::AccentKeys:
     case K::Keyboard:
+    case K::Battery:
+    case K::BatteryUsed:
     case K::Books:
     case K::Playlists:
     case K::History:

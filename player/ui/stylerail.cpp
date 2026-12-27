@@ -365,7 +365,9 @@ static_assert(px_of(tok::rail_recent0X) == px_of(tok::rail_contentX0) &&
                   px_of(tok::rail_recent2X) - px_of(tok::rail_recent1X) == px_of(tok::rail_recentPitch) &&
                   px_of(tok::rail_recent2X) + kRecentSide == px_of(tok::rail_contentX1),
               "the Recent covers sit on one strip at the recent pitch, its rows cut at the content edges");
-static_assert(kOpRows + 2 * (kTextRowsFit + 1) <= kOpRing && kOpAlbumRows + kTextRowsFit + 1 + kTrackRowsFit < kOpRing,
+constexpr int kOpRowTimes = kOpRows + kTextRowsFit + 2;
+static_assert(kOpRowTimes + std::max(kTextRowsFit + 1, kTrackRowsFit) < kOpRing &&
+                  kOpAlbumRows + kTrackRowsFit <= kOpRowTimes,
               "the values a pull carries beside a list's rows take ids between the rows' and the ring's");
 static_assert(kRecentDraws >= 4 * (kRecentCells / kRecentAcross) + 1 && kRecentDraws >= kRecentCells + kRecentFaces,
               "a Recent change draws at most four covers a row and one that shrinks or grows, a picture fade the "
@@ -903,8 +905,8 @@ void Style::squeeze_ops(Frame& f, uint16_t first, int n0, int side, fx k, int a)
     auto span = [&](Rect c) { return Rect{sq_x(c.x0, k), c.y0, c.x1 >= rx0 ? c.x1 : sq_x(c.x1, k), c.y1}; };
     int md = a > 0 ? menu_d(frame_now_) : 0, x1 = px_of(tok::rail_contentX1);
     bool queue = queue_list(sd);
-    int right = queue ? kOpQueueTimes : (sc == Screen::Album ? kOpAlbumRows : kOpRows) + kTextRowsFit + 1;
-    int last = queue ? kOpRing - 1 : right + kTextRowsFit;
+    int right = queue ? kOpQueueTimes : kOpRowTimes;
+    int last = queue ? kOpRing - 1 : right + kTextRowsFit + 1;
     bool ctl = false;
     auto shorten = [&](Op& o, int id) {
         if (home && id == kOpHeroText)
@@ -10245,7 +10247,7 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
             o->clip = clip.intersect(rows);
         }
     };
-    int times = queue ? first + kOpQueueTimes : at + kTextRowsFit + 1;
+    int times = first + (queue ? kOpQueueTimes : kOpRowTimes);
     bool cuts = page_plain(side, now) && !pose.fit && !nx && !rides;
     auto old = [&](Rect s) {
         bool is = from == layer && row_old(pl_[pl_of(layer)], s, art && !artist_side(sd));
@@ -11372,7 +11374,8 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
         if (i >= v.lead)
             notes();
         std::string t = u < v.given.size() && v.given[u] ? v.words[u] : cased(v.words[u]);
-        if (i < v.lead || (u < v.lines.size() && v.lines[u])) {
+        bool fact = u < v.sets.size() && v.sets[u].fact;
+        if (i < v.lead || (u < v.lines.size() && v.lines[u] && !fact)) {
             std::string val = view_value(v, i);
             put(std::move(t), room64 - (val.empty() ? 0 : fonts_.width64(kTextValue, val.c_str()) + gap64), i, true);
         } else {
@@ -11389,6 +11392,15 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
     notes();
     if (v.ask >= 0 && !v.notes.empty())
         s->pin = std::max(0, (int)v.words.size() - std::max(v.lead, 0));
+    bool heads = std::any_of(v.sets.begin(), v.sets.end(), [](const SetRow& r) { return r.key == kRowHead; });
+    s->tops.clear();
+    for (size_t r = 0, y = 0; heads && r <= s->parts.size(); r++) {
+        s->tops.push_back((int)y);
+        int i = r < s->parts.size() ? s->part_item[r] : -1;
+        bool first = i >= 0 && (!r || s->part_item[r - 1] != i);
+        bool head = first && (size_t)i < v.sets.size() && v.sets[(size_t)i].key == kRowHead;
+        y += (size_t)(head ? kSetHeadH : px_of(tok::rail_textPitch));
+    }
     return s;
 }
 

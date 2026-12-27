@@ -557,6 +557,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     pv = Pivot::Power;
     if (!host && board::kSleep && info_.sleep_lost)
         row(Key::SleepLost, "sleep", "did not wake", true);
+    if (!host && info_.battery >= 0)
+        row(Key::Battery, "battery", std::to_string(info_.battery) + "%", true);
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), held(Key::ScreenOff));
     if (phone || (board::kStyleUi && prefs_.ui_style != style::UiStyle::Base)) {
@@ -2169,6 +2171,68 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     return out;
 }
 
+std::vector<SettingsPage::Item> SettingsPage::battery_items(const SettingsInfo& info)
+{
+    static constexpr const char* kNames[] = {"screen on", "static mv", "saver", "music, screen off", "idle",
+                                             "sleep"};
+    static_assert(std::size(kNames) == (size_t)kBatteryUses);
+    constexpr int64_t kShare = 2 * kUsePercent, kRateLost = (board::kBatteryGauge ? 2 : 5) * kUsePercent,
+                      kRateMs = board::kBatteryGauge ? kUseHourMs / 3 : kUseHourMs;
+    auto percent = [](int64_t v) { return std::to_string((v + kUsePercent / 2) / kUsePercent) + "%"; };
+    auto span = [](int64_t ms) {
+        int64_t m = ms / 60000, t = (m * 10 + 30) / 60;
+        if (m < 60)
+            return std::to_string(m) + " min";
+        return t < 100 && t % 10 ? std::to_string(t / 10) + "." + std::to_string(t % 10) + " h"
+                                 : std::to_string((m + 30) / 60) + " h";
+    };
+    auto best = [](const BatteryTally& t) { return *std::max_element(t.lost, std::end(t.lost)); };
+    bool last = best(info.used) >= kShare && (!info.used_over || info.used.total_lost() >= kUseKept);
+    bool before = last ? info.used_over : best(info.used_before) >= kShare;
+    const BatteryTally& t = last ? info.used : info.used_before;
+    std::vector<Item> out;
+    auto line = [&](const char* s, bool head) { out.push_back({Key::None, s, "", true, true, head}); };
+    auto fact = [&](const char* s, std::string v) {
+        out.push_back({Key::BatteryUsed, s, std::move(v), true, false, false, true});
+    };
+    auto list = [&](const char* head, const int64_t (&by)[kBatteryUses], auto value) {
+        std::vector<int> order;
+        for (int i = 0; i < kBatteryUses; i++)
+            if (by[i] > 0)
+                order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [&](int a, int b) { return by[a] > by[b]; });
+        if (!order.empty())
+            line(head, true);
+        for (int i : order)
+            fact(kNames[i], value(i));
+    };
+    if (best(t) < kShare) {
+        line("not enough use yet", false);
+        return out;
+    }
+    int64_t all = t.total_ms(), lost = t.total_lost();
+    if (!before && info.used_level > 0 && all >= kUseHourMs && lost >= 5 * kUsePercent) {
+        int64_t left = info.used_level * kUsePercent * all / lost;
+        fact("time left", left < kUseHourMs ? "under 1 h"
+                                            : "about " + std::to_string((left + kUseHourMs / 2) / kUseHourMs) + " h");
+    }
+    int64_t share[kBatteryUses], rate[kBatteryUses];
+    for (int i = 0; i < kBatteryUses; i++) {
+        share[i] = t.lost[i] >= kShare ? t.lost[i] : 0;
+        rate[i] = t.lost[i] >= kRateLost && t.ms[i] >= kRateMs ? t.lost[i] * kUseHourMs / t.ms[i] : 0;
+    }
+    list(before ? "before the last charge" : "since the last charge", share,
+         [&](int i) { return percent(t.lost[i]) + " " + span(t.ms[i]); });
+    list("battery use per hour", rate, [&](int i) { return rate[i] < kUsePercent ? "under 1%" : percent(rate[i]); });
+    if (std::max(t.bt_ms, t.wifi_ms) >= 60000)
+        line("time on", true);
+    if (t.bt_ms >= 60000)
+        fact("bluetooth", span(t.bt_ms));
+    if (t.wifi_ms >= 60000)
+        fact("wi-fi", span(t.wifi_ms));
+    return out;
+}
+
 std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
 {
     std::vector<Item> out;
@@ -2179,6 +2243,9 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         break;
     case Key::About:
         out = about_items(info_, fonts_);
+        break;
+    case Key::Battery:
+        out = battery_items(info_);
         break;
     case Key::NothingPlaying:
         out.push_back({Key::NothingPicture, "picture",
@@ -2248,7 +2315,7 @@ SettingsPage::Act SettingsPage::act_of(const SRow& r, bool& step) const
         return Act::None;
     }
     if (r.key == Key::Folders || r.key == Key::About || r.key == Key::DateTime || r.key == Key::Hold ||
-        r.key == Key::Keyboard || r.key == Key::NothingPlaying)
+        r.key == Key::Keyboard || r.key == Key::NothingPlaying || r.key == Key::Battery)
         return Act::RowSheet;
     if (r.key == Key::Eq)
         return Act::Eq;

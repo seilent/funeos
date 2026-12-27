@@ -1380,6 +1380,8 @@ Flow::Step Flow::m5_boot(const Seen& s)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
     if (applied && seen == "none")
         return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
+    if (applied && !j_.add("apply_failed", "part"))
+        return journal_failed();
     const char* text = seen == "android" ? kM500InAndroid : seen == "fastboot" ? kM500BackInLoader : kM500NoStart;
     return told(Outcome::Failed, "not_started", fill(text, {text == kM500NoStart ? io_.ui.restore_hiby(false) : back}),
                 state_name());
@@ -1438,7 +1440,11 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
                  (held.empty() ? std::string("none") : journal_shown(held)));
     if (!j_.add("seen", word))
         return journal_failed();
-    std::string state = !held.empty() ? state_name() : st.start ? kM500StateEarlier : kM500StateWritten;
+    std::string state = held.empty() ? "" : state_name();
+    if (!j_.add("apply_failed", st.start ? "funeos" : "part"))
+        return journal_failed();
+    if (held.empty())
+        state = st.start ? kM500StateEarlier : state_name();
     if (failed == "part" || failed == "tries")
         return told(Outcome::Failed, "apply",
                     fill(kM500ApplyRetry, {failed == "part" ? kM500WhyTwice : kM500WhyTries, rerun_word(),
@@ -1463,9 +1469,13 @@ std::string Flow::m5_state() const
         return restore ? kM500StateHiby : kA30StateFuneos;
     if (restore && (journal_broken(j_) || j_.has("write")))
         return kM500StateBack;
-    if (j_.has("apply"))
+    bool again = j_.get("reboot") == "apply" && j_.later("reboot", "apply_failed");
+    bool failed = j_.later("apply_failed", "apply") && !again;
+    if (j_.has("apply") && !failed)
         return kM500StateCopied;
-    if (journal_broken(j_) || j_.has("write")) {
+    if (failed && j_.get("apply_failed") == "funeos" && !j_.later("write", "apply_failed"))
+        return kA30StateFuneos;
+    if (failed || journal_broken(j_) || j_.has("write")) {
         std::string u = flow_write(j_, kUserdata);
         return u == "ok erase" || u == "ok mark" ? kM500StatePart : kM500StateWritten;
     }

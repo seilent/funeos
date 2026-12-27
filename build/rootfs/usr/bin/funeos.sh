@@ -119,6 +119,7 @@ holdsaid=
 holdbad=
 hung=0
 tainted_seen=0
+stucksaid=
 kt=0 ktl=0 kto= ktu= ktm= ktp= ktd=0 ktn=-10
 kts=$r/usr/lib/funeos/ktext.sum
 ktc=$r/sys/class/power_supply/usb/online
@@ -965,6 +966,14 @@ dreboot() {
     fi
     if ! reboot_hold_ok "$d/dreboot" && [ ! -e "$t/funeos.poweroff" ]; then
         say "child $child $why, reboot held off (last $hold_last, now ${hold_now:-?})"
+        [ "$stucksaid" != "$child" ] || return 1
+        stucksaid=$child
+        x="turn it off and on again"
+        [ $fam != mt8590 ] || x="hold power for 12 s to restart"
+        h=$hung
+        echo $blv 2> /dev/null > "$bl"
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "not responding" "$x"
+        hung=$h
         return 1
     fi
     x=

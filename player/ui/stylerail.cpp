@@ -438,6 +438,10 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
         if (k != kOne)
             squeeze_ops(f, first, n1, front_, k, 0);
         menu_times(f, first, now);
+    } else if (list_runs()) {
+        side_ops(f, first, move_.to, kScreen, now, live);
+        list_gone(f, first, now);
+        list_count(f, first, now);
     } else if (wipes()) {
         side_ops(f, first, front_, kScreen, now, live);
     } else {
@@ -6659,6 +6663,96 @@ void Style::narrow_rows_ops(Frame& f, uint16_t first, uint16_t layer, int a, int
     }
 }
 
+int Style::list_dy(int side, int row, int64_t now) const
+{
+    const ListPlan& p = li_;
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    auto share = [&](int at) {
+        int ms = ms_of(tok::rail_panelMs);
+        return soft(std::clamp<int64_t>(now - move_.at - at, 0, ms), ms);
+    };
+    if (int j = row - p.b; side == move_.to && j >= 0 && j < p.nb && row >= 0 && p.from[j] >= 0)
+        return fx_round(fx_mul(fx_int(top_of(a, p.from[j]) - top_of(b, row)), kOne - share(p.new_at[j])));
+    if (int i = row - p.a; side == move_.from && i >= 0 && i < p.na && row >= 0 && p.to[i] >= 0)
+        return fx_round(fx_mul(fx_int(top_of(b, p.to[i]) - top_of(a, row)), share(p.old_at[i])));
+    return 0;
+}
+
+int Style::list_lean(int side, int row, int64_t now) const
+{
+    const ListPlan& p = li_;
+    int ms = ms_of(tok::rail_panelMs), rail = px_of(tok::rail_x0), i = row - (side == move_.to ? p.b : p.a);
+    auto share = [&](int at) { return soft(std::clamp<int64_t>(now - move_.at - at, 0, ms), ms); };
+    if (side == move_.to)
+        return i >= 0 && i < p.nb && p.from[i] < 0 ? fx_round(fx_mul(fx_int(rail), kOne - share(p.new_at[i]))) : 0;
+    return i >= 0 && i < p.na && p.to[i] < 0 ? fx_round(fx_mul(fx_int(rail), share(p.old_at[i]))) : 0;
+}
+
+void Style::list_gone(Frame& f, uint16_t first, int64_t now) const
+{
+    const ListPlan& p = li_;
+    int side = move_.from, rail = px_of(tok::rail_x0);
+    const Side& sd = sides_[side];
+    uint16_t layer = (uint16_t)(kStyL0 + side), id = first;
+    const Pl& l = pl_[pl_of(layer)];
+    Rect view{kScreen.x0, list_top(sd), rail, kScreen.y1};
+    Op* g = f.add(OpKind::Group, (uint16_t)(first + kOpRise));
+    if (!g)
+        return;
+    g->clip = view;
+    for (int i = 0; i < p.na; i++) {
+        int row = p.a + i, j = p.to[i] - p.b, lean = list_lean(side, row, now), n0 = f.n;
+        if (lean >= rail || (p.to[i] >= 0 && j >= 0 && j < p.nb))
+            continue;
+        int fy = list_dy(side, row, now), top = top_of(sd, row) + fy, bottom = top_of(sd, row + 1) + fy;
+        if (Rect ca = row_art(sd, row); cover_row(sd, row) && !ca.empty())
+            cell_ops(f, id++, sd.cell[row % kArtSlots], {ca.x0, ca.y0 + fy, ca.x1, ca.y1 + fy}, view, 256);
+        for (int k = 0; k < row_quads(sd, row); k++) {
+            Rect s = row_slot(sd, row, k), clip = Rect{kScreen.x0, top, rail, bottom}.intersect(view);
+            Op* o = s.empty() || clip.empty() ? nullptr : f.add(OpKind::Quad, id++);
+            if (!o)
+                continue;
+            o->layer = layer;
+            o->version = l.ver;
+            o->stand = l.stand();
+            o->src = s;
+            o->xf = Xform::at(fx_int(-s.x0), fx_int(top + line_dy(sd, row, k) - s.y0));
+            o->clip = clip;
+        }
+        lean_ops(f, n0, lean, view);
+    }
+    f.add(OpKind::End, 0);
+}
+
+void Style::list_count(Frame& f, uint16_t first, int64_t now) const
+{
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    std::string word, was, is;
+    int ms = ms_of(tok::rail_answerMs);
+    fx q = soft(std::clamp<int64_t>(now - move_.at, 0, ms), ms);
+    if (q >= kOne || !header(a, word, was) || !header(b, word, is) || was == is || was.empty() || is.empty())
+        return;
+    Rect ca = count_box(a), cb = count_box(b), all = ca.unite(cb);
+    int h = all.y1 - all.y0, up = list_size(b) > list_size(a) ? 1 : -1;
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFly))) {
+        o->src = all;
+        o->rgb = roles_.dark;
+    }
+    auto part = [&](uint16_t id, int side, Rect box, int dy) {
+        Op* o = f.add(OpKind::Quad, (uint16_t)(first + id));
+        if (!o)
+            return;
+        o->layer = (uint16_t)(kStyP0 + side);
+        o->version = pl_[side].ver;
+        o->stand = pl_[side].stand();
+        o->src = box;
+        o->xf = Xform::at(0, fx_int(dy));
+        o->clip = Rect{box.x0, box.y0 + dy, box.x1, box.y1 + dy}.intersect(all);
+    };
+    part(kOpFlyRing, move_.from, ca, -up * fx_round(fx_mul(fx_int(h), q)));
+    part(kOpLabelIn, move_.to, cb, up * fx_round(fx_mul(fx_int(h), kOne - q)));
+}
+
 bool Style::track_squares() const
 {
     const Now &was = slots_[tm_.from].now, &is = slots_[tm_.to].now;
@@ -9752,8 +9846,12 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         text_left_ = text_left_ || is;
         return is;
     };
-    int word = press_word(side, now);
+    int word = press_word(side, now), bent = 0, bent_at = f.n;
+    Rect hinge{kScreen.x0, rows.y0, px_of(tok::rail_x0), rows.y1};
     for (int k = first_r; k < n; k++) {
+        lean_ops(f, bent_at, bent, hinge);
+        bent = list_runs() ? list_lean(side, k, now) : 0;
+        bent_at = f.n;
         int fy = fold_dy(side, k, now), top = top_of(sd, k) + fy, bottom = top_of(sd, k + 1) + fy;
         if (!meets(top, bottom) || (word >= 256 && k == press_.row))
             continue;
@@ -9803,6 +9901,7 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         else
             cell_ops(f, cover, sd.cell[k % kArtSlots], ca, view, 256);
     }
+    lean_ops(f, bent_at, bent, hinge);
     if (apart && f.add(OpKind::Group, (uint16_t)(first + kOpFaceTimes))) {
         uint16_t id = (uint16_t)(first + kOpFaceTimes);
         for (int k = first_r; k < n; k++) {

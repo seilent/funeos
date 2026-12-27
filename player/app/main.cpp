@@ -1428,6 +1428,9 @@ const std::vector<MotionCase>& motion_cases()
         {"rowfoldscroll", 3500, {S::Songs, 0},
          {motion_press(600, {H::Row, 2}, 600), {2000, {}, MotionAct::Drag, Ev::Play, -400}}},
         {"rowfoldlists", 3000, {S::Playlists, 0}, {row1}},
+        {"listdrop", 5000, {S::Playlists, 0}, {}},
+        {"listmade", 5000, {S::Playlists, 0}, {}},
+        {"listplain", 4000, {S::Playlists, 0}, {}},
         vol,
         {"rowfoldpinlate", 9000, {S::Albums, 0}, {row1, motion_press(5260, {H::Verb, 4}, 200)}},
         {"rowfoldoff", 3500, {S::Albums, 0}, {row1, motion_press(2000, {H::Verb, 1}, 0, 100, 200, 12)}},
@@ -6676,7 +6679,10 @@ std::string fonts_dir();
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists)) {
             lists.scanned = true;
             bool many = std::find(f.begin(), f.end(), "moreartist") != f.end() ||
-                        std::find(f.begin(), f.end(), "morepick") != f.end();
+                        std::find(f.begin(), f.end(), "morepick") != f.end() ||
+                        std::find(f.begin(), f.end(), "listdrop") != f.end() ||
+                        std::find(f.begin(), f.end(), "listmade") != f.end() ||
+                        std::find(f.begin(), f.end(), "listplain") != f.end();
             for (int i = 1; many && i <= 12; i++) {
                 std::string list = "Evening " + std::to_string(i);
                 lists.lists.push_back({list, "Playlists/" + list + ".m3u8", 0, {0}, kNone});
@@ -18032,6 +18038,45 @@ std::string fonts_dir();
                                             player.play({last - 6, last - 5, last - 4, last - 3, last - 2}, 0,
                                                         PlayIntent::InOrder);
                                     }});
+                if (name == "listplain") {
+                    acts.push_back({end + 600, [&app](int) {
+                                        std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                        auto next = std::make_shared<PlaylistSet>(ls ? *ls : PlaylistSet{});
+                                        for (Playlist& p : next->lists) {
+                                            p.name = "Other " + p.name;
+                                            p.source = "Playlists/" + p.name + ".m3u8";
+                                        }
+                                        app.set_playlists(std::move(next));
+                                    }});
+                    acts.push_back({end + 2000, [&app](int) { app.set_scan(true, 0, 1, 0); }});
+                    acts.push_back({end + 2400, [&app](int) {
+                                        std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                        if (!ls || ls->lists.size() < 3)
+                                            return;
+                                        auto next = std::make_shared<PlaylistSet>(*ls);
+                                        next->lists.erase(next->lists.begin() + 2);
+                                        app.set_playlists(std::move(next));
+                                    }});
+                }
+                if (name == "listdrop" || name == "listmade")
+                    for (int at : {600, 2600, 2900})
+                        acts.push_back({end + at, [&app, name, at](int) {
+                                            std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                            if (!ls || ls->lists.size() < 5) {
+                                                fprintf(stderr, "funeos: shot style: too few playlists\n");
+                                                return;
+                                            }
+                                            auto next = std::make_shared<PlaylistSet>(*ls);
+                                            if (name == "listdrop") {
+                                                next->lists.erase(next->lists.begin() + (at < 2000 ? 2 : 1));
+                                            } else {
+                                                Playlist made = next->lists[3];
+                                                made.name = "Made at " + std::to_string(at);
+                                                made.source = "Playlists/" + made.name + ".m3u8";
+                                                next->lists.insert(next->lists.begin() + 2, made);
+                                            }
+                                            app.set_playlists(std::move(next));
+                                        }});
                 if (name == "rowfoldlists")
                     acts.push_back({end + 1600, [&app](int) {
                                         std::shared_ptr<const PlaylistSet> ls = app.link_lists();

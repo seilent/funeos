@@ -1081,6 +1081,7 @@ public:
         lib_ = l;
     }
     void set_status(const Status& s) { status_ = s; }
+    void set_scan(bool on) { scan_ = on; }
     void set_home(const Home& h) { home_ = h; }
     void set_now(const Now& n) { now_ = n; }
     void set_after(const Now& n) { after_ = n; }
@@ -1546,7 +1547,7 @@ public:
 #endif
 
 private:
-    enum class Kind : uint8_t { None, Push, Back, In, Out };
+    enum class Kind : uint8_t { None, Push, Back, In, Out, Rows };
     struct WordEnd {
         uint16_t layer = 0;
         Rect src, at;
@@ -1652,6 +1653,15 @@ private:
         bool said = false, narrow = false;
     };
     static constexpr int kRowAway = -1, kRowNone = -2;
+    static constexpr int kListRows = 2 + std::max(rows_fit(tok::rail_statusH, tok::rail_textPitch),
+                                                  rows_fit(tok::rail_statusH, tok::rail_artPitch));
+    static constexpr int kListNear = 8;
+    static_assert(kListRows >= kTextRowsFit + 2 && kListRows >= kArtRowsFit + 2,
+                  "a list's change holds every row shown");
+    struct ListPlan {
+        int a = 0, na = 0, b = 0, nb = 0, end = 0;
+        int to[kListRows], from[kListRows], old_at[kListRows], new_at[kListRows];
+    };
     enum class Look : uint8_t { Cover, Card, Square };
     struct CoverLate {
         int64_t at = -1;
@@ -3401,6 +3411,16 @@ private:
     void track_ops(Frame& f, uint16_t first, int64_t now) const;
     void track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) const;
     void track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view, int64_t now) const;
+    bool list_turns(const Side& sd) const;
+    void list_ask(int64_t now);
+    void list_cancel();
+    bool list_plan();
+    uint64_t list_sign(const Side& sd, int row) const;
+    int list_dy(int side, int row, int64_t now) const;
+    int list_lean(int side, int row, int64_t now) const;
+    void list_gone(Frame& f, uint16_t first, int64_t now) const;
+    void list_count(Frame& f, uint16_t first, int64_t now) const;
+    bool list_runs() const { return move_.kind == Kind::Rows && running(); }
     bool track_squares() const;
     Look cover_look() const;
     void cover_late(int64_t now);
@@ -3562,6 +3582,8 @@ private:
     RowsMove rv_;
     RowsPlan rp_;
     CoverLate cl_;
+    ListPlan li_;
+    bool scan_ = false;
     uint32_t row_hand_ = kNone;
     RailDrag rd_;
     SeekRun sk_;
@@ -3731,6 +3753,7 @@ struct NoStyle {
     uint32_t ground() const;
     void set_lib(const Lib& l);
     void set_status(const Status& s);
+    void set_scan(bool on);
     void set_home(const Home& h);
     void set_now(const Now& n);
     void set_after(const Now& n);

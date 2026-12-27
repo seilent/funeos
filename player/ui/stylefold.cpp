@@ -307,6 +307,8 @@ int Style::fold_lift(int64_t now) const
 
 int Style::fold_dy(int side, int row, int64_t now) const
 {
+    if (list_runs())
+        return list_dy(side, row, now);
     int d = face_pull(sides_[side]);
     if (!fold_side(side))
         return -d;

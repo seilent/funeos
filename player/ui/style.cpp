@@ -49,7 +49,7 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
                                    PageId::Eq, PageId::Rescan};
-constexpr const char* kKindName[] = {"none", "push", "back", "in", "out"};
+constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
 constexpr int kCellRoom = 208 * 624;
 constexpr int kRowsWaitMs = 80, kRowsStandMs = 400;
@@ -623,19 +623,31 @@ void Style::prepare(int64_t now)
         track_land(now);
         seq_++;
     }
-    bool lib_waits = ((wipes() && running()) || (pr_.ask && !quest_wants())) && !same_lib(found_, lib_);
+    if (!same_lib(found_, lib_) && fold_.on && drawn_ && !busy())
+        fold_close(now);
+    bool lib_waits = ((wipes() && running()) || list_runs() || fold_closing() || (pr_.ask && !quest_wants())) &&
+                     !same_lib(found_, lib_);
+    if (lib_waits && list_runs())
+        rush(now);
     if (!lib_waits && !same_lib(found_, lib_)) {
+        list_cancel();
         if (move_.kind != Kind::In)
             land(now);
         cover(front_);
         found_ = lib_;
         refind(now);
+        list_ask(now);
     }
     int ks = busy() ? move_.to : front_;
     const Side& f = sides_[front_];
     bool keep = !f.waits && f.screen == (int)dest().screen && f.key == dest().key;
     pos64 place = f.scroll;
     bool listed = !lib_waits && key(ks, dest());
+    if (listed && move_.kind == Kind::Rows && move_.at < 0 && !list_plan()) {
+        list_cancel();
+        ks = front_;
+        listed = key(ks, dest());
+    }
     if (listed && ks == front_ && !busy())
         scroll_to_front(keep && f.scroll == place);
     if (listed && ks == front_ && side_warm(now))
@@ -4452,7 +4464,7 @@ int Style::length(Kind k) const
         return ms_of(tok::rail_answerMs) + bands_ms();
     if (k == Kind::Out)
         return ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs) + ms_of(tok::rail_answerMs);
-    return ms_of(tok::rail_pageMs);
+    return k == Kind::Rows ? li_.end : ms_of(tok::rail_pageMs);
 }
 
 int Style::come_lat(int64_t now) const
@@ -4599,7 +4611,7 @@ std::string Style::state_line(int64_t now) const
                                               "np",       "shared",     "artistalbums", "genrealbums", "playlist",
                                               "view"};
     static_assert(std::size(kScreenName) == (size_t)Screen::View + 1, "every screen has a name");
-    static_assert(std::size(kKindName) == (size_t)Kind::Out + 1, "every move kind has a name");
+    static_assert(std::size(kKindName) == (size_t)Kind::Rows + 1, "every move kind has a name");
     std::string s = "style";
     for (size_t i = 0; i < stack_.size(); i++)
         s += (i ? "," : " ") + std::string(kScreenName[(int)stack_[i].screen]);
@@ -8120,6 +8132,111 @@ void Style::rows_plan(const Now& a, const Now& b, int n)
         if (p.from[k] == kRowAway)
             p.end = std::max(p.end, p.new_at[k] + slide);
     }
+}
+
+bool Style::list_turns(const Side& sd) const
+{
+    return (art_list(sd) || text_list(sd)) && !set_page(sd) && !sign_page(sd) && !face_side(sd) && !dev_page(sd) &&
+           !rx_side(sd) && !fed(sd) && sd.screen != (int)Screen::View && sd.screen != (int)Screen::Music;
+}
+
+void Style::list_ask(int64_t now)
+{
+    const Side& sd = sides_[front_];
+    if (!drawn_ || scan_ || busy() || pr_.on || pr_.arm || menu_up(now) || viewing() || down_ || scroll_.moving() ||
+        sd.waits || !list_turns(sd) || sd.screen != (int)dest().screen || sd.key != dest().key || !list_size(sd))
+        return;
+    if (narrow_ >= 0)
+        narrow_drop();
+    hold_clear();
+    move_ = PageMove{};
+    move_.kind = Kind::Rows;
+    move_.asked = now;
+    move_.from = front_;
+    move_.to = 1 - front_;
+    sides_[move_.to] = Side{};
+    bar_t_ = rest_at_ >= 0 ? now - rest_at_ : -1;
+    rest_at_ = -1;
+}
+
+void Style::list_cancel()
+{
+    if (move_.kind != Kind::Rows || move_.at >= 0)
+        return;
+    sides_[move_.to] = Side{};
+    move_ = PageMove{};
+}
+
+uint64_t Style::list_sign(const Side& sd, int row) const
+{
+    Item it;
+    if (row < 0 || !list_item(sd, row, it))
+        return 0;
+    bool own = it.track != kNone || (it.album != kNone && it.artist == kNone && !queue_list(sd));
+    std::string s = (it.head ? "h" : it.track != kNone ? "t" : "r") + it.title;
+    return hash64(own && sd.screen != (int)Screen::Playlists ? s + '\n' + it.sub : s);
+}
+
+bool Style::list_plan()
+{
+    constexpr int kAll = kListRows + 2 * kListNear, kUp = 80, kStep = 40, kIn = 160, kMost = 8;
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    ListPlan& p = li_ = ListPlan{};
+    p.a = first_row(a);
+    p.b = first_row(b);
+    p.na = std::clamp(rows_shown(a) - p.a, 0, kListRows);
+    p.nb = std::clamp(rows_shown(b) - p.b, 0, kListRows);
+    if (!list_size(a) || !list_size(b) || !p.na || !p.nb)
+        return false;
+    uint64_t sa[kAll], sb[kAll];
+    for (int i = 0; i < kAll; i++) {
+        sa[i] = i < p.na + 2 * kListNear ? list_sign(a, p.a + i - kListNear) : 0;
+        sb[i] = i < p.nb + 2 * kListNear ? list_sign(b, p.b + i - kListNear) : 0;
+    }
+    auto near = [](const uint64_t* all, int at, uint64_t is) {
+        int best = -1;
+        for (int i = 0; is && i < kAll; i++)
+            if (all[i] == is && (best < 0 || std::abs(i - at) < std::abs(best - at)))
+                best = i;
+        return best;
+    };
+    int gone = -1, sum = 0, slid = 0, left = 0, came = 0;
+    bool moves = false, stays = false;
+    for (int i = 0; i < p.na; i++) {
+        int j = near(sb, i + kListNear, sa[i + kListNear]);
+        p.to[i] = j < 0 ? -1 : p.b + j - kListNear;
+        int by = j < 0 ? 0 : top_of(b, p.to[i]) - top_of(a, p.a + i);
+        sum += by > 0 ? 1 : by < 0 ? -1 : 0;
+        slid += by != 0;
+        moves = moves || by || j < 0;
+        stays = stays || (j >= 0 && p.to[i] >= p.b && p.to[i] < p.b + p.nb);
+        gone = gone < 0 && j < 0 ? i : gone;
+    }
+    for (int j = 0; j < p.nb; j++) {
+        int i = near(sa, j + kListNear, sb[j + kListNear]);
+        p.from[j] = i < 0 ? -1 : p.a + i - kListNear;
+        moves = moves || i < 0;
+    }
+    if (!moves || !stays)
+        return false;
+    bool adds = sum > 0;
+    int slide = ms_of(tok::rail_panelMs);
+    auto starts = [&](int i) {
+        int order = adds ? p.na - 1 - i : i - gone - 1;
+        return order < 0 ? 0 : (adds ? 0 : kUp) + kStep * std::min(order, kMost);
+    };
+    for (int i = 0; i < p.na; i++) {
+        p.old_at[i] = p.to[i] < 0 ? kStep * std::min(left++, kMost) : starts(i);
+        p.end = std::max(p.end, p.old_at[i] + slide);
+    }
+    int in = adds ? kIn : slid ? kUp + 2 * kStep : kIn + kUp;
+    for (int j = 0; j < p.nb; j++) {
+        p.new_at[j] = p.from[j] < 0 ? in + kStep * std::min(came++, kMost) : starts(p.from[j] - p.a);
+        p.end = std::max(p.end, p.new_at[j] + slide);
+    }
+    log_info("funeos: style move list %d of %d rows to %d of %d, gone %d came %d slid %d\n", p.na, list_size(a), p.nb,
+             list_size(b), left, came, slid);
+    return true;
 }
 
 void Style::rows_hurry(int64_t now)

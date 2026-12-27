@@ -25123,6 +25123,7 @@ void App::style_feed(int64_t now)
                 to = from;
         };
         std::shared_ptr<const Snapshot> snap = hub_.library();
+        style_.set_scan(hub_.scanning());
         style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
         style_books_feed(snap);
         style::Status& st = style_status_;

@@ -1090,6 +1090,9 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldmove=style:albums:1000:0:moves:rowfoldmove:still:accentoff:$hold_scheme
     rowfoldscroll=style:songs:1000:0:moves:rowfoldscroll:still:accentoff:$hold_scheme
     rowfoldlists=style:playlists:1000:0:moves:rowfoldlists:still:accentoff:$hold_scheme
+    listdrop=style:playlists:1000:0:moves:listdrop:still:accentoff:$hold_scheme
+    listmade=style:playlists:1000:0:moves:listmade:still:accentoff:$hold_scheme
+    listplain=style:playlists:1000:0:moves:listplain:still:accentoff:$hold_scheme
     rowfoldpinlate=style:albums:1000:0:moves:rowfoldpinlate:still:accentoff:$hold_scheme
     rowfoldoff=style:albums:1000:0:moves:rowfoldoff:still:accentoff:$hold_scheme
     rowfoldplaykey=style:albums:1000:1:play:moves:rowfoldplaykey:still:accentoff:$hold_scheme

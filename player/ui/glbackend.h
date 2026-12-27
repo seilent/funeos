@@ -822,6 +822,7 @@ public:
     void cells_spent(int64_t bytes) { spend(bytes, Spend::Ahead); }
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
     static constexpr bool draws_saver() { return !board::kGlReadOut; }
+    static constexpr bool cpu_frames() { return cpu_saver() || !board::kMvGpu || kGlPartLayer; }
     static constexpr bool cpu_saver()
     {
 #ifdef FD_ALSA

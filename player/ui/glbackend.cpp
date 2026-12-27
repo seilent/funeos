@@ -5400,7 +5400,7 @@ const char* GlBackend::left_why(const Frame& f, GlLowered lw)
     if (lw == GlLowered::Hold)
         return left_late_ || left_of(f.label, f.ops[at]) ? "late" : nullptr;
     if (lw != GlLowered::Missing)
-        return nullptr;
+        return !cpu_frames() && (lw == GlLowered::Paint || lw == GlLowered::Flatten) ? "no form" : nullptr;
     if (miss_.why == 1 || miss_.why == 2 || miss_.why == 6)
         return kGpuFailName[miss_.why == 1 ? kFailPart : miss_.why == 2 ? kFailRects : kFailFold];
     Op q = f.ops[at];
@@ -5409,7 +5409,12 @@ const char* GlBackend::left_why(const Frame& f, GlLowered lw)
         return kGpuFailName[kFailRefused];
     const GpuLayer* l = twins_->twin(miss_.layer);
     bool short_of = l && !l->over && (!l->painted || l->rows < l->t.h);
-    return chain_key(q) > 0 && !short_of ? kGpuFailName[kFailKey] : nullptr;
+    const bool key = chain_key(q) > 0;
+    if (key && !short_of)
+        return kGpuFailName[kFailKey];
+    if (cpu_frames())
+        return nullptr;
+    return !key ? "no form" : left_late_ ? "late" : nullptr;
 }
 
 void GlBackend::left_note(const Frame& f, int at, const char* why)
@@ -6223,6 +6228,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 refuse(kGpuFailName[r]);
                 return stall();
             }
+            if (!cpu_frames())
+                return stall();
         }
     }
     if (run.path == GpuPath::None) {
@@ -6480,7 +6487,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             return Shown::Held;
         }
         GpuWhy w = p.gpu_why();
-        if (r == GpuPost::Unready || (r == GpuPost::Mixed && w != GpuWhy::AfterPresent))
+        if (r == GpuPost::Unready || (r == GpuPost::Mixed && (w != GpuWhy::AfterPresent || !cpu_frames())))
             return stall();
         if (r == GpuPost::Gone && w == GpuWhy::Down)
             return held();
@@ -6559,7 +6566,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         hold_n_ = 0;
         hold_skips_ = table_.skips();
     }
-    if (p_ == &p && !(o.probe && probe_none(f, p, o.probe))) {
+    if (p_ == &p && !(cpu_frames() && o.probe && probe_none(f, p, o.probe))) {
         in_run_ = true;
         snap_only_ = o.snap_only;
         snap_missed_ = snap_bar_ = false;
@@ -6573,6 +6580,9 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         fprintf(stderr, "funeos: gl %s held: a frame cut for the page snapshot is not run, the next draws uncut\n",
                 f.label);
         snap_bar_ = true;
+        due_ = true;
+        s = Shown::Held;
+    } else if (!cpu_frames() && p_) {
         due_ = true;
         s = Shown::Held;
     } else if (p_) {

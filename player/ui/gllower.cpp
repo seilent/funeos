@@ -1038,6 +1038,8 @@ struct Lower {
                                          extent(*flat, o, gm, dx, dy)),
                                      0))
                         continue;
+                if (o.a <= 0)
+                    continue;
                 r = GlLowered::Paint;
                 miss.paint = i;
                 return;

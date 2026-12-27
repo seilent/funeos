@@ -1,6 +1,8 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 #include "canvas.h"
@@ -32,9 +34,12 @@ template <> class PresenterT<X888, Rows> {
 public:
     using S = SurfaceT<X888, Rows>;
 
-    void open(PresentMode mode)
+    void open(PresentMode mode, bool cpu = true)
     {
         mode_ = mode;
+        cpu_ = cpu;
+        if (!cpu)
+            return;
         if (mode_ != PresentMode::Direct) {
             back_buf_.assign((size_t)kPortraitW * kPortraitH, 0);
             back_ = {back_buf_.data(), kPortraitW};
@@ -43,12 +48,21 @@ public:
         fb_ = {mem_fb_.data(), kPortraitW};
     }
     PresentMode mode() const { return mode_; }
+    bool cpu() const { return cpu_; }
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
     int period_ms() const { return 16; }
     void set_show_lead(int ms) { show_lead_ms_ = ms; }
 
-    S draw_target() const { return mode_ == PresentMode::Direct ? fb_ : back_; }
-    S warp_target() const { return mode_ == PresentMode::Copy ? back_ : fb_; }
+    S draw_target() const
+    {
+        need();
+        return mode_ == PresentMode::Direct ? fb_ : back_;
+    }
+    S warp_target() const
+    {
+        need();
+        return mode_ == PresentMode::Copy ? back_ : fb_;
+    }
     S screen() const { return mode_ == PresentMode::Warp && !warped_ ? back_ : fb_; }
     S last() const { return {}; }
     uint32_t frame_presents() const { return frame_presents_; }
@@ -61,6 +75,7 @@ public:
 
     void present(Rect dirty)
     {
+        need();
         presents_++;
         if (covers(dirty))
             fulls_++;
@@ -76,6 +91,7 @@ public:
     }
     void present_warp()
     {
+        need();
         presents_++;
         fulls_++;
         if (mode_ == PresentMode::Copy)
@@ -89,6 +105,13 @@ public:
     }
 
 private:
+    void need() const
+    {
+        if (cpu_)
+            return;
+        fprintf(stderr, "funeos: a frame drawn by the cpu, and the player has the gpu alone\n");
+        abort();
+    }
     static bool covers(Rect r) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= kPortraitW && r.y1 >= kPortraitH; }
     void copy_rows(Rect p)
     {
@@ -106,7 +129,7 @@ private:
     uint32_t frame_presents_ = 0;
     uint32_t fulls_ = 0;
     int show_lead_ms_ = 0;
-    bool warped_ = false;
+    bool warped_ = false, cpu_ = true;
     S back_;
     S fb_;
 };

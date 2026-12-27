@@ -559,7 +559,7 @@ public:
 
     ~DrmPresenter();
 
-    bool open(const std::string& spec, bool screen);
+    bool open(const std::string& spec, bool screen, bool cpu = true);
     bool open_drm(const std::string& spec, int fd, DrmIoctl io, DrmMap map);
     void record(std::vector<PresentCall>* v) { rec_ = v; }
     void set_touch_mark(const std::string& path) { touch_mark_ = path; }
@@ -750,7 +750,7 @@ private:
     std::vector<PresentCall>* rec_ = nullptr;
     PresenterT<X888, Rows> mem_;
     bool kick_ = false;
-    bool on_ = false;
+    bool on_ = false, cpu_ = true;
     bool own_drm_ = false;
     bool master_ = false;
     int dfd_ = -1;

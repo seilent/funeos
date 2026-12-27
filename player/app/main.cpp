@@ -21722,7 +21722,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 
     bool pace = board::kFbTe && !one_page && !FD_DEV_FLAG(paths().dev, "nopace");
-    if (!early && !p.open(present_spec(pace ? "warp+te" : "warp+kick"), fb_screen()))
+    auto open_screen = [&](auto& q) {
+        std::string spec = present_spec(pace ? "warp+te" : "warp+kick");
+        if constexpr (Backend::cpu_frames())
+            return q.open(spec, fb_screen());
+        else
+            return q.open(spec, fb_screen(), false);
+    };
+    if (!early && !open_screen(p))
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     bool up_probe = false;

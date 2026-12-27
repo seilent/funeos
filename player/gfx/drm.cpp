@@ -97,8 +97,9 @@ void vblank_off()
 
 }
 
-bool DrmPresenter::open(const std::string& spec, bool screen)
+bool DrmPresenter::open(const std::string& spec, bool screen, bool cpu)
 {
+    cpu_ = cpu || !screen;
     if (!screen) {
         PresentMode mode;
         bool kick;
@@ -139,7 +140,7 @@ bool DrmPresenter::drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmM
         drm_close();
         return false;
     }
-    mem_.open(mode);
+    mem_.open(mode, cpu_);
     if (!drm_setup() || !drm_start()) {
         drm_close();
         return false;
@@ -172,8 +173,8 @@ bool DrmPresenter::drm_setup()
         fprintf(stderr, "funeos: drm connector %u has no DPMS property\n", conn_);
         return false;
     }
-    for (GpuBuf& b : buf_)
-        if (!dumb_.make(b, board::kOutputW, board::kOutputH, GpuUse::Screen))
+    for (int i = 0; i < (cpu_ ? 2 : 1); i++)
+        if (!dumb_.make(buf_[i], board::kOutputW, board::kOutputH, GpuUse::Screen))
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
@@ -930,6 +931,8 @@ DrmPresenter::S DrmPresenter::screen() const
 #ifdef FD_GL
     if (front_ >= 2 && tgt_[front_ - 2].px)
         return S{tgt_[front_ - 2].px, (int)(tgt_[front_ - 2].pitch / 4)};
+    if (!mem_.cpu())
+        return S{buf_[0].px, (int)(buf_[0].pitch / 4)};
 #endif
     return mem_.screen();
 }

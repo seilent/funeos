@@ -211,6 +211,7 @@ public:
     static constexpr bool lends_words() { return false; }
     static constexpr bool draws_saver() { return false; }
     static constexpr bool cpu_saver() { return true; }
+    static constexpr bool cpu_frames() { return true; }
     static constexpr uint32_t directs() { return 0; }
     static constexpr void ahead_put(const FrameSources&, uint16_t, int64_t&, int64_t) {}
     static constexpr bool page_take(const Frame&, const FrameSources&, uint32_t) { return false; }

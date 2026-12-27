@@ -16104,7 +16104,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
     if (mini_) {
         f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
-    } else if (saver_behind() && wake_.t0 >= 0) {
+    } else if (saver_behind() && wake_.t0 >= 0 && (Backend::cpu_frames() || sv_gpu())) {
         f.reset(wake_under(now), "vol-wake", (int)phase_, (int)over_,
                 kFrameFull | (board::kGround5 ? kFrameFive : 0));
         f.damage = kScreen;
@@ -16113,7 +16113,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         f.reset(bg, "vol-page", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
-    } else if (mv_behind()) {
+    } else if (mv_behind() && (Backend::cpu_frames() || mv_gpu())) {
         int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
         f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
@@ -18114,6 +18114,8 @@ bool App::draw_wake(int64_t now, Presenter& p)
 {
     if (!wake_prep(now))
         return false;
+    if (!Backend::cpu_frames() && !sv_gpu())
+        return true;
     Frame& f = saver_fr_;
     f.reset(wake_under(now), "wake", (int)phase_, (int)over_, kFrameFull | (board::kGround5 ? kFrameFive : 0));
     f.damage = kScreen;
@@ -19609,7 +19611,7 @@ bool App::mv_waits(int64_t now)
 
 void App::draw_mv(int64_t now, Presenter& p)
 {
-    if (mv_waits(now))
+    if (mv_waits(now) || (!Backend::cpu_frames() && !mv_gpu()))
         return;
     saver_.step(now);
     int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
@@ -67191,7 +67193,7 @@ void App::frame_at(int64_t now, Presenter& p)
         nav_gone();
     toast_drawn_ = false;
     if (page && toast_.visible(now)) {
-        if (!toast_tailed_) {
+        if (!toast_tailed_ && !d.empty()) {
             Canvas c(p.draw_target());
             c.set_clip(d);
             if (!d.intersect(toast_.rect()).empty())
@@ -78239,7 +78241,7 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
         if (strip_tailed_)
             return d;
         bool shown = strip_.visible(now);
-        if (shown) {
+        if (shown && !d.empty()) {
             Canvas c(p.draw_target());
             c.set_clip(d);
             draw_strip(c, now);
@@ -78261,6 +78263,8 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
         page_full_ = page_full_ || (!framed && nav_due(now));
         return d;
     }
+    if (!Backend::cpu_frames() && d.empty())
+        return d;
     NavBar::Look l = nav_glyphs(now, 0);
     Rect band = NavBar::band();
     nav_shown_ = true;

@@ -482,6 +482,15 @@ struct DecodeAsk {
     bool urgent = false, unindexed = false, failed = false;
 };
 
+struct MvMap {
+    std::vector<uint32_t> edge, aim;
+    void clear()
+    {
+        edge.clear();
+        aim.clear();
+    }
+};
+
 struct DecodeDone {
     DecodeFor kind = DecodeFor::Saver;
     uint64_t id = 0;
@@ -490,7 +499,7 @@ struct DecodeDone {
     int64_t mtime = 0, size = 0;
     std::string why;
     std::shared_ptr<const Image> img;
-    std::vector<uint32_t> map;
+    MvMap map;
     size_t arena_peak = 0;
     long need = 0;
 };

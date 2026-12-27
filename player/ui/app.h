@@ -7129,7 +7129,7 @@ private:
     Wake wake_;
     bool wake_ground_ = false, wake_mv_ = false;
     std::shared_ptr<const Image> mv_img_;
-    std::vector<uint32_t> mv_map_;
+    MvMap mv_map_;
     uint64_t mv_img_key_ = 0, mv_asked_ = 0, mv_rushed_ = 0, mv_fail_ = 0, mv_held_ = 0, mv_gen_ = 0;
     bool mv_img_set_ = false, mv_stored_ = false;
     int64_t mv_held_until_ = -1, mv_held_ms_ = kAheadReadMs, mv_ask_ns_ = 0;

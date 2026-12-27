@@ -459,7 +459,8 @@ public:
     static void mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Words& w,
                           const std::vector<int32_t>& wide64, const std::vector<int>& pitch);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
-    static MvWalk mv_walk(const std::vector<uint32_t>& map, fx cg);
+    static std::array<std::pair<int, int>, 2> mv_area(const std::vector<uint32_t>& map, int peak);
+    static MvWalk mv_walk(const MvMap& map, fx cg);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
     static void mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint32_t>& bytes, bool dense,
                            std::vector<int64_t>& at, int64_t median = 0);
@@ -467,7 +468,7 @@ public:
     void set_mv_style(MvStyle s) { mv_style_ = s; }
     MvStyle mv_style() const { return mv_style_; }
     bool mv() const { return mv_on_; }
-    void mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::vector<uint32_t>& map, int64_t now);
+    void mv_ground(std::shared_ptr<const Image> g, uint64_t key, const MvMap& map, int64_t now);
     const Image* mv_ground_image() const { return mv_g_.get(); }
     std::weak_ptr<const Image> mv_ground_ref() const { return mv_g_; }
     uint64_t mv_ground_key() const { return mv_key_; }
@@ -2063,7 +2064,7 @@ private:
     bool full_ = true, ilude_ = false, ilude_scene_ = false;
     bool mv_on_ = false, mv_want_ = false, mv_laid_ = false, mv_fresh_ = false;
     std::shared_ptr<const Image> mv_g_;
-    std::vector<uint32_t> mv_map_;
+    MvMap mv_map_;
     uint64_t mv_key_ = 0;
     uint32_t mv_gen_ = 0, mv_slot_gen_ = 0, mv_drew_gen_ = 0;
     mutable uint32_t mv_drop_ = 0, mv_fx_drop_ = 0;

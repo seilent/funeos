@@ -35,6 +35,7 @@
 #include "../sys/fwid.h"
 #include "../sys/initupt.h"
 #include "../sys/update.h"
+#include "../ui/luma.h"
 #include "arttake.h"
 #include "bootlogo.h"
 #include "cards.h"
@@ -1229,9 +1230,62 @@ constexpr int accum_side(size_t bytes)
 constexpr size_t kMvAdam7Room = 8 * (size_t)kArtMaxWidth + 51 * (size_t)kPortraitH + (256u << 10);
 constexpr int kMvAdam7 = std::min(board::kMvGroundMax, accum_side(kArtArena - kMvAdam7Room));
 
+constexpr double kMvPlain = 2.3;
+
+std::vector<uint32_t> mv_aims(const std::vector<uint32_t>& tint)
+{
+    constexpr int n = kMvGrid, all = n * n;
+    std::vector<MvLabC> lab((size_t)all);
+    std::vector<int> rim;
+    for (int k = 0; k < all; k++) {
+        const uint32_t* t = &tint[(size_t)k * 4];
+        double c = std::max(1u, t[3]);
+        lab[(size_t)k] = mv_to_lab(srgb_lin(t[0] / c), srgb_lin(t[1] / c), srgb_lin(t[2] / c));
+        if (k < n || k >= all - n || k % n == 0 || k % n == n - 1)
+            rim.push_back(k);
+    }
+    auto apart = [](const MvLabC& a, const MvLabC& b) {
+        return std::sqrt((a.L - b.L) * (a.L - b.L) + (a.a - b.a) * (a.a - b.a) + (a.b - b.b) * (a.b - b.b));
+    };
+    std::vector<double> v(rim.size());
+    auto rank = [&](size_t at, auto&& of) {
+        std::transform(rim.begin(), rim.end(), v.begin(), [&](int k) { return of(lab[(size_t)k]); });
+        std::nth_element(v.begin(), v.begin() + (ptrdiff_t)at, v.end());
+        return v[at];
+    };
+    const size_t half = v.size() / 2;
+    const MvLabC mid{rank(half, [](const MvLabC& c) { return c.L; }), rank(half, [](const MvLabC& c) { return c.a; }),
+                     rank(half, [](const MvLabC& c) { return c.b; })};
+    if (rank(v.size() * 9 / 10, [&](const MvLabC& c) { return apart(c, mid); }) < kMvPlain)
+        return {};
+    std::vector<double> way((size_t)all, 1e9);
+    for (int k = 0; k < all; k++)
+        if (std::min({k % n, k / n, n - 1 - k % n, n - 1 - k / n}) < 2)
+            way[(size_t)k] = 0;
+    for (bool more = true; more;) {
+        more = false;
+        for (int s = 0; s < 2 * all; s++) {
+            int k = s < all ? s : 2 * all - 1 - s, x = k % n;
+            for (int u : {x > 0 ? k - 1 : -1, x < n - 1 ? k + 1 : -1, k - n, k + n}) {
+                if (u < 0 || u >= all)
+                    continue;
+                double w = way[(size_t)u] + apart(lab[(size_t)u], lab[(size_t)k]);
+                if (w < way[(size_t)k] - 1e-9) {
+                    way[(size_t)k] = w;
+                    more = true;
+                }
+            }
+        }
+    }
+    std::vector<uint32_t> out((size_t)all);
+    std::transform(way.begin(), way.end(), out.begin(), [](double w) { return (uint32_t)std::lround(w * 256); });
+    return out;
+}
+
 struct MvSink {
     Image* img = nullptr;
     std::vector<uint32_t>* map = nullptr;
+    std::vector<uint32_t> tint;
     std::vector<int> luma;
     int side = 0, ask_vw = 0, ask_vh = 0, src_w = 0, src_h = 0, vx = 0, vy = 0, vw = 1, vh = 1, rows = 0;
     Arena* arena = nullptr;
@@ -1278,6 +1332,11 @@ struct MvSink {
                 size_t i = row + (size_t)((x - s.vx) * kMvGrid / s.vw);
                 (*s.map)[i] += (uint32_t)((x > 0 ? std::abs(l - s.luma[(size_t)x - 1]) : 0) +
                                           (y > 0 ? std::abs(l - s.luma[(size_t)x]) : 0));
+                uint32_t* t = &s.tint[i * 4];
+                t[0] += c[0];
+                t[1] += c[1];
+                t[2] += c[2];
+                t[3]++;
             }
             s.luma[(size_t)x] = l;
         }
@@ -9219,6 +9278,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
                 len = fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0;
             }
             std::fill(map.begin(), map.end(), 0);
+            sink.tint.assign(map.size() * 4, 0);
             std::string why;
             mv_lift(&lift);
             int64_t p0 = t0 ? mono_ns() : 0;
@@ -9239,7 +9299,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             d.room = d.status == ArtStatus::Held;
             if (d.ok) {
                 d.img = std::move(img);
-                d.map = std::move(map);
+                d.map = {std::move(map), mv_aims(sink.tint)};
             }
             if (d.ok || d.held || d.room)
                 break;

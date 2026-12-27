@@ -1388,23 +1388,9 @@ double mv_gam(double l)
     return 255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - 0.055);
 }
 
-struct MvLabC {
-    double L = 0, a = 0, b = 0;
-};
-
-double mv_lab_f(double t) { return t > 216.0 / 24389 ? std::cbrt(t) : (24389.0 / 27 * t + 16) / 116; }
-
 double mv_lab_r(double f) { return f * f * f > 216.0 / 24389 ? f * f * f : (116 * f - 16) * 27 / 24389; }
 
 double mv_num(int32_t v) { return v / 65536.0; }
-
-MvLabC mv_to_lab(double r, double g, double b)
-{
-    double x = 0.4124564 * r + 0.3575761 * g + 0.1804375 * b, y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b,
-           z = 0.0193339 * r + 0.1191920 * g + 0.9503041 * b;
-    double fx = mv_lab_f(x / 0.95047), fy = mv_lab_f(y), fz = mv_lab_f(z / 1.08883);
-    return {116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)};
-}
 
 MvLabC mv_lab_of(uint32_t c) { return mv_to_lab(srgb_lin(c >> 16 & 255), srgb_lin(c >> 8 & 255), srgb_lin(c & 255)); }
 
@@ -13391,7 +13377,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             }
             double len = (double)std::max<int64_t>(1, t.end - t.at);
             auto fits = [&](double x, double y) {
-                return x != t.sx && !(again && x == a->tx && y == a->ty) &&
+                return std::abs(x - t.sx) * kMvGrid > g && !(again && x == a->tx && y == a->ty) &&
                        mv_face_frames(std::abs(x - t.sx), std::abs(y - t.sy), t.sr, reach_at(x, y), len);
             };
             if (!fits(t.tx, t.ty)) {
@@ -14257,7 +14243,7 @@ Saver::MvPose Saver::mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, 
             return at(std::clamp(s.sy + high / u, s.sy + k - h, s.sy - k + h), h);
         };
         if (s.drift || !mv_face_frames(gap, down, s.sr, s.tr, d)) {
-            double x = at(s.sx, hw), y = rise(z), crawl = std::min(pace, slow / z);
+            double x = at(s.sx, hw), y = rise(z), crawl = slow / z;
             int way = x <= hw + 0.5 ? 1 : x >= g - hw - 0.5 ? -1 : s.dir, fall = s.sy * 2 < g ? 1 : -1;
             double room = std::max(0.0, std::min(hw - keep - way * (x - s.sx),
                                                  hw * 2 >= g ? 0.0 : way > 0 ? g - hw - x : x - hw)),
@@ -15955,7 +15941,7 @@ void Saver::mv_halves(const std::shared_ptr<const Image>& soon)
         mv_half_of(soon);
 }
 
-void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::vector<uint32_t>& map, int64_t now)
+void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const MvMap& map, int64_t now)
 {
     if (mv_laid_ && key == mv_key_ && g == mv_g_) {
         mv_await_ = mv_await_ && mv_dip_at_ >= 0;
@@ -20388,7 +20374,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     s.widen = kind == MvKind::Small && s.grow > 0 && !still;
     const MvSlot* mate = prior && !prior->ink.empty() ? prior : nullptr;
     MvPose here = mv_pose(*mv_plan_, mv_takes(mv_plan_), l.ms);
-    std::vector<uint32_t> view = mv_view(mv_map_, here);
+    std::vector<uint32_t> view = mv_view(mv_map_.edge, here);
     std::vector<int> subj;
     for (const Rect& o : cells)
         if (std::find(subj.begin(), subj.end(), o.x0 / bw) == subj.end())
@@ -23734,16 +23720,65 @@ std::vector<uint32_t> Saver::mv_view(const std::vector<uint32_t>& map, const MvP
     return out;
 }
 
-Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map, fx cg)
+std::array<std::pair<int, int>, 2> Saver::mv_area(const std::vector<uint32_t>& map, int peak)
+{
+    const int n = kMvGrid, m = n / 2, g = mv_h(), c = peak / m * 2 * n + peak % m * 2;
+    int top = c;
+    for (int k : {c + 1, c + n, c + n + 1})
+        top = map[(size_t)k] > map[(size_t)top] ? k : top;
+    std::vector<uint8_t> in(map.size());
+    const uint32_t least = std::max(1u, map[(size_t)top] / 2);
+    std::vector<int> area{top};
+    in[(size_t)top] = 1;
+    for (size_t i = 0; i < area.size(); i++) {
+        int k = area[i], x = k % n;
+        for (int u : {x > 0 ? k - 1 : -1, x < n - 1 ? k + 1 : -1, k - n, k + n})
+            if (u >= 0 && u < n * n && !in[(size_t)u] && map[(size_t)u] >= least) {
+                in[(size_t)u] = 1;
+                area.push_back(u);
+            }
+    }
+    auto mean = [&](double below) {
+        double sum = 0, x = 0, y = 0;
+        for (int k : area)
+            if (k / n <= below && std::abs(k % n - top % n) <= 2) {
+                double v = map[(size_t)k];
+                sum += v;
+                x += v * (k % n);
+                y += v * (k / n);
+            }
+        return std::pair<double, double>{x / sum, y / sum};
+    };
+    const std::pair<double, double> all = mean(n), upper = mean(all.second);
+    std::pair<double, double> next = all;
+    if (std::hypot(all.first - upper.first, all.second - upper.second) < 2) {
+        double far = -1;
+        for (int k : area)
+            if (double d = std::hypot(k % n - upper.first, k / n - upper.second); d > far) {
+                far = d;
+                next = {(all.first + k % n) / 2, (all.second + k / n) / 2};
+            }
+    }
+    auto at = [&](const std::pair<double, double>& p) {
+        return std::pair<int, int>{(int)((p.first + 0.5) * g / n), (int)((p.second + 0.5) * g / n)};
+    };
+    return {at(upper), at(next)};
+}
+
+Saver::MvWalk Saver::mv_walk(const MvMap& map, fx cg)
 {
     MvWalk w;
     const int g = mv_h(), m = kMvGrid / 2;
-    std::vector<uint32_t> sc = mv_score(map);
-    if (sc.size() == (size_t)m * m) {
+    std::vector<uint32_t> sc;
+    std::vector<int> peaks;
+    double median = 0;
+    auto rank = [&](const std::vector<uint32_t>& by) {
+        sc = mv_score(by);
+        if (sc.size() != (size_t)m * m)
+            return;
         std::vector<uint32_t> sorted = sc;
         std::nth_element(sorted.begin(), sorted.begin() + (ptrdiff_t)(sorted.size() / 2), sorted.end());
-        double median = sorted[sorted.size() / 2];
-        std::vector<int> peaks;
+        median = sorted[sorted.size() / 2];
         for (int k = 0; k < m * m; k++) {
             int x = k % m, y = k / m;
             bool top = sc[(size_t)k] > 0 && sc[(size_t)k] >= 1.5 * median;
@@ -23756,26 +23791,45 @@ Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map, fx cg)
                 peaks.push_back(k);
         }
         std::stable_sort(peaks.begin(), peaks.end(), [&](int a, int b) { return sc[(size_t)a] > sc[(size_t)b]; });
-        for (int k : peaks) {
-            bool apart = w.subjects.size() < 4;
-            for (const auto& s : w.subjects) {
-                int u = s.first * m / g, v = s.second * m / g;
-                apart = apart && std::max(std::abs(u - k % m), std::abs(v - k / m)) >= 3;
-            }
+    };
+    rank(map.aim);
+    const bool area = !peaks.empty();
+    if (!area)
+        rank(map.edge);
+    std::pair<int, int> next{-1, -1};
+    std::vector<int> taken;
+    for (int k : peaks) {
+        bool apart = taken.size() < 4;
+        for (int t : taken)
+            apart = apart && std::max(std::abs(t % m - k % m), std::abs(t / m - k / m)) >= 3;
+        if (!apart)
+            continue;
+        std::pair<int, int> at{(k % m * 2 + 1) * g / (2 * m), (k / m * 2 + 1) * g / (2 * m)};
+        if (area) {
+            const auto [upper, other] = mv_area(map.aim, k);
+            for (const auto& [x, y] : w.subjects)
+                apart = apart && std::max(std::abs(x - upper.first), std::abs(y - upper.second)) * m >= 3 * g;
             if (!apart)
                 continue;
-            bool wide = false;
-            for (int dy = -1; !wide && dy <= 1; dy++)
-                for (int dx = -1; !wide && dx <= 1; dx++) {
-                    int u = k % m + dx, v = k / m + dy;
-                    wide = (dx || dy) && u >= 0 && v >= 0 && u < m && v < m && sc[(size_t)(v * m + u)] > 0 &&
-                           sc[(size_t)(v * m + u)] >= 1.5 * median;
-                }
-            w.subjects.push_back({(k % m * 2 + 1) * g / (2 * m), (k / m * 2 + 1) * g / (2 * m)});
-            w.reach.push_back((wide ? 4.0 : 2.0) * g / kMvGrid);
+            at = upper;
+            next = w.subjects.empty() ? other : next;
         }
+        taken.push_back(k);
+        bool wide = false;
+        for (int dy = -1; !wide && dy <= 1; dy++)
+            for (int dx = -1; !wide && dx <= 1; dx++) {
+                int u = k % m + dx, v = k / m + dy;
+                wide = (dx || dy) && u >= 0 && v >= 0 && u < m && v < m && sc[(size_t)(v * m + u)] > 0 &&
+                       sc[(size_t)(v * m + u)] >= 1.5 * median;
+            }
+        w.subjects.push_back(at);
+        w.reach.push_back((wide ? 4.0 : 2.0) * g / kMvGrid);
     }
     w.found = (int)w.subjects.size();
+    if (w.subjects.size() == 1 && next.first >= 0) {
+        w.subjects.push_back(next);
+        w.reach.push_back(w.reach[0]);
+    }
     if (w.subjects.size() == 1)
         w.subjects.push_back({w.subjects[0].first * 2 < g ? g * 5 / 6 : g / 6, g / 2});
     if (w.subjects.size() < 2) {
@@ -23799,7 +23853,7 @@ Saver::MvWalk Saver::mv_walk(const std::vector<uint32_t>& map, fx cg)
         ps.sy = (fx)std::lround((hy * 2 >= g ? g / 2.0 : std::clamp(y, hy, g - hy)) * kOne);
         ps.ax = (fx)std::lround(sw / 2 * kOne);
         ps.ay = (fx)std::lround(sh / 2 * kOne);
-        std::vector<uint32_t> v = mv_view(map, ps);
+        std::vector<uint32_t> v = mv_view(map.edge, ps);
         int64_t sum = 0;
         for (int r = r0; !v.empty() && r <= r1; r++)
             for (int c = 0; c < kMvBands; c++)

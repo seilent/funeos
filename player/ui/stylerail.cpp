@@ -1318,7 +1318,7 @@ constexpr fx kHeroPart = kOne / 100 * 55;
 constexpr int kHeroUnder = px_of(tok::rail_homeArtistBaseline) + px_of(tok::rail_homeSubLine) + kPullSide +
                            px_of(tok::rail_timesGap);
 constexpr int kTimeOut = 120, kNameOut = 200, kNameGap = 20;
-constexpr int kPullDeep = 480, kPullAll = 560, kPullPace = 20, kBedTap = 200, kPullTick = 16;
+constexpr int kPullDeep = 480, kPullPace = 20, kBedTap = 200, kPullTick = 16;
 constexpr int kPowerMs = ms_of(tok::input_knobHoldLongMs) - ms_of(tok::input_knobHoldMs),
               kPowerLag = 2 * ms_of(tok::rail_stripLag), kPowerLate = ms_of(tok::input_knobHoldMs);
 constexpr int kPullTextX = kPullX0 + kPullGap + px_of(tok::rail_toastInset);
@@ -1328,7 +1328,7 @@ constexpr int kCardFoot = kScreen.y1 - px_of(tok::rail_contentX0), kCardY = kCar
 constexpr int kCardHead = 44, kCardFan = 14, kCardDip = 62, kCardCovers = 3, kCardSub = 52,
               kCardTurn = 7;
 constexpr fx kCardNarrow = kOne / 100 * 55;
-constexpr double kCardRows = 0.32, kCardLag = 0.04;
+constexpr double kCardRows = 0.32, kCardLag = 0.04, kCardHalf = 0.57, kCardClear = 0.9;
 constexpr double kPullRise = 0.12, kPullFall = 0.7, kPullWay = (1 + kPullFall - kPullRise) / 2, kPullTop = 1 / kPullWay;
 constexpr double kPullNear = kPullTop * (px_of(tok::rail_x0) - kPullX0) / ms_of(tok::rail_panelMs),
                  kPullFar = kPullTop * kPullX0 / kPullDeep, kPullCoast = 0.25;
@@ -1339,7 +1339,7 @@ static_assert(!board::kStyleUi || (px_of(tok::rail_artCoverTop) * 2 + kRowSide =
 
 constexpr int kPullTake = 200, kPullGive = kPowerLag + ms_of(tok::rail_pageMs) - kPullTake;
 constexpr double kPullNeed = 0.36, kListFrom = 0.38, kListSpan = 0.54, kListLag = 0.08,
-                 kListPass = 0.04, kMarkFrom = 0.5, kMarkSpan = 0.4;
+                 kListLast = 0.96, kMarkFrom = 0.5, kMarkSpan = 0.4;
 
 int card_to(int a, int b, fx t) { return fx_round(fx_lerp(fx_int(a), fx_int(b), t)); }
 
@@ -1513,8 +1513,8 @@ void Style::pull_ride(int to, fx v, int64_t now)
     int e = pull_edge(now), aim = to == 2 ? kScreen.x0 : to == 1 ? kPullX0 : px_of(tok::rail_x0), d = aim - e;
     int rx0 = px_of(tok::rail_x0), lo = std::min(e, aim), hi = std::max(e, aim);
     int deep = std::max(0, std::min(hi, kPullX0) - lo), near = std::max(0, hi - std::max(lo, kPullX0));
-    pr_.ms = std::max({kPullAll * (hi - lo) / rx0, kPullDeep * deep / kPullX0,
-                       ms_of(tok::rail_panelMs) * near / (rx0 - kPullX0), 1});
+    pr_.ms = std::max({deep ? kPullDeep * (hi - lo) / kPullX0 : 0,
+                       near ? ms_of(tok::rail_panelMs) * (hi - lo) / (rx0 - kPullX0) : 0, 1});
     double pace = (double)v / kOne;
     if (pr_.drag) {
         double g = pull_lead(now), top = pull_top(g, pr_.f < g || (pr_.f == g && pace < 0));
@@ -1600,12 +1600,15 @@ Style::PullCard Style::pull_card(int64_t now) const
     auto even = [&](double from, double to) {
         return (fx)std::lround(glide(((double)q / kOne - from) / (to - from), 0, 0.1, 0.9) * kOne);
     };
-    bool plain = !c.np && !c.home && !under && !face_side(sd) && sd.screen != (int)Screen::Album &&
-                 sd.screen != (int)Screen::Playlist;
+    bool album = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist;
+    bool heads = !c.np && !c.home && !album && !face_side(sd);
+    int cap = fonts_.ascent(px_of(tok::rail_artTitle)), line = kCardY + px_of(tok::rail_artTitleBaseline) - cap;
     c.start = under ? 0.12 : 0.14;
     c.stop = under ? 0.84 : 1;
-    c.from = plain ? px_of(tok::rail_headerBaseline) - kCardHead : art;
-    c.to = plain ? kCardY : kCardY + in - dip;
+    c.from = heads   ? px_of(tok::rail_headerBaseline) - fonts_.ascent(kHeaderWord.px)
+             : album ? px_of(tok::rail_homeTitleBaseline) - fonts_.ascent(kHeroTitle.px)
+                     : art;
+    c.to = heads || album ? line : kCardY + in - dip;
     c.ride = even(c.start, c.stop);
     c.up = even(0.84, 1);
     c.go = part(0, kHalf);
@@ -4357,16 +4360,35 @@ void Style::paint_pull_head(Canvas& c) const
     }
 }
 
+int Style::card_far(const Side& sd) const
+{
+    int x1 = px_of(tok::rail_contentX1);
+    auto wide = [&](const TextStyle& st, const std::string& s) { return (fonts_.width64(st, s.c_str()) + 63) / 64; };
+    if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist) {
+        int w = std::max(wide(kHeroTitle, hero_line(sd)), wide(kHeroSub, pr_.sub_text));
+        return std::min(x1, (px_of(tok::rail_homeTextX) + px_of(tok::rail_artTextX)) / 2 + w);
+    }
+    Rect word = header_box(sd), count = count_box(sd);
+    if (sd.screen == (int)Screen::Np || sd.screen == (int)Screen::Home || face_side(sd) || word.empty())
+        return x1;
+    int x0 = art_list(sd) ? px_of(tok::rail_artTextX) + (kCardCovers - 1) * kCardFan : px_of(tok::rail_contentX0);
+    return std::min(x1, x0 + std::max(word.x1 - word.x0, count.x1 - count.x0));
+}
+
 void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now) const
 {
     const Pl& p = pl_[kPlD];
     int x1 = px_of(tok::rail_contentX1), pitch = px_of(tok::rail_textPitch), off = px64(pr_.sc.pos());
     int top = px_of(tok::rail_textTop) + kTextSlotDy, r0 = std::max(0, off / pitch);
-    int n = std::min((int)pshow_.dev.size() - r0, kTextRowsFit + 1);
+    int n = std::min((int)pshow_.dev.size() - r0, kTextRowsFit + 1), rx0 = px_of(tok::rail_x0);
     PullCard card = pull_card(now);
-    auto come = [&](double late, int foot) {
+    double lag = kListLag / std::max(n, 1), from = kListFrom;
+    double clear = card.on ? (double)(rx0 + px_of(tok::rail_contentX0) - kPullGap - card_far(sides_[front_])) / rx0 : 0;
+    auto come = [&](int foot) {
         double met = card.start + (card.stop - card.start) * (foot - card.from) / std::max(1, card.to - card.from);
-        double from = std::max(kListFrom + late, card.on ? std::min(met, 1.0) - kListPass : 0);
+        double pass = std::min(met, 1.0), free = pass < kCardHalf ? 0 : std::clamp(clear, 0.0, kCardClear);
+        from = std::max(from + lag, card.on ? std::max((pass - free) / (1 - free), pass - free * kListSpan) : 0);
+        from = std::min(from, kListLast);
         return std::clamp((q - from) / std::min(kListSpan, 1 - from), 0.0, 1.0);
     };
     if (Rect m = pull_word_[(int)pshow_.row[bt]]; !m.empty()) {
@@ -4383,14 +4405,15 @@ void Style::pull_dev_ops(Frame& f, uint16_t first, double q, int bt, int64_t now
         o.xf.scale = k;
         o.sample = Sample::Linear;
         o.rgb = roles_.light;
-        slant(f, o, {x, y, x + small(m.x1 - m.x0), y + small(m.y1 - m.y0)}, come(0, 0), px_of(tok::rail_x0));
+        slant(f, o, {x, y, x + small(m.x1 - m.x0), y + small(m.y1 - m.y0)},
+              std::clamp((q - kListFrom) / kListSpan, 0.0, 1.0), rx0);
     }
     if (!pr_.laid || !p.whole)
         return;
     Rect view{kScreen.x0, px_of(tok::rail_headerBaseline) + kTextSlotDy, px_of(tok::rail_x0), kCardFoot};
     for (int i = 0; i < n; i++) {
         int r = r0 + i, y = top + r * pitch - off, w = pr_.state_w[(size_t)r], cut = w ? x1 - w - kPullGap : x1;
-        double share = come(kListLag * (i + 1) / n, y + kTextSlotH);
+        double share = come(y + kTextSlotH);
         Rect s = text_slot(r % kPullSlots);
         Op o;
         o.kind = OpKind::Quad;

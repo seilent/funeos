@@ -2855,6 +2855,7 @@ private:
     double pull_top(double e, bool in) const;
     void pull_led(int64_t now);
     PullPose pull_pose(int side, int64_t now) const;
+    int card_far(const Side& sd) const;
     HomePose home_pose(const PullPose& p) const;
     int home_map(int y, fx k) const;
     int home_place(const Side& sd, int y, const HomePose& h) const;

@@ -90,6 +90,8 @@ hook_kernel() {
 init $repo/build/m500/init/rel.sh
 m500w/busybox $bb/bin/busybox
 m500w/rb $repo/build/m500/init/rb.sh
+m500w/nodes.sh $repo/build/m500/init/nodes.sh
+etc/mdev.conf $repo/build/m500/init/mdev.conf
 m500w/modules.list $repo/build/m500/init/modules.list
 m500w/audio.list $repo/build/m500/init/audio.list
 m500w/gpu.list $repo/build/m500/init/gpu.list

@@ -9,7 +9,7 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 T=${TMPDIR:-/tmp}/m500rel
 rm -rf "${T:?}"
 mkdir -p $T $OUT
-bash --posix -n $HERE/rel.sh || exit 1
+bash --posix -n $HERE/rel.sh && bash --posix -n $HERE/nodes.sh || exit 1
 echo syntax-ok
 MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
 [ -n "$MARK" ] && grep -qF "kFormatMark[] = \"$MARK\"" $HERE/../../../installer/core/m500.cpp ||
@@ -40,6 +40,7 @@ ADBD=$FUNEOS_ADBD_OUT/a64/adbd
 "$HERE/../../lib/adbdcheck.sh" "$ADBD" a64
 python3 -I $HERE/mkcpio6.py $T/rel.cpio $HERE/rel.sh \
     755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$HERE/rb.sh \
+    644:m500w/nodes.sh=$HERE/nodes.sh 644:etc/mdev.conf=$HERE/mdev.conf \
     755:usr/libexec/funeos-m500-flash=$FLASH 755:usr/libexec/funeos-m500slot=$SLOT \
     644:m500w/modules.list=$HERE/modules.list 644:m500w/audio.list=$HERE/audio.list \
     644:m500w/gpu.list=$HERE/gpu.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40

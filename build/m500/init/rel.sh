@@ -1,12 +1,11 @@
 #!/m500w/busybox sh
-B=/m500w/busybox
+. /m500w/nodes.sh
 G=/sys/kernel/config/usb_gadget/m500
 UD=/mnt/ud
 FLASH=/usr/libexec/funeos-m500-flash
 REC=/usr/libexec/funeos-rec
 RESC=/usr/bin/funeos-rescue
 SLOT=/usr/libexec/funeos-m500slot
-EMMC=4744000.sdhci
 $B mount -t proc proc /proc
 $B mount -t sysfs sys /sys
 $B mknod /dev/null c 1 3
@@ -18,9 +17,6 @@ $B mknod /dev/ptmx c 5 2
 $B mknod /dev/urandom c 1 9
 $B chmod 666 /dev/null /dev/zero /dev/tty /dev/ptmx /dev/urandom
 exec > /dev/kmsg 2>&1
-log() {
-  echo "m500 $*" > /dev/kmsg
-}
 unmark() {
   $B dd if=/dev/zero of=$UDN bs=24 count=1 conv=notrunc 2> /dev/null && $B sync
 }
@@ -69,56 +65,6 @@ modargs() {
       echo "dsi_display0=${PANEL:-qcom,mdss_dsi_boe499_720p_video}"
       ;;
   esac
-}
-nodes() {
-  for D in /sys/class/block/*; do
-    N=${D##*/}
-    [ -e /dev/$N ] && continue
-    [ -e $D/dev ] || continue
-    read MM < $D/dev
-    $B mknod -m 600 /dev/$N b ${MM%:*} ${MM#*:}
-    $B ln -s /dev/$N /dev/block/$N
-    PN=$($B sed -n 's/^PARTNAME=//p' $D/uevent)
-    case $(cd -P $D 2> /dev/null && pwd) in
-      */$EMMC/*) ;;
-      *) [ -n "$PN" ] && log "partition $N on another host, not linked"; PN= ;;
-    esac
-    case "$PN" in
-      *[!A-Za-z0-9_.-]*) log "partition $N name not linked: $PN"; PN= ;;
-    esac
-    [ -n "$PN" ] && $B ln -s /dev/$N "/dev/block/by-name/$PN"
-  done
-  for D in /sys/class/input/event* /sys/class/drm/card0 /sys/class/drm/renderD128 /sys/class/sound/*; do
-    [ -e $D/dev ] || continue
-    N=${D##*/}
-    case "$N" in
-      event*) T=/dev/input/$N ;;
-      card* | render*) T=/dev/dri/$N ;;
-      controlC* | pcmC* | hwC* | timer | seq) T=/dev/snd/$N ;;
-      *) continue ;;
-    esac
-    [ -e $T ] && continue
-    read MM < $D/dev
-    $B mknod -m 600 $T c ${MM%:*} ${MM#*:}
-  done
-  cnodes
-}
-cnodes() {
-  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
-    /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
-    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper \
-    /sys/class/misc/cpu_dma_latency /sys/class/kgsl/kgsl-3d0 /sys/class/pmsg/pmsg0; do
-    [ -e $D/dev ] || continue
-    case "$D" in
-      */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
-      */device-mapper) T=/dev/mapper/control ;;
-      *) T=/dev/${D##*/} ;;
-    esac
-    [ -e $T ] && continue
-    $B mkdir -p ${T%/*}
-    read MM < $D/dev
-    $B mknod -m 600 $T c ${MM%:*} ${MM#*:} 2> /dev/null || [ -e $T ] || log "node $T not made"
-  done
 }
 alog() {
   log "$*"
@@ -592,6 +538,16 @@ while read M; do
 done < /lib/modules/modules.load.recovery
 log "modules done fails=$NF"
 mods /m500w/modules.list
+listen() {
+  $B mkfifo /tmp/funeos/nodes.end
+  {
+    read -r X
+    log "device listener ended, no node is made or removed until the next start"
+  } < /tmp/funeos/nodes.end &
+  $B mdev -d 3> /tmp/funeos/nodes.end
+  $B rm -f /tmp/funeos/nodes.end
+}
+listen
 I=0
 while [ $I -lt 60 ]; do
   nodes
@@ -617,13 +573,6 @@ touchrest() {
   fi
 }
 touchrest < /dev/null &
-nodeloop() {
-  while true; do
-    $B sleep 5
-    nodes
-  done
-}
-nodeloop < /dev/null &
 bounded_run 8 log /dev/kmsg true $RESC --held
 KEY=0
 [ -f /tmp/funeos/funeos-rescue.key ] && KEY=1

@@ -4933,7 +4933,7 @@ launch() {
         gadget
     fi
     gpu_rest
-    [ $fam != a105 ] || safe_next
+    case $fam in a105 | m500) safe_next ;; esac
     while :; do
         data_here
         if [ -e "$lock/stop" ]; then

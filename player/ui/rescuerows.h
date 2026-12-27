@@ -29,6 +29,7 @@ enum class RescueShow : uint8_t {
     Image,
     CardRw,
     NoData,
+    Safe,
     Upt,
     Own,
 };
@@ -71,6 +72,7 @@ struct RescueView {
     bool start = true, reboot = false;
     bool card = false, card_rw = false;
     bool mounted = false, data = false, kept_two = false, usb_on = false, player = false, image = false, own = true;
+    bool system = false;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;

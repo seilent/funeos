@@ -269,6 +269,20 @@ swap_verb() {
     return $rc
 }
 
+safe_next() {
+    mounted "$ud" || {
+        echo "internal storage unreadable"
+        return 1
+    }
+    [ -x "$ud/rootfs/start" ] || {
+        echo "install not finished"
+        return 1
+    }
+    rm -f "$data/safe.next" && true > "$data/safe.next" && sync && return 0
+    echo "changes not saved"
+    return 1
+}
+
 card_rw() {
     case $(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null) in
         rw*) mounted "$card" && return 0 ;;
@@ -452,14 +466,15 @@ case ${1:-} in
     logs) copy_logs ;;
     install) install_image "${2:-m500.upt}" "${3:-}" ;;
     repair) repair_storage "${2:-}" ;;
+    safe) safe_next ;;
     backup) card_rw && data_verb "$@" ;;
     restore | takeold | factory) swap_verb "$@" ;;
     reset) installed && data_verb "$@" ;;
     set) data_verb "$@" ;;
     *)
         echo "usage: funeos-m500-rec run nostart|crash|memory|key|journal | journal | logs |" \
-            "install FILE [--older] | repair [boot] | backup DIR | restore TAR | takeold | reset device|user |" \
-            "factory | set KEY VALUE" >&2
+            "install FILE [--older] | repair [boot] | safe | backup DIR | restore TAR | takeold |" \
+            "reset device|user | factory | set KEY VALUE" >&2
         exit 2
         ;;
 esac

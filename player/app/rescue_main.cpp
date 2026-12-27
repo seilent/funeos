@@ -298,7 +298,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         return 1;
     RecoveryPage page(fonts);
     RescueView v;
-    v.card = v.card_rw = v.mounted = v.data = v.image = true;
+    v.card = v.card_rw = v.mounted = v.system = v.data = v.image = true;
     v.upt = board::kRecoveryNames[0];
     v.backups = 2;
     v.k = RescueK::Flash;

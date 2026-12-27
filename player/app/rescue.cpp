@@ -223,7 +223,7 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
-    bool safe = (rescue_board() & kRescueMenu) != 0;
+    bool safe = (rescue_board() & (kRescueMenu | kRescueM500)) != 0;
     if (a.entry == "crash")
         return !a.why.empty() ? "crashed 3 times, " + a.why
                : safe         ? "crashed 3 times. try safe mode"
@@ -429,6 +429,9 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "startscreen") {
         sub = d.rc == 2 ? "not supported on this dap" : "try again";
     } else if (id == "repair") {
+        sub = l;
+    } else if (id == "safe") {
+        line = "safe mode not started";
         sub = l;
     } else if (id == "builtin") {
         line = "could not switch to the built in player";
@@ -848,6 +851,8 @@ void Rescue::refresh()
     view_.card_rw = card_.state == "rw";
     view_.mounted = data_.mounted;
     view_.data = data_.mounted && !data_.held && data_.start;
+    view_.system = rescue_board() == kRescueM500 &&
+                   access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
@@ -1013,7 +1018,8 @@ void Rescue::working(int64_t now)
     const RescueRow* r = rescue_row(verb_id_.c_str());
     bool card = verb_id_ == "restoretar" || verb_id_ == "backup" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
-                (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
+                (r && r->helper && strcmp(r->helper, kCardfw) == 0) ||
+                (rescue_board() == kRescueM500 && (verb_id_ == "install" || verb_id_ == "logs")) ||
                 (verb_id_ == "logs" && (rescue_board() & (kRescueFlat | kRescueNw)));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
@@ -1497,6 +1503,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             args_.entry = "menu";
         if (id == "install" && d.known && d.rc == 0) {
             exit_ = kRescueReboot;
+            return;
+        }
+        if (id == "safe" && d.known && d.rc == 0) {
+            exit_ = kRescueStart;
             return;
         }
         bool home = d.rc == 0 && (id == "restoretar" || id == "keepold" || id == "resetdevice" || id == "resetuser" ||

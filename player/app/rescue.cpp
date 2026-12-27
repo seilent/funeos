@@ -17,6 +17,7 @@
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
 #include "../sys/battery.h"
+#include "../sys/bootscreen.h"
 #include "../sys/upttext.h"
 #include "../ui/accent.h"
 #include "../ui/tokens.h"
@@ -381,7 +382,11 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
             if (!busy && head(l, "fail "))
                 sub = init_result_text(l.substr(5));
     } else if (id == "startscreen") {
-        sub = d.rc == 2 ? "not supported on this dap" : "try again";
+        if (d.rc == (int)ScreenEnd::PictureUnproven)
+            line = "boot logo not written";
+        sub = d.rc == (int)ScreenEnd::Refused      ? "not supported on this dap"
+              : d.rc == (int)ScreenEnd::LowBattery ? "battery low, plug it in and try again"
+                                                   : "try again";
     } else if (id == "repair") {
         sub = l;
     } else if (id == "safe") {

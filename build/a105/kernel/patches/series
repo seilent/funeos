@@ -141,3 +141,4 @@
 0142-tcp-add-tcp_min_snd_mss-sysctl.patch
 0143-tcp-enforce-tcp_min_snd_mss-in-tcp_mtu_probing.patch
 0144-bq25898-charge-voltage-and-current-limits.patch
+0145-drm-imx-boot-logo-until-the-first-frame.patch

@@ -124,7 +124,7 @@ struct VerticalLine {
     std::vector<G> g;
     std::vector<Col> cols;
     int width64 = 0, height64 = 0;
-    bool complete = true, fits = true;
+    bool complete = true, fits = true, torn = false;
 };
 
 bool vertical_text(std::string_view s);

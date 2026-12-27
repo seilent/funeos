@@ -342,6 +342,67 @@ int column_break(const std::vector<VerticalUnit>& units, size_t k, int inked)
     return 8;
 }
 
+bool starts(std::u32string_view pairs, uint32_t c, uint32_t next)
+{
+    for (size_t i = 0; i < pairs.size(); i += 2)
+        if (c == pairs[i] && next == pairs[i + 1])
+            return true;
+    return false;
+}
+
+bool splits_word(const std::vector<VerticalUnit>& units, size_t k, int kind)
+{
+    constexpr std::u32string_view kWord =
+        U"\u3082\u3046\u3082\u3063\u3082\u3057\u306F\u3084\u306F\u306A"
+        U"\u306F\u3058\u3068\u3066\u3067\u3082";
+    const VerticalUnit &a = units[k - 1], &b = units[k];
+    auto letter = [&](size_t i) { return i < units.size() && !units[i].blank ? units[i].c0 : 0; };
+    auto after = [&](std::u32string_view kana) { return kana.find((char32_t)a.c1) != kana.npos; };
+    const uint32_t next = letter(k + 1), before = k > 1 ? letter(k - 2) : 0;
+    if ((kind == 8 && a.c1 == 0x3063) || (kind == 5 && b.s0 == Script::Han))
+        return true;
+    if ((b.c0 == 0x3066 && next != 0x306E && next != 0x304C && next != 0x3093 &&
+         after(U"\u3057\u3063\u3044\u304D\u3051\u3052\u3048\u305B\u3058\u306D\u3079\u3081\u308C")) ||
+        (b.c0 == 0x305B && after(U"\u3055")) ||
+        (b.c0 == 0x304B && next == 0x3063 && letter(k + 2) == 0x305F && after(U"\u305F\u306A\u3057")))
+        return true;
+    if (kind == 8 && a.c1 == 0x304A && before == 0x306A && b.s0 != Script::Hira && k > 2 &&
+        (letter(k - 3) == 0x3082 || letter(k - 3) == 0x4ECA))
+        return false;
+    if (kind == 8 && a.c1 == 0x3054 && b.s0 != Script::Hira && !prefix_cp(before, a.c1))
+        return false;
+    if (kind == 8 && a.s1 == Script::Latin && b.s0 == Script::Hira)
+        return particle_cp(b.c0) && b.c0 != 0x3084 && !starts(kWord, b.c0, next);
+    if (kind != 8 || a.s1 != Script::Hira || b.s0 != Script::Hira)
+        return kind > 8 || (kind == 8 && a.s1 != Script::Other);
+    return (b.c0 >= 0x3089 && b.c0 <= 0x308D) || (b.c0 == 0x305A && next != 0x3063) ||
+           ((b.c0 == 0x3044 || b.c0 == 0x305F) && next != 0x30FC && script_of(next) != Script::Hira) ||
+           (a.c1 == 0x3057 && script_of(before) == Script::Han && b.c0 == 0x307F && next != 0x3093 && next != 0x3064);
+}
+
+bool noun_end(const std::vector<VerticalUnit>& units, size_t k, int kind)
+{
+    const VerticalUnit &a = units[k - 1], &b = units[k];
+    if (b.s0 == Script::Han && kind == 5)
+        return true;
+    if (a.s1 != Script::Han || k < 2 || units[k - 2].blank)
+        return false;
+    const uint32_t next = k + 1 < units.size() && !units[k + 1].blank ? units[k + 1].c0 : 0;
+    const bool two = units[k - 2].s1 == Script::Han, polite = polite_cp(units[k - 2].c1);
+    if (b.s0 == Script::Han)
+        return polite || (b.c0 == 0x898B && script_of(next) == Script::Han) ||
+               (two && a.c1 != 0x898B && script_of(next) == Script::Hira && !particle_cp(next) &&
+                next != 0x3060 && next != 0x306A && next != 0x3055 && next != 0x3093);
+    constexpr std::u32string_view kAfter =
+        U"\u3055\u3048\u3055\u305B\u3055\u308C\u3057\u304B\u3057\u305F"
+        U"\u3057\u3066\u3057\u306A\u3057\u307E\u3057\u3088\u3059\u308B"
+        U"\u3059\u308C\u307E\u3067\u304B\u3089\u304B\u306A\u304B\u3082"
+        U"\u3089\u3057\u307F\u305F\u3070\u304B\u304F\u3089\u3058\u3083"
+        U"\u307B\u3069\u3044\u3064\u3053\u3053\u305D\u3070\u3072\u3068"
+        U"\u3075\u305F\u304D\u307F\u305F\u3060\u3088\u308A";
+    return (two || polite) && (b.c0 == 0x3060 || b.c0 == 0x306A || starts(kAfter, b.c0, next));
+}
+
 std::vector<size_t> column_ends(const std::vector<VerticalUnit>& units, int track64, int em, int max64, int pitch64,
                                 const ColumnFit& fit)
 {
@@ -1480,11 +1541,13 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
                 continue;
             int kind = column_break(units, k, inked);
             kind = kind < 0 ? 12 : kind == 8 && a.s1 == Script::Kata && b.s0 == Script::Hira ? 7 : kind;
-            int64_t cost = most + (int64_t)(kind + (100 * most > 76 * whole ? 6 : 0)) * em +
+            const bool torn = splits_word(units, k, kind) && !noun_end(units, k, kind);
+            int64_t cost = most + (int64_t)(kind + (torn ? 4 : 0) + (100 * most > 76 * whole ? 6 : 0)) * em +
                            (most > max64 ? (int64_t)1 << 40 : 0);
             if (cost < best) {
                 best = cost;
                 cut = k;
+                v.torn = torn;
             }
         }
     }

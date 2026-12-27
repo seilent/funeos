@@ -18006,7 +18006,7 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
         MvFit t;
         bool ok = mv_lay_at(c, phrase, lag, asked(MvAsk{&r0, set, true}), t);
         scanned += t.scanned;
-        if (ok && !(t.torn && !r0.torn && 5 * r0.px >= 4 * t.px) &&
+        if (ok && !(t.torn && !r0.torn && (t.vert ? 4 * r0.px >= 3 * t.px : 5 * r0.px >= 4 * t.px)) &&
             (!best.r0 || t.capped > up.capped || (t.capped == up.capped && t.px > up.px))) {
             best = asked(MvAsk{&r0, set, false, t.narrow, t.at});
             up = t;
@@ -18699,18 +18699,31 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         }
         return ok;
     };
-    bool framed = !frame.empty() && (kind == MvKind::Vert || kind == MvKind::Lead);
+    bool framed = !frame.empty() && (kind == MvKind::Vert || kind == MvKind::Lead), col_torn = false;
     if ((!a.r0 || a.r0->vert) && a.wz <= 0 && !a.pin_rows && (kind == MvKind::Vert || kind == MvKind::Lead))
-        for (size_t k = from; k < tries.size() && !vert; k++)
-            if (tries[k].column) {
-                used = k;
-                vert = col_fit(k, framed && a.r0);
+        for (size_t k = from, soft = SIZE_MAX; !vert && !col_torn; k++) {
+            if (soft != SIZE_MAX &&
+                (k >= tries.size() || 5 * mv_px(tries[k].z, zf) < 4 * mv_px(tries[soft].z, zf))) {
+                k = soft;
+                col_torn = true;
             }
+            if (k >= tries.size())
+                break;
+            if (!tries[k].column)
+                continue;
+            used = k;
+            vert = col_fit(k, framed && a.r0);
+            if (vert && !look.engine && v.torn && !col_torn) {
+                soft = std::min(soft, k);
+                vert = false;
+            }
+        }
     bool spills = framed && !a.r0 && a.wz <= 0 && wk >= 2 && (lay->fallback != kMvNone || lay->flat != kMvNone);
     if (vert && framed) {
         fitted = a.r0 || col_fit(used, true);
         if (!fitted)
             col_fit(used, false);
+        col_torn = col_torn || (v.torn && !look.engine);
         in_win = in_win || fitted;
         f.spill = !fitted && spills;
         f.z = tries[used].z;
@@ -18971,7 +18984,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         cut = false;
         west = own_west;
         close = own_close;
-        torn = false;
+        torn = vert && col_torn;
         size_t soft = SIZE_MAX;
         int bk = 0, bn = 1;
         bool plain = false, taken = chain(*lay, bk, bn) && bk > 0;

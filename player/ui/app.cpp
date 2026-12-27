@@ -50610,11 +50610,9 @@ int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
 
 int App::word_prep_sets(int (&want)[2]) const
 {
-    bool home = press_from_ == PressFrom::Home;
     int n = 0;
     for (size_t i = 0; i < words_.size() && n < 2; i++)
-        if (words_[i].ready && row_warm_seq_ && (home ? words_[i].press : words_[i].move) == row_warm_seq_ &&
-            press_from_ != PressFrom::None)
+        if (words_[i].ready && row_warm_seq_ && words_[i].press == row_warm_seq_ && press_from_ != PressFrom::None)
             want[n++] = (int)i;
     return n;
 }
@@ -51022,21 +51020,29 @@ bool App::rest_done() const
            (!rest_admits(top()) || const_cast<App&>(*this).rest_up(top()));
 }
 
-bool App::rest_lag() const { return !rest_stepped_ && page_quiet() && rest_done(); }
+bool App::rest_lag() const
+{
+    return (!rest_stepped_ || rest_builds_ != word_builds_) && page_quiet() && rest_done();
+}
 
 void App::rest_step()
 {
     if (!page_quiet() || !rest_done() || ahead_left() <= 0)
         return;
-    int want[2] = {-1, -1}, n = word_prep_sets(want), best = -1, m = 0;
-    for (size_t i = 0; i < words_.size(); i++)
-        if (words_[i].ready && words_[i].resident && (int)i != want[0] &&
-            (best < 0 || words_[i].seen > words_[(size_t)best].seen))
-            best = (int)i;
-    uint16_t ids[2];
-    for (int level = 0; level < 2 && n < 2 && best >= 0; level++)
-        if (uint16_t wid = word_fits(best, 0, level))
-            ids[m++] = wid;
+    rest_builds_ = word_builds_;
+    int want[2] = {-1, -1}, n = word_prep_sets(want), m = 0;
+    uint16_t ids[4];
+    for (int was = want[0]; n < 2; n++) {
+        int best = -1;
+        for (size_t i = 0; i < words_.size(); i++)
+            if (words_[i].ready && words_[i].resident && (int)i != want[0] && (int)i != was &&
+                (best < 0 || words_[i].seen > words_[(size_t)best].seen))
+                best = (int)i;
+        for (int level = 0; level < 2 && best >= 0; level++)
+            if (uint16_t wid = word_fits(best, 0, level))
+                ids[m++] = wid;
+        was = best;
+    }
     word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, ids, m);
     rest_stepped_ = true;
 }
@@ -51557,8 +51563,10 @@ void App::prep_words_up(int64_t& budget, bool page)
         }
     }
     word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, ids, m);
-    if (sets == 2)
+    if (sets == 2) {
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+        rest_builds_ = word_builds_ - 1;
+    }
     for (int i = 0; home && i < m && budget > 0; i++)
         backend_.warm_now(ids[i], budget);
 }
@@ -52291,28 +52299,34 @@ void App::words_rest(int64_t now)
             PageId under = stack_.size() > 1 ? stack_[stack_.size() - 2].id : top();
             MorphSide a, b;
             WordPath path;
-            bool pop = quiet && stack_.size() > 1 && morph_pair(top(), under, false, a, b, path);
-            bool named = board::kWordNamed;
-            if (w && *w) {
-                header_rest(top(), x, y);
-                bool bounded = home_word(w) >= 0 || album_header(top());
-                if (bounded || named)
-                    word_want(w, header_style(top()), 0, true, bounded ? WordPath{} : pop ? path : rest_path(x));
-            }
             Kind k;
             uint32_t idx;
+            auto noted = [&](int i, uint64_t& was) {
+                if (i >= 0 && std::exchange(was, words_[(size_t)i].born) != words_[(size_t)i].born)
+                    rest_builds_ = word_builds_ - 1;
+            };
             if (quiet && hub_page(top()) && hub_at(top()).opens(k, idx)) {
                 PageId to = k == Kind::Artist ? PageId::Artist : PageId::Album;
                 bool book = to == PageId::Album && lib_book(hub_at(top()).library().get(), idx);
                 const char* hw = to == PageId::Album ? (book ? "books" : "albums") : header_word(to);
                 if (hw)
-                    word_want(hw, header_style(to), 0, true);
+                    noted(word_want(hw, header_style(to), 0, true), rest_next_);
             }
 #ifdef FD_GL
             if (hub_page(top()) && hub_at(top()).pivot() == hub_at(top()).album_pivot())
                 word_want(hub_at(top()).set() == HubSet::Books ? "books" : "albums", role::albumHeader.std_style(), 0,
                           true);
 #endif
+            if (w && *w) {
+                bool bounded = home_word(w) >= 0 || album_header(top()), first = !word_count(w);
+                bool pop = !bounded && (quiet || first) && stack_.size() > 1 &&
+                           morph_pair(top(), under, false, a, b, path, &stack_.back());
+                header_rest(top(), x, y);
+                if (bounded || (board::kWordNamed && (quiet || first)))
+                    noted(word_want(w, header_style(top()), 0, true,
+                                    bounded ? WordPath{} : pop ? path : rest_path(x)),
+                          rest_title_);
+            }
         }
     }
     words_tick();
@@ -55342,6 +55356,7 @@ void App::move_start(MoveKind k, int64_t now)
         opening(opening_of(mv_.to));
     if (!np_move(k))
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+    rest_builds_ = word_builds_ - 1;
     if (mv_.to_home && !np_move(k)) {
         prof::Scope pk(prof::MovePeek);
         move_peek(now);

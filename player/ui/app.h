@@ -7615,6 +7615,8 @@ private:
     const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
     uint32_t move_renders_ = 0, move_reglyphs_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
+    uint32_t rest_builds_ = 0;
+    uint64_t rest_title_ = 0, rest_next_ = 0;
     int64_t np_slice_ns_ = 0;
     std::vector<Icon> icons_;
     size_t icon_at_ = 0, icon_press_at_ = 0;

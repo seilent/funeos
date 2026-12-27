@@ -845,7 +845,7 @@ public:
         key = kGpuPageSnapKey;
         return page_id();
     }
-    static constexpr bool lends_words() { return kGpuTextWords == kGpuClassCounts[(size_t)kClsWord]; }
+    static constexpr bool lends_words() { return kGpuTextWords + 2 > kGpuClassCounts[(size_t)kClsWord]; }
     static constexpr int64_t cells_most()
     {
         return std::min<int64_t>(5 * kGpuUpTick / 2, (int64_t)kPortraitW * kPortraitW * 9 / 4);

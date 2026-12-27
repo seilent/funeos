@@ -934,13 +934,13 @@ bool ReaderPage::wanted(uint32_t item) const
 
 void ReaderPage::skip(uint32_t item, Big how)
 {
-    big_[item] = how;
     for (uint32_t k = 0; k < kReadLoads; k++)
         if (flow_item_[k] == item) {
             flow_item_[k] = kReadNone;
             flow_slot_[k] = -1;
         }
     bool now = wanted(item);
+    big_[item] = how;
     if (paged_ == item)
         paged_ = unpaged(item);
     if (now)
@@ -960,7 +960,6 @@ bool ReaderPage::barred(uint32_t item)
 void ReaderPage::keep_out(uint32_t item)
 {
     if (pos_.item != kReadNone && pos_.item != item) {
-        want_ = -1;
         due_ = News::Chapter;
         return;
     }
@@ -1115,7 +1114,7 @@ bool ReaderPage::advance(Pos p, Pos& out, uint32_t& need) const
             out = Pos{j, 0};
             return true;
         }
-        if (!all) {
+        if (!all && big_[j] == Big::No) {
             need = j;
             return false;
         }
@@ -1132,6 +1131,8 @@ bool ReaderPage::retreat(Pos p, Pos& out, uint32_t& need) const
         return true;
     }
     for (uint32_t j = prev_linear(p.item); j != kReadNone; j = prev_linear(j)) {
+        if (counts[j] == kReadNone && big_[j] != Big::No)
+            continue;
         if (counts[j] == kReadNone) {
             need = j;
             return false;
@@ -1155,7 +1156,7 @@ void ReaderPage::aim(int s, bool has, Pos p)
         sl.got = 0;
         std::fill(std::begin(sl.pic), std::end(sl.pic), nullptr);
         sl.chrome = chrome_;
-        sl.base = ++sl.ver;
+        sl.base = sl.pics = ++sl.ver;
         for (int& f : flow_slot_)
             if (f == s)
                 f = -1;
@@ -1421,7 +1422,9 @@ void ReaderPage::pic_later()
 
 int64_t ReaderPage::pic_left() const { return pic_at_ ? pic_at_ - clock_ms(CLOCK_MONOTONIC) : 0; }
 
-bool ReaderPage::filling(int s) const { return slot_[s].blank && slot_[s].again && pic_left() <= 0; }
+bool ReaderPage::lacks(int s) const { return laid(s) && slot_[s].blank && slot_[s].again; }
+
+bool ReaderPage::filling(int s) const { return lacks(s) && pic_left() <= 0; }
 
 void ReaderPage::pic_land(std::shared_ptr<const Image> img)
 {
@@ -1434,7 +1437,7 @@ void ReaderPage::pic_land(std::shared_ptr<const Image> img)
     if (!sl.laid || !sl.blank)
         return;
     sl.blank = false;
-    sl.ver++;
+    sl.pics = ++sl.ver;
     if (f.slot == shown_) {
         dirty_ = true;
         if (want_ < 0)
@@ -1455,20 +1458,22 @@ void ReaderPage::draw_pics(Canvas& c, int s, int ox, int oy)
 {
     Slot& sl = slot_[s];
     const FlowLaid& l = src_->laid(s);
-    if (sl.bare) {
-        sl.bare = false;
-        sl.again = l.pics > 0;
-        sl.got = 0;
-    }
+    bool lack = false;
     for (uint32_t i = 0; i < l.pics; i++) {
         const FlowPic& p = l.pic[i];
         const Image* m = sl.pic[i].get();
-        sl.blank = sl.blank || !(sl.got >> i & 1);
         int x = ox + text_.x0 + p.x, y = oy + text_.y0 + p.y;
+        if ((sl.bare || !(sl.got >> i & 1)) && !c.clip().intersect(Rect{x, y, x + p.w, y + p.h}).empty())
+            lack = true;
         if (m && m->w == p.w && m->h == p.h)
             c.blit(*m, x, y);
         else if (m)
             c.blit_bilinear(*m, Rect64{x * 64, y * 64, (x + p.w) * 64, (y + p.h) * 64}, 256);
+    }
+    sl.blank = sl.blank || lack;
+    if (lack && std::exchange(sl.bare, false)) {
+        sl.again = true;
+        sl.got = 0;
     }
 }
 
@@ -1543,19 +1548,13 @@ bool ReaderPage::work(bool idle)
             return make(s);
         }
     uint32_t ahead = next_linear(pos_.item);
-    while (ahead != kReadNone && src_->counts()[ahead] == 0)
+    while (ahead != kReadNone && (src_->counts()[ahead] == 0 || big_[ahead] != Big::No))
         ahead = next_linear(ahead);
     bool back = want_ == pv && need_p != kReadNone, half = ahead != kReadNone && paged_ == ahead;
     for (uint32_t n : {back ? kReadNone : need_n, half && !back ? kReadNone : need_p}) {
         if (n == kReadNone || (n != paged_ && src_->counts()[pos_.item] == kReadNone) ||
             (n != need_n && !roomy_ && !holds(n) && want_ < 0))
             continue;
-        if (big_[n] != Big::No) {
-            if (want_ == (n == need_n ? nx : pv) && barred(n))
-                return true;
-            if (big_[n] != Big::No)
-                continue;
-        }
         busy_ = true;
         page_first(n);
         return paginate() == Step::Need;
@@ -1563,7 +1562,6 @@ bool ReaderPage::work(bool idle)
     bool all;
     uint32_t left = known(pos_.item, all);
     bool near = all && ahead != kReadNone && pos_.page + 2 >= left;
-    near = near && big_[ahead] == Big::No;
     if (near && roomy_ && !holds(ahead)) {
         busy_ = true;
         ask_load(ahead);
@@ -1623,7 +1621,14 @@ bool ReaderPage::turn(int dir)
 {
     Pos p;
     uint32_t need;
-    if (!ready() || want_ >= 0 || (!(dir > 0 ? advance(pos_, p, need) : retreat(pos_, p, need)) && need == kReadNone))
+    if (!ready() || want_ >= 0)
+        return false;
+    uint32_t to = (dir > 0 ? advance(pos_, p, need) : retreat(pos_, p, need)) ? p.item : need;
+    auto step = [&](uint32_t i) { return dir > 0 ? next_linear(i) : prev_linear(i); };
+    for (uint32_t j = to == pos_.item ? to : step(pos_.item); j != to; j = step(j))
+        if (big_[j] != Big::No)
+            due_ = News::Chapter;
+    if (to == kReadNone)
         return false;
     want_ = dir > 0 ? (shown_ + 1) % kReadSlots : (shown_ + 2) % kReadSlots;
     return true;

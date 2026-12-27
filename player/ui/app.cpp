@@ -30920,7 +30920,7 @@ void App::read_tick(int64_t now)
         bool cut = w >= 0 && read_ready(w);
         bool fresh = read_frames() && read_whole(sh) && !(read_post_slot_ == sh && read_post_ver_ == read_.ver(sh));
         read_due_ = here && (cut || fresh);
-        if (!here || w < 0 || cut) {
+        if (!here || ((w < 0 || cut) && !read_.lacks(sh))) {
             if (read_band_.t0 >= 0 && !cut)
                 read_.invalidate();
             read_wait_at_ = -1;
@@ -31370,7 +31370,7 @@ int App::ReadSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
     if constexpr (board::kReader) {
         int s = id - kReadPage0;
         if (s < 0 || s >= kReadSlots || cap < 2 || !app->read_.laid(s) || v1 != app->read_.ver(s) ||
-            v0 < app->read_.base(s) || v0 > v1)
+            v0 < app->read_.pics(s) || v0 > v1)
             return -1;
         return v0 == v1 ? 0 : app->read_.chrome_bands(out);
     } else {
@@ -42014,7 +42014,7 @@ int64_t App::wake_step() const
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);
-        else if (on && item && read_wait_at_ >= 0)
+        else if (on && (item || (read_.lacks(read_.shown()) && !read_dots(now_))) && read_wait_at_ >= 0)
             take(read_wait_at_ + kReadDotsMs);
     }
     if ((!style_on() && !warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||

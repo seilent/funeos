@@ -145,6 +145,7 @@ public:
     void picture(const DecodeDone& d);
     void drop_pics(int slot);
     int64_t pic_left() const;
+    bool lacks(int slot) const;
     bool filling(int slot) const;
     void set_edge_hit(bool hit) { edge_hit_ = hit; }
     bool can_open() const { return src_ && src_->run(); }
@@ -201,6 +202,7 @@ public:
     bool aimed(int slot) const;
     uint32_t ver(int slot) const { return slot_[slot].ver; }
     uint32_t base(int slot) const { return slot_[slot].base; }
+    uint32_t pics(int slot) const { return slot_[slot].pics; }
     void retry_chrome();
     int chrome_bands(Rect* out) const;
     bool paint(Canvas& c, int slot, int ox, int oy);
@@ -222,7 +224,7 @@ private:
         Pos pos;
         bool laid = false, chrome = false, vertical = false, set = false, bare = false, again = false,
              blank = false;
-        uint32_t ver = 0, base = 0, got = 0;
+        uint32_t ver = 0, base = 0, pics = 0, got = 0;
         std::shared_ptr<const Image> pic[kPagePics];
     };
     struct Fly {

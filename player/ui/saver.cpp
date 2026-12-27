@@ -12180,9 +12180,23 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
         int k = next_of(i);
         return l.gap ? l.ms + l.sung : k < m ? p.lines[(size_t)k].ms : p.end;
     };
+    std::vector<int64_t> timed;
+    for (size_t j = 0; j < p.sections.size(); j++)
+        if (!p.role_cut[j])
+            timed.push_back(p.sections[j]);
+    bool own = false;
+    auto opens = [&](int i) {
+        const std::vector<int64_t>& v = own ? timed : p.sections;
+        return i == p.first || std::binary_search(v.begin(), v.end(), p.lines[(size_t)i].ms);
+    };
+    const MvCam* cam = look.cam;
+    auto closes = [&](int i) {
+        int k = next_of(mv_tail(p.lines, i));
+        return !cam && p.lines[(size_t)i].chorus && (k >= m || opens(k));
+    };
     for (int i = 0; i + 1 < m && !look.engine; i++) {
         MvLine &x = p.lines[(size_t)i], &y = p.lines[(size_t)i + 1];
-        if (x.blank || y.blank || x.pair >= 0 || x.gap || y.entry || x.kind != y.kind ||
+        if (x.blank || y.blank || x.pair >= 0 || x.gap || y.entry || closes(i + 1) || x.kind != y.kind ||
             (x.kind != MvKind::Vert && x.kind != MvKind::Lead) || until(i + 1) - x.ms > most)
             continue;
         if (x.kind == MvKind::Vert && (!mv_sub(w, x).text.empty() || !mv_sub(w, y).text.empty() ||
@@ -12200,16 +12214,6 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
             return l.whole64 > row64;
         return l.main >= 0 && (size_t)l.main < wide64.size() && wide64[(size_t)l.main] > row64;
     };
-    std::vector<int64_t> timed;
-    for (size_t j = 0; j < p.sections.size(); j++)
-        if (!p.role_cut[j])
-            timed.push_back(p.sections[j]);
-    bool own = false;
-    auto opens = [&](int i) {
-        const std::vector<int64_t>& v = own ? timed : p.sections;
-        return i == p.first || std::binary_search(v.begin(), v.end(), p.lines[(size_t)i].ms);
-    };
-    const MvCam* cam = look.cam;
     auto row_of = [&](int i) -> const fd::MvCamRow* {
         uint8_t r = p.lines[(size_t)i].row;
         return !own && cam && r < cam->n_rows ? &cam->rows[r] : nullptr;
@@ -12267,8 +12271,8 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
                 i = next_of(b);
                 continue;
             }
-            bool two =
-                c == MvCut::Pair && !wide(i) && j < m && !opens(j) && p.lines[(size_t)j].pair < j && !wide(j);
+            bool two = c == MvCut::Pair && !wide(i) && j < m && !opens(j) && p.lines[(size_t)j].pair < j && !wide(j) &&
+                       !closes(j);
             if (p.lines[(size_t)i].pair > i) {
                 b = p.lines[(size_t)i].pair;
             } else if (two && until(mv_tail(p.lines, j)) - p.lines[(size_t)i].ms > cap_of(i)) {
@@ -12287,12 +12291,14 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
             size_t r = q;
             int64_t lo = floor_of(runs[q].a), hi = cap_of(runs[q].a);
             if (span(q, q) < lo) {
-                while (r + 1 < runs.size() && runs[r + 1].seg == runs[q].seg && span(q, r + 1) <= hi && span(q, r) < lo)
+                bool back = !merged.empty() && merged.back().seg == runs[q].seg &&
+                            until(runs[q].b) - p.lines[(size_t)merged.back().a].ms <= hi;
+                while (r + 1 < runs.size() && runs[r + 1].seg == runs[q].seg && span(q, r + 1) <= hi &&
+                       span(q, r) < lo && !(back && closes(runs[r + 1].a)))
                     r++;
                 if (span(q, r) < lo)
                     r = q;
-                if (r == q && !merged.empty() && merged.back().seg == runs[q].seg &&
-                    until(runs[q].b) - p.lines[(size_t)merged.back().a].ms <= hi) {
+                if (r == q && back) {
                     merged.back().b = runs[q].b;
                     q++;
                     continue;

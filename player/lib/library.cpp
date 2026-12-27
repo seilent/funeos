@@ -754,6 +754,8 @@ void Library::shelf_publish(uint32_t gen)
                 b.art = r.art;
                 b.size = r.size;
                 b.mtime = r.mtime;
+                b.why = r.why;
+                b.state = r.state == ShelfState::Slow && !r.ran ? ShelfState::New : r.state;
                 list->books.push_back(std::move(b));
             }
         }

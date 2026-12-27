@@ -12,6 +12,7 @@
 #include <fcntl.h>
 #include <iterator>
 #include <pthread.h>
+#include <strings.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -2637,7 +2638,7 @@ bool ArtService::settle()
         bt_gets_.clear();
         std::deque<UpdJob> drops;
         for (UpdJob& j : upds_) {
-            if (j.kind == UpdJob::Drop || stage_job(j)) {
+            if (j.kind == UpdJob::Drop || held_job(j)) {
                 drops.push_back(std::move(j));
                 continue;
             }
@@ -2656,6 +2657,13 @@ bool ArtService::settle()
             upd_busy(a);
             posted = true;
         }
+    if (book_.active && !book_area_) {
+        UpdJob a;
+        a.kind = UpdJob::Data;
+        a.book = true;
+        upd_busy(a);
+        posted = true;
+    }
     if (!artists_)
         return posted;
     posted = posted || !pushes_.empty() || store_.pushing();
@@ -2785,7 +2793,7 @@ void ArtService::update(UpdJob j)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!held_ || (stage_job(j) && !quit_)) {
+        if (!held_ || (held_job(j) && !quit_)) {
             visible_locked();
             if (j.kind == UpdJob::Data)
                 backlog_ += j.bytes.size();
@@ -2804,18 +2812,22 @@ void ArtService::update(UpdJob j)
 
 bool ArtService::stage_due() const
 {
-    return board::staged_image(board::kUpdateKind) &&
-           (stage_copy() || std::any_of(upds_.begin(), upds_.end(), stage_job));
+    return kHeldJobs && (stage_copy() || std::any_of(upds_.begin(), upds_.end(), held_job));
 }
 
 bool ArtService::stage_step(std::unique_lock<std::mutex>& l)
 {
-    if constexpr (!board::staged_image(board::kUpdateKind))
+    if constexpr (!kHeldJobs)
         return false;
-    auto it = std::find_if(upds_.begin(), upds_.end(), stage_job);
+    auto it = std::find_if(upds_.begin(), upds_.end(), held_job);
     bool copy = it == upds_.end();
     if (copy && !stage_copy())
         return false;
+    if (copy && copy_.to == &book_) {
+        AreaTask t = area_pick();
+        if (t != AreaTask::None && t != AreaTask::Index && t != AreaTask::Ahead && t != AreaTask::Sweep)
+            return false;
+    }
     UpdJob j;
     if (!copy) {
         j = std::move(*it);
@@ -2890,7 +2902,7 @@ void ArtService::upd_busy(const UpdJob& j)
         upd_acked(j.id);
         return;
     }
-    Upd& u = j.pkg ? pkg_ : upd_;
+    Upd& u = upd_of(j);
     if (j.kind == UpdJob::Data && !u.active)
         return;
     UpdDone d;
@@ -2899,9 +2911,28 @@ void ArtService::upd_busy(const UpdJob& j)
     d.offset = j.kind == UpdJob::Data ? u.len : j.offset;
     d.code = UpdCode::Busy;
     d.pkg = j.pkg;
+    d.book = j.book;
+    d.area = j.area;
     if (j.kind == UpdJob::Data)
         u.active = false;
     upd_done_.push_back(d);
+}
+
+void ArtService::parts_sweep(const std::string& dir, int64_t age)
+{
+    int64_t now = (int64_t)time(nullptr);
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return;
+    while (dirent* e = readdir(d)) {
+        std::string fn = e->d_name, p = dir + "/" + fn;
+        struct stat st;
+        bool ours = fn.size() > 5 &&
+                    (fn.compare(fn.size() - 5, 5, ".part") == 0 || fn.compare(fn.size() - 4, 4, ".inf") == 0);
+        if (ours && stat(p.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - age)
+            unlink(p.c_str());
+    }
+    closedir(d);
 }
 
 void ArtService::upd_sweep()
@@ -2909,25 +2940,15 @@ void ArtService::upd_sweep()
     if (card_root_.empty())
         return;
     int64_t now = (int64_t)time(nullptr);
-    for (const std::string& dir : {upd_dir(), pkg_dir()}) {
-        DIR* d = opendir(dir.c_str());
-        if (!d)
-            continue;
-        while (dirent* e = readdir(d)) {
-            std::string fn = e->d_name, p = dir + "/" + fn;
-            struct stat st;
-            bool ours = fn.size() > 5 &&
-                        (fn.compare(fn.size() - 5, 5, ".part") == 0 || fn.compare(fn.size() - 4, 4, ".inf") == 0);
-            if (ours && stat(p.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
-                unlink(p.c_str());
-        }
-        closedir(d);
-    }
-    for (const Upd* u : {&upd_, &pkg_}) {
+    for (const std::string& dir : {upd_dir(), pkg_dir()})
+        parts_sweep(dir, kUpdStaleS);
+    parts_sweep(card_dir_ + "/books", kBookStaleS);
+    for (const Upd* u : {&upd_, &pkg_, &book_}) {
         std::string ck = upd_ck_path(*u);
         struct stat st;
         unlink((ck + ".tmp").c_str());
-        if (stat(ck.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - kUpdStaleS)
+        int64_t age = u == &book_ ? kBookStaleS : kUpdStaleS;
+        if (stat(ck.c_str(), &st) == 0 && std::min<int64_t>((int64_t)st.st_mtime, now) < now - age)
             unlink(ck.c_str());
     }
 }
@@ -3175,7 +3196,9 @@ void ArtService::part_back(Upd& u, uint32_t mount)
 
 std::string ArtService::upd_base(const Upd& u) const
 {
-    return &u == &pkg_ ? pkg_dir() + "/" + board::kPlayerFile : upd_dir() + "/" + board::kUpdateFile;
+    return &u == &pkg_    ? pkg_dir() + "/" + board::kPlayerFile
+           : &u == &book_ ? book_dir() + "/book"
+                          : upd_dir() + "/" + board::kUpdateFile;
 }
 
 void ArtService::upd_drop(const Upd& u)
@@ -3218,6 +3241,11 @@ uint64_t ArtService::card_room(uint64_t& reserve)
 
 uint64_t ArtService::upd_room(const Upd& u, uint64_t& reserve)
 {
+    if (&u == &book_ && book_area_) {
+        struct statvfs a {};
+        reserve = book_reserve_;
+        return statvfs(board::kUserArea, &a) == 0 ? (uint64_t)a.f_bavail * a.f_frsize : 0;
+    }
     if (!board::staged_image(board::kUpdateKind) || &u != &upd_)
         return card_room(reserve);
     struct statvfs v {};
@@ -3284,7 +3312,7 @@ bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& 
         return false;
     }
     copy_.on = true;
-    copy_.pkg = &u == &pkg_;
+    copy_.to = &u;
     copy_.in = in;
     copy_.out = out;
     copy_.at = 0;
@@ -3349,7 +3377,7 @@ void ArtService::copy_step()
         copy_end(false, 0);
         return;
     }
-    Upd& u = c.pkg ? pkg_ : upd_;
+    Upd& u = *c.to;
     std::string base = upd_base(u), part = base + ".part";
     copy_stamp(mono_ns());
     errno = 0;
@@ -3377,7 +3405,7 @@ void ArtService::copy_step()
 void ArtService::copy_end(bool held, int err)
 {
     UpdCopy& c = copy_;
-    Upd& u = c.pkg ? pkg_ : upd_;
+    Upd& u = *c.to;
     std::string tmp = upd_base(u) + ".new.part";
     if (c.out >= 0)
         ::close(c.out);
@@ -3408,7 +3436,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
     bool hold = upd_hold_.load();
     if (hold || copy_.on) {
         std::string want = std::to_string(j.size) + " " + j.md5 + " " + statement_hash(j.sig) + "\n";
-        d.copy = !hold && !copy_.pkg && copy_.want == want && copying();
+        d.copy = !hold && copy_.to == &upd_ && copy_.want == want && copying();
         return UpdCode::Busy;
     }
     if (stage ? !stage_ok() : card_root_.empty())
@@ -3729,7 +3757,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
     if (hold || copy_.on) {
         std::string want = std::to_string(j.size) + " " + hex_of((const uint8_t*)j.sha.data(), j.sha.size()) + " " +
                            statement_hash(j.sig) + "\n";
-        d.copy = !hold && copy_.pkg && copy_.want == want && copying();
+        d.copy = !hold && copy_.to == &pkg_ && copy_.want == want && copying();
         return UpdCode::Busy;
     }
     if (card_root_.empty())
@@ -3984,6 +4012,218 @@ UpdCode ArtService::pkg_mark(UpdDone& d, const std::string& name, uint32_t min_s
     return UpdCode::Ok;
 }
 
+std::string ArtService::book_rel(const std::string& name) const
+{
+    return (book_area_ ? kAreaPrefix : "") + book_folder_ + "/" + name;
+}
+
+std::string ArtService::book_folder() const
+{
+    std::string root = book_root(), hit;
+    if (DIR* d = opendir(root.c_str())) {
+        while (dirent* e = readdir(d)) {
+            struct stat st;
+            bool same = !strcmp(e->d_name, kBookDir);
+            if ((same || (hit.empty() && !strcasecmp(e->d_name, kBookDir))) &&
+                fstatat(dirfd(d), e->d_name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISDIR(st.st_mode))
+                hit = e->d_name;
+            if (same)
+                break;
+        }
+        closedir(d);
+    }
+    return hit.empty() ? kBookDir : hit;
+}
+
+void ArtService::book_drop()
+{
+    upd_drop(book_);
+    book_.size = book_.len = 0;
+    book_.h.reset();
+}
+
+UpdCode ArtService::book_begin(const UpdJob& j, UpdDone& d)
+{
+    auto failed = [] {
+        return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+    };
+    uint32_t mount = j.area ? 0 : mount_.load();
+    bool hold = upd_hold_.load();
+    std::string hash = statement_hash(j.name);
+    std::string want =
+        std::to_string(j.size) + " " + hex_of((const uint8_t*)j.sha.data(), j.sha.size()) + " " + hash + "\n";
+    if (!hold && !j.size) {
+        if (copy_.on && copy_.to == &book_)
+            copy_end(true, 0);
+        book_.active = false;
+        for (bool area : {true, false}) {
+            book_area_ = area;
+            if (area ? *board::kUserArea != 0 : !j.area && !card_root_.empty())
+                book_drop();
+        }
+        return UpdCode::Ok;
+    }
+    if (hold || copy_.on) {
+        d.copy = !hold && copy_.to == &book_ && book_area_ == j.area && copy_.want == want && copying();
+        return UpdCode::Busy;
+    }
+    if (!j.area && card_root_.empty())
+        return UpdCode::WriteError;
+    book_.active = false;
+    if (book_area_ != j.area) {
+        book_area_ = j.area;
+        book_.size = 0;
+        book_.h.reset();
+    }
+    book_reserve_ = j.reserve;
+    book_folder_ = book_folder();
+    std::string dst = book_path(j.name), base = upd_base(book_), part = base + ".part", inf = base + ".inf";
+    struct stat fs;
+    bool there = lstat(dst.c_str(), &fs) == 0;
+    if (there && S_ISREG(fs.st_mode) && !fs.st_size) {
+        if (unlink(dst.c_str()) != 0)
+            return failed();
+        there = false;
+        errno = ENOENT;
+    }
+    if (there) {
+        const BookKept& k = book_kept_;
+        if (k.name != j.name || k.sha != j.sha || k.mount != mount || !same_file(k.st, fs) ||
+            (uint64_t)fs.st_size != j.size)
+            return UpdCode::Exists;
+        book_.active = true;
+        book_.stored = dst;
+        book_.size = book_.len = j.size;
+        book_.sha = j.sha;
+        d.offset = j.size;
+        return UpdCode::Ok;
+    }
+    if (errno != ENOENT)
+        return failed();
+    bool here = book_.mount == mount && book_.stored.empty() && book_.h && book_.size == j.size &&
+                book_.sha == j.sha && book_.sig == j.name && lstat(part.c_str(), &fs) == 0 && S_ISREG(fs.st_mode) &&
+                (uint64_t)fs.st_size == book_.len;
+    book_.stored.clear();
+    if (!here) {
+        unlink((base + ".new.part").c_str());
+        book_.size = j.size;
+        book_.len = 0;
+        book_.h.reset();
+        book_.sha = j.sha;
+        book_.sig = j.name;
+        if ((j.area || append_.load() != AppendKind::Restart) && copy_start(book_, want, hash, j.size, mount)) {
+            d.copy = copying();
+            return UpdCode::Busy;
+        }
+        upd_drop(book_);
+    }
+    uint64_t reserve = 0, free_b = upd_room(book_, reserve);
+    if ((uint64_t)(j.size - book_.len) + reserve > free_b) {
+        book_drop();
+        return UpdCode::NoSpace;
+    }
+    if (!here) {
+        errno = 0;
+        int fd = mkdirs(book_dir())
+                     ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644)
+                     : -1;
+        if (fd < 0 || ::close(fd) != 0 || !write_atomic(inf, want.data(), want.size())) {
+            UpdCode code = failed();
+            book_drop();
+            return code;
+        }
+        book_.h = std::make_unique<sig::Sha256>();
+        book_.ck = true;
+    }
+    book_.active = true;
+    book_.mount = mount;
+    d.offset = book_.len;
+    return UpdCode::Ok;
+}
+
+UpdCode ArtService::book_end(const UpdJob& j, UpdDone& d)
+{
+    if (!book_.active || book_.len != book_.size)
+        return UpdCode::BadValue;
+    if (upd_hold_.load() || (!book_area_ && book_.mount != mount_.load()))
+        return UpdCode::Busy;
+    d.offset = book_.size;
+    if (!book_.stored.empty()) {
+        d.name = book_rel(base_of(book_.stored));
+        d.copy = true;
+        return j.sha == book_.sha ? UpdCode::Ok : UpdCode::Md5;
+    }
+    uint8_t sha[sig::kShaLen];
+    book_.h->peek(sha);
+    if (j.sha != book_.sha || std::string((const char*)sha, sizeof sha) != book_.sha) {
+        book_drop();
+        return UpdCode::Md5;
+    }
+    return book_store(d);
+}
+
+UpdCode ArtService::book_store(UpdDone& d)
+{
+    auto failed = [] {
+        return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+    };
+    std::string base = upd_base(book_), part = base + ".part", dst = book_path(book_.sig), dir = dir_of(dst);
+    char head[4] = {};
+    errno = 0;
+    int fd = ::open(part.c_str(), O_RDWR | O_NOFOLLOW | O_CLOEXEC);
+    bool zip = fd >= 0 && pread(fd, head, sizeof head, 0) == (ssize_t)sizeof head && !memcmp(head, "PK\3\4", 4);
+    bool own = !book_area_ || (fd >= 0 && fchown(fd, 0, (gid_t)board::kMtpId) == 0 && fchmod(fd, 0664) == 0);
+    struct stat fs;
+    bool ok = fd >= 0 && own && fsync(fd) == 0 && fstat(fd, &fs) == 0;
+    if (ok && (uint64_t)fs.st_size != book_.size) {
+        errno = EIO;
+        ok = false;
+    }
+    int err = errno;
+    ok = fd >= 0 && ::close(fd) == 0 && ok;
+    if (!ok || !zip) {
+        errno = err;
+        UpdCode code = ok ? UpdCode::BadValue : failed();
+        d.word = ok ? "not a book" : "";
+        book_drop();
+        return code;
+    }
+    if (upd_hold_.load())
+        return UpdCode::Busy;
+    if (book_area_ && mkdir(dir.c_str(), 0775) == 0 &&
+        (chown(dir.c_str(), 0, (gid_t)board::kMtpId) != 0 || chmod(dir.c_str(), 02775) != 0)) {
+        UpdCode code = failed();
+        rmdir(dir.c_str());
+        return code;
+    }
+    int name = mkdirs(dir) ? ::open(dst.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644) : -1;
+    if (name < 0)
+        return errno == EEXIST ? UpdCode::Exists : failed();
+    ::close(name);
+    errno = 0;
+    if (rename_sync(part.c_str(), dst.c_str()) != 0) {
+        UpdCode code = failed();
+        unlink(dst.c_str());
+        return code;
+    }
+    if (!fsync_dir(dir))
+        fprintf(stderr, "funeos: %s not synced\n", dir.c_str());
+    unlink((base + ".inf").c_str());
+    unlink(upd_ck_path(book_).c_str());
+    book_kept_ = BookKept{};
+    if (lstat(dst.c_str(), &book_kept_.st) == 0) {
+        book_kept_.name = book_.sig;
+        book_kept_.sha = book_.sha;
+        book_kept_.mount = book_.mount;
+    }
+    d.name = book_rel(book_.sig);
+    book_.size = 0;
+    book_.h.reset();
+    if (!book_area_)
+        stat_card();
+    return UpdCode::Ok;
+}
+
 void ArtService::go_drop(const std::string& name)
 {
     std::string go = data_ + "/player.go";
@@ -4005,6 +4245,8 @@ void ArtService::upd_job(UpdJob& j)
     d.kind = j.kind;
     d.id = j.id;
     d.pkg = j.pkg;
+    d.book = j.book;
+    d.area = j.area;
     d.go = j.go;
 #ifdef FD_IMAGE_NOTICE
     if (j.kind == UpdJob::Notice) {
@@ -4015,7 +4257,7 @@ void ArtService::upd_job(UpdJob& j)
         return;
     }
 #endif
-    if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
+    if (!j.pkg && !j.book && board::kUpdateKind == board::UpdateKind::None) {
         if (j.kind == UpdJob::Data)
             return;
         d.code = UpdCode::BadValue;
@@ -4023,16 +4265,15 @@ void ArtService::upd_job(UpdJob& j)
         upd_done_.push_back(d);
         return;
     }
-    Upd& u = j.pkg ? pkg_ : upd_;
-    std::string part = j.pkg ? pkg_dir() + "/" + board::kPlayerFile + ".part"
-                             : upd_dir() + "/" + board::kUpdateFile + ".part";
+    Upd& u = upd_of(j);
+    std::string part = upd_base(u) + ".part";
     if (j.kind == UpdJob::Begin) {
-        d.code = j.pkg ? pkg_begin(j, d) : upd_begin(j, d);
+        d.code = j.book ? book_begin(j, d) : j.pkg ? pkg_begin(j, d) : upd_begin(j, d);
     } else if (j.kind == UpdJob::Data) {
         if (!u.active)
             return;
         d.offset = u.len;
-        if (upd_hold_.load()) {
+        if (upd_hold_.load() || (j.book && !book_area_ && book_.mount != mount_.load())) {
             d.code = UpdCode::Busy;
         } else if (j.offset != u.len) {
             d.code = UpdCode::Offset;
@@ -4063,8 +4304,13 @@ void ArtService::upd_job(UpdJob& j)
                 u.size = 0;
             }
             d.code = ok || err != ENOSPC ? UpdCode::WriteError : UpdCode::NoSpace;
+            if (j.book && d.code == UpdCode::NoSpace)
+                book_drop();
         }
         u.active = false;
+    } else if (j.book) {
+        d.code = book_end(j, d);
+        book_.active = false;
     } else if (j.pkg) {
         uint8_t sha[sig::kShaLen], elf[sig::kShaLen];
         bool tail = false;
@@ -9492,6 +9738,9 @@ void ArtService::area_sweep_step()
     if (!w.on || lib) {
         w = AreaSweep{};
         w.on = true;
+        if constexpr (board::kReader)
+            if (!book_.active)
+                parts_sweep(area_dir_ + "/books", kBookStaleS);
         std::shared_ptr<const ShelfList> shelf;
         {
             std::lock_guard<std::mutex> l(mu_);

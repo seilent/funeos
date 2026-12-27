@@ -30,7 +30,8 @@ struct ShelfBook {
     std::string path, title, creator, sort;
     uint64_t key = 0, art = 0;
     int64_t size = 0, mtime = 0;
-    uint8_t section = 0;
+    uint8_t section = 0, why = 0;
+    ShelfState state = ShelfState::New;
 };
 
 struct ShelfList {

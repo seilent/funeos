@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 60
+const minor 61
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -82,6 +82,9 @@ const lrcDocMaxZ 16320
 const fetchSkipS 604800
 const fetchAskMax 32
 const fetchGiveMax 64
+const bookChunk 16320
+const bookMaxBytes 268435456
+const bookNameMaxBytes 180
 err unknown 1
 err badValue 2
 err busy 3
@@ -399,6 +402,8 @@ enum WEB_SCROB_SIGN 3 done
 enum WEB_SCROB_SIGN 4 failed
 enum WEB_SCROB_SIGN 5 offline
 enum WEB_SCROB_SIGN 6 cancelled
+enum BOOK_RESULT 0 shelved
+enum BOOK_RESULT 1 refused
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -446,6 +451,7 @@ tag HELLO.reply 38 webUsbSetup bool one
 tag HELLO.reply 39 internal bool one
 tag HELLO.reply 40 logs bool one
 tag HELLO.reply 42 updateInside bool one
+tag HELLO.reply 43 bookMax u32 one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -1208,6 +1214,25 @@ msg CARD_GET 0x82 app req
 tag CARD_GET 1 path str one
 tag CARD_GET.reply 1 stream bytes one
 tag CARD_GET.reply 2 size u64 one
+msg BOOK_BEGIN 0x83 app req
+tag BOOK_BEGIN 1 name str one
+tag BOOK_BEGIN 2 size u32 one
+tag BOOK_BEGIN 3 sha bytes one
+tag BOOK_BEGIN.reply 1 offset u32 one
+msg BOOK_DATA 0x84 app push
+tag BOOK_DATA 1 offset u32 one
+tag BOOK_DATA 2 data bytes one
+msg BOOK_END 0x85 app req
+tag BOOK_END 1 sha bytes one
+tag BOOK_END.reply 1 path str one
+tag BOOK_END.reply 2 internal bool one
+msg BOOK_ABORT 0x86 dev push
+tag BOOK_ABORT 1 offset u32 one
+tag BOOK_ABORT 2 code ABORT_CODE one
+msg BOOK_STATE 0x87 dev push
+tag BOOK_STATE 1 name str one
+tag BOOK_STATE 2 state BOOK_RESULT one
+tag BOOK_STATE 3 text str one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

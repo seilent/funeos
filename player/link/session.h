@@ -51,6 +51,7 @@ struct LinkHello {
     uint64_t boot_id = 0;
     std::string web_nonce, web_id;
     bool web_account = false, web_usb_setup = false, logs = false, web_internal = false, playlists_off = false;
+    uint32_t book_max = 0;
     std::vector<LinkAboutLine> about;
 };
 

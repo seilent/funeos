@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "60"},
+    {"minor", "61"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -124,8 +124,11 @@ inline constexpr Const kConsts[] = {
     {"fetchSkipS", "604800"},
     {"fetchAskMax", "32"},
     {"fetchGiveMax", "64"},
+    {"bookChunk", "16320"},
+    {"bookMaxBytes", "268435456"},
+    {"bookNameMaxBytes", "180"},
 };
-inline constexpr int kConstCount = 84;
+inline constexpr int kConstCount = 87;
 
 inline constexpr Code kErrs[] = {
     {"unknown", 1},
@@ -453,8 +456,10 @@ inline constexpr EnumValue kEnums[] = {
     {"WEB_SCROB_SIGN", 4, "failed"},
     {"WEB_SCROB_SIGN", 5, "offline"},
     {"WEB_SCROB_SIGN", 6, "cancelled"},
+    {"BOOK_RESULT", 0, "shelved"},
+    {"BOOK_RESULT", 1, "refused"},
 };
-inline constexpr int kEnumCount = 235;
+inline constexpr int kEnumCount = 237;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -561,8 +566,13 @@ inline constexpr Msg kMsgs[] = {
     {"FETCH_SKIP", 0x80, "app", "req"},
     {"LOGS_GET", 0x81, "app", "req"},
     {"CARD_GET", 0x82, "app", "req"},
+    {"BOOK_BEGIN", 0x83, "app", "req"},
+    {"BOOK_DATA", 0x84, "app", "push"},
+    {"BOOK_END", 0x85, "app", "req"},
+    {"BOOK_ABORT", 0x86, "dev", "push"},
+    {"BOOK_STATE", 0x87, "dev", "push"},
 };
-inline constexpr int kMsgCount = 104;
+inline constexpr int kMsgCount = 109;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -611,6 +621,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 39, "internal", "bool", Kind::Bool, false},
     {"HELLO.reply", 40, "logs", "bool", Kind::Bool, false},
     {"HELLO.reply", 42, "updateInside", "bool", Kind::Bool, false},
+    {"HELLO.reply", 43, "bookMax", "u32", Kind::U32, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1270,6 +1281,20 @@ inline constexpr Tag kTags[] = {
     {"CARD_GET", 1, "path", "str", Kind::Str, false},
     {"CARD_GET.reply", 1, "stream", "bytes", Kind::Bytes, false},
     {"CARD_GET.reply", 2, "size", "u64", Kind::U64, false},
+    {"BOOK_BEGIN", 1, "name", "str", Kind::Str, false},
+    {"BOOK_BEGIN", 2, "size", "u32", Kind::U32, false},
+    {"BOOK_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
+    {"BOOK_BEGIN.reply", 1, "offset", "u32", Kind::U32, false},
+    {"BOOK_DATA", 1, "offset", "u32", Kind::U32, false},
+    {"BOOK_DATA", 2, "data", "bytes", Kind::Bytes, false},
+    {"BOOK_END", 1, "sha", "bytes", Kind::Bytes, false},
+    {"BOOK_END.reply", 1, "path", "str", Kind::Str, false},
+    {"BOOK_END.reply", 2, "internal", "bool", Kind::Bool, false},
+    {"BOOK_ABORT", 1, "offset", "u32", Kind::U32, false},
+    {"BOOK_ABORT", 2, "code", "ABORT_CODE", Kind::Enum, false},
+    {"BOOK_STATE", 1, "name", "str", Kind::Str, false},
+    {"BOOK_STATE", 2, "state", "BOOK_RESULT", Kind::Enum, false},
+    {"BOOK_STATE", 3, "text", "str", Kind::Str, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1464,12 +1489,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 898;
+inline constexpr int kTagCount = 913;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 60;
+inline constexpr int64_t minor = 61;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1550,6 +1575,9 @@ inline constexpr int64_t lrcDocMaxZ = 16320;
 inline constexpr int64_t fetchSkipS = 604800;
 inline constexpr int64_t fetchAskMax = 32;
 inline constexpr int64_t fetchGiveMax = 64;
+inline constexpr int64_t bookChunk = 16320;
+inline constexpr int64_t bookMaxBytes = 268435456;
+inline constexpr int64_t bookNameMaxBytes = 180;
 
 namespace err {
 inline constexpr uint8_t unknown = 1;
@@ -1744,6 +1772,11 @@ inline constexpr uint8_t LRC_DOC = 0x7f;
 inline constexpr uint8_t FETCH_SKIP = 0x80;
 inline constexpr uint8_t LOGS_GET = 0x81;
 inline constexpr uint8_t CARD_GET = 0x82;
+inline constexpr uint8_t BOOK_BEGIN = 0x83;
+inline constexpr uint8_t BOOK_DATA = 0x84;
+inline constexpr uint8_t BOOK_END = 0x85;
+inline constexpr uint8_t BOOK_ABORT = 0x86;
+inline constexpr uint8_t BOOK_STATE = 0x87;
 }
 
 namespace val {
@@ -2064,6 +2097,10 @@ inline constexpr uint8_t failed = 4;
 inline constexpr uint8_t offline = 5;
 inline constexpr uint8_t cancelled = 6;
 }
+namespace BOOK_RESULT {
+inline constexpr uint8_t shelved = 0;
+inline constexpr uint8_t refused = 1;
+}
 }
 
 namespace tag {
@@ -2116,6 +2153,7 @@ inline constexpr uint8_t webUsbSetup = 38;
 inline constexpr uint8_t internal = 39;
 inline constexpr uint8_t logs = 40;
 inline constexpr uint8_t updateInside = 42;
+inline constexpr uint8_t bookMax = 43;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -3081,6 +3119,34 @@ inline constexpr uint8_t path = 1;
 namespace CARD_GET_reply {
 inline constexpr uint8_t stream = 1;
 inline constexpr uint8_t size = 2;
+}
+namespace BOOK_BEGIN {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t sha = 3;
+}
+namespace BOOK_BEGIN_reply {
+inline constexpr uint8_t offset = 1;
+}
+namespace BOOK_DATA {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t data = 2;
+}
+namespace BOOK_END {
+inline constexpr uint8_t sha = 1;
+}
+namespace BOOK_END_reply {
+inline constexpr uint8_t path = 1;
+inline constexpr uint8_t internal = 2;
+}
+namespace BOOK_ABORT {
+inline constexpr uint8_t offset = 1;
+inline constexpr uint8_t code = 2;
+}
+namespace BOOK_STATE {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t state = 2;
+inline constexpr uint8_t text = 3;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

@@ -14,6 +14,7 @@
 #include <tuple>
 #include <fcntl.h>
 #include <sched.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -11792,6 +11793,27 @@ int64_t App::saver_line_due() const
         lyrics_.track != player_->track() || lyrics_.pending || lyr_hidden_ || lyrics_.lines.empty())
         return -1;
     return lrc_due(lyrics_.lines, pos_seen_, pos_seen_at_, now_);
+}
+
+void App::link_book_added(int64_t now) { toast_.show(step_time(now), "book", "added"); }
+
+bool App::link_book_state(const std::string& rel, uint32_t size, std::string& why) const
+{
+    if constexpr (board::kReader) {
+        std::string path = media_path(root_, board::kUserArea, rel);
+        for (size_t i = 0; shelf_ && i < shelf_->books.size(); i++) {
+            const ShelfBook& b = shelf_->books[i];
+            if (b.state == ShelfState::New || b.size != (int64_t)size || b.path != path)
+                continue;
+            bool large = b.why == (uint8_t)ReadWhy::Big || b.why == (uint8_t)ReadWhy::Runs;
+            why = b.state == ShelfState::Ok     ? ""
+                  : b.state == ShelfState::Slow ? "busy"
+                  : large                       ? "too large"
+                                                : "unreadable";
+            return true;
+        }
+    }
+    return false;
 }
 
 void App::link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
@@ -31253,6 +31275,7 @@ void App::shelf_tick(int64_t now)
         if (!shelf_due(now))
             return;
         shelf_ = std::exchange(pending_shelf_, nullptr);
+        shelf_seq_++;
         log_info("funeos: shelf taken, %zu epub files\n", shelf_->books.size());
         tiles_.set_shelf(shelf_);
         books_hub_.set_shelf(shelf_, now);

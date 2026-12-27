@@ -877,6 +877,7 @@ void LinkServer::poll(int64_t now)
     ren_poll(now);
     svc_art_poll(now);
     scrob_poll(now);
+    book_poll(now);
     idx_poll(now);
 #if FD_NET
     web_poll(now);
@@ -894,7 +895,7 @@ void LinkServer::poll(int64_t now)
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
-        if (p->bye_owed && !(p->pkg || p->upd || (app_gen_ && p->gen == app_gen_))) {
+        if (p->bye_owed && !(p->pkg || p->upd || p->book || (app_gen_ && p->gen == app_gen_))) {
             namespace why = proto::val::BYE_REASON;
             p->bye_owed = false;
             if (p->gen == phone_gen_)
@@ -958,6 +959,7 @@ void LinkServer::poll(int64_t now)
                 web_closed(**it, now);
 #endif
             uint8_t kinds = ((*it)->pkg ? kLinkLatchPkg : 0) | ((*it)->upd ? kLinkLatchUpd : 0) |
+                            ((*it)->book ? kLinkLatchBook : 0) |
                             (app_gen_ && (*it)->gen == app_gen_ ? kLinkLatchApp : 0);
             auto l = latch_.find((*it)->device);
             if (kinds && now - (*it)->frame_at < kLinkLatchMs && l != latch_.end()) {
@@ -981,7 +983,8 @@ void LinkServer::poll(int64_t now)
     }
     for (const auto& p : peers_) {
         auto l = latch_.find(p->device);
-        if (l == latch_.end() || !(p->pkg || p->upd || (app_gen_ && p->gen == app_gen_)) || p->s->reading())
+        if (l == latch_.end() || !(p->pkg || p->upd || p->book || (app_gen_ && p->gen == app_gen_)) ||
+            p->s->reading())
             continue;
         if (now - l->second.since < kLinkLatchCapMs)
             l->second.until = std::max(l->second.until, now + kLinkLatchMs);
@@ -1295,6 +1298,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
 #endif
     if (c.type >= m::PKG_BEGIN && c.type <= m::PKG_END)
         return pkg_cmd(*p, c, now);
+    if (c.type >= m::BOOK_BEGIN && c.type <= m::BOOK_END)
+        return book_cmd(*p, c, now);
     if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
         return app_cmd(*p, c, now);
     if (c.type == m::BIND_ASK)

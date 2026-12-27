@@ -1072,6 +1072,10 @@ public:
     bool notice_listed() const;
     void notice_seen(const std::string& version, uint32_t seq);
 #endif
+    bool link_books() const { return books_on(); }
+    void link_book_added(int64_t now);
+    uint32_t link_shelf() const { return shelf_seq_; }
+    bool link_book_state(const std::string& rel, uint32_t size, std::string& why) const;
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);
     void link_ask_done(const LinkAnswer& a, int64_t now);
@@ -9121,6 +9125,7 @@ private:
     std::shared_ptr<const ShelfList> shelf_, pending_shelf_;
     uint64_t read_key_ = 0;
     int64_t read_ask_ = kReadIdle, read_give_at_ = 0;
+    uint32_t shelf_seq_ = 1;
     struct ReadLater {
         std::string path;
         uint64_t size = 0;

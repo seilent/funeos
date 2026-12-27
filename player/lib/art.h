@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/stat.h>
 #include <sys/types.h>
 #include <thread>
 #include <unordered_map>
@@ -314,7 +315,7 @@ struct GetDone {
     ArtJpeg jpg;
 };
 
-enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept };
+enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept, Exists };
 
 #ifdef FD_IMAGE_NOTICE
 struct FwNotice {
@@ -335,7 +336,8 @@ struct UpdJob {
     uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
     std::string md5, sha, sig, build, refused, name;
     std::vector<uint8_t> bytes;
-    bool pkg = false, minor = false, go = false, copy_ok = false;
+    bool pkg = false, book = false, area = false, minor = false, go = false, copy_ok = false;
+    uint64_t reserve = 0;
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice;
 #endif
@@ -345,14 +347,15 @@ struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
     uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
-    bool pkg = false, go = false, copy = false;
+    bool pkg = false, book = false, area = false, go = false, copy = false;
     std::string word, pin_version, name, sha, version, statement;
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice;
 #endif
 };
 
-constexpr int64_t kUpdStaleS = 7 * 86400;
+constexpr int64_t kUpdStaleS = 7 * 86400, kBookStaleS = 86400;
+constexpr const char* kBookDir = "Books";
 constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
 constexpr int64_t kUpdCopyStallNs = 10000000000;
 
@@ -1035,6 +1038,16 @@ private:
     UpdCode pkg_mark(UpdDone& d, const std::string& name, uint32_t min_seq);
     void go_drop(const std::string& name);
     std::string pkg_dir() const { return card_dir_ + "/player"; }
+    UpdCode book_begin(const UpdJob& j, UpdDone& d);
+    UpdCode book_end(const UpdJob& j, UpdDone& d);
+    UpdCode book_store(UpdDone& d);
+    std::string book_dir() const { return (book_area_ ? area_dir_ : card_dir_) + "/books"; }
+    std::string book_root() const { return book_area_ ? std::string(board::kUserArea) : card_root_; }
+    std::string book_path(const std::string& name) const { return book_root() + "/" + book_folder_ + "/" + name; }
+    std::string book_rel(const std::string& name) const;
+    std::string book_folder() const;
+    void book_drop();
+    void parts_sweep(const std::string& dir, int64_t age);
     void get_busy(const GetJob& j);
     void boot_job(BootJob& j);
     void lrc_busy(const LrcJob& j);
@@ -1241,9 +1254,19 @@ private:
             std::string md5, sha, sig;
             std::unique_ptr<sig::Sha256> h;
         } kept;
-    } upd_, pkg_;
+    } upd_, pkg_, book_;
+    bool book_area_ = false;
+    uint64_t book_reserve_ = 0;
+    std::string book_folder_ = kBookDir;
+    struct BookKept {
+        std::string name, sha;
+        struct stat st = {};
+        uint32_t mount = 0;
+    } book_kept_;
+    Upd& upd_of(const UpdJob& j) { return j.book ? book_ : j.pkg ? pkg_ : upd_; }
     struct UpdCopy {
-        bool on = false, pkg = false;
+        bool on = false;
+        Upd* to = nullptr;
         int in = -1, out = -1;
         uint32_t at = 0, len = 0, mount = 0;
         int64_t from = 0;
@@ -1259,7 +1282,10 @@ private:
     void part_keep(Upd& u);
     void part_back(Upd& u, uint32_t mount);
     std::string upd_base(const Upd& u) const;
-    std::string upd_ck_path(const Upd& u) const { return data_ + (&u == &pkg_ ? "/pkg.ck" : "/upd.ck"); }
+    std::string upd_ck_path(const Upd& u) const
+    {
+        return data_ + (&u == &pkg_ ? "/pkg.ck" : &u == &book_ ? "/book.ck" : "/upd.ck");
+    }
     bool upd_ck(Upd& u, int fd);
     uint64_t card_room(uint64_t& reserve);
     uint64_t upd_room(const Upd& u, uint64_t& reserve);
@@ -1267,9 +1293,16 @@ private:
     int stage_open(const Upd& u, const std::string& path, int flags);
     static bool stage_job(const UpdJob& j)
     {
-        return board::staged_image(board::kUpdateKind) && !j.pkg && j.kind != UpdJob::Drop;
+        return board::staged_image(board::kUpdateKind) && !j.pkg && !j.book && j.kind != UpdJob::Drop;
     }
-    bool stage_copy() const { return board::staged_image(board::kUpdateKind) && copy_.on && !copy_.pkg; }
+    static bool held_job(const UpdJob& j) { return stage_job(j) || (j.book && j.area); }
+    static constexpr bool kHeldJobs =
+        board::staged_image(board::kUpdateKind) || (board::kReader && *board::kUserArea != 0);
+    bool stage_copy() const
+    {
+        return copy_.on && ((board::staged_image(board::kUpdateKind) && copy_.to == &upd_) ||
+                            (copy_.to == &book_ && book_area_));
+    }
     bool stage_due() const;
     bool stage_step(std::unique_lock<std::mutex>& l);
     bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);

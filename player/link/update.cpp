@@ -1,4 +1,6 @@
 #include <algorithm>
+#include <cstring>
+#include <strings.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
@@ -9,6 +11,7 @@
 #include "../sys/fwlist.h"
 #include "../sys/update.h"
 #include "../ui/app.h"
+#include "../web/cardfs.h"
 #include "server.h"
 
 namespace fd {
@@ -48,6 +51,8 @@ uint8_t err_of(UpdCode c, bool named)
     case UpdCode::Signature:
     case UpdCode::Older:
         return proto::err::badSignature;
+    case UpdCode::Exists:
+        return proto::err::exists;
     }
     return proto::err::unknown;
 }
@@ -94,6 +99,17 @@ std::string text_of(UpdCode c, uint8_t code)
     if (c == UpdCode::WriteError && code == proto::err::readOnly)
         return kLinkWriteError;
     return link_err_text(code);
+}
+
+bool book_name_ok(const std::string& name)
+{
+    constexpr size_t kExt = 5;
+    if constexpr (!board::kReader)
+        return false;
+    else
+        return name.size() > kExt && name.size() <= (size_t)proto::bookNameMaxBytes &&
+               !strcasecmp(name.c_str() + name.size() - kExt, ".epub") && name[0] != '.' && name[0] != ' ' &&
+               !strchr(". ", name[name.size() - kExt - 1]) && web_name_ok(name, true);
 }
 
 std::string battery_why()
@@ -653,6 +669,221 @@ void LinkServer::pkg_done(UpdDone& d, int64_t now)
         p->s->reply(q.c, w, now);
     }
     tick(*p, now);
+}
+
+bool LinkServer::book_pushing(const std::string& except) const
+{
+    return std::any_of(latch_.begin(), latch_.end(),
+                       [&](const auto& l) { return l.first != except && (l.second.kinds & kLinkLatchBook); });
+}
+
+void LinkServer::book_abort(Peer& p, uint32_t offset, uint8_t code, int64_t now)
+{
+    LinkWriter w;
+    w.u32(proto::tag::BOOK_ABORT::offset, offset).u8(proto::tag::BOOK_ABORT::code, code);
+    p.s->push(proto::msg::BOOK_ABORT, w, now);
+    p.book = false;
+    unlatch(p.device, kLinkLatchBook);
+}
+
+void LinkServer::book_data(Peer& p, LinkCommand& c, int64_t now)
+{
+    const LinkField* d = c.body.get("data");
+    if (p.refused || !art_ || !p.book || !d || d->s.empty() || d->s.size() > (size_t)proto::bookChunk)
+        return;
+    latch(p, kLinkLatchBook, now);
+    UpdJob j;
+    j.id = ++req_;
+    j.kind = UpdJob::Data;
+    j.offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
+    if (!p.book_area && card_cause()) {
+        card_state(p, now);
+        log_info("funeos: companion book aborted, %s\n", kCardUnavailable);
+        book_abort(p, j.offset, card_abort(p), now);
+        return;
+    }
+    j.bytes.assign(d->s.begin(), d->s.end());
+    j.book = true;
+    j.area = p.book_area;
+    art_->update(std::move(j));
+}
+
+void LinkServer::book_cmd(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace m = proto::msg;
+    if (!board::kReader || p.cls == LinkClass::web || p.s->app_minor() < kLinkBookMinor) {
+        if (c.want())
+            p.s->fail(c, proto::err::unknown, "unknown", now);
+        return;
+    }
+    if (c.type == m::BOOK_DATA)
+        return book_data(p, c, now);
+    bool begin = c.type == m::BOOK_BEGIN;
+    const char* name = begin ? "BOOK_BEGIN" : "BOOK_END";
+    if (!p.refused && art_ && (in_flight(p, m::BOOK_BEGIN) || in_flight(p, m::BOOK_END))) {
+        log_info("funeos: companion %s seq %u, busy, one in flight\n", name, c.seq);
+        p.s->fail(c, proto::err::busy, link_err_text(proto::err::busy), now);
+        return;
+    }
+    UpdJob j;
+    j.id = ++req_;
+    j.kind = begin ? UpdJob::Begin : UpdJob::End;
+    j.book = true;
+    j.name = c.body.str("name");
+    j.sha = c.body.str("sha");
+    uint64_t size = c.body.u("size");
+    uint8_t code = 0;
+    std::string why;
+    j.area = begin ? book_area_ && app_.link_card_none() : p.book_area;
+    if (p.refused) {
+        code = proto::err::refused;
+    } else if (!art_) {
+        code = proto::err::busy;
+    } else if (!j.area && card_cause()) {
+        p.book = false;
+        if (begin)
+            unlatch(p.device, kLinkLatchBook);
+        fail_card(p, c, now);
+        return;
+    } else if (art_->update_held()) {
+        code = proto::err::busy;
+    } else if (!app_.link_books()) {
+        code = proto::err::off;
+    } else if ((!begin || size) && j.sha.size() != sig::kShaLen) {
+        code = proto::err::badValue;
+    } else if (!begin) {
+        code = p.book ? 0 : proto::err::badValue;
+    } else if (in_flight(p, m::UPD_BEGIN) || in_flight(p, m::PKG_BEGIN) || pushing(false) || pushing(true) ||
+               book_pushing(p.device)) {
+        code = proto::err::busy;
+    } else if (!c.body.has("size")) {
+        code = proto::err::badValue;
+    } else if (size > (uint64_t)proto::bookMaxBytes) {
+        code = proto::err::tooBig;
+        why = "too large";
+    } else if (size && !book_name_ok(j.name)) {
+        code = proto::err::badValue;
+        why = "name";
+    }
+    if (code && why.empty())
+        why = link_err_text(code);
+    log_info("funeos: companion %s seq %u, %s\n", name, c.seq, code ? why.c_str() : "queued");
+    if (code) {
+        p.book = false;
+        unlatch(p.device, kLinkLatchBook);
+        p.s->fail(c, code, why, now);
+        return;
+    }
+    j.size = (uint32_t)size;
+    j.reserve = begin && j.area ? book_area_() : 0;
+    p.book = begin && size;
+    p.book_area = j.area;
+    if (p.book)
+        latch(p, kLinkLatchBook, now);
+    else if (begin)
+        unlatch(p.device, kLinkLatchBook);
+    Pending q;
+    q.id = j.id;
+    q.gen = p.gen;
+    q.device = p.device;
+    q.c.type = c.type;
+    q.c.flags = c.flags;
+    q.c.seq = c.seq;
+    pending_.push_back(std::move(q));
+    c.deferred = true;
+    art_->update(std::move(j));
+}
+
+void LinkServer::book_done(UpdDone& d, int64_t now)
+{
+    if (d.kind == UpdJob::Data) {
+        for (auto& p : peers_)
+            if (p->book && !p->s->closed()) {
+                bool card = !d.area && d.code == UpdCode::Busy && card_cause();
+                if (card)
+                    card_state(*p, now);
+                log_info("funeos: companion book aborted at %u, code %d\n", d.offset, (int)d.code);
+                book_abort(*p, d.offset, card ? card_abort(*p) : abort_of(d.code), now);
+                tick(*p, now);
+            }
+        return;
+    }
+    bool end = d.kind == UpdJob::End, stored = end && d.code == UpdCode::Ok;
+    if (stored && !d.copy) {
+        if (book_rescan_)
+            book_rescan_(d.name);
+        app_.link_book_added(now);
+    }
+    auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
+    if (it == pending_.end())
+        return;
+    Pending q = std::move(*it);
+    pending_.erase(it);
+    bool card = !d.area && d.code == UpdCode::Busy && card_cause();
+    bool kept = !end && d.code == UpdCode::Busy && d.copy && !card;
+    bool ended = end || (d.code != UpdCode::Ok && !kept);
+    if (ended)
+        unlatch(q.device, kLinkLatchBook);
+    if (stored) {
+        book_waits_.push_back({q.device, d.name, d.offset, 0});
+        if (book_waits_.size() > kLinkBookWaits)
+            book_waits_.pop_front();
+    }
+    Peer* p = peer(q.gen);
+    if (!p)
+        return;
+    if (ended)
+        p->book = false;
+    if (!end)
+        p->copy_wait = kept;
+    log_info("funeos: companion %s reply %d %s, offset %u%s\n", end ? "BOOK_END" : "BOOK_BEGIN", (int)d.code,
+             d.word.c_str(), d.offset, kept ? ", copy" : "");
+    if (card) {
+        fail_card(*p, q.c, now);
+    } else if (kept) {
+        p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, true);
+    } else if (d.code != UpdCode::Ok) {
+        uint8_t code = d.word.empty() ? err_of(d.code, true) : proto::err::refused;
+        std::string text = d.code == UpdCode::Md5 ? link_err_text(code) : text_of(d.code, code);
+        p->s->fail(q.c, code, d.word.empty() ? text : d.word, now);
+    } else {
+        LinkWriter w;
+        if (end)
+            w.str(proto::tag::BOOK_END_reply::path, d.name.substr(d.area ? kAreaPrefixLen : 0))
+                .flag(proto::tag::BOOK_END_reply::internal, d.area);
+        else
+            w.u32(proto::tag::BOOK_BEGIN_reply::offset, d.offset);
+        p->s->reply(q.c, w, now);
+    }
+    tick(*p, now);
+}
+
+void LinkServer::book_poll(int64_t now)
+{
+    namespace t = proto::tag::BOOK_STATE;
+    for (size_t i = 0; i < book_waits_.size();) {
+        BookWait& b = book_waits_[i];
+        auto p = std::find_if(peers_.begin(), peers_.end(), [&](const std::unique_ptr<Peer>& o) {
+            return o->device == b.device && o->cls != LinkClass::web && !o->refused && o->hello && o->s->open() &&
+                   o->s->app_minor() >= kLinkBookMinor;
+        });
+        uint32_t shelf = app_.link_shelf();
+        std::string why;
+        if (p == peers_.end() || shelf == b.tried || !app_.link_book_state(b.path, b.size, why)) {
+            b.tried = p == peers_.end() ? b.tried : shelf;
+            i++;
+            continue;
+        }
+        LinkWriter w;
+        w.str(t::name, b.path.substr(b.path.rfind('/') + 1))
+            .u8(t::state, why.empty() ? proto::val::BOOK_RESULT::shelved : proto::val::BOOK_RESULT::refused);
+        if (!why.empty())
+            w.str(t::text, why);
+        (*p)->s->push(proto::msg::BOOK_STATE, w, now);
+        log_info("funeos: companion BOOK_STATE %016llx %s, session %u\n", (unsigned long long)hash64(b.path),
+                 why.empty() ? "shelved" : why.c_str(), (*p)->gen);
+        book_waits_.erase(book_waits_.begin() + (long)i);
+    }
 }
 
 }

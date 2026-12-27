@@ -74,6 +74,10 @@ constexpr int64_t kLinkLatchGapMs = 300000;
 constexpr uint8_t kLinkLatchPkg = 1;
 constexpr uint8_t kLinkLatchUpd = 2;
 constexpr uint8_t kLinkLatchApp = 4;
+constexpr uint8_t kLinkLatchBook = 8;
+constexpr uint16_t kLinkBookMinor = 61;
+static_assert(kLinkBookMinor <= proto::minor);
+constexpr size_t kLinkBookWaits = 16;
 constexpr long kLinkWebArtGets = 4;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
@@ -325,6 +329,8 @@ public:
     void set_web(WebAuth* w);
     void set_cards(WebCards* c);
     void set_area(WebCards* c) { area_ = c; }
+    void set_book_area(std::function<uint64_t()> floor) { book_area_ = std::move(floor); }
+    void set_book_rescan(std::function<void(const std::string&)> f) { book_rescan_ = std::move(f); }
     void set_web_rescan(std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> f)
     {
         web_rescan_ = std::move(f);
@@ -479,7 +485,7 @@ private:
         std::string device;
         LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, phone = false, pull = false,
+        bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, book = false, book_area = false, phone = false, pull = false,
              token_said_del = false, token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
@@ -659,6 +665,12 @@ private:
 #endif
     void pkg_cmd(Peer& p, LinkCommand& c, int64_t now);
     void pkg_done(UpdDone& d, int64_t now);
+    bool book_pushing(const std::string& except) const;
+    void book_abort(Peer& p, uint32_t offset, uint8_t code, int64_t now);
+    void book_data(Peer& p, LinkCommand& c, int64_t now);
+    void book_cmd(Peer& p, LinkCommand& c, int64_t now);
+    void book_done(UpdDone& d, int64_t now);
+    void book_poll(int64_t now);
     void want_answer(const LinkAnswer& a);
     void want_fail(const Peer& p, const LinkCommand& c);
     void want_end(const LinkAnswer& a);
@@ -1253,6 +1265,13 @@ private:
     int64_t logs_next_ = 0;
     bool trashed_ = false, copy_wait_ = false, emptying_ = false, restoring_ = false;
     std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> web_rescan_;
+    std::function<void(const std::string&)> book_rescan_;
+    std::function<uint64_t()> book_area_;
+    struct BookWait {
+        std::string device, path;
+        uint32_t size = 0, tried = 0;
+    };
+    std::deque<BookWait> book_waits_;
     std::function<uint64_t()> booked_;
     std::unique_ptr<Upload> up_;
     std::vector<UpJob> up_jobs_, put_checks_;

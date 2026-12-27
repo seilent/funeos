@@ -927,6 +927,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     }
     if (hello_.playlists_off)
         w.flag(t::playlistsOff, true);
+    if (hello_.book_max)
+        w.u32(t::bookMax, hello_.book_max);
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     gate_at_ = now;

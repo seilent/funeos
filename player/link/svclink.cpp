@@ -100,6 +100,7 @@ void LinkServer::hello(LinkHello& reply, uint64_t app_features)
 #endif
         return;
     }
+    reply.book_max = board::kReader && app_.link_books() ? (uint32_t)proto::bookMaxBytes : 0;
     reply.about = app_.link_about(false);
     if constexpr (board::kPlayerPkg) {
         reply.pkg_min_seq = app_.link_pkg_min_seq();

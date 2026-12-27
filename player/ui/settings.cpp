@@ -253,6 +253,7 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
 {
     if (info == info_)
         return;
+    bool still = !editing_ && !rest_busy(now);
     RowKind r = editing_ ? row_kind(edit_key_) : RowKind::None;
     bool pick = r == RowKind::Live || r == RowKind::Draft;
     std::vector<std::string> was = pick ? values(edit_key_).words : std::vector<std::string>();
@@ -260,7 +261,9 @@ void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
     info_rev_++;
     if (pick && values(edit_key_).words != was)
         end_pick(true, now);
+    scope_ = still;
     build(now);
+    scope_ = false;
 }
 
 void SettingsPage::set_prefs(const Prefs& p, int64_t now)
@@ -668,6 +671,21 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     int was_row = focus_;
     was_focus_ = -1;
     layouts_++;
+    size_t from = 0;
+    auto fitted = [&](SRow& r) {
+        for (size_t i = from; fit_bold_ == accent_off() && i < all_.size(); i++) {
+            SRow& o = all_[i];
+            if (o.key != r.key || o.svc != r.svc)
+                continue;
+            from = i + 1;
+            if (o.title != r.title || o.value != r.value || o.words != r.words || o.sub != r.sub ||
+                o.read_only != r.read_only || o.swatch != r.swatch || o.cut != r.cut)
+                return false;
+            r = std::move(o);
+            return true;
+        }
+        return false;
+    };
     std::vector<SRow> out = listed_rows();
     std::string unread = std::to_string(info_.not_read) + " unreadable";
     for (SRow& r : out) {
@@ -678,7 +696,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.sub = "only until the next restart";
         r.cut = scrob_named(r.key);
         if (r.swatch || r.cut) {
-            measure(r, {});
+            if (!fitted(r))
+                measure(r, {});
             continue;
         }
         r.words = values(r.key).words;
@@ -702,12 +721,15 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         }
         if (r.key == Key::Rescan && info_.not_read)
             r.words.push_back(unread);
+        if (fitted(r))
+            continue;
         std::vector<std::string> cands = r.words;
         cands.push_back(r.value);
         r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands, editable(r));
         measure(r, cands);
     }
     all_ = std::move(out);
+    fit_bold_ = accent_off();
     rows_.clear();
     for (const SRow& r : all_)
         if ((int)r.pivot == pivot_)
@@ -754,16 +776,25 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     auto same = [](const SRow& a, const SRow& b) {
         return a.key == b.key && a.title == b.title && a.value == b.value && a.read_only == b.read_only &&
                a.swatch == b.swatch && a.cut == b.cut && a.words == b.words && a.lines == b.lines && a.svc == b.svc &&
-               a.sub == b.sub && a.sub_lines == b.sub_lines && a.pad == b.pad && a.band == b.band &&
-               a.sub_y == b.sub_y && a.height == b.height;
+               a.sub == b.sub && a.sub_lines == b.sub_lines && a.value_lines == b.value_lines &&
+               a.pad == b.pad && a.band == b.band && a.sub_y == b.sub_y && a.height == b.height;
     };
     if (!scope_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
         whole_due();
         return;
     }
+    if (!same_rect(thumb_of(scroll_, tok::page_contentTop, content_bottom()).r, thumb_.r))
+        under_dirty_ = true;
+    Rect body = content_rect();
     for (size_t i = 0; i < rows_.size(); i++)
-        if (!same(rows_[i], was_rows[i]) || (focus_ != was_row && ((int)i == focus_ || (int)i == was_row)))
-            row_due(band_rect((int)i));
+        if (!same(rows_[i], was_rows[i]) || (focus_ != was_row && ((int)i == focus_ || (int)i == was_row))) {
+            Rect q = band_rect((int)i);
+            if (q.y0 < body.y0 || q.y1 > body.y1) {
+                whole_due();
+                return;
+            }
+            row_due(q);
+        }
 }
 
 pos64 SettingsPage::overflow() const

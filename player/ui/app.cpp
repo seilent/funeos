@@ -10973,8 +10973,10 @@ void App::page_model()
     if (rows && id == PageId::Settings && s.scroll == warm_key_.scroll) {
         site = settings_.under_dirt();
         warm_key_.rev = s.rev;
-        if (site.empty())
+        if (site.empty() && thumb_key(id) == warm_thumb_)
             return;
+        if (site.empty())
+            site = page_thumb_rect(id);
     }
     page_form(page_hide_, page_covered_, page_chrome_, true, site);
     bool lifted = lift_ && backend_.gpu_on();

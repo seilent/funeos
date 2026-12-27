@@ -654,7 +654,7 @@ private:
     bool key_glow_ = false;
     bool dirty_ = true, under_dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false,
          press_dirty_ = false, paint_ = false;
-    bool step_up_ = false, step_lit_ = false, scope_ = false;
+    bool step_up_ = false, step_lit_ = false, scope_ = false, fit_bold_ = false;
     int rest_row_ = -1, step_row_ = -1;
     int64_t rest_fade_ = -1;
     HeldRows rows_drawn_, rows_due_, under_due_;

@@ -1,5 +1,4 @@
 #pragma once
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -8,6 +7,7 @@
 #include <vector>
 
 #include "../board/kinds.h"
+#include "../core/monocond.h"
 #include "ledstate.h"
 
 namespace fd {
@@ -34,7 +34,7 @@ private:
         std::vector<board::LedPwm> table;
         int trig = -1, red = -1, blue = -1;
         std::mutex mu;
-        std::condition_variable cv;
+        MonoCond cv;
         int want = -1, written = -1;
         bool quit = false, busy = false, logged = false, ok = false;
     };

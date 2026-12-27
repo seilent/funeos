@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <atomic>
-#include <condition_variable>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -12,6 +11,8 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#include "../core/monocond.h"
 
 namespace fd {
 
@@ -169,7 +170,7 @@ private:
     bool started_ = false, stop_ = false, stilled_ = false, slept_ = false;
     std::vector<Done> done_;
     std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     std::thread th_;
 };
 

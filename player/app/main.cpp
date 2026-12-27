@@ -4,7 +4,6 @@
 #include <chrono>
 #include <climits>
 #include <cmath>
-#include <condition_variable>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +45,7 @@
 #include "../core/logevent.h"
 #include "../core/markers.h"
 #include "../core/memledger.h"
+#include "../core/monocond.h"
 #include "../gfx/font.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"
@@ -4982,7 +4982,7 @@ private:
 
     Fonts& fonts_;
     std::mutex m_, draw_;
-    std::condition_variable idle_;
+    MonoCond idle_;
     UpdShow show_;
     uint64_t seq_ = 0;
     UpdScreen screen_;
@@ -6155,7 +6155,7 @@ constexpr int kShotWaitMs = 2000;
 
 struct ShotGlyphGate {
     std::mutex m;
-    std::condition_variable cv;
+    MonoCond cv;
     bool shut = false;
 
     void set(bool on)

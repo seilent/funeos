@@ -1,10 +1,11 @@
 #pragma once
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <string>
 #include <thread>
+
+#include "../core/monocond.h"
 
 namespace fd {
 
@@ -32,7 +33,7 @@ private:
     std::thread th_;
     std::atomic<bool> cancel_{false};
     mutable std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     std::string buf_;
     bool live_ = false, last_ = false, failed_ = false, busy_ = false;
     int64_t end_at_ = 0, pulled_at_ = 0;

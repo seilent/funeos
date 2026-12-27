@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/monocond.h"
 #include "../lib/artstore.h"
 #include "../lib/hold.h"
 #include "../lib/remote.h"
@@ -852,7 +853,7 @@ private:
     std::atomic<bool> quit_{false};
 
     mutable std::mutex jmu_;
-    std::condition_variable jcv_;
+    MonoCond jcv_;
     std::deque<Job> jobs_, hjobs_, sjobs_;
     std::deque<Done> done_;
     std::condition_variable hcv_, scv_;

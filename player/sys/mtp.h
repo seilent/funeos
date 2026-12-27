@@ -1,6 +1,5 @@
 #pragma once
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <deque>
 #include <mutex>
@@ -9,6 +8,7 @@
 #include <sys/types.h>
 #include <vector>
 
+#include "../core/monocond.h"
 #include "../lib/hold.h"
 #include "../lib/m3u.h"
 #include "sd.h"
@@ -43,7 +43,7 @@ public:
 
 private:
     mutable std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     bool live_ = false;
     int want_ = 0;
     uint64_t asked_ = 0, granted_ = 0;

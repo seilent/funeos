@@ -1,7 +1,6 @@
 #pragma once
 #include <atomic>
 #include <cerrno>
-#include <condition_variable>
 #include <cstdint>
 #include <mutex>
 #include <pthread.h>
@@ -11,6 +10,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/monocond.h"
 #include "present.h"
 
 namespace fd {
@@ -212,7 +212,7 @@ private:
     bool dthread_ = false;
     pthread_t dtid_{};
     mutable std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     bool waiting_ = false;
     uint32_t seq_ = 0, cpu_seq_ = 0, front_seq_ = 0, screen_seq_ = 0;
     int front_ = 0;

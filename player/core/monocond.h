@@ -49,6 +49,18 @@ public:
         return true;
     }
 
+    template <class D>
+    bool wait_until(std::unique_lock<std::mutex>& l, std::chrono::time_point<std::chrono::steady_clock, D> at)
+    {
+        return wait_for(l, at - std::chrono::steady_clock::now());
+    }
+
+    template <class D, class P>
+    bool wait_until(std::unique_lock<std::mutex>& l, std::chrono::time_point<std::chrono::steady_clock, D> at, P done)
+    {
+        return wait_for(l, at - std::chrono::steady_clock::now(), done);
+    }
+
 private:
     timespec deadline(int64_t ns) const
     {

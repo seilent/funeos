@@ -1,5 +1,4 @@
 #pragma once
-#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -8,6 +7,7 @@
 #include <type_traits>
 
 #include "../board/board.h"
+#include "../core/monocond.h"
 #include "cpuboost.h"
 
 namespace fd {
@@ -28,7 +28,7 @@ private:
         std::string path;
         uint64_t hz[2] = {};
         std::mutex mu;
-        std::condition_variable cv;
+        MonoCond cv;
         int want = 0, written = -1;
         bool quit = false, busy = false, failed = false;
     };

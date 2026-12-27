@@ -10,6 +10,7 @@
 #include "../core/gesture.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
+#include "../core/monocond.h"
 #include "../core/plat.h"
 #include "../core/plat_linux.h"
 #include "../core/press.h"

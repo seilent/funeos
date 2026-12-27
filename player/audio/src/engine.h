@@ -1,7 +1,6 @@
 #pragma once
 #include <algorithm>
 #include <atomic>
-#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -11,6 +10,7 @@
 #include <unistd.h>
 #include <vector>
 #include "../../board/board.h"
+#include "../../core/monocond.h"
 #include "eq.h"
 #include "format.h"
 #include "jack.h"
@@ -996,7 +996,7 @@ private:
     bool prime_started_ = false;
     std::atomic<int> prime_tid_{0};
     std::mutex prime_mu_;
-    std::condition_variable prime_cv_;
+    fd::MonoCond prime_cv_;
     std::atomic<uint32_t> prime_want_{0};
     uint32_t prime_next_ = 0;
     uint32_t prime_busy_ = 0;

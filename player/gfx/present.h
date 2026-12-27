@@ -12,6 +12,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../core/monocond.h"
 #include "canvas.h"
 #include "mempresent.h"
 #ifdef FD_DRM
@@ -796,7 +797,7 @@ private:
     bool dthread_ = false;
     pthread_t dtid_{};
     mutable std::mutex mu_;
-    std::condition_variable cv_;
+    MonoCond cv_;
     bool waiting_ = false;
     std::vector<PanDone> done_;
     std::atomic<bool> lost_{false};

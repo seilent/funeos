@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "../core/monocond.h"
 #include "bidi.h"
 #include "canvas.h"
 
@@ -636,7 +637,8 @@ private:
     std::condition_variable face_cv_;
     std::thread th_;
     mutable std::mutex mu_;
-    std::condition_variable cv_, done_cv_;
+    MonoCond cv_;
+    std::condition_variable done_cv_;
     std::vector<Job> jobs_;
     std::vector<int> loads_;
     struct Ahead {

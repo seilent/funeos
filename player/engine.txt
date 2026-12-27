@@ -79,6 +79,7 @@ core/log.cpp
 core/log.h
 core/logevent.h
 core/memledger.h
+core/monocond.h
 core/plat.h
 core/plat_linux.h
 jobs.sh

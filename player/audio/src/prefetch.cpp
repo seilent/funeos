@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
-#include <condition_variable>
 #include <fcntl.h>
 #include <map>
 #include <mutex>
@@ -18,6 +17,7 @@
 #include <vector>
 
 #include "../../core/memledger.h"
+#include "../../core/monocond.h"
 
 namespace fa::prefetch {
 
@@ -34,7 +34,7 @@ struct File {
 
 struct State {
     std::mutex mu;
-    std::condition_variable cv;
+    fd::MonoCond cv;
     std::map<Key, File> files;
     Options o;
     bool off = false, started = false, quit = false;

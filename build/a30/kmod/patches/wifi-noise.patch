@@ -1,0 +1,11 @@
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/include/config.h
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/include/config.h
+@@ -1611,7 +1611,7 @@
+ /*debug for QoS parameters setting*/
+ #define CFG_DEBUG_SET_QOS_PARAMETERS 1
+ 
+-#define CFG_SUPPORT_IPI_HISTOGRAM 1
++#define CFG_SUPPORT_IPI_HISTOGRAM 0
+ 
+ /*******************************************************************************
+ *                             D A T A   T Y P E S

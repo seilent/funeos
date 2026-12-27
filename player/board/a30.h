@@ -432,6 +432,7 @@ constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
 constexpr bool kRecoveryCardRw = false;
 constexpr std::array<const char*, 2> kRecNames{"bootimg", "android"};
+constexpr const char* kCardDisk = "mmcblk1";
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = true;
 #if defined(FD_BOARD_A50)

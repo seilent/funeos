@@ -46,9 +46,10 @@ Scratch: \$FUNEOS_DX160_SCRATCH (default \$FUNEOS_WORK/dx160-fw). Output: \$FUNE
 (boot.img, boot-FW.img, system.img, md5.txt, build.txt) and \$FUNEOS_WORK/out/dx160.upt.
 rootfs packs system.img, ext4 with no journal and its stamp block, for the backup partition. Its writer:
 usr/libexec/funeos-writer/ramdisk.img, a ramdisk whose init build/dx160/early/writer runs funeos-writer and, with no
-update record, the recovery menu (funeos-rec and funeos-rescue); etc/funeos/writer, one row FW BYTES SHA256 per firmware
-of recovery-FW.img in scratch, boot-FW.img with that ramdisk, as the unit composes it into recovery, within
-recovery_max; etc/funeos/logo, the sha256 of the fune logo. pack writes boot-FW.img
+update record, the recovery menu (funeos-rec and funeos-rescue), whose install arms a record and runs funeos-writer
+again in the same start; etc/funeos/writer, one row FW BYTES SHA256 per firmware of recovery-FW.img in scratch,
+boot-FW.img with that ramdisk, as the unit composes it into recovery, within recovery_max; etc/funeos/logo, the sha256
+of the fune logo, in the ramdisk too. pack writes boot-FW.img
 for each firmware: its stock boot's header but ramdisk_size and the Rockchip id, its kernel, its second with the
 Bluetooth host wake pin pulled down in rk-kernel.dtb (dtc on the host) and the fune logo in logo.bmp and
 logo_kernel.bmp (build/dx160/rsce.py logo), the early stage ramdisk; boot.img is the boot-FW.img of the firmware from

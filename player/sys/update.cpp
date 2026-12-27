@@ -1639,11 +1639,7 @@ std::string sony_keep(const UpdEnv& env, const std::string& root, const UpdWrite
 
 uint32_t image_seq(const std::string& root)
 {
-    std::string seq = trim(read_small(root + "/etc/funeos/seq"));
-    if (seq.empty() || seq.size() > 10 || seq.find_first_not_of("0123456789") != std::string::npos)
-        return 0;
-    unsigned long long n = strtoull(seq.c_str(), nullptr, 10);
-    return n <= 0xffffffffull ? (uint32_t)n : 0;
+    return read_seq(root + "/etc/funeos/seq");
 }
 
 std::string image_gate(uint32_t seq)

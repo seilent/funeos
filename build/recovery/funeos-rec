@@ -17,7 +17,10 @@ export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin:$PATH
 . "$r/usr/libexec/funeos-bounded.sh"
 case $board in
     m500) . "$r/usr/libexec/funeos-m500-clock.sh" && . "$r/usr/libexec/funeos-m500-storage.sh" ;;
-    dx160) . "$r/usr/libexec/funeos-dx160.sh" ;;
+    dx160)
+        . "$r/usr/libexec/funeos-dx160.sh"
+        flasher=$r/usr/bin/funeos-writer
+        ;;
 esac
 card_host "$board"
 watcher=
@@ -459,6 +462,10 @@ install_image() {
         echo "$1 not installed: storage not mounted"
         return 1
     }
+    [ "$board" != dx160 ] || data_on || {
+        echo "$1 not installed: storage not mounted"
+        return 1
+    }
     [ -x "$datafw" ] || {
         echo "$1 not installed: no funeos-datafw in this recovery"
         return 1
@@ -650,7 +657,16 @@ run() {
                 ;;
             11) down reboot ;;
             12) down poweroff ;;
-            10 | 13 | 14 | 15) say "funeos-rescue exit $rc has no $board row" ;;
+            10 | 13 | 14 | 15)
+                if [ "$board:$rc" = dx160:13 ]; then
+                    stop_watch
+                    unmount_card
+                    rm -f "$t/funeos-rescue.checked" "$t/card.hung"
+                    data_off
+                    return 13
+                fi
+                say "funeos-rescue exit $rc has no $board row"
+                ;;
         esac
         i=$((i + 1))
         say "funeos-rescue exit $rc, $i of 3"

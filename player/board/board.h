@@ -143,6 +143,7 @@ constexpr bool kDrmKeepPicture = false;
 constexpr bool kFlipStampNow = false;
 constexpr int kVblankOffMs = 0;
 constexpr const char* kEmmcDisk = "";
+constexpr const char* kCardDisk = "";
 constexpr bool kAudioAgm = false;
 constexpr bool kSleepAuto = false;
 constexpr bool kPlayWakes = true;

@@ -215,6 +215,7 @@ EOF
                 mkdir -p "$g"
                 trust_class "$o" > "$g/trust" || exit 1
                 testkey_mark "$o" > "$g/testkey" || exit 1
+                gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64 > "$g/logo"
                 add 755 "$repo/build/dx160/early/writer" init dx160
                 add 755 "$o/$arch/funeos-writer" usr/bin/funeos-writer player
                 add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
@@ -240,6 +241,7 @@ EOF
                 done
                 add 644 "$g/trust" etc/funeos/trust build
                 add 644 "$g/testkey" etc/funeos/testkey build
+                add 644 "$g/logo" etc/funeos/logo build
                 x=$("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) && [[ $x == [01] ]] ||
                     die "no kExfatReadOnly in the $b board facts"
                 if [[ $x == 0 ]]; then
@@ -431,18 +433,22 @@ EOF
             for f in etc/funeos/trust etc/funeos/testkey; do
                 grep -q "^\./$f f " "$dir/writer.files" || die "no /$f in the writer ramdisk"
             done
+            f=$(awk '$1 == "./etc/funeos/logo" && $2 == "f" {print $5}' "$dir/writer.files")
+            [[ -n $f && $(cat "$f") == "$(gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64)" ]] ||
+                die "the writer ramdisk's etc/funeos/logo is not the sha256 of the fune logo, an install from the" \
+                    "menu is refused"
             w=$o/$arch/funeos-writer
             scripts=("$repo/build/dx160/early/writer" "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh"
                 "$repo/build/dx160/rootfs/usr/libexec/funeos-dx160.sh" "$repo/build/rootfs/usr/libexec/funeos-datafw")
             p=$(grep -hE '(^|[^A-Za-z0-9_-])(poweroff|reboot|halt)($|[^A-Za-z0-9_-])' "${scripts[@]}" || true)
-            [[ $p == 'funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }' ]] ||
+            [[ $p == '    funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }' ]] ||
                 die "the writer ramdisk's init runs a power command other than the one after a funeos-writer run with no" \
                     "recovery menu exit"
             grep -qF '/etc/init.d/S05adb on funemenu ' "${scripts[0]}" ||
                 die "the recovery menu's adb does not take the serial prefix funemenu, a computer reads it as funeOS"
             p=$(grep -hE '(poweroff|reboot) -f' "$repo/build/recovery/funeos-rec" || true)
             [[ $p == 'do_reboot=${FUNEOS_REBOOT:-reboot -f}'$'\n''do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}' ]] &&
-                grep -qxF '/usr/libexec/funeos-rec run $want "$because"' "${scripts[0]}" ||
+                grep -qxF '    /usr/libexec/funeos-rec run $want "$because"' "${scripts[0]}" ||
                 die "the recovery menu's restart and power off are not funeos-rec's own two"
             ! grep -nE '(^|[^A-Za-z0-9_-])(poweroff|reboot)($|[^A-Za-z0-9_-])' "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
                 die "the writer ramdisk's S05adb runs a power command"
@@ -454,8 +460,8 @@ EOF
                 $(cat "$(awk '$1 == "./etc/funeos/testkey" && $2 == "f" {print $5}' "$dir/writer.files")") == "$(testkey_mark "$o")" ]] ||
                 die "the writer ramdisk's etc/funeos/trust and testkey are not the $tc build's class and marker"
             if [[ $tc == release ]]; then
-                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$w" ||
-                    die "the writer ramdisk's funeos-writer carries a test key in a release build"
+                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$w" "$o/$arch/funeos-rescue" ||
+                    die "the writer ramdisk's funeos-writer or funeos-rescue carries a test key in a release build"
             else
                 python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$w" ||
                     die "the writer ramdisk's funeos-writer lacks the firmware test key of a $tc build"

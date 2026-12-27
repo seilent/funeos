@@ -168,6 +168,7 @@ std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, c
                      const std::atomic<bool>* cancel = nullptr);
 std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
 std::string rk_back(const std::string& path, UptHeader& h, const std::string& text, const std::string& fw);
+std::string rk_own(const std::string& path, UptHeader& h, const std::string& text, const UpdWriter& own);
 std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
                        const std::atomic<bool>* cancel = nullptr);
 std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
@@ -177,6 +178,7 @@ std::string rk_logo(const UptHeader& h);
 std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);
 int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
+int rk_own_writer(const UpdEnv& env, uint64_t& size, uint8_t* sha);
 bool rk_writer_ok(const std::string& root);
 const char* rk_loader_line();
 

@@ -116,6 +116,7 @@ inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at) { return pla
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
 void file_ahead(const std::string& path);
+uint32_t read_seq(const std::string& path);
 bool settings_trusted(const std::string& dir);
 
 template <class F> bool each_line(const char* path, F&& f)

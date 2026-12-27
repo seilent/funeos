@@ -302,7 +302,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         if (s.sign == UptSign::Signed || s.sign == UptSign::TestSigned) {
             const UpdEnv& ue = env ? *env : upd_env();
             if constexpr (kRk)
-                why = rk_running(ue, path, head, cancel);
+                why = ue.recovery ? rk_layout(ue) : rk_running(ue, path, head, cancel);
             else
                 why = nwa_running(ue, path, head, seq, cancel);
             if (!why.empty())
@@ -473,8 +473,9 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     if (kStage && to != path) {
         unlink(to.c_str());
         unlink((to + ".sig").c_str());
-        unlink((to + ".part").c_str());
     }
+    for (const char* left : {".part", ".sig.part"})
+        unlink((to + left).c_str());
     uint64_t avail = 0, total = 0;
     if (int e = io.space(dir, avail, total))
         return std::string("statvfs: ") + strerror(e);
@@ -483,7 +484,7 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
         return "no room";
     if (!copy_part(path, to, io, body) ||
         !(inside.empty() ? copy_part(path + ".sig", to + ".sig", io)
-                         : write_atomic(to + ".sig", inside.data(), inside.size(), "", board::kDataMode)))
+                         : write_atomic(to + ".sig", inside.data(), inside.size(), to + ".sig.part", board::kDataMode)))
         return io.cancel && io.cancel->load() ? "cancelled" : "copy failed";
     int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     bool ok = d >= 0 && io.sync(d) == 0;

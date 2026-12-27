@@ -75,14 +75,14 @@ bool root_file(const std::string& path, std::vector<uint8_t>& out, uint64_t cap)
     return ok;
 }
 
-bool read_boot(const std::string& dev, std::vector<uint8_t>& img)
+bool read_boot(const std::string& dev, std::vector<uint8_t>& img, uint64_t cap = kBootMax)
 {
     img.clear();
     int fd = dev.empty() ? -1 : ::open(dev.c_str(), O_RDONLY | O_CLOEXEC);
     uint8_t head[kBootPage] = {};
     bool ok = fd >= 0 && pread_full(fd, head, sizeof head, 0) && memcmp(head, "ANDROID!", 8) == 0;
     uint64_t n = kBootPage + rk_paged(rk_le32(head + 8)) + rk_paged(rk_le32(head + 16)) + rk_paged(rk_le32(head + 24));
-    ok = ok && n <= kBootMax;
+    ok = ok && n <= cap;
     if (ok) {
         img.resize((size_t)n);
         ok = pread_full(fd, img.data(), img.size(), 0);
@@ -108,22 +108,30 @@ std::string heads_of(const UptHeader& h, const std::string& text, const UptEntry
     return boots ? dx160_heads(text, boots->size, rows) : "no boots entry";
 }
 
-std::string rk_slice(const std::string& path, UptHeader& h, const UptEntry& boots, const DX160Head& row)
+std::string rk_image(const std::string& path, const UptEntry& boots, const DX160Head& row, std::vector<uint8_t>& img,
+                     uint8_t* sha)
 {
-    std::vector<uint8_t> img((size_t)row.len);
+    img.assign((size_t)row.len, 0);
     int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     bool read = fd >= 0 && pread_full(fd, img.data(), img.size(), boots.off + row.off);
     if (fd >= 0)
         close(fd);
     if (!read)
         return "the boot row of " + row.fw + " not read";
-    uint8_t sha[32];
     sig::sha256(img.data(), img.size(), sha);
-    if (hex_str(sha, sizeof sha) != row.sha)
+    if (hex_str(sha, sig::kShaLen) != row.sha)
         return "the boot row of " + row.fw + " differs from its sum";
     std::string why = boot_rule(img.data(), img.size(), rk_sha1);
+    return why.empty() ? "" : "the boot row of " + row.fw + ": " + why;
+}
+
+std::string rk_slice(const std::string& path, UptHeader& h, const UptEntry& boots, const DX160Head& row)
+{
+    std::vector<uint8_t> img;
+    uint8_t sha[sig::kShaLen];
+    std::string why = rk_image(path, boots, row, img, sha);
     if (!why.empty())
-        return "the boot row of " + row.fw + ": " + why;
+        return why;
     UptEntry boot;
     boot.name = "boot " + row.fw;
     boot.off = boots.off + row.off;
@@ -194,6 +202,23 @@ std::string rk_back(const std::string& path, UptHeader& h, const std::string& te
         if (r.kind == "boot" && r.fw == fw)
             return rk_slice(path, h, *boots, r);
     return "firmware " + fw + " has no boot row";
+}
+
+std::string rk_own(const std::string& path, UptHeader& h, const std::string& text, const UpdWriter& own)
+{
+    const UptEntry* boots = nullptr;
+    std::vector<DX160Head> rows;
+    std::string why = heads_of(h, text, boots, rows);
+    if (!why.empty())
+        return why;
+    std::vector<uint8_t> img((size_t)own.size);
+    if (!pread_full(own.fd, img.data(), img.size(), own.at))
+        return "the running writer not read";
+    std::string fw = rk_kernel_fw(img.data(), img.size(), rows, [&](const DX160Head& r, std::vector<uint8_t>& b) {
+        uint8_t sha[sig::kShaLen];
+        return rk_image(path, *boots, r, b, sha);
+    });
+    return fw.empty() ? "the running writer's kernel has no boot row" : rk_back(path, h, text, fw);
 }
 
 std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
@@ -327,6 +352,24 @@ int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha, std::string
         return -1;
     }
     size = out.size();
+    return fd;
+}
+
+int rk_own_writer(const UpdEnv& env, uint64_t& size, uint8_t* sha)
+{
+    std::string dev = slot_part(env, "recovery", 0), why = "it does not read as a boot image";
+    std::vector<uint8_t> img;
+    if (read_boot(dev, img, kRecoveryMax))
+        why = boot_rule(img.data(), img.size(), rk_sha1, kRecoveryMax);
+    if (why.empty() && !rk_menu(img.data(), img.size()))
+        why = "it is not the recovery menu";
+    int fd = why.empty() ? ::open(dev.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    if (fd < 0) {
+        fprintf(stderr, "funeos-update: recovery: %s\n", why.empty() ? strerror(errno) : why.c_str());
+        return -1;
+    }
+    sig::sha256(img.data(), img.size(), sha);
+    size = img.size();
     return fd;
 }
 

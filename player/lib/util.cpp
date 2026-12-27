@@ -606,6 +606,15 @@ std::string read_small(const std::string& path)
     return s;
 }
 
+uint32_t read_seq(const std::string& path)
+{
+    std::string s = trim(read_small(path));
+    if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos)
+        return 0;
+    unsigned long long v = strtoull(s.c_str(), nullptr, 10);
+    return v <= UINT32_MAX ? (uint32_t)v : 0;
+}
+
 namespace {
 
 bool owned(const struct stat& st, mode_t type)

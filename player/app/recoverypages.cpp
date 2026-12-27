@@ -62,7 +62,7 @@ std::string RecoveryPages::mount()
         if (feed_)
             feed_();
         why = upd_mount_card_rw(env_, board::kMount, data, proof_);
-        if (why != "no card" || access((env_.dev_dir + "/mmcblk1").c_str(), F_OK) != 0)
+        if (why != "no card" || access((env_.dev_dir + "/" + board::kCardDisk).c_str(), F_OK) != 0)
             break;
         why = "card not read";
     }

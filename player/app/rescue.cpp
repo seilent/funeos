@@ -807,9 +807,10 @@ void Rescue::refresh()
     view_.image = !view_.upt.empty();
     view_.upt_older.clear();
     sig::FwStatement s;
-    if (board::kUpdateKind == board::UpdateKind::InitUpt && view_.image &&
-        sig::fw_statement(env_.card + "/" + view_.upt, s) && s.seq < sig::running_seq() &&
-        fw_name_ok(s.version))
+    constexpr bool staged =
+        board::kUpdateKind == board::UpdateKind::InitUpt || board::kUpdateKind == board::UpdateKind::RkRec;
+    if (staged && view_.image && sig::fw_statement(env_.card + "/" + view_.upt, s) &&
+        s.seq < std::max(sig::running_seq(), read_seq(env_.run + "/funeos.imageseq")) && fw_name_ok(s.version))
         view_.upt_older = s.version;
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
     view_.usb_on =
@@ -1447,7 +1448,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         if (d.rc == 0 && (id == "keepold" || (id == "builtin" && args_.entry == "package")))
             args_.entry = "menu";
         if (id == "install" && d.known && d.rc == 0) {
-            exit_ = kRescueReboot;
+            exit_ = rescue_board() == kRescueDx160 ? kRescueFlash : kRescueReboot;
             return;
         }
         if (id == "safe" && d.known && d.rc == 0) {

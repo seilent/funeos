@@ -33,13 +33,38 @@ data() {
 
 system_there() {
     mkdir -p /mnt/sys
-    system_open /mnt/sys
+    system_open /mnt/sys && cat /mnt/sys/etc/funeos/seq > /tmp/funeos/funeos.imageseq
     umount /mnt/sys 2> /dev/null
     [ -z "$sys" ] || funeos-early setrw "$sys"
     [ -z "$why" ] && return 0
     say "$why"
     : > /tmp/funeos/funeos.nosystem
     return 1
+}
+
+record() {
+    funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }
+}
+
+line_test() {
+    if bounded_run 5 say /dev/null : sh -c 'echo "$2" > "$1"' sh /sys/bus/i2c/devices/0-006a/charge_info "$2"; then
+        say "charge line test $1 written"
+    else
+        say "charge line test $1 not written"
+    fi
+}
+
+data_off() {
+    local i=0
+    until umount "$ud" 2> /dev/null; do
+        if [ $i -ge 20 ]; then
+            say "$ud busy, read only instead of unmounted"
+            mount -o remount,ro "$ud" || say "$ud not set read only"
+            return 0
+        fi
+        sleep 0.5
+        i=$((i + 1))
+    done
 }
 
 entry() {
@@ -78,20 +103,24 @@ for p in misc boot recovery backup userdata; do
     done
     [ $# = 1 ] && [ -b "/dev/$1" ] || say "no block node for $p"
 done
-funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }
-if bounded_run 5 say /dev/null : sh -c 'echo 0x02-0x7c > "$1"' sh /sys/bus/i2c/devices/0-006a/charge_info; then
-    say "charge line test off written"
-else
-    say "charge line test off not written"
-fi
+record
+line_test off 0x02-0x7c
 mkdir -p "$ud" /dev/pts /tmp/funeos
 chmod 755 /tmp/funeos
 mount -t devpts devpts /dev/pts
 bounded_run 10 say /dev/null : hwclock -s -u
 entry
 /etc/init.d/S05adb on funemenu || say "adb not on"
-/usr/libexec/funeos-rec run $want "$because"
-say "funeos-rec run exit $?"
 while :; do
-    sleep 60
+    /usr/libexec/funeos-rec run $want "$because"
+    rc=$?
+    say "funeos-rec run exit $rc"
+    while [ $rc != 13 ]; do
+        sleep 60
+    done
+    data_off
+    line_test on 0x02-0x7d
+    record
+    line_test off 0x02-0x7c
+    entry
 done

@@ -328,6 +328,7 @@ trait kCmaKb 0
 trait kArtPin {art=4346512,bt_art=1200784}
 trait kThumbPx {174,111,150,84,19,98,114}
 trait kEmmcDisk ""
+trait kCardDisk ""
 trait kArtAskedFirst 0
 trait kArtPreload 0
 trait kSaverGroundCut 0

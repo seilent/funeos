@@ -1332,7 +1332,7 @@ compile() {
                 rlib+=("$ob/${s//\//_}.o")
         done
         [[ $board == m500 || $board == dx160 ]] && rlib+=("$ob/rescue_gfx_drm.cpp.o")
-        [[ $board == m500 ]] && rlib+=("${sobj0[@]}" "${mobj0[@]}")
+        [[ $board == m500 || $board == dx160 ]] && rlib+=("${sobj0[@]}" "${mobj0[@]}")
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
         pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$rmain" "${rlib[@]}" "${xobj[@]}" \
@@ -1906,13 +1906,14 @@ rescue_guards() {
         fi
     done
     [[ $board == m500 || $board == dx160 ]] && allow[$ob/rescue_gfx_drm.cpp.o]=1
-    [[ $board == m500 ]] && allow[$ob/sig0_sig.cpp.o]=1 allow[$ob/net_randfill.cpp.o]=1
+    [[ $board == m500 || $board == dx160 ]] && allow[$ob/sig0_sig.cpp.o]=1 allow[$ob/net_randfill.cpp.o]=1
     [[ $board == v1 || $board == r1 ]] && cap=$rescue_cap
     while read -r o; do
         [[ $o == "$ob"/* ]] || continue
         n=${o##*/}
         [[ -n ${allow[$o]:-} || $n == fb_*.o || $n == harfbuzz.o ||
-            ($board == m500 && ($n == mbt0_*.o || $n == mbs_*.o)) ]] || bad+=("the map loads ${o#"$ob"/}")
+            (($board == m500 || $board == dx160) && ($n == mbt0_*.o || $n == mbs_*.o)) ]] ||
+            bad+=("the map loads ${o#"$ob"/}")
     done < <(sed -nE 's/^LOAD (.*)$/\1/p' "$d/funeos-rescue.map")
     grep -qE '/fa/|/tinyalsa/' "$d/funeos-rescue.map" && bad+=("the map names an audio object")
     text=$(strings -a "$f")

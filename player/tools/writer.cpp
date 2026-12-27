@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -17,6 +18,7 @@
 #include "../board/board.h"
 #include "../bt/spawn.h"
 #include "../core/ifaces.h"
+#include "../lib/cards.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/a105upt.h"
@@ -41,7 +43,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 int usage()
 {
     fprintf(stderr, "usage: funeos-writer run|early%s|arm --ready|arm FILE [--older]|arm --go|arm --drop\n",
-            kRk ? "" : "|once|sony-back|bootscreen show|fune|stock");
+            kRk ? "|install [--older] FILE" : "|once|sony-back|bootscreen show|fune|stock");
     return 64;
 }
 
@@ -228,10 +230,8 @@ bool held(const fd::UpdEnv& env)
            r.count > fd::kUpdBoots;
 }
 
-std::string removed(const fd::UpdEnv& env, const std::string& word)
+std::string data_other()
 {
-    if (word != "ok")
-        return "";
     struct stat d, c;
     std::string node;
     if constexpr (kRk)
@@ -240,6 +240,16 @@ std::string removed(const fd::UpdEnv& env, const std::string& word)
         node = fd::dumchar_part("contents");
     if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
         return std::string(kData) + " is not the " + (kRk ? "userdata" : "contents") + " partition";
+    return "";
+}
+
+std::string removed(const fd::UpdEnv& env, const std::string& word)
+{
+    if (word != "ok")
+        return "";
+    std::string other = data_other();
+    if (!other.empty())
+        return other;
     if (fd::board::kPlayerPkg) {
         std::string w = fd::upd_player_off("funeos-writer");
         if (!w.empty())
@@ -280,6 +290,71 @@ int arm(int argc, char** argv)
     return 1;
 }
 
+int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
+{
+    int e = fd::dir_space(dir, avail, total);
+    avail -= std::min(avail, fd::kUpdStageReserve);
+    return e;
+}
+
+int refused(const std::string& why, const std::string& text)
+{
+    say("funeos-writer: install refused: " + why);
+    printf("%s\n", text.c_str());
+    return 1;
+}
+
+int install(const std::string& from, bool older)
+{
+    if constexpr (kRk) {
+        if (access((std::string(kRun) + "/funeos.booted").c_str(), F_OK) == 0) {
+            fprintf(stderr, "funeos-writer: install only from the recovery menu\n");
+            return 64;
+        }
+        fd::UpdEnv env = fd::upd_env();
+        env.recovery = true;
+        env.image_seq = fd::read_seq(std::string(kRun) + "/funeos.imageseq");
+        const uint32_t top = std::max(env.own_seq, env.image_seq);
+        fd::UpdWriter own;
+        own.fd = fd::rk_own_writer(env, own.size, own.sha);
+        if (own.fd < 0)
+            return refused("no writer", fd::upt_arm_text("no writer"));
+        fd::UptInfo info;
+        fd::UptCheck c = fd::a105_check_upt(from, nullptr, nullptr, &info, top, &env);
+        if (c != fd::UptCheck::Ok)
+            return refused(info.why.empty() ? from + " not checked" : info.why,
+                           info.why.empty() ? fd::upt_arm_text(c == fd::UptCheck::Missing ? "no file" : "container: ")
+                                            : info.why);
+        std::string why = info.sign == fd::UptSign::Unsigned          ? "unsigned, " + info.why
+                          : info.sign == fd::UptSign::Older && !older ? "older"
+                                                                      : "";
+        if (!why.empty())
+            return refused(why, fd::upt_arm_text(why));
+        why = data_other();
+        if (!why.empty())
+            return refused(why, fd::upt_keep_text(why));
+        if (info.sign == fd::UptSign::Older) {
+            std::string left = std::string(kData) + "/funeos/fw.left", seq = std::to_string(top) + "\n";
+            if (!fd::write_atomic(left, seq.data(), seq.size(), left + ".tmp", 0600))
+                say("funeos-writer: " + left + " not written");
+        }
+        fd::UptKeepIo io;
+        io.space = stage_space;
+        why = fd::upt_keep(from, env.data_dir, io);
+        if (!why.empty())
+            return refused("copy " + why, fd::upt_keep_text(why));
+        env.version = info.version;
+        why = fd::upd_arm(env, fd::RecKind::Update, env.data_dir + "/" + fd::board::kUpdateFile, {}, &own, older);
+        if (!why.empty()) {
+            fd::upt_drop_on_ok("ok", env.data_dir);
+            return refused("arm " + why, fd::upt_result_text("arm " + why));
+        }
+        say("funeos-writer: install armed, " + info.version + ", seq " + std::to_string(info.seq));
+        return 0;
+    }
+    return usage();
+}
+
 }
 
 int main(int argc, char** argv)
@@ -295,6 +370,12 @@ int main(int argc, char** argv)
         return bootscreen(argv[2]);
     if (argc > 1 && strcmp(argv[1], "arm") == 0)
         return arm(argc, argv);
+    if constexpr (kRk) {
+        bool older = argc == 4 && strcmp(argv[2], "--older") == 0;
+        if ((argc == 3 || older) && strcmp(argv[1], "install") == 0 &&
+            fd::base_of(argv[argc - 1]) == fd::board::kUpdateFile)
+            return install(argv[argc - 1], older);
+    }
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))
         return usage();

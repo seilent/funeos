@@ -37,12 +37,14 @@ constexpr size_t kChunk = 1u << 20;
 constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
 constexpr int64_t kRemoveMs = 30000, kOffMs = 30000;
-constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot", kSd[] = "mmcblk1";
+constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
 constexpr uint64_t kNwaMiscBytes = 0x80000, kNwaRecoveryBytes = 0x1000000;
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
 constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 static_assert(kAb || kNw || kRk, "the engine runs on an a/b, a nw-a or a rockchip recovery board");
+constexpr int kToldMs = 6000;
+static_assert(*board::kCardDisk, "a board with the engine names its card disk");
 
 constexpr bool same(const char* a, const char* b)
 {
@@ -848,9 +850,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (lstat((file + ".sig").c_str(), &ss) != 0)
             return "no file";
         uint32_t top = std::max(env.own_seq, env.image_seq);
-        if (top == UINT32_MAX)
+        bool again = kRk && env.recovery;
+        if (!again && top == UINT32_MAX)
             return "older";
-        floor = top + 1;
+        floor = again ? top : top + 1;
     }
     UptSig sg;
     if (upt_sig(file + ".sig", inside, r.file_sha, body, h.seq, older ? 0 : floor, sg) != UptError::Ok)
@@ -863,7 +866,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "another version";
     if (upt_computer_only(sg.seq))
         return "older";
-    bool back = older && sg.seq < floor;
+    bool back = (kRk && env.recovery) || (older && sg.seq < floor);
     if (back)
         floor = sg.seq;
     if (env.recovery && sg.sign == UptSign::TestSigned && !env.test_ok)
@@ -885,8 +888,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!m.empty())
             return "model: " + m;
         if constexpr (kRk) {
-            std::string w = back ? (texted ? rk_back(file, h, heads, writer->fw) : "heads entry not read")
-                                 : arm_heads(env, file, h, heads, texted);
+            std::string w = !back          ? arm_heads(env, file, h, heads, texted)
+                            : !texted      ? "heads entry not read"
+                            : env.recovery ? rk_own(file, h, heads, *writer)
+                                           : rk_back(file, h, heads, writer->fw);
             if (back && !w.empty())
                 w = "heads: " + w;
             if (w.empty())
@@ -966,6 +971,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return "writer above its partition";
         uint8_t got[32];
         bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
+        if (!kept && env.recovery)
+            return "recovery read twice, not the same";
         if (!kept &&
             !part_put(writer->fd, writer->at, p9, writer->size, writer->sha, {}, env.io, kRk ? kMiscSector : 0))
             return "recovery not written";
@@ -1335,6 +1342,12 @@ UpdEnd Engine::clear(const std::string& word)
 {
     if constexpr (kRk) {
         log("record cleared, res=" + word);
+        std::string told = upt_result_text(word);
+        if (!told.empty()) {
+            show(told);
+            if (h_.sleep_ms)
+                h_.sleep_ms(kToldMs);
+        }
         show("restarting");
         std::string w = rk_misc_rest(env_);
         if (!w.empty()) {
@@ -2067,7 +2080,8 @@ bool mount_part(const UpdEnv& env, const std::string& dev, const std::string& at
 
 bool card_in(const UpdEnv& env)
 {
-    return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1");
+    const std::string disk = std::string("/") + board::kCardDisk;
+    return read_text(env.sys_block + disk + "/device/type") == "SD\n" && exists(env.dev_dir + disk);
 }
 
 void card_say(const std::string& line)
@@ -2119,7 +2133,7 @@ std::string card_key(const std::string& node, FatVolume& v)
 std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data, bool sound, FatVolume& v,
                         int& rc)
 {
-    if (trim(read_text(env.sys_block + "/" + kSd + "/ro")) == "1")
+    if (trim(read_text(env.sys_block + "/" + board::kCardDisk + "/ro")) == "1")
         return "card read only: write protected";
     if (board::kExfatReadOnly && l.fs == "exfat")
         return "card is exfat, read only";
@@ -2140,7 +2154,8 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
         return kCardCheckLine;
     if (rc == kFatIo)
         return "card not read";
-    std::string fmt = data + "/format.pend", cid = trim(read_text(env.sys_block + "/mmcblk1/device/cid"));
+    std::string fmt = data + "/format.pend",
+                cid = trim(read_text(env.sys_block + "/" + board::kCardDisk + "/device/cid"));
     if (!exists(fmt) || cid.empty())
         return "";
     if (e)
@@ -2166,7 +2181,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
                 const std::string& data = "", std::string* refused = nullptr, CardProof* proof = nullptr,
                 const std::string& key = "")
 {
-    std::string disk = env.dev_dir + "/mmcblk1", why;
+    std::string disk = env.dev_dir + "/" + board::kCardDisk, why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
     if (f < 0) {
         card_say("open " + disk + ": " + strerror(errno));
@@ -2174,7 +2189,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
     }
     FatFdReader r(f);
     CardLayout l;
-    int e = card_layout(r, env.sys_block, "mmcblk1", &l, &why);
+    int e = card_layout(r, env.sys_block, board::kCardDisk, &l, &why);
     ::close(f);
     if (e == EAGAIN && again) {
         *again = disk + " " + why;
@@ -2685,12 +2700,12 @@ bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro)
 
 static std::string card_find(const UpdEnv& env, CardLayout& l)
 {
-    int f = card_in(env) ? ::open((env.dev_dir + "/" + kSd).c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    int f = card_in(env) ? ::open((env.dev_dir + "/" + board::kCardDisk).c_str(), O_RDONLY | O_CLOEXEC) : -1;
     if (f < 0)
         return card_in(env) ? "card not read" : "no card";
     FatFdReader r(f);
     std::string why;
-    int e = card_layout(r, env.sys_block, kSd, &l, &why);
+    int e = card_layout(r, env.sys_block, board::kCardDisk, &l, &why);
     ::close(f);
     return e ? "card not read" : "";
 }

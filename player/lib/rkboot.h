@@ -136,15 +136,24 @@ inline std::string dx160_heads(const std::string& text, uint64_t boots, std::vec
     return "";
 }
 
-inline std::string rk_form(const uint8_t* d, size_t n)
+inline std::string rk_form(const uint8_t* d, size_t n, uint64_t cap = kBootMax)
 {
-    if (n < kBootPage || n > kBootMax || memcmp(d, "ANDROID!", 8) != 0)
-        return "no Android boot image of at most 33554432 bytes";
+    if (n < kBootPage || n > cap || memcmp(d, "ANDROID!", 8) != 0)
+        return "no Android boot image of at most " + std::to_string(cap) + " bytes";
     uint32_t ks = rk_le32(d + 8), rs = rk_le32(d + 16), ss = rk_le32(d + 24), ps = rk_le32(d + 36);
     if (ps != kBootPage || ks % 4 || rs % 4 || ss % 4)
         return "page size " + std::to_string(ps) + " or a kernel, ramdisk or second size off a 4 byte word";
     uint64_t ro = kBootPage + rk_paged(ks), so = ro + rk_paged(rs);
     return so + rk_paged(ss) > n ? "its header sizes end past the image" : "";
+}
+
+inline bool rk_menu(const uint8_t* d, size_t n)
+{
+    static constexpr uint8_t kGzip[] = {0x1f, 0x8b, 8, 8};
+    static constexpr char kName[] = "funeos-menu-1";
+    uint64_t ro = kBootPage + rk_paged(rk_le32(d + 8));
+    return ro + 10 + sizeof kName <= n && memcmp(d + ro, kGzip, sizeof kGzip) == 0 &&
+           memcmp(d + ro + 10, kName, sizeof kName) == 0;
 }
 
 inline bool rk_id(const uint8_t* d, const RkSha1& sha1, uint8_t* id)
@@ -156,9 +165,9 @@ inline bool rk_id(const uint8_t* d, const RkSha1& sha1, uint8_t* id)
     return sha1(spans, std::size(spans), id);
 }
 
-inline std::string boot_rule(const uint8_t* d, size_t n, const RkSha1& sha1)
+inline std::string boot_rule(const uint8_t* d, size_t n, const RkSha1& sha1, uint64_t cap = kBootMax)
 {
-    std::string why = rk_form(d, n);
+    std::string why = rk_form(d, n, cap);
     if (!why.empty())
         return why;
     uint8_t id[20];

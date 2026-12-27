@@ -511,6 +511,7 @@ std::string prefs_text(const Prefs& p)
     kv("nowPlayingWhenIdle", p.np_when_idle ? "on" : "off");
     if (kNpForms)
         kv("npButtons", kNpButtons[(int)p.np_buttons]);
+    kv("npButtonsHide", p.np_hide ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
     kv("lyricsStyle", kLyricsStyles[(int)p.lyrics_style]);
@@ -935,6 +936,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                            : v == kNpButtons[1] ? NpButtons::Bottom
                            : v == kNpButtons[0] ? NpButtons::Side
                                                 : kNpButtonsFirst;
+        } else if (k == "npButtonsHide") {
+            if (v == "on" || v == "off")
+                p.np_hide = v == "on";
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

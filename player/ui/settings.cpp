@@ -76,6 +76,7 @@ const char* key_sub(SettingsPage::Key k)
         return note.c_str();
     }
     case K::NpButtons: return "next to the cover or under it";
+    case K::NpHide: return "on now playing, 5 s after the last touch or key";
     case K::LyricsStyle: return "how lyrics show on now playing";
     case K::NoSynced: return "for songs without synced lyrics";
     case K::MvStyle: return "the look of static mv";
@@ -358,6 +359,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::NpButtons:
+    case Key::NpHide:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::MvStyle:
@@ -535,6 +537,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         out.back().swatch = true;
         if (kNpForms)
             row(Key::NpButtons, "now playing buttons", np_buttons_shown(prefs_.np_buttons), false);
+        row(Key::NpHide, "hide buttons", prefs_.np_hide ? "on" : "off", false);
         row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
         if (lyrics == LyricsStyle::MV)
             row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
@@ -1273,6 +1276,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::NpButtons:
+    case Key::NpHide:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::MvStyle:
@@ -1439,6 +1443,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SaverFps:
     case Key::NpWhenIdle:
     case Key::NpButtons:
+    case Key::NpHide:
     case Key::LyricsStyle:
     case Key::NoSynced:
     case Key::Artists:
@@ -1641,6 +1646,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.np_when_idle;
     case Key::NpButtons:
         return (int)p.np_buttons;
+    case Key::NpHide:
+        return p.np_hide;
     case Key::LyricsStyle:
         return (int)p.lyrics_style;
     case Key::NoSynced:
@@ -1842,6 +1849,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::NpButtons:
         p.np_buttons = (NpButtons)v;
+        break;
+    case Key::NpHide:
+        p.np_hide = v != 0;
         break;
     case Key::LyricsStyle:
         p.lyrics_style = (LyricsStyle)v;

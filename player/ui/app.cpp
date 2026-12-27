@@ -20013,6 +20013,7 @@ void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
     jack_detect_ = jack_reads_ && prefs().jack_detect;
+    np_.set_hide(prefs().np_hide, now_);
     if (upd_art_)
         upd_art_->set_minor(prefs().minor_updates);
     boot_started_ = false;
@@ -20385,6 +20386,7 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
     nav_apply(p.nav_bar);
 #endif
     np_form_step();
+    np_.set_hide(p.np_hide, now);
     if (p.nav_order != nav_order || p.nav_button != nav_button ||
         (p.bt_radio != radio && p.nav_bar && p.nav_button == NavButton::Bluetooth))
         full_redraw("apply_prefs_2");
@@ -37324,6 +37326,9 @@ void App::handle(Event e, int64_t now)
         adjust_step(adj_side_, e.kind == Ev::Next ? 1 : -1, true, now);
         return;
     }
+    if (prefs().np_hide && phase_ == Phase::Np && (e.kind == Ev::Play || e.kind == Ev::PlayHold ||
+                                                      e.kind == Ev::Prev || e.kind == Ev::Next))
+        np_.touched(now);
     if (np_hold(e, now) || (step && pivot_key(e, now)))
         return;
     if constexpr (board::kReader)
@@ -39100,6 +39105,7 @@ void App::tick_at(int64_t now, bool frame_only)
         return;
     }
     np_form_step();
+    np_.hide_hold(phase_ != Phase::Np || over_ != Over::None || finger_ || touch_down_ || saver_.visible(now), now);
     if (!style_on()) {
         if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
             np_.invalidate("drop_owed", true);
@@ -43621,6 +43627,8 @@ void App::wake(int64_t now)
         bt_post(BtCommand::PhoneWake);
     bt_want(false);
     np_.sync(now);
+    if (prefs().np_hide)
+        np_.unidle(now);
     np_.lyric_cut();
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)

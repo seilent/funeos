@@ -816,6 +816,8 @@ public:
     bool moving(int64_t now, bool backdrop = true) const;
     bool press_moving(int64_t now) const { return pressing(now) || title_glow_.moving(now); }
     bool idle_moving(int64_t now) const { return !idle_fade_.done(now); }
+    void set_hide(bool on, int64_t now);
+    void hide_hold(bool on, int64_t now);
     bool idle_fades_alone(int64_t now) const;
     bool art_due() const { return art_track_ != kNone && art_drawn_; }
     bool art_ramping(int64_t now) const
@@ -1064,6 +1066,7 @@ public:
     void set_variant(bool v, int64_t now);
     void reset_focus(int64_t now);
     bool knob_shown(int64_t now) const;
+    int64_t knob_end() const;
     int focus_at(int64_t now) const { return knob_shown(now) && !title_focus_ && ring_shown(ring_) ? ring_ : -1; }
     void knob_on(int64_t now) { knob_at_ = now; }
     void clear_title_focus();
@@ -1078,7 +1081,7 @@ public:
         lines_[0] = artist;
         lines_[1] = album;
     }
-    bool mark_pressed() const { return touch_down_ && mark_down_ && !seeking_ && mark_live_ && mark_shown(); }
+    bool mark_pressed() const { return touch_down_ && mark_down_ && !reveal_ && !seeking_ && mark_live_ && mark_shown(); }
     void hold_presses(int64_t now)
     {
         for (Press& p : press_)
@@ -1364,6 +1367,12 @@ private:
     bool press_running(int64_t now) const;
     Act lyrics_event(const Event& e, int64_t now);
     fx idle_alpha(int64_t now) const { return idle_fade_.at(now); }
+    fx hide_alpha(int64_t now) const
+    {
+        return hide_ ? std::clamp<fx>(fx_div(idle_alpha(now) - tok::motion_idleAlpha, kOne - tok::motion_idleAlpha), 0, kOne)
+                     : kOne;
+    }
+    bool hidden(int64_t now) const { return alpha256(hide_alpha(now)) == 0; }
     int svc_heart() const
     {
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
@@ -1462,7 +1471,7 @@ private:
     {
         return lyrics_shown() && shown_.track == line_track_ && lyr_wait_at_ < 0 && lyric_index() != line_shown_;
     }
-    void draw_mark(Canvas& c, int cx, int cy, fx press);
+    void draw_mark(Canvas& c, int cx, int cy, fx press, fx level);
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     bool plain_text() const { return has_lyrics() && lyrics_->lines.empty(); }
@@ -1720,6 +1729,7 @@ private:
     bool idle_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;
+    bool hide_ = false, reveal_ = false;
     const BatteryLook* battery_ = nullptr;
     BatteryLook battery_drawn_;
     const bool* bt_glyph_ = nullptr;
@@ -2000,14 +2010,15 @@ private:
     const Image* cover_img(int j) const;
     struct RingLook {
         fx look = 0, ra = kOne;
-        bool focus = false, lit = false, one = false, q = false;
-        int qa = 256;
+        bool focus = false, lit = false, one = false;
         const char* name = nullptr;
         bool shown = false, text = false;
     };
     struct RestLook {
         fx back = 0, mark = 0;
         bool mark_on = false, glyph = false, column = false;
+        fx mark_a = kOne;
+        int mark_q = 256;
         int n = 0, size = 0, ring_y = 0, art_y = 0, side = 0, slot[4] = {};
         RingLook ring[3];
     };
@@ -2045,6 +2056,7 @@ private:
         uint16_t id[kHeldLayers] = {};
         PaintedExt ext[kHeldLayers];
         std::vector<Op> ops;
+        std::vector<uint8_t> faded;
     } held_view_, seen_view_;
     void fill_view(HeldView& h, bool glow) const;
     int kept_cover() const;
@@ -2138,6 +2150,7 @@ private:
     void text_bump(int slot, const std::string& k, const Rect& box, const Drop& d);
     Rect text_box(const Shown& s, const Drop& d) const;
     Rect text_ink_box(const Shown& s, const Drop& d) const;
+    Rect mark_box() const;
     Shown slot_text_;
     Drop slot_drop_;
     Rect slot_box_;

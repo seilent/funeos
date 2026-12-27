@@ -183,6 +183,7 @@ public:
         SaverFps,
         NpWhenIdle,
         NpButtons,
+        NpHide,
         LyricsStyle,
         NoSynced,
         MvStyle,

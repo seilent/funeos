@@ -294,6 +294,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::NothingSubtext:
     case K::NpWhenIdle:
     case K::NpButtons:
+    case K::NpHide:
     case K::KanaKeys:
     case K::AccentKeys:
     case K::Keyboard:

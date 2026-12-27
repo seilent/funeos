@@ -311,6 +311,8 @@ RowDesc desc(K k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::NpHide:
+        return words("npButtonsHide", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
     case K::LyricsStyle:
@@ -480,6 +482,7 @@ bool web_row(K k)
     case K::SaverFps:
     case K::NpWhenIdle:
     case K::NpButtons:
+    case K::NpHide:
     case K::Quickplay:
     case K::ArtistPhoto:
     case K::LyricsStyle:

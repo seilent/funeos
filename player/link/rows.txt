@@ -43,6 +43,7 @@ display|batteryPercent|batteryPercent|toggle|BATTERY PERCENT|off,on|OFF,ON||||
 style|accentHue|accentHue|range|ACCENT|||0|350|10|
 style|accentOff|accentOff|toggle|ACCENT OFF|off,on|OFF,ON||||
 style|npButtons|npButtons|choice|NOW PLAYING BUTTONS|side,bottom|SIDE,BOTTOM||||boardOnly
+style|npButtonsHide|npButtonsHide|toggle|HIDE BUTTONS|off,on|OFF,ON||||
 style|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
 style|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
 style|mvStyle|mvStyle|choice|MV STYLE|classic,softfocus,headline,pillars,letterbox,manuscript,grayscale,stage,tape,poster,hud,random|CLASSIC,SOFT FOCUS,HEADLINE,PILLARS,LETTERBOX,MANUSCRIPT,GRAYSCALE,STAGE,TAPE,POSTER,HUD,RANDOM||||

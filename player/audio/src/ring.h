@@ -202,7 +202,7 @@ public:
             head = false;
             if (dead(r->gen))
                 continue;
-            if (r->kind != REC_DATA || (seen && !joinable(f, r->fmt)))
+            if (r->kind != REC_DATA || (seen && !one_stream(f, r->fmt)))
                 break;
             f = r->fmt;
             uint32_t m = std::min(r->frames - from, want - seen);

@@ -158,7 +158,7 @@ a30_info() {
     fi
     [[ -f $img ]] || die "info: no image $img"
     python3 -I "$here/upg.py" info "$img" || die "info: $img does not parse"
-    echo "parts heads windows bootimg:bootimg tee:tee1,tee2 android:android"
+    [[ $(head -c 8 "$img") == FNA345U1 ]] || echo "parts heads windows bootimg:bootimg tee:tee1,tee2 android:android"
 }
 
 a30_ramdisk_files() {

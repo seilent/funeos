@@ -14,8 +14,11 @@ NAMES = ("heads", "windows", "bootimg", "tee", "android")
 CAPS = (65536, 4096, 0x1000000, 0x500000, 0x32000000)
 PARTS = {"bootimg": 0x1000000, "tee1": 0x500000, "tee2": 0x500000, "android": 0x32000000}
 WINDOW = 64 << 20
-RELEASE_AT = 24 + 64 * len(NAMES)
 MAGICS = ("FNA030U1", "FNA040U1", "FNA050U1")
+BOARDS = ("a30", "a40", "a50")
+JOINT = "FNA345U1"
+JOINT_NAMES = tuple("heads-" + b for b in BOARDS) + ("windows",) + tuple("bootimg-" + b for b in BOARDS) + \
+    tuple("tee-" + b for b in BOARDS) + ("android",)
 
 
 def die(msg):
@@ -83,28 +86,46 @@ def text_of(rows):
     return "".join("%s %s %d %s %d %s\n" % r for r in rows)
 
 
-def read_upg(path, magic):
+def cap_of(name):
+    return CAPS[NAMES.index(name.split("-")[0])]
+
+
+def read_head(path, magic, names):
     d = open(path, "rb").read(HEAD)
     if len(d) != HEAD or d[:8] != magic.encode():
         die("%s is not a %s container" % (path, magic))
     ver, count, seq = struct.unpack_from("<IIQ", d, 8)
-    if ver != 2 or count != len(NAMES) or struct.unpack_from("<I", d, HEAD - 4)[0] != zlib.crc32(d[:HEAD - 4]):
+    if ver != 2 or count != len(names) or struct.unpack_from("<I", d, HEAD - 4)[0] != zlib.crc32(d[:HEAD - 4]):
         die("%s: version %d, entry count %d or header crc" % (path, ver, count))
     ents = []
     at = HEAD
-    for i, n in enumerate(NAMES):
+    for i, n in enumerate(names):
         e, off, size, sha = struct.unpack_from("<16sQQ32s", d, 24 + 64 * i)
-        if e.rstrip(b"\0").decode() != n or e[len(n):].strip(b"\0") or off != at or not 0 < size <= CAPS[i]:
-            die("%s: entry %d is %r at %d size %d, want %s at %d within %d" % (path, i, e, off, size, n, at, CAPS[i]))
+        if e.rstrip(b"\0") != n.encode() or off != at or not 0 < size <= cap_of(n):
+            die("%s: entry %d is %r at %d size %d, want %s at %d within %d" % (path, i, e, off, size, n, at, cap_of(n)))
         ents.append((n, off, size, sha.hex()))
         at += -(-size // HEAD) * HEAD
-    rel = d[RELEASE_AT:RELEASE_AT + 64]
+    rel_at = 24 + 64 * len(names)
+    rel = d[rel_at:rel_at + 64]
     name = rel.rstrip(b"\0")
-    if not name or b"\0" in name or not all(0x21 <= c <= 0x7e for c in name) or d[RELEASE_AT + 64:HEAD - 4].strip(b"\0"):
+    if not name or b"\0" in name or not all(0x21 <= c <= 0x7e for c in name) or d[rel_at + 64:HEAD - 4].strip(b"\0"):
         die("%s: release name %r or reserved header bytes" % (path, rel))
     if os.path.getsize(path) != at:
         die("%s: %d bytes, the entries end at %d" % (path, os.path.getsize(path), at))
     return {"seq": seq, "release": name.decode(), "entries": ents}
+
+
+def own_part(joint, board):
+    e = {x[0]: x for x in joint["entries"]}
+    return {"seq": joint["seq"], "release": joint["release"],
+            "entries": [(n,) + e[n + "-" + board if n + "-" + board in e else n][1:] for n in NAMES]}
+
+
+def read_upg(path, magic):
+    with open(path, "rb") as f:
+        if f.read(8) == JOINT.encode():
+            return own_part(read_head(path, JOINT, JOINT_NAMES), BOARDS[MAGICS.index(magic)])
+    return read_head(path, magic, NAMES)
 
 
 def entry_bytes(path, ent):
@@ -160,35 +181,96 @@ def want_heads(committed, prev, magic, version, seq, own):
     return text_of(rows)
 
 
-def cmd_pack(magic, seq, out, upg, committed, version, prev):
-    boot, tee, system = (os.path.join(out, n) for n in ("boot.img", "tz.img", "system.img"))
-    heads = want_heads(committed, prev, magic, version, int(seq), head_rows(boot, tee, system))
-    open(os.path.join(out, "heads.txt"), "w").write(heads)
-    open(os.path.join(out, "windows.txt"), "w").write(windows(system))
-    rel = kernel_release(boot).encode()
-    files = [os.path.join(out, n) for n in ("heads.txt", "windows.txt", "boot.img", "tz.img", "system.img")]
+def write_upg(upg, magic, seq, rel, parts):
     head = bytearray(HEAD)
     head[0:8] = magic.encode()
-    struct.pack_into("<IIQ", head, 8, 2, len(NAMES), int(seq))
-    head[RELEASE_AT:RELEASE_AT + len(rel)] = rel
+    struct.pack_into("<IIQ", head, 8, 2, len(parts), seq)
+    rel_at = 24 + 64 * len(parts)
+    head[rel_at:rel_at + len(rel)] = rel
     at = HEAD
-    for i, (n, p) in enumerate(zip(NAMES, files)):
-        size = os.path.getsize(p)
-        if not 0 < size <= CAPS[i]:
-            die("%s is %d bytes, over the %s cap %d" % (p, size, n, CAPS[i]))
-        struct.pack_into("<16sQQ32s", head, 24 + 64 * i, n.encode(), at, size, bytes.fromhex(sha_file(p)))
+    for i, (n, p, _, size, sha) in enumerate(parts):
+        if not 0 < size <= cap_of(n):
+            die("%s is %d bytes, over the %s cap %d" % (p, size, n, cap_of(n)))
+        struct.pack_into("<16sQQ32s", head, 24 + 64 * i, n.encode(), at, size, bytes.fromhex(sha))
         at += -(-size // HEAD) * HEAD
     struct.pack_into("<I", head, HEAD - 4, zlib.crc32(bytes(head[:HEAD - 4])))
     if os.path.lexists(upg + ".tmp"):
         os.unlink(upg + ".tmp")
     with os.fdopen(os.open(upg + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o644), "wb") as w:
         w.write(head)
-        for p in files:
+        for n, p, off, size, _ in parts:
             with open(p, "rb") as f:
-                for c in iter(lambda: f.read(1 << 20), b""):
+                f.seek(off)
+                left = size
+                while left:
+                    c = f.read(min(left, 1 << 20))
+                    if not c:
+                        die("%s ends inside %s" % (p, n))
                     w.write(c)
-            w.write(bytes(-os.path.getsize(p) % HEAD))
+                    left -= len(c)
+            w.write(bytes(-size % HEAD))
     os.rename(upg + ".tmp", upg)
+    return at
+
+
+def own_row(path, h):
+    e = {x[0]: x[2:] for x in h["entries"]}
+    rows = parse_heads(entry_bytes(path, h["entries"][0]).decode(), path + " heads")
+    own = [r[3:] for r in rows if r[1] == "funeos" and r[2] == h["seq"]]
+    return own == [(n,) + e[n.rstrip("12")] for n in PARTS]
+
+
+def joint_check(upg):
+    j = read_head(upg, JOINT, JOINT_NAMES)
+    for n, off, size, sha in j["entries"]:
+        if sha_file(upg, off, size) != sha:
+            die("%s: entry %s does not match its sha256" % (upg, n))
+    return j, [b for b in BOARDS if own_row(upg, own_part(j, b))]
+
+
+def cmd_join(upg, rel, ups, base):
+    if not re.fullmatch(r"[!-~]{1,64}", rel):
+        die("release name %r" % rel)
+    if base and "test" not in os.path.basename(upg):
+        die("%s holds one board's system, its name wants the word test" % upg)
+    got = {}
+    for p in ups:
+        with open(p, "rb") as f:
+            m = f.read(8).decode(errors="replace")
+        if m not in MAGICS or BOARDS[MAGICS.index(m)] in got:
+            die("%s is not the one a30, a40 or a50 container" % p)
+        got[BOARDS[MAGICS.index(m)]] = (p, read_upg(p, m))
+    if len({h["seq"] for _, h in got.values()}) != 1:
+        die("the three files are not of one seq")
+    if not base and len({h["entries"][i][3] for _, h in got.values() for i in (1, 4)}) != 2:
+        die("the three files do not hold the same windows and android")
+    parts = []
+    for n in JOINT_NAMES:
+        k, _, b = n.partition("-")
+        p, h = got[b or base or BOARDS[0]]
+        e = h["entries"][NAMES.index(k)]
+        parts.append((n, p, e[1], e[2], e[3]))
+    seq = got[BOARDS[0]][1]["seq"]
+    at = write_upg(upg + ".new", JOINT, seq, rel.encode(), parts)
+    fits = joint_check(upg + ".new")[1]
+    if fits != ([base] if base else list(BOARDS)):
+        os.unlink(upg + ".new")
+        die("%s: the heads of %s name its parts, want %s" % (upg, " ".join(fits) or "no board", base or "all three"))
+    os.rename(upg + ".new", upg)
+    print("upg: %s %d bytes, %s seq %d, its parts named by the heads of %s" % (upg, at, JOINT, seq, " ".join(fits)))
+
+
+def cmd_pack(magic, seq, out, upg, committed, version, prev):
+    boot, tee, system = (os.path.join(out, n) for n in ("boot.img", "tz.img", "system.img"))
+    own = head_rows(boot, tee, system)
+    if [n for _, n, _ in own] != [os.path.getsize(p) for p in (boot, tee, tee, system)]:
+        die("%s or %s is longer than its head length" % (boot, tee))
+    heads = want_heads(committed, prev, magic, version, int(seq), own)
+    open(os.path.join(out, "heads.txt"), "w").write(heads)
+    open(os.path.join(out, "windows.txt"), "w").write(windows(system))
+    rel = kernel_release(boot).encode()
+    files = [os.path.join(out, n) for n in ("heads.txt", "windows.txt", "boot.img", "tz.img", "system.img")]
+    at = write_upg(upg, magic, int(seq), rel, [(n, p, 0, os.path.getsize(p), sha_file(p)) for n, p in zip(NAMES, files)])
     print("upg: %s %d bytes, %s seq %s release %s, heads %d rows, windows %d rows" %
           (upg, at, magic, seq, rel.decode(), heads.count("\n"), windows_count(system)))
 
@@ -245,9 +327,10 @@ def cmd_check(magic, seq, out, upg, committed, version, prev, sony):
 
 def cmd_info(upg):
     d = open(upg, "rb").read(8)
-    if d.decode(errors="replace") not in MAGICS:
+    joint = d == JOINT.encode()
+    if not joint and d.decode(errors="replace") not in MAGICS:
         die("%s is not an a30, a40 or a50 container" % upg)
-    h = read_upg(upg, d.decode())
+    h = read_head(upg, JOINT, JOINT_NAMES) if joint else read_upg(upg, d.decode())
     print("magic %s" % d.decode())
     print("version 2")
     print("seq %d" % h["seq"])
@@ -256,10 +339,10 @@ def cmd_info(upg):
     print("sha256 %s" % sha_file(upg))
     for n, off, size, sha in h["entries"]:
         print("entry %s offset %d size %d sha256 %s" % (n, off, size, sha))
-    for line in entry_bytes(upg, h["entries"][0]).decode().splitlines():
-        print("heads %s" % line)
-    for line in entry_bytes(upg, h["entries"][1]).decode().splitlines():
-        print("windows %s" % line)
+    for e in h["entries"]:
+        if e[0].split("-")[0] in ("heads", "windows"):
+            for line in entry_bytes(upg, e).decode().splitlines():
+                print("%s %s" % (e[0], line))
 
 
 def main():
@@ -268,11 +351,14 @@ def main():
         cmd_pack(*a[1:7], a[7] if a[7] != "-" else "")
     elif a[:1] == ["check"] and len(a) >= 8 and a[1] in MAGICS:
         cmd_check(*a[1:7], a[7] if a[7] != "-" else "", a[8:])
+    elif a[:1] == ["join"] and (len(a) == 6 or (len(a) == 8 and a[6] == "test" and a[7] in BOARDS)):
+        cmd_join(a[1], a[2], a[3:6], a[7] if len(a) == 8 else "")
     elif a[:1] == ["info"] and len(a) == 2:
         cmd_info(a[1])
     else:
         raise SystemExit("usage: upg.py pack MAGIC SEQ OUT UPG HEADS VERSION PREV|-\n"
                          "       upg.py check MAGIC SEQ OUT UPG HEADS VERSION PREV|- [SONYID=PARTDIR...]\n"
+                         "       upg.py join JOINT RELEASE UPG UPG UPG [test BOARD]\n"
                          "       upg.py info UPG")
 
 

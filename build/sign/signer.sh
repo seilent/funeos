@@ -63,13 +63,14 @@ copy_put() {
 }
 field() { awk -v k="$2" '$1 == k {print $2}' "$1/.funeos-release" 2> /dev/null; }
 mirrors() {
-    local m
+    local m bl
     [[ $a != "$b" ]] || die "the two mirrors are one dir"
     for m in "$a" "$b"; do
         [[ $(field "$m" version) == "$tag" ]] || die "$m was not built from git archive $tag (.funeos-release)"
-        [[ -z $(field "$m" board) || $(field "$m" board) == "${board:-}" ]] ||
-            die "$m was built for board $(field "$m" board) (.funeos-release), this signing is for ${board:-no board}"
-        [[ -z $(field "$m" board) ]] ||
+        bl=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$m/.funeos-release") || die "cannot read $m/.funeos-release"
+        [[ -z $bl || " $bl " == *" ${board:-} "* ]] ||
+            die "$m was built for board $bl (.funeos-release), this signing is for ${board:-no board}"
+        [[ -z $bl || $bl == *" "* ]] ||
             git -C "$gitdir" rev-parse -q --verify "refs/board/$board/$tag^{commit}" > /dev/null ||
             die "fetch refs/board/$board/$tag into $gitdir"
     done

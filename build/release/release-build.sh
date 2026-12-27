@@ -23,7 +23,7 @@ utc=$(awk '$1 == "utc" {print $2}' "$f")
 [[ ! $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ || $("$repo/build/sign/fwseq.sh" "$version") != 0 ]] ||
     die "the mirror's version $version is a release version fwseq.sh refuses (seq 0)"
 want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
-[[ $want =~ ^([a-z0-9]+)?$ ]] || die "$f has a board line other than one board name"
+[[ $want =~ ^([a-z0-9]+( [a-z0-9]+)*)?$ ]] || die "$f has a board line other than board names"
 [[ -n ${FUNEOS_CACHE:-} ]] || die "set FUNEOS_CACHE to this mirror's own cache"
 "$repo/player/dev/mapkeep.sh" --store > /dev/null || die "no map store"
 [[ -z ${FUNEOS_R1_CODEC:-} ]] || die "FUNEOS_R1_CODEC '$FUNEOS_R1_CODEC' is for dev images only"
@@ -63,7 +63,7 @@ for b in $(board_names); do
         done
     fi
     if [[ -n $want ]]; then
-        [[ $b == "$want" ]] || continue
+        [[ " $want " == *" $b "* ]] || continue
         [[ $board_image != - && $board_legs != halted ]] || die "$f names $b, a board with no image or halted"
     elif [[ $board_image == - || $board_legs == halted ]]; then
         continue
@@ -83,7 +83,7 @@ for b in $(board_names); do
     upts+=("$kf_name")
     prevs[$b]=$pl files[$b]=$kf_name
 done
-[[ -z $want || ${boards[0]:-} == "$want" ]] || die "$f names $want, no row of player/board/boards.txt"
+[[ -z $want || "${boards[*]}" == "$want" ]] || die "$f names $want, the rows of player/board/boards.txt give ${boards[*]}"
 ((${#boards[@]})) || die "no release board in player/board/boards.txt"
 for p in $(printf '%s\n' "${paths[@]}" | LC_ALL=C sort -u); do
     [[ $p =~ ^[a-z0-9][a-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)*$ && -e $stock/$p ]] ||

@@ -10917,9 +10917,10 @@ void App::page_np(int64_t now)
     np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
-        Rect r = np_.page_band(page_np_, k);
+        Rect r[2];
+        int n = np_.page_band(page_np_, k, r);
         page_t_ = now;
-        page_log_.add(page_ver_, page_ver_ + 1, r);
+        page_log_.add(page_ver_, page_ver_ + 1, r, n);
         page_ver_++;
         page_np_take(k);
         if (over_card(over_))

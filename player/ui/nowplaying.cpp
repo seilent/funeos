@@ -1142,10 +1142,22 @@ bool NowPlaying::words_laid() const
            slide_at_ < 0 && forms_line_ == line_shown_ && line_shown_ == lyric_index();
 }
 
-Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
+bool NowPlaying::words_whole() const
 {
+    if (!words_laid() || line_shown_ < 0)
+        return false;
+    size_t k = (size_t)line_shown_ + 1;
+    for (int f = 1; f < kWraps; f++)
+        if (form_words(line_shown_, f) && !wrap_done_[f][k])
+            return false;
+    return !back_rides(line_shown_) || wrap_done_[wrap_form(false, role_of(LrcRoleKind::Background))][k - 1];
+}
+
+int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[2])
+{
+    out[0] = kScreen;
     if (a.track != b.track || a.view != b.view || a.look != b.look)
-        return kScreen;
+        return 1;
     Rect p[kParts];
     part_rects(p);
     Rect r;
@@ -1153,8 +1165,7 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
         r = r.unite(ticks_rect());
     if (a.ring != b.ring)
         r = r.unite(p[kPartShuffle]).unite(p[kPartRings]);
-    if (a.status != b.status || a.strip_apart != b.strip_apart)
-        r = r.unite(status_rect());
+    Rect strip = a.status != b.status || a.strip_apart != b.strip_apart ? status_rect() : Rect{};
     if (a.art != b.art || a.slide != b.slide) {
         Scope scope(Fit::Kept, "np");
         int ax = px(tok::npArtX), ay = art_row_y(), side = art_row_side();
@@ -1167,7 +1178,15 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b)
         Rect w = words_laid() ? words_rect(a.words_pos, b.words_pos).intersect(kScreen) : band;
         r = r.unite(w.empty() ? Rect{band.x0, band.y0, band.x0 + 1, band.y0 + 1} : w);
     }
-    return r.empty() ? kScreen : r;
+    bool one = kQuadDim || a.line != b.line || a.art != b.art || a.slide != b.slide || (b.view == 1 && !words_whole());
+    if (!strip.empty() && !r.empty() && !one) {
+        out[0] = strip;
+        out[1] = r;
+        return 2;
+    }
+    if (Rect u = r.unite(strip); !u.empty())
+        out[0] = u;
+    return 1;
 }
 
 int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const

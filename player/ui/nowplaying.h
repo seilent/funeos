@@ -500,7 +500,7 @@ public:
     };
     PageMoving page_moving(int64_t t) const;
     PageKey page_key(int64_t t, const PageKey* at = nullptr) const;
-    Rect page_band(const PageKey& a, const PageKey& b);
+    int page_band(const PageKey& a, const PageKey& b, Rect (&out)[2]);
     int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
     {
         int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);
@@ -1433,6 +1433,7 @@ private:
     };
     WordsSeen words_seen(int64_t pos) const;
     bool words_laid() const;
+    bool words_whole() const;
     static constexpr int64_t kWordsRestMs = 500, kWordsPageMs = 12;
     bool words_moved() const;
     Rect words_rect(int64_t from, int64_t to);

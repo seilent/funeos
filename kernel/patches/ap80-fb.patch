@@ -30,7 +30,7 @@ new file mode 100644
 index 0000000..816e497
 --- /dev/null
 +++ b/drivers/video/fbdev/ingenic/ap80fb.c
-@@ -0,0 +1,754 @@
+@@ -0,0 +1,756 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (c) 2012 Ingenic Semiconductor Co., Ltd.
@@ -72,6 +72,8 @@ index 0000000..816e497
 +
 +static int funeos = 1;
 +module_param(funeos, int, 0444);
++static int cached;
++module_param(cached, int, 0644);
 +
 +static const struct fb_videomode ap80fb_mode = {
 +	.name = "ssd2805",
@@ -637,7 +639,7 @@ index 0000000..816e497
 +		return -EINVAL;
 +	vma->vm_flags |= VM_IO;
 +	pgprot_val(vma->vm_page_prot) &= ~_CACHE_MASK;
-+	pgprot_val(vma->vm_page_prot) |= _CACHE_CACHABLE_WA;
++	pgprot_val(vma->vm_page_prot) |= cached ? _CACHE_CACHABLE_WT_WA : _CACHE_CACHABLE_WA;
 +	if (io_remap_pfn_range(vma, vma->vm_start, (info->fix.smem_start >> PAGE_SHIFT) + vma->vm_pgoff, size,
 +			       vma->vm_page_prot))
 +		return -EAGAIN;

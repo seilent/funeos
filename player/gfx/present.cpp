@@ -66,8 +66,39 @@ void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, 
     }
 }
 
+void turn_tiles(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m)
+{
+    constexpr int s = 8;
+    for (int r0 = m.y0; r0 < m.y1; r0 += s) {
+        int r1 = std::min(m.y1, r0 + s);
+        for (int c0 = m.x0; c0 < m.x1; c0 += s) {
+            int c1 = std::min(m.x1, c0 + s);
+            for (int r = r0; r < r1; r++) {
+                uint32_t* d = fb.mem_row(r);
+                int x = kMemH - 1 - r;
+                for (int c = c0; c < c1; c++)
+                    d[c] = back.row(c)[x];
+            }
+        }
+    }
+}
+
 #ifdef FD_FB_ROTATED
 namespace {
+
+bool page_cached()
+{
+    std::string p = board::kernel().flip_marker;
+    size_t at = p.rfind('/');
+    if (at == std::string::npos)
+        return false;
+    FILE* f = fopen((p.substr(0, at + 1) + "cached").c_str(), "re");
+    int v = 0;
+    bool on = f && fscanf(f, "%d", &v) == 1 && v == 1;
+    if (f)
+        fclose(f);
+    return on;
+}
 
 constexpr int64_t kTeDMax = 8700000;
 constexpr int64_t kTeEdge = 200000;
@@ -213,12 +244,15 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
     len_ = fix.smem_len;
     map_ = map;
     if (own_) {
+        cached_ = page_cached();
         map_ = mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
         if (map_ == MAP_FAILED) {
             map_ = nullptr;
             perror("funeos: fb mmap");
             return false;
         }
+        if (cached_)
+            fprintf(stderr, "funeos: fb mapped cached, turned in tiles\n");
     }
     size_t page = (size_t)var_.yres * fix.line_length;
     const char* marker = board::kernel().flip_marker;
@@ -327,8 +361,14 @@ void RotPresenter::copy_tiles(PanelTiles& t, Rect m, bool solid)
     prof::Scope pc(prof::Copy);
     constexpr int s = PanelTiles::kSide;
     uint64_t in = tile_cols(m);
+    auto turn = [&](Rect r) {
+        if (cached_)
+            turn_tiles(fb_, back_, r);
+        else
+            turn_rows(fb_, back_, r, band_.data());
+    };
     if (solid) {
-        turn_rows(fb_, back_, m, band_.data());
+        turn(m);
         return;
     }
     for (int y = m.x0 / s; y < (m.x1 + s - 1) / s; y++) {
@@ -337,7 +377,7 @@ void RotPresenter::copy_tiles(PanelTiles& t, Rect m, bool solid)
         while (left) {
             int c0 = __builtin_ctzll(left), c1 = c0 + __builtin_ctzll(~(left >> c0));
             left &= ~PanelTiles::cols(c0, c1);
-            turn_rows(fb_, back_, {y * s, kMemH - c1 * s, y * s + s, kMemH - c0 * s}, band_.data());
+            turn({y * s, kMemH - c1 * s, y * s + s, kMemH - c0 * s});
         }
     }
 }

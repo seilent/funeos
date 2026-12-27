@@ -25017,6 +25017,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
         style_.tried();
+        style_.glyphs_ask();
 #if FD_DEVCTL
         if (log_frames_on()) {
             static const char* const kShownName[] = {"none", "cpu", "gpu", "held"};

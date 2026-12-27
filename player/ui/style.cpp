@@ -4297,6 +4297,20 @@ void Style::whole_read(uint16_t id)
     p.whole = h > 0 && h >= p.keyed && h <= p.ver ? h : 0;
 }
 
+void Style::glyphs_ask()
+{
+    const Side& sd = sides_[scrub_side_];
+    if (!std::exchange(glyphs_due_, false) || !art_list(sd) || artist_side(sd))
+        return;
+    Item it;
+    for (int r = first_row(sd), n = rows_shown(sd); r < n; r++)
+        if (list_item(sd, r, it) && !it.tracked) {
+            RowFit rf = row_fit(sd, it, 0);
+            fonts_.warm(rf.title, rf.line.c_str(), Need::Visible);
+            fonts_.warm(rf.sub, rf.sub_line.c_str(), Need::Visible);
+        }
+}
+
 bool Style::scrub_waits(int64_t now)
 {
     swas_.shown = false;
@@ -4304,8 +4318,10 @@ bool Style::scrub_waits(int64_t now)
         return false;
     whole_read((uint16_t)(kStyL0 + scrub_side_));
     whole_read(kStyText2);
-    if (!std::exchange(swas_.asked, true))
+    if (!std::exchange(swas_.asked, true)) {
         swas_.covers = covers_owed();
+        glyphs_due_ = true;
+    }
     if (rows_wait(now))
         return true;
     if (now - scrub_since_ < kRowsWaitMs || !sweep_owes() || std::exchange(swas_.said, true))

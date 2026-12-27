@@ -1290,6 +1290,7 @@ public:
     bool part_waits() const;
     bool rows_wait(int64_t now) const;
     bool scrub_waits(int64_t now);
+    void glyphs_ask();
     bool scrub_turn();
     bool covers_wait() const;
     bool wait_ids(uint16_t* out, int& n) const;
@@ -3826,6 +3827,7 @@ private:
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;
     uint32_t seq_ = 0, posted_seq_ = 0, tried_seq_ = 0;
+    bool glyphs_due_ = false;
     StyleSrc src_{this};
 };
 
@@ -3941,6 +3943,7 @@ struct NoStyle {
     bool page_waits() const;
     bool rows_wait(int64_t now) const;
     bool scrub_waits(int64_t now);
+    void glyphs_ask();
     bool scrub_turn();
     bool wait_ids(uint16_t* out, int& n) const;
     bool keys_wait() const;

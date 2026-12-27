@@ -346,12 +346,14 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "resetuser"   ? "settings reset"
                : id == "builtin"     ? "switched to the built in player"
                : id == "repair"      ? "storage repaired"
+               : id == "startscreen" ? "boot logo changed"
                                      : title + " done";
         sub = id == "logs"                               ? "in funeos-logs on the card"
               : id == "restoretar" || id == "builtin"    ? std::string(rescue_start_name()) + " to use it"
               : id == "keepold"                          ? "the newer copy stays on the dap"
               : id == "usbdebug"                         ? "from the next start"
               : id == "resetdevice" || id == "resetuser" ? "from the next start"
+              : id == "startscreen"                      ? "restart to see it"
                                                          : "";
         if (id == "backup" && head(l, "backup ")) {
             std::string f = l.substr(7);
@@ -367,6 +369,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
            : id == "resetdevice" ? "settings not reset"
            : id == "resetuser"   ? "settings not reset"
            : id == "usbdebug"    ? "usb debugging still off"
+           : id == "startscreen" ? "boot logo not changed"
            : id == "set"         ? title + " not changed"
                                  : title + " not done";
     bool busy = head(l, "data dir busy") || head(l, "card writer lock held by") || head(l, "a card repair runs");
@@ -423,6 +426,8 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
             if (!busy && head(l, "fail "))
                 sub = init_result_text(l.substr(5));
+    } else if (id == "startscreen") {
+        sub = d.rc == 2 ? "not supported on this dap" : "try again";
     } else if (id == "repair") {
         sub = l;
     } else if (id == "builtin") {

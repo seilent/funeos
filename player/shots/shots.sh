@@ -527,7 +527,10 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed
     recovery:1500:confirm:select recovery:1500:slotbconfirm:select recovery:1500:builtinconfirm:select
     recovery:500:longline recovery:500:longrow recovery:500:more
-    recovery:500:power recovery:500:page:settings recovery:500:page:reset recovery:500:page:reset:resetdevice
+    recovery:500:power recovery:500:page:settings recovery:500:page:settings:startscreen
+    recovery:500:page:settings:startscreen0
+    recovery:500:page:settings:startscreen2 recovery:500:page:settings:startscreen3
+    recovery:500:page:settings:startscreen4 recovery:500:page:reset recovery:500:page:reset:resetdevice
     recovery:500:page:reset:resetuser recovery:500:page:reset:factory recovery:500:page:data
     recovery:500:page:data:backup recovery:500:page:data:nodata recovery:500:page:data:nocard
     recovery:500:page:data:cardro recovery:500:page:data:keepold recovery:500:page:data:two recovery:500:page:reset:two

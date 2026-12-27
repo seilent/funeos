@@ -42,6 +42,7 @@ constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
 constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
+constexpr const char* kAbrefill = "/usr/bin/funeos-abrefill";
 constexpr const char* kM500Rec = "/usr/libexec/funeos-m500-rec";
 constexpr const char* kM500Data = "/mnt/ud";
 constexpr const char* kRootData = "/data";

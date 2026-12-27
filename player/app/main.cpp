@@ -4606,6 +4606,13 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         for (int i = 0; i < (int)rows.size(); i++)
             if (row == rows[(size_t)i].id && !page.confirm_open())
                 page.tap_row(i, 0);
+        if (at == RescuePage::Settings && row.compare(0, 11, "startscreen") == 0 && row.size() > 11) {
+            VerbDone d;
+            d.rc = atoi(row.c_str() + 11);
+            std::string word, more;
+            rescue_toast("startscreen", "boot logo", d, word, more);
+            page.toast(word, more, 0);
+        }
     } else if (how == "installfailed") {
         page.menu(line, "", false, !slot_b, "installcard");
         page.toast("install failed", sub.empty() ? "no a105.upt" : sub, 0);
@@ -4683,7 +4690,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
 #endif
     } else {
         fprintf(stderr, "funeos: recovery shot %s, want menu[:N], more, power, safefail, restored, fixcard, "
-                        "page:PAGE[:ROW|:STATE], "
+                        "page:PAGE[:ROW|:STATE], page:settings:startscreenRC, "
                         "confirm[:select], installconfirm, logsconfirm, "
                         "installfailed[:WORD], logsdone, logsfailed[:WORD], crash, slotreset, restarting, checking, "
                         "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm[:select], menub, "

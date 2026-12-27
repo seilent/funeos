@@ -26,6 +26,7 @@
 #elif defined(FD_BOARD_DX160)
 #include "dx160.h"
 #define FD_DRM 1
+#define FD_READER 1
 #ifndef FD_RESCUE
 #define FD_GL 1
 #endif

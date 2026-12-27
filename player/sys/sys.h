@@ -431,7 +431,8 @@ private:
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
-    static constexpr int64_t kCheckMs = 1000, kCheckIdleMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000;
+    static constexpr int64_t kCheckMs = 1000, kCheckIdleMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
+                             kChargeWaitMs = 30000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
@@ -446,6 +447,7 @@ private:
     std::string upt_root_, upt_path_, upt_want_, hold_path_;
     bool hold_ = false;
     int usb_card_ = -1;
+    int64_t charge_at_ = 0;
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;

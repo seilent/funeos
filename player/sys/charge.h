@@ -55,6 +55,7 @@ public:
     enum class Side { none, held, restart };
 
     explicit Charge(ChargeOps& ops) : ops_(ops) {}
+    void probe();
     void start(bool cable);
     void set(bool on, bool cable);
     void cable(bool cable);
@@ -67,6 +68,7 @@ public:
     bool marked() const { return side_ != Side::none || clear_ || owed_; }
 
 private:
+    void find();
     void check(bool cable, bool start);
     void enforce(int code, int state, bool start);
     void follow(bool cable);
@@ -139,6 +141,7 @@ int speed_parse(const std::string& s);
 class ChargeSpeed {
 public:
     explicit ChargeSpeed(SpeedOps& ops) : ops_(ops) {}
+    void probe();
     void start();
     void set(int ma);
     bool available() const { return avail_; }

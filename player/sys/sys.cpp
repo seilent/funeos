@@ -135,12 +135,17 @@ void Sys::start(int64_t now)
     batt_.start(now);
     usb_.set_online(batt_.usb());
     cable_ = cable();
-    if (*board::kAxpReg)
-        charge_.start(cable_);
+    if (*board::kAxpReg) {
+        charge_.probe();
+        charge_at_ = now + kChargeWaitMs;
+    }
     if (*board::kChargeCare)
         care_.start();
-    if (*board::kChargeCurrent)
-        speed_.start();
+    if (*board::kChargeCurrent) {
+        speed_.probe();
+        if (!charge_at_)
+            speed_.start();
+    }
     read_hold();
 #ifdef FD_IMAGE_NOTICE
     read_notice_mark();
@@ -1190,6 +1195,13 @@ void Sys::tick(int64_t now)
     poll_update();
     if (poweroff_)
         return;
+    if (charge_at_ && now >= charge_at_) {
+        charge_at_ = 0;
+        cable_ = cable();
+        charge_.start(cable_);
+        if (*board::kChargeCurrent)
+            speed_.start();
+    }
     bool changed = batt_.land(now) && (charge_.active() || charge_.marked()) && charge_cable();
     r_.poll();
     if (sd_.pending())

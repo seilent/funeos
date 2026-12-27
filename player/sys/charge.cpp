@@ -230,9 +230,8 @@ bool AxpOps::mark_write(const char* side) { return charge_mark_write(mark_, side
 
 bool AxpOps::mark_clear() { return charge_mark_clear(mark_); }
 
-void Charge::start(bool cable)
+void Charge::probe()
 {
-    started_ = true;
     if (!ops_.exists()) {
         log_event("funeos: charge limit unavailable, no axp_reg\n");
         return;
@@ -244,10 +243,22 @@ void Charge::start(bool cable)
         return;
     }
     target_ = stock_ < 3 ? stock_ : 3;
-    begin();
+}
+
+void Charge::find()
+{
     std::string m;
     if (ops_.mark_read(&m))
         side_ = m == "restart" ? Side::restart : Side::held;
+}
+
+void Charge::start(bool cable)
+{
+    started_ = true;
+    if (!avail_)
+        return;
+    begin();
+    find();
     int r = r18();
     if (side_ != Side::none)
         resume(r, cable);
@@ -288,7 +299,7 @@ void Charge::set(bool on, bool cable)
 void Charge::cable(bool cable)
 {
     done_ = false;
-    if (!avail_)
+    if (!started_ || !avail_)
         return;
     reset();
     begin();
@@ -301,7 +312,7 @@ void Charge::cable(bool cable)
 
 void Charge::poll(bool cable)
 {
-    if (!avail_)
+    if (!started_ || !avail_)
         return;
     if (clear_ && side_ == Side::none)
         unmark();
@@ -321,7 +332,11 @@ void Charge::poll(bool cable)
 
 void Charge::leave(bool pmu_on)
 {
-    if (!avail_ || !pmu_on || side_ == Side::none)
+    if (!avail_ || !pmu_on)
+        return;
+    if (!started_)
+        find();
+    if (side_ == Side::none)
         return;
     begin();
     off(r18());
@@ -779,9 +794,8 @@ int BoardSpeedOps::read()
     return r < 0 ? -1 : kAxp192Ma[r & 15];
 }
 
-void ChargeSpeed::start()
+void ChargeSpeed::probe()
 {
-    started_ = true;
     if (!ops_.exists()) {
         log_event("funeos: charge speed unavailable, no %s\n", board::kChargeCurrent);
         return;
@@ -793,7 +807,12 @@ void ChargeSpeed::start()
         return;
     }
     avail_ = true;
-    if (r != pref_)
+}
+
+void ChargeSpeed::start()
+{
+    started_ = true;
+    if (avail_ && ops_.read() != pref_)
         write(pref_);
 }
 

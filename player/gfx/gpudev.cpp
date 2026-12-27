@@ -312,7 +312,7 @@ void GpuDevice::gpu_service()
         bool up = !bad && g.state() == GlState::Up;
         GlRefuse why = GlRefuse::NotUp;
 #if FD_DEVCTL
-        if (board::kGlLoss == board::GlLoss::End && up && !flat && dev_refuse > 0) {
+        if (up && !flat && dev_refuse > 0) {
             dev_refuse--;
             up = false;
             why = GlRefuse::Bad;
@@ -482,13 +482,6 @@ bool GpuDevice::gpu_drawn(const GlClient& g, uint32_t seq, bool flat, bool& scre
 bool GpuDevice::gpu_refused(const GlClient& g, uint32_t seq, uint32_t target, uint32_t draws, bool flat,
                             const char* why)
 {
-    if constexpr (board::kGlLoss != board::GlLoss::End) {
-        char b[128];
-        std::snprintf(b, sizeof b, "gl end: frame %u %s, %u draws, %zu in flight", (unsigned)seq, why,
-                      (unsigned)draws, g.queued_frames());
-        crash::end(b);
-        return true;
-    }
     constexpr int kRefusedAsks = 60;
     constexpr int64_t kRefusedGapNs = 10000000000;
     static int said = 0;
@@ -679,7 +672,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gwhy_ = GpuWhy::Down;
     if (!gpu_up_)
         return GpuPost::Gone;
-    if (board::kGlLoss == board::GlLoss::End && !flat_lost_.empty()) {
+    if (!flat_lost_.empty()) {
         gwhy_ = GpuWhy::None;
         gstats_.skips++;
         return GpuPost::Skip;
@@ -795,10 +788,9 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     gwhy_ = !table_ ? GpuWhy::Table : GpuWhy::Down;
     if (!table_ || !gpu_up_)
         return GpuPost::Gone;
-    if constexpr (board::kGlUpSpans > 0) {
-        gpu_dropped();
+    gpu_dropped();
+    if constexpr (board::kGlUpSpans > 0)
         gpu_spans_back();
-    }
     gwhy_ = s.scan_held() ? GpuWhy::AfterPresent : GpuWhy::InScope;
     if (s.scan_held() || gscope_) {
         gpu_mixed("a flatten after a present");
@@ -811,8 +803,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     }
     gwhy_ = GpuWhy::None;
     uint32_t id = table_->buf_id(slot, buf);
-    if (!id || gpu_in_flight() + 2 > (int)kGlInFlight ||
-        (board::kGlLoss == board::GlLoss::End && !flat_lost_.empty())) {
+    if (!id || gpu_in_flight() + 2 > (int)kGlInFlight || !flat_lost_.empty()) {
         gstats_.skips++;
         return GpuPost::Skip;
     }

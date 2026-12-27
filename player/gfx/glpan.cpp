@@ -6,7 +6,7 @@
 
 #include "xform.h"
 
-#if defined(__aarch64__)
+#if defined(__ARM_NEON)
 #include <arm_neon.h>
 #endif
 
@@ -23,6 +23,108 @@ int texel_cover(const MipViewT<X888>& lv, bool coverage, int i, int j)
     size_t a = (size_t)(j - lv.oy) * lv.stride + (size_t)(i - lv.ox);
     return lv.m ? lv.m[a] : lv.v[a] == lv.k ? 0 : 255;
 }
+
+#if defined(__ARM_NEON)
+inline uint8x16_t under16(uint8x16_t rest, uint8_t d)
+{
+    if (d == 255)
+        return rest;
+    const uint8x8_t k = vdup_n_u8(d);
+    return vcombine_u8(vshrn_n_u16(vmull_u8(vget_low_u8(rest), k), 8),
+                       vshrn_n_u16(vmull_u8(vget_high_u8(rest), k), 8));
+}
+
+inline void opaque16(uint32_t* o, const uint32_t* v)
+{
+    const uint32x4_t full = vdupq_n_u32(0xFF000000u);
+    for (int i = 0; i < 16; i += 4)
+        vst1q_u32(o + i, vorrq_u32(vld1q_u32(v + i), full));
+}
+
+int opaque_row(uint32_t* o, const uint32_t* v, int n)
+{
+    int i = 0;
+    for (; i + 16 <= n; i += 16)
+        opaque16(o + i, v + i);
+    return i;
+}
+
+int keyed_row(uint32_t* o, const uint32_t* v, uint32_t k, int n)
+{
+    int i = 0;
+    const uint32x4_t key = vdupq_n_u32(k), rgb = vdupq_n_u32(0xFFFFFF), full = vdupq_n_u32(0xFF000000u);
+    for (; i + 4 <= n; i += 4) {
+        uint32x4_t c = vandq_u32(vld1q_u32(v + i), rgb);
+        vst1q_u32(o + i, vbicq_u32(vorrq_u32(c, full), vceqq_u32(c, key)));
+    }
+    return i;
+}
+
+int cover_row(uint32_t* o, const uint32_t* v, const uint8_t* mk, uint32_t t, int n)
+{
+    int i = 0;
+    const uint8x16_t zero = vdupq_n_u8(0);
+    uint8x16x4_t c;
+    for (int ch = 0; ch < 3; ch++)
+        c.val[ch] = vdupq_n_u8((uint8_t)(t >> 8 * ch));
+    for (; i + 16 <= n; i += 16) {
+        uint32_t w[4];
+        std::memcpy(w, mk + i, sizeof w);
+        if (!(w[0] | w[1] | w[2] | w[3])) {
+            for (int j = 0; j < 16; j += 4)
+                vst1q_u32(o + i + j, vreinterpretq_u32_u8(zero));
+            continue;
+        }
+        if (v && (w[0] & w[1] & w[2] & w[3]) == ~0u) {
+            opaque16(o + i, v + i);
+            continue;
+        }
+        const uint8x16_t m = vld1q_u8(mk + i), rest = vmvnq_u8(m), some = vtstq_u8(m, m);
+        if (v)
+            c = vld4q_u8((const uint8_t*)(v + i));
+        uint8x16x4_t p;
+        for (int ch = 0; ch < 3; ch++)
+            p.val[ch] = vandq_u8(vqsubq_u8(c.val[ch], under16(rest, (uint8_t)(t >> 8 * ch))), some);
+        p.val[3] = m;
+        vst4q_u8((uint8_t*)(o + i), p);
+    }
+    return i;
+}
+
+int ground_row(uint32_t* o, uint32_t g, int n)
+{
+    int i = 0;
+    const uint32x4_t clear = vdupq_n_u32(g);
+    for (; i + 16 <= n; i += 16) {
+        const uint32x4_t v0 = vld1q_u32(o + i), v1 = vld1q_u32(o + i + 4), v2 = vld1q_u32(o + i + 8),
+                         v3 = vld1q_u32(o + i + 12);
+        const uint32x4_t every = vandq_u32(vandq_u32(v0, v1), vandq_u32(v2, v3)),
+                         any = vorrq_u32(vorrq_u32(v0, v1), vorrq_u32(v2, v3));
+        const uint32x2_t e = vand_u32(vget_low_u32(every), vget_high_u32(every)),
+                         a = vorr_u32(vget_low_u32(any), vget_high_u32(any));
+        if ((vget_lane_u32(e, 0) & vget_lane_u32(e, 1)) >= 0xFF000000u)
+            continue;
+        if (!(vget_lane_u32(a, 0) | vget_lane_u32(a, 1))) {
+            for (int j = 0; j < 16; j += 4)
+                vst1q_u32(o + i + j, clear);
+            continue;
+        }
+        uint8x16x4_t p = vld4q_u8((const uint8_t*)(o + i));
+        const uint8x16_t rest = vmvnq_u8(p.val[3]), none = vceqq_u8(p.val[3], vdupq_n_u8(0));
+        for (int ch = 0; ch < 3; ch++) {
+            const uint8_t d = (uint8_t)(g >> 8 * ch);
+            p.val[ch] = vqaddq_u8(p.val[ch], vbslq_u8(none, vdupq_n_u8(d), under16(rest, d)));
+        }
+        vst4q_u8((uint8_t*)(o + i), p);
+    }
+    return i;
+}
+#else
+int opaque_row(uint32_t*, const uint32_t*, int) { return 0; }
+int keyed_row(uint32_t*, const uint32_t*, uint32_t, int) { return 0; }
+int cover_row(uint32_t*, const uint32_t*, const uint8_t*, uint32_t, int) { return 0; }
+int ground_row(uint32_t*, uint32_t, int) { return 0; }
+#endif
 
 }
 
@@ -149,7 +251,7 @@ int64_t gl_ink_write(const uint8_t* cov, int w, int h, uint32_t* dst, int stride
         o[0] = o[w + 1] = 0;
         o++;
         int i = 0;
-#if defined(__aarch64__)
+#if defined(__ARM_NEON)
         for (; i + 16 <= w; i += 16) {
             uint8x16x4_t v{{vld1q_u8(s[0] + i), vld1q_u8(s[1] + i), vld1q_u8(s[2] + i), vld1q_u8(s[3] + i)}};
             vst4q_u8((uint8_t*)(o + i), v);
@@ -211,11 +313,11 @@ int64_t gl_pan_write_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
             uint32_t* o = row.data() + (in.x0 - texels.x0);
             int cn = in.x1 - in.x0;
             if (!coverage) {
-                for (int i = 0; i < cn; i++)
+                for (int i = v ? opaque_row(o, v, cn) : 0; i < cn; i++)
                     o[i] = 0xFF000000u | (v ? v[i] & 0xFFFFFF : t);
             } else {
                 const uint8_t* mk = lv.m ? lv.m + a : nullptr;
-                for (int i = 0; i < cn; i++) {
+                for (int i = mk ? cover_row(o, v, mk, t, cn) : v ? keyed_row(o, v, k, cn) : 0; i < cn; i++) {
                     uint32_t c = v ? v[i] & 0xFFFFFF : t;
                     uint32_t m = mk ? mk[i] : c == k ? 0 : 255;
                     if (m == 255) {
@@ -234,7 +336,9 @@ int64_t gl_pan_write_at(const MipViewT<X888>& lv, int top, int slot_rows, int sr
             }
         }
         if (compose && (wide || (j >= r.y0 && j < r.y1)))
-            for (uint32_t *o = row.data() + cx0, *e = row.data() + cx1; o < e; o++) {
+            for (uint32_t *o = row.data() + cx0 + ground_row(row.data() + cx0, clear, cx1 - cx0),
+                          *e = row.data() + cx1;
+                 o < e; o++) {
                 uint32_t a = *o >> 24;
                 if (a == 255)
                     continue;

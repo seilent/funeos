@@ -1140,6 +1140,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"phone app", "busy, try again", "Bluetooth busy, try again"},
     {"bluetooth", "unavailable", "Bluetooth unavailable"},
     {"wi-fi", "unavailable", "Wi-Fi unavailable"},
+    {"usb audio", "unavailable", "USB audio unavailable"},
     {"bluetooth connected", "disconnect first", "Disconnect Bluetooth first"},
     {"bluetooth playing", "pause first", "Pause Bluetooth first"},
     {"jack in use", "unplug first", "Unplug the jack first"},
@@ -14343,7 +14344,9 @@ void App::dialog_cancel(int64_t now)
         web_empty_ids_.clear();
     if (dialog_ == DialogKind::SvcKeys)
         keys_answer(false);
-    if (dialog_ == DialogKind::LineOut)
+    if (dialog_ == DialogKind::LineOut && bridge_ask_ == LineAsk::Shown)
+        bridge_refuse();
+    else if (dialog_ == DialogKind::LineOut)
         line_refuse();
     if (dialog_ == DialogKind::BtPlay)
         bt_play_again_ = nullptr;
@@ -14445,6 +14448,17 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
     if (dialog_ == DialogKind::LineOut) {
+        if (bridge_ask_ == LineAsk::Shown) {
+            if (item != "keep playing") {
+                bridge_refuse();
+                return;
+            }
+            bridge_ask_ = LineAsk::None;
+            bridge_ok_ = bridge_ok_ || pending_usb_dac_ || bridge_want_;
+            bridge_want_ = false;
+            if (pending_usb_dac_)
+                return;
+        }
         if (item == "keep playing" && player_)
             player_->line_keep();
         else
@@ -14656,8 +14670,7 @@ void App::dialog_act(const std::string& item, int64_t now)
                     show_note(SdNote::ExportFailed, now);
             } else if (sys_->leave_storage(leave_why_)) {
                 if (leave_why_ == UsbLeave::Audio) {
-                    pending_usb_dac_ = true;
-                    usb_dac_leave_ = false;
+                    usb_dac_due();
                 } else if (leave_why_ == UsbLeave::Charge || leave_why_ == UsbLeave::Mtp ||
                            leave_why_ == UsbLeave::Web) {
                     Prefs p = prefs();
@@ -21066,30 +21079,76 @@ void App::media_key(const Event& e, int64_t now)
     }
 }
 
+void App::usb_dac_due()
+{
+    pending_usb_dac_ = true;
+    usb_dac_leave_ = false;
+    usb_dac_jack_ = prefs().jack_output;
+    bridge_ask_ = board::kDacBridge && prefs().jack_output == JackOutput::Line ? LineAsk::Due : LineAsk::None;
+    bridge_want_ = bridge_ok_ = false;
+}
+
+bool App::bridge_go()
+{
+    if (prefs().jack_output != JackOutput::Line || std::exchange(bridge_ok_, false))
+        return true;
+    bridge_want_ = true;
+    if (bridge_ask_ == LineAsk::None)
+        bridge_ask_ = LineAsk::Due;
+    return false;
+}
+
+void App::bridge_refuse()
+{
+    bridge_ask_ = LineAsk::None;
+    bridge_want_ = bridge_ok_ = false;
+    usb_dac_leave_ = usb_dac_leave_ || (!pending_usb_dac_ && usb_dac_sent_);
+    pending_usb_dac_ = false;
+}
+
+void App::bridge_ask(int64_t now)
+{
+    bool shown = over_ == Over::Dialog && dialog_ == DialogKind::LineOut;
+    if ((!pending_usb_dac_ && !usb_dac_sent_) || (bridge_ask_ == LineAsk::Shown && !shown)) {
+        bridge_refuse();
+        return;
+    }
+    if (bridge_ask_ == LineAsk::Shown || storage_)
+        return;
+    ask_room(now);
+    if (!slot_free() || !page_settled())
+        return;
+    open_dialog(DialogKind::LineOut, "line out at full level", {"keep playing", "pause"}, 1, now);
+    bridge_ask_ = LineAsk::Shown;
+}
+
 bool App::enter_usb_dac(int64_t now)
 {
     if (usb_dac_on() || leaving(PageId::UsbDac))
         return true;
     if (sys_ && sys_->charge_file())
         return false;
+    if (bridge_shut()) {
+        toast_.show(now, "usb audio", "unavailable");
+        return false;
+    }
     if ((held(PageId::Bt) && gate_shut(PageId::Bt)) || bt_holds_dac()) {
         refuse_usb_dac(now);
         return false;
     }
     if (sys_ && sys_->exported())
         return open_leave(UsbLeave::Audio, now);
-    pending_usb_dac_ = true;
-    usb_dac_leave_ = false;
+    usb_dac_due();
     usb_dac_take(now);
     return true;
 }
 
 void App::usb_dac_take(int64_t now)
 {
-    if (!pending_usb_dac_ || storage_ || over_ != Over::None || !page_settled())
+    if (!pending_usb_dac_ || bridge_ask_ != LineAsk::None || storage_ || over_ != Over::None || !page_settled())
         return;
     pending_usb_dac_ = false;
-    if (held(PageId::UsbDac))
+    if (held(PageId::UsbDac) || (board::kDacBridge && prefs().jack_output != usb_dac_jack_))
         return;
     bool bt = held(PageId::Bt);
     if ((bt && gate_shut(PageId::Bt)) || bt_holds_dac()) {
@@ -21353,6 +21412,9 @@ void App::usb_dac_edge(int64_t now)
         close_guard(now, false);
     if (input_depth_ == 0 && sys_ && sys_->charge_file() && held(PageId::UsbDac) && !usb_dac_leave_ &&
         !leaving(PageId::UsbDac))
+        leave_usb_dac(now);
+    if (board::kDacBridge && input_depth_ == 0 && usb_dac_sent_ && prefs().jack_output != usb_dac_jack_ &&
+        held(PageId::UsbDac) && !usb_dac_leave_ && !leaving(PageId::UsbDac))
         leave_usb_dac(now);
     bool s = usb_dac_scope();
     if (s == usb_dac_sent_)
@@ -39971,7 +40033,7 @@ void App::tick_at(int64_t now, bool frame_only)
             vol_mv_end();
         pane_seen(now);
     }
-    if (kJackOutputRow && off_ && player_ && player_->line_asked()) {
+    if (off_ && ((kJackOutputRow && player_ && player_->line_asked()) || bridge_ask_ == LineAsk::Due)) {
         wake(now);
         input_by_ = "line out";
     }
@@ -66728,6 +66790,8 @@ void App::frame_services(int64_t now)
         mode_leave(now);
     }
     first_take(now);
+    if (bridge_ask_ != LineAsk::None)
+        bridge_ask(now);
     usb_dac_take(now);
     svc_phone_take(now);
     rx_ask_take(now);
@@ -66741,7 +66805,7 @@ void App::frame_services(int64_t now)
         std::vector<std::string> items = {"usb storage"};
         if (board::kMtp)
             items.push_back("mtp");
-        if (board::kUsbDac && !usb_audio_refused())
+        if (board::kUsbDac && !usb_audio_refused() && !bridge_shut())
             items.push_back("usb audio");
         if (usb_web_listed())
             items.push_back("web ui");

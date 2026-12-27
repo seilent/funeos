@@ -812,6 +812,7 @@ public:
     void web_press_trash(bool empty, int64_t now);
     void web_hooks(const std::string& text, int64_t now);
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
+    bool bridge_go();
     bool usb_dac_scope() const;
     bool usb_dac_on() const;
     SettingsInfo settings_info() const;
@@ -3669,6 +3670,10 @@ private:
     void usb_debug_changed(bool on);
     void debug_tick(int64_t now);
     bool usb_audio_refused() const;
+    bool bridge_shut() const { return board::kDacBridge && prefs().jack_output == JackOutput::Coax; }
+    void usb_dac_due();
+    void bridge_ask(int64_t now);
+    void bridge_refuse();
     bool bt_holds_dac() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
@@ -8976,6 +8981,9 @@ private:
     UsbDacPage usb_dac_page_;
     UsbDacState usb_dac_;
     bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false, usb_dac_pick_ = false;
+    enum class LineAsk : uint8_t { None, Due, Shown } bridge_ask_ = LineAsk::None;
+    bool bridge_want_ = false, bridge_ok_ = false;
+    JackOutput usb_dac_jack_ = JackOutput::Headphones;
     UsbMode usb_dac_to_ = UsbMode::Charge;
     int64_t usb_dac_rise_ = -1;
     bool usb_dac_up_ = false;

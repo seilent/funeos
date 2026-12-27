@@ -23,7 +23,9 @@ fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
 
 void UsbDacPage::measure()
 {
-    std::vector<const char*> pv = {"host", "eq"};
+    std::vector<const char*> pv = {"host"};
+    if (!board::kDacBridge)
+        pv.push_back("eq");
     if (board::kUacFeedback || (kUsbBtOutput && !rows_.empty()))
         pv.push_back("settings");
     chrome_.measure(fonts_, "usb dac", pv);

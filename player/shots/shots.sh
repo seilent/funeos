@@ -678,9 +678,10 @@ pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pul
     pulldown:500:hometap:sleep:1500 pulldown:500:hometap:sleep:1500:left)
 shot_list+=("${pd_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(wifi:500:dropped pulldown:500:wifidown)
-usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
-    usbdac:500:host:dop usbdac:500:host:failed usbdac:500:host:guard usbdac:500:host:toast usbdac:500:pull:guard usbdac:500:eq
-    usbdac:500:eq:edit)
+usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:failed usbdac:500:host:guard
+    usbdac:500:host:toast usbdac:500:pull:guard)
+[[ $board != dx160 ]] && usbdac_list+=(usbdac:500:host:active usbdac:500:host:active:384000 usbdac:500:host:dop
+    usbdac:500:eq usbdac:500:eq:edit)
 [[ $board == v1 || $board == r1 ]] && usbdac_list+=(usbdac:500:settings usbdac:500:settings:gain
     usbdac:500:settings:feedback usbdac:500:settings:btoff)
 [[ $board == a30 ]] && usbdac_list+=(usbdac:500:host:btoff usbdac:500:eq:btoff usbdac:500:eq:bt

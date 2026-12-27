@@ -22670,7 +22670,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         uac.clamp(now_ns() / 1000000);
                     e->set_bridge(on);
                 },
-                [e = engine.get()] { return e->bridge(); });
+                [e = engine.get()] { return e->bridge(); }, [&app] { return app.bridge_go(); });
             if (!engine->waits())
                 sys->bridge_up();
         }

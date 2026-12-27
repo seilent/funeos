@@ -524,7 +524,7 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
             return proto::err::badValue;
         if (sys_ && sys_->charge_file())
             return proto::err::refused;
-        if ((UsbMode)m == UsbMode::Audio && usb_audio_refused())
+        if ((UsbMode)m == UsbMode::Audio && (usb_audio_refused() || bridge_shut()))
             return proto::err::refused;
         if (!usb_mode_to((UsbMode)m, now))
             return proto::err::refused;

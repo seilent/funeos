@@ -812,6 +812,8 @@ public:
     bool moving(int64_t now, bool backdrop = true) const;
     bool press_moving(int64_t now) const { return pressing(now) || title_glow_.moving(now); }
     bool idle_moving(int64_t now) const { return !idle_fade_.done(now); }
+    bool idle_fades_alone(int64_t now) const;
+    bool art_due() const { return art_track_ != kNone && art_drawn_; }
     bool art_ramping(int64_t now) const
     {
         return art_track_ != kNone && art_track_ == shown_.track && !variant_ && art_from_ >= 0 &&
@@ -1673,6 +1675,7 @@ private:
     int strip_low() const;
     bool ticks_owed(int64_t now) const;
     bool page_moved(int64_t now, bool backdrop) const;
+    bool page_runs(int64_t now, bool backdrop) const;
     bool moved(int64_t now, bool backdrop) const { return page_moved(now, backdrop) || strip_stale(now); }
     std::string text_key() const;
     const Image* bd_frame(int i) const;

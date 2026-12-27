@@ -13118,6 +13118,7 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
     uint32_t gen = page_screen();
     Rect parts[DamageLog::kParts];
     int n = 0;
+    bool kept = false;
     page_ended_ = over_card(over_);
     Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{}, parts, n);
     if constexpr (!Backend::kWarm) {
@@ -13126,7 +13127,7 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
             n = 1;
         }
         if (!count)
-            page_keep_form(parts, n);
+            kept = page_keep_form(parts, n);
     }
     settings_.under_done();
     page_hide_ = hide_focus;
@@ -13141,8 +13142,11 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
     page_t_ = now_;
     if (!over_closing_ || !lift_ || lift_band_.empty())
         page_lift_.reset();
-    if (phase_ == Phase::Np)
-        page_np_take(np_.page_key(now_));
+    if (phase_ != Phase::Np)
+        return;
+    page_np_take(np_.page_key(now_));
+    if (kept)
+        page_np_.ticks = 0;
 }
 
 uint32_t App::page_screen() const
@@ -61281,6 +61285,8 @@ int hole_bands(const Rect* h, int n, Rect* out)
 const char* App::page_term() const
 {
     const char* t = Backend::keeps() ? animating_term(false) : nullptr;
+    if (phase_ == Phase::Np && t == kTermPageMoving && np_.idle_moving(now_))
+        return nullptr;
     return phase_ == Phase::Page && (t == kTermPress || t == kTermPageMoving) ? nullptr : t;
 }
 
@@ -61318,7 +61324,7 @@ const char* App::page_keep_ops(Frame& f, const FrameSources*& src, int64_t now)
             return "np";
         np_.tick_now();
         np_.step(now);
-        if (np_.animating(now) || np_.focus_stale(now))
+        if ((np_.animating(now) && !np_.idle_fades_alone(now)) || np_.art_due() || np_.focus_stale(now))
             return "np";
         src = &np_rest_src_;
         f.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0u);
@@ -61391,10 +61397,10 @@ void App::page_keep_drop()
         log_info("funeos: page kept no: list\n");
 }
 
-void App::page_keep_form(Rect* parts, int& n)
+bool App::page_keep_form(Rect* parts, int& n)
 {
     if (!std::exchange(page_keep_.form, false))
-        return;
+        return false;
     n = 0;
     for (int i = 0; i < page_keep_.parts.n; i++)
         n = damage_put(parts, n, page_keep_.parts.r[i]);
@@ -61402,6 +61408,7 @@ void App::page_keep_form(Rect* parts, int& n)
     page_ver_++;
     page_keep_.ver = page_ver_;
     page_keep_.seed = true;
+    return true;
 }
 
 void App::page_keep_seed(const Frame& f, const FrameSources& src, const Presenter& p)

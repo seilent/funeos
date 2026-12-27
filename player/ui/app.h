@@ -5455,7 +5455,7 @@ private:
     static constexpr const char* page_term() { return nullptr; }
     static constexpr void page_keep(const char*, bool, bool, int64_t) {}
     static constexpr void page_keep_drop() {}
-    static constexpr void page_keep_form(Rect*, int&) {}
+    static constexpr bool page_keep_form(Rect*, int&) { return false; }
     static constexpr void page_keep_seed(const Frame&, const FrameSources&, const Presenter&) {}
     bool np_rest_lag() const;
     bool home_check_live() const;
@@ -5650,7 +5650,7 @@ private:
     const char* page_keep_ops(Frame& f, const FrameSources*& src, int64_t now);
     void page_keep(const char* owed, bool hide_focus, bool covered, int64_t now);
     void page_keep_drop();
-    void page_keep_form(Rect* parts, int& n);
+    bool page_keep_form(Rect* parts, int& n);
     void page_keep_seed(const Frame& f, const FrameSources& src, const Presenter& p);
     struct PageKeep {
         DamageList parts;

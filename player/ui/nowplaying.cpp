@@ -5452,9 +5452,21 @@ bool NowPlaying::moving(int64_t now, bool backdrop) const
     return seek_dirty_ || (!lyrics_shown() && nout_at(now) != nout_drawn_) || moved(now, backdrop);
 }
 
-bool NowPlaying::page_moved(int64_t now, bool backdrop) const
+bool NowPlaying::idle_fades_alone(int64_t now) const
 {
-    return dirty_ || line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || rings_stale() ||
+    Scope scope(Fit::Kept, "np");
+    std::array<uint64_t, 2> idle{};
+    idle[kSiteStepEndIdle >> 6] = 1ull << (kSiteStepEndIdle & 63);
+    return idle_moving(now) && dirty_ && sites_ == idle && !by_n_ && !(ticking() && now >= next_tick_) &&
+           !seek_dirty_ && (lyrics_shown() || nout_at(now) == nout_drawn_) && !page_runs(now, true) &&
+           !strip_stale(now);
+}
+
+bool NowPlaying::page_moved(int64_t now, bool backdrop) const { return dirty_ || page_runs(now, backdrop); }
+
+bool NowPlaying::page_runs(int64_t now, bool backdrop) const
+{
+    return line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || rings_stale() ||
            (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
            edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved();
 }

@@ -1,6 +1,7 @@
 #include "devctl.h"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -15,7 +16,9 @@
 #include <unistd.h>
 #include <utility>
 
+#include "../bt/spawn.h"
 #include "../con/trust.h"
+#include "../core/logevent.h"
 #include "../lib/search.h"
 #include "labels.h"
 
@@ -334,6 +337,40 @@ bool DevCtl::flag()
     else if (!want && armed_)
         disarm();
     return armed_ && !was;
+}
+
+void DevCtl::wadb()
+{
+    static const std::string dir = "/data/funeos-wadb", prog = dir + "/funeos-wadb", key = dir + "/key";
+    struct stat st;
+    if (lstat(dir.c_str(), &st) != 0)
+        return;
+    bool ok = S_ISDIR(st.st_mode) && st.st_uid == 0 && getuid() == 0 && !(st.st_mode & 022);
+    char line[64] = {}, peer[16] = {}, own[16] = {}, more = 0;
+    for (const std::string& path : {prog, key, dir + "/auto"}) {
+        int f = ok ? con::open_trusted(path, 0, true) : -1;
+        if (f < 0) {
+            if (ok && errno == ENOENT && access((dir + "/auto").c_str(), F_OK) != 0)
+                return;
+            fprintf(stderr, "funeos: wadb: %s refused\n", ok ? path.c_str() : dir.c_str());
+            return;
+        }
+        if (path.back() == 'o' && ::read(f, line, sizeof line - 1) < 0)
+            line[0] = 0;
+        ::close(f);
+    }
+    in_addr a, b;
+    if (sscanf(line, "%15[0-9.] %15[0-9.]%c", peer, own, &more) < 2 || (more && more != '\n') ||
+        inet_pton(AF_INET, peer, &a) != 1 || inet_pton(AF_INET, own, &b) != 1) {
+        fprintf(stderr, "funeos: wadb: %s/auto not read\n", dir.c_str());
+        return;
+    }
+    if (spawn_wait({"/bin/sh", "-c", "\"$0\" \"$@\" > /data/funeos-wadb/out 2>&1 &", prog, peer, key, "0", own}) != 0) {
+        fprintf(stderr, "funeos: wadb: no start\n");
+        return;
+    }
+    app_.wifi_on_from(0);
+    log_event("funeos: wadb: asked to start, wi-fi stays on\n");
 }
 
 void DevCtl::arm()
@@ -933,8 +970,14 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             app_.hold_wifi(now + s * 1000);
             return say(fd, "ok");
         }
-        if (c == 2 && !strcmp(w[1], "off")) {
+        if (c == 2 && (!strcmp(w[1], "on") || !strcmp(w[1], "off"))) {
             app_.hold_wifi(0);
+            app_.wifi_on_from(w[1][1] == 'n' ? 0 : INT64_MAX);
+            return say(fd, "ok");
+        }
+        if (c == 3 && !strcmp(w[1], "off") && num(w[2], 1, kDevWifiMaxS, s)) {
+            app_.hold_wifi(0);
+            app_.wifi_on_from(now + s * 1000);
             return say(fd, "ok");
         }
         return say(fd, "err usage");

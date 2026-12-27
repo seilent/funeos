@@ -34474,6 +34474,8 @@ int64_t App::sleep_alarm_ms(int64_t now, bool* timer) const
     bool t = false;
     if (idle_after_min() > 0)
         at = idle_start() + (int64_t)idle_after_min() * 60000;
+    if (wifi_from_ > now && wifi_from_ != INT64_MAX && (at < 0 || wifi_from_ < at))
+        at = wifi_from_;
     if (sleep_at_ >= 0 && (at < 0 || sleep_at_ <= at)) {
         at = sleep_at_;
         t = true;
@@ -34584,6 +34586,10 @@ void App::slept(int64_t d)
     if (sleep_off_at_ >= 0)
         sleep_off_at_ -= d;
     idle_from_ -= d;
+    if (wifi_until_ > 0)
+        wifi_until_ -= d;
+    if (wifi_from_ > 0 && wifi_from_ != INT64_MAX)
+        wifi_from_ -= d;
     last_input_ -= d;
     if constexpr (board::kSleepAuto)
         quiet_from_ -= d;
@@ -34618,6 +34624,8 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
         finger_ = false;
         wake(now);
     }
+    else if (!timer && wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs)
+        sleep_from_ = now;
     else if (!cable)
         auto_power_off(timer ? "sleep timer" : "idle shutdown");
 }
@@ -40442,9 +40450,11 @@ int64_t App::wake_step() const
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
     if (off_ && pass_wait_)
         take(std::max(off_at_, last_input_) + kSleepAfterMs);
-    if (wifi_kept(now_))
+    if (now_ < wifi_until_)
         take(wifi_until_);
-    else if (off_ && wifi_held_)
+    if (now_ < wifi_from_ && wifi_from_ != INT64_MAX)
+        take(wifi_from_);
+    if (off_ && wifi_held_ && !wifi_kept(now_))
         take(off_at_ + kSleepAfterMs);
     if (off_)
         return w;

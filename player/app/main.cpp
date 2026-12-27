@@ -22016,6 +22016,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0 || app.hold_acts(); };
     if (devctl.flag())
         watch(devctl.fd());
+    devctl.wadb();
     bool film_was = false;
     int shot_warned = -1;
     walk.shoot = [&](int cycle, int line, const char* verb) {

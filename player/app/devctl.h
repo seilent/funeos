@@ -64,6 +64,7 @@ public:
     void cut(int64_t now, std::vector<Event>& evs);
     void gate(std::vector<Event>& evs, int64_t now);
     bool admit(const Event& e, int64_t now);
+    void wadb();
     void blind(int64_t now);
     void hit(bool down, int64_t now, uint32_t frame);
 

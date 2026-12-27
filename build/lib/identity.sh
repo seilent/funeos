@@ -53,7 +53,7 @@ hooks_check() {
 }
 
 devctl_check() {
-    local s rc l=('FUNEOS_DEVCTL 1' devctl.sock dev/devctl)
+    local s rc l=('FUNEOS_DEVCTL 1' devctl.sock dev/devctl funeos-wadb)
     [[ $3 == 0 || $3 == 1 ]] || die "$2: devctl ${3:-unset}, want 0 or 1"
     [[ ${4:-1} == 0 || ${4:-1} == 1 ]] || die "$2: seams $4, want 0 or 1"
     [[ $3 == 0 && ${4:-1} == 0 ]] || l+=('funeos: walk start' /funeos.walk 'funeos: drag line refused' FUNEOS_AUTO \

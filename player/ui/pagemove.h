@@ -148,6 +148,7 @@ struct MoveEnds {
     fx word_s0 = kOne, word_s1 = kOne, word_x0 = 0, word_x1 = 0, word_y0 = 0, word_y1 = 0;
     fx tile_s0 = kOne, tile_s1 = kOne, tile_x0 = 0, tile_x1 = 0, tile_y0 = 0, tile_y1 = 0;
     fx peek0 = 0, peek1 = 0, sub = kOne, look = kOne;
+    fx morph_full = 0;
     fx morph_s0 = kOne, morph_s1 = kOne, morph_x0 = 0, morph_x1 = 0, morph_y0 = 0, morph_y1 = 0;
     bool morph = false, morph_header_in = false, morph_header_out = false;
     bool grounds = false;

@@ -124,6 +124,8 @@
 0125-Bluetooth-L2CAP-recheck-the-channel-s-connection-in-shutdown.patch
 0126-exfat-wait-for-direct-io-before-a-size-change.patch
 0127-Bluetooth-L2CAP-Fix-attempting-to-adjust-outgoing-MTU.patch
+0132-usb-chipidea-udc-fix-DMA-and-SG-cleanup-in-_ep_nuke.patch
+0133-usb-chipidea-udc-unmap-a-dequeued-request-by-the-device-that-mapped-it.patch
 0140-tcp-limit-payload-size-of-sacked-skbs.patch
 0141-tcp-tcp_fragment-should-apply-sane-memory-limits.patch
 0142-tcp-add-tcp_min_snd_mss-sysctl.patch

@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Fri, 25 Dec 2026 13:00:00 +0900
+Subject: [PATCH] usb: chipidea: udc: unmap a dequeued request by the device
+ that mapped it
+
+Local change, no upstream commit.
+
+A request is mapped by the parent of the ci_hdrc device, and ep_dequeue()
+unmapped it by the ci_hdrc device itself. On arm64 in 4.14 that device has
+the dummy DMA operations, whose unmap does nothing, so each dequeued request
+left its mapping behind. The dequeue now names the same device as the map
+and as every other unmap in the driver.
+---
+ drivers/usb/chipidea/udc.c |    3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -1506,7 +1506,8 @@
+ 	/* pop request */
+ 	list_del_init(&hwreq->queue);
+
+-	usb_gadget_unmap_request(&hwep->ci->gadget, req, hwep->dir);
++	usb_gadget_unmap_request_by_dev(hwep->ci->dev->parent,
++					req, hwep->dir);
+
+ 	req->status = -ECONNRESET;
+

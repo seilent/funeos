@@ -1048,6 +1048,15 @@ void Sys::poll_update()
                 return;
             }
         }
+        if constexpr (board::kUpdateKind == board::UpdateKind::V1Ota) {
+            if (r == UptCheck::Bad && !info.other.empty()) {
+                info.title = info.name + " not installed";
+                info.why.clear();
+                info.version.clear();
+                update_note(UpdateNote::Result, info.other.c_str(), info);
+                return;
+            }
+        }
         bool gone = r == UptCheck::Missing;
         update_note(gone ? UpdateNote::Missing : UpdateNote::Bad, gone ? "no file" : "bad file");
         return;

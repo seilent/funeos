@@ -120,6 +120,32 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
     return UptCheck::Bad;
 }
 
+UptCheck ota_fits(int fd, std::string& other)
+{
+    std::vector<UptImage> imgs;
+    UptCheck r = v1_images(fd, imgs);
+    for (size_t i = 0; r == UptCheck::Ok && i < imgs.size(); i++) {
+        std::string d = std::string("/sys/class/mtd/") + (imgs[i].kernel ? "mtd1" : "mtd2");
+        std::string v[3] = {trim(read_small(d + "/size")), trim(read_small(d + "/erasesize")),
+                            trim(read_small(d + "/bad_blocks"))};
+        for (const std::string& s : v)
+            if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos) {
+                fprintf(stderr, "funeos: %s size %s, block %s, bad blocks %s\n", d.c_str(), v[0].c_str(), v[1].c_str(),
+                        v[2].c_str());
+                other = "storage not read";
+                return UptCheck::Bad;
+            }
+        int64_t good = std::stoll(v[0]) - std::stoll(v[1]) * std::stoll(v[2]);
+        if ((int64_t)imgs[i].size > good) {
+            fprintf(stderr, "funeos: %s holds %lld bytes with %s bad blocks, the image has %u\n", d.c_str(),
+                    (long long)good, v[2].c_str(), imgs[i].size);
+            other = "too large for this player";
+            return UptCheck::Bad;
+        }
+    }
+    return r;
+}
+
 UptCheck upt_sign(int fd, const std::string& path, uint64_t size, uint32_t floor, const std::atomic<bool>* cancel,
                   UptInfo& info)
 {
@@ -1154,6 +1180,9 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
     UptCheck r = check_fd(fd, cancel);
     if (r == UptCheck::Ok && info && have)
         r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, *info);
+    if constexpr (board::kUpdateKind == board::UpdateKind::V1Ota)
+        if (r == UptCheck::Ok && info && have)
+            r = ota_fits(fd, info->other);
     close(fd);
     return r;
 }

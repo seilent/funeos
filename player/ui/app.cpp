@@ -60608,6 +60608,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     } else if (m.np_form == NpForm::Ring) {
         home_bands(Part::NpLeave);
         m.subs_on = home_sub_strip(now_);
+        np_leave_table();
     }
     m.np_home_eye = t8 ? m.to_home : m.np_form == NpForm::Ring;
     m.np_heye = m.np_peye;
@@ -61322,6 +61323,18 @@ void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)
 {
     NpCuts cs = np_cuts(t8, mv_);
     cut_land_cols(cs, was, y0, y1);
+}
+
+void App::np_leave_table()
+{
+    if (backend_.gpu_on() && !backend_.cpu_run())
+        return;
+    const MoveCtx& m = mv_;
+    prof::Scope pt(prof::MoveTable);
+    FrameScratch& sc = backend_.scratch();
+    LayerRef r = np_buf_ref(m.leave);
+    if (ink_cols_land(sc, sc.leave_cols, r, 0, m.np_bands.data(), (int)m.np_bands.size(), 0, kPortraitH))
+        ink_cols_fill(sc, sc.leave_cols, r);
 }
 
 Xform App::np_role_xf(Xform xf, InkRole r) const

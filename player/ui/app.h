@@ -4878,6 +4878,7 @@ private:
     void np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at);
     void np_cuts_restore();
     void np_land_cols(bool t8, uint32_t was, int y0, int y1);
+    void np_leave_table();
     Xform np_role_xf(Xform xf, InkRole r) const;
     struct PgInk;
     PgCuts pg_cuts();

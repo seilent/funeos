@@ -2135,7 +2135,7 @@ bool pan_pane(const Op& q, const Op* next, const FrameSources& src, FrameScratch
 
 bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
-    if (!(f.flags & kFramePan))
+    if ((f.flags & (kFramePan | kFrameLines)) != kFramePan)
         return false;
     PanPair& p = pl.pan;
     auto miss = [&](int i, const char* why) {
@@ -2712,7 +2712,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
         fused = page_scrim(f, q, l, *next, t, oc, nc, 0, 0, src, sc, pl, e.epoch, one);
     }
     LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0,
-                w->opaque ? LayerFmt::Opaque : LayerFmt::Masked, w->r.x0, w->y0};
+                w->opaque ? LayerFmt::Opaque : q.cut ? LayerFmt::Cover : LayerFmt::Masked, w->r.x0, w->y0};
     lr.keyed = false;
     lr.five = e.five;
     lr.key = e.ground;
@@ -2954,7 +2954,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         Rect pr = take ? e.r : a;
         int ry = q.xf.rows_y();
         LayerRef lr{surface_of(px.data(), pr.x1 - pr.x0, pr.y1 - pr.y0), opaque ? nullptr : m.data(), 0,
-                    opaque ? LayerFmt::Opaque : LayerFmt::Masked, pr.x0, pr.y0 + ry};
+                    opaque ? LayerFmt::Opaque : q.cut ? LayerFmt::Cover : LayerFmt::Masked, pr.x0, pr.y0 + ry};
         lr.keyed = false;
         lr.five = e.five;
         lr.key = e.ground;

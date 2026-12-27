@@ -2373,18 +2373,44 @@ bool App::pan_layers(bool front, int64_t now)
     fonts_.begin_frame(-1);
     bool run = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_,
          whole = front && menu_whole_ && menu_whole_gen_ == layer1_gen_ && menu1_.built && menu_band_ >= menu1_.r.y1;
-    int64_t look = pan_held_ && pan_menu_at_ >= 0 ? pan_menu_at_ : now;
+    bool may = pan_lines_may(),
+         half = may && !front && !menu_stale_ && !menu_moved_ && menu_view(1) && !home_entering(now);
+    int64_t look = may ? menu_look_at(now) : pan_held_ && pan_menu_at_ >= 0 ? pan_menu_at_ : now;
+    PressGlow glow, back;
+    if (may) {
+        glow = home_glow_;
+        back = home_back_glow_;
+    }
     uint64_t msig = run || whole ? menu_sig(look, false) : 0;
     int menu_part = (run && menu_run_.sig == msig) || (whole && menu_whole_sig_ == msig) ? menu_band_ : -1;
     menu_whole_ = false;
     bool held = menu_held(now, 0, look);
-    if (!held) {
+    pan_half_on_ = -1;
+    pan_menu_.band = -1;
+    pan_lines_ = may && pan_lines_pick(held, now);
+    half = half && pan_lines_;
+    if (pan_lines_) {
+        home_glow_ = std::move(glow);
+        home_back_glow_ = std::move(back);
+        PanMenu& m = pan_menu_;
+        for (int k : {0, 1}) {
+            m.ns[k] = std::max(m.run[k], m.ns[k] / 2);
+            m.run[k] = 0;
+        }
+        if (held) {
+            m.band = kSpriteBands;
+            m.gen = layer1_gen_;
+            m.seq = stale_seq_;
+            m.at = look;
+        }
+    }
+    if (!held && !pan_lines_) {
         look = menu_look_at(now);
         render_menu_layer(now, 0, board::kMipPan ? -1 : now, look);
         menu_sig_ = menu_owed_ ? 0 : menu_sig(look, false);
     }
-    menu_part_ = held ? menu_part : -1;
-    if (menu_part_ >= 0)
+    menu_part_ = half ? menu_band_ : held ? menu_part : -1;
+    if (held && menu_part_ >= 0)
         menu_level_rects();
     fonts_.begin_frame(kGlyphCap);
     if constexpr (board::kMipPan) {
@@ -2543,7 +2569,7 @@ void App::pan_press(int64_t now)
 {
     Scope scope(Fit::Std, "home");
     PanPress& pp = pan_press_;
-    if (!pp.layer || !press_return_on_ || pp.r.empty())
+    if (!pp.layer || !press_return_on_ || pp.r.empty() || pan_lined())
         return;
     int64_t key = home_items_.lit(pp.item, now);
     if (key == pp.drawn)
@@ -3015,7 +3041,8 @@ void App::pan_wait_tick(int64_t now)
     w.ticks++;
     pan_wait_view(w.front, now);
     int64_t look = menu_look_at(now);
-    if ((!w.menu || w.fresh) && menu_hold_due()) {
+    bool lines = pan_lines_may();
+    if (!lines && (!w.menu || w.fresh) && menu_hold_due()) {
         menu_hold_render(now, look);
         w.menu = true;
         w.fresh = false;
@@ -3027,7 +3054,7 @@ void App::pan_wait_tick(int64_t now)
         if (pan_menu_at_ >= 0 && !home_moving(now) && pages(s))
             pan_menu_at_ = -1;
         uint32_t was = layer1_gen_;
-        if (pan_menu_at_ < 0 && menu_hold_fresh(now, look)) {
+        if (!lines && pan_menu_at_ < 0 && menu_hold_fresh(now, look)) {
             pan_menu_at_ = look;
             if (layer1_gen_ != was) {
                 w.menu = true;
@@ -3140,7 +3167,7 @@ fx App::pan_value(fx x) const
 
 bool App::pan_still(int64_t now) const
 {
-    if (!pan_drag_ || pan_moving_ || pan_drawn_ < 0 || pan_lag_ || qp_.scroll().moving())
+    if (!pan_drag_ || pan_moving_ || pan_drawn_ < 0 || pan_lag_ || pan_menu_owed() || qp_.scroll().moving())
         return false;
     if constexpr (Follow::kPeriod > 0)
         if (pan_finger_.at(now) != pan_finger_.newest() || pan_value(pan_finger_.newest()) != pan_drawn_)
@@ -3355,8 +3382,9 @@ void App::pan_levels()
         if (menu_kept) {
             menu_band_ = menu1_.r.y1;
             lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};
-        } else if (pan_front_) {
+        } else if (pan_front_ || pan_lined()) {
             menu_level_ok_ = false;
+            menu_stale_ = menu_stale_ || (!pan_front_ && menu_part_ < 0);
             int part = menu_part_;
             if (part >= 0)
                 log_info("funeos: pan menu level kept rows %d of %d\n", part - menu1_.r.y0,
@@ -3878,6 +3906,23 @@ void App::warm_dwell(const char* end)
     w.thrown = w.restarts = 0;
 }
 
+bool App::menu_band(int band, int64_t at, const std::vector<Rec>& recs, int watermark_a)
+{
+    constexpr int rows = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
+    bool owed = false;
+    {
+        Scope scope(Fit::Std, "home");
+        prof::Scope pl(prof::Layer1);
+        Owed o(fonts_, owed);
+        Canvas c = layer_canvas(layer_[1]);
+        c.set_keyed(LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer));
+        menu_ground_ = flat_ground(c, ui_scheme());
+        c.set_clip(Rect{0, band * rows, kPortraitW, std::min(kPortraitH, (band + 1) * rows)});
+        render_home(c, at, recs, false, watermark_a, -1);
+    }
+    return owed;
+}
+
 void App::warm_bands(int64_t now)
 {
     WarmBands& w = wbands_;
@@ -3913,22 +3958,10 @@ void App::warm_bands(int64_t now)
         w.run = 0;
         w.restarts += w.throws > 0;
     }
-    int rows = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
     auto same = [&] { return layer1_gen_ == w.gen && stale_seq_ == w.seq && w.recs.size() == items_.size(); };
     for (int n = 0; w.band < kSpriteBands && same() && sprite_fits(std::max(w.ns, w.run), n); n++, w.band++) {
         int64_t a = prof::mono_ns();
-        bool owed = false;
-        {
-            Scope scope(Fit::Std, "home");
-            prof::Scope pl(prof::Layer1);
-            Owed o(fonts_, owed);
-            Canvas c = layer_canvas(layer_[1]);
-            c.set_keyed(LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer));
-            menu_ground_ = flat_ground(c, ui_scheme());
-            c.set_clip(Rect{0, w.band * rows, kPortraitW, std::min(kPortraitH, (w.band + 1) * rows)});
-            render_home(c, w.at, w.recs, false, w.wa, -1);
-        }
-        w.owed = w.owed || owed;
+        w.owed = menu_band(w.band, w.at, w.recs, w.wa) || w.owed;
         int64_t ns = prof::mono_ns() - a;
         w.run = std::max(w.run, ns);
         w.worst = std::max(w.worst, ns);
@@ -4425,6 +4458,12 @@ void App::pan_finish(int64_t now)
         bool was = pan_stale_, menu = menu_stale_, front = qp_front_, rest = false, glides = peek_glides();
         int64_t painted = pan_press_.painted;
         pan_press_end();
+        bool later = front && pan_lined() && pan_half_on_ < 1 && !pan_menu_made();
+        if (later) {
+            pan_stale_ = false;
+            menu_sig_ = 0;
+            menu_stale_ = staled("pan_finish");
+        }
         pan_list_ = pan_list_ || qp_.animating(now);
         const char* why = was && pan_why_                     ? pan_why_
                           : was                               ? "stale"
@@ -4438,7 +4477,7 @@ void App::pan_finish(int64_t now)
             else
                 rest = menu_focus_levels(now) > 0;
         }
-        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && menu_view(1)
+        bool keep = !pan_stale_ && (front ? later || (!menu_stale_ && !menu_moved_ && menu_view(1))
                                           : !glides && !pan_list_ && !peek_stale_ && !peek_sprite_.px.empty() &&
                                                 qp_.offset() == peek_off_);
         if (!why)
@@ -4464,6 +4503,10 @@ void App::pan_finish(int64_t now)
         }
         if (!pan_end_built_)
             log_info("funeos: pan end keep %s %s painted %lld\n", why, front ? "front" : "home", (long long)painted);
+        if (!pan_end_built_ && log_frames_on())
+            log_info("funeos: pan home end %s, half on %d, made %d, band %d, rows %d, whole %d\n",
+                     pan_lined() ? "lines" : "picture", pan_half_on_, (int)pan_menu_made(), pan_menu_.band, menu_band_,
+                     (int)backend_.layer_whole(kLayerMenu1, menu1_gen_));
         if (!keep && front && pan_stale_ && !pan_end_built_) {
             fonts_.begin_frame(-1);
             render_menu_layer(now, 0, now);
@@ -44364,8 +44407,9 @@ const char* App::animating_term(bool pan) const
         return "watermark_owed_";
     if (pan_moving_)
         return "pan_moving_";
-    if (pan_drag_ && (pan_line_ || pan_lag_ || qp_.scroll().moving() || pan_.at(now_) != pan_drawn_))
-        return "pan_drag_ && (pan_line_ || pan_lag_ || qp_.scroll().moving() || pan...";
+    if (pan_drag_ &&
+        (pan_line_ || pan_lag_ || pan_menu_owed() || qp_.scroll().moving() || pan_.at(now_) != pan_drawn_))
+        return "pan_drag_ && (pan_line_ || pan_lag_ || pan_menu_owed() || qp_.scroll().moving() || pan...";
     if (home_scroll_.moving() || home_drag_)
         return "home_scroll_.moving() || home_drag_";
     bool land = landscape();
@@ -44473,7 +44517,7 @@ const char* App::motion_term(bool* idle) const
                                                                                  : kTermWords;
     if (phase_ == Phase::Page)
         return page_in_motion(top(), now_) ? "page" : nullptr;
-    if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_lag_ || pan_.at(now_) != pan_drawn_)))
+    if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_lag_ || pan_menu_owed() || pan_.at(now_) != pan_drawn_)))
         return "quickplay pan";
     if (home_scroll_.moving() || home_drag_ || qp_.scrolling())
         return "home scroll";
@@ -45120,7 +45164,8 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
     }
     r.level = id == kLayerMenu1;
     r.gen = id == kLayerMenu1 ? app->menu1_gen_ : app->layer1_gen_;
-    r.bind = app->menu_view(id == kLayerMenu1) ? LayerBind::Live : LayerBind::None;
+    bool on = app->menu_view(id == kLayerMenu1) && (id == kLayerMenu1 || !app->pan_lined());
+    r.bind = on ? LayerBind::Live : LayerBind::None;
     r.copy = true;
     r.stale_ok = app->menu_plain_;
     return true;
@@ -47246,10 +47291,13 @@ void App::pan_prep(int64_t now, fx t)
     prof::set_pan_t(fx_round(t * 1000));
     if (!pan_built_)
         pan_levels();
+    if (pan_lined() && (backend_.cpu_run() || !backend_.gpu_on()))
+        pan_lines_end();
     pan_press(now);
     pan_mark();
     pan_half(now);
-    menu_bands(mip_pick(kScreen, menu_projection(t), pan_form_.sw) > 0);
+    if (!pan_lined())
+        menu_bands(mip_pick(kScreen, menu_projection(t), pan_form_.sw) > 0);
 }
 
 static bool half_shown(fx t, fx sw) { return (int64_t)qp_projection(t).scale * sw <= (int64_t)kOne * kOne; }
@@ -47270,6 +47318,8 @@ int App::pan_half_frames(int64_t now) const
 
 bool App::pan_fills(int64_t now)
 {
+    if (qp_front_ && !pan_finishing_ && pan_menu_owed() && now < pan_.end() + ms(tok::motion_quickplay))
+        return true;
     if (qp_front_ || peek_glides() || qp1_short(qp_view_top()) <= kPanBands || peek_holds(now))
         return false;
     return pan_stale_ || pan_list_ || peek_stale_ || peek_sprite_.px.empty() || qp_.offset() != peek_off_;
@@ -47509,6 +47559,184 @@ void App::pane_op(Op& o, const QpPane& p, Sample s) const
     o.stand = p.stand;
 }
 
+bool App::pan_lines_may() const
+{
+    if (!kQpPans || !backend_.gpu_on() || backend_.cpu_run())
+        return false;
+    Scope scope(Fit::Std, "home");
+    for (size_t i = 0; i < items_.size(); i++) {
+        int base = px(item_baseline((int)i)) + home_view_px();
+        uint16_t id = item_layer(i, 0);
+        if (!item_rect(items_[i], to64(kHome.text_x), base).intersect(kScreen).empty() &&
+            !backend_.layer_whole(id, item_ver(i, 0)) && !backend_.layer_held(id))
+            return false;
+    }
+    return true;
+}
+
+bool App::pan_lines_pick(bool held, int64_t now)
+{
+    const char* why = !held              ? menu_refused_
+                      : home_moving(now) ? "fade"
+                      : !menu_view(0)    ? "scratch"
+                      : !backend_.layer_whole(kLayerMenu, layer1_gen_) ||
+                              backend_.master_owed(home_src_, kLayerMenu, layer1_gen_)
+                          ? "unsent"
+                          : nullptr;
+    if (!held) {
+        menu_stale_ = true;
+        menu_sig_ = 0;
+    }
+    if (log_frames_on())
+        log_info("funeos: pan home by %s, %s\n", why ? "lines" : "picture", why ? why : "whole");
+    return why != nullptr;
+}
+
+void App::pan_lines_end()
+{
+    if (log_frames_on())
+        log_info("funeos: pan home lines end, %s\n", backend_.gpu_on() ? "cpu run" : "no gpu");
+    pan_menu_whole();
+    pan_lines_ = false;
+    pan_half_on_ = -1;
+}
+
+int App::pan_lines_level(int level, fx t)
+{
+    if (pan_half_on_ == 2)
+        return 1;
+    if (!level) {
+        pan_half_on_ = -1;
+    } else if (pan_half_on_ < 0) {
+        pan_half_on_ = (pan_menu_made() || (menu_view(1) && pan_menu_.band < 0)) &&
+                       backend_.layer_whole(kLayerMenu1, menu1_gen_);
+        if (log_frames_on())
+            log_info("funeos: pan home half size %s at t %.3f\n", pan_half_on_ ? "on" : "not whole", (double)t / kOne);
+    }
+    return level && pan_half_on_ == 1;
+}
+
+void App::pan_line_ops(Frame& f, int64_t now, const Projection& pm, int am, Sample s)
+{
+    f.flags |= kFrameLines;
+    home_recs(now, recs_);
+    int frac = to64(kHome.text_x) & 63, reach = home_glow_reach();
+    for (size_t i = 0; i < recs_.size(); i++) {
+        const Rec& r = recs_[i];
+        int x = r.x64 >> 6;
+        Rect box = item_rect(items_[i], frac, 0), in{-x, -r.base, kPortraitW - x, kPortraitH - r.base};
+        Xform xf = layer_up(Xform::of(pm), -r.base);
+        xf.x += (fx)((int64_t)pm.scale * x);
+        xf.hinge -= x;
+        auto quad = [&](int id, int layer, Rect src, int a, uint32_t version, uint32_t stand) {
+            src = src.intersect(in);
+            a = (a * am + 128) >> 8;
+            if (Op* o = !src.empty() && a > 0 ? f.add(OpKind::Quad, (uint16_t)id) : nullptr) {
+                o->layer = (uint16_t)layer;
+                o->rgb = kWhite;
+                o->src = src;
+                o->xf = xf;
+                o->a = a;
+                o->sample = s;
+                o->version = version;
+                o->stand = stand;
+            }
+        };
+        int g = home_glow_.key() == (int)i ? 0 : home_back_glow_.key() == (int)i ? 1 : -1;
+        if (g >= 0 && backend_.layer_whole((uint16_t)(kLayerGlow + g), glow_ver_[g]))
+            quad(kOpGlow + g, kLayerGlow + g, Rect{box.x0 - reach, box.y0, box.x1, box.y1},
+                 (g ? home_back_glow_ : home_glow_).alpha_at(home_items_.lit((int)i, now), now), glow_ver_[g], 0);
+        for (int part = 0; part < (*items_[i].sub ? 2 : 1); part++) {
+            uint16_t layer = item_layer(i, part);
+            uint32_t cur = item_ver(i, part), was = backend_.layer_held(layer);
+            if (was || backend_.layer_whole(layer, cur))
+                quad(kOpItem + (layer - kLayerItem), layer, box, part ? r.v : r.a, cur, was != cur ? was : 0);
+        }
+    }
+}
+
+bool App::pan_menu_owed() const
+{
+    return pan_lined() && (pan_drag_ ? pan_front_ : qp_front_) && pan_half_on_ < 1 &&
+           (!pan_menu_made() ||
+            (!backend_.layer_whole(kLayerMenu1, menu1_gen_) && !backend_.warm_miss(kLayerMenu1)));
+}
+
+void App::pan_menu_start()
+{
+    PanMenu& m = pan_menu_;
+    if (!menu_stale_ || (m.band >= 0 && m.seq == stale_seq_ && m.gen == layer1_gen_ &&
+                         (m.band == kSpriteBands || m.recs.size() == items_.size())))
+        return;
+    m.at = menu_look_at(now_);
+    home_recs(m.at, m.recs);
+    menu_scratch();
+    m.gen = layer1_gen_;
+    m.seq = stale_seq_;
+    m.band = 0;
+    m.sum = 0;
+    m.owed = false;
+    menu_sig_ = 0;
+    menu_level_ok_ = pan_stale_ = false;
+    level_start(menu1_, kScreen, true, menu_key(mask_of(layer_[1])), menu_band_);
+}
+
+void App::pan_menu_step()
+{
+    PanMenu& m = pan_menu_;
+    int64_t a = prof::mono_ns();
+    m.owed = menu_band(m.band, m.at, m.recs, 0) || m.owed;
+    if (++m.band == kSpriteBands) {
+        menu_layer_done(std::move(m.recs), 0, -1);
+        menu_owed_ = m.owed;
+        m.gen = layer1_gen_;
+    }
+    int64_t ns = prof::mono_ns() - a;
+    m.run[0] = std::max(m.run[0], ns);
+    m.sum += ns;
+}
+
+void App::pan_menu_halve(bool all)
+{
+    int64_t a = prof::mono_ns();
+    menu_bands(all);
+    if (menu_stale_ && menu_view(1)) {
+        menu_stale_ = false;
+        menu_moved_ = 0;
+        menu_sig_ = menu_owed_ ? 0 : menu_sig(pan_menu_.at, false);
+    }
+    if (!all)
+        pan_menu_.run[1] = std::max(pan_menu_.run[1], prof::mono_ns() - a);
+}
+
+void App::pan_menu_whole()
+{
+    pan_menu_start();
+    fonts_.begin_frame(-1);
+    while (menu_stale_ && pan_menu_.band < kSpriteBands)
+        pan_menu_step();
+    fonts_.begin_frame(kGlyphCap);
+    pan_menu_halve(true);
+}
+
+void App::pan_menu_fill()
+{
+    PanMenu& m = pan_menu_;
+    auto fits = [&](int k, int64_t least) { return backend_.window_fits(std::max({m.ns[k], m.run[k], least})); };
+    pan_menu_start();
+    if (menu_stale_ && m.band < kSpriteBands) {
+        PressGlow glow = home_glow_, back = home_back_glow_;
+        fonts_.begin_frame(-1);
+        while (m.band < kSpriteBands && fits(0, 0))
+            pan_menu_step();
+        fonts_.begin_frame(kGlyphCap);
+        home_glow_ = std::move(glow);
+        home_back_glow_ = std::move(back);
+    }
+    while ((!menu_stale_ || m.band == kSpriteBands) && !pan_menu_made() && fits(1, m.sum / 4))
+        pan_menu_halve(false);
+}
+
 void App::pan_ops(Frame& f, int64_t now, fx t)
 {
     Scope scope(Fit::Std, "home");
@@ -47524,7 +47752,11 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
     Rect qb = pq.scale > 0 ? projected_bounds(panel, pq).intersect(kScreen) : Rect{};
     Sample sq = op_sample(pan_tap(panel, pq, Rect{}, pan_form_.qp)),
            sm = op_sample(pan_tap(kScreen, pm, qb, pan_form_.menu));
-    if (menu_view(lm))
+    if (pan_lined())
+        lm = pan_lines_level(lm, t);
+    if (pan_lined() && !lm)
+        pan_line_ops(f, now, pm, am, sm);
+    else if (menu_view(lm))
         if (Op* o = f.add(OpKind::Quad, kOpMenu)) {
             o->layer = lm ? kLayerMenu1 : kLayerMenu;
             o->src = menu_ink_;
@@ -47966,6 +48198,10 @@ void App::pan_leave(int64_t now)
     bool moving = !live && !front && prefs().quickplay && !peek_right();
     if (moving || (live && half_top_ != qp_view_top()))
         half_step(true, 1, true);
+    if (front && pan_lined() && pan_half_on_ != 1) {
+        pan_menu_whole();
+        pan_half_on_ = 2;
+    }
     if (!landscape() && (front || t > 0 || moving)) {
         fx column = kHome.peek_alpha + fx_mul(kOne - kHome.peek_alpha, t);
         mv_.pan_front = front;

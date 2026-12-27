@@ -5334,6 +5334,8 @@ private:
         App& a;
         explicit PanHooks(App& app) : a(app) {}
         void after(Presenter& p, int64_t& budget) override;
+        bool fills() const override { return a.pan_menu_owed(); }
+        void fill(int64_t&) override { a.pan_menu_fill(); }
     };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
@@ -5383,6 +5385,19 @@ private:
     bool qp1_held() const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
+    bool pan_lined() const { return pan_lines_ && (pan_moving_ || pan_drag_); }
+    bool pan_lines_may() const;
+    bool pan_lines_pick(bool held, int64_t now);
+    void pan_lines_end();
+    int pan_lines_level(int level, fx t);
+    void pan_line_ops(Frame& f, int64_t now, const Projection& pm, int am, Sample s);
+    bool pan_menu_made() const { return !menu_stale_ && menu_view(1); }
+    bool pan_menu_owed() const;
+    void pan_menu_start();
+    void pan_menu_step();
+    void pan_menu_halve(bool all);
+    void pan_menu_whole();
+    void pan_menu_fill();
     struct QpPane {
         int page = 0;
         uint32_t ver = 0, stand = 0;
@@ -5818,6 +5833,7 @@ private:
     uint32_t warm_blocks(int64_t now, bool np, bool page, int64_t cost);
     bool warm_bands_due(int64_t now);
     void warm_bands(int64_t now);
+    bool menu_band(int band, int64_t at, const std::vector<Rec>& recs, int watermark_a);
     void warm_dwell(const char* end);
     bool front_bands_due(int64_t now);
     void front_bands(int64_t now);
@@ -6979,6 +6995,15 @@ private:
     bool spare_made_ = false;
     bool pan_list_ = false;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
+    bool pan_lines_ = false;
+    int pan_half_on_ = -1;
+    struct PanMenu {
+        int band = -1;
+        uint32_t gen = 0, seq = 0;
+        int64_t at = -1, sum = 0, ns[2] = {}, run[2] = {};
+        bool owed = false;
+        std::vector<Rec> recs;
+    } pan_menu_;
     struct QpNoted {
         int page = 0;
         uint32_t ver = 0;

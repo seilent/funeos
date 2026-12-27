@@ -2059,6 +2059,8 @@ int64_t GlBackend::window_bytes(int64_t budget) const
     return std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - prof::mono_ns(), 0) / 1000000);
 }
 
+bool GlBackend::window_fits(int64_t ns) const { return warm_end_ >= 0 && warm_end_ - prof::mono_ns() > ns; }
+
 int64_t GlBackend::window_part(int64_t most, int64_t row) const
 {
     const TickRate& r = copy_rate_[0];

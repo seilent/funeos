@@ -226,6 +226,7 @@ public:
     static constexpr int copy_in(uint16_t, Rect) { return 0; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
     static constexpr bool master_copying(const FrameSources&, uint16_t, uint32_t) { return false; }
+    static constexpr bool master_owed(const FrameSources&, uint16_t, uint32_t) { return false; }
     static constexpr void late_copies(LateBy, const uint16_t*, int) {}
     static constexpr bool pin_view(uint16_t, uint32_t, const PaintedExt* = nullptr) { return false; }
     static constexpr void unpin_view() {}
@@ -247,6 +248,7 @@ public:
     }
     static constexpr int64_t tick_budget() { return 0; }
     static constexpr int64_t spare_room() { return 0; }
+    static constexpr bool window_fits(int64_t) { return false; }
     static constexpr void lyric_window(int64_t, bool = false) {}
     static constexpr void lyric_slow() {}
     static constexpr void lyric_wait() {}

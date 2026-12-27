@@ -56,6 +56,9 @@ constexpr uint16_t kOpPressCopy = 87, kOpFormGround = 92, kOpMenuLine = 93, kOpF
                    kOpSeekBand = 96, kOpTimes = 97, kOpBattery = 99, kOpMenuCell1 = 100,
                    kOpMenuTile1 = 103, kOpHoldGround = 107, kOpHoldWord = 108, kOpNarrow = 109;
 constexpr uint16_t kOpUnder = 110, kOpPull = 114;
+constexpr uint16_t kOpTabGone = 98, kOpTabGoneFade = 115;
+static_assert(kOpTimes < kOpTabGone && kOpTabGone < kOpBattery && kOpTabGoneFade == kOpPull + 1,
+              "a tab on its way in beside another one takes ids of its own");
 constexpr uint16_t kOpStepMark = 41, kOpFields = 42, kOpThumb = 43, kOpCode = 44, kOpSignVeil = 45, kOpSignWord = 46;
 static_assert(kOpRing < kOpStepMark && kOpStepMark < kOpFields && kOpFields < kOpThumb && kOpThumb < kOpCode &&
                   kOpCode < kOpSignVeil && kOpSignVeil < kOpSignWord && kOpSignWord < kOpLabelIn,
@@ -8929,9 +8932,8 @@ int Style::tab_full(const TabWords& t, int64_t now) const
                                   : t.w;
 }
 
-int Style::tab_wide(int64_t now) const
+int Style::tab_wide(const TabRun& t, int64_t now) const
 {
-    const TabRun& t = tb_;
     if (t.now.kind == Tab::None)
         return 0;
     int half = ms_of(tok::rail_wipeMs) / 2, ms = ms_of(tok::rail_panelMs), w = tab_full(t.now, now);
@@ -8943,14 +8945,24 @@ int Style::tab_wide(int64_t now) const
         return e < half ? to(t.w0, most, q(e)) : to(most, end, q(e - half));
     }
     if (t.out >= 0 && now >= t.out)
-        return to(t.w0, 0, soft(std::min<int64_t>(now - t.out, ms), ms));
+        return to(t.w0, 0, soft(std::min<int64_t>(now - t.out, t.go), t.go));
     return to(t.w0, w, soft(std::clamp<int64_t>(now - t.in, 0, ms), ms));
 }
 
-Rect Style::tab_box(int64_t now) const
+Rect Style::tab_box(const TabRun& t, int64_t now) const
 {
-    int w = tb_.head ? 0 : tab_wide(now), x0 = px_of(tok::rail_x0), mid = tb_.mid;
-    return w > 0 ? Rect{x0 - w, mid - kTabH / 2, x0, mid + kTabH / 2} : Rect{};
+    int w = t.head ? 0 : tab_wide(t, now);
+    return w > 0 ? tab_rect(tab_rows(t, now), w) : Rect{};
+}
+
+board::Span Style::tab_rows(const TabRun& t, int64_t now)
+{
+    int ms = ms_of(tok::rail_answerMs);
+    if (t.move < 0)
+        return t.rows;
+    fx q = curve(Curve::Sweep, fx_div(fx_int((int)std::clamp<int64_t>(now - t.move, 0, ms)), fx_int(ms)));
+    return {fx_round(fx_lerp(fx_int(t.rows0.top), fx_int(t.rows.top), q)),
+            fx_round(fx_lerp(fx_int(t.rows0.bottom), fx_int(t.rows.bottom), q))};
 }
 
 fx Style::tab_g(int64_t now) const
@@ -8959,7 +8971,7 @@ fx Style::tab_g(int64_t now) const
     if (tb_.now.kind == Tab::None)
         return 0;
     if (tb_.out >= 0 && now >= tb_.out)
-        return kOne - soft(std::min<int64_t>(now - tb_.out, ms), ms);
+        return kOne - soft(std::min<int64_t>(now - tb_.out, tb_.go), tb_.go);
     return soft(std::clamp<int64_t>(now - tb_.in, 0, ms), ms);
 }
 
@@ -8975,7 +8987,9 @@ int64_t Style::tab_due() const
 
 bool Style::tab_moves(int64_t now) const
 {
-    return tb_.now.kind != Tab::None && (tb_.turn >= 0 || tb_.out >= 0 || runs(tb_.in, now, ms_of(tok::rail_panelMs)));
+    return tl_.now.kind != Tab::None ||
+           (tb_.now.kind != Tab::None && (tb_.turn >= 0 || tb_.out >= 0 || tb_.move >= 0 ||
+                                           runs(tb_.in, now, ms_of(tok::rail_panelMs))));
 }
 
 fx Style::level_g(int64_t now) const
@@ -8987,7 +9001,7 @@ fx Style::level_g(int64_t now) const
 
 void Style::level_turn(int64_t now)
 {
-    bool on = tab_stays(Tab::Volume);
+    bool on = tab_stays(Tab::Volume) || asks_[(size_t)Tab::Volume].at >= 0;
     if (on == lv_on_)
         return;
     lv_g_ = level_g(now);
@@ -8996,12 +9010,11 @@ void Style::level_turn(int64_t now)
     seq_++;
 }
 
-void Style::tab_ask(TabWords t, int mid, int64_t now)
+void Style::tab_ask(TabWords t, board::Span rows, int64_t now)
 {
     if (!drawn_)
         return;
-    int room = px_of(tok::rail_noticeY0) + kTabH / 2;
-    asks_[(size_t)t.kind] = {std::move(t), std::clamp(mid, room, kPortraitH - room), now, -1, false};
+    asks_[(size_t)t.kind] = {std::move(t), rows, now, -1, false};
     seq_++;
     tab_step(now);
 }
@@ -9013,18 +9026,24 @@ void Style::tab_begin(const TabAsk& a, int64_t now)
     if (t.now.kind == Tab::None) {
         t = TabRun{};
         t.now = a.is;
-        t.mid = a.mid;
+        t.rows = a.rows;
         t.in = t.last = now;
         t.head = pr_.on;
     } else if (t.now.same(a.is)) {
         if (t.out >= 0) {
-            t.w0 = tab_wide(now);
+            t.w0 = tab_wide(tb_, now);
             t.in = now;
             t.out = -1;
         }
         t.last = now;
+        bool key = t.now.kind == Tab::Volume || t.now.kind == Tab::Value;
+        if (key && (t.rows.top != a.rows.top || t.rows.bottom != a.rows.bottom)) {
+            t.rows0 = tab_rows(tb_, now);
+            t.rows = a.rows;
+            t.move = std::max(now, t.in + ms_of(tok::rail_panelMs));
+        }
     } else {
-        t.w0 = tab_wide(now);
+        t.w0 = tab_wide(tb_, now);
         t.to = a.is;
         t.turn = now;
         t.out = -1;
@@ -9044,9 +9063,29 @@ void Style::tab_out(int64_t now)
         tb_.cut = true;
         return;
     }
-    tb_.w0 = tab_wide(now);
+    tb_.w0 = tab_wide(tb_, now);
+    tb_.rows = tab_rows(tb_, now);
+    tb_.move = -1;
     tb_.out = now;
+    tb_.go = ms_of(tok::rail_panelMs);
     seq_++;
+}
+
+void Style::tab_rush(int64_t now)
+{
+    constexpr int kRush = 100;
+    TabRun& t = tb_;
+    if (t.out >= 0 && t.out + t.go - now <= kRush)
+        return;
+    int w = tab_wide(t, now);
+    if (t.turn >= 0 && now - t.turn >= ms_of(tok::rail_wipeMs) / 2)
+        t.now = t.to;
+    t.to = TabWords{};
+    t.turn = -1;
+    t.out = -1;
+    tab_out(now);
+    t.w0 = w;
+    t.go = kRush;
 }
 
 void Style::tab_free()
@@ -9060,6 +9099,7 @@ void Style::tab_free()
 void Style::tab_drop()
 {
     tab_free();
+    tl_ = TabRun{};
     for (TabAsk& a : asks_)
         a = TabAsk{};
     lv_on_ = false;
@@ -9076,7 +9116,11 @@ void Style::tab_step(int64_t now)
         t.turn = -1;
         seq_++;
     }
-    bool gone = (t.head && !pr_.on) || (t.out >= 0 && now >= t.out + ms);
+    if (t.move >= 0 && now >= t.move + ms_of(tok::rail_answerMs)) {
+        t.move = -1;
+        seq_++;
+    }
+    bool gone = (t.head && !pr_.on) || (t.out >= 0 && now >= t.out + t.go);
     if (t.now.kind != Tab::None && gone)
         tab_free();
     bool blocked = tab_blocked(now), told = t.now.kind != Tab::Volume && t.now.kind != Tab::Value;
@@ -9085,11 +9129,11 @@ void Style::tab_step(int64_t now)
     if (t.now.kind != Tab::None && t.turn < 0 && t.out < 0 &&
         (now >= tab_due() || here || (told && blocked)) && (tab_w_ <= 0 || tab_w_ >= kOne))
         tab_out(now);
-    for (int k = 0; k < kTabKinds && t.turn < 0; k++) {
+    for (int k = 0; k < kTabKinds; k++) {
         TabAsk& a = asks_[k];
         Tab kind = (Tab)k;
         bool text = kind == Tab::Notice || kind == Tab::Song, free = kind == Tab::Volume || kind == Tab::Value;
-        if (a.at < 0)
+        if (a.at < 0 || (t.turn >= 0 && !(free && t.words())))
             continue;
         if (blocked && !free) {
             if (kind == Tab::Song && now - a.at > tab_hold(kind))
@@ -9099,7 +9143,7 @@ void Style::tab_step(int64_t now)
         if (a.wait < 0)
             a.wait = now;
         if (text && a.is.slot < 0) {
-            int slot = t.now.slot == 0 ? 1 : 0;
+            int slot = std::max(t.now.slot, tl_.now.slot) == 0 ? 1 : 0;
             for (TabAsk& o : asks_)
                 if (&o != &a && o.is.slot == slot)
                     o.is.slot = -1;
@@ -9116,9 +9160,41 @@ void Style::tab_step(int64_t now)
                 log_info("funeos: style move tab %d waits %lld\n", k, (long long)(now - a.wait));
             break;
         }
+        bool keys = free || t.now.kind == Tab::Volume || t.now.kind == Tab::Value;
+        bool there = t.rows.top == a.rows.top && t.rows.bottom == a.rows.bottom;
+        if (t.now.kind != Tab::None && !t.now.same(a.is) && keys && !there && !t.head) {
+            bool apart = a.rows.bottom <= t.rows.top || a.rows.top >= t.rows.bottom;
+            if (free && t.words() && apart) {
+                tl_ = std::exchange(tb_, TabRun{});
+            } else {
+                a.wait = -1;
+                if (free) {
+                    tab_rush(now);
+                    break;
+                }
+                if (now - t.last >= kMoveWaitMs)
+                    tab_out(now);
+                continue;
+            }
+        }
         TabAsk go = std::exchange(a, TabAsk{});
         tab_begin(go, now);
         break;
+    }
+    if (TabRun& l = tl_; l.now.kind != Tab::None) {
+        if (l.turn >= 0 && now >= l.turn + wipe) {
+            l.now = std::exchange(l.to, TabWords{});
+            l.turn = -1;
+            l.in = std::min<int64_t>(l.in, now - ms);
+            l.w0 = tab_full(l.now, now);
+        }
+        if (l.turn < 0 && l.out < 0) {
+            l.w0 = tab_wide(l, now);
+            l.out = now;
+        }
+        if (l.out >= 0 && now >= l.out + l.go)
+            l = TabRun{};
+        seq_++;
     }
     level_turn(now);
 }
@@ -9128,8 +9204,10 @@ int64_t Style::tab_wake(int64_t now) const
     const TabRun& t = tb_;
     if (t.now.kind == Tab::None)
         return -1;
+    bool asked = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.at >= 0; });
     int64_t at = t.turn >= 0  ? t.turn + ms_of(tok::rail_wipeMs)
-                 : t.out >= 0 ? t.out + ms_of(tok::rail_panelMs)
+                 : t.out >= 0 ? t.out + t.go
+                 : asked      ? std::min(tab_due(), t.last + kMoveWaitMs)
                               : tab_due();
     return std::max(at, now + 1);
 }
@@ -9222,10 +9300,10 @@ void Style::vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rec
         number(roll_.v[(size_t)((at + 1) & (kRollSlots - 1))], h - off);
 }
 
-void Style::tab_ops(Frame& f, uint16_t first, int64_t now, int edge) const
+void Style::tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int edge) const
 {
-    const TabRun& t = tb_;
-    Rect c = tab_box(now);
+    bool leaves = &t == &tl_;
+    Rect c = tab_box(t, now);
     int x0 = px_of(tok::rail_x0), x1 = px_of(tok::rail_contentX1), half = ms_of(tok::rail_wipeMs) / 2;
     int64_t e = t.turn >= 0 ? now - t.turn : -1;
     const TabWords& is = e >= half ? t.to : t.now;
@@ -9236,16 +9314,16 @@ void Style::tab_ops(Frame& f, uint16_t first, int64_t now, int edge) const
     if (c.empty() || (in && edge >= x0))
         return;
     if (!in)
-        tab_fades(f, (uint16_t)(first + kOpMenuLine), c);
+        tab_fades(f, (uint16_t)(first + (leaves ? kOpTabGoneFade : kOpMenuLine)), c);
     Rect clip = in ? Rect{edge, c.y0, x0, c.y1} : c;
     uint16_t id = (uint16_t)(first + 1);
-    if (Op* o = f.add(OpKind::Group, (uint16_t)(first + kOpTab)))
+    if (Op* o = f.add(OpKind::Group, (uint16_t)(first + (leaves ? kOpTabGone : kOpTab))))
         o->clip = clip;
     if (Op* o = in ? nullptr : f.add(OpKind::Fill, first)) {
         o->src = c;
         o->rgb = roles_.rail;
     }
-    int full = tab_full(is, now), mid = tb_.mid;
+    int full = tab_full(is, now), mid = (c.y0 + c.y1) / 2;
     switch (is.kind) {
     case Tab::Volume: {
         fx cx = fx_lerp(fx_int(px_of(tok::rail_volNumberCx)), fx_int(kMenuCx), vw);
@@ -9365,12 +9443,10 @@ void Style::vol_step(int64_t now)
     vol_ = level_to_ = d.pct;
     roll_ = VolRoll{};
     roll_.v[0] = (uint8_t)vol_;
-    const board::KeySpan& s = board::kKeySpans[(size_t)d.n];
-    int mid = kKnob ? key_mid(board::kKnobSpan[0]) : key_mid({s.top, s.bottom});
     TabWords t;
     t.kind = Tab::Volume;
     tab_w_ = in ? kOne : 0;
-    tab_ask(std::move(t), mid, now);
+    tab_ask(std::move(t), vol_span(d.n), now);
     tb_.slide = !in;
     log_info("funeos: style volume in %s %d at %lld\n", in ? "rail" : "tab", vol_, (long long)now);
 }
@@ -9565,10 +9641,11 @@ void Style::volume(int dir, int pct, int64_t now)
         vol_step(now);
     } else {
         due_ = VolDue{};
-        if (tb_.turn < 0) {
+        board::Span at = dir != 0 ? vol_span(n) : tb_.rows;
+        if (tb_.turn < 0 || at.top != tb_.rows.top) {
             TabWords t;
             t.kind = Tab::Volume;
-            tab_ask(std::move(t), tb_.mid, now);
+            tab_ask(std::move(t), at, now);
         }
         if (step && pct != vol_)
             vol_roll(pct, now);
@@ -9585,7 +9662,7 @@ void Style::volume(int dir, int pct, int64_t now)
     if (dir != 0 && sheet_.due >= 0)
         sheet_.due = now + ms_of(tok::rail_menuHold);
     if (log_info_on() && due_.n < 0)
-        log_info("funeos: style tab level %d mid %d fill %d\n", vol_, tb_.mid,
+        log_info("funeos: style tab level %d span %d %d fill %d\n", vol_, tb_.rows.top, tb_.rows.bottom,
                  kScreen.y1 - kScreen.y1 * level_to_ / 100);
     else if (log_info_on())
         log_info("funeos: style volume %d waits at %lld\n", pct, (long long)now);
@@ -9619,11 +9696,10 @@ void Style::tab_value(int dir, const std::string& text, int64_t now)
         tval_.at = now;
         tval_.up = dir > 0 ? 1 : -1;
     }
-    if (!tab_shows(Tab::Value) || tb_.turn < 0) {
-        const board::KeySpan& k = board::kKeySpans[(size_t)n];
+    if (board::Span at = vol_span(n); !tab_shows(Tab::Value) || tb_.turn < 0 || at.top != tb_.rows.top) {
         TabWords t;
         t.kind = Tab::Value;
-        tab_ask(std::move(t), kKnob ? key_mid(board::kKnobSpan[0]) : key_mid({k.top, k.bottom}), now);
+        tab_ask(std::move(t), at, now);
     }
     log_info("funeos: style tab value %s span %d w %d\n", s.c_str(), n, w);
     seq_++;
@@ -9677,7 +9753,8 @@ bool Style::toast(const std::string& title, const std::string& artist, int key, 
     t.w = px_of(tok::rail_tabSongW);
     t.a = title;
     t.b = artist;
-    tab_ask(std::move(t), key_mid({s.top, s.bottom}), now);
+    Rect c = toast_box({s.top, s.bottom});
+    tab_ask(std::move(t), {c.y0, c.y1}, now);
     return true;
 }
 
@@ -9689,7 +9766,7 @@ void Style::notice(const std::string& line, int64_t now)
     t.kind = Tab::Notice;
     t.a = line;
     t.w = std::min((fonts_.width64(kNoticeLine, line.c_str()) + 63) / 64, kNoticeRoom) + kTabPad;
-    tab_ask(std::move(t), 0, now);
+    tab_ask(std::move(t), {px_of(tok::rail_noticeY0), px_of(tok::rail_noticeY0) + kTabH}, now);
 }
 
 void Style::notice_until(int64_t at)
@@ -9742,7 +9819,8 @@ void Style::hold_tab(bool locked, int64_t now)
     t.kind = Tab::Hold;
     t.word = locked ? kWordHold : kWordFree;
     t.w = hold_w_[t.word] + kTabWord;
-    tab_ask(std::move(t), key_mid(s), now);
+    Rect c = toast_box(s);
+    tab_ask(std::move(t), {c.y0, c.y1}, now);
 }
 
 void Style::hold_fades(Frame& f, uint16_t id, Rect card, int a) const
@@ -11788,7 +11866,7 @@ int Style::seek_step(int64_t now)
             at = now - std::min<int64_t>(now - at, kin);
         else
             fill_back((size_t)n, now);
-        if (tab_stays(Tab::Song) && tb_.mid == key_mid({s.top, s.bottom}))
+        if (tab_stays(Tab::Song) && tb_.mid() == key_mid({s.top, s.bottom}))
             tab_out(now);
     };
     auto out_at = [&](Rect b, Rect f, int alpha, int falpha) {
@@ -11988,8 +12066,10 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     form_ops(f, first, now);
     fx loudness = fx_mul(level_g(now), kOne - tab_weight(now));
     int lfade = fx_round(fx_mul(fx_int(256), loudness));
+    if (tl_.now.kind != Tab::None)
+        tab_ops(f, first, tl_, now, edge);
     if (mg <= 0)
-        tab_ops(f, first, now, edge);
+        tab_ops(f, first, tb_, now, edge);
     int slide = rail_dx(now);
     if (Op* o = f.add(OpKind::Group, (uint16_t)(first + kOpRail)); o && slide > 0)
         o->xf = Xform::at(fx_int(slide), 0);
@@ -12214,7 +12294,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     else if (pull)
         pull_ops(f, first, now, one);
     if (mg > 0)
-        tab_ops(f, first, now, edge);
+        tab_ops(f, first, tb_, now, edge);
 }
 
 void Style::paint_page(Canvas& c, const Side& sd) const

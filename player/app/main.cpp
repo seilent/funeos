@@ -951,6 +951,13 @@ const std::vector<MotionCase>& motion_cases()
           {700, {}, kKey, Ev::VolUpRelease},
           {2000, {}, kKey, Ev::VolDown},
           {2100, {}, kKey, Ev::VolDownRelease}}},
+        {"voltab", 6400, np110_quiet, join({vol_up(600), vol_up(900), vol_down(1200), vol_down(1500), vol_down(4400)})},
+        {"voltabhome", 6400, {S::Home, 1, true},
+         join({vol_up(600), vol_up(900), vol_down(1200), vol_down(1500), vol_down(4400)})},
+        {"voltabfast", 4000, {S::Home, 1, true}, join({vol_up(600), vol_down(720), vol_up(1140), vol_down(1240)})},
+        {"voltabsong", 4600, {S::Albums, 1, true}, join({{{600, {}, kKey, Ev::Next}}, vol_down(1400)})},
+        {"voltabnote", 5400, {S::Songs, 0},
+         join({{motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}, vol_up(2900), vol_down(3200)})},
         {"volsong", 5000, np110_quiet, join({vol_up(600), vol_up(900), vol_up(1200)})},
         {"volsonglow", 5000, np110_loud, join({vol_down(600), vol_down(680), vol_down(1200)})},
         {"volbright", 6400, np110_quiet,
@@ -19743,6 +19750,10 @@ std::string fonts_dir();
                         "band's type, bands added, removed and none, a band under -12 dB, the graphic EQ and the "
                         "page in, back, in and up, from Settings, "
                         "15000, 11400, 9600, 13000, 16000, 12000, 9400 and 11600 ms; "
+                        "voltab, voltabhome, voltabfast and voltabsong (Now Playing, Home, Home, Albums): the volume "
+                        "up, up, down, down and later down alone, 6400 ms; the other key pressed while the tab moves, "
+                        "4000 ms; a volume key over a song's tab, 4600 ms; "
+                        "voltabnote (Songs): the volume keys over a notice, 5400 ms; "
                         "volsong, volsonglow and volbright: Now Playing's rail from the song to the volume and back, "
                         "quiet, loud and over the quick menu's brightness, 5000, 5000 and 6400 ms; "
                         "sweepback, over 15 more playlists: Playlists at 600, its second row at 1800, an edge back at "

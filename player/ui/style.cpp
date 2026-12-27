@@ -1049,7 +1049,15 @@ void Style::prepare(int64_t now)
         bool art = recent && ready &&
                    cover_ready(on_np ? kCellNp : kCellHero, on_np ? kCellHero : kCellAlbum,
                                tn.valid && !tn.phone ? tn.track : kNone, true, cell);
+        if (whole && !art) {
+            tm_.held = cell;
+            tm_.held_row = row_cell;
+        }
         if (whole && (art || waited(tm_.asked)) && art_copied(tm_.asked)) {
+            if (tm_.held > -2 && log_frames_on())
+                log_info("funeos: style move track waited %lld for cell %d id %u, row cell %d id %u, shown %d\n",
+                         (long long)(now - tm_.asked), tm_.held, tm_.held < 0 ? kNone : cells_[tm_.held].id,
+                         tm_.held_row, tm_.held_row < 0 ? kNone : cells_[tm_.held_row].id, (int)art);
             const Now& fn = slots_[tm_.from].now;
             int na = set_rows(fn), nb = set_rows(tn), shift = 0;
             int seen = pull_due() ? kNextRows : kNextRest;
@@ -2820,7 +2828,7 @@ void Style::form_step(int64_t now)
     uint32_t nv = 0;
     bool menu = form_.kind == Form::Menu;
     bool meets = !menu && tb_.now.kind != Tab::None &&
-                 std::abs(tb_.mid - (board::kHoldSpan.top + board::kHoldSpan.bottom) / 2) < kTabH;
+                 std::abs(tb_.mid() - (board::kHoldSpan.top + board::kHoldSpan.bottom) / 2) < kTabH;
     if (form_.kind != Form::None && form_.drawn && form_.in_at < 0 && !meets && !(pr_.on && !menu)) {
         if (menu ? narrow_ >= 0 && side_whole(narrow_, nid, nv) : whole_(kStyText2, v)) {
             form_.in_at = now;

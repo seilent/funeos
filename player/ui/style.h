@@ -67,6 +67,39 @@ constexpr int span_of(int key)
     return -1;
 }
 
+constexpr board::Span vol_span(int n)
+{
+    if (!board::kKnobSpan.empty())
+        return board::kKnobSpan[0];
+    const board::KeySpan& k = board::kKeySpans[(size_t)n];
+    return {k.top, k.bottom};
+}
+
+constexpr Rect tab_rect(const board::Span& s, int wide)
+{
+    return {px_of(tok::rail_x0) - wide, s.top, px_of(tok::rail_x0), s.bottom};
+}
+
+constexpr bool vol_tab_at_keys()
+{
+    int wide = px_of(tok::rail_x0) - px_of(tok::rail_volTabX0);
+    auto on = [&](int n, int top, int bottom) {
+        Rect r = tab_rect(vol_span(n), wide);
+        return r.y0 == top && r.y1 == bottom && r.x1 == px_of(tok::rail_x0);
+    };
+    for (const board::Span& s : board::kKnobSpan)
+        if (!on(0, s.top, s.bottom))
+            return false;
+    for (size_t i = 0; board::kKnobSpan.empty() && i < board::kKeySpans.size(); i++) {
+        const board::KeySpan& k = board::kKeySpans[i];
+        if ((k.key == board::kKeyVolUp || k.key == board::kKeyVolDown) && !on((int)i, k.top, k.bottom))
+            return false;
+    }
+    return true;
+}
+
+static_assert(vol_tab_at_keys(), "the volume tab covers its key or the knob exactly, top to bottom");
+
 constexpr int kNpSide = px_of(tok::rail_npCover), kHeroSide = px_of(tok::rail_homeCover),
               kRecentSide = px_of(tok::rail_recentCover), kRowSide = px_of(tok::rail_artCover),
               kPickSide = px_of(tok::rail_pickTile), kNextSide = px_of(tok::rail_nextCover);
@@ -1645,7 +1678,7 @@ private:
         int64_t asked = -1, at = -1, end = -1;
         int from = 0, to = -1, np_from = kCellNp, hero_from = kCellHero;
         bool prev = false, said = false;
-        int next = -1, fill0 = -1, shift = 0;
+        int next = -1, fill0 = -1, shift = 0, held = -2, held_row = -1;
         uint32_t key = 0, late = 0;
     };
     struct RowsMove {
@@ -1773,14 +1806,17 @@ private:
     };
     struct TabAsk {
         TabWords is;
-        int mid = 0;
+        board::Span rows{0, 0};
         int64_t at = -1, wait = -1;
         bool said = false;
     };
     struct TabRun {
         TabWords now, to;
-        int mid = 0, w0 = 0;
-        int64_t in = -1, out = -1, turn = -1, last = -1, keep = -1;
+        board::Span rows{0, 0}, rows0{0, 0};
+        int w0 = 0, go = ms_of(tok::rail_panelMs);
+        int64_t in = -1, out = -1, turn = -1, last = -1, keep = -1, move = -1;
+        bool words() const { return now.kind == Tab::Hold || now.kind == Tab::Notice || now.kind == Tab::Song; }
+        int mid() const { return (rows.top + rows.bottom) / 2; }
         bool head = false, slide = true, cut = false;
     };
     struct Wheel {
@@ -3018,21 +3054,24 @@ private:
     bool tab_told() const;
     bool tab_blocked(int64_t now) const;
     int tab_full(const TabWords& t, int64_t now) const;
-    int tab_wide(int64_t now) const;
-    Rect tab_box(int64_t now) const;
+    int tab_wide(const TabRun& t, int64_t now) const;
+    Rect tab_box(const TabRun& t, int64_t now) const;
+    Rect tab_box(int64_t now) const { return tab_box(tb_, now); }
+    static board::Span tab_rows(const TabRun& t, int64_t now);
     fx tab_g(int64_t now) const;
     int64_t tab_due() const;
     bool tab_moves(int64_t now) const;
-    void tab_ask(TabWords t, int mid, int64_t now);
+    void tab_ask(TabWords t, board::Span rows, int64_t now);
     void tab_begin(const TabAsk& a, int64_t now);
     void tab_out(int64_t now);
+    void tab_rush(int64_t now);
     void tab_free();
     void tab_drop();
     void tab_step(int64_t now);
     int64_t tab_wake(int64_t now) const;
     void tab_fades(Frame& f, uint16_t id, Rect c) const;
     void tab_text(Frame& f, uint16_t id, const TabWords& t, int x0, Rect c, Rect clip, int a) const;
-    void tab_ops(Frame& f, uint16_t first, int64_t now, int edge) const;
+    void tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int edge) const;
     void vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rect clip, int64_t now) const;
     fx level_g(int64_t now) const;
     void level_turn(int64_t now);
@@ -3551,7 +3590,7 @@ private:
     int hold_w_[kWordCells] = {}, home_word_base_[kMarkWords] = {};
     bool home_words_ = false, home_words_failed_ = false, home_words_said_ = false;
     uint32_t home_words_rev_ = 0;
-    TabRun tb_;
+    TabRun tb_, tl_;
     TabAsk asks_[kTabKinds];
     TabWords tab_text_[kTabTexts];
     bool scrub_arm_ = false, scrub_on_ = false, scrub_low_ = false;

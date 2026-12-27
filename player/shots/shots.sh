@@ -1272,6 +1272,11 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     pushset=style:home:1000:0:moves:settings:still:accentoff:black:$hold_scheme
     pushsetgray=style:home:1000:0:moves:settings:still:accentoff:$hold_scheme
     pushlow=style:home:1000:1:play:recent18:pins5:moves:pushlow:still:accentoff:black:$hold_scheme
+    voltab=style:np:1000:1:play:pos110:clock:upnext:moves:voltab:still:accentoff:black:$hold_scheme
+    voltabhome=style:home:1000:1:play:moves:voltabhome:still:accentoff:black:$hold_scheme
+    voltabfast=style:home:1000:1:play:moves:voltabfast:still:accentoff:black:$hold_scheme
+    voltabsong=style:albums:1000:1:play:moves:voltabsong:still:accentoff:black:$hold_scheme
+    voltabnote=style:songs:1000:0:moves:voltabnote:still:accentoff:black:$hold_scheme
     volsong=style:np:1000:1:play:pos110:clock:upnext:moves:volsong:still:accentoff:black:$hold_scheme
     volsonglow=style:np:1000:1:play:pos110:clock:upnext:moves:volsonglow:still:accentoff:black:$hold_scheme
     volbright=style:np:1000:1:play:pos110:clock:upnext:moves:volbright:still:accentoff:black:$hold_scheme

@@ -298,6 +298,10 @@ trait kUacFeedback 0
 trait kUacKind Vendor
 trait kUacFunction "uac_sa.a"
 trait kUsbBtOutput 0
+trait kDacBridge 0
+trait kBridgeNode ""
+trait kBridgeOn ""
+trait kBridgeOff ""
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

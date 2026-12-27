@@ -300,6 +300,10 @@ trait kUacFeedback 0
 trait kUacKind Sony
 trait kUacFunction "audio_func"
 trait kUsbBtOutput 1
+trait kDacBridge 0
+trait kBridgeNode ""
+trait kBridgeOn ""
+trait kBridgeOff ""
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite ""

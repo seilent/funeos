@@ -109,6 +109,9 @@ constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
+constexpr const char* kBridgeNode = "";
+constexpr const char* kBridgeOn = "";
+constexpr const char* kBridgeOff = "";
 constexpr const char* kAxp192Reg = "";
 constexpr int kRechargeMv = 0, kRechargeCareMv = 0;
 constexpr bool kBoostDriftFree = false;
@@ -148,6 +151,7 @@ constexpr std::array<const char*, 0> kFilterWords{};
 }
 using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare || *board::kChargeStop || *board::kChargeRegs;
+constexpr bool kDacBridge = kUacKind == UacKind::Bridge;
 constexpr bool kChargeSpeedRow = *kChargeCurrent || *board::kChargeRegs;
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0 || kFilterStage || *board::kFilterFile;
 constexpr bool kUsbHost = board::kOutputPortUsb >= 0 && (*board::kUsbRole || *board::kUsbRoleSet);
@@ -195,6 +199,12 @@ static_assert(!*fd::board::kChargeStop || (fd::board::kChargeStopMv > fd::board:
               "a charge switch has its two voltages and a status that follows it");
 static_assert(!*fd::board::kChargeRegs || (*fd::board::kChargeNow && *fd::board::kChargerStatus),
               "a charger set by register has its measured current and its status");
+static_assert(fd::board::kDacBridge == (*fd::board::kBridgeNode != '\0'), "a usb audio bridge names its mode node");
+static_assert(!fd::board::kDacBridge || (*fd::board::kBridgeOn && *fd::board::kBridgeOff && *fd::board::kCodecSys &&
+                                         *fd::board::kCodecPower && *fd::board::kChargeRegs),
+              "a usb audio bridge has its two modes, the codec's power and the charger's registers");
+static_assert(*fd::board::kBridgeOn != '4' && *fd::board::kBridgeOff != '4',
+              "a usb audio bridge is never put in its firmware mode");
 static_assert(!fd::board::kOutputRest || fd::board::kOutputRestPort >= 0 || *fd::board::kCodecPower,
               "a board rests its output by a port or by its codec's power");
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),

@@ -63,6 +63,7 @@ constexpr bool kStartPace = false;
 constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;
+constexpr bool kDacBridge = false;
 constexpr int kVolumeIndexDb2[] = {-255};
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeRamp = true;

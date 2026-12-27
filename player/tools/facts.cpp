@@ -93,6 +93,8 @@ const char* name(board::Gadget v)
         return "Uac2";
     case board::UacKind::Sony:
         return "Sony";
+    case board::UacKind::Bridge:
+        return "Bridge";
     }
     return nullptr;
 }
@@ -598,6 +600,7 @@ int values()
     FD_TRAIT(kBlockDir) FD_TRAIT(kCardNodesMdev)
     FD_TRAIT(kKeyOffBoundMs)
     FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kUacKind) FD_TRAIT(kUacFunction) FD_TRAIT(kUsbBtOutput)
+    FD_TRAIT(kDacBridge) FD_TRAIT(kBridgeNode) FD_TRAIT(kBridgeOn) FD_TRAIT(kBridgeOff)
     FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite) FD_TRAIT(kUsbMaxPowerByMode)
     FD_TRAIT(kMem) FD_TRAIT(kMemFloorKb) FD_TRAIT(kTilesLow) FD_TRAIT(kTilesFreeKb)

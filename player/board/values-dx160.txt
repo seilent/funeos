@@ -298,6 +298,10 @@ trait kUacFeedback 0
 trait kUacKind None
 trait kUacFunction ""
 trait kUsbBtOutput 0
+trait kDacBridge 0
+trait kBridgeNode ""
+trait kBridgeOn ""
+trait kBridgeOff ""
 trait kSdManaged 1
 trait kUsbRole ""
 trait kUsbComposite "/sys/class/android_usb/android0/state"

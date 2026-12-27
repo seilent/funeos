@@ -269,6 +269,7 @@ public:
     void set_card(std::function<WebCard()> f) { card_ = std::move(f); }
     void set_outer(std::function<uint32_t()> f);
     void set_moving(std::function<bool()> f);
+    void set_owed(bool owed);
     bool cardfw_held() const;
     bool held() const;
     void page_open();

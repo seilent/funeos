@@ -5037,6 +5037,12 @@ private:
         return ((over_ == Over::Sheet || over_ == Over::Dialog) && (menu_.animating(now) || menu_.gliding())) ||
                (over_ == Over::Jump && (jump_.animating(now) || jump_.moving()));
     }
+    bool menu_dragging() const
+    {
+        return ((over_ == Over::Sheet || over_ == Over::Dialog) && menu_.dragging()) ||
+               (over_ == Over::Jump && jump_.dragging());
+    }
+    bool np_pulls() const { return np_zooming(now_) || np_in_motion(now_) || np_.line_due(); }
     bool over_thumb_fading(int64_t now) const
     {
         return ((over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) &&

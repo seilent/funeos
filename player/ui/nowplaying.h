@@ -819,6 +819,7 @@ public:
         return art_track_ != kNone && art_track_ == shown_.track && !variant_ && art_from_ >= 0 &&
                now - art_from_ < (tok::motion_t7Fade >> kFxBits);
     }
+    bool line_due() const { return line_moved() && !lines_still(); }
     bool line_sliding(int64_t now) const { return slide_at_ >= 0 && now - slide_at_ < slide_d_; }
     int page_line() const { return lyrics_shown() ? lyric_index() : kNoLyrics; }
     uint64_t page_sung() const { return words_seen(sung_ms_).key; }

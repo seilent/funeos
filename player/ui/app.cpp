@@ -43955,7 +43955,7 @@ const char* App::motion_term(bool* idle) const
     if (over_ == Over::Picker && picker_.moving(now_))
         return "picker";
     if (over_ != Over::None && !over_locked() &&
-        (over_moving_ || menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_)))
+        (over_moving_ || menu_moving(now_) || menu_dragging() || over_thumb_fading(now_) || kbd_owed(now_)))
         return "overlay";
     if (bar_over() && nav_moving(now_))
         return "nav bar";
@@ -43970,11 +43970,11 @@ const char* App::motion_term(bool* idle) const
     if (wake_.t0 >= 0)
         return "saver wake";
     if (saver_.visible(now_))
-        return saver_.moving(now_)                                                   ? "saver fade"
-               : saver_.turning(now_) || (saver_.np_shown(now_) && np_zooming(now_)) ? "saver change"
-               : !saver_.drifting(now_)                                              ? nullptr
-               : drift_pulls()                                                       ? "saver change"
-                                                                                     : kTermDrift;
+        return saver_.moving(now_)                                             ? "saver fade"
+               : saver_.turning(now_) || (saver_.np_shown(now_) && np_pulls()) ? "saver change"
+               : !saver_.drifting(now_)                                        ? nullptr
+               : drift_pulls()                                                 ? "saver change"
+                                                                               : kTermDrift;
     if (lock_shown_)
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
                 lock_.sheet_alpha(now_) != lock_.drawn_alpha())
@@ -43990,10 +43990,10 @@ const char* App::motion_term(bool* idle) const
     if (turning() || move_.live())
         return "page move";
     if (phase_ == Phase::Np)
-        return np_in_motion(now_)      ? "now playing"
-               : !np_.words_moving() ? nullptr
-               : words_pull()        ? "now playing"
-                                     : kTermWords;
+        return np_in_motion(now_) || (over_ != Over::Keyboard && np_.line_due()) ? "now playing"
+               : !np_.words_moving()                                             ? nullptr
+               : words_pull()                                                    ? "now playing"
+                                                                                 : kTermWords;
     if (phase_ == Phase::Page)
         return page_in_motion(top(), now_) ? "page" : nullptr;
     if (pan_moving_ || (pan_drag_ && (pan_line_ || pan_lag_ || pan_.at(now_) != pan_drawn_)))

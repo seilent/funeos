@@ -52923,6 +52923,12 @@ void App::np_under_warm()
         np_ahead_on_ = ahead;
         backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, ids, ahead);
     }
+    bool closes = kPageOwn && screen && parts && move_.live() && move_.kind() == MoveKind::T8 && mv_.np_whole;
+    if (closes && !rest_arrive_ && !backend_.warm_owed(WarmBy::NpUnder) && !backend_.warm_owed(WarmBy::UnderParts)) {
+        rest_arrive(mv_.to, stack_.size(), now_);
+        if (rest_arrive_ && rest_change(mv_.to, now_))
+            rest_bump(rest_take(mv_.to, now_));
+    }
 }
 
 uint32_t App::pg_named() const

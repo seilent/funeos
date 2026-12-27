@@ -38,6 +38,8 @@ constexpr char kBooksMagic[8] = {'F', 'D', 'B', 'O', 'O', 'K', 'S', 0};
 constexpr uint32_t kBooksVersion = 1;
 constexpr char kShelfMagic[8] = {'F', 'D', 'S', 'H', 'E', 'L', 'F', 0};
 constexpr uint32_t kShelfVersion = 1;
+constexpr char kReadsMagic[8] = {'F', 'D', 'R', 'E', 'A', 'D', 'S', 0};
+constexpr uint32_t kReadsVersion = 1;
 constexpr char kHomeMagic[8] = {'F', 'D', 'H', 'O', 'M', 'E', '1', 0};
 constexpr int kBackupFormat = 1;
 constexpr int kDataTableVersion = 1;
@@ -146,6 +148,8 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kBooksVersion),
     FD_IFACE_PLAYER(kShelfMagic, "shelf.bin"),
     FD_IFACE_PLAYER(kShelfVersion, "shelf.bin"),
+    FD_IFACE_PLAYER(kReadsMagic, "reads.bin"),
+    FD_IFACE_PLAYER(kReadsVersion, "reads.bin"),
     FD_IFACE(kHomeMagic),
     FD_IFACE(kBackupFormat),
     FD_IFACE(kDataTableVersion),

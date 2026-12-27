@@ -25,11 +25,11 @@
 
 namespace fd {
 
-const char* const kCardFiles[17] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
+const char* const kCardFiles[18] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
                                     "queue.bin",   kSpotFile,       "paths.bin",   kTreeFile,
                                     kArtSumFile,   kEqFilesFile,    kReparseFile,  "seekidx.bin",
                                     kBooksFile,    kAlbumIdsFile,   kRulesFile,    "plays.bin",
-                                    "shelf.bin"};
+                                    "shelf.bin",   "reads.bin"};
 
 namespace {
 
@@ -204,7 +204,8 @@ uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin)
 {
     uint64_t files = size_of(dir + "/" + kLibFile) + size_of(dir + "/" + kPathsFile) + size_of(dir + "/queue.bin") +
                      size_of(dir + "/seekidx.bin") + size_of(dir + "/" + kBooksFile) +
-                     size_of(dir + "/" + kAlbumIdsFile) + size_of(dir + "/" + kShelfFile);
+                     size_of(dir + "/" + kAlbumIdsFile) + size_of(dir + "/" + kShelfFile) +
+                     size_of(dir + "/" + kReadsFile);
     return std::max(floor, files + margin) + kLauncherMargin;
 }
 

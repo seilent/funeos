@@ -22,6 +22,7 @@
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "../read/caps.h"
 #include "fileframe.h"
 #include "tokens.h"
 
@@ -39,6 +40,7 @@ constexpr int kInCard = Marks::kInCard, kInUnit = Marks::kInUnit, kInBoth = kInC
 constexpr size_t kOrderRow = 13, kUnitHistRow = 12;
 constexpr size_t kHistCap = (size_t)(tok::history_tableCap >> 16), kPlaysCap = 1000;
 constexpr size_t kBooksHead = 21, kBookRec = 71, kBooksMax = kBooksHead + kBooksCap * kBookRec + 4;
+constexpr size_t kReadsHead = 16, kReadRec = 53, kReadsMax = kReadsHead + kBooksCap * kReadRec + 4;
 constexpr uint32_t kSaveMax = 0x7fffffff;
 constexpr size_t kOrderMax = 1u << 20;
 
@@ -71,20 +73,20 @@ template <class T> void take(const uint8_t*& p, T& v)
 
 enum class BooksAt : uint8_t { Ok, Bad, Newer, Absent, Unread };
 
-void settle_books(std::vector<BookSpot>& books)
+template <class T> void settle_spots(std::vector<T>& books)
 {
-    std::sort(books.begin(), books.end(), [](const BookSpot& a, const BookSpot& b) {
+    std::sort(books.begin(), books.end(), [](const T& a, const T& b) {
         return a.key != b.key ? a.key < b.key : a.seq > b.seq;
     });
     books.erase(std::unique(books.begin(), books.end(),
-                            [](const BookSpot& a, const BookSpot& b) { return a.key == b.key; }),
+                            [](const T& a, const T& b) { return a.key == b.key; }),
                 books.end());
 }
 
-BookSpot* find_in(std::vector<BookSpot>& books, uint64_t key)
+template <class T> T* find_in(std::vector<T>& books, uint64_t key)
 {
     auto it = std::lower_bound(books.begin(), books.end(), key,
-                               [](const BookSpot& b, uint64_t k) { return b.key < k; });
+                               [](const T& b, uint64_t k) { return b.key < k; });
     return it != books.end() && it->key == key ? &*it : nullptr;
 }
 
@@ -97,9 +99,9 @@ std::vector<Pin> once(const std::vector<Pin>& pins)
     return kept;
 }
 
-BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t& save, uint8_t& repeat, int& err)
+BooksAt read_spots(const std::string& path, const char (&magic)[8], uint32_t now, size_t least, size_t most,
+                   std::vector<uint8_t>& in, int& err)
 {
-    out.clear();
     uint8_t head[12];
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
@@ -112,27 +114,35 @@ BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t
     ::close(fd);
     if (got < 0)
         return BooksAt::Unread;
-    uint32_t version, n, crc;
-    if ((size_t)got != sizeof head || memcmp(head, kBooksMagic, 8) != 0)
+    uint32_t version, crc;
+    if ((size_t)got != sizeof head || memcmp(head, magic, 8) != 0)
         return BooksAt::Bad;
     memcpy(&version, head + 8, 4);
-    if (version > kBooksVersion && version <= 0xff)
+    if (version > now && version <= 0xff)
         return BooksAt::Newer;
-    if (st.st_size > (off_t)kBooksMax)
+    if (st.st_size > (off_t)most)
         return BooksAt::Bad;
-    std::vector<uint8_t> in;
     errno = 0;
-    if (!read_file(path, in, kBooksMax)) {
+    if (!read_file(path, in, most)) {
         err = errno ? errno : EIO;
         return BooksAt::Unread;
     }
-    if (in.size() < kBooksHead + 4 || memcmp(in.data(), kBooksMagic, 8) != 0)
+    if (in.size() < least || memcmp(in.data(), magic, 8) != 0)
         return BooksAt::Bad;
     memcpy(&crc, in.data() + in.size() - 4, 4);
-    if (crc != crc32(in.data(), in.size() - 4))
-        return BooksAt::Bad;
+    return version == now && crc == crc32(in.data(), in.size() - 4) ? BooksAt::Ok : BooksAt::Bad;
+}
+
+BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t& save, uint8_t& repeat, int& err)
+{
+    out.clear();
+    std::vector<uint8_t> in;
+    BooksAt at = read_spots(path, kBooksMagic, kBooksVersion, kBooksHead + 4, kBooksMax, in, err);
+    if (at != BooksAt::Ok)
+        return at;
+    uint32_t n;
     memcpy(&n, in.data() + 12, 4);
-    if (version != kBooksVersion || n > kBooksCap || in.size() != kBooksHead + (size_t)n * kBookRec + 4)
+    if (n > kBooksCap || in.size() != kBooksHead + (size_t)n * kBookRec + 4)
         return BooksAt::Bad;
     memcpy(&save, in.data() + 16, 4);
     save = std::min(save, kSaveMax);
@@ -154,7 +164,39 @@ BooksAt read_books(const std::string& path, std::vector<BookSpot>& out, uint32_t
         take(p, b.seq);
         b.seq = std::min(b.seq, kSaveMax);
     }
-    settle_books(out);
+    settle_spots(out);
+    return BooksAt::Ok;
+}
+
+BooksAt read_reads(const std::string& path, std::vector<TextSpot>& out, int& err)
+{
+    out.clear();
+    std::vector<uint8_t> in;
+    BooksAt at = read_spots(path, kReadsMagic, kReadsVersion, kReadsHead + 4, kReadsMax, in, err);
+    if (at != BooksAt::Ok)
+        return at;
+    uint32_t n;
+    memcpy(&n, in.data() + 12, 4);
+    if (n > kBooksCap || in.size() != kReadsHead + (size_t)n * kReadRec + 4)
+        return BooksAt::Bad;
+    const uint8_t* p = in.data() + kReadsHead;
+    out.resize(n);
+    for (TextSpot& t : out) {
+        take(p, t.key);
+        take(p, t.path);
+        take(p, t.size);
+        take(p, t.mtime);
+        take(p, t.spine);
+        take(p, t.src);
+        take(p, t.flags);
+        take(p, t.read);
+        take(p, t.seq);
+        t.seq = std::min(t.seq, kSaveMax);
+    }
+    out.erase(std::remove_if(out.begin(), out.end(),
+                             [](const TextSpot& t) { return t.spine >= kSpineMax || t.src > kXhtmlMax; }),
+              out.end());
+    settle_spots(out);
     return BooksAt::Ok;
 }
 
@@ -167,9 +209,9 @@ uint64_t card_stamp(const std::string& dir)
     return c.used;
 }
 
-bool keep_aside(Persist& p, const std::string& dir, std::string& name, int& err)
+bool keep_aside(Persist& p, const std::string& dir, const char* file, std::string& name, int& err)
 {
-    std::string from = dir + "/" + kBooksFile, stamp = std::string(kBooksFile) + "." + std::to_string(card_stamp(dir));
+    std::string from = dir + "/" + file, stamp = std::string(file) + "." + std::to_string(card_stamp(dir));
     for (int n = 1; n < 100; n++) {
         name = stamp + (n > 1 ? "-" + std::to_string(n) : "");
         if (p.rename_at(AT_FDCWD, from.c_str(), (dir + "/" + name).c_str(), true) == 0) {
@@ -592,6 +634,7 @@ void Marks::load_unit()
         us_.through.resize(std::min(us_.through.size(), us_.through.find_first_of("\r\n")));
     }
     load_books(us_);
+    load_reads(us_);
 }
 
 void Marks::load_order()
@@ -661,6 +704,7 @@ void Marks::load()
             cs_.through.resize(end);
     }
     load_books(cs_);
+    load_reads(cs_);
     load_order();
     merge_card();
     join_history();
@@ -685,7 +729,7 @@ void Marks::load_books(MarkSet& s)
     int err = 0;
     std::string kept;
     BooksAt at = read_books(dir + "/" + kBooksFile, s.books, s.save, s.repeat, err);
-    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir, kept, err)) {
+    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir, kBooksFile, kept, err)) {
         fprintf(stderr, "funeos: %s/%s is bad, kept as %s, book spots start empty\n", dir.c_str(), kBooksFile,
                 kept.c_str());
     } else if (at == BooksAt::Bad && persist_) {
@@ -705,6 +749,77 @@ void Marks::load_books(MarkSet& s)
         fprintf(stderr, "funeos: %s/%s is a newer version, book spots kept in memory only\n", dir.c_str(),
                 kBooksFile);
     }
+}
+
+void Marks::load_reads(MarkSet& s)
+{
+    s.reads.clear();
+    s.reads_ro = false;
+    const std::string& dir = dir_at(s);
+    if (!board::kReader || dir.empty())
+        return;
+    int err = 0;
+    std::string kept;
+    BooksAt at = read_reads(dir + "/" + kReadsFile, s.reads, err);
+    if (at == BooksAt::Ok || at == BooksAt::Absent)
+        return;
+    if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir, kReadsFile, kept, err)) {
+        fprintf(stderr, "funeos: %s/%s is bad, kept as %s, reading spots start empty\n", dir.c_str(), kReadsFile,
+                kept.c_str());
+        return;
+    }
+    s.reads_ro = true;
+    std::string why = at == BooksAt::Newer ? "is a newer version"
+                      : (at == BooksAt::Bad ? "is bad, not kept aside: " : "not read: ") + std::string(strerror(err));
+    fprintf(stderr, "funeos: %s/%s %s, reading spots kept in memory only\n", dir.c_str(), kReadsFile, why.c_str());
+}
+
+const TextSpot* Marks::text_spot(uint64_t key, bool unit) const
+{
+    return find_in(const_cast<Marks*>(this)->set_of(unit).reads, key);
+}
+
+void Marks::set_text_spot(TextSpot t, bool unit)
+{
+    MarkSet& s = set_of(unit);
+    t.seq = 0;
+    for (const TextSpot& x : s.reads)
+        t.seq = std::max(t.seq, x.seq);
+    t.seq = std::min(t.seq + 1, kSaveMax);
+    if (TextSpot* was = find_in(s.reads, t.key)) {
+        *was = t;
+    } else {
+        if (s.reads.size() >= kBooksCap)
+            s.reads.erase(std::min_element(s.reads.begin(), s.reads.end(),
+                                           [](const TextSpot& a, const TextSpot& b) { return a.seq < b.seq; }));
+        s.reads.insert(std::lower_bound(s.reads.begin(), s.reads.end(), t.key,
+                                        [](const TextSpot& x, uint64_t k) { return x.key < k; }),
+                       t);
+    }
+    save_reads(s);
+}
+
+void Marks::save_reads(const MarkSet& s)
+{
+    const std::string& dir = dir_at(s);
+    if (!persist_ || dir.empty() || s.reads_ro)
+        return;
+    std::vector<uint8_t> out(kReadsMagic, kReadsMagic + 8);
+    put(out, kReadsVersion);
+    put(out, (uint32_t)s.reads.size());
+    for (const TextSpot& t : s.reads) {
+        put(out, t.key);
+        put(out, t.path);
+        put(out, t.size);
+        put(out, t.mtime);
+        put(out, t.spine);
+        put(out, t.src);
+        put(out, t.flags);
+        put(out, t.read);
+        put(out, t.seq);
+    }
+    put(out, crc32(out.data(), out.size()));
+    persist_->write(dir + "/" + kReadsFile, std::move(out), "", board::kDataMode);
 }
 
 const BookSpot* Marks::book(uint64_t key) const
@@ -979,7 +1094,7 @@ void Marks::rekey(MarkSet& set, const Snapshot& s, const Snapshot* was, const st
             save_books(set);
         return;
     }
-    settle_books(set.books);
+    settle_spots(set.books);
     set.pins = once(set.pins);
     join_pins();
     rev_++;
@@ -1161,7 +1276,7 @@ bool Marks::move_albums(MarkSet& set, const AlbumMoves& moves, const Snapshot& s
         books = true;
     }
     if (books) {
-        settle_books(set.books);
+        settle_spots(set.books);
         save_books(set);
     }
     if (!moved)
@@ -1262,8 +1377,9 @@ void Marks::clear()
     cs_.pins.clear();
     cs_.offsets.clear();
     cs_.through.clear();
-    bool had = !cs_.books.empty() || cs_.repeat;
+    bool had = !cs_.books.empty() || cs_.repeat, read = !cs_.reads.empty();
     cs_.books.clear();
+    cs_.reads.clear();
     cs_.repeat = 0;
     join_history();
     join_pins();
@@ -1278,6 +1394,8 @@ void Marks::clear()
         save_through();
     if (had)
         save_books(cs_);
+    if (read)
+        save_reads(cs_);
 }
 
 int32_t Marks::lyric_offset(uint64_t id) const

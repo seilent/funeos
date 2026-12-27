@@ -34,6 +34,15 @@ struct BookSpot {
     uint32_t seq = 0;
 };
 
+struct TextSpot {
+    uint64_t key = 0, path = 0, size = 0;
+    int64_t mtime = 0;
+    uint32_t spine = 0, src = 0;
+    uint8_t flags = 0;
+    int64_t read = 0;
+    uint32_t seq = 0;
+};
+
 struct Pin {
     Kind kind;
     uint64_t key;
@@ -47,10 +56,11 @@ struct MarkSet {
     std::vector<std::pair<uint64_t, int32_t>> offsets;
     std::string through;
     std::vector<BookSpot> books;
+    std::vector<TextSpot> reads;
     std::unordered_map<uint64_t, uint32_t> order;
     uint32_t save = 0;
     uint8_t repeat = 0;
-    bool off_dirty = false, books_ro = false, books_unread = false, ro[3] = {};
+    bool off_dirty = false, books_ro = false, books_unread = false, reads_ro = false, ro[3] = {};
     uint64_t rekey_seen = 0;
 };
 
@@ -91,6 +101,8 @@ public:
     int pin_in(Kind k, uint64_t key) const;
     const BookSpot* book(uint64_t key) const;
     void set_book(BookSpot b, uint32_t save, LogBy by = LogBy::Unit);
+    const TextSpot* text_spot(uint64_t key, bool unit) const;
+    void set_text_spot(TextSpot t, bool unit);
     uint32_t books_save() const { return std::max(cs_.save, us_.save); }
     uint8_t kept_repeat() const { return home().repeat; }
     void set_kept_repeat(uint8_t r, uint32_t save);
@@ -112,6 +124,7 @@ private:
     bool two() const { return !unit_dir_.empty(); }
     bool lone() const { return two() && dir_.empty(); }
     const MarkSet& home() const { return lone() ? us_ : cs_; }
+    MarkSet& set_of(bool unit) { return two() && (unit || dir_.empty()) ? us_ : cs_; }
     const std::string& dir_at(const MarkSet& s) const { return s.unit ? unit_dir_ : dir_; }
     uint32_t area_at() const;
     int song_in(uint64_t id) const;
@@ -133,6 +146,8 @@ private:
     void save_through();
     void load_books(MarkSet& s);
     void save_books(MarkSet& s);
+    void load_reads(MarkSet& s);
+    void save_reads(const MarkSet& s);
     bool edit_pin(MarkSet& s, Kind k, uint64_t key, bool on);
     bool pin_card(Kind k, uint64_t key, bool on, LogBy by);
     void edit_offset(MarkSet& s, uint64_t id, int32_t ms);

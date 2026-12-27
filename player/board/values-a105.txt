@@ -464,7 +464,7 @@ trait kGlPageOver 1
 trait kFrameOps 132
 trait kGlProcAddr 0
 trait kWebId 1061
-trait kWebNoNet 0
+trait kWebNoNet 1
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0

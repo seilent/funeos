@@ -463,7 +463,7 @@ trait kGlPageOver 0
 trait kFrameOps 108
 trait kGlProcAddr 0
 trait kWebId 1061
-trait kWebNoNet 0
+trait kWebNoNet 1
 trait kWebRoot "/usr/libexec/funeos-web"
 trait kSwapKeys 1
 trait kFourthKey 0

@@ -10,7 +10,7 @@ case "$1" in
                 ;;
         esac
         [ -d "$r/data" ] || mkdir "$r/data"
-        mount -t ubifs ubi1_0 "$r/data"
+        mount -t ubifs ubi1_0 "$r/data" || echo "funeos-data: ubi1_0 not mounted on /data" > "$r/dev/kmsg"
         ;;
 esac
 

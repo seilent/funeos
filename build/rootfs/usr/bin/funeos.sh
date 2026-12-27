@@ -3579,7 +3579,7 @@ data_up() {
 }
 
 data_stop() {
-    [ $fam = x1600 ] || return 0
+    [ $fam = x1600 ] || [ $fam = ap80 ] || return 0
     data_up && return 0
     tell "data partition $dwhy, funeos not started"
     if rescue_ok; then

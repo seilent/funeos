@@ -5205,9 +5205,10 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     strips(f, src, budget);
     uint64_t pu = table_.upload();
     int64_t left = paint(f, src, warm, nw, budget,
-                         unshown_                     ? (int64_t)board::kGpuPoolKb * 1024
-                         : list_hold_ && run_.in_hold ? 3 * paint_tick_
-                                                      : -1,
+                         unshown_         ? (int64_t)board::kGpuPoolKb * 1024
+                         : !run_.in_hold ? run_paint_
+                         : list_hold_    ? 3 * paint_tick_
+                                         : -1,
                          false, ups_.room, h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
     auto owed = [&] {

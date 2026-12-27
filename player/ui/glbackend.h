@@ -1017,6 +1017,7 @@ public:
     bool master_held(uint16_t layer) const;
     enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
+    void run_paint(int64_t bytes) { run_paint_ = bytes; }
     void hold_tick(int64_t bytes, bool list = false)
     {
         hold_tick_ = bytes;
@@ -1495,6 +1496,7 @@ private:
     int demand_high_ = 0, named_ = 0, named_all_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
     bool list_hold_ = false;
+    int64_t run_paint_ = -1;
     bool page_wait_ = false;
     void painted_add(int64_t bytes, int shift = 2)
     {

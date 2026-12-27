@@ -39162,6 +39162,8 @@ void App::tick_at(int64_t now, bool frame_only)
     bool hold_rest = !style_on() && !pan_moving_ && !pan_drag_ &&
                      (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ && !down_tick_ &&
                      undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
+    int fling = list_run_ && page_gate() && !Backend::spans() ? px(tok::flingCap / 30) * 3 / 5 : 0;
+    backend_.run_paint(fling ? (int64_t)fling * kPortraitW * (int64_t)sizeof(uint32_t) : -1);
     bool hold_list = !Backend::spans() && list_run_ && page_gate() && backend_.holding();
     backend_.hold_tick(hold_rest || hold_list ? gpu_rest_tick_ : mv_opens(now) ? Backend::open_tick() : 0, hold_list);
     hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;

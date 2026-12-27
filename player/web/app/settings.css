@@ -18,6 +18,7 @@
 .srowbox.tog { align-self: flex-start; align-items: stretch; gap: 4px; }
 .srowbox.tog > .check { position: relative; }
 .srowbox.tog > .check::before { content: ""; position: absolute; left: 0; right: 0; top: -2px; bottom: -2px; }
+.srowbox.tog > .note { margin: 0 0 4px 23px; }
 .srowbox > .srow, .srowbox > .opts { max-width: 100%; }
 .slabel { color: var(--text); }
 .sval { color: var(--text); }

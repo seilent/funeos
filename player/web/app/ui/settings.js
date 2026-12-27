@@ -33,6 +33,13 @@ export function sentence(text) {
   });
 }
 
+function help(r) {
+  let text = r.sub || '';
+  for (const w of r.word || [])
+    text = text.replace(w, sentence(w));
+  return text && el('div', 'note f-sb10', text.charAt(0).toUpperCase() + text.slice(1));
+}
+
 function lines(text) {
   const out = new Map();
   for (const ln of (text || '').split('\n')) {
@@ -455,7 +462,7 @@ export class Settings {
         continue;
       const box = this.row(r);
       if (last && last.classList.contains('tog') && box.classList.contains('tog'))
-        last.appendChild(box.firstChild);
+        last.append(...box.childNodes);
       else
         body.appendChild(last = box);
     }
@@ -480,7 +487,7 @@ export class Settings {
     if (r.kind === 'toggle' && !ro) {
       const on = v === values[1];
       box.classList.add('tog');
-      box.appendChild(choice('check', label, on, () => this.set(r, on ? values[0] : values[1]), false, r.key));
+      add(box, choice('check', label, on, () => this.set(r, on ? values[0] : values[1]), false, r.key), help(r));
       return box;
     }
     if (r.kind === 'action') {
@@ -494,7 +501,7 @@ export class Settings {
         box.appendChild(el('div', 'sval f-sb10', sentence(live)));
       return box;
     }
-    box.appendChild(el('div', 'slabel f-sb14', label));
+    add(box, el('div', 'slabel f-sb14', label), help(r));
     if (r.kind === 'info' || ro) {
       const text = this.live.get(r.key) || (at >= 0 ? word(at) : v || words.map(sentence).join(', '));
       box.appendChild(el('div', 'sval f-sb10', text || ''));

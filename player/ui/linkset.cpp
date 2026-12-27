@@ -891,7 +891,7 @@ const LinkSchema& App::link_schema(int64_t now, bool legacy, bool web, LinkPages
                 w.str(r::word, row_upper(x.value));
             for (uint8_t f : x.d.flags)
                 w.u8(r::flag, f);
-            if (const char* sub = rich ? SettingsPage::sub_of(x.key) : nullptr)
+            if (const char* sub = rich || web ? SettingsPage::sub_of(x.key) : nullptr)
                 w.str(r::sub, sub);
             if (led && x.key == K::Led)
                 w.str(r::page, "led");

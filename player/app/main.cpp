@@ -13839,6 +13839,10 @@ std::string fonts_dir();
                                 }});
                 at += 1000;
             }
+            if (std::find(f.begin() + std::min<size_t>(3, f.size()), f.end(), "noplug") != f.end()) {
+                acts.push_back({at + 1000, [&player](int) { player.shot_line_open(); }});
+                at += 1000;
+            }
             if (std::find(f.begin() + 1, f.end(), "hideback") != f.end())
                 key(at + 5570, Ev::PlayDouble);
             if (std::find(f.begin() + 1, f.end(), "hidetap") != f.end())

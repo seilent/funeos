@@ -384,6 +384,7 @@ public:
     }
     void line_phone_rest();
     void shot_line_ask() { line_ask_ = line_play_ = true; }
+    void shot_line_open() { line_ = line_dry_ = true; }
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;

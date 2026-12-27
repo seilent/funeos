@@ -40363,6 +40363,8 @@ int64_t App::wake_step() const
         take(ahead_due_);
     if (hold_at_ >= 0)
         take(hold_at_ + kHoldCapMs);
+    if (list_look_end_ >= 0)
+        take(list_look_end_);
     if (page_tail_ >= 0)
         take(page_tail_);
     if (!style_on() && knob_at_ >= 0)
@@ -69867,7 +69869,9 @@ void App::page_rest(int64_t now)
         list_lands(page && rest_owns(id));
     pic_ready(page);
     letter_tick(page, now);
-    if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
+    bool look = page && list_look_waits(now);
+    list_look_end_ = look ? list_stop_at_ + kListLookMs : -1;
+    if (list_wait_ && !look && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
         list_look_due_ = false;
@@ -70048,6 +70052,20 @@ void App::list_settle(bool same, int64_t now)
         }
     }
     list_wait_ = same;
+    list_stop_at_ = now;
+}
+
+bool App::list_look_waits(int64_t now)
+{
+    if (!list_look_due_ || !list_wait_ || list_run_ || !finger_ || !page_gate() || !rest_bound() ||
+        !backend_.gpu_on() || backend_.cpu_run() || now - list_stop_at_ >= kListLookMs)
+        return false;
+    if (rest_id_ == PageId::Settings)
+        return settings_.pressed_row() < 0;
+    if (DetailPage* d = hub_page(rest_id_) ? nullptr : rest_detail(rest_id_); d && d->pressing(now))
+        return false;
+    ListView* v = rest_list(rest_id_);
+    return v && v->pressed_row() < 0;
 }
 
 bool App::list_look_bump()
@@ -73162,7 +73180,7 @@ void App::list_steps(PageId id, int64_t now, const ListGeom& g)
     bool used[kPartsAll] = {};
     DrawMark mark;
     page_mark(id, mark, false);
-    StepRun run{!jump && (!list_run_ || !list_ran_), !jump && mark.off == list_offset(id), false};
+    StepRun run{!jump && !list_look_due_ && (!list_run_ || !list_ran_), !jump && mark.off == list_offset(id), false};
     auto row_view = [&](auto& rv) {
         Scope scope(page_fit(id), "list");
         run.fast = row_hops(rv.focus_row(), !list_run_);

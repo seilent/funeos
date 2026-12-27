@@ -8174,6 +8174,7 @@ private:
     pos64 list_offset(PageId id);
     bool list_moving(PageId id);
     bool list_busy(PageId id, int64_t now);
+    bool list_look_waits(int64_t now);
     bool list_draws(int64_t now);
     bool lift_kept() const { return lift_ops_ && lift_band_.empty() && page_version() != page_ver_; }
     bool lift_may(int64_t now, ListGeom& g);
@@ -8279,11 +8280,11 @@ private:
         bool keyed = false, any = false;
     };
     static constexpr int kListWaits = 192;
-    static constexpr int64_t kListLandPx = (int64_t)kPortraitW * 128, kListLandMs = 600;
+    static constexpr int64_t kListLandPx = (int64_t)kPortraitW * 128, kListLandMs = 600, kListLookMs = 200;
     ListWait list_waits_[kListWaits];
     int list_waits_n_ = 0;
     bool list_late_ = false;
-    int64_t list_late_at_ = 0;
+    int64_t list_late_at_ = 0, list_stop_at_ = 0, list_look_end_ = -1;
     Rect list_put_[DamageLog::kParts];
     int list_put_n_ = 0;
     uint32_t list_said_[5] = {};

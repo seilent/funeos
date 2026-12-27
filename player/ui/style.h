@@ -1276,7 +1276,12 @@ public:
     int copies(uint16_t* out, int cap) const;
     bool swipe_waits() const { return sw_.on && sw_.goal >= 0 && !sw_.seen; }
     bool swipe_leads(int64_t now) const { return swipe_waits() && !sw_.tried && runs(move_.asked, now, kSwipeLead); }
-    void swipe_tried() { sw_.tried = true; }
+    bool sweep_due(int64_t now) const { return scrub_on_ && due() && seq_ != tried_seq_ && rows_wait(now); }
+    void tried()
+    {
+        sw_.tried = true;
+        tried_seq_ = seq_;
+    }
     bool page_waits() const
     {
         return busy() ? (sw_.on ? swipe_waits() : move_.at < 0) : (tm_.to >= 0 && tm_.at < 0) || part_waits();
@@ -3819,7 +3824,7 @@ private:
     uint32_t pl_owed_ = 0, photo_seen_ = 0;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;
-    uint32_t seq_ = 0, posted_seq_ = 0;
+    uint32_t seq_ = 0, posted_seq_ = 0, tried_seq_ = 0;
     StyleSrc src_{this};
 };
 
@@ -3928,7 +3933,8 @@ struct NoStyle {
     int drag_ids(uint16_t* out) const;
     bool swipe_waits() const;
     bool swipe_leads(int64_t now) const;
-    void swipe_tried();
+    bool sweep_due(int64_t now) const;
+    void tried();
     int copies(uint16_t* out, int cap) const;
     bool page_waits() const;
     bool rows_wait(int64_t now) const;

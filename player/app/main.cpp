@@ -24311,6 +24311,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_DEVCTL
         app.hold_np_return(walk.live || walk.filming());
 #endif
+        if (app.sweep_due(nms) && p.claim()) {
+            app.sweep_first();
+            want_frame = true;
+        }
         app.tick(nms, frame_only);
 #if FD_DEVCTL
         if (devctl.armed()) {

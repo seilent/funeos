@@ -590,6 +590,14 @@ public:
             return false;
     }
     bool gpu_lands() const { return backend_.lands(); }
+    bool sweep_due(int64_t now) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && !off_ && style_.sweep_due(now);
+        else
+            return false;
+    }
+    void sweep_first() { sweep_first_ = true; }
     static constexpr int64_t kWaitClockMs = 3000;
     bool pictures_wait() const
     {
@@ -8486,6 +8494,7 @@ private:
     std::shared_ptr<const Snapshot> style_books_lib_;
     uint32_t style_books_save_ = 0;
     int wait_wakes_ = 0;
+    bool sweep_first_ = false;
     uint64_t wait_sent_ = 0;
     int64_t page_wait_at_ = -1;
     style::Verbs more_;

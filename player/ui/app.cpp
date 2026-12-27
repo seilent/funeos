@@ -24992,6 +24992,7 @@ fd::Shown App::sys_show(int64_t now, Presenter& p, Rect& d)
 fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
 {
     if constexpr (board::kStyleUi) {
+        style_.tried();
         bool old = style_.scrub_waits(now) && !page_full_;
         if (old && !style_.scrub_turn()) {
             d = {};
@@ -25015,7 +25016,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         o.extra = page_full_ ? kScreen : Rect{};
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
-        style_.swipe_tried();
+        style_.tried();
 #if FD_DEVCTL
         if (log_frames_on()) {
             static const char* const kShownName[] = {"none", "cpu", "gpu", "held"};
@@ -39392,7 +39393,7 @@ void App::tick_at(int64_t now, bool frame_only)
     backend_.warm_slim(slim, slim && sv_calm(now));
     bool leads = false;
     if constexpr (board::kStyleUi)
-        leads = style_on() && style_.swipe_leads(now);
+        leads = style_on() && (std::exchange(sweep_first_, false) || style_.swipe_leads(now));
     if (leads)
         wait_sent_ = UINT64_MAX;
     else

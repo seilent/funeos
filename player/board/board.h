@@ -40,6 +40,7 @@
 #endif
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "a30.h"
+#define FD_READER 1
 #define FD_SONYFX 1
 #ifndef FD_RESCUE
 #define FD_GL 1

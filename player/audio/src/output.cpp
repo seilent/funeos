@@ -737,6 +737,7 @@ void Engine::output_loop()
     StreamStat cur_stat;
     fd::Md5 tap;
     bool tapping = false;
+    uint32_t rr0 = 0;
 
     bool lng = false, rb_hold = false, lp_woke = false, lp_end = false, dsp_moved = false, lp_started = false;
     bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false,
@@ -1064,6 +1065,7 @@ void Engine::output_loop()
         if (tapping) {
             tap.digest(cur_stat.tap);
             cur_stat.tapped = true;
+            cur_stat.rerenders = rerenders_.load(std::memory_order_relaxed) - rr0;
         }
         uint32_t n = nstats_.load(std::memory_order_relaxed);
         if (n < kMaxStreams) {
@@ -1997,8 +1999,15 @@ void Engine::output_loop()
             rs_begin(false);
         if (dop)
             dop_mark(p, frames, info.format, info.channels, sent);
-        if (tapping)
-            tap.update(p, size_t(frames) * info.channels * out_bytes(info.format));
+        if (tapping) {
+            size_t n = size_t(frames) * info.channels * out_bytes(info.format);
+            tap.update(p, n);
+            if (tap_keep_) {
+                n = std::min(n, tap_cap_ - tap_kept_);
+                memcpy(tap_keep_ + tap_kept_, p, n);
+                tap_kept_ += n;
+            }
+        }
         if (!lng || !open) {
             int r = open && late_prep && !pay_prep() ? kWritePrepareFailed : sink_->write(p, frames);
             uint32_t took = frames;
@@ -2676,6 +2685,7 @@ void Engine::output_loop()
         cur_stat.sink = info;
         tapping = tap_.load(std::memory_order_relaxed);
         tap = {};
+        rr0 = rerenders_.load(std::memory_order_relaxed);
     };
 
     auto drain_close = [&](bool drop = false) {

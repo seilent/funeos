@@ -1,3 +1,5 @@
+#include <cerrno>
+#include <climits>
 #include <cmath>
 #include <csignal>
 #include <cstdio>
@@ -5,8 +7,10 @@
 #include <cstring>
 #include <string>
 #include <type_traits>
+#include <fcntl.h>
 #include <poll.h>
 #include <pthread.h>
+#include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
 #include <vector>
@@ -78,6 +82,56 @@ bool task_stat(int tid, TaskStat& s)
     return read_stat(path, s);
 }
 
+bool load_stage(const char* path, EqProfile& out)
+{
+    std::vector<std::string> log;
+    std::string text;
+    FILE* f = fopen(path, "rb");
+    bool read = f != nullptr;
+    if (f) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0 && text.size() < (1u << 20))
+            text.append(buf, n);
+        fclose(f);
+    }
+    std::vector<double> fq, gn;
+    bool ok = read && parse_autoeq(text, out, &log);
+    if (read && !ok && parse_graphiceq(text, fq, gn, nullptr)) {
+        EqFitOptions opt;
+        opt.budget_ms = INT_MAX;
+        EqFitStats st;
+        ok = fit_graphiceq(fq, gn, out, opt, &st) == EqFitEnd::Done;
+        printf("eq: %s fitted in %d iterations, %.2f dB rms\n", path, st.iterations, st.rms);
+        log.clear();
+    }
+    for (const std::string& m : log)
+        printf("eq: %s\n", m.c_str());
+    return ok;
+}
+
+bool graphic_stage(const char* s, EqProfile& out)
+{
+    out = EqProfile{};
+    const char* p = s;
+    for (int i = 0; i < kEqStageBands; i++) {
+        char* end = nullptr;
+        double g = strtod(p, &end);
+        if (end == p || !(g >= -24 && g <= 12))
+            return false;
+        out.bands[i] = EqBand{BandType::MatchedPeak, 31.25 * pow(2.0, i), g, 0.92};
+        p = end;
+        if (i + 1 < kEqStageBands && *p++ != ',')
+            return false;
+    }
+    if (*p)
+        return false;
+    double peak = eq_boost_peak(out);
+    out.preamp = peak > 0 ? -std::ceil((peak + 0.05) * 10) / 10 : 0;
+    out.auto_preamp = true;
+    return true;
+}
+
 const char* out_name(OutFormat f)
 {
     return f == OutFormat::S16 ? "S16_LE" : f == OutFormat::S24 ? "S24_LE" : "S32_LE";
@@ -85,7 +139,8 @@ const char* out_name(OutFormat f)
 
 void usage()
 {
-    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
+    fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE | --graphic G1,...,G10] [--correction FILE]\n"
+                    "       [--seconds S] [--silent] [--tap [--tapfile PATH]] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
                     "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT] [--exact]\n");
     if constexpr (fd::board::kLpaIdleWake)
@@ -100,6 +155,7 @@ int main(int argc, char** argv)
     int vol = -1;
     const char* eqfile = nullptr;
     const char* earfile = nullptr;
+    const char* graphic = nullptr;
     const char* statedir = nullptr;
     constexpr bool extcon_jack = fd::board::kJackKind == fd::board::JackKind::Extcon;
     const char* jack = extcon_jack ? fd::board::kJackExtcon : fd::board::kJackSwitch;
@@ -111,6 +167,7 @@ int main(int argc, char** argv)
     bool params = false;
     bool silent = false;
     bool tap = false;
+    const char* tapfile = nullptr;
     bool dop = false;
     bool batch = false;
     bool exact = false;
@@ -125,6 +182,8 @@ int main(int argc, char** argv)
             eqfile = argv[++i];
         else if (!strcmp(argv[i], "--correction") && i + 1 < argc)
             earfile = argv[++i];
+        else if (!strcmp(argv[i], "--graphic") && i + 1 < argc)
+            graphic = argv[++i];
         else if (!strcmp(argv[i], "--seconds") && i + 1 < argc)
             seconds = atof(argv[++i]);
         else if (!strcmp(argv[i], "--at") && i + 1 < argc)
@@ -160,6 +219,8 @@ int main(int argc, char** argv)
             silent = true;
         else if (!strcmp(argv[i], "--tap"))
             tap = true;
+        else if (!strcmp(argv[i], "--tapfile") && i + 1 < argc)
+            tapfile = argv[++i];
         else if (!strcmp(argv[i], "--dop"))
             dop = true;
         else if (!strcmp(argv[i], "--batch"))
@@ -244,25 +305,33 @@ int main(int argc, char** argv)
         eng.set_jack(jack_read());
     if (silent)
         printf("output forced to digital silence\n");
-    if (eqfile || earfile) {
+    if ((eqfile && graphic) || (tapfile && !tap)) {
+        usage();
+        return 2;
+    }
+    int tf = tapfile ? open(tapfile, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600) : -1;
+    if (tapfile && tf < 0) {
+        fprintf(stderr, "tapfile: open of %s failed: %s\n", tapfile, strerror(errno));
+        return 1;
+    }
+    if (eqfile || earfile || graphic) {
         EqProfile prof[2];
         const char* paths[2] = {earfile, eqfile};
         for (int i = 0; i < 2; i++) {
-            if (!paths[i])
-                continue;
-            std::vector<std::string> log;
-            bool ok = load_autoeq(paths[i], prof[i], &log);
-            for (const std::string& s : log)
-                printf("eq: %s\n", s.c_str());
-            if (!ok) {
+            if (paths[i] && !load_stage(paths[i], prof[i])) {
                 fprintf(stderr, "eq: %s rejected\n", paths[i]);
                 return 1;
             }
         }
+        if (graphic && !graphic_stage(graphic, prof[1])) {
+            fprintf(stderr, "eq: --graphic %s rejected, want 10 gains from -24 to 12 dB\n", graphic);
+            return 1;
+        }
+        bool user = eqfile || graphic;
         EqProfile both, alone;
-        combine_eq(earfile ? &prof[0] : nullptr, eqfile ? &prof[1] : nullptr, both);
+        combine_eq(earfile ? &prof[0] : nullptr, user ? &prof[1] : nullptr, both);
         combine_eq(earfile ? &prof[0] : nullptr, nullptr, alone);
-        EqSet* set = build_eq_set(&both, earfile && eqfile ? &alone : nullptr);
+        EqSet* set = build_eq_set(&both, earfile && user ? &alone : nullptr);
         printf("eq: preamp %.1f dB\n", both.preamp);
         printf("eq: loudness %.2f dB\n", eq_loudness(*eq_row(set, 352800), both.preamp));
         eng.set_eq(set);
@@ -271,6 +340,15 @@ int main(int argc, char** argv)
         eng.set_volume(vol, true);
     else if (l >= 0)
         eng.set_volume(l, false);
+    std::vector<uint8_t> keep;
+    if (tapfile) {
+        keep.assign(size_t(16) << 20, 0);
+        if (mlock(keep.data(), keep.size()) != 0) {
+            fprintf(stderr, "tapfile: mlock of %zu bytes failed: %s\n", keep.size(), strerror(errno));
+            return 1;
+        }
+        eng.set_tap_keep(keep.data(), keep.size());
+    }
     sigset_t async;
     sigemptyset(&async);
     for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGUSR1})
@@ -485,13 +563,25 @@ int main(int argc, char** argv)
             for (uint8_t b : s.tap)
                 printf("%02x", b);
             if (s.dsp_frames && s.peak)
-                printf(" peak %.2f dBFS clips %llu sat %llu dsp %llu\n", 20 * std::log10(double(s.peak) / (1 << 27)),
+                printf(" peak %.2f dBFS clips %llu sat %llu dsp %llu", 20 * std::log10(double(s.peak) / (1 << 27)),
                        (unsigned long long)s.clips, (unsigned long long)s.sat, (unsigned long long)s.dsp_frames);
             else if (s.dsp_frames)
-                printf(" peak silent clips 0 sat 0 dsp %llu\n", (unsigned long long)s.dsp_frames);
+                printf(" peak silent clips 0 sat 0 dsp %llu", (unsigned long long)s.dsp_frames);
             else
-                printf(" peak none\n");
+                printf(" peak none");
+            printf(" rerenders %u\n", s.rerenders);
         }
+    }
+    if (tapfile) {
+        size_t n = eng.tap_kept();
+        FILE* f = fdopen(tf, "wb");
+        if (!f)
+            close(tf);
+        bool wrote = f && fwrite(keep.data(), 1, n, f) == n;
+        wrote = f && fclose(f) == 0 && wrote;
+        printf("TAPFILE %s bytes %zu%s\n", tapfile, n, wrote ? "" : " write failed");
+        if (!wrote)
+            return 1;
     }
     uint32_t cap = eng.eq_capped();
     if (cap && eq_cap_dsd(cap))

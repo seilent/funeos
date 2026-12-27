@@ -243,6 +243,7 @@ struct StreamStat {
     uint64_t fade_in_at = 0;
     uint8_t tap[16] = {};
     bool tapped = false;
+    uint32_t rerenders = 0;
     uint32_t empty_ms = 0;
     uint32_t waits[4] = {};
     uint32_t timeouts[4] = {};
@@ -438,6 +439,13 @@ public:
 
     void set_silent(bool on) { silent_ = on; }
     void set_tap(bool on) { tap_ = on; }
+    void set_tap_keep(uint8_t* buf, size_t cap)
+    {
+        tap_keep_ = buf;
+        tap_cap_ = cap;
+        tap_kept_ = 0;
+    }
+    size_t tap_kept() const { return tap_kept_; }
     void set_dop(bool on) { dop_ = on && fd::board::kDop; }
     void set_crossfade(uint32_t ms) { xfade_ms_ = ms; }
     void set_sink_request(const SinkRequest& req)
@@ -930,6 +938,8 @@ private:
     std::atomic<uint32_t> req_count_{0};
     std::atomic<uint32_t> sink_period_ns_{0};
     std::atomic<bool> tap_{false};
+    uint8_t* tap_keep_ = nullptr;
+    size_t tap_cap_ = 0, tap_kept_ = 0;
     std::atomic<bool> dop_{false};
     std::atomic<bool> mix_scope_{false};
     size_t rt_bytes_ = 0;

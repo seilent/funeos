@@ -9785,30 +9785,36 @@ void ArtService::run()
                          area_sweep_due()) &&
                         !held_);
             };
+            auto paced = [this] {
+                return preload_ok_ && !preloads_.empty() && !held_ && !decode_hold_.load();
+            };
+            auto up = [&ready, &paced] { return ready() || paced(); };
             bool idle = false;
             waiting_ = !ready();
             if (waiting_ && idle_ask_.exchange(false))
                 wake();
-            if (preload_ok_ && !preloads_.empty() && !held_ && !decode_hold_.load() && !ready()) {
+            if (paced() && !ready()) {
                 cv_.wait_for(l, std::chrono::nanoseconds(pre_next_ - mono_ns()), ready);
             } else if (due && !held_) {
                 int64_t t = mono_ns();
                 rest_at = rest_at ? rest_at : t + kRestNs;
                 int64_t end = parked_any() && !decode_hold_.load() ? std::min(rest_at, parked_at_) : rest_at;
-                bool up = cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(end - t, 0)), ready);
-                idle = !up && mono_ns() >= rest_at;
+                bool woke = cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(end - t, 0)), up);
+                idle = !woke && mono_ns() >= rest_at;
             } else if (hits_.n || misses_.n || fails_.n) {
-                if (!cv_.wait_for(l, std::chrono::seconds(1), ready))
+                if (!cv_.wait_for(l, std::chrono::seconds(1), up))
                     continue;
             } else if (parked_any() && !decode_hold_.load()) {
-                if (!cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(parked_at_ - mono_ns(), 0)), ready))
+                if (!cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(parked_at_ - mono_ns(), 0)), up))
                     continue;
             } else if (tabs_at_ >= 0 && !held_) {
-                if (!cv_.wait_for(l, std::chrono::nanoseconds(tabs_at_ + kFetchFlushNs - tabs_now), ready))
+                if (!cv_.wait_for(l, std::chrono::nanoseconds(tabs_at_ + kFetchFlushNs - tabs_now), up))
                     continue;
             } else {
-                cv_.wait(l, ready);
+                cv_.wait(l, up);
             }
+            if (paced() && !ready())
+                continue;
             waiting_ = false;
             if (quit_)
                 break;

@@ -4587,6 +4587,9 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     }
     bool bad = (!form.empty() && song.empty()) || secs <= 0;
     int64_t touch = -1, key = -1, vol = -1, back = -1, start = -1;
+    int64_t power = -1, sheet = -1, usb = -1, pin = -1, guard = -1, close = -1;
+    int64_t gone = -1, play = -1, next = -1, pull = -1;
+    bool accent_off = false, every = false;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
         if (s.compare(0, m, name) != 0 || s.size() == m || s.find_first_not_of("0123456789", m) != std::string::npos)
@@ -4601,10 +4604,28 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     for (; n < f.size(); n++)
         if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
             pic = f[n].substr(6);
+        else if (f[n] == "accentoff" && !accent_off)
+            accent_off = true;
+        else if (f[n] == "every" && !every)
+            every = true;
         else if (!stamp(f[n], "touch=", touch) && !stamp(f[n], "key=", key) && !stamp(f[n], "vol", vol) &&
-                 !stamp(f[n], "back=", back) && !stamp(f[n], "from=", start))
+                 !stamp(f[n], "back=", back) && !stamp(f[n], "from=", start) && !stamp(f[n], "power=", power) &&
+                 !stamp(f[n], "sheet=", sheet) && !stamp(f[n], "usb=", usb) && !stamp(f[n], "pin=", pin) &&
+                 !stamp(f[n], "guard=", guard) && !stamp(f[n], "close=", close) && !stamp(f[n], "gone=", gone) &&
+                 !stamp(f[n], "play=", play) && !stamp(f[n], "next=", next) && !stamp(f[n], "pull=", pull))
             bad = true;
-    bad = bad || (!pic.empty() && !look.empty());
+    int64_t over0 = INT64_MAX, over1 = -1;
+    for (int64_t v : {power, sheet, usb, pin, guard, close, gone, play, next, pull})
+        if (v >= 0) {
+            over0 = std::min(over0, v);
+            over1 = std::max(over1, v);
+        }
+    const bool all = text || every, over = over1 >= 0;
+    auto alone = [&](int64_t v) { return v >= 0 && !(over && v > over0); };
+    for (int64_t v : {touch, back})
+        over1 = over && !alone(v) ? std::max(over1, v) : over1;
+    bad = bad || (!pic.empty() && !look.empty()) ||
+          (over && (text || over0 == close || over0 == play || over0 == next || over0 == pull));
     len += std::max<int64_t>(0, start);
     int64_t to = (int64_t)secs * 1000, end = to;
     bad = bad || touch > to || key > to || back > to;
@@ -4614,13 +4635,19 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         end = key + 50 + (tok::motion_npWake >> kFxBits);
     if (!bad && back >= 0)
         end = back + (tok::motion_npWake >> kFxBits);
-    if (bad || (touch >= 0) + (key >= 0) + (back >= 0) > 1 || end > to) {
+    if (!bad && over)
+        end = over1 + 2 * (tok::motion_saver >> kFxBits);
+    if (bad || alone(touch) + (key >= 0) + alone(back) + over > 1 || end > to) {
         std::string styles;
         for (int i = 0; i < (int)MvStyle::Count; i++)
             styles += std::string(!i ? "" : i + 1 < (int)MvStyle::Count ? ", " : " or ") + mv_style_word((MvStyle)i);
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:text][:STYLE][:song:FORM[:flat|:peak]]"
-                "[:cover=FILE][:from=MS][:touch=MS|:key=MS|:back=MS][:volMS]], text the lyrics view in place of STATIC "
+                "[:cover=FILE][:from=MS][:touch=MS|:key=MS|:back=MS|:power=MS|:sheet=MS|:usb=MS|:pin=MS|:guard=MS]"
+                "[:close=MS][:gone=MS][:play=MS|:next=MS|:pull=MS][:volMS][:accentoff][:every]], power, sheet, usb, "
+                "pin and guard what opens over STATIC MV, close its close, gone the lyrics gone, so STATIC MV fades "
+                "out, play, next, pull, touch, back and vol after one of them an input in that fade, every each "
+                "tick's frame at 60 a second, text the lyrics view in place of STATIC "
                 "MV at 60 frames a second, from the song's position at the start, STYLE %s, FORM plain, sub, long, "
                 "ruby, longsub, "
                 "longtag, blank, dense, burst, sparse or lrc:PATH (a timed LRC file played for SECONDS), "
@@ -4629,9 +4656,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                 styles.c_str());
         return 2;
     }
-    if ((touch >= 0 && touch < kShowMs) || (key >= 0 && key < kShowMs) || (back >= 0 && back < kShowMs)) {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip touch=MS, key=MS or back=MS from 2000, once lyrics mode "
-                        "shows STATIC MV\n");
+    if ((touch >= 0 && touch < kShowMs) || (key >= 0 && key < kShowMs) || (back >= 0 && back < kShowMs) ||
+        (over && over0 < kShowMs)) {
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN mvclip touch=MS, key=MS, back=MS or what opens over it from "
+                        "2000, once lyrics mode shows STATIC MV\n");
         return 2;
     }
     ShotScratch scratch("mvclip");
@@ -4672,8 +4700,9 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                                  "[00:27.20]線路沿いの坂道を君と歩いた日の、ちいさな約束を今もまだ覚えている\n"
                                  "[00:29.80]星の上へ渡ろう\n"
                                  "[00:31.60]ふたりの影を連れて\n";
-    const std::string &cue = form == "longtag" ? tag_cue : latin ? latin_cue : kana_cue,
-                      &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
+    const std::string second = "  TRACK 02 AUDIO\n    TITLE \"Evening Platform\"\n    INDEX 01 00:01:00\n",
+                      cue = (form == "longtag" ? tag_cue : latin ? latin_cue : kana_cue) + (next < 0 ? "" : second);
+    const std::string &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
     std::vector<uint8_t> flac, jpg;
     bool built = mkdirs(root) && mkdirs(data) && mkdirs(run) && mkdirs(arts) &&
                  read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) &&
@@ -4684,7 +4713,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     ScanStats st;
     std::shared_ptr<const Snapshot> snap =
         built ? scan_library({root, data, run, false, ~0ull}, nullptr, nullptr, nullptr, st) : nullptr;
-    bool art_on = snap && snap->tracks() == 1 &&
+    const uint32_t songs = next < 0 ? 1 : 2;
+    bool art_on = snap && snap->tracks() == songs &&
                   (snap->track(0).art_kind ||
                    (snap->track(0).album < snap->albums() && snap->album(snap->track(0).album).art_kind));
     Presenter p;
@@ -4699,10 +4729,12 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     pr.screen_off_s = 0;
     pr.saver_mode = SaverMode::Off;
     pr.background = Background::Gray;
-    pr.accent_off = false;
+    pr.accent_off = accent_off;
     pr.lyrics_style = text ? LyricsStyle::Text : LyricsStyle::MV;
     pr.mv_style = style;
     pr.mv_random = false;
+    if (gone >= 0)
+        pr.no_synced = NoSynced::Text;
     pr.lyrics_mode = true;
     prefs.set(pr, 0);
     ArtService art;
@@ -4731,7 +4763,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     Lyrics l;
     l.lines = lrc_parse((const uint8_t*)lrc.data(), lrc.size(), &l.plain);
     int64_t from = -1, k0 = -1, press = -1;
-    int idx = 0, quads = 0;
+    int idx = 0, quads = 0, run_ticks = 0, run_drawn = 0;
     int64_t quads_at = 0;
     uint64_t first = 0;
     bool moved = false, ground = false, down = false, up = false, lifted = false, backed = false;
@@ -4741,7 +4773,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         if (from < 0 && t >= 1000) {
             from = t;
             k0 = k;
-            player.play(std::vector<uint32_t>{0}, 0, PlayIntent::InOrder);
+            player.play(songs > 1 ? std::vector<uint32_t>{0, 1} : std::vector<uint32_t>{0}, 0, PlayIntent::InOrder);
             app.shot_lyrics_load(l);
             if (start > 0)
                 player.seek_ms(start);
@@ -4775,22 +4807,58 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             app.event({Ev::PowerDouble, t}, t);
             backed = true;
         }
+        auto due = [&](int64_t& at) { return from >= 0 && at >= 0 && t - from >= at && std::exchange(at, -1) >= 0; };
+        if (due(power))
+            app.event({Ev::PowerHold, t}, t);
+        if (due(sheet)) {
+            if (board::kKeyMap == board::KeyMap::Nav && !board::kHosted)
+                app.event({Ev::PlayHold, t}, t);
+            else
+                app.shot_np_keys(t);
+        }
+        if (due(usb))
+            app.sys_event({SysEvent::UsbDialog}, t);
+        if (due(pin)) {
+            BtEvent e;
+            e.type = BtEvent::Confirm;
+            e.ask = BtAsk::Pin;
+            e.token = 1;
+            e.path = "/org/bluez/hci0/dev_00_00_00_00_00_01";
+            e.window = BtWindow::Receiver;
+            e.value = "phone";
+            app.bt_event(e, t);
+        }
+        if (due(guard))
+            app.shot_guard(t);
+        if (due(close))
+            app.close_overlay(t);
+        if (due(gone))
+            app.shot_lyrics_load(Lyrics());
+        if (due(play))
+            app.event({Ev::Play, t}, t);
+        if (due(next))
+            app.event({Ev::Next, t}, t);
+        if (due(pull))
+            app.open_pulldown(t);
         if (fonts.pump())
             app.fonts_ready();
         if (tiles.pump())
             app.art_ready();
         app.fonts_ui(t);
         app.tick(t);
+        const bool run = app.mv_run();
+        run_ticks += run;
         if (app.animating() && !app.frame_held(t)) {
             app.frame(t, p);
             p.flip();
+            run_drawn += run;
         }
         ground = ground || text || (from >= 0 && app.saver().mv() && app.saver().mv_ground_image());
         if (int q = app.shot_now_playing().lyric_quads(); text && from >= 0 && q > quads) {
             quads = q;
             quads_at = player.position_ms();
         }
-        for (; k0 >= 0 && (text ? 1 : 2) * idx <= k - k0 && idx * 1000 / (text ? 60 : 30) <= end; idx++) {
+        for (; k0 >= 0 && (all ? 1 : 2) * idx <= k - k0 && idx * 1000 / (all ? 60 : 30) <= end; idx++) {
             char name[32];
             snprintf(name, sizeof name, "/f%04d.png", idx);
             p.flush();
@@ -4855,6 +4923,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     }
     printf("funeos: mvclip ops %s peak %d least room %d drops %u fx drops %u\n", mv_style_word(style),
            app.saver().mv_ops_peak(), app.saver().mv_ops_least(), app.saver().mv_drops(), app.saver().mv_fx_drops());
+    if (over)
+        printf("funeos: mvclip over-mv ticks %d drawn %d gaps %d\n", run_ticks, run_drawn, run_ticks - run_drawn);
     printf("funeos: mvclip %d s: %d frames -> %s\n", secs, idx, out.c_str());
     RasterUse ru = raster_take();
     log_info("funeos: raster peak mvclip %s: %u B, touch %zu B, range %zu B, tails %u\n", mv_style_word(style), ru.peak,

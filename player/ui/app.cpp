@@ -9878,6 +9878,7 @@ void App::run_start(int64_t now)
 bool App::run_ready(int64_t now)
 {
     if constexpr (board::kStyleUi) {
+        mv_under_was_ = mv_twin_ = mv_twin_page_ = false;
         bool to = style_want_.style != style::UiStyle::Base;
         if (to == style_on())
             return true;
@@ -11551,7 +11552,7 @@ void App::page_home()
 
 bool App::page_model_owed()
 {
-    if (over_ == Over::None || phase_ != Phase::Page || stack_.empty() || top() == PageId::Np ||
+    if ((over_ == Over::None && !mv_twin_page_) || phase_ != Phase::Page || stack_.empty() || top() == PageId::Np ||
         page_gen_ != page_screen())
         return false;
     PageId id = top();
@@ -11798,12 +11799,14 @@ App::LyricsForm App::lyrics_form() const
     return lyrics_any() ? LyricsForm::Text : LyricsForm::Normal;
 }
 
-bool App::mv_up() const
+bool App::mv_up() const { return (over_ == Over::None || over_ == Over::Volume) && mv_up_after(); }
+
+bool App::mv_up_after() const
 {
     LyricsForm f = lyrics_form();
     return (f == LyricsForm::Mv || f == LyricsForm::Zune) && phase_ == Phase::Np && !np_.variant() && !phone_track_ &&
-           var_at_ < 0 && (over_ == Over::None || over_ == Over::Volume) && !storage_ && !lock_shown_ &&
-           !kbd_.active() && !rx_leave_ && wake_.t0 < 0;
+           var_at_ < 0 && !storage_ && !lock_shown_ && (over_ == Over::Keyboard || !kbd_.active()) && !rx_leave_ &&
+           wake_.t0 < 0;
 }
 
 uint8_t App::saver_scene() const
@@ -11849,9 +11852,76 @@ void App::mv_follow(int64_t now)
             show_saver(now, (uint32_t)now, now);
             saver_go(now);
         }
-    } else if (!up && mv_session_) {
+    } else if (!up && mv_session_ && !(mv_reshown_ && mv_up_after())) {
         mv_yield(now);
     }
+}
+
+void App::mv_reshow(int64_t now)
+{
+    const int a = alpha256(saver_.progress(now));
+    saver_.unhide(now);
+    mv_session_ = mv_reshown_ = true;
+    saver_run_mark(now);
+    log_info("funeos: over mv reshown at alpha %d\n", a);
+}
+
+void App::mv_under_tick(int64_t now)
+{
+    if constexpr (!kMvOver)
+        return;
+    const bool page = !po_ && !storage_ && !boot_logo_shown() && wake_.t0 < 0;
+    if (over_ == Over::None || over_ == Over::Volume) {
+        if (mv_under_was_ && page && saver_.mv() && saver_.visible(now) && (mv_reshown_ || !saver_.shown())) {
+            mv_twin_ = true;
+            if (mv_returns())
+                mv_reshow(now);
+        }
+        mv_twin_ = mv_twin_ || (mv_fade_on() && phase_ != Phase::Np);
+        mv_reshown_ = false;
+    }
+    mv_twin_ = mv_twin_ && page && saver_.mv() && saver_.visible(now) && (!saver_.shown() || saver_.moving(now));
+    const bool under = mv_under(), on = under || mv_twin_;
+    if (on)
+        sv_flat_drop();
+    if (on && !mv_under_was_) {
+        over_mv_drops_ = saver_.mv_drops();
+        over_mv_first_ = mv_plate_ver_;
+        over_mv_age_ = 0;
+        mv_stood_ = 0;
+        over_cap_said_ = false;
+    }
+    const bool shows = mv_twin_ && !under && !move_.live();
+    if (shows)
+        mv_twin_form();
+    else
+        mv_twin_page_ = under;
+    if (!mv_twin_ || over_ != Over::None)
+        mv_held_at_ = -1;
+    over_mv_age_ = std::max(over_mv_age_, mv_plate_ver_ - frame_plate_version(backend_.scratch(), mv_plate_ver_));
+    if (!on && mv_under_was_) {
+        log_info("funeos: over mv drops %u\n", saver_.mv_drops() - over_mv_drops_);
+        FrameScratch& fs = backend_.scratch();
+        log_info("funeos: over mv plate frames %u age max %u frames, one pass %u, dimmed %u\n",
+                 mv_plate_ver_ - over_mv_first_, over_mv_age_, fs.plate_pages, fs.plate_veils);
+        fs.plate_pages = fs.plate_veils = 0;
+    }
+    if (!on)
+        frame_plate_drop(backend_.scratch());
+    if (under || (mv_under_was_ && !on && over_ != Over::None))
+        (over_ == Over::Adjust || over_ == Over::Volume ? over_dirty_ : over_show_) = true;
+    mv_under_was_ = on;
+}
+
+void App::mv_twin_form()
+{
+    if (!mv_twin_page_ || page_gen_ != page_screen()) {
+        page_form(false, false, true, true, kScreen);
+    } else if (phase_ == Phase::Page && over_ == Over::None) {
+        page_bare_ = false;
+        page_form(false, false, true, true, Rect{});
+    }
+    mv_twin_page_ = true;
 }
 
 void App::mv_yield(int64_t now)
@@ -13945,7 +14015,7 @@ uint32_t App::page_screen() const
         return 3;
     if (kbd_.active() && over_ != Over::Keyboard)
         return 4;
-    if (saver_.shown())
+    if (saver_.shown() && !mv_reshown_ && !mv_twin_)
         return kPageSaver;
     if (storage_)
         return 6;
@@ -14170,6 +14240,7 @@ void App::begin_overlay(Over k, int64_t now)
     bool hides = k == Over::Dialog || k == Over::Guard, covers = hides || k == Over::Sheet || k == Over::Keyboard;
     page_keep(term, hides, covers, now);
     over_ = k;
+    over_cap_said_ = false;
     guard_down_at_ = -1;
     guard_skip_ = false;
     fx bottom = surface_bottom();
@@ -16862,7 +16933,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
                 kFrameFull | (board::kGround5 ? kFrameFive : 0));
         f.damage = kScreen;
         wake_frame_ops(f, now);
-    } else if (mv_behind() && mv_waits(now)) {
+    } else if (mv_behind() && !mv_twin_ && mv_waits(now)) {
         f.reset(bg, "vol-page", (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         np_.ops(f, NowPlaying::OpsMode::Shown, op_ids(OpFamily::Np).first);
@@ -16870,7 +16941,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
         f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
-        mv_frame_ops(f, at, a, Saver::kMvTail + vol_.op_count(now));
+        mv_frame_ops(f, at, a, Saver::kMvTail + vol_.op_count(now), mv_twin_ ? MvPage::Twin : MvPage::Flat);
         return true;
     } else if (!Backend::cpu_saver() && saver_behind() && !sv_gpu()) {
         hud_page(f, "vol", first);
@@ -17211,8 +17282,13 @@ bool App::wake_input(const Event& e)
 
 bool App::exit_input(const Event& e)
 {
-    if (!saver_.shown() && saver_.moving(now_) && e.src == Src::Board && e.kind != Ev::TouchMove &&
-        e.kind != Ev::TouchUp && !press_end(e.kind) && e.pressed() > saver_.hide_at()) {
+    const bool under = mv_under();
+    const bool lives = under || (mv_fade_on() && (over_ == Over::None || over_ == Over::Volume) && !po_ && !storage_ &&
+                                 !lock_shown_ && !boot_logo_shown());
+    if (lives) {
+        mv_twin_ = mv_twin_ || (!under && e.kind != Ev::TouchMove && !press_end(e.kind));
+    } else if (!saver_.shown() && saver_.moving(now_) && e.src == Src::Board && e.kind != Ev::TouchMove &&
+               e.kind != Ev::TouchUp && !press_end(e.kind) && e.pressed() > saver_.hide_at()) {
         land_saver();
         full_redraw("exit_input");
     }
@@ -18985,6 +19061,7 @@ bool App::np_sync_change() const { return wake_.t0 >= 0 || (over_ == Over::Volum
 
 void App::show_saver(int64_t now, uint32_t seed, int64_t at)
 {
+    mv_twin_ = false;
     int64_t t0 = prof::mono_ns();
     {
         prof::Scope ps(prof::SaverGround);
@@ -19259,6 +19336,8 @@ void App::hide_saver(int64_t now, Hide h)
     if (!saver_.shown())
         return;
     backend_.unqueue();
+    mv_twin_ = mv_twin_ || mv_reshown_;
+    mv_reshown_ = false;
     saver_cover_show(now);
     int64_t t16 = t16_at_;
     bool bd_live = t16_bd_ && t16_bd_gen_ == layer1_gen_;
@@ -19269,7 +19348,7 @@ void App::hide_saver(int64_t now, Hide h)
     np_.unidle(now);
     if (mv_page(saver_.mv()) && saver_.moving(now) && saver_.progress(now) <= 0)
         h = Hide::Land;
-    if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode()))
+    if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode() || mv_twin_))
         h = Hide::Fade;
     Wake w;
     int src = np_src_;
@@ -19366,7 +19445,10 @@ void App::hide_saver(int64_t now, Hide h)
               std::max(1, tok::motion_npSlices >> kFxBits));
     if (pair_due_)
         pair_lit_ = now;
-    if (h == Hide::Fade) {
+    if (h == Hide::Fade && mv_moves()) {
+        sv_page_owed_ = false;
+        sv_flat_drop();
+    } else if (h == Hide::Fade) {
         sv_page_owed_ = (sv_gpu() || mv_page(saver_.mv())) && over_ == Over::None;
         if (sv_page_owed_)
             snapshot_state(now);
@@ -19410,6 +19492,7 @@ void App::land_saver(int64_t keep)
         return;
     if (keep < 0 && wake_.t0 >= 0)
         wake_land();
+    mv_reshown_ = false;
     saver_cover_show(now_);
     bool was = saver_.visible(now_);
     if (was) {
@@ -19438,12 +19521,12 @@ void App::land_saver(int64_t keep)
 
 void App::leave_saver(int64_t now)
 {
-    if (!saver_.shown())
-        land_saver();
-    else if (mv_session_)
+    if (saver_.shown() && mv_session_)
         mv_yield(now);
-    else
+    else if (saver_.shown())
         hide_saver(now, Hide::Land);
+    else if (!mv_fade_on())
+        land_saver();
 }
 
 void App::saver_start(int64_t now, bool local)
@@ -20394,38 +20477,132 @@ bool App::mv_waits(int64_t now)
 
 void App::draw_mv(int64_t now, Presenter& p)
 {
-    if (mv_waits(now) || (!Backend::cpu_frames() && !mv_gpu()))
+    const bool bars = !Backend::cpu_frames() && !mv_gpu();
+    if (mv_twin_ && !bars) {
+        if (var_at_ >= 0)
+            land_np_fade();
+        mv_twin_form();
+        page_np(now);
+        page_home();
+        page_model();
+        mv_stand(now);
+    } else if (mv_waits(now) || bars) {
         return;
+    }
     saver_.step(now);
     int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
     Frame& f = saver_fr_;
     f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
     f.damage = kScreen;
-    mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail);
+    mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail, mv_twin_ ? MvPage::Twin : MvPage::Flat);
     saver_tail(f, now);
     Frame& g = mv_sheet(f, now);
     saver_show(g, p, now, &g != &f, &g != &f ? &f : nullptr);
     saver_.drew(now);
+    if (mv_twin_ && sv_owed_)
+        mv_held_at_ = now;
 }
 
-void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
+void App::mv_stand(int64_t now)
 {
+    if (mv_held_at_ < 0)
+        return;
+    const int64_t d = std::clamp<int64_t>(now - mv_held_at_, 0, kHoldCapMs - mv_stood_);
+    saver_.fade_later(d);
+    mv_stood_ += d;
+    mv_held_at_ = -1;
+}
+
+bool App::mv_move_ops(Frame& f, Presenter& p, int64_t now)
+{
+    constexpr int kLeast = Saver::kMvGroundMost + 4 + (kMvGpu ? Saver::kMvMore : 0);
+    const int a = alpha256(saver_.progress(now));
+    if (a <= 0)
+        return false;
+    if (Frame::kOps - f.n < kLeast) {
+        if (!std::exchange(over_cap_said_, true))
+            fprintf(stderr, "funeos: move %u of %d ops leaves static mv no room\n", mv_.seq, f.n);
+        return false;
+    }
+    mv_.head_keep = 0;
+    saver_.step(now);
+    mv_frame_ops(f, p.show_at(now), a, 0, MvPage::Under);
+    over_cap_say(f);
+    return true;
+}
+
+namespace {
+
+void ops_over(Frame& f, int from, int a)
+{
+    float bare = 1, clear = 1;
+    for (int i = f.n - 1; i >= from; i--) {
+        while (i > from && f.ops[i].kind == OpKind::End)
+            while (i > from && f.ops[i].kind != OpKind::Group)
+                i--;
+        Op& o = f.ops[i];
+        const float w = (float)std::clamp(o.a, 0, 256) / 256, on = w * bare * (float)a / 256 / clear;
+        bare *= 1 - w;
+        clear *= 1 - on;
+        o.a = o.a > 0 ? std::max(1, (int)std::lround(256 * on)) : 0;
+        o.blend = Blend::Over;
+        o.part = false;
+    }
+}
+
+}
+
+void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
+{
+    const int from = f.n, twin_a = a;
+    const bool twin = page_as == MvPage::Twin, under = page_as == MvPage::Under,
+               held = page_as != MvPage::Flat && backend_.scratch().plates;
+    const uint16_t plate_id = under ? kMoveMvPlate : kSaverOpPlate, last = under ? kMoveMvOpEnd : kMvOpEnd;
+    if (held || under)
+        a = std::min(a, 255);
     tail += kMvGpu ? Saver::kMvMore : 0;
     mv_ground_in();
     if (mv_gpu())
-        saver_.mv_probe(at, tail);
+        saver_.mv_probe(at, tail + from);
     saver_.mv_mix_step(at, a);
-    uint16_t op = saver_.mv_ground_ops(f, at, kMvOp, kMvOpEnd, a), ground = op;
+    Op* plate = held ? f.add(OpKind::Group, plate_id) : nullptr;
+    uint16_t op = saver_.mv_ground_ops(f, at, under ? kMoveMvOp : kMvOp, last, a), ground = op;
+    if (plate) {
+        plate->layer = kSvPlate;
+        plate->version = ++mv_plate_ver_;
+        plate->src = kScreen;
+        plate->rgb = under ? palette(dark_scheme()).bg : f.ground;
+        plate->gain = plate[1].gain;
+        plate->lift = plate[1].lift;
+        f.add(OpKind::End, plate_id);
+        if (under && plate[1].kind != OpKind::Quad) {
+            *plate = plate[1];
+            f.n = from + 1;
+        }
+    } else if (under && f.ops[from].kind == OpKind::Quad) {
+        Op& base = f.ops[from];
+        if (!saver_.mv_ground_shown())
+            base.a = 0;
+        if (Op* o = base.a < 256 ? f.add(OpKind::Fill, plate_id) : nullptr) {
+            o->src = kScreen;
+            o->rgb = base.rgb;
+            std::rotate(f.ops + from, f.ops + f.n - 1, f.ops + f.n);
+        }
+    }
     if (mv_ask_ns_ && saver_.mv_ground_shown() && saver_.mv_ground_key() == mv_ask_key_) {
         log_info("funeos: mv ground %016llx on screen %.1f ms after the ask\n", (unsigned long long)mv_ask_key_,
                  (prof::mono_ns() - mv_ask_ns_) / 1e6);
         mv_ask_ns_ = 0;
     }
     if (a < 256)
-        op = saver_.mv_open_ops(f, at, op, kMvOpEnd);
+        op = saver_.mv_open_ops(f, at, op, last);
+    if (under)
+        ops_over(f, from, a);
     bool card = op != ground;
     const bool page = a < 256 && (sv_flat_on_ || Backend::cpu_saver() || !mv_gpu());
-    if (page) {
+    if (twin) {
+        mv_twin_ops(f, twin_a);
+    } else if (page && !under) {
         if (!sv_flat_on_ || Backend::cpu_saver())
             sv_page_back(now_);
         if (Op* o = f.add(OpKind::Quad, kSaverOpPage)) {
@@ -20436,7 +20613,7 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
         }
     }
     if (!card)
-        saver_.mv_ops(f, at, a, op, kMvOpEnd, tail);
+        saver_.mv_ops(f, at, a, op, last, tail, from);
 }
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }
@@ -34753,6 +34930,12 @@ void App::close_overlay(int64_t now)
 {
     if (over_ == Over::None || over_closing_)
         return;
+    if (mv_under() && over_ != Over::Adjust) {
+        over_stand(now);
+        if (mv_returns())
+            mv_reshow(now);
+        page_state(now, false, false);
+    }
     if (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Adjust) {
         overlay_back(now);
         return;
@@ -34806,7 +34989,8 @@ void App::close_overlay(int64_t now)
         menu_.halt();
         sheet_shut_ = false;
         if constexpr (Backend::moves_tiles())
-            sheet_shut_ = !over_moving_ && sheet_apart() && !sheet_fresh() && sheet_up_.on && sheet_cover();
+            sheet_shut_ = !over_moving_ && !mv_under() && sheet_apart() && !sheet_fresh() && sheet_up_.on &&
+                          sheet_cover();
     }
     over_closing_ = true;
     over_moving_ = true;
@@ -37925,6 +38109,7 @@ void App::open_adjust(Adj k, int64_t now)
     adj_hit_ = adj_num_ = -1;
     adj_down_ = adj_tap_ = adj_slide_ = adj_stop_ = false;
     over_ = Over::Adjust;
+    over_cap_said_ = false;
     over_closing_ = over_moving_ = false;
     over_start_ = now;
     motion_begin(now);
@@ -42805,6 +42990,7 @@ void App::tick_at(int64_t now, bool frame_only)
     boot_poll(now);
     if (!style_on()) {
         mv_follow(now);
+        mv_under_tick(now);
         lyrics_follow(now);
     }
     if (!np_frozen())
@@ -43254,7 +43440,8 @@ void App::tick_at(int64_t now, bool frame_only)
             if (saver_.hide_at() >= 0) {
                 backend_.scratch().drop_mv();
                 room_freed();
-                full_redraw("tick_at");
+                if (!kMvOver || !move_.live() || over_ != Over::None)
+                    full_redraw("tick_at");
             }
             saver_.release_lanes(now);
             if constexpr (board::kSaverGroundCut) {
@@ -46742,6 +46929,7 @@ void App::pull_dismiss()
 
 void App::drop_pulldown(int64_t land)
 {
+    mv_twin_ = mv_twin_ || mv_under();
     pull_dismiss();
     over_ = Over::None;
 #ifdef FD_GL
@@ -47405,6 +47593,8 @@ const char* App::animating_term(bool pan) const
         return "row_fades()";
     if (page_handover())
         return "page_handover()";
+    if (mv_under() || mv_under_was_)
+        return "mv_under() || mv_under_was_";
     if (over_ == Over::Volume)
         return (over_dirty_ || vol_.moving(now_) || !vol_.visible(now_) ||
                (saver_behind() &&
@@ -49705,7 +49895,7 @@ void App::lend_planes(const void* to)
     menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
     const bool on[3] = {over && !saver_behind() && !saver_.visible(now_) && page_gen_ != kPageSaver &&
                             !page_snapped() && !snap_secret_,
-                        over || rest, menu_lent_ || (over && over_ == Over::Keyboard)};
+                        over || rest || (mv_twin_ && !move_.live()), menu_lent_ || (over && over_ == Over::Keyboard)};
     FramePlane pl[3];
     for (int i = 0; i < 3; i++) {
         if (gens[i] != lend_seen_[i]) {
@@ -51676,6 +51866,13 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
 }
 
 void App::MoveHooks::after(Presenter&, int64_t& budget)
+{
+    sends(budget);
+    if (kMvOver && a.mv_moves())
+        a.strips_put(budget);
+}
+
+void App::MoveHooks::sends(int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
     auto slack_of = [&] { return std::max<int64_t>(0, budget) + kGpuSendRate * spare / 1000000; };
@@ -64128,6 +64325,9 @@ void App::draw_move(int64_t at, Presenter& p)
         bar = nav_glyphs(at, 0);
         nav_glyph_ops(move_fr_, bar, 256, false);
     }
+    if (mv_moves())
+        mv_stand(now_);
+    const bool mv = mv_moves() && mv_move_ops(move_fr_, p, now_);
     WarpTally wt = fs.warps;
     fs.tally = mv_.np && log_info_on();
     fs.zeros = fs.tally && warptally_;
@@ -64138,7 +64338,7 @@ void App::draw_move(int64_t at, Presenter& p)
     o.timed = !mv_.np;
     o.spare = mv_.np;
     o.late_warm = mv_.np || (window_open() && mv_.arrive && !mv_.to_home && !move_.reversed());
-    if (o.land && phase_ == Phase::PageEnter && !mv_.np)
+    if (o.land && phase_ == Phase::PageEnter && !mv_.np && !mv)
         move_fr_.flags |= kFrameEnd;
 #if defined(FD_GL) && !defined(FD_ALSA)
     if (shot_land_ && o.land) {
@@ -64152,7 +64352,13 @@ void App::draw_move(int64_t at, Presenter& p)
     fs.ink_held_now = false;
     {
         prof::Scope pc(prof::MoveCompose);
-        shown = show(move_fr_, move_src_, p, wall, h, o);
+        Frame& f = mv ? mv_sheet(move_fr_, now_) : move_fr_;
+        o.plain = &f != &move_fr_ ? &move_fr_ : nullptr;
+        shown = show(f, move_src_, p, wall, h, o);
+    }
+    if (mv) {
+        saver_.drew(now_);
+        mv_held_at_ = shown == fd::Shown::Held ? now_ : -1;
     }
     bool cpu = shown == fd::Shown::Cpu, held = shown == fd::Shown::Held;
     move_held_ = held;
@@ -65242,7 +65448,7 @@ void App::over_copy_drop()
         log_info("funeos: frame copy layer %u op %u dropped: builds %u, refills %u, redraws %u, hits %u\n",
                  (unsigned)s.key.layer, (unsigned)s.key.op, s.builds, s.refills, s.redraws, s.hits);
     };
-    if (over_ == Over::None && !over_land_) {
+    if (over_ == Over::None && !over_land_ && !mv_twin_) {
         bool page = false;
         backend_.scratch().copy_drop(kOvPage, [&](const FrameScratch::CopySlot& s) {
             said(s);
@@ -65879,6 +66085,8 @@ void App::over_stand(int64_t now)
         over_risen_ += d;
     if (row_fades())
         row_fade_.at += d;
+    if (mv_under())
+        saver_.fade_later(d);
     over_start_ += d;
     over_hold_key_ = over_start_;
     if (over_ == Over::PullDown)
@@ -66093,6 +66301,8 @@ int App::snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const
 void App::hud_page(Frame& f, const char* label, uint16_t first)
 {
     f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    if (mv_under())
+        return;
     bool saver = saver_behind() || page_snapped();
     if (Op* o = f.add(OpKind::Quad, first)) {
         o->layer = saver ? first : kOvPage;
@@ -66101,6 +66311,36 @@ void App::hud_page(Frame& f, const char* label, uint16_t first)
         if (!saver)
             words_ops(f);
     }
+}
+
+void App::mv_twin_ops(Frame& f, int a)
+{
+    const uint32_t v = page_quad_ver();
+    if (a >= 256)
+        return;
+    if (Op* o = f.add(OpKind::Quad, kOverPage)) {
+        o->layer = kOvPage;
+        o->version = v;
+        o->src = kScreen;
+        o->a = 256 - a;
+    }
+    words_ops(f, kScreen, 256 - a);
+}
+
+void App::mv_under_ops(Frame& f, Presenter& p, int64_t now)
+{
+    const int from = f.n;
+    f.ground = palette(dark_scheme()).bg;
+    mv_frame_ops(f, p.show_at(now), alpha256(saver_.progress(now)), 0, MvPage::Twin);
+    f.lift(from);
+    f.flags |= kFrameFull;
+    f.label = "over-mv";
+}
+
+void App::over_cap_say(const Frame& f)
+{
+    if (f.over_cap && !std::exchange(over_cap_said_, true))
+        fprintf(stderr, "funeos: over frame over cap: %d ops %d homs (%s)\n", f.n, f.nh, f.label);
 }
 
 void App::kbd_snap(Canvas& c, int64_t now)
@@ -66388,9 +66628,9 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();
     uint16_t sheet = by_id ? kOvLayerId : kOvLayer, card = by_id ? kOvCoverId : kOvCover;
-    bool snapped = page_snapped();
+    bool snapped = page_snapped(), bare = mv_under();
     auto quad = [&](uint16_t id, uint16_t layer, Rect src, Xform xf, int a) {
-        Op* o = f.add(OpKind::Quad, id);
+        Op* o = bare && layer == kOvPage ? nullptr : f.add(OpKind::Quad, id);
         if (o) {
             o->layer = layer == kOvPage && snapped ? kOvSnap : layer;
             o->src = src;
@@ -66423,6 +66663,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         for (int k = 0; k < 4; k++)
             if (Op* o = quad(k ? (uint16_t)(more + k - 1) : id, layer, src, xf, a))
                 o->clip = bands[k].intersect(cut);
+    };
+    auto words = [&](Rect in, int wa) {
+        if (!bare)
+            words_ops(f, in, wa);
     };
     auto lifted = [&] {
         int ldy = lift_page_dy(), y1 = std::min(lift_band_.y1, kPortraitH);
@@ -66490,7 +66734,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                 return;
         } else {
             quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-            words_ops(f);
+            words(kScreen, 256);
             lifted();
         }
         if (fade)
@@ -66534,7 +66778,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             if (!st.empty()) {
                 if (Op* o = quad(kOverBand, kOvPage, kScreen, Xform{}, 256))
                     o->clip = st;
-                np_.strip_op(f, op_ids(OpFamily::Np).first, st, 256);
+                if (!bare)
+                    np_.strip_op(f, op_ids(OpFamily::Np).first, st, 256);
                 if (Op* o = scrim > 0 ? fill(kOverBand, kScreen, under, scrim) : nullptr)
                     o->clip = st;
             }
@@ -66578,7 +66823,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                     part(quad(sheet_op(sn++), kOvPage, kScreen, Xform{}, pa), b1, kPortraitH);
                 }
                 if (f.n + np_.lyric_quads() + 9 <= Frame::kOps)
-                    words_ops(f, m, pa);
+                    words(m, pa);
                 part(fill(sheet_op(sn++), kScreen, under, alpha256(in)), 0, kPortraitH);
             }
         } else if (r.empty() || a >= 256) {
@@ -66642,7 +66887,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                     n++;
                     if (Op* o = quad(pid, kOvPage, kScreen, Xform{}, 256))
                         o->clip = r;
-                    words_ops(f, r);
+                    words(r, 256);
                     if (Op* o = fill(fid, kScreen, folded ? fc : under, folded ? fa : sa))
                         o->clip = r;
                 }
@@ -66679,7 +66924,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
         xf.scale = s;
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-        words_ops(f);
+        words(kScreen, 256);
         row_fade_draw(f, now);
         fill(kOverScrim, kScreen, palette(dark_scheme()).bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
         over_panel_ = layer_bounds_;
@@ -66798,12 +67043,14 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     PanelLook l = pd.look(now);
     f.reset(palette(over_scheme()).bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
     jump_cut_ = false;
-    if (Op* o = f.add(OpKind::Quad, kOverPage)) {
+    const bool bare = mv_under();
+    if (Op* o = bare ? nullptr : f.add(OpKind::Quad, kOverPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
         o->src = kScreen;
     }
-    words_ops(f);
+    if (!bare)
+        words_ops(f);
     int scrim = alpha256(fx_mul(l.alpha, tok::scrim_overlay_alpha));
     if (Op* o = f.add(OpKind::Fill, kOverScrim)) {
         o->src = kScreen;
@@ -66822,9 +67069,14 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     Rect strip = pd.status_box();
     int np = n;
     if (n < 0) {
-        parts[0] = {0, strip.y1, kPortraitW, kPortraitH};
-        parts[1] = {0, 0, strip.x0, strip.y1};
+        const Rect body{0, strip.y1, kPortraitW, kPortraitH}, head{0, 0, strip.x0, strip.y1};
+        parts[0] = body;
+        parts[1] = head;
         np = 2;
+        if (bare && !lit.empty()) {
+            static_assert(kPullParts >= 8, "the panel round a pressed tile is eight parts at most");
+            np = cut_onto(parts, cut_onto(parts, 0, kPullParts, body, lit), kPullParts, head, lit);
+        }
     }
     auto panel = [&](uint16_t id, Rect src) {
         Op* o = f.add(OpKind::Quad, id);
@@ -66839,7 +67091,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     for (int i = 0; i < np; i++)
         if (Op* o = panel(i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel, parts[i]))
             o->xf = xf;
-    Rect hole = n < 0 ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
+    Rect hole = n < 0 && !bare ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
     if (Op* o = hole.empty() ? nullptr : f.add(OpKind::Quad, kOverBandPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
@@ -67081,6 +67333,11 @@ void App::row_fade_draw(Frame& f, int64_t now)
 bool App::over_show(Presenter& p, int64_t now, Rect clip)
 {
     row_fade_grab(p);
+    const bool mv = mv_under();
+    if (mv) {
+        mv_under_ops(over_fr_, p, now);
+        clip = kScreen;
+    }
     over_fr_.damage = clip;
     over_show_ = over_owed_ = false;
     uint32_t nv = nav_band_ver(over_fr_);
@@ -67106,7 +67363,12 @@ bool App::over_show(Presenter& p, int64_t now, Rect clip)
 #endif
     o.snap_only = over_ == Over::Jump && jump_cut_;
     o.late_warm = o.follows = over_card(over_) && over_moving_;
-    fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
+    Frame& f = mv ? mv_sheet(over_fr_, now) : over_fr_;
+    o.plain = &f != &over_fr_ ? &over_fr_ : nullptr;
+    over_cap_say(f);
+    fd::Shown shown = show(f, over_src_, p, now, h, o);
+    if (mv)
+        saver_.drew(now);
     over_shown_ver_ = over_ver_;
     if (pid) {
         const uint16_t ids[] = {kOvPage};
@@ -67221,7 +67483,7 @@ bool App::over_lowers() const
 
 bool App::over_page_ok() const
 {
-    return phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && !album_on(top());
+    return phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && !album_on(top()) && !mv_fade_on();
 }
 
 void App::page_warm_set()
@@ -67235,8 +67497,9 @@ void App::page_warm_set()
         if (over_scr_.buf.pix.empty())
             over_scr_ = LayerBuf(kPortraitW, kPanelRows);
     }
-    bool on = rest || (over_ != Over::None && !style_draws() && !(style_shut_owed_ && style_on()) && !move_.live() &&
-                       page_gen_ != kPageSaver && page_screen() != kPageSaver);
+    bool on = rest || (mv_twin_ && !move_.live()) ||
+              (over_ != Over::None && !style_draws() && !(style_shut_owed_ && style_on()) && !move_.live() &&
+               page_gen_ != kPageSaver && page_screen() != kPageSaver);
     const uint16_t ids[] = {kOvPage};
     backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
     const uint16_t strip[] = {kTailNpStatus};
@@ -68719,6 +68982,7 @@ void App::adjust_ops(int64_t now, Presenter& p)
     if (!adj_hud_.visible(now)) {
         adj_ = Adj::None;
         adj_hud_.drop();
+        mv_twin_ = mv_twin_ || mv_under();
 #ifdef FD_GL
         bool stood = under_drop("the close ended");
         over_ = Over::None;
@@ -68743,12 +69007,20 @@ void App::adjust_ops(int64_t now, Presenter& p)
         bool drawn = toast_.visible(now);
         toast_step(now);
         toast_ops(over_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
-        whole = whole || same_rect(part, kScreen);
+        const bool mv = mv_under();
+        if (mv)
+            mv_under_ops(over_fr_, p, now);
+        whole = whole || mv || same_rect(part, kScreen);
         over_fr_.flags = whole ? over_fr_.flags | kFrameFull : over_fr_.flags & ~kFrameFull;
         over_fr_.damage = whole ? kScreen : part;
         HudHooks h(*this, true);
         ShowOpts o;
-        fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
+        Frame& f = mv ? mv_sheet(over_fr_, now) : over_fr_;
+        o.plain = &f != &over_fr_ ? &over_fr_ : nullptr;
+        over_cap_say(f);
+        fd::Shown shown = show(f, hud_src(true), p, now, h, o);
+        if (mv)
+            saver_.drew(now);
         if (shown != fd::Shown::Held) {
             toast_drawn_ = drawn;
             over_page_ver_ = page_named_;
@@ -69963,7 +70235,8 @@ void App::frame_at(int64_t now, Presenter& p)
         lift_leave(now);
     if (over_ == Over::None)
         row_fade_end();
-    if ((vol_due_ || over_ != Over::None || lock_shown_ || saver_.visible(now) || !backend_.lands()) && np_moving() &&
+    const bool sv_only = saver_.visible(now) && !mv_moves();
+    if ((vol_due_ || over_ != Over::None || lock_shown_ || sv_only || !backend_.lands()) && np_moving() &&
         move_.live() && !storage_ && !np_wait_ && p.show_at(now, false) >= move_.end_at()) {
         move_drop_held();
         move_stop();
@@ -70005,7 +70278,7 @@ void App::frame_at(int64_t now, Presenter& p)
         return;
     if (draw_wake(now, p))
         return;
-    if (saver_.visible(now)) {
+    if (saver_.visible(now) && !mv_moves()) {
         draw_saver(now, p);
         return;
     }
@@ -74832,7 +75105,7 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
         std::swap(*lift_, *page_lift_);
     np_.skip_lines(np_behind() && page_apart(v));
     np_.skip_strip(np_behind() && page_strip_apart(v));
-    render_snapshot(o, t, page_hide_, page_covered_, page_chrome_, false, true);
+    render_snapshot(o, t, page_hide_, page_covered_, page_chrome_, mv_reshown_ || mv_twin_, true);
     np_.skip_lines(false);
     np_.skip_strip(false);
     if (lifted)

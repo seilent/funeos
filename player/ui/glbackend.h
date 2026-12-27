@@ -721,7 +721,11 @@ public:
     static constexpr bool kWarm = true;
     static constexpr bool kArtKeep = false;
 
-    GlBackend() { cpu_.hold_windows(false); }
+    GlBackend()
+    {
+        cpu_.hold_windows(false);
+        cpu_.scratch().plates = false;
+    }
     GlBackend(const GlBackend&) = delete;
     GlBackend& operator=(const GlBackend&) = delete;
     ~GlBackend();
@@ -836,6 +840,7 @@ public:
     void cells_drop() { warm_layers(WarmBy::SaverText, Warm::Rest, nullptr, nullptr, 0); }
     static constexpr bool draws_saver() { return !board::kGlReadOut; }
     static constexpr bool cpu_frames() { return cpu_saver() || !board::kMvGpu || kGlPartLayer; }
+    static constexpr bool draws_over_mv() { return board::kMvGpu; }
     static constexpr bool cpu_saver()
     {
 #ifdef FD_ALSA

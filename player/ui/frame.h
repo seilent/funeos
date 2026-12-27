@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <bitset>
 #include <cstdint>
 #include <memory>
@@ -181,6 +182,7 @@ struct Frame {
         o.xf.y += fx_int(o.xf.rows_y_);
         o.xf.rows_y_ = 0;
     }
+    void lift(int from) { std::rotate(ops, ops + from, ops + n); }
     const Hom* homography(const double* m)
     {
         if (nh >= kHoms) {
@@ -389,6 +391,7 @@ struct GroupCopy {
 
 struct FrameWalks;
 struct HeldGroup;
+struct HeldPlate;
 struct LinearScratch;
 template <class F, class L> struct InkRowsT;
 using FrameInk = InkRowsT<LiveF, LiveL>;
@@ -557,6 +560,11 @@ struct FrameScratch {
     size_t fade_said_at = 0;
     std::bitset<Frame::kOps> owed;
     std::unique_ptr<HeldGroup> held;
+    std::unique_ptr<HeldPlate> plate;
+    bool plates = true, plated = false;
+    int plate_at = 0, veil_at = -1;
+    uint32_t plate_pages = 0, plate_veils = 0;
+    std::vector<uint8_t> veil;
     FramePlane lent[kPlanes], comp_last;
     bool lent_ok[kPlanes] = {}, lent_written[kPlanes] = {}, lent_used[kPlanes] = {}, lent_refused[kPlanes] = {};
     std::vector<Window> windows;
@@ -651,6 +659,9 @@ int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc);
 int frame_warm_paths(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc, bool store);
 bool frame_copy_lacks(const Op& q, uint32_t ground, const FrameSources& src, const FrameScratch& sc);
 void frame_copy_step(const Op& q, uint32_t ground, const FrameSources& src, FrameScratch& sc, int rows);
+bool frame_plate(const Op& o);
+uint32_t frame_plate_version(const FrameScratch& sc, uint32_t version);
+void frame_plate_drop(FrameScratch& sc);
 bool frame_group_keyed(const Op& o);
 Rect frame_group_area(const Frame& f, int i, int end);
 void frame_group_copy(const Frame& f, int i, int end, const FrameSources& src, GroupCopy& out);

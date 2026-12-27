@@ -2557,6 +2557,16 @@ void Saver::hide(int64_t now)
     fade_.run(now, fade_.at(now), 0, ms(tok::motion_saver), Curve::Decel);
 }
 
+void Saver::unhide(int64_t now)
+{
+    if (!mv_on_ || !hiding())
+        return;
+    const int left = fx_round(fx_mul(kOne - fade_.at(now), fx_int(ms(tok::motion_saverFade))));
+    shown_ = full_ = true;
+    hide_at_ = -1;
+    fade_.retarget(now, kOne, left, Curve::Linear);
+}
+
 void Saver::fade_hold(int64_t now)
 {
     if (fade_.done(now) && !shown_ && hide_at_ < 0)
@@ -26038,7 +26048,7 @@ void Saver::mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end
     }
 }
 
-void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const
+void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail, int from0) const
 {
     Scope scope(Fit::Kept, "saver");
     int64_t pos = mv_pos(now);
@@ -26177,14 +26187,14 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int 
         f.ops[f.n++].id += op - from;
     }
     if (lat >= 0 && lift > 0)
-        mv_lift_ops(f, u0 + lat - n0, lift, grey);
+        mv_lift_ops(f, from0, u0 + lat - n0, lift, grey);
     op = (uint16_t)(lop + (op - from));
     mv_ops_peak_ = std::max<int>(mv_ops_peak_, op - op0);
     int left = std::min<int>(end - op, Frame::kOps - f.n - tail);
     mv_ops_least_ = mv_ops_least_ < 0 ? left : std::min(mv_ops_least_, left);
 }
 
-void Saver::mv_lift_ops(Frame& f, int n, int w, int grey) const
+void Saver::mv_lift_ops(Frame& f, int from, int n, int w, int grey) const
 {
     auto up = [&](uint32_t c) {
         uint32_t o = c & 0xFF000000u;
@@ -26192,7 +26202,7 @@ void Saver::mv_lift_ops(Frame& f, int n, int w, int grey) const
             o |= (uint32_t)tone_post((int)(c >> s & 255), w, grey) << s;
         return o;
     };
-    for (int i = 0; i < n && i < f.n; i++) {
+    for (int i = from; i < n && i < f.n; i++) {
         Op& o = f.ops[i];
         if (o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot || o.layer == kMvBlur ||
                                        o.layer == kMvBlur + 1 || o.layer == kMvGrey || o.layer == kMvGreyBlur ||

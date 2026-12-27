@@ -271,6 +271,7 @@ enum class OpFamily : uint8_t {
     MoveWord,
     ListInk,
     MovePane,
+    MoveMv,
     Count
 };
 
@@ -292,7 +293,8 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
                                                        {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
                                                        {362 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61},
-                                                       {423 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1}};
+                                                       {423 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1},
+                                                       {424 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 93}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -302,7 +304,15 @@ inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands,
                                         OpFamily::MovePane, OpFamily::MoveSubs,  OpFamily::Nav,
                                         OpFamily::NpLyr,    OpFamily::MoveWord};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
+inline constexpr OpFamily kMoveMvOps[] = {OpFamily::Move,     OpFamily::MoveBands,  OpFamily::MoveLeaveBands,
+                                          OpFamily::Np,       OpFamily::Overlay,    OpFamily::MoveRows,
+                                          OpFamily::NpParts,  OpFamily::MoveHead,   OpFamily::MoveChrome,
+                                          OpFamily::MoveHome, OpFamily::MovePane,   OpFamily::MoveSubs,
+                                          OpFamily::Nav,      OpFamily::NpLyr,      OpFamily::MoveWord,
+                                          OpFamily::MoveMv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
+inline constexpr OpFamily kOverMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Overlay, OpFamily::Adjust,
+                                          OpFamily::NpLyr};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -320,7 +330,7 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 }
 
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps) && op_ids_apart(kVolMvOps) &&
-                  op_ids_apart(kStyleOps),
+                  op_ids_apart(kMoveMvOps) && op_ids_apart(kOverMvOps) && op_ids_apart(kStyleOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
@@ -2019,6 +2029,9 @@ public:
     void undo_lyrics_hold(int64_t at);
     LyricsForm lyrics_form() const;
     bool mv_session() const { return mv_session_; }
+    bool mv_run() const { return mv_under() || mv_under_was_; }
+    void shot_np_keys(int64_t now) { open_np_keys(now); }
+    void shot_guard(int64_t now) { refuse_usb_dac(now); }
     const Image* mv_held_ground() const { return mv_img_.get(); }
     void shot_lyrics_open(bool other, int64_t now) { lyrics_open(other, now); }
     int64_t code_end(int64_t now) const;
@@ -2691,6 +2704,21 @@ public:
                !kbd_.active() && !boot_logo_shown();
     }
     bool mv_behind() const { return saver_behind() && wake_.t0 < 0 && saver_.mv(); }
+    bool mv_fade_on() const
+    {
+        return kMvOver && saver_.mv() && saver_.visible(now_) && (!saver_.shown() || mv_reshown_) && wake_.t0 < 0;
+    }
+    bool mv_under() const
+    {
+        return (over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard ||
+                over_ == Over::Adjust || over_ == Over::PullDown) &&
+               mv_fade_on() && !po_ && !storage_ && !boot_logo_shown();
+    }
+    bool mv_moves() const
+    {
+        return mv_fade_on() && over_ == Over::None && move_.live() && !po_ && !storage_ && !lock_shown_ &&
+               !boot_logo_shown();
+    }
     uint32_t np_src_slices() const { return np_src_slices_; }
     Surface np_source_layer() { return content_.surface(); }
     void shot_saver_frame(Canvas& c, int64_t now) { saver_frame(c, now, kScreen); }
@@ -2734,11 +2762,14 @@ public:
                               kSaverOpPart = kSaverOpGround + 4, kSaverOpBand = kSaverOpPart + NowPlaying::kParts,
                               kSaverOpPage = kSaverOpBand + NowPlaying::kWakeBands, kSaverOpLayer = kSaverOpPage + 1,
                               kSaverOpToast = kSaverOpLayer + 1, kSaverOpNpGround = kSaverOpToast + 3,
-                              kSaverOpNp = op_ids(OpFamily::NpParts).first;
-    static_assert(kSaverOpNpGround + 4 <= op_ids(OpFamily::Np).end() && op_ids(OpFamily::NpParts).count >= Frame::kOps,
+                              kSaverOpPlate = kSaverOpNpGround + 4, kSaverOpNp = op_ids(OpFamily::NpParts).first;
+    static_assert(kSaverOpPlate < op_ids(OpFamily::Np).end() && op_ids(OpFamily::NpParts).count >= Frame::kOps,
                   "the saver ops and the toast ops fit the np op block, the parts of now playing their own");
     static constexpr uint16_t kMvOp = op_ids(OpFamily::Mv).first, kMvOpEnd = op_ids(OpFamily::Mv).end();
     static_assert(kMvOpEnd - kMvOp >= 2, "the mv ops start with a ground and a second pose");
+    static constexpr uint16_t kMoveMvPlate = op_ids(OpFamily::MoveMv).first, kMoveMvOp = kMoveMvPlate + 1,
+                              kMoveMvOpEnd = op_ids(OpFamily::MoveMv).end();
+    static_assert(kMoveMvOpEnd - kMoveMvOp == kMvOpEnd - kMvOp, "the mv over a move has the ids it has alone");
     bool lock_shown() const { return lock_shown_; }
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
@@ -4156,7 +4187,15 @@ private:
     MvStyle mv_style_want();
     void mv_tick(int64_t now);
     void draw_mv(int64_t now, Presenter& p);
-    void mv_frame_ops(Frame& f, int64_t at, int a, int tail);
+    enum class MvPage : uint8_t { Flat, Twin, Under };
+    void mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as = MvPage::Flat);
+    bool mv_move_ops(Frame& f, Presenter& p, int64_t now);
+    void mv_stand(int64_t now);
+    void mv_twin_ops(Frame& f, int a);
+    void mv_under_ops(Frame& f, Presenter& p, int64_t now);
+    void mv_under_tick(int64_t now);
+    void mv_twin_form();
+    void over_cap_say(const Frame& f);
     bool np_open_armed() const;
     bool np_return_armed() const;
     bool np_plays() const;
@@ -4276,6 +4315,7 @@ private:
     };
     static constexpr bool kSaverGpu = Backend::draws_saver();
     static constexpr bool kMvGpu = board::kMvGpu;
+    static constexpr bool kMvMenuFade = false, kMvOver = kMvMenuFade && Backend::draws_over_mv();
     static_assert(!kMvGpu || kSaverGpu, "static mv's text is drawn from the saver's text buffers");
     static_assert(!board::kMvMixRows || !board::kMvSmooth, "a mix in the cover's rows is drawn with no smoothing");
     struct SaverHooks : FrameHooks {
@@ -4289,12 +4329,12 @@ private:
         void posted(uint32_t seq) override { a.strips_posted(seq); }
     };
     static constexpr uint16_t kSvNp = 192, kSvRing = 193, kSvGround = 194, kSvFrame = 195, kSvSaver = 196,
-                              kSvPage = 197, kSvBackdrop = 198, kSvTile = 208, kSvTiles = 64;
+                              kSvPage = 197, kSvBackdrop = 198, kSvPlate = kSaverText + kSaverTexts, kSvTile = 208,
+                              kSvTiles = 64;
     static_assert(layer_in(LayerBlock::Saver, kSvNp) && layer_in(LayerBlock::Saver, kSvBackdrop) &&
                       layer_in(LayerBlock::Saver, kSvTile) && layer_in(LayerBlock::Saver, kSvTile + kSvTiles - 1),
                   "the saver layer ids sit in the Saver block");
-    static_assert(layer_in(LayerBlock::Saver, kSaverText) && kSaverText > kSvBackdrop &&
-                      kSaverText + kSaverTexts <= kSvTile,
+    static_assert(layer_in(LayerBlock::Saver, kSaverText) && kSaverText > kSvBackdrop && kSvPlate < kSvTile,
                   "the layers of the saver's text sit in the Saver block between its named layers and its tiles");
     static_assert(Saver::kMvGround == layer_ids(LayerBlock::Mv).first && layer_in(LayerBlock::Mv, Saver::kMvEnd - 1) &&
                       !layer_in(LayerBlock::Mv, Saver::kMvEnd),
@@ -4550,8 +4590,8 @@ private:
     bool np_moving() const { return phase_ == Phase::NpEnter || phase_ == Phase::NpExit; }
     bool np_behind() const
     {
-        return phase_ == Phase::Np && !po_ && !storage_ && !saver_.shown() && !lock_shown_ && !kbd_.active() &&
-               !boot_logo_shown();
+        return phase_ == Phase::Np && !po_ && !storage_ && (!saver_.shown() || mv_reshown_ || mv_twin_) &&
+               !lock_shown_ && !kbd_.active() && !boot_logo_shown();
     }
     bool vol_ready() const
     {
@@ -4788,8 +4828,8 @@ private:
     bool eq_under(const EqPane& q, uint32_t gens, Rect& site, HeldRows& rows) const;
     bool page_home_due() const
     {
-        return over_ != Over::None && stack_.empty() && stale_seq_ != page_stale_ && page_gen_ >= 8 &&
-               page_gen_ == page_screen();
+        return (over_ != Over::None || mv_twin_page_) && stack_.empty() && stale_seq_ != page_stale_ &&
+               page_gen_ >= 8 && page_gen_ == page_screen();
     }
     bool page_handover() const { return over_ != Over::None && page_late_ && page_version() == page_ver_; }
     bool lyrics_read() const;
@@ -4799,6 +4839,9 @@ private:
     LyricsStyle lyrics_style() const;
     bool lyrics_on() const;
     bool mv_up() const;
+    bool mv_up_after() const;
+    bool mv_returns() const { return !saver_.shown() && lyrics_form() == LyricsForm::Mv && mv_up_after(); }
+    void mv_reshow(int64_t now);
     bool mv_ahead() const;
     void mv_follow(int64_t now);
     void mv_yield(int64_t now);
@@ -5828,6 +5871,12 @@ private:
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
+        void sends(int64_t& budget);
+        void posted(uint32_t seq) override
+        {
+            if (kMvOver && a.mv_moves())
+                a.strips_posted(seq);
+        }
         int64_t tick_cap() const override;
         int due(uint16_t* ids, int cap) const override;
         bool fills() const override;
@@ -5846,7 +5895,17 @@ private:
             return by == WarmBy::OvPage && a.over_ == Over::Keyboard && (a.over_moving_ || !a.keys_whole()) &&
                    !a.over_closing_ && a.page_whole(a.page_named_);
         }
-        void after(Presenter&, int64_t& budget) override { a.over_put(budget, *this); }
+        void after(Presenter&, int64_t& budget) override
+        {
+            a.over_put(budget, *this);
+            if (kMvOver)
+                a.strips_put(budget);
+        }
+        void posted(uint32_t seq) override
+        {
+            if (kMvOver)
+                a.strips_posted(seq);
+        }
     };
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
@@ -7197,6 +7256,9 @@ private:
     bool vol_cap_said_ = false, style_cap_said_ = false;
     bool vol_mv_open_ = false;
     uint32_t vol_mv_drops_ = 0;
+    bool mv_reshown_ = false, mv_twin_ = false, mv_twin_page_ = false, mv_under_was_ = false, over_cap_said_ = false;
+    int64_t mv_held_at_ = -1, mv_stood_ = 0;
+    uint32_t over_mv_drops_ = 0, over_mv_first_ = 0, over_mv_age_ = 0, mv_plate_ver_ = 0;
     uint32_t starts_seen_ = 0, start_key_ = kNone;
     bool start_cut_ = false;
     int saver_mode_seen_ = -1;

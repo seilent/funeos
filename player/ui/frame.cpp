@@ -12,6 +12,7 @@
 #include "../gfx/backdrop.h"
 #include "../gfx/compose.h"
 #include "../gfx/kernels.h"
+#include "../gfx/pairs.h"
 #include "tokens.h"
 
 namespace fd {
@@ -325,6 +326,16 @@ struct HeldGroup {
     Rect comp_owed;
     bool comp_valid = false;
     uint32_t frames = 0;
+};
+
+struct HeldPlate {
+    Frame f;
+    GroupTuple tuples[Frame::kOps];
+    std::vector<Pix> px[2];
+    FrameScratch sc;
+    uint32_t next = 0, shown = 0;
+    int front = -1;
+    bool half = false, ok = true, back_ok = true;
 };
 
 FrameScratch::FrameScratch() = default;
@@ -2298,6 +2309,10 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         pl.page = true;
     }
 #endif
+    if (sc.plated && sc.plate_at == first) {
+        pl.ground = pl.ground && o0.a < 256;
+        pl.page = true;
+    }
     if (pl.m0 < 0 && o0.kind == OpKind::Quad && src.layer(o0.layer, l0)) {
         Rect r;
         fused = first + 1 < f.n && scrim_fits(f, o0, l0, f.ops[first + 1], t, o0.clip.intersect(kScreen),
@@ -3166,6 +3181,215 @@ void held_check(const Frame& f, int i, int end, Surface ls, const FrameSources& 
     }
 }
 
+GroupTuple tuple_of(const Op& o, const FrameSources& src);
+
+bool plate_same(const HeldPlate& h, const FrameSources& src)
+{
+    for (int k = 0; k < h.f.n; k++)
+        if (h.f.ops[k].kind == OpKind::Quad && !(h.tuples[k] == tuple_of(h.f.ops[k], src)))
+            return false;
+    return true;
+}
+
+void plate_take(HeldPlate& h, const Frame& f, int at, int end, const FrameSources& src)
+{
+    h.f = f;
+    h.f.ground = f.ops[at].rgb;
+    std::copy(h.f.ops + at + 1, h.f.ops + end, h.f.ops);
+    h.f.n = end - at - 1;
+    h.f.flags = 0;
+    h.f.over_cap = false;
+    for (int k = 0; k < h.f.n; k++) {
+        Op& o = h.f.ops[k];
+        o.gain = 256;
+        o.lift = 0;
+        h.tuples[k] = tuple_of(o, src);
+    }
+    h.next = f.ops[at].version;
+    h.back_ok = true;
+}
+
+void plate_rows(HeldPlate& h, int p, int y0, int y1, const FrameSources& src)
+{
+    prof::Scope ps(prof::FramePlate);
+    h.px[p].resize((size_t)kPortraitW * kPortraitH);
+    Canvas c(surface_of(h.px[p].data(), kPortraitW, kPortraitH));
+    c.set_clip(Rect{0, y0, kPortraitW, y1});
+    h.back_ok = frame_draw(h.f, c, src, h.sc) && h.back_ok;
+}
+
+void plate_turn(HeldPlate& h, int p)
+{
+    h.front = p;
+    h.shown = h.next;
+    h.ok = h.back_ok;
+    h.half = false;
+}
+
+void plate_caches(FrameScratch& sc)
+{
+    std::swap(sc.mv_rows, sc.plate->sc.mv_rows);
+    std::swap(sc.mv_off, sc.plate->sc.mv_off);
+}
+
+bool plate_step(const Frame& f, const FrameSources& src, FrameScratch& sc)
+{
+    int at = sc.plates ? 0 : f.n;
+    while (at < f.n && !frame_plate(f.ops[at]))
+        at++;
+    const int end = at < f.n ? frame_group_end(f, at, f.n) : 0;
+    if (end < at + 2 || end >= f.n || f.ops[at + 1].kind != OpKind::Quad) {
+        frame_plate_drop(sc);
+        return false;
+    }
+    if (!sc.plate) {
+        sc.plate = std::make_unique<HeldPlate>();
+        sc.plate->sc.plates = false;
+        plate_caches(sc);
+    }
+    HeldPlate& h = *sc.plate;
+    h.sc.mv_keep = sc.mv_keep;
+    sc.plate_at = at;
+    if (h.next == f.ops[at].version)
+        return true;
+    if (h.front < 0) {
+        plate_take(h, f, at, end, src);
+        plate_rows(h, 0, 0, kPortraitH, src);
+        plate_turn(h, 0);
+        return true;
+    }
+    const int back = h.front ^ 1;
+    if (h.half && plate_same(h, src)) {
+        plate_rows(h, back, kPortraitH / 2, kPortraitH, src);
+        plate_turn(h, back);
+        return true;
+    }
+    plate_take(h, f, at, end, src);
+    plate_rows(h, back, 0, kPortraitH / 2, src);
+    h.half = true;
+    return true;
+}
+
+template <class P> void plate_mix(P* d, const P* s, int n, int a, const Tone* tone)
+{
+    if constexpr (std::is_same_v<P, uint32_t>)
+        if (!tone) {
+            kern::mix_span(d, s, a, n);
+            return;
+        }
+    for (int x = 0; x < n; x++)
+        d[x] = LiveF::blend(d[x], tone ? (*tone)(s[x]) : s[x], a);
+}
+
+const Pix* plate_page(const Op& q, const FrameSources& src, FrameScratch& sc)
+{
+    LayerRef l;
+    PaintedExt e;
+    if (!sc.windows_on || q.kind != OpKind::Quad || q.over_of || q.a <= 0 || q.a >= 256 || q.blend != Blend::Over ||
+        q.sample != Sample::Nearest || toned(q) || !q.xf.plain() || q.xf.swivel || !q.xf.still() ||
+        !covers(q.src.intersect(q.clip), kScreen) || src.layer(q.layer, l) ||
+        !src.extent_at(q.layer, q.version, e) || e.secret || !e.opaque || !same_rect(e.r, kScreen))
+        return nullptr;
+#ifdef FD_RESCUE
+    return nullptr;
+#else
+    const FrameScratch::Window* w = pan_window(q, e, src, sc);
+    if (!w || !w->opaque || w->y0 || w->n != kPortraitH || w->p0 < w->p1 || w->o0 < w->o1)
+        return nullptr;
+    return window_px(sc, const_cast<FrameScratch::Window&>(*w));
+#endif
+}
+
+int plate_veil(const Frame& f, int i, int i1, Rect clip, FrameScratch& sc, const Plan* pl)
+{
+    int at = i + 1;
+    sc.veil.assign(kPortraitH, 1);
+    for (; at < i1; at++) {
+        const Op& o = f.ops[at];
+        if (o.over_of)
+            continue;
+        if (o.kind == OpKind::Fill && !o.layer && o.a > 0 && o.a < 256 && covers(o.src.intersect(o.clip), clip))
+            break;
+        if (o.kind != OpKind::Quad && o.kind != OpKind::Fill && o.kind != OpKind::Strip)
+            return -1;
+        const Rect r = op_bounds(o).grow(1).intersect(kScreen);
+        for (int y = r.y0; y < r.y1; y++)
+            sc.veil[(size_t)y] = 0;
+    }
+    if (at >= i1)
+        return -1;
+    if (pl) {
+        for (int k : {pl->l0, pl->b0, pl->k0, pl->m0, pl->q0, pl->v0})
+            if (k > i && k <= at)
+                return -1;
+        for (int k = 0; k < pl->nw; k++)
+            if (pl->w[k] > i && pl->w[k] <= at)
+                return -1;
+    }
+    return at;
+}
+
+void plate_put(const Op& o, Tgt& t, Rect clip, FrameScratch& sc, const Plan* pl, const Pix* page = nullptr, int pa = 0,
+               const Op* veil = nullptr)
+{
+    prof::Scope ps(prof::FrameTone);
+    const HeldPlate& h = *sc.plate;
+    const Pix* px = h.px[h.front].data();
+    const Rect r = clip.intersect(t.clip).intersect(t.s.rect()).intersect(kScreen);
+    const Tone* tone = tone_of(o, sc);
+    const uint8_t* skip = pl && pl->cover ? sc.row_cover.data() : nullptr;
+    const int n = r.x1 - r.x0;
+    std::conditional_t<std::is_same_v<LiveF, R565>, Blend565, Blend888> dim(veil ? LiveF::pack(veil->rgb) : Pix{},
+                                                                            veil ? veil->a : 0);
+    Pix row[kPortraitW];
+    for (int y = r.y0; y < r.y1; y++) {
+        if (skip && skip[y])
+            continue;
+        const Pix* s = px + (size_t)y * kPortraitW + r.x0;
+        Pix* d = t.s.px + t.s.index(r.x0, y);
+        if (page) {
+            const Pix* g = page + (size_t)y * kPortraitW + r.x0;
+            const bool dims = veil && sc.veil[(size_t)y];
+            Pix* m = dims ? row : d;
+            if (tone)
+                for (int x = 0; x < n; x++)
+                    m[x] = LiveF::blend((*tone)(s[x]), g[x], pa);
+            else
+                for (int x = 0; x < n; x++)
+                    m[x] = LiveF::blend(s[x], g[x], pa);
+            if (dims)
+                dim.span(d, row, n);
+            continue;
+        }
+        if (o.a < 256) {
+            plate_mix(d, s, n, o.a, tone);
+            continue;
+        }
+        if (!tone) {
+            kern::copy_lines(d, s, n);
+            continue;
+        }
+        for (int x = 0; x < n; x++)
+            d[x] = (*tone)(s[x]);
+    }
+}
+
+void veil_rest(const Op& o, Tgt& t, Rect clip, const FrameScratch& sc)
+{
+    const Rect r = clip.intersect(kScreen);
+    for (int y = r.y0; y < r.y1;) {
+        int e = y;
+        while (e < r.y1 && !sc.veil[(size_t)e])
+            e++;
+        if (e > y) {
+            Canvas c(t.s, t.m);
+            c.set_clip(Rect{r.x0, y, r.x1, e}.intersect(t.clip));
+            c.blend(o.src.intersect(o.clip), o.rgb, o.a);
+        }
+        y = e + 1;
+    }
+}
+
 int held_page(const Frame& f, int i, int end, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
               const Plan* pl, size_t used)
 {
@@ -3516,6 +3740,23 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             i = frame_group_end(f, i, i1);
         if (o.kind == OpKind::End || o.over_of || (kLaid && o.kind == OpKind::Strip && op_laid(f, i + 1)))
             continue;
+        if (sc.plated && i == sc.plate_at) {
+            const int end = frame_group_end(f, i, i1);
+            const Op* q = o.a >= 256 && i == first && !t.m && end + 1 < i1 ? &f.ops[end + 1] : nullptr;
+            const Pix* page = q ? plate_page(*q, src, sc) : nullptr;
+            sc.veil_at = page ? plate_veil(f, end + 1, i1, clip.intersect(kScreen), sc, pl) : -1;
+            const Op* veil = sc.veil_at >= 0 ? &f.ops[sc.veil_at] : nullptr;
+            plate_put(o, t, clip, sc, i == first ? pl : nullptr, page, page ? q->a : 0, veil);
+            sc.plate_pages += page != nullptr;
+            sc.plate_veils += sc.veil_at >= 0;
+            ok = ok && sc.plate->ok;
+            i = page ? end + 1 : end;
+            continue;
+        }
+        if (sc.plated && i == sc.veil_at) {
+            veil_rest(o, t, clip, sc);
+            continue;
+        }
         if (pl && i == pl->pan.menu
 #ifdef FD_RESCUE
             && cut_path(o)
@@ -4247,7 +4488,9 @@ size_t FrameScratch::bytes() const
     n += twin.px.size() * sizeof(Pix) + twin.m.size();
     n += quad.px.size() * sizeof(Pix) + quad.m.size();
     n += kept_bytes() + window_bytes();
-    n += held ? sizeof(HeldGroup) : 0;
+    n += (held ? sizeof(HeldGroup) : 0) + veil.capacity();
+    if (plate)
+        n += sizeof(HeldPlate) + (plate->px[0].capacity() + plate->px[1].capacity()) * sizeof(Pix) + plate->sc.bytes();
     if (mip)
         n += mip->cols.capacity() * sizeof(MipCol) + mip->runs.capacity() * sizeof(MipRun) +
              mip->idx.capacity() * sizeof(int) + mip->step.capacity() * sizeof(MipStep) +
@@ -4310,6 +4553,7 @@ void FrameScratch::release()
     std::vector<Window>().swap(windows);
     spare_windows(0, 0);
     held.reset();
+    plate.reset();
     for (KeptRows& k : rows)
         k = {};
     for (KeptTurn& k : turns)
@@ -4344,6 +4588,7 @@ void FrameScratch::release()
         strip_cols->clear();
     std::vector<std::pair<const void*, int>>().swap(stale);
     std::vector<uint8_t>().swap(row_cover);
+    std::vector<uint8_t>().swap(veil);
     std::vector<uint8_t>().swap(row_fuse);
     std::vector<uint8_t>().swap(row_under);
     std::vector<uint8_t>().swap(row_fill);
@@ -5200,6 +5445,8 @@ void FrameScratch::drop_mv()
     mv_off.reset();
     if (mv_rows)
         mv_rows->drop();
+    if (plate)
+        plate->sc.drop_mv();
 }
 
 bool FrameScratch::lend(FramePlane level, FramePlane composite, FramePlane menu)
@@ -5820,6 +6067,8 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
 {
     bool ink_on = sc.ink_on;
     sc.ink_on = false;
+    sc.plated = plate_step(f, src, sc);
+    sc.veil_at = -1;
     sc.frames++;
     sc.owed.reset();
     lend_check(f, src, sc);
@@ -5860,8 +6109,9 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
         sc.inked.ok = false;
     if (!sc.scrim_used)
         sc.drop_scrim();
-    if (!sc.mv_used)
+    if (!sc.mv_used && !sc.plated)
         sc.drop_mv();
+    sc.plated = false;
     return ok;
 }
 
@@ -6046,6 +6296,23 @@ template <class Tuple> uint64_t hash_range(const Frame& f, int i, int end, Rect 
 #ifndef FD_ALSA
 bool frame_group_hash_force = false;
 #endif
+
+bool frame_plate(const Op& o)
+{
+    return o.kind == OpKind::Group && o.layer && o.version && !o.frozen && o.xf.plain() && o.a > 0;
+}
+
+uint32_t frame_plate_version(const FrameScratch& sc, uint32_t version)
+{
+    return sc.plate ? sc.plate->shown : version;
+}
+
+void frame_plate_drop(FrameScratch& sc)
+{
+    if (sc.plate)
+        plate_caches(sc);
+    sc.plate.reset();
+}
 
 bool frame_group_keyed(const Op& o) { return o.kind == OpKind::Group && o.frozen && o.layer; }
 

@@ -12,9 +12,18 @@ inline const char* stats_word(App& app, int64_t now)
     if (app.overlay() == Over::Volume)
         return app.mv_behind() ? "vol-mv" : app.saver_behind() ? "vol-saver" : "vol";
     if (app.overlay() == Over::PullDown)
-        return "pd";
+        return app.mv_under() ? "pd-mv" : "pd";
     if (app.overlay() != Over::None) {
         bool m = app.overlay_moving();
+        if (app.mv_under()) {
+            if (app.overlay() == Over::Sheet)
+                return m ? "t12-mv" : "t12-mv-settled";
+            if (app.overlay() == Over::Dialog)
+                return m ? "t13-mv" : "t13-mv-settled";
+            if (app.overlay() == Over::Keyboard)
+                return m ? "kb-mv" : "kb-mv-settled";
+            return m ? "t14-mv" : "t14-mv-settled";
+        }
         if (app.overlay() == Over::Sheet)
             return m ? "t12" : "t12-settled";
         if (app.overlay() == Over::Dialog)
@@ -26,6 +35,8 @@ inline const char* stats_word(App& app, int64_t now)
     const Saver& sv = app.saver();
     if (app.wake_live())
         return "saver-wake";
+    if (app.mv_moves())
+        return "move-mv";
     if (sv.visible(now) && !sv.shown())
         return "saver-fade";
     if (sv.visible(now)) {

@@ -171,6 +171,7 @@ public:
     size_t lead_bytes() const;
     void say_warm(bool scene);
     void hide(int64_t now);
+    void unhide(int64_t now);
     bool lit(int64_t now) const;
     int64_t hide_at() const { return hide_at_; }
     void land();
@@ -278,7 +279,7 @@ public:
                               kMvHalf = kMvGreyBlur + 2, kMvHalves = 2, kMvWide = kMvHalf + kMvHalves,
                               kMvEnd = kMvWide + kMvSlots;
     static_assert(kMvEnd == kMvGround + 42, "the mv layer ids end at 423");
-    static constexpr int kMvTail = 3, kMvMore = 12;
+    static constexpr int kMvTail = 3, kMvMore = 12, kMvGroundMost = 12;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23;
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
@@ -519,8 +520,8 @@ public:
     void mv_mix_step(int64_t now, int a = 256);
     uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a = 256) const;
     uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
-    void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail) const;
-    void mv_lift_ops(Frame& f, int n, int w, int grey) const;
+    void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail, int from = 0) const;
+    void mv_lift_ops(Frame& f, int from, int n, int w, int grey) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
     void mv_probe(int64_t now, int tail);
     bool mv_owes(int64_t now) const;
@@ -557,6 +558,11 @@ public:
     uint32_t ground_was() const { return waits_ && was_ ? was_gen_ : 0; }
     void ground_in(int64_t now, bool rise = false);
     void fade_hold(int64_t now);
+    void fade_later(int64_t d)
+    {
+        fade_.start += d;
+        hide_at_ += hide_at_ >= 0 ? d : 0;
+    }
     int ground_slot(uint32_t gen) const { return slots_[1] == gen; }
     const Image* slot_image(int slot, uint32_t& gen) const;
 #ifndef FD_ALSA

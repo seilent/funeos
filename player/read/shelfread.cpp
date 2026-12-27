@@ -15,6 +15,7 @@ namespace {
 
 constexpr int kShelfPollMs = 25;
 constexpr int64_t kShelfQuitMs = 1000;
+constexpr int64_t kShelfKeepMs = 2000;
 constexpr uint64_t kBookArtSalt = 0x65707562636f7665ull;
 
 uint64_t book_art_id(const ReadBook& b)
@@ -161,6 +162,22 @@ ShelfGot ShelfReader::run(const std::string& path, const ReadBook& book, bool co
             return;
         }
         owner_.end();
+        if (rec.px && keep) {
+            ArtSource s;
+            s.id = book_art_id(book);
+            s.path = path;
+            s.mtime = book.mtime;
+            s.size = (int64_t)book.size;
+            int64_t by = clock_ms(CLOCK_MONOTONIC) + kShelfKeepMs;
+            while (!keep(s, rec.px)) {
+                bool end = stop() != ShelfStop::Go;
+                if (end || clock_ms(CLOCK_MONOTONIC) >= by) {
+                    got = end ? ShelfGot::Stopped : ShelfGot::Room;
+                    return;
+                }
+                ::poll(nullptr, 0, kShelfPollMs);
+            }
+        }
         fill(row, rec, book);
         if (rec.cover > ShelfCover::Ok)
             no_cover(path, cover_word(rec.cover));

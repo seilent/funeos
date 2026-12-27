@@ -210,13 +210,36 @@ uint64_t TileCache::art_key(uint32_t album)
     return key;
 }
 
+void TileCache::set_shelf(std::shared_ptr<const ShelfList> s)
+{
+    shelf_ = std::move(s);
+    for (auto it = sources_.begin(); it != sources_.end();)
+        it = shelf_album(it->first) ? sources_.erase(it) : std::next(it);
+    asks_.erase(std::remove_if(asks_.begin(), asks_.end(), [](const auto& a) { return shelf_album(a.album); }),
+                asks_.end());
+    for (auto it = kept_out_.begin(); it != kept_out_.end();) {
+        auto e = map_.find(*it);
+        if (e != map_.end() && !e->second.ok)
+            drop(e);
+        it = kept_out_.erase(it);
+    }
+    rev_++;
+}
+
 const ArtSource* TileCache::source(uint32_t album)
 {
     auto it = sources_.find(album);
     if (it != sources_.end())
         return it->second.kind != ArtKind::None ? &it->second : nullptr;
     ArtSource s;
-    if (snap_ && album < snap_->albums()) {
+    if (const ShelfBook* b = shelf_ ? shelf_->of(album) : nullptr; b && b->art) {
+        s.id = b->art;
+        s.path = b->path;
+        s.kind = ArtKind::Jpeg;
+        s.mtime = b->mtime;
+        s.size = b->size;
+        s.kept = true;
+    } else if (snap_ && album < snap_->albums()) {
         const LibAlbum& a = snap_->album(album);
         PathRec pr;
         if (a.art_track != kNone && a.art_kind && snap_->path(a.art_track, pr)) {
@@ -1054,6 +1077,10 @@ bool TileCache::pump()
             auto st = panes_.find(p.pane);
             if (st != panes_.end())
                 st->second.stale++;
+        }
+        if (p.src.kept && !r.ok) {
+            kept_lost_.push_back(r.id);
+            kept_out_.push_back(k);
         }
         const void* asker = p.pane;
         pending_.erase(i);

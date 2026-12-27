@@ -19,7 +19,7 @@ struct ArtSource {
     ArtKind kind = ArtKind::None;
     int64_t mtime = 0, size = 0;
     uint32_t want = ~0u;
-    bool thumbs = true;
+    bool thumbs = true, kept = false;
     std::string key;
     uint64_t cid = 0, photo = 0;
 };

@@ -31189,6 +31189,7 @@ void App::shelf_tick(int64_t now)
             return;
         shelf_ = std::exchange(pending_shelf_, nullptr);
         log_info("funeos: shelf taken, %zu epub files\n", shelf_->books.size());
+        tiles_.set_shelf(shelf_);
         books_hub_.set_shelf(shelf_, now);
         bool held = album_.epub();
         album_.set_shelf(shelf_, now);

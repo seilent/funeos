@@ -2,6 +2,7 @@
 #include <functional>
 #include <string>
 
+#include "../lib/artid.h"
 #include "../lib/shelf.h"
 #include "owner.h"
 
@@ -11,6 +12,7 @@ class ShelfReader : public ShelfParser {
 public:
     ShelfReader(ReadBase& base, std::string run_dir);
 
+    std::function<bool(const ArtSource&, const uint32_t*)> keep;
     const char* rules() const override;
     ShelfGot read(const std::string& path, ShelfRow& row, const std::function<ShelfStop()>& stop) override;
 

@@ -763,9 +763,11 @@ void Library::shelf_publish(uint32_t gen)
             std::lock_guard<std::mutex> l(mu_);
             if (gen != card_gen_)
                 return;
-            shelf_list_ = std::move(list);
+            shelf_list_ = list;
             shelf_gen_ = gen;
         }
+        if (on_shelf)
+            on_shelf(std::move(list));
         signal_fd(efd_);
     }
 }
@@ -780,8 +782,34 @@ ShelfRow* Library::shelf_next(bool area)
     return nullptr;
 }
 
+void Library::shelf_again(const std::vector<uint64_t>& arts)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        shelf_lost_.insert(shelf_lost_.end(), arts.begin(), arts.end());
+    }
+    cv_.notify_all();
+}
+
+void Library::shelf_lost()
+{
+    std::vector<uint64_t> lost;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        lost.swap(shelf_lost_);
+    }
+    for (Shelf& b : shelf_)
+        for (ShelfRow& r : b.rows)
+            if (r.art && !r.again && std::find(lost.begin(), lost.end(), r.art) != lost.end()) {
+                r.state = ShelfState::New;
+                r.ran = false;
+                r.again = true;
+            }
+}
+
 void Library::shelf_read(bool area, uint32_t gen)
 {
+    shelf_lost();
     Shelf& b = shelf_[area];
     ShelfRow* row = shelf_next(area);
     if (!row)
@@ -1348,7 +1376,8 @@ void Library::run()
                        (want_ && !held_ && scan_ok_) || area_want_ || join_due_.load();
             };
             auto shelf = [this] {
-                return !held_ && o_.books && ((shelf_[0].due && scan_ok_) || shelf_[1].due);
+                return !held_ && o_.books &&
+                       ((shelf_[0].due && scan_ok_) || shelf_[1].due || !shelf_lost_.empty());
             };
             bool book = false;
             while (!wanted() && !book) {

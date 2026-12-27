@@ -1828,6 +1828,7 @@ public:
     void set_reader(BookReader* r) { read_.set_source(r); }
     void read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now);
     void set_shelf(std::shared_ptr<const ShelfList> s) { pending_shelf_ = std::move(s); }
+    std::vector<uint64_t> take_lost_covers() { return tiles_.take_lost(); }
     void read_news(int64_t now);
     bool read_settled();
 #if FD_DEVCTL

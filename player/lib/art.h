@@ -40,6 +40,7 @@ class ChgLog;
 class Persist;
 class Snapshot;
 struct PathRec;
+struct ShelfList;
 
 constexpr int kArtMaxWidth = 8192;
 constexpr uint64_t kCardPutMargin = 1 << 20;
@@ -617,6 +618,8 @@ public:
     void push(PushJob j);
     void prune(ArtistKeys k);
     void area_lib(std::shared_ptr<const Snapshot> s);
+    void set_shelf(std::shared_ptr<const ShelfList> s);
+    bool keep(ArtSource s, const uint32_t* px);
     bool take_push(PushDone& out);
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
@@ -898,7 +901,7 @@ private:
         uint32_t track = 0;
         int bucket = 0;
         std::vector<int> px;
-        std::vector<uint64_t> live;
+        std::vector<uint64_t> live, books;
         std::vector<AreaThumb> files, drop;
         std::shared_ptr<const Snapshot> lib;
         int64_t from = 0;
@@ -1191,6 +1194,8 @@ private:
     const std::string area_dir_ = *board::kUserArea ? std::string(board::kUserArea) + "/" + kCardDir : std::string();
     const std::string area_thumbs_ = area_dir_ + "/thumbs";
     std::shared_ptr<const Snapshot> area_lib_in_;
+    std::shared_ptr<const ShelfList> shelf_;
+    bool kept_size(const ArtSource& s, const Job& j, bool show, bool ahead);
     AreaSweep area_sweep_;
     uint64_t area_bytes_ = 0;
     bool area_over_ = *board::kUserArea != 0;

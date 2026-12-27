@@ -195,6 +195,8 @@ public:
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     std::shared_ptr<const ShelfList> take_shelf();
+    std::function<void(std::shared_ptr<const ShelfList>)> on_shelf;
+    void shelf_again(const std::vector<uint64_t>& arts);
     bool take_done(ArtistKeys& out);
     std::shared_ptr<const Snapshot> take_area();
     bool take_area_news(AreaNews& out);
@@ -302,6 +304,8 @@ private:
     Shelf shelf_[2];
     std::shared_ptr<const ShelfList> shelf_list_;
     int64_t shelf_at_ = 0, shelf_gap_ = 0;
+    std::vector<uint64_t> shelf_lost_;
+    void shelf_lost();
     bool shelving_ = false, shelf_off_ = false;
     CardStore store_;
     std::string dir_;

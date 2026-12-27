@@ -14,6 +14,7 @@
 #include "../gfx/canvas.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
+#include "../lib/shelf.h"
 #include "svcmodel.h"
 
 namespace fd {
@@ -153,6 +154,8 @@ public:
     const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
                          CoverTile* cover = nullptr, Rect at = {});
     void set_library(std::shared_ptr<const Snapshot> s);
+    void set_shelf(std::shared_ptr<const ShelfList> s);
+    std::vector<uint64_t> take_lost() { return std::exchange(kept_lost_, {}); }
     const Snapshot* library() const { return snap_.get(); }
     size_t waiting() const { return pending_.size(); }
     uint32_t dropped() const { return dropped_; }
@@ -518,6 +521,8 @@ private:
     uint32_t pin_track_ = kNone;
     const Image* kept_tile_ = nullptr;
     std::shared_ptr<const Snapshot> snap_;
+    std::shared_ptr<const ShelfList> shelf_;
+    std::vector<uint64_t> kept_lost_, kept_out_;
     std::string root_;
     std::unordered_map<uint32_t, ArtSource> sources_;
     std::unordered_map<uint32_t, TrackArt> tracks_;

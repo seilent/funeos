@@ -9417,6 +9417,22 @@ std::string fonts_dir();
             b.key = hash64(b.title);
             b.size = (int64_t)size;
             b.mtime = mtime;
+            if (shelf->books.size() < 2) {
+                ArtSource src;
+                src.id = b.art = hash64(b.title, 1);
+                src.path = b.path;
+                src.mtime = b.mtime;
+                src.size = b.size;
+                std::vector<uint32_t> pix((size_t)kThumbMax * kThumbMax);
+                for (int i = 0; i < kThumbMax * kThumbMax; i++) {
+                    uint32_t u = (uint32_t)(i / kThumbMax * 160 / kThumbMax);
+                    uint32_t v = (uint32_t)(i % kThumbMax * 160 / kThumbMax);
+                    pix[(size_t)i] = shelf->books.empty() ? (60 + u) << 16 | (40 + v) << 8 | 120
+                                                          : 40u << 16 | (70 + u) << 8 | (60 + v);
+                }
+                if (!art.keep(src, pix.data()))
+                    fprintf(stderr, "funeos: shot reader: a cover not kept\n");
+            }
             shelf->books.push_back(std::move(b));
         }
         std::sort(shelf->books.begin(), shelf->books.end(),
@@ -22220,7 +22236,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         library.set_area(ao);
     }
 #ifdef FD_READER
+    shelf_reader.keep = [&art](const ArtSource& s, const uint32_t* px) { return art.keep(s, px); };
     library.shelf_parser = &shelf_reader;
+    library.on_shelf = [&art](std::shared_ptr<const ShelfList> s) { art.set_shelf(std::move(s)); };
 #endif
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
@@ -25092,6 +25110,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             want_frame = true;
         }
         app.tick(nms, frame_only);
+        if constexpr (board::kReader)
+            if (std::vector<uint64_t> lost = app.take_lost_covers(); !lost.empty())
+                library.shelf_again(lost);
 #if FD_DEVCTL
         if (devctl.armed()) {
 #if defined(FD_DRM) || defined(FD_GL)

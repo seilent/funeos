@@ -19,7 +19,7 @@ struct ShelfRow {
     uint64_t hash = 0, art = 0;
     ShelfState state = ShelfState::New;
     uint8_t part = 0, why = 0, mode = 0, dir = 0;
-    bool ran = false;
+    bool ran = false, again = false;
 };
 
 constexpr uint32_t kShelfAlbum = 0x80000000u;

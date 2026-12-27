@@ -204,9 +204,38 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     if (!writable(slot))
         return false;
     Slot& sl = slots_[slot - 1];
+    uint32_t trace = 0;
+    bool traced = false;
+    auto rest = [&](const Rec& b, Rect* bs, int nb) {
+        Rect parts[kGpuBands];
+        int got = b.traced && d && d->bands ? d->bands(d->ctx, layer, b.from, b.version, parts, kGpuBands - 1) : -1;
+        int n = nb;
+        for (int i = 0; i < got; i++)
+            if (Rect c = parts[i].intersect(b.owed); !c.empty()) {
+                if (n >= kGpuBands - 1)
+                    return -1;
+                bs[n++] = c;
+            }
+        return n > nb ? n : -1;
+    };
+    auto apart = [](Rect* bs, int& nb) {
+        for (int i = 0; i < nb; i++)
+            for (int j = i + 1; j < nb; j++)
+                if (bs[i].y0 < bs[j].y1 && bs[j].y0 < bs[i].y1) {
+                    bs[i] = bs[i].unite(bs[j]);
+                    bs[j] = bs[--nb];
+                    i = -1;
+                    break;
+                }
+        Rect all;
+        for (int i = 0; i < nb; i++)
+            all = all.unite(bs[i]);
+        return all;
+    };
     auto owed = [&](const Rec& b, bool& span, Rect* bs, int& nb, Rect& wait) {
         Rect all{0, 0, b.w, b.h}, r, base;
         uint32_t from = 0;
+        traced = false;
         span = false;
         nb = 0;
         wait = b.layer == layer ? b.wait : Rect{};
@@ -228,8 +257,15 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         }
         if (b.layer != layer)
             return all;
-        if (b.version == version)
-            return b.owed;
+        if (b.version == version) {
+            int n = b.owed.empty() ? -1 : rest(b, bs, 0);
+            if (n < 0)
+                return b.owed;
+            nb = n;
+            traced = true;
+            trace = b.from;
+            return apart(bs, nb);
+        }
         if (!d || !d->span || !d->span(d->ctx, layer, b.version, version, r))
             return all;
         span = true;
@@ -237,8 +273,17 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         for (int i = 0; i < got; i++)
             if (Rect c = bs[i].intersect(all); !c.empty())
                 bs[nb++] = c;
-        if (got >= 0 && !b.owed.empty())
+        traced = got >= 0;
+        trace = b.version;
+        if (got >= 0 && !b.owed.empty()) {
+            if (int n = rest(b, bs, nb); n > 0) {
+                nb = n;
+                trace = b.from;
+                return apart(bs, nb);
+            }
             bs[nb++] = b.owed;
+            traced = false;
+        }
         return r.intersect(all).unite(b.owed);
     };
     both = both && sl.pin < 0;
@@ -280,6 +325,8 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         int m = both ? j : k;
         w.px[j] = sl.b[m].px;
         w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j], sl.wwait[m]);
+        sl.wtraced[m] = traced && !here;
+        sl.wfrom[m] = trace;
         if (here)
             w.bands[j] = 0;
     }
@@ -345,11 +392,13 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             else if (!same)
                 b.rows = dirty.y0 <= 0 ? dirty.y1 : 0;
             else if (dirty.y0 <= b.rows)
-                b.rows = std::max(b.rows, dirty.y1);
+                b.rows = std::max(b.rows, sl.wtraced[j] && !left.empty() ? left.y0 : dirty.y1);
             if (!wait.empty())
                 b.rows = std::min(b.rows, wait.y0);
             b.owed = left;
             b.wait = wait;
+            b.traced = sl.wtraced[j] && !sl.wrange;
+            b.from = sl.wfrom[j];
             b.layer = sl.wlayer;
             b.version = sl.wversion;
             b.whole = whole;
@@ -380,6 +429,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             }
         } else if (!sl.wcopy && b.layer == sl.wlayer && b.version == sl.wversion) {
             b.owed = b.owed.unite(owe ? *owe : dirty);
+            b.traced = false;
         }
     }
     sl.band = whole || sl.both ? -1 : sl.writing;
@@ -401,8 +451,10 @@ void SlotTable::owe(int slot, uint32_t layer, uint32_t version, Rect r)
     Slot& sl = slots_[slot - 1];
     for (int j = 0; j < sl.n; j++) {
         Rec& b = sl.b[j];
-        if (b.layer == layer && b.version == version)
+        if (b.layer == layer && b.version == version) {
             b.owed = b.owed.unite(r.intersect(Rect{0, 0, b.w, b.h}));
+            b.traced = false;
+        }
     }
 }
 

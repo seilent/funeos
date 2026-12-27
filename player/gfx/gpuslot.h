@@ -319,6 +319,8 @@ private:
         int rows = 0, first = 0, gx = 0;
         uint32_t gnd = 0;
         Rect owed, wait;
+        uint32_t from = 0;
+        bool traced = false;
         int ahead = 0, ink = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0, done0 = 0, done1 = 0;
         int pw = 0, ph = 0;
         bool prefix = false, rung = false, by_row = true;
@@ -337,7 +339,8 @@ private:
         bool both = false, on = false, named = false, wrange = false, wcopy = false;
         uint32_t wlayer = 0, wversion = 0;
         Rect wbase[2], wwait[2];
-        bool wspan[2] = {};
+        bool wspan[2] = {}, wtraced[2] = {};
+        uint32_t wfrom[2] = {};
     };
 
     bool writable(int slot) const

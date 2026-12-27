@@ -1274,7 +1274,7 @@ void Style::prepare(int64_t now)
             continue;
         if (!c.src)
             c.src = tiles_.saver_key(c.id);
-        if (c.src && j > 0 && !art_calm() && twin_cell(np_cell_[j]) >= 0) {
+        if (c.src && j > 0 && !art_calm() && !art_soon(np_cell_[j]) && twin_cell(np_cell_[j]) >= 0) {
             art_holds_ = true;
             tiles_.cover_drop();
             return;
@@ -8484,6 +8484,17 @@ bool Style::art_calm() const
     return !busy() && tm_.to < 0 && !down_ && !scroll_.moving() && !due();
 }
 
+bool Style::art_soon(int cell) const
+{
+    constexpr int kTick = 17;
+    if (tm_.to >= 0 && (tm_.at < 0 || frame_now_ + kTick < tm_.end))
+        return false;
+    if (tm_.next < 0)
+        return cell == np_cell_[1] && next_down();
+    const Now& n = slots_[tm_.next].now;
+    return n.valid && cells_[cell].track && cells_[cell].id == n.track;
+}
+
 void Style::write_cells()
 {
     art_holds_ = false;
@@ -8510,7 +8521,8 @@ void Style::write_cells()
                                                              : tiles_.cover_slot(cl.id);
         if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
-        if (!calm && i < kCellHero && !cl.photo && !cl.card && i != np_cell_[0] && (tm_.to < 0 || i != tm_.np_from)) {
+        if (!calm && i < kCellHero && !cl.photo && !cl.card && i != np_cell_[0] &&
+            (tm_.to < 0 || i != tm_.np_from) && !art_soon(i)) {
             art_owed_ = art_holds_ = true;
             continue;
         }

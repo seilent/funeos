@@ -3480,6 +3480,8 @@ private:
     bool copy_cell(int to);
     int twin_cell(int to) const;
     bool art_calm() const;
+    bool art_soon(int cell) const;
+    bool next_down() const;
     std::string fit(const TextStyle& st, const std::string& s, int w64) const;
     int draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                   bool right) const;

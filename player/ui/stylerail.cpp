@@ -9713,6 +9713,12 @@ void Style::press(int key, int64_t now)
     seq_++;
 }
 
+bool Style::next_down() const
+{
+    int n = span_at(swap_ ? board::kKeyPrev : board::kKeyNext);
+    return n >= 0 && key_down_[(size_t)n];
+}
+
 void Style::release(int key, int64_t now)
 {
     if (swap_ && (key == board::kKeyPrev || key == board::kKeyNext))

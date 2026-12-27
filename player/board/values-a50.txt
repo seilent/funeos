@@ -423,7 +423,7 @@ trait kGlUpSpans 384
 trait kGlReadOut 0
 trait kGlOwnAhead 0
 trait kGlPageOver 0
-trait kFrameOps 96
+trait kFrameOps 108
 trait kGlProcAddr 0
 trait kWebId 1061
 trait kWebNoNet 0

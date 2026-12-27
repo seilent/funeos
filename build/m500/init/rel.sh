@@ -374,6 +374,7 @@ cpurest() {
     echo schedutil > $P/scaling_governor || log "cpu governor not set on ${P##*/}"
   done
   echo 0 > /sys/devices/system/cpu/qcom_lpm/parameters/sleep_disabled || log "cpu idle states not turned on"
+  echo 1000000 > /sys/devices/system/cpu/cpu0/rq-stats/def_timer_ms || log "run queue statistics timer not slowed"
   ddrrest
 }
 usbdebug() {

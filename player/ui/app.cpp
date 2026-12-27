@@ -10915,6 +10915,7 @@ void App::page_np(int64_t now)
     if (backend_.gpu_on())
         np_.hold_backdrop(now);
     np_.slide_step(now);
+    np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
         Rect r[2];

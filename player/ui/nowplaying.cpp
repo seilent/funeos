@@ -834,7 +834,8 @@ bool NowPlaying::cover_row(RowInk& m, const GlyphRun& r)
     m.h = ink.first + ink.second;
     m.m.assign((size_t)m.w * (size_t)m.h, 0);
     AlphaRows o{m.m.data(), m.w, Rect{0, 0, m.w, m.h}};
-    m.whole = fonts_.cover(o, r, x64 - 64 * x0, m.up) && r.complete;
+    uint32_t misses = fonts_.fallback_misses();
+    m.whole = fonts_.cover(o, r, x64 - 64 * x0, m.up) && r.complete && fonts_.fallback_misses() == misses;
     return m.whole;
 }
 

@@ -338,6 +338,8 @@ SleepWake SleepRun::fall(int64_t now, bool settled)
 {
     if (p_.input_pending())
         return abort("input", 0, false);
+    if constexpr (board::kWakeKeyLine != 0)
+        s_.resume_key();
     SleepIo& io = s_.io();
     gain0_ = io.boot_ms() - io.mono_ms();
     parked_ = true;
@@ -369,6 +371,9 @@ SleepWake SleepRun::falling(int64_t now, SleepBlock gate)
     int64_t slept = gain();
     if (slept >= kSleepGainMs)
         return risen(slept);
+    if constexpr (board::kWakeKeyLine != 0)
+        if (int code = s_.resume_key(); code > 0)
+            return risen(slept, code);
     if (gate != SleepBlock::None)
         return abort(gate == SleepBlock::Input ? "input" : cut(gate) ? "busy" : "fall", 0, false);
     if (now - at_ < kSleepFallMs)
@@ -380,7 +385,7 @@ SleepWake SleepRun::falling(int64_t now, SleepBlock gate)
     return abort("held", EBUSY, true);
 }
 
-SleepWake SleepRun::risen(int64_t slept)
+SleepWake SleepRun::risen(int64_t slept, int code)
 {
     rise();
     rose_at_ = now_;
@@ -399,7 +404,8 @@ SleepWake SleepRun::risen(int64_t slept)
     snprintf(why, sizeof why, "%08x", spm);
     std::string lines = s_.spm_lines();
     bool line = strtoul(lines.c_str(), nullptr, 0) & board::kWakeKeyLine;
-    int code = line ? s_.resume_key() : -1;
+    if (code < 0 && line)
+        code = s_.resume_key();
     if (key)
         code = -1;
     s_.log("wake slept " + std::to_string(slept) + " cause " + cls + " spm " + why + " lines " + lines +

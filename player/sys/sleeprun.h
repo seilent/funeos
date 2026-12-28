@@ -150,7 +150,7 @@ private:
     SleepWake enter(int64_t now, const std::string& count);
     SleepWake fall(int64_t now, bool settled);
     SleepWake falling(int64_t now, SleepBlock gate);
-    SleepWake risen(int64_t slept);
+    SleepWake risen(int64_t slept, int code = -1);
     int64_t gain() { return (s_.io().boot_ms() - s_.io().mono_ms()) - gain0_; }
     SleepWake prime(int64_t now);
     SleepWake enter_play(const std::string& count);

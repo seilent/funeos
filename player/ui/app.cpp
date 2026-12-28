@@ -62053,6 +62053,8 @@ void App::move_ops(Frame& f, int64_t at)
                 o->src = Rect{0, 0, w, h};
                 o->a = alpha256(v.at(Part::Tile, Prop::A, at));
                 o->xf.scale = fx_div(side, fx_int(std::max(1, w)));
+                o->sample = kLayerPrep || o->xf.scale == kOne ? Sample::Nearest : Sample::Linear;
+                o->part = m.tile_rest && o->sample == Sample::Linear;
                 o->xf.x = cx - side / 2;
                 o->xf.y = cy - side / 2;
             }

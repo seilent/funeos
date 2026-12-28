@@ -290,6 +290,7 @@ trait kCellVoltage ""
 trait kChargeCurrent ""
 trait kCardHost ""
 trait kChargeTopMa 2000
+trait kChargeBack 0
 trait kChargeStop ""
 trait kChargeStopMv 0
 trait kChargeStartMv 0

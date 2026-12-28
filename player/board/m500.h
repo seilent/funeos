@@ -336,6 +336,7 @@ constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "/sys/class/power_supply/mp2731-charger/charge_control_limit";
 constexpr int kChargeFastMa = 4000, kChargeSlowMa = 1000, kChargeUnit = 1000;
 constexpr int kChargeTopMa = 4520;
+constexpr bool kChargeBack = true;
 constexpr const char* kChargerStatus = "/sys/class/power_supply/mp2731-charger/status";
 constexpr const char* kChargeStop = "/sys/bus/i2c/devices/2-004b/mp2731_charge_enable";
 constexpr int kChargeStopMv = 4200, kChargeStartMv = 4100;

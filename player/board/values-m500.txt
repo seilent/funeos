@@ -295,6 +295,7 @@ trait kCellVoltage ""
 trait kChargeCurrent "/sys/class/power_supply/mp2731-charger/charge_control_limit"
 trait kCardHost "4784000.sdhci"
 trait kChargeTopMa 4520
+trait kChargeBack 1
 trait kChargeStop "/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"
 trait kChargeStopMv 4200
 trait kChargeStartMv 4100

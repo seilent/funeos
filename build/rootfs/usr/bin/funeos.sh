@@ -1099,6 +1099,7 @@ dreboot() {
     charge_on dreboot
     if [ -n "$off" ] || [ -e "$t/funeos.poweroff" ]; then
         line_test_back dreboot
+        charge_rest
         wdt_stop
         "$r/sbin/poweroff" -n -f
     else
@@ -1469,11 +1470,45 @@ usb_let_go() {
 charge_on() {
     [ $fam != dx160 ] || { usb_let_go "$1"; bridge_off "$1"; }
     [ $fam = m500 ] || return 0
-    if echo 1 2> /dev/null > "$r/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"; then
-        say "charge enable 1 written, $1"
-    else
-        say "charge enable 1 not written, $1"
+    local h=$hung
+    bounded_for 5 charge_put "$1"
+    hung=$h
+}
+
+charge_put() {
+    local c=$r/sys/class/power_supply/mp2731-charger s= v=
+    [ ! -e "$c/status" ] || read -r s < "$c/status"
+    case $s in
+        Charging | Full) [ -e "$d/charge.mark" ] && s= ;;
+        *) s= ;;
+    esac
+    if [ -z "$s" ]; then
+        if echo 1 2> /dev/null > "$r/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"; then
+            true > "$t/funeos.charged"
+            say "charge enable 1 written, $1"
+        else
+            say "charge enable 1 not written, $1"
+        fi
     fi
+    [ ! -e "$c/charge_control_limit" ] || read -r v < "$c/charge_control_limit"
+    [ -n "$v" ] || say "charge current not read, $1"
+    [ "$v" = 1000000 ] || return 0
+    if echo 4000000 2> /dev/null > "$c/charge_control_limit"; then
+        true > "$t/funeos.charged"
+        say "charge current 4000000 put back, $1"
+    else
+        say "charge current 4000000 not put back, $1"
+    fi
+}
+
+charge_rest() {
+    [ $fam = m500 ] && [ -e "$t/funeos.charged" ] || return 0
+    local o=
+    [ ! -e "$r/sys/class/power_supply/mp2731-charger/online" ] || read -r o < "$r/sys/class/power_supply/mp2731-charger/online"
+    [ "$o" != 0 ] || return 0
+    echo $blv 2> /dev/null > "$bl"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "powering off"
+    sleep 8
 }
 
 codec_trim() {
@@ -5274,6 +5309,7 @@ launch() {
     fi
     lock_take || exit 0
     charge_on "launcher start"
+    rm -f "$t/funeos.charged"
     rm -f "$t/funeos.deadend"
     if [ -e "$t/funeos.cardro" ]; then
         bounded "$r/bin/mount" -o remount,rw "$asd" || say "card $asd not remounted rw after its close"
@@ -5748,9 +5784,10 @@ launch() {
             rc=0
             card_close 30 poweroff || rc=$?
             fix_card off
+            charge_on poweroff
+            charge_rest
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
-            charge_on poweroff
             line_test_back poweroff
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
                 [ $fam != x1600 ] || bounded down_mark

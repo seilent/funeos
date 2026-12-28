@@ -295,6 +295,7 @@ trait kCellVoltage ""
 trait kChargeCurrent "/sys/bus/i2c/devices/0-006b/charge_current_limit"
 trait kCardHost "30b50000.mmc"
 trait kChargeTopMa 2000
+trait kChargeBack 0
 trait kChargeStop ""
 trait kChargeStopMv 0
 trait kChargeStartMv 0

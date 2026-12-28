@@ -141,18 +141,26 @@ private:
 std::string speed_string(int ma);
 int speed_parse(const std::string& s);
 
+constexpr int64_t kChargeRestMs = 8000;
+
 class ChargeSpeed {
 public:
     explicit ChargeSpeed(SpeedOps& ops) : ops_(ops) {}
     void probe();
     void start();
     void set(int ma);
+    bool due();
+    void leave();
+    void poll();
     bool available() const { return avail_; }
 
 private:
+    static constexpr int64_t kAgainMs = 10000;
     void write(int ma);
+    void apply();
 
     SpeedOps& ops_;
+    int64_t again_ = 0, rest_ = 0;
     int pref_ = board::kChargeFastMa;
     bool started_ = false, avail_ = false;
 };
@@ -193,6 +201,7 @@ public:
     void start(bool cable, int mv);
     void set(bool on, bool cable, int mv);
     void poll(bool cable, int mv);
+    bool due() const;
     void leave();
     bool available() const { return avail_; }
     bool held() const { return full_ && stopped_; }
@@ -205,10 +214,10 @@ private:
     void follow(int64_t now, bool cable, int mv);
 
     std::string path_, status_, mark_;
-    int64_t held_at_ = -kHoldMs, follow_at_ = 0;
+    int64_t held_at_ = -kHoldMs, follow_at_ = 0, rest_ = 0;
     int blind_ = 0, high_ = 0, put_mv_ = 0;
     bool started_ = false, avail_ = false, on_ = false, full_ = false, stopped_ = false, owed_ = false, again_ = false,
-         said_ = false;
+         said_ = false, said_mark_ = false;
 };
 
 enum class BridgeCharge : uint8_t { Off, Going, Ready, NoHost, Failed };

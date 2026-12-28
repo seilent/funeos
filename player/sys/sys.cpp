@@ -637,8 +637,12 @@ void Sys::leave()
     usb_.set_host(false);
     if (*board::kAxpReg)
         charge_.leave(recovery_ || !poweroff_);
+    if ((*board::kChargeStop && stop_.due()) || (*board::kChargeCurrent && speed_.due()))
+        write_atomic(run_ + "/funeos.charged", "", 0);
     if (*board::kChargeStop)
         stop_.leave();
+    if (*board::kChargeCurrent)
+        speed_.leave();
 }
 
 bool Sys::charge_cable()
@@ -1371,6 +1375,8 @@ void Sys::tick(int64_t now)
         usbnet_.poll(usb_.web_up() && !netoff_);
         bool poll = polls_++ % 5 == 0;
         batt_.check(poll);
+        if (board::kChargeBack)
+            speed_.poll();
         if (poll && *board::kChargeStop)
             stop_.poll(cable(), batt_.cell_mv());
         if (*board::kChargeRegs)

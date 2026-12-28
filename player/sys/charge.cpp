@@ -831,7 +831,8 @@ void ChargeSpeed::probe()
         return;
     }
     int r = ops_.read();
-    if (r < 100 || r > board::kChargeTopMa) {
+    bool known = !board::kChargeBack || r == board::kChargeFastMa || r == board::kChargeSlowMa;
+    if (r < 100 || r > board::kChargeTopMa || !known) {
         fprintf(stderr, "funeos: charge speed unavailable, %s reads %d\n",
                 *board::kAxp192Reg ? board::kAxp192Reg : board::kChargeCurrent, r);
         return;
@@ -843,7 +844,7 @@ void ChargeSpeed::start()
 {
     started_ = true;
     if (avail_ && ops_.read() != pref_)
-        write(pref_);
+        apply();
 }
 
 void ChargeSpeed::set(int ma)
@@ -853,7 +854,41 @@ void ChargeSpeed::set(int ma)
         return;
     pref_ = v;
     if (started_ && avail_)
-        write(pref_);
+        apply();
+}
+
+void ChargeSpeed::apply()
+{
+    write(pref_);
+    if (!board::kChargeBack)
+        return;
+    again_ = clock_ms(CLOCK_BOOTTIME) + kAgainMs;
+    rest_ = again_ + kChargeRestMs;
+}
+
+void ChargeSpeed::poll()
+{
+    if (!again_ || !avail_ || clock_ms(CLOCK_BOOTTIME) < again_)
+        return;
+    again_ = 0;
+    write(pref_);
+    rest_ = clock_ms(CLOCK_BOOTTIME) + kChargeRestMs;
+}
+
+bool ChargeSpeed::due()
+{
+    if (!board::kChargeBack || !avail_)
+        return false;
+    return clock_ms(CLOCK_BOOTTIME) < rest_ || ops_.read() != board::kChargeFastMa;
+}
+
+void ChargeSpeed::leave()
+{
+    if (!board::kChargeBack || !avail_)
+        return;
+    if (ops_.read() != board::kChargeFastMa)
+        write(board::kChargeFastMa);
+    avail_ = false;
 }
 
 void ChargeSpeed::write(int ma)
@@ -1029,19 +1064,27 @@ void ChargeStop::poll(bool cable, int mv)
     follow(now, cable, mv);
 }
 
+bool ChargeStop::due() const
+{
+    return avail_ && (stopped_ || owed_ || clock_ms(CLOCK_BOOTTIME) < rest_);
+}
+
 void ChargeStop::leave()
 {
     if (!avail_)
         return;
-    put(true, 0);
+    if (stopped_ || owed_)
+        put(true, 0);
     avail_ = false;
 }
 
 void ChargeStop::hold(bool full)
 {
-    full_ = full;
-    if (!(full ? charge_mark_write(mark_, "held") : charge_mark_clear(mark_)))
+    bool ok = full ? charge_mark_write(mark_, "held") : charge_mark_clear(mark_);
+    full_ = full && ok;
+    if (!ok && !said_mark_)
         fprintf(stderr, "funeos: charge marker not %s\n", full ? "written" : "removed");
+    said_mark_ = !ok;
 }
 
 void ChargeStop::put(bool on, int mv)
@@ -1058,6 +1101,7 @@ void ChargeStop::put(bool on, int mv)
     stopped_ = !on;
     put_mv_ = mv;
     follow_at_ = clock_ms(CLOCK_BOOTTIME) + kFollowMs;
+    rest_ = clock_ms(CLOCK_BOOTTIME) + kChargeRestMs;
     log_event("funeos: charge enable %d written, cell %s mv\n", on, shown(mv > 0 ? mv : -1, "%d").c_str());
 }
 

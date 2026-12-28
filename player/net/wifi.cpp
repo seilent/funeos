@@ -91,11 +91,11 @@ bool same(const WifiModel& a, const WifiModel& b)
                 return false;
         return true;
     };
-    return a.up == b.up && a.starting == b.starting && a.lost == b.lost && a.connected == b.connected &&
-           a.no_address == b.no_address && a.only24 == b.only24 && a.scan == b.scan && a.nets == b.nets &&
-           nets(a.saved, b.saved) && a.saved_count == b.saved_count && a.current == b.current && a.freq == b.freq &&
-           a.signal == b.signal && a.ssid == b.ssid && a.ip == b.ip && a.join == b.join && a.join_ssid == b.join_ssid &&
-           a.join_sec == b.join_sec && a.join_seq == b.join_seq && a.txt_seq == b.txt_seq;
+    return a.up == b.up && a.starting == b.starting && a.lost == b.lost && a.left == b.left &&
+           a.connected == b.connected && a.no_address == b.no_address && a.only24 == b.only24 && a.scan == b.scan &&
+           a.nets == b.nets && nets(a.saved, b.saved) && a.saved_count == b.saved_count && a.current == b.current &&
+           a.freq == b.freq && a.signal == b.signal && a.ssid == b.ssid && a.ip == b.ip && a.join == b.join &&
+           a.join_ssid == b.join_ssid && a.join_sec == b.join_sec && a.join_seq == b.join_seq && a.txt_seq == b.txt_seq;
 }
 
 }
@@ -413,6 +413,7 @@ void Wifi::helper_done(const std::string& out)
             else
                 printf("funeos: wifi %s\n", why.c_str());
             m_.lost = true;
+            m_.left = out.find("left out") != std::string::npos;
             m_.scan = WifiScan::Idle;
             return;
         }

@@ -2246,9 +2246,10 @@ struct ShotSys : SysLink {
     bool card_out() const override { return out; }
     bool mounted() const override { return !exp && !unread && !fmt && !rel && !out && !ejected; }
     bool card_ejected() const override { return ejected; }
+    bool card_left() const override { return left; }
     std::string card_named() const override { return named; }
     std::string card_foreign() const override { return foreign; }
-    bool ejected = false;
+    bool ejected = false, left = false;
     std::string foreign;
     std::string named;
     bool releasing() const override { return rel; }
@@ -2636,7 +2637,8 @@ EqProfileI shot_eq_bands()
 WifiModel shot_wifi(const std::string& how)
 {
     WifiModel m;
-    m.lost = how == "unavailable";
+    m.left = how == "leftout";
+    m.lost = m.left || how == "unavailable";
     m.up = how != "starting" && !m.lost;
     m.only24 = board::kWifi24Only;
     m.scan = how == "scanning" ? WifiScan::Scanning : how == "failed" ? WifiScan::Failed : WifiScan::Idle;
@@ -7322,7 +7324,7 @@ std::string fonts_dir();
         app.set_sys(&shot_sys);
     }
     bool nocard = kind == "nocard" || kind == "cardbad" || kind == "cardejected" || kind == "cardforeign" ||
-                  kind == "cardlocked";
+                  kind == "cardlocked" || kind == "cardleft";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
     if (empty_hub && f.size() > 4)
@@ -10445,8 +10447,9 @@ std::string fonts_dir();
                                 }});
                 fk = K::CopyLogs;
             } else if (which == "cardnone" || which == "cardunfinished" || which == "cardbad" ||
-                       which == "cardnonedim" || which == "cardforeign") {
-                shot_sys.out = which == "cardnone" || which == "cardnonedim";
+                       which == "cardnonedim" || which == "cardforeign" || which == "cardleft") {
+                shot_sys.left = which == "cardleft";
+                shot_sys.out = which == "cardnone" || which == "cardnonedim" || shot_sys.left;
                 shot_sys.held = which == "cardunfinished";
                 shot_sys.unread = which == "cardunfinished" || which == "cardbad" || which == "cardforeign";
                 shot_sys.foreign = which == "cardforeign" ? "ntfs" : "";
@@ -15204,9 +15207,10 @@ std::string fonts_dir();
         }
     } else if (nocard) {
         app.set_sys(&shot_sys);
-        bool* state = kind == "nocard"        ? &shot_sys.out
-                      : kind == "cardejected" ? &shot_sys.ejected
-                                              : &shot_sys.unread;
+        shot_sys.left = kind == "cardleft";
+        bool* state = kind == "nocard" || shot_sys.left ? &shot_sys.out
+                      : kind == "cardejected"           ? &shot_sys.ejected
+                                                        : &shot_sys.unread;
         if (kind == "cardforeign" || kind == "cardlocked")
             shot_sys.foreign = kind == "cardlocked" ? "encrypted" : "ntfs";
         bool t5 = f.size() > 3 && f[3] == "t5";

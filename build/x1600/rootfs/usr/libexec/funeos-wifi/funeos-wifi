@@ -306,7 +306,11 @@ mt_mark() {
     local s n
     mark=$r/data/funeos-wifi.$1
     s=$(for m in $mtmods; do cat "$here/$m.ko"; done | md5sum)
-    ! n=$(mt_guard out "${s%% *}" "$mark") || { say "power: wi-fi left out, its $1 did not end in two starts in a row"; return 1; }
+    if n=$(mt_guard out "${s%% *}" "$mark"); then
+        true > "$run/mod.left"
+        say "power: wi-fi left out, its $1 did not end in two starts in a row"
+        return 1
+    fi
     [ "${n:-0}" = 0 ] || say "power: wi-fi $1 again, the one before did not end"
     return 0
 }
@@ -601,7 +605,7 @@ cmd_up() {
     mac
     if ! power up; then
         say "up: power up failed"
-        echo "up failed"
+        [ -e "$run/mod.left" ] && echo "up left out" || echo "up failed"
         exit 0
     fi
     if ! "$r/sbin/ifconfig" wlan0 up 2>> "$log"; then

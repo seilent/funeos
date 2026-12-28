@@ -135,6 +135,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
         writer_.start(root);
     data_ = data_dir;
     run_ = run_dir;
+    card_left_ = access((run_dir + "/funeos.card.left").c_str(), F_OK) == 0;
     root_ = root;
     kdir_ = data_dir + "/" + kSeedDir;
     usb_.set_unit_id(usbnet_.unit_id());

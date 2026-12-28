@@ -448,13 +448,13 @@ card_list=(nocard:500:artists nocard:500:albums nocard:500:songs nocard:500:genr
     nocard:500:plpage nocard:500:history cardbad:500:history cardbad:500:plpage cardbad:500:queue
     cardforeign:500:albums cardforeign:500:history toast:500:cardforeign
     cardlocked:500:albums cardlocked:500:history toast:500:cardlocked
-    cardejected:500:albums cardejected:500:history settings:1200:pivot:system:ejected
+    cardejected:500:albums cardejected:500:history cardleft:500:albums settings:1200:pivot:system:ejected
     nocard:0:artists:t5 nocard:500:history:t5)
 shot_list+=("${card_list[@]}")
 
 wifi_list=(wifi:500:row wifi:500:starting wifi:500:scanning wifi:500:none wifi:500:list wifi:500:connecting wifi:500:wrong
     wifi:500:notconn wifi:500:noaddr wifi:500:disconnected wifi:500:other wifi:500:saved wifi:500:info wifi:500:sheet
-    wifi:500:forget wifi:500:forgetask wifi:500:unavailable wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np
+    wifi:500:forget wifi:500:forgetask wifi:500:unavailable wifi:500:leftout wifi:500:failed wifi:500:kb wifi:500:security wifi:1000:np
     wifi:500:txt wifi:500:txtone wifi:500:txtbad wifi:500:txtfail)
 keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(saver:r:20000 saver:h:20000 saver:e:30000:3em
@@ -590,7 +590,7 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
 row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:cardnone settings:500:row:cardunfinished
-    settings:500:row:cardbad settings:500:row:cardforeign settings:500:row:cardnonedim)
+    settings:500:row:cardbad settings:500:row:cardforeign settings:500:row:cardnonedim settings:500:row:cardleft)
 shot_list+=("${row_list[@]}")
 log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no kLogCopy for $board" >&2; exit 2; }
 [[ $log_copy != None ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying
@@ -680,6 +680,7 @@ shot_list+=(lymode:1000:hi lymode:1000:lo saver:4000:hi saver:4000:lo)
 [[ $board == a105 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(jackout:1200 jackout:3000)
 [[ $board != ap80 && $board != pb ]] && shot_list+=(settings:500:clock:joined firststart:900:2 firststart:900:2:nonet
     firststart:900:2:pick:0 firststart:900:2:pick:1 firststart:900:2:late)
+[[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(wifi:500:unavailable wifi:500:leftout)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol

@@ -1222,6 +1222,9 @@ constexpr const char* kAirHint = "on";
 
 bool hold_words(const Toast& t) { return !t.track() && t.artist() == kHoldLine && t.title() == kHoldHint; }
 
+constexpr const char* kCardLeft = "card off";
+constexpr const char* kRestartTry = "restart to try again";
+
 struct NoticeRow {
     const char *a, *b, *line;
     bool whole = false;
@@ -1356,6 +1359,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"usb output", "failed", "USB output failed"},
     {"storage busy", "*", "Storage busy, close what uses the card"},
     {"no card", "*", nullptr},
+    {kCardLeft, "*", nullptr},
     {"card error", "*", nullptr},
     {"eject on the computer first", "*", nullptr},
     {"card checked", "*", nullptr},
@@ -11030,7 +11034,7 @@ std::string App::card_status() const
 {
     switch (card_why()) {
     case CardWhy::Out:
-        return "no card";
+        return sys_->card_left() ? kCardLeft : "no card";
     case CardWhy::Unfinished:
         return "format not finished";
     case CardWhy::Error:
@@ -11068,7 +11072,7 @@ std::string App::card_step() const
 {
     switch (card_why()) {
     case CardWhy::Out:
-        return "insert a card";
+        return sys_->card_left() ? kRestartTry : "insert a card";
     case CardWhy::Error:
         if (!card_foreign().empty())
             return card_formats();
@@ -15587,6 +15591,10 @@ void App::show_note(SdNote n, int64_t now)
                     n == SdNote::FormatUnitFull       ? "internal storage full"
                     : n == SdNote::FormatUnitReadOnly ? "internal storage read only"
                                                       : "4 other cards still need formatting");
+        return;
+    }
+    if (n == SdNote::CardOut && sys_ && sys_->card_left()) {
+        toast_.show(now, kCardLeft, kRestartTry);
         return;
     }
     if (n == SdNote::FormatUnfinished) {
@@ -23933,6 +23941,7 @@ SettingsInfo App::settings_info() const
     i.logs = board::kLogCopy != board::LogCopy::None && i.sys &&
              (i.card || (!storage_ && (logs_in_web() || sys_->logs_area())));
     i.card_why = card_why();
+    i.card_left = sys_ && sys_->card_left();
     i.logs_busy = sys_ && sys_->logs_copying();
     i.logs_s = i.logs_busy ? logs_wait_.s : 0;
     i.usb_dac = usb_dac_on();
@@ -24615,7 +24624,10 @@ std::vector<App::RowItem> App::row_group()
     }
     if (sheet_.firmware) {
         FwLineCtx c;
-        c.card = card_mounted() ? "" : sys_->card_unfinished() ? "format not finished" : "no card";
+        c.card = card_mounted()            ? ""
+                 : sys_->card_unfinished() ? "format not finished"
+                 : sys_->card_left()       ? kCardLeft
+                                           : "no card";
         c.package = pkg_;
         c.running = sys_ && (pkg_ || !sys_->fw_version().empty()) ? fw_shown(sys_->fw_version(), sys_->fw_build(), "")
                                                                   : settings_info().version;
@@ -24662,7 +24674,10 @@ std::vector<App::RowItem> App::row_group()
         std::shared_ptr<const Snapshot> lib = hub_.library();
         if (!card_mounted())
             out.push_back({SettingsPage::Key::None, EqField::Type,
-                           sys_->card_unfinished() ? "format not finished" : "no card", "", "", true});
+                           sys_->card_unfinished() ? "format not finished"
+                           : sys_->card_left()     ? kCardLeft
+                                                   : "no card",
+                           "", "", true});
         else if ((favs_ && !favs_->ready() && !favs_->unreadable()) || !lib || !shown_lists_ ||
                  shown_lists_->stamp != lib->head().paths_stamp)
             out.push_back({SettingsPage::Key::None, EqField::Type, "loading", "", "", true});

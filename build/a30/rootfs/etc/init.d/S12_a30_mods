@@ -81,6 +81,7 @@ start() {
     s=$(md5sum < "$k")
     if n=$("$lm" out "${s%% *}" "$m" "$r/data/funeos-wifi.load" "$r/data/funeos-wifi.on"); then
         tell "${k##*/} not loaded, two loads in a row did not end, no memory card"
+        true > "$r/tmp/funeos/funeos.card.left"
     else
         [ "${n:-0}" = 0 ] || tell "${k##*/} loaded again, the load before did not end"
         "$r/sbin/insmod" "$k" || tell "${k##*/} not loaded"

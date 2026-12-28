@@ -188,7 +188,7 @@ bool WifiPage::take_hidden(std::string& word, std::string& ssid)
 std::string WifiPage::scan_state() const
 {
     if (m_.lost)
-        return "unavailable";
+        return m_.left ? "off, restart to try again" : "unavailable";
     if (!m_.up)
         return "starting";
     if (m_.scan == WifiScan::Scanning)

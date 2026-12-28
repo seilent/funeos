@@ -681,10 +681,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     pv = Pivot::System;
     if (!host && info_.card_why != CardWhy::None)
         row(Key::CardState, "card",
-            info_.card_why != CardWhy::Error ? kCardWords[(int)info_.card_why]
-            : info_.card_ejected             ? "ejected"
-            : info_.card_foreign             ? "not supported"
-                                             : kCardWords[(int)CardWhy::Error],
+            info_.card_why == CardWhy::Out && info_.card_left ? "off"
+            : info_.card_why != CardWhy::Error                ? kCardWords[(int)info_.card_why]
+            : info_.card_ejected                              ? "ejected"
+            : info_.card_foreign                              ? "not supported"
+                                                              : kCardWords[(int)CardWhy::Error],
             true);
     if (!host && info_.card)
         row(Key::ExportSettings, "export settings", "", true);
@@ -742,6 +743,8 @@ void SettingsPage::row_words(SRow& r) const
         r.sub = kNoRoom;
     if (fx_key(r.key) && get(r.key, prefs_) && (info_.fx_failed || !info_.fx_jack))
         r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
+    if (r.key == Key::CardState && info_.card_why == CardWhy::Out && info_.card_left)
+        r.sub = "restart to try again";
     r.cut = scrob_named(r.key);
     if (r.swatch || r.cut)
         return;

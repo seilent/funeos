@@ -544,7 +544,8 @@ void Player::eq_run()
         fa::EqStages s = fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both, &eq_cache_[o]);
         if (con && on)
             fa::combine_eq(&corr, nullptr, alone);
-        fa::EqSet* set = fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr);
+        fa::EqSet* set =
+            fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr, eng_->eq_splits());
         l.lock();
         eq_building_ = false;
         delete eq_ready_[o];

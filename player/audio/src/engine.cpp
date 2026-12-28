@@ -1020,14 +1020,61 @@ void Engine::set_jack(JackRead r)
 
 void Engine::free_retired()
 {
+    std::unique_lock<std::mutex> l(eq_set_mu_, std::defer_lock);
+    if (retired_.empty() || !l.try_lock())
+        return;
     EqSet* e;
-    bool popped = false;
-    while (retired_.pop(e)) {
-        delete e;
-        popped = true;
+    while (retired_.pop(e))
+        drop_eq(e);
+    l.unlock();
+    out_w_.wake(WakeCmd);
+}
+
+void Engine::drop_eq(EqSet* set)
+{
+    eq_sets_.erase(std::remove(eq_sets_.begin(), eq_sets_.end(), set), eq_sets_.end());
+    delete set;
+}
+
+uint32_t Engine::eq_splits() const
+{
+    uint32_t due = 0;
+    for (const SplitLane* l : {&dec_split_, &live_split_}) {
+        due |= l->now.load(std::memory_order_acquire);
+        for (uint32_t b = 0; b < 2; b++) {
+            uint32_t end = l->end[b].load(std::memory_order_acquire);
+            if (end && !l->ring.passed(end - 1))
+                due |= 1u << b;
+        }
     }
-    if (popped)
-        out_w_.wake(WakeCmd);
+    return due | split_out_.load(std::memory_order_acquire);
+}
+
+void Engine::split_ahead(SplitLane& lane, const PcmFormat& f)
+{
+    uint32_t bit = f.pad & kDopFlag ? 0 : eq_split_bit(f.rate);
+    if (bit == lane.now.load(std::memory_order_relaxed))
+        return;
+    lane.now.store(bit, std::memory_order_release);
+    if (!bit)
+        return;
+    std::lock_guard<std::mutex> l(eq_set_mu_);
+    for (EqSet* s : eq_sets_)
+        eq_add_splits(*s, bit);
+}
+
+void Engine::split_put(SplitLane& lane)
+{
+    uint32_t bit = lane.now.load(std::memory_order_relaxed);
+    if (bit) {
+        lane.end[bit - 1].store(lane.ring.head() + 1, std::memory_order_release);
+        return;
+    }
+    for (std::atomic<uint32_t>& e : lane.end) {
+        uint32_t end = e.load(std::memory_order_relaxed);
+        if (end && lane.ring.passed(end - 1))
+            e.store(0, std::memory_order_relaxed);
+    }
 }
 
 void Engine::set_refill_batch(bool screen_off)
@@ -1138,7 +1185,14 @@ void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();
     eq_on_[int(out)].store(set && set->active, std::memory_order_relaxed);
-    delete eq_next_[int(out)].exchange(set);
+    {
+        std::lock_guard<std::mutex> l(eq_set_mu_);
+        if (set) {
+            eq_add_splits(*set, eq_splits());
+            eq_sets_.push_back(set);
+        }
+        drop_eq(eq_next_[int(out)].exchange(set));
+    }
     if (out == EqOut::Dac)
         dac_gate_.store(false, std::memory_order_release);
     out_w_.wake(WakeCmd);
@@ -2163,7 +2217,9 @@ void Engine::decode_loop()
             }
             ring_rate = rb;
         }
+        split_ahead(dec_split_, r->fmt);
         ring_.commit(r);
+        split_put(dec_split_);
         if (r->kind == REC_DATA)
             ring_put_ += r->frames * frame_bytes(r->fmt);
         if (!wrote && r->kind == REC_DATA && r->frames && !(r->fmt.pad & kLiveFlag)) {
@@ -3892,7 +3948,9 @@ void Engine::live_loop()
         r->stream = 0;
         r->fresh = 0;
         r->speed = kStretchUnity;
+        split_ahead(live_split_, r->fmt);
         live_ring_.commit(r);
+        split_put(live_split_);
         live_w_.worked();
         end_due = false;
         if (post_due)
@@ -3983,7 +4041,9 @@ void Engine::live_loop()
             r->fresh = 0;
             r->speed = kStretchUnity;
             live_put_.store(live_put_.load(std::memory_order_relaxed) + whole, std::memory_order_release);
+            split_ahead(live_split_, r->fmt);
             live_ring_.commit(r);
+            split_put(live_split_);
             live_w_.worked();
             frame += whole;
         }

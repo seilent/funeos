@@ -517,6 +517,7 @@ public:
     }
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
+    uint32_t eq_splits() const;
     void uncap_eq();
     void set_pipe_codec(PipeCodec c) { pipe_codec_.store(uint8_t(c), std::memory_order_relaxed); }
     PipeCodec pipe_codec() const { return PipeCodec(pipe_codec_.load(std::memory_order_relaxed)); }
@@ -789,6 +790,14 @@ private:
             out_w_.wake(WakeCmd);
     }
     void free_retired();
+    void drop_eq(EqSet* set);
+    struct SplitLane {
+        const PcmRing& ring;
+        std::atomic<uint32_t> now{0};
+        std::atomic<uint32_t> end[2] = {};
+    };
+    void split_ahead(SplitLane& lane, const PcmFormat& f);
+    void split_put(SplitLane& lane);
     bool lock_image(bool lock);
 
     Sink* sink_;
@@ -873,6 +882,7 @@ private:
     std::atomic<bool> start_up_{false};
     PcmRing ring_{fd::board::kRingBytes};
     PcmRing live_ring_{1u << 20, false};
+    SplitLane dec_split_{ring_}, live_split_{live_ring_};
     ReadAhead ra_;
     ReadAhead xra_;
     SpscQueue<DecodeCmd, 32> dec_cmds_;
@@ -891,6 +901,9 @@ private:
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};
+    std::mutex eq_set_mu_;
+    std::vector<EqSet*> eq_sets_;
+    std::atomic<uint32_t> split_out_{0};
 
     static constexpr size_t kLineRoom = 2 * kSplitDelay;
     int32_t* work_ = nullptr;

@@ -924,16 +924,27 @@ EqSet::~EqSet()
         delete r.split;
 }
 
-EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction)
+void eq_add_splits(EqSet& s, uint32_t splits)
+{
+    for (EqRateRow& r : s.rows) {
+        if (!r.count || !(eq_split_bit(r.rate) & splits & ~s.splits))
+            continue;
+        const EqRateRow* low = eq_row(&s, r.rate / 2);
+        if (low && low->count == r.count)
+            r.split = split_row(s.profile, r, *low);
+    }
+    s.splits |= splits;
+}
+
+EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t splits)
 {
     EqSet* s = new EqSet();
     s->active = build_rows(p, s->rows, s->loud_n);
     s->has_correction = correction != nullptr;
     build_rows(correction, s->correction, s->correction_loud_n);
-    for (EqRateRow& r : s->rows) {
-        const EqRateRow* low = p && r.count && eq_split_rate(r.rate) ? eq_row(s, r.rate / 2) : nullptr;
-        if (low && low->count == r.count)
-            r.split = split_row(*p, r, *low);
+    if (p) {
+        s->profile = *p;
+        eq_add_splits(*s, splits);
     }
     return s;
 }
@@ -2220,6 +2231,11 @@ __attribute__((section(".text.fa_eqs"))) void eq_split_start(EqSplitState& st)
 __attribute__((section(".text.fa_eqs"))) bool eq_split_rate(uint32_t rate)
 {
     return fd::board::kPcmRateMax >= 352800 && (rate == 352800 || rate == 384000);
+}
+
+__attribute__((section(".text.fa_eqs"))) uint32_t eq_split_bit(uint32_t rate)
+{
+    return !eq_split_rate(rate) ? 0 : rate == 352800 ? 1 : 2;
 }
 
 __attribute__((section(".text.fa_eqs"))) const EqSplit* eq_split(const EqRateRow& row, uint32_t channels)

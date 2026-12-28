@@ -944,6 +944,8 @@ void Engine::output_loop()
         row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), rec_eqb[out], cap) : nullptr;
         if (open)
             store_trim(fmt);
+        if (open)
+            split_out_.store(dop ? 0 : eq_split_bit(fmt.rate) | eq_split_bit(orate), std::memory_order_release);
         if (open && !dop)
             eq_cap_.store(cap, std::memory_order_relaxed);
         if (open)

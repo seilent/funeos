@@ -44,12 +44,14 @@ constexpr RegWrite kRegLimitOn{"0x06-0x42", 6, 0x42}, kRegLimitOff{"0x06-0x7e", 
 constexpr RegWrite kRegSlow{"0x04-0x10", 4, 0x10}, kRegFast{"0x04-0x27", 4, 0x27};
 constexpr RegWrite kRegInput{"0x00-0x48", 0, 0x48}, kRegCharge{"0x03-0x1a", 3, 0x1a};
 constexpr RegWrite kRegTestOff{"0x02-0x7c", 2, 0x7c, 0x7f};
-constexpr int kRegTestOn = 0x7d;
+constexpr RegWrite kRegTestOnce{"0x02-0x7e", 2, 0x7c, 0x7d};
+constexpr int kRegTestOn = 0x7d, kRegPort = 0x0b, kRegPortShift = 5, kRegTestMost = 3;
 constexpr int kRegInputs[] = {kRegInput.value, 0x58, 0x66, 0x7f};
 constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
 constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3, kRegBackMax = 12;
-constexpr int kVerdictUsb = 1, kVerdictCdp = 3;
-constexpr int64_t kVerdictMs = 5000;
+constexpr int kVerdictUsb = 1, kVerdictWall = 2, kVerdictCdp = 3;
+constexpr int64_t kVerdictMs = 5000, kVerdictEndMs = 60000;
+constexpr int64_t kRegTestMs = 900, kRegTestGapMs = 60000, kRegTestQuietMs = 600000;
 constexpr int64_t kRegSeenMs = 300, kRegSlowGapMs = 60000, kRegWarmMs = 300000;
 
 bool node_write(const std::string& path, const std::string& s)
@@ -1151,10 +1153,11 @@ RegValues reg_dump(const ChargeRegs::Paths& p)
     return got;
 }
 
-bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string& what, bool& went, bool quiet = false)
+bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string& what, bool& went, bool quiet = false,
+               int tries = kRegTries)
 {
     went = false;
-    for (int n = 1; n <= kRegTries; n++) {
+    for (int n = 1; n <= tries; n++) {
         int kmsg = kmsg_end(p.kmsg);
         errno = 0;
         bool ok = node_write(p.regs, w.text);
@@ -1180,7 +1183,7 @@ bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string&
         }
         if (!quiet)
             fprintf(stderr, "funeos: charge %s written, not seen in the kernel log, try %d of %d\n", what.c_str(), n,
-                    kRegTries);
+                    tries);
     }
     return false;
 }
@@ -1268,6 +1271,7 @@ public:
     bool owed() const { return slowed_ && (off_ || !slow_); }
     bool back_owed() const { return back_ && !bridge_; }
     bool back_due() const { return back_; }
+    bool judging() const { return judge_; }
     BridgeCharge bridge() const
     {
         return !bridge_ ? BridgeCharge::Off
@@ -1278,6 +1282,8 @@ public:
 
 private:
     void test_off();
+    void test_once();
+    void judge();
     void put_limit();
     void put_fast();
     void put_slow(int ma);
@@ -1288,9 +1294,9 @@ private:
 
     const Paths& p_;
     bool first_ = true, on_ = false, slow_ = false, bridge_ = false, cable_ = true, again_ = false, limited_, slowed_,
-         off_, back_ = false, held_ = false, away_ = false;
-    int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0, test_left_ = kUnread;
-    int64_t slow_at_ = 0, fast_at_ = 0, plug_at_ = 0;
+         off_, back_ = false, held_ = false, away_ = false, judge_ = false;
+    int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0, test_left_ = kUnread, tests_ = 0;
+    int64_t slow_at_ = 0, fast_at_ = 0, plug_at_ = 0, quiet_to_ = 0;
 };
 
 void ChargeRegs::Work::step(const Ask& a)
@@ -1302,9 +1308,12 @@ void ChargeRegs::Work::step(const Ask& a)
     slow_ = a.slow;
     cable_ = a.cable;
     if (first || plug) {
-        plug_at_ = clock_ms(CLOCK_BOOTTIME);
+        int64_t now = clock_ms(CLOCK_BOOTTIME);
+        tests_ = now - plug_at_ < kRegTestGapMs ? tests_ : 0;
+        plug_at_ = now;
         test_off();
     }
+    judge_ = cable_ && (judge_ || first || plug);
     if (out) {
         again_ = again_ || off_;
         reg_mark(slowed_, p_.slow_mark, false);
@@ -1333,6 +1342,8 @@ void ChargeRegs::Work::step(const Ask& a)
     }
     if (owed())
         put_fast();
+    if (a.poll && judge_)
+        judge();
     if (!a.poll || !cable_ || bridge_ || (!on_ && !slow_))
         return;
     int ma = speed_parse(read_small(p_.now));
@@ -1357,6 +1368,61 @@ void ChargeRegs::Work::test_off()
     bool went;
     if (set == kRegTestOn)
         reg_write(p_, kRegTestOff, "line test off", went);
+}
+
+void ChargeRegs::Work::judge()
+{
+    int64_t ms = clock_ms(CLOCK_BOOTTIME) - plug_at_;
+    if (ms < kVerdictMs)
+        return;
+    int verdict = usb_verdict(p_.verdict);
+    bool rest = !bridge_ && !back_;
+    if (verdict == kVerdictUsb || verdict == kVerdictCdp) {
+        judge_ = false;
+    } else if (verdict == kVerdictWall && rest) {
+        judge_ = false;
+        test_once();
+    } else if (ms >= kVerdictEndMs) {
+        judge_ = false;
+        log_event("funeos: charge line test not done, %s, the usb driver reads %s\n",
+                  rest ? "no verdict on the cable" : "usb audio is on", shown(verdict, "%d").c_str());
+    }
+}
+
+void ChargeRegs::Work::test_once()
+{
+    RegValues r = reg_dump(p_);
+    int got = r[(size_t)kRegTestOff.reg], port = r[(size_t)kRegPort];
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    if ((port >= 0 && port >> kRegPortShift) || now < quiet_to_)
+        return;
+    UsbPlug u = usb_plug(p_.kmsg);
+    const char* doubt = got < 0 || (got & kRegTestOff.mask) != kRegTestOff.value ? "the test is not off"
+                        : port < 0                                               ? "the port type is not read"
+                        : !u.found                                               ? "no plug in the kernel log"
+                        : u.reset                                                ? "a usb reset since the plug"
+                        : u.gap                                                  ? "the kernel log has a gap"
+                                                                                 : nullptr;
+    if (!doubt && tests_ >= kRegTestMost) {
+        doubt = "3 tests at plugs less than a minute apart, none for 10 minutes";
+        quiet_to_ = now + kRegTestQuietMs;
+        tests_ = 0;
+    }
+    if (doubt) {
+        log_event("funeos: charge line test not done, %s, the charger reads 02 %s\n", doubt,
+                  shown(got, "%02x").c_str());
+        return;
+    }
+    tests_++;
+    bool went;
+    reg_write(p_, kRegTestOnce, "line test once, wall charger", went, false, 1);
+    usleep((useconds_t)kRegTestMs * 1000);
+    got = reg_dump(p_)[(size_t)kRegTestOff.reg];
+    if (got >= 0 && (got & kRegTestOff.mask) == kRegTestOff.value)
+        return;
+    fprintf(stderr, "funeos: charge line test not over after %d ms, the charger reads 02 %s\n", (int)kRegTestMs,
+            shown(got, "%02x").c_str());
+    reg_write(p_, kRegTestOff, "line test off", went);
 }
 
 void ChargeRegs::Work::put_limit()
@@ -1477,6 +1543,7 @@ void ChargeRegs::Work::bridge_in()
         return;
     }
     back_ = held_ = true;
+    judge_ = false;
     back_n_ = 0;
     log_event("funeos: charger before usb audio, input %d ma, 00 %02x, 03 %02x, the usb driver %d\n",
               reg_input_ma(input), input, charge, verdict);
@@ -1626,7 +1693,7 @@ void ChargeRegs::run(std::shared_ptr<Shared> s)
         l.unlock();
         w.step(a);
         s->full.store(w.full());
-        s->owed.store(w.owed() || w.back_owed());
+        s->owed.store(w.owed() || w.back_owed() || w.judging());
         s->back.store(w.back_due());
         s->bridge.store(w.bridge());
         l.lock();

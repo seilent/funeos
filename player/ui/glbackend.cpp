@@ -2749,12 +2749,16 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
     if constexpr (board::kGlUpSpans > 0) {
         if (gpu_stacked(key))
             table_.picture(key, master_[(size_t)key].l.t.w, master_[(size_t)key].l.t.h);
-        if (put.n > 1)
+        if (put.n > 1) {
             for (int i = 0; i < put.n; i++)
                 table_.spans(key, {dirty.x0, put.r[i].y0, dirty.x1, put.r[i].y1}, nullptr,
                              gpu_fold_rows(shape(key)));
-        else
-            table_.spans(key, dirty, paid, gpu_fold_rows(shape(key)));
+        } else {
+            Rect sent = paid ? *paid : Rect{};
+            if (put.n == 1 && !whole)
+                sent.y1 = std::min(sent.y1, dirty.y1);
+            table_.spans(key, dirty, paid ? &sent : nullptr, gpu_fold_rows(shape(key)));
+        }
     }
     GpuKind kind = gpu_key_def(key).kind;
     GpuDefer defer = in_run_ && key >= kGpuIdKey0 && kind == GpuKind::Master ? GpuDefer::Run : GpuDefer::None;

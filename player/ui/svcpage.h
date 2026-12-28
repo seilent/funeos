@@ -176,11 +176,6 @@ public:
         for (ListView& p : panes_)
             p.drop_unpress();
     }
-    void untap(int64_t now)
-    {
-        rings_.untap(now);
-        pane().untap(now);
-    }
     bool pane_covers() const;
     uint64_t cells_art(int row);
     uint64_t pane_art();

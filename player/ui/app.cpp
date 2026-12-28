@@ -45516,6 +45516,8 @@ void App::press_undo(int64_t now)
         artist_.untap(now);
     else if (phase_ == Phase::Page && top() == PageId::SvcArtist)
         svc_artist_.untap(now);
+    else if (phase_ == Phase::Page && album_on(top()))
+        album_body().untap(now);
     else if (ListView* v = phase_ == Phase::Page ? list_view(top()) : nullptr)
         v->untap(now);
 }

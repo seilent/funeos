@@ -777,6 +777,11 @@ public:
     bool step(int64_t now) override;
     bool pressed_item() const override { return rings_.touch >= 0 || head_touch_ || DetailPage::pressed_item(); }
     bool head_pressed() const { return head_touch_ || head_sheet_; }
+    void untap(int64_t now)
+    {
+        rings_.untap(now);
+        pane().untap(now);
+    }
     void cancel_touch() override
     {
         rings_.drop();

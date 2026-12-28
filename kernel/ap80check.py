@@ -26,6 +26,12 @@ RO = {
     "m8": {"uboot": True, "logo": True, "kernel": True, "recovery": True, "rootfs": False, "data": False,
            "logopix": False},
 }
+SLEEP_PINS = (
+    ("gpa", {26, 27, 28, 29, 30, 31}, {20, 21, 22, 23, 24, 25}, {17}),
+    ("gpb", {7, 8, 9, 10, 27, 28, 29}, {31}, {6}),
+    ("gpc", {14, 15, 23, 28, 29, 30, 31}, {26, 27}, set()),
+    ("gpd", {2, 5}, {0, 1}, set()),
+)
 UIMAGE_MAX = 4194304
 LOAD = 0x80F00000
 HEAD = [
@@ -134,12 +140,14 @@ def config(path, level, pm):
               "CONFIG_USB_CONFIGFS_ECM", "CONFIG_USB_CONFIGFS_RNDIS", "CONFIG_USB_CONFIGFS_EEM"):
         if k in c:
             fail("%s must be off" % k)
-    for k in ("CONFIG_PM", "CONFIG_PM_SLEEP", "CONFIG_SUSPEND"):
+    for k in ("CONFIG_PM", "CONFIG_PM_SLEEP", "CONFIG_SUSPEND", "CONFIG_CPU_PM", "CONFIG_AP80_SLEEP"):
         if (c.get(k) == "y") != pm:
             fail("%s=%s, want %s" % (k, c.get(k, "off"), "y" if pm else "off"))
     debug = "CONFIG_PM_DEBUG" in c
     if debug and not pm:
         fail("CONFIG_PM_DEBUG must be off")
+    if debug != ("CONFIG_AP80_SLEEP_DEBUG" in c):
+        fail("CONFIG_AP80_SLEEP_DEBUG does not follow CONFIG_PM_DEBUG")
     for k in ("CONFIG_PM_AUTOSLEEP", "CONFIG_PM_WAKELOCKS", "CONFIG_PM_TEST_SUSPEND", "CONFIG_SUSPEND_TEST",
               "CONFIG_HIBERNATION"):
         if k in c:
@@ -256,6 +264,12 @@ def dtb(path):
     for key in ("play", "next", "previous", "power"):
         if "wakeup-source;" not in node(key):
             fail("key %s is no wake source" % key)
+    for bank, pull, npul, left in SLEEP_PINS:
+        low = set(range(6 if bank == "gpd" else 32)) - pull - npul - left
+        for kind, want in (("low", low), ("pull", pull), ("npul", npul)):
+            have = cells(bank, "ingenic,gpio-sleep-" + kind)
+            if sorted(have) != sorted(want):
+                fail("%s gpio-sleep-%s is %s, want %s" % (bank, kind, sorted(have), sorted(want)))
     gpio("otg_new_phy", "ingenic,vbus-dete-gpio", "gpa", 17, 0)
     gpio("otg_new_phy", "ingenic,id-dete-gpio", "gpd", 2, 1)
     gpio("otg_new_phy", "ingenic,drvvbus-gpio", "gpb", 25, 0)

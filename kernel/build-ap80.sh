@@ -143,6 +143,7 @@ patches=(
     ap80-aic.patch
     ap80-es9218.patch
     ap80-pm.patch
+    ap80-sleep.patch
 )
 frags=(base ${dev:+"$dev"})
 level=m8

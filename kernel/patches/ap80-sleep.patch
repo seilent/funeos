@@ -1,0 +1,473 @@
+Subject: MIPS: xburst: x1000: suspend to memory on the ap80, with the cpu and the 24 MHz crystal off
+
+diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -177,4 +177,14 @@
+ 	range 0 2047
+ 	default 0
+ 
++config AP80_SLEEP
++	bool "AP80 suspend to memory"
++	depends on SOC_X1000 && SUSPEND
++	select CPU_PM
++
++config AP80_SLEEP_DEBUG
++	bool
++	depends on AP80_SLEEP
++	default PM_DEBUG
++
+ endif
+diff --git a/arch/mips/xburst/soc-x1000/Makefile b/arch/mips/xburst/soc-x1000/Makefile
+--- a/arch/mips/xburst/soc-x1000/Makefile
++++ b/arch/mips/xburst/soc-x1000/Makefile
+@@ -4,3 +4,4 @@
+ obj-$(CONFIG_EARLY_PRINTK) += early_printk.o
+ obj-$(CONFIG_AP80_RESET) += reset.o
+ obj-$(CONFIG_AP80_PROGRESS) += ap80-progress.o
++obj-$(CONFIG_AP80_SLEEP) += sleep-ap80.o sleep-ap80-tcsm.o
+diff --git a/arch/mips/xburst/soc-x1000/sleep-ap80.c b/arch/mips/xburst/soc-x1000/sleep-ap80.c
+new file mode 100644
+--- /dev/null
++++ b/arch/mips/xburst/soc-x1000/sleep-ap80.c
+@@ -0,0 +1,164 @@
++#include <linux/kernel.h>
++#include <linux/init.h>
++#include <linux/module.h>
++#include <linux/io.h>
++#include <linux/suspend.h>
++#include <asm/cpu-features.h>
++#include <asm/mipsregs.h>
++#include <soc/base.h>
++#include <soc/cpm.h>
++#include "sleep-ap80.h"
++
++#define AP80_GATE_TCU		BIT(18)
++#define AP80_GATE_PDMA		BIT(21)
++#define AP80_STOCK_ENTER	0xb3422f28
++#define AP80_LCR_KEEP		0xfff000fc
++#define AP80_LCR_SLEEP		0x00000f01
++#define AP80_OPCR_CLEAR		0x004000d0
++#define AP80_OPCR_SLEEP		0xc2800f0c
++#define AP80_CLKGR_SLEEP	0x0fdffffe
++
++extern void save_goto(unsigned int to);
++extern u32 ap80_sleep_start[], ap80_sleep_end[];
++extern char ap80_sleep_wake[];
++
++static void __iomem *ap80_cpm = (void __iomem *)CKSEG1ADDR(CPM_IOBASE);
++static void __iomem *ap80_tcsm = (void __iomem *)AP80_SLEEP_TCSM;
++
++#ifdef CONFIG_AP80_SLEEP_DEBUG
++bool ap80_sleep_watchdog;
++module_param_named(watchdog, ap80_sleep_watchdog, bool, 0644);
++static bool ap80_sleep_stock;
++module_param_named(stock, ap80_sleep_stock, bool, 0644);
++
++static void ap80_sleep_mark(u32 n)
++{
++	u32 v = (readl(ap80_cpm + CPM_CPPSR) & 0x00ffffff) | n << 24;
++	int i;
++
++	for (i = 0; i < 10 && readl(ap80_cpm + CPM_CPPSR) != v; i++) {
++		writel(0x5a5a, ap80_cpm + CPM_CPSPPR);
++		writel(v, ap80_cpm + CPM_CPPSR);
++		writel(0xa5a5, ap80_cpm + CPM_CPSPPR);
++	}
++}
++
++static void ap80_sleep_end_mark(void)
++{
++	ap80_sleep_mark(0);
++}
++
++static void __init ap80_sleep_last(void)
++{
++	u32 mark = readl(ap80_cpm + CPM_CPPSR) >> 24;
++
++	if (mark)
++		pr_warn("ap80 sleep: the last sleep stopped at mark %u\n", mark);
++	ap80_sleep_mark(0);
++}
++
++static int ap80_sleep_by_stock(suspend_state_t state)
++{
++	void __iomem *stock = (void __iomem *)AP80_STOCK_TCSM;
++	u32 enter = __raw_readl(stock + 4);
++
++	if (enter != AP80_STOCK_ENTER) {
++		pr_err("ap80 sleep: no stock code, 0x%08x\n", enter);
++		return -ENODEV;
++	}
++	if (ap80_sleep_watchdog) {
++		pr_err("ap80 sleep: stock's code stops the watchdog\n");
++		return -EINVAL;
++	}
++	ap80_sleep_mark(20);
++	((int (*)(int))enter)(state);
++	writel(0, ap80_cpm + CPM_SLBC);
++	writel(readl(ap80_cpm + CPM_CPCCR) & ~AP80_CPCCR_CE, ap80_cpm + CPM_CPCCR);
++	return 0;
++}
++#else
++#define ap80_sleep_watchdog	false
++#define ap80_sleep_stock	false
++#define ap80_sleep_end_mark	NULL
++static void ap80_sleep_mark(u32 n) {}
++static void __init ap80_sleep_last(void) {}
++static int ap80_sleep_by_stock(suspend_state_t state) { return -ENODEV; }
++#endif
++
++static void ap80_sleep_put(unsigned int off, u32 v)
++{
++	__raw_writel(v, ap80_tcsm + off);
++}
++
++static int ap80_sleep_own(void)
++{
++	u32 lcr = readl(ap80_cpm + CPM_LCR), opcr = readl(ap80_cpm + CPM_OPCR);
++	u32 usbpcr = readl(ap80_cpm + CPM_USBPCR);
++	unsigned int i, words = ap80_sleep_end - ap80_sleep_start;
++
++	for (i = AP80_SLEEP_TABLE / 4; i < words; i++)
++		ap80_sleep_put(i * 4, ap80_sleep_start[i]);
++	for (i = AP80_SLEEP_TABLE / 4; i < words; i++) {
++		if (__raw_readl(ap80_tcsm + i * 4) != ap80_sleep_start[i]) {
++			pr_err("ap80 sleep: word %u of the code did not stick\n", i);
++			return -EIO;
++		}
++	}
++	ap80_sleep_put(AP80_SLEEP_PC, AP80_SLEEP_TCSM + (ap80_sleep_wake - (char *)ap80_sleep_start));
++	ap80_sleep_put(AP80_SLEEP_LCR, (lcr & AP80_LCR_KEEP) | AP80_LCR_SLEEP);
++	ap80_sleep_put(AP80_SLEEP_OPCR, (opcr & ~AP80_OPCR_CLEAR) | AP80_OPCR_SLEEP);
++	ap80_sleep_put(AP80_SLEEP_USBPCR, usbpcr | USBPCR_COMMONONN | USBPCR_OTG_DISABLE);
++	ap80_sleep_put(AP80_SLEEP_CLKGR, AP80_CLKGR_SLEEP & ~(ap80_sleep_watchdog ? AP80_GATE_TCU : 0));
++	ap80_sleep_put(AP80_AWAKE_LCR, lcr);
++	ap80_sleep_put(AP80_AWAKE_OPCR, opcr);
++	ap80_sleep_put(AP80_AWAKE_USBPCR, usbpcr);
++	ap80_sleep_put(AP80_AWAKE_CLKGR, readl(ap80_cpm + CPM_CLKGR));
++	ap80_sleep_put(AP80_AWAKE_CPCCR, readl(ap80_cpm + CPM_CPCCR));
++	ap80_sleep_put(AP80_AWAKE_CONFIG, read_c0_config());
++	save_goto(AP80_SLEEP_TCSM + AP80_SLEEP_TABLE);
++	return 0;
++}
++
++static int ap80_sleep_enter(suspend_state_t state)
++{
++	u32 clkgr = readl(ap80_cpm + CPM_CLKGR);
++	int ret;
++
++	if (!(readl(ap80_cpm + CPM_CPAPCR) & AP80_APLL_LOCK) || !(readl(ap80_cpm + CPM_CPMPCR) & AP80_MPLL_LOCK) ||
++	    !(read_c0_status() & STATUSF_IP2)) {
++		pr_err("ap80 sleep: apll 0x%08x mpll 0x%08x status 0x%08x, no sleep\n",
++		       readl(ap80_cpm + CPM_CPAPCR), readl(ap80_cpm + CPM_CPMPCR), read_c0_status());
++		return -EIO;
++	}
++	writel(clkgr & ~AP80_GATE_PDMA, ap80_cpm + CPM_CLKGR);
++	ret = ap80_sleep_stock ? ap80_sleep_by_stock(state) : ap80_sleep_own();
++	writel(clkgr, ap80_cpm + CPM_CLKGR);
++	if (cpu_has_rixiex)
++		set_c0_pagegrain(PG_IEC);
++	if (!ret)
++		ap80_sleep_mark(10);
++	return ret;
++}
++
++static const struct platform_suspend_ops ap80_sleep_ops = {
++	.valid = suspend_valid_only_mem,
++	.enter = ap80_sleep_enter,
++	.end = ap80_sleep_end_mark,
++};
++
++static int __init ap80_sleep_init(void)
++{
++	size_t len = (char *)ap80_sleep_end - (char *)ap80_sleep_start;
++
++	pr_info("ap80 sleep: slbc %08x cppsr %08x at the start\n", readl(ap80_cpm + CPM_SLBC),
++		readl(ap80_cpm + CPM_CPPSR));
++	writel(0, ap80_cpm + CPM_SLBC);
++	ap80_sleep_last();
++	if (len > AP80_SLEEP_MAX) {
++		pr_err("ap80 sleep: %zu bytes of code, %u fit\n", len, AP80_SLEEP_MAX);
++		return -ENOSPC;
++	}
++	suspend_set_ops(&ap80_sleep_ops);
++	return 0;
++}
++arch_initcall(ap80_sleep_init);
+diff --git a/arch/mips/xburst/soc-x1000/sleep-ap80.h b/arch/mips/xburst/soc-x1000/sleep-ap80.h
+new file mode 100644
+--- /dev/null
++++ b/arch/mips/xburst/soc-x1000/sleep-ap80.h
+@@ -0,0 +1,26 @@
++#ifndef __SLEEP_AP80_H__
++#define __SLEEP_AP80_H__
++
++#define AP80_STOCK_TCSM		0xb3422000
++#define AP80_SLEEP_TCSM		0xb3423400
++#define AP80_SLEEP_MAX		0xc00
++
++#define AP80_SLEEP_PC		0x00
++#define AP80_SLEEP_LCR		0x04
++#define AP80_SLEEP_OPCR		0x08
++#define AP80_SLEEP_USBPCR	0x0c
++#define AP80_SLEEP_CLKGR	0x10
++#define AP80_AWAKE_LCR		0x14
++#define AP80_AWAKE_OPCR		0x18
++#define AP80_AWAKE_USBPCR	0x1c
++#define AP80_AWAKE_CLKGR	0x20
++#define AP80_AWAKE_CPCCR	0x24
++#define AP80_AWAKE_CONFIG	0x28
++#define AP80_SLEEP_TABLE	0x40
++
++#define AP80_CPCCR_CE		0x00700000
++#define AP80_CPCCR_24M		0x55000000
++#define AP80_APLL_LOCK		0x400
++#define AP80_MPLL_LOCK		0x1
++
++#endif
+diff --git a/arch/mips/xburst/soc-x1000/sleep-ap80-tcsm.S b/arch/mips/xburst/soc-x1000/sleep-ap80-tcsm.S
+new file mode 100644
+--- /dev/null
++++ b/arch/mips/xburst/soc-x1000/sleep-ap80-tcsm.S
+@@ -0,0 +1,186 @@
++#include <asm/asm.h>
++#include <asm/regdef.h>
++#include <asm/mipsregs.h>
++#include <asm/cacheops.h>
++#include <soc/cpm.h>
++#include "sleep-ap80.h"
++
++#define CPM		0xb0000000
++#define L1_BYTES	0x4000
++#define L1_LINE		32
++#define MARK_TRIES	10
++
++	.macro	mark n
++#ifdef CONFIG_AP80_SLEEP_DEBUG
++	li	t7, MARK_TRIES
++	li	t8, \n
++91:	li	t9, 0x5a5a
++	sw	t9, CPM_CPSPPR(s1)
++	lw	t9, CPM_CPPSR(s1)
++	ins	t9, t8, 24, 8
++	sw	t9, CPM_CPPSR(s1)
++	li	t9, 0xa5a5
++	sw	t9, CPM_CPSPPR(s1)
++	lw	t9, CPM_CPPSR(s1)
++	srl	t9, t9, 24
++	beq	t9, t8, 92f
++	addiu	t7, t7, -1
++	bnez	t7, 91b
++	nop
++92:
++#endif
++	.endm
++
++	.macro	settle
++	li	t9, 32
++93:	lw	zero, CPM_CPCSR(s1)
++	bnez	t9, 93b
++	addiu	t9, t9, -1
++	.endm
++
++	.macro	each_line op
++	lui	t0, 0x8000
++	ori	t1, t0, L1_BYTES
++94:	cache	\op, 0(t0)
++	addiu	t0, t0, L1_LINE
++	bne	t0, t1, 94b
++	nop
++	.endm
++
++	.text
++	.set	push
++	.set	noreorder
++	.set	noat
++	.set	mips32r2
++	.align	5
++	.globl	ap80_sleep_start
++ap80_sleep_start:
++	.space	AP80_SLEEP_TABLE
++
++	li	s0, AP80_SLEEP_TCSM
++	li	s1, CPM
++	mark	1
++	each_line Index_Writeback_Inv_D
++	sync
++	lui	t0, 0xa000
++	lw	zero, 0(t0)
++	mark	2
++
++	sw	zero, CPM_CLKGR(s1)
++	settle
++	lw	t0, AP80_SLEEP_LCR(s0)
++	sw	t0, CPM_LCR(s1)
++	lw	t0, AP80_SLEEP_USBPCR(s0)
++	sw	t0, CPM_USBPCR(s1)
++	lw	t0, AP80_SLEEP_OPCR(s0)
++	sw	t0, CPM_OPCR(s1)
++	li	t0, 1
++	sw	t0, CPM_SLBC(s1)
++	lw	t0, AP80_SLEEP_PC(s0)
++	sw	t0, CPM_SLPC(s1)
++	lw	t0, AP80_SLEEP_CLKGR(s0)
++	sw	t0, CPM_CLKGR(s1)
++	mark	3
++
++	lw	t0, CPM_CPCCR(s1)
++	ext	t0, t0, 0, 24
++	lui	t1, AP80_CPCCR_24M >> 16
++	or	t0, t0, t1
++	sw	t0, CPM_CPCCR(s1)
++	lw	t0, CPM_CPCCR(s1)
++	lui	t2, 0xff00
++	and	t0, t0, t2
++	lui	t1, AP80_CPCCR_CE >> 16
++	or	t0, t0, t1
++	sw	t0, CPM_CPCCR(s1)
++1:	lw	t0, CPM_CPCSR(s1)
++	andi	t0, t0, 0x7
++	bnez	t0, 1b
++	nop
++	mark	4
++
++	sw	zero, CPM_RSR(s1)
++	lw	t0, CPM_CLKGR(s1)
++	lui	t1, 0x1000
++	or	t0, t0, t1
++	sw	t0, CPM_CLKGR(s1)
++	lw	zero, CPM_OPCR(s1)
++	wait
++	nop
++	nop
++	nop
++	nop
++
++	.globl	ap80_sleep_wake
++ap80_sleep_wake:
++	li	s0, AP80_SLEEP_TCSM
++	li	s1, CPM
++	sw	zero, CPM_SLBC(s1)
++	mark	5
++1:	lw	t0, CPM_CPAPCR(s1)
++	andi	t0, t0, AP80_APLL_LOCK
++	beqz	t0, 1b
++	nop
++2:	lw	t0, CPM_CPMPCR(s1)
++	andi	t0, t0, AP80_MPLL_LOCK
++	beqz	t0, 2b
++	nop
++	mark	6
++
++	lw	t3, AP80_AWAKE_CPCCR(s0)
++	lw	t0, CPM_CPCCR(s1)
++	lui	t2, 0xff00
++	and	t0, t0, t2
++	ext	t1, t3, 0, 20
++	or	t0, t0, t1
++	lui	t1, AP80_CPCCR_CE >> 16
++	or	t0, t0, t1
++	sw	t0, CPM_CPCCR(s1)
++1:	lw	t1, CPM_CPCSR(s1)
++	andi	t1, t1, 0x7
++	bnez	t1, 1b
++	nop
++	ext	t0, t0, 0, 24
++	and	t1, t3, t2
++	or	t0, t0, t1
++	sw	t0, CPM_CPCCR(s1)
++	settle
++	lui	t1, AP80_CPCCR_CE >> 16
++	or	t0, t3, t1
++	xor	t0, t0, t1
++	sw	t0, CPM_CPCCR(s1)
++	mark	7
++
++	sw	zero, CPM_CLKGR(s1)
++	settle
++	lw	t0, AP80_AWAKE_LCR(s0)
++	sw	t0, CPM_LCR(s1)
++	lw	t0, AP80_AWAKE_OPCR(s0)
++	sw	t0, CPM_OPCR(s1)
++	lw	t0, AP80_AWAKE_USBPCR(s0)
++	sw	t0, CPM_USBPCR(s1)
++	lw	t0, AP80_AWAKE_CLKGR(s0)
++	sw	t0, CPM_CLKGR(s1)
++	lw	zero, CPM_OPCR(s1)
++	mark	8
++
++	mtc0	zero, CP0_TAGLO
++	mtc0	zero, CP0_TAGHI
++	ehb
++	each_line Index_Store_Tag_D
++	each_line Index_Store_Tag_I
++	mfc0	t0, CP0_CONFIG, 7
++	ori	t0, t0, 0x2
++	mtc0	t0, CP0_CONFIG, 7
++	lw	t0, AP80_AWAKE_CONFIG(s0)
++	mtc0	t0, CP0_CONFIG
++	ehb
++	mark	9
++
++	lui	t0, %hi(restore_goto)
++	addiu	t0, t0, %lo(restore_goto)
++	jr.hb	t0
++	nop
++	.globl	ap80_sleep_end
++ap80_sleep_end:
++	.set	pop
+diff --git a/module_drivers/drivers/pinctrl/pinctrl-ingenic.c b/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
+--- a/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
++++ b/module_drivers/drivers/pinctrl/pinctrl-ingenic.c
+@@ -2077,6 +2077,8 @@
+ 	if (pm_low) {
+ 		ingenic_gpio_pins_set(jzgc, pm_low, 0);
+ 		ingenic_gpio_set_func(jzgc, priv->have_shadow, GPIO_OUTPUT0, pm_low);
++		if (!priv->pull_tristate)
++			ingenic_gpio_set_pull(jzgc, pm_low, 0);
+ 	}
+ 
+ 	if (func0)
+@@ -2110,14 +2112,12 @@
+ 
+ 	if (!gpctl)
+ 		return 0;
+-	dump_pinctl();
+ 	for (idx = 0; idx < pctl->num_chips; idx++) {
+ 		struct ingenic_gpio_chip *chip = &pctl->gpio_chips[idx];
+ 		ingenic_gpio_suspend_set(chip);
+ 		chip->resume_pending = 0;
+ 	}
+ 
+-	dump_pinctl();
+ 	return 0;
+ }
+ 
+diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/drivers/watchdog/ingenic_wdt.c
+--- a/module_drivers/drivers/watchdog/ingenic_wdt.c
++++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
+@@ -226,6 +226,10 @@
+ };
+ MODULE_DEVICE_TABLE(of, ingenic_wdt_of_matches)
+ 
++#ifdef CONFIG_AP80_SLEEP_DEBUG
++extern bool ap80_sleep_watchdog;
++#endif
++
+ #ifdef CONFIG_PM_SLEEP
+ static int ingenic_wdt_suspend(struct device *dev)
+ {
+@@ -233,6 +237,12 @@
+ #ifdef CONFIG_SOC_X1000
+ 	drvdata->running = readb(drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE) & 0x1;
+ #endif
++#ifdef CONFIG_AP80_SLEEP_DEBUG
++	if (ap80_sleep_watchdog) {
++		writew(0, drvdata->base + INGENIC_REG_WDT_TIMER_COUNTER);
++		return 0;
++	}
++#endif
+ 	writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
+ 	return 0;
+ }

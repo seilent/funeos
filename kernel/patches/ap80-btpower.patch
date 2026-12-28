@@ -29,7 +29,7 @@ diff --git a/drivers/bluetooth/ap80_btpower.c b/drivers/bluetooth/ap80_btpower.c
 new file mode 100644
 --- /dev/null
 +++ b/drivers/bluetooth/ap80_btpower.c
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,172 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (C) 2026 seilent
@@ -164,6 +164,10 @@ new file mode 100644
 +{
 +	struct ap80_bt *bt = dev_get_drvdata(dev);
 +
++	if (gpio_get_value(bt->supply)) {
++		dev_warn(dev, "chip on, no sleep\n");
++		return -EBUSY;
++	}
 +	bt->asleep = true;
 +	return 0;
 +}

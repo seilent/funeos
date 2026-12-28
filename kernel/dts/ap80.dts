@@ -163,6 +163,30 @@
 	};
 };
 
+&gpa {
+	ingenic,gpio-sleep-low = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 18 19>;
+	ingenic,gpio-sleep-pull = <26 27 28 29 30 31>;
+	ingenic,gpio-sleep-npul = <20 21 22 23 24 25>;
+};
+
+&gpb {
+	ingenic,gpio-sleep-low = <0 1 2 3 4 5 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 30>;
+	ingenic,gpio-sleep-pull = <7 8 9 10 27 28 29>;
+	ingenic,gpio-sleep-npul = <31>;
+};
+
+&gpc {
+	ingenic,gpio-sleep-low = <0 1 2 3 4 5 6 7 8 9 10 11 12 13 16 17 18 19 20 21 22 24 25>;
+	ingenic,gpio-sleep-pull = <14 15 23 28 29 30 31>;
+	ingenic,gpio-sleep-npul = <26 27>;
+};
+
+&gpd {
+	ingenic,gpio-sleep-low = <3 4>;
+	ingenic,gpio-sleep-pull = <2 5>;
+	ingenic,gpio-sleep-npul = <0 1>;
+};
+
 &tcu {
 	clocks = <&clock CLK_GATE_TCU>;
 };

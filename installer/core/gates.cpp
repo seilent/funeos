@@ -631,11 +631,16 @@ const char* const kDX160CopyBack = "Android starts as new. Copy your files back 
 const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Only its iBasso firmware is used. Use it?";
 const char* const kDX160NoLogoBack = "iBasso's startup logo could not be put back, so the player keeps the startup "
                                      "logo it has now.";
-const char* const kDX160NoRecoveryBack =
-    "This backup does not hold Android's recovery, so the player keeps the recovery it has now.";
+const char* const kDX160NoRecoverySave =
+    "Let Android start once, then run install again. Android's recovery is missing on this player, so a backup of "
+    "iBasso's firmware would have no recovery.img and could not be restored. If this shows again, {0} with an earlier "
+    "backup, or use iBasso's firmware package.";
+const char* const kDX160SetNoRecovery =
+    "The backup in {0} has no recovery.img (Android's recovery), so it cannot be restored. Choose a folder with "
+    "another backup of this player, or use iBasso's firmware package.";
 const char* const kDX160RecoveryUnread =
-    "The recovery saved in {0} is missing or did not read as it was saved, so the player keeps the recovery it has "
-    "now. Put that folder back as it was, then restore iBasso's firmware again.";
+    "The recovery.img in {0} is missing or did not read as it was saved, so iBasso's firmware cannot be restored. Put "
+    "that folder back as it was, then {1}.";
 const char* const kDX160RecoveryFrom = "The player's recovery now comes from the copy saved in {0}.";
 const char* const kDX160AndroidStarts =
     "Android is starting on the player. Android's first start after a restore takes a few minutes.";
@@ -673,8 +678,8 @@ const char* const kDX160StockSaved =
     "on this player later, put that folder back as it was, or use iBasso's firmware package. The backup in {1} holds "
     "the recovery this player had before this update. Keep that folder for a restore of iBasso's firmware.";
 const char* const kDX160StockNoRecovery =
-    "The backup of iBasso's firmware in {0} does not hold Android's recovery. To put Android's recovery back on this "
-    "player later, use iBasso's firmware package.";
+    "The backup of iBasso's firmware in {0} has no recovery.img (Android's recovery), so it cannot be restored. To put "
+    "iBasso's firmware back on this player later, use iBasso's firmware package.";
 const char* const kDX160BeforeKept =
     "The backup in {0} holds the recovery this player had before this update. Keep that folder for a restore of "
     "iBasso's firmware.";

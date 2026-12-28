@@ -548,6 +548,8 @@ private:
     void dx_leave();
     bool dx_offer();
     std::string dx_set_dir(const std::string& key) const;
+    bool dx_recovery(std::string& dir, std::vector<uint8_t>& out, std::string& sha) const;
+    std::string dx_lacks(const std::string& set, const std::string& dir) const;
     std::string dx_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
     std::string dx_known() const;
     std::string dx_state() const;

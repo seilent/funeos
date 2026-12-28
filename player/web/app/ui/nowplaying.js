@@ -680,6 +680,7 @@ export class NowPlaying {
       ['Move down', i + 1 < q.total ? () => this.move(i, i + 1) : null],
       ['Remove from Now Playing', op('remove')],
       it.track !== undefined ? ['Properties', () => this.music.props(it.track)] : null,
+      it.track !== undefined ? ['Edit tags', () => this.music.tags.song(it.track, it.durationMs)] : null,
     ]);
     return this.keys(row);
   }

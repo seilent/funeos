@@ -1,6 +1,7 @@
 import { Pages, revs } from './lib.js';
 import { Art, itemKey } from './art.js';
 import { Photos } from './photo.js';
+import { Tags } from './tags.js';
 import { utf8 } from './bytes.js';
 import { el, add, place } from './ui/dom.js';
 import { ROW, scrollbar } from './ui/list.js';
@@ -39,6 +40,7 @@ export class Music {
     this.app = app;
     this.art = new Art(app);
     this.photos = new Photos(app);
+    this.tags = new Tags(app, this);
     this.heartLists = [];
     this.favs = new Set();
     this.dislikes = new Set();

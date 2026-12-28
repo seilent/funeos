@@ -36,6 +36,7 @@ const SIGNED_OUT = 'signed out on this browser, ' +
 const SHOWN = {
   'bluetooth receiver': 'Bluetooth receiver', 'usb dac': 'USB DAC', 'delete waiting': 'busy', 'index waiting': 'busy',
   'edit waiting': 'busy', 'rename waiting': 'busy', 'card work': 'card busy', 'count changed': 'library changed',
+  'another list': 'busy', card: 'card busy', hold: 'card busy', tags: 'saving tags', 'not read': 'file can\'t be read',
   'queue cleared': 'now playing changed', 'a queue jump': 'now playing changed',
   mtp: BUSY.mtp, moves: BUSY.moves, cardfw: BUSY.cardfw,
 };

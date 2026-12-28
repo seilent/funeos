@@ -835,6 +835,7 @@ export class Collection {
       ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
       this.lists() ? ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })] : null,
       ['Pin to Quickplay', () => this.music.pin('album', key, true)],
+      r.noDelete || r.count === undefined ? null : ['Edit tags', () => this.music.tags.album(r)],
       r.artist && r.artist !== args.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete || r.count === undefined ? null : ['Move to trash', () => this.music.trash(r, true)],
     ];
@@ -1025,6 +1026,7 @@ export class Collection {
       [HEARTS[this.music.heart(id)].act, () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],
       ['Properties', () => this.music.props(id)],
+      r.noDelete ? null : ['Edit tags', () => this.music.tags.song(id, r.durationMs)],
       r.albumKey ? ['Go to album', () => this.goAlbum(r)] : null,
       r.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete ? null : ['Move to trash', () => this.music.trash(r, false)],

@@ -570,15 +570,34 @@ bool writable_list(const std::string& source)
            m3u_fold(area_rel(source) ? source.substr(kAreaPrefixLen) : source) != m3u_fold(kFavoritesFile);
 }
 
+void ListDoc::land(const ListDoc& d)
+{
+    if (d.fold_stamp_ != fold_stamp_)
+        return;
+    tried_.insert(d.tried_.begin(), d.tried_.end());
+    for (const auto& f : d.first_)
+        first_[f.first] = f.second;
+    for (const auto& a : d.alias_)
+        alias_[a.first] = a.second;
+    for (const auto& t : d.tail_)
+        tail_[t.first] = t.second;
+    was_.clear();
+    fold_passes_ += d.fold_passes_;
+}
+
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read,
-                      const KeyTable* keys)
+                      const KeyTable* keys, std::vector<M3uItem>* owed)
 {
     snap_ = snap;
     uint64_t stamp = snap ? snap->head().paths_stamp : 0;
     if (stamp != fold_stamp_) {
+        for (auto* m : {&tail_, &alias_})
+            for (auto& a : *m)
+                was_[a.first] = std::move(a.second);
         tried_.clear();
         first_.clear();
         alias_.clear();
+        tail_.clear();
         fold_stamp_ = stamp;
     }
     std::unordered_map<uint64_t, std::vector<size_t>> want;
@@ -633,7 +652,19 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
     std::unordered_map<std::string, std::pair<std::string, std::vector<size_t>>> tailed;
     std::vector<std::string> unread = fold_set(not_read);
     std::unordered_set<std::string> names;
-    bool fresh = false;
+    auto held = [&](const std::string& k, const std::string& tk, int cue) {
+        auto w = tk.empty() ? was_.end() : was_.find(tk);
+        w = w == was_.end() ? was_.find(k) : w;
+        if (w == was_.end())
+            return kNone;
+        std::string key = w->second + (cue ? "#" + std::to_string(cue) : "");
+        for (uint64_t salt = 0; salt < 4; salt++)
+            for (auto r = keys->tracks(hash64(key, salt)); r.first != r.second; ++r.first)
+                if (track_sub(snap->track(*r.first)) == cue && snap->path(*r.first, rec) && rec.path == w->second)
+                    return *r.first;
+        return kNone;
+    };
+    bool fresh = false, area = area_rel(dir + "/"), can = snap && (area || !data_dir.empty());
     for (size_t i = 0; i < doc.items.size(); i++)
         if (doc.items[i].entry && !doc.items[i].rel.empty() && doc.items[i].ref == kNone &&
             !not_read_has(unread, m3u_fold(doc.items[i].rel))) {
@@ -649,7 +680,14 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
                 doc.items[i].ref = pick(g->second, doc.items[i].cue);
                 continue;
             }
-            fresh = fresh || !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
+            bool untried = !tried_.count(k) || (!tk.empty() && !tried_.count(tk));
+            fresh = fresh || untried;
+            if (owed) {
+                owed->push_back(doc.items[i]);
+                if (can && keys && untried)
+                    doc.items[i].ref = held(k, tk, doc.items[i].cue);
+                continue;
+            }
             folded[k].push_back(i);
             names.insert(m3u_name_key(k));
             if (!tk.empty()) {
@@ -660,10 +698,12 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
         }
     PathsReader r;
     uint32_t off;
-    bool area = area_rel(dir + "/");
-    int fd = snap && fresh && (area || !data_dir.empty()) ? fcntl(snap->paths_fd(), F_DUPFD_CLOEXEC, 0) : -1;
+    if (owed && !(can && fresh))
+        owed->clear();
+    int fd = can && fresh && !owed ? fcntl(snap->paths_fd(), F_DUPFD_CLOEXEC, 0) : -1;
     if (fd >= 0 && r.open(fd, stamp)) {
         fold_passes_++;
+        was_.clear();
         std::vector<std::pair<uint32_t, uint32_t>> at(snap->tracks());
         for (uint32_t i = 0; i < snap->tracks(); i++)
             at[i] = {snap->track(i).path, i};
@@ -730,6 +770,8 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
             if (best == kNone || best == kHeld || first_.count(t.first.substr(0, t.first.find('\n'))))
                 continue;
             first_[t.first] = best;
+            if (snap->path(best, rec))
+                tail_[t.first] = rec.path;
             for (size_t i : t.second.second)
                 doc.items[i].ref = pick(best, doc.items[i].cue);
         }

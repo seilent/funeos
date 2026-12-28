@@ -155,11 +155,70 @@ void Favorites::resolve()
 {
     int64_t t0 = prof::mono_ns();
     uint32_t passes = d_.fold_passes();
+    std::vector<M3uItem> owed;
+    d_.resolve(snap_.get(), data_, not_read_, keys_.get(), aside_ ? &owed : nullptr);
+    ++*match_seq_;
+    match_due_ = !owed.empty();
+    index();
+    log_info("funeos: %s matched, %zu songs, %u not found, in %lld us, path passes %u, %zu left to the worker\n",
+             d_.list.name.c_str(), d_.list.tracks.size(), d_.list.skipped,
+             (long long)((prof::mono_ns() - t0) / 1000), d_.fold_passes() - passes, owed.size());
+    if (match_due_)
+        match_aside(std::move(owed));
+}
+
+void Favorites::match_aside(std::vector<M3uItem> items)
+{
+    struct Match {
+        ListDoc d;
+        int64_t us = 0;
+    };
+    auto m = std::make_shared<Match>();
+    m->d.dir = d_.dir;
+    m->d.doc.items = std::move(items);
+    int64_t asked = prof::mono_ns();
+    uint32_t seq = *match_seq_;
+    aside_(
+        [m, seq, last = match_seq_, snap = snap_, keys = keys_, data = data_, unread = not_read_] {
+            if (seq != *last)
+                return;
+            int64_t t0 = prof::mono_ns();
+            m->d.resolve(snap.get(), data, unread, keys.get());
+            m->us = (prof::mono_ns() - t0) / 1000;
+        },
+        [this, m, asked, seq] {
+            if (seq != *match_seq_)
+                return;
+            int64_t t0 = prof::mono_ns();
+            match_landed(m->d);
+            log_info("funeos: %s matched by the worker, %zu songs, %u not found, in %lld us, path passes %u, taken in "
+                     "%lld us, %lld ms after the ask\n",
+                     d_.list.name.c_str(), d_.list.tracks.size(), d_.list.skipped, (long long)m->us,
+                     m->d.fold_passes(), (long long)((prof::mono_ns() - t0) / 1000),
+                     (long long)((prof::mono_ns() - asked) / 1000000));
+        });
+}
+
+void Favorites::match_landed(const ListDoc& d)
+{
+    std::vector<uint32_t> was = d_.list.tracks;
+    uint32_t skipped = d_.list.skipped;
+    std::vector<M3uItem> left;
+    match_due_ = false;
+    d_.land(d);
+    d_.resolve(snap_.get(), data_, not_read_, keys_.get(), &left);
+    if (d_.list.tracks != was || d_.list.skipped != skipped)
+        index();
+}
+
+void Favorites::finish()
+{
+    if (!match_due_)
+        return;
+    match_due_ = false;
+    ++*match_seq_;
     d_.resolve(snap_.get(), data_, not_read_, keys_.get());
     index();
-    log_info("funeos: %s matched, %zu songs, %u not found, in %lld us, path passes %u\n", d_.list.name.c_str(),
-             d_.list.tracks.size(), d_.list.skipped, (long long)((prof::mono_ns() - t0) / 1000),
-             d_.fold_passes() - passes);
 }
 
 void Favorites::index()
@@ -176,6 +235,7 @@ long Favorites::set(uint32_t track, bool on, LogBy by)
     PathRec rec;
     if (!editable() || !snap_ || track >= snap_->tracks() || !snap_->path(track, rec))
         return -1;
+    finish();
     if (on == has(track))
         return 0;
     if (!on)
@@ -201,6 +261,7 @@ bool Favorites::drop(const std::vector<uint32_t>& tracks, LogBy by)
 {
     if (!editable())
         return false;
+    finish();
     for (size_t i = d_.doc.items.size(); i-- > 0;)
         if (d_.doc.items[i].entry &&
             std::find(tracks.begin(), tracks.end(), d_.doc.items[i].ref) != tracks.end()) {
@@ -234,6 +295,7 @@ bool Favorites::add(const std::vector<uint32_t>& tracks, int& added, LogBy by)
 {
     if (!editable() || !snap_)
         return false;
+    finish();
     added = d_.add(*snap_, tracks, true, true);
     if (added)
         save(by);
@@ -301,6 +363,7 @@ uint32_t Favorites::relink(const std::vector<M3uMove>& moved, bool fold, LogBy b
         refused += !owe(moved, fold, by);
         return 0;
     }
+    finish();
     int n = link(moved, fold);
     refused += n < 0;
     if (n <= 0)
@@ -342,11 +405,20 @@ Heart Hearts::of(uint32_t track) const
     return favs_->has(track) ? Heart::Favorite : dislikes_->has(track) ? Heart::Disliked : Heart::None;
 }
 
+void Hearts::finish()
+{
+    if (!favs_)
+        return;
+    favs_->finish();
+    dislikes_->finish();
+}
+
 long Hearts::set(uint32_t track, Heart to, LogBy by)
 {
     if (!favs_ || !snap_ || track >= snap_->tracks())
         return -1;
     stuck_ = false;
+    finish();
     uint64_t id = snap_->track(track).id;
     if (to == Heart::Disliked) {
         if (long r = dislikes_->set(track, true, by); r < 0)

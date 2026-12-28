@@ -86,7 +86,8 @@ public:
     std::string dir;
     bool expand = false;
     void resolve(const Snapshot* s, const std::string& data_dir, const std::vector<std::string>& not_read = {},
-                 const KeyTable* keys = nullptr);
+                 const KeyTable* keys = nullptr, std::vector<M3uItem>* owed = nullptr);
+    void land(const ListDoc& d);
     void index();
     uint32_t fold_passes() const { return fold_passes_; }
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
@@ -112,7 +113,7 @@ private:
     const Snapshot* snap_ = nullptr;
     const M3uMoves* gap_ = nullptr;
 
-    std::unordered_map<std::string, std::string> alias_;
+    std::unordered_map<std::string, std::string> alias_, tail_, was_;
     std::unordered_map<std::string, uint32_t> first_;
     std::unordered_set<std::string> tried_;
     uint64_t fold_stamp_ = 0;

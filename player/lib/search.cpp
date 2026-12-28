@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <unistd.h>
 #include <unordered_map>
+#include <utility>
 
 #include "kana.h"
 #include "util.h"
@@ -488,7 +489,16 @@ void SearchWorker::submit(std::shared_ptr<const SearchIndex> index, std::shared_
         for (const SearchJob& j : want_)
             if (j.index == index && j.query == query)
                 return;
-        want_.push_back({std::move(index), std::move(snap), query, nullptr});
+        want_.push_back({std::move(index), std::move(snap), query, nullptr, nullptr, nullptr});
+    }
+    cv_.notify_all();
+}
+
+void SearchWorker::post(std::function<void()> work, std::function<void()> then)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        want_.push_back({nullptr, nullptr, "", nullptr, std::move(work), std::move(then)});
     }
     cv_.notify_all();
 }
@@ -537,7 +547,10 @@ void SearchWorker::run()
         busy_index_ = j.index;
         busy_query_ = j.query;
         l.unlock();
-        j.hits = j.index && j.snap ? j.index->find(*j.snap, j.query) : std::make_shared<const SearchHits>();
+        if (j.work)
+            std::exchange(j.work, nullptr)();
+        else
+            j.hits = j.index && j.snap ? j.index->find(*j.snap, j.query) : std::make_shared<const SearchHits>();
         l.lock();
         busy_ = false;
         busy_index_.reset();

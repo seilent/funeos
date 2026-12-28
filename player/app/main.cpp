@@ -22911,6 +22911,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         favs.attach_card("");
         dislikes.attach_card("");
     }
+    for (Favorites* f : {&favs, &dislikes})
+        f->set_aside([&app](std::function<void()> work, std::function<void()> then) {
+            app.search_worker().post(std::move(work), std::move(then));
+        });
     app.set_favorites(&favs, &dislikes);
     app.set_lyrics_source(&art);
     app.set_backdrops(&art);

@@ -12855,6 +12855,7 @@ ListEdit App::set_heart(uint32_t track, Heart to, LogBy by)
 {
     if (ListEdit w = list_check(favs_->list().source); w != ListEdit::Ok)
         return w;
+    hearts_.finish();
     Heart was = hearts_.of(track);
     if (was == Heart::Disliked || to == Heart::Disliked)
         if (ListEdit w = list_check(dislikes_->list().source); w != ListEdit::Ok)
@@ -23518,7 +23519,7 @@ ThroughList App::through_list() const
         if (favs_->failed()) {
             l.state = ThroughList::Unreadable;
             l.source = favs_->list().source;
-        } else if (favs_->ready()) {
+        } else if (favs_->ready() && !favs_->matching()) {
             l.state = ThroughList::Ready;
             l.source = favs_->list().source;
             l.tracks = favs_->list().tracks;
@@ -32358,6 +32359,8 @@ bool App::list_sheet(const Playlist* pl, SheetAsk& a) const
 {
     if (!pl)
         return false;
+    if (favs_ && pl == &favs_->list())
+        favs_->finish();
     SheetTarget& t = a.t;
     t.kind = Kind::Album;
     t.tracks = pl->tracks;
@@ -34891,6 +34894,10 @@ void App::search_poll(int64_t now)
     now = step_time(now);
     SearchJob j;
     while (search_worker_.take(j)) {
+        if (j.then) {
+            j.then();
+            continue;
+        }
         if (j.index != search_index_ || !j.index->of(hub_.library())) {
             search_dropped_++;
             continue;
@@ -35377,6 +35384,7 @@ ListEdit App::list_check(const std::string& src, bool open)
         }
         if (!f->editable())
             return ListEdit::Card;
+        f->finish();
     } else if (!src.empty() && !pled_.open(src)) {
         return ListEdit::Unreadable;
     }

@@ -2,6 +2,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -74,6 +75,7 @@ struct SearchJob {
     std::shared_ptr<const Snapshot> snap;
     std::string query;
     std::shared_ptr<const SearchHits> hits;
+    std::function<void()> work, then;
 };
 
 class SearchWorker {
@@ -83,6 +85,7 @@ public:
     void stop();
     int event_fd() const { return plat::wake_fd(efd_); }
     void submit(std::shared_ptr<const SearchIndex> index, std::shared_ptr<const Snapshot> snap, const std::string& query);
+    void post(std::function<void()> work, std::function<void()> then);
     bool take(SearchJob& out);
     bool idle() const;
     void hold(bool on);

@@ -1,5 +1,7 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -20,6 +22,10 @@ public:
                 const std::string& source = kFavoritesFile, const std::string& name = "favorites");
     void set_log(ChgLog* l) { log_ = l; }
     void set_gap(const M3uMoves* m) { d_.set_gap(m); }
+    void set_aside(std::function<void(std::function<void()> work, std::function<void()> then)> f)
+    {
+        aside_ = std::move(f);
+    }
     void attach_card(const std::string& dir)
     {
         data_ = dir;
@@ -36,6 +42,8 @@ public:
     void reread(ArtService* art);
     void retry();
     uint32_t fold_passes() const { return d_.fold_passes(); }
+    void finish();
+    bool matching() const { return match_due_; }
     void reload();
     void loaded(int status, const std::vector<uint8_t>& raw, unsigned left);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {},
@@ -73,6 +81,8 @@ private:
     };
 
     void resolve();
+    void match_aside(std::vector<M3uItem> items);
+    void match_landed(const ListDoc& d);
     void index();
     uint64_t save(LogBy by);
     int link(const std::vector<M3uMove>& moved, bool fold);
@@ -87,6 +97,9 @@ private:
     std::shared_ptr<const KeyTable> keys_;
     std::vector<std::string> not_read_;
     ListDoc d_;
+    std::function<void(std::function<void()>, std::function<void()>)> aside_;
+    std::shared_ptr<std::atomic<uint32_t>> match_seq_ = std::make_shared<std::atomic<uint32_t>>(0);
+    bool match_due_ = false;
     std::vector<uint32_t> sorted_;
     std::shared_ptr<ListLog> logged_ = std::make_shared<ListLog>();
     ListWaits waits_;
@@ -112,6 +125,7 @@ public:
     }
     Heart of(uint32_t track) const;
     bool moving(uint32_t track) const;
+    void finish();
     long set(uint32_t track, Heart to, LogBy by);
     bool ready() const { return favs_ && favs_->ready() && dislikes_->ready(); }
     uint32_t rev() const { return favs_ ? favs_->rev() + dislikes_->rev() : 0; }
@@ -125,7 +139,8 @@ public:
     bool wake(bool drain) const { return favs_ && (favs_->wake(drain) || dislikes_->wake(drain)); }
     bool due() const
     {
-        return favs_ && favs_->editable() && dislikes_->editable() && snap_ && !pending() &&
+        return favs_ && favs_->editable() && dislikes_->editable() && snap_ && !pending() && !favs_->matching() &&
+               !dislikes_->matching() &&
                (!moving_.empty() || seen_ != rev());
     }
     void settle(bool can_write, LogBy by);

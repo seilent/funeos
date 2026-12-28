@@ -30734,7 +30734,7 @@ void App::read_open(const std::string& path, uint64_t size, int64_t mtime)
         read_file_.mtime = mtime;
         read_file_.spine = kReadNone;
         read_unit_ = *board::kUserArea && in_dir(board::kUserArea, path);
-        read_met_ = read_fresh_ = false;
+        read_met_ = read_fresh_ = read_gave_ = false;
         read_shelf_ = 0;
         read_at_ = {kReadNone, 0};
         read_keep_at_ = -1;

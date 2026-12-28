@@ -399,6 +399,10 @@ ini() {
         }' "$3"
 }
 
+inito() {
+    ini "$1" "$2" "$3" > "$4" && [ "$(ini "$1" "$2" "$3" | wc -c)" -eq "$(wc -c < "$4")" ]
+}
+
 unowed() {
     local x
     [ "$board" = m500 ] || return 0
@@ -684,7 +688,8 @@ tree() {
         done
     fi
     if [ -f "$d/settings.ini" ]; then
-        ini drop "secret keep unknown" "$d/settings.ini" > "$w/funeos/settings.ini" || return 1
+        inito drop "secret keep unknown" "$d/settings.ini" "$w/funeos/settings.ini" ||
+            { say "settings.ini not written"; return 1; }
     fi
     printf 'board %s\nbuild %s\ndate %s\ntable %s\n' "$board" "$(built)" "$(date +%Y%m%d-%H%M%S)" \
         "$(awk '$1 == "version" {print $2; exit}' "$tab")" > "$w/funeos/.backup" || return 1
@@ -1192,7 +1197,8 @@ keeploud() {
     (
         umask 077 &&
             { ini pick "$3" "$s"; ini pick "$4" "$d/settings.ini"; } > "$2/settings.ini"
-    ) && chmod 600 "$2/settings.ini" && z=$(wc -c < "$2/settings.ini") && [ $z -le 65536 ] && sync &&
+    ) && chmod 600 "$2/settings.ini" && z=$(wc -c < "$2/settings.ini") && [ $z -le 65536 ] &&
+        [ "$({ ini pick "$3" "$s"; ini pick "$4" "$d/settings.ini"; } | wc -c)" -eq "$z" ] && sync &&
         mv -f "$2/settings.ini" "$s" || { say "settings not merged$5"; return 1; }
     keepvol "$1/state.json" "$2" || { say "state.json volume not kept$5"; return 1; }
 }
@@ -1272,7 +1278,7 @@ cmd_factory() {
     ( umask 077 && mkdir "$n" ) || { say "funeos.new not made"; return 1; }
     carry "state keep" || return 1
     if [ -f "$d/settings.ini" ]; then
-        ( umask 077 && ini drop "user device secret" "$d/settings.ini" > "$n/settings.ini" ) && chmod 600 "$n/settings.ini" ||
+        ( umask 077 && inito drop "user device secret" "$d/settings.ini" "$n/settings.ini" ) && chmod 600 "$n/settings.ini" ||
             { say "settings not kept"; return 1; }
     fi
     x=$dt/media
@@ -1336,7 +1342,7 @@ cmd_reset() {
     real "$d" || { say "no data dir"; return 1; }
     unowed "$d" || return 1
     if [ -f "$d/settings.ini" ]; then
-        ( umask 077 && ini drop "$what" "$d/settings.ini" > "$d/settings.ini.tmp" ) && chmod 600 "$d/settings.ini.tmp" && sync &&
+        ( umask 077 && inito drop "$what" "$d/settings.ini" "$d/settings.ini.tmp" ) && chmod 600 "$d/settings.ini.tmp" && sync &&
             mv -f "$d/settings.ini.tmp" "$d/settings.ini" && sync ||
             { rm -f "$d/settings.ini.tmp"; say "settings.ini not written"; return 1; }
     fi

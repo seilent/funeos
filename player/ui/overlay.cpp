@@ -1257,10 +1257,10 @@ bool Menu::bring(int i, int64_t now)
     return true;
 }
 
-bool Menu::reveal_focus()
+bool Menu::reveal_focus(bool select)
 {
     bool owed = form_ == Dialog && laid_ && !free_ && placed_focus_ != list_.focus_row();
-    if ((!free_ && !owed) || !swatches_.empty() || readable(list_.focus_row()))
+    if ((!free_ && !owed) || (!swatches_.empty() && !select) || readable(list_.focus_row()))
         return false;
     if (owed || dragging())
         return true;

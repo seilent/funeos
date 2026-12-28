@@ -554,7 +554,8 @@ UnitKind unit_kind(const UsbDevice& d)
         (d.serial.rfind("fune_dx160_", 0) == 0 || (d.bcd == kDX160Bcd && d.serial.empty())))
         return UnitKind::DX160Funeos;
     if (kM500Ships && d.vid == kGoogleVid && d.pid == m500_guess::kInitPid &&
-        (d.serial == kM500Serial || (d.bcd == m500_guess::kInitBcd && d.serial.empty())))
+        (d.serial.rfind(kM500Serial, 0) == 0 || d.serial == kM500OldSerial ||
+         (d.bcd == m500_guess::kInitBcd && d.serial.empty())))
         return UnitKind::M500Init;
     if (kM500Ships && d.vid == kGoogleVid && listed(m500_guess::kFastbootPids, d.pid) && d.iface(0xff, 0x42, 0x03))
         return UnitKind::M500Fastboot;

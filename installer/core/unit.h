@@ -32,7 +32,7 @@ constexpr const char* kA30Prefix = "a30-";
 constexpr const char* kA345Prefix = "a345-";
 constexpr const char* kDX160Prefix = "dx160-";
 constexpr const char* kM500Prefix = "m500-";
-constexpr const char* kM500Serial = "m500init";
+constexpr const char *kM500Serial = "fune_m500_", *kM500OldSerial = "m500init";
 constexpr const char* kM500UpdateDir = "/mnt/ud/funeos/update";
 constexpr const char* kM500Ready = "grep -q ' /mnt/ud ' /proc/mounts && echo ready";
 constexpr const char* kM500Start = "/mnt/ud/rootfs/start";

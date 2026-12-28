@@ -151,7 +151,7 @@ constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 10000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;
 constexpr int kWebPeers = 1;
-constexpr bool kSleep = false;
+constexpr bool kSleep = true;
 constexpr bool kIdleSleep = false;
 constexpr bool kScreenOffIdle = false;
 constexpr IdleNodes kIdleNodes{"", ""};

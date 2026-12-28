@@ -25409,7 +25409,7 @@ void App::style_feed(int64_t now)
         put(st.clock, clock_text());
         st.battery = battery_.level;
         st.percent = prefs().battery_percent;
-        st.charging = sys_ && sys_->charging();
+        st.charging = sys_ && sys_->charging_shown();
         st.power = battery_.power;
         style_vol_was_ = vol_pct();
         style_.set_dark(off_, now);
@@ -76603,7 +76603,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     s.source = phone ? proto::val::SOURCE::phone : proto::val::SOURCE::local;
     if (sys_) {
         s.battery = std::min(sys_->battery(), 100);
-        s.charging = sys_->charging();
+        s.charging = sys_->charging_shown();
         namespace c = proto::val::CARD;
         bool busy = sys_->card_run() || sys_->exported() || sys_->formatting() || sys_->card_changing();
         s.card = sys_->card_out()                   ? c::out

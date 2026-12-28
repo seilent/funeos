@@ -77,6 +77,7 @@ public:
     virtual bool recovery_wanted() const { return false; }
     virtual int battery() const = 0;
     virtual bool charging() const = 0;
+    virtual bool charging_shown() const { return charging(); }
     virtual bool powered() const { return false; }
     virtual bool battery_ok() const = 0;
     virtual bool update_check(const std::string& path = "") = 0;
@@ -272,6 +273,7 @@ public:
     bool recovery_wanted() const override { return s_.recovery_wanted(); }
     int battery() const override { return s_.battery_capacity(); }
     bool charging() const override { return s_.charging(); }
+    bool charging_shown() const override { return s_.charging_shown(); }
     bool powered() const override { return s_.powered(); }
     bool battery_ok() const override { return s_.battery_ok(); }
     bool update_check(const std::string& path) override { return s_.update_check(path); }

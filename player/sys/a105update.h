@@ -108,6 +108,10 @@ std::string part_prefix(const UpdEnv& env, const std::string& part, uint64_t n, 
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
 std::string nwa_once(const UpdEnv& env, bool set);
+extern const char kSonyDiffers[];
+std::string nwa_sony_file(const UpdEnv& env);
+int nwa_sony_open(const UpdEnv& env, uint8_t* sha, std::string& why);
+std::string nwa_sony_back(const UpdEnv& env);
 std::string upd_player_off(const char* tag);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before = {}, const UpdWriter* writer = nullptr,

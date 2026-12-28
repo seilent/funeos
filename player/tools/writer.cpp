@@ -36,7 +36,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once");
+    fprintf(stderr, "usage: funeos-writer run|early%s\n", kRk ? "" : "|once|sony-back");
     return 64;
 }
 
@@ -185,6 +185,11 @@ int main(int argc, char** argv)
 {
     if (argc == 2 && strcmp(argv[1], "early") == 0)
         return early();
+    if (!kRk && argc == 2 && strcmp(argv[1], "sony-back") == 0) {
+        std::string w = fd::nwa_sony_back(fd::upd_env());
+        printf("funeos-writer: sony-back: %s\n", w.empty() ? "written and read back" : w.c_str());
+        return w.empty() ? 0 : 1;
+    }
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))
         return usage();

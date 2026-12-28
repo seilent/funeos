@@ -35,7 +35,8 @@ std::string upt_arm_text(const std::string& why)
         return f + " is older";
     if (why.rfind("model:", 0) == 0)
         return "model unknown, use a computer";
-    if (why.rfind("layout: the loader ", 0) == 0 || why.rfind("layout: start bits ", 0) == 0)
+    if (why.rfind("layout: the loader ", 0) == 0 || why.rfind("layout: start bits ", 0) == 0 ||
+        why.rfind("layout: sony's recovery ", 0) == 0)
         return "install it from a computer";
     if (why.rfind("layout: ", 0) == 0)
         return "installed firmware unknown, use a computer";
@@ -46,6 +47,8 @@ std::string upt_arm_text(const std::string& why)
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 || why == "another version" ||
         why.find(" above its partition") != std::string::npos)
         return f + " failed the check";
+    if (why == "no room")
+        return "not enough room on the dap";
     if (why == "the player update was not removed")
         return "player update not removed";
     if (why.rfind("tee entry ", 0) == 0 || why == "no writer")

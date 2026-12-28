@@ -23,6 +23,7 @@
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
 #include "../lib/hex.h"
+#include "../lib/inflate.h"
 #include "../lib/md5.h"
 #include "../lib/rkboot.h"
 #include "../lib/util.h"
@@ -1389,6 +1390,117 @@ bool WriterCheck::present()
     return ok_;
 }
 
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+namespace {
+
+constexpr size_t kSonyBytes = 0x1000000;
+
+bool sony_updater(const std::vector<uint8_t>& b)
+{
+    constexpr uint32_t kPart = 0x58881688, kHead = 512;
+    uint64_t page = le32(b.data() + 36), kernel = le32(b.data() + 8), ramdisk = le32(b.data() + 16);
+    if (memcmp(b.data(), "ANDROID!", 8) != 0 || page != 2048 || ramdisk <= kHead)
+        return false;
+    uint64_t at = page + (kernel + page - 1) / page * page;
+    if (at + ramdisk > b.size() || le32(b.data() + at) != kPart || le32(b.data() + at + 4) != ramdisk - kHead)
+        return false;
+    return gunzip_has(b.data() + at + kHead, (size_t)ramdisk - kHead, "install_update_script/icx_start_update.sh");
+}
+
+bool own_installer(const std::string& root, const std::vector<uint8_t>& b)
+{
+    auto starts = [&b](uint64_t n, const std::string& want) {
+        uint8_t sha[sig::kShaLen];
+        if (n == 0 || n > b.size() || want.size() != 2 * sig::kShaLen)
+            return false;
+        sig::sha256(b.data(), (size_t)n, sha);
+        return hex_str(sha, sizeof sha) == want;
+    };
+    uint64_t at = 0, size = 0;
+    uint8_t sha[sig::kShaLen];
+    int fd = upd_writer_same(root, at, size, sha);
+    if (fd >= 0) {
+        ::close(fd);
+        if (starts(size, hex_str(sha, sizeof sha)))
+            return true;
+    }
+    struct stat st;
+    return lstat((root + kWriterImage).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+           !(st.st_mode & 022) && starts((uint64_t)st.st_size, trim(read_small(root + kWriterSum)));
+}
+
+std::string sony_keep(const UpdEnv& env, const std::string& root)
+{
+    const std::string to = nwa_sony_file(env), part = to + ".part", dir = dir_of(to);
+    std::string why;
+    struct stat st;
+    bool there = lstat(to.c_str(), &st) == 0 || errno != ENOENT;
+    if (there) {
+        uint8_t sha[32];
+        int fd = nwa_sony_open(env, sha, why);
+        if (fd >= 0) {
+            ::close(fd);
+            return fsync_dir(dir) ? "" : "sony's recovery not saved: folder";
+        }
+        if (why != kSonyDiffers)
+            return "sony's recovery " + why;
+    }
+    std::vector<uint8_t> b(kSonyBytes);
+    int fd = ::open(slot_part(env, "recovery", 0).c_str(), O_RDONLY | O_CLOEXEC);
+    bool ok = fd >= 0 && read_at(fd, 0, b.data(), b.size());
+    if (fd >= 0)
+        ::close(fd);
+    if (!ok)
+        return "recovery not read";
+    const bool sony = sony_updater(b);
+    if (!sony && own_installer(root, b)) {
+        fprintf(stderr, "funeos: recovery holds our own installer and no good copy of sony's is saved: "
+                        "the install goes on, "
+                        "the way back to sony needs the computer installer's backup\n");
+        return "";
+    }
+    if (!sony)
+        return there ? "layout: sony's recovery " + why
+                     : "layout: sony's recovery is not in its partition and was not saved";
+    if (!mkdirs(dir, 0700) || lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !stage_dir_ok(st))
+        return "sony's recovery not saved: folder";
+    if (there && rename_sync(to.c_str(), (to + ".bad").c_str()) != 0)
+        return "sony's recovery not saved: old copy";
+    unlink(part.c_str());
+    uint64_t avail = 0, total = 0;
+    if (dir_space(dir, avail, total) != 0)
+        return "sony's recovery not saved: space not read";
+    if (avail < kSonyBytes + (1u << 20))
+        return "no room";
+    Md5 want, got;
+    want.update(b.data(), b.size());
+    const std::string sum = want.hex();
+    fd = ::open(part.c_str(), O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    ok = fd >= 0;
+    for (size_t at = 0; ok && at < b.size();) {
+        ssize_t n = write(fd, b.data() + at, b.size() - at);
+        ok = n > 0;
+        at += ok ? (size_t)n : 0;
+    }
+    ok = ok && fsync(fd) == 0 && posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED) == 0 &&
+         read_at(fd, 0, b.data(), b.size());
+    if (fd >= 0)
+        ::close(fd);
+    got.update(b.data(), b.size());
+    const std::string line = sum + "  recovery.img\n";
+    ok = ok && got.hex() == sum && write_atomic(to + ".md5", line.data(), line.size(), "", 0600) &&
+         rename_sync(part.c_str(), to.c_str()) == 0 && fsync_dir(dir) && fsync_dir(dir_of(dir));
+    if (!ok) {
+        unlink(part.c_str());
+        return "sony's recovery not saved: write";
+    }
+    fprintf(stderr, "funeos: sony's recovery saved, md5 %s\n", sum.c_str());
+    return "";
+}
+
+}
+#endif
+
 ImageArmer::~ImageArmer() { stop(); }
 
 void ImageArmer::stop()
@@ -1408,12 +1520,16 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
     copying_ = (bool)copy;
     th_ = std::thread([this, root, file, image_seq, env, copy, older, version] {
         lower_priority(10, true);
-        std::string kept = copy ? copy() : "";
+        std::string sony;
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+        sony = sony_keep(env ? *env : upd_env(), root);
+#endif
+        std::string kept = copy && sony.empty() ? copy() : "";
         copying_ = false;
-        why_ = kept.empty() ? "no image install on this board" : "copy " + kept;
+        why_ = !sony.empty() ? sony : kept.empty() ? "no image install on this board" : "copy " + kept;
         if constexpr (board::kUpdateKind == board::UpdateKind::NwRec ||
                       board::kUpdateKind == board::UpdateKind::RkRec) {
-            if (kept.empty()) {
+            if (sony.empty() && kept.empty()) {
                 UpdWriter w;
                 UpdEnv e = env ? *env : upd_env();
                 e.image_seq = image_seq;

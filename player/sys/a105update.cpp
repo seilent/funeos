@@ -17,6 +17,7 @@
 #include "../board/board.h"
 #include "../bt/spawn.h"
 #include "../lib/hex.h"
+#include "../lib/md5.h"
 #include "../lib/nwa.h"
 #include "../lib/nwaset.h"
 #include "../lib/util.h"
@@ -553,6 +554,73 @@ std::string nwa_once(const UpdEnv& env, bool set)
     char s[64];
     snprintf(s, sizeof s, "start bits read 0x%04X, want 0x%04X", v & kStarts, want);
     return s;
+}
+
+const char kSonyDiffers[] = "differs from its sum";
+
+std::string nwa_sony_file(const UpdEnv& env) { return dir_of(env.data_dir) + "/sony/recovery.img"; }
+
+int nwa_sony_open(const UpdEnv& env, uint8_t* sha, std::string& why)
+{
+    const std::string path = nwa_sony_file(env);
+    struct stat st;
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        why = errno == ENOENT ? "not saved" : std::string("not read: ") + strerror(errno);
+        return -1;
+    }
+    std::vector<uint8_t> buf(kChunk);
+    Md5 m;
+    sig::Sha256 h;
+    bool read = fstat(fd, &st) == 0, ok = read && S_ISREG(st.st_mode) && st.st_uid == geteuid() &&
+                                          !(st.st_mode & 077) && (uint64_t)st.st_size == kNwaRecoveryBytes;
+    for (uint64_t at = 0; ok && read && at < kNwaRecoveryBytes; at += kChunk) {
+        read = pread(fd, buf.data(), kChunk, (off_t)at) == (ssize_t)kChunk;
+        if (read) {
+            m.update(buf.data(), kChunk);
+            h.add(buf.data(), kChunk);
+        }
+    }
+    if (ok && read && read_text(path + ".md5").substr(0, 32) == m.hex()) {
+        h.end(sha);
+        return fd;
+    }
+    why = read ? kSonyDiffers : "not read";
+    close(fd);
+    return -1;
+}
+
+std::string nwa_sony_back(const UpdEnv& env)
+{
+    if constexpr (!kNw)
+        return "not on this board";
+    uint8_t sha[32];
+    auto busy = [&env]() -> std::string {
+        uint8_t s[kMiscSector];
+        UpdRecord r;
+        if (env.misc.empty() || sector_read(env.misc, s, env.io) != AbError::Ok)
+            return "misc not read";
+        bool set = std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; });
+        return set || rec_decode(s, r) != RecRead::None ? "an install is in progress" : "";
+    };
+    std::string why = busy();
+    if (why.empty())
+        why = nwa_form(env);
+    if (why.empty())
+        why = nwa_once(env, false);
+    if (!why.empty())
+        return why;
+    std::string p9 = slot_part(env, "recovery", 0);
+    if (p9.empty() || part_bytes(env, p9) != kNwaRecoveryBytes)
+        return "recovery is not the size the layout names";
+    int fd = nwa_sony_open(env, sha, why);
+    if (fd < 0)
+        return "sony's recovery " + why;
+    why = busy();
+    if (why.empty() && !part_put(fd, 0, p9, kNwaRecoveryBytes, sha, {}, env.io))
+        why = "recovery not written";
+    close(fd);
+    return why;
 }
 
 std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,

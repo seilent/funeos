@@ -67264,7 +67264,8 @@ void App::apply_library(int64_t now)
     turn_bump(TurnSite::Library);
     newest_ = std::move(pending_newest_);
     lib_seq_++;
-    history_.refresh(marks_, newest_, now, recent());
+    if (in_stack(PageId::History))
+        history_.refresh(marks_, newest_, now, recent());
     part();
     rebuild_quickplay();
     part();

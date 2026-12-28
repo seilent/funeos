@@ -1625,6 +1625,9 @@ void Player::restore_spot(fa::PlayState st)
     start_drop("new");
     session_.restore(std::move(st), true);
     queue_gone_ = false;
+    home_rev_ = ~0u;
+    saved_home_ = home();
+    home_due_ = saved_home_ != Home::Card;
     if (mode == Resume::Position && !restore_book(saved)) {
         restore_open_ = false;
         art_restore(false);
@@ -1865,7 +1868,7 @@ void Player::follow_saved(const IdMoves& moves)
     if (!persist_ || !cards_)
         return;
     std::string live, area = area_dir(), joins = *board::kUserArea ? dir_ + "/" + kJoinDir : std::string();
-    if (!q_.empty() && !rest_)
+    if (!q_.empty() && !rest_ && !paths_)
         live = home() == Home::Area ? area : card_;
     follow_seq_ = persist_->call([moves, snap = snap_, root = root_, card = card_, live, area, joins] {
         Follow f(moves, *snap, root);
@@ -5091,8 +5094,9 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
         rest_ = queue_saved_ = resting();
         saved_rev_ = q_.rev();
         saved_home_ = h;
+        home_due_ = false;
     }
-    if (queue_saved_ && q_.rev() == saved_rev_ && h == saved_home_)
+    if (queue_saved_ && q_.rev() == saved_rev_ && h == saved_home_ && !home_due_)
         return 0;
     if (!built && encode_hook_)
         encode_hook_();
@@ -5114,6 +5118,7 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
         seq = persist_->write(qd + "/queue.bin", std::move(b), "", board::kDataMode);
     }
     saved_home_ = h;
+    home_due_ = false;
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     queue_gone_ = false;

@@ -944,6 +944,7 @@ private:
     mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
     mutable bool home_area_ = false, home_other_ = false;
     Home saved_home_ = Home::Card;
+    bool home_due_ = false;
     uint32_t area_rev_ = ~0u, rest_rev_ = 0, area_key_ = 0, rest_key_ = 0;
     uint64_t area_pos_ = 0, rest_pos_ = 0;
     bool area_tried_ = true, rest_ = false;

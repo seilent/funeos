@@ -39689,8 +39689,8 @@ void App::tick_at(int64_t now, bool frame_only)
         over_dirty_ = true;
     search_tick(now);
     if (!style_on()) {
-        if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
-            (over_ == Over::None || over_ == Over::Volume) && !storage_)
+        if (over_ == Over::Volume || (!board::kHasNav && over_ != Over::None) || (lock_shown_ && !lock_keeps()) ||
+            saver_.shown() || (np_phase(phase_) && over_ == Over::None && !storage_))
             nav_rep_ = nav_rep_bit_ = 0;
         if (nav_rep_ && !off_ && now >= nav_rep_at_) {
             nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);

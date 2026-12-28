@@ -18,11 +18,11 @@ namespace {
 
 constexpr off_t kQueueFileMax = off_t(64) << 20;
 
-bool get32(const std::string& s, size_t end, size_t& at, uint32_t& v)
+bool get32(const uint8_t* d, size_t end, size_t& at, uint32_t& v)
 {
     if (end < 4 || at > end - 4)
         return false;
-    memcpy(&v, s.data() + at, 4);
+    memcpy(&v, d + at, 4);
     at += 4;
     return true;
 }
@@ -132,7 +132,7 @@ std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path pat
     put32_at(w, index);
     put32_at(w, uint32_t(count));
     for (size_t i = 0; i < count; i++) {
-        const std::string& p = path(i);
+        std::string_view p = path(i);
         Span sp = span(i);
         put32_at(w, uint32_t(p.size()));
         memcpy(w, p.data(), p.size());
@@ -162,34 +162,38 @@ std::vector<uint8_t> encode(uint32_t rev, uint32_t index, size_t count, Path pat
 
 }
 
-uint32_t crc32(const void* data, size_t n)
+namespace {
+
+uint32_t crc_add(uint32_t c, const void* data, size_t n)
 {
     const uint8_t* p = static_cast<const uint8_t*>(data);
-    uint32_t c = 0xffffffffu;
     for (; n >= 4; n -= 4, p += 4) {
         c ^= uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
         c = kCrc[3][c & 0xff] ^ kCrc[2][(c >> 8) & 0xff] ^ kCrc[1][(c >> 16) & 0xff] ^ kCrc[0][c >> 24];
     }
     for (; n; n--, p++)
         c = kCrc[0][(c ^ *p) & 0xff] ^ (c >> 8);
-    return ~c;
+    return c;
 }
 
-bool read_exact(const std::string& path, std::string& out)
+}
+
+uint32_t crc32(const void* data, size_t n) { return ~crc_add(0xffffffffu, data, n); }
+
+std::shared_ptr<RowBlock> read_block(const std::string& path)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        return false;
+        return nullptr;
     struct stat sb;
     if (fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode) || sb.st_size > kQueueFileMax) {
         ::close(fd);
-        return false;
+        return nullptr;
     }
-    std::string().swap(out);
-    out.resize(size_t(sb.st_size));
+    auto out = std::make_shared<RowBlock>(size_t(sb.st_size));
     size_t done = 0;
-    while (done < out.size()) {
-        ssize_t n = ::read(fd, &out[done], out.size() - done);
+    while (done < out->cap) {
+        ssize_t n = ::read(fd, out->mem.get() + done, out->cap - done);
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0)
@@ -197,7 +201,8 @@ bool read_exact(const std::string& path, std::string& out)
         done += size_t(n);
     }
     ::close(fd);
-    return done == out.size();
+    out->used = done;
+    return done == out->cap ? out : nullptr;
 }
 
 namespace {
@@ -259,50 +264,130 @@ void clean_tmp(const std::string& dir)
 std::vector<uint8_t> encode_queue(const PlayState& st)
 {
     return encode(
-        st.rev, st.index, st.paths.size(), [&](size_t i) -> const std::string& { return st.paths[i]; },
-        [&](size_t i) { return i < st.spans.size() ? st.spans[i] : Span{}; },
+        st.rev, st.index, st.rows.size(), [&](size_t i) { return st.rows.path(i); },
+        [&](size_t i) { return st.rows.span(i); },
         [&](size_t i) { return i < st.entry_origin.size() ? st.entry_origin[i] : kNoOrigin; }, st.order, st.origins);
 }
 
-std::vector<uint8_t> encode_queue(const PlayQueue& q)
+std::shared_ptr<QueueImage> image_queue(const PlayQueue& q)
 {
-    static const std::vector<uint32_t> kNoOrder;
-    return encode(
-        q.rev(), q.current_row(), q.count(), [&](size_t i) -> const std::string& { return q.path(uint32_t(i)); },
-        [&](size_t i) { return q.span(uint32_t(i)); }, [&](size_t i) { return q.origin_index(uint32_t(i)); },
-        q.shuffle() ? q.order() : kNoOrder, q.origins());
+    auto m = std::make_shared<QueueImage>();
+    m->blocks = q.blocks();
+    m->count = q.count();
+    uint8_t* w = m->head;
+    memcpy(w, fd::kQueueMagic, 4);
+    w += 4;
+    put32_at(w, q.rev());
+    put32_at(w, q.current_row());
+    put32_at(w, m->count);
+    const std::vector<std::string>& origins = q.origins();
+    std::vector<uint16_t> remap(origins.size(), kNoOrigin);
+    std::vector<const std::string*> table;
+    size_t orders = q.shuffle() ? q.order().size() : 0;
+    size_t size = 4 + orders * 4 + 4 + size_t(m->count) * 2 + 4;
+    for (uint32_t r = 0; r < m->count; r++) {
+        const uint8_t* p = q.record(r);
+        size_t n = q.record_size(r);
+        if (!m->rows.empty() && m->rows.back().p + m->rows.back().n == p)
+            m->rows.back().n += n;
+        else
+            m->rows.push_back({p, n});
+        uint16_t o = q.origin_index(r);
+        if (o < origins.size() && !origins[o].empty() && remap[o] == kNoOrigin) {
+            remap[o] = uint16_t(table.size());
+            table.push_back(&origins[o]);
+            size += 4 + origins[o].size();
+        }
+    }
+    m->tail.resize(size);
+    w = m->tail.data();
+    put32_at(w, uint32_t(orders));
+    if (orders)
+        memcpy(w, q.order().data(), orders * 4);
+    w += orders * 4;
+    put32_at(w, uint32_t(table.size()));
+    for (const std::string* t : table) {
+        put32_at(w, uint32_t(t->size()));
+        memcpy(w, t->data(), t->size());
+        w += t->size();
+    }
+    for (uint32_t r = 0; r < m->count; r++) {
+        uint16_t o = q.origin_index(r);
+        uint16_t v = o < remap.size() ? remap[o] : kNoOrigin;
+        memcpy(w, &v, 2);
+        w += 2;
+    }
+    return m;
 }
 
-bool decode_queue(const std::string& d, PlayState& st)
+bool QueueImage::seal()
 {
-    bool tagged = d.size() >= 4 && !memcmp(d.data(), fd::kQueueMagic, 4);
-    bool spans = tagged || (d.size() >= 4 && !memcmp(d.data(), fd::kQueueMagic2, 4));
-    if (d.size() < 24 || (!spans && memcmp(d.data(), fd::kQueueMagic1, 4)))
+    uint32_t found = 0;
+    uint32_t c = crc_add(0xffffffffu, head, sizeof head);
+    for (const QueuePiece& r : rows) {
+        for (size_t at = 0; at < r.n; found++) {
+            uint32_t n;
+            if (!get32(r.p, r.n, at, n) || r.n - at < 8 || n > r.n - at - 8)
+                return false;
+            at += size_t(n) + 8;
+        }
+        c = crc_add(c, r.p, r.n);
+    }
+    if (found != count || tail.size() < 12)
         return false;
-    uint32_t crc;
-    memcpy(&crc, d.data() + d.size() - 4, 4);
-    if (crc != crc32(d.data(), d.size() - 4))
+    c = ~crc_add(c, tail.data(), tail.size() - 4);
+    memcpy(tail.data() + tail.size() - 4, &c, 4);
+    return true;
+}
+
+std::shared_ptr<RowBlock> flatten(const QueueImage& m)
+{
+    size_t size = 0;
+    std::vector<QueuePiece> all = m.segs<QueuePiece>();
+    for (const QueuePiece& g : all)
+        size += g.n;
+    auto out = std::make_shared<RowBlock>(size);
+    for (const QueuePiece& g : all) {
+        memcpy(out->mem.get() + out->used, g.p, g.n);
+        out->used += g.n;
+    }
+    return out;
+}
+
+bool decode_queue(std::shared_ptr<RowBlock> file, PlayState& st)
+{
+    if (!file)
         return false;
-    size_t end = d.size() - 4, at = 4;
+    const uint8_t* d = file->mem.get();
+    size_t size = file->used;
+    bool tagged = size >= 4 && !memcmp(d, fd::kQueueMagic, 4);
+    bool spans = tagged || (size >= 4 && !memcmp(d, fd::kQueueMagic2, 4));
+    if (size < 24 || (!spans && memcmp(d, fd::kQueueMagic1, 4)))
+        return false;
+    memcpy(&st.crc, d + size - 4, 4);
+    if (st.crc != crc32(d, size - 4))
+        return false;
+    size_t end = size - 4, at = 4;
     uint32_t count, n;
     if (!get32(d, end, at, st.rev) || !get32(d, end, at, st.index) || !get32(d, end, at, count) ||
-        count > (d.size() - 24) / (spans ? 12 : 4))
+        count > (size - 24) / (spans ? 12 : 4))
         return false;
-    std::vector<std::string>().swap(st.paths);
-    std::vector<Span>().swap(st.spans);
-    st.paths.reserve(count);
+    st.rows = Rows();
     if (spans)
-        st.spans.reserve(count);
+        st.rows.adopt(file, count);
     for (uint32_t i = 0; i < count; i++) {
+        const uint8_t* row = d + at;
         if (!get32(d, end, at, n) || n > end - at)
             return false;
-        st.paths.emplace_back(d, at, n);
         at += n;
-        Span sp;
-        if (spans && (!get32(d, end, at, sp.begin_ms) || !get32(d, end, at, sp.end_ms)))
+        if (!spans) {
+            st.rows.push(std::string_view(reinterpret_cast<const char*>(row) + 4, n), Span{});
+            continue;
+        }
+        if (end - at < 8)
             return false;
-        if (spans)
-            st.spans.push_back(sp);
+        at += 8;
+        st.rows.point(row);
     }
     if (!get32(d, end, at, n) || n > (end - at) / 4 || (!tagged && n * 4 != end - at))
         return false;
@@ -319,14 +404,14 @@ bool decode_queue(const std::string& d, PlayState& st)
         for (uint32_t i = 0; i < items; i++) {
             if (!get32(d, end, at, n) || n > end - at)
                 return false;
-            st.origins.emplace_back(d, at, n);
+            st.origins.emplace_back(reinterpret_cast<const char*>(d) + at, n);
             at += n;
         }
         if (end - at != size_t(count) * 2)
             return false;
         st.entry_origin.resize(count);
         for (uint32_t i = 0; i < count; i++) {
-            memcpy(&st.entry_origin[i], d.data() + at, 2);
+            memcpy(&st.entry_origin[i], d + at, 2);
             at += 2;
             if (st.entry_origin[i] != kNoOrigin && st.entry_origin[i] >= items)
                 return false;
@@ -400,16 +485,15 @@ bool save_state(const std::string& dir, const PlayState& st, const char* name)
 
 bool load_state(const std::string& dir, PlayState& st, const char* name)
 {
-    std::string q, s;
+    std::string s;
     PlayState fromq;
-    if (!read_exact(dir + "/queue.bin", q) || !decode_queue(q, fromq) || fromq.paths.empty())
+    if (!decode_queue(read_block(dir + "/queue.bin"), fromq) || fromq.rows.empty())
         return false;
-    std::string().swap(q);
     PlayState fs;
     uint32_t qrev = 0;
     bool have_state = read_all(dir + "/" + name, s) && decode_state(s, fs, qrev);
     uint32_t rev = fromq.rev;
-    size_t count = fromq.paths.size();
+    size_t count = fromq.rows.size();
     bool shuffled = !fromq.order.empty();
     st = std::move(fromq);
     st.shuffle = shuffled;

@@ -61,7 +61,6 @@ public:
     uint32_t took_live() const { return took_live_; }
     bool handle(const EngineEvent& ev);
     bool stale_started() const { return stale_started_; }
-    void restore(const PlayState& st, bool paused) { restore(PlayState(st), paused); }
     void restore(PlayState&& st, bool paused);
     PlayState snapshot() const;
 
@@ -100,11 +99,12 @@ private:
     {
         if (resolve_)
             resolve_(row);
-        QueueEntry e(q_->path(row), gain_ ? gain_(row) : 0);
+        QueueEntry e(std::string(q_->path(row)), gain_ ? gain_(row) : 0);
         if (tube_)
             e.tube = tube_(row);
-        e.begin_ms = q_->span(row).begin_ms;
-        e.end_ms = q_->span(row).end_ms;
+        Span at = q_->span(row);
+        e.begin_ms = at.begin_ms;
+        e.end_ms = at.end_ms;
         e.gapless = prev >= 0 && gapless_ && gapless_(uint32_t(prev), row);
         e.exact = e.begin_ms || e.end_ms || (exact_ && exact_(row));
         if (e.exact && index_)

@@ -29,7 +29,7 @@ static_assert(std::char_traits<char>::length(kAreaPrefix) == kAreaPrefixLen, "ar
 
 bool area_rel(std::string_view rel) { return rel.compare(0, kAreaPrefixLen, kAreaPrefix) == 0; }
 
-bool in_dir(const std::string& dir, const std::string& path)
+bool in_dir(const std::string& dir, std::string_view path)
 {
     return path.size() > dir.size() + 1 && !path.compare(0, dir.size(), dir) && path[dir.size()] == '/';
 }
@@ -44,15 +44,15 @@ std::string media_path(const std::string& root, const std::string& area, std::st
     return out;
 }
 
-bool media_rel(const std::string& root, const std::string& area, const std::string& path, std::string& rel)
+bool media_rel(const std::string& root, const std::string& area, std::string_view path, std::string& rel)
 {
     if (!area.empty() && in_dir(area, path)) {
-        rel.assign(kAreaPrefix).append(path, area.size() + 1, std::string::npos);
+        rel.assign(kAreaPrefix).append(path.substr(area.size() + 1));
         return true;
     }
     if (!in_dir(root, path))
         return false;
-    rel.assign(path, root.size() + 1, std::string::npos);
+    rel.assign(path.substr(root.size() + 1));
     return true;
 }
 
@@ -810,10 +810,31 @@ uint32_t Snapshot::paths_reads() { return paths_calls.load(); }
 bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
                      const std::atomic<bool>* cancel, const std::string& prefix, const std::string& area) const
 {
+    auto room = [&out](const std::vector<uint32_t>& lens) {
+        out.assign(lens.size(), std::string());
+        for (size_t i = 0; i < lens.size(); i++)
+            out[i].resize(lens[i]);
+    };
+    auto at = [&out](uint32_t i, size_t len) {
+        out[i].resize(len);
+        return out[i].data();
+    };
+    if (!paths(tracks, room, at, ok, cancel, prefix, area))
+        return false;
+    for (size_t i = 0; i < out.size(); i++)
+        if (!ok[i])
+            out[i].clear();
+    return true;
+}
+
+bool Snapshot::paths(const std::vector<uint32_t>& tracks,
+                     const std::function<void(const std::vector<uint32_t>& lens)>& room,
+                     const std::function<char*(uint32_t i, size_t len)>& place, std::vector<uint8_t>& ok,
+                     const std::atomic<bool>* cancel, const std::string& prefix, const std::string& area) const
+{
     paths_calls++;
     bool all_area = !area.empty() && area_rel(prefix_), some_area = !area.empty() && prefix_.empty();
     constexpr uint64_t kWindow = 64 * 1024, kSlack = 1024;
-    out.assign(tracks.size(), std::string());
     ok.assign(tracks.size(), 0);
     std::vector<uint64_t> keys;
     keys.reserve(tracks.size());
@@ -839,7 +860,9 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
         base = off;
     };
     auto has = [&](uint64_t off, uint64_t n) { return off >= base && off + n <= base + buf.size(); };
-    std::vector<uint16_t> lens(tracks.size(), 0);
+    std::vector<uint32_t> lens(tracks.size(), 0);
+    const std::string head = all_area ? area + "/" + prefix_.substr(kAreaPrefixLen) : prefix + prefix_;
+    const std::string area_head = area + "/";
     auto walk = [&](bool fill) {
         buf.clear();
         base = 0;
@@ -868,27 +891,30 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
             memcpy(&id, buf.data() + (off - base), 8);
             if (id != tracks_[first].id)
                 continue;
+            std::string_view rest((const char*)buf.data() + (off - base) + kRecHead, len);
+            const std::string* first_part = &head;
+            if (!all_area && some_area && area_rel(rest)) {
+                first_part = &area_head;
+                rest.remove_prefix(kAreaPrefixLen);
+            }
+            size_t size = first_part->size() + rest.size();
             if (!fill) {
-                lens[i] = len;
+                lens[i] = (uint32_t)size;
                 ok[i] = 1;
                 continue;
             }
-            const char* s = (const char*)buf.data() + (off - base) + kRecHead;
-            if (all_area)
-                out[i].append(area).append(1, '/').append(prefix_, kAreaPrefixLen, std::string::npos).append(s, len);
-            else if (some_area && area_rel(std::string_view(s, len)))
-                out[i].append(area).append(1, '/').append(s + kAreaPrefixLen, len - kAreaPrefixLen);
-            else
-                out[i].append(prefix).append(prefix_).append(s, len);
+            char* w = place(i, size);
+            if (!w)
+                continue;
+            memcpy(w, first_part->data(), first_part->size());
+            memcpy(w + first_part->size(), rest.data(), rest.size());
             ok[i] = 1;
         }
         return true;
     };
     if (!walk(false))
         return false;
-    for (size_t i = 0; i < tracks.size(); i++)
-        if (ok[i])
-            out[i].reserve(std::max(prefix.size(), area.size() + 1) + prefix_.size() + lens[i]);
+    room(lens);
     std::fill(ok.begin(), ok.end(), 0);
     return walk(true);
 }

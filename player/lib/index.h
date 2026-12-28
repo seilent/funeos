@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -34,9 +35,9 @@ constexpr const char* kUnitMarksDir = "internal/marks";
 constexpr const char* kQueueSrcFile = "queue.src";
 
 bool area_rel(std::string_view rel);
-bool in_dir(const std::string& dir, const std::string& path);
+bool in_dir(const std::string& dir, std::string_view path);
 std::string media_path(const std::string& root, const std::string& area, std::string_view rel);
-bool media_rel(const std::string& root, const std::string& area, const std::string& path, std::string& rel);
+bool media_rel(const std::string& root, const std::string& area, std::string_view path, std::string& rel);
 
 enum class Cid : uint8_t { Pending, Computed, Failed, None };
 
@@ -175,6 +176,9 @@ public:
     bool path(uint32_t track, PathRec& out) const;
     bool rel(uint32_t track, PathRec& out) const;
     const std::string& prefix() const { return prefix_; }
+    bool paths(const std::vector<uint32_t>& tracks, const std::function<void(const std::vector<uint32_t>& lens)>& room,
+               const std::function<char*(uint32_t i, size_t len)>& at, std::vector<uint8_t>& ok,
+               const std::atomic<bool>* cancel, const std::string& prefix, const std::string& area) const;
     bool paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
                const std::atomic<bool>* cancel = nullptr, const std::string& prefix = {},
                const std::string& area = {}) const;

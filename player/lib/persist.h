@@ -48,7 +48,7 @@ public:
     uint64_t write(const std::string& path, std::vector<uint8_t> data, const std::string& tmp = "", mode_t mode = 0644,
                    WriteForm form = WriteForm::Replace);
     uint64_t write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs,
-                   mode_t mode = 0644, WriteForm form = WriteForm::Replace);
+                   mode_t mode = 0644, WriteForm form = WriteForm::Replace, std::function<bool()> seal = {});
     uint64_t remove(const std::string& path, const std::string& keep);
     uint64_t remove_batch(const std::string& root, std::vector<std::string> paths, std::vector<std::string> dirs,
                           std::function<bool()> card);
@@ -95,6 +95,7 @@ private:
         std::vector<uint8_t> data;
         std::shared_ptr<const void> owner;
         std::vector<Segment> segs;
+        std::function<bool()> seal;
         uint64_t seq = 0;
         int64_t at = 0;
         std::vector<uint64_t> replaced;

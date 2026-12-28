@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -69,7 +70,7 @@ constexpr const char* kCueDirective = "#FUNEOS-CUE:";
 std::string m3u_fold(std::string s);
 std::string m3u_name_key(const std::string& path);
 bool m3u_there(const std::string& path);
-bool m3u_is_lost(const std::string& rel);
+bool m3u_is_lost(std::string_view rel);
 bool m3u_can_lose(const std::string& path);
 std::string m3u_lost(const std::string& path);
 int m3u_cue(const std::string& line);

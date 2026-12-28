@@ -623,8 +623,7 @@ uint64_t Session::position() const
 
 void Session::restore(PlayState&& st, bool paused)
 {
-    q_->set(std::move(st.paths), int(st.index), false, st.spans);
-    std::vector<Span>().swap(st.spans);
+    q_->set(std::move(st.rows), int(st.index), false);
     if (!st.entry_origin.empty())
         q_->set_origins(st.origins, st.entry_origin);
     q_->set_repeat(st.repeat);
@@ -641,8 +640,7 @@ PlayState Session::snapshot() const
 {
     PlayState st;
     for (uint32_t r = 0; r < q_->count(); r++) {
-        st.paths.push_back(q_->path(r));
-        st.spans.push_back(q_->span(r));
+        st.rows.push(q_->path(r), q_->span(r));
         st.entry_origin.push_back(q_->origin_index(r));
     }
     st.origins = q_->origins();

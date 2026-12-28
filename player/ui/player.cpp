@@ -90,20 +90,17 @@ void thread_use(int64_t& sys_us, int64_t& minflt)
     minflt = u.ru_minflt;
 }
 
-constexpr size_t kQueueRead = size_t(64) << 20;
-
 fa::PlayState card_part(const fa::PlayState& st, const std::string& area)
 {
     fa::PlayState out;
-    size_t n = st.paths.size();
+    size_t n = st.rows.size();
     std::vector<uint32_t> at(n, kNone);
+    out.rows.share(st.rows);
     for (size_t i = 0; i < n; i++) {
-        if (in_dir(area, st.paths[i]))
+        if (in_dir(area, st.rows.path(i)))
             continue;
-        at[i] = (uint32_t)out.paths.size();
-        out.paths.push_back(st.paths[i]);
-        if (st.spans.size() == n)
-            out.spans.push_back(st.spans[i]);
+        at[i] = (uint32_t)out.rows.size();
+        out.rows.take(st.rows, i);
         if (st.entry_origin.size() == n)
             out.entry_origin.push_back(st.entry_origin[i]);
     }
@@ -122,10 +119,11 @@ fa::PlayState card_part(const fa::PlayState& st, const std::string& area)
 
 bool songs_gone(const fa::PlayState& st)
 {
-    if (st.paths.empty() || access(board::kUserArea, F_OK) != 0)
+    if (st.rows.empty() || access(board::kUserArea, F_OK) != 0)
         return false;
     bool any = false;
-    for (const std::string& p : st.paths) {
+    for (size_t i = 0; i < st.rows.size(); i++) {
+        std::string p(st.rows.path(i));
         if (p.empty() || p[0] != '/' || m3u_is_lost(p))
             return false;
         if (!in_dir(board::kUserArea, p))
@@ -137,21 +135,18 @@ bool songs_gone(const fa::PlayState& st)
     if (!any)
         return false;
     log_event("funeos: queue: none of the %zu songs of the internal storage's queue is there, not restored\n",
-              st.paths.size());
+              st.rows.size());
     return true;
 }
 
-bool spanned(const fa::PlayState& st, size_t i)
-{
-    return i < st.spans.size() && (st.spans[i].begin_ms || st.spans[i].end_ms);
-}
+std::string crc_line(uint32_t c) { return std::to_string(c) + "\n"; }
 
 std::string tail_crc(const std::vector<uint8_t>& b)
 {
     uint32_t c = 0;
     if (b.size() >= 4)
         memcpy(&c, b.data() + b.size() - 4, 4);
-    return std::to_string(c) + "\n";
+    return crc_line(c);
 }
 
 void boot_secs(int64_t us, char* b, size_t n)
@@ -165,11 +160,10 @@ void boot_secs(int64_t us, char* b, size_t n)
 
 template <class Remote>
 bool fill_paths(const Snapshot& snap, const std::string& root, const std::vector<uint32_t>& tracks, Remote remote,
-                std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows,
-                const std::atomic<bool>* cancel = nullptr)
+                std::vector<std::string>& paths, std::vector<fa::Span>& spans, std::vector<uint32_t>& rows)
 {
     std::vector<uint8_t> ok;
-    if (!snap.paths(tracks, paths, ok, cancel, root + "/", board::kUserArea))
+    if (!snap.paths(tracks, paths, ok, nullptr, root + "/", board::kUserArea))
         return false;
     spans.reserve(tracks.size());
     for (size_t i = 0; i < tracks.size(); i++) {
@@ -182,6 +176,39 @@ bool fill_paths(const Snapshot& snap, const std::string& root, const std::vector
         }
         spans.push_back(ok[i] ? fa::Span{snap.track(t).begin_ms, snap.track(t).end_ms} : fa::Span{});
         rows.push_back(ok[i] ? t : kNone);
+    }
+    return true;
+}
+
+bool read_songs(const Snapshot& snap, const std::string& root, const std::vector<uint32_t>& tracks, fa::Rows& songs,
+                std::vector<uint8_t>& ok, const std::atomic<bool>* cancel)
+{
+    if (!snap.paths(
+            tracks, [&songs](const std::vector<uint32_t>& lens) { songs.make(lens); },
+            [&songs](uint32_t i, size_t len) { return songs.room(i, len); }, ok, cancel, root + "/",
+            board::kUserArea))
+        return false;
+    for (size_t i = 0; i < tracks.size(); i++)
+        if (ok[i])
+            songs.set_span(i, fa::Span{snap.track(tracks[i]).begin_ms, snap.track(tracks[i]).end_ms});
+        else
+            songs.fail(i);
+    return true;
+}
+
+template <class Remote>
+bool fill_songs(const Snapshot& snap, const std::string& root, const std::vector<uint32_t>& tracks, Remote remote,
+                fa::Rows& songs, std::vector<uint32_t>& rows, const std::atomic<bool>* cancel)
+{
+    std::vector<uint8_t> ok;
+    if (!read_songs(snap, root, tracks, songs, ok, cancel))
+        return false;
+    rows.reserve(tracks.size());
+    for (size_t i = 0; i < tracks.size(); i++) {
+        const TrackView* v = remote(tracks[i]);
+        if (v)
+            songs.set(i, v->path, fa::Span{});
+        rows.push_back(v || ok[i] ? tracks[i] : kNone);
     }
     return true;
 }
@@ -1402,7 +1429,7 @@ bool Player::restore(Resume mode)
             fa::decode_state(std::string(b.begin(), b.end()), st, rev)) {
             q_.set_repeat(st.repeat);
             st.rev = rev;
-            legacy_ = st;
+            legacy_ = std::move(st);
             legacy_on_ = access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
         }
         return false;
@@ -1422,11 +1449,11 @@ bool Player::restore(Resume mode)
     }
     if (mode == Resume::Track)
         st.position = 0;
-    if (!st.rate && st.position && st.index < st.paths.size())
-        st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
+    if (!st.rate && st.position && st.index < st.rows.size())
+        st.rate = fa::dsd_pcm_file_rate(std::string(st.rows.path(st.index)));
     drop_paths();
     retire(kHeadMin);
-    rows_.assign(st.paths.size(), kUnresolved);
+    rows_.assign(st.rows.size(), kUnresolved);
     missing_.clear();
     bool playing = st.playing;
     uint32_t saved = st.save;
@@ -1512,12 +1539,13 @@ void Player::attach_card(const std::string& dir, bool adopted)
         }
         drop_paths();
         stashed_ = false;
+        stash_ = fa::PlayState();
         if (keep) {
             drop_card_rows(dir.empty());
         } else if (!q_.empty()) {
             bool from_book = book_queue();
             retire(kHeadMin);
-            q_.set({}, 0, false);
+            q_.set(fa::Rows(), 0, false);
             end_clear();
             if (from_book)
                 q_.set_repeat(music());
@@ -1613,11 +1641,11 @@ void Player::restore_spot(fa::PlayState st)
     if (mode == Resume::Track)
         st.position = 0;
     st.playing = false;
-    if (!st.rate && st.position && st.index < st.paths.size())
-        st.rate = fa::dsd_pcm_file_rate(st.paths[st.index]);
+    if (!st.rate && st.position && st.index < st.rows.size())
+        st.rate = fa::dsd_pcm_file_rate(std::string(st.rows.path(st.index)));
     drop_paths();
     retire(kHeadMin);
-    rows_.assign(st.paths.size(), kUnresolved);
+    rows_.assign(st.rows.size(), kUnresolved);
     missing_.clear();
     bool playing = st.playing;
     uint32_t saved = st.save;
@@ -1763,7 +1791,7 @@ struct Player::Follow {
             it->second = track(hash64(rel + "#" + std::to_string(n)));
         return it->second;
     }
-    bool path(const std::string& p, bool cue)
+    bool path(std::string_view p, bool cue)
     {
         if (!media_rel(root, board::kUserArea, p, rel))
             return false;
@@ -1817,9 +1845,9 @@ void Player::follow_moves(const IdMoves& moves)
     if (!moves.empty() && eng_ && snap_) {
         follow_saved(moves);
         Follow f(moves, *snap_, root_);
-        for (size_t i = 0; stashed_ && i < stash_.paths.size(); i++)
-            if (f.path(stash_.paths[i], spanned(stash_, i)))
-                stash_.paths[i] = f.to;
+        for (size_t i = 0; stashed_ && i < stash_.rows.size(); i++)
+            if (f.path(stash_.rows.path(i), stash_.rows.spanned(i)))
+                stash_.rows.set_path(i, f.to);
         if (follow_rows(f, 0, UINT32_MAX)) {
             requeue();
             save_queue();
@@ -1872,16 +1900,18 @@ void Player::follow_saved(const IdMoves& moves)
         live = home() == Home::Area ? area : card_;
     follow_seq_ = persist_->call([moves, snap = snap_, root = root_, card = card_, live, area, joins] {
         Follow f(moves, *snap, root);
+        uint32_t was = 0;
         auto follow = [&](const std::string& file, bool mine, std::vector<uint8_t>& out) {
-            std::vector<uint8_t> b;
             fa::PlayState st;
-            if (!read_file(file, b, kQueueRead) || !fa::decode_queue(std::string(b.begin(), b.end()), st))
+            if (!fa::decode_queue(fa::read_block(file), st))
                 return false;
+            was = st.crc;
             bool any = false;
-            for (size_t i = 0; i < st.paths.size(); i++) {
-                if ((!mine && !in_dir(board::kUserArea, st.paths[i])) || !f.path(st.paths[i], spanned(st, i)))
+            for (size_t i = 0; i < st.rows.size(); i++) {
+                if ((!mine && !in_dir(board::kUserArea, st.rows.path(i))) ||
+                    !f.path(st.rows.path(i), st.rows.spanned(i)))
                     continue;
-                st.paths[i] = f.to;
+                st.rows.set_path(i, f.to);
                 any = true;
             }
             if (any)
@@ -1892,14 +1922,13 @@ void Player::follow_saved(const IdMoves& moves)
             if (!write_atomic(file, b.data(), b.size(), "", board::kDataMode))
                 fprintf(stderr, "funeos: %s not saved with the new names: %s\n", file.c_str(), strerror(errno));
         };
-        std::vector<uint8_t> b, was, src;
+        std::vector<uint8_t> b, src;
         if (!area.empty() && area != live && follow(area + "/queue.bin", false, b))
             put(area + "/queue.bin", b);
         std::string own = joins.empty() || card.empty() ? "" : joins + "/" + base_of(card);
-        if (!card.empty() && card != live && read_file(card + "/queue.bin", was, kQueueRead) &&
-            follow(card + "/queue.bin", true, b)) {
+        if (!card.empty() && card != live && follow(card + "/queue.bin", true, b)) {
             bool pair = !own.empty() && read_file(own + "/" + kQueueSrcFile, src, 32) &&
-                        std::string(src.begin(), src.end()) == tail_crc(was);
+                        std::string(src.begin(), src.end()) == crc_line(was);
             put(card + "/queue.bin", b);
             std::string crc = tail_crc(b);
             if (pair)
@@ -2072,7 +2101,7 @@ void Player::build_append(Append& a)
         auto it = a.remote.find(t);
         return it == a.remote.end() ? nullptr : &it->second;
     };
-    a.built = fill_paths(*a.snap, a.root, a.tracks, remote, a.paths, a.spans, a.rows, &a.cancel);
+    a.built = fill_songs(*a.snap, a.root, a.tracks, remote, a.songs, a.rows, &a.cancel);
 }
 
 void Player::cancel_append()
@@ -2109,24 +2138,23 @@ void Player::land_append()
 void Player::through_add(Append& a)
 {
     size_t n = 0;
-    for (size_t i = 0; i < a.paths.size(); i++) {
-        if (a.paths[i].empty() || std::find(a.drops.begin(), a.drops.end(), a.paths[i]) != a.drops.end())
+    for (size_t i = 0; i < a.songs.size(); i++) {
+        std::string_view p = a.songs.path(i);
+        if (p.empty() || std::find(a.drops.begin(), a.drops.end(), p) != a.drops.end())
             continue;
         if (n != i) {
-            a.paths[n] = std::move(a.paths[i]);
-            a.spans[n] = a.spans[i];
+            a.songs.shift(n, i);
             a.rows[n] = a.rows[i];
         }
         n++;
     }
-    a.paths.resize(n);
-    a.spans.resize(n);
+    a.songs.cut(n);
     a.rows.resize(n);
     through_key_ = a.tail;
     if (!n)
         return;
     uint32_t old = q_.count();
-    uint32_t first = q_.append_block(std::move(a.paths), a.spans, a.origin);
+    uint32_t first = q_.append_block(std::move(a.songs), a.origin);
     rows_.resize(old, kUnresolved);
     if (a.snap == snap_)
         rows_.insert(rows_.end(), a.rows.begin(), a.rows.end());
@@ -2134,8 +2162,6 @@ void Player::through_add(Append& a)
         rows_.resize(old + n, kUnresolved);
     if (a.snap != snap_)
         follow_late(q_.key(old), (uint32_t)n);
-    std::vector<std::string>().swap(a.paths);
-    std::vector<fa::Span>().swap(a.spans);
     std::vector<uint32_t>().swap(a.rows);
     std::vector<uint32_t>().swap(a.tracks);
     std::unordered_map<uint32_t, TrackView>().swap(a.remote);
@@ -2274,7 +2300,8 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, PlayInten
     rows_.clear();
     missing_.clear();
     paths_of(list, paths, spans, rows_);
-    q_.set(std::move(paths), (int)start, !book && intent == PlayIntent::Shuffle, spans, origin);
+    q_.set(paths, (int)start, !book && intent == PlayIntent::Shuffle, spans, origin);
+    std::vector<std::string>().swap(paths);
     end_clear();
     if (book) {
         if (!from_book)
@@ -2391,7 +2418,6 @@ uint32_t Player::request(PlayReq r)
     b->skeleton = eng_ && head_ && local && b->tracks.size() >= kHeadMin;
     b->q = q_.blank();
     b->q.set_repeat(rep);
-    b->encode = encode_hook_;
     if (!eng_) {
         build(*b);
         b->ready = !hold_builds_;
@@ -2413,8 +2439,6 @@ uint32_t Player::request(PlayReq r)
 
 void Player::build(Build& b)
 {
-    std::vector<std::string> paths;
-    std::vector<fa::Span> spans;
     auto remote = [&b](uint32_t t) -> const TrackView* {
         if (!remote_track(t))
             return nullptr;
@@ -2426,18 +2450,13 @@ void Player::build(Build& b)
         return;
     }
     int64_t c0 = thread_ns();
-    if (!fill_paths(*b.snap, b.root, b.tracks, remote, paths, spans, b.rows, &b.cancel))
+    fa::Rows songs;
+    if (!fill_songs(*b.snap, b.root, b.tracks, remote, songs, b.rows, &b.cancel))
         return;
     b.paths_ns = thread_ns() - c0;
-    b.q.set(std::move(paths), (int)b.start, b.shuffle, spans, b.origin);
-    std::vector<fa::Span>().swap(spans);
+    b.q.set(std::move(songs), (int)b.start, b.shuffle, b.origin);
     arrange(b);
     b.rev = b.q.rev();
-    if (b.encode)
-        b.encode();
-    int64_t c1 = thread_ns();
-    b.bytes = fa::encode_queue(b.q);
-    b.encode_ns = thread_ns() - c1;
 }
 
 void Player::arrange(Build& b)
@@ -2452,20 +2471,12 @@ void Player::build_skeleton(Build& b)
 {
     const Snapshot& snap = *b.snap;
     uint32_t n = (uint32_t)b.tracks.size();
-    std::vector<fa::Span> spans(n);
     b.rows.resize(n);
-    for (uint32_t i = 0; i < n; i++) {
-        uint32_t t = b.tracks[i];
-        if (t < snap.tracks()) {
-            spans[i] = fa::Span{snap.track(t).begin_ms, snap.track(t).end_ms};
-            b.rows[i] = t;
-        } else {
-            b.rows[i] = kNone;
-        }
-    }
+    for (uint32_t i = 0; i < n; i++)
+        b.rows[i] = b.tracks[i] < snap.tracks() ? b.tracks[i] : kNone;
     if (b.cancel)
         return;
-    uint32_t k0 = b.q.set_blank(n, (int)b.start, b.shuffle, spans, b.origin);
+    uint32_t k0 = b.q.set_blank(n, (int)b.start, b.shuffle, b.origin);
     arrange(b);
     uint32_t cur = b.q.current_slot();
     std::vector<uint32_t> win{cur};
@@ -2481,9 +2492,10 @@ void Player::build_skeleton(Build& b)
         uint32_t r = b.q.row_at(s);
         if (!b.q.path(r).empty() || b.rows[r] == kNone)
             continue;
-        bool ok = snap.path(b.rows[r], pr);
-        b.q.fill_row(r, ok ? media_path(b.root, board::kUserArea, pr.path) : std::string(), ok);
-        if (!ok)
+        if (snap.path(b.rows[r], pr))
+            b.q.fill_row(r, media_path(b.root, board::kUserArea, pr.path),
+                         fa::Span{snap.track(b.rows[r]).begin_ms, snap.track(b.rows[r]).end_ms});
+        else
             b.rows[r] = kNone;
         b.window++;
     }
@@ -2493,14 +2505,6 @@ void Player::build_skeleton(Build& b)
     in->snap = b.snap;
     in->k0 = k0;
     in->n = n;
-    in->index = b.q.current_row();
-    if (b.q.shuffle())
-        in->order = b.q.order();
-    in->spans = std::move(spans);
-    in->entry_origin.resize(n);
-    for (uint32_t r = 0; r < n; r++)
-        in->entry_origin[r] = b.q.origin_index(r);
-    in->origins = b.q.origins();
     in->library = b.origin == kLibraryOrigin;
     b.paths_in = std::move(in);
 }
@@ -2509,28 +2513,9 @@ void Player::run_paths(PathsJob& j)
 {
     const PathsIn& in = *j.in;
     int64_t c0 = thread_ns();
-    if (!in.snap->paths(in.tracks, j.paths, j.ok, &j.cancel, in.root + "/", board::kUserArea))
+    if (!read_songs(*in.snap, in.root, in.tracks, j.songs, j.ok, &j.cancel))
         return;
-    int64_t c1 = thread_ns();
-    j.paths_ns = c1 - c0;
-    if (j.cancel)
-        return;
-    if (!in.bytes_off) {
-        fa::PlayState st;
-        st.paths = std::move(j.paths);
-        st.spans = in.spans;
-        for (uint32_t i = 0; i < in.n; i++)
-            if (!j.ok[i])
-                st.spans[i] = fa::Span{};
-        st.entry_origin = in.entry_origin;
-        st.origins = in.origins;
-        st.order = in.order;
-        st.index = in.index;
-        st.rev = in.rev;
-        j.bytes = fa::encode_queue(st);
-        j.paths = std::move(st.paths);
-        j.encode_ns = thread_ns() - c1;
-    }
+    j.paths_ns = thread_ns() - c0;
     j.complete = !j.cancel;
 }
 
@@ -2802,7 +2787,6 @@ Commit Player::finish()
     retire(0);
     q_ = std::move(b->q);
     q_.set_rev(rev);
-    uint32_t rb = q_.rev();
     rows_ = std::move(b->rows);
     if (b->paths_in) {
         paths_ = std::make_shared<PathsJob>();
@@ -2841,8 +2825,6 @@ Commit Player::finish()
     run_held(std::move(b->held), true);
     batch_ = false;
     if (paths_ && paths_->in == b->paths_in) {
-        paths_->in->rev = q_.rev();
-        paths_->in->bytes_off = q_.rev() != rb;
         log_info("funeos: queue skeleton %u, window %d, cpu %d, sys %d, minflt %lld, ready %d\n", q_.count(), b->window,
                  (int)(b->cpu_ns / 1000000), (int)(b->sys_us / 1000), (long long)b->minflt,
                  b->ready_us >= 0 ? (int)((b->ready_us - b->req_us) / 1000) : -1);
@@ -2852,12 +2834,10 @@ Commit Player::finish()
         return Commit::Done;
     }
     if (q_.count() >= kHeadMin)
-        log_info("funeos: queue build %u, cpu %d (paths %d encode %d), sys %d, minflt %lld, boosted %d\n", q_.count(),
-                 (int)(b->cpu_ns / 1000000), (int)(b->paths_ns / 1000000), (int)(b->encode_ns / 1000000),
-                 (int)(b->sys_us / 1000), (long long)b->minflt, b->boost ? 1 : 0);
-    if (q_.rev() != b->rev)
-        std::vector<uint8_t>().swap(b->bytes);
-    uint64_t seq = save_queue(q_.rev() == b->rev ? &b->bytes : nullptr);
+        log_info("funeos: queue build %u, cpu %d (paths %d), sys %d, minflt %lld, boosted %d\n", q_.count(),
+                 (int)(b->cpu_ns / 1000000), (int)(b->paths_ns / 1000000), (int)(b->sys_us / 1000),
+                 (long long)b->minflt, b->boost ? 1 : 0);
+    uint64_t seq = save_queue();
     if (b->origin == kLibraryOrigin && seq)
         art_seq_ = seq;
     save_state();
@@ -2970,7 +2950,6 @@ bool Player::play_file(const std::string& path)
     b->q.set(files, 0, false);
     b->q.set_repeat(files.size() > 1 ? fa::Repeat::All : fa::Repeat::One);
     b->rev = b->q.rev();
-    b->bytes = fa::encode_queue(b->q);
     b->ready = true;
     build_ = b;
     return finish() == Commit::Done;
@@ -3165,7 +3144,7 @@ void Player::count_fail(uint32_t row)
     if (std::find(fail_keys_.begin(), fail_keys_.end(), key) != fail_keys_.end())
         return;
     fail_keys_.push_back(key);
-    const std::string& p = q_.path(row);
+    std::string p(q_.path(row));
     bool local = in_root(p), card = local && !(*board::kUserArea && in_dir(board::kUserArea, p));
     uint32_t t = track_of_row(row);
     TrackView v = t == kNone ? TrackView() : info(t);
@@ -3611,7 +3590,7 @@ void Player::clear(bool area)
     write_spot(-1, true);
     drop_paths();
     bool from_book = book_queue();
-    q_.set({}, 0, false);
+    q_.set(fa::Rows(), 0, false);
     if (from_book)
         q_.set_repeat(music());
     end_clear();
@@ -4110,7 +4089,7 @@ bool Player::restore_book(uint32_t saved)
         frozen_.rev = q_.rev();
         frozen_.save = saved;
         bool from_book = book_queue();
-        q_.set({}, 0, false);
+        q_.set(fa::Rows(), 0, false);
         if (from_book)
             q_.set_repeat(music());
         rows_.clear();
@@ -4259,7 +4238,7 @@ std::string Player::missing_name(uint32_t slot) const
     if (!snap_ || slot >= q_.count())
         return {};
     uint32_t t = track_at(slot);
-    std::string p = q_.path(q_.row_at(slot));
+    std::string p(q_.path(q_.row_at(slot)));
     if (remote_track(t) || t < snap_->tracks() || !in_root(p))
         return {};
     size_t s = p.find_last_of('/');
@@ -4889,7 +4868,7 @@ void Player::land_paths()
     }
     if (!fresh || gone_rows)
         rows_rev_++;
-    q_.fill_by_key(in.k0, in.n, j->paths, j->ok);
+    q_.fill_rows(in.k0, std::move(j->songs));
     bool gone = false;
     if (!fresh && follow_late(in.k0, in.n) && eng_)
         requeue();
@@ -4910,31 +4889,17 @@ void Player::land_paths()
         if (gone && eng_)
             requeue();
     }
-    const char* how = "encoded";
-    uint64_t seq;
-    if (!j->bytes.empty() && q_.rev() == in.rev && !gone) {
-        how = "kept";
-        uint32_t cur = q_.current_row();
-        if (cur != in.index && j->bytes.size() >= 16) {
-            memcpy(j->bytes.data() + 8, &cur, 4);
-            uint32_t crc = fa::crc32(j->bytes.data(), j->bytes.size() - 4);
-            memcpy(j->bytes.data() + j->bytes.size() - 4, &crc, 4);
-            how = "patched";
-        }
-        seq = save_queue(&j->bytes);
-    } else {
-        seq = save_queue();
-    }
+    uint64_t seq = save_queue();
     if (in.library && seq)
         art_seq_ = seq;
     save_state();
     link_rev_up();
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
-    log_info("funeos: queue paths %u land %lld after the bind, waited %lld, cpu %d (paths %d encode %d), sys %d, "
-             "minflt %lld, ui %.1f, bytes %s\n",
+    log_info("funeos: queue paths %u land %lld after the bind, waited %lld, cpu %d (paths %d), sys %d, "
+             "minflt %lld, ui %.1f\n",
              in.n, (long long)((us - paths_bind_us_) / 1000), (long long)((j->post_us - paths_bind_us_) / 1000),
-             (int)(j->cpu_ns / 1000000), (int)(j->paths_ns / 1000000), (int)(j->encode_ns / 1000000),
-             (int)(j->sys_us / 1000), (long long)j->minflt, (double)(us * 1000 - t0) / 1e6, how);
+             (int)(j->cpu_ns / 1000000), (int)(j->paths_ns / 1000000), (int)(j->sys_us / 1000), (long long)j->minflt,
+             (double)(us * 1000 - t0) / 1e6);
     discard(std::move(j));
     art_hold();
 }
@@ -4994,15 +4959,15 @@ bool Player::load_saved(fa::PlayState& st)
     fa::PlayState c, a;
     bool hc = !card_.empty() && fa::load_state(card_, c, kSpotFile);
     std::string jd = join_dir(), ad = area_dir();
-    std::vector<uint8_t> q, src;
+    std::vector<uint8_t> src;
     fa::PlayState j;
-    if (hc && !jd.empty() && read_file(card_ + "/queue.bin", q, kQueueRead) &&
-        read_file(jd + "/" + kQueueSrcFile, src, 32) && std::string(src.begin(), src.end()) == tail_crc(q) &&
+    if (hc && !jd.empty() && read_file(jd + "/" + kQueueSrcFile, src, 32) &&
+        std::string(src.begin(), src.end()) == crc_line(c.crc) &&
         fa::load_state(jd, j, kSpotFile)) {
         if (j.save != c.save) {
             uint32_t k = 0, row = kNone;
-            for (uint32_t r = 0; r < j.paths.size() && row == kNone; r++)
-                if (!in_dir(board::kUserArea, j.paths[r]) && k++ == c.index)
+            for (uint32_t r = 0; r < j.rows.size() && row == kNone; r++)
+                if (!in_dir(board::kUserArea, j.rows.path(r)) && k++ == c.index)
                     row = r;
             j.index = row == kNone ? 0 : row;
             j.position = c.position;
@@ -5073,7 +5038,7 @@ void Player::load_area()
     first_ = first;
 }
 
-uint64_t Player::save_queue(std::vector<uint8_t>* built)
+uint64_t Player::save_queue()
 {
     Home h = q_.empty() ? saved_home_ : home();
     std::string qd = h == Home::Area ? area_dir() : cards_ ? card_ : dir_;
@@ -5098,24 +5063,29 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
     }
     if (queue_saved_ && q_.rev() == saved_rev_ && h == saved_home_ && !home_due_)
         return 0;
-    if (!built && encode_hook_)
-        encode_hook_();
-    std::vector<uint8_t> b = built ? std::move(*built) : fa::encode_queue(q_);
+    q_.tidy();
+    std::shared_ptr<fa::QueueImage> m = fa::image_queue(q_);
     uint64_t seq;
     if (h == Home::Mixed) {
-        seq = persist_->call([b = std::move(b), qd, jd = join_dir(), area = std::string(board::kUserArea)] {
+        seq = persist_->call([m = std::move(m), qd, jd = join_dir(), area = std::string(board::kUserArea)] {
             fa::PlayState st;
-            if (!fa::decode_queue(std::string(b.begin(), b.end()), st))
+            std::shared_ptr<fa::RowBlock> b = m->seal() ? fa::flatten(*m) : nullptr;
+            if (!fa::decode_queue(b, st)) {
+                fprintf(stderr, "funeos: queue for %s not saved, its data does not add up, the old one stays\n",
+                        jd.c_str());
                 return;
+            }
             std::vector<uint8_t> sub = fa::encode_queue(card_part(st, area));
             std::string src = tail_crc(sub);
             if (!write_atomic(qd + "/queue.bin", sub.data(), sub.size(), "", board::kDataMode) ||
-                !write_atomic(jd + "/queue.bin", b.data(), b.size(), "", board::kDataMode) ||
+                !write_atomic(jd + "/queue.bin", b->mem.get(), b->used, "", board::kDataMode) ||
                 !write_atomic(jd + "/" + kQueueSrcFile, src.data(), src.size(), "", board::kDataMode))
                 fprintf(stderr, "funeos: queue for %s not saved: %s\n", jd.c_str(), strerror(errno));
         });
     } else {
-        seq = persist_->write(qd + "/queue.bin", std::move(b), "", board::kDataMode);
+        std::vector<Segment> segs = m->segs<Segment>();
+        seq = persist_->write(qd + "/queue.bin", m, std::move(segs), board::kDataMode, WriteForm::Replace,
+                              [m] { return m->seal(); });
     }
     saved_home_ = h;
     home_due_ = false;
@@ -5213,9 +5183,15 @@ void Player::save_state(bool timed)
             persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode, form);
     } else if (h == Home::Mixed && !stashed_) {
         persist_->write(join_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode, form);
-        fa::PlayState cs = st;
+        fa::PlayState cs;
+        cs.position = st.position;
+        cs.rate = st.rate;
+        cs.shuffle = st.shuffle;
+        cs.repeat = st.repeat;
+        cs.playing = st.playing;
+        cs.rev = st.rev;
+        cs.save = st.save;
         uint32_t cur = q_.current_row(), k = 0;
-        cs.index = 0;
         for (uint32_t r = 0; r < q_.count(); r++) {
             if (area_row(r))
                 continue;
@@ -5256,13 +5232,13 @@ void Player::save_state(bool timed)
 #endif
     if (board::kHasFullScale)
         st.gain = fs_;
-    fa::PlayState rest = st;
-    rest.index = rest.rate = rest.rev = rest.save = 0;
-    rest.position = 0;
-    std::string rest_text = fa::encode_state(rest);
+    std::string text = fa::encode_state(st);
+    st.index = st.rate = st.rev = st.save = 0;
+    st.position = 0;
+    std::string rest_text = fa::encode_state(st);
     bool place_only = timed && cards_ && rest_text == state_rest_ && persist_->take_failed({state_seq_}).empty();
     if (!place_only)
-        state_seq_ = persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)), "", board::kDataMode);
+        state_seq_ = persist_->write(dir_ + "/state.json", bytes(text), "", board::kDataMode);
     state_rest_ = std::move(rest_text);
     if constexpr (board::kHybrid) {
         int v = saved_phone_ >= 0 ? saved_phone_ : phone_vol_, g = board::kHasFullScale ? fs_ : -1;
@@ -5278,7 +5254,7 @@ uint32_t Player::resolve(uint32_t row) const
 {
     if (owed(row))
         return kUnresolved;
-    const std::string& p = q_.path(row);
+    std::string p(q_.path(row));
     if (!in_root(p)) {
         uint32_t r = remote_.find(hash64(p));
         TrackView v;
@@ -5406,7 +5382,7 @@ std::vector<std::string> Player::phone_paths() const
     std::vector<std::string> out;
     for (uint32_t r = 0; r < q_.count(); r++)
         if (!owed(r) && q_.path(r).compare(0, 6, "phone:") == 0)
-            out.push_back(q_.path(r));
+            out.emplace_back(q_.path(r));
     return out;
 }
 
@@ -5427,7 +5403,7 @@ std::vector<std::string> Player::phone_window() const
         uint32_t r = q_.row_at(s);
         if (!owed(r) && q_.path(r).compare(0, 6, "phone:") == 0 &&
             std::find(out.begin(), out.end(), q_.path(r)) == out.end())
-            out.push_back(q_.path(r));
+            out.emplace_back(q_.path(r));
     }
     return out;
 }
@@ -5491,13 +5467,13 @@ std::vector<std::string> Player::remote_paths() const
     std::vector<std::string> out;
     for (uint32_t r = 0; r < q_.count(); r++)
         if (!owed(r) && !in_root(q_.path(r)))
-            out.push_back(q_.path(r));
+            out.emplace_back(q_.path(r));
     return out;
 }
 
 std::shared_ptr<const fa::Mp3Index> Player::seek_index(uint32_t row)
 {
-    const std::string& p = q_.path(row);
+    std::string p(q_.path(row));
     std::string rp;
     if (!media_rel(root_, board::kUserArea, p, rp))
         return nullptr;
@@ -5706,7 +5682,7 @@ void Player::take_louds()
         put_loud(LoudRec{tr.id, tr.dur_ms, d.lufs, d.peak});
         any = true;
         if (log_info_on())
-            log_loud(q_.path((uint32_t)row), d.lufs, d.peak, tr.dur_ms);
+            log_loud(std::string(q_.path((uint32_t)row)), d.lufs, d.peak, tr.dur_ms);
     }
     if (any && session_.fed_changed())
         requeue();
@@ -6009,7 +5985,7 @@ void Player::take_words(uint32_t loss, uint32_t first)
     }
 }
 
-bool Player::in_root(const std::string& p) const
+bool Player::in_root(std::string_view p) const
 {
     return in_dir(root_, p) || (*board::kUserArea && in_dir(board::kUserArea, p));
 }
@@ -6030,9 +6006,10 @@ void Player::resolve_owed(uint32_t row)
     const PathsIn& in = *paths_->in;
     uint32_t t = in.tracks[q_.key(row) - in.k0];
     PathRec pr;
-    bool ok = t < in.snap->tracks() && in.snap->path(t, pr);
-    q_.fill_row(row, ok ? media_path(in.root, board::kUserArea, pr.path) : std::string(), ok);
-    if (!ok && row < rows_.size())
+    if (t < in.snap->tracks() && in.snap->path(t, pr))
+        q_.fill_row(row, media_path(in.root, board::kUserArea, pr.path),
+                    fa::Span{in.snap->track(t).begin_ms, in.snap->track(t).end_ms});
+    else if (row < rows_.size())
         rows_[row] = kNone;
 }
 
@@ -6044,7 +6021,7 @@ std::string Player::path() const
         return std::string();
     uint32_t row = q_.current_row();
     if (!owed(row))
-        return q_.path(row);
+        return std::string(q_.path(row));
     const PathsIn& in = *paths_->in;
     uint32_t t = in.tracks[q_.key(row) - in.k0];
     PathRec pr;

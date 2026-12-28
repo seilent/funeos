@@ -458,7 +458,7 @@ uint64_t Persist::write(const std::string& path, std::vector<uint8_t> data, cons
 }
 
 uint64_t Persist::write(const std::string& path, std::shared_ptr<const void> owner, std::vector<Segment> segs,
-                        mode_t mode, WriteForm form)
+                        mode_t mode, WriteForm form, std::function<bool()> seal)
 {
     Job j;
     j.path = path;
@@ -466,6 +466,7 @@ uint64_t Persist::write(const std::string& path, std::shared_ptr<const void> own
     j.form = form;
     j.owner = std::move(owner);
     j.segs = std::move(segs);
+    j.seal = std::move(seal);
     return push(std::move(j));
 }
 
@@ -811,14 +812,17 @@ void Persist::run()
                 ok = errno == ENOENT;
         } else {
             errno = 0;
-            ok = mkdirs(dir_of(j.path), dir_mode(j.mode)) && write_atomic(j.path, j.segs, j.tmp, j.mode, j.form);
-            int err = errno;
+            bool sealed = !j.seal || j.seal();
+            ok = sealed && mkdirs(dir_of(j.path), dir_mode(j.mode)) &&
+                 write_atomic(j.path, j.segs, j.tmp, j.mode, j.form);
+            int err = sealed ? errno : 0;
             if (ok && wrote_)
                 wrote_(j.path);
             if (ok && !rofs_.empty()) {
                 rofs_.erase(std::remove(rofs_.begin(), rofs_.end(), fs_dev(j.path)), rofs_.end());
             } else if (!ok && err != EROFS) {
-                fprintf(stderr, "funeos: persist %s failed\n", bt_masked(j.path).c_str());
+                fprintf(stderr, "funeos: persist %s failed%s\n", bt_masked(j.path).c_str(),
+                        sealed ? "" : ", its data does not add up, the old file stays");
             } else if (!ok) {
                 dev_t dv = fs_dev(j.path);
                 if (std::find(rofs_.begin(), rofs_.end(), dv) == rofs_.end()) {

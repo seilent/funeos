@@ -183,7 +183,7 @@ bool m3u_there(const std::string& path)
     return access(path.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR);
 }
 
-bool m3u_is_lost(const std::string& rel) { return rel.find("??") != std::string::npos; }
+bool m3u_is_lost(std::string_view rel) { return rel.find("??") != std::string_view::npos; }
 
 bool m3u_can_lose(const std::string& path)
 {

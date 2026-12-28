@@ -231,7 +231,6 @@ public:
     void set_build_hook(std::function<void()> f);
     void hold_builds(bool on);
     void set_append_hook(std::function<void(const std::atomic<bool>& cancel)> f);
-    void set_encode_hook(std::function<void()> f) { encode_hook_ = std::move(f); }
     void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
     void set_art_hold(std::function<void(bool)> f) { art_hold_fn_ = std::move(f); }
     bool art_held() const { return art_on_; }
@@ -618,12 +617,8 @@ private:
         std::vector<uint32_t> tracks;
         std::string root;
         std::shared_ptr<const Snapshot> snap;
-        uint32_t k0 = 0, n = 0, rev = 0, index = 0;
-        bool bytes_off = false, library = false, hold_art = false;
-        std::vector<uint32_t> order;
-        std::vector<fa::Span> spans;
-        std::vector<uint16_t> entry_origin;
-        std::vector<std::string> origins;
+        uint32_t k0 = 0, n = 0;
+        bool library = false, hold_art = false;
     };
     struct Build {
         uint32_t gen = 0, arm_gen = 0;
@@ -639,11 +634,9 @@ private:
         std::unordered_map<uint32_t, TrackView> remote;
         fa::PlayQueue q;
         std::vector<uint32_t> rows;
-        std::vector<uint8_t> bytes;
         uint32_t rev = 0;
-        std::function<void()> encode;
         std::vector<Held> held, carry;
-        int64_t req_us = -1, ready_us = -1, cpu_ns = -1, boost_at = -1, paths_ns = -1, encode_ns = -1;
+        int64_t req_us = -1, ready_us = -1, cpu_ns = -1, boost_at = -1, paths_ns = -1;
         int64_t sys_us = -1, minflt = -1;
         bool skeleton = false;
         int window = 0;
@@ -652,10 +645,10 @@ private:
     };
     struct PathsJob {
         std::shared_ptr<PathsIn> in;
-        std::vector<std::string> paths;
-        std::vector<uint8_t> ok, bytes;
+        fa::Rows songs;
+        std::vector<uint8_t> ok;
         bool complete = false;
-        int64_t post_us = -1, cpu_ns = -1, paths_ns = -1, encode_ns = -1, sys_us = -1, minflt = -1;
+        int64_t post_us = -1, cpu_ns = -1, paths_ns = -1, sys_us = -1, minflt = -1;
         std::atomic<bool> cancel{false}, boost{false}, ready{false};
     };
     struct BindStamp {
@@ -674,8 +667,8 @@ private:
         std::string origin, root;
         std::shared_ptr<const Snapshot> snap;
         std::unordered_map<uint32_t, TrackView> remote;
-        std::vector<std::string> paths, drops;
-        std::vector<fa::Span> spans;
+        std::vector<std::string> drops;
+        fa::Rows songs;
         std::vector<uint32_t> rows;
         bool built = false;
         std::atomic<bool> cancel{false}, ready{false};
@@ -735,7 +728,7 @@ private:
     int number_of(int n, int num) const;
     void keep_number() { num_ = number_of(vol_, num_); }
     uint32_t track_of_row(uint32_t row) const;
-    bool in_root(const std::string& p) const;
+    bool in_root(std::string_view p) const;
     int32_t gain_of(uint32_t row) const;
     int8_t tube_of(uint32_t row) const;
     bool loud_wanted(uint32_t row) const;
@@ -776,7 +769,7 @@ private:
     void drain();
     void end_clear();
     void save_state(bool timed = false);
-    uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
+    uint64_t save_queue();
     void restore_spot(fa::PlayState st);
     void note_lost();
     enum class Home : uint8_t { Card, Mixed, Area };
@@ -971,7 +964,6 @@ private:
     std::atomic<pid_t> build_tid_{0};
     std::function<void()> build_hook_;
     std::function<void(const std::atomic<bool>&)> append_hook_;
-    std::function<void()> encode_hook_;
     std::function<void()> start_hook_;
     std::function<void(bool)> art_hold_fn_;
     uint64_t art_seq_ = 0;

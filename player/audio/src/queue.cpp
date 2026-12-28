@@ -3,6 +3,122 @@
 
 namespace fa {
 
+const uint8_t kNoRow[kRowFixed] = {};
+
+namespace {
+
+uint8_t* row_room(RowBlocks& blocks, size_t n)
+{
+    if (blocks.empty() || blocks.back()->cap - blocks.back()->used < n)
+        blocks.push_back(std::make_shared<RowBlock>(std::max(n, kRowBlock)));
+    RowBlock& b = *blocks.back();
+    uint8_t* w = b.mem.get() + b.used;
+    b.used += n;
+    return w;
+}
+
+void put_row(uint8_t* w, std::string_view path, Span s)
+{
+    uint32_t n = uint32_t(path.size());
+    memcpy(w, &n, 4);
+    memcpy(w + 4, path.data(), n);
+    memcpy(w + 4 + n, &s.begin_ms, 4);
+    memcpy(w + 8 + n, &s.end_ms, 4);
+}
+
+const uint8_t* add_row(RowBlocks& blocks, std::string_view path, Span s)
+{
+    if (path.size() > kRowPathMax || (path.empty() && s == Span{}))
+        return kNoRow;
+    uint8_t* w = row_room(blocks, kRowFixed + path.size());
+    put_row(w, path, s);
+    return w;
+}
+
+Span span_at(const std::vector<Span>& spans, size_t i) { return i < spans.size() ? spans[i] : Span{}; }
+
+}
+
+Rows::Rows(const std::vector<std::string>& paths, const std::vector<Span>& spans)
+{
+    std::vector<uint32_t> lens(paths.size());
+    for (size_t i = 0; i < paths.size(); i++)
+        lens[i] = uint32_t(std::min<size_t>(paths[i].size(), UINT32_MAX));
+    make(lens);
+    for (size_t i = 0; i < paths.size(); i++)
+        if (char* w = room(i, paths[i].size())) {
+            memcpy(w, paths[i].data(), paths[i].size());
+            set_span(i, span_at(spans, i));
+        }
+}
+
+void Rows::push(std::string_view path, Span s) { at_.push_back(add_row(blocks_, path, s)); }
+
+void Rows::set(size_t i, std::string_view path, Span s) { at_[i] = add_row(blocks_, path, s); }
+
+void Rows::make(const std::vector<uint32_t>& lens)
+{
+    auto fits = [](uint32_t n) { return n > kRowPathMax ? 0 : n; };
+    size_t bytes = 0;
+    for (uint32_t n : lens)
+        bytes += kRowFixed + fits(n);
+    blocks_.clear();
+    at_.clear();
+    at_.reserve(lens.size());
+    if (lens.empty())
+        return;
+    auto b = std::make_shared<RowBlock>(bytes);
+    uint8_t* w = b->mem.get();
+    for (uint32_t len : lens) {
+        uint32_t n = fits(len);
+        memcpy(w, &n, 4);
+        memset(w + 4 + n, 0, 8);
+        at_.push_back(w);
+        w += kRowFixed + n;
+    }
+    b->used = bytes;
+    blocks_.push_back(std::move(b));
+}
+
+char* Rows::room(size_t i, size_t len)
+{
+    if (len > kRowPathMax)
+        return nullptr;
+    uint8_t* w = const_cast<uint8_t*>(at_[i]);
+    if (row_len(w) != len) {
+        uint32_t n = uint32_t(len);
+        w = row_room(blocks_, kRowFixed + len);
+        memcpy(w, &n, 4);
+        memset(w + 4 + n, 0, 8);
+        at_[i] = w;
+    }
+    return reinterpret_cast<char*>(w) + 4;
+}
+
+void Rows::set_span(size_t i, Span s)
+{
+    if (at_[i] == kNoRow)
+        return;
+    uint8_t* w = const_cast<uint8_t*>(at_[i]) + 4 + row_len(at_[i]);
+    memcpy(w, &s.begin_ms, 4);
+    memcpy(w + 4, &s.end_ms, 4);
+}
+
+void Rows::fail(size_t i)
+{
+    if (row_len(at_[i]))
+        at_[i] = kNoRow;
+}
+
+void Rows::adopt(std::shared_ptr<RowBlock> file, size_t n)
+{
+    blocks_.assign(1, std::move(file));
+    at_.clear();
+    at_.reserve(n);
+}
+
+void Rows::point(const uint8_t* p) { at_.push_back(row_len(p) > kRowPathMax ? kNoRow : p); }
+
 PlayQueue PlayQueue::blank() const
 {
     PlayQueue q(rng_);
@@ -21,7 +137,7 @@ bool PlayQueue::operator==(const PlayQueue& o) const
         return false;
     for (size_t i = 0; i < entries_.size(); i++) {
         const Entry &a = entries_[i], &b = o.entries_[i];
-        if (a.path != b.path || a.key != b.key || !(a.span == b.span) || a.origin != b.origin)
+        if (a.len != b.len || a.key != b.key || a.origin != b.origin || memcmp(a.p, b.p, kRowFixed + a.len))
             return false;
     }
     return order_ == o.order_ && origins_ == o.origins_ && slot_ == o.slot_ && shuffle_ == o.shuffle_ &&
@@ -117,6 +233,7 @@ uint16_t PlayQueue::clear_for(size_t n, const std::string& origin)
 {
     std::vector<Entry>().swap(entries_);
     std::vector<uint32_t>().swap(order_);
+    RowBlocks().swap(blocks_);
     entries_.reserve(n);
     order_.reserve(n);
     origins_.clear();
@@ -124,46 +241,127 @@ uint16_t PlayQueue::clear_for(size_t n, const std::string& origin)
     return intern(origin);
 }
 
+void PlayQueue::write(uint32_t row, std::string_view path, Span s)
+{
+    Entry& e = entries_[row];
+    e.p = add_row(blocks_, path, s);
+    e.len = uint16_t(row_len(e.p));
+}
+
+void PlayQueue::own(RowBlocks& more)
+{
+    for (auto& b : more)
+        blocks_.push_back(std::move(b));
+    more.clear();
+}
+
+std::vector<PlayQueue::Entry> PlayQueue::records(const std::vector<std::string>& paths,
+                                                 const std::vector<Span>& spans, uint16_t origin)
+{
+    std::vector<Entry> out;
+    out.reserve(paths.size());
+    size_t bytes = 0;
+    for (const std::string& p : paths)
+        bytes += p.size() > kRowPathMax ? 0 : kRowFixed + p.size();
+    if (bytes > kRowBlock)
+        blocks_.push_back(std::make_shared<RowBlock>(bytes));
+    for (size_t i = 0; i < paths.size(); i++)
+        out.push_back(make(add_row(blocks_, paths[i], span_at(spans, i)), origin));
+    return out;
+}
+
 void PlayQueue::set(const std::vector<std::string>& paths, int start, bool shuffle, const std::vector<Span>& spans,
                     const std::string& origin)
 {
-    uint16_t o = clear_for(paths.size(), origin);
-    for (size_t i = 0; i < paths.size(); i++)
-        entries_.push_back(make(paths[i], spans, i, o));
-    arrange(start, shuffle);
+    set(Rows(paths, spans), start, shuffle, origin);
 }
 
-void PlayQueue::set(std::vector<std::string>&& paths, int start, bool shuffle, const std::vector<Span>& spans,
-                    const std::string& origin)
+void PlayQueue::set(Rows&& rows, int start, bool shuffle, const std::string& origin)
 {
-    uint16_t o = clear_for(paths.size(), origin);
-    for (size_t i = 0; i < paths.size(); i++)
-        entries_.push_back(make(std::move(paths[i]), spans, i, o));
-    std::vector<std::string>().swap(paths);
+    uint16_t o = clear_for(rows.size(), origin);
+    for (const uint8_t* p : rows.at_)
+        entries_.push_back(make(p, o));
+    own(rows.blocks_);
+    std::vector<const uint8_t*>().swap(rows.at_);
     arrange(start, shuffle);
 }
 
-uint32_t PlayQueue::set_blank(uint32_t n, int start, bool shuffle, const std::vector<Span>& spans,
-                              const std::string& origin)
+uint32_t PlayQueue::set_blank(uint32_t n, int start, bool shuffle, const std::string& origin)
 {
     uint16_t o = clear_for(n, origin);
     uint32_t k0 = next_key_;
     for (uint32_t i = 0; i < n; i++)
-        entries_.push_back(make(std::string(), spans, i, o));
+        entries_.push_back(make(kNoRow, o));
     arrange(start, shuffle);
     return k0;
 }
 
-void PlayQueue::fill_by_key(uint32_t k0, uint32_t n, std::vector<std::string>& paths, const std::vector<uint8_t>& ok)
+void PlayQueue::fill_rows(uint32_t k0, Rows&& rows)
 {
     for (Entry& e : entries_) {
         uint32_t i = e.key - k0;
-        if (i >= n || i >= paths.size() || !e.path.empty())
+        if (i >= rows.size())
             continue;
-        e.path = std::move(paths[i]);
-        if (i >= ok.size() || !ok[i])
-            e.span = Span{};
+        const uint8_t* p = rows.at_[i];
+        if (e.len && (row_len(p) != e.len || memcmp(p, e.p, kRowFixed + e.len)))
+            continue;
+        e.p = p;
+        e.len = uint16_t(row_len(p));
     }
+    own(rows.blocks_);
+    std::vector<const uint8_t*>().swap(rows.at_);
+}
+
+void PlayQueue::tidy()
+{
+    constexpr size_t kDeadMin = 256 * 1024;
+    struct Range {
+        uintptr_t from, to;
+        size_t block;
+    };
+    std::vector<Range> at;
+    at.reserve(blocks_.size());
+    for (size_t b = 0; b < blocks_.size(); b++) {
+        uintptr_t from = uintptr_t(blocks_[b]->mem.get());
+        at.push_back({from, from + blocks_[b]->used, b});
+    }
+    std::sort(at.begin(), at.end(), [](const Range& a, const Range& b) { return a.from < b.from; });
+    std::vector<uint8_t> live(blocks_.size(), 0);
+    size_t all = 0, used = 0;
+    Range in{0, 0, 0};
+    for (const Entry& e : entries_) {
+        if (e.p == kNoRow)
+            continue;
+        uintptr_t p = uintptr_t(e.p);
+        if (p < in.from || p >= in.to) {
+            in = *(std::upper_bound(at.begin(), at.end(), p, [](uintptr_t v, const Range& a) { return v < a.from; }) -
+                   1);
+            live[in.block] = 1;
+        }
+        all += kRowFixed + e.len;
+    }
+    size_t n = 0;
+    for (size_t b = 0; b < blocks_.size(); b++) {
+        if (!live[b])
+            continue;
+        used += blocks_[b]->used;
+        if (n != b)
+            blocks_[n] = std::move(blocks_[b]);
+        n++;
+    }
+    blocks_.resize(n);
+    if (used <= all || used - all <= all / 4 + kDeadMin)
+        return;
+    auto one = std::make_shared<RowBlock>(all);
+    for (Entry& e : entries_) {
+        if (e.p == kNoRow)
+            continue;
+        uint8_t* w = one->mem.get() + one->used;
+        memcpy(w, e.p, kRowFixed + e.len);
+        one->used += kRowFixed + e.len;
+        e.p = w;
+    }
+    blocks_.assign(1, std::move(one));
 }
 
 void PlayQueue::arrange(int start, bool shuffle)
@@ -227,11 +425,10 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::ve
         return 0;
     bool was_empty = entries_.empty();
     uint32_t first = uint32_t(entries_.size());
-    uint16_t o = intern(origin);
+    std::vector<Entry> more = records(paths, spans, intern(origin));
     entries_.reserve(entries_.size() + paths.size());
     order_.reserve(entries_.size() + paths.size());
-    for (size_t i = 0; i < paths.size(); i++)
-        entries_.push_back(make(paths[i], spans, i, o));
+    entries_.insert(entries_.end(), more.begin(), more.end());
     if (!shuffle_) {
         identity();
     } else if (was_empty) {
@@ -257,19 +454,20 @@ uint32_t PlayQueue::enqueue(const std::vector<std::string>& paths, const std::ve
     return uint32_t(paths.size());
 }
 
-uint32_t PlayQueue::append_block(std::vector<std::string>&& paths, const std::vector<Span>& spans,
-                                 const std::string& origin)
+uint32_t PlayQueue::append_block(Rows&& rows, const std::string& origin)
 {
     uint32_t first = uint32_t(entries_.size());
-    if (paths.empty())
+    if (rows.empty())
         return first;
     uint16_t o = intern(origin);
-    entries_.reserve(entries_.size() + paths.size());
-    order_.reserve(entries_.size() + paths.size());
-    for (size_t i = 0; i < paths.size(); i++) {
-        entries_.push_back(Entry{std::move(paths[i]), next_key_++, i < spans.size() ? spans[i] : Span{}, o});
+    entries_.reserve(entries_.size() + rows.size());
+    order_.reserve(entries_.size() + rows.size());
+    for (const uint8_t* p : rows.at_) {
+        entries_.push_back(make(p, o));
         order_.push_back(uint32_t(entries_.size() - 1));
     }
+    own(rows.blocks_);
+    std::vector<const uint8_t*>().swap(rows.at_);
     if (shuffle_)
         shuffle_after(first);
     rev_++;
@@ -285,10 +483,7 @@ uint32_t PlayQueue::play_next(const std::vector<std::string>& paths, const std::
         return 0;
     uint32_t k = uint32_t(paths.size());
     uint32_t at = current_row() + 1;
-    uint16_t o = intern(origin);
-    std::vector<Entry> add;
-    for (size_t i = 0; i < paths.size(); i++)
-        add.push_back(make(paths[i], spans, i, o));
+    std::vector<Entry> add = records(paths, spans, intern(origin));
     entries_.insert(entries_.begin() + at, add.begin(), add.end());
     if (!shuffle_) {
         identity();

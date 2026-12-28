@@ -292,7 +292,7 @@ int main(int argc, char** argv)
         clean_tmp(statedir);
         have_state = files.empty() && load_state(statedir, restored);
         if (have_state)
-            printf("state: %zu tracks, index %u, position %llu\n", restored.paths.size(), restored.index,
+            printf("state: %zu tracks, index %u, position %llu\n", restored.rows.size(), restored.index,
                    (unsigned long long)restored.position);
     }
     if (files.empty() && !have_state) {
@@ -449,7 +449,7 @@ int main(int argc, char** argv)
     double seek_t = -1, skip_t = -1, skip_due = -1;
     bool skipped = false;
     if (have_state) {
-        session.restore(restored, exact);
+        session.restore(std::move(restored), exact);
         session.set_exact([exact](uint32_t) { return exact; });
         if (exact)
             session.play_slot(queue.current_slot(), session.position(), false, session.position_rate());
@@ -477,7 +477,7 @@ int main(int argc, char** argv)
     };
     auto path_of = [&](uint32_t key) -> std::string {
         int row = queue.row_of_key(key);
-        return row < 0 ? "?" : queue.path(uint32_t(row));
+        return row < 0 ? "?" : std::string(queue.path(uint32_t(row)));
     };
     save();
     while (!g_stop && session.status() != Session::Status::Stopped) {

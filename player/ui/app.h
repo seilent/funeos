@@ -4306,7 +4306,7 @@ private:
     void vol_saver(int64_t now);
     void behind_wrote(Rect r);
     void vol_mv_end();
-    bool vol_base(Frame& f, int64_t now, int64_t at, uint16_t first);
+    bool vol_base(Frame& f, int64_t now, int64_t at, uint16_t first, bool& toned);
     struct SaverSrc : FrameSources {
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
@@ -4330,6 +4330,11 @@ private:
     static constexpr bool kSaverGpu = Backend::draws_saver();
     static constexpr bool kMvGpu = board::kMvGpu;
     static constexpr bool kMvParts = std::is_same_v<Backend, CpuBackend>;
+#ifdef FD_GL
+    static constexpr bool kMvDims = kMvGpu && board::kGlFragHigh;
+#else
+    static constexpr bool kMvDims = false;
+#endif
     static constexpr bool kMvMenuFade = false, kMvOver = kMvMenuFade && Backend::draws_over_mv();
     static_assert(!kMvGpu || kSaverGpu, "static mv's text is drawn from the saver's text buffers");
     static_assert(!board::kMvMixRows || !board::kMvSmooth, "a mix in the cover's rows is drawn with no smoothing");

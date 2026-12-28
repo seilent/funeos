@@ -131,8 +131,9 @@ public:
     bool prepared(int percent, const std::string& artist, const std::string& title, bool faces) const;
     bool waits(const Fonts& f) const { return wait_ && f.worker() && f.landed() == wait_landed_; }
     void step(Fonts& f, GlyphCache& g, int64_t now);
-    void ops(Frame& fr, int64_t now, uint16_t first) const;
+    void ops(Frame& fr, int64_t now, uint16_t first, bool dims = true) const;
     int op_count(int64_t now) const;
+    int dim(int64_t now) const;
     int op_part(int i) const { return i == PPlay && playing_ ? PPause : i; }
     void drawn(int64_t now);
     bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
@@ -372,7 +373,7 @@ private:
     Xform flat_xform(int i, const Look& l) const;
     Rect line_clip(const Look& l) const;
     template <class F> void each_line(const Look& l, F fn) const;
-    int part_ops(Frame* fr, int64_t now, uint16_t first) const;
+    int part_ops(Frame* fr, int64_t now, uint16_t first, bool dims) const;
     int64_t press_end() const;
     bool shown_ = false, find_ = false;
     int percent_ = 0;

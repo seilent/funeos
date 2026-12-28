@@ -1726,11 +1726,13 @@ void VolumeHud::drawn(int64_t now)
     drawn_ty_ = ty_;
 }
 
-void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first) const { part_ops(&fr, now, first); }
+void VolumeHud::ops(Frame& fr, int64_t now, uint16_t first, bool dims) const { part_ops(&fr, now, first, dims); }
 
-int VolumeHud::op_count(int64_t now) const { return part_ops(nullptr, now, 0); }
+int VolumeHud::op_count(int64_t now) const { return part_ops(nullptr, now, 0, true); }
 
-int VolumeHud::part_ops(Frame* fr, int64_t now, uint16_t first) const
+int VolumeHud::dim(int64_t now) const { return mul_a(look(now).scrim, tok::scrim_overlay_alpha); }
+
+int VolumeHud::part_ops(Frame* fr, int64_t now, uint16_t first, bool dims) const
 {
     Scope scope(Fit::Kept, "vol");
     Look l = look(now);
@@ -1742,7 +1744,7 @@ int VolumeHud::part_ops(Frame* fr, int64_t now, uint16_t first) const
         hom = fr->homography(h);
     }
     int n = 1;
-    if (fr)
+    if (fr && dims)
         if (Op* o = fr->add(OpKind::Fill, (uint16_t)(first + 1))) {
             o->src = kScreen;
             o->rgb = tok::color_black;

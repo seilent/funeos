@@ -16941,7 +16941,7 @@ void App::vol_mv_end()
         log_info("funeos: vol mv drops %u\n", saver_.mv_drops() - vol_mv_drops_);
 }
 
-bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
+bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first, bool& toned)
 {
     uint32_t bg = palette(dark_scheme()).bg;
     if (mini_) {
@@ -16961,6 +16961,10 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first)
         f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         mv_frame_ops(f, at, a, Saver::kMvTail + vol_.op_count(now), mv_twin_ ? MvPage::Twin : MvPage::Flat);
+        if (kMvDims && a >= 256 && !mv_twin_ && mv_gpu()) {
+            saver_.mv_lift_ops(f, 0, f.n, vol_.dim(now), 0, true);
+            toned = true;
+        }
         return true;
     } else if (!Backend::cpu_saver() && saver_behind() && !sv_gpu()) {
         hud_page(f, "vol", first);
@@ -17097,8 +17101,8 @@ bool App::vol_frame(Frame& f, int64_t now, bool track, int64_t at)
         vol_.step(fonts_, glyphs_, now);
     }
     uint16_t first = op_ids(OpFamily::Hud).first;
-    bool drew = vol_base(f, now, at, first);
-    vol_.ops(f, now, first);
+    bool toned = false, drew = vol_base(f, now, at, first, toned);
+    vol_.ops(f, now, first, !toned);
     vol_.drawn(now);
     if (mini_) {
         VolumeHud::Look v = vol_.look(now);

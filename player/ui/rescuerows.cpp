@@ -20,6 +20,7 @@ using S = RescueShow;
 
 constexpr const char* kMusicStays =
     *board::kUserArea ? "music on the dap and the card stays" : "music on the card stays";
+constexpr const char* kMusicLeftOut = *board::kUserArea ? "music on the dap is not in the backup" : nullptr;
 
 const std::vector<RescueRow> kTable = {
     {"bootfuneos", "boot funeos", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {kSwitchFuneos},
@@ -95,7 +96,7 @@ const std::vector<RescueRow> kTable = {
      {"back up to the card?"}, A::Row, "Wi-Fi, Bluetooth pairings and logins are left out"},
     {"backup", "back up to the card", kRescueNw | kRescueA105 | kRescueRec | kRescueR4, P::Data, S::DataCard, K::Write,
      0, P::None, kDatafw, {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row,
-     "Wi-Fi, Bluetooth pairings and logins are left out"},
+     "Wi-Fi, Bluetooth pairings and logins are left out", kMusicLeftOut},
     {"backup", "back up to the card", kRescueAp80, P::Data, S::DataCard, K::Write, 0, P::None, kDatafw,
      {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row, "Bluetooth pairings and logins are left out"},
     {"restore", "restore", kRescueData, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},

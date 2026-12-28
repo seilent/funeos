@@ -1,0 +1,17 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] MIPS: x1600: select REGMAP_IRQ
+
+The power chip module of the V1 and R1 (axp2101.ko) imports
+regmap_add_irq_chip and regmap_del_irq_chip. REGMAP_IRQ has no prompt and
+no driver that is built in selects it, so the X1600 does.
+---
+--- a/arch/mips/xburst/Kconfig
++++ b/arch/mips/xburst/Kconfig
+@@ -76,6 +76,7 @@ config SOC_X1600
+ 	bool "x1600 socs"
+ 	select INGENIC_INTC
+ 	select CLK_X1600
++	select REGMAP_IRQ
+ 	select CLKSRC_OF
+ 	select PINCTRL
+ 	select BUILTIN_DTB

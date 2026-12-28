@@ -34705,7 +34705,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     }
     if (storage_ || (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run())))
         return SleepBlock::Storage;
-    if (upd_art_ && upd_art_->copying())
+    if ((upd_art_ && upd_art_->copying()) || (sys_ && sys_->logs_copying()))
         return SleepBlock::Copy;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;

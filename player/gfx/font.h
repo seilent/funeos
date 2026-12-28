@@ -781,6 +781,21 @@ private:
     };
     static constexpr size_t kCapFits = 64;
     CapFit cap_fits_[kCapFits];
+    struct LaidGlyph {
+        int x64;
+        uint16_t face, gid;
+    };
+    struct Laid {
+        uint64_t key = 0;
+        int end64 = 0, org = -1;
+        bool whole = false;
+        std::vector<LaidGlyph> g;
+    };
+    static constexpr size_t kLaidLines = 256, kLaidGlyphs = 256;
+    Laid laid_[kLaidLines];
+    std::vector<LaidGlyph> laying_;
+    uint64_t laid_key(const TextStyle& st, const char* s) const;
+    void wipe_laid();
     bool ink_reach64(const TextStyle& st, std::string_view s, int px, int& top64, int& low64);
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;

@@ -2679,6 +2679,14 @@ bool Fonts::cover(AlphaRows& o, const TextStyle& st, const char* s, int x64, int
     return lay({nullptr, &o, o.clip}, st, s, x64, baseline, 0, 256);
 }
 
+uint64_t Fonts::laid_key(const TextStyle& st, const char* s) const
+{
+    const int style[] = {st.track64, st.px, st.lay_px, st.lay_track64, (int)fall_.size(),
+                         (int)st.weight << 16 | (int)st.tcase << 12 | (int)(uint8_t)st.turn << 4 | st.phased << 2 |
+                             st.saver << 1 | (int)st.serif};
+    return hash64(s, hash64({(const char*)style, sizeof style}, 0)) | 1;
+}
+
 bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
     if (st.ink_cap)
@@ -2699,55 +2707,80 @@ bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int 
         run_puts_.clear();
     bool complete = true, miss = false, caps = st.tcase == Case::Upper;
     uint32_t d0 = deferrals_;
-    int pen = x64, prev_face = -1, prev_gid = 0;
-    uint32_t prev_cp = 0;
-    Caps cs = caps_of(st);
-    cs.org = x64 & 63;
     Rect clip = k.clip;
     if (th_.joinable() && outside(clip, baseline, st, s))
         return true;
     int right = (clip.x1 + st.px) * 64, ay = inside(baseline - st.px / 2, clip.y0, clip.y1);
-    while (*s && pen < right) {
-        uint32_t cp = apply_case(next_cp(s), st.tcase);
-        if (bidi_ignorable(cp))
-            continue;
-        int fi, gid;
-        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
-        if (fi < 0)
-            continue;
-        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
-        prev_cp = cp;
-        Face& f = face(fi);
-        int u = upem_at(f, st.px);
-        int adv, lsb;
-        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
-        if (caps) {
-            pen = x64 + (over ? caps_over(st, cs, step) : caps_at(st, cs, fi, gid, adv, caps_kern(cs, fi, gid)));
-        } else {
-            if (over)
-                pen -= step;
-            else if (owner_of(fi) == owner_of(prev_face))
-                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-            if (!over)
-                pen = x64 + mark_at(st, cs, fi, gid, adv, u != f.upem_raw ? round64(pen - x64) : pen - x64);
-        }
+    auto put = [&](int pen, int fi, int gid) {
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
         Glyph* g = a > 0 ? glyph(fi, st.px, gid, ax, ay, pending, miss) : nullptr;
         if (pending)
             complete = false;
-        if (g && g->w > 0) {
-            int gx = ((pen + 32) >> 6) + g->xoff, gy = baseline + g->yoff;
-            run_puts_.push_back({key_of(0, fi, st.px, gid), gx, gy});
+        if (g && g->w > 0)
+            run_puts_.push_back({key_of(0, fi, st.px, gid), ((pen + 32) >> 6) + g->xoff, baseline + g->yoff});
+    };
+    uint64_t key = laid_key(st, s);
+    Laid& kept = laid_[(key >> 1) % kLaidLines];
+    int pen = x64, org = x64 & 63;
+    if (kept.key == key && (kept.org < 0 || kept.org == org) && (kept.whole || x64 + kept.end64 >= right)) {
+        for (const LaidGlyph& g : kept.g) {
+            if (x64 + g.x64 >= right)
+                break;
+            put(x64 + g.x64, g.face, g.gid);
         }
-        if (caps)
-            pen = x64 + caps_end(st, cs);
-        else
-            pen += step;
-        prev_face = fi;
-        if (!over)
-            prev_gid = gid;
+        pen += kept.end64;
+    } else {
+        int prev_face = -1, prev_gid = 0;
+        uint32_t prev_cp = 0;
+        bool marks = false;
+        Caps cs = caps_of(st);
+        cs.org = org;
+        laying_.clear();
+        laying_.reserve(kLaidGlyphs);
+        while (*s && pen < right) {
+            uint32_t cp = apply_case(next_cp(s), st.tcase);
+            if (bidi_ignorable(cp))
+                continue;
+            int fi, gid;
+            resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
+            if (fi < 0)
+                continue;
+            bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+            prev_cp = cp;
+            Face& f = face(fi);
+            int u = upem_at(f, st.px);
+            int adv, lsb;
+            stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+            int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+            if (caps) {
+                pen = x64 + (over ? caps_over(st, cs, step) : caps_at(st, cs, fi, gid, adv, caps_kern(cs, fi, gid)));
+            } else {
+                if (over)
+                    pen -= step;
+                else if (owner_of(fi) == owner_of(prev_face))
+                    pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
+                if (!over)
+                    pen = x64 + mark_at(st, cs, fi, gid, adv, u != f.upem_raw ? round64(pen - x64) : pen - x64);
+                marks = marks || (fi < kPrimFaces && mark_of(f, gid));
+            }
+            put(pen, fi, gid);
+            laying_.push_back({pen - x64, (uint16_t)fi, (uint16_t)gid});
+            if (caps)
+                pen = x64 + caps_end(st, cs);
+            else
+                pen += step;
+            prev_face = fi;
+            if (!over)
+                prev_gid = gid;
+        }
+        if (!band_ && laying_.size() <= kLaidGlyphs) {
+            kept.key = key;
+            kept.end64 = pen - x64;
+            kept.org = marks ? org : -1;
+            kept.whole = !*s;
+            kept.g = laying_;
+        }
     }
     if (deferrals_ != d0)
         complete = false;
@@ -3375,8 +3408,23 @@ void Fonts::drop_warm()
                 jobs_.end());
 }
 
+void Fonts::wipe_laid()
+{
+    auto wipe = [](std::vector<LaidGlyph>& g) {
+        g.resize(g.capacity());
+        explicit_bzero(g.data(), g.size() * sizeof(LaidGlyph));
+        g.clear();
+    };
+    for (Laid& l : laid_) {
+        l.key = 0;
+        wipe(l.g);
+    }
+    wipe(laying_);
+}
+
 void Fonts::drop_px(int px)
 {
+    wipe_laid();
     auto at = [px](uint64_t k) { return key_bucket(k) == 0 && key_px(k) == px; };
     for (std::list<uint64_t>* l : {&plain_.lru, &plain_.spare})
         for (auto it = l->begin(); it != l->end();) {

@@ -295,7 +295,7 @@ private:
     bool quit_ = false;
     uint32_t pans_ = 0;
     int64_t wait_ns_ = 0;
-    std::vector<uint32_t> back_buf_;
+    std::vector<uint32_t, PageAlloc<uint32_t>> back_buf_;
     std::vector<uint32_t> band_;
     std::vector<uint32_t> mem_fb_;
     uint32_t presents_ = 0;

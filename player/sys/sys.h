@@ -300,6 +300,7 @@ public:
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return batt_.charging() || charge_full(); }
+    bool charging_shown() const { return batt_.charging_shown() || charge_full(); }
     bool charging_now() const { return batt_.charging_now() && !charge_full(); }
     bool external_power() const { return batt_.external(); }
     bool powered() const { return batt_.powered(); }

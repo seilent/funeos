@@ -22,7 +22,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kBatteryStack = 65536;
-constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000;
+constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000;
 constexpr int kLowLevel = 16;
 
 size_t text(const std::string& path, char* b, size_t n)
@@ -133,6 +133,22 @@ int Battery::paced(int raw)
     return up ? (int)std::min<int64_t>(raw, cap_ + n) : (int)std::max<int64_t>(raw, cap_ - n);
 }
 
+void Battery::show_status()
+{
+    int64_t now = clock_ms(CLOCK_BOOTTIME);
+    bool gap = now - std::exchange(shown_at_, now) >= kShownHoldMs;
+    bool falls = fell_at_ >= 0 ? !charging() : status_ == "Discharging";
+    if (gap || shown_.empty() || !falls || (ac_ != 1 && usb_ != 1)) {
+        fell_at_ = -1;
+        shown_ = status_;
+        return;
+    }
+    if (fell_at_ < 0)
+        fell_at_ = now;
+    if (now - fell_at_ >= kShownHoldMs)
+        shown_ = status_;
+}
+
 void Battery::set(const Facts& f)
 {
     raw_ = f.cap;
@@ -141,6 +157,7 @@ void Battery::set(const Facts& f)
     lowbatt_ = f.lowbatt;
     mv_ = f.mv;
     status_ = f.status;
+    show_status();
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
     ext_ = ext_power(ac_, usb_, f.onbatt, status_);
     powered_ = !f.onbatt && (ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : status_ == "Charging") &&
@@ -282,6 +299,7 @@ bool Battery::land(int64_t now)
         bool turned = ac_ != f.ac || usb_ != f.usb;
         ac_ = f.ac;
         usb_ = f.usb;
+        show_status();
         if (turned)
             changed();
         return true;

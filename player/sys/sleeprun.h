@@ -53,7 +53,7 @@ enum class SleepBlock : uint8_t {
     Flag,
     PowerOff,
     Disabled,
-    Healthy,
+    Start,
     ScreenOn,
     Wait,
     Playing,
@@ -96,6 +96,8 @@ constexpr int64_t kSleepCountMs = 3000;
 constexpr int64_t kSleepWindAutoMs = 30000, kSleepSettleMs = 20000, kSleepFallMs = 45000, kSleepGainMs = 2000;
 constexpr int64_t kSleepBoundMarginS = 1, kSleepBackS = 15, kSleepRelockMs = 20000;
 constexpr int kSleepFails = 3;
+constexpr int64_t kSleepInputWaitMs = 2000;
+constexpr int64_t kSleepRetryMs = 60000;
 constexpr int64_t kSleepShortMs = 5000;
 constexpr bool kSleepKeysPass = !board::kWakeIrqKey.empty();
 #ifdef FD_PREFETCH
@@ -164,7 +166,7 @@ private:
     int64_t back_ = 0, rose_at_ = -1;
     SleepMode mode_ = SleepMode::Idle;
     bool play_primed_ = false, bt_held_ = false, sync_due_ = false, ride_ = false;
-    int stage_n_ = 0, bt_n_ = 0;
+    int stage_n_ = 0, bt_n_ = 0, input_n_ = 0;
     std::string tty_seen_;
     int64_t now_ = 0, retry_at_ = 0;
     void bt_release();

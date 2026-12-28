@@ -31,6 +31,7 @@ constexpr int64_t kFetchAskMs = 60000;
 constexpr int64_t kFetchPowerMs = 30000;
 constexpr uint32_t kFetchAhead = 5;
 constexpr size_t kFetchProbe = 32, kFetchWalkLot = 512;
+constexpr int64_t kFetchDarkMs = 60000;
 constexpr bool kFetchWalkDark = !board::kLpaSleep && !board::kScreenOffIdle;
 constexpr int64_t kFetchWalkGapMs = 2000, kFetchWalkCableMs = 250;
 constexpr int kFetchTrackAsks = 15, kFetchArtistAsks = 25, kFetchAlbumAsks = 10;

@@ -368,7 +368,7 @@ void Readers::pause_at(SdStep s)
     log_info("funeos: sd_pause at %s, 30 s\n", sd_step_name(s));
     for (int i = 0; i < 15; i++) {
         sleep(2);
-        mk->heartbeat(clock_ms(CLOCK_MONOTONIC));
+        mk->heartbeat();
     }
 }
 

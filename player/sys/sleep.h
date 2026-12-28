@@ -38,7 +38,7 @@ enum class SleepLast : uint8_t { None, Lost, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
 constexpr int kSleepBatteryDead = 5;
-constexpr int64_t kSleepGuardS = 21600, kSleepGuardAfterS = 60;
+constexpr int64_t kSleepGuardS = 21600, kSleepGuardAfterS = 60, kSleepLostAgainS = 86400;
 
 bool capped_append(const std::string& path, const std::string& line, size_t cap, mode_t mode);
 
@@ -49,6 +49,7 @@ public:
     SleepIo& io() { return io_; }
     SleepLast check_last(int battery);
     bool lost() const { return lost_; }
+    bool lost_again() const { return lost_ && lost_n_ > 1; }
     void returned();
     int disarm();
     int arm(int64_t at);
@@ -79,6 +80,7 @@ private:
     int64_t rtc_n_ = -1, rtc0_ = -1;
     int rtc_cols_ = 0, cols0_ = 0;
     int64_t guard_s_ = 0;
+    int lost_n_ = 0;
 };
 
 }

@@ -65,6 +65,7 @@ public:
     bool take(BtEvent& e);
     bool playing() const { return playing_.load(); }
     bool transport_active() const { return transport_.load(); }
+    bool at_work();
     bool con_working() const { return con_working_.load(); }
     bool con_busy() const { return con_busy_.load(); }
 
@@ -121,7 +122,7 @@ private:
     bool scan_ = false;
     int64_t scan_until_ = 0, drain_until_ = 0;
     std::vector<SniffLink> sniff_;
-    std::atomic<bool> playing_{false}, transport_{false}, down_{false};
+    std::atomic<bool> playing_{false}, transport_{false}, down_{false}, at_work_{true};
     std::atomic<bool> con_working_{false}, con_busy_{false};
 };
 

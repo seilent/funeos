@@ -62,6 +62,8 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
 constexpr int64_t kSleepFadeMs = 500;
 constexpr int64_t kIdleWarnMs = 60000;
+constexpr int64_t kPassAfterMs = 60000;
+constexpr int64_t kWifiPageDarkMs = 60000;
 constexpr int64_t kQuietIdleMs = 30000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kPowerOweMs = 1000;
@@ -11748,7 +11750,8 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
 void App::start_dark(int64_t now)
 {
     off_ = true;
-    off_at_ = sleep_from_ = now;
+    off_at_ = now;
+    sleep_again_ = 0;
     black_pending_ = pl_dark_ = true;
     black_held_ = black_posted_ = false;
     if (player_)
@@ -20775,7 +20778,7 @@ void App::media_key(const Event& e, int64_t now)
     now = step_time(now);
     cancel_exit();
     if (!screen_on() && !off_key(e.kind)) {
-        note_off_input(now);
+        note_off_input();
         return;
     }
     if (web_track()) {
@@ -34539,10 +34542,6 @@ void App::power_tick(int64_t now)
         (sys_ && (sys_->formatting() || sys_->exported() || sys_->usb_mtp_up())) || card || storage_ ||
         over_ != Over::None || kbd_.active())
         quiet_from_ = now;
-    bool busy = (player_ && player_->playing()) || bt_audio_connected();
-    if (off_ && busy_ && !busy)
-        sleep_from_ = now;
-    busy_ = busy;
     if (player_)
         player_->loud_gate(pass_gate(now, pass_wait_));
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
@@ -34583,13 +34582,13 @@ const char* App::pass_gate(int64_t now, bool& wait) const
         return "scan";
     if (!hub_.library())
         return "library";
-    wait = now - std::max(off_at_, last_input_) < kSleepAfterMs;
+    wait = now - std::max(off_at_, last_input_) < kPassAfterMs;
     return wait ? "input" : nullptr;
 }
 
 const char* sleep_block_name(SleepBlock b)
 {
-    static const char* const names[] = {"none",      "board",  "flag",    "poweroff", "disabled", "healthy",
+    static const char* const names[] = {"none",      "board",  "flag",    "poweroff", "disabled", "start",
                                         "screen",    "wait",   "playing", "phone",    "btscope",  "linkhold",
                                         "bluetooth", "link",   "storage", "copy",     "format",   "usbaudio",
                                         "update",    "cable",  "wifi",    "scan",     "fade",     "keyboard",
@@ -34651,15 +34650,15 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     bool lpa = board::kLpaSleep && playing && f.lpa_on;
     if (!menu && !lpa && prefs().when_idle != WhenIdle::Sleep)
         return SleepBlock::PowerOff;
-    if (f.disabled)
+    if (f.disabled || (!menu && f.lost_held))
         return SleepBlock::Disabled;
-    if (!f.healthy)
-        return SleepBlock::Healthy;
+    if (!f.started)
+        return SleepBlock::Start;
     if (!off_)
         return SleepBlock::ScreenOn;
-    if (black_posted_ || black_held_)
+    if (black_owed() || black_held_ || jack_at_ >= 0 || (player_ && player_->start_busy()))
         return SleepBlock::Wait;
-    if (!menu && now - std::max(off_at_, sleep_from_) < kSleepAfterMs)
+    if (!menu && now < sleep_again_)
         return SleepBlock::Wait;
     if (playing && !lpa)
         return SleepBlock::Playing;
@@ -34675,7 +34674,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::LinkHold;
     if (f.loud_hold)
         return SleepBlock::Loud;
-    if (con_active_)
+    if (con_active_ || (!menu && f.bt_busy))
         return SleepBlock::Bluetooth;
     if (board::kBtRidesSleep && link_ && link_->latched())
         return SleepBlock::Link;
@@ -34709,7 +34708,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
             return SleepBlock::Link;
         if (w.starting || w.join == WifiJoin::Connecting || f.net_busy || download_hold_)
             return SleepBlock::Wifi;
-    } else if (w.up || w.starting) {
+    } else if (w.up || w.starting || (f.net_busy && prefs().wifi_radio)) {
         return SleepBlock::Wifi;
     }
     if (w.scan != WifiScan::Idle || hub_.scanning())
@@ -34721,14 +34720,19 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     int64_t a = sleep_alarm_ms(now);
     if (a >= 0 && a < kSleepAlarmFloorMs)
         return SleepBlock::Alarm;
-    if (f.input_at > now)
+    if (f.key_down || f.input_at > now)
         return SleepBlock::Input;
     return SleepBlock::None;
 }
 
-bool App::sleep_log_due(SleepBlock b)
+bool App::sleep_log_due(SleepBlock b, int64_t now)
 {
-    if (b <= SleepBlock::Wait || b == SleepBlock::Input || sleep_logged_)
+    if (b != sleep_why_) {
+        sleep_why_ = b;
+        sleep_why_at_ = now;
+    }
+    bool quiet = b <= SleepBlock::Wait && b != SleepBlock::Start && b != SleepBlock::Disabled;
+    if (quiet || b == SleepBlock::Input || sleep_logged_ || now - sleep_why_at_ < kSleepSaidMs)
         return false;
     sleep_logged_ = true;
     return true;
@@ -34761,29 +34765,28 @@ void App::slept(int64_t d)
 void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
 {
     if (w.end == SleepEnd::Aborted)
-        sleep_from_ = now;
+        sleep_again_ = now + kSleepRetryMs;
     if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
     bt_short_ = !w.play && w.end == SleepEnd::Bt && w.slept_ms < kSleepShortMs ? bt_short_ + 1 : 0;
-    if (!w.play && (w.end == SleepEnd::Jack || bt_short_ >= kSleepFails))
-        sleep_from_ = now;
+    bool own = w.end == SleepEnd::Other || w.end == SleepEnd::Rtc;
+    own_short_ = !w.play && own && w.slept_ms < kSleepRetryMs ? own_short_ + 1 : 0;
+    if (!w.play && (w.end == SleepEnd::Jack || bt_short_ >= kSleepFails || own_short_ >= kSleepFails ||
+                    (w.end != SleepEnd::Bt && w.end != SleepEnd::Key && w.slept_ms < kSleepShortMs)))
+        sleep_again_ = now + kSleepRetryMs;
     if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || w.end == SleepEnd::Bound ||
         (w.play && w.end != SleepEnd::Rtc))
         return;
-    if (kSleepKeysPass && w.end == SleepEnd::Other) {
-        sleep_from_ = now;
+    if (kSleepKeysPass && w.end == SleepEnd::Other)
         return;
-    }
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     bool idle_due = idle_ms > 0 && now - idle_start() >= idle_ms - kSleepAlarmFloorMs;
     if (w.end == SleepEnd::Other || w.end == SleepEnd::Key) {
         finger_ = false;
         wake(now);
     }
-    else if (!timer && (!idle_due || (wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs)))
-        sleep_from_ = now;
-    else if (!cable)
+    else if (!cable && (timer || (idle_due && !(wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs))))
         auto_power_off(timer ? "sleep timer" : "idle shutdown");
 }
 
@@ -36946,7 +36949,7 @@ void App::run_event(const Event& e, int64_t now)
         select_edge(e.kind == Ev::SelectDown, now);
         return;
     }
-    note_off_input(now);
+    note_off_input();
     if (e.kind == Ev::TouchUp)
         release_thumbs(now);
     resume_keyboard();
@@ -39661,7 +39664,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     post_wifi_block();
     bool wifi_page = (held(PageId::Wifi) || (first_open_ && first_net_ && !style_on())) &&
-                     !(off_ && now - off_at_ >= kSleepAfterMs);
+                     !(off_ && now - off_at_ >= kWifiPageDarkMs);
     bool wifi_hold = wifi_send_ && (wifi_page || wifi_kept(now)) && !storage_ && prefs().wifi_radio;
     if (wifi_hold != wifi_held_) {
         wifi_held_ = wifi_hold;
@@ -40757,16 +40760,16 @@ int64_t App::wake_step() const
         take(end - kIdleWarnMs);
         take(end);
     }
-    if (off_ && board::kSleep && sleep_facts_.flag && prefs().when_idle == WhenIdle::Sleep)
-        take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
+    if (off_ && board::kSleep)
+        take(sleep_again_);
     if (off_ && pass_wait_)
-        take(std::max(off_at_, last_input_) + kSleepAfterMs);
+        take(std::max(off_at_, last_input_) + kPassAfterMs);
     if (now_ < wifi_until_)
         take(wifi_until_);
     if (now_ < wifi_from_ && wifi_from_ != INT64_MAX)
         take(wifi_from_);
     if (off_ && wifi_held_ && !wifi_kept(now_))
-        take(off_at_ + kSleepAfterMs);
+        take(off_at_ + kWifiPageDarkMs);
     if (off_)
         return w;
     if (mount_shown() && over_ == Over::None && mount_band_.fill >= 0) {
@@ -43691,8 +43694,10 @@ void App::screen_off(int64_t now)
     power_owed_ = false;
     power_short_owed_ = power_short_up_ = -1;
     off_ = true;
-    off_at_ = sleep_from_ = now;
+    off_at_ = now;
+    sleep_again_ = 0;
     sleep_logged_ = false;
+    sleep_why_ = SleepBlock::None;
     black_pending_ = true;
     black_held_ = black_posted_ = false;
     lock_warm_ = false;

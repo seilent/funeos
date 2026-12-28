@@ -94,6 +94,8 @@ SleepLast Sleeper::check_last(int battery)
     };
     Enter last;
     bool seen = false;
+    int64_t now = io_.wall();
+    lost_n_ = 0;
     std::istringstream in(slurp(p_.log));
     std::string line;
     while (std::getline(in, line)) {
@@ -121,6 +123,8 @@ SleepLast Sleeper::check_last(int battery)
             ls >> a;
             last.reported = true;
             last.lost = a != "battery";
+            int64_t ago = now - atoll(wall.c_str());
+            lost_n_ += last.lost && ago >= 0 && ago < kSleepLostAgainS;
         }
     }
     if (!seen || last.returned)
@@ -134,6 +138,7 @@ SleepLast Sleeper::check_last(int battery)
         return SleepLast::Battery;
     }
     lost_ = true;
+    lost_n_++;
     log("last lost");
     return SleepLast::Lost;
 }

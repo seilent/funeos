@@ -787,7 +787,7 @@ Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
 void Rescue::open(int64_t now)
 {
     marks_.start(env_.run, "", "");
-    marks_.heartbeat(now);
+    marks_.heartbeat();
     beat_at_ = input_at_ = poll_at_ = now;
     card_was_ = card_in(env_);
     refresh();
@@ -1811,7 +1811,7 @@ void Rescue::tick(int64_t now)
 {
     if (now - beat_at_ >= 1000) {
         if (!args_.pages)
-            marks_.heartbeat(now);
+            marks_.heartbeat();
         beat_at_ = now;
     }
     if (run_.live()) {

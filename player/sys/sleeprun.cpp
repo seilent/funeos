@@ -18,6 +18,11 @@ namespace {
 constexpr uint32_t kSpmKey = 1u << 2;
 constexpr uint32_t kSpmQuiet = 1u << 0 | 1u << 6 | 1u << 10 | 1u << 21;
 
+bool cut(SleepBlock b)
+{
+    return b == SleepBlock::Wait || b == SleepBlock::Playing || b == SleepBlock::Refill || b == SleepBlock::Bluetooth;
+}
+
 const char* const kEndNames[] = {"none", "aborted", "rtc", "other", "retry", "key", "jack", "refill", "bt", "bound"};
 
 }
@@ -103,7 +108,7 @@ void SleepRun::screen_on()
     off_screen_ = false;
     fails_ = 0;
     play_primed_ = false;
-    stage_n_ = bt_n_ = 0;
+    stage_n_ = bt_n_ = input_n_ = 0;
     retry_at_ = 0;
     let_up();
 }
@@ -194,8 +199,12 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
     bt_n_ = bt ? bt_n_ + 1 : 0;
     if (bt_n_ >= kSleepFails)
         retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(bt_n_ - kSleepFails, 6));
+    bool input = st == "input" || st == "key" || st == "busy";
+    input_n_ = input ? input_n_ + 1 : 0;
+    if (input_n_ >= kSleepFails)
+        retry_at_ = now_ + kSleepInputWaitMs;
     if (mode_ == SleepMode::Play) {
-        bool counts = !bt && st != "input" && st != "key";
+        bool counts = !bt && !input;
         stage_n_ += counts;
         if (counts && stage_n_ >= 3)
             retry_at_ = now_ + std::min<int64_t>(60000, int64_t(1000) << std::min(stage_n_ - 3, 6));
@@ -203,6 +212,8 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
     }
     if (bt)
         return {SleepEnd::Retry, 0, false, true};
+    if (input)
+        return {SleepEnd::Retry, 0, false, false, st == "key"};
     if (fail && ++fails_ >= kSleepFails)
         off_screen_ = true;
     return {SleepEnd::Aborted, 0};
@@ -296,7 +307,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     s_.log("wake slept " + std::to_string(slept) + " cause " + cls);
     log_event("funeos: sleep %lld ms, wake %s\n", (long long)slept, cls);
     s_.returned();
-    fails_ = bt_n_ = 0;
+    fails_ = bt_n_ = input_n_ = 0;
     retry_at_ = 0;
     finish();
     return {end, slept};
@@ -337,7 +348,7 @@ SleepWake SleepRun::falling(int64_t now, SleepBlock gate)
     if (slept >= kSleepGainMs)
         return risen(slept);
     if (gate != SleepBlock::None)
-        return abort(gate == SleepBlock::Input ? "input" : "fall", 0, false);
+        return abort(gate == SleepBlock::Input ? "input" : cut(gate) ? "busy" : "fall", 0, false);
     if (now - at_ < kSleepFallMs)
         return {};
     rise();
@@ -369,7 +380,7 @@ SleepWake SleepRun::risen(int64_t slept)
            (back_ > 0 && at >= back_ ? " back" : ""));
     log_event("funeos: sleep %lld ms, wake %s, spm %s, lines %s\n", (long long)slept, cls, why, lines.c_str());
     s_.returned();
-    fails_ = bt_n_ = 0;
+    fails_ = bt_n_ = input_n_ = 0;
     retry_at_ = 0;
     again_ = end == SleepEnd::Bound || end == SleepEnd::Jack || end == SleepEnd::Rtc;
     finish();
@@ -452,7 +463,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
            (note.empty() ? "" : " " + note) + " rtc " + std::to_string(at));
     log_event("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
     s_.returned();
-    fails_ = stage_n_ = bt_n_ = 0;
+    fails_ = stage_n_ = bt_n_ = input_n_ = 0;
     retry_at_ = 0;
     finish();
     return {end, slept, true};
@@ -515,6 +526,7 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
     if (gate != SleepBlock::None) {
         const char* st = gate == SleepBlock::Link        ? "link"
                          : gate == SleepBlock::Input     ? "input"
+                         : cut(gate) && mode_ == SleepMode::Idle ? "busy"
                          : stage_ == SleepStage::Winding ? "wind"
                                                          : "count";
         return abort(st, 0, false);

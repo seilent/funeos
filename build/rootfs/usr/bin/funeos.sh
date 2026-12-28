@@ -286,6 +286,7 @@ down_mark() {
 
 put_n() {
     [ $dok = 1 ] || return 1
+    [ "$1" != 0 ] || rm -f "$d/rested"
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
     new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync && return 0
     rm -f "$runs.$$.tmp"
@@ -4886,7 +4887,8 @@ launch() {
             say "fatcheck.vol partial lines not reopened, retried at the next start"
         fi
     fi
-    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; } && [ $first = 1 ] &&
+    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ] ||
+        { { [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -f "$d/rested" ]; }; } && [ $first = 1 ] &&
         [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
@@ -5028,7 +5030,7 @@ launch() {
         webkeep=0
         seen_h=0
         seen_s=0
-        rm -f "$d/crash.seen"
+        rm -f "$d/crash.seen" "$d/rested"
         if ! put_n $((n + 1)); then
             data_stop || continue
             if slot player; then

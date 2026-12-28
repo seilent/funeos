@@ -55,6 +55,7 @@ void Markers::first_frame(int64_t now)
     if (first_ >= 0)
         return;
     first_ = now;
+    first_boot_ = clock_ms(CLOCK_BOOTTIME);
     crash::mark("home");
     if (dir_.empty())
         return;
@@ -74,12 +75,12 @@ void Markers::first_frame(int64_t now)
     ::close(fd);
 }
 
-void Markers::heartbeat(int64_t now)
+void Markers::heartbeat()
 {
     seq_++;
     crash::beat(seq_);
     put(dir_ + "/funeos.hb", std::to_string(seq_) + "\n");
-    if (!healthy_ && first_ >= 0 && now - first_ >= (int64_t)healthy_s_ * 1000) {
+    if (!healthy_ && first_ >= 0 && clock_ms(CLOCK_BOOTTIME) - first_boot_ >= (int64_t)healthy_s_ * 1000) {
         healthy_ = put(dir_ + "/funeos.healthy", "");
         if (healthy_) {
             crash::mark("healthy");
@@ -90,7 +91,8 @@ void Markers::heartbeat(int64_t now)
 
 void Markers::scanned()
 {
-    if (!put(dir_ + "/funeos.scanned", ""))
+    scanned_ = true;
+    if (board::kRescue && !put(dir_ + "/funeos.scanned", ""))
         fprintf(stderr, "funeos: %s/funeos.scanned not written\n", dir_.c_str());
 }
 

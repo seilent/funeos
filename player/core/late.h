@@ -23,6 +23,7 @@ public:
     bool audio(int64_t now);
     int64_t next_at() const;
     bool late() const { return late_; }
+    bool over() const { return radios_ && audio_; }
     bool audio_marked() const { return audio_mark_; }
     AicRadio aic_radio() const;
 

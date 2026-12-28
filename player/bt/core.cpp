@@ -3281,6 +3281,20 @@ void BtCore::run_start(Kind k, const std::string& target, int64_t at, int64_t no
     set_connecting();
 }
 
+bool BtCore::at_work() const
+{
+    if (suspended_ || m_.safe)
+        return false;
+    if (exiting_)
+        return true;
+    if (!enabled() || m_.off || m_.stopped)
+        return false;
+    if (!m_.up || m_.switching || m_.window != BtWindow::None || m_.pending != BtWindow::None)
+        return true;
+    return !m_.bonding.empty() || !m_.pair_target.empty() || !connects_.empty() ||
+           (run_.active && (run_.phase == 'A' || run_.call || run_.audio_by >= 0));
+}
+
 void BtCore::run_clear()
 {
     run_ = Run();

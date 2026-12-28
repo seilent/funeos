@@ -247,6 +247,7 @@ const std::vector<DataPath>& data_paths()
         {"fw.notice", T},
 #endif
         {"runs", T},
+        {"rested", T},
         {"safe.next", T},
         {"crashnet", T},
         {"crashnet.build", T},

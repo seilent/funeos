@@ -119,7 +119,15 @@ void Bt::post(const BtCommand& c)
         std::lock_guard<std::mutex> l(mu_);
         cmds_.push_back(c);
     }
+    if (c.type == BtCommand::Resume)
+        at_work_ = true;
     kick(wake_);
+}
+
+bool Bt::at_work()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return at_work_ || fresh_;
 }
 
 bool Bt::take(BtModel& m, bool* pos_only)
@@ -586,6 +594,8 @@ void Bt::publish()
         log_event("funeos: bluetooth ready after %lld ms\n", (long long)(bt_now_ms() - since));
     playing_ = core_.playing();
     transport_ = core_.transport_active();
+    int n = 0;
+    at_work_ = core_.at_work() || queued(BtCommand::Resume, n);
     int64_t cnow = bt_now_ms();
     con_working_ = con_.working(cnow, core_.console_connecting());
     con_busy_ = con_.holds_idle(cnow);

@@ -177,12 +177,12 @@ struct PanForm {
 };
 
 struct SleepFacts {
-    bool flag = board::kIdleSleep, healthy = false, lost = false, disabled = false, cable = true, usb_audio = false;
+    bool flag = board::kIdleSleep, started = false, lost = false, lost_held = false, disabled = false, cable = true, usb_audio = false;
     bool link_hold = false, ride = false, loud_hold = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false, route_kept = false, rested = false;
     bool menu_wait = false, menu_pending = false, running = false;
-    bool display_down = false, net_busy = false;
+    bool display_down = false, net_busy = false, bt_busy = false, key_down = false;
     int64_t input_at = -1;
 };
 
@@ -192,10 +192,9 @@ struct PreloadFacts {
 
 const char* sleep_block_name(SleepBlock b);
 
-constexpr int64_t kSleepAfterMs = 60000;
 constexpr int64_t kPreloadIdleMs = 5000;
 constexpr int kPreloadGapMs = 50;
-constexpr int64_t kSleepAlarmFloorMs = 15000;
+constexpr int64_t kSleepAlarmFloorMs = 15000, kSleepSaidMs = 30000;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kPageHoldTailMs = 30000;
 constexpr int64_t kPageHoldGiveUpMs = 45000;
@@ -2762,11 +2761,13 @@ public:
     bool bt_link_holds() const;
     bool bt_audio_connected() const { return bt_connected(bt_, link_scope()) != nullptr; }
     bool route_holds_sleep() const;
-    bool sleep_log_due(SleepBlock b);
-    void note_off_input(int64_t now)
+    bool sleep_log_due(SleepBlock b, int64_t now);
+    void note_off_input()
     {
-        if (off_)
-            sleep_from_ = now;
+        if (off_) {
+            sleep_again_ = 0;
+            own_short_ = 0;
+        }
     }
     void slept(int64_t d);
     void sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now);
@@ -6801,9 +6802,11 @@ private:
     bool battery_over_ = false;
     PreloadFacts pre_facts_;
     bool pass_power_ = false, usb_audio_ = false, pass_wait_ = false;
-    int64_t off_at_ = 0, sleep_from_ = 0, on_at_ = -1;
+    int64_t off_at_ = 0, sleep_again_ = 0, on_at_ = -1;
     std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;
+    SleepBlock sleep_why_ = SleepBlock::None;
+    int64_t sleep_why_at_ = 0;
     bool toast_drawn_ = false, hold_drawn_ = false;
     Rect toast_drawn_rect_, toast_owed_;
 
@@ -6865,8 +6868,7 @@ private:
     uint32_t notice_owed_ = 0;
 #endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
-    bool busy_ = false;
-    int bt_short_ = 0;
+    int bt_short_ = 0, own_short_ = 0;
     bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
     bool pl_go_job_ = false, pl_arm_job_ = false;
     std::function<bool()> keepk_healthy_;

@@ -72,8 +72,9 @@ void SleepLoop::held(int64_t now, SleepBlock b)
 void SleepLoop::menu_entry(int64_t now, bool playing)
 {
     SleepBlock b = app_.sleep_ready(now, true);
-    bool kept = board::kSleepAuto && (b == SleepBlock::Wait || b == SleepBlock::Display || b == SleepBlock::Wifi ||
-                                      b == SleepBlock::Scan);
+    bool kept = b == SleepBlock::Wait || b == SleepBlock::Start ||
+                (board::kSleepAuto &&
+                 (b == SleepBlock::Display || b == SleepBlock::Wifi || b == SleepBlock::Scan));
     if (b == SleepBlock::None) {
         linked_ = false;
         if constexpr (!board::kBtRidesSleep)
@@ -115,6 +116,7 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
     SleepFacts f = facts;
     f.ride = ride(now);
     f.input_at = in_.deadline();
+    f.key_down = !in_.all_up();
     f.menu_wait = menu_wait_;
     f.menu_pending = pending_;
     f.running = run_.active();
@@ -140,7 +142,7 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
         SleepBlock b = app_.sleep_ready(now, false);
         if (b == SleepBlock::None)
             start(now, false, playing);
-        else if (app_.sleep_log_due(b))
+        else if (app_.sleep_log_due(b, now))
             sleeper_.log(std::string("gate ") + sleep_block_name(b));
         if (board::kSleepAuto && b != SleepBlock::None && b != SleepBlock::Wait && b != SleepBlock::Alarm &&
             b != SleepBlock::Display && b != SleepBlock::Input)

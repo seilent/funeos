@@ -18,7 +18,7 @@ uint32_t PowerDown::seq() const { return p_.posted_seq() + p_.pans(); }
 void PowerDown::frames(App& app)
 {
     int64_t start = prof::mono_ns() / 1000000, period = std::max<int64_t>(1, p_.period_us() / 1000);
-    mk_.heartbeat(start);
+    mk_.heartbeat();
     for (;;) {
         int64_t a = prof::mono_ns(), t = a / 1000000;
         if (t - start > kGpuBeginMs + 4 * period) {

@@ -200,9 +200,9 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
     f.power = sys && sys->external_power();
     if constexpr (board::kLpaSleep) {
         if (!f.screen) {
-            f.lpa_off = now - app.screen_off_at() >= kSleepAfterMs;
+            f.lpa_off = now - app.screen_off_at() >= kFetchDarkMs;
             SleepBlock b = app.sleep_ready(now, false);
-            f.lpa_drop = b == SleepBlock::Wifi || b == SleepBlock::Scan;
+            f.lpa_drop = f.lpa_off && (b == SleepBlock::Wifi || b == SleepBlock::Scan);
         }
     }
     f.phone_lyrics = link.window_linked(proto::feature::lyrics);

@@ -176,6 +176,7 @@ const char kVersionTag[] = "FUNEOS_VERSION " FUNEOS_VERSION;
 const char* const kVersion = kVersionTag + sizeof("FUNEOS_VERSION ") - 1;
 constexpr int64_t kLightDelayMs = 100;
 [[maybe_unused]] constexpr int64_t kOutputRestMs = 30000;
+constexpr int64_t kBtWorkMostMs = 240000, kStartSaidMs = 120000;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
@@ -5697,7 +5698,7 @@ template <class P> struct PageLoop {
                 } else if (fd == hfd) {
                     uint64_t x;
                     if (read(hfd, &x, sizeof x) > 0)
-                        mk.heartbeat(nms);
+                        mk.heartbeat();
                 } else if (fd == p.event_fd()) {
                     uint64_t x;
                     ssize_t r = read(fd, &x, sizeof x);
@@ -20659,7 +20660,7 @@ struct RunPorts : SleepPorts {
         c.type = suspend ? BtCommand::Suspend : BtCommand::Resume;
         bt_->post(c);
     }
-    void heartbeat() override { mk->heartbeat(now_ns() / 1000000); }
+    void heartbeat() override { mk->heartbeat(); }
     void resumed() override
     {
         if (sys)
@@ -21590,7 +21591,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         art.tag_moved(card, std::move(snap), std::move(m));
     };
     ident.log().log_ready = [&art] { art.wake_finds(); };
-    if constexpr (board::kRescue)
+    if constexpr (board::kRescue || board::kSleep)
         library.on_scanned = [&mk] { mk.scanned(); };
     library.boot_hold(true);
     if (sys_on && *board::kUserArea && scan_now) {
@@ -22719,7 +22720,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t sleep_flag_at = 0;
     int64_t rest_ask_at = -1;
     [[maybe_unused]] bool rest_asked = false, rest_still = false;
-    bool sleep_lost = false;
+    int64_t bt_works_at = -1;
+    bool start_said = false;
     if (board::kSleep && sys) {
         ports.player = &player;
         ports.prefs = &prefs;
@@ -22889,10 +22891,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (scrob)
             scrob->start(now);
 #endif
-        if (sleeper && sleeper->check_last(sys->battery_capacity()) == SleepLast::Lost) {
-            sleep_lost = true;
+        if (sleeper && sleeper->check_last(sys->battery_capacity()) == SleepLast::Lost)
             printf("funeos: sleep: last sleep did not return\n");
-        }
     };
     bool home_done = false;
 
@@ -23751,7 +23751,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (fd == hfd) {
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0) {
-                    mk.heartbeat(nms);
+                    mk.heartbeat();
                     app.zone_tick(nms);
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
 #if FD_NET
@@ -24592,7 +24592,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (in.power_lost() || !in.power_key_down() || t - in.power_key_since() >= board::kKeyOffBoundMs)
                         break;
                     if (beat < 0 || t - beat >= 2000) {
-                        mk.heartbeat(t);
+                        mk.heartbeat();
                         beat = t;
                     }
                 }
@@ -24656,9 +24656,21 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     sleeper->set_guard(dev ? atoll(trim(FD_DEV_READ(dev_dir, "sleepguard")).c_str()) : 0);
                 sleep_flag_at = nms + 5000;
             }
-            sf.healthy = mk.healthy();
+            if (!sf.started && home_done && late.over())
+                sf.started = mk.scan_over() || ((library.booted() || (!*board::kUserArea && !library.card_gen())) &&
+                                                sys->sd_state() != SdState::Mounted && !sys->card_changing() &&
+                                                !sys->card_run());
+            if (!sf.started && !start_said && nms - start_ms >= kStartSaidMs) {
+                start_said = true;
+                log_event("funeos: no sleep yet, the start is not over: home %d, late %d, scan %d, library %d, card %d\n",
+                          home_done, late.over(), mk.scan_over(), library.booted(), (int)sys->sd_state());
+            }
+            bool bt_works = bt && bt->up() && !bt->down() && bt->at_work();
+            bt_works_at = !bt_works ? -1 : bt_works_at < 0 ? nms : bt_works_at;
+            sf.bt_busy = bt_works && nms - bt_works_at < kBtWorkMostMs;
             sf.lost = sleeper->lost();
-            sf.disabled = sleep_run->disabled() || (board::kSleepAuto && sleep_lost);
+            sf.lost_held = sf.lost && (sleeper->lost_again() || !mk.healthy());
+            sf.disabled = sleep_run->disabled();
             sf.link_hold = bt_link.holding();
             sf.loud_hold = player.loud_hold();
             sf.usb_audio = uac.live() || sys->usb_audio();
@@ -24674,6 +24686,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 #if FD_NET
             sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind | kNetHoldWeb));
+            sf.net_busy = sf.net_busy || (scrob && scrob->inflight());
 #endif
             sleep_loop->step(nms, sf, player.playing());
         }

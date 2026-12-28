@@ -304,6 +304,7 @@ public:
     std::vector<std::string> allow_list() const;
 
     const BtModel& model() const { return m_; }
+    bool at_work() const;
     bool dirty() const { return dirty_; }
     bool pos_dirty() const { return pos_dirty_; }
     void clean() { dirty_ = pos_dirty_ = false; }

@@ -24767,14 +24767,17 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         Rect r = ruby_of(u);
         return r.empty() ? j->ubox[u] : j->ubox[u].unite(r);
     };
-    auto key_at = [&](int64_t t, int em, int& kx, int& ky) {
+    auto key_at = [&](int64_t t, const MvGlyph& g, int& kx, int& ky) {
         kx = ky = 0;
         if (!lay.n_keys || calm)
             return;
+        const bool under = lay.row_keys && (g.run != s.g[0].run || g.part != s.g[0].part);
+        const MvKey* keys = under ? lay.row_keys : lay.keys;
+        const int em = g.px;
         int i = 0;
-        while (i + 1 < lay.n_keys && lay.keys[i + 1].ms <= t)
+        while (i + 1 < lay.n_keys && keys[i + 1].ms <= t)
             i++;
-        const MvKey &k0 = lay.keys[i], &k1 = lay.keys[std::min(i + 1, lay.n_keys - 1)];
+        const MvKey &k0 = keys[i], &k1 = keys[std::min(i + 1, lay.n_keys - 1)];
         fx fr = ratio(t - k0.ms, k1.ms - k0.ms);
         kx = fx_round(fx_mul(k0.dx + fx_mul(k1.dx - k0.dx, fr), fx_int(em)));
         ky = fx_round(fx_mul(k0.dy + fx_mul(k1.dy - k0.dy, fr), fx_int(em)));
@@ -25426,7 +25429,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 };
                 int ox = dx + g.sx * fx_round(fx_mul(fx_int(span), rest));
                 int oy = g.sy * fx_round(fx_mul(fx_int(span), rest)), kx = 0, ky = 0;
-                key_at(t, g.px, kx, ky);
+                key_at(t, g, kx, ky);
                 ox += kx;
                 oy += g.run >= 0 && g.run < lay.key_up ? -ky : ky;
                 fx zoom = lay.pop > kOne && !lay.pop_ms && !calm ? kOne + fx_mul(lay.pop - kOne, rest) : kOne;
@@ -25477,7 +25480,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
                 int span = scatter ? fx_round(fx_mul(lay.offset_em, fx_int(g.px))) : 0;
                 fx rest = scatter ? kOne - curve(Curve::EaseOut, at0) : 0;
                 int kx = 0, ky = 0;
-                key_at(t0, g.px, kx, ky);
+                key_at(t0, g, kx, ky);
                 ox += g.sx * fx_round(fx_mul(fx_int(span), rest)) + kx;
                 oy = g.sy * fx_round(fx_mul(fx_int(span), rest)) + (g.run >= 0 && g.run < lay.key_up ? -ky : ky);
                 if (scatter && lay.pop > kOne && !lay.pop_ms && !calm)

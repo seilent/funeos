@@ -21,6 +21,13 @@ constexpr MvKey kHudRise[] = {
     {333, 0, mv_fr(0.29)}, {367, 0, mv_fr(0.22)}, {400, 0, mv_fr(0.14)}, {433, 0, mv_fr(0.08)}, {467, 0, mv_fr(0.03)},
     {500, 0, 0}};
 
+constexpr MvKey kHudRowRise[] = {
+    {0, 0, mv_fr(2.2)},     {33, 0, mv_fr(1.84)},   {67, 0, mv_fr(1.0)},    {100, 0, mv_fr(0.08)},
+    {133, 0, mv_fr(-0.27)}, {167, 0, mv_fr(-0.3)},  {200, 0, mv_fr(-0.2)},  {233, 0, mv_fr(-0.05)},
+    {267, 0, mv_fr(0.09)},  {300, 0, mv_fr(0.15)},  {333, 0, mv_fr(0.145)}, {367, 0, mv_fr(0.11)},
+    {400, 0, mv_fr(0.07)},  {433, 0, mv_fr(0.04)},  {467, 0, mv_fr(0.015)}, {500, 0, 0}};
+static_assert(std::size(kHudRowRise) == std::size(kHudRise));
+
 constexpr MvKey kHudBounce[] = {
     {0, 0, mv_fr(0.71)},    {33, 0, mv_fr(0.2)},    {67, 0, mv_fr(-0.2)},   {100, 0, mv_fr(-0.4)},
     {133, 0, mv_fr(-0.37)}, {167, 0, mv_fr(-0.27)}, {200, 0, mv_fr(-0.16)}, {233, 0, mv_fr(-0.04)},
@@ -43,6 +50,7 @@ constexpr MvLayout hud_log(fx ax, uint8_t anchor, fx dx)
     k.kept = true;
     k.flush = true;
     k.keys = kHudRise;
+    k.row_keys = kHudRowRise;
     k.n_keys = (uint8_t)std::size(kHudRise);
     k.in_ms = fx_int(33);
     k.move_ms = fx_int(500);

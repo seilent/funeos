@@ -129,7 +129,7 @@ struct MvLayout {
     fx part_dy = 0, tall = 0, pop_ms = 0, rows_h = 0;
     uint8_t fill = 0;
     bool flow = false, balance = false, rim = false;
-    const MvKey* keys = nullptr;
+    const MvKey *keys = nullptr, *row_keys = nullptr;
     uint8_t n_keys = 0, blink = 0, key_up = 0;
     const MvPop* pops = nullptr;
     uint8_t n_pops = 0;
@@ -536,7 +536,7 @@ constexpr bool mv_valid(const MvLook& k)
         if ((l.own_y || l.win_dy) && !named)
             return false;
         for (uint8_t j = 1; j < l.n_keys; j++)
-            if (l.keys[j].ms < l.keys[j - 1].ms)
+            if (l.keys[j].ms < l.keys[j - 1].ms || (l.row_keys && l.row_keys[j].ms != l.keys[j].ms))
                 return false;
         if (l.key_up && !l.n_keys)
             return false;

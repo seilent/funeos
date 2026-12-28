@@ -16,6 +16,7 @@
 #include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../gfx/wrap.h"
 #include "../lib/util.h"
 #include "luma.h"
 #include "nfdbase.h"
@@ -999,6 +1000,42 @@ bool mv_ka(uint32_t c) { return c == 0x304B || c == 0x30AB; }
 
 bool mv_han(uint32_t c) { return c >= 0x3400 && c <= 0x9FFF; }
 
+bool mv_hangul(uint32_t c)
+{
+    return (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF);
+}
+
+bool mv_mixed(uint32_t prev, uint32_t c)
+{
+    auto typed = [](uint32_t v) { return mv_script(v) == 1 || mv_digit(v); };
+    return (mv_hangul(prev) && typed(c)) || (typed(prev) && mv_hangul(c));
+}
+
+bool mv_joined(uint32_t prev, uint32_t c)
+{
+    auto indic = [](uint32_t v) { return v >= 0x0900 && v < 0x0D80; };
+    const uint32_t k = c & 0x7F;
+    if ((indic(prev) && (prev & 0x7F) == 0x4D && prev != 0x0BCD) || prev == 0x1039 || prev == 0x17D2 ||
+        (prev >= 0x0EC0 && prev <= 0x0EC4))
+        return true;
+    if (indic(c))
+        return c != 0x0B83 && ((k >= 1 && k <= 3) || k == 0x3B || (k >= 0x3E && k <= 0x4D) || k == 0x57);
+    return (c >= 0x1160 && c <= 0x11FF) || (c >= 0x0DCF && c <= 0x0DDF) || c == 0x0EB0 || c == 0x0EB2 ||
+           c == 0x0EB3 || (c >= 0x102B && c <= 0x103E) || (c >= 0x17B6 && c <= 0x17C8);
+}
+
+struct MvLetters {
+    uint32_t next = 0;
+
+    bool starts(std::string_view s, uint32_t b, uint32_t prev, uint32_t c)
+    {
+        if (b < next)
+            return false;
+        next = std::max((uint32_t)letter_next(s, b, s.size()), cluster_end(s, b));
+        return !mv_joined(prev, c);
+    }
+};
+
 bool mv_counted(uint32_t back, uint32_t prev, uint32_t c)
 {
     return (mv_digit(prev) && (mv_han(c) || mv_ka(c) || c == 0x3064)) || (mv_small_ka(prev) && mv_han(c)) ||
@@ -1054,6 +1091,8 @@ bool mv_break(uint32_t back, uint32_t base, uint32_t prev, uint32_t c, bool word
         return true;
     if (prev == 0x2019 && cjk_cp(back) && latin_cp(c))
         return false;
+    if (mv_mixed(prev, c))
+        return false;
     if (base == kMvMixed || cjk_cp(base) != cjk_cp(c) || (mv_small(c) && mv_shut(prev)))
         return true;
     bool hira = prev >= 0x3041 && prev <= 0x309F, kata = prev >= 0x30A1 && prev <= 0x30FC;
@@ -1071,10 +1110,8 @@ bool mv_break(uint32_t back, uint32_t base, uint32_t prev, uint32_t c, bool word
 
 bool mv_glyph_cut(uint32_t prev, uint32_t c)
 {
-    auto hangul = [](uint32_t v) {
-        return (v >= 0x1100 && v <= 0x11FF) || (v >= 0x3130 && v <= 0x318F) || (v >= 0xAC00 && v <= 0xD7AF);
-    };
-    return cjk_cp(prev) && cjk_cp(c) && !hangul(prev) && !hangul(c) && !mark_cp(c) && !sticks(c) && !opens(prev);
+    return cjk_cp(prev) && cjk_cp(c) && !mv_hangul(prev) && !mv_hangul(c) && !mark_cp(c) && !sticks(c) &&
+           !opens(prev);
 }
 
 enum class MvJoint : uint8_t { Word, Stem, Lead, Compound, Inside };
@@ -1098,6 +1135,11 @@ bool mv_led(uint32_t c, const char* p, const char* e)
         return true;
     n = particle_cp(c) && particle_cp(n) ? mv_after(p, e) : n;
     return particle_cp(c) && (!n || blank_cp(n) || script_of(n) != Script::Hira);
+}
+
+bool mv_phrase_end(uint32_t prev, uint32_t c)
+{
+    return particle_cp(prev) && prev != 0x3084 && !particle_cp(c) && !(c >= 0x3089 && c <= 0x308D);
 }
 
 MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, int inks)
@@ -1126,7 +1168,7 @@ MvJoint mv_joint(const MvPast& past, uint32_t c, const char* p, const char* e, i
     if (past.count && !particle_cp(c))
         return MvJoint::Stem;
     if (b == Script::Hira)
-        return noun && particle_cp(prev) && prev != 0x3084 && !particle_cp(c) && !(c >= 0x3089 && c <= 0x308D) &&
+        return noun && mv_phrase_end(prev, c) &&
                        !(verb && (prev == 0x3068 || (prev == 0x304C && ga_stem_cp(past.back))))
                    ? MvJoint::Stem
                : helper_cp(past.back, prev, c, next) || noun_cp(past.back, prev, c, next, then)
@@ -1182,11 +1224,12 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
     int64_t dist[(int)MvJoint::Inside], led = INT64_MAX;
     std::fill(std::begin(dist), std::end(dist), INT64_MAX);
     int64_t cost = INT64_MAX, nearest = INT64_MAX, pause = INT64_MAX;
-    std::pair<int64_t, uint32_t> at[(int)MvSeam::Edge];
+    std::pair<int64_t, uint32_t> mixed{INT64_MAX, 0}, at[(int)MvSeam::Edge];
     std::fill(std::begin(at), std::end(at), std::pair<int64_t, uint32_t>{INT64_MAX, 0});
     MvPast past;
     const uint32_t &prev = past.prev, &back = past.back;
     uint32_t base = 0, ink = 0;
+    MvLetters letters;
     bool open = false;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
         uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
@@ -1194,11 +1237,13 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
             continue;
         c = mv_quote(c, prev, p, e, open);
         int64_t d = std::abs((int64_t)b * 2 - (int64_t)s.size());
-        if (b > 0 && !blank_cp(c)) {
+        if (letters.starts(s, b, prev, c) && b > 0 && !blank_cp(c)) {
             bool tied = thai_tied(s, b, c);
             MvSeam seam = tied ? MvSeam::Tied : mv_seam(back, past.letter(c), c, p, e);
             if (std::pair<int64_t, uint32_t>& q = at[(int)seam]; d < q.first)
                 q = {d, b};
+            if (b >= from && seam == MvSeam::Free && d < mixed.first && mv_mixed(past.letter(c), c))
+                mixed = {d, b};
             MvJoint j = ways && seam == MvSeam::Free ? mv_joint(past, c, p, e, inks) : MvJoint::Inside;
             if (j != MvJoint::Inside && d < dist[(int)j]) {
                 dist[(int)j] = d;
@@ -1231,6 +1276,11 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
         inks += !blank_cp(c);
         base = mv_base(base, c);
         ink = pause_ink(s, b, c, ink);
+    }
+    if (!best && mixed.second) {
+        if (how)
+            *how = MvSeam::Free;
+        return mixed.second;
     }
     const auto* pick = std::find_if(std::begin(at), std::end(at), [](const auto& q) { return q.second > 0; });
     if (how && (best || from || pick == std::end(at)))
@@ -16907,11 +16957,24 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.clear();
         bool fit = !tight && row(0, cut);
         fit = fit && row(cut, (uint32_t)s.size());
-        if (fit && rough && *rough && ranked && !firm)
-            return false;
-        if (fit)
-            return how == MvSeam::Edge || (how == MvSeam::Run && spaced && mv_drawn_out(s, cut)) ||
-                   (how <= MvSeam::Run && !(worded || bidi || (split && spaced)));
+        if (fit) {
+            const bool good = how == MvSeam::Edge || (how == MvSeam::Run && spaced && mv_drawn_out(s, cut)) ||
+                              (how <= MvSeam::Run && !(worded || bidi || (split && spaced)));
+            const MvTears t = good && (joints || halved) && !lv && (rough || whole)
+                                  ? mv_tears(s, out, words, split, bidi)
+                                  : MvTears{};
+            const bool bad = t.tears || t.ones;
+            if (bad && whole) {
+                out.clear();
+                out.push_back({0, std::move(all)});
+                return true;
+            }
+            if (rough && *rough && ranked && !firm)
+                return false;
+            if (bad)
+                *rough = true;
+            return good && !bad;
+        }
         if (spans && rough) {
             *rough = true;
             return false;
@@ -16921,7 +16984,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.clear();
     }
     std::vector<std::pair<uint32_t, int>> at;
-    std::vector<uint32_t> any, edge, kin, run, tail, poor, pause, inner, led;
+    std::vector<uint32_t> any, edge, kin, run, tail, poor, pause, inner, led, mixed;
     std::vector<MvJoint> joint;
     bool loose = false;
     auto greedy = [&](bool ranks) {
@@ -16975,9 +17038,11 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                 poor.clear();
                 pause.clear();
                 inner.clear();
+                mixed.clear();
                 MvPast past;
                 const uint32_t &prev = past.prev, &back = past.back;
                 uint32_t script = 0, next = 0, ink = 0;
+                MvLetters letters;
                 int inks = 0;
                 bool open = mv_quoted(s, b0);
                 for (const char *p = s.data() + b0, *e = s.data() + pe; p <= e;) {
@@ -16992,7 +17057,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     uint32_t c = utf8_next(p, e);
                     c = mv_quote(c, prev, p, e, open);
                     bool held = held_cp(s, b, c);
-                    if (b > b0 && !blank_cp(c) && !held) {
+                    const bool letter = !held && letters.starts(s, b, prev, c);
+                    if (b > b0 && letter && !blank_cp(c)) {
                         any.push_back(b);
                         bool tied = thai_tied(s, b, c);
                         MvSeam t = tied ? MvSeam::Tied : mv_seam(back, past.letter(c), c, p, e);
@@ -17000,6 +17066,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                             (t == MvSeam::Free ? kin : t == MvSeam::Run ? run : poor).push_back(b);
                         if (t == MvSeam::Free)
                             joint.push_back(ranks ? mv_joint(past, c, p, e, inks) : MvJoint::Inside);
+                        if (t == MvSeam::Free && mv_mixed(past.letter(c), c))
+                            mixed.push_back(b);
                         if (t == MvSeam::Tail)
                             tail.push_back(b);
                         if (bidi && !from && mv_glyph_cut(prev, c))
@@ -17015,7 +17083,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                                 pause.push_back(b);
                         }
                     }
-                    if (b == b0)
+                    if (b == b0 || (b == next && !letter))
                         next = (uint32_t)(p - s.data());
                     if (held)
                         continue;
@@ -17039,6 +17107,9 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     else if (auto g = std::upper_bound(inner.begin(), inner.end(), b1); g != inner.begin()) {
                         b1 = *(g - 1);
                         edged = true;
+                    } else if (auto x = std::upper_bound(mixed.begin(), mixed.end(), b1); x != mixed.begin()) {
+                        b1 = *(x - 1);
+                        edged = loose = true;
                     } else if (auto k = std::upper_bound(kin.begin(), kin.end(), b1); k != kin.begin()) {
                         size_t n = (size_t)(k - kin.begin()), at_k = n - 1;
                         int64_t end = x_at(pe), rest = end - x_at(kin[at_k]),
@@ -17096,6 +17167,52 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         return fit;
     *rough = true;
     return false;
+}
+
+Saver::MvTears Saver::mv_tears(std::string_view s, const std::vector<MvRow>& rows, bool words, bool split, bool bidi)
+{
+    MvTears t;
+    if (rows.size() < 2)
+        return t;
+    MvPast past;
+    MvLetters letters;
+    uint32_t base = 0;
+    size_t k = 1;
+    int inks = 0, lone = 0;
+    bool quoted = false, open = false;
+    for (const char *p = s.data(), *e = p + s.size(); p < e;) {
+        uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
+        if (held_cp(s, b, c))
+            continue;
+        c = mv_quote(c, past.prev, p, e, quoted);
+        const bool letter = letters.starts(s, b, past.prev, c) && !blank_cp(c);
+        if (k < rows.size() && b >= rows[k].b) {
+            const uint32_t prev = past.prev;
+            const char* q = p;
+            const uint32_t next = mv_after(q, e);
+            const bool tied = thai_tied(s, b, c);
+            const MvSeam seam = tied ? MvSeam::Tied : mv_seam(past.back, past.letter(c), c, p, e);
+            const bool ends = inks >= 2 && next && !blank_cp(next) && seam == MvSeam::Free &&
+                              script_of(prev) == Script::Hira && script_of(c) == Script::Hira &&
+                              mv_phrase_end(prev, c);
+            const bool cut = !blank_cp(prev) &&
+                             (tied || !mv_break(past.back, base, past.letter(c), c, words, split, bidi)) &&
+                             seam != MvSeam::Run && !ends && mv_joint(past, c, p, e, inks) == MvJoint::Inside;
+            t.tears += cut && !(script_of(prev) == Script::Han && script_of(c) == Script::Han);
+            t.ones += lone == 1 && (open || cut);
+            open = cut;
+            past = MvPast{};
+            base = 0;
+            inks = lone = 0;
+            k++;
+        }
+        inks += letter;
+        lone += letter && letter_cp(c);
+        past.step(c);
+        base = mv_base(base, c);
+    }
+    t.ones += lone == 1 && open;
+    return t;
 }
 
 GlyphRun Saver::mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail, uint32_t* kept,
@@ -18241,10 +18358,10 @@ bool Saver::mv_lay(MvSlot& s, int phrase, int64_t lag)
     if (best.r0 && from_pre(best, up))
         d = &up;
     log_info("funeos: mv: lay phrase %d layout %d px %d profile %.3f r0 %d %s %d cut main %d sub %d ruby %d lead %d "
-             "reach %d %d %d %d%s tries %d\n",
+             "reach %d %d %d %d%s tries %d tears %d ones %d r0 tears %d r0 ones %d\n",
              phrase, (int)d->layout, d->px, d->g / 65536.0, r0.px, d->vert ? "cols" : "rows", d->rows, (int)d->cut[0],
              (int)d->cut[1], (int)d->cut[2], (int)d->cut[3], s.reach.l, s.reach.t, s.reach.r, s.reach.b,
-             s.reach.held ? " held" : "", scanned);
+             s.reach.held ? " held" : "", scanned, d->tears, d->ones, r0.tears, r0.ones);
     if (!s.boxes.empty() && mv_layout(*mv_plan_->look, s.layout).box.kind == MvBoxKind::Disc)
         log_info("funeos: mv: disc phrase %d part %d centre %d %d d %d lack %d\n", phrase, l.part,
                  (s.boxes[0].x0 + s.boxes[0].x1) / 2, (s.boxes[0].y0 + s.boxes[0].y1) / 2,
@@ -18397,9 +18514,14 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             const MvSlot* h = part_slot(l.part - bk * (own->stack ? own->parts : 1));
             tries.erase(std::remove_if(tries.begin(), tries.end(),
                                        [&](const MvTry& t) {
-                                           return !h || mv_px(t.z, t.g) != h->px || t.g != h->prof;
+                                           int p = mv_px(t.z, t.g);
+                                           return !h || t.g != h->prof || p > h->px || 5 * p < 4 * h->px;
                                        }),
                         tries.end());
+            if (!tries.empty() && mv_px(tries[0].z, tries[0].g) != h->px)
+                tries.clear();
+            for (MvTry& t : tries)
+                t.near = mv_px(t.z, t.g) != h->px;
             s.drawn = h && bk < 32 ? h->drawn >> bk : 0;
             shrinks = s.drawn & 1;
         }
@@ -19204,6 +19326,14 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     uint32_t brk[3] = {};
     uint8_t brks = 0;
     int8_t split_tier = -1;
+    auto tears_of = [&] {
+        return mv_tears(body, rows, words, lay->split, body_dir == Dir::Rtl || mv_bidi(body));
+    };
+    auto worse = [&] {
+        const MvTears t = tears_of();
+        return t.tears > a.r0->tears || t.ones > a.r0->ones;
+    };
+    bool thin = false;
     auto lay_rows = [&](int wide, bool last) {
         held = vert;
         cut = false;
@@ -19212,15 +19342,19 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         torn = vert && col_torn;
         size_t soft = SIZE_MAX;
         int bk = 0, bn = 1;
-        bool plain = false, taken = chain(*lay, bk, bn) && bk > 0;
+        const bool later = chain(*lay, bk, bn) && bk > 0;
+        bool plain = false, taken = false;
+        size_t shed = SIZE_MAX;
         const fx floor = mv_least(*lay, latin);
-        auto spent = [&](size_t k) {
-            return k == tries.size() || 5 * mv_px(tries[k].z, zf) < 4 * mv_px(tries[soft].z, zf) ||
-                   (!tries[k].near && tries[k].z < floor && tries[soft].z >= floor);
+        auto spent = [&](size_t from, size_t k) {
+            return k == tries.size() || 5 * mv_px(tries[k].z, zf) < 4 * mv_px(tries[from].z, zf) ||
+                   (!tries[k].near && tries[k].z < floor && tries[from].z >= floor);
         };
         for (size_t k = 0; !held; k++) {
             mv_pause();
-            if (soft != SIZE_MAX && !taken && spent(k)) {
+            if (shed != SIZE_MAX && soft == SIZE_MAX && 5 * a.r0->px >= 4 * mv_px(tries[shed].z, zf) && spent(shed, k))
+                break;
+            if (soft != SIZE_MAX && !taken && spent(soft, k)) {
                 k = soft;
                 taken = torn = true;
             }
@@ -19245,7 +19379,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 }
                 k = 0;
             }
-            if (tries[k].near && soft == SIZE_MAX && !taken && tries.size() > 1)
+            if (tries[k].near && soft == SIZE_MAX && shed == SIZE_MAX && !taken && tries.size() > 1)
                 continue;
             if (cuts && miss(k, wide))
                 continue;
@@ -19291,12 +19425,18 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     int ey = st.px,
                         ex = lay->form != MvForm::Row && lay->form != MvForm::BigRow ? ey : mv_px(tries[k].z, kOne);
                     Foot o = rows_foot(rw);
-                    held = whole(st.px, ex, ey, false, tries[k].capped, wide - hw, rows_max, o.w, o.h, o.rx, o.ry,
+                    const bool refused = !later && !(bal && tries[k].capped) && worse();
+                    held = !(refused && shed != SIZE_MAX) &&
+                           whole(st.px, ex, ey, false, tries[k].capped, wide - hw, rows_max, o.w, o.h, o.rx, o.ry,
                                  in_win || boxed) &&
                            clears(*lay,
                                   travel(*lay, st.px, o.w, o.h, mv_moved(look, *lay, l), hw ? hs.px : 0, hw, 0, -o.x0,
                                          -o.y0),
                                   o.w, o.h, in_win || boxed);
+                    if (held && refused) {
+                        held = false;
+                        shed = k;
+                    }
                 }
                 if (double by = held && duo2 ? paired(rows_foot(rw)) : 0; by > 0) {
                     missed(k, true, by);
@@ -19313,10 +19453,16 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 soft = held ? k : soft;
                 held = plain = false;
             } else if (!held && rough && soft == SIZE_MAX && !(tries[k].capped && rows_max < 2) &&
+                       !(shed != SIZE_MAX && !ja && worse()) &&
                        (rows.size() <= 3 || (int)rows.size() * row_pitch(st.px) + head_x(st.px) <= roof)) {
                 plain = true;
                 k--;
             }
+        }
+        thin = shed != SIZE_MAX && spent(shed, held ? chose : tries.size());
+        if (later && torn && !vert) {
+            const MvTears t = tears_of();
+            torn = t.tears || t.ones;
         }
         int keep = std::max(1, (room - head_x(st.px)) / row_pitch(st.px));
         if (!held && (int)rows.size() > keep) {
@@ -19391,6 +19537,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 int t = mv_break(back, script, past.letter(c), c, true, false, bidi)  ? 1
                         : mv_break(back, script, past.letter(c), c, true, true, bidi) ? 2 + (j == MvJoint::Compound)
                         : width_cut(prev, c)                                         ? 3 + (j == MvJoint::Inside)
+                        : mv_mixed(past.letter(c), c)                                ? 4
                                                                                      : 0;
                 if (t)
                     pts.push_back({b, t, inks, !marked && particle_cp(prev), glyph_at(b), glyph_at(last)});
@@ -19523,10 +19670,15 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     } else {
         const bool wider = !vert && across < roomw && (small || !a.r0), grown = small && wider;
         lay_rows(across, !grown);
-        if ((grown && (rows.size() > 2 || torn)) ||
+        if ((grown && (rows.size() > 2 || torn || thin)) ||
             (wider && lay->box.kind != MvBoxKind::Disc && !held && !bal && parted())) {
+            const bool few = grown && rows.size() <= 2, was_held = held, was_torn = torn;
             lay_rows(roomw, true);
             narrow = false;
+            if (few && ((was_torn && torn) || (was_held && !held))) {
+                lay_rows(across, !grown);
+                narrow = true;
+            }
         }
     }
     if ((a.r0 || a.wz > 0) && !held)
@@ -20123,6 +20275,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     f.px = st.px;
     f.at = (int)(vert ? used : chose);
     f.torn = torn;
+    if (!vert) {
+        const MvTears t = tears_of();
+        f.tears = t.tears;
+        f.ones = t.ones;
+    }
     f.rows = s.rows;
     f.west = west;
     f.close = close;

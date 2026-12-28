@@ -1769,6 +1769,10 @@ private:
         uint32_t b = 0;
         GlyphRun run;
     };
+    struct MvTears {
+        int tears = 0, ones = 0;
+    };
+    static MvTears mv_tears(std::string_view s, const std::vector<MvRow>& rows, bool words, bool split, bool bidi);
     bool mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words = false,
                  bool split = false, const std::function<int(const GlyphRun&, uint32_t)>& less = {},
                  uint32_t from = 0, std::optional<Dir> base = std::nullopt, std::string_view line = {},
@@ -1778,7 +1782,7 @@ private:
                      uint32_t* kept = nullptr, Dir d = Dir::Auto, int west64 = 0);
     struct MvFit {
         bool vert = false, capped = false, narrow = true, west = false, close = false, torn = false;
-        int px = 0, at = -1, rows = 0;
+        int px = 0, at = -1, rows = 0, tears = 0, ones = 0;
         fx g = kOne;
         uint8_t layout = 0;
         int part_px[4] = {};

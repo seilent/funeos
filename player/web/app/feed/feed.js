@@ -1,6 +1,9 @@
-import { MIME } from './fmp4.js';
+const MPEG = 'audio/mpeg';
+const boxed = (codec) => `audio/mp4; codecs="${codec}"`;
+const MIMES = { mp3: [MPEG, boxed('mp3')], aac: [boxed('mp4a.40.2')] };
 
 const LEAD_S = 20;
+const LOSSY_S = 60;
 const LEAD_BYTES = 8 << 20;
 const THIN_S = 1;
 const BEHIND_S = 1;
@@ -8,6 +11,7 @@ const DROP_S = 5;
 const OUT_S = 0.3;
 const FRAME_S = 0.1;
 const SLACK_S = 0.001;
+const EDGE_S = 0.02;
 const LATE_S = 2.5;
 const SEEK_MS = 300;
 const TICK_MS = 2000;
@@ -19,13 +23,17 @@ const RETRY_MS = [1000, 2000, 4000];
 
 const idle = [];
 let made = 0;
-let able = null;
+const mimes = new Map();
 
-export function can() {
-  if (able === null)
-    able = !!globalThis.Worker && !!globalThis.MediaSource && MediaSource.isTypeSupported(MIME);
-  return able;
+function mimeOf(kind) {
+  if (!mimes.has(kind)) {
+    const list = globalThis.Worker && globalThis.MediaSource ? MIMES[kind] || [boxed('flac')] : [];
+    mimes.set(kind, list.find((m) => MediaSource.isTypeSupported(m)) || '');
+  }
+  return mimes.get(kind);
 }
+
+export const can = (kind) => !!mimeOf(kind);
 
 function spawn() {
   const w = new Worker(new URL('./work.js', import.meta.url), { type: 'module' });
@@ -90,7 +98,7 @@ class Part {
 
   open() {
     const { kind, from, until, dur, exact } = this;
-    this.send({ open: true, kind, from, until, dur, exact });
+    this.send({ open: true, kind, from, until, dur, exact, raw: this.feed.mime === MPEG });
   }
 
   swap() {
@@ -207,7 +215,7 @@ class Part {
 
   ask(on) {
     const lead = this.lead();
-    if (this.asked || this.over || this.segs.length || lead >= LEAD_S || lead * this.ready.each >= this.feed.cap)
+    if (this.asked || this.over || this.segs.length || lead >= this.feed.far || lead * this.ready.each >= this.feed.cap)
       return;
     this.asked = true;
     this.send({ more: true, thin: lead < THIN_S, on });
@@ -272,7 +280,8 @@ class Part {
 export class Feed {
   constructor(a, song) {
     this.a = a;
-    this.kind = song.kind;
+    this.mime = mimeOf(song.kind);
+    this.far = MIMES[song.kind] ? LOSSY_S : LEAD_S;
     this.sb = null;
     this.fed = null;
     this.lo = song.from;
@@ -309,6 +318,10 @@ export class Feed {
 
   get join() {
     return this.parts.length > 1 ? this.parts[1].at : null;
+  }
+
+  takes(kind) {
+    return !this.why && mimeOf(kind) === this.mime;
   }
 
   add(song) {
@@ -396,8 +409,10 @@ export class Feed {
     return true;
   }
 
-  fits({ rate, channels }) {
-    return rate === this.rate && (channels === this.channels || channels === 1);
+  fits(p, last) {
+    const { rate, clock, channels, loose, rough } = p.ready;
+    const alike = rate === this.rate && clock === this.clock && (channels === this.channels || channels === 1);
+    return alike && !loose && !last.ready.loose && !(rough && p.from > 0) && !(last.ready.rough && last.aim > EDGE_S);
   }
 
   place(p) {
@@ -407,7 +422,7 @@ export class Feed {
     const on = !!last && !!last.until && last.until === p.from && !!p.ready.key && p.ready.key === last.ready.key;
     if (p.offset === null) {
       const at = last.offset + last.end;
-      if (at - this.a.currentTime < LATE_S || !this.fits(p.ready)) {
+      if (at - this.a.currentTime < LATE_S || !this.fits(p, last)) {
         this.parts.pop();
         p.close();
         this.pump();
@@ -419,14 +434,19 @@ export class Feed {
     }
     p.on = on;
     if (on && fed === last) {
+      p.begun = true;
       this.fed = p;
       return false;
     }
-    sb.timestampOffset = p.offset;
+    sb.timestampOffset = p.offset - p.ready.lead;
+    sb.appendWindowStart = 0;
+    const ends = p.ready.trim && !(p.ready.rough && p.aim > EDGE_S);
+    sb.appendWindowEnd = ends ? p.offset + p.ready.length : Infinity;
     sb.appendWindowStart = p.exact && !on ? p.at : 0;
-    if (this.put(p.ready.init, p))
+    p.begun = !!p.ready.init;
+    if (!p.begun || this.put(p.ready.init, p))
       this.fed = p;
-    return true;
+    return p.begun;
   }
 
   put(b, p) {
@@ -449,9 +469,10 @@ export class Feed {
     if (!this.sb) {
       if (!p.ready)
         return;
-      this.sb = this.source.addSourceBuffer(MIME);
+      this.sb = this.source.addSourceBuffer(this.mime);
       this.source.duration = p.ready.length;
       this.rate = p.ready.rate;
+      this.clock = p.ready.clock;
       this.channels = p.ready.channels;
       this.sb.addEventListener('updateend', this.moving);
       const from = this.a.currentTime;
@@ -488,8 +509,11 @@ export class Feed {
       this.source.duration = all;
     const s = p.segs[0];
     if (s) {
+      if (!p.begun)
+        sb.timestampOffset = p.offset + s.from;
       if (!this.put(s.seg, p))
         return;
+      p.begun = true;
       p.segs.shift();
       this.lo = Math.min(this.lo, p.offset + s.from);
       p.hi = s.to;

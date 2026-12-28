@@ -1,8 +1,10 @@
+import { config as aac } from './aac.js';
 import { cookie, packetMax } from './alac.js';
 import { reach } from './reach.js';
 
 const TRAK_MAX = 16 << 20;
 const TOP_BOXES = 1000;
+const NOTE_MAX = 65536;
 
 const u32 = (b, i) => (b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]) >>> 0;
 const u64 = (b, i) => u32(b, i) * 4294967296 + u32(b, i + 4);
@@ -64,12 +66,23 @@ function entryCookie(b) {
   return null;
 }
 
-function soundEntry(stsd) {
+function entryEsds(b) {
+  for (const x of boxes(b)) {
+    if (x.type === 'esds')
+      return aac(x.body);
+    if (x.type === 'wave')
+      return entryEsds(x.body);
+  }
+  return null;
+}
+
+function soundEntry(stsd, type) {
   for (const x of boxes(stsd.subarray(8))) {
-    if (x.type !== 'alac' || x.body.length < 28)
+    if (x.type !== type || x.body.length < 28)
       continue;
     const version = x.body[8] << 8 | x.body[9];
-    return entryCookie(x.body.subarray(28 + (version === 1 ? 16 : version === 2 ? 36 : 0)));
+    const b = x.body.subarray(28 + (version === 1 ? 16 : version === 2 ? 36 : 0));
+    return type === 'alac' ? entryCookie(b) : entryEsds(b);
   }
   return null;
 }
@@ -87,21 +100,38 @@ function edit(b) {
   return null;
 }
 
-function gapless(udta) {
-  const meta = find(udta, 'meta');
-  const ilst = meta && find(fourcc(meta, 4) === 'hdlr' ? meta : meta.subarray(4), 'ilst');
-  if (!ilst)
+function smpb(b) {
+  const name = find(b, 'name');
+  const data = find(b, 'data');
+  if (!name || !data || String.fromCharCode(...name.subarray(4, 20)) !== 'iTunSMPB')
     return null;
-  for (const x of boxes(ilst)) {
-    if (x.type !== '----')
-      continue;
-    const name = find(x.body, 'name');
-    const data = find(x.body, 'data');
-    if (!name || !data || String.fromCharCode(...name.subarray(4, 20)) !== 'iTunSMPB')
-      continue;
-    const f = String.fromCharCode(...data.subarray(8, 128)).trim().split(/\s+/).map((v) => parseInt(v, 16));
-    if (f.length > 3 && f.slice(0, 4).every((v) => v >= 0))
-      return { start: f[1], length: f[3] };
+  const f = String.fromCharCode(...data.subarray(8, 128)).trim().split(/\s+/).map((v) => parseInt(v, 16));
+  return f.length > 3 && f.slice(0, 4).every((v) => v >= 0) ? { start: f[1], length: f[3] } : null;
+}
+
+async function gapless(get, headAt, at, end) {
+  let n = 0;
+  for (const type of ['meta', 'ilst', '----']) {
+    let h = null;
+    for (; at + 8 <= end; at += h.size) {
+      if (n++ >= TOP_BOXES)
+        return null;
+      h = await headAt(at, end);
+      if (!h)
+        return null;
+      const tag = h.type === '----' && type === '----' && h.size <= NOTE_MAX ?
+        smpb(await get(at + h.head, h.size - h.head)) : null;
+      if (tag)
+        return tag;
+      if (h.type === type && type !== '----')
+        break;
+    }
+    if (type === '----' || at + 8 > end)
+      return null;
+    end = at + h.size;
+    at += h.head;
+    if (type === 'meta' && end - at >= 8 && fourcc(await get(at, 8), 4) !== 'hdlr')
+      at += 4;
   }
   return null;
 }
@@ -178,7 +208,7 @@ class Track {
   }
 }
 
-function sound(trak, movieScale, fileSize) {
+function sound(trak, movieScale, fileSize, type) {
   const mdia = find(trak, 'mdia');
   const hdlr = mdia && find(mdia, 'hdlr');
   if (!hdlr || hdlr.length < 12 || fourcc(hdlr, 8) !== 'soun')
@@ -189,7 +219,9 @@ function sound(trak, movieScale, fileSize) {
   const stsd = stbl && find(stbl, 'stsd');
   if (!stsd || !mdhd || mdhd.length < 24)
     bad('sound track');
-  const config = soundEntry(stsd);
+  const config = soundEntry(stsd, type);
+  if (!config && type === 'mp4a')
+    return null;
   if (!config)
     bad('not alac, or its setup is not known');
   const stszBody = find(stbl, 'stsz');
@@ -200,6 +232,8 @@ function sound(trak, movieScale, fileSize) {
   const stco = near ? table(near, 8, 4) : table(find(stbl, 'co64'), 8, 8);
   const stts = table(find(stbl, 'stts'), 8, 8);
   const stsc = table(find(stbl, 'stsc'), 8, 12);
+  if (type === 'mp4a' && !(stsz && stsz.count))
+    return null;
   if (!stsz || !stco || !stts || !stsc)
     bad('sample tables');
   stco.wide = !near;
@@ -207,7 +241,7 @@ function sound(trak, movieScale, fileSize) {
   if (!scale)
     bad('time scale');
   const edts = find(trak, 'edts');
-  const t = new Track({ config, scale, fileSize, packetMax: packetMax(config), stsz, stco, stts, stsc });
+  const t = new Track({ config, scale, fileSize, packetMax: config.most || packetMax(config), stsz, stco, stts, stsc });
   t.edit = edit(edts && find(edts, 'elst'));
   if (t.edit && t.edit.length)
     t.edit.length = movieScale ? Math.round(t.edit.length * scale / movieScale) : 0;
@@ -218,12 +252,15 @@ function trim(t, tag) {
   const e = t.edit && (t.edit.start > 0 || !tag) ? t.edit : null;
   const start = Math.min(e ? e.start : tag ? tag.start : 0, t.total);
   const length = e ? e.length || t.total - start : tag ? tag.length : t.total;
+  t.cut = start > 0;
   t.start = start;
   t.length = Math.min(length, t.total - start);
 }
 
-export async function open(read, fileSize) {
+export async function open(read, fileSize, type = 'alac') {
   const { has, get } = reach(read, fileSize);
+  if (type === 'mp4a' && (fileSize < 8 || fourcc(await get(0, 8), 4) !== 'ftyp'))
+    return null;
   const headAt = async (off, end) => header(await get(off, Math.min(16, end - off)), 0, end - off);
   let moov = null;
   for (let at = 0, n = 0; at + 8 <= fileSize && n < TOP_BOXES; n++) {
@@ -242,7 +279,8 @@ export async function open(read, fileSize) {
   let track = null;
   let tag = null;
   for (let at = moov.at, n = 0; at + 8 <= moov.end && n < TOP_BOXES; n++) {
-    if (track && !has(at, Math.min(16, moov.end - at)))
+    const seek = type === 'mp4a' && !(track && track.edit && track.edit.start > 0);
+    if (track && !seek && !has(at, Math.min(16, moov.end - at)))
       break;
     const h = await headAt(at, moov.end);
     if (!h)
@@ -255,12 +293,14 @@ export async function open(read, fileSize) {
     } else if (h.type === 'trak' && !track) {
       if (h.size > TRAK_MAX)
         bad('track too large');
-      track = sound(await get(body, size), movieScale, fileSize);
-    } else if (h.type === 'udta' && has(body, size)) {
-      tag = gapless(await get(body, size));
+      track = sound(await get(body, size), movieScale, fileSize, type);
+    } else if (h.type === 'udta' && (seek || has(body, size))) {
+      tag = tag || await gapless(get, headAt, body, body + size);
     }
     at += h.size;
   }
+  if (!track && type === 'mp4a')
+    return null;
   if (!track)
     bad('no sound track');
   trim(track, tag);

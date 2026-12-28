@@ -25,7 +25,8 @@ export function mime(codec) {
   return (CODECS[codec] || CODECS[0])[1];
 }
 
-const FED = new Map([[1, 'flac'], [2, 'alac'], [5, 'pcm'], [12, 'pcm']].map(([c, kind]) => [mime(c), kind]));
+const FED = new Map([[1, 'flac'], [2, 'alac'], [3, 'mp3'], [4, 'aac'], [5, 'pcm'], [12, 'pcm']]
+  .map(([c, kind]) => [mime(c), kind]));
 const WEBKIT = /^Apple/.test(navigator.vendor);
 const known = new Map();
 
@@ -37,7 +38,7 @@ function plays(m, probe) {
 
 export function fed(m, probe) {
   const own = plays(m, probe) && (m === mime(2) || WEBKIT);
-  return FED.has(m) && !own && can() ? FED.get(m) : '';
+  return FED.has(m) && !own && can(FED.get(m)) ? FED.get(m) : '';
 }
 
 export function blocked(codec, probe) {

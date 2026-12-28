@@ -1,5 +1,6 @@
 const BLOCK = 4096;
 const BLOCK_MIN = 16;
+const TYPES = { mp3: 0x6b, aac: 0x40 };
 const DEPTH_BITS = { 16: 4, 24: 6, 32: 7 };
 const VERBATIM = 2;
 
@@ -38,16 +39,26 @@ function entryRate(rate) {
   return 65535;
 }
 
-export const MIME = 'audio/mp4; codecs="flac"';
+function lossySetup(kind, own) {
+  const part = (type, ...b) => [type, b.flat().length, ...b.flat()];
+  const more = own ? part(5, [...own]) : [];
+  return full('esds', 0, 0, part(3, zeros(3), part(4, TYPES[kind], 0x15, zeros(11), more), part(6, 2)));
+}
 
-export function init({ rate, channels, depth, length, info }) {
+function flacSetup({ rate, channels, depth, length, info }) {
   const packed = rate * 4096 + (channels - 1) * 512 + (whole(depth) - 1) * 16;
   const stream = info ? [...info] : [
     ...be(BLOCK_MIN, 2), ...be(BLOCK + BLOCK_MIN, 2), ...zeros(6),
     ...be(packed + Math.floor(length / 2 ** 32) % 16, 4), ...be(length % 2 ** 32, 4), ...zeros(16),
   ];
-  const entry = box('fLaC', zeros(6), be(1, 2), zeros(8), be(channels, 2), be(whole(depth), 2), zeros(4),
-    be(entryRate(rate) * 65536, 4), full('dfLa', 0, 0, 0x80, be(stream.length, 3), stream));
+  return full('dfLa', 0, 0, 0x80, be(stream.length, 3), stream);
+}
+
+export function init(c) {
+  const { rate, channels } = c;
+  const lossy = c.kind in TYPES;
+  const entry = box(lossy ? 'mp4a' : 'fLaC', zeros(6), be(1, 2), zeros(8), be(channels, 2), be(whole(c.depth), 2),
+    zeros(4), be(entryRate(c.clock || rate) * 65536, 4), lossy ? lossySetup(c.kind, c.setup) : flacSetup(c));
   const table = box('stbl', full('stsd', 0, 0, be(1, 4), entry), full('stts', 0, 0, zeros(4)),
     full('stsc', 0, 0, zeros(4)), full('stsz', 0, 0, zeros(8)), full('stco', 0, 0, zeros(4)));
   const media = box('mdia', full('mdhd', 0, 0, zeros(8), be(rate, 4), zeros(4), be(0x55c4, 2), zeros(2)),

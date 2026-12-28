@@ -1,6 +1,8 @@
+import { open as openAac } from './aac.js';
 import { Alac, packetMax } from './alac.js';
-import { Frames, open as openFlac, place } from './flac.js';
+import { open as openFlac } from './flac.js';
 import { init, quiet, segment, wrap } from './fmp4.js';
+import { open as openMp3 } from './mp3.js';
 import { open as openMp4 } from './mp4.js';
 import { Pcm, open as openPcm } from './pcm.js';
 
@@ -11,6 +13,8 @@ const DRY_MAX = 32 << 20;
 const FIRST_S = 0.2;
 const THIN_S = 0.1;
 const NEXT_S = 0.5;
+const EDGE_S = 0.02;
+const COPIED = { flac: openFlac, mp3: openMp3, aac: openAac };
 
 let job = null;
 
@@ -50,8 +54,8 @@ class Held {
 }
 
 class Job {
-  constructor({ n, kind, from, until, dur, exact }) {
-    Object.assign(this, { n, kind, from, until, dur, exact });
+  constructor({ n, kind, from, until, dur, exact, raw }) {
+    Object.assign(this, { n, kind, from, until, dur, exact, raw });
     this.size = 0;
     this.seq = 0;
     this.dry = 0;
@@ -113,11 +117,13 @@ class Job {
         throw new Error('no audio');
       this.cut = this.exact ? Math.round(this.from * c.rate) : 0;
       this.begin(this.from, head);
-      const b = init(Object.assign({ length: this.length }, c));
+      const b = this.raw ? null : init(Object.assign({ kind: this.kind, length: this.length }, c)).buffer;
       const each = this.f ? this.size * c.rate / this.length : c.rate * c.channels * Math.ceil(c.depth / 8);
       const { rate, channels } = c;
-      this.post({ ready: { init: b.buffer, rate, channels, length: this.length / rate, first: this.cut / rate, each,
-        key: c.info ? this.size + ' ' + c.info.join() : '' } }, [b.buffer]);
+      this.post({ ready: { init: b, rate, channels, length: this.length / rate, first: this.cut / rate, each,
+        lead: (c.lead || 0) / c.rate, trim: !!c.trim, loose: !!c.loose, rough: !!c.rough,
+        clock: c.clock || rate,
+        key: c.info ? this.size + ' ' + c.info.join() : '' } }, b ? [b] : []);
     } catch (e) {
       this.post({ last: true, why: e.message });
     }
@@ -275,26 +281,27 @@ class Packets extends Job {
   }
 }
 
-class Flac extends Job {
+class Copy extends Job {
   async open(first) {
-    const f = await openFlac(first, this.size);
+    const f = await COPIED[this.kind](first, this.size, this);
     if (!f)
       return null;
-    f.guess = Math.round(this.dur * f.rate);
     this.f = f;
     this.length = f.length || f.guess;
     if (!this.length)
       return null;
-    this.frames = new Frames(f);
+    this.frames = f.frames;
     this.most = f.most;
+    this.lead = f.lead;
     this.held = new Held(HEAD + RANGE + GAP + 4 * this.most);
     this.parts = [];
-    return { rate: f.rate, channels: f.channels, depth: f.depth, info: f.info };
+    return f;
   }
 
   begin(time, head) {
-    this.stop = this.f.length || this.until ? this.stopAt() : Infinity;
-    this.least = Math.max(0, Math.min(Math.floor(time * this.rate), this.length - 1));
+    const sure = this.until || this.f.length && !(this.f.rough && time > EDGE_S);
+    this.stop = sure ? this.stopAt() + this.lead : Infinity;
+    this.least = Math.max(0, Math.min(Math.floor(time * this.rate), this.length - 1)) + this.lead;
     this.parts = [];
     this.goal = Math.ceil(this.rate * FIRST_S);
     this.placed = false;
@@ -304,8 +311,8 @@ class Flac extends Job {
 
   async find(n, head) {
     try {
-      const { at, off } = this.least ? await place(this.f, (o, c) => this.read(o, c), this.least) :
-        { at: 0, off: this.f.first };
+      const from = this.least > this.lead ? Math.max(this.least - this.f.pre, 0) : 0;
+      const { at, off } = await this.f.place(from, (o, c) => this.read(o, c));
       if (this.n !== n)
         return;
       this.held.reset(off);
@@ -313,14 +320,14 @@ class Flac extends Job {
         this.held.push(head.subarray(off), off);
       this.off = off;
       this.at = at;
-      this.frames.reset(at);
+      this.frames.reset(at, off);
       this.placed = true;
       this.run();
     } catch (e) {
       if (this.n !== n)
         return;
       this.why = e.message;
-      this.send(true, this.least);
+      this.send(true, this.least - this.lead);
     }
   }
 
@@ -337,7 +344,14 @@ class Flac extends Job {
       }
       const eof = this.held.end() >= this.size;
       const b = this.held.get(this.off, this.held.end() - this.off);
-      const r = this.frames.next(b, eof, b.length >= 3 * this.most);
+      let r = null;
+      try {
+        r = this.frames.next(b, eof, b.length >= 3 * this.most);
+      } catch (e) {
+        this.why = e.message;
+        this.flush(true);
+        return;
+      }
       if (r) {
         this.take(b, r);
         if (this.count >= this.goal)
@@ -350,7 +364,7 @@ class Flac extends Job {
       }
       if (b.length > 4 * this.most) {
         this.off += b.length - this.most;
-        this.frames.begin();
+        this.frames.begin(this.off);
       }
       if (!this.asked)
         try {
@@ -365,17 +379,17 @@ class Flac extends Job {
 
   take(b, r) {
     this.off += r.skip + r.size;
-    const hole = Math.max(this.at, this.on ? this.cut : this.least);
+    const hole = Math.max(this.at, this.on ? this.cut + this.lead : this.least);
     if (Math.min(r.at, this.stop) > hole)
       this.add({ at: hole, n: Math.min(r.at, this.stop) - hole, b: null });
     this.at = r.at + r.n;
-    if (r.at < this.stop && (this.on ? r.at >= this.cut : this.at > this.least))
+    if (r.at < this.stop && (this.on ? r.at >= this.cut + this.lead : this.at > this.least - this.f.pre))
       this.add({ at: r.at, n: r.n, b: b.slice(r.skip, r.skip + r.size) });
   }
 
   add(p) {
     if (!this.count)
-      this.sent = p.at;
+      this.sent = p.at - this.lead;
     this.parts.push(p);
     this.count += p.n;
   }
@@ -383,12 +397,13 @@ class Flac extends Job {
   flush(last) {
     if (last && !this.why && !this.seq && !this.count && !this.on && this.least < this.stop)
       this.why = 'no audio';
-    this.send(last, Math.min(this.at, this.stop), this.count ? this.pack() : null);
+    this.send(last, Math.min(this.at, this.stop) - this.lead, this.count ? this.pack() : null);
     this.parts = [];
   }
 
   pack() {
     const { channels, depth } = this.f;
+    const seq = ++this.seq;
     const list = this.parts.flatMap((p) => p.b ? [p] : quiet({ at: p.at, n: p.n, channels, depth }));
     const data = new Uint8Array(list.reduce((n, p) => n + p.b.length, 0));
     let at = 0;
@@ -396,14 +411,16 @@ class Flac extends Job {
       data.set(p.b, at);
       at += p.b.length;
     }
+    if (this.raw)
+      return data;
     const [cuts, sizes] = [list.map((p) => p.n), list.map((p) => p.b.length)];
-    return wrap({ seq: ++this.seq, time: this.sent, cuts, sizes, data });
+    return wrap({ seq, time: this.sent + this.lead, cuts, sizes, data });
   }
 }
 
 function hear(m) {
   if (m.open) {
-    job = new (m.kind === 'flac' ? Flac : Packets)(m);
+    job = new (COPIED[m.kind] ? Copy : Packets)(m);
     job.start();
   } else if (m.stop) {
     job = null;

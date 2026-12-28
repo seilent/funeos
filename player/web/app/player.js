@@ -365,7 +365,8 @@ export class Player {
 
   joins(row, rep) {
     const f = this.feeds.get(this.audio);
-    return !!f && !f.why && !rep.plain && !rep.alone && !!codec.fed(rep.mime, this.audio) && !this.fades(row, rep);
+    const kind = codec.fed(rep.mime, this.audio);
+    return !!f && !!kind && !rep.plain && !rep.alone && f.takes(kind) && !this.fades(row, rep);
   }
 
   fades(row, rep) {
@@ -1024,8 +1025,8 @@ export class Player {
   position() {
     if (!this.play)
       return this.kept && this.kept.row === this.row() ? this.kept.ms : 0;
-    const t = this.audio.readyState ? Math.round(this.audio.currentTime * 1000) : this.play.from;
-    return Math.max(0, t - this.play.begin);
+    const t = this.audio.readyState ? this.audio.currentTime * 1000 : this.play.from;
+    return Math.max(0, Math.round(t - this.play.begin));
   }
 
   duration() {
@@ -1034,7 +1035,7 @@ export class Player {
     if (this.play.dur)
       return this.play.dur;
     const d = this.audio.duration;
-    return Number.isFinite(d) ? Math.round(d * 1000) - this.play.begin : 0;
+    return Number.isFinite(d) ? Math.round(d * 1000 - this.play.begin) : 0;
   }
 
   sample(seek) {

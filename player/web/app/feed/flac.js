@@ -52,7 +52,7 @@ function header(b, i, f) {
   return { at: (b[i + 1] & 1 ? v : v * f.block) - f.base, n, varied: b[i + 1] & 1 };
 }
 
-export async function open(read, size) {
+export async function open(read, size, { dur }) {
   const { get } = reach(read, size);
   let at = 0;
   let b = await get(0, Math.min(10, size));
@@ -87,15 +87,17 @@ export async function open(read, size) {
   f.first = at;
   const h = header(await get(at, Math.min(HEAD_MAX, size - at)), 0, f);
   f.base = h ? h.at : 0;
+  f.guess = Math.round(dur * f.rate);
   f.table = f.table.filter((p) => at + p.off < size && (!f.length || p.at < f.length));
   f.table.forEach((p) => {
     p.off += at;
   });
-  f.most = Math.max(f.block, FRAME) * f.channels * (Math.ceil(f.depth / 8) + 1);
-  return f;
+  return Object.assign(f, { lead: 0, pre: 0, trim: false, frames: new Frames(f),
+    most: Math.max(f.block, FRAME) * f.channels * (Math.ceil(f.depth / 8) + 1),
+    place: (target, get) => place(f, get, target) });
 }
 
-export class Frames {
+class Frames {
   constructor(f) {
     this.f = f;
     this.reset(0);
@@ -178,7 +180,7 @@ export class Frames {
   }
 }
 
-export async function place(f, read, target) {
+async function place(f, read, target) {
   let lo = { at: 0, off: f.first };
   let hi = { at: f.length || f.guess, off: f.size };
   for (const p of f.table) {

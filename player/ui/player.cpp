@@ -4759,7 +4759,7 @@ Player::Home Player::home() const
         home_area_ = home_other_ = false;
         for (uint32_t r = 0; r < q_.count() && !(home_area_ && home_other_); r++)
             (area_row(r) ? home_area_ : home_other_) = true;
-        home_rev_ = q_.rev();
+        home_rev_ = paths_ ? ~0u : q_.rev();
         home_n_ = q_.count();
     }
     if (!home_area_)

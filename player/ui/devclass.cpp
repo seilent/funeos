@@ -344,7 +344,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         }
         return kClsUnclassed;
     case K::Usb:
-        if (is(item, "usb storage") || is(item, "mtp") || is(item, "usb audio"))
+        if (is(item, "usb storage") || is(item, "mtp") || is(item, "usb audio") || is(item, "web ui"))
             return kClsUsb | kClsAsk;
         return dismiss(item, "cancel");
     case K::Leave:

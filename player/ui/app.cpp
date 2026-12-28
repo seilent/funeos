@@ -53342,6 +53342,9 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         return;
     if (none)
         budget = 0;
+    const int64_t open_budget = budget;
+    if (home_cpu && !late)
+        budget -= prof::mono_ns() - tick_from_ + kArriveSpareNs;
     bool clock = press_rows_ <= 0, forced = false, later = press_from_ == PressFrom::Page && prep_band_ >= 0;
     int64_t t0 = clock ? prof::mono_ns() : 0;
 #ifdef FD_GL
@@ -53400,11 +53403,12 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     };
     if constexpr (!Backend::kWarm && board::kPressArriveHome)
         if (!none && press_from_ == PressFrom::Home && press_home_ > 0 && now_ > press_home_at_)
-            press_home_tick(clock, t0, budget);
+            press_home_tick(clock, t0, open_budget);
     if (press_.on && !later) {
         PrepStamp s = prep_stamp(press_.to);
         s.gen = 0;
-        if ((press_.painted || press_.band > 0) && !press_keeps(s)) {
+        if (((press_.painted || press_.band > 0) && !press_keeps(s)) ||
+            (kLayerPrep && press_.band > 0 && press_.gen != content_gen_)) {
             press_.band = 0;
             press_.painted = false;
         }
@@ -53413,13 +53417,14 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 press_row_was_ = press_row_top_;
             press_row_top_ = 0;
         }
-        bool step = !kLayerPrep && late && clock;
+        bool step = clock && (home_cpu || (!kLayerPrep && late));
+        int most = home_cpu ? kArriveStrips : kArriveSlices;
         auto waits = [&] { return input_waiting_ && input_waiting_(); };
         for (bool more = press_.band >= 0; more;) {
             int64_t est = press_row_top_ ? press_row_ns_ : std::max(press_row_ns_, press_row_was_);
-            int n = rows(est, step ? std::min(kPortraitH - press_.band, kPortraitH / kArriveSlices)
-                                   : kPortraitH - press_.band);
-            if (n <= 0)
+            int band = step ? std::min(kPortraitH - press_.band, kPortraitH / most) : kPortraitH - press_.band;
+            int n = rows(est, band);
+            if (n <= 0 || (home_cpu && step && line.rows > 0 && n < band))
                 break;
             if (press_.band == 0)
                 press_.owed = false;
@@ -53441,13 +53446,15 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 np_src_ = 0;
             move_tables();
             line.rows += n;
-            if (clock) {
-                press_row_ns_ = (prof::mono_ns() - r0) / n;
+            int64_t row_ns = clock ? (prof::mono_ns() - r0) / n : 0;
+            if (clock && (!home_cpu || n >= kPortraitH / 16 || press_row_ns_ <= 0 || row_ns < est)) {
+                press_row_ns_ = row_ns;
                 press_row_top_ = std::max(press_row_top_, press_row_ns_);
             }
             uint64_t art = press_.stamp.warm.art;
             press_.stamp = prep_stamp(press_.to);
             press_.stamp.gen = 0;
+            press_.gen = content_gen_;
             if (y0 > 0)
                 press_.stamp.warm.art = art;
             press_.painted = y1 >= kPortraitH;
@@ -53459,7 +53466,9 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     }
     if constexpr (!board::kWordResident)
         if (press_from_ == PressFrom::Home && press_words_ && press_zoom_ >= 0 && now_ > press_zoom_at_)
-            press_zoom_tick(none ? 0 : clock ? std::max<int64_t>(0, budget - (prof::mono_ns() - line.at)) : -1);
+            press_zoom_tick(none    ? 0
+                            : clock ? std::max<int64_t>(0, open_budget - (prof::mono_ns() - line.at))
+                                    : -1);
     if (press_from_ != PressFrom::Page && press_from_ != PressFrom::Edge)
         return;
     PageId id = prep_page_;
@@ -54789,9 +54798,11 @@ void App::move_start(MoveKind k, int64_t now)
             band_rows();
         } else if (press_.taken) {
             arrive_misses_++;
-            if (!kLayerPrep && fits && press_.band > 0 && !press_.owed && ps == press_.stamp) {
+            if (fits && press_.band > 0 && (kLayerPrep || !press_.owed) && ps == press_.stamp) {
                 m.resume = press_.band;
                 m.resume_at = ps;
+                m.resume_gen = press_.gen;
+                m.resume_owed = press_.owed;
             }
         }
     }
@@ -55043,6 +55054,26 @@ void App::arrive_touch(int64_t at)
     m.touch.erase(m.touch.begin(), m.touch.begin() + (long)n);
 }
 
+void App::press_resume()
+{
+    MoveCtx& m = mv_;
+    int band = std::exchange(m.resume, 0);
+    bool owed = std::exchange(m.resume_owed, false);
+    if (band <= 0)
+        return;
+    PrepStamp s = prep_stamp(m.to);
+    s.gen = 0;
+    bool same = s == m.resume_at && m.resume_gen == content_gen_;
+    if (same)
+        m.slice = band * m.slices / kPortraitH;
+    if (m.slice > 0 && owed) {
+        m.arrive_owed = m.resume_owed = true;
+        m.landed--;
+    }
+    log_info("funeos: move %u goes on from %d press rows, slice %d of %d, %s\n", m.seq, band, m.slice, m.slices,
+             same ? "same" : "changed");
+}
+
 void App::move_slice(int64_t at, bool all)
 {
     if (np_slice(at, all))
@@ -55161,6 +55192,10 @@ void App::move_slice(int64_t at, bool all)
     }
     LayerBuf& b = move_buf(m.arrive);
     int n = m.slices;
+    if (kLayerPrep && m.slice == 0) {
+        press_resume();
+        base = std::min(base, period_ns_ / 2);
+    }
 #ifdef FD_GL
     if (m.slice == 0) {
         up_arrive_ns_ = 0;
@@ -55213,7 +55248,7 @@ void App::move_slice(int64_t at, bool all)
     if (m.slice >= n) {
         m.arrive_ok = true;
         m.arrive_on = true;
-        m.whole = m.whole || all || (waits && m.glyphs);
+        m.whole = m.whole || ((all || (waits && m.glyphs)) && !m.resume_owed);
         m.done_at = at + (m.early && !all ? kArriveStepMs : 0);
         bool again = m.glyphs && m.reglyphed;
         move_renders_ += !again;

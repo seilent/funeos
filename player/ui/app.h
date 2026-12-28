@@ -4504,6 +4504,7 @@ private:
     pos64 page_scroll(PageId id);
     void move_swap(int64_t at);
     bool move_held(int64_t at) const;
+    void press_resume();
     void move_slice(int64_t at, bool all);
     struct ArriveUp {
         bool up = true, page = true;
@@ -7092,6 +7093,7 @@ private:
         PageId to = PageId::Hub;
         int key = -1, band = -1;
         bool on = false, taken = false, painted = false, owed = false, bare = true, hide_art = false;
+        uint32_t gen = 0;
         PrepStamp opened, stamp;
     };
     PressOpen press_;
@@ -7279,6 +7281,8 @@ private:
         WarmStamp stamp, leave_stamp;
         PrepStamp resume_at;
         int resume = 0;
+        uint32_t resume_gen = 0;
+        bool resume_owed = false;
         int64_t paint_ns = 0, part_ns = 0;
         bool early = false;
         int touch_part = -1;

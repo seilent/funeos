@@ -716,7 +716,9 @@ bool Sys::pl_dark() const
     std::string q = std::string(kHandoffQuiet) + " ", screen = read_mark(run_ + "/funeos.screen");
     if (!screen.empty())
         return screen == "dark";
-    return read_mark(data_ + "/player.result").compare(0, q.size(), q) == 0 || exists(run_ + "/funeos.quiet");
+    bool handed = exists(run_ + "/funeos.handed") || exists(run_ + "/funeos.go");
+    return (handed && read_mark(data_ + "/player.result").compare(0, q.size(), q) == 0) ||
+           exists(run_ + "/funeos.quiet");
 }
 
 bool Sys::pl_refused(FwRefused& r) const

@@ -69291,6 +69291,8 @@ void App::BtTap::post(const BtCommand& c)
     if (app->phone_refuse(c))
         return;
     const BtDevice* d = bt_device(app->bt_, c.path);
+    if (c.type == BtCommand::Pair)
+        app->pair_tap_ = {c.path, app->bt_name(c.path)};
     bool headset = c.type == BtCommand::Connect && d && bt_sink(*d);
     bool search = c.type == BtCommand::Search || (c.type == BtCommand::Pair && !c.n);
     if (search || headset) {
@@ -78163,8 +78165,12 @@ void App::bt_event(const BtEvent& e, int64_t now)
         pair_confirm(e, now);
         return;
     }
-    if (e.type == BtEvent::PairFailed && menu_failed(e))
+    bool gone = !e.path.empty() && e.path == pair_tap_.first && !bt_device(bt_, e.path);
+    if (e.type == BtEvent::PairFailed && menu_failed(e)) {
+        if (gone && !off_)
+            toast_.show(now, pair_tap_.second, e.value.empty() ? "could not pair" : e.value);
         return;
+    }
     if (e.type == BtEvent::PairFailed && e.window != BtWindow::None) {
         std::string who = e.window == BtWindow::Companion ? "phone app" : "bluetooth";
         if (!off_)
@@ -78184,7 +78190,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
         !held(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, bt_name(e.path), paired ? "paired" : e.value.empty() ? "could not pair" : e.value);
+            toast_.show(now, gone ? pair_tap_.second : bt_name(e.path),
+                        paired ? "paired" : e.value.empty() ? "could not pair" : e.value);
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
         if (paired && e.headset)

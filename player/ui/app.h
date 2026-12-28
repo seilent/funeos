@@ -9069,6 +9069,7 @@ private:
     std::function<void()> jack_send_;
     bool style_faces_ = false;
     std::string pick_path_;
+    std::pair<std::string, std::string> pair_tap_;
     bool rescue_ = false;
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;

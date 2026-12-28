@@ -4620,6 +4620,8 @@ void BtCore::pair(const std::string& path, int64_t now, bool menu)
                       : t->paired ? "already paired"
                       : held_     ? "a question is open"
                                   : "another one runs");
+            if (!t)
+                post(BtEvent::PairFailed, path);
             return;
         }
         for (BtDevice& d : m_.devices)
@@ -4629,8 +4631,13 @@ void BtCore::pair(const std::string& path, int64_t now, bool menu)
     } else if (m_.window != BtWindow::Source) {
         search(now);
     }
-    if (!dev(path) || (m_.window != BtWindow::Source && m_.window != BtWindow::Both && !sw_.active))
+    if (m_.window != BtWindow::Source && m_.window != BtWindow::Both && !sw_.active)
         return;
+    if (!dev(path)) {
+        log_event("funeos: bluetooth pair dropped, no such device\n");
+        post(BtEvent::PairFailed, path);
+        return;
+    }
     m_.pair_target = path;
     m_.pair_failed.clear();
     m_.connect_failed.clear();

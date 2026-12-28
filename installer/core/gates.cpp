@@ -711,7 +711,8 @@ const char* const kM500TooOld =
 const char* const kM500FwUnread = "a version that could not be read";
 const char* const kM500FwOther =
     "This player has HiBy firmware {1}. funeOS was tested with {0} and may not start with {1}. The storage is erased "
-    "even if funeOS does not start. HiBy's firmware can then be restored with this installer.";
+    "even if funeOS does not start. HiBy's firmware can then be restored with this installer. This may not work on a "
+    "player that came with HiBy firmware 1.10.";
 const char* const kM500FwFirst =
     "Recommended: stop here and update the player to {0} first, in Settings > System > System updates.";
 const char* const kM500UpdateFirst =
@@ -733,12 +734,14 @@ const char* const kM500FallBack =
     "If funeOS does not start, restart the player until HiBy's firmware starts, up to 7 times.";
 const char* const kM500EraseAsk =
     "The player's internal storage is erased: music, apps and settings. The files you chose are copied to this "
-    "computer first. HiBy's firmware can be restored later with this installer. If a Google account is on the player, "
-    "keep its password: Android can ask for it after a restore. Erase and go on?";
+    "computer first. HiBy's firmware can be restored later with this installer. This may not work on a player that "
+    "came with HiBy firmware 1.10. If a Google account is on the player, keep its password: Android can ask for it "
+    "after a restore. Erase and go on?";
 const char* const kM500EraseNoFiles =
     "The player's internal storage is erased: music, apps and settings. No files were copied from this player. HiBy's "
-    "firmware can be restored later with this installer. If a Google account is on the player, keep its password: "
-    "Android can ask for it after a restore. Erase and go on?";
+    "firmware can be restored later with this installer. This may not work on a player that came with HiBy firmware "
+    "1.10. If a Google account is on the player, keep its password: Android can ask for it after a restore. Erase and "
+    "go on?";
 const char* const kM500RestoreAsk =
     "Restore HiBy's firmware on the connected HiBy M500 (serial number {0}). funeOS and everything in the player's "
     "internal storage are erased.";

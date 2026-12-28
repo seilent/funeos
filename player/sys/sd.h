@@ -297,6 +297,7 @@ class SdMachine {
 public:
     SdMachine(const SdPaths& p, SysOps& ops, SdHooks& hooks, SdIo::Spawn spawn = nullptr);
     SdState state() const { return state_; }
+    bool loose() const { return loose_; }
     const SdPaths& paths() const { return p_; }
     SdIo& io() { return io_; }
     void set_clock(std::function<int64_t()> c) { clock_ = std::move(c); }
@@ -477,8 +478,13 @@ private:
     bool known_single() const;
     void mode_ro();
     void menu_over();
-    void opened(bool adopted = false);
-    void rw_mark(bool adopted = false);
+    bool unclose();
+    bool unclose_all() const;
+    void opened();
+    std::string rw_line() const;
+    bool rw_marked() const;
+    void rw_mark();
+    void writable(bool on);
     bool appendable(const std::string& line) const;
     AppendKind adopt_kind(const SdJob& j) const;
     void append(AppendKind a);
@@ -520,6 +526,8 @@ private:
     bool seen_ = false;
     MountLine seen_mount_;
     bool busy_logged_ = false, ro_noted_ = false, ro_by_check_ = false, forced_ = false, check_own_ = false;
+    bool loose_ = false;
+    std::string closed_was_;
     bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
     bool ejected_ = false;
     bool detached_present_ = false, held_logged_ = false;

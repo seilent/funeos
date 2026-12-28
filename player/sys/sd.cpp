@@ -1326,7 +1326,7 @@ void SdMachine::set(SdState s)
     if (s == SdState::Mounted) {
         held_ = false;
         MountLine m;
-        hooks_.card_writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
+        writable(mounted(&m) && !(mount_opts(m.opts).flags & MS_RDONLY));
     }
     if (s == SdState::CardOut) {
         pend_tried_ = io_failed_ = fmt_type_ = held_ = false;
@@ -1344,7 +1344,7 @@ void SdMachine::set(SdState s)
         lend();
     if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
         absent_ = true;
-        hooks_.card_writable(false);
+        writable(false);
         if (ident_on_) {
             ident_on_ = false;
             hooks_.card_ident(nullptr, "");
@@ -2048,6 +2048,12 @@ void SdMachine::mount_now(bool need, bool ro_only)
         {type, mount_opts(exfat ? board::kCardGroup : cap ? cap_.opts : board::kVfatData)}};
     if (wp || exfat_ro(type))
         tries[0].second.flags |= MS_RDONLY;
+    closed_was_.clear();
+    if (!need && !ro_only && !(tries[0].second.flags & MS_RDONLY) && !unclose()) {
+        fprintf(stderr, "funeos: sd check record %s not reopened, card read only\n", p_.record.c_str());
+        hooks_.note(SdNote::ReadOnly);
+        ro_only = true;
+    }
     unsigned long flags = need || ro_only ? (unsigned long)MS_RDONLY : 0ul;
     std::string part = part_, mnt = p_.mnt;
     mstep_ = Mstep::Mount;
@@ -2078,7 +2084,11 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         if (e != EBUSY || !busy_logged_)
             fprintf(stderr, "funeos: sd mount %s %s: %s\n", part_.c_str(), t.first.c_str(), strerror(e));
     }
+    std::string was;
+    was.swap(closed_was_);
     if (!ok) {
+        if (!was.empty())
+            rec(vol_, [&](FatRecord& r) { r.closed = was; });
         if (run_.live && (busy || !wp))
             hooks_.note(SdNote::CardError);
         if (busy ? !busy_logged_ : !wp) {
@@ -2132,7 +2142,6 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
             return;
         }
     } else {
-        opened();
         if (wp) {
             log_event("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
             hooks_.note(SdNote::ReadOnly);
@@ -2140,6 +2149,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         } else if (exfat_ro(tries[j.rc.size() - 1].first)) {
             mode_ro();
         } else {
+            rw_mark();
             append(mount_kind_);
         }
     }
@@ -2169,13 +2179,17 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         cover_ = j.cover;
     }
     landed(j);
-    if (adopt_ == Adopt::Boot) {
+    if (adopt_ != Adopt::Kept) {
         have_vol_ = j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2);
         if (have_vol_)
             vol_ = j.vol;
     }
-    std::string menu = adopt_ == Adopt::Kept ? "" : read_small(p_.menu);
-    bool left = !rw && !mode && boot_run_ <= 0 && !exists(p_.check_marker) &&
+    std::string menu = read_small(p_.menu);
+    loose_ = menu.compare(0, 12, "rw unchecked") == 0;
+    if (loose_)
+        log_event("funeos: sd mounted with no check by the recovery menu, no logs and no close stamp until a check\n");
+    bool sure = rw && !loose_;
+    bool left = adopt_ != Adopt::Kept && !rw && !mode && boot_run_ <= 0 && !exists(p_.check_marker) &&
                 menu.compare(0, 3, "ro ") == 0;
     if (left) {
         log_event("funeos: sd left read only by the recovery menu, %s\n", trim(menu).c_str());
@@ -2193,9 +2207,10 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             ro_noted_ = ro_by_check_ = !rw;
             boot_end_ = true;
         } else {
-            append(rw ? adopt_kind(j) : AppendKind::Restart);
-            single_ = rw && known_single();
-            opened(rw);
+            append(sure ? adopt_kind(j) : AppendKind::Restart);
+            single_ = sure && known_single();
+            if (rw)
+                opened();
         }
         boot_run_ = 0;
     } else {
@@ -2217,7 +2232,9 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             }
             return;
         } else if (!again) {
-            append(rw ? adopt_kind(j) : AppendKind::Restart);
+            append(sure ? adopt_kind(j) : AppendKind::Restart);
+            if (rw && adopt_ == Adopt::Check)
+                opened();
         }
     }
     if (mode && !rw) {
@@ -2466,6 +2483,7 @@ void SdMachine::flush_done(SdJob& j)
         return;
     }
     ::rmdir(p_.mnt.c_str());
+    ::unlink(p_.card_rw.c_str());
     ro_by_check_ = restart_check_ = artfix_ = false;
     hooks_.step(SdStep::Rmdir);
     if (ui_end_ || cancel_) {
@@ -2502,6 +2520,12 @@ void SdMachine::release_tail()
     }
     if (have_vol_)
         record("deep");
+    if (!unclose()) {
+        fprintf(stderr, "funeos: sd check record %s not reopened, no export\n", p_.record.c_str());
+        hooks_.note(SdNote::ExportFailed);
+        begin_mount(Adopt::None, RunTrigger::ExportEnd);
+        return;
+    }
     lun_begin();
 }
 
@@ -2569,6 +2593,11 @@ bool SdMachine::export_card()
     if (state_ == SdState::Releasing && then_ == SdThen::Export && !ui_end_)
         return true;
     if (unmounted_export()) {
+        if (!unclose_all()) {
+            fprintf(stderr, "funeos: sd check record %s not reopened, no export\n", p_.record.c_str());
+            hooks_.note(SdNote::ExportFailed);
+            return false;
+        }
         hold(HoldKind::Gone);
         then_ = SdThen::Export;
         ui_end_ = cancel_ = false;
@@ -2755,7 +2784,9 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
         if ((mount_opts(m.opts).flags & MS_RDONLY) && !ro_by_check_ && !hw_ro() && !exfat_ro(m))
             record("deep");
         std::string line = record_line();
-        bool vol = !line.empty() && !n.empty();
+        bool own = (mount_opts(m.opts).flags & MS_RDONLY) || rw_marked();
+        bool vol = !loose_ && !line.empty() && own && dev_match(disk_, n) == DevMatch::Same;
+        ::unlink(p_.card_rw.c_str());
         auto j = std::make_shared<SdJob>();
         j->name = "umount";
         j->run = [mnt, part, vol](SysOps& ops, SdJob& r) {
@@ -3226,7 +3257,7 @@ void SdMachine::turned_ro(const MountLine& m)
 {
     mode_ro();
     fprintf(stderr, "funeos: sd %s mounted read only\n", m.src.c_str());
-    hooks_.card_writable(false);
+    writable(false);
     bool driver = !ro_by_check_ && !hw_ro();
     if (driver) {
         hooks_.raw_ok(false);
@@ -4417,6 +4448,13 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
         mode_ro();
         return;
     }
+    if (!unclose()) {
+        fprintf(stderr, "funeos: sd check record %s not reopened, card read only\n", p_.record.c_str());
+        ro_noted_ = false;
+        if (after)
+            after(false);
+        return;
+    }
     MountOpts o = mount_opts(m.opts);
     std::string mnt = p_.mnt, data = o.data;
     unsigned long flags = o.flags & ~(unsigned long)MS_RDONLY;
@@ -4430,7 +4468,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
                ro_by_check_ = ro_noted_ = false;
                log_event("funeos: sd remounted rw\n");
                rw_mark();
-               hooks_.card_writable(true);
+               writable(true);
                hooks_.raw_ok(true);
            }
            if (after)
@@ -4440,6 +4478,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
 
 void SdMachine::menu_over()
 {
+    loose_ = false;
     ::unlink(p_.menu.c_str());
 }
 
@@ -4449,25 +4488,66 @@ void SdMachine::mode_ro()
     append(AppendKind::Restart);
 }
 
-void SdMachine::opened(bool adopted)
+void SdMachine::writable(bool on)
 {
-    if (have_vol_ && !fat_record(record_line()).closed.empty())
-        rec(vol_, [](FatRecord& r) { r.closed.clear(); });
-    rw_mark(adopted);
+    on = on && !loose_;
+    if (!on)
+        ::unlink(p_.card_rw.c_str());
+    hooks_.card_writable(on);
 }
 
-void SdMachine::rw_mark(bool adopted)
+bool SdMachine::unclose()
+{
+    closed_was_ = fat_record(record_line()).closed;
+    if (!have_vol_)
+        return unclose_all();
+    if (closed_was_.empty())
+        return true;
+    rec(vol_, [](FatRecord& r) { r.closed.clear(); });
+    return fat_record(record_line()).closed.empty();
+}
+
+bool SdMachine::unclose_all() const
+{
+    std::string text = read_small(p_.record);
+    if (text.find(" closed ") == std::string::npos)
+        return true;
+    text = fat_reopen(text);
+    return write_atomic(p_.record, text.data(), text.size(), "", board::kDataMode);
+}
+
+void SdMachine::opened()
+{
+    if (!unclose())
+        fprintf(stderr, "funeos: sd check record %s not reopened\n", p_.record.c_str());
+    if (!have_vol_ || (!loose_ && rw_marked()))
+        return;
+    ::unlink(p_.card_rw.c_str());
+    record("deep");
+}
+
+std::string SdMachine::rw_line() const
 {
     unsigned a = 0, b = 0;
-    if (board::kUpdateKind != board::UpdateKind::A105Ab || !have_vol_ || !mount_dev(&a, &b))
+    std::string cid = trim(read_small(p_.block + "/" + disk_ + "/device/cid"));
+    if (!have_vol_ || cid.empty() || !mount_dev(&a, &b))
+        return "";
+    return std::to_string(a) + ":" + std::to_string(b) + " " + fat_vol(vol_.serial, vol_.total) + " " + cid + "\n";
+}
+
+bool SdMachine::rw_marked() const
+{
+    std::string line = rw_line();
+    return !line.empty() && read_small(p_.card_rw) == line;
+}
+
+void SdMachine::rw_mark()
+{
+    std::string line = loose_ ? "" : rw_line();
+    if (!line.empty() && write_atomic(p_.card_rw, line.data(), line.size()))
         return;
-    std::string text = std::to_string(a) + ":" + std::to_string(b) + " " + fat_vol(vol_.serial, vol_.total) + "\n";
-    if (adopted) {
-        if (read_small(p_.card_rw) != text)
-            record("deep");
-        return;
-    }
-    if (!write_atomic(p_.card_rw, text.data(), text.size()))
+    ::unlink(p_.card_rw.c_str());
+    if (!loose_ && have_vol_)
         fprintf(stderr, "funeos: sd %s not written\n", p_.card_rw.c_str());
 }
 

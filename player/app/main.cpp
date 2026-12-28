@@ -5247,6 +5247,15 @@ int run_recovery(Fonts& fonts)
     int64_t fed = 0;
     UpdEnv e = recovery_env(run);
     bool page_lost = false;
+    struct Leave {
+        const UpdEnv& env;
+        std::string at;
+        ~Leave()
+        {
+            if (!upd_card_android(env, at))
+                printf("funeos: recovery card check records not reopened, android may start next\n");
+        }
+    } leave{e, run + "/mnt-data"};
     RecoveryPages pages(fonts, e, run, recovery_hooks(e, run, dog, fed).feed, [] { return now_ns() / 1000000; });
     UpdEnd end = recovery_update(fonts, e, run, dog, fed, why, page_lost);
     switch (end) {

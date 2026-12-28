@@ -623,6 +623,17 @@ bool stock_bootable(const uint8_t* raw, int slot)
     return s.priority > 0 && (s.tries > 0 || s.successful == 1) && !(s.successful == 1 && s.tries > 0);
 }
 
+bool ab_stock_next(const AbConfig& cfg, const uint8_t* raw)
+{
+    int fs = funeos_slot(cfg);
+    if (fs < 0 || ab_check(raw) != AbError::Ok)
+        return true;
+    auto starts = [](const AbSlot& s) { return s.priority > 0 && (s.tries > 0 || s.successful); };
+    AbSlot own = ab_slot(raw, fs), other = ab_slot(raw, 1 - fs);
+    bool first = other.priority > own.priority || (other.priority == own.priority && fs == 1);
+    return !starts(own) || (starts(other) && first);
+}
+
 int slot_of(const std::string& cmdline)
 {
     const std::string key = "androidboot.slot_suffix=";

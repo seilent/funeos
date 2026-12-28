@@ -316,7 +316,12 @@ lock() {
 
 writable() {
     lock || return
-    card_rw "$c" && return 0
+    if card_rw "$c"; then
+        bounded_lib
+        card_unstamp "$d" "$(players)" "$c" && return 0
+        unlock
+        return 1
+    fi
     unlock
     say "card $c not mounted rw"
     return 1
@@ -979,7 +984,7 @@ cmd_restore() {
     while [ -n "$(players)" ] && grep -q '"status" *: *"playing"' "$d/state.json" 2> /dev/null; do
         sleep 2
     done
-    lock || { once "card writer lock busy"; return 1; }
+    writable || { once "card not opened for a write"; return 1; }
     rec_read "$c/$kb.upt.k" "$kb" 5 && [ "$kline" = "$mark" ] || { once "the record changed while the lock was held"; return 1; }
     x=$(md5of "$c/$ktwin")
     [ "$x" = "$kmd5" ] || { once "$ktwin md5 ${x:-missing}, the record has $kmd5"; return 1; }
@@ -1001,7 +1006,7 @@ pick_clean() {
     local f n p
     f=$(picked "$kb")
     [ -f "$f" ] && [ ! -L "$f" ] || return 0
-    lock || return 0
+    writable || return 0
     read -r n p 2> /dev/null < "$f"
     if twin_ok "$kb" "$n" && [ "$(lower "$n")" != "$(lower "$ktwin")" ] &&
         [ -f "$c/$n" ] && [ ! -L "$c/$n" ]; then

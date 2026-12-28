@@ -4023,6 +4023,18 @@ std::string fat_put(const std::string& record, const FatVolume& v, const std::st
     return out;
 }
 
+std::string fat_reopen(const std::string& record)
+{
+    std::string out;
+    for (size_t at = 0; at < record.size();) {
+        size_t end = std::min(record.find('\n', at), record.size());
+        std::string line = record.substr(at, end - at);
+        out += line.substr(0, line.find(" closed ")) + "\n";
+        at = end + 1;
+    }
+    return out;
+}
+
 int fat_probe(const FatVolume& v, const std::string& record, const std::string& pend)
 {
     if (fat_pend_has(pend, v))

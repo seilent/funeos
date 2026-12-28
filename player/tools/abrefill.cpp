@@ -23,8 +23,8 @@ volatile sig_atomic_t g_stop = 0;
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
-                    "install-exit]\n"
+    fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|next|reset|unbootable|recovery|bootloader|clear|result|"
+                    "early|entry|install-exit]\n"
                     "       funeos-abrefill [--misc DEV] arm [--player-off] [--older] [--version V] "
                     "update|reflash FILE\n"
                     "       funeos-abrefill [--misc DEV] crash [package] [adb]\n"
@@ -352,7 +352,7 @@ int main(int argc, char** argv)
     bool adb = op == "crash" && i + pkg + 1 == argc && strcmp(argv[i + pkg], "adb") == 0;
     if (op == "arm" ? !update || i + 2 != argc : i + pkg + adb != argc)
         return usage();
-    if (op != "refill" && op != "show" && op != "reset" && op != "unbootable" && op != "recovery" &&
+    if (op != "refill" && op != "show" && op != "next" && op != "reset" && op != "unbootable" && op != "recovery" &&
         op != "bootloader" && op != "clear" && op != "result" &&
         !(update && (op == "arm" || op == "early" || op == "entry" || op == "install-exit" || op == "crash")))
         return usage();
@@ -424,6 +424,15 @@ int main(int argc, char** argv)
                 fprintf(stderr, "funeos-abrefill: %s/funeos.update not written\n", dir.c_str());
             return fd::upd_early_rc(e);
         }
+    }
+    if (op == "next") {
+        uint8_t raw[fd::kAbSize];
+        fd::AbError e = fd::ab_read(misc, raw);
+        if (e != fd::AbError::Ok)
+            return fail("a/b data", e);
+        bool stock = !have_cfg || fd::ab_stock_next(cfg, raw);
+        printf("next %s\n", stock ? "stock" : "funeos");
+        return stock ? 3 : 0;
     }
     if (op == "show" || op == "result") {
         uint8_t sector[fd::kMiscSector];

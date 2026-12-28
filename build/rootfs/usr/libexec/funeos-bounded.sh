@@ -41,6 +41,46 @@ layout_line() {
     return 1
 }
 
+card_unstamp() {
+    local f=$1/fatcheck.vol w=$1/fatcheck.vol.$$.tmp x m y s= k=
+    [ -z "$2" ] && [ -f "$f" ] && grep -q ' closed ' "$f" || return 0
+    while read -r x m y; do
+        [ "$m" != "$3" ] || s=$x
+    done < "$r/proc/mounts"
+    [ -z "$s" ] || k=$("$r/usr/bin/funeos-fatck" --key "$r$s" 2> /dev/null)
+    k=${k%% *}
+    case $k in
+        *[!0-9a-f:]* | *:*:* | :* | *:) k=^ ;;
+        *:*) k="^${k%:*} ${k#*:} " ;;
+        *) k=^ ;;
+    esac
+    grep -q "$k.* closed " "$f" || return 0
+    (umask 077 && sed "/$k/s/ closed [^ ]*\$//" "$f" > "$w") && mv -f "$w" "$f" && sync && return 0
+    rm -f "$w"
+    say "fatcheck.vol lines not reopened, nothing written to the card"
+    return 1
+}
+
+card_mark() {
+    local dev=$1 at=$2 was=$3 x m o y n= num= cid= ckey= cscale= rw=
+    while read -r x m y o y; do
+        [ "$m" != "$at" ] || rw=,$o,
+    done < "$r/proc/mounts"
+    case $rw in *,rw,*) ;; *) return 0 ;; esac
+    while read -r x y o x m y; do
+        [ "$m" != "$at" ] || num=$o
+    done < "$r/proc/self/mountinfo"
+    card_volkey "$dev" "$4"
+    x=${dev##*/}
+    read -r n 2> /dev/null < "$r/sys/class/block/$x/dev"
+    read -r cid 2> /dev/null < "$r/sys/block/${x%p[0-9]*}/device/cid"
+    if [ -z "$ckey" ] || [ -z "$cid" ] || [ "$cid" != "$was" ] || [ -z "$num" ] || [ "$n" != "$num" ]; then
+        say "card $x mounted with no record of its volume"
+        return 0
+    fi
+    echo "$num $ckey $cid" > "$t/funeos.cardrw" || say "funeos.cardrw not written"
+}
+
 card_volkey() {
     local v=$t/funeos-rescue.vol x rc=0
     rm -f "$v"

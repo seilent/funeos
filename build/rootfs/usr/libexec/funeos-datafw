@@ -700,6 +700,7 @@ cmd_backup() {
     table_ok || return 1
     real "$d" || { say "no data dir"; return 1; }
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
+    card_unstamp "$d" "$(funeos_players "$r" "$d" "$pr" "$board")" "${out%/*}" || return 1
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
     unpart "$out"
     w=$dt/funeos.gone.$$.b
@@ -1041,6 +1042,7 @@ cmd_logs() {
     done < "$pr/mounts"
     case ,$z, in *,rw,*) ;; *) say "card ${out%/*} not mounted rw"; return 1 ;; esac
     real "${out%/*}" || { say "${out%/*} is not a directory"; return 1; }
+    card_unstamp "$d" "$(funeos_players "$r" "$d" "$pr" "$board")" "${out%/*}" || return 1
     real "$out" || mkdir "$out" || { say "$out not made"; return 1; }
     unpart "$out"
     free=$(freekb "$out")

@@ -2710,6 +2710,29 @@ std::string upd_card_probe(const UpdEnv& env, const std::string& data, std::stri
     return why;
 }
 
+bool upd_card_android(const UpdEnv& env, const std::string& at)
+{
+    AbConfig cfg;
+    uint8_t ab[kAbSize];
+    if (ab_config(env.ab_conf, env.cmdline, cfg) && !env.misc.empty() &&
+        ab_read(env.misc, ab, env.io) == AbError::Ok && !ab_stock_next(cfg, ab))
+        return true;
+    const std::string file = at + "/funeos/fatcheck.vol", mark = " closed ";
+    if (!upd_mount_data(env, at, {}))
+        return false;
+    bool closed = read_text(file).find(mark) != std::string::npos;
+    if (umount(at.c_str()) != 0)
+        return false;
+    if (!closed)
+        return true;
+    if (upd_mount_data_rw(env, at, {}) != UpdData::Ok)
+        return false;
+    std::string text = fat_reopen(read_text(file));
+    bool ok = write_atomic(file, text.data(), text.size(), "", board::kDataMode);
+    sync();
+    return umount(at.c_str()) == 0 && ok;
+}
+
 std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::string& key)
 {
     key.clear();

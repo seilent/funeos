@@ -282,6 +282,7 @@ public:
     bool pl_allow(const std::string& line);
     bool pl_allow_drop(const std::string& line) const { return fd::pl_allow_drop(data_, line); }
     bool card_rw() const { return kwritable_; }
+    bool card_unchecked() const { return sd_.state() == SdState::Mounted && sd_.loose(); }
     bool pl_left(sig::LeftLine& l) const;
     std::string pl_back_dir() const;
     bool pl_locked() const { return exists(run_ + "/plslot.lock"); }

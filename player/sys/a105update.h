@@ -152,6 +152,7 @@ std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const st
 bool upd_umount_card(const std::string& at, const std::string& data, CardProof& proof);
 bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro);
 std::string upd_card_probe(const UpdEnv& env, const std::string& data, std::string& key);
+bool upd_card_android(const UpdEnv& env, const std::string& at);
 std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::string& key);
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older = false,
                                  std::string* version = nullptr);

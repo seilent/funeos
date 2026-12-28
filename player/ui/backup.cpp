@@ -216,7 +216,7 @@ void App::copy_logs(int64_t now)
     if (!area && !card_writable(now))
         return;
     if (!sys_->logs_copy())
-        toast_.show(now, "logs not copied", "try again in a minute");
+        toast_.show(now, "logs not copied", sys_->card_unchecked() ? "card not checked" : "try again in a minute");
 }
 
 void App::logs_done(const LogsDone& d, int64_t now)

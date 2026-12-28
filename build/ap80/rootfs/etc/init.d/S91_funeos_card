@@ -3,6 +3,7 @@
 r=${FUNEOS_ROOT:-}
 p=$r/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present
 q=$r/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present
+t=$r/tmp/funeos
 sd=$r/mnt/sd_0
 lay=$r/tmp/funeos/funeos-card.lay
 
@@ -40,6 +41,12 @@ probe() {
     [ "$brc" = 5 ] || { say "$1 not probed, funeos-fatck --probe exit $brc, not mounted, left to funeos"; return 1; }
     say "$1 needs a check, not mounted, left to funeos"
     return 1
+}
+
+volkey() {
+    shift
+    bound "funeos-fatck --key" "$@" || return 125
+    return $brc
 }
 
 fmtpend() {
@@ -106,7 +113,7 @@ node_wait() {
 }
 
 early() {
-    local x= i=0 dev
+    local x= i=0 dev= cid=
     read -r x 2> /dev/null < "$q"
     if [ "$x" = Y ]; then
         while [ ! -e "$r/dev/mmcblk0" ] && [ $i -lt 10 ]; do
@@ -115,6 +122,7 @@ early() {
         done
     fi
     if [ -e "$r/dev/mmcblk0" ]; then
+        read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
         layout || return 0
         node_wait
         dev=$r/dev/$lnode
@@ -129,10 +137,11 @@ early() {
     rmdir "$sd"
     sync
     "$r/usr/bin/early_mount"
+    [ -z "$lty" ] || [ ! -e "$dev" ] || card_mark "$dev" "$sd" "$cid" volkey
 }
 
 card() {
-    local x= o= f dev v
+    local x= o= f dev v cid=
     read -r x 2> /dev/null < "$p"
     [ "$x" = Y ] || { early; return 0; }
     if [ ! -e "$r/dev/mmcblk0" ]; then
@@ -143,6 +152,7 @@ card() {
         fi
         return 0
     fi
+    read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
     layout || return 0
     if [ "$lnode" = - ]; then
         say "card mmcblk0 has no fat or exfat volume, nothing mounted"
@@ -160,7 +170,8 @@ card() {
     [ -n "$o" ] || { say "no $f, $dev not mounted"; return 0; }
     { probe "$dev" && fmtpend "$dev"; } || return 0
     mkdir -p "$sd"
-    v=$(mount -t "$lty" -o "$o" "$dev" "$sd" 2>&1) || say "$dev not mounted at $sd, $lty: $v"
+    v=$(mount -t "$lty" -o "$o" "$dev" "$sd" 2>&1) || { say "$dev not mounted at $sd, $lty: $v"; return 0; }
+    card_mark "$dev" "$sd" "$cid" volkey
 }
 
 case "$1" in

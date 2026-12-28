@@ -179,6 +179,7 @@ public:
         return false;
     }
     virtual bool logs_copy() { return false; }
+    virtual bool card_unchecked() const { return false; }
     virtual bool logs_copying() const { return false; }
     virtual bool logs_web() const { return false; }
     virtual bool logs_area() const { return false; }
@@ -315,6 +316,7 @@ public:
     bool pl_allow(const std::string& line) override { return s_.pl_allow(line); }
     bool pl_allow_drop(const std::string& line) override { return s_.pl_allow_drop(line); }
     bool card_rw() const override { return s_.card_rw(); }
+    bool card_unchecked() const override { return s_.card_unchecked(); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }

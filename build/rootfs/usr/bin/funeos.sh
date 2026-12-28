@@ -167,6 +167,9 @@ rcrash=0
 rbusy=
 cown=
 cmark=
+csrc=
+cvol=
+cnum=
 rtook=0
 rran=0
 safe1=0
@@ -1437,6 +1440,7 @@ chargewait() {
         exit 0
     fi
     bounded "$r/usr/bin/funeos-abrefill" install-exit || m=$?
+    card_android
     rm -rf "$lock"
     if [ $m = 3 ]; then
         say "charge wait: no mark, the android slot is not bootable, power off"
@@ -1703,6 +1707,7 @@ recovery() {
     local a b c rc=0 why= rk= lty lnode lrec rw= same=$usame
     usame=
     if [ $fam = mt8590 ]; then
+        card_close 30 poweroff
         rm -rf "$lock"
         dead_mark poweroff recovery
         mt_off "no recovery menu"
@@ -1926,6 +1931,7 @@ mt_back() {
             fi
             say "$1, held $h s, power off"
             dead_mark poweroff hold
+            card_close 30 poweroff
             mt_off "$2"
             quit "$1, power off failed"
         fi
@@ -2172,6 +2178,7 @@ card_unrw() {
     [ $fam = ap80 ] || return 0
     case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
     mtp_strays
+    rm -f "$t/funeos.cardrw"
     bounded "$r/usr/bin/funeos-syncfs" "$asd" && bounded "$r/bin/umount" "$asd" && return 0
     cpend="card $asd not unmounted from rw"
     say "$cpend"
@@ -2277,28 +2284,6 @@ a105_msg() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$@"
 }
 
-card_closed() {
-    local a b n m x node= dev= was= vol=
-    read -r was vol 2> /dev/null < "$t/funeos.cardrw" && [ -n "$vol" ] || return 0
-    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
-    bounded_for 10 "$r/usr/bin/funeos-syncfs" "$asd" && [ $hung = 0 ] || return 0
-    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
-    while read -r a b n x m x; do
-        [ "$m" = "$asd" ] && dev=$n
-    done < "$r/proc/self/mountinfo"
-    while read -r a m x; do
-        [ "$m" = "$asd" ] && node=$a
-    done < "$r/proc/mounts"
-    n=
-    read -r n 2> /dev/null < "$r/sys/class/block/${node##*/}/dev"
-    [ "$dev" = "$was" ] && [ "$n" = "$was" ] || return 0
-    card_close 30 recovery || return 0
-    [ -z "$ckeep" ] && [ -z "$bleft" ] && [ $hung = 0 ] || return 0
-    x=0
-    bounded_for 5 "$r/usr/bin/funeos-fatck" --close "$r$node" --record "$d/fatcheck.vol" --vol "$vol" || x=$?
-    say "card check record closed after the unmount, exit $x"
-}
-
 to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
@@ -2328,7 +2313,7 @@ to_rec() {
     fi
     if [ $rc = 0 ]; then
         say "$1, crash net, recovery"
-        card_closed
+        card_close 30 recovery
         rm -rf "$lock"
         "$r/sbin/reboot"
         exit 0
@@ -2894,7 +2879,7 @@ card_layout() {
 }
 
 card() {
-    local dev m x c rc i ro= lty lnode lrec
+    local dev m x c rc i ro= cid= lty lnode lrec
     local cans=sound ccls crep cwhy ckey cscale
     cdead=
     [ -e "$t/funeos.mkfs" ] && return 0
@@ -2924,6 +2909,7 @@ card() {
     [ -e "$dev" ] || return 0
     x=
     read -r x 2>/dev/null < "$r/sys/block/$c/ro"
+    read -r cid 2> /dev/null < "$r/sys/block/$c/device/cid"
     if [ "$1" != force ] && [ -n "$lty" ] && [ "$x" != 1 ]; then
         rc=0
         bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
@@ -2953,12 +2939,14 @@ card() {
             cdead=protected
         fi
     fi
-    card_mount "$dev" "$lty" ${ro:+ro}
+    card_mount "$dev" "$lty" ${ro:+ro} || return 0
+    [ "$1" = force ] || [ "$x" = 1 ] || card_mark "$dev" "$sd" "$cid" card_try
     return 0
 }
 
 card_mount() {
     local o= f=card.opts
+    rm -f "$t/funeos.cardrw"
     mkdir -p "$sd"
     chmod 755 "$sd"
     if [ -L "$sd" ] || [ ! -d "$sd" ] || [ -n "$(ls -A "$sd" 2>/dev/null)" ]; then
@@ -4033,6 +4021,7 @@ sd_on() {
 
 runmount() {
     sd_on || return 0
+    rm -f "$t/funeos.cardrw"
     bounded "$r/bin/umount" "$sd"
     sd_on || return 0
     say "card still mounted at $sd"
@@ -4095,11 +4084,12 @@ close_out() {
 
 card_rec() {
     local h=$hung l=$bleft e= b=
+    card_android
     case $1 in
         glrestart) e="sysrq b" ;;
         hang)
             e="reboot -n -f"
-            [ ! -e "$t/funeos.poweroff" ] || e="poweroff -n -f"
+            [ ! -e "$t/funeos.poweroff" ] && [ $fam != mt8590 ] || e="poweroff -n -f"
             ;;
         taint) e="reboot -n -f" ;;
         reset) e="the reset write" ;;
@@ -4113,6 +4103,8 @@ card_rec() {
             if [ $fam = x1600 ] || [ $fam = ap80 ]; then
                 e=init
                 [ $2 != 1 ] || e="poweroff -n -f"
+            elif [ $fam = mt8590 ]; then
+                e="poweroff -n -f"
             fi
             ;;
         deadend:*) e="the screen" ;;
@@ -4174,6 +4166,51 @@ card_told() {
     bleft=$l
 }
 
+card_known() {
+    local a b n m x node= dev= was= cid=
+    csrc= cvol= cnum=
+    read -r was cvol cid 2> /dev/null < "$t/funeos.cardrw"
+    rm -f "$t/funeos.cardrw"
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 1 ;; esac
+    while read -r a b n x m x; do
+        [ "$m" != "$asd" ] || dev=$n
+    done < "$r/proc/self/mountinfo"
+    while read -r a m x; do
+        [ "$m" != "$asd" ] || node=$a
+    done < "$r/proc/mounts"
+    n= x=
+    read -r n 2> /dev/null < "$r/sys/class/block/${node##*/}/dev"
+    m=${node##*/}
+    read -r x 2> /dev/null < "$r/sys/block/${m%p[0-9]*}/device/cid"
+    if [ -z "$cid" ] || [ "$dev" != "$was" ] || [ "$n" != "$was" ] || [ "$x" != "$cid" ]; then
+        say "card check record left open, this mount has no record of its own"
+        return 1
+    fi
+    csrc=$r$node cnum=$was
+}
+
+card_stamp() {
+    local rc=0 n=
+    [ -n "$1" ] || return 0
+    read -r n 2> /dev/null < "$r/sys/class/block/${1##*/}/dev"
+    if [ "$n" != "$cnum" ]; then
+        say "card check record left open, the card was taken out before the unmount"
+        return 0
+    fi
+    bounded_for 5 "$r/usr/bin/funeos-fatck" --close "$1" --record "$d/fatcheck.vol" --vol "$cvol" || rc=$?
+    say "card check record after the unmount: funeos-fatck --close exit $rc"
+}
+
+card_android() {
+    [ $fam = a105 ] && grep -q ' closed ' "$d/fatcheck.vol" 2> /dev/null || return 0
+    bounded_for 5 "$r/usr/bin/funeos-abrefill" next && return 0
+    if vol_reopen 's/ closed [^ ]*$//'; then
+        say "android starts next, card check records left open"
+    else
+        say "android starts next, fatcheck.vol lines not reopened"
+    fi
+}
+
 card_said() {
     local h=
     case $2 in
@@ -4197,12 +4234,11 @@ card_said() {
 }
 
 card_close() {
-    local w=$1 k=$2 s=$(($1 + 20)) v o= rc x=ro y
-    [ $fam != mt8590 ] || return 0
+    local w=$1 k=$2 s=$(($1 + 20)) v o= rc x=ro y src=
     clist=$cpend ckeep=${cpend:+1} cpend=
     set --
     o=$(mnt_opts "$asd") && set -- "$asd"
-    case $o in *,rw,*) x=rw ;; esac
+    case $o in *,rw,*) x=rw ;; *) rm -f "$t/funeos.cardrw" ;; esac
     [ -z "$gate_own" ] || ! mnt_opts "$gate_v" > /dev/null || set -- "$@" "$gate_v"
     [ $# -gt 0 ] || { card_rec "$k" 0; return 0; }
     if [ $hung != 0 ]; then
@@ -4219,6 +4255,16 @@ card_close() {
     [ $fam = ap80 ] || svc_strays
     rm -f "$t/funeos.cardheld"
     if [ $fam = x1600 ]; then
+        if [ -e "$t/funeos.cardrw" ]; then
+            bounded_for 10 "$r/usr/bin/funeos-syncfs" "$asd" || rm -f "$t/funeos.cardrw"
+            if [ -n "$bleft" ]; then
+                close_out "card $asd closed: left running after 10 s" $x
+                cleft=1
+                card_rec "$k" 1
+                return 1
+            fi
+            ! card_known || src=$csrc
+        fi
         rc=0
         bounded_for $s sh "$r/usr/libexec/funeos-cardfw" -w "$w" close || rc=$?
         if [ -n "$bleft" ]; then
@@ -4238,7 +4284,10 @@ card_close() {
                 fi
                 close_out "card $asd closed: synced, writer lock held, not unmounted" $x
                 ;;
-            *) card_said "$asd" $rc "$o" $x ;;
+            *)
+                card_said "$asd" $rc "$o" $x
+                [ $rc != 0 ] || card_stamp "$src"
+                ;;
         esac
         card_rec "$k" 0
         return 0
@@ -4246,13 +4295,14 @@ card_close() {
     for v in "$@"; do
         y=ro
         [ "$v" != "$asd" ] || y=$x
-        bounded_for 10 "$r/usr/bin/funeos-syncfs" "$v"
+        bounded_for 10 "$r/usr/bin/funeos-syncfs" "$v" || [ "$v" != "$asd" ] || rm -f "$t/funeos.cardrw"
         if [ -n "$bleft" ]; then
             close_out "card $v closed: left running after 10 s" $y
             cleft=1
             card_rec "$k" 1
             return 1
         fi
+        [ "$v" != "$asd" ] || [ ! -e "$t/funeos.cardrw" ] || ! card_known || src=$csrc
         rc=0
         bounded_for 10 card_shut "$v" || rc=$?
         if [ -n "$bleft" ]; then
@@ -4262,6 +4312,7 @@ card_close() {
             return 1
         fi
         card_said "$v" $rc "$o" $y
+        [ $rc != 0 ] || [ "$v" != "$asd" ] || card_stamp "$src"
     done
     card_rec "$k" 0
     return 0
@@ -4313,7 +4364,7 @@ card_loose() {
 }
 
 rcard() {
-    local dev i=0 x f p rc ro= h loose= lty lnode lrec
+    local dev i=0 x f p rc ro= h loose= cid= lty lnode lrec
     local cans ccls crep cwhy ckey cscale
     lun_clear
     if lun_set; then
@@ -4416,6 +4467,7 @@ rcard() {
     fi
     x=
     read -r x 2> /dev/null < "$r/sys/block/mmcblk0/ro"
+    read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
     if [ -n "$lty" ] && [ "$x" != 1 ]; then
         card_sound "$dev" "$d" card_try card_wait "$t/funeos-rescue.checked"
         case $cans in
@@ -4452,6 +4504,7 @@ rcard() {
     elif [ -n "$ro" ]; then
         rrec ro "$ro"
     else
+        [ -n "$loose" ] || card_mark "$dev" "$sd" "$cid" card_try
         rrec rw $loose
     fi
 }
@@ -4612,6 +4665,11 @@ rexport() {
     mtp_stop
     if [ -e "$lock/restart" ] || [ -e "$t/funeos.restart" ]; then
         say "rescue usb storage not set, restart asked during the mtp stop"
+        return 1
+    fi
+    if grep -q ' closed ' "$d/fatcheck.vol" 2> /dev/null && ! vol_reopen 's/ closed [^ ]*$//'; then
+        say "rescue usb storage not set, fatcheck.vol lines not reopened"
+        rbusy="changes not saved"
         return 1
     fi
     writer_bump
@@ -5114,6 +5172,7 @@ launch() {
         bounded "$r/usr/bin/funeos-abrefill" early || rc=$?
         if [ $rc = 10 ]; then
             say "update pending, reboot to recovery"
+            card_android
             rm -rf "$lock"
             "$r/sbin/reboot"
             exit 0
@@ -5508,6 +5567,7 @@ launch() {
         if [ -e "$t/funeos.recovery" ] && [ $fam = mt8590 ]; then
             put_n 0
             say "exit $status, update armed, power off"
+            card_close 30 poweroff
             fix_card off
             rm -rf "$lock"
             dead_mark poweroff update
@@ -5529,6 +5589,7 @@ launch() {
         if [ -e "$t/funeos.poweroff" ] && [ $fam = mt8590 ]; then
             put_n 0
             say "exit $status, poweroff"
+            card_close 30 poweroff
             fix_card off
             rm -rf "$lock"
             dead_mark poweroff menu
@@ -5557,7 +5618,7 @@ launch() {
             put_n 0
             say "exit $status, reboot"
             [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
-            card_closed
+            card_close 30 recovery
             fix_card cut
             rm -rf "$lock"
             "$r/sbin/reboot"

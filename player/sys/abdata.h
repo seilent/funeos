@@ -125,6 +125,7 @@ bool rec_magic(const uint8_t* sector);
 const char* rec_stage_name(RecStage s);
 int funeos_slot(const AbConfig& cfg);
 bool stock_bootable(const uint8_t* raw, int slot);
+bool ab_stock_next(const AbConfig& cfg, const uint8_t* raw);
 std::string read_text(const std::string& path);
 int slot_of(const std::string& cmdline);
 bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& out);

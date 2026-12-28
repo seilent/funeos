@@ -118,7 +118,8 @@ void BtLink::hold_output(int64_t now, const char* why)
     src_path_.clear();
     route_wait_ = -1;
     drop_kept();
-    reattach_until_ = now + kBtReattachMs;
+    hold_at_ = now;
+    reattach_until_ = now + (m_.switching && !m_.role_switch ? kBtSwitchHoldMs : kBtReattachMs);
     held_ = true;
     if (engine_)
         engine_->hold_output(true, fa::Hold::Link);
@@ -385,6 +386,8 @@ void BtLink::on_model(const BtModel& m, int64_t now)
         bt_n_ = -1;
     }
     m_ = m;
+    if (reattach_until_ >= 0 && m_.switching && !m_.role_switch)
+        reattach_until_ = std::max(reattach_until_, hold_at_ + kBtSwitchHoldMs);
     std::set<std::string> conn;
     for (auto& d : m_.devices)
         if (d.connected)

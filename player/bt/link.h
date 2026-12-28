@@ -18,6 +18,7 @@ class Input;
 class Player;
 
 constexpr int64_t kBtReattachMs = 2000;
+constexpr int64_t kBtSwitchHoldMs = 8000;
 constexpr int64_t kBtStallSayMs = 30000;
 constexpr uint32_t kBtDelayStep = 50;
 constexpr fa::LivePRow kReceiverRows[] = {{5805, 75}, {11610, 90}};
@@ -133,6 +134,7 @@ private:
     int64_t own_at_ = -1;
     bool own_first_ = false, own_was_ = false, own_kept_ = false;
     fa::PipeTarget kept_;
+    int64_t hold_at_ = -1;
     int64_t reattach_until_ = -1, abs_hold_until_ = -1, paused_at_ = -1, retry_at_ = -1, route_wait_ = -1, gap_at_ = -1;
     int64_t jack_park_ = -1;
     uint32_t jack_word_ = 0;

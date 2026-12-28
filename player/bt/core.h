@@ -48,6 +48,10 @@ constexpr int64_t kBtStallGapMs = 10000;
 constexpr int64_t kBtAudioWaitMs = 10000;
 constexpr int64_t kBtHeadsetAudioMs = 2000;
 constexpr int64_t kBtBusyMs = 2000;
+constexpr int64_t kBtAgainMs = 1500;
+constexpr int64_t kBtAgainGoneMs = 300;
+constexpr int64_t kBtAgainEndMs = 6000;
+constexpr int kBtAgainAsks = 2;
 constexpr int64_t kBtWantGapMs = 60000;
 constexpr int64_t kBtFastMs = 120000;
 constexpr int64_t kBtRxSuspendMs = 500;
@@ -293,6 +297,10 @@ public:
     }
     bool paired_headset() const;
     bool candidate(const BtDevice& d) const;
+    bool role_peer(const BtDevice& d) const;
+    std::string headset_on() const;
+    std::string next_headset();
+    void ask_again(int64_t now);
     std::vector<std::string> allow_list() const;
 
     const BtModel& model() const { return m_; }
@@ -324,12 +332,17 @@ private:
         int phase = 0;
         BtRole role = BtRole::Receiver;
         std::string target;
-        bool boot = false, reconnect = false, bals = false;
+        bool boot = false, reconnect = false, bals = false, again = false;
         BtWindow window = BtWindow::None;
         std::string pair;
         int64_t deadline = 0, settle_at = 0;
         uint32_t get = 0;
         std::vector<const char*> want;
+    };
+    struct Again {
+        std::string path;
+        int left = 0;
+        int64_t at = -1, end = -1;
     };
     struct Policy {
         int phase = 0;
@@ -651,11 +664,12 @@ private:
     bool suspended_ = false, ldac_sink_ = false, report_ready_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1, companion_gone_at_ = -1;
     Run run_;
+    Again again_;
     int unknown_acl_ = 0;
     int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
     bool entry_ = false, page_ = false, rx_a2dp_ = false, cut_due_ = false;
     bool fast_ = false, fast_ok_ = true;
-    std::string allowed_headset_, search_resume_, phone_held_, redo_target_, relink_;
+    std::string allowed_headset_, search_resume_, phone_held_, redo_target_, relink_, next_headset_;
     std::function<int64_t(int64_t)> jitter_;
     std::map<uint32_t, std::string> connects_, disconnects_, polls_, pairs_;
     std::map<uint32_t, std::pair<std::string, uint32_t>> opens_;

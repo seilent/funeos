@@ -187,6 +187,57 @@ bool BtCore::candidate(const BtDevice& d) const
 
 bool BtCore::phone(const BtDevice& d) const { return bt_source(d); }
 
+bool BtCore::role_peer(const BtDevice& d) const
+{
+    if (none_role() || removing_.count(d.path))
+        return false;
+    if (m_.role == BtRole::Receiver)
+        return d.path == m_.last_phone;
+    return d.path == allowed_headset_ || audio_up(d.path);
+}
+
+std::string BtCore::headset_on() const
+{
+    if (m_.role == BtRole::Headphones)
+        for (const BtDevice& d : m_.devices)
+            if (d.connected && role_peer(d))
+                return d.path;
+    return "";
+}
+
+std::string BtCore::next_headset()
+{
+    std::string h = headset_on();
+    if (h.empty() && m_.role == BtRole::Headphones)
+        h = next_headset_.empty() ? again_.path : next_headset_;
+    next_headset_.clear();
+    return h;
+}
+
+void BtCore::ask_again(int64_t now)
+{
+    const std::string path = again_.path;
+    const BtDevice* d = dev(path);
+    if (hosted_ || now >= again_.end || !d || !d->paired || removing_.count(path) || m_.role != BtRole::Headphones ||
+        !m_.output_bt || none_role() || gated() || suspending() || exiting_ || path != allowed_headset_ ||
+        m_.window == BtWindow::Source || audio_up(path)) {
+        again_ = Again();
+        return;
+    }
+    if (connect_pending(path) || (run_.active && run_.target == path && run_.at >= 0)) {
+        again_.at = now + kBtAgainGoneMs;
+        return;
+    }
+    log_event("funeos: bluetooth %s has no audio after the restart at %lld ms, connecting again\n",
+              bt_masked(d->address.empty() ? path.c_str() : d->address.c_str()).c_str(), (long long)now);
+    if (m_.connect_failed == path)
+        m_.connect_failed.clear();
+    if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Connect"))
+        connects_[id] = path;
+    set_connecting();
+    again_.at = --again_.left > 0 ? now + kBtAgainMs : again_.end;
+}
+
 std::vector<std::string> BtCore::allow_list() const
 {
     std::vector<std::string> l;
@@ -662,8 +713,10 @@ void BtCore::go_none(int64_t now)
     daemon_pct_ = -1;
     none_ = true;
     rx_run_ = false;
-    bals_window_ = false;
+    bals_window_ = bals_restore_ = false;
     ready_ = true;
+    next_headset_.clear();
+    again_ = Again();
     m_.up = true;
     m_.switching = m_.role_switch = false;
     fails_ = 0;
@@ -714,13 +767,17 @@ std::vector<std::string> BtCore::window_args() const
 
 void BtCore::companion_open(int64_t now)
 {
+    if (bals_restore_) {
+        bals_restore_ = false;
+        bals_window_ = true;
+    }
     if (has_all(m_.uuids, run_uuids(m_.role, true)) || bals_window_) {
         open_companion(now);
         return;
     }
     log_event("funeos: bluetooth companion window, sink record first\n");
     m_.pending = BtWindow::Companion;
-    begin_switch(m_.role, "", false, now, true);
+    begin_switch(m_.role, next_headset(), false, now, true);
 }
 
 void BtCore::open_companion(int64_t now)
@@ -779,7 +836,7 @@ void BtCore::close_companion(const std::string& keep, bool live)
     adapter_set("Discoverable", false);
     pairable_sync();
     for (auto& d : m_.devices)
-        if (d.connected && !candidate(d) && d.path != keep && d.path != m_.bonding) {
+        if (d.connected && !candidate(d) && !role_peer(d) && d.path != keep && d.path != m_.bonding) {
             src_unbook(d.path);
             call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
         }
@@ -1871,6 +1928,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     disconnects_.clear();
     cut_.clear();
     relink_.clear();
+    next_headset_.clear();
+    again_ = Again();
     m_.dropping.clear();
     m_.connect_target.clear();
     m_.connect_failed.clear();
@@ -3056,10 +3115,16 @@ bool BtCore::take_ready(int64_t& since)
 
 void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_t now, bool bals)
 {
+    const BtDevice* on = target.empty() ? nullptr : dev(target);
+    bool again = r == BtRole::Headphones && m_.role == r && on && (on->connected || target == again_.path);
+    again_ = Again();
+    if (again)
+        src_mem(*on).sent = 0;
     sw_ = Switch();
     sw_.active = true;
     sw_.role = r;
     sw_.target = target;
+    sw_.again = again;
     sw_.boot = boot;
     const BtDevice* sel = dev(m_.last_phone);
     sw_.reconnect = !boot && r == BtRole::Receiver && m_.role == BtRole::Receiver && m_.live && !m_.link && sel &&
@@ -3125,6 +3190,9 @@ void BtCore::switch_done(int64_t now)
         bals_window_ = comp;
         bals_restore_ = !comp;
     }
+    next_headset_ = s.role == BtRole::Headphones ? s.target : std::string();
+    if (s.again)
+        again_.path = s.target;
     ready();
     stack_ready(now);
     if (comp)
@@ -3139,13 +3207,23 @@ void BtCore::switch_done(int64_t now)
         run_boot(now);
         return;
     }
-    if (!s.target.empty() && s.role == BtRole::Headphones) {
+    if (!ready_ || sw_.active || bals_restore_)
+        return;
+    next_headset_.clear();
+    again_ = Again();
+    BtDevice* d = dev(s.target);
+    if (d && d->paired && !removing_.count(d->path) && !none_role() && s.role == BtRole::Headphones) {
         allowed_headset_ = s.target;
         if (uint32_t id = call(kBluez, s.target, "org.bluez.Device1", "Connect"))
             connects_[id] = s.target;
         set_connecting();
-        BtDevice* d = dev(s.target);
-        if (d && d->connected) {
+        if (s.again) {
+            again_.path = s.target;
+            again_.left = kBtAgainAsks;
+            again_.at = now + kBtAgainMs;
+            again_.end = now + kBtAgainEndMs;
+        }
+        if (d->connected) {
             d->checked = false;
             check_device(*d, now);
         }
@@ -3240,6 +3318,14 @@ void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t
               bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(), reason.c_str());
     if (BtDevice* g = dev(path))
         rx_lost(*g, now);
+    if (sw_.target == path && reason != "org.bluez.Reason.Local")
+        sw_.again = false;
+    if (again_.path == path) {
+        if (reason != "org.bluez.Reason.Local")
+            again_ = Again();
+        else if (again_.left > 0)
+            again_.at = now + kBtAgainGoneMs;
+    }
     if (reason != "org.bluez.Reason.Timeout" && reason != "org.bluez.Reason.Unknown")
         return;
     if (!d || !d->paired || !ready_ || sw_.active || gated())
@@ -3951,6 +4037,9 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
         return;
     m_.connect_failed.clear();
     rx_clear();
+    next_headset_.clear();
+    again_ = Again();
+    close_companion(target);
     for (auto& d : m_.devices)
         if (d.connected && !candidate(d) && d.path != target) {
             src_unbook(d.path);
@@ -3995,6 +4084,7 @@ void BtCore::connect(const std::string& path, int64_t now)
     if (!headset && m_.role == BtRole::Receiver)
         return;
     if (sw_.active && headset && want == sw_.role) {
+        sw_.again = sw_.again && sw_.target == path;
         sw_.target = path;
         sw_.boot = false;
         allowed_headset_ = path;
@@ -4061,6 +4151,10 @@ void BtCore::disconnect(const std::string& path)
         src_unbook(path);
         if (relink_ == path)
             relink_.clear();
+        if (again_.path == path)
+            again_ = Again();
+        if (sw_.target == path)
+            sw_.target.clear();
         if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Disconnect"))
             disconnects_[id] = path;
     }
@@ -4109,6 +4203,10 @@ void BtCore::clear_device(const std::string& path)
     }
     if (allowed_headset_ == path)
         allowed_headset_.clear();
+    if (next_headset_ == path)
+        next_headset_.clear();
+    if (again_.path == path)
+        again_ = Again();
     m_.pin_needed.erase(path);
     m_.dropping.erase(path);
     key_once_.erase(path);
@@ -5912,6 +6010,7 @@ bool BtCore::suspend(int64_t now)
         return false;
     if (blocks_suspend()) {
         run_clear();
+        again_ = Again();
         search_resume_.clear();
         for (auto& d : m_.devices)
             if (d.connected && has(d.uuids, kBtSinkUuid)) {
@@ -6086,8 +6185,10 @@ void BtCore::tick(int64_t now)
         if (none_role() && !none_)
             go_none(now);
         else if (!none_role() && m_.role == BtRole::Headphones)
-            begin_switch(BtRole::Headphones, "", false, now);
+            begin_switch(BtRole::Headphones, next_headset(), false, now);
     }
+    if (again_.at >= 0 && ready_ && !sw_.active && now >= again_.at)
+        ask_again(now);
     if (run_.active && ready_ && !sw_.active) {
         if (run_.audio_by >= 0 && now >= run_.audio_by)
             run_quiet(now);
@@ -6194,6 +6295,8 @@ int64_t BtCore::next_at() const
     min(stall_at());
     if (fast_)
         min(fast_until_);
+    if (ready_ && !sw_.active)
+        min(again_.at);
     if (run_.active && ready_ && !sw_.active) {
         min(run_.audio_by);
         if (!run_.call)

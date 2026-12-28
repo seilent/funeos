@@ -1386,6 +1386,7 @@ private:
     template <class Fn> bool by_clock(int64_t row, Fn&& send, bool half = false);
     void warm_rest(const RestTick& tick, uint16_t wanted);
     void warm_waits(const RestTick& tick);
+    void wait_copies(bool waits);
     bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
     bool warm_said();
     bool own_owed() const;
@@ -1515,6 +1516,7 @@ private:
     std::array<int, 2> late_keys_[2] = {};
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
+    bool wait_copy_ = false;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     bool rows_wait_ = false, row_wait_ = false;
     std::vector<uint16_t> later_;

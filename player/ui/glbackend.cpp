@@ -2304,6 +2304,7 @@ void GlBackend::rest_step(const RestTick& tick)
     edge_quiet_ = !(tick.input || tick.finger || tick.down || tick.press);
     if (!edge_quiet_)
         edge_end("input");
+    wait_copies(tick.page_wait);
     if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
         !run_.in_hold) {
         if (owed < 0)
@@ -2352,6 +2353,7 @@ void GlBackend::rest_step(const RestTick& tick)
             log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);
         rest_gate_ = gate;
         warm_waits(tick);
+        wait_copies(false);
         return;
     }
     rest_at_ = tick.now + kGpuAheadMs;
@@ -2363,6 +2365,39 @@ void GlBackend::rest_step(const RestTick& tick)
     pass_ = nullptr;
     pass_still_ = false;
     drag_pass_ = false;
+    wait_copies(false);
+}
+
+void GlBackend::wait_copies(bool waits)
+{
+    if constexpr (kCopyClasses > 0 && kStyleClasses > 0) {
+        wait_copy_ = wait_copy_ || waits;
+        if (!wait_copy_ || !edge_quiet_ || !open_ || !p_ || p_->gpu_off())
+            return;
+        for (WarmBy by : {WarmBy::StyleMove, WarmBy::StyleRest})
+            for (const WarmSet& w : sets_)
+                for (size_t i = 0; w.by == by && i < w.ids.size(); i++) {
+                    uint16_t layer = w.ids[i];
+                    int key = set_key(layer);
+                    PaintedExt e;
+                    LayerRef r;
+                    if (key <= 0 || table_.stale_rows(key) <= board::kGlOwnAhead)
+                        continue;
+                    if (gpu_key_def(key).kind == GpuKind::Master) {
+                        if (!w.src->layer(layer, r) || !master_copying(*w.src, layer, r.gen))
+                            continue;
+                        master_copy(*w.src, layer, r.gen);
+                        return;
+                    }
+                    if (!w.src->extent(layer, e) || e.r.empty() ||
+                        !table_.copy_owed(key, gpu_painted_id(key, e.gen), e.version))
+                        continue;
+                    rest_post(key, gpu_painted_id(key, e.gen), e.version);
+                    return;
+                }
+    } else {
+        (void)waits;
+    }
 }
 
 void GlBackend::warm_waits(const RestTick& tick)
@@ -6429,6 +6464,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             run.post = p.gpu_posted_seq();
             if (seq) {
                 posted_seq_ = seq;
+                wait_copy_ = false;
                 pass_note(seq, "frame", 0, run.label);
                 posted_ = cur_;
                 if (!std::exchange(owed_armed_, true))

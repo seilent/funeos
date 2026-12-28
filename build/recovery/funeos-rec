@@ -85,8 +85,10 @@ mount_card() {
     fi
     [ -b "$r/dev/$lnode" ] || return 2
     ro=$(card_ro "$disk") || return 1
+    nc=
+    [ "$board $ty" != "dx160 exfat" ] || nc=namecase=0,
     mkdir -p "$card"
-    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o ${ro:+ro,}nodev,nosuid,noexec,noatime \
+    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o "${ro:+ro,}${nc}nodev,nosuid,noexec,noatime" \
         "$r/dev/$lnode" "$card"; then
         if [ -n "$ro" ]; then
             state "ro $ro"

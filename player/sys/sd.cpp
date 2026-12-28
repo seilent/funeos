@@ -9,6 +9,7 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/fs.h>
+#include <string_view>
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -129,6 +130,13 @@ std::string masked_opts(const std::string& opts)
 }
 
 bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type == "exfat"; }
+
+bool exfat_ro(const MountLine& m)
+{
+    constexpr bool kOneCase = std::string_view(board::kCardGroup).find("namecase=0") != std::string_view::npos;
+    return exfat_ro(m.type) ||
+           (kOneCase && m.type == "exfat" && ("," + m.opts + ",").find(",namecase=0,") == std::string::npos);
+}
 
 int64_t repair_ms(const FatVolume& v) { return v.fs == "exfat" ? kRepairMs + kCheckSlackMs : v.fix_scale * kRepairMs; }
 
@@ -1700,7 +1708,7 @@ void SdMachine::mount_prepare()
             mount_type_ = m.type;
             if (adopt_ == Adopt::None)
                 adopt_ = Adopt::Check;
-            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
+            bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m) || wp;
             bool lay = adopt_ != Adopt::Kept;
             if (lay)
                 rec_ = cover_ = false;
@@ -2245,7 +2253,7 @@ void SdMachine::finish_mount()
     hooks_.resume(left);
     if (!quiet && mt)
         hooks_.card_mounted(names_key(m));
-    hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro() || exfat_ro(m.type));
+    hooks_.raw_ok(!mt || !(mount_opts(m.opts).flags & MS_RDONLY) || ro_by_check_ || hw_ro() || exfat_ro(m));
     if (a != Adopt::Boot && a != Adopt::Kept)
         hooks_.rescan();
     hooks_.drain();
@@ -2712,7 +2720,7 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
             return;
         }
         std::string mnt = p_.mnt, n = node_of(p_.block, disk_, m.src), part = p_.dev + "/" + n;
-        if ((mount_opts(m.opts).flags & MS_RDONLY) && !ro_by_check_ && !hw_ro() && !exfat_ro(m.type))
+        if ((mount_opts(m.opts).flags & MS_RDONLY) && !ro_by_check_ && !hw_ro() && !exfat_ro(m))
             record("deep");
         std::string line = record_line();
         bool vol = !line.empty() && !n.empty();
@@ -2909,7 +2917,7 @@ bool SdMachine::ours(const MountLine& m) const
     if (m.type == "vfat")
         return names_key(m) == names_key(MountLine{"", "", "vfat", board::kVfatData});
     return m.type == "exfat" && o.find(",iocharset=utf8,") != std::string::npos &&
-           (!board::kExfatReadOnly || (mount_opts(m.opts).flags & MS_RDONLY));
+           (!exfat_ro(m) || (mount_opts(m.opts).flags & MS_RDONLY));
 }
 
 void SdMachine::refuse(const MountLine& m)
@@ -4369,7 +4377,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
             after(false);
         return;
     }
-    if (exfat_ro(m.type)) {
+    if (exfat_ro(m)) {
         log_event("funeos: sd exfat card stays read only\n");
         if (after)
             after(false);

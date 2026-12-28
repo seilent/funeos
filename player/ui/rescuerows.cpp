@@ -168,7 +168,7 @@ const std::vector<RescueRow> kTable = {
      {"install", "--back", "<board>"}, 300, {}, A::Row},
 
     {"restoretar", "restore", kRescueData, P::Backups, S::Never, K::Write, 0, P::None, kDatafw, {"restore"}, 300,
-     {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
+     {"restore this backup?"}, A::Row, nullptr, "EQ, sound and volume settings stay"},
     {"backupsback", "back", kRescueData, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"more", "more", kRescueData, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {}, A::Row},

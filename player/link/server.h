@@ -889,6 +889,7 @@ private:
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
                    bool edit = false, bool play = false, bool keyed = false, bool web = false,
                    std::vector<uint8_t>* kept = nullptr);
+    std::vector<uint32_t> seen_;
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,

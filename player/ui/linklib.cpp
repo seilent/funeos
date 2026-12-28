@@ -717,6 +717,17 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now, LogBy by)
     ListEdit w = ListEdit::Failed;
     int added = 0;
     long to = 0;
+    if (e.favorites && favs_->matching() && (e.op == op::remove || e.op == op::move)) {
+        std::vector<uint32_t> was = favs_->list().tracks;
+        favs_finish(now);
+        const std::vector<uint32_t>& l = favs_->list().tracks;
+        auto at = [&](size_t row) { return std::find(l.begin(), l.end(), was[row]) - l.begin(); };
+        if (e.row < was.size() && was[e.row] == e.track) {
+            e.row = at(e.row);
+            if (e.dest >= 0 && (size_t)e.dest < was.size())
+                e.dest = at((size_t)e.dest);
+        }
+    }
     if (e.op == op::add || e.op == op::create)
         w = list_add(e.op == op::create ? std::string() : src, e.tracks, e.name, added, by);
     else if (e.op == op::remove || e.op == op::move)

@@ -13,6 +13,7 @@
 #include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../board/board.h"
 #include "../core/clock.h"
@@ -2328,6 +2329,7 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
 {
     namespace v = proto::val::VIEW;
     origin.clear();
+    seen_.clear();
     LinkLib lib = app_.link_lib();
     if (!lib.snap)
         return proto::err::noLibrary;
@@ -2372,6 +2374,14 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
     if (uint8_t e = lv.open(lib, view, parent, keyed))
         return e;
     tracks = lv.tracks();
+    if (view == v::favorites && app_.link_favorites_wait()) {
+        app_.link_favorites_finish();
+        LinkLib whole = app_.link_lib();
+        LinkView all;
+        if (uint8_t e = all.open(whole, view, parent, keyed))
+            return e;
+        seen_ = std::exchange(tracks, all.tracks());
+    }
     if (view == proto::val::VIEW::favorites)
         origin = kFavoritesFile;
     else if (view == proto::val::VIEW::playlists)
@@ -3239,6 +3249,10 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     if (uint8_t e = source(c, r.tracks, r.origin, songs_bit(p), false, true, pages_bit(p), web, drop ? &kept : nullptr))
         return lists_result(e);
     uint64_t start = c.body.u("start");
+    if (!seen_.empty() && start >= seen_.size())
+        return LinkResult(proto::err::badValue);
+    if (!seen_.empty() && c.body.has("start"))
+        start = (uint64_t)(std::find(r.tracks.begin(), r.tracks.end(), seen_[start]) - r.tracks.begin());
     if (r.tracks.empty() || start >= r.tracks.size())
         return LinkResult(proto::err::badValue);
     if (drop && !whole && !kept[start])

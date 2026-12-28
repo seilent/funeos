@@ -10513,6 +10513,8 @@ void App::hub_select(int64_t now, bool knob)
         const Playlist* pl = hub.focused_list();
         if (list_unread(pl, hub.focused_unread(), now))
             return;
+        if (favs_ && pl == &favs_->list())
+            favs_finish(now);
         if (hub.on_now_playing())
             open_now_playing(now, knob);
         else if (hub.on_new_list())
@@ -12962,6 +12964,10 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
         read_shelf_ = b->key;
         return;
     }
+    if (favs_ && (a == DetailPage::Act::Play || a == DetailPage::Act::Shuffle) &&
+        (&pg == &playlists_ ? playlists_.focused() == &favs_->list()
+                            : &pg == &list_page_ && list_page_.source() == favs_->list().source))
+        favs_finish(now);
     switch (a) {
     case DetailPage::Act::None:
         return;
@@ -15310,7 +15316,7 @@ void App::apply_lists(int64_t now)
     if (!lib || p->stamp != lib->head().paths_stamp)
         return;
     lists_ = std::move(p);
-    show_lists(now);
+    show_lists(now, favs_ && list_page_.source() == favs_->list().source);
 }
 
 const char* App::home_sub(const char* name) const
@@ -15383,7 +15389,7 @@ void App::shift_list(const std::string& source, int d, int64_t now)
     (top() == PageId::Playlists ? playlists_.pane() : hub_.pane()).ensure_visible(now);
 }
 
-void App::show_lists(int64_t now)
+void App::show_lists(int64_t now, bool keep)
 {
     pled_rev_ = pled_.rev();
     shown_lists_ = pled_.merge(lists_);
@@ -15395,8 +15401,17 @@ void App::show_lists(int64_t now)
         list_favs_rev_ = favs_ ? favs_->rev() : 0;
         const std::string& src = list_page_.source();
         list_page_.refresh(shown_list(src), now,
-                           favs_ && m3u_fold(src) == m3u_fold(favs_->list().source) && favs_->unreadable());
+                           favs_ && m3u_fold(src) == m3u_fold(favs_->list().source) && favs_->unreadable(), keep);
     }
+}
+
+void App::favs_finish(int64_t now)
+{
+    if (!favs_)
+        return;
+    favs_->finish();
+    if (in_stack(PageId::List) && list_page_.source() == favs_->list().source && favs_->rev() != list_favs_rev_)
+        show_lists(now, true);
 }
 
 const Playlist* App::shown_list(const std::string& source) const
@@ -32642,6 +32657,19 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
         shift_list(sheet_.source, verb == "move up" ? -1 : 1, now);
         return;
     }
+    if (favs_ && (sheet_.entry || sheet_.lists) && !sheet_.np_list && sheet_.source == favs_->list().source) {
+        favs_finish(now);
+        const std::vector<uint32_t>& l = favs_->list().tracks;
+        auto at = l.begin();
+        if (sheet_.entry && (sheet_.slot >= l.size() || l[sheet_.slot] != sheet_.index))
+            at = std::find(l.begin(), l.end(), sheet_.index);
+        else if (sheet_.entry)
+            at += sheet_.slot;
+        if (at != l.end()) {
+            sheet_.tracks = l;
+            sheet_.start = (uint32_t)(at - l.begin());
+        }
+    }
     std::vector<uint32_t> one = sheet_.tracks;
     if (sheet_.startable && sheet_.kind == Kind::Song && sheet_.start < one.size())
         one = {one[sheet_.start]};
@@ -35505,6 +35533,8 @@ void App::run_entry_verb(const std::string& verb, int64_t now)
     int d = verb == "move up" ? -1 : verb == "move down" ? 1 : 0;
     if (verb != "remove" && !d)
         return;
+    if (favs_ && sheet_.source == favs_->list().source)
+        favs_finish(now);
     long to = 0;
     if (list_refused(list_row(sheet_.source, sheet_.slot, sheet_.index, d, false, to, LogBy::Unit), list_page_.name(),
                      now))
@@ -35574,10 +35604,19 @@ void App::run_move_to(const std::string& text, int64_t now)
         return;
     }
     std::shared_ptr<const Snapshot> lib = hub_.library();
+    bool fav = favs_ && move_to_.source == favs_->list().source;
+    if (fav)
+        favs_finish(now);
     if (!lib || top() != PageId::List || list_page_.source() != move_to_.source ||
         !row_parse(text, list_page_.rows(), n))
         return;
     uint32_t track = link_tracks(*lib, {move_to_.track})[0];
+    if (fav) {
+        const std::vector<uint32_t>& l = favs_->list().tracks;
+        auto at = std::find(l.begin(), l.end(), track);
+        if (at != l.end() && (move_to_.row >= l.size() || l[move_to_.row] != track))
+            move_to_.row = (uint32_t)(at - l.begin());
+    }
     long to = 0;
     if (list_refused(list_row(move_to_.source, move_to_.row, track, 0, true, to, LogBy::Unit, n - 1), list_page_.name(),
                      now))
@@ -36357,6 +36396,8 @@ bool App::hub_req(PlayReq& r)
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
     Hub& hub = hub_at(top());
+    if (favs_ && hub.focused_list() == &favs_->list())
+        favs_finish(now_);
     if (!player_ || !hub.selection(tracks, start))
         return false;
     Kind k;
@@ -45584,7 +45625,7 @@ const char* App::animating_term(bool pan) const
         return "pending_lists_ && !songs_pend() && page_settled()";
     if (lists_ && hub_.library() && lists_->stamp != hub_.library()->head().paths_stamp && page_settled())
         return "lists_ && hub_.library() && lists_->stamp != hub_.library()->head()...";
-    if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale())
+    if (phase_ == Phase::Page && top() == PageId::Playlists && playlists_.stale() && !pressed_item())
         return "phase_ == Phase::Page && top() == PageId::Playlists && playlists_.s...";
     if (phase_ == Phase::Page && top() == PageId::Eq && eq_.stale())
         return "phase_ == Phase::Page && top() == PageId::Eq && eq_.stale()";
@@ -45597,7 +45638,7 @@ const char* App::animating_term(bool pan) const
         return "hearts_.rev() != favs_rev_ && page_settled()";
     if (pled_.rev() != pled_rev_ && page_settled())
         return "pled_.rev() != pled_rev_ && page_settled()";
-    if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled())
+    if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled() && !pressed_item())
         return "favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ &...";
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
         return "phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(p...";
@@ -67872,16 +67913,16 @@ void App::frame_at(int64_t now, Presenter& p)
             np_.variant() != sheet_.np_variant || phone)
             close_overlay(now);
     }
-    if ((pled_.rev() != pled_rev_ || (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_)) &&
-        page_settled())
-        show_lists(now);
+    bool favs_new = favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && !pressed_item();
+    if ((pled_.rev() != pled_rev_ || favs_new) && page_settled())
+        show_lists(now, favs_new && list_page_.source() == favs_->list().source);
     if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_)
         np_keys_tick(now, p.show_at(now, false));
     if (hearts_.rev() != favs_rev_) {
         favs_rev_ = hearts_.rev();
         np_.invalidate("frame_at_3");
     }
-    if (phase_ == Phase::Page && top() == PageId::Playlists)
+    if (phase_ == Phase::Page && top() == PageId::Playlists && !pressed_item())
         playlists_.sync(now);
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
         hub_.sync_lists(player_);
@@ -72871,7 +72912,7 @@ bool App::rest_draws(int64_t now) { return !rows_run() && page_gate() && !list_w
 bool App::rest_stale() const
 {
     return hearts_.rev() != favs_rev_ || pled_.rev() != pled_rev_ ||
-           (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_) ||
+           (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && !pressed_item()) ||
            (top() == PageId::Hub && hub_.lists_stale(player_)) ||
            ((top() == PageId::Hub || top() == PageId::Books) && hub_at(top()).scan_stale(now_));
 }

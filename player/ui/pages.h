@@ -99,7 +99,7 @@ public:
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void refresh(const Playlist* p, int64_t now, bool unreadable = false);
+    void refresh(const Playlist* p, int64_t now, bool unreadable = false, bool keep = false);
     void rename(const std::string& source, const std::string& name);
     const std::string& source() const { return source_; }
     const std::string& name() const { return name_; }
@@ -125,6 +125,8 @@ private:
     Chrome chrome_;
     std::string name_, source_;
     bool writable_ = false, unreadable_ = false;
+    uint64_t held_ = 0;
+    int held_row_ = -1;
     TrackRows rows_;
     ListView list_;
     std::string shown_count_;

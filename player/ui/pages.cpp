@@ -1,6 +1,7 @@
 #include "pages.h"
 
 #include <algorithm>
+#include <utility>
 
 #include "../lib/util.h"
 #include "accent.h"
@@ -313,6 +314,7 @@ void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_
     name_ = p.name;
     source_ = p.source;
     writable_ = writable_list(p.source) || m3u_fold(p.source) == m3u_fold(kFavoritesFile);
+    held_ = 0;
     unreadable_ = false;
     chrome_.measure(fonts_, name_.c_str(), {});
     list_.reset_model(&rows_, now, 0);
@@ -332,6 +334,8 @@ void ListPage::rename(const std::string& source, const std::string& name)
 
 void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
 {
+    if (!held_ || held_row_ != list_.focus_row())
+        held_ = list_.focus_key();
     snap_ = s;
     rows_.s = std::move(s);
     uint32_t n = snap_ ? snap_->tracks() : 0;
@@ -339,21 +343,26 @@ void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
                        rows_.tracks.end());
     shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
     list_.reset_model(&rows_, now);
+    held_row_ = list_.focus_row();
     dirty_ = true;
 }
 
-void ListPage::refresh(const Playlist* p, int64_t now, bool unreadable)
+void ListPage::refresh(const Playlist* p, int64_t now, bool unreadable, bool keep)
 {
     std::vector<uint32_t> next = p && !unreadable ? p->tracks : std::vector<uint32_t>{};
+    uint64_t held = std::exchange(held_, 0);
     if (next == rows_.tracks && unreadable == unreadable_)
         return;
     unreadable_ = unreadable;
     int focus = list_.focus_row();
+    uint64_t key = !keep ? 0 : !held ? list_.focus_key() : held_row_ == focus ? held : 0;
     rows_.tracks = std::move(next);
-    list_.reset_model(&rows_, now, 0);
-    if (rows_.count())
-        list_.set_focus(std::clamp(focus, 0, rows_.count() - 1), 0, now, false);
-    list_.ensure_visible(now);
+    list_.reset_model(&rows_, now, key);
+    if (!key || list_.focus_key() != key) {
+        if (rows_.count())
+            list_.set_focus(std::clamp(focus, 0, rows_.count() - 1), 0, now, false);
+        list_.ensure_visible(now);
+    }
     shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
     dirty_ = true;
 }

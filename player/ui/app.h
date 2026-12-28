@@ -892,6 +892,8 @@ public:
     bool link_bind_pending(const std::string& device, int64_t now) const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
+    bool link_favorites_wait() const { return favs_ && favs_->matching(); }
+    void link_favorites_finish() { favs_finish(now_); }
     uint32_t link_dislikes_rev() const { return dislikes_ && dislikes_->ready() ? dislikes_->rev() : 0; }
     LinkResult link_play(PlayReq r, int64_t now, uint32_t* gen = nullptr);
     void link_play_rows(PlayReq& r) const;
@@ -3800,7 +3802,8 @@ private:
     bool np_adds(SheetTarget& t) const;
     const char* np_list(SheetTarget& t) const;
     void np_unlist(int64_t now);
-    void show_lists(int64_t now);
+    void show_lists(int64_t now, bool keep = false);
+    void favs_finish(int64_t now);
     void lists_count();
     void lists_sub();
     const Playlist* shown_list(const std::string& source) const;

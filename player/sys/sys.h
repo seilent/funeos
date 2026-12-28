@@ -92,11 +92,10 @@ public:
     void on_uevent();
     void tick(int64_t now_ms);
     int64_t next_at() const { return next_; }
-    void set_screen(bool lit, bool moving, bool playing)
+    void set_screen(bool lit, bool moving)
     {
         lit_ = lit;
         moving_ = lit && moving;
-        idle_ = !lit && !playing;
     }
     bool take(SysEvent& e);
 
@@ -476,13 +475,13 @@ private:
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
-    static constexpr int64_t kCheckMs = 1000, kCheckIdleMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
+    static constexpr int64_t kCheckMs = 1000, kCheckDarkMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
                              kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
     int64_t stirred_ = 0;
-    bool lit_ = true, moving_ = false, idle_ = false;
+    bool lit_ = true, moving_ = false;
     int polls_ = 0;
     uint32_t mtp_seen_ = 0;
     bool poweroff_ = false, recovery_ = false, power_wait_ = false, battery_off_ = false, cable_ = false;

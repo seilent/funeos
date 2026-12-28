@@ -25380,7 +25380,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys) {
             if (!first && library.booted())
                 sys->sd().settle();
-            sys->set_screen(app.screen_on(), app.animating(), player.playing());
+            sys->set_screen(app.screen_on(), app.animating());
             sys->tick(nms);
             app.power_is(power_sign(*sys), nms);
             if (batrec && batrec->due(nms))

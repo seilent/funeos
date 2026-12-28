@@ -1273,7 +1273,8 @@ bool Sys::at_rest() const
 
 int64_t Sys::dark_check(int64_t now) const
 {
-    int64_t step = idle_ && at_rest() && !charge_.active() && !charge_.marked() ? kCheckIdleMs : kCheckMs;
+    bool charge = (charge_.active() && cable_) || charge_.marked();
+    int64_t step = at_rest() && !charge ? kCheckDarkMs : kCheckMs;
     int64_t at = (now / step + 1) * step;
     return at - now < kCheckMs / 2 ? at + step : at;
 }
@@ -1292,7 +1293,10 @@ void Sys::tick(int64_t now)
         if (*board::kChargeCurrent)
             speed_.start();
     }
-    bool changed = batt_.land(now) && (charge_.active() || charge_.marked()) && charge_cable();
+    bool was = batt_.cable(), landed = batt_.land(now);
+    if (*board::kChargeRegs && !lit_ && batt_.cable() != was)
+        check_at_ = now;
+    bool changed = landed && (charge_.active() || charge_.marked()) && charge_cable();
     r_.poll();
     if (sd_.pending())
         sd_.poll();

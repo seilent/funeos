@@ -1837,6 +1837,9 @@ bool shot_state(const std::string& name)
         {"dx160-writing-back", Page::Writing, Gate::Wait, fill(kA30WritingBack, {"167", "335"}), ""},
         {"dx160-restore", Page::Confirm, Gate::None,
          std::string(kDX160RestoreAsk) + " " + fill(kDX160CopyBack, {copy}), ""},
+        {"dx160-restore-older", Page::Confirm, Gate::None,
+         std::string(kDX160RestoreAsk) + " " + fill(kDX160OlderSet, {fresh, "2026-12-08", set}) + " " +
+             kDX160OlderStorage, ""},
         {"dx160-restore-other", Page::Confirm, Gate::None, fill(kDX160OtherSet, {"9f3a"}), ""},
         {"dx160-restoring", Page::Restoring, Gate::Wait, fill(kDX160Restoring, {"25786", "51572"}), kDX160MiscKept},
         {"dx160-done", Page::Done, Gate::None, kDX160FirstStart, kA30StateFuneos + package + "\n" + dx_folder, true},
@@ -1920,6 +1923,8 @@ bool shot_state(const std::string& name)
         {"dx160-stop-bigset", Page::Stop, Gate::None, kDX160SetTooBig, "Nothing on the player was changed.", true,
          false, true},
         {"dx160-stop-norecovery", Page::Stop, Gate::None, fill(kDX160SetNoRecovery, {set}),
+         "Nothing on the player was changed.", true, false, true},
+        {"dx160-stop-otherfw", Page::Stop, Gate::None, fill(kDX160SetOtherFw, {set, "1.05.162", "1.09.350"}),
          "Nothing on the player was changed.", true, false, true},
         {"dx160-stop-recoveryunread", Page::Stop, Gate::None, fill(kDX160RecoveryUnread, {fresh, kRerun}),
          "Nothing on the player was changed.", true, false, true},

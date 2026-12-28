@@ -628,6 +628,9 @@ const char* const kDX160RestoreCut =
 const char* const kDX160AsItWas = "The player holds iBasso's firmware as it was. Run install again.";
 const char* const kDX160RestoreAsk = "Restore iBasso's firmware. funeOS and its data on the player are erased.";
 const char* const kDX160CopyBack = "Android starts as new. Copy your files back from {0}.";
+const char* const kDX160OlderSet =
+    "The newest backup ({0}) cannot be used, so the older one of {1} ({2}) is restored.";
+const char* const kDX160OlderStorage = "Its copy of the player's internal storage is written back too.";
 const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Only its iBasso firmware is used. Use it?";
 const char* const kDX160NoLogoBack = "iBasso's startup logo could not be put back, so the player keeps the startup "
                                      "logo it has now.";
@@ -638,6 +641,9 @@ const char* const kDX160NoRecoverySave =
 const char* const kDX160SetNoRecovery =
     "The backup in {0} has no recovery.img (Android's recovery), so it cannot be restored. Choose a folder with "
     "another backup of this player, or use iBasso's firmware package.";
+const char* const kDX160SetOtherFw =
+    "The backup in {0} holds iBasso firmware {1}, but the player has {2}. Choose a folder with a backup of {2}, or use "
+    "iBasso's firmware package.";
 const char* const kDX160RecoveryUnread =
     "The recovery.img in {0} is missing or did not read as it was saved, so iBasso's firmware cannot be restored. Put "
     "that folder back as it was, then {1}.";

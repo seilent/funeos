@@ -188,11 +188,12 @@ struct DxRun {
     DX160Release rel;
     std::vector<uint8_t> logo;
     std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait, inf;
+    std::string sys, set_fw, newest;
     const char* words = "";
     uint64_t emmc = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
     bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
     bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
-    bool reset = false, staged = false;
+    bool reset = false, staged = false, sys_read = false, older = false;
 };
 
 constexpr int kM500CutsMax = 5;
@@ -530,6 +531,8 @@ private:
     bool dx_asks(Adb* a, Step& w);
     bool dx_battery(Adb* a, Step& w);
     bool dx_restore_asks(Step& w);
+    void dx_sys(const std::string& fw, const std::string& why);
+    bool dx_sys_loader(Rkusb& rk, Step& w);
     bool dx_open(Rkusb& rk, const Seen& s, Step& w);
     bool dx_save(Rkusb& rk, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
                  std::vector<std::pair<std::string, std::string>>& sums, Step& w);

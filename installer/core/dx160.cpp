@@ -37,7 +37,7 @@ enum class DxPut { Ok, Cut, Failed, Tries, Journal };
 namespace {
 
 constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kBootBoundMs = 640000;
-constexpr uint64_t kBlank = 4ull << 20;
+constexpr uint64_t kBlank = 4ull << 20, kPropMax = 64ull << 10;
 constexpr int kTries = 2;
 constexpr const char* kUserdata = "userdata";
 constexpr const char* kResource = "resource";
@@ -240,6 +240,33 @@ std::string last_of(const Journal& j, const std::string& part)
     return last;
 }
 
+std::string full_dir(const std::string& dir)
+{
+    std::string full = absolute_path(dir);
+    return full.empty() ? dir : full;
+}
+
+std::string source_of(const Journal& j)
+{
+    std::string dir;
+    since_flow(j, [&](const std::string& k, const std::string& v) { dir = k == "source" ? v : dir; });
+    return dir;
+}
+
+bool put_from(const Journal& j, const std::string& dir, const std::string& part)
+{
+    std::string last, src;
+    since_flow(j, [&](const std::string& k, const std::string& v) {
+        if (k == "source") {
+            src = v;
+            last.clear();
+        }
+        if (k == "write" && head_word(v) == part)
+            last = v;
+    });
+    return !src.empty() && src == full_dir(dir) && last == part + " ok";
+}
+
 std::string begin_sha(const Journal& j, const std::string& part)
 {
     std::string sha;
@@ -365,6 +392,55 @@ bool ext_path(Ext4& x, const std::string& path, uint64_t max, std::string& out)
     std::vector<uint8_t> node;
     return ino && ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a writer file that is no regular file") &&
            ext_file(x, node, max, out);
+}
+
+struct AdbDisk {
+    Adb& a;
+    std::string dev;
+    const Stop& stop;
+};
+
+bool adb_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
+{
+    AdbDisk& d = *(AdbDisk*)arg;
+    return off % kSector == 0 && n % kSector == 0 &&
+           od_read(d.a, "dd if=" + d.dev + " bs=512 skip=" + std::to_string(off / kSector) + " count=" +
+                            std::to_string(n / kSector), (size_t)n, out, d.stop);
+}
+
+std::string system_fw(ExtRead read, void* arg, std::string& why)
+{
+    const std::string key = "ro.product.firmware=";
+    Ext4 x{read, arg, part_len("system", 0)};
+    std::string text, fw;
+    if (!ext_open(x, false) || !ext_path(x, "/build.prop", kPropMax, text)) {
+        why = x.why ? x.why : "build.prop did not read";
+        return "";
+    }
+    for (const std::string& l : lines_of(text))
+        if (fw.empty() && l.rfind(key, 0) == 0)
+            fw = trimmed(l.substr(key.size()));
+    if (fw_form(fw))
+        return fw;
+    why = "build.prop names no firmware";
+    return "";
+}
+
+std::string stock_fw(const std::string& dir)
+{
+    for (const DX160Head& h : dx160_stock())
+        if (!dir.empty() && file_sha(path_join(dir, "boot.img"), h.len) == h.sha)
+            return h.fw;
+    return "";
+}
+
+std::string set_name(const std::string& dir) { return dir.substr(dir.find_last_of("\\/") + 1); }
+
+std::string set_day(const std::string& dir)
+{
+    std::string s = set_name(dir);
+    s = s.substr(s.find('-') + 1);
+    return stamp_form(s) ? s.substr(0, 4) + "-" + s.substr(4, 2) + "-" + s.substr(6, 2) : s;
 }
 
 std::string versions(const std::vector<DX160Head>& rows)
@@ -645,6 +721,12 @@ bool Flow::dx_reads(Adb& a, Step& w)
     uint64_t n = 0;
     if (fb_number(sh_text(a, "cat /sys/block/mmcblk1/size"), n))
         dx_.emmc = n;
+    std::string sys = want_ == "dx160-restore" ? dev("system") : "";
+    if (!sys.empty()) {
+        AdbDisk disk{a, sys, quit};
+        std::string why, fw = system_fw(adb_disk, &disk, why);
+        dx_sys(fw, why);
+    }
     dx_.cid = sh_text(a, "cat /sys/block/mmcblk1/device/cid");
     if (dx_.cid.size() != 32 || dx_.cid.find_first_not_of("0123456789abcdef") != std::string::npos)
         dx_.cid.clear();
@@ -1038,28 +1120,39 @@ bool Flow::dx_restore_asks(Step& w)
 {
     if (dx_.dir.empty()) {
         bool chosen = !io_.folder.empty();
-        std::string fw = dx_.fw.empty() ? j_.kept("fw") : dx_.fw, k = chosen ? unit_line(io_.folder, "key") : "";
-        std::string sub = chosen ? unit_line(io_.folder, "set") : "", row, lacks;
+        std::string fw = !dx_.sys.empty() ? dx_.sys : dx_.fw.empty() ? j_.kept("fw") : dx_.fw;
+        std::string k = chosen ? unit_line(io_.folder, "key") : "";
+        std::string sub = chosen ? unit_line(io_.folder, "set") : "", row, lacks, unfit;
+        std::string named = unit_key_ok(k) && sub_form(sub) ? path_join(io_.folder, sub) : "";
         std::vector<std::string> dirs = {dx_set_dir("stock")};
-        if (unit_key_ok(k) && sub_form(sub))
-            dirs.push_back(path_join(io_.folder, sub));
+        if (!named.empty())
+            dirs.push_back(named);
+        size_t old = dirs.size();
+        for (auto it = j_.lines().rbegin(); it != j_.lines().rend() && !dx_.sys.empty(); ++it) {
+            std::string d;
+            if (it->first == "stock" && set_parse(it->second, d) &&
+                std::find(dirs.begin(), dirs.end(), d) == dirs.end())
+                dirs.push_back(d);
+        }
         for (size_t i = 0; i < dirs.size() && dx_.dir.empty(); i++) {
-            bool other = i == 1 && k != key_;
+            bool other = i == 1 && i < old && k != key_;
             DxStage st;
             st.dir = dirs[i];
             st.list = "stock.sha256";
-            std::string why = st.dir.empty() ? "no backup is named"
-                                             : dx_rehash(st, other ? names(kSmallParts) : names(kStockParts));
-            row.clear();
-            for (const DX160Head& h : dx160_stock())
-                if (why.empty() && row.empty() && file_sha(path_join(st.dir, "boot.img"), h.len) == h.sha)
-                    row = h.fw;
+            row = stock_fw(st.dir);
+            std::string why = "no backup is named";
+            if (!dx_.sys.empty() && !row.empty() && row != dx_.sys) {
+                why = "it holds firmware " + row + ", the player's system partition " + dx_.sys;
+                unfit = unfit.empty() ? fill(kDX160SetOtherFw, {st.dir, row, dx_.sys}) : unfit;
+            } else if (!st.dir.empty()) {
+                why = dx_rehash(st, other ? names(kSmallParts) : names(kStockParts));
+            }
             if (why.empty() && (row.empty() || (other && row != fw)))
                 why = row.empty() ? "its boot is no known iBasso firmware" : "it is another firmware";
             std::string from, sha;
             std::vector<uint8_t> rec;
             if (why.empty() && sum_of(st.saved, "recovery").empty() &&
-                last_of(j_, "recovery") != "write recovery ok" && !dx_recovery(from, rec, sha)) {
+                !put_from(j_, st.dir, "recovery") && !dx_recovery(from, rec, sha)) {
                 why = "it holds no recovery.img";
                 lacks = dx_lacks(st.dir, from);
             }
@@ -1068,10 +1161,13 @@ bool Flow::dx_restore_asks(Step& w)
             if (!why.empty())
                 continue;
             dx_.dir = st.dir;
+            dx_.set_fw = row;
             dx_.other = other;
+            dx_.older = i >= old;
+            dx_.newest = dirs[0];
         }
         if (dx_.dir.empty()) {
-            w = dx_exit(dx_stop("no_set", lacks.empty() ? kDX160NoSet : lacks));
+            w = dx_exit(dx_stop("no_set", !lacks.empty() ? lacks : !unfit.empty() ? unfit : kDX160NoSet));
             return false;
         }
         if (dx_.other && !asked_now(j_, "other_set")) {
@@ -1084,7 +1180,8 @@ bool Flow::dx_restore_asks(Step& w)
         if (dx_.other)
             dx_label("fw", row);
     }
-    if (!asked_now(j_, "restore")) {
+    std::string yes = "restore " + set_name(dx_.dir);
+    if (!asked_now(j_, yes)) {
         bool image = !dx_.other && file_exists(path_join(dx_.dir, "userdata.img"));
         std::string text = kDX160RestoreAsk, top, sub, copy;
         for (const auto& l : j_.lines()) {
@@ -1099,11 +1196,15 @@ bool Flow::dx_restore_asks(Step& w)
         }
         if (!image && !copy.empty())
             text += " " + fill(kDX160CopyBack, {copy});
+        if (dx_.older)
+            text += " " + fill(kDX160OlderSet, {dx_.newest, set_day(dx_.dir), dx_.dir});
+        if (dx_.older && image)
+            text += std::string(" ") + kDX160OlderStorage;
         if (!io_.ui.ask(Ask::Restore, text)) {
             w = dx_exit(cancelled());
             return false;
         }
-        j_.add("asked", "restore");
+        j_.add("asked", yes);
     }
     if (j_.broken()) {
         w = journal_failed();
@@ -1183,11 +1284,42 @@ Flow::Step Flow::dx_loader(const Seen& s)
     dx_.loader = true;
     if (!dx_.bound)
         return dx_head_session(s);
+    if (kind_ == "dx160-restore" && !dx_.sys_read) {
+        Rkusb rk(usb_, io_.clock, io_.log);
+        if (!dx_open(rk, s, w) || !dx_sys_loader(rk, w))
+            return dx_close(rk, w);
+        rk.close();
+        return now();
+    }
     if (!dx_asks(nullptr, w))
         return w;
     if (!j_.has("to_loader") && !j_.add("to_loader"))
         return journal_failed();
     return dx_session(s);
+}
+
+void Flow::dx_sys(const std::string& fw, const std::string& why)
+{
+    io_.log.line("dx160 the player's system partition: " +
+                 (fw.empty() ? why + ", so its firmware does not count" : "iBasso firmware " + fw));
+    if (fw.empty())
+        return;
+    dx_.sys = fw;
+    if (dx_.set_fw != fw)
+        dx_.dir.clear();
+}
+
+bool Flow::dx_sys_loader(Rkusb& rk, Step& w)
+{
+    RkDisk disk{rk, part_of("system").start, RkError()};
+    std::string why, fw = system_fw(rk_disk, &disk, why);
+    if (!disk.err.ok() && (rk.cut() || lost())) {
+        w = dx_rk_fail(rk, disk.err, "system");
+        return false;
+    }
+    dx_sys(fw, disk.err.ok() ? why : rk_error_text(disk.err));
+    dx_.sys_read = true;
+    return true;
 }
 
 Flow::Step Flow::dx_head_session(const Seen& s)
@@ -1222,6 +1354,8 @@ Flow::Step Flow::dx_head_session(const Seen& s)
             }
         }
     }
+    if (want_ == "dx160-restore" && !dx_sys_loader(rk, w))
+        return dx_close(rk, w);
     dx_.keyed = true;
     if (!bound_ && !bind(dx_.key, w))
         return dx_close(rk, w);
@@ -1681,6 +1815,11 @@ bool Flow::dx_recovery(std::string& dir, std::vector<uint8_t>& out, std::string&
             std::find(seen.begin(), seen.end(), d) != seen.end())
             continue;
         seen.push_back(d);
+        std::string mine = dx_.sys.empty() ? dx_.fw : dx_.sys, has = mine.empty() ? "" : stock_fw(d);
+        if (!has.empty() && has != mine) {
+            io_.log.line("dx160 the saved copy " + d + " holds firmware " + has + ", so its recovery is not used");
+            continue;
+        }
         std::string img = path_join(d, "recovery.img");
         uint64_t listed = 0, have = 0;
         sha = !is_link(d) && read_file(path_join(d, name), text) ? list_sha(text, "recovery.img", listed) : "";
@@ -2381,7 +2520,7 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
         if (rec) {
             st.saved.push_back({"recovery", sha});
             came = rdir;
-        } else if (last_of(j_, "recovery") != "write recovery ok") {
+        } else if (!put_from(j_, st.dir, "recovery")) {
             io_.log.line("dx160 the saved copy " + st.dir + " holds no recovery.img, so nothing is written");
             return dx_stop("no_set", dx_lacks(st.dir, rdir));
         }
@@ -2510,7 +2649,7 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
     std::vector<DxSource> src;
     const char* order[] = {"backup", "userdata", "misc", "resource", "recovery", "boot"};
     for (const char* p : order) {
-        if (last_of(j_, p) == std::string("write ") + p + " ok" || (!rec && p == std::string("recovery")))
+        if (put_from(j_, st.dir, p) || (!rec && p == std::string("recovery")))
             continue;
         DxSource s;
         std::string part = p;
@@ -2571,6 +2710,8 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
         todo.push_back(part);
         src.push_back(s);
     }
+    if (source_of(j_) != full_dir(st.dir) && !j_.add("source", full_dir(st.dir)))
+        return journal_failed();
     for (size_t i = 0; i < todo.size(); i++) {
         DxPut r = dx_put(rk, "write", todo[i], src[i], why);
         if (r == DxPut::Ok)

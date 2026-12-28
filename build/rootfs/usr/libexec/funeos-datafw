@@ -1222,7 +1222,7 @@ keeploud() {
 
 marks_in() {
     real "$1/internal" || { mkdir "$1/internal" && chmod "$(dmode "$d")" "$1/internal"; } || return 1
-    move "$w/marks" "$1/internal/marks"
+    move "${2:-$w/marks}" "$1/internal/marks"
 }
 
 cmd_restore() {
@@ -1312,7 +1312,7 @@ cmd_factory() {
 }
 
 cmd_takeold() {
-    local a s i=1
+    local a s i=1 m=$o/marks.kept
     [ $# = 0 ] || usage
     begin
     case $? in
@@ -1328,15 +1328,18 @@ cmd_takeold() {
     done
     w=$dt/funeos.gone.$$.t
     none "$w" && ( umask 077 && mkdir "$w" ) || { say "work dir not made, the old copy not put back"; return 1; }
+    if real "$m" && none "$o/internal/marks"; then
+        marks_in "$o" "$m" || return 1
+    fi
     if real "$o/internal/marks" && [ -z "$(ls -A "$d/internal/marks" 2> /dev/null)" ]; then
-        move "$o/internal/marks" "$w/marks" || return 1
+        move "$o/internal/marks" "$m" || return 1
     fi
     if ! droplive "$o"; then
-        ! real "$w/marks" || marks_in "$o"
+        ! real "$m" || marks_in "$o" "$m"
         say "the old copy's EQ files not left out, the old copy not put back"
         return 1
     fi
-    ! real "$w/marks" || marks_in "$o" || { say "internal marks not kept, the old copy not put back"; return 1; }
+    ! real "$m" || marks_in "$o" "$m" || { say "internal marks not kept, the old copy not put back"; return 1; }
     carry live "$o" || { say "the EQ files not carried, the old copy not put back"; return 1; }
     keeploud "$o" "$w" "user device secret unknown" "keep loud" ", the old copy not put back" || return 1
     if [ -f "$d/clock.offset" ]; then

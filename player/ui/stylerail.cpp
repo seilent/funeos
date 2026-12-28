@@ -77,7 +77,9 @@ static_assert(!board::kStyleUi || (kOpPull < kOpBusyTrack && kOpDip == kOpColFro
                                    kOpDip < board::kFrameOps),
               "the busy band, the EQ page's chosen and leaving columns and a sunk row take the last ids, one page a "
               "side");
-constexpr uint16_t kOpFaceTimes = kOpBusyTrack;
+constexpr uint16_t kOpFaceTimes = kOpBusyTrack, kOpNpPage = kOpColFrom;
+static_assert(kOpNpPage + 3 <= kOpDip,
+              "the pieces of Now Playing's page past the first take the ids of the EQ page's leaving columns");
 constexpr uint16_t kOpHomeFace = 49;
 static_assert(kOpHomeFace > kOpVerbs && kOpHomeFace > kOpKeys && kOpHomeFace + kRecentFaces <= kOpLabelIn,
               "a Recent picture fade's covers take Home's page ids past the actions' and under the moves");
@@ -633,6 +635,9 @@ void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now,
         home_page(f, first, ps, band);
     else if ((cols_side(sd) && col_scroll(sd, now)) || (face_side(sd) && face_dy(sd)) || dev_side(sd))
         col_page(f, first, ps, band, now);
+    else if (sd.screen == (int)Screen::Np && !running() && !pr_.on && !pose.d && !a && k == kOne &&
+             same_rect(band, kScreen))
+        np_page(f, first, ps);
     else if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
         bool list = page_still(side, now) && (ps == side || pose.fit) && (art_list(sd) || text_list(sd)) &&
                     !pl_[ps].stand();
@@ -6271,6 +6276,26 @@ void Style::heard_label(Frame& f, uint16_t first, const Side& sd, int dy, Rect c
 {
     if (!rx_side(sd) && nothing(slots_[line_slot_]) && slots_[line_slot_].now.heard_n && home_words_)
         home_word(f, (uint16_t)(first + kOpHomeWord + kHomeRecent), kHomeRecent, kFaceEnd + dy, 256, clip);
+}
+
+void Style::np_page(Frame& f, uint16_t first, int side) const
+{
+    constexpr Rect kArt = np_art();
+    constexpr Rect kParts[] = {{kScreen.x0, kScreen.y0, kScreen.x1, kArt.y0},
+                               {kScreen.x0, kArt.y0, kArt.x1, kArt.y1},
+                               {kArt.x1, kArt.y0, kScreen.x1, kArt.y1},
+                               {kScreen.x0, kArt.y1, kScreen.x1, kScreen.y1}};
+    uint16_t id = kOpPage;
+    for (const Rect& part : kParts) {
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + id))) {
+            o->layer = (uint16_t)(kStyP0 + side);
+            o->version = pl_[side].ver;
+            o->stand = pl_[side].stand();
+            o->src = o->clip = part;
+            o->blend = Blend::Ground;
+        }
+        id = id == kOpPage ? kOpNpPage : (uint16_t)(id + 1);
+    }
 }
 
 void Style::np_cover(Frame& f, uint16_t first, int side, int64_t now, bool stands) const

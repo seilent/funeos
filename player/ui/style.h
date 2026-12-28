@@ -3499,6 +3499,7 @@ private:
     void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side, Rect view = kScreen, int dx = 0) const;
     void np_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now, bool live) const;
+    void np_page(Frame& f, uint16_t first, int side) const;
     void np_cover(Frame& f, uint16_t first, int side, int64_t now, bool stands = false) const;
     void np_lines(Frame& f, uint16_t first, int side, Rect band, int64_t now) const;
     int np_dy(int side, int64_t now) const;

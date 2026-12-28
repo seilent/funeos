@@ -7280,6 +7280,7 @@ private:
         PrepStamp resume_at;
         int resume = 0;
         int64_t paint_ns = 0, part_ns = 0;
+        bool early = false;
         int touch_part = -1;
         fx touch_s = kOne, touch_ox = 0, touch_oy = 0, touch_dx = 0, touch_dy = 0;
         static constexpr int kBands = 12;

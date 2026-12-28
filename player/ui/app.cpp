@@ -55134,8 +55134,11 @@ void App::move_slice(int64_t at, bool all)
             m.paint_late = true;
             return;
         }
-        m.slices = kLayerPrep && room > kArriveSlices ? kArriveStrips
-                                                      : std::clamp(room, own, std::max(own, kArriveSlices));
+        m.early = kLayerPrep && room <= own && own == 2 && !m.arrive_on && m.leave_parts.empty() &&
+                  move_.held(Part::Content);
+        m.slices = m.early                               ? kArriveSlices
+                   : kLayerPrep && room > kArriveSlices ? kArriveStrips
+                                                        : std::clamp(room, own, std::max(own, kArriveSlices));
     }
     if (m.slice == 0) {
         m.whole = false;
@@ -55189,11 +55192,12 @@ void App::move_slice(int64_t at, bool all)
     }
     int64_t spare = period_ns_ - base - kArriveSpareNs, used = 0;
     do {
-        int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + 1) / n;
+        int step = m.early ? n - m.slice : 1;
+        int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + step) / n;
         move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
         srows += y1 - y0;
         move_slices_++;
-        m.slice++;
+        m.slice += step;
         int64_t was = std::exchange(used, prof::mono_ns() - sa);
         m.part_ns = std::max(m.part_ns, used - was);
     } while (m.slice < must || (m.slice < most && used + m.part_ns <= spare));
@@ -55210,7 +55214,7 @@ void App::move_slice(int64_t at, bool all)
         m.arrive_ok = true;
         m.arrive_on = true;
         m.whole = m.whole || all || (waits && m.glyphs);
-        m.done_at = at;
+        m.done_at = at + (m.early && !all ? kArriveStepMs : 0);
         bool again = m.glyphs && m.reglyphed;
         move_renders_ += !again;
         move_reglyphs_ += again;

@@ -15568,6 +15568,8 @@ void App::mv_tick(int64_t now)
         bd_src_->decode(DecodeAsk{DecodeFor::Mv});
         mv_asked_ = 0;
     }
+    if (off_)
+        return;
     if (!mv_img_set_ && !want) {
         mv_img_key_ = 0;
         mv_img_set_ = true;

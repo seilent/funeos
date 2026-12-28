@@ -1833,7 +1833,7 @@ void TileCache::set_preload(bool ok, bool idle, uint32_t top, int gap_ms)
     pre_on_ = true;
     pre_gap_ = gap_ms;
     pre_idle_ = idle;
-    svc_->set_preload(true, gap_ms, idle);
+    pre_i_ = std::min(pre_i_, svc_->set_preload(true, gap_ms, idle));
     feed();
 }
 
@@ -1849,7 +1849,7 @@ void TileCache::preload_resume()
 {
     if (pre_stop_ == kNone || preload_share(room()) <= pre_stop_share_)
         return;
-    pre_i_ = pre_stop_;
+    pre_i_ = std::min(pre_i_, pre_stop_);
     pre_stop_ = kNone;
     feed();
 }

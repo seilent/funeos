@@ -2498,6 +2498,7 @@ void ArtService::clear_requests()
     if (!busy_)
         visible_idle_ = !visible_queued_locked();
     preloads_.clear();
+    pre_back_ = kNoPos;
     done_.erase(std::remove_if(done_.begin(), done_.end(), [](const ArtResult& r) { return r.preload; }), done_.end());
 }
 
@@ -2527,9 +2528,10 @@ bool ArtService::preload(const ArtSource& s, int px, uint64_t key, uint32_t gen,
 
 uint32_t ArtService::set_preload(bool on, int gap_ms, bool fill)
 {
-    uint32_t back = ~0u;
+    uint32_t back;
     {
         std::lock_guard<std::mutex> l(mu_);
+        back = std::exchange(pre_back_, kNoPos);
         pre_gap_ns_ = (int64_t)gap_ms * 1000000;
         preload_ok_ = on;
         pre_fill_ = on && fill;
@@ -2664,6 +2666,11 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
         } else {
             gen_++;
             mount_++;
+            for (const std::deque<Job>* q : {&preloads_, &pre_missed_, &fills_, &kept_})
+                for (const Job& j : *q)
+                    pre_back_ = std::min(pre_back_, j.pos);
+            for (const Parked& p : parked_)
+                pre_back_ = std::min(pre_back_, p.job.pos);
             kept_.clear();
             fills_.clear();
             parked_.erase(std::remove_if(parked_.begin(), parked_.end(), [](const Parked& p) { return p.fill; }),
@@ -11017,13 +11024,21 @@ void ArtService::run()
                 wake();
             bool hit = try_hit(j.src, j, 0);
             std::lock_guard<std::mutex> l(mu_);
-            auto same = [&](const Job& f) { return f.src.id == j.src.id; };
             bool direct = pre_fill_ && writable_ && (!board::kArtAskedFirst || screen_) && fills_.size() < kFillMax;
             std::deque<Job>& q = direct ? fills_ : pre_missed_;
-            if (!hit && !held_ && j.src.thumbs && q.size() < kFillMax &&
-                std::none_of(fills_.begin(), fills_.end(), same) &&
-                std::none_of(pre_missed_.begin(), pre_missed_.end(), same))
+            Job* was = nullptr;
+            for (std::deque<Job>* d : {&fills_, &pre_missed_})
+                for (Job& f : *d)
+                    if (f.src.id == j.src.id)
+                        was = &f;
+            if (!hit && held_) {
+                pre_back_ = std::min(pre_back_, j.pos);
+            } else if (!hit && was) {
+                was->pos = std::min(was->pos, j.pos);
+            } else if (!hit && j.src.thumbs && q.size() < kFillMax) {
                 q.push_back({j.src, j.px, j.alt});
+                q.back().pos = j.pos;
+            }
             pre_next_ = mono_ns() + pre_gap_ns_;
             continue;
         }

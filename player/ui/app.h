@@ -1923,6 +1923,7 @@ public:
     const Lyrics* link_lyrics(uint64_t id) const;
     const Lyrics* link_svc_lyrics(const std::string& id, uint64_t key) const;
     std::shared_ptr<const Snapshot> link_snapshot() const { return player_ ? player_->library() : nullptr; }
+    bool link_stored_art(const Snapshot* s, uint32_t album, uint64_t& id) { return tiles_.stored_art(s, album, id); }
     bool link_phone() const { return phone_track(); }
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }

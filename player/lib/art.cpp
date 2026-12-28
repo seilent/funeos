@@ -4680,7 +4680,7 @@ void ArtService::get_busy(const GetJob& j)
     get_done_.push_back(std::move(d));
 }
 
-std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t track, uint64_t* id, bool store)
+std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t track, uint64_t* id)
 {
     std::vector<ArtSource> srcs;
     if (!s || track >= s->tracks())
@@ -4691,16 +4691,25 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
     srcs = art_sources(*s, track, card_root_, board::kUserArea);
     if (t.album < s->albums()) {
         const LibAlbum& al = s->album(t.album);
-        uint64_t key = store && !al.art_kind ? album_key(*s, t.album) : 0;
+        uint64_t key = al.art_kind ? 0 : album_key(*s, t.album);
         bool area = key && album_in_area(*s, t.album);
         uint32_t size = 0, mtime = 0;
-        if (key && stores(area).cover.meta_of(key, size, mtime)) {
+        std::string path = key ? cover_store_path(store_dir(area), key) : std::string();
+        bool found = key && stores(area).cover.meta_of(key, size, mtime);
+        struct stat st;
+        if (key && !found && !stores(area).cover.ready() && (area || !apart_) && stat(path.c_str(), &st) == 0) {
+            size = (uint32_t)st.st_size;
+            mtime = (uint32_t)st.st_mtime;
+            found = size > 0;
+        }
+        if (found) {
             ArtSource a;
-            a.path = cover_store_path(store_dir(area), key);
+            a.path = std::move(path);
             a.len = size;
             a.kind = ArtKind::Jpeg;
             a.mtime = mtime;
             a.size = size;
+            a.cid = store_art_id(a.path, a.mtime, a.size);
             srcs.push_back(a);
         }
     }
@@ -8408,7 +8417,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         sink.arena = &arena_;
         sink.poll = mv_lift;
         sink.ctx = &lift;
-        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr, true)) {
+        for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr)) {
             if (apart_ && !area_file(s.path))
                 continue;
             int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);

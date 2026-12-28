@@ -2620,7 +2620,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.str(r::artist, row.artist);
         else if (artists && !row.track_artist.empty())
             w.str(r::artist, row.track_artist);
-        if (ids && row.has_art && row.track == kNone && v.album_at(i) != kNone)
+        if (ids && row.track == kNone && v.album_at(i) != kNone &&
+            (row.has_art || app_.link_stored_art(lib.snap.get(), v.album_at(i), row.art)))
             w.u64(r::art, row.art);
         if (del && v.album_at(i) != kNone && !lib.album_deletable(v.album_at(i)))
             w.flag(r::noDelete, true);

@@ -967,7 +967,7 @@ private:
     static bool lay_render_cut(void* p);
     void lay_job(LayAsk& a);
     void lay_post(LayDone d);
-    std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id, bool store = false);
+    std::vector<ArtSource> track_sources(const Snapshot* s, uint32_t track, uint64_t* id);
     PushCode walk_gate();
     void queue_render(uint64_t key);
     PushCode full_gate();

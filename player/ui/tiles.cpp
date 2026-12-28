@@ -226,6 +226,23 @@ void TileCache::set_shelf(std::shared_ptr<const ShelfList> s)
     rev_++;
 }
 
+bool TileCache::stored_source(uint64_t key, uint32_t album, ArtSource& out)
+{
+    bool area = *board::kUserArea && album_area(*snap_, album);
+    auto c = cover_at(covers_, key, area);
+    if (!cover_is(c, covers_, key, area))
+        return false;
+    if (card_dir_.empty() && !area)
+        card_dir_ = svc_->card_dir();
+    out.path = cover_store_path(area ? svc_->area_dir() : card_dir_, key);
+    out.len = c->size;
+    out.kind = ArtKind::Jpeg;
+    out.mtime = c->mtime;
+    out.size = c->size;
+    out.id = store_art_id(out.path, out.mtime, out.size);
+    return true;
+}
+
 const ArtSource* TileCache::source(uint32_t album)
 {
     auto it = sources_.find(album);
@@ -257,23 +274,22 @@ const ArtSource* TileCache::source(uint32_t album)
             s.id = art_id(rel, a.art_off);
         } else if (!a.art_kind && svc_ && !covers_.empty()) {
             uint64_t k = album_key(*snap_, album);
-            bool area = *board::kUserArea && album_area(*snap_, album);
             cover_albums_.emplace(k, album);
-            auto c = cover_at(covers_, k, area);
-            if (cover_is(c, covers_, k, area)) {
-                if (card_dir_.empty() && !area)
-                    card_dir_ = svc_->card_dir();
-                s.path = cover_store_path(area ? svc_->area_dir() : card_dir_, k);
-                s.len = c->size;
-                s.kind = ArtKind::Jpeg;
-                s.mtime = c->mtime;
-                s.size = c->size;
-                s.id = store_art_id(s.path, s.mtime, s.size);
-            }
+            stored_source(k, album, s);
         }
     }
     it = sources_.emplace(album, std::move(s)).first;
     return it->second.kind != ArtKind::None ? &it->second : nullptr;
+}
+
+bool TileCache::stored_art(const Snapshot* s, uint32_t album, uint64_t& id)
+{
+    ArtSource a;
+    if (!s || s != snap_.get() || !svc_ || covers_.empty() || album >= s->albums() || s->album(album).art_kind ||
+        !stored_source(album_key(*s, album), album, a))
+        return false;
+    id = a.id;
+    return true;
 }
 
 const Image* TileCache::get(uint32_t album, int px, CoverTile* cover)

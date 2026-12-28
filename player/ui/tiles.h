@@ -172,6 +172,7 @@ public:
                           Rect at = {});
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
     bool album_source(uint32_t album) { return source(album) != nullptr; }
+    bool stored_art(const Snapshot* s, uint32_t album, uint64_t& id);
     CoverTile service_cover(const std::string& id, const std::string& ref, int px, uint32_t* gen = nullptr);
     void ask(uint32_t album, int px, int rank);
     void keep(const void* pane, const char* name, int64_t now, int64_t offset, bool still);
@@ -489,6 +490,7 @@ private:
     void slot_drop(Slot& s, DecodeFor kind);
     void slot_reset();
     const ArtSource* source(uint32_t album);
+    bool stored_source(uint64_t key, uint32_t album, ArtSource& out);
     bool phone_ready(uint32_t track, int px, ArtSource& out);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
                    SvcArtState* state = nullptr, bool large = false);

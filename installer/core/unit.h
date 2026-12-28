@@ -22,6 +22,7 @@ constexpr uint16_t kStockAdbPids[] = {0x0cf2, 0x0cf6, kStockAdbPid};
 constexpr uint16_t kMtkVid = 0x0e8d, kMtkPid = 0x2000, kA30Bcd = 0x102, kA40Bcd = 0x105, kA50Bcd = 0x104;
 constexpr uint16_t kA30SonyPid = 0x0bbf, kA40SonyPid = 0x0c71, kA50SonyPid = 0x0ca0;
 constexpr uint16_t kA30SonyPids[] = {kA30SonyPid, 0x0b8b, 0x0b8d};
+constexpr uint16_t kA345AudioPid = 0x0b8c;
 constexpr uint16_t kRockVid = 0x2207, kRockLoaderPid = 0x330a, kDX160Bcd = 0x103;
 constexpr uint16_t kDX160AdbPids[] = {0x0006, 0x0011, 0x0012, 0x0013, 0x0014};
 constexpr uint16_t kDX160MtpPids[] = {0x0001, 0x0002, 0x0003, 0x0004};
@@ -106,6 +107,7 @@ struct UnitSeen {
 constexpr const char* kNoAdbNote = "On the player: Settings > connect > USB DEBUGGING: ON";
 const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
+UnitKind a345_mode(UsbDevice d);
 Board unit_board(UnitKind k);
 Board player_board(const std::string& p);
 std::string player_label(const std::string& p);

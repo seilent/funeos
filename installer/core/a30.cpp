@@ -1611,8 +1611,9 @@ Flow::Step Flow::a30_boot(const Seen& s)
     bool earlier = sony && j_.get("rehash") == "ok earlier";
     if (const UptBoard* set = sony_board(a30_set_)) {
         UnitKind own = sony_unit(*set, sony);
-        mine = s.kind == own || (sony && set != &kA30Board && s.kind == UnitKind::A30Sony &&
-                                 s.dev.pid != kA30SonyPid);
+        bool mode = !sony && std::find(a30_modes_.begin(), a30_modes_.end(), own) != a30_modes_.end();
+        mine = s.kind == own || mode || (sony && set != &kA30Board && s.kind == UnitKind::A30Sony &&
+                                         s.dev.pid != kA30SonyPid);
     }
     if (mine) {
         a30_boot_at_ = 0;

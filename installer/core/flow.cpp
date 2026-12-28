@@ -905,6 +905,9 @@ Seen Flow::look()
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
     std::vector<UsbDevice> bus = bus_list();
+    a30_modes_.clear();
+    for (const UsbDevice& d : bus)
+        a30_modes_.push_back(a345_mode(d));
     UnitPick p = unit_pick(bus, io_.data, serial_, loader, run, run == Board::A30);
     if (p.state == "two-units" && run == Board::A30)
         p = a345_pick(bus, p, want_ == "install" ? pick_ : "", io_.data, serial_, loader);

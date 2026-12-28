@@ -578,6 +578,17 @@ UnitKind unit_kind(const UsbDevice& d)
     return UnitKind::None;
 }
 
+UnitKind a345_mode(UsbDevice d)
+{
+    if ((d.vid != kSonyVid || d.pid != kA345AudioPid) &&
+        (d.vid != kGoogleVid || (d.pid != kFuneosMtpPid && d.pid != kFuneosWebPid)))
+        return UnitKind::None;
+    d.vid = kGoogleVid;
+    d.pid = kFuneosPid;
+    UnitKind k = unit_kind(d);
+    return unit_board(k) == Board::A30 ? k : UnitKind::None;
+}
+
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why)
 {
     std::string e;

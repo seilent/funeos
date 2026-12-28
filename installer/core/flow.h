@@ -607,6 +607,7 @@ private:
     M5Run m5_;
     int lost_at_ = 0;
     std::vector<std::string> bus_;
+    std::vector<UnitKind> a30_modes_;
     bool bus_download_ = false;
     uint64_t none_since_ = 0;
     Journal j_, pending_;

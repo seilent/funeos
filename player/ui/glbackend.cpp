@@ -2089,11 +2089,16 @@ template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send, bool half)
 
 bool GlBackend::upload_named(int key, GpuLayer& l, const SlotDamage* d)
 {
-    int64_t own = tick_left();
-    if (own > 0 && upload(key, l, own, false, d))
-        return true;
-    return by_clock((int64_t)l.t.w * (int64_t)sizeof(uint32_t),
-                    [&](int64_t& part) { return upload(key, l, part, false, d); });
+    const int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t);
+    if (int64_t own = tick_left(); own > 0) {
+        int64_t t0 = prof::mono_ns();
+        uint64_t at = table_.upload();
+        if (upload(key, l, own, false, d))
+            return true;
+        if (int64_t sent = (int64_t)(table_.upload() - at); sent > 0 && sent >= kWindowRows * row)
+            copy_rate_[0] = {prof::mono_ns() - t0, sent};
+    }
+    return by_clock(row, [&](int64_t& part) { return upload(key, l, part, false, d); });
 }
 
 namespace {
@@ -5784,7 +5789,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
                      (o.lead >= 0 || o.newest || (run_.path == GpuPath::Gpu && run_.first));
     ups_.left_ns = end < 0 ? -1 : std::max<int64_t>(end - at, 0);
     constexpr int64_t kHoldLeastNs =
-        (kGpuUpTick + (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t)) * 1000000 / kGpuUpRate;
+        (kGpuUpTick + 2 * (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t)) * 1000000 / kGpuUpRate;
     if (held && end >= 0 && end - at < kHoldLeastNs) {
         end = p.gpu_vblank(at) - kGpuPostSlackNs;
         end += end - at < kHoldLeastNs ? p.scan_period_ns() : 0;

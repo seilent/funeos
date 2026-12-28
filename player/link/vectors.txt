@@ -9924,3 +9924,193 @@ dec set_hold 0.flags 0x04
 dec set_hold 0.seq 6
 dec set_hold 0.body.text holdPlay=off\n
 act set_hold accept
+vec hello_reply_books dev
+hex hello_reply_books 3a00010101000104004644435002020001000302003d00040200763105060076302e362e3306020068010702008002080200800109020080022b040000000010
+re hello_reply_books hello
+dec hello_reply_books 0.len 58
+dec hello_reply_books 0.type HELLO
+dec hello_reply_books 0.flags 0x01
+dec hello_reply_books 0.seq 1
+dec hello_reply_books 0.body.magic 1346585670
+dec hello_reply_books 0.body.major 1
+dec hello_reply_books 0.body.minor 61
+dec hello_reply_books 0.body.board v1
+dec hello_reply_books 0.body.version v0.6.3
+dec hello_reply_books 0.body.screenW 360
+dec hello_reply_books 0.body.screenH 640
+dec hello_reply_books 0.body.backdropW 384
+dec hello_reply_books 0.body.backdropH 640
+dec hello_reply_books 0.body.bookMax 268435456
+act hello_reply_books accept
+vec book_begin app
+hex book_begin 500083043c000123004b697269652048616e616e6f202d20476c6173732043617468656472616c2e6570756202040000201c0003200020212223242526272829
+hex book_begin 2a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+dec book_begin 0.len 80
+dec book_begin 0.type BOOK_BEGIN
+dec book_begin 0.flags 0x04
+dec book_begin 0.seq 60
+dec book_begin 0.body.name Kirie Hanano - Glass Cathedral.epub
+dec book_begin 0.body.size 1843200
+dec book_begin 0.body.sha 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+act book_begin accept
+vec book_begin_reply dev
+hex book_begin_reply 070083013c0001040000000000
+re book_begin_reply book_begin
+dec book_begin_reply 0.len 7
+dec book_begin_reply 0.type BOOK_BEGIN
+dec book_begin_reply 0.flags 0x01
+dec book_begin_reply 0.seq 60
+dec book_begin_reply 0.body.offset 0
+act book_begin_reply accept
+vec book_begin_reply_resume dev
+hex book_begin_reply_resume 070083013c0001040000000a00
+re book_begin_reply_resume book_begin
+dec book_begin_reply_resume 0.len 7
+dec book_begin_reply_resume 0.type BOOK_BEGIN
+dec book_begin_reply_resume 0.flags 0x01
+dec book_begin_reply_resume 0.seq 60
+dec book_begin_reply_resume 0.body.offset 655360
+act book_begin_reply_resume accept
+vec book_begin_busy dev
+hex book_begin_busy 0b0083033c000101000302040062757379
+re book_begin_busy book_begin
+dec book_begin_busy 0.len 11
+dec book_begin_busy 0.type BOOK_BEGIN
+dec book_begin_busy 0.flags 0x03
+dec book_begin_busy 0.seq 60
+dec book_begin_busy 0.body.code 3
+dec book_begin_busy 0.body.text busy
+act book_begin_busy accept
+vec book_begin_preparing dev
+hex book_begin_preparing 140083033c0001010003020900707265706172696e6705010001
+re book_begin_preparing book_begin
+dec book_begin_preparing 0.len 20
+dec book_begin_preparing 0.type BOOK_BEGIN
+dec book_begin_preparing 0.flags 0x03
+dec book_begin_preparing 0.seq 60
+dec book_begin_preparing 0.body.code 3
+dec book_begin_preparing 0.body.text preparing
+dec book_begin_preparing 0.body.copy true
+act book_begin_preparing accept
+vec book_begin_exists dev
+hex book_begin_exists 0d0083033c000101000c020600657869737473
+re book_begin_exists book_begin
+dec book_begin_exists 0.len 13
+dec book_begin_exists 0.type BOOK_BEGIN
+dec book_begin_exists 0.flags 0x03
+dec book_begin_exists 0.seq 60
+dec book_begin_exists 0.body.code 12
+dec book_begin_exists 0.body.text exists
+act book_begin_exists accept
+vec book_begin_utf8 app
+hex book_begin_utf8 3e0083043d00011100e698a5e381a8e4bfaee7be852e6570756202040000000010032000202122232425262728292a2b2c2d2e2f303132333435363738393a3b
+hex book_begin_utf8 3c3d3e3f
+dec book_begin_utf8 0.len 62
+dec book_begin_utf8 0.type BOOK_BEGIN
+dec book_begin_utf8 0.flags 0x04
+dec book_begin_utf8 0.seq 61
+dec book_begin_utf8 0.body.name 春と修羅.epub
+dec book_begin_utf8 0.body.size 268435456
+dec book_begin_utf8 0.body.sha 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+act book_begin_utf8 accept
+vec book_begin_drop app
+hex book_begin_drop 070083043e0002040000000000
+dec book_begin_drop 0.len 7
+dec book_begin_drop 0.type BOOK_BEGIN
+dec book_begin_drop 0.flags 0x04
+dec book_begin_drop 0.seq 62
+dec book_begin_drop 0.body.size 0
+act book_begin_drop accept
+vec book_begin_drop_reply dev
+hex book_begin_drop_reply 070083013e0001040000000000
+re book_begin_drop_reply book_begin_drop
+dec book_begin_drop_reply 0.len 7
+dec book_begin_drop_reply 0.type BOOK_BEGIN
+dec book_begin_drop_reply 0.flags 0x01
+dec book_begin_drop_reply 0.seq 62
+dec book_begin_drop_reply 0.body.offset 0
+act book_begin_drop_reply accept
+vec book_data app
+hex book_data 180084003f0001040000000000020e00504b030414000000000000002100
+dec book_data 0.len 24
+dec book_data 0.type BOOK_DATA
+dec book_data 0.flags 0x00
+dec book_data 0.seq 63
+dec book_data 0.body.offset 0
+dec book_data 0.body.data 504b030414000000000000002100
+act book_data accept
+vec book_end app
+hex book_end 230085044000012000202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+dec book_end 0.len 35
+dec book_end 0.type BOOK_END
+dec book_end 0.flags 0x04
+dec book_end 0.seq 64
+dec book_end 0.body.sha 202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f
+act book_end accept
+vec book_end_reply dev
+hex book_end_reply 300085014000012900426f6f6b732f4b697269652048616e616e6f202d20476c6173732043617468656472616c2e6570756202010000
+re book_end_reply book_end
+dec book_end_reply 0.len 48
+dec book_end_reply 0.type BOOK_END
+dec book_end_reply 0.flags 0x01
+dec book_end_reply 0.seq 64
+dec book_end_reply 0.body.path Books/Kirie Hanano - Glass Cathedral.epub
+dec book_end_reply 0.body.internal false
+act book_end_reply accept
+vec book_end_reply_internal dev
+hex book_end_reply_internal 1e0085014000011700426f6f6b732fe698a5e381a8e4bfaee7be852e6570756202010001
+re book_end_reply_internal book_end
+dec book_end_reply_internal 0.len 30
+dec book_end_reply_internal 0.type BOOK_END
+dec book_end_reply_internal 0.flags 0x01
+dec book_end_reply_internal 0.seq 64
+dec book_end_reply_internal 0.body.path Books/春と修羅.epub
+dec book_end_reply_internal 0.body.internal true
+act book_end_reply_internal accept
+vec book_end_crc dev
+hex book_end_crc 0a008503400001010006020300637263
+re book_end_crc book_end
+dec book_end_crc 0.len 10
+dec book_end_crc 0.type BOOK_END
+dec book_end_crc 0.flags 0x03
+dec book_end_crc 0.seq 64
+dec book_end_crc 0.body.code 6
+dec book_end_crc 0.body.text crc
+act book_end_crc accept
+vec book_abort dev
+hex book_abort 0b0086004100010400c03f0a0002010004
+dec book_abort 0.len 11
+dec book_abort 0.type BOOK_ABORT
+dec book_abort 0.flags 0x00
+dec book_abort 0.seq 65
+dec book_abort 0.body.offset 671680
+dec book_abort 0.body.code offsetMismatch
+act book_abort accept
+vec book_abort_no_card dev
+hex book_abort_no_card 0b0086004200010400c03f0a0002010007
+dec book_abort_no_card 0.len 11
+dec book_abort_no_card 0.type BOOK_ABORT
+dec book_abort_no_card 0.flags 0x00
+dec book_abort_no_card 0.seq 66
+dec book_abort_no_card 0.body.offset 671680
+dec book_abort_no_card 0.body.code noCard
+act book_abort_no_card accept
+vec book_state dev
+hex book_state 2a00870043000123004b697269652048616e616e6f202d20476c6173732043617468656472616c2e6570756202010000
+dec book_state 0.len 42
+dec book_state 0.type BOOK_STATE
+dec book_state 0.flags 0x00
+dec book_state 0.seq 67
+dec book_state 0.body.name Kirie Hanano - Glass Cathedral.epub
+dec book_state 0.body.state shelved
+act book_state accept
+vec book_state_refused dev
+hex book_state_refused 3700870044000123004b697269652048616e616e6f202d20476c6173732043617468656472616c2e6570756202010001030a00756e7265616461626c65
+dec book_state_refused 0.len 55
+dec book_state_refused 0.type BOOK_STATE
+dec book_state_refused 0.flags 0x00
+dec book_state_refused 0.seq 68
+dec book_state_refused 0.body.name Kirie Hanano - Glass Cathedral.epub
+dec book_state_refused 0.body.state refused
+dec book_state_refused 0.body.text unreadable
+act book_state_refused accept

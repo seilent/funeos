@@ -486,11 +486,18 @@ struct Buf {
     fd::GlRect lost{};
     GLenum blank = 0;
     bool bare = false;
-    uint32_t top = 0;
+    uint32_t top = 0, pitch = 0;
+    int fd = -1;
     std::vector<Buf> pics;
 };
 
 struct Span : gp::Span {
+};
+
+struct Strip {
+    uint32_t id = 0;
+    uint64_t at = 0;
+    Buf b;
 };
 
 struct OwnSum {
@@ -510,6 +517,7 @@ struct Gpu {
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
+    std::vector<Strip> strips;
     uint32_t after_err = 0;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
@@ -897,7 +905,7 @@ bool blend_of(const GlDraw& d)
 
 float grid(float v) { return std::ceil(v * 16.0f - 0.5f) / 16.0f; }
 
-bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr)
+bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr, Buf* strip = nullptr)
 {
     if (!b.own) {
         if (GLenum e = drain(g.gl))
@@ -935,14 +943,16 @@ bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr)
     scissor(g, r);
     const Prog& p = g.tex;
     use(g, p);
-    bind_unit(g, 0, b, GL_NEAREST, false);
+    Buf& s = strip ? *strip : b;
+    const fd::GlRect from{r.x0, r.y0 - (int32_t)s.top, r.x1, r.y1 - (int32_t)s.top};
+    bind_unit(g, 0, s, GL_NEAREST, false);
     float m[16];
     fd::gl_rect(m, (float)r.x0, (float)r.y0, (float)(r.x1 - r.x0), (float)(r.y1 - r.y0), (float)b.w, (float)b.h);
     g.gl.UniformMatrix4fv(p.m, 1, 0, m);
     g.gl.Uniform1f(p.k, 1);
     g.gl.Uniform1f(p.a, 1);
-    sub_rect(g, p.st0, b, r);
-    tap_rect(g, p.c0, b, r, false);
+    sub_rect(g, p.st0, s, from);
+    tap_rect(g, p.c0, s, from, false);
     blend(g, false);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     return true;
@@ -1759,7 +1769,21 @@ void gl_drop(Gpu& g, Buf& b)
     }
     if (b.img)
         g.egl.DestroyImageKHR(g.dpy, b.img);
+    if (b.fd >= 0)
+        close(b.fd);
     b = Buf{};
+}
+
+void strips_drop(Gpu& g, uint32_t id)
+{
+    for (size_t i = 0; i < g.strips.size();) {
+        if (g.strips[i].id != id) {
+            i++;
+            continue;
+        }
+        gl_drop(g, g.strips[i].b);
+        g.strips.erase(g.strips.begin() + (std::ptrdiff_t)i);
+    }
 }
 
 constexpr size_t kSpares = 8;
@@ -1927,6 +1951,32 @@ bool fd_covers(int fd, const gp::Import& m)
     return false;
 }
 
+bool image_open(Gpu& g, Buf& b, uint32_t id, int fd)
+{
+    const EGLint attr[] = {EGL_WIDTH, (EGLint)b.w, EGL_HEIGHT, (EGLint)b.h, EGL_LINUX_DRM_FOURCC_EXT,
+                           (EGLint)gp::egl_fourcc(b.role, b.fourcc), EGL_DMA_BUF_PLANE0_FD_EXT, fd,
+                           EGL_DMA_BUF_PLANE0_OFFSET_EXT, (EGLint)(b.top * b.pitch), EGL_DMA_BUF_PLANE0_PITCH_EXT,
+                           (EGLint)b.pitch, EGL_NONE};
+    b.img = g.egl.CreateImageKHR(g.dpy, nullptr, EGL_LINUX_DMA_BUF_EXT, nullptr, attr);
+    if (!b.img)
+        return false;
+    if (g.unit != 0) {
+        g.unit = 0;
+        g.gl.ActiveTexture(GL_TEXTURE0);
+    }
+    g.gl.GenTextures(1, &b.tex);
+    g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
+    g.unit_tex[0] = b.tex;
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    if (GLenum e = drain(g.gl))
+        say("import %u: gl 0x%x was pending before its image", id, e);
+    g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
+    return g.gl.GetError() == 0;
+}
+
 bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 {
     if constexpr (kUp) {
@@ -1991,27 +2041,11 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
             }
         return ok;
     }
-    const EGLint attr[] = {EGL_WIDTH, (EGLint)m.w, EGL_HEIGHT, (EGLint)m.h, EGL_LINUX_DRM_FOURCC_EXT,
-                           (EGLint)gp::egl_fourcc(m.role, m.fourcc),
-                           EGL_DMA_BUF_PLANE0_FD_EXT, fd, EGL_DMA_BUF_PLANE0_OFFSET_EXT, 0,
-                           EGL_DMA_BUF_PLANE0_PITCH_EXT, (EGLint)m.pitch, EGL_NONE};
-    b.img = g.egl.CreateImageKHR(g.dpy, nullptr, EGL_LINUX_DMA_BUF_EXT, nullptr, attr);
-    close(fd);
-    bool ok = b.img != nullptr;
-    if (ok) {
-        g.gl.GenTextures(1, &b.tex);
-        g.gl.BindTexture(GL_TEXTURE_2D, b.tex);
-        if (g.unit >= 0 && g.unit < kUnits)
-            g.unit_tex[g.unit] = b.tex;
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        if (GLenum e = drain(g.gl))
-            say("import %u: gl 0x%x was pending before its image", m.id, e);
-        g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
-        ok = g.gl.GetError() == 0;
-    }
+    bool ok = image_open(g, b, m.id, fd);
+    if (ok && b.role == gp::Role::Layer && gp::strips((uint64_t)b.w * b.h))
+        b.fd = fd;
+    else
+        close(fd);
     if (ok && b.role != gp::Role::Layer) {
         g.gl.GenFramebuffers(1, &b.fbo);
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.fbo);
@@ -2039,6 +2073,7 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     b.w = m.w;
     b.h = m.h;
     b.fourcc = m.fourcc;
+    b.pitch = m.pitch;
     bool ok = gl_import(g, b, m, fd);
     if (!ok)
         say("import %u %ux%u pitch %u fourcc 0x%x failed egl 0x%x", m.id, m.w, m.h, m.pitch, m.fourcc,
@@ -2046,7 +2081,7 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if (ok && fd::board::kGlOwnCopy && !kUp && (b.role == gp::Role::Layer || b.role == gp::Role::Group))
         b.owned = true;
     if (ok)
-        g.bufs[m.id] = b;
+        g.bufs[m.id] = std::move(b);
     else
         gl_drop(g, b);
     gp::Ack a;
@@ -2064,6 +2099,7 @@ void on_forget(Gpu& g, const gp::Forget& m)
     auto it = g.bufs.find(m.id);
     if (it == g.bufs.end())
         bad("forget of an unknown id", m.type, sizeof m);
+    strips_drop(g, m.id);
     gl_drop(g, it->second);
     g.bufs.erase(it);
     gp::Ack a;
@@ -2185,6 +2221,101 @@ void bind_once(Gpu& g, uint32_t id, Buf& b)
 {
     if (g.bound.insert(id).second)
         gl_rebind(g, b, nullptr, 0, false);
+}
+
+using OwnList = std::vector<std::pair<uint32_t, fd::GlRect>>;
+
+void own_told(Gpu& g, const char* how, uint32_t seq, uint32_t id, const fd::GlRect& r)
+{
+    if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
+        say("own %s seq %u id %u rect %d %d %d %d", how, seq, id, r.x0, r.y0, r.x1, r.y1);
+    if (g.own_log && g.sum.lines < kSumLines) {
+        g.sum.ahead++;
+        g.sum.ahead_bytes += (uint64_t)(r.x1 - r.x0) * (r.y1 - r.y0) * 4;
+    }
+}
+
+Buf* strip_for(Gpu& g, uint32_t id, const Buf& b, const fd::GlRect& r, const OwnList& all)
+{
+    constexpr int kGrid = 128, kOver = 256, kLive = 2, kJoin = 512;
+    if (b.fd < 0 || !b.own || g.bound.count(id))
+        return nullptr;
+    auto holds = [&](const Strip& s, int top, int end) {
+        return s.id == id && (int)s.b.top <= top && (int)(s.b.top + s.b.h) >= end;
+    };
+    int live = 0;
+    for (Strip& s : g.strips)
+        if (s.at == g.msgs) {
+            if (holds(s, r.y0, r.y1))
+                return &s.b;
+            live += s.id == id;
+        }
+    int y0 = r.y0, y1 = r.y1;
+    for (const auto& [i, o] : all)
+        if (i == id) {
+            y0 = std::min(y0, o.y0);
+            y1 = std::max(y1, o.y1);
+        }
+    if (y1 - y0 > kJoin) {
+        y0 = r.y0;
+        y1 = r.y1;
+    }
+    if (live >= kLive || (y1 - y0) * 2 > (int)b.h)
+        return nullptr;
+    Strip* kept = nullptr;
+    for (Strip& s : g.strips)
+        if (s.at != g.msgs && holds(s, y0, y1) && (int)s.b.h <= y1 - y0 + kOver && (!kept || s.b.h < kept->b.h))
+            kept = &s;
+    if (kept) {
+        kept->at = g.msgs;
+        bind_unit(g, 0, kept->b, GL_NEAREST, false);
+        g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, kept->b.img);
+        return &kept->b;
+    }
+    y0 -= y0 % kGrid;
+    y1 = std::min((y1 + kGrid - 1) / kGrid * kGrid, (int)b.h);
+    if (g.strips.size() >= (size_t)gp::kStrips) {
+        auto old = std::min_element(g.strips.begin(), g.strips.end(),
+                                    [](const Strip& p, const Strip& q) { return p.at < q.at; });
+        if (old->at + 1 >= g.msgs)
+            return nullptr;
+        gl_drop(g, old->b);
+        g.strips.erase(old);
+    }
+    if (GLenum e = drain(g.gl))
+        g.after_err = e;
+    Strip& s = g.strips.emplace_back();
+    s.id = id;
+    s.at = g.msgs;
+    s.b.role = b.role;
+    s.b.fourcc = b.fourcc;
+    s.b.w = b.w;
+    s.b.h = (uint32_t)(y1 - y0);
+    s.b.top = (uint32_t)y0;
+    s.b.pitch = b.pitch;
+    if (!image_open(g, s.b, id, b.fd)) {
+        say("rows %d to %d of layer %u have no image, egl 0x%x, the helper ends", y0, y1, id, g.egl.GetError());
+        _exit(6);
+    }
+    return &s.b;
+}
+
+void rows_copy(Gpu& g, const OwnList& all, const char* how, uint32_t seq)
+{
+    for (const auto& [id, r] : all) {
+        auto at = g.bufs.find(id);
+        if (at == g.bufs.end() || !at->second.owned)
+            continue;
+        Buf& b = at->second;
+        Buf* s = strip_for(g, id, b, r, all);
+        if (!s)
+            bind_once(g, id, b);
+        if (!own_copy(g, b, b.own ? &r : nullptr, s)) {
+            say("own copy of layer %u %s frame %u failed, the helper ends", id, how, seq);
+            _exit(6);
+        }
+        own_told(g, how, seq, id, r);
+    }
 }
 
 uint32_t frame_err(Gpu& g, const fd::GlFrameCmd& c, uint32_t err)
@@ -2482,36 +2613,16 @@ void tail_say(Gpu& g, const gp::Frame& f, size_t n, double recv, double issued)
         say("tail: %d frames logged, no more", kFrameLines);
 }
 
-void own_told(Gpu& g, const char* how, uint32_t seq, uint32_t id, const fd::GlRect& r)
-{
-    if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
-        say("own %s seq %u id %u rect %d %d %d %d", how, seq, id, r.x0, r.y0, r.x1, r.y1);
-    if (g.own_log && g.sum.lines < kSumLines) {
-        g.sum.ahead++;
-        g.sum.ahead_bytes += (uint64_t)(r.x1 - r.x0) * (r.y1 - r.y0) * 4;
-    }
-}
-
 void own_after(Gpu& g, uint32_t seq)
 {
     if (g.after.empty())
         return;
-    for (const auto& [id, r] : g.after) {
-        auto at = g.bufs.find(id);
-        if (at == g.bufs.end() || !at->second.owned)
-            continue;
-        Buf& b = at->second;
-        bind_once(g, id, b);
-        if (!own_copy(g, b, b.own ? &r : nullptr)) {
-            say("own copy of layer %u after a frame failed, the helper ends", id);
-            _exit(6);
-        }
-        own_told(g, "after", seq, id, r);
-    }
+    rows_copy(g, g.after, "after", seq);
     g.after.clear();
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.Flush();
-    g.after_err = drain(g.gl);
+    if (GLenum e = drain(g.gl))
+        g.after_err = e;
     if (g.after_err)
         say("own copy after frame %u: gl 0x%x", seq, g.after_err);
 }
@@ -2590,20 +2701,16 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
                 if (g.own_log && g.own_made < kFrameLines && ++g.own_made)
                     say("own made seq %u id %u %ux%u texture %u fbo %u", f.seq, id, b.w, b.h, b.own, b.own_fbo);
             }
-        if constexpr (fd::board::kGlOwnAhead > 0)
+        if constexpr (fd::board::kGlOwnAhead > 0) {
+            OwnList ahead;
             for (uint32_t i = 0; i < c.count; i++) {
                 const GlDraw& d = c.draws[i];
                 if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned || made.count(d.src[0]))
                     continue;
-                if (d.mode) {
-                    g.after.push_back({d.src[0], d.sub[0]});
-                    continue;
-                }
-                Buf& b = g.bufs[d.src[0]];
-                bind_once(g, d.src[0], b);
-                own_copy(g, b, &d.sub[0]);
-                own_told(g, "ahead", f.seq, d.src[0], d.sub[0]);
+                (d.mode ? g.after : ahead).push_back({d.src[0], d.sub[0]});
             }
+            rows_copy(g, ahead, "ahead", f.seq);
+        }
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
             bool copy = dirty && !made.count(id);

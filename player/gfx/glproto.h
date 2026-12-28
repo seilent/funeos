@@ -17,6 +17,8 @@ constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
 constexpr uint32_t kCapUnpic = 4;
 constexpr uint32_t kCapNeed = board::kGlNeed;
+constexpr int kStrips = 6;
+constexpr bool strips(uint64_t px) { return board::kGlOwnAhead > 0 && px >= 2000000; }
 
 enum class Role : uint32_t { Target = 1, Layer = 2, Group = 3, Dump = 4 };
 

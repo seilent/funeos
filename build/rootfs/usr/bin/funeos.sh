@@ -1448,8 +1448,20 @@ line_test_back() {
     return 0
 }
 
+usb_let_go() {
+    local c= u= x f=$r/sys/bus/platform/drivers/usb20_otg/dwc_otg_conn_en
+    read -r c x 2> /dev/null < "$f"
+    read -r u x 2> /dev/null < "$k/UDC"
+    [ "$c" = 0 ] && [ -n "$u" ] || return 0
+    if echo 1 2> /dev/null > "$f"; then
+        say "usb first connect let go, $1"
+    else
+        say "usb first connect not let go, $1"
+    fi
+}
+
 charge_on() {
-    [ $fam != dx160 ] || bridge_off "$1"
+    [ $fam != dx160 ] || { usb_let_go "$1"; bridge_off "$1"; }
     [ $fam = m500 ] || return 0
     if echo 1 2> /dev/null > "$r/sys/bus/i2c/devices/2-004b/mp2731_charge_enable"; then
         say "charge enable 1 written, $1"

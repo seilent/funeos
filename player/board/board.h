@@ -115,6 +115,7 @@ constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
 constexpr const char* kUsbVerdict = "";
+constexpr const char* kUsbConnect = "";
 constexpr bool kLineNeedsJack = false;
 constexpr const char* kJackPin = "";
 constexpr const char* kJackAdc = "";
@@ -223,6 +224,8 @@ static_assert(!fd::board::kDacBridge || (*fd::board::kBridgeOn && *fd::board::kB
                                          *fd::board::kCodecPower && *fd::board::kChargeRegs &&
                                          *fd::board::kUsbVerdict),
               "a usb audio bridge has its two modes, the codec's power, the charger's registers and the usb verdict");
+static_assert(!*fd::board::kUsbConnect || (*fd::board::kUsbVerdict && *fd::board::kUsbOnline),
+              "a usb connect that is held has the usb verdict and the cable's own node");
 static_assert(*fd::board::kBridgeOn != '4' && *fd::board::kBridgeOff != '4',
               "a usb audio bridge is never put in its firmware mode");
 static_assert(!fd::board::kOutputRest || fd::board::kOutputRestPort >= 0 || *fd::board::kCodecPower,

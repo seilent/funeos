@@ -248,4 +248,25 @@ private:
     std::thread th_;
 };
 
+class UsbHold {
+public:
+    struct Paths {
+        std::string online, verdict, connect, udc, kmsg;
+    };
+    explicit UsbHold(Paths p) : p_(std::move(p)) {}
+    ~UsbHold() { stop(); }
+    void start();
+    void stir();
+    void stop();
+
+private:
+    struct Shared;
+    static bool hold(Shared& s);
+    static void run(std::shared_ptr<Shared> s);
+
+    Paths p_;
+    std::shared_ptr<Shared> s_;
+    std::thread th_;
+};
+
 }

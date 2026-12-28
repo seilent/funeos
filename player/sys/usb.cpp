@@ -69,8 +69,8 @@ constexpr bool kModeRole = board::kUsbHost && !*board::kUsbRole;
 constexpr bool kSonyUac = board::kUacKind == board::UacKind::Sony;
 constexpr const char* kGuard = "funeos_uac";
 constexpr int kUacOrder = 5;
-constexpr int64_t kBridgeAgainMs = 1000, kBridgeCableMs = 2500, kBridgeEnterMs = 8000, kBridgeReadMs = 2000;
-constexpr int kBridgeReads = 3;
+constexpr int64_t kBridgeAgainMs = 1000, kBridgeCableMs = 2500, kBridgeEnterMs = 8000, kBridgeReadMs = 3000;
+constexpr int kBridgeReads = 4;
 constexpr long kUacPages = 512;
 const std::vector<std::pair<const char*, const char*>> kAudioIds = {
     {"idVendor", kSonyUac ? "0x054c" : "0x22e1"}, {"idProduct", kSonyUac ? "0x0b8c" : "0xf008"},

@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
@@ -20,6 +21,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../core/plat.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -50,8 +52,9 @@ constexpr int kRegInputs[] = {kRegInput.value, 0x58, 0x66, 0x7f};
 constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
 constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3, kRegBackMax = 12;
 constexpr int kVerdictUsb = 1, kVerdictWall = 2, kVerdictCdp = 3;
-constexpr int64_t kVerdictMs = 5000, kVerdictEndMs = 60000;
+constexpr int64_t kVerdictMs = 10000, kVerdictEndMs = 60000;
 constexpr int64_t kRegTestMs = 900, kRegTestGapMs = 60000, kRegTestQuietMs = 600000;
+constexpr int64_t kHoldLookMs = 2000, kHoldStepMs = 50, kHoldConnectMs = 300, kHoldMs = 5000, kHoldStopMs = 500;
 constexpr int64_t kRegSeenMs = 300, kRegSlowGapMs = 60000, kRegWarmMs = 300000;
 
 bool node_write(const std::string& path, const std::string& s)
@@ -1188,7 +1191,7 @@ bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string&
     return false;
 }
 
-int usb_verdict(const std::string& path)
+int node_number(const std::string& path)
 {
     std::string v = trim(read_small(path));
     return v.empty() || !isdigit((unsigned char)v[0]) ? -1 : atoi(v.c_str());
@@ -1196,6 +1199,7 @@ int usb_verdict(const std::string& path)
 
 struct UsbPlug {
     bool found = false, reset = false, gap = false;
+    int connects = 0;
 };
 
 UsbPlug usb_plug(const std::string& path)
@@ -1214,6 +1218,8 @@ UsbPlug usb_plug(const std::string& path)
                 u.found = true;
             } else if (strstr(b, ";USB RESET")) {
                 u.reset = true;
+            } else if (strstr(b, "*soft connect!!!*")) {
+                u.connects++;
             }
         } else if (n < 0 && errno == EPIPE) {
             u.gap = true;
@@ -1375,7 +1381,7 @@ void ChargeRegs::Work::judge()
     int64_t ms = clock_ms(CLOCK_BOOTTIME) - plug_at_;
     if (ms < kVerdictMs)
         return;
-    int verdict = usb_verdict(p_.verdict);
+    int verdict = node_number(p_.verdict);
     bool rest = !bridge_ && !back_;
     if (verdict == kVerdictUsb || verdict == kVerdictCdp) {
         judge_ = false;
@@ -1516,7 +1522,7 @@ void ChargeRegs::Work::bridge_in()
         fprintf(stderr, "funeos: usb audio not started, the charger is not back from the last time\n");
         return;
     }
-    int verdict = usb_verdict(p_.verdict);
+    int verdict = node_number(p_.verdict);
     if (verdict >= 0 && verdict != kVerdictUsb && verdict != kVerdictCdp) {
         away_ = true;
         log_event("funeos: usb audio waits, no usb host on this cable, the usb driver reads %d\n", verdict);
@@ -1524,7 +1530,7 @@ void ChargeRegs::Work::bridge_in()
     }
     if (verdict >= 0 && clock_ms(CLOCK_BOOTTIME) - plug_at_ < kVerdictMs) {
         UsbPlug u = usb_plug(p_.kmsg);
-        if (!u.found || !u.reset) {
+        if (!u.found || (!u.reset && (u.connects || u.gap))) {
             away_ = true;
             log_event("funeos: usb audio waits, no usb reset since the plug, the usb driver reads %d\n", verdict);
             return;
@@ -1699,6 +1705,156 @@ void ChargeRegs::run(std::shared_ptr<Shared> s)
         l.lock();
         s->busy = false;
     }
+}
+
+struct UsbHold::Shared {
+    Paths p;
+    plat::WakeFd wake = plat::kNoWake;
+    std::atomic<bool> quit{false};
+    std::mutex mu;
+    std::condition_variable cv;
+    bool done = false;
+
+    ~Shared()
+    {
+        if (plat::wake_ok(wake))
+            plat::wake_close(wake);
+    }
+    void wait(int ms, int log = -1) const
+    {
+        pollfd p[2] = {{plat::wake_fd(wake), POLLIN, 0}, {log, POLLIN, 0}};
+        if (::poll(p, 2, ms) > 0 && p[0].revents)
+            plat::wake_drain(plat::wake_fd(wake));
+    }
+    bool pass(int64_t ms) const
+    {
+        int64_t until = clock_ms(CLOCK_MONOTONIC) + ms;
+        for (int64_t left = ms; left > 0 && !quit; left = until - clock_ms(CLOCK_MONOTONIC))
+            wait((int)left);
+        return !quit;
+    }
+};
+
+namespace {
+
+const char* hold_end(int kmsg)
+{
+    char b[8192];
+    for (;;) {
+        ssize_t n = ::read(kmsg, b, sizeof b - 1);
+        if (n > 0) {
+            b[n] = 0;
+            if (strstr(b, ";USB RESET"))
+                return "a usb reset";
+            if (strstr(b, "*vbus detect*"))
+                return "a new plug";
+        } else if (n == 0 || (errno != EINTR && errno != EPIPE)) {
+            return nullptr;
+        }
+    }
+}
+
+}
+
+bool UsbHold::hold(Shared& s)
+{
+    int64_t until = clock_ms(CLOCK_MONOTONIC) + kHoldLookMs;
+    while (node_number(s.p.verdict) <= 0)
+        if (clock_ms(CLOCK_MONOTONIC) >= until || !s.pass(kHoldStepMs))
+            return false;
+    if (!s.pass(kHoldConnectMs))
+        return false;
+    int kmsg = kmsg_end(s.p.kmsg);
+    if (kmsg < 0)
+        return false;
+    UsbPlug u = usb_plug(s.p.kmsg);
+    int64_t from = clock_ms(CLOCK_MONOTONIC);
+    if (!u.found || u.gap || u.reset || u.connects != 1 || node_number(s.p.connect) != 1 ||
+        !node_write(s.p.connect, "0")) {
+        ::close(kmsg);
+        return false;
+    }
+    const char* why = nullptr;
+    bool out = false;
+    while (!why) {
+        int64_t left = from + kHoldMs - clock_ms(CLOCK_MONOTONIC);
+        out = node_number(s.p.verdict) == 0;
+        why = s.quit                          ? "the player's end"
+              : out                           ? "the cable's end"
+              : node_number(s.p.connect) == 1 ? "a new bind"
+              : left <= 0                     ? "the time, no usb reset"
+                                              : hold_end(kmsg);
+        if (!why)
+            s.wait((int)std::min(left, kHoldStepMs), kmsg);
+    }
+    ::close(kmsg);
+    std::string udc = read_small(s.p.udc);
+    bool held = node_number(s.p.connect) != 1 && (udc.empty() || !trim(udc).empty());
+    int ms = (int)(clock_ms(CLOCK_MONOTONIC) - from);
+    if (held && !node_write(s.p.connect, "1"))
+        fprintf(stderr, "funeos: usb first connect not let go after %d ms, %s\n", ms, strerror(errno));
+    else
+        log_event("funeos: usb first connect held %d ms, ended by %s\n", ms, why);
+    return out;
+}
+
+void UsbHold::run(std::shared_ptr<Shared> s)
+{
+    for (int last = node_number(s->p.online); !s->quit;) {
+        int on = node_number(s->p.online);
+        bool in = on == 1 && (last != 1 || node_number(s->p.verdict) == 0);
+        last = on;
+        if (in && hold(*s)) {
+            last = 0;
+            continue;
+        }
+        if (in)
+            last = node_number(s->p.online);
+        if (!s->quit)
+            s->wait(-1);
+    }
+    std::lock_guard<std::mutex> l(s->mu);
+    s->done = true;
+    s->cv.notify_all();
+}
+
+void UsbHold::start()
+{
+    if (s_)
+        return;
+    auto s = std::make_shared<Shared>();
+    s->p = p_;
+    s->wake = plat::wake_open();
+    if (!plat::wake_ok(s->wake)) {
+        fprintf(stderr, "funeos: usb first connect not held, no wake: %s\n", strerror(errno));
+        return;
+    }
+    s_ = s;
+    th_ = std::thread(run, s);
+}
+
+void UsbHold::stir()
+{
+    if (s_)
+        plat::wake_signal(s_->wake);
+}
+
+void UsbHold::stop()
+{
+    if (!s_)
+        return;
+    s_->quit = true;
+    stir();
+    bool done;
+    {
+        std::unique_lock<std::mutex> l(s_->mu);
+        done = s_->cv.wait_for(l, std::chrono::milliseconds(kHoldStopMs), [this] { return s_->done; });
+    }
+    if (done)
+        th_.join();
+    else
+        th_.detach();
+    s_.reset();
 }
 
 }

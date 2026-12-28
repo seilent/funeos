@@ -473,6 +473,7 @@ private:
     ChargeCare care_;
     ChargeStop stop_;
     ChargeRegs regs_;
+    UsbHold usb_hold_;
     UeventSocket sock_;
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;

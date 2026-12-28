@@ -112,6 +112,8 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
                               root + "/dev/kmsg", run_dir + "/charge.limit", run_dir + "/charge.slow",
                               run_dir + "/charge.off", data_dir + "/charge.bridge",
                               root + board::kCodecSys + "/" + board::kBridgeNode, root + board::kUsbVerdict}),
+      usb_hold_(UsbHold::Paths{root + board::kUsbOnline, root + board::kUsbVerdict, root + board::kUsbConnect,
+                               root + board::kernel().gadget_path + "/UDC", root + "/dev/kmsg"}),
       upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
@@ -157,6 +159,8 @@ void Sys::start(int64_t now)
     }
     if (*board::kChargeRegs)
         regs_.start(cable_);
+    if (*board::kUsbConnect)
+        usb_hold_.start();
     read_hold();
 #ifdef FD_IMAGE_NOTICE
     read_notice_mark();
@@ -565,6 +569,7 @@ void Sys::dispatch(const Uevent& e)
         next_ = 0;
     } else if (e.subsystem == "power_supply") {
         batt_.changed();
+        usb_hold_.stir();
     } else if (e.subsystem == "platform" && !e.hold.empty()) {
         read_hold();
     } else if (board::kOutputPortUsb >= 0 && e.subsystem == "sound") {
@@ -619,6 +624,7 @@ bool Sys::set_usb_host(bool on)
 
 void Sys::leave()
 {
+    usb_hold_.stop();
     usb_.set_host(false);
     if (*board::kAxpReg)
         charge_.leave(recovery_ || !poweroff_);

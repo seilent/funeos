@@ -11,14 +11,16 @@ struct L2capInfo {
 };
 
 struct BtHciEvent {
-    enum Type { SniffStatus, ExitStatus, ModeChange } type = ModeChange;
-    uint8_t status = 0, mode = 0;
+    enum Type { SniffStatus, ExitStatus, ModeChange, LinkUp, LinkEnd } type = ModeChange;
+    uint8_t status = 0, mode = 0, reason = 0;
     uint16_t handle = 0, interval = 0;
+    std::string address;
 };
 
 bool bt_bdaddr(const std::string& s, uint8_t out[6]);
 bool bt_acl_handle(const std::string& address, uint16_t& handle);
 int bt_hci_open();
+int bt_hci_links();
 bool bt_hci_sniff(int fd, uint16_t handle, bool on);
 int bt_hci_read(int fd, BtHciEvent& e);
 bool bt_acl_up(const std::string& address);

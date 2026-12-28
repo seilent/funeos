@@ -36,6 +36,8 @@ const int kSolHci = 0;
 const int kHciFilter = 2;
 const uint8_t kCommandPkt = 0x01;
 const uint8_t kEventPkt = 0x04;
+const uint8_t kEvConnComplete = 0x03;
+const uint8_t kEvDisconnComplete = 0x05;
 const uint8_t kEvCmdStatus = 0x0f;
 const uint8_t kEvModeChange = 0x14;
 const uint16_t kOpSniff = 0x0803;
@@ -100,6 +102,36 @@ struct HciFilter {
     uint16_t opcode;
 };
 
+std::string address_text(const uint8_t* b)
+{
+    char a[18];
+    snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", b[5], b[4], b[3], b[2], b[1], b[0]);
+    return a;
+}
+
+uint16_t handle_of(const uint8_t* p) { return uint16_t((p[0] | p[1] << 8) & 0x0fff); }
+
+int hci_events(uint32_t events)
+{
+    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoHci);
+    if (s < 0)
+        return -1;
+    SockaddrHci a = {};
+    a.family = kAfBluetooth;
+    a.dev = 0;
+    a.channel = kChannelRaw;
+    HciFilter f = {};
+    f.type_mask = 1u << kEventPkt;
+    f.event_mask[0] = events;
+    if (bind(s, (sockaddr*)&a, sizeof a) < 0 || setsockopt(s, kSolHci, kHciFilter, &f, sizeof f) < 0) {
+        int e = errno;
+        close(s);
+        errno = e;
+        return -1;
+    }
+    return s;
+}
+
 int fail(int s, L2capInfo& info, int e)
 {
     info.error = e;
@@ -159,26 +191,9 @@ bool bt_acl_handle(const std::string& address, uint16_t& handle)
     return true;
 }
 
-int bt_hci_open()
-{
-    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoHci);
-    if (s < 0)
-        return -1;
-    SockaddrHci a = {};
-    a.family = kAfBluetooth;
-    a.dev = 0;
-    a.channel = kChannelRaw;
-    HciFilter f = {};
-    f.type_mask = 1u << kEventPkt;
-    f.event_mask[0] = (1u << kEvCmdStatus) | (1u << kEvModeChange);
-    if (bind(s, (sockaddr*)&a, sizeof a) < 0 || setsockopt(s, kSolHci, kHciFilter, &f, sizeof f) < 0) {
-        int e = errno;
-        close(s);
-        errno = e;
-        return -1;
-    }
-    return s;
-}
+int bt_hci_open() { return hci_events((1u << kEvCmdStatus) | (1u << kEvModeChange)); }
+
+int bt_hci_links() { return hci_events((1u << kEvConnComplete) | (1u << kEvDisconnComplete)); }
 
 bool bt_hci_sniff(int fd, uint16_t handle, bool on)
 {
@@ -218,9 +233,23 @@ int bt_hci_read(int fd, BtHciEvent& e)
     if (b[1] == kEvModeChange && b[2] >= 6) {
         e.type = BtHciEvent::ModeChange;
         e.status = p[0];
-        e.handle = uint16_t((p[1] | p[2] << 8) & 0x0fff);
+        e.handle = handle_of(p + 1);
         e.mode = p[3];
         e.interval = uint16_t(p[4] | p[5] << 8);
+        return 1;
+    }
+    if (b[1] == kEvConnComplete && b[2] >= 10) {
+        e.type = BtHciEvent::LinkUp;
+        e.status = p[0];
+        e.handle = handle_of(p + 1);
+        e.address = address_text(p + 3);
+        return 1;
+    }
+    if (b[1] == kEvDisconnComplete && b[2] >= 4) {
+        e.type = BtHciEvent::LinkEnd;
+        e.status = p[0];
+        e.handle = handle_of(p + 1);
+        e.reason = p[3];
         return 1;
     }
     return 0;
@@ -337,10 +366,7 @@ int bt_l2cap_accept(int fd, std::string& address, L2capInfo& info)
     int s = accept4(fd, (sockaddr*)&a, &al, SOCK_CLOEXEC | SOCK_NONBLOCK);
     if (s < 0)
         return fail(-1, info, errno);
-    char b[18];
-    snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", a.bdaddr.b[5], a.bdaddr.b[4], a.bdaddr.b[3],
-             a.bdaddr.b[2], a.bdaddr.b[1], a.bdaddr.b[0]);
-    address = b;
+    address = address_text(a.bdaddr.b);
     Options o = {};
     socklen_t ol = sizeof o;
     if (getsockopt(s, kSolL2cap, kL2capOptions, &o, &ol) < 0)

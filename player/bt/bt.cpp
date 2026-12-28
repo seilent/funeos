@@ -15,6 +15,7 @@
 #include "../con/proto.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../lib/util.h"
 #include "spawn.h"
 
 namespace fd {
@@ -93,6 +94,7 @@ void Bt::stop()
         th_.join();
     scan_close("stop", bt_now_ms());
     hci_close();
+    links_close();
     if (o_.settings.hosted) {
         core_.host_background();
         dbus_.pump();
@@ -570,6 +572,77 @@ void Bt::scan_in()
         hci_close();
 }
 
+void Bt::links_tick()
+{
+    if (o_.settings.hosted || core_.model().adapter.empty()) {
+        links_close();
+        return;
+    }
+    if (!core_.model().powered)
+        links_.clear();
+    if (links_fd_ >= 0)
+        return;
+    links_fd_ = bt_hci_links();
+    if (links_fd_ < 0) {
+        int e = errno;
+        if (links_error_ != e)
+            printf("funeos: bluetooth link socket failed: %s\n", strerror(e));
+        links_error_ = e;
+        return;
+    }
+    links_error_ = 0;
+    for (const BtDevice& d : core_.model().devices) {
+        Link l;
+        l.address = d.address;
+        if (d.connected && bt_acl_handle(d.address, l.handle))
+            links_.push_back(l);
+    }
+}
+
+void Bt::links_in(int64_t now)
+{
+    BtHciEvent e;
+    int r;
+    while ((r = bt_hci_read(links_fd_, e)) >= 0) {
+        if (!r || e.status)
+            continue;
+        auto it = std::find_if(links_.begin(), links_.end(), [&e](const Link& l) { return l.handle == e.handle; });
+        Link l;
+        if (it != links_.end()) {
+            l = *it;
+            links_.erase(it);
+        }
+        if (e.type == BtHciEvent::LinkUp) {
+            links_.erase(std::remove_if(links_.begin(), links_.end(),
+                                        [&e](const Link& o) { return o.address == e.address; }),
+                         links_.end());
+            l.address = e.address;
+            l.handle = e.handle;
+            l.at = now;
+            links_.push_back(l);
+        } else if (e.type != BtHciEvent::LinkEnd) {
+            continue;
+        } else if (l.address.empty()) {
+            log_event("funeos: bluetooth link on handle %u ended, reason 0x%02x\n", e.handle, e.reason);
+        } else if (l.at < 0) {
+            log_event("funeos: bluetooth link to %s ended, reason 0x%02x\n", bt_masked(l.address).c_str(), e.reason);
+        } else {
+            log_event("funeos: bluetooth link to %s ended after %lld ms, reason 0x%02x\n",
+                      bt_masked(l.address).c_str(), (long long)(now - l.at), e.reason);
+        }
+    }
+    if (errno != EAGAIN && errno != EINTR)
+        links_close();
+}
+
+void Bt::links_close()
+{
+    if (links_fd_ >= 0)
+        ::close(links_fd_);
+    links_fd_ = -1;
+    links_.clear();
+}
+
 void Bt::publish()
 {
     core_.hold_model();
@@ -618,8 +691,8 @@ void Bt::loop()
         log_info("funeos: %s\n", tag);
     publish();
     for (;;) {
-        pollfd p[5] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0},
-                       {con_.status_fd(), POLLIN, 0}, {hci_, POLLIN, 0}};
+        pollfd p[6] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0},
+                       {con_.status_fd(), POLLIN, 0}, {hci_, POLLIN, 0}, {links_fd_, POLLIN, 0}};
         int64_t now = bt_now_ms(), at = core_.next_at(), cat = con_.next_at();
         if (cat >= 0 && (at < 0 || cat < at))
             at = cat;
@@ -627,8 +700,12 @@ void Bt::loop()
         if ((scan_ || hci_ >= 0) && (at < 0 || sat < at))
             at = sat;
         int timeout = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
-        poll(p, 5, timeout);
+        poll(p, 6, timeout);
         drain(wake_);
+        if (p[5].revents & POLLIN)
+            links_in(bt_now_ms());
+        if (p[5].revents & (POLLERR | POLLHUP | POLLNVAL))
+            links_close();
         if (p[4].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             printf("funeos: bluetooth hci socket lost, scan window closed\n");
             scan_ = false;
@@ -676,6 +753,7 @@ void Bt::loop()
         dbus_.pump();
         deliver(bt_now_ms());
         scan_tick(bt_now_ms());
+        links_tick();
         publish();
         if (core_.stop_due()) {
             int64_t t0 = bt_now_ms();

@@ -97,6 +97,12 @@ private:
         bool pend = false, sniff = false;
     };
 
+    struct Link {
+        std::string address;
+        uint16_t handle = 0;
+        int64_t at = -1;
+    };
+
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);
@@ -105,6 +111,9 @@ private:
     void scan_tick(int64_t now);
     void scan_in();
     void hci_close();
+    void links_tick();
+    void links_in(int64_t now);
+    void links_close();
     void con_profile_input(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void publish();
 
@@ -119,10 +128,11 @@ private:
     std::deque<BtEvent> out_;
     BtModel model_;
     bool fresh_ = false, pos_only_ = false, quit_ = false, keys_ = false, reopened_ = false;
-    int efd_ = -1, wake_ = -1, hci_ = -1;
+    int efd_ = -1, wake_ = -1, hci_ = -1, links_fd_ = -1, links_error_ = 0;
     bool scan_ = false;
     int64_t scan_until_ = 0, drain_until_ = 0;
     std::vector<SniffLink> sniff_;
+    std::vector<Link> links_;
     std::atomic<bool> playing_{false}, transport_{false}, down_{false}, at_work_{true};
     std::atomic<bool> con_working_{false}, con_busy_{false};
 };

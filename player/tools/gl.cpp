@@ -509,6 +509,7 @@ struct Gpu {
     Prog texin, expoin, tonein, coverin;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
+    std::set<uint32_t> bound;
     uint32_t after_err = 0;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
@@ -2180,6 +2181,12 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
         own_copy(g, b);
 }
 
+void bind_once(Gpu& g, uint32_t id, Buf& b)
+{
+    if (g.bound.insert(id).second)
+        gl_rebind(g, b, nullptr, 0, false);
+}
+
 uint32_t frame_err(Gpu& g, const fd::GlFrameCmd& c, uint32_t err)
 {
     for (uint32_t i = 0; i < c.count && !err; i++)
@@ -2494,7 +2501,7 @@ void own_after(Gpu& g, uint32_t seq)
         if (at == g.bufs.end() || !at->second.owned)
             continue;
         Buf& b = at->second;
-        gl_rebind(g, b, nullptr, 0, false);
+        bind_once(g, id, b);
         if (!own_copy(g, b, b.own ? &r : nullptr)) {
             say("own copy of layer %u after a frame failed, the helper ends", id);
             _exit(6);
@@ -2567,13 +2574,14 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     } else {
         bool sum = g.own_log && g.sum.lines < kSumLines;
         std::set<uint32_t> made;
+        g.bound.clear();
         for (uint32_t i = 0; i < c.count; i++)
             for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++) {
                 uint32_t id = c.draws[i].src[k];
                 Buf& b = g.bufs[id];
                 if (!b.owned || b.own || (c.draws[i].op == GlOp::Own && c.draws[i].mode))
                     continue;
-                gl_rebind(g, b, nullptr, 0, false);
+                bind_once(g, id, b);
                 if (!own_copy(g, b)) {
                     say("own copy of layer %u at frame %u failed, the helper ends", id, f.seq);
                     _exit(6);
@@ -2585,21 +2593,24 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if constexpr (fd::board::kGlOwnAhead > 0)
             for (uint32_t i = 0; i < c.count; i++) {
                 const GlDraw& d = c.draws[i];
-                if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned)
+                if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned || made.count(d.src[0]))
                     continue;
                 if (d.mode) {
                     g.after.push_back({d.src[0], d.sub[0]});
                     continue;
                 }
                 Buf& b = g.bufs[d.src[0]];
-                gl_rebind(g, b, nullptr, 0, false);
+                bind_once(g, d.src[0], b);
                 own_copy(g, b, &d.sub[0]);
                 own_told(g, "ahead", f.seq, d.src[0], d.sub[0]);
             }
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
             bool copy = dirty && !made.count(id);
-            gl_rebind(g, b, nullptr, 0, copy);
+            if (!b.owned || copy)
+                bind_once(g, id, b);
+            if (b.owned && copy)
+                own_copy(g, b);
             if (g.own_log && g.own_lines < kOwnLines && ++g.own_lines)
                 say("own rebind seq %u id %u %s %s", f.seq, id, dirty ? "dirty" : "first",
                     b.owned && copy ? "copied" : made.count(id) ? "made" : "kept");

@@ -26231,6 +26231,7 @@ bool App::style_pull_key(const Event& e, int key, int64_t now)
             style_play_up_ = true;
             return true;
         case Ev::PlayHold:
+            style_.release(board::kKeyPlay, now);
             if (exit_arm_) {
                 style_.pull_close(now);
                 return false;

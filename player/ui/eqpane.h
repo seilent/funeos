@@ -67,6 +67,22 @@ public:
     std::string pick_title() const;
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);
+    void set_parts(bool on)
+    {
+        parts_ = on;
+        if (!on && !row_dirt_.empty()) {
+            row_dirt_.clear();
+            dirty_ = true;
+        }
+    }
+    bool parts_owed() const { return !row_dirt_.empty(); }
+    void parts_take(HeldRows& out)
+    {
+        dirt_rects(row_dirt_, out);
+        row_dirt_.clear();
+    }
+    void under_done();
+    bool under_dirt(uint32_t gens, HeldRows& out) const;
     bool animating(int64_t now, int64_t drawn_at) const;
     bool in_motion(int64_t now, int64_t drawn_at) const;
     bool held(int64_t now, int64_t drawn_at, HeldRows& out) const;
@@ -187,7 +203,11 @@ public:
     }
     bool dirty() const { return dirty_ || press_dirty_; }
     bool content_dirty() const { return dirty_; }
-    void drawn() { dirty_ = press_dirty_ = false; }
+    void drawn()
+    {
+        dirty_ = press_dirty_ = false;
+        row_dirt_.clear();
+    }
     bool editing() const { return editing_; }
     bool stale() const { return store_ && (store_->rev() != rev_ || store_->levels_rev() != levels_rev_); }
     const std::string& peak_line() const { return peak_line_; }
@@ -207,7 +227,19 @@ private:
         bool find(uint64_t key, int& row, int& col) const override;
     };
 
+    struct RowDirt {
+        int row = 0;
+        ERow was;
+    };
+
     void build(int64_t now, uint64_t focus = 0, bool held = false);
+    void restamp(int i, bool part, const ERow& was);
+    const ERow& rest_row(int i) const;
+    Rect value_part(const ERow& was, const ERow& r) const;
+    void dirt_rects(const std::vector<RowDirt>& dirt, HeldRows& out) const;
+    uint64_t set_sig() const;
+    bool same_store() const;
+    bool calm(int64_t now) const;
     bool other_stage(const ERow& r) const
     {
         return (r.kind == ERow::EarStage && output_ < kEqOutputs) ||
@@ -292,7 +324,7 @@ private:
     Rows rows_;
     ListView list_;
     uint32_t rev_ = 0, levels_rev_ = 0, seen_rev_ = 0, seen_levels_ = 0;
-    uint64_t shape_ = 0;
+    uint64_t shape_ = 0, set_sig_ = 0;
     std::vector<uint64_t> stamps_;
     std::string peak_line_;
     int64_t enter_at_ = -1, stage_at_ = -1, stage_stood_ = -1;
@@ -322,6 +354,10 @@ private:
     bool stage_drawn_ = false, step_full_ = false;
     int step_row_ = -1, hide_whole_ = -1;
     HeldRows rows_drawn_;
+    std::vector<RowDirt> row_dirt_, under_dirt_;
+    bool parts_ = false, under_whole_ = true, under_edit_ = false;
+    uint32_t under_gen_ = 0;
+    int under_focus_ = -1;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

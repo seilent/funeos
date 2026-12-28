@@ -181,7 +181,7 @@ Thumb EqPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = pane().offset();
     drawn_at_ = now;
-    bool content = eq_pane().content_dirty();
+    bool content = eq_pane().content_dirty() || eq_pane().parts_owed();
     for (EqPane& q : panes_)
         q.drawn();
     dirty_ = (!motion_.take_serve() && (dirty_ || content)) || retry_;

@@ -434,7 +434,7 @@ Thumb UsbDacPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = list_offset();
     drawn_at_ = now;
-    bool content = pivot_ == Eq && eq_.content_dirty();
+    bool content = pivot_ == Eq && (eq_.content_dirty() || eq_.parts_owed());
     eq_.drawn();
     press_dirty_ = false;
     dirty_ = (!motion_.take_serve() && (dirty_ || content)) || retry_;

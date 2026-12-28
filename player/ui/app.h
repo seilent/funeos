@@ -3122,6 +3122,7 @@ private:
     void open_eq_reset(int64_t now);
     void eq_rows_enter(int out, int64_t now);
     void eq_rows_sync(int64_t now, bool frame = true);
+    void eq_rows_bump(EqPane& q);
     void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
     bool eq_rename_request(KbRequest& r, std::string& path);
@@ -4378,6 +4379,7 @@ private:
     bool page_model_owed();
     bool page_under_drawn(int64_t now) const;
     void page_model();
+    bool eq_under(const EqPane& q, uint32_t gens, Rect& site, HeldRows& rows) const;
     bool page_home_due() const
     {
         return over_ != Over::None && stack_.empty() && stale_seq_ != page_stale_ && page_gen_ >= 8 &&

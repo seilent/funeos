@@ -128,6 +128,7 @@ void EqPane::close(int64_t now)
 {
     editing_ = field_on_ = pick_on_ = false;
     stage_at_ = -1;
+    set_parts(false);
     build(now);
 }
 
@@ -136,6 +137,115 @@ void EqPane::reset(int64_t now)
     build(now);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
+}
+
+void EqPane::restamp(int i, bool part, const ERow& was)
+{
+    uint64_t s = row_stamp(i);
+    if (s == std::exchange(stamps_[(size_t)i], s))
+        return;
+    auto owe = [&](std::vector<RowDirt>& v) {
+        if (std::none_of(v.begin(), v.end(), [&](const RowDirt& d) { return d.row == i; }))
+            v.push_back({i, was});
+    };
+    if (part)
+        owe(row_dirt_);
+    if (!under_whole_)
+        owe(under_dirt_);
+}
+
+const EqPane::ERow& EqPane::rest_row(int i) const
+{
+    for (const RowDirt& d : row_dirt_)
+        if (rest_ && d.row == i)
+            return d.was;
+    return rows_.v[(size_t)i];
+}
+
+Rect EqPane::value_part(const ERow& was, const ERow& r) const
+{
+    Geo a, b;
+    geo(was, 0, 0, false, a);
+    geo(r, 0, 0, false, b);
+    const Rect row{0, 0, kPortraitW, std::max(a.h, b.h)};
+    if (editing_ || was.title != r.title || was.value == r.value || was.value.empty() || r.value.empty() ||
+        a.tl != b.tl || a.h != b.h)
+        return row;
+    auto wide = [&](const std::string& s) { return fonts_.width64(b.vs, s.c_str()); };
+    auto inside = [](const std::string& s, size_t k) { return k < s.size() && ((unsigned char)s[k] & 0xC0) == 0x80; };
+    const int pad = px(tok::focus_border) + 1;
+    Rect out;
+    for (int l = 0; l < Geo::kLines; l++) {
+        const std::string &s = a.lines[l], &t = b.lines[l];
+        if (s == t)
+            continue;
+        if (a.bases[l] != b.bases[l])
+            return row;
+        size_t n = std::min(s.size(), t.size()), head = 0, tail = 0;
+        while (tail < n && s[s.size() - 1 - tail] == t[t.size() - 1 - tail])
+            tail++;
+        while (tail > 0 && inside(t, t.size() - tail))
+            tail--;
+        bool even = wide(s) == wide(t);
+        while (even && head < n - tail && s[head] == t[head])
+            head++;
+        while (head > 0 && (inside(s, head) || inside(t, head)))
+            head--;
+        for (const std::string* v : {&s, &t}) {
+            std::string mid = v->substr(head, v->size() - tail - head);
+            int x64 = b.right64 - wide(v->substr(head));
+            if (!mid.empty())
+                out = out.unite(line_ink_box(fonts_, b.vs, mid, x64, b.bases[l]).grow(pad));
+        }
+    }
+    return out.empty() ? row : out.intersect(row);
+}
+
+void EqPane::dirt_rects(const std::vector<RowDirt>& dirt, HeldRows& out) const
+{
+    out.clear();
+    for (const RowDirt& d : dirt) {
+        Rect at = value_part(d.was, rows_.v[(size_t)d.row]);
+        int y = list_.row_px(d.row);
+        out.push_back(Rect{at.x0, y + at.y0, at.x1, y + at.y1});
+    }
+}
+
+uint64_t EqPane::set_sig() const
+{
+    if (!store_)
+        return 0;
+    return stamp_mix({(uint64_t)output_, (uint64_t)store_->graphic(output_), (uint64_t)store_->listed_once(),
+                      hash64(store_->key(output_)), hash64(store_->preset(output_)), hash64(store_->origin(output_)),
+                      (uint64_t)store_->cap(output_ % kEqOutputs)});
+}
+
+bool EqPane::same_store() const
+{
+    return store_ && rev_ == store_->rev() && set_sig() == set_sig_ && !changing();
+}
+
+bool EqPane::calm(int64_t now) const
+{
+    return settled() && !list_.focus_moving(now) && !glow_live(now) && lit_row(now) < 0;
+}
+
+void EqPane::under_done()
+{
+    under_whole_ = false;
+    under_dirt_.clear();
+    under_gen_ = list_.gen();
+    under_focus_ = list_.focus_row();
+    under_edit_ = editing_;
+}
+
+bool EqPane::under_dirt(uint32_t gens, HeldRows& out) const
+{
+    if (under_whole_ || gens != list_.gen() - under_gen_ || under_focus_ != list_.focus_row() ||
+        under_edit_ != editing_)
+        return false;
+    dirt_rects(under_dirt_, out);
+    return true;
 }
 
 void EqPane::build(int64_t now, uint64_t focus, bool held)
@@ -230,7 +340,14 @@ void EqPane::build(int64_t now, uint64_t focus, bool held)
         return;
     }
     uint64_t lit = lit_.row >= 0 && lit_.row < was ? row_key(rows_.v[(size_t)lit_.row]) : 0;
-    rows_.v = std::move(out);
+    auto lines = [](const ERow& r) { return std::count(r.value.begin(), r.value.end(), '\n'); };
+    const bool level = same && key == list_.focus_key() &&
+                       std::equal(out.begin(), out.end(), rows_.v.begin(),
+                                  [&](const ERow& a, const ERow& b) { return lines(a) == lines(b); }),
+               kept = same_store(), levels = kept && parts_ && levels_rev_ != store_->levels_rev();
+    bool part = level && levels && !dirty_ && calm(now);
+    const int view = list_.view_px();
+    rows_.v.swap(out);
     if (!same) {
         plain_ = true;
         end_change();
@@ -241,15 +358,20 @@ void EqPane::build(int64_t now, uint64_t focus, bool held)
     for (const ERow& r : rows_.v)
         shape_ = stamp_mix({shape_, row_key(r)});
     stamps_.resize(rows_.v.size());
-    for (size_t i = 0; i < rows_.v.size(); i++)
-        stamps_[i] = row_stamp((int)i);
+    under_whole_ = under_whole_ || !level || !kept;
+    for (int i = 0; i < (int)rows_.v.size(); i++)
+        restamp(i, part, same ? out[(size_t)i] : rows_.v[(size_t)i]);
     if (!list_.keep_motion(&rows_, was, key))
         list_.reset_model(&rows_, now, key);
+    part = part && view == list_.view_px();
+    if (!part)
+        row_dirt_.clear();
     if (editing_ && list_.focus_key() != edit_key_)
         editing_ = false;
     rev_ = store_ ? store_->rev() : 0;
     levels_rev_ = store_ ? store_->levels_rev() : 0;
-    dirty_ = true;
+    set_sig_ = set_sig();
+    dirty_ = dirty_ || !part;
 }
 
 void EqPane::begin_edit()
@@ -1121,7 +1243,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
 {
     if (rest_ && i == hide_whole_)
         return true;
-    const ERow& r = rows_.v[(size_t)i];
+    const ERow& r = rest_row(i);
     bool end = pose_ == Pose::End;
     Look look = end ? Look{} : look_of(i, now);
     fx mix = end ? list_.row_alpha(i, now, kOne, 0) : mix_of(i, now),
@@ -1232,6 +1354,7 @@ void EqPane::mark(int64_t now)
     stage_drawn_ = stage_at_ >= 0 && now - stage_at_ < ms_of(tok::motion_focusAlpha);
     rows_drawn_.clear();
     touch_rows(rows_drawn_, now);
+    row_dirt_.clear();
 }
 
 void EqPane::rows_rest(int64_t now)
@@ -1296,7 +1419,7 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 
 bool EqPane::animating(int64_t now, int64_t drawn_at) const
 {
-    return dirty_ || press_dirty_ || (enter_held_ && enter_ready_) || in_motion(now, drawn_at);
+    return dirty_ || press_dirty_ || parts_owed() || (enter_held_ && enter_ready_) || in_motion(now, drawn_at);
 }
 
 bool EqPane::staging(int64_t at) const { return stage_at_ >= 0 && at - stage_at_ < ms_of(tok::motion_focusAlpha); }
@@ -1321,9 +1444,8 @@ bool EqPane::in_motion(int64_t now, int64_t drawn_at) const
 
 bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const
 {
-    if (dirty_ || press_dirty_ || list_.moving() || list_.pressed() || list_.press_stale(now) ||
-        list_.press_stale(drawn_at) || (enter_at_ >= 0 && !enter_held_) ||
-        staging(drawn_at))
+    if (dirty_ || press_dirty_ || parts_owed() || list_.moving() || list_.pressed() || list_.press_stale(now) ||
+        list_.press_stale(drawn_at) || (enter_at_ >= 0 && !enter_held_) || staging(drawn_at))
         return false;
     list_.held_rows(out, now);
     for (const PressGlow* g : {&glow_, &back_glow_}) {

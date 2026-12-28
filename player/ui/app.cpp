@@ -10999,6 +10999,17 @@ bool App::page_under_drawn(int64_t now) const
     return page_screen() >= 8 && (over_ != Over::Jump || alpha256(jump_look(now - over_start_).page) > 0);
 }
 
+bool App::eq_under(const EqPane& q, uint32_t gens, Rect& site, HeldRows& rows) const
+{
+    Scope scope(page_fit(PageId::Eq), "eq.rows");
+    if (!q.under_dirt(gens, rows))
+        return false;
+    site = {};
+    for (const Rect& r : rows)
+        site = site.unite(r.intersect(q.body()));
+    return true;
+}
+
 void App::page_model()
 {
     page_model_due_ = false;
@@ -11008,18 +11019,25 @@ void App::page_model()
     PrepStamp s = prep_stamp(id);
     bool rows = warm_page_ == id && s.lib == warm_key_.lib && s.warm.gen == warm_key_.warm.gen;
     Rect site = kScreen;
-    if (rows && id == PageId::Settings && s.scroll == warm_key_.scroll) {
-        site = settings_.under_dirt();
+    HeldRows owed;
+    EqPane* q = id == PageId::Eq && !style_on() ? &eq_.eq_pane() : nullptr;
+    if (rows && s.scroll == warm_key_.scroll &&
+        (id == PageId::Settings || (q && eq_under(*q, s.rev - warm_key_.rev, site, owed)))) {
+        if (!q)
+            site = settings_.under_dirt();
         warm_key_.rev = s.rev;
-        if (site.empty() && thumb_key(id) == warm_thumb_)
+        if (site.empty() && owed.empty() && thumb_key(id) == warm_thumb_) {
+            if (q)
+                q->under_done();
             return;
+        }
         if (site.empty())
             site = page_thumb_rect(id);
     }
     page_form(page_hide_, page_covered_, page_chrome_, true, site);
     bool lifted = lift_ && backend_.gpu_on();
     if (lifted ? !lift_fresh() : lift_ops_ || jump_list_)
-        list_bump(&site, 1, true);
+        list_bump(owed.empty() ? &site : owed.data(), std::max(1, (int)owed.size()), true);
     if (over_ != Over::PullDown)
         over_dirty_ = true;
 }
@@ -13096,6 +13114,8 @@ struct App::DrawMarks {
         Press::marks = &presses;
         if (page)
             a.page_mark(id, m, false);
+        if (const EqPane* q = page && !twin && !a.stack_.empty() && id == a.top() ? a.eq_pane() : nullptr)
+            m.dirty = m.dirty || q->parts_owed();
         art = page && !twin ? a.page_art(id) : nullptr;
         if (art)
             cells = *art;
@@ -13187,6 +13207,8 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
             kept = page_keep_form(parts, n);
     }
     settings_.under_done();
+    if (EqPane* q = phase_ == Phase::Page && !style_on() ? eq_pane() : nullptr)
+        q->under_done();
     page_hide_ = hide_focus;
     page_covered_ = covered;
     page_chrome_ = chrome;
@@ -13881,6 +13903,8 @@ void App::eq_rows_sync(int64_t now, bool frame)
             id = top();
         with_pivot_page(id, [&](auto& pg) { turn = pg.pivot_motion().active(now); });
     }
+    if (q)
+        q->set_parts(!style_on() && !turn && !move_.live() && rest_draws(now));
     if (q && !turn && !move_.live() && !(lift_ && lift_->moving()) && q->follows())
         eq_rows_enter(q->output(), now);
     if (q && at_top(PageId::Eq))
@@ -13889,6 +13913,31 @@ void App::eq_rows_sync(int64_t now, bool frame)
         q->sync(now, frame);
     if (q && style_on())
         q->land_rows();
+    else if (q && q->parts_owed())
+        eq_rows_bump(*q);
+}
+
+void App::eq_rows_bump(EqPane& q)
+{
+    Scope scope(page_fit(top()), "eq.rows");
+    HeldRows rows;
+    q.parts_take(rows);
+    ListGeom g;
+    if (!list_geom(top(), g)) {
+        rest_bump(kScreen);
+        return;
+    }
+    Rect at[DamageLog::kParts];
+    int n = 0;
+    for (Rect r : rows) {
+        r = Rect{r.x0, r.y0 - g.view, r.x1, r.y1 - g.view};
+        if (n < DamageLog::kParts)
+            at[n++] = r;
+        else
+            at[n - 1] = at[n - 1].unite(r);
+    }
+    list_log_at(at, n, true);
+    rest_at_ = now_;
 }
 
 void App::eq_export(int64_t now)

@@ -192,6 +192,8 @@ Usb::Usb(const UsbPaths& p, SdMachine& sd, SysOps& ops, Mtp* mtp)
         g_web_listed = *board::kUsbWebModule ? exists(p_.module) : trim(read_small(p_.ntb)) == "Y";
     if (!kUsbWebKept && answer() == "web")
         ::unlink(p_.session.c_str());
+    if (board::kAdbAtStart)
+        debug_ = want_debug_ = exists(p_.ffs + "/ep0");
 }
 
 std::string Usb::answer() const { return trim(read_small(p_.session)); }
@@ -200,7 +202,7 @@ bool Usb::gadget_ready() const
 {
     if (board::kernel().gadget == board::Gadget::AndroidUsb)
         return exists(p_.start_ok) || root_file(p_.start_ok_old);
-    if (!board::kAdbToggle)
+    if (!board::kAdbToggle && !board::kAdbAtStart)
         return exists(p_.gadget + "/functions/ffs.adb") && bound();
     if (!debug_)
         return exists(p_.gadget + "/configs/c.1");
@@ -894,9 +896,11 @@ int Usb::bind_mtp()
         return write_set(UsbMode::Mtp, !board::kAdbToggle || debug_, true);
     sink();
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
-    bool up = bound(), kick = kick_now();
+    bool up = bound(), was_up = up, kick = kick_now();
     UsbMode was = current();
-    int e = exists(c + "ffs.mtp") ? 0 : ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
+    int e = unbind_first(up);
+    if (!e && !exists(c + "ffs.mtp"))
+        e = ops_.symlink(g + "/functions/ffs.mtp", c + "ffs.mtp");
     bool ids = !e;
     e = e ? e : put_ids(ids_of(UsbMode::Mtp));
     if (!e && debug_ && !exists(c + "ffs.adb") && exists(g + "/functions/ffs.adb")) {
@@ -904,8 +908,10 @@ int Usb::bind_mtp()
         adb_stash_ = adb_stash_ || (!e && up);
     }
     e = e ? e : cut(UsbMode::Mtp, up);
-    if (e && ids && bound())
+    if (e && ids && (bound() || up != was_up))
         put_ids(ids_of(was));
+    if (e && up != was_up)
+        ops_.put(g + "/UDC", udc);
     const char* by = nullptr;
     int b = e ? 0 : own_bind(udc, kick, by);
     return logged(UsbMode::Mtp, e, b, by);
@@ -1269,6 +1275,16 @@ int Usb::put_ids(const std::vector<std::pair<const char*, const char*>>& ids)
     return 0;
 }
 
+int Usb::unbind_first(bool& up)
+{
+    if (board::kGadgetLinkBound || !up)
+        return 0;
+    int e = ops_.put(p_.gadget + "/UDC", "\n");
+    e = e == ENODEV ? 0 : e;
+    up = e != 0;
+    return e;
+}
+
 int Usb::cut(UsbMode to, bool up)
 {
     std::string c = p_.gadget + "/configs/c.1/";
@@ -1328,7 +1344,8 @@ int Usb::bind_set(UsbMode to, Owner own)
     sink();
     const char* fn = fn_of(to, debug_);
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
-    bool audio = to == UsbMode::Audio, ncm = to == UsbMode::Web, store = fn && !audio && !ncm, up = bound();
+    bool audio = to == UsbMode::Audio, ncm = to == UsbMode::Web, store = fn && !audio && !ncm;
+    bool up = bound(), was_up = up;
     bool kick = own != Owner::Writer && kick_now();
     UsbMode was = current();
     int e = 0;
@@ -1345,6 +1362,7 @@ int Usb::bind_set(UsbMode to, Owner own)
     }
     if (!e && store)
         inquiry(p_.inquiry);
+    e = e ? e : unbind_first(up);
     if (!e && fn && !exists(c + fn))
         e = ops_.symlink(g + "/functions/" + fn, c + fn);
     bool ids = !e;
@@ -1354,8 +1372,10 @@ int Usb::bind_set(UsbMode to, Owner own)
         adb_stash_ = adb_stash_ || (!e && up);
     }
     e = e ? e : cut(to, up);
-    if (e && ids && bound())
+    if (e && ids && (bound() || up != was_up))
         put_ids(ids_of(was));
+    if (e && up != was_up)
+        ops_.put(g + "/UDC", udc);
     const char* by = nullptr;
     int b = e ? 0 : own_bind(udc, kick, by);
     return logged(to, e, b, by);

@@ -810,6 +810,8 @@ if [ $RS = 1 ]; then
   $B mount --bind /tmp $UD/rootfs/tmp
   $B mount --bind /proc $UD/rootfs/proc
   $B mount --bind /sys $UD/rootfs/sys
+  $B mount --bind /sys/kernel/config $UD/rootfs/sys/kernel/config || log "usb setup not bound, no usb modes"
+  [ -z "$AP" ] || $B mount --bind /dev/usb-ffs/adb $UD/rootfs/dev/usb-ffs/adb || log "adb function not bound"
   if [ -d $UD/funeos-wadb ] && trusted $UD/funeos-wadb; then
     $B mkdir -p $UD/rootfs/data/funeos-wadb
     $B mount --bind $UD/funeos-wadb $UD/rootfs/data/funeos-wadb

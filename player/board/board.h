@@ -123,6 +123,7 @@ constexpr const char* kSpmTimer = "";
 constexpr const char* kWakeKeyDev = "";
 constexpr uint32_t kWakeKeyLine = 0;
 constexpr const char* kUsbRoleRead = "";
+constexpr bool kGadgetLinkBound = true;
 constexpr const char* kUsbRoleSet = "";
 constexpr const char* kFilterFile = "";
 constexpr const char* kJackSwitch2 = "";

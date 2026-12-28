@@ -408,6 +408,7 @@ trait kRoomByFree 1
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 0
+trait kGadgetLinkBound 1
 trait kMusicHint "copy music over usb"
 trait kHasHold 0
 trait kImageNotice 0

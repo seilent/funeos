@@ -324,6 +324,7 @@ constexpr const char* kCardHost = "4784000.sdhci";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
 constexpr bool kAdbAtStart = true;
+constexpr bool kGadgetLinkBound = false;
 constexpr bool kUacFeedback = false;
 constexpr UacKind kUacKind = UacKind::None;
 constexpr const char* kUacFunction = "";

@@ -128,6 +128,7 @@ private:
     int web_refusal() const;
     bool kick_now() const;
     int put_ids(const std::vector<std::pair<const char*, const char*>>& ids);
+    int unbind_first(bool& up);
     int cut(UsbMode to, bool up);
     int own_bind(const std::string& udc, bool kick, const char*& by);
     int logged(UsbMode to, int e, int b, const char* by);

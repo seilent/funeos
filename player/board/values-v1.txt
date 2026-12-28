@@ -405,6 +405,7 @@ trait kRoomByFree 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/adb/S440adb"
 trait kAdbAtStart 0
+trait kGadgetLinkBound 1
 trait kMusicHint "copy music to the card over usb"
 trait kHasHold 0
 trait kImageNotice 0

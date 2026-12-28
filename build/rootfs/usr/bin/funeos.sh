@@ -55,7 +55,7 @@ case $board in
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
     m500)
-        fam=m500 k=$r/sys/kernel/config/usb_gadget/m500 sd=$r/mnt/sd_0
+        fam=m500 kick=0 k=$r/sys/kernel/config/usb_gadget/m500 sd=$r/mnt/sd_0
         inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/panel0-backlight/brightness blv=128
@@ -3029,6 +3029,10 @@ mtp_cut() {
 adb_want() {
     local v= m= f=$d/settings.ini
     [ $fam = a105 ] && [ "$amode" != normal ] && return 0
+    if [ $fam = m500 ]; then
+        [ -e "$r/dev/usb-ffs/adb/ep0" ]
+        return
+    fi
     [ -f "$r/etc/funeos/devroot" ] && return 0
     if [ "$(find "$d" -maxdepth 0 -type d -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$d" ] &&
         [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" ! -perm /022 2> /dev/null)" = "$f" ]; then

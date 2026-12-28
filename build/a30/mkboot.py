@@ -5,6 +5,7 @@ import sys
 MTK_MAGIC = 0x58881688
 MTK_RAMDISK = (b"ROOTFS", b"RECOVERY")
 RAM = {12: 0x80008000, 20: 0x84000000, 32: 0x80000100}
+WRITER = b"funeos-writer"
 
 
 def pad(n, p):
@@ -116,6 +117,8 @@ def own(src, rd, name, z=None):
     img = bytes(hdr)
     for part in (kern, nrd, b["second"]):
         img += part + b"\0" * (pad(len(part), b["ps"]) - len(part))
+    if name == b"RECOVERY":
+        img += WRITER.ljust(b["ps"], b"\0")
     return img, policy
 
 
@@ -137,7 +140,7 @@ def check(src, rd, img, cap, name, z=None):
             raise SystemExit("the kernel is not the zImage")
     elif a["kernel"] != b["kernel"]:
         raise SystemExit("kernel is not the stock boot's")
-    if a["second"] != b["second"] or b["end"] != len(img):
+    if a["second"] != b["second"] or b["end"] + (b["ps"] if name == b"RECOVERY" else 0) != len(img):
         raise SystemExit("second or length is not the stock boot's")
     omh, _ = mtk_split(a["ramdisk"], b"ROOTFS")
     nmh, gz = mtk_split(b["ramdisk"], name)

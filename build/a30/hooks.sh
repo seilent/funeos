@@ -413,7 +413,8 @@ hook_kernel() {
                 python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$w" ||
                     die "the recovery.img ramdisk's funeos-writer lacks the firmware test key of a $tc build"
             fi
-            echo "fw-$b: recovery.img the $kern boot but ramdisk_size and id, within boot_max $boot_max, its ramdisk" \
+            echo "fw-$b: recovery.img the $kern boot but ramdisk_size and id, one page that names funeos-writer behind" \
+                "it, within boot_max $boot_max, its ramdisk" \
                 "under a MediaTek header named RECOVERY, the writer: build/a30/early/writer as init, whose one power" \
                 "command is its funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, no adbd, S05adb," \
                 "player, dev root or guarded script"

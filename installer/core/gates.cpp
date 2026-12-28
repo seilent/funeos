@@ -476,6 +476,8 @@ const char* const kA30Restored = "Sony's firmware is back on the player. The pla
                                  "Power until the WALKMAN logo appears. The backup it came from is in {0}.";
 const char* const kA30RestoredEarlier =
     "The player's earlier firmware is back. The backup it came from is in {0}.";
+const char* const kA30UpdaterGone = "Do not start a firmware update from Sony on this player. The backup does not hold "
+                                    "Sony's updater, and the player would no longer start.";
 const char* const kA30Table = kA40Ships ? "The NW-A30, NW-A40 and NW-A50 data did not read ({0})."
                                          : "The NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";

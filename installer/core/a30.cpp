@@ -699,16 +699,41 @@ bool list_row(const std::string& list, const std::string& name, std::string& sha
     return !sha.empty() && bytes;
 }
 
-bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::string& sha, std::vector<uint8_t>& out)
+bool file_bytes(const std::string& path, uint64_t at, uint64_t n, std::vector<uint8_t>& out)
 {
     out.assign((size_t)n, 0);
     FILE* f = open_file(path, "rb");
     bool ok = f && seek_file(f, at) && fread(out.data(), 1, out.size(), f) == out.size();
     if (f)
         fclose(f);
+    return ok;
+}
+
+bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::string& sha, std::vector<uint8_t>& out)
+{
+    bool ok = file_bytes(path, at, n, out);
     uint8_t h[32];
     sig::sha256(out.data(), out.size(), h);
     return ok && hex(h, sizeof h) == sha;
+}
+
+bool own_writer(uint64_t size, const std::function<bool(uint64_t, std::vector<uint8_t>&)>& read)
+{
+    constexpr char kMark[] = "funeos-writer";
+    constexpr uint64_t kPage = 2048;
+    std::vector<uint8_t> b;
+    if (!read(0, b) || b.size() < kSector || memcmp(b.data(), "ANDROID!", 8) != 0)
+        return false;
+    auto u32 = [&](size_t at) {
+        return (uint64_t)b[at] | (uint64_t)b[at + 1] << 8 | (uint64_t)b[at + 2] << 16 | (uint64_t)b[at + 3] << 24;
+    };
+    if (u32(36) != kPage)
+        return false;
+    uint64_t end = kPage;
+    for (size_t at : {8, 16, 24})
+        end += (u32(at) + kPage - 1) / kPage * kPage;
+    return end + kSector <= size && read(end, b) && b.size() >= sizeof kMark &&
+           memcmp(b.data(), kMark, sizeof kMark) == 0;
 }
 
 std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st, Log& log,
@@ -3367,7 +3392,20 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!keep && fresh)
         io_.log.line("a30 no write of this player is confirmed on record, so contents goes first");
     const std::string rec = kRecovery[0];
-    if (sum_of(third, rec + " " + std::to_string(set.row(rec)->size)) != sum_of(st.saved, rec)) {
+    const LayoutRow& at = *set.row(rec);
+    bool no_updater = false;
+    if (own_writer(at.size, [&](uint64_t from, std::vector<uint8_t>& out) {
+            return file_bytes(path_join(st.dir, rec + ".img"), from, kSector, out);
+        })) {
+        bool read = true;
+        no_updater = own_writer(at.size, [&](uint64_t from, std::vector<uint8_t>& out) {
+            return read = a30_read(m, at.start + from, kSector, rec, out, w);
+        });
+        if (!read)
+            return w;
+        io_.log.line("a30 restore: the backup's recovery is funeOS's and stays out, the player's is " +
+                     std::string(no_updater ? "funeOS's too" : "not"));
+    } else if (sum_of(third, rec + " " + std::to_string(at.size)) != sum_of(st.saved, rec)) {
         io_.log.line("a30 restore: recovery differs from the set and goes first");
         todo.insert(todo.begin(), rec);
     }
@@ -3405,7 +3443,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!j_.add("done", unix_text()))
         return journal_failed();
     a30_dir_ = st.dir;
-    return done("done", row ? fill(kA30Restored, {st.dir}) : fill(kA30RestoredEarlier, {st.dir}) + " " + kA30Off);
+    return done("done", (row ? fill(kA30Restored, {st.dir}) : fill(kA30RestoredEarlier, {st.dir}) + " " + kA30Off) +
+                            (no_updater ? std::string(" ") + kA30UpdaterGone : ""));
 }
 
 std::string Flow::a30_state() const

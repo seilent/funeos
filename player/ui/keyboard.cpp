@@ -130,7 +130,7 @@ int slots_into(bool number, const std::string& extras, Slot* out)
             out[n++] = s;
         return n;
     }
-    int minus = extras.find('-') != std::string::npos, point = extras.find('.') != std::string::npos;
+    int minus = extras.find('-') != std::string::npos, point = extras.find_first_of("./") != std::string::npos;
     const Slot pad[] = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Delete, 3, 0, 1},
                         {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Keyboard::Cancel, 3, 1, 1},
                         {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Keyboard::Done, 3, 2, 2}};
@@ -785,6 +785,7 @@ void Keyboard::type(uint32_t c)
     if (number()) {
         size_t dot = text_.find('.');
         if (c == '-' ? !text_.empty()
+                     : c == '/' ? text_.find('/') != std::string::npos
                      : c == '.' ? dot != std::string::npos
                                 : dot != std::string::npos && (int)(text_.size() - dot - 1) >= req_.decimals)
             return;
@@ -1128,7 +1129,7 @@ Keyboard::Act Keyboard::press(int code, int64_t now)
         type('-');
         return Act::Redraw;
     case Point:
-        type('.');
+        type(slash() ? '/' : '.');
         return Act::Redraw;
     case Cancel:
         return Act::Back;
@@ -1498,7 +1499,7 @@ size_t Keyboard::label_into(int code, char* out, size_t cap) const
             : code == Space ? "space"
             : code == Done  ? "done"
             : code == Minus ? "-"
-            : code == Point ? "."
+            : code == Point ? (slash() ? "/" : ".")
                             : "cancel");
     }
     if (cap)

@@ -9831,7 +9831,8 @@ void App::style_swap(bool warm, int64_t now)
             jump_release();
             bool page_ask = over_ == Over::Dialog &&
                             (dialog_ == DialogKind::Rebuild || dialog_ == DialogKind::WifiForget ||
-                             dialog_ == DialogKind::BootLogo || (dialog_ == DialogKind::Discard && discard_slot_ >= 0));
+                             dialog_ == DialogKind::BootLogo || dialog_ == DialogKind::TagLeave ||
+                             (dialog_ == DialogKind::Discard && discard_slot_ >= 0));
             if (page_ask)
                 dialog_cancel(now);
             if ((over_ != Over::Dialog || page_ask) && !shared) {
@@ -14149,6 +14150,7 @@ void App::close_for_power_off(int64_t now)
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
+    tag_drop();
     format_asking_ = format_back_ = false;
     bt_leave_wait_ = bt_play_wait_ = false;
     bt_play_again_ = nullptr;
@@ -14515,6 +14517,7 @@ bool App::confirm_dialog() const
     case DialogKind::EqUpdate:
     case DialogKind::EqReset:
     case DialogKind::Discard:
+    case DialogKind::TagLeave:
     case DialogKind::BootLogo:
     case DialogKind::Rebuild:
     case DialogKind::AppRemove:
@@ -14619,6 +14622,7 @@ bool App::dialog_leads() const
     case DialogKind::Format:
     case DialogKind::Leave:
     case DialogKind::Discard:
+    case DialogKind::TagLeave:
     case DialogKind::Power:
     case DialogKind::Usb:
         return true;
@@ -14739,6 +14743,12 @@ void App::dialog_act(const std::string& item, int64_t now)
     }
     if (dialog_ == DialogKind::BootLogo) {
         boot_end(item == kYes, now);
+        return;
+    }
+    if (dialog_ == DialogKind::TagLeave) {
+        tag_left(item == kYes, now);
+        if (item == kYes && slot >= 0)
+            bar_act(slot, now);
         return;
     }
     if (dialog_ == DialogKind::Discard) {
@@ -21521,7 +21531,7 @@ void App::first_rows(int64_t now)
         lead = board::kHasWifi || board::kCompanionCleared ? "send what you play to scrobble services"
                                                            : "keep a list of what you play on the card";
         if (std::any_of(r.begin(), r.end(), [](const LedPage::LRow& x) { return x.key == K::OnlineLyrics; }))
-            lead = "look up lyrics and artist photos, and " + lead;
+            lead = "look up lyrics, artist photos and song tags, and " + lead;
         break;
     case FirstStep::Home:
         lead = "pick what to show on home";
@@ -21902,7 +21912,7 @@ std::vector<std::string> App::web_busy() const
     return out;
 }
 
-constexpr int kTagBattery = 15;
+constexpr int kTagBattery = 16;
 constexpr uint32_t kTagAhead = 64;
 constexpr int64_t kTagAheadMs = 30000, kTagBytesMs = 1500;
 
@@ -22001,8 +22011,9 @@ DelWhy App::tag_start(std::vector<TagAsk> songs, bool area, LogBy by)
     return DelWhy::Ok;
 }
 
-void App::tag_tick()
+void App::tag_tick(int64_t now)
 {
+    tag_poll(now);
     if (!tags_on_)
         return;
     tags_.facts(open_songs(tags_area_, tags_ahead_ms_), tag_low());
@@ -22014,6 +22025,7 @@ void App::tag_tick()
     std::vector<std::string> paths = tags_.take_paths();
     if (retagged_ && (!paths.empty() || v.cut))
         retagged_(paths, tags_by_, v.cut, tags_area_);
+    tag_done(v, now);
 }
 
 std::vector<uint32_t> App::web_queue() const
@@ -23830,6 +23842,8 @@ std::vector<App::RowItem> App::row_group()
     std::vector<RowItem> out;
     if (sheet_.find)
         return find_rows();
+    if (sheet_.tags)
+        return tag_rows();
     if (sheet_.lyrics) {
         out.push_back({SettingsPage::Key::None, EqField::Type, "OFFSET", lyr_field_.text()});
         return out;
@@ -24408,6 +24422,16 @@ void App::row_menu(const RowItem& focus, int64_t now)
     menu_.split_rows(std::move(splits));
     if (sheet_.results)
         menu_.lead_parts(std::move(subs), true);
+    if (sheet_.tags && !sheet_.results) {
+        std::vector<bool> changed, off;
+        for (const RowItem& it : row_items_) {
+            changed.push_back(it.changed);
+            off.push_back(it.off);
+        }
+        menu_.edits(std::move(changed), std::move(off));
+    } else if (sheet_.tags) {
+        menu_.set_whole_rows(true);
+    }
     if (sheet_.playlists)
         menu_.mark(through_mark(row_items_));
     if (card_pictures())
@@ -24483,8 +24507,10 @@ void App::close_row_sheet(bool instant, int64_t now)
     bool draft = sheet_.lyrics && lyr_field_.editing();
     if (std::exchange(sheet_.find, false) && find_calls_.stop)
         find_calls_.stop();
+    if (sheet_.tags)
+        tag_shut();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
-        sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = sheet_.format = false;
+        sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = sheet_.format = sheet_.tags = false;
     sheet_.zone = 0;
 #ifdef FD_BOARD_A105
     reboot_sheet_ = false;
@@ -24584,6 +24610,10 @@ void App::row_accept(int64_t now)
     RowItem it = row_items_[(size_t)i];
     if (sheet_.find) {
         find_accept(it, now);
+        return;
+    }
+    if (sheet_.tags) {
+        tag_accept(it, now);
         return;
     }
 #ifdef FD_BOARD_A105
@@ -24841,9 +24871,8 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || sheet_.zone || sheet_.firmware || sheet_.led || sheet_.format || sheet_.find || i < 0 ||
-        i >= (int)row_items_.size() ||
-        row_items_[(size_t)i].line)
+        sheet_.choice || sheet_.zone || sheet_.firmware || sheet_.led || sheet_.format || sheet_.find || sheet_.tags ||
+        i < 0 || i >= (int)row_items_.size() || row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.lyrics)
@@ -24913,6 +24942,8 @@ void App::row_back(int64_t now)
         choice_close(false, now);
     else if (sheet_.find && sheet_.results)
         find_back(now);
+    else if (sheet_.tags)
+        tag_back(now);
     else if (card_pictures())
         close_card_pictures(now);
     else if (row_field())
@@ -27673,7 +27704,7 @@ void App::style_act(style::Act a, int64_t now)
             item_open(PageId::Settings, now);
             leave_home(PageId::Settings, now);
             style_.rise_row(style_.act_row());
-        } else if (a == style::Act::Home && !go_home_guard(now)) {
+        } else if (a == style::Act::Home && !go_home_guard(now) && !tag_jump(NavBar::Home, now)) {
             style_drop(now);
             style_left(style_.up_home(now), now);
         } else if (a == style::Act::Ctl)
@@ -27728,7 +27759,7 @@ bool App::style_kind(Over k) const
                    (dialog_ == DialogKind::Discard && kbd_.active() && style_kb(kbd_.request().target));
         return sheet_.value || sheet_.row || sheet_.firmware || sheet_.playlists || sheet_.backups || sheet_.format ||
                sheet_.svc || sheet_.scrob || sheet_.wifi || sheet_.web || reboot_sheet_ || sheet_.band ||
-               sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more;
+               sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more || sheet_.tags;
     } else {
         return false;
     }
@@ -28468,7 +28499,8 @@ void App::style_view_feed()
                                       row_items_[i].key == K::Binary ||
                                       row_items_[i].key == K::NothingText || row_items_[i].key == K::NothingSubtext ||
                                       (row_items_[i].key == K::NothingPicture && !prefs().nothing_picture.empty()) ||
-                                      (row_items_[i].key == K::Zone && place_ >= 0));
+                                      (row_items_[i].key == K::Zone && place_ >= 0) ||
+                                      (sheet_.tags && !row_items_[i].word));
                 lines.push_back(row_items_[i].line);
                 if (row_items_[i].clock >= 0)
                     fields++;
@@ -28529,14 +28561,29 @@ void App::style_view_feed()
                 v.sets = std::move(sets);
             v.typed = false;
             v.lead = sheet_.lead;
-            bool rail = (sheet_.value && at_top(PageId::Settings)) || style_few() || sheet_.more;
+            v.form = sheet_.tags;
+            v.sub_given = sheet_.tags && sheet_.results;
+            for (size_t i = 0; v.sub_given && i < row_items_.size(); i++) {
+                std::string sub = row_items_[i].sub;
+                if (size_t at = sub.find('\n'); at != std::string::npos)
+                    sub.replace(at, 1, ", ");
+                v.subs.push_back(std::move(sub));
+            }
+            v.changed.assign(sheet_.tags ? row_items_.size() : 0, false);
+            v.off.assign(v.changed.size(), false);
+            for (size_t i = 0; i < v.changed.size(); i++) {
+                v.changed[i] = row_items_[i].changed;
+                v.off[i] = row_items_[i].off;
+            }
+            v.bar = sheet_.tags ? tag_bar() : -1;
+            bool rail = (sheet_.value && at_top(PageId::Settings)) || style_few() || sheet_.more || sheet_.tags;
             v.acts = sheet_.more;
             v.page_name = sheet_.more && more_own_;
             bool steps = rail && sheet_.value && !fd::row_steps(settings_.edit_key()).empty();
             v.mark = steps && menu_.mark() < 0 ? menu_.focus() : menu_.mark();
             int many = (int)v.words.size() - v.lead;
             v.scale = steps && many >= kLevelLeast;
-            v.rail = rail && (v.scale || v.acts || style_.rail_fits(v));
+            v.rail = rail && (v.scale || v.acts || v.form || style_.rail_fits(v));
             v.choice = !v.rail && (sheet_.value || sheet_.led || sheet_.type || sheet_.choice || sheet_.svc_value ||
                                    sheet_.zone == 2);
             v.edit = rows ? menu_.edit() : -1;
@@ -28679,6 +28726,7 @@ bool App::style_kb(KbTarget t)
     case KbTarget::NothingSubtext:
     case KbTarget::PlRename:
     case KbTarget::BtPin:
+    case KbTarget::TagText:
         return true;
     default:
         return false;
@@ -28729,7 +28777,8 @@ void App::style_kb_feed(style::View& v) const
         v.ask = v.mark = v.edit = -1;
         v.lead = (int)words.size();
         v.fields = v.level = 0;
-        v.sub_given = v.rail = v.scale = v.typed = v.choice = false;
+        v.bar = -1;
+        v.sub_given = v.rail = v.scale = v.typed = v.choice = v.form = false;
         v.key = style_kb_key_;
         v.title_given = r.target == KbTarget::WifiPassword || r.target == KbTarget::BtPin;
         if (v.title != title)
@@ -28746,6 +28795,8 @@ void App::style_kb_feed(style::View& v) const
         v.given.clear();
         v.value_given.clear();
         v.note_gaps.clear();
+        v.changed.clear();
+        v.off.clear();
     }
 }
 
@@ -28947,6 +28998,7 @@ bool App::style_ask(DialogKind k)
     case DialogKind::EqReset:
     case DialogKind::DeleteSong:
     case DialogKind::DeleteAlbum:
+    case DialogKind::TagLeave:
     case DialogKind::Delete:
     case DialogKind::ClearFavs:
     case DialogKind::ClearHistory:
@@ -29016,6 +29068,10 @@ void App::style_ask_feed(style::View& v) const
         for (size_t i = 0; i < given.size(); i++)
             given[i] = (int)i < ask_.lead && (ask_.named || (names && i == 0));
         v.ask = (int)ask_.kind;
+        v.bar = -1;
+        v.form = false;
+        v.changed.clear();
+        v.off.clear();
         if (v.words != dialog_items_)
             v.words = dialog_items_;
         if (v.title != title)
@@ -30376,6 +30432,8 @@ bool App::style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a)
     }
     if (favs)
         a.verbs.push_back("clear favorites");
+    if (!book && (song || album) && tags_can(song ? std::vector<uint32_t>{t.index} : tracks))
+        a.verbs.push_back("edit tags");
     if (song || (album && album_deletable(lib, v.id, tracks)))
         a.verbs.push_back("delete");
     return true;
@@ -32075,6 +32133,8 @@ bool App::sheet_find(SheetAsk& a)
         verbs.push_back("remove");
         if (song)
             verbs.push_back("info");
+        if (ours && tags_can({track}))
+            verbs.push_back("edit tags");
         if (ours) {
             t.index = track;
             t.tracks = {track};
@@ -32132,6 +32192,8 @@ bool App::sheet_find(SheetAsk& a)
                 verbs.push_back("move to");
         }
         verbs.push_back("info");
+        if (tags_can({track}))
+            verbs.push_back("edit tags");
         if (lib->track(track).album < lib->albums())
             verbs.push_back("go to album");
         verbs.push_back("go to artist");
@@ -32259,6 +32321,8 @@ bool App::sheet_find(SheetAsk& a)
         verbs.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
     if (t.kind == Kind::Song) {
         verbs.push_back("info");
+        if (tags_can({t.index}))
+            verbs.push_back("edit tags");
         if (top() != PageId::Album)
             verbs.push_back("go to album");
         if (!go_targets(*lib, t.index).empty())
@@ -32266,8 +32330,11 @@ bool App::sheet_find(SheetAsk& a)
         if (top() == PageId::History && marks_)
             verbs.push_back("remove from history");
         verbs.push_back("delete");
-    } else if (!line && t.album && album_deletable(lib, t.index, t.tracks)) {
-        verbs.push_back("delete");
+    } else if (t.album) {
+        if (tags_can(t.tracks))
+            verbs.push_back("edit tags");
+        if (!line && album_deletable(lib, t.index, t.tracks))
+            verbs.push_back("delete");
     }
     return true;
 }
@@ -33936,7 +34003,7 @@ void App::overlay_land(int64_t now)
 
 bool App::row_reopen(int64_t now)
 {
-    if (!row_return_.kind || over_ != Over::None || kbd_.active() || !page_settled())
+    if ((!row_return_.kind && !tag_waits()) || over_ != Over::None || kbd_.active() || !page_settled())
         return false;
     RowReturn r = row_return_;
     row_return_ = {};
@@ -33951,6 +34018,8 @@ bool App::row_reopen(int64_t now)
         open_lyrics_sheet(now);
     if (r.kind == 4 && find_stays())
         open_find_sheet(now);
+    if (!r.kind)
+        open_tag_sheet(now, tag_field());
     if (r.kind == 5 && paged() && at_top(PageId::Settings))
         open_row_sheet(SettingsPage::Key::NothingPlaying, r.key, now);
     if (r.adjust && over_ == Over::Sheet && rows_open()) {
@@ -34069,7 +34138,7 @@ void App::resume_keyboard()
 
 void App::close_keyboard(int64_t now)
 {
-    bool back = row_return_.kind && row_return_.kind != 3 && style_draws();
+    bool back = (row_return_.kind ? row_return_.kind != 3 : tag_waits()) && style_draws();
     kbd_.close(true);
     if (!back) {
         close_overlay(now);
@@ -34172,6 +34241,8 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             find_title_ = text;
         if (target == KbTarget::FindArtist)
             find_artist_ = text;
+        if (target == KbTarget::TagText && edited)
+            tag_typed(text);
         if (target == KbTarget::PlRename)
             run_list_rename(text, now);
         if (target == KbTarget::MoveTo && edited)
@@ -34589,6 +34660,15 @@ void App::accept_menu(int64_t now, bool knob)
         }
         if (sheet_.art && verb == "pick photo" && art_names_.size() > 1) {
             open_artists(now);
+            return;
+        }
+        if (verb == "edit tags") {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_tags");
+            std::vector<uint32_t> l = sheet_.album && !sheet_.queue && !sheet_.entry ? sheet_.tracks
+                                                                                   : std::vector<uint32_t>{sheet_.index};
+            tags_open(l, sheet_.album && !sheet_.queue && !sheet_.entry, sheet_.title, now);
             return;
         }
         if (verb == "info") {
@@ -36840,6 +36920,13 @@ void App::overlay_back(int64_t now)
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_kept();
         format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat && !board::kExfatReadOnly;
+        if (dialog_ == DialogKind::TagLeave) {
+            discard_slot_ = -1;
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            tag_left(false, now);
+            return;
+        }
         dialog_dismiss(now);
     } else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(true, false, now);
@@ -41713,7 +41800,7 @@ void App::tick_at(int64_t now, bool frame_only)
         if (link_)
             link_->eq_exported(m, now);
     delete_tick(now);
-    tag_tick();
+    tag_tick(now);
     debug_tick(now);
     rename_tick(now);
     if (rescan_at_ >= 0 && now >= rescan_at_) {
@@ -42705,7 +42792,7 @@ int64_t App::wake_step() const
     take(rescan_at_);
     take(lyr_save_at_);
     bool drain = card_ok() && !(persist_ && persist_->holding());
-    if (!del_batches_.empty() || tags_on_ || pled_.wake(drain) || hearts_.wake(drain))
+    if (!del_batches_.empty() || tags_on_ || tag_reads() || pled_.wake(drain) || hearts_.wake(drain))
         take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming() || pled_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);
@@ -45750,7 +45837,7 @@ const char* App::service_term() const
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
     if (usb_dac_leave_ && shown(PageId::UsbDac))
         return "usb_dac_leave_ && shown(PageId::UsbDac)";
-    bool asks = update_pending_ || (row_return_.kind && !kbd_.active()) || format_asking_ || format_back_;
+    bool asks = update_pending_ || ((row_return_.kind || tag_waits()) && !kbd_.active()) || format_asking_ || format_back_;
     if (((usb_due() && slot_free()) || (asks && over_ == Over::None)) && page_settled())
         return "(usb_due() || update_pending_ || row_return_.kind || format_aski...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
@@ -80024,6 +80111,8 @@ void App::bar_act(int slot, int64_t now)
         discard_slot_ = slot;
         return;
     }
+    if (jump && tag_jump(slot, now))
+        return;
     if (jump && over_ != Over::None)
         overlay_drop(now);
     if (slot == NavBar::Home) {

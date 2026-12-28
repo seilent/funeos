@@ -195,6 +195,7 @@ lib ui/linkset.cpp
 lib ui/rowdesc.cpp
 lib ui/backup.cpp
 lib ui/findsheet.cpp
+lib ui/tagsheet.cpp
 lib ui/datatable.cpp
 lib ui/bootlogo.cpp
 lib ui/busydots.cpp
@@ -276,7 +277,9 @@ lib app/scrobsend.cpp net
 lib app/scrobsign.cpp net
 lib app/fetch.cpp net
 lib app/fetchlyrics.cpp net
+lib app/handnet.cpp net
 lib app/lyricfind.cpp net
+lib app/tagfind.cpp net
 lib app/fetchart.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net

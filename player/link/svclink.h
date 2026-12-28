@@ -1,8 +1,11 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "../lib/tagfind.h"
 
 namespace fd {
 
@@ -124,6 +127,17 @@ public:
     virtual int web_lb(std::string& token) = 0;
     virtual int web_lb_result(std::string& user) = 0;
     virtual uint8_t web_out(int service) = 0;
+};
+
+using TagHitsFn = std::function<void(TagFound, std::vector<TagHit>)>;
+using TagSongsFn = std::function<void(TagFound, std::vector<TagSong>)>;
+
+class LinkTagFind {
+public:
+    virtual ~LinkTagFind() {}
+    virtual uint64_t search(const TagQuery& q, TagHitsFn done) = 0;
+    virtual uint64_t songs(const std::string& key, TagSongsFn done) = 0;
+    virtual void cancel(uint64_t id) = 0;
 };
 
 }

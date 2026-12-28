@@ -15,7 +15,6 @@ namespace fd {
 
 namespace {
 
-constexpr const char* kMbBase = "https://musicbrainz.org/ws/2";
 constexpr const char* kTadbBase = "https://www.theaudiodb.com/api/v1/json/123";
 constexpr const char* kDiscogsBase = "https://api.discogs.com";
 constexpr const char* kWikidataBase = "https://www.wikidata.org";
@@ -44,7 +43,7 @@ struct ArtGap {
     FetchSrc own;
 };
 
-constexpr ArtGap kArtGaps[] = {{"musicbrainz.org", 1000, FetchSrc::Musicbrainz},
+constexpr ArtGap kArtGaps[] = {{kMbHost, 1000, FetchSrc::Musicbrainz},
                                {"wikimedia", 300, FetchSrc::Wikimedia},
                                {"www.theaudiodb.com", 2000, FetchSrc::Theaudiodb},
                                {"r2.theaudiodb.com", 1000, FetchSrc::Theaudiodb},
@@ -64,7 +63,7 @@ constexpr const char* kWikiSkip[] = {"logo", "signature", "wordmark", "autograph
 constexpr const char* kEditionWords[] = {"deluxe",   "edition",     "remaster", "remastered",
                                          "expanded", "anniversary", "bonus",    "special"};
 
-const std::vector<std::string> kMbHosts = {"musicbrainz.org"};
+const std::vector<std::string> kMbHosts = {kMbHost};
 const std::vector<std::string> kTadbHosts = {"www.theaudiodb.com", "r2.theaudiodb.com"};
 const std::vector<std::string> kDiscogsHosts = {"api.discogs.com", "i.discogs.com"};
 const std::vector<std::string> kWikiHosts = {"www.wikidata.org", "commons.wikimedia.org", "upload.wikimedia.org",
@@ -165,6 +164,10 @@ void cand_rank(std::vector<Cand>& c, bool sized)
     });
 }
 
+}
+
+std::string mb_agent(const std::string& version) { return "funeOS/" + version; }
+
 std::string lucene(const std::string& s)
 {
     std::string out;
@@ -184,6 +187,8 @@ std::string mbid_of(const std::string& s)
             c = (char)(c - 'A' + 'a');
     return uuid_ok(t) ? t : std::string();
 }
+
+namespace {
 
 bool digit(char c) { return c >= '0' && c <= '9'; }
 

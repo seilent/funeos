@@ -32,6 +32,7 @@
 #include "../bt/guard.h"
 #include "../lib/cardlog.h"
 #include "../lib/lyricfind.h"
+#include "../lib/tagfind.h"
 #include "../lib/svcplay.h"
 #include "../lib/tagjob.h"
 #include "../link/library.h"
@@ -847,6 +848,8 @@ public:
     void set_scrob_calls(ScrobCalls c) { scrob_calls_ = std::move(c); }
     void set_find_calls(FindCalls c) { find_calls_ = std::move(c); }
     void set_find_view(const FindView& v, int64_t now);
+    void set_tag_find_calls(TagFindCalls c) { tag_find_calls_ = std::move(c); }
+    void set_tag_find(const TagFindView& v, int64_t now);
     const ScrobView& scrob_view() const { return scrob_v_; }
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
@@ -1042,6 +1045,7 @@ public:
     void tag_stop() { tags_.stop(); }
     void tag_held() { tags_.again(true); }
     bool tags_on() const { return tags_on_; }
+    bool tag_low() const;
     TagView tag_view() const { return tags_.view(); }
     std::vector<uint32_t> web_queue() const;
     void mtp_moves_wait(uint32_t n, uint32_t area) { web_gap_.wait(root_, n, area); }
@@ -1208,6 +1212,7 @@ public:
     }
     void shot_back(int64_t now) { user_back(now); }
     uint32_t shot_read_pictures() const { return read_.pictures(); }
+    void shot_tags(const std::string& how, int64_t now);
     void shot_style_more(bool song, int64_t now)
     {
         style::Verbs v;
@@ -2870,7 +2875,7 @@ private:
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay,
+        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -2896,7 +2901,7 @@ private:
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
              format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
-             np_row = false, security = false, more = false;
+             np_row = false, security = false, more = false, tags = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
@@ -2947,11 +2952,12 @@ private:
         std::string sub = {};
         int clock = -1;
         bool head = false, fact = false;
+        bool changed = false, off = false, word = false;
         bool operator==(const RowItem& o) const
         {
             return key == o.key && field == o.field && title == o.title && value == o.value && path == o.path &&
                    line == o.line && mixed == o.mixed && sub == o.sub && clock == o.clock &&
-                   head == o.head && fact == o.fact;
+                   head == o.head && fact == o.fact && changed == o.changed && off == o.off && word == o.word;
         }
         bool same(const RowItem& o) const
         {
@@ -3171,8 +3177,39 @@ private:
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
     void delete_tick(int64_t now);
-    bool tag_low() const;
-    void tag_tick();
+    void tag_tick(int64_t now);
+    struct TagEdit;
+    struct TagEditPtr {
+        TagEditPtr();
+        ~TagEditPtr();
+        std::unique_ptr<TagEdit> p;
+    };
+    bool tags_can(const std::vector<uint32_t>& tracks);
+    void tags_open(const std::vector<uint32_t>& tracks, bool album, const std::string& title, int64_t now);
+    void open_tag_sheet(int64_t now, const std::string& focus = "");
+    std::vector<RowItem> tag_rows() const;
+    std::vector<RowItem> tag_hits() const;
+    void tag_search(int64_t now);
+    void tag_found_end();
+    void tag_form_back(int64_t now);
+    void tag_pick(size_t i, int64_t now);
+    void tag_accept(const RowItem& it, int64_t now);
+    void tag_typed(const std::string& text);
+    bool tag_edited() const;
+    std::string tag_field() const;
+    void tag_back(int64_t now);
+    void tag_left(bool yes, int64_t now);
+    void tag_save(int64_t now);
+    void tag_done(const TagView& v, int64_t now);
+    void tag_poll(int64_t now);
+    int tag_bar() const;
+    void tag_shut();
+    void tag_drop();
+    bool tag_waits() const;
+    bool tag_lost() const;
+    std::array<int, 3> tag_place() const;
+    bool tag_reads() const;
+    bool tag_jump(int slot, int64_t now);
     bool dialog_leads() const;
     void dialog_accept(int64_t now);
     void dialog_act(const std::string& item, int64_t now);
@@ -3617,7 +3654,7 @@ private:
             return true;
 #endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find;
+               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find || sheet_.tags;
     }
     bool sheet_rows() const
     {
@@ -4477,6 +4514,7 @@ private:
     void find_tick(int64_t now);
     void open_find_sheet(int64_t now);
     void find_menu(int64_t now);
+    void menu_turn(const RowItem& focus, int64_t now);
     std::vector<RowItem> find_rows() const;
     void find_search(int64_t now);
     void find_back(int64_t now);
@@ -9091,6 +9129,9 @@ private:
     std::function<std::vector<std::string>(bool)> streamed_;
     int64_t tags_ahead_ms_ = 0;
     TagJob tags_;
+    TagEditPtr tag_edit_;
+    TagFindCalls tag_find_calls_;
+    uint32_t tag_find_seq_ = 0;
     LogBy tags_by_ = LogBy::Unit;
     bool tags_area_ = false, tags_on_ = false;
     std::function<int(const char*, int)> root_access_;

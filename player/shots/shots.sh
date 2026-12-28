@@ -18,6 +18,9 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:215:saveroff
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge:0:songs albumx:500 fling:songs:150
     fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t2:300:history t2:600:history t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
+    tags:500:song tags:500:bottom tags:500:field tags:500:number tags:500:album tags:500:empty tags:500:loading
+    tags:500:find tags:500:results tags:500:nothing tags:500:nonet
+    tags:500:saving tags:500:savingalbum tags:500:leave tags:500:song:accentoff
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:50:albums t14:100:albums t14:150:albums t14:500:albums t14:50:songs t14:100:songs t14:150:songs t14:500:songs t14x:60:albums t14x:120:albums t14x:60:songs t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100
@@ -1312,6 +1315,17 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     morealbum=style:album:1000:1:moves:morealbum:still:accentoff:black:$hold_scheme
     moresong=style:album:1000:1:moves:moresong:still:accentoff:black:$hold_scheme
     morepin=style:album:1000:1:moves:morepin:still:accentoff:black:$hold_scheme
+    tagssong=style:album:1000:1:moves:tagssong:still:accentoff:black:$hold_scheme
+    tagsalbum=style:album:1000:1:moves:tagsalbum:still:accentoff:black:$hold_scheme
+    tagsempty=style:album:1000:1:moves:tagsempty:still:accentoff:black:$hold_scheme
+    tagsloading=style:album:1000:1:moves:tagsloading:still:accentoff:black:$hold_scheme
+    tagsfind=style:album:1000:1:moves:tagsfind:still:accentoff:black:$hold_scheme
+    tagsresults=style:album:1000:1:moves:tagsresults:still:accentoff:black:$hold_scheme
+    tagsnothing=style:album:1000:1:moves:tagsnothing:still:accentoff:black:$hold_scheme
+    tagsnonet=style:album:1000:1:moves:tagsnonet:still:accentoff:black:$hold_scheme
+    tagssaving=style:album:1000:1:moves:tagssaving:still:accentoff:black:$hold_scheme
+    tagssavingalbum=style:album:1000:1:moves:tagssavingalbum:still:accentoff:black:$hold_scheme
+    tagsleave=style:album:1000:1:moves:tagsleave:still:accentoff:black:$hold_scheme
     morelist=style:playlist:1000:0:moves:morelist:still:accentoff:black:$hold_scheme
     morebook=style:audiobooks:1000:0:moves:morebook:still:accentoff:black:$hold_scheme
     setlevelback=style:home:1000:0:moves:setlevelback:still:accentoff:black:$hold_scheme

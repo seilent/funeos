@@ -79,6 +79,7 @@
 #include "lyricfind.h"
 #include "scrobsend.h"
 #include "scrobsign.h"
+#include "tagfind.h"
 #include "../sig/sig.h"
 #include "../svc/admit.h"
 #include "../svc/builtin.h"
@@ -1228,6 +1229,17 @@ const std::vector<MotionCase>& motion_cases()
         {"morepick", 7200, {S::Album, 1}, motion_segs(3200, 540, 1000, 540, 560, 20, true, true)},
         {"morealbum", 6400, {S::Album, 1}, {}},
         {"moresong", 6400, {S::Album, 1}, {}},
+        {"tagssong", 3000, {S::Album, 1}, {}},
+        {"tagsalbum", 3000, {S::Album, 1}, {}},
+        {"tagsempty", 3000, {S::Album, 1}, {}},
+        {"tagsloading", 3000, {S::Album, 1}, {}},
+        {"tagsfind", 3000, {S::Album, 1}, {}},
+        {"tagsresults", 3000, {S::Album, 1}, {}},
+        {"tagsnothing", 3000, {S::Album, 1}, {}},
+        {"tagsnonet", 3000, {S::Album, 1}, {}},
+        {"tagssaving", 3000, {S::Album, 1}, {}},
+        {"tagssavingalbum", 3000, {S::Album, 1}, {}},
+        {"tagsleave", 4200, {S::Album, 1}, {{2200, {}, kEdge}}},
         {"morepin", 5200, {S::Album, 1}, {}},
         {"morelist", 10400, {S::Playlist, 0}, {{4600, {}, kEdge}}},
         {"morebook", 6400, {S::Audiobooks, 0}, {{600, {H::Row, 0}}}},
@@ -14862,6 +14874,25 @@ std::string fonts_dir();
             acts.push_back({at, [&app](int t) { app.artist_page().switch_pivot(1, t); }});
         }
         end = at + num(1, 0);
+    } else if (kind == "tags") {
+        std::string how = f.size() > 2 ? f[2] : "song";
+        enter_hub(kSongPivot);
+        int at = knob(2600, 3) + 200;
+        acts.push_back({at, [&app, how](int t) { app.shot_tags(how, t); }});
+        at += 600;
+        if (how == "bottom" || how == "field" || how == "number") {
+            knob(at, how == "bottom" ? 12 : how == "number" ? 4 : 0);
+            at += 800;
+        }
+        if (how == "field" || how == "number") {
+            key(at, Ev::KnobSelect);
+            at += 1200;
+        }
+        if (how == "leave") {
+            acts.push_back({at, [&app](int t) { app.event({Ev::KnobDouble, t}, t); }});
+            at += 600;
+        }
+        end = at + num(1, 500);
     } else if (kind == "sheet") {
         std::string where = f.size() > 2 ? f[2] : "artist";
         int at = 0;
@@ -19464,6 +19495,8 @@ std::string fonts_dir();
                     pick_tap(end + 4800, "volume keys");
                 if (name == "setvalue" || name == "setdraft" || name == "setvaluescroll")
                     pick_tap(end + 4800, "");
+                if (name.compare(0, 4, "tags") == 0)
+                    acts.push_back({end + 600, [&app, name](int t) { app.shot_tags(name.substr(4), t); }});
                 if (name.compare(0, 4, "more") == 0) {
                     acts.push_back({end + (name == "morebook" ? 2200 : 600),
                                     [&app, name](int t) { app.shot_style_more(name == "moresong", t); }});
@@ -20613,7 +20646,10 @@ std::string fonts_dir();
                         "moreartist, from an artist's page, its actions opened by the app at 600 as in the next six: "
                         "Add to playlist at 2000, an edge swipe at 4000 and a tap beside at 6200, 8000 ms; morepick, "
                         "from album row 1's page: Add to playlist at 2000, a drag up the lists at 3200 and one of them "
-                        "at 5000, 7200 ms; morealbum and moresong: Delete at 2000 and No at 4600, 6400 ms; morepin: "
+                        "at 5000, 7200 ms; morealbum and moresong: Delete at 2000 and No at 4600, 6400 ms; tagssong, "
+                        "tagsalbum, tagsempty, tagsloading, tagsfind, "
+                        "tagsresults, tagsnothing, tagsnonet, tagssaving, tagssavingalbum and tagsleave: the tag form "
+                        "opened by the app at 600, the last with an edge swipe at 2200, 3000 and 4200 ms; morepin: "
                         "Pin at 2000, 5200 ms; morelist, from playlist N: Rename at 2000, an edge swipe at 4600, the "
                         "actions again at 6200, Delete at 7600 and No at 9200, 10400 ms; morebook: a tap on "
                         "Audiobooks row 0 at 600, its actions at 2200 and Start over at 3800, 6400 ms; setback, at the "
@@ -23679,11 +23715,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
-    uint32_t ring_scrob = 0, ring_fetch = 0, ring_find = 0;
+    uint32_t ring_scrob = 0, ring_fetch = 0, ring_find = 0, ring_tags = 0;
     std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
     std::unique_ptr<ScrobSignIn> sign;
     std::unique_ptr<LyricFind> find;
+    std::unique_ptr<TagFind> tag_find;
     std::unique_ptr<ScrobWeb> sign_web;
     if (net) {
         ScrobOptions so;
@@ -23694,9 +23731,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         so.log = &cardlog;
         so.hosted = board::kHosted;
         if (engine)
-            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
+            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
                 ring_scrob = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
             };
         so.hold = [n = net.get()](bool on) { n->hold(kNetHoldScrob, on); };
         so.woke = [&fetch](int64_t at) {
@@ -23730,9 +23767,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fo.dev = dev_dir;
         fo.dir = dirs.data + "/" + kFetchDir;
         if (engine)
-            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
+            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
                 ring_fetch = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
             };
         fo.room = [&app] { return app.gate_room(); };
         fo.names = fetch_names;
@@ -23752,9 +23789,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fio.art = &art;
         fio.hold = [n = net.get()](bool on) { n->hold(kNetHoldFind, on); };
         if (engine)
-            fio.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find](uint32_t ms) {
+            fio.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
                 ring_find = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
             };
         fio.room = [&app] { return app.gate_room(); };
         find = std::make_unique<LyricFind>(fio);
@@ -23763,6 +23800,23 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                                 l->search(t, title, artist);
                             },
                             [l = find.get()](size_t i) { l->pick(i); }, [l = find.get()] { l->stop(); }});
+        TagFindOptions tfo;
+        tfo.version = FUNEOS_VERSION;
+        tfo.net = net.get();
+        tfo.hold = [n = net.get()](bool on) { n->hold(kNetHoldTags, on); };
+        if (engine)
+            tfo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
+                ring_tags = ms;
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
+            };
+        tfo.room = [&app] { return app.gate_room(); };
+        tfo.free_at = [f = fetch.get()] { return f->host_free(kMbHost); };
+        tfo.used = [f = fetch.get()](int64_t until) { f->host_used(kMbHost, until); };
+        tag_find = std::make_unique<TagFind>(tfo);
+        watch(tag_find->event_fd());
+        app.set_tag_find_calls({[l = tag_find.get()](const TagQuery& q) { l->app_search(q); },
+                                [l = tag_find.get()] { l->app_stop(); }});
+        companion.set_tag_finder(tag_find.get());
         companion.set_fetch_done([&fetch, &find](const LrcDone& d) {
             if (find)
                 find->lrc_done(d);
@@ -23862,10 +23916,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             fetch->set_dev(quiet, form);
         if (find)
             find->set_quiet(quiet);
+        if (tag_find)
+            tag_find->set_quiet(quiet);
     };
     scrob_dev();
-    bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, scrob_viewed = false;
-    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0;
+    bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, tags_woke = false;
+    bool scrob_viewed = false;
+    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0, tags_next = 0;
     ScrobSignFacts sign_facts;
     auto net_time_set = [&](int64_t at) {
         int64_t ws = net_clock.wall_target((int64_t)time(nullptr));
@@ -24698,6 +24755,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(fetch->due(nms));
         if (find && find->due(nms) >= 0)
             limit(find->due(nms));
+        if (tag_find && tag_find->due(nms) >= 0)
+            limit(tag_find->due(nms));
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
 #endif
@@ -25184,6 +25243,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (find && fd == find->event_fd()) {
                 find->drain();
                 find_woke = true;
+            } else if (tag_find && fd == tag_find->event_fd()) {
+                tag_find->drain();
+                tags_woke = true;
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
@@ -25658,7 +25720,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         companion.poll(nms);
 #if FD_NET
-        if (fetch_woke || find_woke)
+        if (fetch_woke || find_woke || tags_woke)
             net_time_set(nms);
         if (scrob && (scrob_woke || nms >= scrob_next)) {
             scrob_woke = false;
@@ -25706,6 +25768,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             app.set_find_view(find->view(), nms);
             int64_t d = find->due(nms);
             find_next = d >= 0 ? d : nms + kFetchPollMs;
+        }
+        if (tag_find && (tags_woke || tag_find->kicked() || nms >= tags_next)) {
+            tags_woke = false;
+            bool ring = !engine || !player.playing() || engine->ring_raised();
+            tag_find->tick(nms, hand_facts(app, net.get(), nms, ring));
+            app.set_tag_find(tag_find->view(), nms);
+            int64_t d = tag_find->due(nms);
+            tags_next = d >= 0 ? d : nms + kFetchPollMs;
         }
 #endif
         prof::src_end(ps);
@@ -25938,7 +26008,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 #if FD_NET
             sf.installing = svc && svc->installing();
-            sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind | kNetHoldWeb));
+            sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind |
+                                                  kNetHoldTags | kNetHoldWeb));
             sf.net_busy = sf.net_busy || (scrob && scrob->inflight());
 #endif
             sleep_loop->step(nms, sf, player.playing());

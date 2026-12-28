@@ -1992,7 +1992,8 @@ void Style::set_view(const View& v)
                 v.edit != view_.edit || v.given != view_.given || v.value_given != view_.value_given ||
                 v.title_given != view_.title_given || v.ask != view_.ask || v.subs != view_.subs ||
                 v.notes != view_.notes || v.note_gaps != view_.note_gaps || v.code != view_.code ||
-                v.sub_given != view_.sub_given || v.choice != view_.choice || v.sets != view_.sets;
+                v.sub_given != view_.sub_given || v.choice != view_.choice || v.sets != view_.sets ||
+                v.form != view_.form || v.changed != view_.changed || v.off != view_.off || v.bar != view_.bar;
     if (v.seq != view_.seq || !v.fields || v.fields != view_.fields) {
         fsel_ = FieldMove{};
         froll_ = FieldRoll{};
@@ -2116,7 +2117,7 @@ void Style::view_step(int64_t now)
         pring_.at = now;
     bar_step(now);
     sheet_step(now);
-    bool under = viewing() && value_wanted() && view_.seq == vent_.key;
+    bool under = viewing() && (value_wanted() || ask_wanted()) && view_.seq == vent_.key;
     if (pr_.ask || under || quest_next() || quest_unread()) {
         if (viewing() && sw_.asked >= 0) {
             log_info("funeos: style swipe view %u stays for question %u at %lld\n", (unsigned)vent_.key,

@@ -121,6 +121,9 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     mark_ = edit_ = -1;
     values_.clear();
     mixed_.clear();
+    edits_.clear();
+    offs_.clear();
+    own_values_ = false;
     paths_.clear();
     splits_.clear();
     gaps_.clear();
@@ -189,6 +192,8 @@ Menu::Styles Menu::styles() const
         y.title.tcase = Case::Mixed;
     if (mixed_subs_)
         y.count.tcase = Case::Mixed;
+    if (own_values_)
+        y.value.tcase = Case::Mixed;
     return y;
 }
 
@@ -259,7 +264,7 @@ void Menu::layout(Fonts& f)
         } else if (u < values_.size() && !values_[u].empty()) {
             const std::string& v = values_[u];
             TextStyle es = vs;
-            if (i == edit_)
+            if (edited(i))
                 accent_bold(es);
             wrap_block(f, s, t, INT_MAX, {1, 1}, row_b_[u], 0);
             int t64 = edge64 + widest(row_b_[u]), beside = end64 - t64 - gut64, full = room64 - gut64;
@@ -272,7 +277,7 @@ void Menu::layout(Fonts& f)
                 return widest(val_b_[u]) <= w64;
             };
             wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);
-            bool title_split = false;
+            bool title_split = false, tight = false;
             if (t64 > end64 - widest(val_b_[u]) - gut64 && !even(beside, 2, true)) {
                 if (!line) {
                     wrap_block(f, s, t, INT_MAX, {2, 2, Break::Even, 0, false, true}, row_b_[u], 0);
@@ -281,7 +286,8 @@ void Menu::layout(Fonts& f)
                     if (!title_split && row_b_[u].lines.size() > 1) {
                         wrap_block(f, es, v, INT_MAX, {2, 2, Break::Even, split ? std::max(1, w64) : 0, false, true},
                                    val_b_[u], 0);
-                        title_split = val_b_[u].lines.size() > 1;
+                        tight = val_b_[u].lines.size() > 1 && widest(val_b_[u]) > w64;
+                        title_split = val_b_[u].lines.size() > 1 && !tight;
                     }
                 }
                 if (!title_split) {
@@ -293,7 +299,12 @@ void Menu::layout(Fonts& f)
             vx_[u] = end64 - widest(val_b_[u]);
             slot64 = vx_[u] - gut64;
             int vbox = box(vs);
-            if (slot64 - edge64 < widest_word(s, t)) {
+            bool narrow = slot64 - edge64 < widest_word(s, t);
+            if (!narrow && tight) {
+                wrap_block(f, s, t, slot64 - edge64, {1, SIZE_MAX, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
+                narrow = row_b_[u].lines.size() > most;
+            }
+            if (narrow) {
                 under_[u] = true;
                 wrap_block(f, s, t, room64, {1, text, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
                 wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);
@@ -362,7 +373,7 @@ void Menu::layout(Fonts& f)
 TextStyle Menu::value_style(const Styles& y, int i) const
 {
     TextStyle s = y.value;
-    if (i == edit_)
+    if (edited(i))
         accent_bold(s);
     return s;
 }
@@ -707,7 +718,7 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
             vy = base + (std::max(1, (int)row_b_[u].lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(vs.px);
         draw_block(c, f, value_style(y, i), values_[u], vb, to64(canvas_w() - tok::edge), vy, box,
                    Rect{edge, rt, kPortraitW, rt + rh}.intersect(keep), true,
-                   i == edit_ ? accent(ui_scheme()) : kWhite, ink.value);
+                   edited(i) ? accent(ui_scheme()) : kWhite, ink.value);
         if (!under_[u])
             clip_x = (vx_[u] >> 6) - px(tok::gutter);
     }
@@ -799,10 +810,11 @@ Rect Menu::render_placed(Canvas& c, Fonts& f, int64_t now, bool thumb)
         RowInk ink;
         ink.glow = i == press_baked();
         ink.text = ink.glow ? 256
-                            : alpha256(line ? line_alpha(i)
+                            : alpha256(line     ? line_alpha(i)
+                                       : off(i) ? tok::alpha_low
                                             : list_.row_alpha(i, now, tok::type_dialogItem_alpha,
                                                               tok::type_dialogItem_alphaDim));
-        ink.value = alpha256(i == edit_ ? kOne
+        ink.value = alpha256(edited(i) ? kOne
                              : line     ? tok::settingsValueDim
                                         : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim));
         ink.ring = !read_only_ && i == list_.focus_row();
@@ -820,8 +832,8 @@ Menu::RowInk Menu::list_ink(int i, int a) const
 {
     bool line = line_row(i);
     RowInk k;
-    k.text = (line ? alpha256(line_alpha(i)) : 256) * a >> 8;
-    k.value = (line && i != edit_ ? alpha256(tok::settingsValueDim) : 256) * a >> 8;
+    k.text = (line ? alpha256(line_alpha(i)) : off(i) ? alpha256(tok::alpha_low) : 256) * a >> 8;
+    k.value = (line && !edited(i) ? alpha256(tok::settingsValueDim) : 256) * a >> 8;
     return k;
 }
 
@@ -916,7 +928,7 @@ void Menu::row_stamps(std::vector<RowStamp>& out) const
         if (vx_[u] != INT_MIN) {
             h = block(style(mix(h, hash64(values_[u])), value_style(sty, i)), val_b_[u]);
             h = mix(mix(mix(h, (uint64_t)(int64_t)vx_[u]), (uint64_t)ink.value), under_[u]);
-            h = mix(h, i == edit_ ? accent(ui_scheme()) : kWhite);
+            h = mix(h, edited(i) ? accent(ui_scheme()) : kWhite);
         }
         for (const SubPart& p : sub_b_[u])
             h = block(mix(h, hash64(p.text)), p.b);
@@ -979,13 +991,13 @@ int Menu::ink_spans(int y0, int y1, int64_t now, int baked, InkSpan* out, int ca
         int a = rp_.y[(size_t)(i - pin_)], b = rp_.y[(size_t)(i - pin_) + 1];
         if (b <= y0 || a >= y1)
             continue;
-        bool still = line_row(i) || swatch_row(i);
+        bool still = line_row(i) || swatch_row(i) || off(i);
         int t = still ? 256 : share(i, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
         if (vx_[u] == INT_MIN) {
             add(a, b, t, -1, tr_[u], kPortraitW);
             continue;
         }
-        int v = still || i == edit_ ? 256 : share(i, tok::settingsValueFocused, tok::settingsValueDim);
+        int v = still || edited(i) ? 256 : share(i, tok::settingsValueFocused, tok::settingsValueDim);
         if (under_[u]) {
             add(a, a + value_top(i), t, -1, tr_[u], kPortraitW);
             add(a + value_top(i), b, v, -1, 0, kPortraitW);

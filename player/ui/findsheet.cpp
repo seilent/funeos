@@ -92,12 +92,17 @@ void App::open_find_sheet(int64_t now)
     begin_rows({}, now);
 }
 
-void App::find_menu(int64_t now)
+void App::find_menu(int64_t now) { menu_turn({}, now); }
+
+void App::menu_turn(const RowItem& focus, int64_t now)
 {
     row_items_ = row_group();
-    row_menu({}, now);
+    row_menu(focus, now);
     over_closing_ = false;
-    over_moving_ = over_dirty_ = true;
+    over_dirty_ = true;
+    if (style_draws())
+        return;
+    over_moving_ = true;
     over_start_ = now;
     motion_begin(now);
 }

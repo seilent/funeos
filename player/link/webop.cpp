@@ -63,6 +63,8 @@ LinkOp link_web_op(uint8_t type)
     case m::CARD_GET:
     case m::PHOTO_GET:
     case m::TAG_SET:
+    case m::TAG_FIND:
+    case m::TAG_SONGS:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -105,6 +107,8 @@ bool link_comp_op(uint8_t type)
     case m::TAG_GET:
     case m::TAG_SET:
     case m::TAG_STATE:
+    case m::TAG_FIND:
+    case m::TAG_SONGS:
         return false;
     default:
         return true;

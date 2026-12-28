@@ -164,10 +164,10 @@ ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
 ui/overlay.cpp|c.ground(c.clip(), tok::color_black);|1
 ui/overlay.cpp|kWhite, alpha256(role::dialogTitle.alpha));|1
 ui/overlay.cpp|top + np_.y[u + 1] - r.h + (r.line > 0 ? 0 : npad) + f.ascent(s.px), kWhite, a);|1
-ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, ink.value);|1
+ui/overlay.cpp|edited(i) ? accent(ui_scheme()) : kWhite, ink.value);|1
 ui/overlay.cpp|draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, i == mark_ ? accent(ui_scheme()) : kWhite,|1
 ui/overlay.cpp|h = mix(h, i == mark_ ? accent(ui_scheme()) : kWhite);|1
-ui/overlay.cpp|h = mix(h, i == edit_ ? accent(ui_scheme()) : kWhite);|1
+ui/overlay.cpp|h = mix(h, edited(i) ? accent(ui_scheme()) : kWhite);|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
 ui/overlay.cpp|draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite, a);|1
 ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));|1

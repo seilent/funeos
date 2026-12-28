@@ -575,8 +575,10 @@ inline constexpr Msg kMsgs[] = {
     {"TAG_GET", 0x89, "app", "req"},
     {"TAG_SET", 0x8a, "app", "req"},
     {"TAG_STATE", 0x8b, "dev", "push"},
+    {"TAG_FIND", 0x8c, "app", "req"},
+    {"TAG_SONGS", 0x8d, "app", "req"},
 };
-inline constexpr int kMsgCount = 113;
+inline constexpr int kMsgCount = 115;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1356,6 +1358,18 @@ inline constexpr Tag kTags[] = {
     {"TAG_STATE", 11, "noPlace", "u32", Kind::U32, false},
     {"TAG_STATE", 12, "done", "u64", Kind::U64, false},
     {"TAG_STATE", 13, "total", "u64", Kind::U64, false},
+    {"TAG_FIND", 1, "album", "bool", Kind::Bool, false},
+    {"TAG_FIND", 2, "title", "str", Kind::Str, false},
+    {"TAG_FIND", 3, "artist", "str", Kind::Str, false},
+    {"TAG_FIND", 4, "albumTitle", "str", Kind::Str, false},
+    {"TAG_FIND", 5, "ms", "u32", Kind::U32, false},
+    {"TAG_FIND", 6, "songs", "u32", Kind::U32, false},
+    {"TAG_FIND.reply", 1, "row", "TagHit", Kind::Rec, true},
+    {"TAG_SONGS", 1, "key", "str", Kind::Str, false},
+    {"TAG_SONGS", 2, "offset", "u32", Kind::U32, false},
+    {"TAG_SONGS.reply", 1, "total", "u32", Kind::U32, false},
+    {"TAG_SONGS.reply", 2, "offset", "u32", Kind::U32, false},
+    {"TAG_SONGS.reply", 3, "row", "TagSong", Kind::Rec, true},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1549,8 +1563,25 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 1, "service", "u8", Kind::U8, false},
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
+    {"TagHit", 1, "title", "str", Kind::Str, false},
+    {"TagHit", 2, "artist", "str", Kind::Str, false},
+    {"TagHit", 3, "album", "str", Kind::Str, false},
+    {"TagHit", 4, "albumArtist", "str", Kind::Str, false},
+    {"TagHit", 5, "date", "str", Kind::Str, false},
+    {"TagHit", 6, "track", "str", Kind::Str, false},
+    {"TagHit", 7, "tracks", "str", Kind::Str, false},
+    {"TagHit", 8, "disc", "str", Kind::Str, false},
+    {"TagHit", 9, "discs", "str", Kind::Str, false},
+    {"TagHit", 10, "key", "str", Kind::Str, false},
+    {"TagHit", 11, "ms", "u32", Kind::U32, false},
+    {"TagHit", 12, "songs", "u32", Kind::U32, false},
+    {"TagSong", 1, "disc", "u16", Kind::U16, false},
+    {"TagSong", 2, "track", "u16", Kind::U16, false},
+    {"TagSong", 3, "title", "str", Kind::Str, false},
+    {"TagSong", 4, "artist", "str", Kind::Str, false},
+    {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 970;
+inline constexpr int kTagCount = 999;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1842,6 +1873,8 @@ inline constexpr uint8_t PHOTO_GET = 0x88;
 inline constexpr uint8_t TAG_GET = 0x89;
 inline constexpr uint8_t TAG_SET = 0x8a;
 inline constexpr uint8_t TAG_STATE = 0x8b;
+inline constexpr uint8_t TAG_FIND = 0x8c;
+inline constexpr uint8_t TAG_SONGS = 0x8d;
 }
 
 namespace val {
@@ -3282,6 +3315,26 @@ inline constexpr uint8_t noPlace = 11;
 inline constexpr uint8_t done = 12;
 inline constexpr uint8_t total = 13;
 }
+namespace TAG_FIND {
+inline constexpr uint8_t album = 1;
+inline constexpr uint8_t title = 2;
+inline constexpr uint8_t artist = 3;
+inline constexpr uint8_t albumTitle = 4;
+inline constexpr uint8_t ms = 5;
+inline constexpr uint8_t songs = 6;
+}
+namespace TAG_FIND_reply {
+inline constexpr uint8_t row = 1;
+}
+namespace TAG_SONGS {
+inline constexpr uint8_t key = 1;
+inline constexpr uint8_t offset = 2;
+}
+namespace TAG_SONGS_reply {
+inline constexpr uint8_t total = 1;
+inline constexpr uint8_t offset = 2;
+inline constexpr uint8_t row = 3;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -3532,6 +3585,27 @@ namespace ScrobSvcRow {
 inline constexpr uint8_t service = 1;
 inline constexpr uint8_t row = 2;
 inline constexpr uint8_t user = 3;
+}
+namespace TagHit {
+inline constexpr uint8_t title = 1;
+inline constexpr uint8_t artist = 2;
+inline constexpr uint8_t album = 3;
+inline constexpr uint8_t albumArtist = 4;
+inline constexpr uint8_t date = 5;
+inline constexpr uint8_t track = 6;
+inline constexpr uint8_t tracks = 7;
+inline constexpr uint8_t disc = 8;
+inline constexpr uint8_t discs = 9;
+inline constexpr uint8_t key = 10;
+inline constexpr uint8_t ms = 11;
+inline constexpr uint8_t songs = 12;
+}
+namespace TagSong {
+inline constexpr uint8_t disc = 1;
+inline constexpr uint8_t track = 2;
+inline constexpr uint8_t title = 3;
+inline constexpr uint8_t artist = 4;
+inline constexpr uint8_t ms = 5;
 }
 }
 

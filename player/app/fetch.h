@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -155,6 +156,16 @@ public:
     void tick(int64_t now, const FetchFacts& f);
     int64_t due(int64_t now) const;
     int event_fd() const { return box_ ? box_->fd : -1; }
+    int64_t host_free(const std::string& gate) const
+    {
+        auto h = host_at_.find(gate);
+        return h == host_at_.end() ? 0 : h->second;
+    }
+    void host_used(const std::string& gate, int64_t until)
+    {
+        int64_t& at = host_at_[gate];
+        at = std::max(at, until);
+    }
     void drain();
     void woke(int64_t now);
     bool wake_wants() const { return wake_wants_; }

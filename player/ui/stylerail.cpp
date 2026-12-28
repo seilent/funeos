@@ -1409,6 +1409,7 @@ constexpr TextStyle kPullName{Weight::StyleSemiBold, px_of(tok::rail_textTitle)}
 constexpr TextStyle kQuestTitle{Weight::StyleBold, px_of(tok::rail_header)};
 constexpr int kQuestOut = 200, kQuestIn = ms_of(tok::rail_panelMs);
 constexpr int kQuestTop = 228, kQuestLine = 40, kQuestInfo = 34, kQuestGap = 24, kQuestDrop = 44, kQuestDy = 160;
+constexpr int kAskBar = 17, kAskTrackId = kRailTiles, kAskTileId = kAskTrackId + 2;
 constexpr int kInkH = px_of(tok::rail_textPitch) / 2, kInkDy = (px_of(tok::rail_menuTile) - kInkH) / 2;
 constexpr int kLevelFoot = kQuestTop + kQuestDrop + (kRailTiles - 1) * px_of(tok::rail_textPitch) +
                            px_of(tok::rail_menuTile);
@@ -1489,7 +1490,7 @@ bool Style::pull_rest(int64_t now) const
     for (int i = 0; i < kPullRows; i++)
         if (runs(pr_.tiles[i].at, now, ms) || tile_counts(i, now))
             return false;
-    if (pr_.quit != -1 || pr_.wipe != -1 || pr_.hide_at >= 0)
+    if (pr_.quit != -1 || pr_.wipe != -1 || pr_.hide_at >= 0 || qu_.owed || (qu_.v.form && qu_.lit >= 0))
         return false;
     if (pr_.charge >= 0 || pr_.swap >= 0 || pr_.drain_at >= 0 || runs(pr_.head_at, now, ms_of(tok::rail_answerMs)) ||
         runs(pr_.aside_at, now, ms_of(tok::rail_panelMs)))
@@ -2144,7 +2145,7 @@ int Style::pull_pick_left(int64_t now) const
 
 Style::PullRing Style::pull_ring() const
 {
-    if (qu_.scrolls)
+    if (qu_.scrolls || qu_.v.form)
         return quest_ring(qu_);
     int from = (int)(qu_.title.size() + qu_.info.size()) + qu_.n, slots = kPullSlots - from;
     int seen = (qu_.foot - qu_.top) / px_of(tok::rail_textPitch) + 2;
@@ -2153,6 +2154,11 @@ Style::PullRing Style::pull_ring() const
 
 Style::PullRing Style::quest_ring(const Quest& q) const
 {
+    if (q.v.form) {
+        int lines = (int)(q.title.size() + q.info.size());
+        int cells = (kPullSlots - lines) * kTextSlotH / px_of(tok::rail_menuTile);
+        return {(int)q.words.size(), 0, cells, std::max(0, (cells - kAskSeen) / 2)};
+    }
     int from = (q.top - kQuestDy + kTextSlotH - 1) / kTextSlotH, slots = kPullSlots - from;
     return {(int)q.words.size(), from, slots, std::max(0, (slots - kQuestSeen) / 2)};
 }
@@ -2999,15 +3005,18 @@ void Style::pull_scroll(int64_t now)
         pr_.last = now;
         seq_++;
     }
-    if (!pr_.ask)
+    if (!pr_.ask || (qu_.v.form && !qu_.scrolls))
         return;
     PullRing g = pull_ring();
     int first = std::clamp(px64(pr_.sc.pos()) / px_of(tok::rail_textPitch), 0, g.n);
     if (first == pr_.win)
         return;
     for (int r = g.lo(first), hi = g.hi(first); r < hi; r++)
-        if (r < g.lo(pr_.win) || r >= g.hi(pr_.win))
-            bump(pl_[kPlD], text_slot(g.slot(r)));
+        if (r < g.lo(pr_.win) || r >= g.hi(pr_.win)) {
+            bump(pl_[kPlD], qu_.v.form ? ask_cell(qu_, r) : text_slot(g.slot(r)));
+            if (qu_.v.form)
+                qu_.cell_ver[(size_t)g.slot(r)] = qu_.owed = pl_[kPlD].ver;
+        }
     pr_.win = first;
 }
 
@@ -3658,6 +3667,18 @@ bool Style::quest_read(const View& v, Quest& q) const
     int wide = (px_of(tok::rail_contentX1) - kPullTextX) * 64, all = (int)v.words.size() - v.lead;
     q = Quest{};
     q.seq = v.seq;
+    if (v.form && v.rail) {
+        if (v.kb)
+            return false;
+        q.v = v;
+        while (q.v.lead < (int)v.words.size() && ask_flag(v.lines, q.v.lead))
+            q.v.lead++;
+        for (size_t i = (size_t)q.v.lead; i < v.words.size(); i++)
+            q.words.push_back(ask_flag(v.given, (int)i) ? v.words[i] : cased(v.words[i]));
+        q.n = (int)q.words.size();
+        quest_full(q);
+        return q.ok;
+    }
     q.value = v.rail;
     q.level = v.rail && v.scale;
     q.acts = v.rail && v.acts;
@@ -3677,6 +3698,7 @@ bool Style::quest_read(const View& v, Quest& q) const
     for (size_t i = (size_t)v.lead; i < v.words.size(); i++)
         q.words.push_back(v.rail && i < v.given.size() && v.given[i] ? v.words[i] : cased(v.words[i]));
     q.v = v;
+    q.v.form = false;
     if (q.acts && quest_tile(q, all - 1, kPullX0).y1 > kPortraitH - px_of(tok::rail_contentX0)) {
         q.top = quest_tile(q, 0, kPullX0).y0;
         q.foot = kPortraitH - px_of(tok::rail_contentX0) + px_of(tok::rail_textPitch) - px_of(tok::rail_menuTile);
@@ -3737,6 +3759,10 @@ void Style::quest_full(Quest& q) const
             at = e + 1;
         }
     }
+    if (v.form) {
+        ask_read(q);
+        return;
+    }
     for (size_t i = 0; i < v.notes.size(); i++) {
         if (i < v.note_gaps.size() && v.note_gaps[i])
             q.rows.emplace_back();
@@ -3761,6 +3787,240 @@ void Style::quest_full(Quest& q) const
     q.ok = !q.title.empty() && (int)q.title.size() + q.n <= kQuestFixed && q.top + pitch <= q.foot;
 }
 
+void Style::ask_read(Quest& q) const
+{
+    int pitch = px_of(tok::rail_textPitch);
+    q.title.resize(std::min<size_t>(q.title.size(), 2));
+    q.info.resize(std::min<size_t>(q.info.size(), (size_t)kAskLines - q.title.size()));
+    q.ok = !q.title.empty();
+    if (!q.ok)
+        return;
+    int foot = quest_at(q, (int)(q.title.size() + q.info.size()) - 1) +
+               fonts_.descent(q.info.empty() ? kQuestTitle.px : kTextValue.px);
+    int room = std::min((kPortraitH - foot) / pitch, kRailTiles);
+    q.scrolls = q.n > room;
+    q.top = kPortraitH - std::min(q.n, room) * pitch;
+    q.foot = kPortraitH;
+}
+
+Rect Style::ask_cell(const Quest& q, int r) const
+{
+    int tall = px_of(tok::rail_menuTile);
+    int y = (int)(q.title.size() + q.info.size()) * kTextSlotH + quest_ring(q).slot(r) * tall;
+    return {kScreen.x0, y, px_of(tok::rail_x0), y + tall};
+}
+
+std::string Style::ask_value(const View& v, int item) const
+{
+    if (item >= (int)v.values.size())
+        return {};
+    const std::string& s = v.values[(size_t)item];
+    return ask_flag(v.value_given, item) ? s : cased(s);
+}
+
+std::vector<std::string> Style::ask_lines(const std::string& s, int w64) const
+{
+    TextBlock b;
+    WrapSpec w;
+    w.max_lines = 2;
+    w.mode = Break::Even;
+    wrap_block(fonts_, kTextValue, s, w64, w, b);
+    std::vector<std::string> out;
+    for (const std::pair<size_t, size_t>& l : b.lines)
+        out.push_back(s.substr(l.first, l.second - l.first));
+    if (out.size() == 2)
+        out[1] = fit(kTextValue, s.substr(b.lines[1].first), w64);
+    return out;
+}
+
+void Style::ask_light(int i, int64_t now)
+{
+    qu_.was = std::exchange(qu_.lit, i);
+    qu_.hit = now;
+    bump(pl_[kPlD], ask_cell(qu_, i < 0 ? qu_.was : i));
+    qu_.lit_ver = qu_.owed = pl_[kPlD].ver;
+}
+
+void Style::ask_step(int64_t now)
+{
+    Pl& p = pl_[kPlD];
+    if (qu_.owed && p.whole >= qu_.owed) {
+        qu_.owed = 0;
+        qo_ = Quest{};
+        seq_++;
+    }
+    if (busy() || pr_.close >= 0 || !quest_wants())
+        return;
+    if (qu_.lit >= 0 && now - qu_.hit >= ms_of(tok::rail_answerMs)) {
+        ask_light(-1, now);
+        ans_y_ = -1;
+    }
+    const View &v = view_, &o = qu_.v;
+    bool tint = tint_at_ < 0 && qu_.ink != roles_.key;
+    bool same = v.words == o.words && v.values == o.values && v.subs == o.subs && v.title == o.title &&
+                v.lines == o.lines && v.given == o.given && v.value_given == o.value_given &&
+                v.title_given == o.title_given && v.sub_given == o.sub_given && v.changed == o.changed &&
+                v.off == o.off;
+    if (same && v.bar != o.bar) {
+        qu_.v.bar = v.bar;
+        seq_++;
+    }
+    if ((same && !tint) || fonts_.owes())
+        return;
+    Quest q;
+    if (!quest_read(v, q))
+        return;
+    if (q.n != qu_.n || q.title.size() != qu_.title.size() || q.info.size() != qu_.info.size()) {
+        cancel_touch();
+        q.in = qu_.in;
+        q.ink = roles_.key;
+        if (p.whole >= qu_.ver) {
+            qu_.off = quest_off(qu_);
+            qu_.win = pr_.win;
+            qu_.held = true;
+            qo_ = std::move(qu_);
+        }
+        qu_ = std::move(q);
+        pr_.win = 0;
+        pr_.sc.set_limit(pull_limit());
+        pr_.sc.set(0);
+        bump(p, {kScreen.x0, kScreen.y0, kScreen.x1, quest_slot(0).y1});
+        qu_.ver = qu_.owed = p.ver;
+        log_info("funeos: style form %u has %d tiles at %lld\n", (unsigned)qu_.seq, qu_.n, (long long)now);
+        return;
+    }
+    int titles = (int)q.title.size(), lines = titles + (int)q.info.size();
+    auto line = [&](const Quest& s, int i) -> const std::string& {
+        return i < titles ? s.title[(size_t)i] : s.info[(size_t)(i - titles)];
+    };
+    for (int i = 0; i < lines; i++)
+        if (line(q, i) != line(qu_, i))
+            bump(p, text_slot(i));
+    auto sub = [](const View& w, int item) {
+        return item < (int)w.subs.size() ? w.subs[(size_t)item] : std::string();
+    };
+    PullRing g = quest_ring(qu_);
+    int win = qu_.scrolls ? pr_.win : 0;
+    for (int r = g.lo(win); r < g.hi(win); r++) {
+        int a = q.v.lead + r, b = o.lead + r;
+        if (tint || q.words[(size_t)r] != qu_.words[(size_t)r] || ask_value(q.v, a) != ask_value(o, b) ||
+            sub(q.v, a) != sub(o, b) || q.v.sub_given != o.sub_given ||
+            ask_flag(q.v.changed, a) != ask_flag(o.changed, b) || ask_flag(q.v.off, a) != ask_flag(o.off, b))
+            bump(p, ask_cell(qu_, r));
+    }
+    qu_.title = std::move(q.title);
+    qu_.info = std::move(q.info);
+    qu_.words = std::move(q.words);
+    qu_.v = std::move(q.v);
+    if (tint)
+        qu_.ink = roles_.key;
+    qu_.owed = p.ver;
+    seq_++;
+}
+
+void Style::ask_ops(Frame& f, uint16_t first, int e, int64_t now) const
+{
+    const Pl& p = pl_[kPlD];
+    const Quest& q = p.whole < qu_.ver && qo_.v.form ? qo_ : qu_;
+    int rx0 = px_of(tok::rail_x0), lines = (int)(q.title.size() + q.info.size());
+    Rect all{e, kHeadEnd, rx0, kScreen.y1}, view = all;
+    if (q.scrolls)
+        view.y0 = std::max(view.y0, q.top);
+    auto aside = [&](int y) { return (int)std::lround(rx0 * (1 - quest_share(y, now))); };
+    auto text = [&](int id, Rect s, int y, Rect clip, int dx, double share) {
+        Op o;
+        o.kind = OpKind::Quad;
+        o.id = (uint16_t)(first + id);
+        o.layer = kStyD;
+        o.version = p.ver;
+        o.stand = p.stand();
+        o.src = {s.x0, s.y0, rx0, s.y1};
+        o.xf = Xform::at(fx_int(dx), fx_int(y - s.y0));
+        if (p.whole >= q.ver)
+            slant(f, o, clip, share, rx0);
+    };
+    auto fill = [&](int id, Rect r, uint32_t rgb) {
+        if (Op* o = r.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + id))) {
+            o->src = r;
+            o->rgb = rgb;
+        }
+    };
+    for (int i = 0; i < lines; i++) {
+        int base = quest_at(q, i), y = base - kSignWordBase;
+        text(i, text_slot(i), y, Rect{kScreen.x0, y, rx0, y + kTextSlotH}.intersect(all), 0, quest_share(base, now));
+    }
+    if (q.v.bar >= 0) {
+        int y = quest_at(q, lines - 1) + kAskBar, dx = aside(y);
+        Rect track{px_of(tok::rail_contentX0) + dx, y, px_of(tok::rail_contentX1) + dx, y + px_of(tok::rail_busyBarH)};
+        Rect part = track;
+        part.x1 = part.x0 + (track.x1 - track.x0) * std::min(q.v.bar, 1000) / 1000;
+        fill(kAskTrackId, track.intersect(all), roles_.track);
+        fill(kAskTrackId + 1, part.intersect(all), roles_.key);
+    }
+    PullRing g = quest_ring(q);
+    int win = !q.scrolls ? 0 : q.held ? q.win : pr_.win, lit = p.whole >= q.lit_ver ? q.lit : q.was;
+    for (int r = g.lo(win); r < g.hi(win); r++) {
+        Rect t = quest_tile(q, r, kScreen.x0);
+        int dx = aside(t.y0), id = kAskTileId + 2 * g.slot(r);
+        Rect at = Rect{t.x0 + dx, t.y0, t.x1 + dx, t.y1}.intersect(view);
+        if (at.empty())
+            continue;
+        fill(id, at, r == lit ? roles_.accent : roles_.toast);
+        if (p.whole >= q.cell_ver[(size_t)g.slot(r)])
+            text(id + 1, ask_cell(q, r), t.y0, at, dx, 1);
+    }
+}
+
+void Style::paint_ask(Canvas& c) const
+{
+    const View& v = qu_.v;
+    int titles = (int)qu_.title.size(), lines = titles + (int)qu_.info.size(), left = px_of(tok::rail_contentX0);
+    for (int i = 0; i < lines; i++) {
+        Rect s = text_slot(i);
+        if (c.clip().intersect(s).empty())
+            continue;
+        if (i < titles)
+            draw_line(c, kQuestTitle, qu_.title[(size_t)i], left, s.y0 + kSignWordBase, roles_.light, false);
+        else
+            draw_line(c, kTextValue, qu_.info[(size_t)(i - titles)], left, s.y0 + kSignWordBase, roles_.text2, false);
+    }
+    int x0 = left + px_of(tok::rail_toastInset), x1 = px_of(tok::rail_contentX1) - px_of(tok::rail_toastInset);
+    int wide = (x1 - x0) * 64;
+    int ta = fonts_.ascent(kToastTitle.px), th = ta + fonts_.descent(kToastTitle.px);
+    int aa = fonts_.ascent(kToastArtist.px), ah = aa + fonts_.descent(kToastArtist.px);
+    PullRing g = quest_ring(qu_);
+    int win = qu_.scrolls ? pr_.win : 0;
+    for (int r = g.lo(win); r < g.hi(win); r++) {
+        Rect s = ask_cell(qu_, r);
+        if (c.clip().intersect(s).empty())
+            continue;
+        int item = v.lead + r;
+        bool lit = r == qu_.lit;
+        uint32_t name = lit ? roles_.on_accent : roles_.light;
+        uint32_t ink = lit ? roles_.on_accent : ask_flag(v.changed, item) ? roles_.key : roles_.text2;
+        std::string value = ask_value(v, item), word = fit(kToastTitle, qu_.words[(size_t)r], wide);
+        if (item < (int)v.subs.size() && !v.subs[(size_t)item].empty()) {
+            const std::string& sub = v.subs[(size_t)item];
+            int top = s.y0 + (s.y1 - s.y0 - th - ah) / 2, base = top + th + aa;
+            draw_line(c, kToastTitle, word, x0, top + ta, name, false);
+            int w64 = draw_line(c, kToastArtist, value, x1, base, ink, true);
+            draw_line(c, kToastArtist,
+                      fit(kToastArtist, v.sub_given ? sub : cased(sub), wide - (w64 ? w64 + kPullGap * 64 : 0)), x0,
+                      base, ink, false);
+            continue;
+        }
+        int base = tile_base(s), a = ask_flag(v.off, item) ? fx_round(fx_mul(fx_int(256), tok::alpha_low)) : 256;
+        fonts_.draw(c, kToastTitle, word.c_str(), x0 * 64, base, name, a);
+        int room = wide - fonts_.width64(kToastTitle, word.c_str()) - kPullGap * 64;
+        if (value.empty() || room <= 0)
+            continue;
+        std::vector<std::string> two = ask_lines(value, room);
+        base -= ((int)two.size() - 1) * kQuestInfo / 2;
+        for (size_t l = 0; l < two.size(); l++)
+            draw_line(c, kTextValue, two[l], x1, base + (int)l * kQuestInfo, ink, true);
+    }
+}
+
 int Style::quest_base(const Quest& q) const
 {
     int base = kQuestTop + ((int)q.title.size() - 1) * kQuestLine;
@@ -3772,7 +4032,8 @@ int Style::quest_base(const Quest& q) const
 Rect Style::quest_tile(const Quest& q, int i, int e) const
 {
     if (q.full) {
-        int at = kPortraitH - (q.n - i) * px_of(tok::rail_textPitch);
+        int pitch = px_of(tok::rail_textPitch);
+        int at = q.scrolls ? q.top + i * pitch - quest_off(q) : kPortraitH - (q.n - i) * pitch;
         return {px_of(tok::rail_contentX0), at, px_of(tok::rail_contentX1), at + px_of(tok::rail_menuTile)};
     }
     int y = quest_base(q) + kQuestDrop + (quest_first(q) + i) * px_of(tok::rail_textPitch) - quest_off(q);
@@ -3792,7 +4053,8 @@ Rect Style::quest_rect(int item) const
 
 bool Style::quest_open() const
 {
-    return value_wanted() || (view_.open && !view_.closing && !view_.fold && !view_.rail && view_.ask >= 0);
+    return value_wanted() || ask_wanted() ||
+           (view_.open && !view_.closing && !view_.fold && !view_.rail && view_.ask >= 0);
 }
 
 Rect Style::quest_slot(int k)
@@ -3827,6 +4089,7 @@ void Style::quest_take(bool unseen)
     qu_ = nq_;
     qu_.slot = slot;
     qu_.held = false;
+    qu_.ink = roles_.key;
     pr_.queue.clear();
     if (pr_.touch == kTouchHeld)
         pr_.touch = 0;
@@ -3835,7 +4098,7 @@ void Style::quest_take(bool unseen)
         pr_.sc.set_limit(pull_limit());
         pr_.sc.set(0);
     }
-    if (qu_.value)
+    if (qu_.value || qu_.v.form)
         nq_ = Quest{};
     qlast_ = qu_.seq;
     fold_.back = false;
@@ -3866,6 +4129,8 @@ void Style::quest_step(int64_t now)
     if (quest_unread() && !fonts_.owes())
         quest_read(view_, nq_);
     if (pr_.ask) {
+        if (qu_.v.form)
+            ask_step(now);
         quest_run(now);
         return;
     }
@@ -3983,6 +4248,10 @@ void Style::quest_ops(Frame& f, uint16_t first, int e, int64_t now) const
     int x0 = px_of(tok::rail_x0);
     if (pr_.quit == -2)
         return;
+    if (qu_.v.form) {
+        ask_ops(f, first, e, now);
+        return;
+    }
     if (qu_.full) {
         quest_page(f, first, e, now);
         return;
@@ -4173,7 +4442,7 @@ Rect Style::value_number() const
 Rect Style::value_spot(int item) const
 {
     int i = item - qu_.v.lead, n = (int)qu_.words.size();
-    if (!valuing() || !qu_.in || i < 0 || i >= n)
+    if ((!valuing() && !qu_.v.form) || !qu_.in || i < 0 || i >= n)
         return {};
     if (!qu_.level) {
         int j = i - quest_first(qu_), e = pull_edge(frame_now_);
@@ -4362,6 +4631,10 @@ void Style::ask_refused()
 
 void Style::paint_quest(Canvas& c) const
 {
+    if (qu_.v.form) {
+        paint_ask(c);
+        return;
+    }
     if (qu_.full) {
         PullRing g = pull_ring();
         int lines = (int)(qu_.title.size() + qu_.info.size()), x = px_of(tok::rail_contentX0);
@@ -4506,12 +4779,13 @@ Act Style::quest_event(const Event& e, int64_t now)
             pr_.queue.assign(1, e);
             return Act::None;
         }
-        pr_.down = qu_.in && pr_.close < 0 && pr_.set < 0 && qu_.lit < 0 && qu_.pick < 0 && !pr_.given;
+        pr_.down = qu_.in && pr_.close < 0 && pr_.set < 0 && qu_.lit < 0 && qu_.pick < 0 && !pr_.given &&
+                   (!qu_.v.form || pl_[kPlD].whole >= qu_.ver);
         pr_.low = low_band(e.y);
         int least = qu_.scrolls ? qu_.top : 0, rows = std::min(qu_.n, (int)qu_.words.size() - quest_first(qu_));
         for (int i = 0; pr_.down && y >= least && i < rows; i++)
             if (Rect t = quest_tile(qu_, i, edge); x >= t.x0 && x < t.x1 && y >= t.y0 && y < t.y1)
-                qu_.press = i;
+                qu_.press = qu_.v.form && ask_flag(qu_.v.off, qu_.v.lead + i) ? -1 : i;
         if (pr_.down && (qu_.full || qu_.scrolls)) {
             pr_.touch = kTouchList;
             pr_.tap = !pr_.sc.grab(e.ms);
@@ -4605,7 +4879,10 @@ Act Style::quest_event(const Event& e, int64_t now)
     }
     int item = qu_.v.lead + i;
     Rect t = quest_tile(qu_, i, edge);
-    qu_.lit = i;
+    if (qu_.v.form)
+        ask_light(i, now);
+    else
+        qu_.lit = i;
     ans_y_ = (t.y0 + t.y1) / 2;
     seq_++;
     answer_ = {qu_.seq, item, qu_.v.words[(size_t)item], qu_.v.ask};
@@ -14325,14 +14602,14 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
             return;
         if (Rect b = value_number(); !b.empty())
             zone(DevZone::Value, b, true, kClsUnclassed);
-        for (int i = 0; valuing() && i < (int)qu_.words.size(); i++) {
+        for (int i = 0; (valuing() || qu_.v.form) && i < (int)qu_.words.size(); i++) {
             Target t{Hit::Choice, qu_.v.lead + i};
             Rect r = target_rect(sd, t);
-            page(t, r, r, true);
+            page(t, r, r, !qu_.v.form || !ask_flag(qu_.v.off, t.n));
         }
         if (valuing() && qu_.level)
             zone(DevZone::ChoiceRail, quest_tile(qu_, 0, edge), false, kClsUnclassed);
-        for (int i = 0; pr_.ask && !qu_.value && i < qu_.n; i++) {
+        for (int i = 0; pr_.ask && !qu_.value && !qu_.v.form && i < qu_.n; i++) {
             int item = qu_.v.lead + i;
             const char* word = item < (int)qu_.v.words.size() ? qu_.v.words[(size_t)item].c_str() : "";
             zone(DevZone::Ask, quest_tile(qu_, i, edge), true, DevTree::cls_dialog(qu_.v.ask, word), i,

@@ -101,6 +101,15 @@ public:
     }
     const std::vector<std::string>& subs() const { return subs_; }
     int edit() const { return edit_; }
+    void edits(std::vector<bool> changed, std::vector<bool> off)
+    {
+        edits_ = std::move(changed);
+        offs_ = std::move(off);
+        own_values_ = true;
+        laid_ = false;
+    }
+    bool edited(int i) const { return i == edit_ || (i >= 0 && (size_t)i < edits_.size() && edits_[(size_t)i]); }
+    bool off(int i) const { return i >= 0 && (size_t)i < offs_.size() && offs_[(size_t)i]; }
     void swatches(std::vector<uint32_t> colors)
     {
         swatches_ = std::move(colors);
@@ -239,7 +248,7 @@ public:
     int pinned() const { return pin_; }
     void press(int i)
     {
-        press_ = line_row(i) ? -1 : i;
+        press_ = line_row(i) || off(i) ? -1 : i;
         unglow_ = false;
         if (press_ < 0 || press_ != glow_.key())
             glow_.clear();
@@ -365,6 +374,8 @@ private:
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_, note_splits_;
+    std::vector<bool> edits_, offs_;
+    bool own_values_ = false;
     std::vector<std::string> subs_, notes_;
     int fixed_h_ = 0, notes_gap_ = 0;
     bool laid_ = false, lay_ready_ = false, top_open_ = false;

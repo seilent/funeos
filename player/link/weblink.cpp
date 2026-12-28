@@ -223,6 +223,12 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::TAG_SET:
         tag_set(p, c, now);
         return true;
+    case m::TAG_FIND:
+        tag_find(p, c, now);
+        return true;
+    case m::TAG_SONGS:
+        tag_list(p, c, now);
+        return true;
     default:
         return false;
     }
@@ -2557,6 +2563,8 @@ void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
     case m::CARD_GET:
     case m::TAG_GET:
     case m::TAG_SET:
+    case m::TAG_FIND:
+    case m::TAG_SONGS:
         p.web->used = now;
         return;
     case m::WEB_PLAYED:

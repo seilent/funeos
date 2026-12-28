@@ -983,6 +983,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.paircode";
     case K::Discard:
         return "dialog.discard";
+    case K::TagLeave:
+        return "dialog.tagleave";
     case K::EqDelete:
         return "dialog.eqdelete";
     case K::DeleteSong:
@@ -1266,6 +1268,8 @@ uint16_t DevTree::Surf::sheet_cls(App& a, int i)
         return cls_sheet("lyrics offset");
     if (t.find)
         return t.results ? kClsData | kClsNet : items[(size_t)i] == "search" ? kClsNet : 0;
+    if (t.tags)
+        return items[(size_t)i] == "save" ? kClsData : items[(size_t)i] == "look up" || items[(size_t)i] == "no network" ? kClsNet : 0;
     if (t.speed)
         return 0;
     if (t.go_artist)

@@ -43,6 +43,7 @@ const VerbCls kVerbs[] = {
     {"dislike", kClsData},
     {"download", kClsData | kClsNet},
     {"download again", kClsData | kClsNet},
+    {"edit tags", 0},
     {"empty trash", kClsData},
     {"forget", kClsData | kClsBt | kClsNet},
     {"forget all", kClsData | kClsNet},
@@ -368,6 +369,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::WifiForget:
         return yes_no(item, kClsData | kClsNet);
     case K::Discard:
+    case K::TagLeave:
         return yes_no(item, 0);
     case K::PairCode:
         return kClsBt | kClsAsk;
@@ -649,6 +651,7 @@ uint16_t DevTree::cls_kbd(int target)
     case KbTarget::EqRename:
     case KbTarget::PlRename:
     case KbTarget::MoveTo:
+    case KbTarget::TagText:
         return kClsData;
     case KbTarget::EqValue:
         return kClsVol;

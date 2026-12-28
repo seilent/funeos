@@ -1294,6 +1294,20 @@ tag TAG_STATE 10 cut bool one
 tag TAG_STATE 11 noPlace u32 one
 tag TAG_STATE 12 done u64 one
 tag TAG_STATE 13 total u64 one
+msg TAG_FIND 0x8c app req
+tag TAG_FIND 1 album bool one
+tag TAG_FIND 2 title str one
+tag TAG_FIND 3 artist str one
+tag TAG_FIND 4 albumTitle str one
+tag TAG_FIND 5 ms u32 one
+tag TAG_FIND 6 songs u32 one
+tag TAG_FIND.reply 1 row TagHit list
+msg TAG_SONGS 0x8d app req
+tag TAG_SONGS 1 key str one
+tag TAG_SONGS 2 offset u32 one
+tag TAG_SONGS.reply 1 total u32 one
+tag TAG_SONGS.reply 2 offset u32 one
+tag TAG_SONGS.reply 3 row TagSong list
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -1487,3 +1501,20 @@ tag SkipRec 7 ageS u32 one
 tag ScrobSvcRow 1 service u8 one
 tag ScrobSvcRow 2 row WEB_SCROB_ROW one
 tag ScrobSvcRow 3 user str one
+tag TagHit 1 title str one
+tag TagHit 2 artist str one
+tag TagHit 3 album str one
+tag TagHit 4 albumArtist str one
+tag TagHit 5 date str one
+tag TagHit 6 track str one
+tag TagHit 7 tracks str one
+tag TagHit 8 disc str one
+tag TagHit 9 discs str one
+tag TagHit 10 key str one
+tag TagHit 11 ms u32 one
+tag TagHit 12 songs u32 one
+tag TagSong 1 disc u16 one
+tag TagSong 2 track u16 one
+tag TagSong 3 title str one
+tag TagSong 4 artist str one
+tag TagSong 5 ms u32 one

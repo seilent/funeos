@@ -309,6 +309,7 @@ public:
     void set_svc(LinkSvc* s);
     void set_scrob(LinkScrob* s);
     void set_scrob_sign(LinkScrobSign* s) { sign_ = s; }
+    void set_tag_finder(LinkTagFind* f) { tag_finder_ = f; }
     void scrob_web(int64_t now);
     bool svc_phone() const;
     bool linked(uint32_t gen) const;
@@ -861,6 +862,13 @@ private:
     void photo_get(Peer& p, LinkCommand& c, int64_t now);
     void tag_get(Peer& p, LinkCommand& c, int64_t now);
     void tag_set(Peer& p, LinkCommand& c, int64_t now);
+    void tag_find(Peer& p, LinkCommand& c, int64_t now);
+    void tag_list(Peer& p, LinkCommand& c, int64_t now);
+    struct WebTagFind;
+    bool tag_find_free(Peer& p, const LinkCommand& c, int64_t now);
+    bool tag_find_take(uint32_t gen, WebTagFind& f);
+    void tag_found(const WebTagFind& f, TagFound s, const LinkWriter& w);
+    LinkWriter tag_list_body(uint32_t offset) const;
     void tag_poll(int64_t now);
     void tag_closed(uint32_t gen);
     bool tag_track(Peer& p, const LinkCommand& c, bool& area, std::string& rel, int64_t now);
@@ -1276,6 +1284,20 @@ private:
     std::vector<WebTagGet> tag_gets_;
     std::vector<TagAsk> tag_songs_;
     uint32_t tag_songs_gen_ = 0;
+    struct WebTagFind {
+        uint32_t gen = 0, offset = 0;
+        uint64_t id = 0;
+        std::string key;
+        LinkCommand c;
+    };
+    struct WebTagList {
+        uint32_t gen = 0;
+        std::string key;
+        std::vector<TagSong> songs;
+    };
+    LinkTagFind* tag_finder_ = nullptr;
+    std::vector<WebTagFind> tag_finds_;
+    WebTagList tag_list_;
     int64_t tag_told_at_ = 0;
     bool tag_told_on_ = false;
     bool tag_area_ = false;

@@ -826,11 +826,11 @@ struct View {
     int64_t start = 0;
     std::string title, svc, code;
     std::vector<std::string> words, values, parts, subs, notes;
-    std::vector<bool> lines, given, value_given, note_gaps;
+    std::vector<bool> lines, given, value_given, note_gaps, changed, off;
     std::vector<int> part_item;
-    int lead = 0, mark = -1, key = 0, fields = 0, edit = -1, level = 0, ask = -1, pin = 0, aim = -1;
+    int lead = 0, mark = -1, key = 0, fields = 0, edit = -1, level = 0, ask = -1, pin = 0, aim = -1, bar = -1;
     bool kb = false, fold = false, pick = false, rail = false, steps = false, scale = false, typed = false,
-         acts = false, choice = false, page_name = false;
+         acts = false, choice = false, page_name = false, form = false;
     std::vector<SetRow> sets;
     std::vector<int> tops;
     uint32_t under = 0, after = 0;
@@ -1947,6 +1947,10 @@ private:
     };
     static constexpr int kQuestTiles = kRailTiles, kQuestLines = 8, kQuestFixed = 12, kQuestSeen = 12;
     static constexpr int kQuestInks = 2 * (kQuestTiles + kQuestLines) + kQuestTiles;
+    static constexpr int kAskLines = 4, kAskSeen = kRailTiles + 1, kAskCells = 16;
+    static_assert(!board::kStyleUi || ((kPullSlots - kAskLines) * kTextSlotH >= kAskSeen * px_of(tok::rail_menuTile) &&
+                                       kPullSlots * kTextSlotH <= kAskCells * px_of(tok::rail_menuTile)),
+                  "a form's lines and every tile it shows have cells of their own in StyD");
     static constexpr int kBigCells = 11, kBigMost = 6;
     struct BigWord {
         int head = -1, tail = -1;
@@ -1974,6 +1978,8 @@ private:
         int64_t turn = -1, last = -1, pick = -1, hit = -1, hold = -1;
         BarRun pull;
         Level lv;
+        uint32_t ink = 0, lit_ver = 0, owed = 0;
+        std::array<uint32_t, kAskCells> cell_ver{};
     };
     struct PullRing {
         int n = 0, from = 0, slots = kPullSlots, above = kPullAbove;
@@ -1984,8 +1990,17 @@ private:
     PullRing pull_ring() const;
     PullRing quest_ring(const Quest& q) const;
     int quest_off(const Quest& q) const;
-    int quest_first(const Quest& q) const { return quest_off(q) / px_of(tok::rail_textPitch); }
+    int quest_first(const Quest& q) const { return q.full ? 0 : quest_off(q) / px_of(tok::rail_textPitch); }
     void quest_full(Quest& q) const;
+    void ask_read(Quest& q) const;
+    Rect ask_cell(const Quest& q, int r) const;
+    std::string ask_value(const View& v, int item) const;
+    std::vector<std::string> ask_lines(const std::string& s, int w64) const;
+    void ask_step(int64_t now);
+    void ask_light(int i, int64_t now);
+    void ask_ops(Frame& f, uint16_t first, int e, int64_t now) const;
+    void paint_ask(Canvas& c) const;
+    static bool ask_flag(const std::vector<bool>& b, int item) { return item < (int)b.size() && b[(size_t)item]; }
     int quest_at(const Quest& q, int i) const;
     void quest_page(Frame& f, uint16_t first, int e, int64_t now) const;
     bool quest_code() const { return pr_.on && pr_.ask && qu_.full && !qu_.v.code.empty(); }
@@ -2013,7 +2028,12 @@ private:
     void paint_quest(Canvas& c) const;
     bool value_wanted() const
     {
-        return view_.open && !view_.closing && !view_.fold && view_.rail && view_.lead < (int)view_.words.size();
+        return view_.open && !view_.closing && !view_.fold && view_.rail && !view_.form &&
+               view_.lead < (int)view_.words.size();
+    }
+    bool ask_wanted() const
+    {
+        return view_.open && !view_.closing && !view_.fold && view_.rail && view_.form;
     }
     bool value_marked() const { return qu_.v.mark >= qu_.v.lead && qu_.v.mark < (int)qu_.v.words.size(); }
     struct Side;

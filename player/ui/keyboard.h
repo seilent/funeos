@@ -32,7 +32,8 @@ enum class KbTarget : uint8_t {
     FindArtist,
     MoveTo,
     NothingText,
-    NothingSubtext
+    NothingSubtext,
+    TagText
 };
 
 struct KbRequest {
@@ -283,6 +284,7 @@ private:
     };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
+    bool slash() const { return req_.extras.find('/') != std::string::npos; }
     bool number() const { return req_.kind == KbKind::Number; }
     bool land() const { return canvas_w_ > canvas_h_; }
     Grid grid() const;

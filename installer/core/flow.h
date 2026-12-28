@@ -437,6 +437,7 @@ private:
     bool a30_folder(Step& w);
     Step a30_session(Mtk& m);
     bool a30_guard(Mtk& m, Step& w, bool check = false);
+    bool a30_ext4(Mtk& m, uint64_t at, bool& ext, Step& w);
     bool a30_kind(Mtk& m, Step& w);
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
     bool a30_logs(Mtk& m, bool out, std::string& done, Step& w);

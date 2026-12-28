@@ -1605,7 +1605,7 @@ Flow::Step Flow::a30_boot(const Seen& s)
     uint64_t low = c ? c->sectors : UINT64_MAX, bound = kReactMs + kBootS2Ms;
     for (const SizeClass& x : t.classes)
         low = std::min(low, x.sectors);
-    if ((c || a30_span_) && j_.flow() == "a30-install")
+    if ((c || a30_span_) && j_.flow() == "a30-install" && !j_.has("set_up"))
         bound += kFormatS2Ms * (a30_span_ ? a30_span_ / kSector : c->sectors) / low;
     bool sony = j_.flow() == "a30-restore", mine = false;
     bool earlier = sony && j_.get("rehash") == "ok earlier";
@@ -1628,7 +1628,7 @@ Flow::Step Flow::a30_boot(const Seen& s)
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
-        if (j_.flow() == "a30-update") {
+        if (j_.flow() == "a30-update" || j_.has("set_up")) {
             std::string v = j_.get("release");
             v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
             io_.log.line("a30 no funeOS seen on USB in the wait after the update");
@@ -2256,6 +2256,17 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     return ok;
 }
 
+bool Flow::a30_ext4(Mtk& m, uint64_t at, bool& ext, Step& w)
+{
+    A30Disk disk{m, at, MtkError()};
+    Ext4 x{a30_disk, &disk, a30_span_};
+    ext = ext_open(x, false);
+    if (disk.err.ok())
+        return true;
+    w = a30_read_failed(disk.err, kContents, "internal storage");
+    return false;
+}
+
 bool Flow::a30_kind(Mtk& m, Step& w)
 {
     std::string why, last;
@@ -2288,13 +2299,8 @@ bool Flow::a30_kind(Mtk& m, Step& w)
     const HeadRow* fune = sony ? nullptr : read_row(rows, "funeos", reads, 3);
     bool ext = false;
     if (!sony && !fune && !held) {
-        A30Disk disk{m, set.row(kContents)->start, MtkError()};
-        Ext4 x{a30_disk, &disk, a30_span_};
-        ext = ext_open(x, false);
-        if (!disk.err.ok()) {
-            w = a30_read_failed(disk.err, kContents, "internal storage");
+        if (!a30_ext4(m, set.row(kContents)->start, ext, w))
             return false;
-        }
     }
     io_.log.line("a30 bootimg, tee1 and tee2 read as " +
                  (sony ? "Sony's " + sony->row : fune ? "funeOS " + fune->row : std::string("no known row")) +
@@ -3041,6 +3047,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         Step w;
         if (r == A30Put::Failed && !a30_layout_same(m, w))
             return w;
+        if (j_.has("set_up"))
+            return told(Outcome::Failed, "write", fill(write_stopped(a30_class_), {why}), state_name());
         std::reverse(back.begin(), back.end());
         return a30_back(m, st, back, why);
     }
@@ -3074,9 +3082,9 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
     if (j_.flow() == "a30-update" && word == "saved")
         drop_before(a30_sets(), sub);
     bool update = j_.flow() == "a30-update";
-    std::string text = update && j_.has("over") ? fill(kA30PutOn, {st.r->version})
-                       : update                 ? kA30Updated
-                                                : kA30Installed;
+    std::string text = j_.has("set_up") || (update && j_.has("over")) ? fill(kA30PutOn, {st.r->version})
+                       : update                                       ? kA30Updated
+                                                                      : kA30Installed;
     text += a30_note_words(j_);
     return done("done", text);
 }
@@ -3208,9 +3216,17 @@ Flow::Step Flow::a30_resume(Mtk& m)
         if (!sav)
             behind.insert(behind.begin(), p);
     }
-    if (journal_rolling(j_))
+    bool ext = false;
+    if (!update && !a30_ext4(m, set.row(kContents)->start, ext, w))
+        return w;
+    if (ext) {
+        io_.log.line("a30 the internal storage holds ext4, funeOS's, so it stays");
+        if (!j_.has("set_up") && !j_.add("set_up", kContents))
+            return journal_failed();
+    }
+    if (journal_rolling(j_) && !ext)
         return a30_back(m, st, behind, "");
-    return a30_forward(m, st, fore, !update);
+    return a30_forward(m, st, fore, !update && !ext);
 }
 
 Flow::Step Flow::a30_restore(Mtk& m)

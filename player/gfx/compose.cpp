@@ -660,7 +660,7 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
     ks.runs = runs;
     ks.seg = seg;
     ks.lw = layer.w;
-    ks.solid = std::is_same_v<F, R565>;
+    ks.solid = true;
     ks.begin(sx, xa, xb);
     ks.ig = fm && ks.scan ? fm->groups : nullptr;
     bool flat = ks.flat, rep = fm && fm->repeat;
@@ -676,6 +676,17 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
                 flat ? solid565<1, true>(d, l, sx, ox, x0, x1, a, a5) : solid565<1, false>(d, l, sx, ox, x0, x1, a, a5);
             else
                 flat ? solid565<2, true>(d, l, sx, ox, x0, x1, a, a5) : solid565<2, false>(d, l, sx, ox, x0, x1, a, a5);
+        } else if (flat) {
+            if (px.a >= 256)
+                kern::copy_lines(d + x0, l + x0 + ox, x1 - x0);
+            else
+                kern::mix_span(d + x0, l + x0 + ox, px.a, x1 - x0);
+        } else if (px.a >= 256) {
+            for (int x = x0; x < x1; x++)
+                d[x] = l[sx[x]];
+        } else {
+            for (int x = x0; x < x1; x++)
+                d[x] = blend_px(d[x], l[sx[x]], px.a);
         }
     };
     auto same = [&](const T* p, const T* q) {
@@ -719,11 +730,9 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
         }
         bool twin = rep && ns && y + 1 < yb && sy[y + 1] == j && same(d, dst.row(y + 1));
         for (int k = 0; k < ns; k++) {
-            if constexpr (std::is_same_v<F, R565>) {
-                if (seg[3 * k + 2]) {
-                    solid(d, l, seg[3 * k], seg[3 * k + 1]);
-                    continue;
-                }
+            if (seg[3 * k + 2]) {
+                solid(d, l, seg[3 * k], seg[3 * k + 1]);
+                continue;
             }
             span(d, l, m, seg[3 * k], seg[3 * k + 1]);
         }

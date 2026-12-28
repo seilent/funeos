@@ -10335,6 +10335,7 @@ void App::turn_reverse(int64_t now)
     nav_leave_ = nav_next_set();
     rest_arrive_ = false;
     backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
+    mv_.light_from = mv_.light;
     move_.reverse(now);
     move_leave();
     phase_ = mv_.from_home ? Phase::HomeEnter : Phase::PageEnter;
@@ -56514,16 +56515,21 @@ void App::move_ops(Frame& f, int64_t at)
     }
     if (!m.morph && !m.word.empty() && v.at(Part::Word, Prop::A, at) > 0) {
         bool morph = v.has(Part::Word, Prop::S);
-        PageId hp = move_.kind() == MoveKind::T3m || move_.kind() == MoveKind::T4m ? PageId::Album
-                    : m.to_home                                                    ? m.from
-                                                                                   : m.to;
+        MoveKind mk = move_.kind();
+        bool grows = mk == MoveKind::T3m || mk == MoveKind::T3c || mk == MoveKind::T3a;
+        bool shrinks = mk == MoveKind::T4m || mk == MoveKind::T4a;
+        PageId hp = mk == MoveKind::T3m || shrinks ? PageId::Album : m.to_home ? m.from : m.to;
         fx look = m.leave_lit && hp == m.from ? tok::alpha_full : header_alpha(hp);
         fx s = v.at(Part::Word, Prop::S, at), y = v.at(Part::Word, Prop::Y, at);
         fx p = std::min(progress(Prop::S, s), progress(Prop::Y, y));
-        bool to_header = move_.kind() == MoveKind::T2 || move_.kind() == MoveKind::T3m;
-        MoveKind mk = move_.kind();
-        if (mk == MoveKind::T3m || mk == MoveKind::T3c || mk == MoveKind::T4m)
-            look = fx_lerp(role::pivotActive.alpha, look, mk == MoveKind::T4m ? kOne - p : p);
+        bool to_header = mk == MoveKind::T2 || mk == MoveKind::T3m;
+        if (grows || shrinks) {
+            if (shrinks || move_.reversed())
+                look = fx_lerp(m.light_from > 0 ? m.light_from : look, role::pivotActive.alpha, p);
+            else
+                look = fx_lerp(role::pivotActive.alpha, look, p);
+            mv_.light = look;
+        }
         look = fx_mul(look, v.at(Part::Word, Prop::A, at));
         fx wa = fx_mul(look, kOne - v.at(Part::Look, Prop::A, at)), wx = v.at(Part::Word, Prop::X, at);
         int bottom = fx_round(fx_lerp(fx_int(kPortraitH), foot(m.word, m.word_st, y, s),
@@ -56612,8 +56618,10 @@ Chrome* App::chrome_look(bool leave, ChromeLook& l)
     l.id = id;
     l.leave = leave;
     fx ha = v.at(leave ? Part::LeaveHeader : Part::Header, Prop::A, at);
-    bool start = leave && !m.word.empty() && (k == MoveKind::T4h || k == MoveKind::T4m || k == MoveKind::T3m);
-    if (start && k != MoveKind::T3m)
+    bool grows = k == MoveKind::T3m || k == MoveKind::T3c || k == MoveKind::T3a;
+    bool start =
+        leave && !m.word.empty() && (grows || k == MoveKind::T4h || k == MoveKind::T4m || k == MoveKind::T4a);
+    if (start && !grows)
         ha = m.start_drawn ? kOne : 0;
     if (album_header(id)) {
         l.album = true;
@@ -56649,9 +56657,9 @@ Chrome* App::chrome_look(bool leave, ChromeLook& l)
     l.piv.assign((size_t)ch->pivots(), ChromePart{});
     for (int i = 0; i < ch->pivots(); i++) {
         ChromePart p = pv;
-        if (k == MoveKind::T3m && leave)
+        if (grows && leave)
             p = ChromePart{0, 0, kOne, !(start && m.start_drawn && i == act)};
-        if (k == MoveKind::T4m && !leave && i == act && v.at(Part::Word, Prop::A, at) > 0)
+        if ((k == MoveKind::T4m || k == MoveKind::T4a) && !leave && i == act && v.at(Part::Word, Prop::A, at) > 0)
             p.hidden = true;
         if (m.morph && i == mp && (morphing || leave) && (leave || drawn || k != MoveKind::T4)) {
             p = ChromePart{};
@@ -56857,7 +56865,7 @@ void App::move_retarget(int64_t now)
     fx tile_s = cur(Part::Tile, Prop::S), tile_x = cur(Part::Tile, Prop::X), tile_y = cur(Part::Tile, Prop::Y);
     bool was_morph = mv_.morph && at < mv_.morph_end;
     std::string morph_word = mv_.word, morph_other = mv_.other_word;
-    fx mwa = cur(Part::Word, Prop::A);
+    fx mwa = cur(Part::Word, Prop::A), light = word && !was_morph ? mv_.light : 0;
     MoveCtx::Fade fades[2];
     if (was_morph) {
         fx s0 = 0, s1 = 0;
@@ -56916,6 +56924,7 @@ void App::move_retarget(int64_t now)
     }
     m.leave = old_arrive;
     m.arrive = old_leave;
+    m.light_from = light;
     m.leave_bands = band_n;
     m.leave_lead = band_lead;
     m.leave_s = band_s;

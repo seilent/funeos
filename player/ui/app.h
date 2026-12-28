@@ -7328,7 +7328,7 @@ private:
         bool words_in = false;
         int morph_leave = -1, morph_arrive = -1;
         int64_t morph_end = 0;
-        fx word_look = kOne;
+        fx word_look = kOne, light = 0, light_from = 0;
         std::string other_word;
         bool prepared = false, page_image = false, thumb = false, leave_drawn = false;
         int leave_anchor = 0;

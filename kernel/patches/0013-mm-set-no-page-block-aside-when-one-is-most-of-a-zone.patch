@@ -1,0 +1,21 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] mm: set no page block aside when memory has too few of them
+
+The first high order atomic allocation sets a whole page block aside for
+such allocations. A page block is 64 MB on the V1, R1 and AP80, nearly all
+of their memory. Nothing is set aside now when memory has fewer page blocks
+than migrate types, the case in which the kernel has already turned grouping
+by mobility off.
+---
+--- a/mm/page_alloc.c
++++ b/mm/page_alloc.c
+@@ -1689,6 +1689,9 @@
+ 	int mt;
+ 	unsigned long max_managed, flags;
+ 
++	if (page_group_by_mobility_disabled)
++		return;
++
+ 	/*
+ 	 * Limit the number reserved to 1 pageblock or roughly 1% of a zone.
+ 	 * Check is race-prone but harmless.

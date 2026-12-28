@@ -12,7 +12,7 @@ patches=(
     0005-usb-gadget-configfs-usb_gadget-class-and-soft_discon.patch
     0006-usb-gadget-mass_storage-inquiry_string-in-configfs.patch
     0008-usb-gadget-uac_sa-the-USB-DAC-function.patch
-    0013-mm-page_alloc-don-t-reserve-a-highatomic-pageblock-t.patch
+    0013-mm-set-no-page-block-aside-when-one-is-most-of-a-zone.patch
     0015-ALSA-pcm-705600-Hz-as-on-the-vendor-kernel.patch
     0018-usb-gadget-uac-sa-safety.patch
     0027-usb-dwc2-new-ctrl-buff-holds-back-to-back-setups.patch

@@ -399,7 +399,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (v.player)
         a.player = "v0.5.1";
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "carderrors" || tail == "cardunknown" ||
-                 tail == "nodata" || half || two || tail == "on" || tail == "confirm";
+                 tail == "nodata" || tail == "unfixed" || tail == "other" || half || two || tail == "on" ||
+                 tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
         fprintf(stderr, "funeos-rescue: shot %s names no entry\n", name.c_str());
         return 1;
@@ -417,7 +418,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         v.card = v.card_rw = false;
     if (tail == "carderrors")
         v.card_rw = false;
-    if (tail == "nodata")
+    v.unfixed = tail == "unfixed" || (ask && ask->show == RescueShow::Unfixed) ? "check"
+                : tail == "other"                                              ? "other"
+                                                                               : "";
+    if (tail == "nodata" || !v.unfixed.empty())
         v.mounted = v.data = false;
     if (tail == "on")
         v.usb_on = true;
@@ -535,6 +539,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                         : tail == "cardunknown" ? card_line({"none", kCardUnknown})
                                                 : "";
             line = two ? std::string(kDataKeptTwo) + "\v" + rescue_key_hint()
+                   : v.unfixed == "other"
+                       ? std::string(kStorageOther) + "\v" + rescue_key_hint()
                        : rescue_top_line(a, v.start, false, state);
         }
         if (at == RescuePage::Storage)

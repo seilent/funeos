@@ -12,6 +12,7 @@ datafw=$r/usr/libexec/funeos-datafw
 do_reboot=${FUNEOS_REBOOT:-reboot -f}
 do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}
 hold_s=${FUNEOS_HOLD_S:-600}
+unfixed=$t/funeos-rescue.unfixed
 export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin:$PATH
 . "$r/usr/libexec/funeos-bounded.sh"
 case $board in
@@ -381,6 +382,17 @@ mount_ud() {
     return 1
 }
 
+storage_in() {
+    data_verb journal
+    [ "$board" != m500 ] || clock say "$data"
+    card_again
+}
+
+unfixed_as() {
+    [ "$board" = m500 ] || return 0
+    kill -0 "$bounded_pid" 2> /dev/null || echo "$1" > "$unfixed"
+}
+
 repair_storage() {
     node=$(userdata)
     [ -n "$node" ] && [ -e "$node" ] || {
@@ -406,21 +418,29 @@ repair_storage() {
         force=f
     fi
     mkdir -p "$ud" "$t"
+    rm -f "$unfixed"
+    how=-p$force next=check
+    [ "${1:-}" != all ] || how=-fy next=failed
     [ "${1:-}" = boot ] && bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" \
         "$r/usr/share/funeos/fonts/selawk.ttf" "checking storage" "keep the player on"
     : > "$t/fsck.log"
     other=
     case $(blkid "$node" 2> /dev/null) in
         *' TYPE="ext'* | '') ;;
-        *TYPE=*) other=1 ;;
+        *TYPE=*) other=1 next=other ;;
         *) [ "$board" != dx160 ] || ext4 "$node" || other=1 ;;
     esac
+    if [ -n "$other" ] && [ "${1:-}" = all ]; then
+        echo other > "$unfixed"
+        echo "storage not repaired: set up by another firmware"
+        return 1
+    fi
     for sb in - 32768:4096 16384:2048 8193:1024; do
         if [ $sb = - ]; then
-            bounded_run 240 say "$t/fsck.log" true e2fsck -p$force "$node"
+            bounded_run 240 say "$t/fsck.log" true e2fsck $how "$node"
         else
             say "e2fsck exit 8, the backup superblock at ${sb%:*} for block size ${sb#*:} next"
-            bounded_run 240 say "$t/fsck.log" true e2fsck -p$force -b "${sb%:*}" -B "${sb#*:}" "$node"
+            bounded_run 240 say "$t/fsck.log" true e2fsck $how -b "${sb%:*}" -B "${sb#*:}" "$node"
         fi
         rc=$?
         if kill -0 "$bounded_pid" 2> /dev/null; then
@@ -430,26 +450,33 @@ repair_storage() {
         fi
         [ $rc = 8 ] && [ -z "$other" ] || break
     done
+    left=
     case $rc in
         0 | 1 | 2) ;;
         *)
             say "e2fsck exit $rc: $(sed -n '$p' "$t/fsck.log")"
-            echo "storage not repaired: e2fsck exit $rc"
-            return 1
+            left="storage not repaired: e2fsck exit $rc"
+            if [ "$board" != m500 ] || [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
+                echo "$left"
+                return 1
+            fi
             ;;
     esac
     if ! mount_ud; then
-        echo "storage not mounted after the check"
+        unfixed_as "$next"
+        echo "${left:-storage not mounted after the check}"
         return 1
     fi
     if [ "${1:-}" != boot ]; then
-        data_verb journal
-        [ "$board" != m500 ] || clock say "$data"
-        card_again
+        storage_in
         copy_left && {
             echo "data repair failed"
             return 1
         }
+    fi
+    if [ -n "$left" ]; then
+        echo "storage mounted, errors left: e2fsck exit $rc"
+        return 0
     fi
     echo "storage repaired"
     return 0
@@ -516,7 +543,7 @@ case ${1:-} in
     set) data_verb "$@" ;;
     *)
         echo "usage: funeos-rec run nostart|crash|memory|menu|key|journal|package [WHY] | journal | logs |" \
-            "install FILE [--older] | repair [boot] | safe | backup DIR | restore TAR | takeold |" \
+            "install FILE [--older] | repair [boot|all] | safe | backup DIR | restore TAR | takeold |" \
             "reset device|user | factory | set KEY VALUE" >&2
         exit 2
         ;;

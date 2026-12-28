@@ -49,6 +49,8 @@ const std::vector<RescueRow> kTable = {
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
     {"repair", "repair storage", kRescueRec, P::Top, S::NoData, K::Write, 0, P::None, kRecHelper, {"repair"}, 300,
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
+    {"repairall", "repair storage", kRescueM500, P::Top, S::Unfixed, K::Write, 0, P::None, kRecHelper,
+     {"repair", "all"}, 300, {"repair storage?"}, A::Row, "damaged files may be lost", "music on the card stays"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kRecHelper,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "the version on the card, in place of this one"},
     {"settings", "settings", kRescueRec, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
@@ -293,9 +295,11 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
     case S::CardRw:
         return v.data && v.card_rw;
     case S::NoData:
-        return !v.mounted || !v.start;
+        return (!v.mounted || !v.start) && v.unfixed != "check" && v.unfixed != "failed";
     case S::Safe:
         return v.data && v.system;
+    case S::Unfixed:
+        return !v.mounted && (v.unfixed == "check" || v.unfixed == "failed");
     case S::Upt:
         return v.card && v.image;
     case S::Own:

@@ -283,6 +283,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
 {
     std::string l = verb_line(d.out);
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
+    bool repair = id == "repair" || id == "repairall";
     if (!d.known) {
         line = title + " ended";
         sub = "result not known";
@@ -298,7 +299,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "resetdevice" ? "settings reset"
                : id == "resetuser"   ? "settings reset"
                : id == "builtin"     ? "switched to the built in player"
-               : id == "repair"      ? "storage repaired"
+               : repair              ? "storage repaired"
                : id == "startscreen" ? "boot logo changed"
                                      : title + " done";
         sub = id == "logs"                               ? "in funeos-logs on the card"
@@ -307,6 +308,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
               : id == "usbdebug"                         ? "from the next start"
               : id == "resetdevice" || id == "resetuser" ? "from the next start"
               : id == "startscreen"                      ? "restart to see it"
+              : repair && has("errors left")             ? "some errors are left"
                                                          : "";
         if (id == "backup" && head(l, "backup ")) {
             std::string f = l.substr(7);
@@ -316,7 +318,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     }
     line = id == "backup"        ? "not backed up"
            : id == "logs"        ? "logs not copied"
-           : id == "repair"      ? "storage not repaired"
+           : repair              ? "storage not repaired"
            : id == "restoretar"  ? "not restored"
            : id == "keepold"     ? "older copy not used"
            : id == "resetdevice" ? "settings not reset"
@@ -385,7 +387,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         sub = d.rc == (int)ScreenEnd::Refused      ? "not supported on this dap"
               : d.rc == (int)ScreenEnd::LowBattery ? "battery low, plug it in and try again"
                                                    : "try again";
-    } else if (id == "repair") {
+    } else if (repair) {
         sub = l;
     } else if (id == "safe") {
         line = "safe mode not started";
@@ -765,6 +767,9 @@ void Rescue::refresh()
     view_.system = (rescue_board() == kRescueDx160 && !exists(env_.run + "/funeos.nosystem")) ||
                    (rescue_board() == kRescueM500 &&
                     access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0);
+    view_.unfixed = rescue_board() == kRescueM500 && !data_.mounted
+                        ? trim(read_small(env_.run + "/funeos-rescue.unfixed"))
+                        : "";
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
@@ -808,6 +813,8 @@ std::string Rescue::line_for(RescuePage p) const
     case RescuePage::Top:
         if (kept_top())
             return std::string(kDataKeptTwo) + "\v" + rescue_key_hint();
+        if (view_.unfixed == "other")
+            return std::string(kStorageOther) + "\v" + rescue_key_hint();
         return rescue_top_line(args_, view_.start, data_.held,
                                !(rescue_board() & (kRescueFlat | kRescueNw)) ? ""
                                : !view_.data                                 ? data_.why

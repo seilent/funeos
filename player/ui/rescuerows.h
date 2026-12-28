@@ -30,6 +30,7 @@ enum class RescueShow : uint8_t {
     CardRw,
     NoData,
     Safe,
+    Unfixed,
     Upt,
     Own,
 };
@@ -46,6 +47,7 @@ constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
 constexpr const char* kAbrefill = "/usr/bin/funeos-abrefill";
 constexpr const char* kRecHelper = "/usr/libexec/funeos-rec";
 constexpr const char* kRecMount = "/mnt/ud";
+constexpr const char* kStorageOther = "the storage was set up by another firmware";
 constexpr const char* kRootData = "/data";
 
 struct RescueRow {
@@ -77,7 +79,7 @@ struct RescueView {
     RescueK k = RescueK::None;
     bool stock_old = false;
     std::string k_version, root_version, stock_name;
-    std::string upt, upt_older;
+    std::string upt, upt_older, unfixed;
     std::vector<std::pair<std::string, std::string>> set_values;
 };
 

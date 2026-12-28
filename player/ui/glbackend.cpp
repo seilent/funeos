@@ -3530,6 +3530,24 @@ void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, con
     budget = std::min(budget, kGpuUpRate * std::max<int64_t>(end - prof::mono_ns(), 0) / 1000000);
 }
 
+void GlBackend::owe_rects(int key, uint32_t layer, uint32_t version, std::vector<Rect>& rects)
+{
+    for (bool more = true; more;) {
+        Rect left;
+        bool half = spans() && table_.owed_rect(key, layer, version, left);
+        auto at = std::remove_if(rects.begin(), rects.end(), [&](const Rect& r) {
+            Rect t{r.x0 <= 0 ? 0 : r.x0 + 1, r.y0 <= 0 ? 0 : r.y0 + 1, r.x1 >= kPortraitW ? kPortraitW + 2 : r.x1 + 1,
+                   r.y1 >= kPortraitH ? kPortraitH + 2 : r.y1 + 1};
+            if (half && t.y1 <= left.y0)
+                return false;
+            table_.owe(key, layer, version, t);
+            return true;
+        });
+        more = half && at != rects.end();
+        rects.erase(at, rects.end());
+    }
+}
+
 bool GlBackend::page_left(const GpuLayer& l) const
 {
     bool near = true;

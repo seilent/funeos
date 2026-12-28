@@ -51623,13 +51623,13 @@ void App::arrive_put(int role, GpuLayer& l, int64_t& budget)
 {
     if (pin_.on || !l.painted || l.over || l.stamp != arrive_stamp(l.opaque) || l.rows < l.t.h)
         return;
-    for (Rect r : arrive_put_) {
-        r = texture_rect(r);
-        backend_.owe_rect(role, gpu_key((uint16_t)role, l), l.ver, Rect{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1});
+    backend_.owe_rects(role, gpu_key((uint16_t)role, l), l.ver, arrive_put_);
+    int64_t part = move_.live() ? backend_.up_share(budget) : budget, rest = budget - part;
+    if (backend_.owes(role)) {
+        pane_send(role, l, part, true);
+        backend_.share_ahead(role, move_.live());
     }
-    arrive_put_.clear();
-    if (backend_.owes(role))
-        pane_send(role, l, budget, true);
+    budget = part + rest;
 }
 
 void App::arrive_put_drop()

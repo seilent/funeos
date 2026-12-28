@@ -877,7 +877,7 @@ public:
     const uint32_t* ink(int key, int& bins) const;
     const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr, uint32_t* version = nullptr,
                         uint32_t* layer = nullptr) const;
-    void owe_rect(int key, uint32_t layer, uint32_t version, Rect r) { table_.owe(key, layer, version, r); }
+    void owe_rects(int key, uint32_t layer, uint32_t version, std::vector<Rect>& rects);
     bool owes(int key) const
     {
         int stride = 0;
@@ -920,6 +920,7 @@ public:
         return layer_whole(layer, version, rows);
     }
     static constexpr bool spans() { return board::kGlUpSpans > 0; }
+    static constexpr int64_t up_share(int64_t budget) { return spans() ? std::min(budget, kGpuUpTick) : budget; }
     void take_scratch_ns(int64_t& paint, int64_t& copy)
     {
         paint = std::exchange(scratch_paint_ns_, 0);
@@ -931,6 +932,11 @@ public:
     {
         if (board::kGlUpSpans > 0 || (kCopyClasses > 0 && (band || table_.dirty(key))))
             table_.ahead_once(key, band, rows, unseen);
+    }
+    void share_ahead(int key, bool live)
+    {
+        if (spans() && live)
+            table_.ahead_once(key, false, 0);
     }
     int64_t copy_left(int key, bool& near) const
     {

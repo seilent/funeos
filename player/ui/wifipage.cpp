@@ -244,9 +244,11 @@ std::vector<WifiPage::WRow> WifiPage::list_rows(int pivot) const
                 w.state = state_of(n);
                 v.push_back(w);
             }
-        WRow o;
-        o.other = true;
-        v.push_back(o);
+        if (!m_.lost) {
+            WRow o;
+            o.other = true;
+            v.push_back(o);
+        }
     } else if (m_.up) {
         for (const WpaNet& s : m_.saved) {
             WRow w;

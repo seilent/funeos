@@ -353,7 +353,7 @@ constexpr const char* kUserArea = "";
 inline bool usb_web() { return kUsbWeb && on_configfs(); }
 inline bool mtp() { return kMtp && on_configfs(); }
 constexpr int kWebId = 1061;
-constexpr bool kWebNoNet = false;
+constexpr bool kWebNoNet = true;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 1062;
 constexpr const char* kUnitIdFile = "/data/funeos/bt/machine-id";

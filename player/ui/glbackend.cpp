@@ -4475,8 +4475,8 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     scratch_copy_ns_ += t2 - t1;
     copy_rate_[0].ns = t2 - t1;
     copy_rate_[0].b = std::max(up, up_bytes);
-    Rect paid{0, 0, slot.w, slot.h};
-    wrote(key, {0, 0, t.w, t.h}, true, up, &paid);
+    Rect paid{0, 0, slot.w, slot.h}, put{0, 0, t.w, t.h};
+    wrote(key, put, true, up, &paid, 0, 0, nullptr, {&put, 1});
     budget -= std::max(up, up_bytes);
     r.t = t;
     if (a == Painted::Done)

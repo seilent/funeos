@@ -35,6 +35,7 @@
 #include "initupt.h"
 #include "isoread.h"
 #include "logstream.h"
+#include "nwinstallers.h"
 
 namespace fd {
 
@@ -1427,9 +1428,13 @@ std::string own_installer(const std::string& root, const std::vector<uint8_t>& b
     }
     struct stat st;
     std::string sum = trim(read_small(root + kWriterSum));
-    bool ours = lstat((root + kWriterImage).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
-                !(st.st_mode & 022) && starts((uint64_t)st.st_size, sum);
-    return ours ? sum : "";
+    if (lstat((root + kWriterImage).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+        !(st.st_mode & 022) && starts((uint64_t)st.st_size, sum))
+        return sum;
+    for (const NwInstaller& i : kNwInstallers)
+        if (strcmp(i.board, board::kName) == 0 && starts(i.size, i.sha))
+            return i.sha;
+    return "";
 }
 
 bool sony_dir(const std::string& dir)

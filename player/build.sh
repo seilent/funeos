@@ -100,6 +100,20 @@ if ((lsmode == 0)); then
         [[ ${BASH_REMATCH[2]} == image ]] || kp=true
         kinds+="{\"${BASH_REMATCH[1]}\",$kp},"
     done
+    if [[ $board =~ ^a[345]0$ && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+        nwf=$here/sys/nwinstallers.h nwp=0
+        for kr in "${krows[@]}"; do
+            kv=${kr% *}
+            [[ $kv != "$version" ]] || { nwp=1; break; }
+            if ((nwp)); then
+                kn=$(grep -cE "^    \{\"$board\", \"${kv//./\\.}\", ([1-9][0-9]*, \"[0-9a-f]{64}\"|0, \"\")\},\$" "$nwf" || true)
+                [[ $kn == 1 ]] ||
+                    { echo "build.sh: $nwf: $kn rows for $board $kv, want 1 with the bytes and sha256 of its recovery.img, 0 and \"\" if it had none" >&2; exit 2; }
+            fi
+            [[ $kv != v0.6.1.3 ]] || nwp=1
+        done
+        ((nwp)) || { echo "build.sh: build/release/kinds.txt has no v0.6.1.3 row before $version" >&2; exit 2; }
+    fi
 fi
 shots_on=${FUNEOS_SHOTS:-1}
 [[ $shots_on == 0 || $shots_on == 1 ]] || { echo "build.sh: FUNEOS_SHOTS $shots_on, want 0 or 1" >&2; exit 2; }

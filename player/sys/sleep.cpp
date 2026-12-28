@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <sstream>
 #include <sys/ioctl.h>
+#include <sys/mount.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -37,6 +38,53 @@ bool number(const std::string& s, int64_t& out)
     return true;
 }
 
+}
+
+int in_debugfs(const std::string& mounts, const std::string& dir, const std::function<int(const std::string&)>& f)
+{
+    auto leave = [&] {
+        umount2(dir.c_str(), MNT_DETACH);
+        rmdir(dir.c_str());
+    };
+    std::istringstream in(read_small(mounts));
+    std::string dev, at, type, rest;
+    while (in >> dev >> at >> type && std::getline(in, rest))
+        if (type == "debugfs") {
+            int e = f(at);
+            if (at == dir)
+                leave();
+            return e;
+        }
+    if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
+        return errno;
+    int e = 0;
+    if (mount("debugfs", dir.c_str(), "debugfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0)
+        e = errno;
+    else
+        e = f(dir);
+    leave();
+    return e;
+}
+
+std::string kept_awake(const std::string& at, const std::string& own)
+{
+    std::string out, l;
+    std::istringstream in(read_small(at + "/wakeup_sources"));
+    std::getline(in, l);
+    while (std::getline(in, l)) {
+        std::istringstream row(l);
+        std::vector<std::string> w;
+        for (std::string x; row >> x;)
+            w.push_back(x);
+        if (w.size() < 9 || w[w.size() - 5] == "0")
+            continue;
+        std::string name = w.size() == 9 ? "unnamed" : w[0];
+        for (size_t i = 1; i + 9 < w.size(); i++)
+            name += "_" + w[i];
+        if (name != own)
+            out += (out.empty() ? "" : " ") + name;
+    }
+    return out;
 }
 
 SleepPaths SleepPaths::at(const std::string& root, const std::string& data_dir)

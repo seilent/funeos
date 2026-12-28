@@ -94,7 +94,7 @@ struct SleepWake {
 };
 
 constexpr int64_t kSleepWindMs = 5000;
-constexpr int64_t kSleepCountMs = 3000;
+constexpr int64_t kSleepCountMs = 3000, kSleepCountIdleMs = 20000;
 constexpr int64_t kSleepWindAutoMs = 30000, kSleepSettleMs = 20000, kSleepFallMs = 45000, kSleepGainMs = 2000;
 constexpr int64_t kSleepBoundMarginS = 1, kSleepBackS = 15, kSleepRelockMs = 20000;
 constexpr int kSleepFails = 3;
@@ -180,7 +180,7 @@ private:
     void rise();
     bool wifi_held_ = false, parked_ = false, again_ = false;
     int64_t gain0_ = 0;
-    bool flag_ = false, posted_ = false, detached_ = false;
+    bool flag_ = false, posted_ = false, detached_ = false, count_said_ = false;
     int reply_ = -1, fails_ = 0;
     bool off_boot_ = false, off_screen_ = false;
     std::shared_ptr<Job> job_;

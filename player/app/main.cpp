@@ -20736,6 +20736,17 @@ struct RunPorts : SleepPorts {
     }
     std::string holders() override { return low ? low->holders() : ""; }
     LowPower* low = nullptr;
+#else
+    std::string holders() override
+    {
+        std::string out;
+        int e = in_debugfs(mounts, debug_dir, [&](const std::string& at) {
+            out = kept_awake(at);
+            return 0;
+        });
+        return e ? std::string("unread: ") + strerror(e) : out.empty() ? "nothing" : out;
+    }
+    std::string mounts, debug_dir;
 #endif
     std::string wifi_dev;
     std::function<void(bool)> on_park;
@@ -22741,6 +22752,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ports.in = &in;
         ports.sys = sys.get();
         ports.wifi_dev = wo.iface;
+#ifndef FD_SCREEN_OFF_IDLE
+        ports.mounts = std::string(FD_DEV_ENV("FUNEOS_SYS_ROOT", "")) + "/proc/mounts";
+        ports.debug_dir = dirs.run + "/sleep-debug";
+#endif
         ports.on_park = [&app](bool on) { app.wifi_park(on); };
         ports.on_woke = [&] {
             bool changed = jack.reread();

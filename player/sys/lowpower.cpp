@@ -64,36 +64,6 @@ int fd_write(int fd, const char* v)
 
 }
 
-namespace {
-
-int in_debugfs(const std::string& mounts, const std::string& dir, const std::function<int(const std::string&)>& f)
-{
-    auto leave = [&] {
-        umount2(dir.c_str(), MNT_DETACH);
-        rmdir(dir.c_str());
-    };
-    std::istringstream in(read_small(mounts));
-    std::string dev, at, type, rest;
-    while (in >> dev >> at >> type && std::getline(in, rest))
-        if (type == "debugfs") {
-            int e = f(at);
-            if (at == dir)
-                leave();
-            return e;
-        }
-    if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
-        return errno;
-    int e = 0;
-    if (mount("debugfs", dir.c_str(), "debugfs", MS_NOSUID | MS_NODEV | MS_NOEXEC, "mode=0700") != 0)
-        e = errno;
-    else
-        e = f(dir);
-    leave();
-    return e;
-}
-
-}
-
 struct GpuLeft::Clear {
     std::string mounts, dir;
     std::atomic<bool> off{true}, done{false};
@@ -455,21 +425,7 @@ std::string LowPower::holders()
     std::string out;
     int e = in_debugfs(mounts_, debug_dir_, [&](const std::string& at) {
         std::string l;
-        std::istringstream in(read_small(at + "/wakeup_sources"));
-        std::getline(in, l);
-        while (std::getline(in, l)) {
-            std::istringstream row(l);
-            std::vector<std::string> w;
-            for (std::string x; row >> x;)
-                w.push_back(x);
-            if (w.size() < 9 || w[w.size() - 5] == "0")
-                continue;
-            std::string name = w.size() == 9 ? "unnamed" : w[0];
-            for (size_t i = 1; i + 9 < w.size(); i++)
-                name += "_" + w[i];
-            if (name != kIdleLock)
-                out += (out.empty() ? "" : " ") + name;
-        }
+        out = kept_awake(at, kIdleLock);
         std::istringstream st(read_small(at + "/suspend_stats"));
         while (std::getline(st, l))
             if (size_t k = l.find("last_failed_dev:"); k != std::string::npos) {

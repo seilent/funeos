@@ -502,6 +502,7 @@ void SleepRun::count_job(int64_t now)
     });
     stage_ = SleepStage::Counting;
     at_ = now;
+    count_said_ = false;
 }
 
 #ifdef FD_PREFETCH
@@ -583,7 +584,15 @@ SleepWake SleepRun::tick(int64_t now, SleepBlock gate)
             return abort(moved("count"), EIO, true);
         return mode_ == SleepMode::Play ? enter_play(job->value) : enter(now, job->value);
     }
-    if (now - at_ >= kSleepCountMs)
+    bool idle = mode_ == SleepMode::Idle, over = now - at_ >= (idle ? kSleepCountIdleMs : kSleepCountMs);
+    if (idle && (over || (!count_said_ && now - at_ >= kSleepCountMs))) {
+        count_said_ = true;
+        std::string who = p_.holders();
+        s_.log((over ? "held " : "count held ") + who);
+        if (over)
+            log_event("funeos: sleep did not come in %lld ms, held by %s\n", (long long)(now - at_), who.c_str());
+    }
+    if (over)
         return abort(moved("count"), ETIMEDOUT, true);
     return {};
 }

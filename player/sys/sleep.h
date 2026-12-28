@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -41,6 +42,8 @@ constexpr int kSleepBatteryDead = 5;
 constexpr int64_t kSleepGuardS = 21600, kSleepGuardAfterS = 60, kSleepLostAgainS = 86400;
 
 bool capped_append(const std::string& path, const std::string& line, size_t cap, mode_t mode);
+int in_debugfs(const std::string& mounts, const std::string& dir, const std::function<int(const std::string&)>& f);
+std::string kept_awake(const std::string& at, const std::string& own = "");
 
 class Sleeper {
 public:

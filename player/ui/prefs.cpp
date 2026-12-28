@@ -555,7 +555,7 @@ std::string prefs_text(const Prefs& p)
         kv("btRadio", p.bt_radio ? "on" : "off");
     if (board::kStyleUi)
         kv("btReceiver", p.bt_receiver ? "on" : "off");
-    kv("digitalFilter", std::to_string(p.filter));
+    kv(kFilterKey, std::to_string(p.filter));
     if (board::kHasFullScale)
         kv("outputGain", gain_word(p.output_gain));
     if (*board::kLed) {
@@ -1118,8 +1118,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             p.screen_off_s = step_nearest(token_steps(tok::settings_screenOffSteps), n);
         } else if (k == "idleShutdownMinutes") {
             p.idle_min = step_nearest(token_steps(tok::settings_idleSteps), n);
-        } else if (k == "digitalFilter") {
-            if (n >= 0 && n < (int)(tok::settings_filterCount >> kFxBits))
+        } else if (k == kFilterKey) {
+            if (n >= 0 && n < (int)(sizeof board::kFilters / sizeof *board::kFilters))
                 p.filter = n;
         } else if (k == "balance") {
             p.balance = std::max(-balance_limit(), std::min(balance_limit(), n));

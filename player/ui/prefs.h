@@ -43,6 +43,7 @@ enum class SaverMode : uint8_t { Off, On, Charge };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
 enum class JackOutput : uint8_t { Headphones, Line, Coax };
+constexpr const char* kFilterKey = board::kFilterStage ? "filterStage" : "digitalFilter";
 constexpr bool kJackOutputRow = board::kOutputPortLine >= 0 || board::kOutputPortCoax >= 0;
 constexpr bool jack_output_listed(JackOutput o)
 {

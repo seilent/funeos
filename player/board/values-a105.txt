@@ -238,7 +238,7 @@ trait kStartPace 0
 trait kStartPostpone 0
 trait kStartCostPct 8
 trait kHistFrames 32768
-trait kFilters {"fast","fast phase","slow","slow phase"}
+trait kFilters {"default","fast","fast phase","slow","slow phase","nos"}
 trait kBacklightMax 255
 trait kBacklightTop 255
 trait kLed ""
@@ -432,7 +432,7 @@ trait kWebNoNet 0
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
-trait kFilterRow 0
+trait kFilterRow 1
 trait kFilterStage 1
 trait kFilterCost 0.0005
 trait kChargeLimit 1

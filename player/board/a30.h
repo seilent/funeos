@@ -251,7 +251,7 @@ constexpr bool kStartPace = true;
 constexpr bool kStartPostpone = false;
 constexpr int kStartCostPct = 8;
 constexpr uint32_t kHistFrames = 32768;
-constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase", "nos"};
+constexpr const char* kFilters[] = {"default", "fast", "fast phase", "slow", "slow phase", "nos"};
 
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;

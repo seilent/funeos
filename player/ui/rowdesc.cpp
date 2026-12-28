@@ -118,7 +118,7 @@ RowDesc desc(K k, BtRole role)
             v.push_back(std::to_string(i));
             w.push_back(row_upper(board::kFilters[i]));
         }
-        return words("digitalFilter", kind::choice, true, v, w);
+        return words(kFilterKey, kind::choice, true, v, w);
     }
     case K::BtCodec: {
         std::vector<std::string> v, w;

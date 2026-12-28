@@ -330,7 +330,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
             (k == "whenIdle" && board::kIdleSleep && !idle_marked) ||
             data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
-            (k == "swapTrackKeys" && board::kFourthKey))
+            (k == "swapTrackKeys" && board::kFourthKey) || (k == "digitalFilter" && board::kFilterStage))
             continue;
         if (k == "background" && kv.second == "gray" && !marked) {
             stayed = stayed || known[k] != kv.second;

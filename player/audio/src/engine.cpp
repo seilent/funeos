@@ -931,6 +931,10 @@ double filter_load(int value, const PcmFormat& f)
     return fd::board::kFilterCost * filter_taps(value) * (2 * f.rate) / 1000;
 }
 
+static_assert(!fd::board::kFilterStage ||
+                  sizeof fd::board::kFilters / sizeof *fd::board::kFilters == size_t(kFilterRows) + 1,
+              "a filter stage board lists default and every row");
+
 void Engine::set_filter(int value)
 {
     if constexpr (fd::board::kFilterStage) {

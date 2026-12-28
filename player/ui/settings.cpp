@@ -127,7 +127,8 @@ const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kNormalizationNames[] = {"off", "normal", "quiet"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
-static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
+static_assert(board::kFilterStage || sizeof board::kFilters / sizeof *board::kFilters ==
+                                          (size_t)(tok::settings_filterCount >> kFxBits),
               "the board filter list and settings.filterCount differ");
 
 std::string off_or(int v, const char* unit) { return v <= 0 ? "off" : std::to_string(v) + " " + unit; }
@@ -1385,7 +1386,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = info_.headset ? 2 : 1;
         break;
     case Key::Filter:
-        n = (int)(tok::settings_filterCount >> kFxBits);
+        n = (int)(sizeof board::kFilters / sizeof *board::kFilters);
         if (!info_.nos && board::kNosFilter == n - 1)
             n--;
         break;

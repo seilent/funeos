@@ -112,6 +112,7 @@ const std::vector<DataKey>& data_keys()
         {"btRadio", D, false, true},
         {"btReceiver", D},
         {"digitalFilter", D, true},
+        {"filterStage", D, true},
         {"outputGain", D, true, false, true},
         {"led", D, true},
         {"ledIdle", D, true},

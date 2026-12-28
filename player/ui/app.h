@@ -4403,6 +4403,8 @@ private:
     void run_event(const Event& e, int64_t now);
     void hold_locked(int64_t now);
     void hold_told(int64_t now, bool air = false);
+    bool radio_held(PKey k, int64_t now);
+    bool air_ends(PKey k) const { return style_on() && ov_.has(k) && air_only(k); }
     bool air_only(PKey k) const { return (k == PKey::WifiRadio || k == PKey::BtRadio) && !(sw_acts_ & kHoldAirplane); }
     void hold_word_tick(int64_t now);
     bool hold_refused(PKey k, int64_t now);

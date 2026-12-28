@@ -1396,6 +1396,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"time zone set to *", "", "Time zone set to {a}"},
     {"* installed", "", "{a} installed"},
     {"airplane mode", "on", "Airplane mode is on"},
+    {"airplane mode", "off", "Airplane mode is off"},
 };
 
 bool notice_match(std::string_view p, std::string_view s, std::string& got)
@@ -27259,9 +27260,13 @@ void App::style_pull_act(int64_t now)
             return;
         style_.pull_key(now);
         switch (p.row[row]) {
-        case style::PullRow::Bluetooth:
+        case style::PullRow::Bluetooth: {
+            bool air = air_ends(PKey::BtRadio);
             bt_radio_tap([this, now](RadioTap) { style_.pull_close(now); }, now);
+            if (air)
+                style_.pull_close(now);
             return;
+        }
         case style::PullRow::Shuffle:
             style_shuffle(now);
             return;
@@ -27634,14 +27639,15 @@ void App::style_pull_hold(int64_t now)
 
 App::RadioTap App::bt_radio_tap(const std::function<void(RadioTap)>& close, int64_t now)
 {
-    if (!bt_send_) {
+    bool air = air_ends(PKey::BtRadio);
+    if (!air && !bt_send_) {
         close(RadioTap::Absent);
         toast_.show(now, "bluetooth", "unavailable");
         return RadioTap::Absent;
     }
-    if (hold_refused(PKey::BtRadio, now))
+    if (radio_held(PKey::BtRadio, now))
         return RadioTap::Refused;
-    set_bt_radio(!prefs().bt_radio, now);
+    set_bt_radio(air || !prefs().bt_radio, now);
     return RadioTap::Toggled;
 }
 
@@ -38033,6 +38039,8 @@ void App::guard_go(PageId mode, GuardGo go, int64_t now)
         go_np(now);
         break;
     case GuardGo::Bluetooth:
+        if (radio_held(PKey::BtRadio, now))
+            break;
         set_bt_radio(true, now);
         open_bt_page(now);
         break;
@@ -38051,6 +38059,8 @@ void App::guard_go(PageId mode, GuardGo go, int64_t now)
         open_search_page(now);
         break;
     case GuardGo::Wifi:
+        if (radio_held(PKey::WifiRadio, now))
+            break;
         set_wifi_radio(true, now);
         open_wifi_page(now);
         break;
@@ -38257,9 +38267,19 @@ bool App::hold_refused(PKey k, int64_t now)
             hold_air_ = air;
             return true;
         }
-    pull_close(now);
+    if (over_ == Over::PullDown)
+        pull_close(now);
     hold_told(now, air);
     return true;
+}
+
+bool App::radio_held(PKey k, int64_t now)
+{
+    if (!air_ends(k))
+        return hold_refused(k, now);
+    set_airplane(false, now);
+    toast_.show(now, kAirLine, "off");
+    return false;
 }
 
 bool App::hold_toast_up(int64_t now) const { return toast_up(now) && hold_words(toast_); }
@@ -68994,7 +69014,7 @@ void App::rx_switch(bool on, int64_t now)
         toast_.show(now, "bluetooth", "unavailable");
         return;
     }
-    if (on && ov_.has(PKey::BtRadio) && !prefs().bt_radio)
+    if (on && radio_held(PKey::BtRadio, now))
         return;
     const BtDevice* d = bt_.role == BtRole::Receiver ? bt_audio_peer(bt_) : nullptr;
     rx_keep(on, now);

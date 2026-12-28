@@ -546,6 +546,7 @@ public:
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
     void tick_now() { next_tick_ = -1; }
     bool focus_stale(int64_t now) const { return focus_at(now) != focus_drawn_; }
+    bool ring_owed(int64_t now) const { return !by_ops() && focus_stale(now); }
     void hold_lines(bool on, int64_t now);
     void render_ticks(Canvas& c, int64_t now, int oy);
     void render_status(Canvas& c, int64_t now);

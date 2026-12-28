@@ -5389,6 +5389,8 @@ bool NowPlaying::stale(int64_t now)
         knob_on_ = on;
         mark(kSiteStaleIdle);
     }
+    if (ring_owed(now))
+        mark(kSiteStaleIdle);
     if (status_stale(now) || backdrop_stale(now))
         mark(kSiteStaleStatus);
     if (!dirty_ && line_moved())
@@ -5844,7 +5846,7 @@ bool NowPlaying::page_runs(int64_t now, bool backdrop) const
     return line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || rings_stale() ||
            (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
            edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved() ||
-           lyr_in_ == LyrIn::Fade;
+           lyr_in_ == LyrIn::Fade || ring_owed(now);
 }
 
 bool NowPlaying::pressing(int64_t now) const

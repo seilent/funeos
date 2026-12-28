@@ -30973,6 +30973,13 @@ void App::read_tick(int64_t now)
         bool moving = move_.live() || pan_moving_ || pan_drag_;
         if constexpr (board::kStyleUi)
             moving = moving || (style_on() && !style_.settled(now));
+        bool room = read_.wants_room();
+        read_gave_ = read_gave_ && room;
+        if (room && !read_gave_ && !moving && (!backend_.gpu_on() || style_on() || covers_rest())) {
+            read_gave_ = true;
+            if (size_t freed = covers_free([&] { return tiles_.give_back(); }))
+                log_event("funeos: book waits for memory, %zu kB of covers given back\n", freed >> 10);
+        }
         if (!read_later_.path.empty() && !backend_.book_waits()) {
             ReadLater l = std::exchange(read_later_, {});
             std::string name = read_name_;
@@ -42239,6 +42246,8 @@ int64_t App::wake_step() const
             take(now_ + read_.pic_left());
         if (read_.live() && backend_.book_shorts())
             take(now_ + 16);
+        if (read_.wants_room() && !read_gave_)
+            take(now_ + 16);
         bool item = read_.want() >= 0 && read_.loading() && !read_dots(now_);
         if (read_wake_ || (on && (read_.slicing() || (read_.want() >= 0 && !item))))
             take(now_ + 16);
@@ -43467,6 +43476,8 @@ void App::ahead_tick(int64_t now)
             why = "bt";
         else if (usb_dac_on())
             why = "usb dac page";
+        else if (board::kReader && read_.wants_room())
+            why = "book";
     }
     bool susp = why != nullptr;
     if (susp != ahead_susp_) {
@@ -54345,10 +54356,15 @@ void App::move_map_ahead(int64_t at)
         log_info("funeos: move %u map ahead, %d rows\n", m.seq, kMapRows - left);
 }
 
+bool App::covers_rest()
+{
+    return page_settled() && over_ == Over::None && !move_.live() && !finger_ &&
+           (saver_.visible(now_) || !animating(false)) && (phase_ != Phase::Np || np_.shown_track() == ahead_pin_);
+}
+
 void App::covers_shown()
 {
-    if (!backend_.gpu_on() || !page_settled() || style_on() || over_ != Over::None || move_.live() || finger_ ||
-        (!saver_.visible(now_) && animating(false)) || (phase_ == Phase::Np && np_.shown_track() != ahead_pin_))
+    if (!backend_.gpu_on() || style_on() || !covers_rest())
         return;
     tiles_.showing(true);
     if (phase_ == Phase::Home) {

@@ -10,6 +10,7 @@
 #include <sys/syscall.h>
 #include <type_traits>
 #include <unistd.h>
+#include <utility>
 
 #include "../core/clock.h"
 #include "../core/gesture.h"
@@ -186,9 +187,21 @@ void BookReader::post(BookNews n)
 {
     std::lock_guard<std::mutex> l(mu_);
     news_.push_back(n);
+    signal();
+}
+
+void BookReader::signal()
+{
     uint64_t one = 1;
     ssize_t w = ::write(efd_, &one, sizeof one);
     (void)w;
+}
+
+void BookReader::room_note()
+{
+    bool on = wants_room();
+    if (on != std::exchange(roomless_, on) && on)
+        signal();
 }
 
 void* BookReader::entry(void* self)
@@ -221,6 +234,7 @@ void BookReader::loop()
             serve(w, now);
         if (quit && (!gen_ || now - quit_at >= kReadQuitMs))
             return;
+        room_note();
         wait(now);
     }
 }
@@ -524,6 +538,7 @@ void BookReader::finish(int64_t now)
     if (!ending_) {
         ending_ = true;
         owner_.end();
+        roomless_ = false;
     }
     ReadResult r;
     while (owner_.poll(now, r)) {

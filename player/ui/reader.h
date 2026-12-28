@@ -46,6 +46,7 @@ public:
     bool run();
     void stop();
     int event_fd() const { return efd_; }
+    bool wants_room() const { return base_.room.open_waits(); }
     uint32_t open(const std::string& path, uint64_t size, int64_t mtime);
     void close(uint32_t gen);
     void load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift);
@@ -80,6 +81,8 @@ private:
     void loop();
     void poke();
     void post(BookNews n);
+    void signal();
+    void room_note();
     void begin(const Want& w, int64_t now);
     void launch(int64_t now);
     void serve(const Want& w, int64_t now);
@@ -110,7 +113,8 @@ private:
     uint32_t gen_ = 0, served_ = 0, seq_ = 0, spawn_ = 0, asked_spine_ = kReadNone, asked_keep_ = 0, shifted_ = 0;
     uint32_t img_seq_ = 0, asked_img_ = kReadNone, img_part_ = 0;
     std::vector<uint8_t> img_all_;
-    bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false;
+    bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false,
+         roomless_ = false;
 
     std::mutex mu_;
     Want want_;
@@ -155,6 +159,7 @@ public:
     bool bare(int slot) const { return laid(slot) && slot_[slot].bare; }
     void set_edge_hit(bool hit) { edge_hit_ = hit; }
     bool can_open() const { return src_ && src_->run(); }
+    bool wants_room() const { return src_ && src_->wants_room(); }
     void open(const std::string& path, uint64_t size, int64_t mtime);
     void close();
     void set_box(Rect box, Rect text);

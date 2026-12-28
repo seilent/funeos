@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -30,13 +31,14 @@ public:
     void shelf_gone();
     bool open_wait();
     void open_done();
-    bool open_waits() const;
+    bool open_waits() const { return open_waits_; }
 
 private:
     mutable std::mutex mu_;
     std::function<bool(long&, long&)> mem_;
     long gate_ = 0, held_ = 0;
-    bool shelf_live_ = false, open_waits_ = false, held_said_[2] = {};
+    bool shelf_live_ = false, held_said_[2] = {};
+    std::atomic<bool> open_waits_{false};
 };
 
 struct ReadBase {

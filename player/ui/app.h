@@ -759,6 +759,7 @@ public:
     long gate_room() const;
     void memory_low(long avail_kb);
     void covers_fit(long avail_kb, long line_kb);
+    bool covers_rest();
     void covers_shown();
     template <class F> size_t covers_free(F&& f)
     {
@@ -9165,7 +9166,7 @@ private:
     uint64_t read_shelf_ = 0, read_contents_ = 0;
     uint32_t read_pages_rev_ = 0;
     bool read_unit_ = false, read_met_ = false, read_fresh_ = false, read_leave_ = false,
-         read_giving_ = false;
+         read_giving_ = false, read_gave_ = false;
     bool contents_gone_ = false, read_toc_ = false;
     std::shared_ptr<const BookGrid> style_grid_;
     std::shared_ptr<const Snapshot> style_grid_lib_;

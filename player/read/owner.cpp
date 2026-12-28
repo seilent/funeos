@@ -318,12 +318,6 @@ void ReadRoom::open_done()
     open_waits_ = false;
 }
 
-bool ReadRoom::open_waits() const
-{
-    std::lock_guard<std::mutex> l(mu_);
-    return open_waits_;
-}
-
 bool ReadSpace::open()
 {
     if (!held_)
@@ -499,10 +493,12 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
         if (role_ == ReadRole::Shelf)
             return ReadClass::Run;
         bool ending = base_.room.open_wait();
-        if ((respawn || ending) && room_by_ < 0)
-            room_by_ = now + (respawn ? wall_ms(kItemBudgetNs) : kReadYieldMs);
-        if ((respawn || ending) && now < room_by_)
-            room_at_ = std::min(now + (ending ? kReadYieldStepMs : kReadRoomMs), room_by_);
+        int64_t most = respawn ? wall_ms(kItemBudgetNs) : kReadYieldMs;
+        if (room_by_ < 0)
+            room_by_ = now + most;
+        bool soon = ending || room_by_ - now > most - kReadYieldMs;
+        if (now < room_by_)
+            room_at_ = std::min(now + (soon ? kReadYieldStepMs : kReadRoomMs), room_by_);
         else
             room_over();
         return ReadClass::Run;

@@ -41,6 +41,7 @@ struct BtOptions {
     uid_t con_uid = 0;
     uint32_t con_seq = 0;
     std::function<bool()> reserve_pipe;
+    std::function<void(const BtModel&)> news;
 };
 
 ConCfg make_con_cfg(const BtOptions& o);

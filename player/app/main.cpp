@@ -3586,6 +3586,18 @@ Lyrics shot_lyric(const std::string& how)
               "[00:04.00]น้ำค้างแข็งบนทุ่งหญ้าทุกคลื่นร้องเพลงอีกครั้งรอจนถึงยามเย็น\n"
               "[00:09.00]เราภูมิใจและชายฝั่งก็ใจดี\n"
               "[00:12.00]Every wave ทุกคลื่น sings once more ร้องเพลงอีกครั้ง\n";
+    else if (how == "hi")
+        lrc = "[00:00.00]निर्मल क्षितिज\n"
+              "[00:02.00]दूर की धुन फिर सुनाई दी\n"
+              "[00:04.00]रात की ठंडी हवा में हम धीरे धीरे पुल के उस पार चलते रहे जब तक दीये बुझ नहीं गए\n"
+              "[00:09.00]वर्षा की बूँदें पत्थर पर\n"
+              "[00:12.00]Every wave हर लहर sings once more फिर गाती है\n";
+    else if (how == "lo")
+        lrc = "[00:00.00]ຄູ່ດາວ\n"
+              "[00:02.00]ຝັ່ງນ້ຳໃນຍາມແລງ\n"
+              "[00:04.00]ພວກເຮົາຍ່າງຊ້າໆຂ້າມຂົວໄປຮອດຝັ່ງນ້ຳຈົນກວ່າໂຄມໄຟຈະມອດລົງ\n"
+              "[00:09.00]ລົມເຢັນພັດຜ່ານທົ່ງຫຍ້າ\n"
+              "[00:12.00]Every wave ທຸກຄື້ນ sings once more ຮ້ອງອີກຄັ້ງ\n";
     else if (how == "marks")
         lrc = "[00:00.00]น้ำค้างแข็งบนทุ่งหญ้า\n"
               "[00:02.00]น้ำค้างแข็งบนทุ่งหญ้าทุกคลื่นร้องเพลงอีกครั้งรอจนถึงยามเย็น\n"
@@ -3732,6 +3744,13 @@ std::vector<std::pair<int, std::string>> scene_case(const std::string& how)
                            "\xD9\x84\xD8\xB7\xD9\x8A\xD9\x81\xD8\xA7"};
         for (int i = 0; i < 8; i++)
             add(x[i % 4], 3000);
+    } else if (how == "lyhi" || how == "lylo") {
+        const char* hi[] = {"दूर की धुन फिर सुनाई दी", "वर्षा की बूँदें पत्थर पर",
+                            "रात की ठंडी हवा में हम धीरे धीरे पुल के उस पार चलते रहे", "निर्मल क्षितिज"};
+        const char* lo[] = {"ຝັ່ງນ້ຳໃນຍາມແລງ", "ລົມເຢັນພັດຜ່ານທົ່ງຫຍ້າ",
+                            "ພວກເຮົາຍ່າງຊ້າໆຂ້າມຂົວໄປຮອດຝັ່ງນ້ຳຈົນກວ່າໂຄມໄຟຈະມອດລົງ", "ຄູ່ດາວ"};
+        for (int i = 0; i < 8; i++)
+            add((how == "lyhi" ? hi : lo)[i % 4], 3000);
     }
     return v;
 }
@@ -11191,6 +11210,8 @@ std::string fonts_dir();
                                 {"acc", "Åter över ébène", "Élodie Åberg", "Östra ängar"},
                                 {"accmark", "åöä üåö äüå öäü", "Élodie Åberg", "Östra ängar"},
                                 {"th", "น้ำค้างแข็งบนทุ่งหญ้า", "ชายฝั่ง", "เราภูมิใจ"},
+                                {"hi", "निर्मल क्षितिज", "पुल के दीये", "दूर की धुन"},
+                                {"lo", "ຝັ່ງນ້ຳໃນຍາມແລງ", "ໂຄມໄຟຂົວໄມ້", "ຄູ່ດາວ"},
                                 {"vi", "Tết đổ", "Nến đổ", "Ghế đổ"},
                                 {"kana", "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099",
                                  "\u307B\u309A\u3063\u3075\u309A\u3059",
@@ -12225,15 +12246,16 @@ std::string fonts_dir();
                     {"thlow", "ดูดาว"},  {"thtwo", "ผู้หญิง"},
                     {"thdot", "พ.ศ.2566"}, {"dots", "mr.sora vol.2, re"},
                     {"uk", "моїй ґаві є"}, {"sr", "ђачка љуљашка"}, {"kk", "қысқы әңгіме"},
-                    {"el", "ήσυχος ύπνος"}};
+                    {"el", "ήσυχος ύπνος"},
+                    {"hi", "निर्मल क्षितिज"}, {"hilow", "दूर की धुन"}, {"lo", "ຄູ່ດາວ"}};
                 std::string lang = f.size() > 3 ? f[3] : "";
                 const char* word = nullptr;
                 for (const auto& h : kHeads)
                     if (lang == h.first)
                         word = h.second;
                 if (!word) {
-                    fprintf(stderr, "funeos: shot plview: head takes ja, ar, th, thlow, thtwo, thdot, dots, uk, sr, kk, el "
-                                    "or en\n");
+                    fprintf(stderr, "funeos: shot plview: head takes ja, ar, th, thlow, thtwo, thdot, dots, uk, sr, kk, "
+                                    "el, hi, hilow, lo or en\n");
                     broken = true;
                 } else {
                     acts.push_back({at, [&app, &broken, word](int t) {
@@ -20180,7 +20202,7 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|battery[:CASE[:end]]|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled|dragnotes]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|thlow|thtwo|thdot|dots|uk|sr|kk|el|en[:back]|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|thlow|thtwo|thdot|dots|uk|sr|kk|el|hi|hilow|lo|en[:back]|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th|hi|lo][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lyhi, lylo, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|tailgone|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
@@ -22303,6 +22325,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     ident.log().log_ready = [&art] { art.wake_finds(); };
     if constexpr (board::kRescue || board::kSleep)
         library.on_scanned = [&mk] { mk.scanned(); };
+    library.on_names = [&fonts](std::string_view s) { fonts.text_ahead(s); };
     library.boot_hold(true);
     if (sys_on && *board::kUserArea && scan_now) {
         ScanOptions ao{board::kUserArea, dirs.data + "/" + kAreaDir, dirs.run, false, ~0ull};
@@ -22613,6 +22636,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.safe = safe;
         bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
+        bo.news = [&fonts](const BtModel& m) {
+            std::string s = m.last_phone_name;
+            for (const BtDevice& d : m.devices)
+                s += d.alias;
+            for (const BtPlayer& p : m.players)
+                s += p.name + p.title + p.artist + p.album;
+            fonts.text_ahead(s, true);
+        };
         const Prefs& pp = boot_prefs;
         bool rx_kept = board::kStyleUi && pp.ui_style != style::UiStyle::Base && pp.bt_receiver;
         bo.settings.role = rx_kept ? BtRole::Receiver : pp.bt_role;
@@ -22666,6 +22697,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     WifiOptions wo;
     wo.txt = dirs.root + "/wifi.txt";
     wo.blocked = !boot_prefs.wifi_radio;
+    wo.news = [&fonts](const WifiModel& m) {
+        std::string s = m.ssid;
+        for (const WifiNet& n : m.nets)
+            s += n.ssid;
+        for (const WpaNet& n : m.saved)
+            s += n.ssid;
+        fonts.text_ahead(s, true);
+    };
     char* real_dev = realpath(dev_dir.c_str(), nullptr);
     if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0) {
         wo.tool = FD_DEV_ENV("FUNEOS_WIFI_TOOL", wo.tool.c_str());
@@ -22740,7 +22779,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (net_clock.told(utc_s))
                 log_event("funeos: svc: %s time agrees\n", id.c_str());
         };
-        svo.on_tracks = [&player](const std::string&, const std::vector<TrackView>& views) {
+        svo.on_tracks = [&player, &svc_app](const std::string&, const std::vector<TrackView>& views) {
+            if (svc_app)
+                svc_app->names_ahead(views);
             player.remote().add_batch(RemoteKind::Service, views);
             player.remote_changed();
         };

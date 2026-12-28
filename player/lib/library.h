@@ -210,6 +210,7 @@ public:
     std::function<void()> on_scanned;
     ShelfParser* shelf_parser = nullptr;
     std::function<bool(bool area)> shelf_keeps;
+    std::function<void(std::string_view)> on_names;
     std::function<void(uint64_t, std::shared_ptr<const Snapshot>, TagMoves)> tag_moved;
 
 private:

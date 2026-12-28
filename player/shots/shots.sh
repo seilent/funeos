@@ -108,6 +108,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     plview:100:head:thtwo:back plview:200:head:thtwo:back
     plview:500:head:thdot plview:500:head:dots
     plview:500:head:uk plview:500:head:sr plview:500:head:kk plview:500:head:el
+    plview:500:head:hi plview:500:head:hilow plview:500:head:lo
     plview:60:@ผู้หญิง plview:130:@ผู้หญิง plview:200:@ผู้หญิง plview:270:@ผู้หญิง plview:340:@ผู้หญิง plview:410:@ผู้หญิง plview:480:@ผู้หญิง
     plview:60:@ผู้หญิง:back plview:130:@ผู้หญิง:back plview:200:@ผู้หญิง:back plview:270:@ผู้หญิง:back
     plview:60:@mr.sora_vol.2,_re plview:130:@mr.sora_vol.2,_re plview:200:@mr.sora_vol.2,_re plview:270:@mr.sora_vol.2,_re plview:340:@mr.sora_vol.2,_re plview:410:@mr.sora_vol.2,_re plview:480:@mr.sora_vol.2,_re
@@ -647,6 +648,7 @@ rtl_list=(lymode:1000:he lymode:1000:hepoint lymode:1000:ar lymode:1000:armix ly
     lyslide:25:arride lyoff:1000:sheet:ar)
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${rtl_list[@]}")
 shot_list+=(lymode:1000:th vol:300:lines:th history:500:th saver:4000:th)
+shot_list+=(lymode:1000:hi lymode:1000:lo saver:4000:hi saver:4000:lo)
 [[ $board == a105 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(jackout:1200 jackout:3000)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
@@ -791,7 +793,8 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed
     group-np-enhe=npalbum:1000:title:@Evening_Trains_שירים_שהקלטנו_בלילות_החורף_הארוכים
     group-np-ar=npalbum:1000:title:@أغنيات_سجلناها_في_ليالي_الشتاء_الطويلة_قرب_البحر_الشمالي_القديم
     group-album-greekmix=album:2500:@Ώρες_Φωτός group-album-lettermix=album:2500:@Її_Ґанок
-    group-album-lettercaps=album:2500:@ҚҰС_ҮНІ)
+    group-album-lettercaps=album:2500:@ҚҰС_ҮНІ
+    group-album-hindi=album:2500:@दूर_का_क्षितिज group-album-lao=album:2500:@ຄູ່ດາວ_ຝັ່ງນ້ຳ)
 cue_list=(cue-albums-play=hub:albums:play)
 style_list=()
 for style_scheme in teal red; do

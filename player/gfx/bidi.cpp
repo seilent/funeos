@@ -18,6 +18,17 @@ static_assert(FRIBIDI_MAJOR_VERSION == 1 && FRIBIDI_MINOR_VERSION == 0 && FRIBID
               "kBidiStack's run count and run size are FriBidi 1.0.16's");
 static_assert(board::kRasterRange >= kBidiStack, "a bidi paragraph at the cut fits the raster range");
 
+uint32_t cp_before(std::string_view s, size_t b)
+{
+    if (b == 0)
+        return 0;
+    const char *p = s.data() + b, *e = p;
+    do
+        p--;
+    while (p > s.data() && ((unsigned char)*p & 0xC0) == 0x80);
+    return utf8_next(p, e);
+}
+
 uint32_t bidi_first_strong(std::string_view s, Dir& d)
 {
     const char* p = s.data();
@@ -74,7 +85,7 @@ bool bidi_plain(std::string_view s, Dir base)
             continue;
         }
         uint32_t cp = utf8_next(p, e);
-        if (cp >= kThaiRange.first && cp <= kThaiRange.second)
+        if (shaped_cp(cp))
             return false;
         FriBidiCharType t = fribidi_get_bidi_type(cp);
         if (FRIBIDI_IS_RTL(t) || t == FRIBIDI_TYPE_AN || bidi_ignorable(cp))

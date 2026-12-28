@@ -805,6 +805,64 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
     pending_folders_ = std::move(folders);
 }
 
+void App::set_playlists(std::shared_ptr<const PlaylistSet> p)
+{
+    std::string s;
+    for (size_t i = 0; p && i < p->lists.size(); i++)
+        s += p->lists[i].name;
+    fonts_.text_ahead(s);
+    pending_lists_ = std::move(p);
+}
+
+void App::set_shelf(std::shared_ptr<const ShelfList> l)
+{
+    std::string s;
+    for (size_t i = 0; l && i < l->books.size(); i++)
+        s += l->books[i].title + l->books[i].creator;
+    fonts_.text_ahead(s);
+    pending_shelf_ = std::move(l);
+}
+
+void App::names_ahead(const std::vector<TrackView>& views)
+{
+    std::string s;
+    for (const TrackView& v : views)
+        s += v.title + v.artist + v.album;
+    fonts_.text_ahead(s);
+}
+
+bool App::text_late(const FileRead& fr)
+{
+    bool late = false;
+    for (const LrcLine& l : fr.lines)
+        late |= fonts_.text_ahead(l.text);
+    for (const std::string& l : fr.plain)
+        late |= fonts_.text_ahead(l);
+    return late;
+}
+
+bool App::text_late(const SvcPageReply& r)
+{
+    std::string s;
+    for (const SvcRow& w : r.rows)
+        s += w.title + w.subtitle + w.artist;
+    return fonts_.text_ahead(s);
+}
+
+void App::late_text(int64_t now)
+{
+    while (!late_lyrics_.empty() && !text_late(late_lyrics_.front())) {
+        FileRead fr = std::move(late_lyrics_.front());
+        late_lyrics_.pop_front();
+        file_read(fr);
+    }
+    while (!late_pages_.empty() && !text_late(late_pages_.front())) {
+        SvcPageReply r = std::move(late_pages_.front());
+        late_pages_.pop_front();
+        svc_page_take(r, now);
+    }
+}
+
 void App::area_news(const AreaNews& n)
 {
     if (marks_ && n.area)
@@ -7018,7 +7076,14 @@ void App::svc_model(const std::vector<SvcView>& v, int64_t now)
 
 void App::svc_page_reply(const SvcPageReply& r, int64_t now)
 {
-    now = step_time(now);
+    if (!late_pages_.empty() || text_late(r))
+        late_pages_.push_back(r);
+    else
+        svc_page_take(r, step_time(now));
+}
+
+void App::svc_page_take(const SvcPageReply& r, int64_t now)
+{
     if (svc_fetch_reply(r, now))
         return;
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
@@ -12699,6 +12764,11 @@ bool App::file_read(FileRead& fr)
     uint64_t id = lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
     if (lyrics_.path.empty() || fr.path != lyrics_.path || (fr.track && fr.track != id))
         return false;
+    late_lyrics_.clear();
+    if (text_late(fr)) {
+        late_lyrics_.push_back(std::move(fr));
+        return true;
+    }
     if (remote_track(lyrics_.track) && fr.lines.empty() && !fr.sink && svc_send_) {
         TrackView v = player_->info(lyrics_.track);
         uint64_t key = 0;
@@ -31363,6 +31433,7 @@ void App::contents_tick(int64_t now, bool moving)
             page_full_ = page_full_ || read_band_.t0 >= 0;
             read_band_ = BusyBand{};
             read_shelf_ = read_key_;
+            fonts_.text_ahead(t->pool);
             style_toc_ = t;
             album_.set_toc(std::move(t), now);
         }
@@ -40683,6 +40754,7 @@ void App::tick_at(int64_t now, bool frame_only)
 {
     System sys(*this);
     now_ = now;
+    late_text(now);
     sv_lean_ = frame_only && saver_lean(now);
     if (sv_lean_) {
         tick_begin();
@@ -78083,7 +78155,9 @@ uint8_t App::link_phone_rows(const std::string& address, const std::vector<Phone
         return proto::err::busy;
     if (!phone_tracks_->fits(address, items, player_->queue_card(), replace))
         return proto::err::noSpace;
-    rows = player_->remote().add_batch(RemoteKind::Phone, phone_tracks_->views(address, items));
+    std::vector<TrackView> views = phone_tracks_->views(address, items);
+    names_ahead(views);
+    rows = player_->remote().add_batch(RemoteKind::Phone, views);
     player_->remote_changed();
     bool lost = rows.size() != items.size() || std::find(rows.begin(), rows.end(), kNone) != rows.end();
     return rows.empty() || lost ? (uint8_t)proto::err::badValue : (uint8_t)0;

@@ -24,6 +24,7 @@ public:
     uint64_t stamp() const { return stamp_; }
     uint32_t count() const { return (uint32_t)dirs_.size(); }
     const FolderDir& dir(uint32_t d) const { return dirs_[d]; }
+    std::string_view names() const { return {names_.data(), names_.size()}; }
     const char* name(uint32_t d) const { return names_.data() + dirs_[d].name; }
     uint32_t own_track(uint32_t d, uint32_t k) const
     {

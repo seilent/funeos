@@ -46,6 +46,7 @@ constexpr size_t kLayoutLive = std::max(kGridLive, kSaverLive);
 static_assert(kLayoutEntries >= 2 * kLayoutLive, "the index holds this board's live layouts twice");
 static_assert(board::kRasterRange >= kLayoutStack, "a layout build at the cut fits the raster range");
 static_assert(kLayoutHeads < 32768, "slot links are int16_t");
+static_assert(kArabicScript == (uint32_t)HB_SCRIPT_ARABIC, "the Arabic tag is HarfBuzz's");
 static_assert(kLayoutPool - page_round(kLayoutHeads * kHeadSlot) >= kLayoutBytes + (kLayoutHolds + 1) * kLayoutCut &&
                   kLayoutPool - page_round(kLayoutHeads * kHeadSlot) >= (2 * kLayoutHolds + 1) * kLayoutCut,
               "the pool's region holds a full index, the holder and a build, and a cut build after a full drop");
@@ -705,6 +706,8 @@ std::vector<RangedFace> ranged_faces(const std::string& dir)
          (uint32_t)HB_SCRIPT_THAI,
          false,
          (uint16_t)(kAllWeights & ~weight_bit(Weight::Light))},
+        {dir + "/NotoSansDevanagari-Regular.ttf", {kDevaRange}, (uint32_t)HB_SCRIPT_DEVANAGARI, true},
+        {dir + "/NotoSansLao-Regular.ttf", {kLaoRange}, (uint32_t)HB_SCRIPT_LAO, false},
     };
 }
 
@@ -1035,6 +1038,15 @@ void Fonts::visual_order(const TextLayout& l, size_t b, size_t e)
     }
 }
 
+int Fonts::line_adv(Face& f, int px, int gid, int adv)
+{
+    int bx[4], u = upem_at(f, px);
+    if (!headline(f) || adv <= 0 || !table_box(f, gid, bx) || bx[2] <= adv ||
+        rpx64(adv, px, u) <= scale64(bx[2], px, u))
+        return adv;
+    return (scale64(bx[2], px, u) >> 6) * u / px;
+}
+
 int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
                  std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts)
 {
@@ -1076,7 +1088,7 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
                 if (!f.ranged && !(g.level & 1) && order[k] == order[k - 1] + 1)
                     kern = caps_kern(c, g.face, (int)g.gid);
             }
-            int x = caps_at(st, c, g.face, (int)g.gid, g.adv, kern, step);
+            int x = caps_at(st, c, g.face, (int)g.gid, line_adv(f, c.lay, (int)g.gid, g.adv), kern, step);
             if (starts)
                 (*starts)[k] = {x, 0};
             at[k] = {x, g.adv ? caps_x64(st, c, (c.adv + 32) >> 6) - x : 0};
@@ -1092,7 +1104,7 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
             x = at[k - 1].first + at[k - 1].second - adv;
         } else if (f.ranged) {
             pen = round64(pen);
-            adv = rpx64(g.adv, st.px, u);
+            adv = rpx64(line_adv(f, st.px, (int)g.gid, g.adv), st.px, u);
             x = pen + round64(track);
         } else if (u != f.upem_raw) {
             pen = round64(pen + track) - track;

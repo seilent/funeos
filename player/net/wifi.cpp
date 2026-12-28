@@ -1168,9 +1168,11 @@ void Wifi::publish()
         if (o_.link)
             o_.link(link_ip_, link_gen_);
     }
-    std::lock_guard<std::mutex> l(mu_);
     if (same(m_, shown_) && !first_)
         return;
+    if (o_.news)
+        o_.news(m_);
+    std::lock_guard<std::mutex> l(mu_);
     first_ = false;
     shown_ = m_;
     fresh_ = true;

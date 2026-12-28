@@ -22,12 +22,21 @@ bool same_face(const TextStyle& a, const TextStyle& b)
            a.serif == b.serif && a.tabular == b.tabular && a.lay_px == b.lay_px && a.lay_track64 == b.lay_track64;
 }
 
-bool thai_follow(uint32_t c) { return c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x0E45; }
-
 bool thai_sonorant(uint32_t c)
 {
+    c = thai_of(c);
     return c == 0x0E07 || c == 0x0E0D || c == 0x0E19 || c == 0x0E21 || c == 0x0E22 || c == 0x0E23 || c == 0x0E25 ||
            c == 0x0E27;
+}
+
+bool thai_ua(std::string_view s, size_t p, uint32_t c)
+{
+    if (thai_of(c) != 0x0E27)
+        return false;
+    uint32_t b = cp_before(s, p);
+    if (thai_of(b) >= 0x0E48 && thai_of(b) <= 0x0E4B)
+        b = cp_before(s, p - 3);
+    return thai_of(b) == 0x0E31 || b == 0x0EBB;
 }
 
 size_t plain_next(std::string_view s, size_t p, size_t end)
@@ -35,9 +44,9 @@ size_t plain_next(std::string_view s, size_t p, size_t end)
     const char* q = s.data() + p;
     const char* e = s.data() + end;
     uint32_t c0 = utf8_next(q, e);
-    if (c0 >= 0x0E40 && c0 <= 0x0E44 && q < e)
+    if (thai_lead(c0) && q < e)
         c0 = utf8_next(q, e);
-    if (c0 == 0x0E2B && q < e) {
+    if (thai_of(c0) == 0x0E2B && q < e) {
         const char* r = q;
         if (thai_sonorant(utf8_next(r, e)))
             q = r;
@@ -45,8 +54,9 @@ size_t plain_next(std::string_view s, size_t p, size_t end)
     while (q < e && (unsigned char)*q >= 0x80) {
         const char* r = q;
         uint32_t c = utf8_next(r, e);
-        if (!bidi_mark(c) && !thai_follow(c))
+        if (!bidi_mark(c) && !thai_tail(c) && !deva_tied(c0, c) && !thai_ua(s, (size_t)(q - s.data()), c))
             break;
+        c0 = c;
         q = r;
     }
     return (size_t)(q - s.data());
@@ -428,13 +438,14 @@ size_t cluster_next(const TextLayout& l, size_t p, size_t end)
         return b < l.text.size() ? utf8_next(c, te) : 0u;
     };
     uint32_t cp = at(p);
-    if (cp >= 0x0E40 && cp <= 0x0E44 && q < end) {
+    if (thai_lead(cp) && q < end) {
         cp = at(q);
         q = next(q);
     }
-    if (cp == 0x0E2B && q < end && thai_sonorant(at(q)))
+    if (thai_of(cp) == 0x0E2B && q < end && thai_sonorant(at(q)))
         q = next(q);
-    while (q < end && thai_follow(at(q)))
+    while (q < end &&
+           (thai_tail(at(q)) || deva_tied(cp_before(l.text, q), at(q)) || thai_ua(l.text, q, at(q))))
         q = next(q);
     return q;
 }

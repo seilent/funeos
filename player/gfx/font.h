@@ -102,6 +102,8 @@ struct WarmText {
     bool spare = false;
 };
 
+constexpr uint32_t kArabicScript = 0x41726162;
+
 struct RangedFace {
     std::string path;
     std::vector<std::pair<uint32_t, uint32_t>> ranges;
@@ -272,6 +274,7 @@ public:
     bool cached(const TextStyle& st, const char* utf8, int bucket = 0);
     void unhold(Need to = Need::Predicted);
     void preload();
+    bool text_ahead(std::string_view s, bool here = false);
     bool edge_idle();
     bool serif_ready();
     bool faces_ready() const;
@@ -508,6 +511,7 @@ private:
         std::vector<std::pair<size_t, size_t>> draw;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
+        int line[3] = {};
         bool ranged = false, joined = false, limited = false, saver = false, serif = false, style = false;
         uint16_t weights = kAllWeights;
         std::vector<int16_t> box, edge;
@@ -520,6 +524,7 @@ private:
         hb_face_t* hface = nullptr;
         hb_font_t* hfont = nullptr;
         std::atomic<int> state{0};
+        std::atomic<bool> asked{false};
     };
     struct Layout {
         std::shared_ptr<const TextLayout> l;
@@ -573,6 +578,7 @@ private:
     bool load(Face& f, bool mapped);
     bool load_face(Face& f, bool worker);
     void wait_face(Face& f);
+    int settle(Face& f);
     void lock_face(Face& f);
     int64_t copy_at(int64_t now);
     void copy_item();
@@ -617,6 +623,8 @@ private:
     static float mark_dx(const Face& f, float sc, int gid);
     int mark_at(const TextStyle& st, Caps& c, int fi, int gid, int adv, int pen);
     int owner_of(int fi) const;
+    static bool headline(const Face& f) { return f.joined && f.script != kArabicScript; }
+    int line_adv(Face& f, int px, int gid, int adv);
     hb_font_t* hb(Face& f);
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
     std::shared_ptr<const TextLayout> lay_build(const TextStyle& st, std::string_view s, Dir d, bool ready);
@@ -673,7 +681,7 @@ private:
     int prim_at_[kPrimFaces + kStyleFaces] = {0, 1, 2, 3, 4, (int)Weight::Regular, (int)Weight::Regular,
                                               (int)Weight::Bold, (int)Weight::Bold, (int)Weight::Bold};
     std::deque<Face> fall_;
-    size_t saver_at_ = 0;
+    size_t saver_at_ = 0, ranged_at_ = 0, ranged_n_ = 0;
     int serif_at_ = -1, style_at_ = -1;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;

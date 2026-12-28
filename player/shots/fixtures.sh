@@ -634,6 +634,16 @@ for t in 'Моє світло ґаздині' 'Ђачка љуљашка' 'Қы�
         -metadata track="$i" "group/lettermix/$i.flac"
 done
 i=0
+for t in 'निर्मल क्षितिज' 'दूर की धुन' 'वर्षा की बूँदें' 'द्वार पर दीया'; do
+    i=$((i + 1))
+    g "hindi/$i.flac" "TITLE=$t" 'ARTIST=पुल के दीये' 'ALBUM=दूर का क्षितिज' "TRACKNUMBER=$i"
+done
+i=0
+for t in 'ຄູ່ດາວ' 'ຝັ່ງນ້ຳໃນຍາມແລງ' 'ລົມເຢັນພັດຜ່ານທົ່ງຫຍ້າ' 'ໂຄມໄຟ'; do
+    i=$((i + 1))
+    g "lao/$i.flac" "TITLE=$t" 'ARTIST=ໂຄມໄຟຂົວໄມ້' 'ALBUM=ຄູ່ດາວ ຝັ່ງນ້ຳ' "TRACKNUMBER=$i"
+done
+i=0
 for t in 'МОЄ СВІТЛО ҐАЗДИНІ' 'ЂАЧКА ЉУЉАШКА' 'ҚЫСҚЫ ӘҢГІМЕ' 'ΉΣΥΧΟΣ ΎΠΝΟΣ'; do
     i=$((i + 1))
     ff -i grp.flac -c copy -metadata title="$t" -metadata artist='ΈΝΑ ΌΝΕΙΡΟ' -metadata album='ҚҰС ҮНІ' \

@@ -154,6 +154,8 @@ private:
     void emit(const Run& r, const Line& ln, int at, FlowLaid& out);
     void start(Run& r, const FlowPage& p);
     void close(Run& r);
+    static constexpr uint32_t kAheadBytes = 256u << 10;
+    bool faces_ready();
 
     Fonts& fonts_;
     const ItemRuns* r_ = nullptr;
@@ -164,6 +166,7 @@ private:
     const FlowLaid* lay_out_ = nullptr;
     uint32_t first_ = 0, end_ = 0, lay_page_ = UINT32_MAX, prime_ = UINT32_MAX;
     int min_px_ = 1;
+    uint32_t ahead_ = 0;
     bool lead_ = false, serif_ = false, done_ = false;
     ReadPart part_ = ReadPart::None;
     Run pag_, lay_;

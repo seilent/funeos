@@ -573,6 +573,8 @@ void Bt::scan_in()
 void Bt::publish()
 {
     core_.hold_model();
+    if (o_.news && core_.dirty())
+        o_.news(core_.model());
     bool any = false;
     {
         std::lock_guard<std::mutex> l(mu_);

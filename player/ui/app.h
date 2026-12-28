@@ -1426,7 +1426,8 @@ public:
     bool play_file(const std::string& path);
     int seek_dir() const { return key_seek_.dir; }
     EqStore& eq_store() { return eqs_; }
-    void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
+    void set_playlists(std::shared_ptr<const PlaylistSet> p);
+    void names_ahead(const std::vector<TrackView>& views);
     Over overlay() const { return over_; }
     bool usb_asked() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb && !over_closing_; }
     bool jump_listed() const { return jump_list_; }
@@ -1834,7 +1835,7 @@ public:
     }
     void set_reader(BookReader* r) { read_.set_source(r); }
     void read_book(const std::string& path, uint64_t size, int64_t mtime, int64_t now);
-    void set_shelf(std::shared_ptr<const ShelfList> s) { pending_shelf_ = std::move(s); }
+    void set_shelf(std::shared_ptr<const ShelfList> s);
     std::vector<uint64_t> take_lost_covers() { return tiles_.take_lost(); }
     void read_news(int64_t now);
     bool read_settled();
@@ -2658,6 +2659,7 @@ public:
     void set_svc_history(const SvcHistory* h) { svc_hist_ = h; }
     void svc_model(const std::vector<SvcView>& v, int64_t now);
     void svc_page_reply(const SvcPageReply& r, int64_t now);
+    void svc_page_take(const SvcPageReply& r, int64_t now);
     void svc_fav_reply(const SvcFavReply& r, int64_t now);
     void svc_act_reply(const SvcActReply& r, int64_t now);
     void svc_refresh(const SvcRefresh& r);
@@ -7015,6 +7017,11 @@ private:
     bool pl_go_job_ = false, pl_arm_job_ = false;
     std::function<bool()> keepk_healthy_;
     Lyrics lyrics_;
+    std::deque<FileRead> late_lyrics_;
+    std::deque<SvcPageReply> late_pages_;
+    bool text_late(const FileRead& fr);
+    bool text_late(const SvcPageReply& r);
+    void late_text(int64_t now);
     Dir lyr_dir_ = Dir::Ltr;
     bool lyr_hidden_ = false;
     uint32_t lyr_texts_ = 0;

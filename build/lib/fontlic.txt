@@ -4,6 +4,8 @@ usr/share/funeos/fonts/NotoSans-*.ttf usr/share/funeos/fonts/NotoSans-OFL.txt
 usr/share/funeos/fonts/NotoSansArabic-*.ttf usr/share/funeos/fonts/NotoSansArabic-OFL.txt
 usr/share/funeos/fonts/NotoSansHebrew-*.ttf usr/share/funeos/fonts/NotoSansHebrew-OFL.txt
 usr/share/funeos/fonts/NotoSansThai-*.ttf usr/share/funeos/fonts/NotoSansThai-OFL.txt
+usr/share/funeos/fonts/NotoSansDevanagari-*.ttf usr/share/funeos/fonts/NotoSansDevanagari-OFL.txt
+usr/share/funeos/fonts/NotoSansLao-*.ttf usr/share/funeos/fonts/NotoSansLao-OFL.txt
 usr/share/funeos/fonts/NotoSerifJP-*.otf usr/share/funeos/fonts/NotoSerifJP-OFL.txt
 usr/share/funeos/fonts/Gabarito-*.ttf usr/share/funeos/fonts/Gabarito-OFL.txt
 usr/resource/fonts/default.otf usr/share/doc/funeos/licenses/noto-cjk.txt

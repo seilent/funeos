@@ -1001,6 +1001,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
+    std::shared_ptr<const Folders> named = fs;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (gen != card_gen_)
@@ -1026,6 +1027,11 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     }
     signal_fd(efd_);
     boot_done();
+    if (on_names) {
+        on_names(s->pool());
+        if (named)
+            on_names(named->names());
+    }
     if (s->tracks())
         publish_index(s);
     return true;

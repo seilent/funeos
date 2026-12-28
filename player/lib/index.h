@@ -152,6 +152,7 @@ public:
     const LibTrack& track(uint32_t i) const { return tracks_[i]; }
     const LibAlbum& album(uint32_t i) const { return albums_[i]; }
     const LibArtist& artist(uint32_t i) const { return artists_[i]; }
+    std::string_view pool() const { return {pool_, head().n_pool}; }
     const char* str(uint32_t off) const { return off < head().n_pool ? pool_ + off : ""; }
     uint32_t song_order(uint32_t i) const { return songs_[i]; }
     uint32_t album_order(uint32_t i) const { return album_ord_[i]; }

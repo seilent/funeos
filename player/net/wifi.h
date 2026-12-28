@@ -65,6 +65,7 @@ struct WifiOptions {
     bool blocked = false;
     std::function<void(const std::string&)> log;
     std::function<void(const std::string&, uint32_t)> link;
+    std::function<void(const WifiModel&)> news;
 };
 
 class WifiSend {

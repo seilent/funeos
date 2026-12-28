@@ -72,6 +72,7 @@ bool Flow::begin(const ItemRuns& r, const FlowLook& look, Arena& a, ReadVec<Flow
     look_.pitch_q = std::clamp(look.pitch_q, kLineMin, kLineMax);
     lead_ = !r.blocks || r.block[0].text > 0;
     serif_ = lead_;
+    ahead_ = 0;
     for (uint32_t i = 0; i < r.styles && !serif_; i++)
         serif_ = r.style[i].family == (uint8_t)ReadFamily::Serif;
     part_ = ReadPart::None;
@@ -808,11 +809,26 @@ void Flow::close(Run& r)
     r.head = UINT32_MAX;
 }
 
+bool Flow::faces_ready()
+{
+    if (serif_ && !fonts_.serif_ready())
+        return false;
+    if (ahead_ >= r_->text_n)
+        return true;
+    uint32_t e = std::min(r_->text_n - ahead_, kAheadBytes) + ahead_;
+    while (e < r_->text_n && (r_->text[e] & 0xC0) == 0x80)
+        e++;
+    if (fonts_.text_ahead(std::string_view(r_->text + ahead_, e - ahead_)))
+        return false;
+    ahead_ = e;
+    return e == r_->text_n;
+}
+
 FlowStep Flow::paginate()
 {
     if (done_)
         return part_ == ReadPart::None ? FlowStep::Done : FlowStep::Refused;
-    if (serif_ && !fonts_.serif_ready())
+    if (!faces_ready())
         return FlowStep::More;
     if (give_)
         give_();
@@ -848,7 +864,7 @@ FlowStep Flow::lay(uint32_t page, FlowLaid& out)
 {
     if (page >= pages() || !out.g || out.cap < kPageGlyphs || (lay_page_ == page && lay_out_ != &out))
         return FlowStep::Refused;
-    if (serif_ && !fonts_.serif_ready())
+    if (!faces_ready())
         return FlowStep::More;
     if (give_)
         give_();

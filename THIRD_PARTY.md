@@ -332,6 +332,8 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 | Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 | Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
+| Noto Sans Devanagari Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.007 | OFL-1.1 | https://github.com/notofonts/devanagari | `NotoSansDevanagari-OFL.txt` installed next to the face |
+| Noto Sans Lao Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.003 | OFL-1.1 | https://github.com/notofonts/lao | `NotoSansLao-OFL.txt` installed next to the face |
 | Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105, HiBy M500) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
@@ -342,6 +344,8 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 - Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
 - Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
 - Noto Sans Thai: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai).
+- Noto Sans Devanagari: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/devanagari).
+- Noto Sans Lao: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/lao).
 - Noto Serif JP: Copyright © 2017-2024 Adobe (http://www.adobe.com/).
 - Gabarito: Copyright 2023 The Gabarito Project Authors (https://github.com/naipefoundry/gabarito).
 - Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.

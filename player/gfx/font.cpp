@@ -104,6 +104,11 @@ constexpr std::pair<uint32_t, uint32_t> kNoLetters[] = {{0x05BE, 0x05BE}, {0x05C
                                                         {0xFEFF, 0xFEFF}, {0xFF00, 0xFF65}, {0xFFE0, 0xFFEE},
                                                         {0xFFFD, 0xFFFD}};
 
+constexpr uint8_t utf8_lead(uint32_t c)
+{
+    return (uint8_t)(c < 0x80 ? c : c < 0x800 ? 0xC0 | c >> 6 : c < 0x10000 ? 0xE0 | c >> 12 : 0xF0 | c >> 18);
+}
+
 bool caseless_letter(uint32_t c)
 {
     if (c < 0x0590 || (c > 0xFFFF && !cjk_cp(c)))
@@ -1061,12 +1066,17 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
     if (!pool_.ok())
         return false;
     bool ok = open_faces(dir, fallback);
+    ranged_at_ = fall_.size();
     for (const RangedFace& r : ranged) {
         if (access(r.path.c_str(), F_OK) != 0)
             continue;
         Face probe;
         probe.path = r.path;
         bool good = load(probe, true);
+        if (good) {
+            stbtt_GetFontVMetrics(probe.info, &probe.line[0], &probe.line[1], &probe.line[2]);
+            probe.line[2] = probe.upem_raw;
+        }
         delete probe.info;
         if (probe.map)
             munmap(probe.map, probe.len);
@@ -1082,7 +1092,9 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
         f.ranged = true;
         f.joined = r.joined;
         f.weights = r.weights;
+        std::copy(std::begin(probe.line), std::end(probe.line), f.line);
     }
+    ranged_n_ = fall_.size() - ranged_at_;
     add_saver_views();
     return ok;
 }
@@ -1365,22 +1377,34 @@ bool Fonts::table_box(Face& f, int gid, int* b)
     return true;
 }
 
+int Fonts::settle(Face& f)
+{
+    int s = f.state.load(std::memory_order_acquire), was = s;
+    if (s == 1 || s == -1)
+        return s;
+    int64_t t0 = mono_us();
+    if (s == 0) {
+        load_face(f, false);
+        landed_ += f.ranged;
+        s = f.state.load(std::memory_order_acquire);
+    }
+    if (s == 2) {
+        wait_face(f);
+        s = f.state.load(std::memory_order_acquire);
+    }
+    if (f.ranged)
+        log_info("text: %s %s on the ui thread in %lld ms\n", base_of(f.path).c_str(),
+                 was == 0 ? "loaded" : "waited for", (long long)((mono_us() - t0) / 1000));
+    return s;
+}
+
 bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool saver, bool serif)
 {
     if (band_)
         return resolve_ready(w, cp, fi, gid, ranged, saver, serif);
     auto take = [&](size_t i) {
         Face& f = fall_[i];
-        int s = f.state.load(std::memory_order_acquire);
-        if (s == 0) {
-            load_face(f, false);
-            s = f.state.load(std::memory_order_acquire);
-        }
-        if (s == 2) {
-            wait_face(f);
-            s = f.state.load(std::memory_order_acquire);
-        }
-        if (s != 1)
+        if (settle(f) != 1)
             return false;
         gid = stbtt_FindGlyphIndex(f.info, (int)cp);
         if (!gid)
@@ -1426,11 +1450,11 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
     gid = 0;
     auto take = [&](size_t i) {
         Face& f = fall_[i];
-        int s = f.state.load(std::memory_order_acquire);
+        int s = band_ && f.ranged ? settle(f) : f.state.load(std::memory_order_acquire);
         if (s == 0 || s == 2) {
             if (band_) {
                 band_face(kPrimFaces + (int)i, s);
-            } else if (s == 0 && (f.serif || f.style) && th_.joinable()) {
+            } else if (s == 0 && (f.ranged || f.serif || f.style) && th_.joinable()) {
                 std::lock_guard<std::mutex> lk(mu_);
                 if (std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
                     loads_.push_back(kPrimFaces + (int)i);
@@ -2549,7 +2573,7 @@ bool Fonts::ink_reach64(const TextStyle& st, std::string_view s, int px, int& to
             if (!box(f, (int)g.gid) || !shown(x64 + at_[k].first + dx, u))
                 continue;
             top64 = std::max(top64, scale64(bx[3], px, u) + dy + rise_at(f, px));
-            low(!g.adv, f.ranged && !f.joined, -(scale64(bx[1], px, u) + dy + rise_at(f, px)));
+            low(!g.adv || headline(f), f.ranged && !f.joined, -(scale64(bx[1], px, u) + dy + rise_at(f, px)));
         }
         whole();
         return l->complete;
@@ -3156,6 +3180,8 @@ void Fonts::shown(bool full)
 
 bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
 {
+    if (st.ink_cap && th_.joinable() && text_ahead(s))
+        return false;
     if (st.ink_cap)
         return warm(capped(st, s), s, n, bucket);
     if (!th_.joinable())
@@ -3186,6 +3212,8 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
 
 bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
 {
+    if (st.ink_cap && th_.joinable() && text_ahead(s))
+        return false;
     if (st.ink_cap)
         return cached(capped(st, s), s, bucket);
     if (!th_.joinable())
@@ -3231,11 +3259,65 @@ void Fonts::preload()
         return;
     std::lock_guard<std::mutex> lk(mu_);
     for (size_t i = 0; i < fall_.size(); i++)
-        if (!fall_[i].saver && !fall_[i].serif && !fall_[i].style &&
+        if (!fall_[i].ranged && !fall_[i].saver && !fall_[i].serif && !fall_[i].style &&
             fall_[i].state.load(std::memory_order_acquire) == 0 &&
             std::find(loads_.begin(), loads_.end(), kPrimFaces + (int)i) == loads_.end())
             loads_.push_back(kPrimFaces + (int)i);
     cv_.notify_one();
+}
+
+bool Fonts::text_ahead(std::string_view s, bool here)
+{
+    uint32_t open = 0, want = 0;
+    bool lead[256] = {};
+    for (size_t i = 0; i < ranged_n_; i++) {
+        const Face& f = fall_[ranged_at_ + i];
+        int st = f.state.load(std::memory_order_acquire);
+        if (st == 1 || st == -1)
+            continue;
+        open |= 1u << i;
+        for (const std::pair<uint32_t, uint32_t>& r : f.ranges)
+            for (int b = utf8_lead(r.first); b <= utf8_lead(r.second); b++)
+                lead[b] = true;
+    }
+    for (const char *p = s.data(), *e = p + s.size(); p < e && want != open;) {
+        if (!lead[(unsigned char)*p]) {
+            p++;
+            continue;
+        }
+        uint32_t c = utf8_next(p, e);
+        for (size_t i = 0; i < ranged_n_; i++)
+            if (((open & ~want) >> i & 1) && in_ranges(fall_[ranged_at_ + i], c))
+                want |= 1u << i;
+    }
+    bool late = false;
+    auto landed = [this] {
+        std::lock_guard<std::mutex> lk(mu_);
+        face_in_ = true;
+        signal();
+    };
+    for (size_t i = 0; i < ranged_n_; i++) {
+        if (!(want >> i & 1))
+            continue;
+        Face& f = fall_[ranged_at_ + i];
+        if (here || !th_.joinable()) {
+            if (!load_face(f, false) && f.state.load(std::memory_order_acquire) == 2)
+                wait_face(f);
+            if (th_.joinable())
+                landed();
+            continue;
+        }
+        if (!f.asked.exchange(true))
+            post_ahead(
+                [this, landed, &f] {
+                    load_face(f, true);
+                    landed();
+                    return false;
+                },
+                0);
+        late = true;
+    }
+    return late;
 }
 
 bool Fonts::serif_ready()
@@ -3822,10 +3904,14 @@ void Fonts::ink_px(int px, int& up, int& down) const
     up = ascent(px);
     down = descent(px);
     auto each = [&](const Face& f) {
-        if (f.serif || f.style || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
-            return;
-        int a, d, g, u = upem_at(f, px), rise = rise_at(f, px);
-        stbtt_GetFontVMetrics(f.info, &a, &d, &g);
+        int a = f.line[0], d = f.line[1], u = f.line[2], rise = 0, g;
+        if (!f.ranged) {
+            if (f.serif || f.style || f.state.load(std::memory_order_acquire) != 1 || !f.info || f.upem_raw <= 0)
+                return;
+            u = upem_at(f, px);
+            rise = rise_at(f, px);
+            stbtt_GetFontVMetrics(f.info, &a, &d, &g);
+        }
         up = std::max(up, (int)(((int64_t)a * px + u - 1) / u) + (std::max(0, rise) + 63) / 64);
         down = std::max(down, (int)(((int64_t)-d * px + u - 1) / u) + (std::max(0, -rise) + 63) / 64);
     };

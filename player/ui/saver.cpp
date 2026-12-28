@@ -227,15 +227,16 @@ int pair_kind(int x, int z, bool tile)
 
 bool blank_cp(uint32_t c) { return c == ' ' || c == '\t' || c == 0x3000; }
 
-bool thai_lead(uint32_t c) { return (c >= 0xE40 && c <= 0xE44) || (c >= 0xEC0 && c <= 0xEC4); }
-
-bool thai_tail(uint32_t c) { return c == 0xE30 || c == 0xE32 || c == 0xE45 || c == 0xEB0 || c == 0xEB2 || c == 0xEBD; }
-
 bool thai_tied(uint32_t prev, uint32_t c) { return thai_lead(prev) || (thai_tail(c) && c != prev); }
+
+bool held_cp(std::string_view s, uint32_t b, uint32_t c)
+{
+    return mark_cp(c) || ((in_range(c, kDevaRange) || c == 0x200C) && deva_tied(cp_before(s, b), c));
+}
 
 bool comb_cp(uint32_t c)
 {
-    return mark_cp(c) && !(c >= 0xE00 && c <= 0xEFF) && c != 0x200D && c != 0x3099 && c != 0x309A &&
+    return mark_cp(c) && !shaped_cp(c) && c != 0x200D && c != 0x3099 && c != 0x309A &&
            !(c >= 0x20DD && c <= 0x20E4) && !(c >= 0xFE00 && c <= 0xFE0F) &&
            !(c >= 0xE0100 && c <= 0xE01EF);
 }
@@ -319,7 +320,7 @@ uint32_t cluster_end(std::string_view s, uint32_t b)
     while (p < e) {
         const char* q = p;
         uint32_t d = utf8_next(q, e);
-        if (!zwj && !mark_cp(d) && !(thai_tail(d) && d != c) && !(d >= 0x1F3FB && d <= 0x1F3FF))
+        if (!zwj && !mark_cp(d) && !(thai_tail(d) && d != c) && !deva_tied(c, d) && !(d >= 0x1F3FB && d <= 0x1F3FF))
             break;
         zwj = d == 0x200D;
         c = d;
@@ -334,7 +335,7 @@ std::vector<uint32_t> cut_places(std::string_view t)
     uint32_t prev = 0;
     for (const char *p = t.data(), *e = p + t.size(); p < e;) {
         uint32_t b = (uint32_t)(p - t.data()), c = utf8_next(p, e);
-        if (mark_cp(c))
+        if (held_cp(t, b, c))
             continue;
         if (b > 0 && !blank_cp(c) && !thai_tied(prev, c))
             at.push_back(b);
@@ -1022,8 +1023,8 @@ int mv_inks(std::string_view s)
 {
     int n = 0;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
-        uint32_t c = utf8_next(p, e);
-        n += !blank_cp(c) && !mark_cp(c);
+        uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
+        n += !blank_cp(c) && !held_cp(s, b, c);
     }
     return n;
 }
@@ -1203,7 +1204,7 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
     bool open = false;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
         uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
-        if (mark_cp(c))
+        if (held_cp(s, b, c))
             continue;
         c = mv_quote(c, prev, p, e, open);
         int64_t d = std::abs((int64_t)b * 2 - (int64_t)s.size());
@@ -4628,7 +4629,7 @@ bool Saver::boundary(const Lane& l, const std::vector<G>& g, int cut, int at, bo
     uint32_t ca = cp_at(s, a.byte), cb = cp_at(s, b.byte);
     if (word)
         return blank_cp(ca) || blank_cp(cb) || (cjk_cp(ca) && cjk_cp(cb));
-    return !mark_cp(cb) && ca != 0x200D;
+    return !held_cp(s, b.byte, cb) && ca != 0x200D;
 }
 
 int Saver::anchor() const
@@ -16873,7 +16874,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     }
                     uint32_t c = utf8_next(p, e);
                     c = mv_quote(c, prev, p, e, open);
-                    if (b > b0 && !blank_cp(c) && !mark_cp(c)) {
+                    bool held = held_cp(s, b, c);
+                    if (b > b0 && !blank_cp(c) && !held) {
                         any.push_back(b);
                         MvSeam t = mv_seam(back, past.letter(c), c, p, e);
                         if (t != MvSeam::Count)
@@ -16897,7 +16899,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     }
                     if (b == b0)
                         next = (uint32_t)(p - s.data());
-                    if (mark_cp(c))
+                    if (held)
                         continue;
                     past.step(c);
                     inks += !blank_cp(c);
@@ -19264,7 +19266,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         bool marked = false, bidi = mv_bidi(body), open = false;
         for (const char *p = body.data(), *e = p + body.size(); p < e;) {
             uint32_t b = (uint32_t)(p - body.data()), c = utf8_next(p, e);
-            bool ink = !blank_cp(c) && !mark_cp(c);
+            bool held = held_cp(body, b, c), ink = !blank_cp(c) && !held;
             c = mv_quote(c, prev, p, e, open);
             if (b > 0 && ink && !mv_tied(prev, c)) {
                 MvJoint j = mv_joint(past, c, p, e, inks);
@@ -19280,7 +19282,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 first = std::min(first, b);
                 last = (uint32_t)(p - body.data());
             }
-            if (mark_cp(c)) {
+            if (held) {
                 marked = true;
                 continue;
             }

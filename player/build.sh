@@ -214,6 +214,12 @@ noto_th=NotoSansThai-v2.002
 noto_th_url=https://github.com/notofonts/thai/releases/download/$noto_th/$noto_th.zip
 noto_th_sha=af889cc673fc714060ce5e4e088fbad32aa4c0571a19958efeaff128a22da485
 noto_th_w=(Light Regular)
+noto_dv=NotoSansDevanagari-v2.007
+noto_dv_url=https://github.com/notofonts/devanagari/releases/download/$noto_dv/$noto_dv.zip
+noto_dv_sha=820c7da45b1e63562cb41c0a8cac5d9a4202312043a3a040ed1325857ef469b1
+noto_lo=NotoSansLao-v2.003
+noto_lo_url=https://github.com/notofonts/lao/releases/download/$noto_lo/$noto_lo.zip
+noto_lo_sha=5a87c31b1a40ef8147c1e84437e5f0ceba2d4dbbfc0b56a65821ad29870da8c0
 noto_lgc=NotoSans-v2.015
 noto_lgc_url=https://github.com/notofonts/latin-greek-cyrillic/releases/download/$noto_lgc/$noto_lgc.zip
 noto_lgc_sha=0c34df072a3fa7efbb7cbf34950e1f971a4447cffe365d3a359e2d4089b958f5
@@ -232,8 +238,12 @@ declare -A noto_sha=([NotoSans-Regular.ttf]=f3961a9cde016d41a4879aecda1474d3a36d
     [NotoSans-OFL.txt]=cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a
     [NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00fc69775b78fa041378a9f907af28fe01
     [NotoSansArabic-OFL.txt]=a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
+    [NotoSansDevanagari-Regular.ttf]=9c7d935139ea6a1e6ad9dbac4f6d27ece1e04bca8123c8888d00a0f9df4724cd
+    [NotoSansDevanagari-OFL.txt]=a216f6f8d85c7228093e0ee5e258d9d377e6671f68acb4db1930b29583d0f331
     [NotoSansHebrew-Light.ttf]=3b0373eb776e76628e63b82e1698938f3174d7b45fc7f1a1abb761c23774f52c
     [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47
+    [NotoSansLao-Regular.ttf]=d3976b0ac08702c54999ff42eae295d1597fd73b44e0c57d7f4917524e18afbe
+    [NotoSansLao-OFL.txt]=a42993999944845fb5af693ea678a372a053db1f0981d55e911dcfa9d330f279
     [NotoSansThai-Light.ttf]=a4d69e70e373d0b1cb8429791d8a65918683ab2d22032d7d407f3654a1705a82
     [NotoSansThai-Regular.ttf]=d4303fe9c63ebb72759ca8b6d2040c8ae81689f7d08d7b91c656154382b49313
     [NotoSansThai-OFL.txt]=2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0
@@ -669,15 +679,19 @@ deps() {
     fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"
     fetch "$noto_he_url" "$cache/$noto_he.zip" "$noto_he_sha"
     fetch "$noto_th_url" "$cache/$noto_th.zip" "$noto_th_sha"
+    fetch "$noto_dv_url" "$cache/$noto_dv.zip" "$noto_dv_sha"
+    fetch "$noto_lo_url" "$cache/$noto_lo.zip" "$noto_lo_sha"
     fetch "$noto_lgc_url" "$cache/$noto_lgc.zip" "$noto_lgc_sha"
     fetch "$serif_url" "$cache/NotoSerifJP-$serif_rel.zip" "$serif_sha"
     rm -f "${out:?}"/fonts/Noto*
     local s z w ws=()
-    for s in Arabic Hebrew Thai; do
+    for s in Arabic Hebrew Thai Devanagari Lao; do
         z=$cache/$noto_ar.zip
         ws=("$noto_w")
         [[ $s == Hebrew ]] && z=$cache/$noto_he.zip
         [[ $s == Thai ]] && z=$cache/$noto_th.zip && ws=("${noto_th_w[@]}")
+        [[ $s == Devanagari ]] && z=$cache/$noto_dv.zip && ws=(Regular)
+        [[ $s == Lao ]] && z=$cache/$noto_lo.zip && ws=(Regular)
         for w in "${ws[@]}"; do
             noto_get "$z" "NotoSans$s/unhinted/ttf/NotoSans$s-$w.ttf" "NotoSans$s-$w.ttf"
             cp "$cache/NotoSans$s-$w.ttf" "$out/fonts/"

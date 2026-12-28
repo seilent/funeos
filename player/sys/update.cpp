@@ -1407,7 +1407,7 @@ bool sony_updater(const std::vector<uint8_t>& b)
     return gunzip_has(b.data() + at + kHead, (size_t)ramdisk - kHead, "install_update_script/icx_start_update.sh");
 }
 
-bool own_installer(const std::string& root, const std::vector<uint8_t>& b)
+std::string own_installer(const std::string& root, const std::vector<uint8_t>& b)
 {
     auto starts = [&b](uint64_t n, const std::string& want) {
         uint8_t sha[sig::kShaLen];
@@ -1421,15 +1421,63 @@ bool own_installer(const std::string& root, const std::vector<uint8_t>& b)
     int fd = upd_writer_same(root, at, size, sha);
     if (fd >= 0) {
         ::close(fd);
-        if (starts(size, hex_str(sha, sizeof sha)))
-            return true;
+        std::string carried = hex_str(sha, sizeof sha);
+        if (starts(size, carried))
+            return carried;
     }
     struct stat st;
-    return lstat((root + kWriterImage).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
-           !(st.st_mode & 022) && starts((uint64_t)st.st_size, trim(read_small(root + kWriterSum)));
+    std::string sum = trim(read_small(root + kWriterSum));
+    bool ours = lstat((root + kWriterImage).c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0 &&
+                !(st.st_mode & 022) && starts((uint64_t)st.st_size, sum);
+    return ours ? sum : "";
 }
 
-std::string sony_keep(const UpdEnv& env, const std::string& root)
+bool sony_dir(const std::string& dir)
+{
+    struct stat st;
+    return mkdirs(dir, 0700) && lstat(dir.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && stage_dir_ok(st);
+}
+
+std::string mark_file(const UpdEnv& env) { return dir_of(nwa_sony_file(env)) + "/installer"; }
+
+std::string mark_read(const UpdEnv& env)
+{
+    const std::string p = mark_file(env);
+    struct stat st;
+    std::vector<uint8_t> b;
+    if (lstat(p.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077) ||
+        !read_file(p, b, 256, O_NOFOLLOW | O_NONBLOCK))
+        return "";
+    constexpr size_t n = 2 * sig::kShaLen;
+    std::string t(b.begin(), b.end());
+    bool ok = t.size() > 2 * n + 3 && t.size() <= 2 * n + 13 && t[n] == ' ' && t[2 * n + 1] == ' ' && t.back() == '\n';
+    for (size_t i = 0; ok && i + 1 < t.size(); i++)
+        ok = i == n || i == 2 * n + 1 || (t[i] >= '0' && t[i] <= '9') || (i < 2 * n + 1 && t[i] >= 'a' && t[i] <= 'f');
+    return ok ? t.substr(0, n) : "";
+}
+
+bool mark_put(const UpdEnv& env, const std::string& old, const std::string& next)
+{
+    const std::string p = mark_file(env), t = old + " " + next + " " + std::to_string(sig::running_seq()) + "\n";
+    return sony_dir(dir_of(p)) && write_atomic(p, t.data(), t.size(), "", 0600) && fsync_dir(dir_of(dir_of(p)));
+}
+
+void mark_drop(const UpdEnv& env)
+{
+    const std::string p = mark_file(env);
+    if (unlink(p.c_str()) == 0)
+        fsync_dir(dir_of(p));
+}
+
+void mark_done(const UpdEnv& env, const UpdWriter& w)
+{
+    uint8_t got[sig::kShaLen];
+    if (access(mark_file(env).c_str(), F_OK) == 0 && part_sha(slot_part(env, "recovery", 0), w.size, got, {}, env.io) &&
+        memcmp(got, w.sha, sizeof got) == 0)
+        mark_drop(env);
+}
+
+std::string sony_keep(const UpdEnv& env, const std::string& root, const UpdWriter* w = nullptr)
 {
     const std::string to = nwa_sony_file(env), part = to + ".part", dir = dir_of(to);
     std::string why;
@@ -1440,10 +1488,9 @@ std::string sony_keep(const UpdEnv& env, const std::string& root)
         int fd = nwa_sony_open(env, sha, why);
         if (fd >= 0) {
             ::close(fd);
+            mark_drop(env);
             return fsync_dir(dir) ? "" : "sony's recovery not saved: folder";
         }
-        if (why != kSonyDiffers)
-            return "sony's recovery " + why;
     }
     std::vector<uint8_t> b(kSonyBytes);
     int fd = ::open(slot_part(env, "recovery", 0).c_str(), O_RDONLY | O_CLOEXEC);
@@ -1453,16 +1500,26 @@ std::string sony_keep(const UpdEnv& env, const std::string& root)
     if (!ok)
         return "recovery not read";
     const bool sony = sony_updater(b);
-    if (!sony && own_installer(root, b)) {
-        fprintf(stderr, "funeos: recovery holds our own installer and no good copy of sony's is saved: "
-                        "the install goes on, "
-                        "the way back to sony needs the computer installer's backup\n");
+    const std::string own = sony ? "" : own_installer(root, b), old = sony || !own.empty() ? own : mark_read(env);
+    if (!old.empty()) {
+        const std::string next = w ? hex_str(w->sha, sizeof w->sha) : "";
+        if (w && next == own)
+            mark_drop(env);
+        else if (w && !mark_put(env, old, next))
+            return "installer mark not written";
+        fprintf(stderr,
+                "funeos: recovery holds %s and no good copy of sony's is saved: the install goes on, "
+                "the way back to sony needs the computer installer's backup\n",
+                own.empty() ? "our own installer, its last write cut off," : "our own installer");
         return "";
     }
+    if (!sony && there && why != kSonyDiffers)
+        return "sony's recovery " + why;
     if (!sony)
         return there ? "layout: sony's recovery " + why
                      : "layout: sony's recovery is not in its partition and was not saved";
-    if (!mkdirs(dir, 0700) || lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !stage_dir_ok(st))
+    mark_drop(env);
+    if (!sony_dir(dir))
         return "sony's recovery not saved: folder";
     if (there && rename_sync(to.c_str(), (to + ".bad").c_str()) != 0)
         return "sony's recovery not saved: old copy";
@@ -1535,7 +1592,17 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
                 e.image_seq = image_seq;
                 e.version = version;
                 w.fd = upd_writer_same(root, w.at, w.size, w.sha, &w.fw);
-                why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w, older);
+                why_ = w.fd < 0 ? "writer differs from its sum" : "";
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+                if (why_.empty())
+                    why_ = sony_keep(e, root, &w);
+#endif
+                if (why_.empty()) {
+                    why_ = upd_arm(e, RecKind::Update, file, {}, &w, older);
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+                    mark_done(e, w);
+#endif
+                }
                 if (w.fd >= 0)
                     ::close(w.fd);
             }

@@ -202,8 +202,6 @@ std::string rescue_key_hint()
 {
     if (rescue_board() == kRescueNw)
         return "play to pick";
-    if (rescue_board() == kRescueDx160)
-        return "play to pick, hold it to turn off";
     return board::kKeyMap == board::KeyMap::Nav ? "play to pick, hold power to turn off"
                                                 : "power to pick, hold it to turn off";
 }

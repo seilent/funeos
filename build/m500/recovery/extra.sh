@@ -10,6 +10,7 @@ die() {
 . "$repo/build/lib/identity.sh"
 po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/m500
 e2=$("$repo/build/pkg/e2fsprogs.sh" a64) || die "build/pkg/e2fsprogs.sh a64 failed"
+exf=$(FUNEOS_PKG_ARCH=a64 "$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh a64 failed"
 mkdir -p "$OUT"
 {
     echo "755:usr/bin/funeos-rescue=$po/a64/funeos-rescue"
@@ -17,10 +18,13 @@ mkdir -p "$OUT"
     echo "755:usr/bin/funeos-fbmsg=$po/a64/funeos-fbmsg"
     echo "755:usr/bin/funeos-fatck=$po/a64/funeos-fatck"
     echo "755:usr/bin/funeos-plslot=$po/a64/funeos-plslot"
+    echo "111:usr/lib/funeos/fsck/="
+    echo "755:usr/lib/funeos/fsck/fsck.exfat=$exf/fsck.exfat"
     echo "755:usr/bin/e2fsck=$e2/e2fsck"
     echo "755:usr/bin/mke2fs=$e2/mke2fs"
     echo "644:usr/share/funeos/mke2fs.conf=$repo/build/m500/rootfs/etc/mke2fs.conf"
     echo "644:usr/share/doc/funeos/licenses/e2fsprogs.txt=$e2/NOTICE"
+    echo "644:usr/share/doc/funeos/licenses/exfatprogs.txt=$exf/licenses/exfatprogs.txt"
     echo "755:usr/libexec/funeos-rec=$repo/build/recovery/funeos-rec"
     echo "755:usr/libexec/funeos-datafw=$repo/build/rootfs/usr/libexec/funeos-datafw"
     echo "644:usr/libexec/funeos-bounded.sh=$repo/build/rootfs/usr/libexec/funeos-bounded.sh"
@@ -45,6 +49,7 @@ while IFS== read -r dest src; do
     case ${dest#*:} in usr/share/funeos/fonts/*) cp "$src" "$OUT/stage/${dest#*:}" ;; esac
 done < "$OUT/extra.txt"
 font_check "$OUT/stage" "the m500 recovery ramdisk"
-while IFS== read -r _ src; do
+while IFS== read -r dest src; do
+    [ "${dest%/}" = "$dest" ] || continue
     [ -s "$src" ] || die "$src is missing or empty"
 done < "$OUT/extra.txt"

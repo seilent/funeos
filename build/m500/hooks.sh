@@ -105,6 +105,7 @@ usr/bin/funeos-flock $po/$arch/funeos-flock
 usr/bin/funeos-fbmsg $po/$arch/funeos-fbmsg
 usr/bin/funeos-fatck $po/$arch/funeos-fatck
 usr/bin/funeos-plslot $po/$arch/funeos-plslot
+usr/lib/funeos/fsck/fsck.exfat $exf/fsck.exfat
 usr/bin/e2fsck $e2fs/e2fsck
 usr/bin/mke2fs $e2fs/mke2fs
 usr/share/funeos/mke2fs.conf $repo/build/m500/rootfs/etc/mke2fs.conf
@@ -117,6 +118,9 @@ etc/funeos/datatable $po/datatable
 etc/funeos/board $repo/build/m500/rootfs/etc/funeos/board
 etc/funeos/build $dir/init/extra/build
 EOF
+            n=$(lz4 -dc "$t/ramdisk" | cpio -tv --quiet) || die "$1: its ramdisk does not list"
+            grep -qE '^d--x--x--x +[0-9]+ (root|0) +(root|0) .* usr/lib/funeos/fsck$' <<< "$n" ||
+                die "$1: usr/lib/funeos/fsck, the check's own root, is not a dir of mode 111"
             rm -rf "${t:?}"
             echo "fw-m500: $1 holds this build's init, adbd, flasher, slot tool, recovery and its tools"
             ;;

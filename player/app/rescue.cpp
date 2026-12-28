@@ -144,6 +144,13 @@ std::string untag(const std::string& l)
 
 bool head(const std::string& s, const char* h) { return s.compare(0, strlen(h), h) == 0; }
 
+bool logs_answer(const std::string& l)
+{
+    return l == kLogsCardErrors || l == kLogsNotChecked || l == kLogsCardChanged ||
+           ((rescue_board() & kRescueRec) &&
+            (l == "no card" || head(l, "no fat ") || (head(l, "card ") && !head(l, "card free "))));
+}
+
 bool first_one(const std::string& path) { return !path.empty() && read_small(path).compare(0, 1, "1") == 0; }
 
 void kmsg(const std::string& root, const std::string& line)
@@ -231,6 +238,20 @@ const char* rescue_focus(const RescueArgs& a, bool start, bool held)
     if (entry != "crash" && entry != "memory")
         return "";
     return "safe";
+}
+
+std::string rescue_logs_why(const RescueCard& c, bool data)
+{
+    if (!data)
+        return "internal storage unreadable";
+    bool open = c.state == "rw" && c.why == "unchecked";
+    bool check = open || (c.state == "ro" && c.why == "check needed");
+    bool pend = c.state == "ro" && c.why == "repair pending";
+    if ((c.state == "rw" && !open) || ((check || pend) && (rescue_board() & kRescueRec)))
+        return "";
+    if (check)
+        return kLogsNotChecked;
+    return pend || (c.state == "ro" && head(c.why, "card has errors")) ? kLogsCardErrors : card_line(c);
 }
 
 std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const std::string& state)
@@ -336,6 +357,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         sub = busy                                                  ? "try again in a minute"
               : full                                                ? "card full"
               : head(l, "card ") && has(" not mounted rw")          ? "card read only"
+              : id == "logs" && logs_answer(l)                       ? l
                                                                     : "";
     } else if (id == "restoretar") {
         sub = busy                                                   ? "try again in a minute"
@@ -490,7 +512,7 @@ RescueCard read_card(const RescueEnv& e)
 std::string card_line(const RescueCard& c)
 {
     if (c.state == "rw")
-        return "";
+        return c.why == "unchecked" ? "card not checked" : "";
     if (c.state == "ro" && c.why.empty())
         return "card read only";
     if (c.state == "ro")
@@ -820,7 +842,7 @@ std::string Rescue::line_for(RescuePage p) const
         if (view_.unfixed == "other")
             return std::string(kStorageOther) + "\v" + rescue_key_hint();
         return rescue_top_line(args_, view_.start, data_.held,
-                               !(rescue_board() & (kRescueFlat | kRescueNw)) ? ""
+                               !(rescue_board() & (kRescueFlat | kRescueNw | kRescueRec)) ? ""
                                : !view_.data                                 ? data_.why
                                                                              : card_line(card_));
     case RescuePage::Settings:
@@ -944,7 +966,9 @@ void Rescue::working(int64_t now)
                 (r && r->helper && strcmp(r->helper, kCardfw) == 0) ||
                 ((rescue_board() & kRescueRec) && (verb_id_ == "install" || verb_id_ == "logs")) ||
                 (verb_id_ == "logs" && (rescue_board() & (kRescueFlat | kRescueNw)));
-    std::string line = verb_id_ == "plbattery" ? "working"
+    bool hung = card && exists(env_.run + "/card.hung");
+    std::string line = hung                    ? "card not checked. take the card out"
+                     : verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
     page_.status_page("recovery", line, {{title_, untag(run_.progress())}});
@@ -1181,6 +1205,11 @@ void Rescue::hand_go(int64_t now)
         return;
     }
     std::string v = args_.version.empty() ? "safe version" : args_.version;
+    bool keep = args_.entry == "keepk";
+    if (keep && card_.why == "unchecked") {
+        refuse(v + " not kept as the safe version", card_line(card_), now);
+        return;
+    }
     if (!view_.card_rw) {
         refuse(v + " not installed", card_line(card_), now);
         return;
@@ -1198,7 +1227,6 @@ void Rescue::hand_go(int64_t now)
         verb(Job::FlashK, rescue_row("flashk"), {}, "installing " + view_.k_version, now);
         return;
     }
-    bool keep = args_.entry == "keepk";
     if (!image_why_.empty()) {
         refuse(v + (keep ? " not kept as the safe version" : " not installed"), image_why_, now);
         return;
@@ -1574,6 +1602,10 @@ void Rescue::pick(const std::string& id, int64_t now)
         }
         else if (strcmp(r->id, "install") == 0 && !view_.upt_older.empty())
             verb(Job::Write, r, {"--older"}, r->title, now);
+        else if (strcmp(r->id, "backup") == 0 && card_.state == "rw" && card_.why == "unchecked")
+            toast("not backed up", card_line(card_), now);
+        else if (std::string why; strcmp(r->id, "logs") == 0 && !(why = rescue_logs_why(card_, view_.data)).empty())
+            toast("logs not copied", why, now);
         else
             verb(Job::Write, r, {}, r->title, now);
         return;

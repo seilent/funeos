@@ -74,6 +74,7 @@ std::string verb_line(const std::string& out);
 std::string usb_debug_value(const std::string& settings, bool marker);
 RescueCard read_card(const RescueEnv& e);
 std::string card_line(const RescueCard& c);
+std::string rescue_logs_why(const RescueCard& c, bool data);
 DataState read_data(const RescueEnv& e, pid_t own_group);
 std::vector<std::string> list_backups(const std::string& card, const char* board);
 std::pair<std::string, std::string> image_body(const FwImage& m, const std::string& k, bool record);

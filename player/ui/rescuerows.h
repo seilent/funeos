@@ -27,7 +27,6 @@ enum class RescueShow : uint8_t {
     Stock,
     Player,
     Image,
-    CardRw,
     NoData,
     Safe,
     Unfixed,

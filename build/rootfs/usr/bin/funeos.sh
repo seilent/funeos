@@ -2552,6 +2552,8 @@ dead_logs() {
         w="the card is in use by USB"
     elif ! sd_rw "$c"; then
         w="the card is not mounted read write"
+    elif card_loose; then
+        w="the card is not checked"
     elif [ "$ty" != vfat ] && [ "$ty" != exfat ]; then
         w="the card is $ty, not vfat or exfat"
     fi
@@ -2887,7 +2889,8 @@ card() {
     sd_strays
     while read -r x m x; do
         [ "$m" = "$sd" ] || continue
-        [ "$1" = force ] && ! sd_rw && [ $hung = 0 ] && runmount || return 0
+        [ "$1" = force ] && { ! sd_rw || card_loose; } && [ $hung = 0 ] && runmount &&
+            rm -f "$t/funeos-rescue.card" || return 0
     done < "$r/proc/mounts"
     if ! c=$(card_disk) || [ ! -e "$r/dev/$c" ]; then
         cdead=none
@@ -4259,7 +4262,7 @@ rrec() {
 card_marked() {
     local x= y=
     read -r x y 2> /dev/null < "$t/funeos-rescue.card"
-    case "$x $y" in "ro "?*) return 0 ;; esac
+    case "$x $y" in "rw unchecked" | "ro "?*) return 0 ;; esac
     return 1
 }
 
@@ -4286,8 +4289,14 @@ card_wait() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
 }
 
+card_loose() {
+    local x= y=
+    read -r x y 2> /dev/null < "$t/funeos-rescue.card"
+    [ "$x $y" = "rw unchecked" ]
+}
+
 rcard() {
-    local dev i=0 x f p rc ro= h lty lnode lrec
+    local dev i=0 x f p rc ro= h loose= lty lnode lrec
     local cans ccls crep cwhy ckey cscale
     lun_clear
     if lun_set; then
@@ -4331,7 +4340,11 @@ rcard() {
     fi
     if sd_on; then
         if sd_rw; then
-            rrec rw
+            if card_loose; then
+                rrec rw unchecked
+            else
+                rrec rw
+            fi
             return 0
         fi
         if ! runmount; then
@@ -4402,8 +4415,16 @@ rcard() {
                 [ "$crep" != 1 ] || ro="card has errors, START FUNE to fix"
                 ;;
             pending) ro="repair pending" ;;
-            unchecked) ro="check needed" ;;
+            unchecked)
+                if [ $fam = x1600 ]; then
+                    loose=unchecked
+                else
+                    ro="check needed"
+                fi
+                ;;
         esac
+    elif [ "$x" = 1 ]; then
+        ro="write protected"
     fi
     rc=0
     card_mount "$dev" "$lty" ${ro:+ro} || rc=$?
@@ -4414,7 +4435,7 @@ rcard() {
     elif [ -n "$ro" ]; then
         rrec ro "$ro"
     else
-        rrec rw
+        rrec rw $loose
     fi
 }
 
@@ -4529,7 +4550,7 @@ mt_card() {
             pending) ro="repair pending" ;;
             unchecked) ro="check needed" ;;
         esac
-    elif [ "$x" = 1 ] && [ "$m" != menu ]; then
+    elif [ "$x" = 1 ]; then
         ro="write protected"
         cdead=protected
     fi

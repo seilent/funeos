@@ -32,6 +32,24 @@ state() {
     echo "$*" > "$t/funeos-rescue.card.new" && mv "$t/funeos-rescue.card.new" "$t/funeos-rescue.card"
 }
 
+card_try() {
+    local s=$1 rc=0
+    shift
+    : > "$t/check.log"
+    bounded_run "$s" say "$t/check.log" true "$@" || rc=$?
+    ! kill -0 "$bounded_pid" 2> /dev/null || return 125
+    return $rc
+}
+
+card_line() {
+    echo "checking the card, keep it in"
+}
+
+card_wait() {
+    bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
+        "checking the card, keep it in"
+}
+
 mounted() {
     grep -q " $1 " "$r/proc/mounts" 2> /dev/null
 }
@@ -85,7 +103,7 @@ mount_card() {
         return 1
     fi
     [ -b "$r/dev/$lnode" ] || return 2
-    ro=$(card_ro "$disk") || return 1
+    ro=$(card_ro "$disk" "${1:-}") || return 1
     nc=
     [ "$board $ty" != "dx160 exfat" ] || nc=namecase=0,
     mkdir -p "$card"
@@ -137,7 +155,8 @@ card_ro() {
             esac
         fi
     fi
-    if [ -e "$data/fatfix.pend" ] && { ! p=$(cat "$data/fatfix.pend" 2> /dev/null) || [ -n "$p" ]; }; then
+    if [ "$2" != sound ] && [ -e "$data/fatfix.pend" ] &&
+        { ! p=$(cat "$data/fatfix.pend" 2> /dev/null) || [ -n "$p" ]; }; then
         echo "repair pending"
         return 0
     fi
@@ -150,7 +169,7 @@ card_ro() {
         say "card $lnode probe still running after 10 s"
         return 1
     fi
-    if [ $rc != 0 ]; then
+    if [ $rc != 0 ] && [ "$rc $2" != "5 sound" ]; then
         [ $rc = 5 ] || say "card $lnode not probed, funeos-fatck --probe exit $rc"
         echo "check needed"
     elif [ "$board" = dx160 ] && [ "$ty" = exfat ] && [ ! -e "$r/etc/funeos/exfat.rw" ]; then
@@ -169,17 +188,22 @@ unmount_card() {
 watch_card() {
     while :; do
         sleep 2
+        busy=
+        read -r busy 2> /dev/null < "$t/card.busy"
+        [ -z "$busy" ] || ! kill -0 "$busy" 2> /dev/null || continue
         n=$(card_disk)
+        [ -n "$n" ] || rm -f "$t/funeos-rescue.checked"
         if [ -n "$n" ]; then
-            if ! mounted "$card" && [ "$n" != "$failed" ]; then
+            if ! mounted "$card" && [ "$n" != "$failed" ] && [ ! -e "$t/card.hung" ]; then
                 mount_card
                 [ $? = 1 ] && failed=$n
             fi
         elif mounted "$card"; then
             unmount_card
             state "none no card"
-        elif [ -n "$failed" ]; then
+        elif [ -n "$failed" ] || [ -e "$t/card.hung" ]; then
             failed=
+            rm -f "$t/card.hung"
             state "none no card"
         fi
     done
@@ -302,6 +326,53 @@ safe_next() {
     return 1
 }
 
+card_open() {
+    local cans ccls crep cwhy ckey cscale was
+    hung=
+    disk=$(card_disk) || {
+        echo "no card"
+        return 1
+    }
+    unmount_card
+    if mounted "$card"; then
+        echo "card busy"
+        return 1
+    fi
+    if ! card_layout "$disk" || [ "$lshape" = 1 ] || [ ! -b "$r/dev/$lnode" ]; then
+        echo "card not read"
+        return 1
+    fi
+    card_volkey "$r/dev/$lnode" card_try
+    was=$ckey
+    card_sound "$r/dev/$lnode" "$data" card_try "$1" "$t/funeos-rescue.checked"
+    [ $cans != running ] || hung=1
+    case $cans in
+        sound)
+            if mount_card sound && mounted "$card" && [ -z "$ro" ]; then
+                card_volkey "$r/dev/$lnode" card_try
+                [ -n "$ckey" ] && [ "$ckey" = "$was" ] && return 0
+                unmount_card
+                echo "card changed, try again"
+                return 1
+            fi
+            ;;
+        errors | pending)
+            echo "card has errors, logs kept"
+            return 1
+            ;;
+        changed)
+            echo "card changed, try again"
+            return 1
+            ;;
+        *)
+            echo "card not checked, logs kept"
+            return 1
+            ;;
+    esac
+    echo "card not read"
+    return 1
+}
+
 card_rw() {
     case $(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null) in
         rw*) mounted "$card" && return 0 ;;
@@ -311,7 +382,7 @@ card_rw() {
 }
 
 copy_logs() {
-    card_rw || return 1
+    local s rc=0
     [ -x "$datafw" ] || {
         echo "logs not copied: no funeos-datafw in this recovery"
         return 1
@@ -320,6 +391,40 @@ copy_logs() {
         echo "logs not copied: storage not mounted"
         return 1
     }
+    s=$(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null)
+    case $s in
+        rw*) ;;
+        "ro check needed" | "ro repair pending")
+            echo $$ > "$t/card.busy"
+            if card_open "$1"; then
+                rm -f "$t/funeos-rescue.checked"
+                FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs" || rc=$?
+                unmount_card
+            else
+                rc=1
+            fi
+            mount_card 2> /dev/null
+            if [ -n "$hung" ] && ! mounted "$card"; then
+                true > "$t/card.hung"
+                state "none card not checked"
+            fi
+            rm -f "$t/card.busy"
+            return $rc
+            ;;
+        "ro card "*)
+            echo "${s#ro }"
+            return 1
+            ;;
+        "ro "*)
+            echo "card read only: ${s#ro }"
+            return 1
+            ;;
+        *)
+            echo "${s#none }"
+            return 1
+            ;;
+    esac
+    card_rw || return 1
     FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs"
     return $?
 }
@@ -485,10 +590,21 @@ repair_storage() {
 }
 
 hold() {
-    lm=
-    copy_logs > "$t/hold.log" 2>&1 && lm="logs in funeos-logs on the card"
+    lm= lm2=
+    if copy_logs card_wait > "$t/hold.log" 2>&1; then
+        lm="logs copied" lm2="in funeos-logs on the card"
+    else
+        lm2=$(sed -n '$p' "$t/hold.log")
+        case $lm2 in
+            "no card" | "card "*", logs kept" | "card changed, try again" | "card read only: write protected")
+                lm="logs not copied"
+                ;;
+            *) lm2= ;;
+        esac
+    fi
     bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
-        "recovery menu does not start" "funeos-rescue exit $1" ${lm:+"$lm"} "power off in $((hold_s / 60)) min"
+        "recovery menu does not start" "funeos-rescue exit $1" ${lm:+"$lm"} ${lm2:+"$lm2"} \
+        "power off in $((hold_s / 60)) min"
     sleep "$hold_s"
     down poweroff
 }
@@ -535,7 +651,7 @@ case ${1:-} in
         data_off
         exit $rc
         ;;
-    logs) copy_logs ;;
+    logs) copy_logs card_line ;;
     install) install_image "${2:-$board.upt}" "${3:-}" ;;
     repair) repair_storage "${2:-}" ;;
     safe) safe_next ;;

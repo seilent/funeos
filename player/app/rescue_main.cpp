@@ -16,6 +16,7 @@
 #include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../sys/backlight.h"
+#include "../sys/upttext.h"
 #include "../ui/accent.h"
 #include "../ui/tokens.h"
 #include "rescue.h"
@@ -358,7 +359,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                                   : "top";
     if (sheet)
         head = "settings";
-    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull");
+    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull" ||
+                                     tail == "logserrors" || tail == "logsunchecked");
     RescuePage at = copied && (rescue_board() & (kRescueNw | kRescueVR)) ? RescuePage::Logs
                     : head == "settings" ? RescuePage::Settings
                     : head == "data"     ? RescuePage::Data
@@ -602,9 +604,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         bool pl = tail == "player", kk = tail == "keepk";
         bool bi = tail == "builtin" || tail == "builtinfail";
         bool reset = tail == "factorycard", back = tail == "restorecard";
-        bool copy = tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull";
+        bool card = tail == "logserrors" || tail == "logsunchecked";
+        bool copy = tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull" || card;
         d.rc = tail == "fail" || tail == "flash" || kk || pl || tail == "builtinfail" ? 1 : 0;
-        if (tail == "logsro" || tail == "logsbusy" || tail == "logsfull" || reset || back)
+        if (tail == "logsro" || tail == "logsbusy" || tail == "logsfull" || card || reset || back)
             d.rc = 1;
         std::string bn = board::kName;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
@@ -617,6 +620,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 : tail == "logsfull"     ? "datafw: card free 900 KB, the logs need 26624 KB\n"
                 : tail == "logs"         ? "datafw: logs " + bn + "-20261220-101500, 41 files\n"
                 : tail == "logsro"       ? "datafw: card /mnt/sd_0 not mounted rw\n"
+                : card                   ? std::string(tail == "logserrors" ? kLogsCardErrors : kLogsNotChecked) + "\n"
                 : tail == "logsbusy"     ? "datafw: data dir busy\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;

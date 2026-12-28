@@ -57,7 +57,7 @@ const std::vector<RescueRow> kTable = {
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "the version on the card, in place of this one"},
     {"settings", "settings", kRescueRec, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueRec, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
-    {"logs", "copy logs", kRescueRec, P::Top, S::CardRw, K::Write, 0, P::None, kRecHelper, {"logs"}, 300,
+    {"logs", "copy logs", kRescueRec, P::Top, S::Always, K::Write, 0, P::None, kRecHelper, {"logs"}, 900,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueRec, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueRec, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
@@ -71,10 +71,10 @@ const std::vector<RescueRow> kTable = {
     {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"settings", "settings", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
-    {"logs", "copy logs", kRescueFlat, P::Top, S::CardRw, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
+    {"logs", "copy logs", kRescueFlat, P::Top, S::Always, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueFlat, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
-    {"logspage", "logs", kRescueNw, P::Top, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
+    {"logspage", "logs", kRescueNw, P::Top, S::Always, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueFlat | kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
      A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
@@ -101,7 +101,7 @@ const std::vector<RescueRow> kTable = {
     {"restore", "restore", kRescueData, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
     {"keepold", "use the older copy", kRescueData, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
      {"use the older copy?"}, A::Row, "the newer copy stays on the dap"},
-    {"logspage", "logs", kRescueVR, P::Data, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
+    {"logspage", "logs", kRescueVR, P::Data, S::Always, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"usb", "usb", kRescueVR, P::Data, S::Always, K::Page, 0, P::Usb, nullptr, {}, 0, {}, A::Row},
     {"databack", "back", kRescueData, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
@@ -120,12 +120,12 @@ const std::vector<RescueRow> kTable = {
      {"usbdebug", "on"}, 10, {"usb debugging on?"}, A::Row, "adb is on from the next start"},
     {"usbback", "back", kRescueVR, P::Usb, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"logs", "copy logs", kRescueVR, P::Logs, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs"}, 180,
+    {"logs", "copy logs", kRescueVR, P::Logs, S::Always, K::Write, 0, P::None, kCardfw, {"logs"}, 180,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
     {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"logs", "copy logs", kRescueNw, P::Logs, S::DataCard, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
+    {"logs", "copy logs", kRescueNw, P::Logs, S::Always, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
      {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
     {"logsback", "back", kRescueNw, P::Logs, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
@@ -294,8 +294,6 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.player;
     case S::Image:
         return v.data && v.card && v.image;
-    case S::CardRw:
-        return v.data && v.card_rw;
     case S::NoData:
         return (!v.mounted || !v.start) && v.unfixed != "check" && v.unfixed != "failed";
     case S::Safe:

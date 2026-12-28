@@ -222,6 +222,8 @@ EOF
                 add 755 "$o/$arch/funeos-fatck" usr/bin/funeos-fatck player
                 add 755 "$o/$arch/funeos-plslot" usr/bin/funeos-plslot player
                 add 755 "$o/$arch/funeos-flock" usr/bin/funeos-flock player
+                add 755 "$exf/fsck.exfat" usr/lib/funeos/fsck/fsck.exfat exfatprogs
+                echo "./usr/lib/funeos/fsck d 111 exfatprogs" >> "$manifest"
                 add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
                 add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
                 add 755 "$adbd/$arch/adbd" usr/bin/adbd adbd
@@ -244,7 +246,7 @@ EOF
                     : > "$g/exfat.rw"
                     add 644 "$g/exfat.rw" etc/funeos/exfat.rw build
                 fi
-                lics+=("$adbd/licenses")
+                lics+=("$adbd/licenses" "$exf/licenses")
             else
                 add 755 "$repo/build/dx160/early/init" init dx160
             fi
@@ -410,6 +412,7 @@ usr/bin/funeos-fatck $o/$arch/funeos-fatck
 usr/bin/funeos-plslot $o/$arch/funeos-plslot
 usr/bin/funeos-flock $o/$arch/funeos-flock
 usr/bin/adbd $adbd/$arch/adbd
+usr/lib/funeos/fsck/fsck.exfat $exf/fsck.exfat
 sbin/e2fsck $e2fs/e2fsck
 sbin/usb_adb_enable.sh $repo/build/stage/rootfs/sbin/usb_adb_enable.sh
 etc/init.d/S05adb $repo/build/stage/rootfs/etc/init.d/S05adb
@@ -423,6 +426,8 @@ etc/funeos/board $repo/build/dx160/rootfs/etc/funeos/board
 etc/funeos/datatable $o/datatable
 usr/share/funeos/fonts/selawk.ttf $o/fonts/selawk.ttf
 EOF
+            grep -q '^\./usr/lib/funeos/fsck d 111 ' "$dir/writer.files" ||
+                die "usr/lib/funeos/fsck, the check's own root, is not a dir of mode 111 in the writer ramdisk"
             for f in etc/funeos/trust etc/funeos/testkey; do
                 grep -q "^\./$f f " "$dir/writer.files" || die "no /$f in the writer ramdisk"
             done

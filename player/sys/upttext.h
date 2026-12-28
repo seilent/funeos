@@ -6,6 +6,10 @@
 
 namespace fd {
 
+constexpr char kLogsCardErrors[] = "card has errors, logs kept";
+constexpr char kLogsNotChecked[] = "card not checked, logs kept";
+constexpr char kLogsCardChanged[] = "card changed, try again";
+
 #if defined(FD_BOARD_A50) || defined(FD_BOARD_A40) || defined(FD_BOARD_A30)
 inline constexpr const UptBoard* kUptJoint = &kA345Board;
 #else

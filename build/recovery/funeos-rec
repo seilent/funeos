@@ -230,6 +230,14 @@ fsck_live() {
     return 1
 }
 
+line_test_on() {
+    if bounded_run 2 say /dev/null : sh -c 'echo 0x02-0x7d > "$1"' sh "$r/sys/bus/i2c/devices/0-006a/charge_info"; then
+        say "charge line test on written"
+    else
+        say "charge line test on not written"
+    fi
+}
+
 down() {
     stop_watch
     if fsck_live; then
@@ -251,6 +259,7 @@ down() {
     if [ "$1" = reboot ]; then
         $do_reboot
     else
+        [ "$board" != dx160 ] || line_test_on
         $do_poweroff
     fi
     while :; do

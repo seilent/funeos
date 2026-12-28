@@ -1092,6 +1092,7 @@ dreboot() {
     fi
     charge_on dreboot
     if [ -n "$off" ] || [ -e "$t/funeos.poweroff" ]; then
+        line_test_back dreboot
         wdt_stop
         "$r/sbin/poweroff" -n -f
     else
@@ -1423,6 +1424,28 @@ bridge_off() {
         fi
     done
     [ "$m" = 3 ] || charger_back "$1"
+}
+
+line_test_on() {
+    local v= chg=$r/sys/bus/i2c/devices/0-006a/charge_info
+    cat "$chg" < /dev/null > /dev/null 2>&1
+    v=$(charger_read 2)
+    case $v in
+        7c | fc)
+            echo 0x02-0x7d 2> /dev/null > "$chg"
+            v=$(charger_read 2)
+            say "charge line test on written, the charger reads 02 ${v:-nothing}, $1"
+            ;;
+        *) say "charge line test left as it is, the charger reads 02 ${v:-nothing}, $1" ;;
+    esac
+}
+
+line_test_back() {
+    local h=$hung
+    [ $fam = dx160 ] || return 0
+    bounded_for 2 line_test_on "$1"
+    hung=$h
+    return 0
 }
 
 charge_on() {
@@ -5664,6 +5687,7 @@ launch() {
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
             charge_on poweroff
+            line_test_back poweroff
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
                 bounded "$r/usr/bin/funeos-syncfs" "$r/data"
                 "$r/sbin/poweroff" -n -f

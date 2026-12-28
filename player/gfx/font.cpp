@@ -2356,7 +2356,7 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             j.seq = seq_++;
         }
     };
-    bool found = false;
+    bool found = false, drawn = false;
     if (busy_on_ && busy_.key == key) {
         renew(busy_);
         found = true;
@@ -2364,10 +2364,10 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
     for (size_t i = 0; i < done_.size() && !found; i++)
         if (done_[i].job.key == key) {
             renew(done_[i].job);
-            found = true;
+            found = drawn = true;
         }
     for (size_t i = 0; i < direct_done_.size() && !found; i++)
-        found = direct_done_[i].job.key == key;
+        found = drawn = direct_done_[i].job.key == key;
     for (size_t i = 0; i < jobs_.size() && !found; i++)
         if (jobs_[i].key == key) {
             renew(jobs_[i]);
@@ -2385,7 +2385,8 @@ void Fonts::ask(uint64_t key, Need n, bool owed, bool kept, int x, int y)
         busy_nice_ = false;
         boost();
     }
-    cv_.notify_one();
+    if (!drawn)
+        cv_.notify_one();
 }
 
 bool Fonts::push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y)
@@ -2404,10 +2405,15 @@ bool Fonts::push_job(uint64_t key, Need n, bool owed, bool kept, int x, int y)
             at = oldest(Need::Predicted, false);
         if (at < 0 && n <= Need::Visible)
             at = oldest(Need::Visible, true);
+        bool full = at < 0 && (n > Need::Visible || jobs_.size() >= kJobCap + kJobGrow);
+        if (full ? owed : at >= 0 && jobs_[(size_t)at].owed) {
+            owed_in_ = true;
+            signal();
+        }
+        if (full)
+            return false;
         if (at >= 0)
             jobs_.erase(jobs_.begin() + at);
-        else if (n > Need::Visible || jobs_.size() >= kJobCap + kJobGrow)
-            return false;
     }
     Job j;
     j.key = key;

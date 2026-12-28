@@ -480,6 +480,7 @@ const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";
 const char* const kA30StateCut = "The player's firmware was partly written. The player may not start.";
 const char* const kA30StateHung = "An update on the player did not finish. The player may not start.";
+const char* const kA30StateMisc = "The player's firmware was not changed.";
 const char* const kDX160Lost =
     "The connection to the player was lost. Connect it again, then run the installer again.";
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "

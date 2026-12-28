@@ -257,6 +257,7 @@ extern const char* const kA30StateSony;
 extern const char* const kA30StateBack;
 extern const char* const kA30StateCut;
 extern const char* const kA30StateHung;
+extern const char* const kA30StateMisc;
 extern const char* const kDX160Lost;
 extern const char* const kDX160LostWriting;
 extern const char* const kDX160Layout;

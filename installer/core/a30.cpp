@@ -2075,8 +2075,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     std::vector<uint8_t> boot;
     if (!a30_read(m, matched[0]->row("misc")->start, kSector, "misc", boot, w))
         return false;
-    a30_start_ = boot[0] != 0;
-    if (a30_start_)
+    a30_start_ = boot[0] != 0 || j_.get("misc") == "hung";
+    if (boot[0] != 0)
         io_.log.line("a30 misc: a start command is set, an update of the player's own did not end");
     const LayoutRow& nvp = *matched[0]->row("nvp");
     std::vector<uint8_t> tab;
@@ -2969,6 +2969,10 @@ bool Flow::a30_misc_clear(Mtk& m, Step& w)
             return true;
         }
         if (e.ok()) {
+            if (!j_.add("misc", a30_start_ ? "hung" : "rest")) {
+                w = journal_failed();
+                return false;
+            }
             std::vector<uint8_t> none(kMtkMiscMax, 0);
             e = m.write(allow, "misc", none.data(), none.size());
             if (e.ok())
@@ -3392,7 +3396,7 @@ std::string Flow::a30_state() const
         return kA30StateBack;
     if (journal_broken(j_) || j_.has("write") || j_.has("rollback"))
         return kA30StateCut;
-    return a30_start_ ? kA30StateHung : "Nothing on the player was changed.";
+    return a30_start_ ? kA30StateHung : j_.has("misc") ? kA30StateMisc : "Nothing on the player was changed.";
 }
 
 FlowResult Flow::a30_check(const std::string& what)

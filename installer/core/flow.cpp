@@ -1543,9 +1543,12 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
         if (!a30_mode(wrote, w))
             return false;
         if (kind_ != "a30-resume") {
+            bool hung = !open.empty() && !wrote && j_.get("misc") == "hung";
             if (!open.empty() && !wrote)
                 j_.add("stop", "stale");
             j_.start(kind_, run_id_, io_.clock.unix_s());
+            if (hung)
+                j_.add("misc", "hung");
         }
         std::string pend = pending_.path();
         if (j_.merge(pending_) && (linked(pend) || !(remove_file(pend) && remove_dir(dir_of(pend)))))

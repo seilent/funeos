@@ -169,8 +169,8 @@ trait kWifi24Only 0
 trait kWifiHelperMs 60000
 trait kAicWifiHelperMs 60000
 trait kWebPeers 4
-trait kSleep 0
-trait kIdleSleep 0
+trait kSleep 1
+trait kIdleSleep 1
 trait kScreenOffIdle 0
 trait kIdleNodes {dpidle="",cpulimit=""}
 trait kLateStage 0
@@ -227,9 +227,9 @@ trait kJackNeedsAwake 0
 trait kLpaSleep 0
 trait kBtRidesSleep 0
 trait kBtUart "ttyHS0"
-trait kWakeIrqRtc {}
+trait kWakeIrqRtc {"pm8xxx_rtc_alarm"}
 trait kWakeIrqBt {}
-trait kWakeIrqKey {}
+trait kWakeIrqKey {"pon_kpdpwr_status"}
 trait kSleepWithRoute 0
 trait kLpaLong 1
 trait kLpaIdleWake 0

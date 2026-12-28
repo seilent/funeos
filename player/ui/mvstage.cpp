@@ -16,7 +16,7 @@ constexpr uint32_t kStageInk = 0xffffff, kStageDark = 0x2a2935, kStageDeep = 0x7
                    kStageFrame = 0x661a1e, kStageNavy = 0x262a3e, kStageIndigo = 0x2b284b;
 constexpr uint8_t kStageCols = 0, kStageBars = 1, kStageQuiet = 2, kStageMidBar = 3, kStageCall = 4, kStageDiscs = 5,
                   kStageBeads = 6, kStageRing = 7, kStageTail = 8, kStageFlank = 9, kStageRows = 10, kStageBand = 11,
-                  kStageDiscRow = 12, kStageQuietRow = 13;
+                  kStageDiscRow = 12, kStageQuietRow = 13, kStageRunBand = 14, kStageBubbles = 15;
 constexpr fx kStageDiscSize = std::max(tok::mvSub, fx_mul(mv_fr(0.037), tok::canvasH));
 constexpr MvPop kStageRingPops[] = {{0, 0, (uint8_t)Curve::Linear},
                                     {185, mv_fr(1.26), (uint8_t)Curve::Linear},
@@ -58,9 +58,9 @@ constexpr MvEvent stage_bars(MvEvGroup g, MvMark at, uint8_t layout, uint32_t rg
     return e;
 }
 
-constexpr std::array<MvLayout, 14> stage_layouts()
+constexpr std::array<MvLayout, 16> stage_layouts()
 {
-    std::array<MvLayout, 14> a{};
+    std::array<MvLayout, 16> a{};
     MvLayout& cols = a[kStageCols] = stage_base(
         MvForm::Column, {MvPlace::Home, mv_fr(0.86), mv_fr(0.12), mv_anchor(kMvMid, kMvTop)}, fx_int(16));
     cols.mirror = {MvPlace::Home, mv_fr(0.55), mv_fr(0.12), mv_anchor(kMvMid, kMvTop)};
@@ -192,17 +192,34 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     qrow.step_y = mv_fr(2.6);
     qrow.lines = 3;
     qrow.stagger_ms = fx_int(66);
+    a[kStageRunBand] = band;
+    a[kStageRunBand].west = kStageBubbles;
+    MvLayout& bubbles = a[kStageBubbles] = band;
+    bubbles.part[0] = {MvPlace::Home, kHalf, mv_fr(0.26), mv_anchor(kMvMid, kMvTop)};
+    bubbles.size = fx_int(16);
+    bubbles.min_size = tok::mvSub;
+    bubbles.line_pitch = mv_fr(1.9);
+    bubbles.step_y = mv_fr(3.8);
+    bubbles.lines = 3;
+    bubbles.reveal = 3;
+    bubbles.stagger_ms = fx_int(50);
+    bubbles.move_ms = fx_int(167);
+    bubbles.box = {MvBoxKind::Bubble, kStageDeep, 0, mv_fr(0.8), mv_fr(0.8)};
+    bubbles.box.gap = mv_fr(0.3);
+    bubbles.box.pad = mv_fr(0.45);
+    bubbles.stars = 0;
     return a;
 }
 
-constexpr std::array<MvLayout, 14> kStageLayouts = stage_layouts();
+constexpr std::array<MvLayout, 16> kStageLayouts = stage_layouts();
 
 constexpr uint8_t kStageVerseKana[] = {kStageCols, kStageCols, kStageBars},
                   kStageVerseFlat[] = {kStageRows, kStageRows, kStageBand}, kStageThree[] = {3, 3, 3},
                   kStagePreKana[] = {kStageQuiet, kStageQuiet, kStageMidBar},
                   kStagePreFlat[] = {kStageQuietRow, kStageQuietRow, kStageBand},
                   kStageRunKana[] = {kStageDiscs, kStageDiscs, kStageBeads, kStageRing},
-                  kStageRunFlat[] = {kStageDiscRow, kStageDiscRow, kStageBand, kStageRows}, kStageTwos[] = {2, 2, 2, 2},
+                  kStageRunFlat[] = {kStageDiscRow, kStageDiscRow, kStageRunBand, kStageRows},
+                  kStageTwos[] = {2, 2, 2, 2},
                   kStageBridgeKana[] = {kStageFlank}, kStageBridgeFlat[] = {kStageQuietRow}, kStageTwo[] = {2};
 
 constexpr MvDeckSet kStageDecks[] = {

@@ -18,7 +18,7 @@ enum class MvPlace : uint8_t { Band, Row, Home, Edge };
 enum class MvEvKind : uint8_t { Fill, Wash, Flash, Blur, Bars, Sprite, Card, Prism, Mono, Border, Spot };
 enum class MvEvGroup : uint8_t { Ground, Under, Over };
 enum class MvMark : uint8_t { TrackStart, TrackEnd, Entry, LineStart, Change, GapStart, GapEnd, Page };
-enum class MvBoxKind : uint8_t { None, Bar, Under, Pill, Rules, Rule, Grid, Disc, Beads, Cell, Side, Hair };
+enum class MvBoxKind : uint8_t { None, Bar, Under, Pill, Rules, Rule, Grid, Disc, Beads, Bubble, Cell, Side, Hair };
 enum class MvShape : uint8_t { Leaf, Petal, Star, Lamp, Glow, Arc, Dot, Disc };
 enum class MvStep : uint8_t { Line, Block };
 enum class MvField : uint8_t { Title, Artist, Album, Header, Label, Count, Song };
@@ -96,6 +96,8 @@ struct MvTone {
     bool panel = false;
 };
 
+enum class MvTurned : uint8_t { None, Steps, Word };
+
 struct MvLayout {
     MvForm form = MvForm::Row;
     MvPart part[3] = {};
@@ -145,6 +147,8 @@ struct MvLayout {
     bool own_y = false;
     fx win_dy = 0;
     bool box_fade = false, shaded = false;
+    MvTurned turned = MvTurned::None;
+    uint8_t alone = kMvNone, west = kMvNone;
 };
 
 struct MvEvent {
@@ -493,6 +497,11 @@ constexpr bool mv_valid(const MvLook& k)
             return false;
     for (uint8_t i = 0; i < k.n_layouts; i++) {
         const MvLayout& l = k.layouts[i];
+        if (!id(l.west) || (l.west != kMvNone && k.layouts[l.west].west != kMvNone) ||
+            (l.turned == MvTurned::Word && l.alone == kMvNone) ||
+            (l.turned != MvTurned::None && (k.engine || l.form != MvForm::Row || !id(l.alone))) ||
+            (l.box.kind == MvBoxKind::Bubble && (!k.engine || l.form != MvForm::BigRow || l.stars == kMvNone)))
+            return false;
         if (l.parts < 1 || l.parts > 3 || !id(l.fallback) || !sprite(l.stars) || (l.curve && l.curve->n < 2) ||
             ((l.widen || l.widen_long) && (l.box.kind != MvBoxKind::None || l.curve)) ||
             (l.count && l.count->tick_ms <= 0) || !angle(l.turn) || l.part_mid < 0 || l.part_mid > kOne ||

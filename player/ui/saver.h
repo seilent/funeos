@@ -330,7 +330,7 @@ public:
         std::vector<MvBlock> blocks;
         int64_t median = 0, end = 0, titles_end = 0, titles_at = -1, page_open = 0;
         int first = -1, last = -1;
-        bool dense = false, kana = false;
+        bool dense = false, kana = false, west = false;
         fx spot = 0;
     };
     enum class MvShot : uint8_t {
@@ -380,7 +380,7 @@ public:
     static MvPlan mv_plan(const Words& w, std::vector<int32_t>& wide64, const std::vector<int32_t>& wide0,
                           const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
                           const MvLook& look);
-    static void mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide64);
+    static void mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide64, bool held);
     static bool mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
                          const std::vector<int32_t>& wide0, const std::vector<std::vector<MvPhrase>>& phrases,
                          const std::vector<int>& pitch);
@@ -1620,6 +1620,7 @@ private:
         bool mirror = false;
         fx grow = 0;
         std::vector<Rect> boxes, stars, hairs;
+        std::vector<int64_t> box_at;
         uint32_t box_rgb = 0;
         uint8_t star = kMvNone;
         int page = -1;
@@ -1659,7 +1660,7 @@ private:
     std::unordered_map<uint32_t, std::pair<int, int>> mv_reach_;
     void mv_glyph_reach(Weight wt, bool serif, int cls, int p, int& up, int& dn);
     std::vector<uint8_t> mv_rule_cov_;
-    CoverRuns mv_rule_runs_;
+    CoverRuns mv_rule_runs_, mv_rule_row_;
     void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, int tail) const;
     struct MvPlanJob {
         std::shared_ptr<const Words> w;

@@ -13,7 +13,8 @@ namespace fd {
 
 namespace {
 
-constexpr uint8_t kClassicRow = 0, kClassicBig = 1, kClassicColumn = 2, kClassicLead = 3;
+constexpr uint8_t kClassicRow = 0, kClassicBig = 1, kClassicColumn = 2, kClassicLead = 3, kClassicSteps = 4,
+                  kClassicWord = 5;
 
 constexpr MvLayout classic_row()
 {
@@ -26,6 +27,7 @@ constexpr MvLayout classic_row()
     k.out_ms = tok::motion_mvOut;
     k.widen = tok::mvWiden;
     k.widen_ms = tok::motion_mvWiden;
+    k.west = kClassicSteps;
     return k;
 }
 
@@ -37,6 +39,7 @@ constexpr MvLayout classic_big()
     k.size = tok::mvChorus;
     k.move_ms = tok::motion_saverWordFadeIn;
     k.out_ms = tok::motion_mvOut;
+    k.west = kClassicWord;
     return k;
 }
 
@@ -68,7 +71,41 @@ constexpr MvLayout classic_lead()
     return k;
 }
 
-constexpr MvLayout kClassicLayouts[] = {classic_row(), classic_big(), classic_column(), classic_lead()};
+constexpr MvLayout classic_steps()
+{
+    MvLayout k = classic_column();
+    k.form = MvForm::Row;
+    k.turned = MvTurned::Steps;
+    k.fallback = kMvNone;
+    k.min_size = fx_int(18);
+    k.lines = 3;
+    return k;
+}
+
+constexpr MvLayout classic_word()
+{
+    MvLayout k;
+    k.form = MvForm::Row;
+    k.turned = MvTurned::Word;
+    k.alone = kClassicBig;
+    k.size = tok::mvLyric;
+    k.min_size = fx_int(18);
+    k.lead = tok::mvLead;
+    k.lead_gap = tok::mvLeadGap;
+    k.lines = 3;
+    k.fade = true;
+    k.in_ms = 2 * tok::motion_mvLeadStep;
+    k.move_ms = k.in_ms;
+    k.out_ms = tok::motion_mvOut;
+    return k;
+}
+
+constexpr MvLayout kClassicLayouts[] = {classic_row(),
+                                        classic_big(),
+                                        classic_column(),
+                                        classic_lead(),
+                                        classic_steps(),
+                                        classic_word()};
 
 constexpr MvEvent mv_over(MvEvKind kind)
 {

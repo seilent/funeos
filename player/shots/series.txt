@@ -504,3 +504,7 @@ npgo v1,r1,a105 np-artist-home t4nback:{0+20}:artist:accentoff t4nback:{0+20}:ar
 backtwice v1,r1,a105 artist-hub-home t4:{183+40}:again250:accentoff
 backtwice v1,r1,a105 sub-settings-home t4:{200+40}:settings:again250:accentoff
 backtwice v1,r1,a105 album-hub-home t4m:{133+40}:again200:accentoff
+eqadj v1,r1,a105,a30 eqadj-slide eqadj:{0+100}:slide:run:accentoff
+eqadj v1,r1,a105,a30 eqadj-taplook eqadj:{-50+30}:tap:run:accentoff
+eqadj v1,r1,a105,a30 eqadj-tapcancel eqadj:{-50+30}:tapcancel:run:accentoff
+eqadj v1,r1,a105,a30 eqadj-exitcancel eqadj:{-50+30}:exitcancel:run:accentoff

@@ -4409,6 +4409,12 @@ private:
     void adjust_close(bool revert, int64_t now);
     void adjust_event(const Event& e, int64_t now);
     void adjust_typed(int side, int64_t now);
+    EqPane* adjust_eq(EqPane::ERow& r);
+    int adjust_per(const EqPane::ERow* r) const;
+    std::string adjust_key() const;
+    bool adjust_set(EqPane* q, const EqPane::ERow& r, int from, int n, int64_t now);
+    void adjust_tap(int side, int d, int64_t now);
+    void adjust_slide(const Event& e, bool start, int64_t now);
     bool adjust_request(int side, KbRequest& r);
     KbRequest balance_request(int s) const;
     void adjust_tick(int64_t now);
@@ -6511,9 +6517,10 @@ private:
     Over over_ = Over::None, swipe_over_ = Over::None;
     Adj adj_ = Adj::None;
     AdjustHud adj_hud_;
-    int adj_side_ = 0, adj_hit_ = -1, adj_num_ = -1;
-    fx adj_x_ = 0, adj_y_ = 0;
-    bool adj_down_ = false;
+    int adj_side_ = 0, adj_hit_ = -1, adj_num_ = -1, adj_col_ = 0, adj_units_ = 0, adj_from_ = 0;
+    fx adj_x_ = 0, adj_y_ = 0, adj_ay_ = 0, adj_ly_ = 0;
+    bool adj_down_ = false, adj_tap_ = false, adj_slide_ = false, adj_stop_ = false;
+    std::string adj_seen_;
     ClockPicker picker_;
     fx picker_a0_ = 0;
     bool picker_hold_ = false, picker_warmed_ = false;

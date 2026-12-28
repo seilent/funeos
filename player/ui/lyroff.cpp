@@ -36,8 +36,13 @@ void LyricsOffsetField::begin()
 
 int32_t LyricsOffsetField::step(int d, bool coarse)
 {
+    return set(value_ + d * (coarse ? kLyrOffsetCoarse : kLyrOffsetStep));
+}
+
+int32_t LyricsOffsetField::set(int32_t ms)
+{
     if (editing_)
-        value_ = std::clamp(value_ + d * (coarse ? kLyrOffsetCoarse : kLyrOffsetStep), -kLyrOffsetMax, kLyrOffsetMax);
+        value_ = std::clamp(ms, -kLyrOffsetMax, kLyrOffsetMax);
     return value_;
 }
 

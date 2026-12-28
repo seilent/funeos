@@ -118,6 +118,11 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete eq:500:kept eq:500:keptao eq:500:keptlist eq:500:gkept eq:500:full
     eq:500:gsave eq:500:gnamed eq:500:rename eq:500:renamed eq:500:taken eq:500:import eq:500:importfound eq:500:importing eq:500:imported
     eq:500:gimport eq:500:export eq:500:update eq:500:updatelong eq:500:updateconfirm eq:500:gupdate eq:500:reset eq:500:resetconfirm
+    eqadj:500:rest eqadj:500:plus eqadj:500:minus eqadj:500:dim eqadj:500:exit eqadj:500:tap eqadj:500:tapgain eqadj:500:tapq
+    eqadj:500:tapfreq eqadj:500:tapoffgrid eqadj:500:tapend eqadj:500:tapoffset eqadj:500:tapbal eqadj:500:unit eqadj:500:slide
+    eqadj:500:slidedown eqadj:500:end eqadj:500:endback eqadj:500:freq eqadj:500:offgrid eqadj:500:q eqadj:500:graphic
+    eqadj:500:knob eqadj:500:refused eqadj:500:slowstart eqadj:500:balance eqadj:500:balcross eqadj:500:offset
+    eqadj:500:touchcut eqadj:500:tapcancel eqadj:500:exitcancel eqadj:500:idleup eqadj:500:sideways
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
     eqkbd:500:numtap eqkbd:500:numearly eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:4000 saver:9000 saver:4000:photo saver:4000:cjk saver:4000:accent

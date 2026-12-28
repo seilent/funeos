@@ -428,7 +428,23 @@ public:
         bool operator==(const Col& o) const { return num == o.num && label == o.label && up == o.up && down == o.down; }
     };
     enum Hit { None = -1, Exit, Up0, Down0, Up1, Down1 };
-    enum Part { AExit, APlus0, AMinus0, ALabel0, ANum0, APlus1, AMinus1, ALabel1, ANum1, ALine1, ALine2, kAdjParts };
+    enum Part {
+        AExit,
+        APlus0,
+        AMinus0,
+        ALabel0,
+        ANum0,
+        APlus1,
+        AMinus1,
+        ALabel1,
+        ANum1,
+        ALine1,
+        ALine2,
+        AGlowPlus,
+        AGlowMinus,
+        AGlowExit,
+        kAdjParts
+    };
 
     void open(int64_t now, std::vector<Col> cols, const std::string& line1, const std::string& line2);
     void set(std::vector<Col> cols, const std::string& line2, int64_t now);
@@ -436,13 +452,18 @@ public:
     {
         if (hide_at_ < 0)
             hide_at_ = now;
+        press_cancel(now);
     }
+    void press(int h, int64_t now);
+    void press_cancel(int64_t now);
+    void press_up(bool tap, int64_t now);
     void drop(bool keep = false)
     {
         shown_ = false;
         hide_at_ = pop_at_[0] = pop_at_[1] = -1;
         drawn_pop_[0] = drawn_pop_[1] = kOne;
         dirty_ = true;
+        press_reset();
         if (!keep)
             for (AdjPart& p : parts_)
                 p = AdjPart{};
@@ -472,14 +493,16 @@ public:
     const std::vector<Col>& cols() const { return cols_; }
     const std::string& line2() const { return line2_; }
     void invalidate() { dirty_ = true; }
-    void step(Fonts& f, GlyphCache& g);
+    void step(Fonts& f, GlyphCache& g, int64_t now);
     void ops(Frame& fr, int64_t now, uint16_t first) const;
     bool part(int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t part_version(int i) const { return i >= 0 && i < kAdjParts ? parts_[i].ver : 0; }
 
 private:
+    static constexpr int kGlows = kAdjParts - AGlowPlus;
+    enum class Up : uint8_t { Held, Acted, Idle, Cancelled };
     struct Legs {
-        fx scrim = 0, number = 0, exit = 0, group = 0, text = 0, text_dx = 0;
+        fx scrim = 0, number = 0, exit = 0, group = 0, text = 0, text_dx = 0, sign_glow = 0, exit_glow = 0;
     };
     struct AdjPart {
         std::vector<uint8_t> cov;
@@ -494,11 +517,26 @@ private:
     fx pop(int i, int64_t now) const;
     int alpha_of(int i, const Legs& o) const;
     int col_x(int i) const;
-    bool shown_ = false, dirty_ = true;
+    void press_reset();
+    fx press_k(int64_t now) const;
+    int64_t press_end() const;
+    int press_glow() const
+    {
+        return exit_lit_ ? AGlowExit : press_ == None ? -1 : (press_ - Up0) % 2 ? AGlowMinus : AGlowPlus;
+    }
+    void step_parts(Fonts& f, GlyphCache& g);
+    void step_glow(int i, Fonts& f, GlyphCache& g);
+    bool shown_ = false, dirty_ = true, exit_lit_ = false;
+    uint8_t glows_due_ = 0;
+    int press_ = None;
+    Up press_end_ = Up::Held;
+    Press exit_press_;
     std::vector<Col> cols_;
     std::string line1_, line2_;
-    int64_t in_at_ = 0, hide_at_ = -1, pop_at_[2] = {-1, -1};
+    int64_t in_at_ = 0, hide_at_ = -1, press_up_ = -1, pop_at_[2] = {-1, -1};
+    fx pop_from_[2] = {kOne, kOne};
     mutable fx drawn_pop_[2] = {kOne, kOne};
+    mutable int drawn_sign_ = 0, drawn_exit_ = 0;
     Rect num_rect_[2];
     AdjPart parts_[kAdjParts];
     uint32_t ver_seq_ = 0;

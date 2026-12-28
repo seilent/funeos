@@ -1885,6 +1885,8 @@ void AdjustHud::open(int64_t now, std::vector<Col> cols, const std::string& line
     drawn_pop_[0] = drawn_pop_[1] = kOne;
     in_at_ = now;
     num_rect_[0] = num_rect_[1] = Rect{};
+    press_reset();
+    glows_due_ = (1 << kGlows) - 1;
     cols_ = std::move(cols);
     line1_ = line1;
     line2_ = fontkey::case_text(line2, Case::Upper);
@@ -1893,8 +1895,11 @@ void AdjustHud::open(int64_t now, std::vector<Col> cols, const std::string& line
 void AdjustHud::set(std::vector<Col> cols, const std::string& line2, int64_t now)
 {
     for (size_t i = 0; i < cols.size() && i < 2; i++)
-        if (i >= cols_.size() || cols[i].num != cols_[i].num)
+        if (i >= cols_.size() || cols[i].num != cols_[i].num) {
+            pop_from_[i] = pop_at_[i] >= 0 && now < pop_at_[i] + ms(tok::motion_toggle) ? pop((int)i, now)
+                                                                                        : tok::motion_toggleScale;
             pop_at_[i] = now;
+        }
     dirty_ = dirty_ || cols != cols_;
     cols_ = std::move(cols);
     line2_ = fontkey::case_text(line2, Case::Upper);
@@ -1913,6 +1918,8 @@ AdjustHud::Legs AdjustHud::legs(int64_t now) const
     l.text = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextFadeAt), ms(tok::motion_volumeTextFadeIn)));
     fx slid = curve(Curve::EaseOut, progress(e - ms(tok::motion_volumeTextAt), ms(tok::motion_volumeTextSlide)));
     l.text_dx = fx_mul(tok::motion_volumeTextShift, kOne - slid);
+    l.sign_glow = press_k(now);
+    l.exit_glow = exit_press_.lit(now);
     if (hide_at_ >= 0) {
         int64_t c = now - hide_at_;
         fx part = kOne - progress(c, ms(tok::motion_volumeTouchClose));
@@ -1930,8 +1937,7 @@ fx AdjustHud::pop(int i, int64_t now) const
 {
     if (pop_at_[i] < 0)
         return kOne;
-    return fx_lerp(tok::motion_toggleScale, kOne,
-                   curve(Curve::BezierPop, progress(now - pop_at_[i], ms(tok::motion_toggle))));
+    return fx_lerp(pop_from_[i], kOne, curve(Curve::BezierPop, progress(now - pop_at_[i], ms(tok::motion_toggle))));
 }
 
 bool AdjustHud::opening(int64_t now) const { return shown_ && now < in_at_ + ms(tok::motion_volumeOpenEnd); }
@@ -1942,12 +1948,73 @@ bool AdjustHud::moving(int64_t now) const
         return false;
     if (hide_at_ >= 0)
         return now < hide_at_ + fade_ms();
-    if (opening(now))
+    if (opening(now) || glows_due_ || now < press_end() || !exit_press_.g.done(now) ||
+        alpha256(press_k(now)) != drawn_sign_ || alpha256(exit_press_.lit(now)) != drawn_exit_)
         return true;
     for (int i = 0; i < 2; i++)
         if (pop(i, now) != drawn_pop_[i])
             return true;
     return false;
+}
+
+void AdjustHud::press(int h, int64_t now)
+{
+    press_reset();
+    exit_lit_ = h == Exit;
+    if (exit_lit_)
+        exit_press_.down(now);
+    else if (h >= Up0)
+        press_ = h;
+}
+
+void AdjustHud::press_cancel(int64_t now)
+{
+    if (press_ != None && press_up_ < 0) {
+        press_up_ = now;
+        press_end_ = Up::Cancelled;
+    }
+    exit_press_.slop_cancel(now, true);
+}
+
+void AdjustHud::press_up(bool tap, int64_t now)
+{
+    if (press_ != None && press_up_ < 0) {
+        press_up_ = now;
+        press_end_ = tap ? Up::Acted : Up::Idle;
+    }
+    if (tap)
+        exit_press_.reset();
+    else
+        exit_press_.slop_cancel(now, true);
+}
+
+void AdjustHud::press_reset()
+{
+    exit_lit_ = false;
+    press_ = None;
+    press_up_ = -1;
+    press_end_ = Up::Held;
+    exit_press_.reset();
+}
+
+fx AdjustHud::press_k(int64_t now) const
+{
+    if (press_ == None)
+        return 0;
+    if (press_up_ < 0)
+        return kOne;
+    if (press_end_ == Up::Cancelled)
+        return kOne - progress(now - press_up_, ms(tok::motion_volumePressOff));
+    return now < press_end() ? kOne : 0;
+}
+
+int64_t AdjustHud::press_end() const
+{
+    if (press_ == None || press_up_ < 0)
+        return -1;
+    return press_up_ + ms(press_end_ == Up::Idle    ? tok::motion_touchReturnDelay
+                          : press_end_ == Up::Acted ? tok::motion_volumeTiltTapHold
+                                                    : tok::motion_volumePressOff);
 }
 
 int AdjustHud::col_x(int i) const
@@ -2007,11 +2074,58 @@ int AdjustHud::number_at(fx x, fx y) const
     return -1;
 }
 
-void AdjustHud::step(Fonts& f, GlyphCache& g)
+void AdjustHud::step(Fonts& f, GlyphCache& g, int64_t now)
 {
-    if (!dirty_)
-        return;
     Scope scope(Fit::Kept, "adjust");
+    if (dirty_)
+        step_parts(f, g);
+    int lit = press_glow();
+    if (lit >= 0 && (parts_[lit].key.empty() || parts_[lit].owed || glows_due_ >> (lit - AGlowPlus) & 1)) {
+        step_glow(lit, f, g);
+    } else if (glows_due_ && !opening(now)) {
+        int i = 0;
+        while (!(glows_due_ >> i & 1))
+            i++;
+        step_glow(AGlowPlus + i, f, g);
+    }
+}
+
+void AdjustHud::step_glow(int i, Fonts& f, GlyphCache& g)
+{
+    glows_due_ &= (uint8_t)~(1 << (i - AGlowPlus));
+    AdjPart& p = parts_[i];
+    if (i == AGlowExit) {
+        TextStyle ls = role::overlayLabel.style();
+        int x64 = to64(tok::edge), base = px(tok::edge) + f.ascent(ls.px);
+        std::string key = std::to_string(x64) + "|" + std::to_string(base) + "|" + std::to_string(ls.px);
+        if (p.key == key && !p.owed)
+            return;
+        p.key = key;
+        int grow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
+        Rect r = ink_box(f, ls, "exit", x64, base).grow(grow).intersect(kScreen);
+        bool miss = false;
+        paint_part(p, r, ++ver_seq_, [&](Canvas& c) {
+            PressGlow pg;
+            pg.follow(0, kOne, true);
+            miss = !pg.draw(c, f, {{ls, "exit", x64 - r.x0 * 64, base - r.y0}}, 1, c.clip(), {},
+                            ms(tok::motion_pressGlow));
+        });
+        p.owed = miss;
+        return;
+    }
+    int cx = col_x(0), cy = px(i == AGlowMinus ? tok::overlayMinusY : tok::overlayPlusY), gpx = px(tok::overlayGlyph);
+    std::string key = std::to_string(cx) + "|" + std::to_string(cy) + "|" + std::to_string(gpx);
+    if (p.key == key)
+        return;
+    p.key = key;
+    Coverage cv;
+    glow_coverage(g.glyph(i == AGlowMinus ? "minus" : "plus", gpx), px(tok::vol_glowSkip), cv);
+    Rect r = cover_box(cv, cx, cy).intersect(kScreen);
+    paint_part(p, r, ++ver_seq_, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });
+}
+
+void AdjustHud::step_parts(Fonts& f, GlyphCache& g)
+{
     TextStyle ns = role::overlayNumber.style(), ls = role::overlayLabel.style(), ts = role::toastTitle.style(),
               as = role::toastArtist.style();
     int base = px(tok::overlayRingY) + fx_round(fx_mul(fx_int(ns.px), tok::adjustNumberDrop));
@@ -2081,6 +2195,10 @@ int AdjustHud::alpha_of(int i, const Legs& o) const
         return mul_a(fx_mul(o.text, tok::overlayDim), role::toastArtist.alpha);
     if (i == ALine2)
         return mul_a(fx_mul(o.text, tok::overlayDim), role::toastTitle.alpha);
+    if (i == AGlowExit)
+        return mul_a(fx_mul(o.exit, o.exit_glow), tok::overlayLit);
+    if (i >= AGlowPlus)
+        return i == press_glow() ? mul_a(fx_mul(o.group, o.sign_glow), tok::overlayLit) : 0;
     int c = (i - APlus0) / 4, j = (i - APlus0) % 4;
     if (c >= (int)cols_.size())
         return 0;
@@ -2111,6 +2229,9 @@ void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
     }
     Rect clip{px(tok::edge), 0, px(tok::canvasW - tok::edge), kPortraitH};
     fx dx = fx_int(fx_round(to_px(o.text_dx)));
+    int glow_dx = press_ >= Up1 ? col_x(1) - col_x(0) : 0;
+    drawn_sign_ = alpha256(o.sign_glow);
+    drawn_exit_ = alpha256(o.exit_glow);
     for (int i = 0; i < kAdjParts; i++) {
         const AdjPart& p = parts_[i];
         int a = alpha_of(i, o);
@@ -2121,7 +2242,7 @@ void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
             op->layer = (uint16_t)(first + 2 + i);
             op->version = p.ver;
             op->src = p.r;
-            op->xf = Xform::at(line ? dx : 0, 0);
+            op->xf = Xform::at(line ? dx : i == AGlowPlus || i == AGlowMinus ? fx_int(glow_dx) : 0, 0);
             if (i == ANum0 || i == ANum1) {
                 int c = i == ANum0 ? 0 : 1;
                 fx s = pop(c, now);

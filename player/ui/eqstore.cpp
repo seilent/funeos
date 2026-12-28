@@ -532,6 +532,28 @@ bool eq_at_end(EqField f, bool preamp, int value, int dir)
     return dir > 0 ? value >= hi : value <= lo;
 }
 
+int eq_units(EqField f, bool preamp, int value, int n)
+{
+    if (!n)
+        return value;
+    int d = n > 0 ? 1 : -1, a = n * d;
+    if (f == EqField::Freq) {
+        int g = -1;
+        for (int i = 0; i < kEqGrid && g < 0; i++)
+            if (eq_grid_milli_hz(i) == value)
+                g = i;
+        if (g < 0) {
+            g = grid_near(value, d);
+            a--;
+        }
+        return eq_grid_milli_hz(std::clamp(g + d * a, 0, kEqGrid - 1));
+    }
+    int step = f == EqField::Q ? 10 : 1;
+    int lo = f == EqField::Q ? kQMin : preamp ? kPreampMin : kGainMin;
+    int hi = f == EqField::Q ? kQMax : preamp ? kPreampMax : kGainMax;
+    return std::clamp(snap(value, step, d) + d * (a - 1) * step, lo, hi);
+}
+
 std::string eq_gain_text(int gain10, bool plus) { return (plus && gain10 > 0 ? "+" : "") + fixed_text(gain10, 1) + " db"; }
 
 std::string eq_q_text(int q100) { return fixed_text(q100, 2); }

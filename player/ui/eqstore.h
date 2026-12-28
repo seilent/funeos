@@ -147,6 +147,7 @@ std::string eq_entry_text(EqField f, int value);
 bool eq_parse(EqField f, bool preamp, const std::string& text, int& value);
 std::string eq_range_text(EqField f, bool preamp);
 bool eq_at_end(EqField f, bool preamp, int value, int dir);
+int eq_units(EqField f, bool preamp, int value, int n);
 std::string eq_gain_text(int gain10, bool plus);
 std::string eq_q_text(int q100);
 std::string eq_type_text(fa::BandType t, bool shortform);

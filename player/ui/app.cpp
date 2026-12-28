@@ -4961,6 +4961,10 @@ HudLayout hud_adj_layout()
     for (int i : {A::ALabel0, A::ALabel1})
         text(i, kPortraitW, role::overlayLabel);
     text(A::ALine1, line, role::toastArtist);
+    w[A::AGlowPlus] = h[A::AGlowPlus] = w[A::AGlowMinus] = h[A::AGlowMinus] = glyph + 2 * px(tok::vol_glowSkip);
+    int glow = px(tok::pressGlow + tok::pressGlowDilate) + 2;
+    w[A::AGlowExit] = w[A::AExit] + 2 * glow;
+    h[A::AGlowExit] = h[A::AExit] + 2 * glow;
     HudLayout l;
     std::fill(l.group, l.group + HudPut::kN, (int8_t)-1);
     l.group[A::ANum0] = l.group[A::ANum1] = 0;
@@ -16394,7 +16398,7 @@ bool App::vol_retry_due() const
 void App::vol_prep(int64_t now)
 {
     if (adj_hud_.shown())
-        adj_hud_.step(fonts_, glyphs_);
+        adj_hud_.step(fonts_, glyphs_, now);
     if (!player_)
         return;
     vol_.set_blank(web_track() && web_now_.volume < 0);
@@ -16523,7 +16527,7 @@ bool App::vol_frame(Frame& f, int64_t now, bool track, int64_t at)
 
 void App::adjust_frame(Frame& f, int64_t now)
 {
-    adj_hud_.step(fonts_, glyphs_);
+    adj_hud_.step(fonts_, glyphs_, now);
     hud_page(f, "adjust", op_ids(OpFamily::Adjust).first);
     adj_hud_.ops(f, now, op_ids(OpFamily::Adjust).first);
 }
@@ -32878,7 +32882,11 @@ void App::touch_cut(int64_t now)
 {
     cancel_touch();
     drop_unpress();
-    adj_down_ = false;
+    if (over_ == Over::Adjust && adj_down_) {
+        adj_hud_.press_cancel(now);
+        over_dirty_ = true;
+    }
+    adj_down_ = adj_slide_ = false;
     adj_hit_ = adj_num_ = -1;
     if (over_ == Over::Volume && vol_.owns()) {
         vol_.cancel(now);
@@ -36768,7 +36776,7 @@ void App::open_adjust(Adj k, int64_t now)
     adj_ = k;
     adj_side_ = 0;
     adj_hit_ = adj_num_ = -1;
-    adj_down_ = false;
+    adj_down_ = adj_tap_ = adj_slide_ = adj_stop_ = false;
     over_ = Over::Adjust;
     over_closing_ = over_moving_ = false;
     over_start_ = now;
@@ -37036,23 +37044,39 @@ void App::adjust_event(const Event& e, int64_t now)
         adj_y_ = e.y;
         adj_hit_ = adj_hud_.hit(e.x, e.y);
         adj_num_ = adj_hit_ == AdjustHud::None && !adj_hud_.opening(now) ? adj_hud_.number_at(e.x, e.y) : -1;
+        adj_tap_ = true;
+        adj_slide_ = adj_stop_ = false;
+        adj_col_ = adj_ == Adj::Balance && e.x >= canvas_w() / 2;
+        adj_hud_.press(adj_hit_, now);
+        over_dirty_ = true;
         return;
     case Ev::TouchMove:
-        if (adj_down_ && !touch_tap(adj_x_, adj_y_, e.x, e.y)) {
+        if (adj_down_ && adj_slide_) {
+            adjust_slide(e, false, now);
+        } else if (adj_down_ && adj_tap_ && !touch_tap(adj_x_, adj_y_, e.x, e.y)) {
+            adj_tap_ = false;
             adj_hit_ = adj_num_ = -1;
+            adj_hud_.press_cancel(now);
+            over_dirty_ = true;
+            adj_slide_ = axis_of((int64_t)e.x - adj_x_, (int64_t)e.y - adj_y_) == Axis::Vertical;
+            if (adj_slide_)
+                adjust_slide(e, true, now);
         }
         return;
     case Ev::TouchUp: {
         bool down = adj_down_;
         int h = adj_hit_, num = adj_num_;
-        adj_down_ = false;
+        adj_down_ = adj_slide_ = false;
         adj_hit_ = -1;
-        if (!down || !touch_tap(adj_x_, adj_y_, e.x, e.y))
+        bool tap = down && adj_tap_ && touch_tap(adj_x_, adj_y_, e.x, e.y);
+        adj_hud_.press_up(tap, now);
+        over_dirty_ = true;
+        if (!tap)
             return;
         if (h == AdjustHud::Exit)
             adjust_accept(now);
         else if (h >= AdjustHud::Up0)
-            adjust_step((h - AdjustHud::Up0) / 2, (h - AdjustHud::Up0) % 2 ? -1 : 1, false, now);
+            adjust_tap((h - AdjustHud::Up0) / 2, (h - AdjustHud::Up0) % 2 ? -1 : 1, now);
         else if (num >= 0)
             adjust_typed(num, now);
         return;
@@ -37060,6 +37084,119 @@ void App::adjust_event(const Event& e, int64_t now)
     default:
         return;
     }
+}
+
+EqPane* App::adjust_eq(EqPane::ERow& r)
+{
+    if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        int i = q ? q->list().focus_row() : -1;
+        if (!q || i < 0 || i >= (int)q->rows().size())
+            return nullptr;
+        r = q->rows()[(size_t)i];
+        return q;
+    }
+    EqPane* q = adj_ == Adj::Field && sheet_.band ? band_pane() : nullptr;
+    const EqPane::ERow* f = q ? q->field() : nullptr;
+    if (!f)
+        return nullptr;
+    r = *f;
+    return q;
+}
+
+int App::adjust_per(const EqPane::ERow* r) const
+{
+    if (r)
+        return r->kind == EqPane::ERow::Sub && r->field == EqField::Freq ? 6 : 10;
+    return adj_ == Adj::Field && sheet_.lyrics ? 10 : 1;
+}
+
+std::string App::adjust_key() const
+{
+    std::string k;
+    for (const AdjustHud::Col& c : adj_hud_.cols())
+        k += c.num + "|";
+    return k;
+}
+
+bool App::adjust_set(EqPane* q, const EqPane::ERow& r, int from, int n, int64_t now)
+{
+    int v = 0;
+    if (!q->value_of(r, v))
+        return true;
+    int t = eq_units(r.kind == EqPane::ERow::Sub ? r.field : EqField::Gain, r.kind == EqPane::ERow::Preamp, from, n);
+    if (t == v)
+        return true;
+    if (!(adj_ == Adj::Eq ? q->apply(r, t, now) : q->field_set(t, now)))
+        return false;
+    eq_changed(now);
+    adjust_refresh(now);
+    return true;
+}
+
+void App::adjust_tap(int side, int d, int64_t now)
+{
+    EqPane::ERow r;
+    EqPane* q = adjust_eq(r);
+    int v = 0;
+    const std::vector<AdjustHud::Col>& c = adj_hud_.cols();
+    if (side >= (int)c.size() || !(d > 0 ? c[(size_t)side].up : c[(size_t)side].down))
+        return;
+    if (!q)
+        adjust_step(side, d, adj_ == Adj::Field && sheet_.lyrics, now);
+    else if (q->value_of(r, v))
+        adjust_set(q, r, v, d * adjust_per(&r), now);
+}
+
+void App::adjust_slide(const Event& in, bool start, int64_t now)
+{
+    fx y = 0;
+    {
+        Scope scope(Fit::Kept, "adjust");
+        y = scoped(in).y;
+    }
+    fx was = adj_ly_;
+    adj_ly_ = y;
+    std::string k = adjust_key();
+    EqPane::ERow r;
+    EqPane* q = adjust_eq(r);
+    bool lyr = adj_ == Adj::Field && sheet_.lyrics;
+    if (start || k != adj_seen_) {
+        adj_ay_ = start ? y : was;
+        adj_units_ = 0;
+        adj_seen_ = k;
+        if (!q || !q->value_of(r, adj_from_))
+            adj_from_ = lyr ? lyr_field_.value() : 0;
+        return;
+    }
+    if (adj_stop_)
+        return;
+    int64_t stride = tok::vol_slideStride, d = ((int64_t)adj_ay_ - y) * adjust_per(q ? &r : nullptr);
+    int n = (int)((d + (d < 0 ? -stride : stride) / 2) / stride);
+    if (n == adj_units_)
+        return;
+    if (q) {
+        adj_stop_ = !adjust_set(q, r, adj_from_, n, now);
+        adj_units_ = n;
+    } else if (lyr) {
+        adj_units_ = n;
+        np_.touched(now);
+        int32_t v = lyr_field_.value();
+        if (lyr_field_.set(adj_from_ + n * kLyrOffsetStep) != v) {
+            lyrics_offset_changed();
+            adjust_refresh(now);
+        }
+    } else {
+        const std::vector<AdjustHud::Col>& c = adj_hud_.cols();
+        while (adj_units_ != n) {
+            int dir = n > adj_units_ ? 1 : -1;
+            if (adj_col_ >= (int)c.size() || !(dir > 0 ? c[(size_t)adj_col_].up : c[(size_t)adj_col_].down))
+                break;
+            adjust_step(adj_col_, dir, false, now);
+            adj_units_ += dir;
+        }
+    }
+    adj_seen_ = adjust_key();
 }
 
 void App::adjust_typed(int side, int64_t now)

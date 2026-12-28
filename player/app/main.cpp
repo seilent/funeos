@@ -15050,6 +15050,255 @@ std::string fonts_dir();
         if (how == "ends" || how == "lows")
             steps(0, Ev::KnobCcw);
         end = at + num(1, 1000);
+    } else if (kind == "eqadj") {
+        struct Case {
+            const char* how;
+            int sub;
+            int start, strides100;
+            const char* want;
+        };
+        static const Case kCases[] = {
+            {"rest", 0, -240, 0, "-24.0"},      {"plus", 0, -60, 0, "-6.0"},        {"minus", 0, -60, 0, "-6.0"},
+            {"dim", 0, -240, 0, "-24.0"},       {"exit", 0, -60, 0, "-6.0"},        {"tap", 0, -60, 0, "-5.0"},
+            {"tapgain", 2, 0, 0, "-1.0"},       {"tapq", 3, 141, 0, "2.40"},        {"tapfreq", 1, 1000000, 0, "2000"},
+            {"tapoffgrid", 1, 1234000, 0, "2245"}, {"tapend", 2, 115, 0, "12.0"},
+            {"tapoffset", 5, 0, 0, "1000 MS BEHIND"},
+            {"tapbal", 4, -3, 0, "L 1 DB"},   {"unit", 0, -60, 10, "-5.9"},       {"slide", 0, -60, 250, "-3.5"},
+            {"slidedown", 2, 0, -122, "-1.2"},  {"end", 2, 110, 200, "12.0"},       {"endback", 2, 110, 200, "11.0"},
+            {"freq", 1, 1000000, 100, "2000"},  {"offgrid", 1, 1234000, 17, "1260"}, {"q", 3, 140, 60, "2.00"},
+            {"graphic", 6, 0, 100, "+1.0"},     {"knob", 0, -60, 100, "-4.1"},      {"refused", 7, 0, 200, ""},
+            {"slowstart", 0, -60, 100, "-5.0"}, {"balance", 4, 0, -300, "L 1.5 DB"}, {"balcross", 4, 2, 400, "CENTER"},
+            {"offset", 5, 0, 150, "1500 MS AHEAD"}, {"touchcut", 0, -60, 0, "-6.0"},
+            {"tapcancel", 0, -60, -100, "-7.0"},
+            {"exitcancel", 0, -60, -100, "-7.0"}, {"idleup", 0, -60, 0, "-6.0"},    {"sideways", 0, -60, 0, "-6.0"},
+        };
+        std::string how = f.size() > 2 ? f[2] : "rest";
+        bool run = f.size() > 3 && f[3] == "run";
+        const Case* c = std::begin(kCases);
+        while (c != std::end(kCases) && how != c->how)
+            c++;
+        if (c == std::end(kCases)) {
+            fprintf(stderr, "funeos: shot eqadj: no case %s\n", how.c_str());
+            broken = true;
+            c = kCases;
+        }
+        auto fail = [&broken, how](const std::string& what) {
+            fprintf(stderr, "funeos: shot eqadj %s: %s\n", how.c_str(), what.c_str());
+            broken = true;
+        };
+        fx scale = kOne;
+        {
+            Scope kept(Fit::Kept, "adjust");
+            scale = fx_div(ppu(), tok::u);
+        }
+        auto touch = [&](int when, Ev k, fx x, fx y) { std_ev(when, k, x, y); };
+        auto on = [&](int when, Ev k, int h) {
+            acts.push_back({when, [&app, k, h](int t) {
+                                fx x = 0, y = 0;
+                                app.adjust().center(h, x, y);
+                                app.event(std_event({k, t, x, y}), t);
+                            }});
+        };
+        auto focus = [&](int when, EqPane::ERow::Kind k, int band) {
+            acts.push_back({when, [&app, k, band](int t) {
+                                EqPane* q = app.eq_pane();
+                                for (int i = 0; q && i < (int)q->rows().size(); i++)
+                                    if (const EqPane::ERow& r = q->rows()[(size_t)i];
+                                        r.kind == k && (band < 0 || r.band == band)) {
+                                        q->list().set_focus(i, 0, t, false);
+                                        q->list().ensure_visible(t);
+                                        q->list().scroll().set(q->list().scroll().target());
+                                        return;
+                                    }
+                            }});
+        };
+        int at = 0;
+        if (c->sub == 5) {
+            at = now_playing(kAlbumPivot, 3) + 1000;
+            acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
+            acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+            tap(at + 1100, fx_int(120), fx_int(150));
+            key(at + 1700, Ev::KnobSelect);
+            at += 2500;
+        } else {
+            if (c->sub == 4) {
+                Prefs pr = shot_prefs.get();
+                pr.balance = c->start;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
+            at = knob(1000, 5) + 120;
+            key(at, Ev::KnobSelect);
+            at += 1800;
+            int pre = c->sub == 0 ? c->start : 0;
+            if (c->sub == 0 || c->sub == 6)
+                acts.push_back({at - 100, [&app, pre](int t) {
+                                    EqSnap u = app.eq_store().snapshot(0);
+                                    u.key = "custom";
+                                    u.custom = eq_fresh();
+                                    u.custom.preamp10 = pre;
+                                    app.eq_store().restore(0, u, t);
+                                    app.shot_eq_changed(t);
+                                }});
+            bool bal = c->sub == 4;
+            acts.push_back({at, [&app, bal](int t) {
+                                using K = SettingsPage::Key;
+                                app.settings_page().focus_on(bal ? K::Balance : K::Eq, t);
+                            }});
+            key(at + 20, Ev::KnobSelect);
+            at += bal ? 900 : 1800;
+            if (c->sub == 6) {
+                at = eq_walk(at, "graphic", [&app] { return app.eq_page().pivot(); });
+                acts.push_back({at + 300, [&app](int t) {
+                                    int o = app.eq_page().eq_pane().output();
+                                    app.eq_store().set_gain(o, 3, 0, t);
+                                    app.shot_eq_changed(t);
+                                }});
+                focus(at + 600, EqPane::ERow::Gain, 3);
+                key(at + 700, Ev::KnobSelect);
+                at += 1300;
+            } else if (c->sub == 7) {
+                acts.push_back({at, [&app](int t) {
+                                    EqStore& st = app.eq_store();
+                                    while (st.listing()) {
+                                        usleep(1000);
+                                        app.tick(t);
+                                    }
+                                    int o = app.eq_page().eq_pane().output();
+                                    EqProfileI bass = eq_fresh();
+                                    bass.bands[0].gain10 = 40;
+                                    bass.preamp10 = -40;
+                                    for (int i = 0; i < (int)(tok::eq_profilesMax >> 16); i++)
+                                        st.save_preset(o, bass, "F" + std::to_string(i), false, t);
+                                    EqSnap s = st.snapshot(o);
+                                    s.graphic = false;
+                                    s.key = s.preset = "custom";
+                                    s.custom = eq_fresh();
+                                    s.custom.bands[0].gain10 = 30;
+                                    st.restore(o, s, t);
+                                    st.set_profile(o, st.sources().front().path, t);
+                                    app.shot_eq_changed(t);
+                                    app.eq_page().invalidate();
+                                }});
+                at += 600;
+            } else if (c->sub > 0 && !bal) {
+                EqField fl = c->sub == 1 ? EqField::Freq : c->sub == 2 ? EqField::Gain : EqField::Q;
+                int v = c->start;
+                at = eq_walk(at, "custom", [&app] { return app.eq_page().pivot(); });
+                acts.push_back({at + 300, [&app, fl, v](int t) {
+                                    app.eq_store().set_band(app.eq_page().eq_pane().output(), 0, fl, v, t);
+                                    app.shot_eq_changed(t);
+                                }});
+                focus(at + 600, EqPane::ERow::Band, 0);
+                key(at + 700, Ev::KnobSelect);
+                at = knob(at + 1300, c->sub) + 120;
+                key(at, Ev::KnobSelect);
+                at += 900;
+            }
+            if (c->sub == 0 || c->sub == 7) {
+                focus(at, EqPane::ERow::Preamp, -1);
+                key(at + 100, Ev::KnobSelect);
+                at += 900;
+            }
+        }
+        auto before = std::make_shared<std::string>();
+        acts.push_back({at - 20, [&app, before, fail](int) {
+                            if (app.overlay() != Over::Adjust || app.adjust().cols().empty())
+                                fail("the adjust screen is not open");
+                            else
+                                *before = app.adjust().cols()[0].num;
+                        }});
+        int g0 = at;
+        fx s = fx_mul(tok::vol_slideStride, scale), slop = fx_mul(fx_int(32), scale);
+        fx travel = (fx)((int64_t)s * c->strides100 / 100);
+        auto moves = [&](int when, fx x, fx from, fx by) {
+            int n = std::max(1, (int)((by < 0 ? -by : by) / fx_int(2)));
+            for (int i = 1; i <= n; i++)
+                touch(when + i * kStep, Ev::TouchMove, x, from - (fx)((int64_t)by * i / n));
+            return when + n * kStep;
+        };
+        auto slide = [&](int when, fx x, fx y0, fx by) {
+            fx yc = y0 + (by < 0 ? slop : -slop);
+            touch(when, Ev::TouchDown, x, y0);
+            touch(when + kStep, Ev::TouchMove, x, yc);
+            return moves(when + kStep, x, yc, by);
+        };
+        fx top = fx_int(10), bot = canvas_h() - fx_int(40);
+        fx sx = fx_int(how == "balcross" ? 60 : how == "balance" ? 160 : 120);
+        if (how == "plus" || how == "minus" || how == "dim" || how == "exit" || how == "touchcut")
+            on(at, Ev::TouchDown,
+               how == "exit"                        ? AdjustHud::Exit
+               : how == "plus" || how == "touchcut" ? AdjustHud::Up0
+                                                    : AdjustHud::Down0);
+        if (how == "touchcut") {
+            acts.push_back({at + 200, [&app](int t) { app.touch_cut(t); }});
+            on(at + 400, Ev::TouchUp, AdjustHud::Up0);
+            at += 400;
+        } else if (how == "tapoffset") {
+            for (int h : {AdjustHud::Up0, AdjustHud::Up0, AdjustHud::Down0, AdjustHud::Down0, AdjustHud::Down0}) {
+                on(at, Ev::TouchDown, h);
+                on(at + 50, Ev::TouchUp, h);
+                at += 600;
+            }
+        } else if (how == "tapcancel") {
+            at = slide(at, tok::canvasW / 2, fx_mul(tok::overlayPlusY, scale), travel);
+        } else if (how == "exitcancel") {
+            at = slide(at, tok::adjustExit / 2, tok::adjustExit / 2, travel);
+        } else if (how == "idleup") {
+            touch(at, Ev::TouchDown, fx_int(220), fx_int(190));
+            touch(at + 100, Ev::TouchUp, fx_int(220), fx_int(190));
+            at += 100;
+        } else if (how == "sideways") {
+            touch(at, Ev::TouchDown, fx_int(60), fx_int(200));
+            for (int i = 1; i <= 60; i++)
+                touch(at + i * kStep, Ev::TouchMove, fx_int(60 + 2 * i), fx_int(200) - fx_int(i) / 2);
+            at += 61 * kStep;
+        } else if (how == "slowstart") {
+            fx x = tok::edge + fx_int(20), y0 = fx_mul(tok::overlayRingY, scale);
+            touch(at, Ev::TouchDown, x, y0);
+            for (int i = 1; i <= 31; i++)
+                touch(at + i * kStep, Ev::TouchMove, x, y0 - fx_mul(fx_int(20), scale) * i / 31);
+            at += 32 * kStep;
+            touch(at, Ev::TouchMove, x, y0 - slop);
+            at = moves(at, x, y0 - slop, travel);
+        } else if (how.compare(0, 3, "tap") == 0) {
+            int h = how == "tapgain" ? AdjustHud::Down0 : how == "tapbal" ? AdjustHud::Up1 : AdjustHud::Up0;
+            on(at, Ev::TouchDown, h);
+            on(at + 50, Ev::TouchUp, h);
+            at += 600;
+        } else if (c->strides100) {
+            at = slide(at, sx, travel < 0 ? top : bot, travel);
+            fx y = travel < 0 ? top + slop - travel : bot - slop - travel;
+            if (how == "endback")
+                at = moves(at + 200, sx, y, -2 * s);
+            if (how == "knob") {
+                key(at + 100, Ev::KnobCw);
+                at = moves(at + 200, sx, y, s);
+            }
+            if (how == "unit" || how == "slide") {
+                touch(at + 300, Ev::TouchUp, sx, y);
+                at += how == "unit" ? 300 : 0;
+            }
+        }
+        std::string want = c->want;
+        bool still = !run && num(1, 500) >= 500 && how != "refused";
+        bool toast = how == "refused";
+        acts.push_back({run ? at : at + num(1, 500) - 20, [&app, want, before, fail, still, toast](int t) {
+                            if (app.overlay() != Over::Adjust || app.adjust().cols().empty())
+                                return fail("the adjust screen is gone");
+                            const AdjustHud& h = app.adjust();
+                            bool line = want.find_first_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ") != std::string::npos;
+                            std::string got = line ? h.line2() : h.cols()[0].num, need = want.empty() ? *before : want;
+                            bool same = line ? got.find(need) != std::string::npos
+                                             : std::abs(atof(got.c_str()) - atof(need.c_str())) < 1e-6;
+                            if (!same)
+                                fail("reads " + got + ", not " + need);
+                            if (still && h.moving(t))
+                                fail("still moving");
+                            if (toast && !app.shot_toast_shown())
+                                fail("no toast");
+                        }});
+        end = (run ? g0 : at) + num(1, 500);
     } else if (kind == "lystick") {
         std::string how = f.size() > 2 ? f[2] : "next-none";
         const int ev = 4000;

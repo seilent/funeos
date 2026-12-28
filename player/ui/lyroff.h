@@ -16,6 +16,7 @@ public:
     void begin();
     bool editing() const { return editing_; }
     int32_t step(int d, bool coarse);
+    int32_t set(int32_t ms);
     int32_t value() const { return value_; }
     int32_t start() const { return start_; }
     void commit();

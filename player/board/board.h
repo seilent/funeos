@@ -159,6 +159,7 @@ constexpr const char* kJackSwitch2 = "";
 constexpr int kOutputPortPcm2 = -1;
 constexpr int kPortLevelMs = 0;
 constexpr std::array<const char*, 0> kFilterWords{};
+constexpr std::array<const char*, 0> kLedRegs{};
 }
 using namespace dflt;
 constexpr bool kChargeLimit = *kAxpReg || *board::kChargeCare || *board::kChargeStop || *board::kChargeRegs;

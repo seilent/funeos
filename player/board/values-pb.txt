@@ -262,6 +262,7 @@ trait kLedBlue ""
 trait kLedLampLevels 0
 trait kLedPatterns 0
 trait kLedPwm {}
+trait kLedRegs {}
 trait kLedPicks {}
 trait kLedDefaults {-1,-1,-1,-1,-1,-1,-1,-1,-1,-1,-1}
 trait kLedLights {{0,1,2},{1,2,3},{2,3,4}}

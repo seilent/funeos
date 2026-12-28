@@ -1606,6 +1606,8 @@ quit() {
     gadget
     led=$r/sys/class/leds/sgm31324-leds/led_pattern
     [ -w "$led" ] && echo 0 2> /dev/null > "$led"
+    [ $fam != m500 ] || [ ! -w "${led%/*}/write_pattern" ] ||
+        printf 00000000000000000006 2> /dev/null > "${led%/*}/write_pattern"
     if [ $board = r1 ]; then
         led=$r/sys/class/leds
         [ -w "$led/red/trigger" ] && echo breathing 2> /dev/null > "$led/red/trigger"

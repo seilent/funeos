@@ -293,17 +293,36 @@ constexpr const char* kFilters[] = {"fast", "fast phase", "slow", "slow phase"};
 constexpr int kBacklightMax = 255;
 constexpr int kBacklightTop = kBacklightMax;
 constexpr const char* kPanelGamma = "";
-constexpr const char* kLed = "";
-constexpr LedKind kLedKind = LedKind::Pattern;
+constexpr const char* kLed = "/sys/class/leds/sgm31324-leds/write_pattern";
+constexpr LedKind kLedKind = LedKind::Regs;
 constexpr const char* kLedRed = "";
 constexpr const char* kLedBlue = "";
-constexpr bool kLedLampLevels = false;
+constexpr bool kLedLampLevels = true;
 constexpr int kLedPatterns = 0;
 constexpr std::array<LedPwm, 0> kLedPwm{};
+constexpr std::array<const char*, 51> kLedRegs{{
+    "00000000000000000006", "1800000054000000FF06", "18000000450005010006", "18000000540000010000",
+    "18000000450006000006", "00000000000000000006", "181E7D0042BBF0000006", "180E7D0042BB10000006",
+    "18000000440000010006", "1800000050000000FF06", "18000000510003000006", "18000000540000005F06",
+    "18000000450002000006", "18000000540000000000", "18000000450003000006", "00000000000000000006",
+    "181E7D0042BB5F000006", "180E7D0042BB07000006", "18000000440000000006", "18000000500000005F06",
+    "18000000510001000006", "18000000540000002F06", "18000000450001000006", "18000000540000000000",
+    "18000000450001000006", "00000000000000000006", "181E7D0042BB2F000006", "180E7D0042BB03000006",
+    "18000000440000000006", "18000000500000002F06", "18000000510000000006", "18000000540000001706",
+    "18000000450000000006", "18000000540000000000", "18000000450000000006", "00000000000000000006",
+    "181E7D0042BB17000006", "180E7D0042BB01000006", "18000000440000000006", "18000000500000001706",
+    "18000000510000000006", "18000000540000000B06", "18000000450000000006", "18000000540000000000",
+    "18000000450000000006", "00000000000000000006", "181E7D0042BB0B000006", "180E7D0042BB00000006",
+    "18000000440000000006", "18000000500000000B06", "18000000510000000006",
+}};
 constexpr std::array<std::array<uint8_t, 3>, 3> kLedLights{{{{0, 1, 2}}, {{1, 2, 3}}, {{2, 3, 4}}}};
-constexpr std::array<LedLight, 5> kLedBlocks{{{0, 31}, {10, 31}, {20, 31}, {31, 31}, {41, 31}}};
-constexpr std::array<LedPick, 0> kLedPicks{};
-constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
+constexpr std::array<LedLight, 5> kLedBlocks{{{0, 10}, {10, 20}, {20, 30}, {30, 40}, {40, 50}}};
+constexpr std::array<LedPick, 9> kLedPicks{{
+    {"blue", "blue", 1}, {"deepBlue", "deep blue", 9}, {"yellow", "yellow", 2}, {"seaBlue", "sea blue", 3},
+    {"orange", "orange", 4}, {"green", "green", 8}, {"magenta", "magenta", 10}, {"redPulse", "red pulse", 6},
+    {"off", "off", 0},
+}};
+constexpr std::array<int8_t, 11> kLedDefaults{{0, 2, 3, 4, 6, 5, 1, 6, -1, -1, 7}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/cw2015";
 constexpr const char* kAcOnline = "/sys/class/power_supply/mp2731-charger/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/tcpm-source-psy-7-0022/online";

@@ -41,6 +41,8 @@ LedSlot codec_slot(const std::string& c)
 constexpr int kSlotIds[kLedSlots] = {1, 2, 3, 4, kLedLamp, 8, 9, 10, 1, 1, 6};
 static_assert(board::kLedDefaults.size() == (size_t)kLedSlots);
 
+constexpr int kLedRegsLen = 20;
+
 constexpr bool led_blocks_hold()
 {
     for (const auto& row : board::kLedLights)
@@ -52,7 +54,9 @@ constexpr bool led_blocks_hold()
 
 constexpr int led_top()
 {
-    return board::kLedKind == board::LedKind::Pwm2 ? (int)board::kLedPwm.size() - 1 : board::kLedPatterns;
+    return board::kLedKind == board::LedKind::Pwm2   ? (int)board::kLedPwm.size() - 1
+           : board::kLedKind == board::LedKind::Regs ? (int)board::kLedRegs.size() - 1
+                                                     : board::kLedPatterns;
 }
 
 constexpr bool led_ids_hold()
@@ -79,6 +83,20 @@ constexpr bool led_ids_hold()
     return true;
 }
 
+constexpr bool led_regs_hold()
+{
+    for (const char* row : board::kLedRegs) {
+        int n = 0;
+        for (; row[n]; n++)
+            if (n >= kLedRegsLen || !((row[n] >= '0' && row[n] <= '9') || (row[n] >= 'A' && row[n] <= 'F')))
+                return false;
+        if (n != kLedRegsLen)
+            return false;
+    }
+    return board::kLedRegs.empty() == (board::kLedKind != board::LedKind::Regs);
+}
+
+static_assert(led_regs_hold(), "a register row is 20 hex digits, the kernel driver panics on any other text");
 static_assert(led_blocks_hold(), "every kLedLights entry indexes inside kLedBlocks");
 static_assert(led_ids_hold(), "every id led_id returns is inside the board's LED rows");
 
@@ -139,13 +157,14 @@ int led_id(const LedState& s)
 
 Led::~Led() { close(-1); }
 
-void Led::open(const std::string& path, int retry_ms)
+void Led::open(const std::string& path, const char* const* rows, size_t n, int retry_ms)
 {
     close(-1);
     if (path.empty())
         return;
     s_ = std::make_shared<Shared>();
     s_->path = path;
+    s_->rows.assign(rows, rows + n);
     s_->retry_ms = retry_ms;
     s_->fd = ::open(path.c_str(), O_WRONLY | O_CLOEXEC);
     s_->ok = s_->fd >= 0;
@@ -230,6 +249,8 @@ bool Led::settled() const
     if (!s_)
         return true;
     std::lock_guard<std::mutex> l(s_->mu);
+    if (!s_->ok)
+        return true;
     return !s_->busy && (s_->want == s_->written || s_->want < 0);
 }
 
@@ -257,8 +278,13 @@ void Led::run(std::shared_ptr<Shared> s)
             opened = fd >= 0;
             if (opened) {
                 char b[16];
-                int n = snprintf(b, sizeof b, "%d\n", id);
-                ok = pwrite_at(fd, b, (size_t)n, 0) == n;
+                const char* v = b;
+                if (s->rows.empty())
+                    snprintf(b, sizeof b, "%d\n", id);
+                else
+                    v = s->rows[(size_t)id < s->rows.size() ? (size_t)id : 0];
+                size_t n = strlen(v);
+                ok = pwrite_at(fd, v, n, 0) == (ssize_t)n;
                 err = errno;
                 if (!ok) {
                     ::close(fd);

@@ -21275,6 +21275,8 @@ bool image_seq_read(uint32_t& out)
 }
 #endif
 
+constexpr bool kLedOffAsleep = board::kLedKind == board::LedKind::Regs;
+
 struct RunPorts : SleepPorts {
     Player* player = nullptr;
     PrefStore* prefs = nullptr;
@@ -21285,6 +21287,7 @@ struct RunPorts : SleepPorts {
     Markers* mk = nullptr;
     Input* in = nullptr;
     Sys* sys = nullptr;
+    Led* led = nullptr;
 
     void save() override
     {
@@ -21302,6 +21305,8 @@ struct RunPorts : SleepPorts {
     bool sink_open() override { return engine && engine->sink_open(); }
     bool rest_going() override
     {
+        if (kLedOffAsleep && led && !led->settled())
+            return true;
         fa::OutRest r = engine ? engine->out_rest() : fa::OutRest::Refused;
         return r == fa::OutRest::Up || r == fa::OutRest::Going;
     }
@@ -22770,7 +22775,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             led.open(FD_DEV_ENV("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
                      board::kLedPwm.size());
         else
-            led.open(FD_DEV_ENV("FUNEOS_LED", board::kLed));
+            led.open(FD_DEV_ENV("FUNEOS_LED", board::kLed), board::kLedRegs.data(), board::kLedRegs.size());
     };
     if (!board::kLateStage && !board::kHosted)
         led_open();
@@ -23500,6 +23505,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ports.mk = &mk;
         ports.in = &in;
         ports.sys = sys.get();
+        ports.led = &led;
         ports.wifi_dev = wo.iface;
 #ifndef FD_SCREEN_OFF_IDLE
         ports.mounts = std::string(FD_DEV_ENV("FUNEOS_SYS_ROOT", "")) + "/proc/mounts";
@@ -25428,7 +25434,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ls.charging = sys && sys->charging_now();
         ls.usb_live = uac.live();
         ls.usb_rate = uac.rate();
-        led.show(led_id(ls));
+        led.show(kLedOffAsleep && sleep_run && sleep_run->active() ? 0 : led_id(ls));
         if (sys)
             app.set_pass_facts(sys->charging() && sys->cable() && sys->external_power(), uac.live() || sys->usb_audio());
         if constexpr (board::kOutputRest) {

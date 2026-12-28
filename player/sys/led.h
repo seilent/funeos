@@ -15,7 +15,7 @@ namespace fd {
 class Led {
 public:
     ~Led();
-    void open(const std::string& path, int retry_ms = 5000);
+    void open(const std::string& path, const char* const* rows = nullptr, size_t n = 0, int retry_ms = 5000);
     void open(const std::string& dir, const std::string& red, const std::string& blue, const board::LedPwm* table,
               size_t n, int retry_ms = 5000);
     bool writable() const;
@@ -32,6 +32,7 @@ private:
         std::string paths[3];
         int fds[3] = {-1, -1, -1};
         std::vector<board::LedPwm> table;
+        std::vector<const char*> rows;
         int trig = -1, red = -1, blue = -1;
         std::mutex mu;
         MonoCond cv;

@@ -174,6 +174,8 @@ const char* name(board::LedKind v)
         return "Pattern";
     case board::LedKind::Pwm2:
         return "Pwm2";
+    case board::LedKind::Regs:
+        return "Regs";
     }
     return nullptr;
 }
@@ -587,7 +589,8 @@ int values()
     FD_TRAIT(kLpaPeriodMs) FD_TRAIT(kLpaWakeMarginMs) FD_TRAIT(kLpaNoStepMs) FD_TRAIT(kDop) FD_TRAIT(kDopMaxRate)
     FD_TRAIT(kStartPace) FD_TRAIT(kStartPostpone) FD_TRAIT(kStartCostPct) FD_TRAIT(kHistFrames) FD_TRAIT(kFilters)
     FD_TRAIT(kBacklightMax) FD_TRAIT(kBacklightTop) FD_TRAIT(kLed) FD_TRAIT(kLedKind) FD_TRAIT(kLedRed)
-    FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPatterns) FD_TRAIT(kLedPwm) FD_TRAIT(kLedPicks)
+    FD_TRAIT(kLedBlue) FD_TRAIT(kLedLampLevels) FD_TRAIT(kLedPatterns) FD_TRAIT(kLedPwm)
+    FD_TRAIT(kLedRegs) FD_TRAIT(kLedPicks)
     FD_TRAIT(kLedDefaults) FD_TRAIT(kLedLights) FD_TRAIT(kLedBlocks)
     FD_TRAIT(kPanelGamma)
     FD_TRAIT(kBatterySupply) FD_TRAIT(kAcOnline) FD_TRAIT(kUsbOnline) FD_TRAIT(kAxpReg) FD_TRAIT(kAxpVoltage)

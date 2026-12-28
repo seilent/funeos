@@ -12,7 +12,7 @@ enum class UpdateKind { Ap80Iso, V1Ota, A105Ab, NwRec, InitUpt, RkRec, None };
 enum class KeyMap { Nav, Icons };
 enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm, Wayland };
-enum class LedKind { Pattern, Pwm2 };
+enum class LedKind { Pattern, Pwm2, Regs };
 enum class BackendKind { Cpu, Gl };
 enum class SetupForm { None, Split, Format };
 enum class LogCopy { None, Cardfw, Datafw };

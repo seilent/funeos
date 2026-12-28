@@ -4133,7 +4133,8 @@ private:
     void note_shown(int64_t at);
     Shown shown_at(int64_t t) const;
     bool player_key(const Event& e) const;
-    bool header_word(fx x, fx y) const;
+    bool header_word(PageId id, fx x, fx y) const;
+    bool home_next() const;
     void press_event(const Event& e);
     void press_up(int64_t now);
     void press_tick(int64_t now);
@@ -9211,7 +9212,8 @@ private:
     int shown_n_ = 0;
     std::vector<Held> held_;
     std::vector<Event> cut_starts_;
-    bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false;
+    bool held_due_ = false, held_replay_ = false, held_target_ = false, held_band_ = false, held_tap_ = false,
+         held_home_ = false;
     bool scheme_queued_ = false;
     bool held_dev_ = false, held_drop_ = false, device_pop_ = false;
     int input_depth_ = 0, system_depth_ = 0;

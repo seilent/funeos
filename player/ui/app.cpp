@@ -12897,7 +12897,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
             return false;
         y = std::min(kept_u(tok::headerBand), tok::pivotTop) / 2;
         for (fx at = 0, from = -1; at <= canvas_w(); at += kOne) {
-            bool on = at < canvas_w() && header_word(at, y);
+            bool on = at < canvas_w() && header_word(top(), at, y);
             if (on && from < 0)
                 from = at;
             if (!on && from >= 0) {
@@ -36178,15 +36178,15 @@ bool App::player_key(const Event& e) const
     }
 }
 
-bool App::header_word(fx x, fx y) const
+bool App::header_word(PageId id, fx x, fx y) const
 {
-    if (top() == PageId::Album)
+    if (id == PageId::Album)
         return album_.header_hit(x, y);
-    if (top() == PageId::AlbumCol)
+    if (id == PageId::AlbumCol)
         return albcol_.header_hit(x, y);
-    if (top() == PageId::SvcAlbum)
+    if (id == PageId::SvcAlbum)
         return svc_album_.header_hit(x, y);
-    const Chrome* c = header_chrome(top());
+    const Chrome* c = header_chrome(id);
     return c && c->header_hit(x, y);
 }
 
@@ -36196,7 +36196,7 @@ void App::press_event(const Event& e)
         if (!move_.live() || !mv_.leave_lit)
             press_clear();
         if constexpr (board::kGlyphsAhead)
-            if (phase_ == Phase::Page && stack_.size() > 1 && header_word(e.x, e.y)) {
+            if (phase_ == Phase::Page && stack_.size() > 1 && header_word(top(), e.x, e.y)) {
                 PageId under = header_under();
                 chrome_warm(under);
                 if (hub_page(under)) {
@@ -36255,11 +36255,22 @@ void App::press_clear()
     press_chrome_ = nullptr;
 }
 
+bool App::home_next() const
+{
+    return over_ == Over::None && move_.live() && mv_.to_home && !saver_.shown() &&
+           (phase_ == Phase::HomeEnter || (phase_ == Phase::NpExit && !qp_front_) ||
+            (phase_ == Phase::PageExit && popping_));
+}
+
 bool App::back_target(fx x, fx y, int64_t now) const
 {
     if (phase_ == Phase::NpExit && back_ring_hit(x, y, kNpBackRing))
         return true;
-    if (phase_ == Phase::PageExit && ((top() == PageId::Np && back_ring_hit(x, y, kNpBackRing)) || header_word(x, y)))
+    if (phase_ == Phase::PageExit &&
+        ((top() == PageId::Np && back_ring_hit(x, y, kNpBackRing)) || header_word(top(), x, y)))
+        return true;
+    if (home_next() && (home_hit({Ev::TouchDown, now, x, y}) == -3 ||
+                        (phase_ == Phase::HomeEnter && header_word(mv_.from, x, y))))
         return true;
     bool band = bar_over() && y >= NavBar::top();
     if (over_ == Over::Sheet && over_motion() && !over_closing_ && !band) {
@@ -36289,14 +36300,15 @@ bool App::reversible() const
 
 bool App::hold_starts(const Event& e, int64_t now) const
 {
-    if (((phase_ == Phase::PageExit && popping_) || phase_ == Phase::NpExit) && over_ == Over::None)
-        return e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
+    bool band = gestures_on() && edge_band(e.x) != Gesture::Edge::None && over_ != Over::Keyboard &&
+                !(bar_over() && e.y >= NavBar::top());
+    bool home = home_next();
+    if (home || (((phase_ == Phase::PageExit && popping_) || phase_ == Phase::NpExit) && over_ == Over::None))
+        return e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || (home && band));
     if (pan_settling() && over_ == Over::None && !po_ && !held_at(now))
         return e.kind == Ev::SelectDown;
     if (!reversible() || style_draws())
         return false;
-    bool band = gestures_on() && edge_band(e.x) != Gesture::Edge::None && over_ != Over::Keyboard &&
-                !(bar_over() && e.y >= NavBar::top());
     return e.kind == Ev::SelectDown || (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || band));
 }
 
@@ -36444,6 +36456,7 @@ bool App::hold_event(const Event& e, int64_t now)
         if (hold_starts(e, now)) {
             held_target_ = e.kind == Ev::TouchDown && back_target(e.x, e.y, now);
             held_band_ = e.kind == Ev::TouchDown && gestures_on() && edge_band(e.x) != Gesture::Edge::None;
+            held_home_ = held_band_ && home_next();
             held_seq_ = motion_seq_;
             held_dev_ = phase_ == Phase::PageExit && popping_ && device_pop_;
             held_seg_ = (int)held_.size();
@@ -36488,7 +36501,7 @@ bool App::hold_event(const Event& e, int64_t now)
             motion_reverse(now);
         return true;
     }
-    if (e.kind == Ev::TouchUp && held_target_ && touch_tap(d.x, d.y, e.x, e.y)) {
+    if (e.kind == Ev::TouchUp && ((held_target_ && touch_tap(d.x, d.y, e.x, e.y)) || (held_home_ && hold_back(e)))) {
         auto first = held_.begin() + held_seg_;
         held_.erase(std::remove_if(first, held_.end(), [](const Held& h) { return h.then < 0; }), held_.end());
         if (!held_dev_)
@@ -36627,14 +36640,15 @@ void App::drain(int64_t now)
         np_release(now);
         held_due_ = true;
     }
-    if (held_seg_ >= 0 && held_[(size_t)held_seg_].e.kind == Ev::TouchDown &&
-        now - held_[(size_t)held_seg_].e.ms >= ms(tok::input_keyHoldMs))
+    bool down = held_seg_ >= 0 && held_[(size_t)held_seg_].e.kind == Ev::TouchDown;
+    bool late = down && now - held_[(size_t)held_seg_].e.ms >= ms(tok::input_keyHoldMs);
+    if (late)
         held_due_ = true;
     if (scheme_queued_ && !backend_.scheme_holding()) {
         scheme_queued_ = false;
         held_due_ = true;
     }
-    if (held_due_) {
+    if (held_due_ && (late || !down || !held_home_)) {
         whole_at_ = 0;
         replay(now);
     }

@@ -194,7 +194,7 @@ ssize_t music_pread(int fd, void* dst, size_t n, off_t off)
     ssize_t r = ::pread(fd, dst, n, off);
     int e = errno;
     int64_t took = awake_ms() - from;
-    if (took >= kSlowReadMs)
+    if (took >= slow_read_ms.load(std::memory_order_relaxed))
         fprintf(stderr, "funeos: a music read of %zu bytes took %lld ms%s%s\n", n, (long long)took,
                 r < 0 ? ", failed: " : "", r < 0 ? strerror(e) : "");
     errno = e;

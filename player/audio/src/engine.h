@@ -608,7 +608,11 @@ public:
     }
     static constexpr uint32_t kRefuseMs = 10000;
     static void set_refuse_ms(uint32_t ms) { refuse_ms_ = ms; }
-    static void set_debug(bool on) { debug_ = on; }
+    static void set_debug(bool on)
+    {
+        debug_ = on;
+        slow_read_ms = on ? kSlowReadDevMs : kSlowReadMs;
+    }
     static bool debug() { return debug_.load(std::memory_order_relaxed); }
     static constexpr uint32_t kStreamStepMs = 100;
     static void set_stream_step_ms(uint32_t ms) { stream_step_ms_ = std::max(1u, ms); }

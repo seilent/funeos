@@ -12,7 +12,8 @@
 
 namespace fa {
 
-constexpr int64_t kSlowReadMs = 1000;
+constexpr int kSlowReadMs = 1000, kSlowReadDevMs = 100;
+inline std::atomic<int> slow_read_ms{kSlowReadMs};
 ssize_t music_pread(int fd, void* dst, size_t n, off_t off);
 
 class Source {

@@ -294,40 +294,58 @@ inline uint32_t mix4(uint32_t a, uint32_t b, uint32_t c, uint32_t d, int wx, int
     return v;
 }
 
+void crop_of(int w, int h, int W, int H, int& cw, int& ch)
+{
+    if ((int64_t)w * H >= (int64_t)h * W) {
+        ch = h;
+        cw = (int)((int64_t)h * W / H);
+    } else {
+        cw = w;
+        ch = (int)((int64_t)w * H / W);
+    }
+}
+
 struct Accum {
-    int S = 0, m = 0, x0 = 0, y0 = 0;
+    int S = 0, T = 0, m = 0, n = 0, x0 = 0, y0 = 0;
     uint32_t* sum = nullptr;
-    uint16_t* cx = nullptr;
+    uint16_t *cx = nullptr, *cy = nullptr;
     uint32_t* small = nullptr;
     int* xs = nullptr;
 
-    bool init(Arena& a, int w, int h, int target)
+    bool init(Arena& a, int w, int h, int target, int tall = 0)
     {
         S = target;
-        m = std::min(w, h);
+        T = tall ? tall : target;
+        crop_of(w, h, S, T, m, n);
         x0 = (w - m) / 2;
-        y0 = (h - m) / 2;
+        y0 = (h - n) / 2;
         if (m < S) {
-            small = (uint32_t*)a.alloc((size_t)m * m * 4);
+            small = S == T ? (uint32_t*)a.alloc((size_t)m * m * 4) : nullptr;
             xs = (int*)a.alloc((size_t)S * 3 * sizeof(int));
             for (int x = 0; x < S && xs; x++)
                 lin_axis(m, S, x, xs[x * 3], xs[x * 3 + 1], xs[x * 3 + 2]);
             return small && xs;
         }
-        sum = (uint32_t*)a.alloc((size_t)S * S * 3 * 4);
+        sum = (uint32_t*)a.alloc((size_t)S * T * 3 * 4);
         cx = (uint16_t*)a.alloc((size_t)S * 2);
-        if (!sum || !cx)
+        cy = S == T ? cx : (uint16_t*)a.alloc((size_t)T * 2);
+        if (!sum || !cx || !cy || n < T)
             return false;
-        memset(sum, 0, (size_t)S * S * 12);
+        memset(sum, 0, (size_t)S * T * 12);
         memset(cx, 0, (size_t)S * 2);
         for (int x = 0; x < m; x++)
             cx[(int64_t)x * S / m]++;
+        if (cy == cx)
+            return true;
+        memset(cy, 0, (size_t)T * 2);
+        for (int y = 0; y < n; y++)
+            cy[(int64_t)y * T / n]++;
         return true;
     }
 
     void row(int y, const uint32_t* px, int first = 0, int step = 1)
     {
-        if (y < y0 || y >= y0 + m)
+        if (y < y0 || y >= y0 + n)
             return;
         int x = first < x0 ? first + (x0 - first + step - 1) / step * step : first;
         if (small) {
@@ -340,7 +358,7 @@ struct Accum {
                 d[x - x0] = px[x];
             return;
         }
-        uint32_t* s = sum + (size_t)((int64_t)(y - y0) * S / m) * S * 3;
+        uint32_t* s = sum + (size_t)((int64_t)(y - y0) * T / n) * S * 3;
         for (; x < x0 + m; x += step) {
             uint32_t v = px[x];
             uint32_t* d = s + (size_t)((int64_t)(x - x0) * S / m) * 3;
@@ -367,12 +385,12 @@ struct Accum {
             return out;
         }
         out = sum;
-        for (int y = 0; y < S; y++)
+        for (int y = 0; y < T; y++)
             for (int x = 0; x < S; x++) {
                 size_t i = (size_t)y * S + x;
-                uint32_t n = (uint32_t)cx[x] * cx[y];
+                uint32_t k = (uint32_t)cx[x] * cy[y];
                 uint32_t r = sum[i * 3], g = sum[i * 3 + 1], b = sum[i * 3 + 2];
-                out[i] = n ? ((r + n / 2) / n) << 16 | ((g + n / 2) / n) << 8 | ((b + n / 2) / n) : 0;
+                out[i] = k ? ((r + k / 2) / k) << 16 | ((g + k / 2) / k) << 8 | ((b + k / 2) / k) : 0;
             }
         return out;
     }
@@ -549,10 +567,10 @@ int thumb_top(uint32_t want)
     return board::kArtAskedFirst && top ? top : kThumbMax;
 }
 
-size_t box_bytes(int w, int h, int side)
+size_t box_bytes(int w, int h, int W, int H)
 {
     size_t m = (size_t)std::min(w, h);
-    return m < (size_t)side ? m * m * 4 : (size_t)side * side * 12 + (size_t)side * 2;
+    return W == H && m < (size_t)W ? m * m * 4 : (size_t)W * H * 12 + (size_t)(W == H ? W : W + H) * 2;
 }
 
 size_t coef_bytes(jpeg_decompress_struct& c)
@@ -908,17 +926,6 @@ struct SinkOut {
     const PixSink* sink = nullptr;
     ArtStatus status = ArtStatus::Ok;
 };
-
-void crop_of(int w, int h, int W, int H, int& cw, int& ch)
-{
-    if ((int64_t)w * H >= (int64_t)h * W) {
-        ch = h;
-        cw = (int)((int64_t)h * W / H);
-    } else {
-        cw = w;
-        ch = (int)((int64_t)w * H / W);
-    }
-}
 
 bool crop_fits(int w, int h, int W, int H)
 {
@@ -1492,23 +1499,16 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
             to->sink->source(to->sink->ctx, w, h);
         if (!sink_size(w, h, *to, W, H))
             return fail(Try::NoArt, "picture too small");
-        if (ih.interlace_method && to->w != to->h) {
-            to->status = ArtStatus::Capped;
-            return fail(Try::NoArt, "interlaced png, rect");
-        }
-        side = ih.interlace_method && to->adam7 > 0 ? std::min(W, to->adam7) : W;
-        if (ih.interlace_method)
-            W = H = side;
+        if (ih.interlace_method && to->adam7 > 0 && W == H)
+            W = H = std::min(W, to->adam7);
+        side = W;
     } else if (cover) {
         CoverCode refuse = w > kArtMaxWidth || h > kArtMaxWidth   ? CoverCode::TooLarge
                            : !crop_fits(w, h, cover->w, cover->h) ? CoverCode::TooSmall
-                           : ih.interlace_method                  ? CoverCode::Interlaced
                                                                   : CoverCode::Ok;
         if (refuse != CoverCode::Ok) {
             cover->code = refuse;
-            return fail(Try::NoArt, refuse == CoverCode::TooLarge   ? "too large in pixels"
-                                    : refuse == CoverCode::TooSmall ? "picture too small"
-                                                                    : "interlaced png");
+            return fail(Try::NoArt, refuse == CoverCode::TooLarge ? "too large in pixels" : "picture too small");
         }
         W = cover->w;
         H = cover->h;
@@ -1517,7 +1517,7 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
         W = H = side;
     }
     size_t row_bytes = (size_t)w * 4;
-    if (!arena.admit(row_bytes * 2 + (ih.interlace_method ? box_bytes(w, h, side) : (size_t)W * 17), 0)) {
+    if (!arena.admit(row_bytes * 2 + (ih.interlace_method ? box_bytes(w, h, W, H) : (size_t)W * 17), 0)) {
         if (to)
             to->status = ArtStatus::Held;
         return fail(Try::Stop, "no memory room");
@@ -1532,7 +1532,7 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
     }
     RowOut ro;
     Accum acc;
-    if (ih.interlace_method ? !acc.init(arena, w, h, side)
+    if (ih.interlace_method ? !acc.init(arena, w, h, W, H)
                             : !ro.init(arena, w, h, W, H, to ? nullptr : &e, to ? to->sink : nullptr))
         return fail(Try::Memory, "arena");
     if (to && to->sink->start && !to->sink->start(to->sink->ctx, W, H))
@@ -1564,9 +1564,9 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
         if (!px)
             return fail(Try::NoArt, "no box sums");
         JSAMPLE* line = (JSAMPLE*)raw;
-        for (int y = 0; y < side; y++) {
-            for (int x = 0; x < side; x++) {
-                uint32_t v = px[(size_t)y * side + x];
+        for (int y = 0; y < H; y++) {
+            for (int x = 0; x < W; x++) {
+                uint32_t v = px[(size_t)y * W + x];
                 line[x * 3] = (JSAMPLE)(v >> 16 & 0xFF);
                 line[x * 3 + 1] = (JSAMPLE)(v >> 8 & 0xFF);
                 line[x * 3 + 2] = (JSAMPLE)(v & 0xFF);

@@ -62,7 +62,7 @@ constexpr int kSaverLaneMax = std_px(tok::saverTileK3);
 constexpr int kSaverSlot = (kSaverLaneMax * 5 + 3) / 4;
 
 enum class ArtStatus { Ok, Capped, Failed, Io, Stopped, Memory, Held };
-enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Interlaced, Memory, Stopped, Bad };
+enum class CoverCode { Ok, NotPicture, TooLarge, TooSmall, Capped, ColorSpace, Memory, Stopped, Bad };
 enum class GetCode { Ok, NotFound, Busy };
 
 constexpr int kArtGetQuality = 85;

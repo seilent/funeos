@@ -15,15 +15,12 @@ srcs=(
     "pd-mapper linux-msm/pd-mapper 34ae9570a7ab70850c84ba65bcc6994a73eabc79 1f1ffed1ec9f69589e0ba16f5e1d890f7fa77442892dcbfbed80e495b4339f11"
     "rmtfs linux-msm/rmtfs b30a3eb38f9af283f18dbd3c7755653efc52c094 058da51cac48b247c0e7494c02e4330916accbc92da29757b547a2faf78c4b27"
     "tqftpserv linux-msm/tqftpserv eb4b9a04ff92d2753ededf32cc3b6ed287f6e29b a8739ad1c8c8d159ed8f83fc3b20020d222557343a634e0308fc535f80dcaaf7"
-    "fastrpc quic/fastrpc cee3789f0dad7238908acf3c6fded7d17a71ba6a 71f8294aebc9ad0a440293ae64976e9a0610d97235234639d7c0eef2c83acec6"
-    "libyaml yaml/libyaml 1ebd83d894d4fc476a23977e85a2164c28aadf6b b4c0a1a531d7adeca6f66bfe595a8ac1117233ad1fe1df43f5b3db01a9749f79"
 )
-frp=$repo/build/m500/fastrpc-static.patch
 rmp=$repo/build/m500/rmtfs.patch
 tqp=$repo/build/m500/tqftpserv.patch
 export SOURCE_DATE_EPOCH=$repro_epoch
 
-if ! pkg_start audioreach "${srcs[@]}" "$(cat "$frp" "$rmp" "$tqp" | sha256sum)"; then
+if ! pkg_start audioreach "${srcs[@]}" "$(cat "$rmp" "$tqp" | sha256sum)"; then
     echo "$dst"
     exit 0
 fi
@@ -151,20 +148,6 @@ autobuild graphmgr --with-no_ipc --with-syslog CFLAGS="$CFLAGS -include limits.h
     fail graphmgr
 find "$st/usr/lib" -name '*.la' -delete
 
-autobuild libyaml
-{ make -C "$src/libyaml" -j"$jobs" && make -C "$src/libyaml" install DESTDIR="$st"; } >> "$src/libyaml.log" 2>&1 ||
-    fail libyaml
-find "$st/usr/lib" -name '*.la' -delete
-printf 'Name: libbsd-overlay\nDescription: strlcpy and strlcat from musl\nVersion: 0.12\nLibs:\nCflags: -D_DEFAULT_SOURCE\n' \
-    > "$st/usr/lib/pkgconfig/libbsd-overlay.pc"
-patch -d "$src/fastrpc" -p1 -s --no-backup-if-mismatch < "$frp" || { echo "$me: $frp does not apply" >&2; exit 1; }
-autobuild fastrpc
-{ make -C "$src/fastrpc/src" -j"$jobs" libadsprpc.la libadsp_default_listener.la &&
-    "$cc" $CFLAGS -I"$src/fastrpc/inc" -DDEFAULT_DOMAIN_ID=0 -DUSE_SYSLOG -DUSE_ADSP -DDSPRPCD_STATIC \
-        -o "$src/fastrpc/adsprpcd" "$src/fastrpc/src/dsprpcd.c" "$src/fastrpc/src/.libs/libadsp_default_listener.a" \
-        "$src/fastrpc/src/.libs/libadsprpc.a" -static -L"$st/usr/lib" -lyaml -lm -Wl,--gc-sections; } \
-    >> "$src/fastrpc.log" 2>&1 || fail fastrpc
-
 rm -rf "${dst:?}.part"
 mkdir -p "$dst.part/lib" "$dst.part/bin" "$dst.part/licenses"
 libs=(libagm libsndcardparser libar-acdb libar-ats libar-gpr libar-gsl libar-osal libar-spfhdrs libar-util libtinyalsa
@@ -184,7 +167,7 @@ left=$("$nm" -A "$dst.part/lib/"*.a | grep -cE ' [TU] (pcm|mixer)_open$' || true
 [[ $("$nm" -A "$dst.part/lib/libagm.a" | grep -cE ' U fd_ar_' || true) != 0 ]] ||
     { echo "$me: libagm.a calls no renamed tinyalsa name" >&2; exit 1; }
 cp -r "$st/usr/include" "$dst.part/include"
-cp "$src/pd-mapper/pd-mapper" "$src/rmtfs/rmtfs" "$src/tqftpserv/tqftpserv" "$src/fastrpc/adsprpcd" "$dst.part/bin/"
+cp "$src/pd-mapper/pd-mapper" "$src/rmtfs/rmtfs" "$src/tqftpserv/tqftpserv" "$dst.part/bin/"
 cp "$src/graphservices/LICENSE" "$dst.part/licenses/audioreach-graphservices.txt"
 cp "$src/graphservices/gpr/LICENSE" "$dst.part/licenses/audioreach-graphservices-gpr.txt"
 cp "$src/graphservices/spf/LICENSE" "$dst.part/licenses/audioreach-graphservices-spf.txt"
@@ -199,12 +182,7 @@ cp "$src/xz/COPYING.0BSD" "$dst.part/licenses/xz-liblzma.txt"
 cp "$src/pd-mapper/LICENSE" "$dst.part/licenses/pd-mapper.txt"
 cp "$src/rmtfs/LICENSE" "$dst.part/licenses/rmtfs.txt"
 cp "$src/tqftpserv/LICENSE" "$dst.part/licenses/tqftpserv.txt"
-cp "$src/fastrpc/LICENSE.txt" "$dst.part/licenses/fastrpc.txt"
-cp "$src/libyaml/License" "$dst.part/licenses/libyaml.txt"
 cd "$dst.part"
-"$bin/$tc_host-strip" bin/pd-mapper bin/rmtfs bin/tqftpserv bin/adsprpcd
-pkg_elf bin/pd-mapper bin/rmtfs bin/tqftpserv bin/adsprpcd
-grep -qF '%s daemon starting' <(strings bin/adsprpcd) || { echo "$me: bin/adsprpcd is not the dsprpcd daemon" >&2; exit 1; }
-! grep -qF 'dlclose failed for %s' <(strings bin/adsprpcd) ||
-    { echo "$me: bin/adsprpcd still loads its listener, $frp not in it" >&2; exit 1; }
-pkg_done bin/pd-mapper bin/rmtfs bin/tqftpserv bin/adsprpcd lib/libagm.a
+"$bin/$tc_host-strip" bin/pd-mapper bin/rmtfs bin/tqftpserv
+pkg_elf bin/pd-mapper bin/rmtfs bin/tqftpserv
+pkg_done bin/pd-mapper bin/rmtfs bin/tqftpserv lib/libagm.a

@@ -13,7 +13,7 @@
 
 namespace fd {
 
-void crash_toast(RecoveryPage& page, int64_t now);
+void crash_toast(RecoveryPage& page, bool player, int64_t now);
 void package_toast(RecoveryPage& page, int64_t now);
 
 class RecoveryRun {

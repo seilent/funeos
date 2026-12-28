@@ -1403,7 +1403,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::None: {
         std::string id = verb_id_, line, sub, title = title_;
         refresh();
-        if (id == "keepold" && d.rc == 0)
+        if (d.rc == 0 && (id == "keepold" || (id == "builtin" && args_.entry == "package")))
             args_.entry = "menu";
         if (id == "install" && d.known && d.rc == 0) {
             exit_ = kRescueReboot;

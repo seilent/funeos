@@ -4660,10 +4660,10 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
                        : own_b ? boot_slot_line("other=stock\n", "androidboot.slot_suffix=_b", ab)
                                : boot_slot_line("other=stock\n", "androidboot.slot_suffix=_a", ab);
     bool player = how == "builtin" || how == "builtinconfirm" || how == "builtindone" || how == "builtinfail" ||
-                  how == "package" || how == "crash";
+                  how == "package" || (how == "crash" && sub == "player");
     const char* confirm = slot_b ? "bootfuneos" : "bootandroid";
     page.menu(line, confirm, player, !slot_b,
-              how == "package" ? "a105builtin" : how == "crash" ? "a105safe" : "");
+              how == "package" || (how == "crash" && player) ? "a105builtin" : how == "crash" ? "a105safe" : "");
     auto tap = [&](const char* id) {
         page.menu(line, confirm, player, !slot_b, id);
         page.tap_row(page.focus(), 0);
@@ -4754,7 +4754,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.menu(line, "", false, !slot_b, "copylogs");
         page.toast("logs not copied", sub.empty() ? kCardCheckLine : sub, 0);
     } else if (how == "crash") {
-        crash_toast(page, 0);
+        crash_toast(page, player, 0);
     } else if (how == "builtin") {
         page.menu(line, confirm, player, !slot_b, "a105builtin");
     } else if (how == "builtinconfirm") {
@@ -5383,9 +5383,9 @@ int run_recovery(Fonts& fonts)
         return why;
     }, run, rio);
     if (!ir)
-        rr.top(slot, confirm, player, own_slot, pkg ? "a105builtin" : crashed ? "a105safe" : "");
+        rr.top(slot, confirm, player, own_slot, pkg || (crashed && player) ? "a105builtin" : crashed ? "a105safe" : "");
     if (crashed)
-        crash_toast(page, now_ns() / 1000000);
+        crash_toast(page, player, now_ns() / 1000000);
     if (pkg)
         package_toast(page, now_ns() / 1000000);
     if (std::string line, sub; !ir && pages.verb_left())

@@ -2300,7 +2300,7 @@ to_rec() {
         quit "$3" off
     fi
     dead_mark countdown torec
-    if [ -n "$e" ]; then
+    if [ -n "$e" ] || [ "$5" = package ]; then
         a105_msg "$l2" "recovery starts in 10 s" "pick BUILT IN PLAYER"
     else
         a105_msg "$l2" "recovery starts in 10 s" "pick START IN SAFE MODE" "or reinstall from a computer"
@@ -2404,7 +2404,12 @@ crashnet() {
     elif [ $fam = a105 ] || [ $fam = mt8590 ]; then
         w="$w, c $c"
     fi
-    [ $fam = a105 ] && to_rec "$w" "$l" "$q"
+    if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = ap80 ]; } && slot player && ! { devbin && devtrust; }; then
+        [ $e != memory ] || l="used too much memory 3 times"
+        l="player update $l"
+        e=package
+    fi
+    [ $fam = a105 ] && to_rec "$w" "$l" "$q" "" $e
     if rec_ok; then
         if devbin && devtrust; then
             say "$w, dev binary, no recovery"
@@ -2469,6 +2474,7 @@ crashnet() {
         fi
         if rescue_ok; then
             resc=$e
+            [ $e != package ] || rwhy=$l
             say "$w, crash net, rescue"
             return
         fi
@@ -2478,6 +2484,7 @@ crashnet() {
     if [ $fam = ap80 ]; then
         if rescue_ok; then
             resc=$e
+            [ $e != package ] || rwhy=$l
             say "$w, crash net, rescue"
             return
         fi
@@ -4739,12 +4746,10 @@ rexit() {
                         put "$memx" 0 || say "rescue exit $status, m not reset"
                         ;;
                     package)
-                        if [ $fam = mt8590 ]; then
-                            put_n 0 || say "rescue exit $status, n not reset"
-                            put "$crashes" 0
-                            put "$memx" 0
-                            rm -f "$gls" "$glb"
-                        fi
+                        put_n 0 || say "rescue exit $status, n not reset"
+                        put "$crashes" 0
+                        put "$memx" 0
+                        rm -f "$gls" "$glb"
                         ;;
                     *) [ $fam != ap80 ] || put_n 0 || say "rescue exit $status, n not reset" ;;
                 esac
@@ -4794,9 +4799,9 @@ rexit() {
                 runmount
                 gone_wait
                 put_n 0
+                case $e in memory | package) put "$memx" 0 ;; esac
                 if [ $fam = ap80 ] && ! recovery_gate menu; then
                     usame=
-                    [ "$e" != memory ] || put "$memx" 0
                     resc=recovery rwhy=
                     return 0
                 fi
@@ -4871,6 +4876,7 @@ data_dir() {
 
 rpass() {
     local e=$resc sd=$sd
+    [ "$e" != package ] || [ -z "$pst" ] || [ "$(slot_id)" = "$pst" ] || rwhy=
     { [ $fam != ap80 ] && [ $fam != mt8590 ]; } || sd=$asd
     rmode=1
     gadget

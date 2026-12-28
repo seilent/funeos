@@ -11,9 +11,12 @@
 
 namespace fd {
 
-void crash_toast(RecoveryPage& page, int64_t now)
+void crash_toast(RecoveryPage& page, bool player, int64_t now)
 {
-    page.toast("fune crashed 3 times in a row", "pick start in safe mode, or use a computer", now);
+    if (player)
+        page.toast("player update crashed 3 times in a row", "pick built in player", now);
+    else
+        page.toast("fune crashed 3 times in a row", "pick start in safe mode, or use a computer", now);
 }
 
 void package_toast(RecoveryPage& page, int64_t now)

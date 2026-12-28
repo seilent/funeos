@@ -1,3 +1,10 @@
+Bounds checks on received NTBs.
+
+Parts of it are Linux commits 2b74b0a04d3e and 028296e480c7 (bounds of
+ncm_unwrap_ntb), 5b24c28cfe13 (the count of the notify request),
+550eef0c3530 (the NDP signature), c6ec929595c7 (ncm_bitrate) and
+6334b8e4553c (disable disconnects whenever netdev is set).
+
 --- a/f_ncm.c
 +++ b/f_ncm.c
 @@ -16,6 +16,7 @@

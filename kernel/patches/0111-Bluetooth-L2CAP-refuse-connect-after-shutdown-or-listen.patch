@@ -18,11 +18,12 @@ checked, and was matched first for incoming connections from the
 connect's peer.
 
 CVE: none
-Upstream: none
-Taken from: none, our own fix
+Upstream: 3af70b39fa2d ("Bluetooth: check for zapped sk before connecting"),
+ the first test only
+Taken from: none, the rest is our own fix
 Dropped: none
-Changes: our own fix. The SOCK_ZAPPED test is mainline's form at the
- top of l2cap_sock_connect (its commit not identified). The state
+Changes: the SOCK_ZAPPED test at the top of l2cap_sock_connect is
+ upstream's, the rest is ours. The state
  switch of l2cap_chan_connect and its four writes run under the
  channel lock listen holds, released before the hci_connect calls,
  and the switch's comments are removed with it; the state retest sits

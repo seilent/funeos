@@ -1877,7 +1877,7 @@ void TileCache::feed()
     while (q < kPreloadWindow && pre_i_ < 2 * n) {
         bool grid = pre_i_ < n;
         if (bytes_ + (grid ? kGridCost : kRowCost) > preload_share(room()) || maps_ >= kTileMaps) {
-            pre_stop_ = pre_i_;
+            pre_stop_ = std::min(pre_stop_, pre_i_);
             pre_stop_share_ = preload_share(room());
             pre_i_ = 2 * n;
             break;

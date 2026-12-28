@@ -2671,6 +2671,7 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
                     pre_back_ = std::min(pre_back_, j.pos);
             for (const Parked& p : parked_)
                 pre_back_ = std::min(pre_back_, p.job.pos);
+            pre_back_ = std::min(pre_back_, fill_pos_);
             kept_.clear();
             fills_.clear();
             parked_.erase(std::remove_if(parked_.begin(), parked_.end(), [](const Parked& p) { return p.fill; }),
@@ -9688,6 +9689,12 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         std::lock_guard<std::mutex> l(mu_);
         writable = began && (area || writable_) && thumbs;
         auto same = [&](const Job& k) { return k.src.id == j.src.id; };
+        uint32_t back = j.pos;
+        for (const std::deque<Job>* q : {&fills_, &kept_, &pre_missed_})
+            for (const Job& k : *q)
+                if (same(k))
+                    back = std::min(back, k.pos);
+        fill_pos_ = std::min(fill_pos_, back);
         fills_.erase(std::remove_if(fills_.begin(), fills_.end(), same), fills_.end());
         kept_.erase(std::remove_if(kept_.begin(), kept_.end(), same), kept_.end());
         pre_missed_.erase(std::remove_if(pre_missed_.begin(), pre_missed_.end(), same), pre_missed_.end());
@@ -9695,10 +9702,12 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         if (!writable && thumbs && !area && gen == gen_.load()) {
             std::deque<Job>& q = writable_ ? fills_ : kept_;
             q.push_back(j);
+            q.back().pos = back;
             if (q.size() > kFillMax)
                 q.pop_front();
         } else if (asked && writable && rest) {
             Job f = j;
+            f.pos = back;
             f.pane = f.list = false;
             f.px = thumb_top(rest);
             (alt ? f.alt : f.src).want = rest;
@@ -10467,6 +10476,7 @@ void ArtService::run()
             busy_ = false;
             fly_px_ = work_px_ = -1;
             fly_pre_ = fly_list_ = work_first_ = work_drop_ = false;
+            fill_pos_ = kNoPos;
             fly_stop_ = false;
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
@@ -10769,7 +10779,9 @@ void ArtService::run()
                     fill = p.fill;
                     first = p.first;
                     waited = p.need;
-                    if (!fill) {
+                    if (fill) {
+                        fill_pos_ = j.pos;
+                    } else {
                         fly_id_ = j.src.id;
                         fly_px_ = j.px;
                         fly_list_ = j.list;
@@ -10790,6 +10802,7 @@ void ArtService::run()
                     j = std::move(fills_.front());
                     fills_.pop_front();
                     fill = true;
+                    fill_pos_ = j.pos;
                     if (bt_gets_.empty())
                         refill();
                     else

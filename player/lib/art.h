@@ -1116,7 +1116,7 @@ private:
     bool photo_first_ = false;
     uint64_t turned_ = 0;
     int64_t pre_gap_ns_ = 0, pre_next_ = 0;
-    uint32_t pre_back_ = kNoPos;
+    uint32_t pre_back_ = kNoPos, fill_pos_ = kNoPos;
     std::deque<uint64_t> renders_;
     std::atomic<uint32_t> renders_done_{0};
     std::atomic<bool> bt_play_{false};

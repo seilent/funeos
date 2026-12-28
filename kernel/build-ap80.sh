@@ -133,6 +133,7 @@ patches=(
     ap80-axp.patch
     ap80-axphost.patch
     ap80-usbhost.patch
+    ap80-usboff.patch
     ap80-gauge.patch
     ap80-jack.patch
     ap80-btpower.patch

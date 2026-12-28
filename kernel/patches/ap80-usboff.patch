@@ -1,0 +1,576 @@
+Subject: usb: dwc2, phy: ap80: port off with no cable and no USB device
+
+With no 5 V in and the id pin high for one second, the gadget is
+disconnected, the controller's interrupt is disabled, the PHY is
+suspended and powered down in the order of the 3.10 kernel, and the
+clocks of both are gated. After a pulled USB device this waits until the
+device is gone from the root hub. 5 V in or a low id pin turns the
+clocks and the PHY on and sets the controller up again before the gadget
+connects or the host role starts. If the controller does not leave its
+reset, the port is turned off and on once more, then stays off until the
+next plug.
+
+With the port off, register reads return 0 and writes are dropped. A
+gadget can be bound with no cable in and connects at the next plug.
+phy_ingenic.usboff=0 keeps the port on.
+
+diff --git a/drivers/usb/dwc2_new/core.c b/drivers/usb/dwc2_new/core.c
+--- a/drivers/usb/dwc2_new/core.c
++++ b/drivers/usb/dwc2_new/core.c
+@@ -57,6 +57,26 @@
+ #include "core.h"
+ #include "hcd.h"
+ 
++u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
++{
++	u32 val = 0;
++
++	preempt_disable();
++	if (hsotg->ll_hw_enabled)
++		val = readl(hsotg->regs + offset);
++	preempt_enable();
++
++	return hsotg->needs_byte_swap ? swab32(val) : val;
++}
++
++void dwc2_writel(struct dwc2_hsotg *hsotg, u32 value, u32 offset)
++{
++	preempt_disable();
++	if (hsotg->ll_hw_enabled)
++		writel(hsotg->needs_byte_swap ? swab32(value) : value, hsotg->regs + offset);
++	preempt_enable();
++}
++
+ /**
+  * dwc2_backup_global_registers() - Backup global controller registers.
+  * When suspending usb bus, registers needs to be backuped
+diff --git a/drivers/usb/dwc2_new/core.h b/drivers/usb/dwc2_new/core.h
+--- a/drivers/usb/dwc2_new/core.h
++++ b/drivers/usb/dwc2_new/core.h
+@@ -1236,29 +1236,8 @@ struct dwc2_hsotg {
+ #endif /* CONFIG_USB_DWC2_NEW_PERIPHERAL || CONFIG_USB_DWC2_NEW_DUAL_ROLE */
+ };
+ 
+-/* Normal architectures just use readl/write */
+-static inline u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset)
+-{
+-	u32 val;
+-
+-	val = readl(hsotg->regs + offset);
+-	if (hsotg->needs_byte_swap)
+-		return swab32(val);
+-	else
+-		return val;
+-}
+-
+-static inline void dwc2_writel(struct dwc2_hsotg *hsotg, u32 value, u32 offset)
+-{
+-	if (hsotg->needs_byte_swap)
+-		writel(swab32(value), hsotg->regs + offset);
+-	else
+-		writel(value, hsotg->regs + offset);
+-
+-#ifdef DWC2_LOG_WRITES
+-	pr_info("info:: wrote %08x to %p\n", value, hsotg->regs + offset);
+-#endif
+-}
++u32 dwc2_readl(struct dwc2_hsotg *hsotg, u32 offset);
++void dwc2_writel(struct dwc2_hsotg *hsotg, u32 value, u32 offset);
+ 
+ static inline void dwc2_readl_rep(struct dwc2_hsotg *hsotg, u32 offset,
+ 				  void *buffer, unsigned int count)
+@@ -1405,6 +1384,7 @@ static inline int dwc2_is_device_mode(st
+ 
+ int dwc2_drd_init(struct dwc2_hsotg *hsotg);
+ void dwc2_drd_exit(struct dwc2_hsotg *hsotg);
++void dwc2_vbus_valid(struct dwc2_hsotg *hsotg);
+ 
+ /*
+  * Dump core registers and SPRAM
+diff --git a/drivers/usb/dwc2_new/drd.c b/drivers/usb/dwc2_new/drd.c
+--- a/drivers/usb/dwc2_new/drd.c
++++ b/drivers/usb/dwc2_new/drd.c
+@@ -13,7 +13,7 @@
+ #include <linux/usb/role.h>
+ #include "core.h"
+ 
+-static void dwc2_vbus_valid(struct dwc2_hsotg *hsotg)
++void dwc2_vbus_valid(struct dwc2_hsotg *hsotg)
+ {
+ 	unsigned long flags;
+ 	u32 gotgctl;
+diff --git a/drivers/usb/dwc2_new/gadget.c b/drivers/usb/dwc2_new/gadget.c
+--- a/drivers/usb/dwc2_new/gadget.c
++++ b/drivers/usb/dwc2_new/gadget.c
+@@ -3524,6 +3524,9 @@ void dwc2_hsotg_core_init_disconnected(s
+ 	u32 dcfg = 0;
+ 	int ep;
+ 
++	if (!hsotg->ll_hw_enabled)
++		return;
++
+ 	/* Kill any ep0 requests as controller will be reinitialized */
+ 	kill_all_requests(hsotg, hsotg->eps_out[0], -ECONNRESET);
+ 
+diff --git a/drivers/usb/dwc2_new/platform.c b/drivers/usb/dwc2_new/platform.c
+--- a/drivers/usb/dwc2_new/platform.c
++++ b/drivers/usb/dwc2_new/platform.c
+@@ -46,7 +46,10 @@
+ #include <linux/platform_device.h>
+ #include <linux/phy/phy.h>
+ #include <linux/platform_data/s3c-hsotg.h>
++#include <linux/usb.h>
++#include <linux/usb/hcd.h>
+ #include <linux/usb/of.h>
++#include <linux/usb/ap80-usboff.h>
+ 
+ #include "core.h"
+ #include "hcd.h"
+@@ -197,6 +200,142 @@ int dwc2_lowlevel_hw_disable(struct dwc2
+ 	return ret;
+ }
+ 
++#ifdef CONFIG_AP80_USB_HOST
++#define AP80_USB_REFUSALS	8
++#define AP80_USB_STARTS		2
++#define AP80_USB_START_MS	10
++
++static struct dwc2_hsotg *ap80_dwc2;
++static unsigned int ap80_refused;
++static unsigned int ap80_ahb_busy;
++
++static bool ap80_usb_busy(struct dwc2_hsotg *hsotg)
++{
++	return hsotg->op_state != OTG_STATE_B_PERIPHERAL || hsotg->hibernated || hsotg->in_ppd ||
++	       work_busy(&hsotg->wf_otg) || work_busy(&hsotg->start_work.work) ||
++	       work_busy(&hsotg->reset_work.work) || timer_pending(&hsotg->wkp_timer);
++}
++
++static void ap80_usb_refused(struct dwc2_hsotg *hsotg, int busy, int child)
++{
++	if (++ap80_refused != AP80_USB_REFUSALS)
++		return;
++	dev_warn(hsotg->dev, "port still on: op_state %d hibernated %d lx_state %d busy %d child %d GRSTCTL %08x\n",
++		 hsotg->op_state, hsotg->hibernated, hsotg->lx_state, busy, child, dwc2_readl(hsotg, GRSTCTL));
++}
++
++static bool ap80_usb_quiet(struct dwc2_hsotg *hsotg, bool *reset)
++{
++	struct usb_device *hub = dwc2_hsotg_to_hcd(hsotg)->self.root_hub;
++	unsigned long flags;
++	int busy, child;
++
++	if (!usb_trylock_device(hub)) {
++		ap80_usb_refused(hsotg, -1, -1);
++		return false;
++	}
++	disable_irq(hsotg->irq);
++	spin_lock_irqsave(&hsotg->lock, flags);
++	busy = ap80_usb_busy(hsotg);
++	child = !!usb_hub_find_child(hub, 1);
++	if (busy)
++		goto unlock;
++	if (get_host_connect_status(hsotg))
++		dwc2_hcd_disconnect(hsotg, true);
++	if (child)
++		goto unlock;
++	dwc2_hsotg_core_disconnect(hsotg);
++	dwc2_hsotg_disconnect(hsotg);
++	*reset = !(dwc2_readl(hsotg, GRSTCTL) & GRSTCTL_AHBIDLE);
++	if (*reset && ap80_ahb_busy++ < AP80_USB_REFUSALS)
++		goto unlock;
++	call_gadget_set_state(hsotg, USB_STATE_NOTATTACHED);
++	dwc2_disable_global_interrupts(hsotg);
++	hsotg->bus_suspended = false;
++	hsotg->lx_state = DWC2_L3;
++	hsotg->ll_hw_enabled = false;
++unlock:
++	spin_unlock_irqrestore(&hsotg->lock, flags);
++	usb_unlock_device(hub);
++	if (!hsotg->ll_hw_enabled)
++		return true;
++	enable_irq(hsotg->irq);
++	ap80_usb_refused(hsotg, busy, child);
++	return false;
++}
++
++static void ap80_usb_down(struct dwc2_hsotg *hsotg, bool reset)
++{
++	if (reset)
++		ap80_usbphy_reset(hsotg->uphy);
++	ap80_usbphy_power(hsotg->uphy, false);
++	clk_disable_unprepare(hsotg->clk);
++}
++
++static int ap80_usb_up(struct dwc2_hsotg *hsotg, u32 *grstctl)
++{
++	unsigned long flags;
++	int ret;
++
++	clk_prepare_enable(hsotg->clk);
++	ap80_usbphy_power(hsotg->uphy, true);
++	spin_lock_irqsave(&hsotg->lock, flags);
++	hsotg->ll_hw_enabled = true;
++	spin_unlock_irqrestore(&hsotg->lock, flags);
++	if (hsotg->params.external_vbus_detect)
++		dwc2_vbus_valid(hsotg);
++	ret = dwc2_core_init(hsotg, true);
++	spin_lock_irqsave(&hsotg->lock, flags);
++	if (!ret) {
++		hsotg->lx_state = DWC2_L3;
++		dwc2_hsotg_core_init_disconnected(hsotg, false);
++		if (hsotg->lx_state != DWC2_L0)
++			ret = -EBUSY;
++	}
++	if (ret) {
++		*grstctl = dwc2_readl(hsotg, GRSTCTL);
++		hsotg->lx_state = DWC2_L3;
++		hsotg->ll_hw_enabled = false;
++	}
++	spin_unlock_irqrestore(&hsotg->lock, flags);
++	if (ret)
++		ap80_usb_down(hsotg, true);
++	else
++		enable_irq(hsotg->irq);
++	return ret;
++}
++
++int ap80_usb_power(bool on)
++{
++	struct dwc2_hsotg *hsotg = ap80_dwc2;
++	bool reset = false;
++	u32 grstctl = 0;
++	int i, ret;
++
++	if (on)
++		ap80_refused = 0;
++	if (!hsotg || hsotg->ll_hw_enabled == on)
++		return 0;
++	if (!on) {
++		if (!ap80_usb_quiet(hsotg, &reset))
++			return -EAGAIN;
++		ap80_usb_down(hsotg, reset);
++		ap80_refused = 0;
++		ap80_ahb_busy = 0;
++		return 1;
++	}
++	ret = ap80_usb_up(hsotg, &grstctl);
++	for (i = 1; ret && i < AP80_USB_STARTS; i++) {
++		msleep(AP80_USB_START_MS);
++		ret = ap80_usb_up(hsotg, &grstctl);
++	}
++	if (!ret)
++		return 1;
++	dev_err(hsotg->dev, "port on failed: %d, GRSTCTL %08x\n", ret, grstctl);
++	return ret;
++}
++#endif
++
+ static int dwc2_lowlevel_hw_init(struct dwc2_hsotg *hsotg)
+ {
+ 	int ret;
+@@ -251,6 +390,10 @@ static int dwc2_driver_remove(struct pla
+ 	if (dwc2_probe_finish == 0)
+ 		wait_event(dwc2_wait_queue, dwc2_probe_finish);
+ #endif
++#ifdef CONFIG_AP80_USB_HOST
++	ap80_usb_power(true);
++	ap80_dwc2 = NULL;
++#endif
+ 
+ 	gr = &hsotg->gr_backup;
+ 
+@@ -360,7 +503,7 @@ static ssize_t show_id_status(struct dev
+ {
+ 	struct dwc2_hsotg *hsotg = dev_get_drvdata(dev);
+ 	unsigned long gotgctl = dwc2_readl(hsotg, GOTGCTL);
+-	return sprintf(buf, "%s\n", (gotgctl & GOTGCTL_CONID_B) ? "device" : "host");
++	return sprintf(buf, "%s\n", !hsotg->ll_hw_enabled || (gotgctl & GOTGCTL_CONID_B) ? "device" : "host");
+ }
+ 
+ static ssize_t dwc2_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
+@@ -578,6 +721,9 @@ static int dwc2_init(void *data)
+ 
+ 	}
+ #endif /* CONFIG_USB_DWC2_NEW_PERIPHERAL || CONFIG_USB_DWC2_NEW_DUAL_ROLE */
++#ifdef CONFIG_AP80_USB_HOST
++	ap80_dwc2 = hsotg;
++#endif
+ #ifdef CONFIG_USB_DWC2_QUICK_START
+ 	dwc2_probe_finish = 1;
+ 	wake_up(&dwc2_wait_queue);
+@@ -720,6 +866,9 @@ static int __maybe_unused dwc2_resume(st
+ 	struct dwc2_hsotg *dwc2 = dev_get_drvdata(dev);
+ 	unsigned long flags;
+ 
++	if (IS_ENABLED(CONFIG_AP80_USB_HOST) && !dwc2->ll_hw_enabled)
++		return 0;
++
+ 	if (dwc2->phy_off_for_suspend) {
+ 		dwc2->phy_off_for_suspend = false;
+ 
+diff --git a/drivers/usb/phy/Kconfig b/drivers/usb/phy/Kconfig
+--- a/drivers/usb/phy/Kconfig
++++ b/drivers/usb/phy/Kconfig
+@@ -93,7 +93,7 @@ config AP80_USBPHY
+ 
+ config AP80_USB_HOST
+ 	bool "AP80 host role for a USB DAC, with the 5 V output"
+-	depends on AP80_USBPHY && AP80_AXP
++	depends on AP80_USBPHY && AP80_AXP && USB_DWC2_NEW=y && USB_DWC2_NEW_DUAL_ROLE
+ 
+ config INGENIC_USBPHY_X1000
+ 	tristate "Ingenic usb phy for x1000"
+diff --git a/drivers/usb/phy/phy-ingenic.c b/drivers/usb/phy/phy-ingenic.c
+--- a/drivers/usb/phy/phy-ingenic.c
++++ b/drivers/usb/phy/phy-ingenic.c
+@@ -10,6 +10,7 @@
+ #include <linux/mutex.h>
+ #include <linux/power/ap80-axp.h>
+ #include <linux/suspend.h>
++#include <linux/usb/ap80-usboff.h>
+ #include <soc/base.h>
+ #include <soc/cpm.h>
+ #include <linux/spinlock.h>
+@@ -204,6 +205,9 @@ static int common_phy_init(struct usb_ph
+ 	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
+ 
+ 	ap80_otg_stop(usb_phy);
++#ifdef CONFIG_AP80_USB_HOST
++	usb_phy->port_off = false;
++#endif
+ 	if (usb_phy->gate_clk)
+ 		clk_prepare_enable(usb_phy->gate_clk);
+ 
+@@ -436,6 +440,80 @@ static void gpio_id_work(struct work_str
+ }
+ #endif
+ 
++#ifdef CONFIG_AP80_USB_HOST
++#define AP80_OFF_MS		1000
++#define AP80_OFF_AGAIN_MS	250
++
++static bool ap80_usboff = true;
++module_param_named(usboff, ap80_usboff, bool, 0644);
++
++static bool ap80_port_empty(struct usb_phy_data *usb_phy)
++{
++	return usb_phy->vbus_gpiod && usb_phy->id_gpiod && !ap80_otg_is_host(usb_phy) &&
++	       is_vbus_powered(usb_phy) == 0 && is_id_host(usb_phy) == 0;
++}
++
++static int ap80_port_power(struct usb_phy_data *usb_phy, bool on)
++{
++	int ret = ap80_usb_power(on);
++
++	if (ret <= 0)
++		return ret;
++	usb_phy->port_off = !on;
++	usb_phy->vbus = 0;
++	if (on)
++		schedule_delayed_work(&usb_phy->vbus_work, msecs_to_jiffies(AP80_OTG_PIN_MS));
++	dev_info(usb_phy->dev, "otg: port %s, CLKGR %08x OPCR %08x USBPCR %08x\n", on ? "on" : "off",
++		 cpm_inl(CPM_CLKGR), cpm_inl(CPM_OPCR), cpm_inl(CPM_USBPCR));
++	return 0;
++}
++
++static void ap80_off_work(struct work_struct *work)
++{
++	struct usb_phy_data *usb_phy = container_of(to_delayed_work(work), struct usb_phy_data, off_work);
++
++	mutex_lock(&usb_phy->port_lock);
++	if (ap80_usboff && !ap80_otg_asleep(usb_phy) && ap80_port_empty(usb_phy) &&
++	    ap80_port_power(usb_phy, false) < 0)
++		schedule_delayed_work(&usb_phy->off_work, msecs_to_jiffies(AP80_OFF_AGAIN_MS));
++	mutex_unlock(&usb_phy->port_lock);
++}
++
++static bool ap80_port_look(struct usb_phy_data *usb_phy)
++{
++	if (!ap80_otg_asleep(usb_phy)) {
++		if (!ap80_port_empty(usb_phy))
++			ap80_port_power(usb_phy, true);
++		else if (!usb_phy->port_off)
++			mod_delayed_work(system_wq, &usb_phy->off_work, msecs_to_jiffies(AP80_OFF_MS));
++	}
++	return !usb_phy->port_off;
++}
++
++static void ap80_vbus_work(struct work_struct *work)
++{
++	struct usb_phy_data *usb_phy = container_of(to_delayed_work(work), struct usb_phy_data, vbus_work);
++
++	mutex_lock(&usb_phy->port_lock);
++	if (ap80_port_look(usb_phy))
++		gpio_vbus_work(work);
++	mutex_unlock(&usb_phy->port_lock);
++}
++
++static void ap80_id_work(struct work_struct *work)
++{
++	struct usb_phy_data *usb_phy = container_of(to_delayed_work(work), struct usb_phy_data, id_work);
++
++	mutex_lock(&usb_phy->port_lock);
++	if (ap80_port_look(usb_phy))
++		gpio_id_work(work);
++	mutex_unlock(&usb_phy->port_lock);
++}
++#else
++#define ap80_vbus_work	gpio_vbus_work
++#define ap80_id_work	gpio_id_work
++#endif
++
+ /* ID change IRQ handler */
+ static irqreturn_t gpio_id_irq(int irq, void *data)
+ {
+@@ -665,6 +743,8 @@ static int ingenic_usb_phy_probe(struct
+ #ifdef CONFIG_AP80_USB_HOST
+ 	mutex_init(&usb_phy->otg_lock);
+ 	INIT_DELAYED_WORK(&usb_phy->supply_work, ap80_otg_supply_work);
++	mutex_init(&usb_phy->port_lock);
++	INIT_DELAYED_WORK(&usb_phy->off_work, ap80_off_work);
+ #endif
+ 
+ 	usb_phy->gate_clk = devm_clk_get(&pdev->dev, "gate_usbphy");
+@@ -694,11 +774,11 @@ static int ingenic_usb_phy_probe(struct
+ 		return err;
+ 	}
+ 	if (usb_phy->vbus_gpiod || usb_phy->id_gpiod) {
+-		INIT_DELAYED_WORK(&usb_phy->vbus_work, gpio_vbus_work);
++		INIT_DELAYED_WORK(&usb_phy->vbus_work, ap80_vbus_work);
+ 	}
+ 	if (usb_phy->id_gpiod) {
+ 		usb_phy->id_irq = gpiod_to_irq(usb_phy->id_gpiod);
+-		INIT_DELAYED_WORK(&usb_phy->id_work, gpio_id_work);
++		INIT_DELAYED_WORK(&usb_phy->id_work, ap80_id_work);
+ 		err = devm_request_irq(dev, usb_phy->id_irq, gpio_id_irq, ID_IRQ_FLAGS,
+ 					"id_detect", pdev);
+ 		if (err) {
+@@ -799,6 +879,9 @@ static int ingenic_usb_phy_remove(struct
+ 
+ 	if (usb_phy->id_gpiod)
+ 		cancel_delayed_work_sync(&usb_phy->id_work);
++#ifdef CONFIG_AP80_USB_HOST
++	cancel_delayed_work_sync(&usb_phy->off_work);
++#endif
+ 	usb_phy->phy_priv->priv_data_exit(usb_phy);
+ 
+ 	usb_remove_phy(&usb_phy->phy);
+@@ -868,6 +951,7 @@ static int ingenic_usb_phy_pm_prepare(st
+ 		cancel_delayed_work_sync(&usb_phy->id_work);
+ 	if (usb_phy->vbus_gpiod) {
+ 		cancel_delayed_work_sync(&usb_phy->vbus_work);
++		cancel_delayed_work_sync(&usb_phy->off_work);
+ 		gpio_vbus_work(&usb_phy->vbus_work.work);
+ 	}
+ 	return 0;
+diff --git a/drivers/usb/phy/phy-ingenic.h b/drivers/usb/phy/phy-ingenic.h
+--- a/drivers/usb/phy/phy-ingenic.h
++++ b/drivers/usb/phy/phy-ingenic.h
+@@ -56,6 +56,9 @@ struct usb_phy_data {
+ 	bool otg_fault;
+ 	bool otg_asleep;
+ 	struct delayed_work supply_work;
++	struct mutex port_lock;
++	bool port_off;
++	struct delayed_work off_work;
+ #endif
+ };
+ 
+diff --git a/drivers/usb/phy/phy-ingenic-x1000.c b/drivers/usb/phy/phy-ingenic-x1000.c
+--- a/drivers/usb/phy/phy-ingenic-x1000.c
++++ b/drivers/usb/phy/phy-ingenic-x1000.c
+@@ -1,5 +1,6 @@
+ #include <linux/delay.h>
+ #include <linux/clk.h>
++#include <linux/usb/ap80-usboff.h>
+ #include "phy-ingenic.h"
+ 
+ #define CPM_USBPCR    (0x3c)
+@@ -34,6 +35,54 @@ static int x1000_priv_data_init(struct u
+ #define AP80_USBVBFIL	0x00000000
+ #define AP80_USBCDR	0x50
+ #define AP80_USB_REF	24000000
++#define AP80_USBPCR_SIDDQ_BIT		21
++#define AP80_USBPCR_OTG_DISABLE_BIT	20
++
++static void ap80_usbphy_set(struct usb_phy_data *usb_phy)
++{
++	usb_cpm_writel(usb_phy, AP80_USBVBFIL, CPM_USBVBFIL);
++	usb_cpm_writel(usb_phy, AP80_USBRDT, CPM_USBRDT);
++	usb_cpm_writel(usb_phy, AP80_USBPCR1, CPM_USBPCR1);
++	usb_cpm_writel(usb_phy, AP80_USBPCR | AP80_USBPCR_POR, CPM_USBPCR);
++	mdelay(1);
++	usb_cpm_writel(usb_phy, AP80_USBPCR, CPM_USBPCR);
++	mdelay(1);
++}
++
++void ap80_usbphy_reset(struct usb_phy *phy)
++{
++	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
++	unsigned long flags;
++
++	local_irq_save(flags);
++	usb_cpm_set_bit(usb_phy, SRBC_USB_SR, CPM_SRBC);
++	local_irq_restore(flags);
++	udelay(10);
++}
++
++void ap80_usbphy_power(struct usb_phy *phy, bool on)
++{
++	struct usb_phy_data *usb_phy = container_of(phy, struct usb_phy_data, phy);
++	unsigned long flags;
++
++	if (on) {
++		clk_prepare_enable(usb_phy->gate_clk);
++		local_irq_save(flags);
++		x1000_priv_data_init(usb_phy);
++		local_irq_restore(flags);
++		udelay(45);
++		usb_cpm_clear_bit(usb_phy, AP80_USBPCR_SIDDQ_BIT, CPM_USBPCR);
++		ap80_usbphy_set(usb_phy);
++	} else {
++		local_irq_save(flags);
++		usb_cpm_clear_bit(usb_phy, OPCR_SPENDN0_BIT, CPM_OPCR);
++		local_irq_restore(flags);
++		udelay(5);
++		usb_cpm_set_bit(usb_phy, AP80_USBPCR_OTG_DISABLE_BIT, CPM_USBPCR);
++		usb_cpm_set_bit(usb_phy, AP80_USBPCR_SIDDQ_BIT, CPM_USBPCR);
++		clk_disable_unprepare(usb_phy->gate_clk);
++	}
++}
+ #endif
+ 
+ static int x1000_phy_init(struct usb_phy_data *usb_phy)
+@@ -51,13 +100,7 @@ static int x1000_phy_init(struct usb_phy
+ 			clk_prepare_enable(ref);
+ 		}
+ 	}
+-	usb_cpm_writel(usb_phy, AP80_USBVBFIL, CPM_USBVBFIL);
+-	usb_cpm_writel(usb_phy, AP80_USBRDT, CPM_USBRDT);
+-	usb_cpm_writel(usb_phy, AP80_USBPCR1, CPM_USBPCR1);
+-	usb_cpm_writel(usb_phy, AP80_USBPCR | AP80_USBPCR_POR, CPM_USBPCR);
+-	mdelay(1);
+-	usb_cpm_writel(usb_phy, AP80_USBPCR, CPM_USBPCR);
+-	mdelay(1);
++	ap80_usbphy_set(usb_phy);
+ 	pr_info("ap80 usbphy: USBPCR %08x USBPCR1 %08x USBRDT %08x USBVBFIL %08x OPCR %08x USBCDR %08x cgu_usb %lu\n",
+ 		usb_cpm_readl(usb_phy, CPM_USBPCR), usb_cpm_readl(usb_phy, CPM_USBPCR1),
+ 		usb_cpm_readl(usb_phy, CPM_USBRDT), usb_cpm_readl(usb_phy, CPM_USBVBFIL),
+diff --git a/include/linux/usb/ap80-usboff.h b/include/linux/usb/ap80-usboff.h
+new file mode 100644
+--- /dev/null
++++ b/include/linux/usb/ap80-usboff.h
+@@ -0,0 +1,12 @@
++#ifndef __AP80_USBOFF_H__
++#define __AP80_USBOFF_H__
++
++#include <linux/types.h>
++
++struct usb_phy;
++
++int ap80_usb_power(bool on);
++void ap80_usbphy_reset(struct usb_phy *phy);
++void ap80_usbphy_power(struct usb_phy *phy, bool on);
++
++#endif

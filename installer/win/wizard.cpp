@@ -471,8 +471,8 @@ DWORD WINAPI work(void* lister)
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code, rel.dir);
     end->result = r;
     end->extra = f.folder();
-    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0 || f.journal().flow().rfind(kDX160Prefix, 0) == 0 ||
-               f.journal().flow().rfind(kM500Prefix, 0) == 0;
+    end->a30 = f.own_installs() || f.journal().flow().rfind(kA30Prefix, 0) == 0 ||
+               f.journal().flow().rfind(kDX160Prefix, 0) == 0 || f.journal().flow().rfind(kM500Prefix, 0) == 0;
     g->last_journal = f.journal();
     g->last = in;
     g->last.journal = &g->last_journal;

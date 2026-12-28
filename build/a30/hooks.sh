@@ -1,5 +1,4 @@
 declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2.02]=NW-ZX300_V2_02.dmg [a40-1.10]=NW-A40_V1_10.exe)
-declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300 [a40-1.10]=nw-a40)
 stockfiles=$here/stockfiles.txt
 kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
@@ -36,19 +35,8 @@ a30_fetch() {
     mv "$2.part" "$2"
 }
 
-a30_tool_url() {
-    local c=$HOME/.config/funeos/a30-tools.conf v
-    [[ -f $c && ! -L $c && -O $c ]] ||
-        die "no $c of this user: its '$1 <url>' line names the base URL of $1's sources"
-    (((8#$(stat -c %a "$c") & 8#022) == 0)) || die "$c is group or world writable"
-    v=$(awk -v k="$1" '$1 == k && NF == 2 {print $2; n++} END {exit n != 1}' "$c") ||
-        die "$c holds no single '$1 <url>' line"
-    [[ $v =~ ^https://[!-~]+$ ]] || die "$c: $1 $v is not an https URL"
-    echo "$v"
-}
-
 a30_tools() {
-    local ver url sha bin base= n s t
+    local ver url sha bin
     read -r ver url sha <<< "$(a30_tool 7zip)"
     bin=$(a30_tool 7zzs)
     z=$cache/7zip-$ver/7zzs
@@ -59,24 +47,6 @@ a30_tools() {
         tar -C "$cache/7zip-$ver" -xJf "$cache/${url##*/}" 7zzs
         [[ $(sha256sum < "$z" | cut -c1-64) == "$bin" ]] || die "$z is not sha256 $bin"
     fi
-    s=$( (a30_tool upgtool; cat "$here/upgtool/mg_ossl.c") | sha256sum | cut -c1-16)
-    ut=$cache/upgtool-$s/upgtool
-    if [[ ! -x $ut ]]; then
-        t=$cache/upgtool-$s
-        rm -rf "${t:?}"
-        mkdir -p "$t"
-        while read -r n sha; do
-            if ! { [[ -f $cache/upgtool-src/$n ]] && echo "$sha  $cache/upgtool-src/$n" | sha256sum -c --status; }; then
-                [[ -n $base ]] || base=$(a30_tool_url upgtool) || exit 1
-                a30_fetch "$base/$n" "$cache/upgtool-src/$n" "$sha"
-            fi
-            cp "$cache/upgtool-src/$n" "$t/$n"
-        done <<< "$(a30_tool upgtool)"
-        cp "$here/upgtool/mg_ossl.c" "$t/mg_ossl.c"
-        (cd "$t" && gcc -O2 -std=c99 -Wall -Wno-deprecated-declarations -o upgtool.part upgtool.c upg.c misc.c \
-            keysig_search.c mg_ossl.c -lcrypto -lz -lpthread) > "$t/build.log" 2>&1 || die "upgtool build failed, $t/build.log"
-        mv "$t/upgtool.part" "$ut"
-    fi
     e2fs_host
 }
 
@@ -85,7 +55,7 @@ a30_clear() {
 }
 
 a30_stamp() {
-    (awk -v i="$1" '$1 == i' "$here/stock.txt"; cat "$here/tools.txt" "$here/upgtool/mg_ossl.c" "$here/sysimg.py") |
+    (awk -v i="$1" '$1 == i' "$here/stock.txt"; cat "$here/tools.txt" "$here/sonyupg.py" "$here/sysimg.py") |
         sha256sum | cut -c1-64
 }
 
@@ -144,14 +114,11 @@ a30_unpack() {
                 die "7zzs did not extract NW_WM_FW.UPG from $f, $d/7z.log"
         fi
         a30_pin "$d/NW_WM_FW.UPG" "$id" NW_WM_FW.UPG
-        "$ut" -e -m "${sonykey[$id]}" -z 6 -o "$d/part/" "$d/NW_WM_FW.UPG" > "$d/upgtool.log" 2>&1 ||
-            die "upgtool did not decrypt $d/NW_WM_FW.UPG, $d/upgtool.log"
-        grep -q 'Signature: .* Ok' <(sed 's/\x1b\[[0-9;]*m//g' "$d/upgtool.log") ||
-            die "upgtool found no good signature on $d/NW_WM_FW.UPG, $d/upgtool.log"
+        python3 -I "$here/sonyupg.py" "$stock/keys.txt" "${id%%-*}" "$d/NW_WM_FW.UPG" "$d/part" 2 5 6 > "$d/sonyupg.log" ||
+            die "$d/NW_WM_FW.UPG did not open with $stock/keys.txt (lines 'wrap', 'iv' and 'kas ${id%%-*}')"
         for p in 2 5 6; do
             a30_pin "$d/part/$p.bin" "$id" "$p.bin"
         done
-        find "$d/part" -type f ! -name 2.bin ! -name 5.bin ! -name 6.bin -delete
         "${pm[@]}" unshare python3 -I "$here/sysimg.py" tree "$e2h/debugfs" "$d/part/6.bin" "$d/system" ||
             die "the system tree of $id did not unpack"
         a30_stamp "$id" > "$d/stamp"
@@ -164,7 +131,7 @@ a30_unpacked() {
     a30_inputs
     for id in "${ups[@]}"; do
         [[ $(cat "$u/$id/stamp" 2> /dev/null) == "$(a30_stamp "$id")" ]] ||
-            die "no unpack of $id for this stock.txt, tools.txt and sysimg.py in $u," \
+            die "no unpack of $id for this stock.txt, tools.txt, sonyupg.py and sysimg.py in $u," \
                 "run BOARD=$b build/a30/fw.sh unpack"
         for p in 2 5; do
             a30_pin "$u/$id/part/$p.bin" "$id" "$p.bin"

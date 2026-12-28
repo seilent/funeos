@@ -62,7 +62,9 @@ usage: build/a30/fw.sh unpack
        build/a30/fw.sh imglist
        build/a30/fw.sh seq UPG
 BOARD a30 (default), a40 or a50. Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's
-public updates by the sha256 of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth,
+public updates by the sha256 of build/a30/stock.txt, and keys.txt with the values of Sony's programs that open them
+(build/a30/sonyupg.py: one line each of wrap <16 characters>, iv <16 characters> and kas <a30|a40|a50|zx300> <64 hex
+digits>, a player's kas is in its NVP); unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth,
 Wi-Fi, exFAT, card detect, USB network and system call modules from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A40 1.10 for the a40, A50
 1.02 for the a50) into \$FUNEOS_A30_KERNEL_OUT, \$FUNEOS_A40_KERNEL_OUT or \$FUNEOS_A50_KERNEL_OUT (build/a30/kmod/build.sh, pinned by
 build/a30/kmod/stock.txt, stock-a40.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,

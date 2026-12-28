@@ -1506,13 +1506,21 @@ private:
         }
     };
     BackdropProgram ground_program(int64_t now, Under& u) const;
-    void draw_ground(Canvas& c, Rect r, int64_t now);
-    void inked(Rect r)
-    {
-        if (kept_)
-            kept_->now.add(r);
-    }
-    bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
+    struct LaneInk {
+        enum Kind : uint8_t { Level, Upright, Spans, Pic, Edges, Slant };
+        Kind kind = Level;
+        bool down = false;
+        int a = 0;
+        Rect at;
+        const uint8_t* cov = nullptr;
+        const void* of = nullptr;
+    };
+    static constexpr int kBandRows = kKeeps ? 32 : kPortraitH;
+    std::vector<LaneInk> inks_;
+    std::vector<Rect> runs_, band_;
+    BackdropProgram lay_ground(Canvas& c, Rect r, int64_t now);
+    bool lane_inks(Lane& l, Pt pen, Rect r, int64_t now);
+    void draw_inks(Canvas& c) const;
     bool changed(int64_t now) const;
     bool whooshing(int64_t now) const;
     struct MvGlyph {
@@ -2041,7 +2049,6 @@ private:
         const void* at = nullptr;
         Under under;
         bool on = false, part = false;
-        std::vector<Rect> runs;
     };
     std::unique_ptr<Kept> kept_;
     int drawn_scene_ = -1;

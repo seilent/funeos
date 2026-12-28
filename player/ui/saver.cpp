@@ -9602,7 +9602,9 @@ void Saver::render_lane(Canvas& c, int i, int64_t now, Rect r)
     Lane& l = ar_.lanes[(size_t)i];
     Rect keep = c.clip();
     c.set_clip(r);
-    draw_lane(c, l, pen_of(l, now), r, now);
+    inks_.clear();
+    lane_inks(l, pen_of(l, now), r, now);
+    draw_inks(c);
     c.set_clip(keep);
 }
 
@@ -10610,14 +10612,13 @@ BackdropProgram Saver::ground_program(int64_t now, Under& u) const
     return p;
 }
 
-void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
+BackdropProgram Saver::lay_ground(Canvas& c, Rect r, int64_t now)
 {
     Under u;
     BackdropProgram p = ground_program(now, u);
-    if constexpr (!kKeeps) {
-        backdrop_mix(c, {r}, p);
-        return;
-    }
+    runs_.assign(1, r);
+    if constexpr (!kKeeps)
+        return p;
     if (!kept_)
         kept_ = std::make_unique<Kept>();
     Kept& k = *kept_;
@@ -10626,11 +10627,9 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
     k.at = at;
     k.under = u;
     k.now = {};
-    if (!k.part) {
-        backdrop_mix(c, {r}, p);
-        return;
-    }
-    k.runs.clear();
+    if (!k.part)
+        return p;
+    runs_.clear();
     constexpr int s = PanelTiles::kSide;
     auto row = [&](int y) { return k.was.row[y] | (k.was.row[y] << 1 & k.was.row[y] >> 1); };
     for (int y = 0, y1 = 0; y < PanelTiles::kRows; y = y1) {
@@ -10642,13 +10641,13 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
             left &= ~PanelTiles::cols(c0, c0 + n);
             Rect q = Rect{c0 * s, y * s, (c0 + n) * s, y1 * s}.intersect(r);
             if (!q.empty())
-                k.runs.push_back(q);
+                runs_.push_back(q);
         }
     }
-    backdrop_mix(c, k.runs.data(), (int)k.runs.size(), p);
+    return p;
 }
 
-bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
+bool Saver::lane_inks(Lane& l, Pt p, Rect r, int64_t now)
 {
     int a = alpha(l, now), j = steps_now(l, now) % kPhases;
     if (l.spec->src == Src::Art) {
@@ -10659,29 +10658,21 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
         }
         if (tj->no) {
             const Image& one = tj->tile[0];
-            if (l.spec->angle == 0 && !one.mem.empty()) {
-                inked({p.x, p.y - one.h, p.x + one.w, p.y});
-                c.blit(one, p.x, p.y - one.h, a);
-            }
+            if (l.spec->angle == 0 && !one.mem.empty())
+                inks_.push_back({LaneInk::Pic, false, a, {p.x, p.y - one.h, p.x + one.w, p.y}, nullptr, &one});
             return true;
         }
         const Image &base = tj->tile[0], &img = tj->tile[j];
         const uint8_t* cov = tj->cover[j].empty() ? nullptr : tj->cover[j].data();
         int s = px(l.spec->size), h = rnd((int64_t)s * kR);
         if (l.spec->angle == 0) {
-            inked({p.x, p.y - base.h, p.x + img.w, p.y - base.h + img.h});
+            inks_.push_back({cov ? LaneInk::Edges : LaneInk::Pic, wrap(j * l.dir.y, kPhases) != 0, a,
+                             {p.x, p.y - base.h, p.x + img.w, p.y - base.h + img.h}, cov, &img});
         } else {
             const SpanTile& t = tj->span[j];
             int x = p.x + (l.spec->angle > 0 ? h : 0) - base.w / 2, y = p.y - (l.spec->angle > 0 ? 0 : h) - base.h / 2;
-            inked({x, y, x + t.w, y + t.h});
+            inks_.push_back({LaneInk::Slant, false, a, {x, y, x + t.w, y + t.h}, nullptr, &t});
         }
-        if (l.spec->angle == 0 && !cov)
-            c.blit(img, p.x, p.y - base.h, a);
-        else if (l.spec->angle == 0)
-            c.blit_edges(img, cov, wrap(j * l.dir.y, kPhases) != 0, p.x, p.y - base.h, a);
-        else
-            c.blit_spans(tj->span[j], p.x + (l.spec->angle > 0 ? h : 0) - base.w / 2,
-                         p.y - (l.spec->angle > 0 ? 0 : h) - base.h / 2, a);
         return true;
     }
     int c0, c1;
@@ -10692,16 +10683,11 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     auto put = [&](const G& g, int k, const GlyphRaster* gr) {
         Pt o = origin(l, p, g, k);
         o.y += down;
-        if (l.spec->angle == 90 && !gr->spans)
-            inked({o.x + gr->yoff, o.y - gr->xoff - gr->w, o.x + gr->yoff + gr->h, o.y - gr->xoff});
-        else
-            inked({o.x + gr->xoff, o.y + gr->yoff, o.x + gr->xoff + gr->w, o.y + gr->yoff + gr->h});
-        if (gr->spans)
-            c.spans(gr->cov.data(), gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
-        else if (l.spec->angle == 90)
-            c.coverage_turn(gr->cov.data(), gr->w, gr->h, o.x + gr->yoff, o.y - gr->xoff - gr->w, kWhite, a);
-        else
-            c.coverage(gr->cov.data(), gr->w, gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
+        bool up = l.spec->angle == 90 && !gr->spans;
+        Rect at = up ? Rect{o.x + gr->yoff, o.y - gr->xoff - gr->w, o.x + gr->yoff + gr->h, o.y - gr->xoff}
+                     : Rect{o.x + gr->xoff, o.y + gr->yoff, o.x + gr->xoff + gr->w, o.y + gr->yoff + gr->h};
+        LaneInk::Kind kind = gr->spans ? LaneInk::Spans : up ? LaneInk::Upright : LaneInk::Level;
+        inks_.push_back({kind, false, a, at, gr->cov.data(), nullptr});
     };
     bool fwd = l.spec->speed >= 0, worker = fonts_.worker();
     uint32_t synced = sync_rasters_;
@@ -10741,6 +10727,36 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     return true;
 }
 
+void Saver::draw_inks(Canvas& c) const
+{
+    Rect r = c.clip();
+    for (const LaneInk& i : inks_) {
+        if (i.at.intersect(r).empty())
+            continue;
+        int x = i.at.x0, y = i.at.y0, w = i.at.x1 - x, h = i.at.y1 - y;
+        switch (i.kind) {
+        case LaneInk::Level:
+            c.coverage(i.cov, w, h, x, y, kWhite, i.a);
+            break;
+        case LaneInk::Upright:
+            c.coverage_turn(i.cov, h, w, x, y, kWhite, i.a);
+            break;
+        case LaneInk::Spans:
+            c.spans(i.cov, h, x, y, kWhite, i.a);
+            break;
+        case LaneInk::Pic:
+            c.blit(*(const Image*)i.of, x, y, i.a);
+            break;
+        case LaneInk::Edges:
+            c.blit_edges(*(const Image*)i.of, i.cov, i.down, x, y, i.a);
+            break;
+        case LaneInk::Slant:
+            c.blit_spans(*(const SpanTile*)i.of, x, y, i.a);
+            break;
+        }
+    }
+}
+
 void Saver::drew(int64_t now)
 {
     full_ = false;
@@ -10772,15 +10788,14 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
         return;
     step(now);
     auto inside = [&](Rect b) { return b.empty() || (b.y0 >= r.y0 && b.y1 <= r.y1); };
-    Rect keep = c.clip();
-    c.set_clip(r);
-    draw_ground(c, r, now);
     bool fresh = ar_.asked_at != now;
     if (fresh) {
         mark_++;
         fonts_.ahead_round();
         want_all(now);
     }
+    BackdropProgram ground = lay_ground(c, r, now);
+    inks_.clear();
     for (bool tiles : {false, true})
         for (size_t i = 0; i < ar_.lanes.size(); i++) {
             Lane& l = ar_.lanes[i];
@@ -10788,7 +10803,7 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
                 continue;
             Pt p = pen_of(l, now);
             Rect b = band((int)i);
-            bool drawn = p.x == kNoPen || b.intersect(r).empty() || draw_lane(c, l, p, r, now);
+            bool drawn = p.x == kNoPen || b.intersect(r).empty() || lane_inks(l, p, r, now);
             if (inside(b) && inside(l.drawn_r)) {
                 l.drawn = drawn ? p : Pt{kNoPen, kNoPen};
                 l.drawn_f = drawn ? fine_of(l, now) : Pt{kNoPen, kNoPen};
@@ -10796,6 +10811,22 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
                 l.drawn_r = p.x == kNoPen ? Rect{} : b;
             }
         }
+    if (kept_)
+        for (const LaneInk& i : inks_)
+            kept_->now.add(i.at);
+    Rect keep = c.clip();
+    for (int y = r.y0, y1 = 0; y < r.y1; y = y1) {
+        y1 = std::min(r.y1, (y / kBandRows + 1) * kBandRows);
+        Rect b{r.x0, y, r.x1, y1};
+        c.set_clip(b);
+        band_.clear();
+        for (const Rect& q : runs_)
+            if (Rect g = q.intersect(b); !g.empty())
+                band_.push_back(g);
+        backdrop_mix(c, band_.data(), (int)band_.size(), ground);
+        draw_inks(c);
+    }
+    c.set_clip(r);
     if (collide_) {
         prof::Scope sec(prof::SaverCollide);
         collide_judge(now);

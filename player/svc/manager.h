@@ -317,6 +317,7 @@ public:
     uint32_t install_card(const std::string& file, int64_t now, std::string* why = nullptr);
     bool remove_app(const std::string& id, bool all, int64_t now);
     std::vector<SvcInstallResult> take_installs();
+    bool installing() const { return !installing_.empty(); }
     bool app_icon(const std::string& id, std::string& png) const;
     SvcStageErr stage_begin(const SvcClaim& c);
     SvcStageErr stage_data(uint64_t off, const uint8_t* p, size_t n);

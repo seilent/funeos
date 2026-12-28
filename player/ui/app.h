@@ -180,7 +180,7 @@ struct PanForm {
 struct SleepFacts {
     bool flag = board::kIdleSleep, started = false, lost = false, lost_held = false, disabled = false, cable = true, usb_audio = false;
     bool link_hold = false, ride = false, loud_hold = false;
-    bool lpa_on = false, lpa_ready = false;
+    bool lpa_on = false, lpa_ready = false, installing = false;
     bool route_up = false, jack_in = false, route_kept = false, rested = false;
     bool menu_wait = false, menu_pending = false, running = false;
     bool display_down = false, net_busy = false, bt_busy = false, key_down = false;

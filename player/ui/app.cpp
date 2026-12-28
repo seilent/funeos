@@ -36284,7 +36284,7 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Storage;
     if ((upd_art_ && upd_art_->copying()) || (sys_ && sys_->logs_copying()))
         return SleepBlock::Copy;
-    if (!del_batches_.empty())
+    if (!del_batches_.empty() || f.installing)
         return SleepBlock::Copy;
     if (sys_ && sys_->formatting())
         return SleepBlock::Format;

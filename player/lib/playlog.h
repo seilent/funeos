@@ -17,6 +17,8 @@ class Persist;
 constexpr const char* kPlayLogFile = "playlog.bin";
 constexpr const char* kPlayLogSide = ".svc";
 constexpr const char* kPlayLogPhone = ".phone";
+constexpr const char* kPlayLogOld = ".old";
+constexpr const char* kPlayLogOlder = ".older";
 constexpr size_t kPlayLogEntries = 1000;
 constexpr size_t kPlayLogBytes = 256 * 1024;
 constexpr size_t kPlayTextMax = 1024;
@@ -110,6 +112,7 @@ public:
 private:
     struct Disk {
         int64_t size = -1;
+        bool old = false;
     };
     std::vector<uint8_t> header() const;
     std::vector<uint8_t> image(uint32_t& newest) const;

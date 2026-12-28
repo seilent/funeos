@@ -3426,6 +3426,10 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
                    alone && cols && !gpu_fold_rows(shape(key)) ? budget : 0))
             return false;
         SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, cols);
+        if constexpr (board::kGlUpSpans == 0)
+            if (!sr.done)
+                if (SpanRows all = span_rows(w, l.t.w, l.t.h, shape(key), budget + kGpuUpTail, row, cols); all.done)
+                    sr = all;
         prof::Scope pc(prof::Copy);
         int64_t up = 0;
         for (int i = 0; i < sr.n; i++) {

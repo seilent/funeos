@@ -127,6 +127,7 @@ struct GpuKeyDef {
 };
 
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
+constexpr int64_t kGpuUpTail = 16384;
 constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2, kWindowRows = 16;
 
 inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{

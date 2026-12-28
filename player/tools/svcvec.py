@@ -153,7 +153,7 @@ vec('login_redirect', F, C, 'LOGIN_REDIRECT', 0, 72, [('url', 'https://example.c
 vec('page_get', F, C, 'PAGE_GET', 4, 17, [('node', 'home'), ('offset', 0), ('count', 50)])
 vec('page', H, C, 'PAGE', 0, 17, [('node', 'home'), ('offset', 0), ('total', 2),
     ('row', [('kind', 'album'), ('key', 101), ('title', 'Album A'), ('subtitle', 'ARTIST'), ('art', 'a101'), ('flags', 0), ('node', 'album:101')]),
-    ('row', [('kind', 'track'), ('key', 202), ('title', 'Track \u2160'), ('subtitle', '3:41'), ('flags', 1), ('artistArt', 'a:3f0c9a52-6d1e-4b7a-9c2d-8e5f1a0b7c64'), ('artist', 'Artist')])])
+    ('row', [('kind', 'track'), ('key', 202), ('title', 'Track \u2160'), ('subtitle', '3:41'), ('flags', 1), ('artistArt', 'a:3f0c9a52-6d1e-4b7a-9c2d-8e5f1a0b7c64'), ('artist', 'Artist'), ('number', 3)])])
 vec('search', F, C, 'SEARCH', 4, 18, [('query', 'blue'), ('offset', 0), ('count', 20)])
 vec('action', F, C, 'ACTION', 4, 19, [('node', 'album:101'), ('key', 202), ('verb', 'favorite')])
 vec('action_reply', H, C, 'ACTION', 1, 19, [])
@@ -166,6 +166,7 @@ vec('track_info', F, C, 'TRACK_INFO', 4, 20, [('key', 202), ('key', 203)])
 vec('tracks', H, C, 'TRACKS', 0, 20, [('track', [('key', 202), ('title', 'Track'), ('artist', 'Artist'), ('album', 'Album A'), ('albumArtist', 'Artist'), ('lengthMs', 221000), ('trackNo', 3), ('discNo', 1), ('art', 'a101'), ('rate', 96000), ('bits', 24), ('format', 'flac'), ('artistArt', 'a:3f0c9a52-6d1e-4b7a-9c2d-8e5f1a0b7c64')])])
 vec('tracks_gain', H, C, 'TRACKS', 0, 77, [('track', [('key', 202), ('lengthMs', 221000), ('trackNo', 3), ('trackGain', -650), ('trackPeak', 988000)]), ('track', [('key', 203), ('trackGain', 312), ('trackPeak', 1000000)])])
 vec('tracks_favorite_tag', H, C, 'TRACKS', 0, 83, [('track', [('key', 202), (13, b'\x01')])])
+vec('page_row_unknown', H, C, 'PAGE', 0, 117, [('node', 'album:101'), ('offset', 0), ('total', 1), ('row', [('kind', 'track'), ('key', 202), ('title', 'Track'), (11, b'\x01')])])
 vec('tracks_gain_max', H, C, 'TRACKS', 0, 80, [('track', [('key', 202), ('trackGain', -5101)])], act='fault value')
 vec('open', F, D, 'OPEN', 0, 21, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 0), ('resume', 0)])
 vec('open_resume', F, D, 'OPEN', 0, 22, [('stream', 1), ('path', 'svcdemo:202'), ('atMs', 61000), ('resume', 1048576), ('identity', bytes(range(16)))])

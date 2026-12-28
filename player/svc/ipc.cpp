@@ -611,6 +611,7 @@ bool svc_page_parse(const LinkBody& b, bool search, const std::string& node, uin
         v.flags = (uint32_t)r.u("flags");
         v.artist = r.str("artist");
         v.artist_art = r.str("artistArt");
+        v.number = (uint16_t)r.u("number");
         if (!svc_art_ref_ok(v.art) || !svc_art_ref_ok(v.artist_art))
             return false;
         out.rows.push_back(std::move(v));

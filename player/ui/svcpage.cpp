@@ -309,14 +309,16 @@ void SvcRows::fill(int row, Row& out) const
     case SvcRowKind::Track: {
         int at = filtered ? row - lead() : i, n = 1;
         bool head = false, gap = false;
-        for (int p = at - 1; p >= 0 && !head && !gap; p--) {
+        for (int p = at - 1; p >= 0 && !r->number && !head && !gap; p--) {
             const SvcRow* b = filtered ? feed->row(pick[(size_t)p]) : feed->row((uint32_t)p);
             gap = !b;
             head = b && b->kind == SvcRowKind::Header;
             if (b && b->kind == SvcRowKind::Track)
                 n++;
         }
-        if (!gap)
+        if (r->number)
+            out.number = std::to_string(r->number);
+        else if (!gap)
             out.number = std::to_string(n);
         else if (!feed->headed() && !feed->mixed())
             out.number = std::to_string(at + 1);

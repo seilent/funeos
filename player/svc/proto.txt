@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 17
+const minor 18
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -294,6 +294,7 @@ tag Row 6 flags u32 one
 tag Row 7 node str one 128
 tag Row 8 artistArt str one 64
 tag Row 9 artist str one 128
+tag Row 10 number u16 one
 tag SEARCH 1 query str one 256
 tag SEARCH 2 offset u32 one
 tag SEARCH 3 count u16 one 200

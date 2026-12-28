@@ -58,10 +58,12 @@ struct SvcRow {
     uint64_t key = 0;
     std::string title, subtitle, art, node, artist, artist_art;
     uint32_t flags = 0;
+    uint16_t number = 0;
     bool operator==(const SvcRow& o) const
     {
         return kind == o.kind && key == o.key && title == o.title && subtitle == o.subtitle && art == o.art &&
-               node == o.node && flags == o.flags && artist == o.artist && artist_art == o.artist_art;
+               node == o.node && flags == o.flags && number == o.number && artist == o.artist &&
+               artist_art == o.artist_art;
     }
 };
 

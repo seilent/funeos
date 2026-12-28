@@ -34,9 +34,10 @@ constexpr fx kPlayingSpan = tok::qpPlayTop + kPlayingArt + tok::qpPlayGap;
 
 bool before(const QpPlace& a, uint64_t key) { return a.key < key; }
 
-QpPlace place(const Snapshot& s, Kind k, uint64_t key, uint32_t index)
+QpPlace place(const Snapshot& s, Kind k, uint64_t key, uint32_t index, const KeyTable* keys = nullptr)
 {
-    bool book = k == Kind::Song && index < s.tracks() && s.track(index).kind && s.track(index).album < s.albums();
+    bool book = k == Kind::Song && index < s.tracks() && (keys ? keys->book(index) : s.track(index).kind != 0) &&
+                s.track(index).album < s.albums();
     return {key, index, book ? s.track(index).album : kNone};
 }
 
@@ -44,8 +45,8 @@ void walk(const Snapshot& s, Kind k, bool various, std::vector<QpPlace>& v, cons
 {
     if (k == Kind::Song && keys) {
         for (QpPlace& p : v)
-            if (auto r = keys->tracks(s, p.key); r.first != r.second)
-                p = place(s, k, p.key, r.second[-1]);
+            if (auto r = keys->tracks(p.key); r.first != r.second)
+                p = place(s, k, p.key, r.second[-1], keys);
         return;
     }
     auto set = [&](uint64_t key, uint32_t index, bool over) {

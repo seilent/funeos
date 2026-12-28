@@ -2137,9 +2137,9 @@ std::shared_ptr<const GenreList> genre_list(const std::shared_ptr<const Snapshot
     return l;
 }
 
-uint32_t KeyTable::track(const Snapshot& s, uint64_t id) const
+uint32_t KeyTable::track(uint64_t id) const
 {
-    auto r = tracks(s, id);
+    auto r = tracks(id);
     return r.first != r.second ? *r.first : kNone;
 }
 
@@ -2153,10 +2153,16 @@ std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)
     for (uint32_t a = 0; a < s->albums(); a++)
         k->albums[a] = album_key(*s, a);
     k->ids.resize(s->tracks());
-    for (uint32_t i = 0; i < s->tracks(); i++)
+    for (uint32_t i = 0; i < s->tracks(); i++) {
         k->ids[i] = i;
+        if (s->track(i).kind)
+            k->books.push_back(i);
+    }
     std::stable_sort(k->ids.begin(), k->ids.end(),
                      [&](uint32_t a, uint32_t b) { return s->track(a).id < s->track(b).id; });
+    k->keys.reserve(k->ids.size());
+    for (uint32_t i : k->ids)
+        k->keys.push_back(s->track(i).id);
     return k;
 }
 

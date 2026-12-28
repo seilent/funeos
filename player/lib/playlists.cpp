@@ -611,7 +611,7 @@ void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const s
     if (snap && keys && want.size() < snap->tracks() / kLookupSteps) {
         std::vector<std::pair<uint32_t, const std::vector<size_t>*>> hits;
         for (const auto& w : want)
-            for (auto r = keys->tracks(*snap, w.first); r.first != r.second; ++r.first)
+            for (auto r = keys->tracks(w.first); r.first != r.second; ++r.first)
                 hits.push_back({*r.first, &w.second});
         std::sort(hits.begin(), hits.end());
         for (const auto& h : hits)

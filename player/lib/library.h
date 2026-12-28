@@ -79,22 +79,18 @@ bool artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
 
 struct KeyTable {
     std::weak_ptr<const Snapshot> snap;
-    std::vector<uint64_t> albums;
-    std::vector<uint32_t> ids;
+    std::vector<uint64_t> albums, keys;
+    std::vector<uint32_t> ids, books;
     std::shared_ptr<const GenreList> genres;
 
     bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
-    std::pair<const uint32_t*, const uint32_t*> tracks(const Snapshot& s, uint64_t id) const
+    std::pair<const uint32_t*, const uint32_t*> tracks(uint64_t id) const
     {
-        const uint32_t* end = ids.data() + ids.size();
-        const uint32_t* a = std::lower_bound(ids.data(), end, id,
-                                             [&](uint32_t t, uint64_t v) { return s.track(t).id < v; });
-        const uint32_t* b = a;
-        while (b != end && s.track(*b).id == id)
-            ++b;
-        return {a, b};
+        auto r = std::equal_range(keys.begin(), keys.end(), id);
+        return {ids.data() + (r.first - keys.begin()), ids.data() + (r.second - keys.begin())};
     }
-    uint32_t track(const Snapshot& s, uint64_t id) const;
+    uint32_t track(uint64_t id) const;
+    bool book(uint32_t track) const { return std::binary_search(books.begin(), books.end(), track); }
 };
 
 std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);

@@ -78,7 +78,7 @@ uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::str
         return link_parse_id(key, first) ? link_album_of(s, first) : kNone;
     if (!keyed || !keys || !link_parse_id(key.substr(0, colon), k) || !link_parse_id(key.substr(colon + 1), first))
         return kNone;
-    uint32_t t = keys->track(s, first);
+    uint32_t t = keys->track(first);
     uint32_t a = t == kNone ? kNone : s.track(t).album;
     if (a >= s.albums() || a >= keys->albums.size())
         return kNone;
@@ -482,7 +482,7 @@ LinkIndex::Step LinkIndex::album_target(uint32_t& budget)
 LinkIndex::Step LinkIndex::track_target()
 {
     uint64_t id = 0;
-    target_ = link_parse_id(key_, id) ? lib_.keys->track(*lib_.snap, id) : kNone;
+    target_ = link_parse_id(key_, id) ? lib_.keys->track(id) : kNone;
     return target_ == kNone ? Missing : Found;
 }
 

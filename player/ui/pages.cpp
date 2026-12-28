@@ -553,7 +553,7 @@ void HistoryPage::load(const Marks* m, const std::vector<uint32_t>& newest, cons
         }
         auto find = [&](uint64_t id) {
             if (keys)
-                return keys->track(*snap_, id);
+                return keys->track(id);
             auto it = std::lower_bound(ids_.begin(), ids_.end(), std::make_pair(id, 0u));
             return it != ids_.end() && it->first == id ? it->second : kNone;
         };

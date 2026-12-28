@@ -1429,9 +1429,9 @@ bool PressGlow::prepare(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect
     uint64_t h = glow_text_sig(t, n, clip, z);
     if (h == sig_)
         return true;
-    uint32_t owed = f.owed_epoch();
+    uint32_t owed = f.owed_epoch(), misses = f.fallback_misses();
     bool ok = build(f, t, n, clip, z);
-    sig_ = ok && f.owed_epoch() == owed ? h : 0;
+    sig_ = ok && f.owed_epoch() == owed && f.fallback_misses() == misses ? h : 0;
     return ok;
 }
 

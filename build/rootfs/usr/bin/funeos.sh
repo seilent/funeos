@@ -562,6 +562,18 @@ log_keep() {
     return 1
 }
 
+logs_age() {
+    local n=
+    [ -f "$d/logs.want" ] || return 0
+    read -r n 2> /dev/null < "$d/logs.want"
+    if [ "$n" = 0 ]; then
+        put "$d/logs.want" 1
+    else
+        rm -f "$d/logs.want"
+        say "logs asked for are replaced by newer ones, no copy"
+    fi
+}
+
 log_turn() {
     [ -f "$d/funeos.log.kept" ] || return 0
     mv -f "$d/funeos.log.kept" "$d/funeos.log.kept.1" && return 0
@@ -2509,6 +2521,11 @@ crash_dead() {
                 lm="logs copied" lm2="in funeos-logs on the card"
             else
                 lm="logs not copied" lm3=$web
+                case ${cdead:-} in
+                    errors | pending | unchecked | running | changed)
+                        put "$d/logs.want" 0 || say "logs.want not written"
+                        ;;
+                esac
                 case ${cdead:-} in
                     errors | pending) lm2="card has errors, logs kept" ;;
                     unchecked | running) lm2="card not checked, logs kept" ;;
@@ -5104,7 +5121,7 @@ launch() {
         [ $rc = 11 ] && chargewait
     fi
     crash_take left
-    [ $first = 0 ] || log_turn
+    [ $first = 0 ] || { logs_age; log_turn; }
     taint_notice
     [ $first = 0 ] || ktext start
     [ $first = 0 ] || pmu_boot

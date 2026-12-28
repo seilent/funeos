@@ -254,6 +254,7 @@ const std::vector<DataPath>& data_paths()
         {"runs", T},
         {"rested", T},
         {"safe.next", T},
+        {"logs.want*", T},
         {"crashnet", T},
         {"crashnet.build", T},
         {"kstrike", T},

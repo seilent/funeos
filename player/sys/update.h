@@ -139,7 +139,7 @@ private:
 
 struct LogsDone {
     int rc = -1;
-    bool card = true, area = false;
+    bool card = true, area = false, want = false;
     std::string line;
 };
 

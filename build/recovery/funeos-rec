@@ -326,6 +326,11 @@ safe_next() {
     return 1
 }
 
+logs_want() {
+    (umask 077 && echo 0 > "$data/logs.want.tmp") && mv "$data/logs.want.tmp" "$data/logs.want" ||
+        say "logs.want not written"
+}
+
 card_open() {
     local cans ccls crep cwhy ckey cscale was
     hung=
@@ -357,6 +362,7 @@ card_open() {
             fi
             ;;
         errors | pending)
+            logs_want
             echo "card has errors, logs kept"
             return 1
             ;;
@@ -365,6 +371,7 @@ card_open() {
             return 1
             ;;
         *)
+            logs_want
             echo "card not checked, logs kept"
             return 1
             ;;

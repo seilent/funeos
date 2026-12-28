@@ -226,6 +226,8 @@ void App::logs_done(const LogsDone& d, int64_t now)
                     d.area ? "in funeos-logs on the internal storage" : "in funeos-logs on the card");
         return;
     }
+    if (d.want)
+        return;
     const std::string& l = d.line;
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
     auto head = [&](const char* x) { return l.rfind(x, 0) == 0; };

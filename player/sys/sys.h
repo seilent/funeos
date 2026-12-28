@@ -500,6 +500,7 @@ private:
     ImageArmer arm_;
     LogStream stream_;
     LogCopier logs_;
+    bool want_read_ = false, want_ = false, want_run_ = false;
     std::string fw_build_, fw_version_, data_, run_;
     uint32_t fw_seq_ = 0;
 #ifdef FD_IMAGE_NOTICE

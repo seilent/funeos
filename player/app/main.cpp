@@ -5368,7 +5368,7 @@ int run_recovery(Fonts& fonts)
         printf("funeos: recovery install from the card%s%s\n", why.empty() ? " armed" : ", ", why.c_str());
         return why;
     };
-    rio.logs = [&e](const std::function<void(const char*)>& step) {
+    rio.logs = [&e, run](const std::function<void(const char*)>& step) {
         CardProof proof;
         bool rw = false, data = upd_mount_data(e, "/data", {}, true);
         std::string key, why = data ? upd_card_probe(e, "/data/funeos", key) : "data not read";
@@ -5397,11 +5397,22 @@ int run_recovery(Fonts& fonts)
             sync();
             if (rw && !upd_data_ro(e, "/data", false))
                 proof = {};
+            else if (rw && why.empty() && unlink("/data/funeos/logs.want") != 0 && errno != ENOENT)
+                printf("funeos: recovery logs.want stays, %s\n", strerror(errno));
             if (!upd_umount_card(board::kMount, "/data/funeos", proof))
                 printf("funeos: recovery card not unmounted, %s\n", strerror(errno));
         }
         if (data && umount2("/data", MNT_DETACH) != 0)
             printf("funeos: recovery data not unmounted, %s\n", strerror(errno));
+        if (data && (why == kLogsCardErrors || why == kLogsNotChecked)) {
+            std::string at = run + "/mnt-data";
+            UpdData r = upd_mount_data_rw(e, at, {});
+            if (r != UpdData::Ok || !write_atomic(at + "/funeos/logs.want", "0\n", 2, "", 0600))
+                printf("funeos: recovery logs.want not written\n");
+            sync();
+            if (r == UpdData::Ok && umount(at.c_str()) != 0)
+                printf("funeos: recovery data not unmounted, %s\n", strerror(errno));
+        }
         printf("funeos: recovery copy logs%s%s\n", why.empty() ? " done" : ", ", why.c_str());
         return why;
     };

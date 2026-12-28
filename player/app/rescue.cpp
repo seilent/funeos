@@ -1604,9 +1604,12 @@ void Rescue::pick(const std::string& id, int64_t now)
             verb(Job::Write, r, {"--older"}, r->title, now);
         else if (strcmp(r->id, "backup") == 0 && card_.state == "rw" && card_.why == "unchecked")
             toast("not backed up", card_line(card_), now);
-        else if (std::string why; strcmp(r->id, "logs") == 0 && !(why = rescue_logs_why(card_, view_.data)).empty())
+        else if (std::string why; strcmp(r->id, "logs") == 0 && !(why = rescue_logs_why(card_, view_.data)).empty()) {
+            if ((why == kLogsCardErrors || why == kLogsNotChecked) &&
+                !write_atomic(env_.data + "/logs.want", "0\n", 2, "", 0600))
+                fprintf(stderr, "funeos-rescue: logs.want not written\n");
             toast("logs not copied", why, now);
-        else
+        } else
             verb(Job::Write, r, {}, r->title, now);
         return;
     case RescueKind::Read:

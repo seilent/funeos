@@ -998,6 +998,10 @@ logs_area() {
     say "logs $x, $n files"
 }
 
+logs_given() {
+    [ ! -e "$d/logs.want" ] || rm -f "$d/logs.want" 2> /dev/null || say "logs.want stays"
+}
+
 cmd_logs() {
     local out=${1:-} x free m y o z= g p
     if [ "$out" = area ]; then
@@ -1025,11 +1029,11 @@ cmd_logs() {
     done
     table_ok || return 1
     if [ "$out" = - ]; then
-        logs_out
+        logs_out && logs_given
         return
     fi
     if [ "$out" = area ]; then
-        logs_area "$2"
+        logs_area "$2" && logs_given
         return
     fi
     while read -r x m y o x; do
@@ -1052,6 +1056,7 @@ cmd_logs() {
     none "$x" && mv "$part" "$x" || { say "${x##*/} not placed"; return 1; }
     part=
     sync
+    logs_given
     say "logs ${x##*/}, $(ls "$x" | wc -l) files"
 }
 

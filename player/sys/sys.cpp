@@ -1003,7 +1003,17 @@ void Sys::poll_update()
     if (pl_.take(pe.pl))
         push(pe);
     LogsDone ld;
+    if (!want_read_ && khealthy_ && khealthy_()) {
+        want_read_ = true;
+        want_ = exists(data_ + "/logs.want");
+    }
+    if (want_ && kwritable_ && !checking() && !logs_.running() && !stream_.live() && !stream_.busy()) {
+        want_run_ = exists(data_ + "/logs.want") && logs_copy();
+        want_ = !want_run_ && exists(data_ + "/logs.want");
+    }
     if (logs_.take(ld)) {
+        ld.want = want_run_;
+        want_run_ = false;
         SysEvent le{SysEvent::LogsCopied};
         le.logs = ld;
         push(le);

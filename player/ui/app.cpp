@@ -43462,7 +43462,7 @@ void App::ahead_tick(int64_t now)
         tiles_.pin(ahead_pin_);
     }
     std::vector<std::string> svc_next;
-    if (svc_art_ && player_ && !phone_track_ && prefs().services_on())
+    if (!off_ && svc_art_ && player_ && !phone_track_ && prefs().services_on())
         for (uint32_t x : {player_->next_track(), player_->prev_track()}) {
             std::string id, ref;
             if (remote_track(x) && svc_cover_of(x, id, ref))

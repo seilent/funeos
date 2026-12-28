@@ -609,6 +609,11 @@ SvcArtState App::link_svc_want(const std::string& id, const std::string& ref, Sv
     return svc_art_ ? svc_art_->cover(id, ref, SvcArtPrio::Now, 0, out) : SvcArtState::Missed;
 }
 
+SvcArtState App::link_svc_next(const std::string& id, const std::string& ref, SvcArtFile& out)
+{
+    return svc_art_ ? svc_art_->cover(id, ref, SvcArtPrio::Queue, 0, out) : SvcArtState::Missed;
+}
+
 void App::link_svc_unwant(const std::string& id, const std::string& ref)
 {
     if (svc_art_)

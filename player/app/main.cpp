@@ -23751,7 +23751,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                   engine->rt_bytes() >> 10);
 #endif
     };
-    std::string bt_want_id, bt_want_ref;
+    std::string bt_want_id, bt_want_ref, bt_next_id, bt_next_ref;
     uint32_t bt_tile_drops = 0;
     auto bt_cover_row = [&](uint32_t t, bool fetch) {
         BtCoverRow r;
@@ -23775,7 +23775,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (!svc)
             return r;
         r.key = hash64("svc\n" + id + "\n" + ref);
-        SvcArtState st = fetch ? app.link_svc_want(id, ref, f) : app.link_svc_peek(id, ref, f);
+        bool asked = !fetch && id == bt_next_id && ref == bt_next_ref;
+        SvcArtState st = fetch   ? app.link_svc_want(id, ref, f)
+                         : asked ? app.link_svc_peek(id, ref, f)
+                                 : app.link_svc_next(id, ref, f);
+        if (!fetch) {
+            bt_next_id = id;
+            bt_next_ref = ref;
+        }
         if (fetch && st == SvcArtState::Wanted) {
             bt_want_id = id;
             bt_want_ref = ref;

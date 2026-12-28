@@ -31,6 +31,7 @@ enum class RescueShow : uint8_t {
     NoData,
     Safe,
     Unfixed,
+    Failed,
     Upt,
     Own,
 };

@@ -16,7 +16,7 @@ unfixed=$t/funeos-rescue.unfixed
 export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin:$PATH
 . "$r/usr/libexec/funeos-bounded.sh"
 case $board in
-    m500) . "$r/usr/libexec/funeos-m500-clock.sh" ;;
+    m500) . "$r/usr/libexec/funeos-m500-clock.sh" && . "$r/usr/libexec/funeos-m500-storage.sh" ;;
     dx160) . "$r/usr/libexec/funeos-dx160.sh" ;;
 esac
 card_host "$board"
@@ -385,6 +385,7 @@ mount_ud() {
 storage_in() {
     data_verb journal
     [ "$board" != m500 ] || clock say "$data"
+    [ "$board" != m500 ] || mark_left
     card_again
 }
 
@@ -541,10 +542,11 @@ case ${1:-} in
     restore | takeold | factory) swap_verb "$@" ;;
     reset) installed && data_verb "$@" ;;
     set) data_verb "$@" ;;
+    format | mark | slot) [ "$board" = m500 ] && storage_verb "$@" ;;
     *)
         echo "usage: funeos-rec run nostart|crash|memory|menu|key|journal|package [WHY] | journal | logs |" \
             "install FILE [--older] | repair [boot|all] | safe | backup DIR | restore TAR | takeold |" \
-            "reset device|user | factory | set KEY VALUE" >&2
+            "reset device|user | factory | set KEY VALUE | format [boot] | mark [off|failed] | slot" >&2
         exit 2
         ;;
 esac

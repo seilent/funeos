@@ -300,6 +300,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "resetuser"   ? "settings reset"
                : id == "builtin"     ? "switched to the built in player"
                : repair              ? "storage repaired"
+               : id == "format"      ? "storage formatted"
                : id == "startscreen" ? "boot logo changed"
                                      : title + " done";
         sub = id == "logs"                               ? "in funeos-logs on the card"
@@ -319,6 +320,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     line = id == "backup"        ? "not backed up"
            : id == "logs"        ? "logs not copied"
            : repair              ? "storage not repaired"
+           : id == "format"      ? "storage not formatted"
            : id == "restoretar"  ? "not restored"
            : id == "keepold"     ? "older copy not used"
            : id == "resetdevice" ? "settings not reset"
@@ -392,6 +394,8 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "safe") {
         line = "safe mode not started";
         sub = l;
+    } else if (id == "format") {
+        sub = head(l, "storage not formatted: ") ? l.substr(23) : l;
     } else if (id == "builtin") {
         line = "could not switch to the built in player";
         sub = l;
@@ -1408,8 +1412,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::Set:
     case Job::Write:
     case Job::None: {
-        std::string id = verb_id_, line, sub, title = title_;
+        std::string id = verb_id_, line, sub, title = title_, upt = view_.upt;
         refresh();
+        if (upt.empty())
+            upt = view_.upt;
         if (d.rc == 0 && (id == "keepold" || (id == "builtin" && args_.entry == "package")))
             args_.entry = "menu";
         if (id == "install" && d.known && d.rc == 0) {
@@ -1457,6 +1463,8 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 line = title + (d.rc == 0 && d.known ? " done" : d.known ? " not done" : " ended");
                 sub = last;
             }
+            if (id == "format" && d.known && d.rc == 0)
+                sub = upt.empty() ? "copy m500.upt to the card next" : "install " + upt + " next";
         }
         toast(line, sub, now);
         return;

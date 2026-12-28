@@ -111,6 +111,7 @@ usr/share/funeos/mke2fs.conf $repo/build/m500/rootfs/etc/mke2fs.conf
 usr/libexec/funeos-datafw $repo/build/rootfs/usr/libexec/funeos-datafw
 usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
 usr/libexec/funeos-m500-clock.sh $repo/build/m500/init/clock.sh
+usr/libexec/funeos-m500-storage.sh $repo/build/m500/recovery/storage.sh
 usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
 etc/funeos/datatable $po/datatable
 etc/funeos/board $repo/build/m500/rootfs/etc/funeos/board

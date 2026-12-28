@@ -399,8 +399,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (v.player)
         a.player = "v0.5.1";
     bool known = ask || tail == "keepold" || tail == "nocard" || tail == "carderrors" || tail == "cardunknown" ||
-                 tail == "nodata" || tail == "unfixed" || tail == "other" || half || two || tail == "on" ||
-                 tail == "confirm";
+                 tail == "nodata" || tail == "unfixed" || tail == "failed" || tail == "other" || half || two ||
+                 tail == "on" || tail == "confirm";
     if (head == "top" && a.entry != "key" && !known && rescue_line(a).empty()) {
         fprintf(stderr, "funeos-rescue: shot %s names no entry\n", name.c_str());
         return 1;
@@ -419,6 +419,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     if (tail == "carderrors")
         v.card_rw = false;
     v.unfixed = tail == "unfixed" || (ask && ask->show == RescueShow::Unfixed) ? "check"
+                : tail == "failed" || (ask && ask->show == RescueShow::Failed) ? "failed"
                 : tail == "other"                                              ? "other"
                                                                                : "";
     if (tail == "nodata" || !v.unfixed.empty())

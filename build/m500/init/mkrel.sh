@@ -9,11 +9,14 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 T=${TMPDIR:-/tmp}/m500rel
 rm -rf "${T:?}"
 mkdir -p $T $OUT
-bash --posix -n $HERE/rel.sh && bash --posix -n $HERE/nodes.sh || exit 1
+bash --posix -n $HERE/rel.sh && bash --posix -n $HERE/nodes.sh &&
+    bash --posix -n $HERE/../recovery/storage.sh || exit 1
 echo syntax-ok
 MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
 [ -n "$MARK" ] && grep -qF "kFormatMark[] = \"$MARK\"" $HERE/../../../installer/core/m500.cpp ||
     { echo "rel.sh MARK and the installer's kFormatMark differ" >&2; exit 1; }
+grep -qxF "fmark=$MARK" $HERE/../recovery/storage.sh ||
+    { echo "rel.sh MARK and the recovery's fmark differ" >&2; exit 1; }
 PINS=$HERE/mods.sha256
 N=0
 set --

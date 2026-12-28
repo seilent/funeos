@@ -254,14 +254,18 @@ marked() {
 }
 hibyslot() {
   SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
-  HS=
-  if [ -f $UD/funeos/hiby.slot ] && trusted $UD/funeos && trusted $UD/funeos/hiby.slot; then
-    read -r HS < $UD/funeos/hiby.slot
+  for F in hiby.slot hiby.tree; do
+    HS=
+    if [ -f $UD/funeos/$F ] && trusted $UD/funeos && trusted $UD/funeos/$F; then
+      read -r HS < $UD/funeos/$F
+    fi
+    case "$HS" in a | b) return ;; esac
+  done
+  if HS=$($REC slot) && [ "$HS" != "$SUF" ]; then
+    $B rm -f $UD/funeos/hiby.slot
+    echo $HS > $UD/funeos/hiby.slot && $B sync
   fi
-  case "$HS" in
-    a | b) ;;
-    *) HS=$SUF ;;
-  esac
+  HS=${HS:-$SUF}
 }
 notback() {
   log "$1"
@@ -579,6 +583,7 @@ KEY=0
 $B rm -f /tmp/funeos/funeos-rescue.key /tmp/funeos/funeos-rescue.done
 UM=0
 FRESH=0
+CARD=0
 TREE=0
 AP=
 UDC=
@@ -598,23 +603,41 @@ if [ -e $UDN ]; then
   case "$M" in
     $MARK*) M=$MARK ;;
   esac
+  TL=
+  [ "$M" = $MARK ] || TL=$($REC mark)
+  case "$BL" in
+    *' TYPE="ext'*) ;;
+    *TYPE=*) TL= ;;
+  esac
+  case "$TL" in
+    "$MARK "?" card")
+      HL=${TL#"$MARK "}
+      HL=${HL%" card"}
+      CARD=1
+      M=$MARK
+      ;;
+  esac
   case "$BL" in
     *'LABEL="funedata"'*'TYPE="ext'*)
       [ "$M" = $MARK ] && ! unmark && log "userdata format mark beside funedata not cleared"
       ;;
     *)
       [ "$M" = $MARK ] || ! blank || M=$MARK
-      [ "$M" = $MARK ] && inst
+      if [ $CARD = 1 ]; then
+        msg "formatting storage" "keep the player on"
+      elif [ "$M" = $MARK ]; then
+        inst
+      fi
       if [ "$M" != $MARK ]; then
         log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
-      elif MKE2FS_CONFIG=/usr/share/funeos/mke2fs.conf /usr/bin/mke2fs -q -F -t ext4 -b 4096 -L funedata -i 65536 \
-        -m 0 -E lazy_itable_init=0,lazy_journal_init=0 $UDN; then
+      elif $REC format boot; then
         log "userdata format"
         FRESH=1
         unmark || log "userdata format mark not cleared after the format"
         BL=$($B blkid $UDN)
       else
         log "userdata format fail"
+        [ $CARD = 0 ] || $REC mark failed
       fi
       ;;
   esac
@@ -658,9 +681,11 @@ if [ $UM = 1 ]; then
   if [ -n "$REQ" ] || [ -e $UD/funeos/update/apply ]; then
     startwait $SR
   fi
-  if [ $FRESH = 1 ]; then
-    [ -n "$HL" ] && echo $HL > $UD/funeos/hiby.slot
-    : > $UD/funeos/install-window && $B sync
+  if [ $FRESH = 1 ] || [ $CARD = 1 ]; then
+    case "$HL" in a | b) echo $HL > $UD/funeos/hiby.slot ;; esac
+    [ $CARD = 1 ] || : > $UD/funeos/install-window
+    $B sync
+    [ $CARD = 0 ] || $REC mark off
   fi
   hibyslot
   if [ -z "$REQ" ] && [ -n "$SUF" ] && [ "$HS" != "$SUF" ] && [ ! -e $UD/funeos/hiby.tree ]; then

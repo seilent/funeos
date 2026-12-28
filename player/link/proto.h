@@ -1168,6 +1168,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY", 2, "snapRev", "u32", Kind::U32, false},
     {"WEB_PLAY", 3, "handoff", "bool", Kind::Bool, false},
     {"WEB_PLAY", 4, "unasked", "bool", Kind::Bool, false},
+    {"WEB_PLAY", 5, "after", "u64", Kind::U64, false},
     {"WEB_PLAY.reply", 1, "stream", "bytes", Kind::Bytes, false},
     {"WEB_PLAY.reply", 2, "mime", "str", Kind::Str, false},
     {"WEB_PLAY.reply", 3, "size", "u64", Kind::U64, false},
@@ -1182,6 +1183,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY.reply", 12, "channels", "u8", Kind::U8, false},
     {"WEB_PLAY.reply", 13, "refTrack", "i32", Kind::I32, false},
     {"WEB_PLAY.reply", 14, "refAlbum", "i32", Kind::I32, false},
+    {"WEB_PLAY.reply", 15, "continues", "bool", Kind::Bool, false},
     {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
@@ -1501,7 +1503,7 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 924;
+inline constexpr int kTagCount = 926;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -2954,6 +2956,7 @@ inline constexpr uint8_t track = 1;
 inline constexpr uint8_t snapRev = 2;
 inline constexpr uint8_t handoff = 3;
 inline constexpr uint8_t unasked = 4;
+inline constexpr uint8_t after = 5;
 }
 namespace WEB_PLAY_reply {
 inline constexpr uint8_t stream = 1;
@@ -2970,6 +2973,7 @@ inline constexpr uint8_t untagged = 11;
 inline constexpr uint8_t channels = 12;
 inline constexpr uint8_t refTrack = 13;
 inline constexpr uint8_t refAlbum = 14;
+inline constexpr uint8_t continues = 15;
 }
 namespace WEB_PLAYED {
 inline constexpr uint8_t playId = 1;

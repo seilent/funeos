@@ -1079,6 +1079,7 @@ tag WEB_PLAY 1 track u64 one
 tag WEB_PLAY 2 snapRev u32 one
 tag WEB_PLAY 3 handoff bool one
 tag WEB_PLAY 4 unasked bool one
+tag WEB_PLAY 5 after u64 one
 tag WEB_PLAY.reply 1 stream bytes one
 tag WEB_PLAY.reply 2 mime str one
 tag WEB_PLAY.reply 3 size u64 one
@@ -1093,6 +1094,7 @@ tag WEB_PLAY.reply 11 untagged bool one
 tag WEB_PLAY.reply 12 channels u8 one
 tag WEB_PLAY.reply 13 refTrack i32 one
 tag WEB_PLAY.reply 14 refAlbum i32 one
+tag WEB_PLAY.reply 15 continues bool one
 msg WEB_PLAYED 0x6a app push
 tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one

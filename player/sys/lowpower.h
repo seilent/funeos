@@ -66,7 +66,7 @@ public:
     int64_t next_at() const
     {
         int64_t t = due_;
-        for (int64_t x : {gpu_.next_at(), rest_, deep_ ? -1 : quiet_})
+        for (int64_t x : {parked_ ? -1 : gpu_.next_at(), rest_, deep_ ? -1 : quiet_})
             if (x >= 0 && (t < 0 || x < t))
                 t = x;
         return t;

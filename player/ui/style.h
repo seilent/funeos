@@ -244,6 +244,8 @@ constexpr Rect power_cell(bool plug)
 
 enum class PullRow : uint8_t { Bluetooth, Shuffle, Bedtime, Speed };
 constexpr int kPullRows = 3, kPullWords = kPullRows + 1, kPullBright = kPullRows;
+constexpr int kPullPhone = 101, kPullMusic = kPullPhone + 1;
+constexpr const char* kMixHint = "Hold Play to mix";
 enum class PowerRow : uint8_t { ScreenOff, Suspend, PowerOff, Usb, Recovery, Restart };
 constexpr const char* kPowerItem[] = {"screen off", "sleep", "power off", "usb", "recovery", "reboot"};
 constexpr int kPowerRows = sizeof kPowerItem / sizeof kPowerItem[0], kPowerWords = kPowerRows + 1;
@@ -299,6 +301,8 @@ constexpr int kFormSlots = 3, kMenuRows = 5;
 constexpr int64_t kMoveWaitMs = 300;
 constexpr int kPushFree = 24, kSwipeLead = 40;
 constexpr int kTabH = px_of(tok::rail_toastMinH), kTabPad = 40, kTabWord = 32, kNoticeRoom = 600;
+static_assert(!board::kStyleUi || px_of(tok::rail_x0) - kNoticeRoom - kTabPad == px_of(tok::rail_contentX0),
+              "a notice at its widest begins on the page's margin, where a cover does");
 static_assert(px_of(tok::rail_tabSongW) - kTabPad == kToastSlotW, "a song's tab holds the lines the card holds");
 
 constexpr Rect form_slot(int i)
@@ -702,8 +706,15 @@ struct PullHead {
     bool operator==(const PullHead& o) const { return percent == o.percent && same_out(o) && same_net(o); }
 };
 
+struct PullMix {
+    bool phone = false, music = false, hint = false;
+    int pct[2] = {};
+    std::string name;
+};
+
 struct PullFeed {
     PullHead head;
+    PullMix mix;
     int n = 0;
     PullRow row[kPullRows] = {};
     bool on[kPullRows] = {};
@@ -1554,6 +1565,14 @@ public:
     bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
     void notice(const std::string& line, int64_t now);
     void notice_until(int64_t at);
+    bool notice_ready(int64_t now) const { return drawn_ && !quiet(now); }
+    bool notice_waits(const std::string& line) const
+    {
+        const TabAsk& a = asks_[(size_t)Tab::Notice];
+        return a.at >= 0 && a.is.a == line;
+    }
+    bool notice_up(const std::string& line) const;
+    void notice_out(const std::string& line, int64_t now);
     std::string notice_fit(const std::string& pre, const std::string& name, const std::string& post) const;
     bool hold(const std::string& title, const std::string& artist, int64_t now);
     bool hold_ready(int64_t now) const
@@ -1599,6 +1618,7 @@ public:
                                           fold_.on || sw_.on)));
     }
     bool power_set() const { return pr_.power; }
+    bool pull_mixes() const { return !lk_.on && pr_.stop == 1 && !pr_.back && !pr_.power && pr_.charge < 0; }
     bool power_down(int64_t at, int64_t now);
     void power_up(int64_t now);
     bool power_full(int64_t now);
@@ -1608,6 +1628,7 @@ public:
     bool take_pull_hold() { return std::exchange(pull_long_, false); }
     bool take_pull_reset() { return std::exchange(pull_reset_, false); }
     bool pull_reset(int64_t now);
+    void pull_let(int64_t now);
     void pull_open(int64_t now);
     bool pull_back(int key, int64_t now);
     bool pull_band_at(const Event& e, int64_t now) const { return pull_band(e, now); }
@@ -2318,7 +2339,7 @@ private:
              seen = false, fit = false, back = false, cast = false, tap = false, scroll = false, laid = false,
              key = false, power = false;
         int stop = 0, from = 0, base = 0, x0 = 0, f = 0, ms = 0, lv_from = 0, roll_from = -1, roll_up = 1, touch = 0,
-            tile = -1, win = 0, line = 0;
+            tile = -1, win = 0, line = 0, mix = -1;
         int64_t set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
         int64_t charge = -1, bar_in = -1, bar_out = -1, swap = -1;
         int64_t head_at = -1, aside_at = -1, bed_at = -1, drain_at = -1, drain_out = -1;
@@ -2342,6 +2363,18 @@ private:
         Scroll sc{ScrollKind::Rail};
         std::vector<Event> queue;
         std::string path;
+    };
+    struct MixPart {
+        bool on = false;
+        double from = 0;
+        int64_t at = -1;
+    };
+    struct MixRun {
+        MixPart bar[2], hint;
+        int pct[2] = {}, lv_from[2] = {};
+        int64_t lv_at[2] = {-1, -1};
+        uint32_t ver = 0;
+        std::string name;
     };
     struct PullPose {
         fx s = 0, k = kOne;
@@ -3434,6 +3467,21 @@ private:
     void pull_sub();
     Act pull_event(const Event& e, int64_t now);
     Rect pull_bar() const;
+    Rect mix_rows(int i) const;
+    bool mix_clear() const;
+    static int64_t mix_end(const MixPart& p);
+    double mix_share(const MixPart& p, int64_t now) const;
+    int mix_off(const MixPart& p, Rect rows, int64_t now) const;
+    int mix_level(int i, int64_t now) const;
+    double mix_veil(int y, int64_t now) const;
+    int mix_at(int y) const;
+    bool mix_runs(int64_t now) const;
+    void mix_begin();
+    void mix_words();
+    bool mix_worded() const;
+    void mix_step(int64_t now);
+    void mix_word(Frame& f, uint16_t id, int part, int x, int y, int h, Rect clip) const;
+    void paint_mix(Canvas& c) const;
     int pull_bar_pct(int x) const;
     void pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const;
     bool pull_track(int side) const;
@@ -4284,6 +4332,7 @@ private:
     int menu_act_ = -1, narrow_ = -1, sq_src_ = -1;
     Wheel wh_;
     PullRun pr_;
+    MixRun mx_;
     Quest qu_, qo_, nq_;
     uint32_t qlast_ = 0;
     int ans_y_ = -1;
@@ -4312,7 +4361,7 @@ private:
     int pull_act_ = -1, pull_lv_ = -1, pull_npct_ = 0, pull_dw64_ = 0, pull_word_base_ = 0, pull_state_base_ = 0;
     Rect pull_speed_word_, pull_speed_[kPullSpeeds];
     Rect pull_word_[kPullWords], pull_state_[kPullStates], pull_digit_[kDigitCells], pull_ten_[kPullTens];
-    Rect pull_pct_[kPullPcts];
+    Rect pull_pct_[kPullPcts], pull_music_, pull_per_;
     Rect power_word_[kPowerWords];
     int pull_pct_v_[kPullPcts] = {}, pull_sleep_max_ = 0;
     bool pulls_ = false, pulls_failed_ = false, pulls_said_ = false;
@@ -4619,6 +4668,10 @@ struct NoStyle {
     bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
     void notice(const std::string& line, int64_t now);
     void notice_until(int64_t at);
+    bool notice_ready(int64_t now) const;
+    bool notice_waits(const std::string& line) const;
+    bool notice_up(const std::string& line) const;
+    void notice_out(const std::string& line, int64_t now);
     std::string notice_fit(const std::string& pre, const std::string& name, const std::string& post) const;
     bool hold(const std::string& title, const std::string& artist, int64_t now);
     bool hold_ready(int64_t now) const;
@@ -4651,6 +4704,7 @@ struct NoStyle {
     void ask_refused();
     bool power_waits(int64_t now) const;
     bool power_set() const;
+    bool pull_mixes() const;
     bool power_down(int64_t at, int64_t now);
     void power_up(int64_t now);
     bool power_full(int64_t now);
@@ -4660,6 +4714,7 @@ struct NoStyle {
     bool take_pull_hold();
     bool take_pull_reset();
     bool pull_reset(int64_t now);
+    void pull_let(int64_t now);
     void pull_open(int64_t now);
     bool pull_back(int key, int64_t now);
     bool pull_band_at(const Event& e, int64_t now) const;

@@ -347,6 +347,7 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     hold_artist_.clear();
     wh_ = Wheel{};
     pr_ = PullRun{};
+    mx_ = MixRun{};
     replay_.clear();
     pull_long_ = pull_reset_ = pull_given_ = warm_due_ = false;
     side_p_ = side_l_ = 0;
@@ -2698,6 +2699,8 @@ void Style::pull_pick(int row, int64_t now)
     pr_.pick_out = -1;
     bump(pl_[kPlD], kPickSlot);
     pr_.pick_ver = pl_[kPlD].ver;
+    mx_.ver = 0;
+    mx_.bar[0] = mx_.bar[1] = mx_.hint = MixPart{};
     seq_++;
 }
 
@@ -8494,6 +8497,7 @@ void Style::write_pull()
         power_word_[i] = row(wst, kPower[i], low ? under : x, low ? kNumberY : kPullY, kPullWordH, pull_word_base_,
                              room);
     }
+    pull_music_ = row(wst, "Music", x, kPullY, kPullWordH, pull_word_base_, room);
     x = 0;
     int widest = 0;
     for (int d = 0; d < kDigitCells; d++) {
@@ -8531,6 +8535,11 @@ void Style::write_pull()
         std::string s = std::to_string(steps[(size_t)j]) + "%";
         pull_pct_v_[j] = steps[(size_t)j];
         pull_pct_[j] = row(sst, s.c_str(), x, kPullPctY, kPullPctH, pull_state_base_, room);
+        int end = (fonts_.width64(sst, s.c_str()) + 63) / 64;
+        s.pop_back();
+        pull_per_ = pull_pct_[j];
+        pull_per_.x1 = std::min(pull_per_.x1, pull_per_.x0 + end);
+        pull_per_.x0 += (fonts_.width64(sst, s.c_str()) + 32) / 64;
     }
     x = kSpeedX;
     pull_speed_word_ = row(wst, "Speed", x, kVerbY, kPullWordH, pull_word_base_, room);

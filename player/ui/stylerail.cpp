@@ -1469,6 +1469,11 @@ constexpr int kTouchRail = 1, kTouchBar = 2, kTouchColumn = 3, kTouchHeld = 4, k
 constexpr int kStateIds = 4, kInkIds = 1 + 2 * kStateIds, kTileIds = 2 + 2 * kInkIds, kBarIds = kTileIds * kPullRows,
               kListIds = kBarIds + 8, kDevIds = kListIds + 9, kPowerIds = kDevIds + 2 * (kTextRowsFit + 1),
               kPullIds = kPowerIds + 6 + 2 * (kPowerRows - 1), kPullRailIds = 2 + (int)std::size(kGlyphKeys);
+constexpr int kMixIds = kDevIds + 1, kMixInk = 5, kMixBar = 2 + 2 * kMixInk, kMixX = 240;
+static_assert(!board::kStyleUi || (kMixIds + 2 * kMixBar < kPowerIds && kMixX >= kHeadW &&
+                                   2 * kMixX + kHeadW <= kPortraitW),
+              "both levels of a mix and their hint take the device rows' ids, which draw only once they are out, and "
+              "their words lie side by side in the pressed device row's slot");
 static_assert(kPullIds < board::kFrameOps && kPullSpan > 0 && 2 * kDevSlots <= kBarIds &&
                   (!board::kStyleUi || kPullIds + kPullRailIds <= board::kFrameOps),
               "the pull's children ids, local to its Group, and past them the open rail's ground, key block and key "
@@ -1509,6 +1514,8 @@ bool Style::pull_rest(int64_t now) const
     for (int i = 0; i < kPullRows; i++)
         if (runs(pr_.tiles[i].at, now, ms) || tile_counts(i, now))
             return false;
+    if (mix_runs(now))
+        return false;
     if (pr_.quit != -1 || pr_.wipe != -1 || pr_.hide_at >= 0 || qu_.owed || (qu_.v.form && qu_.lit >= 0))
         return false;
     if (pr_.charge >= 0 || pr_.swap >= 0 || pr_.drain_at >= 0 || runs(pr_.head_at, now, ms_of(tok::rail_answerMs)) ||
@@ -2262,6 +2269,7 @@ void Style::pull_begin(int64_t now, bool eases)
     std::vector<PullDev> laid = pr_.laid ? std::move(pshow_.dev) : pull_.dev;
     pshow_ = pull_;
     pshow_.dev = std::move(laid);
+    mix_begin();
     hold_clear();
     if (!eases || press_.row < 0 || now < press_.at) {
         press_drop();
@@ -2291,7 +2299,12 @@ bool Style::power_down(int64_t at, int64_t now)
     power_ride(now);
     if (!pr_.power) {
         pr_.charge = at;
-        pr_.bar_in = fresh ? std::min<int64_t>(now + kPowerLate, at + kPowerMs - ms_of(tok::rail_answerMs)) : now;
+        if (fresh)
+            mix_begin();
+        bool meets = !mix_clear() && (mix_share(mx_.bar[1], now) > 0 || mix_share(mx_.hint, now) > 0);
+        pr_.bar_in = fresh   ? std::min<int64_t>(now + kPowerLate, at + kPowerMs - ms_of(tok::rail_answerMs))
+                     : meets ? now + kPullTake
+                             : now;
         head_step_out(true, pr_.bar_in, now);
         pr_.bar_out = -1;
         if (wh_.lit)
@@ -2582,6 +2595,7 @@ void Style::pull_drop()
         return;
     bool owned = pr_.on;
     pr_ = PullRun{};
+    mx_ = MixRun{};
     qu_ = qo_ = Quest{};
     if (owned) {
         wh_ = Wheel{};
@@ -2607,6 +2621,7 @@ void Style::pull_end()
 {
     fold_freed();
     pr_ = PullRun{};
+    mx_ = MixRun{};
     wh_ = Wheel{};
     pull_long_ = false;
     seq_++;
@@ -2662,6 +2677,7 @@ void Style::pull_lay()
         bump(p, kScreen);
         pull_stand();
         p.keyed = p.ver;
+        mix_words();
     }
     log_info("funeos: style pull list asked, %d rows, v %u\n", (int)pshow_.dev.size(), (unsigned)p.ver);
 }
@@ -3172,6 +3188,7 @@ void Style::pull_step(int64_t now)
     pull_lines(now);
     pull_head(now);
     pull_scroll(now);
+    mix_step(now);
     if (pr_.close >= 0 && now - pr_.close >= pr_.ms) {
         log_info("funeos: style pull closed at %lld\n", (long long)now);
         replay_ = std::move(pr_.queue);
@@ -3241,7 +3258,7 @@ Act Style::pull_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchDown) {
         int edge = pull_edge(now);
         pr_.down = true;
-        pr_.tile = -1;
+        pr_.tile = pr_.mix = -1;
         pr_.slid = pr_.first = pr_.bar = false;
         pr_.down_x = x;
         pr_.down_y = y;
@@ -3280,12 +3297,13 @@ Act Style::pull_event(const Event& e, int64_t now)
             return Act::None;
         }
         Rect bar = pull_bar();
-        if (!pr_.power && y >= bar.y0 && y < bar.y1) {
+        pr_.mix = pr_.power ? -1 : mix_at(y);
+        if (pr_.mix >= 0 || (!pr_.power && y >= bar.y0 && y < bar.y1)) {
             pr_.touch = kTouchBar;
             return Act::None;
         }
         pr_.touch = kTouchRail;
-        pr_.tile = tile_at(x, y, now);
+        pr_.tile = mix_veil(y, now) > 0 ? -1 : tile_at(x, y, now);
         if (pr_.tile >= 0) {
             menu_press_at(pr_.tile, false, now);
             pr_.bed = bed_runs(pr_.tile);
@@ -3337,7 +3355,7 @@ Act Style::pull_event(const Event& e, int64_t now)
             if (!pr_.bar && !bar_starts(x - pr_.down_x, y - pr_.down_y))
                 return Act::None;
             if (!std::exchange(pr_.bar, true)) {
-                pull_lv_ = pshow_.bright;
+                pull_lv_ = pr_.mix >= 0 ? mx_.pct[pr_.mix] : pshow_.bright;
                 int top = px_of(tok::rail_x0) - kPullSpan * std::max(pull_lv_, 0) / 100;
                 pr_.pull = bar_from(pr_.down_x, top, x);
                 if (std::exchange(pr_.first, false)) {
@@ -3351,7 +3369,7 @@ Act Style::pull_event(const Event& e, int64_t now)
                 return Act::None;
             dev_did(DevDid::Drag, DevZone::PullBar, now);
             pull_lv_ = pct;
-            pull_act_ = kPullBright;
+            pull_act_ = pr_.mix >= 0 ? kPullPhone + pr_.mix : kPullBright;
             pr_.last = now;
             return Act::Pull;
         }
@@ -3449,7 +3467,7 @@ Act Style::pull_event(const Event& e, int64_t now)
     }
     if (kind == kTouchBar && tap && pr_.close < 0) {
         pull_lv_ = x < kPullX0 + kPullGap ? 100 : pull_bar_pct(x);
-        pull_act_ = kPullBright;
+        pull_act_ = pr_.mix >= 0 ? kPullPhone + pr_.mix : kPullBright;
         return Act::Pull;
     }
     if (kind != kTouchRail || !tap || tile < 0 || held || pr_.close >= 0)
@@ -3492,6 +3510,13 @@ bool Style::pull_reset(int64_t now)
     bed_done(now);
     pr_.last = now;
     return true;
+}
+
+void Style::pull_let(int64_t now)
+{
+    menu_lift(now);
+    pr_.back = false;
+    pr_.last = now;
 }
 
 void Style::pull_give(int64_t now)
@@ -4149,6 +4174,7 @@ void Style::quest_take(bool unseen)
         bump(p, qu_.full ? Rect{kScreen.x0, kScreen.y0, kScreen.x1, quest_slot(0).y1} : quest_slot(slot));
     }
     p.keyed = qu_.ver = p.ver;
+    mx_.ver = 0;
     pr_.laid = true;
     seq_++;
 }
@@ -5252,6 +5278,8 @@ void Style::paint_pull_list(Canvas& c) const
             paint_pull_text(c, text_slot(i), pr_.cells[i], r.light, r.text2);
     if (pr_.pick >= 0)
         paint_pull_text(c, kPickSlot, pr_.picked, r.on_key, r.on_key);
+    else
+        paint_mix(c);
 }
 
 void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
@@ -5342,6 +5370,10 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
             continue;
         int id = i * kTileIds, left = kPullX0 + kPullGap + off, x = kPullTextX + off;
         int alpha = std::max(0, fx_round(fx_mul(fx_int(256), kOne - fx_mul(tok::rail_menuFade, d))));
+        if (double veil = mix_veil(y, now); veil > 0)
+            alpha = (int)std::lround(alpha * (1 - veil));
+        if (alpha <= 0)
+            continue;
         fx lv = pull_level_at(i, now), pr = i == wh_.press && !wh_.play && !pr_.power ? pressed : 0;
         if (bed_tile(i))
             lv = fx_mul(lv, kOne - bed_drain(now));
@@ -5409,6 +5441,38 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
             cell(id + 1, power_word_[(int)pshow_.power[i]], kPullTextX + off, y + (tall - th) / 2 + ta0,
                  pull_word_base_, key_ink(ro.light, ro.on_accent, pr, ground), alpha, t);
         }
+    }
+    if (mx_.bar[0].on || mix_runs(now)) {
+        for (int i = 0; i < 2; i++) {
+            Rect r = mix_rows(i);
+            int off = mix_off(mx_.bar[i], r, now), id = kMixIds + i * kMixBar, x = kPullTextX + off;
+            if (off >= kPullSpan)
+                continue;
+            r.x0 = kPullX0 + kPullGap + off;
+            int lit = std::min(rx0, r.x0 + kPullSpan - mix_level(i, now));
+            Rect fill{lit, r.y0, rx0, r.y1}, clear{r.x0, r.y0, lit, r.y1};
+            filled(id, r, fill, ro.toast, 256);
+            int top = r.y0 + (r.y1 - r.y0 - th - ah) / 2, sb = top + th + aa0;
+            std::string s = std::to_string(std::clamp(mx_.pct[i], 0, 100));
+            for (int ink = 0; ink < 2; ink++) {
+                int at = id + 2 + ink * kMixInk, dx = x;
+                Rect clip = ink ? fill : clear, line = clip.intersect({r.x0, top + th, rx0, top + th + ah});
+                if (i)
+                    cell(at, pull_music_, x, top + ta0, pull_word_base_, ink ? ro.on_key : ro.light, 256, clip);
+                else
+                    mix_word(f, (uint16_t)(first + at), ink, x, top, th, clip);
+                for (char ch : s) {
+                    cell(++at, pull_digit_[ch - '0'], dx, sb, pull_state_base_, ink ? ro.on_key : ro.toast_sub, 256,
+                         line);
+                    dx += pull_dw64_;
+                }
+                cell(++at, pull_per_, dx, sb, pull_state_base_, ink ? ro.on_key : ro.toast_sub, 256, line);
+            }
+        }
+        Rect r = mix_rows(1);
+        if (int off = mix_off(mx_.hint, r, now); off < kPullSpan)
+            mix_word(f, (uint16_t)(first + kMixIds + 2 * kMixBar), 2, kPullTextX + off, r.y0, ah,
+                     {std::max(e, kScreen.x0), r.y0, rx0, r.y1});
     }
     int moved = pull_off(bar.y0, bar.y1, now), tx = kPullTextX + moved;
     Rect b = moved < kPullSpan ? Rect{kPullX0 + kPullGap + moved, bar.y0, rx0, bar.y1} : Rect{};
@@ -5610,6 +5674,164 @@ int Style::pull_off(int y0, int y1, int64_t now) const
     if (take > 0)
         share = std::min(share, 1 - std::pow(take, pull_pow(y0, y1, mid)));
     return (int)std::lround(kPullSpan * (1 - share));
+}
+
+int64_t Style::mix_end(const MixPart& p) { return p.at + (p.on ? kPullGive : kPullTake); }
+
+double Style::mix_share(const MixPart& p, int64_t now) const
+{
+    if (p.at < 0)
+        return p.on;
+    int ms = (int)(mix_end(p) - p.at);
+    double t = (double)soft(std::clamp<int64_t>(now - p.at, 0, ms), ms) / kOne;
+    return p.from + (p.on - p.from) * t;
+}
+
+Rect Style::mix_rows(int i) const
+{
+    Rect r = pull_bar();
+    int dy = (i + 1) * px_of(tok::rail_textPitch);
+    return {r.x0, r.y0 + dy, r.x1, r.y1 + dy};
+}
+
+bool Style::mix_clear() const
+{
+    Rect r = mix_rows(1);
+    return (pr_.charge < 0 && !pr_.power) || r.y0 >= board::kPowerSpan.bottom || r.y1 <= board::kPowerSpan.top;
+}
+
+int Style::mix_off(const MixPart& p, Rect rows, int64_t now) const
+{
+    return std::max(pull_off(rows.y0, rows.y1, now), (int)std::lround(kPullSpan * (1 - mix_share(p, now))));
+}
+
+int Style::mix_level(int i, int64_t now) const
+{
+    int ms = ms_of(tok::rail_answerMs), full = kPullSpan * std::clamp(mx_.pct[i], 0, 100) / 100;
+    return runs(mx_.lv_at[i], now, ms) ? pull_ease(mx_.lv_from[i], full, now - mx_.lv_at[i], ms, Curve::Level) : full;
+}
+
+double Style::mix_veil(int y, int64_t now) const
+{
+    if (!mx_.bar[0].on && !mix_runs(now))
+        return 0;
+    Rect r = mix_rows(1);
+    int over = std::clamp(r.y1 + kPullGap - y, 0, r.y1 - r.y0);
+    int off = std::min(mix_off(mx_.bar[1], r, now), mix_off(mx_.hint, r, now));
+    return (double)over / (r.y1 - r.y0) * std::max(0, kPullSpan - off) / kPullSpan;
+}
+
+int Style::mix_at(int y) const
+{
+    for (int i = 0; i < 2; i++)
+        if (Rect r = mix_rows(i); mx_.bar[i].on && y >= r.y0 && y < r.y1)
+            return i;
+    return -1;
+}
+
+bool Style::mix_runs(int64_t now) const
+{
+    auto turns = [&](const MixPart& p) { return p.at >= 0 && now < mix_end(p); };
+    int ms = ms_of(tok::rail_answerMs);
+    return turns(mx_.bar[0]) || turns(mx_.bar[1]) || turns(mx_.hint) || runs(mx_.lv_at[0], now, ms) ||
+           runs(mx_.lv_at[1], now, ms);
+}
+
+void Style::mix_words()
+{
+    mx_.name = pull_.mix.name;
+    mx_.ver = pl_[kPlD].ver;
+}
+
+bool Style::mix_worded() const
+{
+    return !lk_.on && mx_.ver && pl_[kPlD].whole >= mx_.ver && mx_.name == pull_.mix.name;
+}
+
+void Style::mix_begin()
+{
+    const PullMix& m = pull_.mix;
+    bool phone = m.phone && mix_worded(), low = phone && mix_clear();
+    mx_.bar[0] = {phone, 0, -1};
+    mx_.bar[1] = {low && m.music, 0, -1};
+    mx_.hint = {low && m.hint && !m.music, 0, -1};
+    for (int i = 0; i < 2; i++) {
+        mx_.pct[i] = m.pct[i];
+        mx_.lv_at[i] = -1;
+    }
+}
+
+void Style::mix_step(int64_t now)
+{
+    if (!pr_.laid)
+        return;
+    const PullMix& m = pull_.mix;
+    bool hidden = !mx_.bar[0].on && mix_share(mx_.bar[0], now) <= 0;
+    bool owed = m.phone && !lk_.on && !pr_.ask && pr_.pick < 0 && (!mx_.ver || mx_.name != m.name);
+    if (owed && (hidden || pull_rest(now))) {
+        bump(pl_[kPlD], kPickSlot);
+        mix_words();
+        seq_++;
+    }
+    auto turn = [&](MixPart& p, bool on, int late) {
+        if (p.on == on)
+            return;
+        p = {on, mix_share(p, now), now + late};
+        seq_++;
+    };
+    bool mixed = mx_.bar[1].on, phone = m.phone && (mx_.bar[0].on || mix_worded());
+    bool low = phone && mix_clear(), music = low && m.music;
+    int hinted = mix_share(mx_.hint, now) > 0 ? kPullTake : 0, sung = mix_share(mx_.bar[1], now) > 0 ? kPullTake : 0;
+    turn(mx_.bar[0], phone, 0);
+    turn(mx_.bar[1], music, music ? hinted : 0);
+    turn(mx_.hint, low && m.hint && !m.music, low && !m.music ? sung : 0);
+    for (int i = 0; i < 2; i++) {
+        if (!mx_.bar[i].on || mx_.pct[i] == m.pct[i])
+            continue;
+        bool fresh = i && !mixed;
+        mx_.lv_from[i] = mix_level(i, now);
+        mx_.lv_at[i] = fresh ? -1 : now;
+        mx_.pct[i] = m.pct[i];
+        seq_++;
+    }
+    if (pr_.touch == kTouchBar && pr_.mix >= 0 && ((mixed && !music) || !mx_.bar[pr_.mix].on)) {
+        pr_.touch = kTouchDone;
+        pr_.last = now;
+        log_info("funeos: style pull level %d let go at %lld\n", pr_.mix, (long long)now);
+    }
+    for (MixPart* p : {&mx_.bar[0], &mx_.bar[1], &mx_.hint})
+        if (p->at >= 0 && now >= mix_end(*p)) {
+            p->at = -1;
+            seq_++;
+        }
+}
+
+void Style::mix_word(Frame& f, uint16_t id, int part, int x, int y, int h, Rect clip) const
+{
+    const Pl& p = pl_[kPlD];
+    Rect src{part * kMixX, kPickSlot.y0, part * kMixX + kHeadW, kPickSlot.y0 + h};
+    clip = clip.intersect({x, y, x + kHeadW, y + h});
+    bool there = pr_.laid && mx_.ver && p.whole >= mx_.ver && pr_.pick < 0;
+    Op* o = there && !clip.empty() ? f.add(OpKind::Quad, id) : nullptr;
+    if (!o)
+        return;
+    o->layer = kStyD;
+    o->version = p.ver;
+    o->stand = p.stand();
+    o->src = src;
+    o->xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
+    o->clip = clip;
+}
+
+void Style::paint_mix(Canvas& c) const
+{
+    if (mx_.name.empty() || c.clip().intersect(kPickSlot).empty())
+        return;
+    std::string name = fit(kToastTitle, mx_.name, kHeadW * 64);
+    int base = kPickSlot.y0 + fonts_.ascent(kToastTitle.px);
+    draw_line(c, kToastTitle, name, 0, base, roles_.light, false);
+    draw_line(c, kToastTitle, name, kMixX, base, roles_.on_key, false);
+    draw_line(c, kHeadLine, kMixHint, 2 * kMixX, kPickSlot.y0 + fonts_.ascent(kHeadLine.px), roles_.text2, false);
 }
 
 void Style::pull_line(int y, int64_t now)
@@ -11485,7 +11707,8 @@ void Style::notice(const std::string& line, int64_t now, board::Span rows)
     TabWords t;
     t.kind = Tab::Notice;
     t.a = line;
-    t.w = std::min((fonts_.width64(kNoticeLine, line.c_str()) + 63) / 64, kNoticeRoom) + kTabPad;
+    int wide = (fonts_.width64(kNoticeLine, line.c_str()) + 63) / 64;
+    t.w = (wide > kNoticeRoom - kTabPad ? kNoticeRoom : wide) + kTabPad;
     tab_ask(std::move(t), rows, now);
 }
 
@@ -11691,6 +11914,21 @@ void Style::notice_until(int64_t at)
 {
     if (tab_shows(Tab::Notice))
         tb_.keep = std::max(tb_.keep, at);
+}
+
+bool Style::notice_up(const std::string& line) const
+{
+    auto says = [&](const TabWords& t) { return t.kind == Tab::Notice && t.a == line; };
+    const TabAsk& a = asks_[(size_t)Tab::Notice];
+    return (a.at >= 0 && says(a.is)) || (tb_.turn >= 0 ? says(tb_.to) : tb_.out < 0 && says(tb_.now));
+}
+
+void Style::notice_out(const std::string& line, int64_t now)
+{
+    if (notice_waits(line))
+        asks_[(size_t)Tab::Notice] = TabAsk{};
+    if (notice_up(line))
+        tab_out(now);
 }
 
 std::string Style::notice_fit(const std::string& pre, const std::string& name, const std::string& post) const

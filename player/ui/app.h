@@ -1392,6 +1392,11 @@ public:
     {
         return ask_answer(gen, (int)dialog_, i, text, now);
     }
+#ifndef FD_ALSA
+    void shot_mix(style::PullMix m) { shot_mix_ = std::move(m); }
+    int shot_mix_pct(int i) const { return shot_mix_.pct[i]; }
+    void shot_mix_say(const std::string& name, int64_t now) { style_mix_say(name, now); }
+#endif
     void shot_style_rx(bool on, int64_t now)
     {
         if (on)
@@ -3671,6 +3676,14 @@ private:
     void style_menu_act(int64_t now);
     bool style_pull_key(const Event& e, int key, int64_t now);
     void style_pull_feed(int64_t now);
+    bool mix_ready() const;
+    bool mix_sings() const { return mix_held() ? !mix_waits() : mixed(); }
+    style::PullMix style_mix() const;
+    void style_mix_say(const std::string& name, int64_t now);
+    void style_mix_note(int64_t now);
+    bool style_mix_key(const Event& e, int64_t now);
+    bool style_mix_hold(int64_t now);
+    void style_mix_level(int row, int pct, int64_t now);
     void style_head_feed();
     void style_power_feed();
     bool style_power_full(int64_t now);
@@ -9304,6 +9317,14 @@ private:
     bool style_play_up_ = false;
     uint32_t style_held_gen_ = 0;
     bool style_raw_ = false, style_form_on_ = false;
+    uint32_t style_mix_id_ = 0;
+    int style_mix_page_ = 0, style_mix_depth_ = 0;
+    int64_t style_mix_until_ = -1;
+    bool style_mix_down_ = false, style_mix_press_ = false;
+    std::string style_mix_line_;
+#ifndef FD_ALSA
+    style::PullMix shot_mix_;
+#endif
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     Follow pan_finger_;

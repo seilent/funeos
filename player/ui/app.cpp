@@ -21881,6 +21881,8 @@ void App::switch_pos(bool held, int64_t now)
         bool locked = hold_lock(held) != 0;
         if (sw_seen_ && watched && !po_ && !run_shows() && locked != (hold_lock(sw_held_) != 0))
             style_.hold_tab(locked, now);
+        if (locked)
+            mix_drop();
     }
     if (acts != sw_acts_) {
         hold_due_ = acts != 0;
@@ -27464,6 +27466,7 @@ void App::style_feed(int64_t now)
                 toast_.hide();
             }
         }
+        style_mix_note(now);
         style_.prepare(now);
         if (style_.take_unlocked() && lock_shown_) {
             lock_end();
@@ -28172,6 +28175,8 @@ void App::style_key(const Event& e, int64_t now)
                 style_.release(board::kKeyPlay, now);
             return;
         }
+        if (own && style_mix_key(e, now))
+            return;
         if (own && page && style_fold_keys(e, key_of(e.kind), now))
             return;
         bool menu = page && style_.menu_keys(now);
@@ -28312,6 +28317,11 @@ void App::style_key(const Event& e, int64_t now)
             }
             style_menu_feed();
             if (page && style_seek_key_ < 0 && !style_draws() && !style_balance() && !style_eq_held() &&
+                style_mix_hold(now)) {
+                style_.release(board::kKeyPlay, now);
+                return;
+            }
+            if (style_seek_key_ < 0 && !style_draws() && !style_balance() && !style_eq_held() &&
                 style_.play_menu(now)) {
                 band_drop();
                 if (std::exchange(shared_touch_, false))
@@ -28417,9 +28427,14 @@ bool App::style_pull_key(const Event& e, int key, int64_t now)
             style_play_up_ = true;
             return true;
         case Ev::PlayHold:
+            style_.release(board::kKeyPlay, now);
             if (exit_arm_) {
                 style_.pull_close(now);
                 return false;
+            }
+            if (style_.pull_mixes() && style_mix_hold(now)) {
+                style_.pull_let(now);
+                return true;
             }
             if (style_.pull_reset(now)) {
                 start_sleep(0, now);
@@ -28481,6 +28496,7 @@ void App::style_pull_feed(int64_t now)
         p.sleep_end = player_ && player_->end_armed();
         p.sleep = sleep_at_ >= 0 ? (int)((std::max<int64_t>(0, sleep_at_ - now) + 59999) / 60000) : -1;
         p.bright = token_steps(tok::settings_brightnessSteps).empty() ? -1 : prefs().brightness;
+        p.mix = style_mix();
         p.dev.clear();
         p.mode = style::PullMode::List;
         p.head_word = "Bluetooth";
@@ -28505,6 +28521,140 @@ void App::style_pull_feed(int64_t now)
             style_head_feed();
         style_.set_pull(p);
     }
+}
+
+bool App::mix_ready() const
+{
+    if (!can_mix() || mix_waits() || dac_held())
+        return false;
+    return mix_asked() || (!player_->empty() && card_queue_ok(Player::Act::Play));
+}
+
+style::PullMix App::style_mix() const
+{
+    style::PullMix m;
+#ifndef FD_ALSA
+    if (shot_mix_.phone)
+        return shot_mix_;
+#endif
+    if (!board::kHybrid || !player_ || web_track() || !(phone_plays() || mix_held()))
+        return m;
+    m.phone = true;
+    m.music = mix_sings();
+    m.hint = !m.music && mix_ready();
+    m.pct[1] = player_->shown_percent();
+    m.pct[0] = player_->mix_scope() ? player_->phone_number() : m.pct[1];
+    const BtDevice* d = bt_audio_peer(bt_);
+    m.name = d ? bt_name(d->path) : phone_.name;
+    return m;
+}
+
+void App::style_mix_say(const std::string& name, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        style_mix_line_ = style_.notice_fit(std::string(style::kMixHint) + " with ", name, "");
+        style_.notice(style_mix_line_, now);
+        style_mix_until_ = now + ms(tok::rail_panelMs) + ms(tok::rail_noticeHold);
+    }
+}
+
+void App::style_mix_note(int64_t now)
+{
+    if constexpr (board::kHybrid && board::kStyleUi) {
+        uint32_t id = mix_asked();
+        const BtDevice* d = bt_audio_peer(bt_);
+        bool here = style_parts_shown() && !lock_shown_, fresh = id && id != style_mix_id_;
+        if (fresh && here && style_.notice_ready(now) && d) {
+            style_mix_id_ = id;
+            style_mix_page_ = (int)style_.page();
+            style_mix_depth_ = style_.depth();
+            style_mix_say(bt_name(d->path), now);
+            return;
+        }
+        if (style_mix_line_.empty())
+            return;
+        if (style_.notice_waits(style_mix_line_))
+            style_mix_until_ = now + ms(tok::rail_panelMs) + ms(tok::rail_noticeHold);
+        here = here && style_mix_page_ == (int)style_.page() && style_mix_depth_ == style_.depth();
+        if (id && !fresh && here && (style_mix_down_ || now < style_mix_until_ || style_.notice_up(style_mix_line_)))
+            return;
+        if (!fresh)
+            mix_drop();
+        style_.notice_out(style_mix_line_, now);
+        style_mix_line_.clear();
+    }
+}
+
+bool App::style_mix_key(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        const bool waits = mix_waits();
+        switch (e.kind) {
+        case Ev::PlayDown:
+            style_mix_press_ = waits;
+            style_mix_down_ = !waits && mix_asked();
+            if (style_mix_down_)
+                style_.notice_until(now + ms(tok::input_keyHoldMs) + ms(tok::rail_answerMs));
+            if (waits)
+                style_.press(board::kKeyPlay, now);
+            return waits;
+        case Ev::PlayUp:
+            style_mix_down_ = false;
+            if (!waits && !style_mix_press_)
+                return false;
+            style_.release(board::kKeyPlay, now);
+            style_play_up_ = true;
+            return true;
+        case Ev::PlayHold:
+            style_mix_down_ = false;
+            if (!std::exchange(style_mix_press_, false) && !waits)
+                return false;
+            style_.release(board::kKeyPlay, now);
+            return true;
+        case Ev::Play:
+        case Ev::PlayDouble:
+            style_mix_down_ = false;
+            if (!std::exchange(style_mix_press_, false) && !waits)
+                return false;
+            style_play_up_ = false;
+            return true;
+        default:
+            return false;
+        }
+    }
+    return false;
+}
+
+bool App::style_mix_hold(int64_t now)
+{
+    if (!mix_ready())
+        return false;
+    std::function<void(int64_t)> own;
+    if (!mix_asked())
+        own = [this](int64_t) {
+            if (card_queue_ok(Player::Act::Play) && !player_->will_play())
+                player_->resume();
+        };
+    log_info("funeos: style play held mixes %s at %lld\n", own ? "the queue" : "the asked song", (long long)now);
+    mix_play(std::move(own), now);
+    return true;
+}
+
+void App::style_mix_level(int row, int pct, int64_t now)
+{
+    bool phone = row == style::kPullPhone;
+#ifndef FD_ALSA
+    if (shot_mix_.phone) {
+        shot_mix_.pct[phone ? 0 : 1] = pct;
+        return;
+    }
+#endif
+    if (!player_ || (phone ? !phone_plays() && !mix_held() : !mix_sings()))
+        return;
+    if (phone && player_->mix_scope())
+        player_->set_phone_number(pct, now);
+    else if (!phone || !mix_held())
+        player_->set_number(pct, now);
 }
 
 void App::style_head_feed()
@@ -28555,6 +28705,10 @@ void App::style_pull_act(int64_t now)
             int was = prefs().brightness;
             if (brightness_to(style_.pull_level(), now))
                 style_.pull_bright(prefs().brightness > was ? 1 : -1, prefs().brightness, now);
+            return;
+        }
+        if (row == style::kPullPhone || row == style::kPullMusic) {
+            style_mix_level(row, style_.pull_level(), now);
             return;
         }
         if (style_.power_set()) {
@@ -48232,6 +48386,8 @@ void App::screen_off(int64_t now)
     if constexpr (board::kStyleUi)
         if (!off_ && style_on()) {
             style_.screen_off(now);
+            mix_drop();
+            style_mix_down_ = style_mix_press_ = false;
             band_drop();
             style_seek_key_ = -1;
             style_fold_keys_ = 0;

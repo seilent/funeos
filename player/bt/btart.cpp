@@ -446,11 +446,6 @@ struct BtArt::State {
         int a = thumb_index(std_px(kNpArt)), b = thumb_index(std_px(tok::saverArt));
         if (a >= 0 && b >= 0)
             th.want = 1u << a | 1u << b | (kNpThumbs ? 1u << kThumbBase : 0);
-        if (!arena.cap() && !arena.init(kBtArtArena)) {
-            printf("funeos: btart decode %s: arena not mapped\n", h.c_str());
-            post_art(h, nullptr);
-            return;
-        }
         ArtStatus st = decode_art_mem(bip->body().data(), bip->body().size(), arena, th, &why);
         if (st != ArtStatus::Ok || a < 0 || b < 0) {
             printf("funeos: btart decode %s: %s\n", h.c_str(), why.c_str());
@@ -480,6 +475,11 @@ struct BtArt::State {
     bool fetch(const std::string& h)
     {
         int64_t t0 = now_ms();
+        if (!arena.cap() && !arena.init(kBtArtArena)) {
+            printf("funeos: btart get %s not sent: arena not mapped\n", h.c_str());
+            post_art(h, nullptr);
+            return true;
+        }
         if (!bip->start(h)) {
             if (!quitting())
                 printf("funeos: btart get %s not sent: %s\n", h.c_str(), bip->error().c_str());

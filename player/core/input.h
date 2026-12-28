@@ -61,6 +61,7 @@ public:
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now, bool open = false);
     void wait_key(int64_t until) { key_wait_ = until; }
+    void resume_key(int code, int64_t at);
     bool all_up() const;
     uint32_t key_edges() const { return key_edges_; }
 #if FD_DEVCTL
@@ -135,6 +136,7 @@ private:
     bool wake_held(int fd, int code) const;
     void wake_track(int fd, int code, int value);
     bool open_drop(int fd, int code, int value);
+    const Dev* key_dev(int code) const;
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
@@ -188,7 +190,8 @@ private:
     PadKey pad_rep_key_ = PadKey::None;
     bool gas_ = false, brake_ = false;
     int gas_flat_ = 0, brake_flat_ = 0;
-    int64_t wake_until_ = -1, key_wait_ = -1;
+    int64_t wake_until_ = -1, key_wait_ = -1, resume_at_ = -1;
+    int resume_code_ = -1;
     uint32_t key_edges_ = 0;
     std::vector<std::pair<int, int>> wake_down_, open_down_;
     int ring_code_ = -1;

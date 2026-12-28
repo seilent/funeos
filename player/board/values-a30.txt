@@ -190,6 +190,8 @@ trait kSleepParksWifi 1
 trait kSpmWake "/sys/devices/platform/icx_pm_helper/spm_r12"
 trait kSpmLines "/sys/devices/platform/icx_pm_helper/eint_sta"
 trait kSpmTimer "/sys/module/mt_sleep/parameters/slp_pwake_time"
+trait kWakeKeyDev "/dev/icx_key"
+trait kWakeKeyLine 64
 trait kUsbRoleRead "/sys/class/switch/otg_state/state"
 trait kUsbRoleSet "/sys/devices/platform/mt_usb/mode"
 trait kUsbCleared 1

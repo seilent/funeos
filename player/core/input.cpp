@@ -668,6 +668,7 @@ void Input::after_wake(int64_t now, bool open)
     wake_down_.clear();
     open_down_.clear();
     waking_ = true;
+    resume_code_ = -1;
     wake_power_ = !open;
     wake_until_ = now + kWakeDropMs;
     if (open)
@@ -976,6 +977,26 @@ void Input::play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out)
     out.push_back({Ev::PlayHold, at, 0, 0, src, false, -1, false, down});
 }
 
+const Input::Dev* Input::key_dev(int code) const
+{
+    if (code < 0 || code > KEY_MAX)
+        return nullptr;
+    for (const Dev& d : devs_) {
+        if ((d.kind != DevKeys && d.kind != DevRing) || d.path.empty())
+            continue;
+        uint8_t bits[KEY_MAX / 8 + 1] = {};
+        if (ioctl(d.fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) >= 0 && ((bits[code / 8] >> (code % 8)) & 1))
+            return &d;
+    }
+    return nullptr;
+}
+
+void Input::resume_key(int code, int64_t at)
+{
+    resume_code_ = code;
+    resume_at_ = at;
+}
+
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
     if (!ahead_.empty()) {
@@ -983,6 +1004,20 @@ void Input::tick(int64_t now, std::vector<Event>& out)
         for (int fd : fds)
             if (std::any_of(ahead_.begin(), ahead_.end(), [fd](const auto& e) { return e.first == fd; }))
                 read(fd, out);
+    }
+    if (resume_code_ >= 0 && now >= resume_at_) {
+        int code = resume_code_;
+        resume_code_ = -1;
+        const Dev* d = key_dev(code);
+        if (d && key_locked(code)) {
+            if (board_key(code))
+                out.push_back({Ev::HoldLocked, now});
+        } else if (d) {
+            read_fd_ = d->fd;
+            key(code, 1, now, out, d->adc);
+            key(code, 0, now, out, d->adc);
+            read_fd_ = -1;
+        }
     }
     wake_done(now);
     pad_tick(now, out);
@@ -1083,6 +1118,8 @@ int64_t Input::deadline() const
         take(power_drop_);
     if (key_wait_ >= 0)
         take(key_wait_);
+    if (resume_code_ >= 0)
+        take(resume_at_);
     return d;
 }
 
@@ -1615,7 +1652,7 @@ bool Input::read(int fd, std::vector<Event>& out)
             }
             if (dev->kind != DevTouch) {
                 if (e.type == EV_KEY)
-                    key_wait_ = -1;
+                    key_wait_ = resume_code_ = -1;
                 if (dev->dropping) {
                     dev->dropping = !(e.type == EV_SYN && e.code == SYN_REPORT);
                     if (!dev->dropping && dev->hold) {
@@ -1733,19 +1770,9 @@ int Input::touch_node(const std::string*& path) const
 
 int Input::key_node(int code, const std::string*& path) const
 {
-    path = nullptr;
-    if (code < 0 || code > KEY_MAX)
-        return -1;
-    for (const Dev& d : devs_) {
-        if ((d.kind != DevKeys && d.kind != DevRing) || d.path.empty())
-            continue;
-        uint8_t bits[KEY_MAX / 8 + 1] = {};
-        if (ioctl(d.fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0 || !((bits[code / 8] >> (code % 8)) & 1))
-            continue;
-        path = &d.path;
-        return d.fd;
-    }
-    return -1;
+    const Dev* d = key_dev(code);
+    path = d ? &d->path : nullptr;
+    return d ? d->fd : -1;
 }
 
 Ev Input::tap_of(int code) const

@@ -118,6 +118,8 @@ constexpr bool kSleepParksWifi = false;
 constexpr const char* kSpmWake = "";
 constexpr const char* kSpmLines = "";
 constexpr const char* kSpmTimer = "";
+constexpr const char* kWakeKeyDev = "";
+constexpr uint32_t kWakeKeyLine = 0;
 constexpr const char* kUsbRoleRead = "";
 constexpr const char* kUsbRoleSet = "";
 }

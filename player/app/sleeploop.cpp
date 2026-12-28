@@ -161,7 +161,7 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();
         bool pass = sleep_key_passes(w.end) && !w.play;
-        w.ask = w.end == SleepEnd::Other && !w.play && !pass;
+        w.ask = w.end == SleepEnd::Other && !w.play && (!pass || w.unread);
         if (w.ask) {
             keys_ = in_.key_edges();
             light_at_ = t + kSleepLightMs;
@@ -170,6 +170,8 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
             in_.after_wake(t);
         } else if (pass || w.end == SleepEnd::Key || w.key) {
             in_.wait_key(t + kSleepKeyWaitMs);
+            if (w.code > 0)
+                in_.resume_key(w.code, t + kSleepKeyWaitMs);
         }
         app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
         if (w.end != SleepEnd::None) {

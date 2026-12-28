@@ -186,6 +186,8 @@ trait kSleepParksWifi 0
 trait kSpmWake ""
 trait kSpmLines ""
 trait kSpmTimer ""
+trait kWakeKeyDev ""
+trait kWakeKeyLine 0
 trait kUsbRoleRead ""
 trait kUsbRoleSet ""
 trait kUsbCleared 0

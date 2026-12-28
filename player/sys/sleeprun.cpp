@@ -378,7 +378,12 @@ SleepWake SleepRun::risen(int64_t slept)
     char why[16];
     snprintf(why, sizeof why, "%08x", spm);
     std::string lines = s_.spm_lines();
+    bool line = strtoul(lines.c_str(), nullptr, 0) & board::kWakeKeyLine;
+    int code = line ? s_.resume_key() : -1;
+    if (key)
+        code = -1;
     s_.log("wake slept " + std::to_string(slept) + " cause " + cls + " spm " + why + " lines " + lines +
+           (code > 0 ? " key " + std::to_string(code) + " from resume" : "") +
            (back_ > 0 && at >= back_ ? " back" : ""));
     log_event("funeos: sleep %lld ms, wake %s, spm %s, lines %s\n", (long long)slept, cls, why, lines.c_str());
     s_.returned();
@@ -386,7 +391,10 @@ SleepWake SleepRun::risen(int64_t slept)
     retry_at_ = 0;
     again_ = end == SleepEnd::Bound || end == SleepEnd::Jack || end == SleepEnd::Rtc;
     finish();
-    return {end, slept};
+    SleepWake w{end, slept};
+    w.code = code;
+    w.unread = line && !key && code < 0;
+    return w;
 }
 
 SleepWake SleepRun::prime(int64_t now)

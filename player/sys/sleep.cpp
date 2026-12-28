@@ -5,6 +5,7 @@
 #include <cstdlib>
 #include <fcntl.h>
 #include <sstream>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
@@ -191,6 +192,18 @@ int Sleeper::guard(int64_t alarm_s)
 uint32_t Sleeper::spm_wake() { return (uint32_t)strtoul(trim(io_.get(p_.spm_wake)).c_str(), nullptr, 0); }
 
 std::string Sleeper::spm_lines() { return trim(io_.get(p_.spm_lines)); }
+
+int Sleeper::resume_key()
+{
+    if (!*board::kWakeKeyDev)
+        return -1;
+    int fd = ::open(board::kWakeKeyDev, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return -1;
+    int code = ioctl(fd, _IOR('p', 3, uint32_t), nullptr);
+    ::close(fd);
+    return code > 0 ? code : -1;
+}
 
 void Sleeper::usb_back()
 {

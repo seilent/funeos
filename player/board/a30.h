@@ -188,6 +188,8 @@ constexpr bool kSleepParksWifi = true;
 constexpr const char* kSpmWake = "/sys/devices/platform/icx_pm_helper/spm_r12";
 constexpr const char* kSpmLines = "/sys/devices/platform/icx_pm_helper/eint_sta";
 constexpr const char* kSpmTimer = "/sys/module/mt_sleep/parameters/slp_pwake_time";
+constexpr const char* kWakeKeyDev = "/dev/icx_key";
+constexpr uint32_t kWakeKeyLine = 1u << 6;
 constexpr const char* kUsbRoleRead = "/sys/class/switch/otg_state/state";
 constexpr const char* kUsbRoleSet = "/sys/devices/platform/mt_usb/mode";
 #define FD_SCREEN_OFF_IDLE 1

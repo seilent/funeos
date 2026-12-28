@@ -63,6 +63,7 @@ public:
     int64_t guard_s() const { return guard_s_; }
     uint32_t spm_wake();
     std::string spm_lines();
+    int resume_key();
     void usb_back();
     void mark_rtc();
     WakeIrq wake_irq();

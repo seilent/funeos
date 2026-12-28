@@ -292,6 +292,28 @@ std::string lrc_credit_text(const LrcCredit& c)
     return c.on() ? "unison;" + c.video + ";" + c.key + ";" + c.name : std::string();
 }
 
+bool store_key(const std::string& path, const char* suffix, uint64_t& key)
+{
+    std::string end = suffix;
+    size_t n = 20 + end.size();
+    if (path.size() < n || !hex_key(path.data() + path.size() - n + 4, key))
+        return false;
+    return path.compare(path.size() - n, n, store_file(key, end)) == 0;
+}
+
+void StoreIndex::load(const std::string& top, const char* suffix, const std::vector<StoreFile>& files)
+{
+    reset();
+    root_ = top;
+    suffix_ = suffix;
+    for (const StoreFile& f : files) {
+        keys_.push_back(f.key);
+        sizes_.push_back(f.size);
+        bytes_ += f.size;
+    }
+    finish();
+}
+
 void StoreIndex::start(const std::string& top, const char* suffix, bool meta)
 {
     reset();
@@ -363,33 +385,37 @@ bool StoreIndex::step(size_t n)
             meta_.push_back((uint64_t)st.st_size << 32 | (uint32_t)st.st_mtime);
         bytes_ += (uint64_t)st.st_size;
     }
-    if (!top_ && !ready_) {
-        keys_.insert(keys_.end(), late_.begin(), late_.end());
-        sizes_.insert(sizes_.end(), late_sizes_.begin(), late_sizes_.end());
-        meta_.insert(meta_.end(), late_meta_.begin(), late_meta_.end());
-        late_.clear();
-        late_sizes_.clear();
-        late_meta_.clear();
-        std::vector<size_t> o(keys_.size());
-        for (size_t i = 0; i < o.size(); i++)
-            o[i] = i;
-        std::stable_sort(o.begin(), o.end(), [this](size_t a, size_t b) { return keys_[a] < keys_[b]; });
-        std::vector<uint64_t> k, m;
-        std::vector<uint32_t> z;
-        for (size_t i : o)
-            if (k.empty() || k.back() != keys_[i]) {
-                k.push_back(keys_[i]);
-                z.push_back(sizes_[i]);
-                if (meta_on_)
-                    m.push_back(meta_[i]);
-            }
-        keys_.swap(k);
-        sizes_.swap(z);
-        meta_.swap(m);
-        tracks_.assign(keys_.size(), kStoreNoTrack);
-        ready_ = true;
-    }
+    if (!top_ && !ready_)
+        finish();
     return top_ != nullptr;
+}
+
+void StoreIndex::finish()
+{
+    keys_.insert(keys_.end(), late_.begin(), late_.end());
+    sizes_.insert(sizes_.end(), late_sizes_.begin(), late_sizes_.end());
+    meta_.insert(meta_.end(), late_meta_.begin(), late_meta_.end());
+    late_.clear();
+    late_sizes_.clear();
+    late_meta_.clear();
+    std::vector<size_t> o(keys_.size());
+    for (size_t i = 0; i < o.size(); i++)
+        o[i] = i;
+    std::stable_sort(o.begin(), o.end(), [this](size_t a, size_t b) { return keys_[a] < keys_[b]; });
+    std::vector<uint64_t> k, m;
+    std::vector<uint32_t> z;
+    for (size_t i : o)
+        if (k.empty() || k.back() != keys_[i]) {
+            k.push_back(keys_[i]);
+            z.push_back(sizes_[i]);
+            if (meta_on_)
+                m.push_back(meta_[i]);
+        }
+    keys_.swap(k);
+    sizes_.swap(z);
+    meta_.swap(m);
+    tracks_.assign(keys_.size(), kStoreNoTrack);
+    ready_ = true;
 }
 
 size_t StoreIndex::at(uint64_t key) const

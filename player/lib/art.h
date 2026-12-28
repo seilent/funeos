@@ -498,6 +498,9 @@ struct ArtFlushLeft {
 };
 
 using ArtFlushFn = std::function<bool(ArtFlush& out)>;
+using StoreEachFn = std::function<void(const std::string& path, uint64_t size)>;
+using StoreListFn = std::function<bool(const std::string& store, const StoreEachFn& each,
+                                       const std::atomic<bool>* cancel, TreePass& out)>;
 
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
@@ -743,6 +746,7 @@ public:
         writer_ = writer_mark;
         dev_ = dev_dir;
     }
+    void set_store_list(StoreListFn fn) { list_ = std::move(fn); }
     void set_card_flush(ArtFlushFn fn) { flush_ = std::move(fn); }
     bool card(uint32_t& free_mib, uint32_t& total_mib);
     long peak_anon_kb() const { return peak_anon_.load(); }
@@ -947,6 +951,7 @@ private:
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();
     void stores_start(int i);
+    bool lrc_listed();
     void read_job(Read& rd);
     bool decode_any() const
     {
@@ -1365,6 +1370,7 @@ private:
     bool unsettled_ = false;
     int64_t work_ns_ = 0, walk_t0_ = 0, raw_ms_ = 0, sync_ms_ = 0;
     TreePassFn pass_;
+    StoreListFn list_;
     std::string writer_, dev_, sum_path_, pass_why_;
     bool pass_due_ = false;
     ArtFlushFn flush_;

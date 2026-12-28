@@ -5765,10 +5765,36 @@ bool ArtService::ix_walking() const
     return false;
 }
 
+bool ArtService::lrc_listed()
+{
+    if (!list_ || card_dir_.empty())
+        return false;
+    std::vector<StoreFile> files;
+    TreePass p;
+    std::string top = lrc_store_dir(card_dir_);
+    auto each = [&files](const std::string& path, uint64_t size) {
+        uint64_t key = 0;
+        if (size && store_key(path, ".lrc", key))
+            files.push_back({key, (uint32_t)size});
+    };
+    bool writer = !writer_.empty() && access(writer_.c_str(), F_OK) == 0;
+    if (writer || !list_(top, each, &holding_, p) || holding_.load()) {
+        log_event("funeos: lyrics listed through the driver, no raw listing: %s\n",
+                  writer ? "writer" : p.why.empty() ? "held" : p.why.c_str());
+        return false;
+    }
+    st_[0].lrc.load(top, ".lrc", files);
+    log_event("funeos: lyrics listed: %zu files, %zu dirs, %llu kB read, raw %lld ms, sync %lld ms\n",
+              st_[0].lrc.files(), p.dirs.size(), (unsigned long long)(p.read_bytes >> 10), (long long)p.ms,
+              (long long)p.sync_ms);
+    return true;
+}
+
 void ArtService::stores_start(int i)
 {
     st_[i].due = false;
-    st_[i].lrc.start(lrc_store_dir(set_dir(i)), ".lrc");
+    if (i || !lrc_listed())
+        st_[i].lrc.start(lrc_store_dir(set_dir(i)), ".lrc");
     st_[i].cover.start(cover_store_dir(set_dir(i)), ".jpg", true);
 }
 

@@ -77,9 +77,17 @@ private:
     int64_t saved_ns_ = 0;
 };
 
+struct StoreFile {
+    uint64_t key = 0;
+    uint32_t size = 0;
+};
+
+bool store_key(const std::string& path, const char* suffix, uint64_t& key);
+
 class StoreIndex {
 public:
     ~StoreIndex() { stop(); }
+    void load(const std::string& top, const char* suffix, const std::vector<StoreFile>& files);
     void start(const std::string& top, const char* suffix, bool meta = false);
     void stop();
     void reset();
@@ -104,6 +112,7 @@ public:
 
 private:
     size_t at(uint64_t key) const;
+    void finish();
 
     std::string root_, sub_, suffix_;
     DIR* top_ = nullptr;

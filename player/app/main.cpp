@@ -22348,24 +22348,42 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             out.why = card_up.load() ? "read only" : "not mounted";
             return false;
         };
-        auto store_pass = [&card_up, &rd, root = dirs.root](const std::string& store, const std::atomic<bool>* cancel,
-                                                           TreePass& out) {
-            std::string under = root + "/";
-            if (store.compare(0, under.size(), under) != 0) {
+        auto store_rel = [&card_up, &rd, under = dirs.root + "/"](const std::string& store, TreePass& out) {
+            std::string rel;
+            if (store.compare(0, under.size(), under) != 0)
                 out.why = "not on card";
-                return false;
-            }
-            if (!card_up.load() || !rd.raw_ok_.load()) {
+            else if (!card_up.load() || !rd.raw_ok_.load())
                 out.why = card_up.load() ? "read only" : "not mounted";
+            else
+                rel = store.substr(under.size());
+            return rel;
+        };
+        auto store_pass = [store_rel, root = dirs.root](const std::string& store, const std::atomic<bool>* cancel,
+                                                       TreePass& out) {
+            std::string rel = store_rel(store, out);
+            if (rel.empty())
                 return false;
-            }
             FatTreeOpts o;
-            std::string rel = store.substr(under.size());
             o.subs = {rel + "/artist", rel + "/source"};
             o.rule = art_tree_rule;
             return card_tree_pass(root, cancel, out, std::move(o));
         };
+        auto store_list = [store_rel, root = dirs.root](const std::string& store, const StoreEachFn& each,
+                                                       const std::atomic<bool>* cancel, TreePass& out) {
+            std::string rel = store_rel(store, out);
+            if (rel.empty())
+                return false;
+            FatTreeOpts o;
+            o.subs = {rel};
+            o.rule = art_tree_rule;
+            o.on_entry = [&each](const std::string& path, bool dir, uint64_t size, uint32_t) {
+                if (!dir)
+                    each(path, size);
+            };
+            return card_tree_pass(root, cancel, out, std::move(o));
+        };
         art.set_tree_pass(store_pass, so.writer_mark, dirs.dev);
+        art.set_store_list(store_list);
         art.set_card_flush([root = dirs.root](ArtFlush& out) { return card_flush(root, out); });
     }
     bool scan_now = FD_DEV_ENV("FUNEOS_NO_SCAN", "0") == "0";

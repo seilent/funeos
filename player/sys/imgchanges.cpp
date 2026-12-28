@@ -15,6 +15,8 @@ namespace fd {
 
 namespace {
 
+constexpr char kNoLines[] = "no change lines";
+
 struct Part {
     int fd;
     uint64_t off;
@@ -66,7 +68,7 @@ std::string changes_in(int fd, const UptStamp& want, std::string& why)
         for (const char* n : {"etc", "funeos", "changes"}) {
             ok = ok && ext_find(x, ino, n, ino);
             if (ok && !ino) {
-                why = "no change lines";
+                why = kNoLines;
                 return "";
             }
         }
@@ -84,7 +86,7 @@ std::string changes_in(int fd, const UptStamp& want, std::string& why)
 
 }
 
-std::string image_changes(const std::string& path, const UptStamp& want)
+std::string image_changes(const std::string& path, const UptStamp& want, bool& unread)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     std::string why = "not opened", text;
@@ -92,6 +94,7 @@ std::string image_changes(const std::string& path, const UptStamp& want)
         text = changes_in(fd, want, why);
         ::close(fd);
     }
+    unread = !why.empty() && why != kNoLines;
     if (!why.empty())
         fprintf(stderr, "funeos: change lines of %s: %s\n", path.c_str(), why.c_str());
     return text;

@@ -1137,7 +1137,7 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
             *stamp = seen;
         if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
             if (r == UptCheck::Ok && info && info->sign != UptSign::Unsigned)
-                info->changes = image_changes(path, seen);
+                info->changes = image_changes(path, seen, info->changes_unread);
         return r;
     }
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)

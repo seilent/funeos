@@ -12415,7 +12415,7 @@ void App::notice_install(int64_t now)
 bool App::notice_go() const
 {
     if (upt_go_.empty() || !upt_ready_ || upt_go_ != notice_.st.version || upt_go_ != upd_info_.version ||
-        upd_info_.sign == UptSign::Unsigned || upd_info_.sign == UptSign::Older)
+        upd_info_.changes_unread || upd_info_.sign == UptSign::Unsigned || upd_info_.sign == UptSign::Older)
         return false;
     std::vector<FwChange> seen = fw_changes_since(notice_.notes, version_);
     std::vector<FwChange> own = fw_changes_since(upd_info_.changes, version_);

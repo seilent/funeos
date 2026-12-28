@@ -34434,7 +34434,7 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     case Ev::KnobSelect:
         if (!jump) {
-            if (menu_.reveal_focus())
+            if (menu_.reveal_focus(true))
                 over_dirty_ = true;
             else if (!np_keys_before(e.pressed(), np_keys_was_.focus, now))
                 accept_menu(now, true);

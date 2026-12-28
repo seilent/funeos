@@ -77,7 +77,8 @@ int usage()
                     "       funeos-devctl drag FROM HOLD TO MS HOLD [TO MS HOLD]... (up to 6 TO)\n"
                     "         one touch: down at FROM for HOLD ms, then to each TO in MS ms and HOLD ms there, then up\n"
                     "       funeos-devctl fling FROM TO MS\n"
-                    "       funeos-devctl key NAME [MS] | knob cw|ccw [N]\n"
+                    "       funeos-devctl key NAME [MS] [--key volup|voldown AT] | knob cw|ccw [N]\n"
+                    "         --key: a 60 ms volume key press AT ms into play, prev or next, over before that is up\n"
                     "       funeos-devctl double play [GAP] [--again MS] (GAP 0 to 100 ms)\n"
                     "         --again: a second double, its first press MS (0 to 500) after the first one is up\n"
                     "         under a style play has no double press: each double is two plays\n"
@@ -679,7 +680,7 @@ int over(long total)
 }
 
 struct Gest {
-    int out = -1, in = -1, lease = -1, slot = -1, code = -1, slots = 0, fx = 0, fy = 0, ring = 0;
+    int out = -1, in = -1, lease = -1, slot = -1, code = -1, kcode = -1, slots = 0, fx = 0, fy = 0, ring = 0;
     bool mtb = false, keys = false, down = false, rep = false, quiet = false, done = false, ended = false;
     std::string path, mark, kpath;
     std::vector<input_event> q;
@@ -827,7 +828,7 @@ struct Gest {
         }
         if (w.size() >= 18 && w[16] == "key") {
             kpath = w[17];
-            code = ival(w[9]);
+            kcode = ival(w[w.size() > 18 ? 18 : 9]);
         }
         mark = w[2];
         ring = ival(w[13]);
@@ -1035,7 +1036,7 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
                     std::to_string(total) + o.flags + (keyed ? " --key " + o.key : ""));
     if (!k && keyed) {
         h.keys = true;
-        h.code = g.code;
+        h.code = g.kcode;
         h.holder = &g;
         k = h.open(g.kpath);
         g_out = g.out;
@@ -1151,8 +1152,11 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
         line += " --count " + std::to_string(n);
     if (twice)
         line += " --double";
-    Gest g;
-    g.keys = true;
+    bool keyed = !o.key.empty();
+    if (keyed)
+        line += " --key " + o.key;
+    Gest g, h;
+    g.keys = h.keys = true;
     int k = g.grant(line);
     if (!k && n && g.ring != rp) {
         fprintf(stderr, "funeos-devctl: the lease names ring %d ms, this client is built for %ld\n", g.ring, rp);
@@ -1162,12 +1166,34 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
         k = g.open(g.path);
     if (!k)
         k = g.busy();
+    bool apart = keyed && g.kpath != g.path;
+    if (!k && apart) {
+        h.code = g.kcode;
+        h.holder = &g;
+        k = h.open(g.kpath);
+        g_out = g.out;
+        if (!k)
+            k = h.busy();
+        if (!k)
+            g.with = &h;
+    } else if (!k && keyed) {
+        k = g.pressed(g.kcode);
+        if (k == 1)
+            fprintf(stderr, "funeos-devctl: err input-busy\n");
+        k = k < 0 ? 2 : k;
+    }
     if (k) {
         if (g.lease >= 0)
             send(g.lease, "end", 3, MSG_NOSIGNAL);
         return k;
     }
-    std::vector<input_event> dn, up;
+    std::vector<input_event> dn, up, kdn, kup;
+    if (keyed) {
+        add(kdn, EV_KEY, g.kcode, 1);
+        add(kdn, EV_SYN, SYN_REPORT, 0);
+        add(kup, EV_KEY, g.kcode, 0);
+        add(kup, EV_SYN, SYN_REPORT, 0);
+    }
     add(dn, EV_KEY, g.code, 1);
     add(dn, EV_SYN, SYN_REPORT, 0);
     add(up, EV_KEY, g.code, 0);
@@ -1179,8 +1205,26 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
     mark = g.mark;
     int64_t t0 = mono_ns();
     g_live = 1;
+    Gest& v = apart ? h : g;
     for (long i = 0; !k && i < (n ? n * 4 : two ? 8 : twice ? 4 : 2); i++) {
         bool on = i % 2 == 0;
+        for (int j = 0; !k && keyed && !on && j < 2; j++) {
+            k = g.idle(t0 + (o.key_at + j * kKeyMs) * kNsMs);
+            if (k)
+                break;
+            if (!j) {
+                g_key_ups[0] = kup[0];
+                g_key_ups[1] = kup[1];
+                g_key_out = v.out;
+                g_key_live = 1;
+            }
+            h.down = !j;
+            k = v.frame(j ? kup : kdn);
+            if (j && !k)
+                g_key_live = 0;
+        }
+        if (k)
+            break;
         k = g.idle(t0 + (n ? (i / 4) * 2 * rp + (i % 4) * d
                            : (i / 4) * (one + again) + (i % 4 / 2) * (ms + gap) + (i % 2) * ms) *
                             kNsMs);
@@ -1191,16 +1235,18 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
         g.down = on;
         k = g.frame(on ? dn : up);
     }
-    g.done = !k;
+    g.done = h.done = !k;
     if (k == 3)
         g.foreign();
-    if (k)
+    if (k) {
+        lift_key();
         g.lift();
+    }
     g_live = 0;
     rt.off();
     if (k)
         return k;
-    long got = 0, want = n ? n : two ? 2 : 1;
+    long got = 0, want = n ? n : two || keyed ? 2 : 1;
     int s = scan(mark, mono_ns() + kKeyEndMs * kNsMs, [&](const Words& w, const std::string&) {
         Hit h;
         if (w[1] == "cut" || (hit_of(w, h) && h.a == 2))
@@ -1567,7 +1613,8 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
 {
     const Words& p = o.pos;
     long ms = 0, n = 0;
-    if (((o.back || !o.key.empty()) && verb != "swipe") || (o.again >= 0 && verb != "double"))
+    if ((o.back && verb != "swipe") || (!o.key.empty() && verb != "swipe" && verb != "key") ||
+        (o.again >= 0 && verb != "double"))
         return usage();
     if (verb == "key") {
         ms = kKeyMs;
@@ -1575,9 +1622,14 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
             return usage();
         if (int k = over(ms))
             return k;
+        if (!o.key.empty() && o.key_at + kKeyMs >= ms) {
+            fprintf(stderr, "funeos-devctl: err usage, the second key is up at %ld ms, the first at %ld\n",
+                    o.key_at + kKeyMs, ms);
+            return 2;
+        }
         if (int k = press("key", p[0], ms, 0, o, mark))
             return k;
-        return confirm_keys(mark, 1);
+        return confirm_keys(mark, o.key.empty() ? 1 : 2);
     }
     if (verb == "double") {
         long gap = kGapMaxMs;

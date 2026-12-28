@@ -813,12 +813,19 @@ const char* DevCtl::shown(const char* id) const
 
 bool DevCtl::has_key() const { return key_lease(lease_.kind) || lease_.knode >= 0; }
 
-bool DevCtl::lease_ev(const Event& e) const { return e.src == Src::Board && key_of(e.kind) == lease_.tap; }
+bool DevCtl::lease_ev(const Event& e) const
+{
+    return e.src == Src::Board && (key_of(e.kind) == lease_.tap || lease_second(e));
+}
+
+bool DevCtl::lease_second(const Event& e) const { return lease_.kcode >= 0 && key_of(e.kind) == lease_.ktap; }
 
 bool DevCtl::foreign_ev(const Event& e) const
 {
     if (e.src != Src::Board || e.pressed() < lease_.at)
         return false;
+    if (lease_.kcode >= 0 && (touch_ev(e.kind) || press_key(e.kind) == lease_.ktap))
+        return touch_ev(e.kind);
     if (lease_.knode >= 0 || (lease_.pair && key_lease(lease_.kind)))
         return !touch_ev(e.kind) && e.kind != Ev::MediaPlay && e.kind != Ev::MediaPause &&
                press_key(e.kind) != lease_.tap;
@@ -1302,7 +1309,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         return say(fd, "err usage");
     if (l.twice && (kind != DevLk::Key || l.pair || l.hold || l.count != 1))
         return say(fd, "err usage");
-    if (key && (kind != DevLk::Swipe || l.hold || l.count != 1))
+    if (key && ((kind != DevLk::Swipe && kind != DevLk::Key) || (kind == DevLk::Swipe && l.hold) || l.pair ||
+                l.twice || l.count != 1))
         return say(fd, "err usage");
     if (hold && hold())
         return say(fd, "err hold");
@@ -1363,7 +1371,12 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         const KeyName* k = key_named(key);
         if (!k || k->code < 0)
             return say(fd, "err nokey");
-        if (k->ev != Ev::Play && k->ev != Ev::Prev && k->ev != Ev::Next && k->ev != Ev::VolUp && k->ev != Ev::VolDown)
+        bool both = kind == DevLk::Key, vols = k->ev == Ev::VolUp || k->ev == Ev::VolDown;
+        if (!vols && (both || (k->ev != Ev::Play && k->ev != Ev::Prev && k->ev != Ev::Next)))
+            return say(fd, "err usage");
+        int code = l.code;
+        Ev tap = l.tap;
+        if (both && tap != Ev::Play && tap != Ev::Prev && tap != Ev::Next)
             return say(fd, "err usage");
         const std::string* kp = nullptr;
         if (!lease_key(fd, k->code, l, l.knode, kp))
@@ -1372,6 +1385,12 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         if (l.tap == Ev::VolUp)
             need |= vol >= vol_cap() ? kClsVol : 0;
         need |= DevTree::key_cls(app_, (int)l.tap);
+        if (both) {
+            l.kcode = l.code;
+            l.ktap = l.tap;
+            l.code = code;
+            l.tap = tap;
+        }
     }
     if (l.pair) {
         DevEl e{};
@@ -1420,7 +1439,7 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         fill(out_.get(), kDevReserve, n, " touch %s %s %d", lease_.tpath, lease_.tslot >= 0 ? "mt-b" : "mt-a",
              lease_.tslot);
     if (lease_.knode >= 0)
-        fill(out_.get(), kDevReserve, n, " key %s", lease_.kpath);
+        fill(out_.get(), kDevReserve, n, " key %s %d", lease_.kpath, lease_.kcode >= 0 ? lease_.kcode : lease_.code);
     fill(out_.get(), kDevReserve, n, "\n");
     answer(fd, n, true);
 }
@@ -1494,15 +1513,15 @@ void DevCtl::gate(std::vector<Event>& evs, int64_t now)
                    e.pressed() <= lease_.until) {
             lease_.seen = true;
             const char* why = nullptr;
-            bool vol_up = e.kind == Ev::VolUp;
-            if (hold_ev(e.kind) && !lease_.hold)
+            bool vol_up = e.kind == Ev::VolUp, held = lease_.hold && !lease_second(e);
+            if (hold_ev(e.kind) && !held)
                 why = "hold";
             else if ((e.kind == Ev::PowerHold || e.kind == Ev::PowerHoldShort || e.kind == Ev::PlayHoldLong) &&
                      !(lease_.allow & kClsPower))
                 why = "power";
             else if (vol_up && volume && volume() >= vol_cap() && !(lease_.allow & kClsVol))
                 why = "vol";
-            else if ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && ++lease_.steps > lease_.count && !lease_.hold)
+            else if ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && ++lease_.steps > lease_.count && !held)
                 why = "repeat";
             else if (DevTree::key_cls(app_, (int)e.kind) & ~lease_.allow)
                 why = "class";
@@ -1647,7 +1666,7 @@ void DevCtl::lease_ups()
     if (lease_.tnode >= 0)
         ups(lease_.tpath, -1, lease_.tslot, -1);
     if (lease_.knode >= 0)
-        ups(lease_.kpath, lease_.code, -1, -1);
+        ups(lease_.kpath, lease_.kcode >= 0 ? lease_.kcode : lease_.code, -1, -1);
 }
 
 void DevCtl::ups(const char* path, int code, int slot, int keyh)
@@ -1727,7 +1746,7 @@ void DevCtl::lease_file(bool on)
                         lease_.tslot);
     if (lease_.knode >= 0)
         len += snprintf(t + len, sizeof t - (size_t)len, "node %s code %d slot -1 keyh -1\n", lease_.kpath,
-                        lease_.code);
+                        lease_.kcode >= 0 ? lease_.kcode : lease_.code);
     int f = ::open(lease_path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (f < 0 || write(f, t, (size_t)len) != len)
         fprintf(stderr, "funeos: devctl: %s not written: %s\n", lease_path_.c_str(), strerror(errno));

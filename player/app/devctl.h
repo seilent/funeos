@@ -102,8 +102,8 @@ private:
         int64_t at = 0, until = 0, post = -1;
         uint16_t allow = 0;
         int node = -1, code = -1, slot = -1, count = 1, steps = 0, keyh = -1;
-        int tnode = -1, tslot = -1, knode = -1, downs = 0;
-        Ev tap = Ev::Play;
+        int tnode = -1, tslot = -1, knode = -1, kcode = -1, downs = 0;
+        Ev tap = Ev::Play, ktap = Ev::Play;
         const char* why = nullptr;
         bool hold = false, first = true, down = false, dead = false, pan = false, seen = false, pair = false,
              twice = false, styled = false;
@@ -131,6 +131,7 @@ private:
     const char* shown(const char* id) const;
     bool has_key() const;
     bool lease_ev(const Event& e) const;
+    bool lease_second(const Event& e) const;
     bool foreign_ev(const Event& e) const;
     const char* pair_want() const;
     bool pair_open() const;

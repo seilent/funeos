@@ -141,7 +141,7 @@ const std::vector<DataKey>& data_keys()
         {"dsdOutput", D, false, true},
         {"jackOutput", D, true, true},
         {"balance", D, true, false, true},
-        {"volumeLaw", D},
+        {"volumeLaw", D, false, false, true},
         {"maxVolume", D, true, false, true},
         {"powerOnVolume", D, true, false, true},
         {"powerOnScale", D, true, false, true},

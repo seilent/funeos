@@ -108,7 +108,7 @@ public:
     }
     const std::vector<uint32_t>& swatches() const { return swatches_; }
     bool step(int delta, int64_t now, bool hold = false);
-    bool reveal_focus();
+    bool reveal_focus(bool select = false);
     bool readable(int i) const;
     bool bring(int i, int64_t now);
     ListView& list() { return list_; }

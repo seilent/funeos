@@ -515,7 +515,7 @@ void UiRt::terms(const UiRtIn& in)
         drain_at_ = in.frames;
     }
     if (drain_at_ >= 0) {
-        if (in.frames == uint32_t(drain_at_))
+        if (in.frames == uint32_t(drain_at_) && !in.slides)
             after = true;
         else
             drain_at_ = -1;

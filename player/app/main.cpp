@@ -26630,6 +26630,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 ri.building = player.building();
                 ri.starting = player.starting();
                 ri.heavy = app.rt_heavy();
+                ri.slides = app.rt_slides();
                 ri.frames = frames_drawn;
                 if (engine) {
                     fa::UiGate g = engine->ui_rt_ok();

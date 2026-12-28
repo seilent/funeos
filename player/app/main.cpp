@@ -22364,6 +22364,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (engine) {
             engine->set_coax_route(wired.get());
             engine->set_usb_route(usb_route.get());
+            engine->set_pipe(&bt_pipe);
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
             engine->set_rt_required(board::kRtGrant);

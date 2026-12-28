@@ -455,6 +455,7 @@ enum LaneWhy : uint32_t { LaneOpen, LaneRoute };
 
 class Decoder;
 class RouteSink;
+class PipeSink;
 
 class Engine {
 public:
@@ -549,6 +550,7 @@ public:
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
     uint32_t eq_splits() const;
+    void set_pipe(PipeSink* p) { pipe_ = p; }
     void uncap_eq();
     void set_pipe_codec(PipeCodec c) { pipe_codec_.store(uint8_t(c), std::memory_order_relaxed); }
     PipeCodec pipe_codec() const { return PipeCodec(pipe_codec_.load(std::memory_order_relaxed)); }
@@ -944,6 +946,7 @@ private:
     std::mutex eq_set_mu_;
     std::vector<EqSet*> eq_sets_;
     std::atomic<uint32_t> split_out_{0};
+    PipeSink* pipe_ = nullptr;
 
     static constexpr size_t kLineRoom = 2 * kSplitDelay;
     int32_t* work_ = nullptr;

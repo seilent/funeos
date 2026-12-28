@@ -588,6 +588,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                         codec = p.codec;
                 engine_->set_pipe_codec(pipe_codec_of(codec));
                 fa::PipeTarget t{e.pcm_fd, e.ctl_fd, e.rate, f};
+                if (player_)
+                    player_->set_eq_link(e.rate);
                 bool wait = !again && player_ && !player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(e.path));
                 drop_kept();
                 if (wait && route_->alt() && !held_) {

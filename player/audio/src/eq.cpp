@@ -921,10 +921,77 @@ int eq_split_low(const EqSet* set, const EqProfile& p, uint32_t rate)
     return int(split_choose(p, *row, *low, use, in, gain));
 }
 
-EqSet::~EqSet()
+constexpr double kPipeTolDb = 0.035, kPipeGainMax = 3.9, kPipeRoom = 1.02;
+constexpr int kPipeGrid = 160, kPipePeakGrid = 1200;
+
+static EqPipe* pipe_row(const EqProfile& p, const EqRateRow& row, const EqRateRow& far)
 {
-    for (EqRateRow& r : rows)
-        delete r.split;
+    const double pi = 3.14159265358979323846, hi = pow(10.0, kPipeTolDb / 10), lo = 1 / hi;
+    const double top = std::min(20000.0, 0.45 * far.rate);
+    struct Band {
+        double off = 0;
+        BiquadCoef near;
+        const BiquadQ* q = nullptr;
+        std::vector<double> r;
+    };
+    std::vector<double> at, acc;
+    for (int j = 0; j < kPipeGrid; j++)
+        at.push_back(10 * pow(top / 10, double(j) / (kPipeGrid - 1)));
+    for (uint32_t s = 0; s < row.count; s++)
+        at.push_back(std::min(top, p.bands[row.bq[s].slot].freq));
+    acc.assign(at.size(), 1);
+    std::vector<Band> band(row.count);
+    std::vector<uint32_t> order;
+    for (uint32_t s = 0; s < row.count; s++) {
+        Band& b = band[s];
+        b.near = dequantize_biquad(row.bq[s]);
+        for (uint32_t t = 0; t < far.count; t++)
+            if (far.bq[t].slot == row.bq[s].slot)
+                b.q = &far.bq[t];
+        if (!b.q)
+            continue;
+        BiquadCoef f = dequantize_biquad(*b.q);
+        for (double x : at) {
+            b.r.push_back(curve_mag2(&f, 1, 2 * pi * x / far.rate) / curve_mag2(&b.near, 1, 2 * pi * x / row.rate));
+            b.off = std::max(b.off, fabs(b.r.back() - 1));
+        }
+        order.push_back(s);
+    }
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) { return band[a].off < band[b].off; });
+    uint32_t moved = 0;
+    for (uint32_t s : order) {
+        bool ok = true;
+        for (size_t j = 0; ok && j < at.size(); j++)
+            ok = acc[j] * band[s].r[j] > lo && acc[j] * band[s].r[j] < hi;
+        for (size_t j = 0; ok && j < at.size(); j++)
+            acc[j] *= band[s].r[j];
+        moved |= uint32_t(ok) << s;
+    }
+    if (!moved)
+        return nullptr;
+    EqPipe e{};
+    e.pre.rate = row.rate;
+    e.post.rate = far.rate;
+    BiquadCoef stay[kEqSetBands];
+    for (uint32_t s = 0; s < row.count; s++) {
+        if (moved >> s & 1) {
+            e.post.bq[e.post.count++] = *band[s].q;
+        } else {
+            stay[e.pre.count] = band[s].near;
+            e.pre.bq[e.pre.count++] = row.bq[s];
+        }
+    }
+    for (int j = 0; j < kPipePeakGrid; j++)
+        at.push_back(10 * pow(row.rate / 20.0, double(j) / (kPipePeakGrid - 1)));
+    double first = 1, gain = double(row.preamp_q) / kUnityGain;
+    for (double x : at)
+        first = std::max(first, sqrt(curve_mag2(stay, int(e.pre.count), 2 * pi * x / row.rate)));
+    double pre = first > 1 ? 1 / (first * kPipeRoom) : 1;
+    if (gain / pre > kPipeGainMax)
+        return nullptr;
+    e.pre.preamp_q = db_to_q(20 * log10(pre));
+    e.post.preamp_q = db_to_q(20 * log10(gain / pre));
+    return new EqPipe(e);
 }
 
 void eq_add_splits(EqSet& s, uint32_t splits)
@@ -939,7 +1006,17 @@ void eq_add_splits(EqSet& s, uint32_t splits)
     s.splits |= splits;
 }
 
-EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t splits)
+EqSet::~EqSet()
+{
+    for (EqRateRow& r : rows) {
+        delete r.split;
+        delete r.pipe;
+    }
+    for (EqRateRow& r : correction)
+        delete r.pipe;
+}
+
+EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t link, uint32_t splits)
 {
     static std::atomic<uint32_t> made{0};
     EqSet* s = new EqSet();
@@ -954,6 +1031,19 @@ EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t sp
     s->has_correction = correction != nullptr;
     build_rows(correction, s->correction, s->correction_loud_n);
     eq_add_splits(*s, splits);
+    for (const EqProfile* c : {p, correction}) {
+        if (!link || !c)
+            continue;
+        EqProfile matched = *c;
+        for (EqBand& b : matched.bands)
+            if (b.type == BandType::Peak)
+                b.type = BandType::MatchedPeak;
+        EqRateRow far;
+        build_row(&matched, link, far, nullptr);
+        for (EqRateRow& r : c == p ? s->rows : s->correction)
+            if (r.rate > link && r.count)
+                r.pipe = pipe_row(*c, r, far);
+    }
     return s;
 }
 
@@ -1023,7 +1113,20 @@ int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load)
     double room = top - eq_fixed(pipe, codec, rate, dsd) - load;
     if (room <= 0)
         return 0;
-    return std::min(kEqSetBands + kBassBands, int(room / (c.band * rate / 1000)));
+    return std::min((kEqSetBands + kBassBands) * kEqParts, int(kEqParts * room / (c.band * rate / 1000)));
+}
+
+__attribute__((section(".text.fa_eqs"))) const EqPipe* eq_pipe(const EqRateRow& row, uint32_t link)
+{
+    return row.pipe && row.pipe->post.rate == link ? row.pipe : nullptr;
+}
+
+__attribute__((section(".text.fa_eqs"))) int eq_parts(const EqRateRow& row, uint32_t link)
+{
+    const EqPipe* e = eq_pipe(row, link);
+    if (!e)
+        return int(row.count) * kEqParts;
+    return int(e->pre.count * kEqParts + (e->post.count * kEqParts * link + row.rate - 1) / row.rate);
 }
 
 constexpr double kNeedCostly = 7, kNeedPipeRoom = 0.9;
@@ -1033,9 +1136,10 @@ int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool co
 {
     const fd::board::EqCost& c = fd::board::kEqCost;
     double v = eq_fixed(pipe, codec, rate, dsd);
+    int parts = more * kEqParts;
     if (eq)
-        more = std::max(more, std::min(kEqSetBands + more, eq_budget(pipe, codec, rate, dsd, 0)));
-    v += more * c.band * rate / 1000;
+        parts = std::max(parts, std::min(kEqSetBands * kEqParts + parts, eq_budget(pipe, codec, rate, dsd, 0)));
+    v += (pipe ? double(parts) / kEqParts : parts / kEqParts) * c.band * rate / 1000;
     if (costly)
         v += kNeedCostly * c.pcm * std::min(rate, kNeedCostlyRate) / 1000;
     if (pipe && codec != PipeCodec::Sbc && codec != PipeCodec::Ldac)

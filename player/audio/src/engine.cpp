@@ -1268,7 +1268,7 @@ void Engine::uncap_eq()
     for (auto& o : eq_budget_)
         for (auto& r : o)
             for (auto& c : r)
-                c = int8_t(kEqSetBands);
+                c = int8_t(kEqSetBands * kEqParts);
 }
 
 void Engine::gate_dac_eq(bool on)

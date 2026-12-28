@@ -11,6 +11,8 @@ SECTIONS
         */fa/namedsink.o(.text .text.* .rodata .rodata.*)
         */fa/resample.o(.text .text.* .rodata .rodata.*)
         */fa/ratestage.o(.text .text.* .rodata .rodata.*)
+        */fa/pipesink.o(.text._ZNK2fa8PipeSink4linkEv* .text._ZNK2fa8PipeSink6fadingEv* .text._ZN2fa8PipeSink6set_eqE*
+                        .text._ZN2fa8PipeSink8prime_eqE* .text._ZN2fa8PipeSink6run_eqE*)
         */fa/eq.o(.text._ZN2fa6eq_run* .text._ZN2fa8gain_run* .text._ZN2fa9gain_ramp* .text._ZN2fa6eq_row* .text._ZN2fa8eq_reset*
                   .text._ZN2faL10direct_run* .text._ZN2faL9delta_run* .text.fa_eqs .rodata .rodata.*)
         */fa/eq.o(.text._ZN2fa9eq_listed* .text._ZN2fa9eq_design* .text._ZN2faL9build_row*

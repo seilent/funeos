@@ -50,6 +50,7 @@ size_t PipeSink::reserve()
         q27_ = new int32_t[kMaxBlock * 2];
         res_ = new int32_t[kOutCap * 2];
         bytes_ = new uint8_t[kOutCap * 8];
+        eq_ = new Eq();
     }
     rs_.alloc();
     const char* what = nullptr;
@@ -79,6 +80,7 @@ int PipeSink::lock_parts(const char*& what, size_t& size, size_t& bytes)
         {"pipe q27", q27_, kMaxBlock * 2 * sizeof(int32_t)},
         {"pipe out", res_, kOutCap * 2 * sizeof(int32_t)},
         {"pipe bytes", bytes_, kOutCap * 8},
+        {"pipe eq", eq_, sizeof *eq_},
         {"pipe resampler", rs_.coef(), rs_.coef_bytes()},
         {"pipe resampler", rs_.buf(), rs_.buf_bytes()},
     };
@@ -103,6 +105,7 @@ PipeSink::~PipeSink()
     delete[] q27_;
     delete[] res_;
     delete[] bytes_;
+    delete eq_;
 }
 
 void PipeSink::attach(const PipeTarget& t)
@@ -163,6 +166,7 @@ void PipeSink::apply()
         holding_ = false;
         unsent_ = 0;
         bound_ = false;
+        reset_eq();
     }
     if (open_ && cur_.pcm >= 0 && cur_.rate != was)
         rs_.setup(in_.rate, cur_.rate);
@@ -208,6 +212,83 @@ bool PipeSink::start(const PcmFormat& in, SinkInfo& info)
     bound_ = false;
     command("Resume");
     return true;
+}
+
+uint32_t PipeSink::link() const { return cur_.rate; }
+
+bool PipeSink::fading() const { return open_ && eq_->left; }
+
+void PipeSink::reset_eq()
+{
+    if (!eq_)
+        return;
+    eq_reset(eq_->st);
+    eq_->left = 0;
+    eq_->ran = false;
+}
+
+void PipeSink::set_eq(const EqRateRow* row, bool fade)
+{
+    Eq& e = *eq_;
+    bool same = (row ? row->count : 0) == e.row.count;
+    if (same && row)
+        same = row->rate == e.row.rate && row->preamp_q == e.row.preamp_q;
+    for (uint32_t b = 0; same && b < e.row.count; b++) {
+        const BiquadQ &x = row->bq[b], &y = e.row.bq[b];
+        same = x.slot == y.slot && x.shift == y.shift && x.delta == y.delta;
+        for (int k = 0; same && k < 5; k++)
+            same = x.k[k] == y.k[k];
+    }
+    if (same)
+        return;
+    uint32_t kept = 0;
+    for (uint32_t b = 0; b < e.row.count; b++)
+        kept |= 1u << e.row.bq[b].slot;
+    e.left = 0;
+    if (fade && e.ran && (kept || row)) {
+        e.past = e.row;
+        e.past_st = e.st;
+        if (e.past.rate != cur_.rate)
+            e.past.count = 0;
+        e.left = e.len = std::min(kFadeMax, cur_.rate / 100);
+    }
+    e.row = row ? *row : EqRateRow{};
+    for (uint32_t b = 0; b < e.row.count; b++)
+        if (!(kept >> e.row.bq[b].slot & 1))
+            memset(e.st.s[e.row.bq[b].slot], 0, sizeof e.st.s[0]);
+}
+
+void PipeSink::prime_eq(const void* data, uint32_t frames)
+{
+    const int32_t* s = static_cast<const int32_t*>(data);
+    for (uint32_t n; frames; frames -= n, s += size_t(n) * 2) {
+        n = std::min(frames, kStep);
+        for (uint32_t i = 0; i < n * 2; i++)
+            q27_[i] = s[i] * 16;
+        run_eq(rs_.run(q27_, n, res_, kOutCap));
+    }
+}
+
+void PipeSink::run_eq(uint32_t frames)
+{
+    Eq& e = *eq_;
+    uint32_t n = std::min(frames, e.left);
+    if (n)
+        memcpy(e.buf, res_, size_t(n) * 2 * sizeof(int32_t));
+    if (n && e.past.count)
+        eq_run(e.past, e.past_st, nullptr, e.buf, n, 2, e.past.preamp_q);
+    if (e.row.count && e.row.rate == cur_.rate)
+        eq_run(e.row, e.st, nullptr, res_, frames, 2, e.row.preamp_q);
+    if (n) {
+        uint32_t step = (1u << 30) / e.len, k = (e.len - e.left) * step;
+        for (uint32_t i = 0; i < n * 2; i++) {
+            int64_t q = k >> 15, w = (q * q >> 15) * (3 * 32768 - 2 * q) >> 15;
+            res_[i] = e.buf[i] + int32_t((int64_t(res_[i]) - e.buf[i]) * w >> 15);
+            k += i & 1 ? step : 0;
+        }
+        e.left -= n;
+    }
+    e.ran = true;
 }
 
 Tpdf* PipeSink::dither(int32_t gain, uint32_t frames)
@@ -273,8 +354,10 @@ bool PipeSink::retune(const PcmFormat& in, SinkInfo& info)
     if (bound_)
         return false;
     uint32_t m = rs_.flush(res_, kOutCap);
+    run_eq(m);
     if (m)
         push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_, dither(gain_now_, m)));
+    reset_eq();
     if (!rs_.setup(in.rate, cur_.rate))
         return false;
     bound_ = true;
@@ -322,6 +405,7 @@ int PipeSink::write(const void* data, uint32_t frames)
             uint32_t used = 0;
             uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kOutCap, &used);
             at += used;
+            run_eq(m);
             if (m && !push(bytes_, convert(res_, m, cur_.format, gain, bytes_, dither(gain, m)))) {
                 uint64_t out = left_ / frame_bytes(cur_.format);
                 unsent_ = uint32_t(out * in_.rate / cur_.rate) + (frames - done - at);
@@ -381,6 +465,7 @@ bool PipeSink::flush()
     command("Drop");
     command("Resume");
     rs_.reset();
+    reset_eq();
     unsent_ = 0;
     bound_ = false;
     return true;
@@ -390,6 +475,7 @@ void PipeSink::drain()
 {
     if (open_ && cur_.pcm >= 0 && !lost_.load()) {
         uint32_t m = rs_.flush(res_, kOutCap);
+        run_eq(m);
         if (m)
             push(bytes_, convert(res_, m, cur_.format, gain_now_, bytes_, dither(gain_now_, m)));
     }
@@ -412,6 +498,7 @@ void PipeSink::close()
     gone_ = false;
     unsent_ = 0;
     rs_.reset();
+    reset_eq();
     use(false);
 }
 

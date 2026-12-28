@@ -121,6 +121,7 @@ bool quantize_biquad(const BiquadCoef& c, BiquadQ& out, double w0, double direct
 BiquadCoef dequantize_biquad(const BiquadQ& q);
 
 struct EqSplit;
+struct EqPipe;
 
 struct EqRateRow {
     uint32_t rate;
@@ -128,6 +129,11 @@ struct EqRateRow {
     int32_t preamp_q;
     BiquadQ bq[kEqSetBands];
     EqSplit* split = nullptr;
+    EqPipe* pipe = nullptr;
+};
+
+struct EqPipe {
+    EqRateRow pre, post;
 };
 
 constexpr int kSplitK = 7;
@@ -161,14 +167,19 @@ struct EqSet {
 
 constexpr uint32_t kEqSplitAll = 3;
 
-EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr, uint32_t splits = kEqSplitAll);
+EqSet* build_eq_set(const EqProfile* profile, const EqProfile* correction = nullptr, uint32_t link = 0,
+                    uint32_t splits = kEqSplitAll);
 void eq_add_splits(EqSet& set, uint32_t splits);
 EqSet* build_bass_set(int mode);
 const EqRateRow* eq_row(const EqSet* set, uint32_t rate, bool correction = false);
 bool eq_listed(uint32_t rate);
 void eq_design(const EqSet& set, uint32_t rate, bool correction, EqRateRow& out);
 double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd);
+constexpr int kEqParts = 5;
+static_assert((kEqSetBands + kBassBands) * kEqParts <= INT8_MAX);
 int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load);
+const EqPipe* eq_pipe(const EqRateRow& row, uint32_t link);
+int eq_parts(const EqRateRow& row, uint32_t link);
 int eq_need(bool pipe, PipeCodec codec, uint32_t rate, int dsd, bool eq, bool costly, int more = 0);
 int32_t db_to_q(double db);
 

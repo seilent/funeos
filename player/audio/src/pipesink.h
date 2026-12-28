@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <mutex>
 #include "dither.h"
+#include "eq.h"
 #include "resample.h"
 #include "sink.h"
 
@@ -39,6 +40,10 @@ public:
     int lock(bool required, const char*& what, size_t& size) override;
     bool attached() const { return attached_.load(); }
     uint64_t sent() const { return sent_; }
+    uint32_t link() const;
+    void set_eq(const EqRateRow* row, bool fade);
+    void prime_eq(const void* data, uint32_t frames);
+    bool fading() const;
 
     bool open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req = SinkRequest{}) override;
     bool prepare() override { return true; }
@@ -64,6 +69,8 @@ private:
     void command(const char* c);
     bool push(const uint8_t* p, size_t n);
     Tpdf* dither(int32_t gain, uint32_t frames);
+    void run_eq(uint32_t frames);
+    void reset_eq();
     int lock_parts(const char*& what, size_t& size, size_t& bytes);
 
     std::mutex mu_;
@@ -76,6 +83,15 @@ private:
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;
+    static constexpr uint32_t kFadeMax = 960;
+    struct Eq {
+        EqRateRow row{}, past{};
+        EqState st, past_st;
+        int32_t buf[kFadeMax * 2];
+        uint32_t left, len;
+        bool ran;
+    };
+    Eq* eq_ = nullptr;
     PcmFormat in_{};
     std::atomic<int32_t> gain_{0};
     int32_t gain_now_ = 0;

@@ -411,6 +411,7 @@ public:
     bool eq_pending(int out);
     bool eq_ready_for(int out, const std::string& owner);
     void set_eq_owner(int out, const std::string& owner);
+    void set_eq_link(uint32_t rate);
     void set_eq_unlisted(int out, bool on);
     const std::string& eq_owner(int out) const { return eq_owner_[out]; }
     void set_eq_hook(std::function<void()> f) { eq_hook_ = std::move(f); }
@@ -886,6 +887,7 @@ private:
     bool eq_want_[fa::kEqOuts] = {}, eq_on_[fa::kEqOuts] = {};
     bool eq_quit_ = false, eq_building_ = false;
     int eq_last_ = 1;
+    uint32_t eq_link_ = 0;
     EqProfileI eq_next_[fa::kEqOuts], eq_corr_[fa::kEqOuts];
     bool eq_corr_on_[fa::kEqOuts] = {}, eq_peaks_[fa::kEqOuts] = {};
     fa::EqSet* eq_ready_[fa::kEqOuts] = {};

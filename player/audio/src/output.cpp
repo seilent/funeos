@@ -746,6 +746,9 @@ void Engine::output_loop()
     EqSet* eqs[kEqOuts] = {};
     EqSet* eq = nullptr;
     const EqRateRow* row = nullptr;
+    const EqRateRow* tail = nullptr;
+    uint32_t row_link = 0;
+    uint64_t tail_from = 0;
     int8_t rec_eqb[kEqOuts];
     memset(rec_eqb, -1, sizeof rec_eqb);
     uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
@@ -780,6 +783,7 @@ void Engine::output_loop()
     auto eq_restart = [&]() {
         past_end();
         eq_moved = false;
+        tail_from = 0;
         eq_reset(eqst);
         eq_reset(bsst);
         if (eqsp)
@@ -942,7 +946,7 @@ void Engine::output_loop()
             i++;
         bool pipe = out == int(EqOut::Pipe);
         int budget = i < kEqRates ? eq_budget_[pipe ? 1 + row_codec : 0][i][cls]
-                     : eq_uncapped_ ? kEqSetBands
+                     : eq_uncapped_ ? kEqSetBands * kEqParts
                                     : eq_budget(pipe, PipeCodec(row_codec), in_rate, cls, 0);
         if constexpr (fd::board::kHybrid)
             if (mx_.on && !pipe)
@@ -950,12 +954,12 @@ void Engine::output_loop()
         if (eqb >= 0)
             budget = std::min(budget, eqb);
         if (bs_cur)
-            budget = std::max(0, budget - kBassBands);
-        if (int(r->count) <= budget)
+            budget = std::max(0, budget - kBassBands * kEqParts);
+        if (eq_parts(*r, row_link) <= budget)
             return r;
         r = find_row(set, rate, true);
         int level = 1;
-        if (!r || int(r->count) > budget) {
+        if (!r || eq_parts(*r, row_link) > budget) {
             r = nullptr;
             level = 2;
         }
@@ -1000,7 +1004,17 @@ void Engine::output_loop()
         eq = eqs[out];
         bs_row = open && !dop ? bass_row(bs_cur, orate) : nullptr;
         uint32_t cap = 0;
+        row_link = open && pipe_ && out == int(EqOut::Pipe) ? pipe_->link() : 0;
         row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), rec_eqb[out], cap) : nullptr;
+        const EqPipe* far = row ? eq_pipe(*row, row_link) : nullptr;
+        if (open && tail != (far ? &far->post : nullptr)) {
+            tail = far ? &far->post : nullptr;
+            tail_from = written || replay ? written + 1 + orate / 100 : 0;
+        }
+        if (row_link)
+            pipe_->set_eq(tail, past_on);
+        if (far)
+            row = &far->pre;
         if (open)
             store_trim(fmt);
         if (open)
@@ -1427,8 +1441,9 @@ void Engine::output_loop()
 
     auto filt_due = [&]() { return fd::board::kFilterStage && filt_want_.load() != filt_cur; };
 
+    auto eq_fading = [&]() { return open && (past_done || (pipe_ && pipe_->fading())); };
     auto cmd_ready = [&]() {
-        bool eq_due = !retire_pending && !(past_done && open) && (eq_next_[0].load() || eq_next_[1].load());
+        bool eq_due = !retire_pending && !eq_fading() && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
         return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 || filt_due() ||
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
@@ -2526,6 +2541,12 @@ void Engine::output_loop()
     auto rewrite = [&](uint32_t n) {
         uint32_t fbytes = info.channels * out_bytes(info.format);
         uint32_t at = (hist_head + kHistFrames - n) % kHistFrames;
+        if (tail && n < hist_count && tail_from <= written) {
+            uint32_t m = uint32_t(std::min<uint64_t>(std::min(hist_count - n, orate / 32), written - tail_from));
+            uint32_t from = (hist_head + kHistFrames - n - m) % kHistFrames, k = std::min(m, kHistFrames - from);
+            pipe_->prime_eq(hist_ + size_t(from) * fbytes, k);
+            pipe_->prime_eq(hist_, m - k);
+        }
         while (n) {
             uint32_t m = std::min(std::min(n, block), kHistFrames - at);
             uint32_t took = send(hist_ + size_t(at) * fbytes, m);
@@ -2561,6 +2582,8 @@ void Engine::output_loop()
             memcpy(live_in_, work_, size_t(keep) * ch * sizeof(int32_t));
         cut_history(n);
         eq_restart();
+        if (tail)
+            tail_from = written;
         line_cut = true;
         pre_cur = -1;
         xf_restart();
@@ -3638,7 +3661,7 @@ void Engine::output_loop()
         ra_t = ra_over = ra_late = 0;
         begin_stat();
         select_row();
-        bool redo = std::exchange(eq_moved, false);
+        bool redo = std::exchange(eq_moved, false) || tail_from > written;
         uint32_t n = replay;
         replay = 0;
         if (quiet) {
@@ -3647,6 +3670,8 @@ void Engine::output_loop()
                 fill = 0;
         } else {
             arm_fade();
+            if (redo && !n)
+                past_end();
             if (dop)
                 dop_idle(block);
             bool mixed = false;
@@ -3856,7 +3881,10 @@ void Engine::output_loop()
                                 arm_fade();
                             if (dop)
                                 dop_idle(block);
-                            rewrite(uint32_t(pos - hw));
+                            if (tail_from > written)
+                                rerender(uint32_t(pos - hw));
+                            else
+                                rewrite(uint32_t(pos - hw));
                         }
                     } else if (pos > hw) {
                         fade_out();
@@ -3874,6 +3902,7 @@ void Engine::output_loop()
                             lp_rebase();
                         hist_head = hist_count = 0;
                         line_cut = true;
+                        tail_from = 0;
                         if (!i)
                             at_start = true;
                         if (lost) {
@@ -3912,7 +3941,7 @@ void Engine::output_loop()
             }
             if (!past_on)
                 past_end();
-            if (retire_pending || (past_done && open))
+            if (retire_pending || eq_fading())
                 break;
             EqSet* n = eq_next_[i].exchange(nullptr);
             if (!n)
@@ -3934,8 +3963,9 @@ void Engine::output_loop()
                 retire_pending = gone;
             eqs[i] = n;
             eq_out_[i] = n;
+            const EqRateRow* was = tail;
             select_row();
-            if (past_on && open && !past_row && !row)
+            if (past_on && open && !past_row && !row && !was && !tail)
                 past_end();
             if (open && lng && i == int(EqOut::Dac))
                 dsp_moved = true;
@@ -5636,7 +5666,8 @@ void Engine::output_loop()
             if (!dec_out_.empty() || unserved())
                 continue;
         }
-        bool eqb_moved = pipe_codec_.load(std::memory_order_relaxed) != row_codec;
+        uint32_t link = pipe_ && !sink_->eq_dac() ? pipe_->link() : 0;
+        bool eqb_moved = pipe_codec_.load(std::memory_order_relaxed) != row_codec || (link && link != row_link);
         for (int o = 0; o < kEqOuts; o++)
             eqb_moved |= rec_eqb[o] != r->eqb[o];
         if constexpr (fd::board::kHybrid)

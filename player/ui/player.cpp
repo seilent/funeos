@@ -470,6 +470,20 @@ void Player::set_eq_owner(int out, const std::string& owner)
     eq_owner_[out] = owner;
 }
 
+void Player::set_eq_link(uint32_t rate)
+{
+    constexpr int o = int(fa::EqOut::Pipe);
+    std::lock_guard<std::mutex> l(eq_mu_);
+    if (rate == eq_link_)
+        return;
+    eq_link_ = rate;
+    if (!eq_on_[o] && !eq_corr_on_[o])
+        return;
+    eq_want_[o] = true;
+    eq_busy_ = true;
+    eq_cv_.notify_all();
+}
+
 void Player::set_eq_unlisted(int out, bool on)
 {
     if (out < 0 || out >= fa::kEqOuts)
@@ -542,6 +556,7 @@ void Player::eq_run()
         eq_building_ = true;
         bool on = eq_on_[o], con = eq_corr_on_[o], peaks = eq_peaks_[o];
         EqProfileI p = eq_next_[o], c = eq_corr_[o];
+        uint32_t link = o == int(fa::EqOut::Pipe) ? eq_link_ : 0;
         l.unlock();
         bool row = clock_ms(CLOCK_MONOTONIC) - ends[o] < kEqRowMs && !eng_->dac_eq_gated();
         if (nice != (row ? kBuildNice : 0)) {
@@ -554,8 +569,8 @@ void Player::eq_run()
         fa::EqStages s = fa::combine_eq(con ? &corr : nullptr, on ? &user : nullptr, both, &eq_cache_[o]);
         if (con && on)
             fa::combine_eq(&corr, nullptr, alone);
-        fa::EqSet* set =
-            fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr, eng_->eq_splits());
+        fa::EqSet* set = fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr, link,
+                                          eng_->eq_splits());
         l.lock();
         eq_building_ = false;
         ends[o] = clock_ms(CLOCK_MONOTONIC);

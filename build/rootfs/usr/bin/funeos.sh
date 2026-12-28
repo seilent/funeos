@@ -903,7 +903,8 @@ dlm_watch() {
 }
 
 cmd_dlm() {
-    local o=$1 p rc=0 q= l= a= b= c= f=$r/usr/share/funeos/fonts/selawk.ttf w1=${2:-} w2=${3:-} w3=${4:-}
+    local o=$1 p rc=0 q= l= a= b= c= f=$r/usr/share/funeos/fonts/selawk.ttf w1=${2:-} w2=${3:-} w3=${4:-} w4=${6:-}
+    local w5=${7:-}
     [ $fam = mt8590 ] || { echo "funeos.sh: dlm runs on the a30 series" >&2; exit 2; }
     dlm=1
     cnm=${5:-}
@@ -911,7 +912,7 @@ cmd_dlm() {
 $(fix_words)
 EOF
     "$r/usr/bin/funeos-fbmsg" --chord 2000 "keep holding" "$f" "$w1" ${w2:+"$w2"} "$a" ${b:+"$b"} ${c:+"$c"} \
-        ${w3:+"$w3"} &
+        ${w3:+"$w3"} ${w4:+"$w4"} ${w5:+"$w5"} &
     p=$!
     if put "$dlmp" "$p"; then
         wait "$p" || rc=$?
@@ -937,7 +938,8 @@ EOF
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$f" "$w1" ${w2:+"$w2"} "$a" ${b:+"$b"} ${c:+"$c"} ${w3:+"$w3"}
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$f" "$w1" ${w2:+"$w2"} "$a" ${b:+"$b"} ${c:+"$c"} ${w3:+"$w3"} \
+        ${w4:+"$w4"} ${w5:+"$w5"}
     exit 0
 }
 
@@ -2372,8 +2374,8 @@ rec_menu() {
 }
 
 rec_package() {
-    dlogs=0
-    dead_logs && dlogs=1
+    dlogs=
+    dead_logs held && dlogs=1
     rm -f "$gls" "$glb"
     put "$crashes" 0 && put "$memx" 0 || say "$1, counts not reset"
     if rec_ok; then
@@ -2422,8 +2424,8 @@ crashnet() {
             slot player || rm -f "$gls" "$glb"
             return 1
         fi
-        dlogs=0
-        dead_logs && dlogs=1
+        dlogs=
+        dead_logs held && dlogs=1
         rm -f "$gls" "$glb"
         rec_menu $e crashnet:recovery "$w, crash net"
         crash_dead "$q" "$l"
@@ -2493,7 +2495,7 @@ crashnet() {
 }
 
 crash_dead() {
-    local lm= a= b= c= lty lnode lrec
+    local lm= lm2= lm3= web= a= b= c= lty lnode lrec
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
@@ -2502,10 +2504,22 @@ crash_dead() {
     case $fam in
         x1600 | mt8590 | a105 | dx160 | ap80 | m500 | r4)
             [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
+            [ ! -f "$r/usr/libexec/funeos-web/funeos-web" ] || web="logs in WEB UI after the next start"
             if [ "${dlogs:-}" = 1 ]; then
-                lm="logs in funeos-logs on the card"
-            elif [ -n "${dcard:-}" ] && [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; then
-                lm="logs in WEB UI after the next start"
+                lm="logs copied" lm2="in funeos-logs on the card"
+            else
+                lm="logs not copied" lm3=$web
+                case ${cdead:-} in
+                    errors | pending) lm2="card has errors, logs kept" ;;
+                    unchecked | running) lm2="card not checked, logs kept" ;;
+                    changed) lm2="card changed, try again" ;;
+                    none) lm2="no card" ;;
+                    protected) lm2="card read only: write protected" ;;
+                    *)
+                        lm= lm3=
+                        [ -z "${dcard:-}" ] || lm=$web
+                        ;;
+                esac
             fi
             ;;
     esac
@@ -2516,17 +2530,17 @@ EOF
     dead_mark deadend crash
     card_close 30 deadend:crash
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        dlm_watch "${3:-start failed}" "${2:-}" "$lm" "$cnm"
+        dlm_watch "${3:-start failed}" "${2:-}" "$lm" "$cnm" "$lm2" "$lm3"
     else
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-start failed}" \
-            ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"}
+            ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"} ${lm2:+"$lm2"} ${lm3:+"$lm3"}
     fi
     quit "${1:-crash net}" off
 }
 
 dead_logs() {
     local x m y c=$asd o w= ty= mk=$r/usr/libexec/funeos-logmask.sed own=
-    if [ $fam = mt8590 ] && ! lun_set && ! sd_rw "$c" && mt_card dead; then
+    if [ "$1" != held ] && [ $fam != x1600 ] && ! lun_set && ! sd_rw "$c" && mt_card dead; then
         c=$cmnt
         [ "$c" = "$asd" ] || own=1
     fi
@@ -2861,7 +2875,9 @@ card_layout() {
 }
 
 card() {
-    local dev m x c rc i lty lnode lrec
+    local dev m x c rc i ro= lty lnode lrec
+    local cans=sound ccls crep cwhy ckey cscale
+    cdead=
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
     [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
@@ -2870,14 +2886,18 @@ card() {
     [ -z "$x" ] || return 0
     sd_strays
     while read -r x m x; do
-        [ "$m" = "$sd" ] && return 0
+        [ "$m" = "$sd" ] || continue
+        [ "$1" = force ] && ! sd_rw && [ $hung = 0 ] && runmount || return 0
     done < "$r/proc/mounts"
-    c=$(card_disk) || return 0
-    [ -e "$r/dev/$c" ] || return 0
+    if ! c=$(card_disk) || [ ! -e "$r/dev/$c" ]; then
+        cdead=none
+        return 0
+    fi
     [ $hung = 0 ] || return 0
     card_layout "$c" 3 || return 0
     if [ "$lnode" = - ]; then
         say "card $c has no fat or exfat volume"
+        cdead=none
         return 0
     fi
     dev=$r/dev/$lnode
@@ -2905,8 +2925,15 @@ card() {
             sleep 0.2
             i=$((i + 1))
         done
+        if [ -n "$lty" ] && [ "$x" != 1 ]; then
+            card_sound "$dev" "$d" card_try card_wait "" || ro=1
+            cdead=$cans
+            [ $hung = 0 ] || return 0
+        elif [ "$x" = 1 ]; then
+            cdead=protected
+        fi
     fi
-    card_mount "$dev" "$lty" "$1"
+    card_mount "$dev" "$lty" ${ro:+ro}
     return 0
 }
 
@@ -2929,9 +2956,6 @@ card_mount() {
         return 1
     fi
     if [ "${3:-}" = ro ]; then
-        o=$o,ro
-    elif [ "${3:-}" = force ] && pending; then
-        say "card $1 has a repair pending, mounted read only"
         o=$o,ro
     fi
     [ $hung = 0 ] && bounded "$r/bin/mount" -t "$2" -o "$o" "$1" "$sd" && return 0
@@ -4405,7 +4429,7 @@ mt_rec() {
 mt_card() {
     local m=$1 sd=$asd disk dev f p i=0 x rc ro= seen= lty lnode lrec
     local cans ccls crep cwhy ckey cscale
-    cmnt=
+    cmnt= cdead=
     if [ "$m" = menu ]; then
         lun_clear
         if lun_set; then
@@ -4451,6 +4475,7 @@ mt_card() {
         say "stale ${f##*/} of ${p:-no pid} removed"
     done
     if ! disk=$(card_disk) || [ ! -e "$r$blk/$disk" ]; then
+        cdead=none
         mt_rec none no card
         return 1
     fi
@@ -4467,6 +4492,7 @@ mt_card() {
         mt_rec none card not read
         return 1
     elif [ "$lnode" = - ] || [ ! -e "$r$blk/$lnode" ]; then
+        cdead=none
         mt_rec none no card
         return 1
     fi
@@ -4489,6 +4515,7 @@ mt_card() {
     if [ -n "$lty" ] && [ "$x" != 1 ]; then
         [ "$m" != menu ] || seen=$t/funeos-rescue.checked
         card_sound "$dev" "$d" card_try card_wait "$seen"
+        cdead=$cans
         case $cans in
             running)
                 mt_rec none card check still running
@@ -4502,8 +4529,12 @@ mt_card() {
             pending) ro="repair pending" ;;
             unchecked) ro="check needed" ;;
         esac
+    elif [ "$x" = 1 ] && [ "$m" != menu ]; then
+        ro="write protected"
+        cdead=protected
     fi
     if [ "$m" != menu ]; then
+        [ "$lty" != exfat ] || [ -e "$r/etc/funeos/exfat.rw" ] || ro=${ro:-"card is exfat, read only"}
         if [ -n "$ro" ]; then
             mt_rec ro "$ro"
             return 1
@@ -5299,7 +5330,7 @@ launch() {
         if [ $fam != m500 ] || [ ! -e "$t/funeos.poweroff" ]; then
             gl_stuck && gl_restart
             if { [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/gpuhung" ]; then
-                [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
+                [ -n "${dlogs:-}" ] || { dead_logs held && dlogs=1; }
                 [ $fam != m500 ] || gl_count "the gpu hung"
                 gl_restart "the gpu hung, $t/gpuhung set"
             fi

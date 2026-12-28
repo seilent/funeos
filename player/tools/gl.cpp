@@ -50,7 +50,6 @@ constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
 constexpr bool kBack = fd::board::kGlReadOut;
-constexpr bool kLean = fd::board::kGlFragHigh;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
 static_assert(kUp == (kWin || kBack) && !(kWin && kBack),
               "an upload span board shows its frames in a window or reads them back into the scanout buffers");
@@ -531,13 +530,13 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
-    Prog texin, expoin, tonein, coverin, expol, tonel;
+    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
     std::vector<Strip> strips;
     uint32_t after_err = 0;
-    bool strip_on = true, snap_on = true, lean_on = kLean, own_log = false, no_clear = false, slot_read = false;
+    bool strip_on = true, snap_on = true, lean_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     int issue_slow = 0;
     uint64_t msgs = 0;
@@ -882,7 +881,12 @@ const Prog* straight_of(const Gpu& g, const GlDraw& d, const Prog& p)
         return &g.coverin;
     if (d.filter != GlFilter::Linear || g.bufs.at(d.src[0]).w <= kHalfTexels)
         return nullptr;
-    return &p == &g.tex ? &g.texin : &p == &g.expo ? &g.expoin : &p == &g.tone ? &g.tonein : nullptr;
+    return &p == &g.tex     ? &g.texin
+           : &p == &g.expo  ? &g.expoin
+           : &p == &g.tone  ? &g.tonein
+           : &p == &g.expol ? &g.expolin
+           : &p == &g.tonel ? &g.tonelin
+                            : nullptr;
 }
 
 const Prog& prog_of(Gpu& g, const GlDraw& d)
@@ -1697,11 +1701,11 @@ void up(Gpu& g)
         g.expoin = make_prog(g, unclamped(kFsExpo).c_str(), kVs, true);
         g.tonein = make_prog(g, unclamped(kFsTone).c_str(), kVs, true);
         g.coverin = make_prog(g, unclamped(kFsCover).c_str(), kVs, true);
+        g.expolin = make_prog(g, unclamped(kFsExpoLean).c_str(), kVs, true);
+        g.tonelin = make_prog(g, unclamped(kFsToneLean).c_str(), kVs, true);
     }
-    if constexpr (kLean) {
-        g.expol = make_prog(g, kFsExpoLean);
-        g.tonel = make_prog(g, kFsToneLean);
-    }
+    g.expol = make_prog(g, kFsExpoLean);
+    g.tonel = make_prog(g, kFsToneLean);
     g.ground = make_prog(g, kFsGround);
     g.reground = make_prog(g, kFsReground);
     g.unground = make_prog(g, kFsUnground);
@@ -1731,7 +1735,7 @@ void up(Gpu& g)
     g.snap_on = !(getenv("FUNEOS_GL_SNAP") && !strcmp(getenv("FUNEOS_GL_SNAP"), "0"));
     if (!g.snap_on)
         say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
-    if (kLean && getenv("FUNEOS_GL_LEAN") && !strcmp(getenv("FUNEOS_GL_LEAN"), "0")) {
+    if (getenv("FUNEOS_GL_LEAN") && !strcmp(getenv("FUNEOS_GL_LEAN"), "0")) {
         g.lean_on = false;
         say("FUNEOS_GL_LEAN=0 set, exposures and tones draw through the rounding programs");
     }
@@ -1781,11 +1785,13 @@ void up(Gpu& g)
         if (g.texin.opq < 0 || g.expoin.ex < 0 || g.tonein.ex < 0 || g.tonein.lum < 0 || g.coverin.col < 0 ||
             g.coverin.sel < 0)
             init_fail(gp::kErrGl, "program locations");
-    }
-    if constexpr (kLean)
-        for (const Prog* p : {&g.expol, &g.tonel})
-            if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || p->c0 < 0 || (p == &g.tonel && p->lim < 0))
+        for (const Prog* p : {&g.expolin, &g.tonelin})
+            if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || (p == &g.tonelin && p->lim < 0))
                 init_fail(gp::kErrGl, "program locations");
+    }
+    for (const Prog* p : {&g.expol, &g.tonel})
+        if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || p->c0 < 0 || (p == &g.tonel && p->lim < 0))
+            init_fail(gp::kErrGl, "program locations");
     if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
         g.reground.rec < 0 || g.unground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");

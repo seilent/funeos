@@ -22913,6 +22913,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sys->set_keep_gate(safe, [&mk] { return mk.healthy(); });
     }
 
+    EnterPages enter_pages(paths().data + "/enter.pages");
+    if (!dark && boot_prefs.quickplay && boot_prefs.ui_style == style::UiStyle::Base)
+        enter_pages.ahead();
     int64_t t0 = now_ns();
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
@@ -23116,7 +23119,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     log_info("funeos: nohead %d\n", !player.head());
     MemRes memres;
     memres.set_on(log_info_on() && FD_DEV_FLAG(dev_dir, "memres"));
-    EnterPages enter_pages(paths().data + "/enter.pages");
     FirstPages first_pages(paths().data + "/first.pages");
     unsigned first_pages_beats = 0;
     app.set_openings([&first_pages](int k) { first_pages.begin(k); },

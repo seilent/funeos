@@ -429,9 +429,21 @@ std::vector<EnterPages::Map> EnterPages::maps()
 
 void EnterPages::begin()
 {
-    if (begun_)
+    ahead();
+    if (!unlisted_)
         return;
-    begun_ = true;
+    unlisted_ = false;
+    int64_t t0 = mono_us();
+    start_ = maps();
+    start_ms_ = (double)(mono_us() - t0) / 1000.0;
+    recording_ = true;
+}
+
+void EnterPages::ahead()
+{
+    if (asked_)
+        return;
+    asked_ = true;
     int64_t t0 = mono_us();
     key_ = exe_key();
     if (key_.empty()) {
@@ -468,9 +480,7 @@ void EnterPages::begin()
     if (bad)
         fprintf(stderr, "funeos: enter pages: %s: a bad line, recorded again\n", file_.c_str());
     if (!keyed || bad) {
-        start_ = maps();
-        start_ms_ = (double)(mono_us() - t0) / 1000.0;
-        recording_ = true;
+        unlisted_ = true;
         return;
     }
     if (list.empty())

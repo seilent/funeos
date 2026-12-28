@@ -77,6 +77,7 @@ public:
     EnterPages(const EnterPages&) = delete;
     EnterPages& operator=(const EnterPages&) = delete;
     ~EnterPages();
+    void ahead();
     void begin();
     void end();
     bool recording() const { return recording_; }
@@ -105,7 +106,7 @@ private:
     std::string file_, key_;
     std::vector<Map> start_;
     double start_ms_ = 0;
-    bool begun_ = false, recording_ = false;
+    bool asked_ = false, unlisted_ = false, recording_ = false;
     std::atomic<bool> reading_{false};
     std::thread th_;
 };

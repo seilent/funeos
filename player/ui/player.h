@@ -761,7 +761,7 @@ private:
     void skip_to(uint32_t slot, int64_t ms);
     void drain();
     void end_clear();
-    void save_state();
+    void save_state(bool timed = false);
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
     void note_lost();
@@ -977,6 +977,8 @@ private:
     bool restore_open_ = false;
     Resume resume_ = Resume::Position;
     fa::PlayState stash_, legacy_;
+    uint64_t state_seq_ = 0;
+    std::string state_rest_;
     int64_t now_ = 0, last_save_ = 0, touched_ = -1, idle_pos_ = 0, idle_at_ = 0;
     uint32_t lost_done_ = 0, press_word_ = 0, word_seq_ = 0;
     const char* paused_by_ = "start";

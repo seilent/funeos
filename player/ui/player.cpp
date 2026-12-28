@@ -4604,7 +4604,7 @@ bool Player::tick(int64_t now)
             if (pid_t tid = build_tid_.load())
                 setpriority(PRIO_PROCESS, (id_t)tid, 0);
         }
-        save_state();
+        save_state(true);
         last_save_ = now_;
     } else if (touched_ >= 0 && now - touched_ >= kTouchSaveMs) {
         save_state();
@@ -5099,7 +5099,7 @@ void Player::art_hold()
         art_hold_fn_(on);
 }
 
-void Player::save_state()
+void Player::save_state(bool timed)
 {
     if (batch_)
         return;
@@ -5182,7 +5182,14 @@ void Player::save_state()
         st.number = clamped_ ? saved_num_ : num_;
     if (board::kHasFullScale)
         st.gain = fs_;
-    persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)), "", board::kDataMode);
+    fa::PlayState rest = st;
+    rest.index = rest.rate = rest.rev = rest.save = 0;
+    rest.position = 0;
+    std::string rest_text = fa::encode_state(rest);
+    bool place_only = timed && cards_ && rest_text == state_rest_ && persist_->take_failed({state_seq_}).empty();
+    if (!place_only)
+        state_seq_ = persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)), "", board::kDataMode);
+    state_rest_ = std::move(rest_text);
     if constexpr (board::kHybrid) {
         int v = saved_phone_ >= 0 ? saved_phone_ : phone_vol_, g = board::kHasFullScale ? fs_ : -1;
         if (v >= 0 && (v != phone_wrote_ || g != phone_fs_)) {

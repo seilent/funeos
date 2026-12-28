@@ -1,6 +1,6 @@
 import { cookie, packetMax } from './alac.js';
+import { reach } from './reach.js';
 
-const HEAD = 65536;
 const TRAK_MAX = 16 << 20;
 const TOP_BOXES = 1000;
 
@@ -223,15 +223,7 @@ function trim(t, tag) {
 }
 
 export async function open(read, fileSize) {
-  let held = { off: 0, b: await read(0, Math.min(HEAD, fileSize)) };
-  const has = (off, n) => off >= held.off && off + n <= held.off + held.b.length;
-  const get = async (off, n) => {
-    if (!has(off, n))
-      held = { off, b: await read(off, Math.min(Math.max(n, HEAD), fileSize - off)) };
-    if (!has(off, n))
-      bad('file ends early');
-    return held.b.subarray(off - held.off, off - held.off + n);
-  };
+  const { has, get } = reach(read, fileSize);
   const headAt = async (off, end) => header(await get(off, Math.min(16, end - off)), 0, end - off);
   let moov = null;
   for (let at = 0, n = 0; at + 8 <= fileSize && n < TOP_BOXES; n++) {

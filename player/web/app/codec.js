@@ -1,4 +1,4 @@
-import { can, warm } from './alac/alacfeed.js';
+import { can, warm } from './feed/feed.js';
 
 const CODECS = [
   ['', ''],
@@ -25,6 +25,8 @@ export function mime(codec) {
   return (CODECS[codec] || CODECS[0])[1];
 }
 
+const FED = new Map([[1, 'flac'], [2, 'alac'], [5, 'pcm'], [12, 'pcm']].map(([c, kind]) => [mime(c), kind]));
+const WEBKIT = /^Apple/.test(navigator.vendor);
 const known = new Map();
 
 function plays(m, probe) {
@@ -34,7 +36,8 @@ function plays(m, probe) {
 }
 
 export function fed(m, probe) {
-  return m === mime(2) && !plays(m, probe) && can();
+  const own = plays(m, probe) && (m === mime(2) || WEBKIT);
+  return FED.has(m) && !own && can() ? FED.get(m) : '';
 }
 
 export function blocked(codec, probe) {

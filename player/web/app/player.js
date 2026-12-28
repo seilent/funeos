@@ -7,7 +7,7 @@ import { Pages } from './lib.js';
 import { biquad } from './eq.js';
 import { Stage, bass, crossfeed, makeup, rung, tube, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
-import { Feed } from './alac/alacfeed.js';
+import { Feed } from './feed/feed.js';
 
 const SAMPLE_MS = L.C.webSampleMs;
 export const MAX = L.C.playMaxTracks;
@@ -100,6 +100,7 @@ export class Player {
     this.fadeS = 0;
     this.fading = null;
     this.far = false;
+    this.ahead = false;
     this.gone = 0;
     this.kept = null;
     this.metaRow = null;
@@ -168,7 +169,8 @@ export class Player {
       this.regain();
       this.shape();
       const level = setting(b.text, 'normalization');
-      if (level !== this.level) {
+      const p = this.pre;
+      if (level !== this.level || p && !p.dead && p.joined !== this.joins(p.row, p.rep)) {
         this.level = level;
         this.dropPre();
         this.prefetch();
@@ -252,6 +254,8 @@ export class Player {
         this.fading.a.pause();
         this.ctx.suspend().catch(() => {});
       }
+      if (this.ahead)
+        this.regain();
       this.sample(!!this.seekT);
       this.changed();
     }));
@@ -307,21 +311,67 @@ export class Player {
   }
 
   source(a, rep, at) {
-    if (!codec.fed(rep.mime, a)) {
+    if (codec.fed(rep.mime, a))
+      this.feeds.set(a, new Feed(a, this.song(a, rep, at)));
+    else
       a.src = this.url(rep, at);
-      return;
-    }
-    this.feeds.set(a, new Feed(a, '/s/' + hex(rep.stream), {
+  }
+
+  song(a, rep, at) {
+    const next = () => !!this.pre && this.pre.rep === rep;
+    return {
+      url: '/s/' + hex(rep.stream),
+      kind: codec.fed(rep.mime, a),
       from: ((rep.beginMs || 0) + (at || 0)) / 1000,
       until: (rep.endMs || 0) / 1000,
+      dur: ((rep.beginMs || 0) + (rep.durationMs || 0)) / 1000,
       led: () => {
-        if (a === this.audio)
+        if (a === this.audio && !next())
           this.led();
       },
-      lost: () => this.failed(a),
-      none: () => this.silent(a),
-      ahead: () => a !== this.audio,
-    }));
+      lost: () => {
+        if (next() && this.pre.joined) {
+          this.pre.dead = true;
+          this.feeds.get(a).cut();
+        } else {
+          this.failed(a);
+        }
+      },
+      none: () => this.silent(a, next()),
+      ahead: () => a !== this.audio || next(),
+      plain: () => this.unfed(next() ? this.spare : a, rep, at),
+      apart: () => {
+        rep.alone = true;
+        this.pre.joined = false;
+        this.source(this.spare, rep);
+      },
+    };
+  }
+
+  unfed(a, rep, at) {
+    rep.plain = true;
+    if (a === this.spare && this.pre && this.pre.joined) {
+      this.pre.joined = false;
+      this.feeds.get(this.audio).cut();
+    }
+    const runs = !a.paused;
+    this.blank(a);
+    a.src = this.url(rep, at);
+    if (at)
+      a.currentTime = ((rep.beginMs || 0) + at) / 1000;
+    if (runs)
+      a.play().catch((e) => this.refused(e));
+  }
+
+  joins(row, rep) {
+    const f = this.feeds.get(this.audio);
+    return !!f && !f.why && !rep.plain && !rep.alone && !!codec.fed(rep.mime, this.audio) && !this.fades(row, rep);
+  }
+
+  fades(row, rep) {
+    const ms = this.fadeS * 1000;
+    return ms > 0 && !!this.ctx && !rep.continues && row !== this.row() && (rep.channels || 2) === this.play.channels &&
+      Math.min(this.play.dur, rep.durationMs || 0) >= 2 * ms;
   }
 
   refuse(r) {
@@ -330,8 +380,8 @@ export class Player {
     this.unplayable.add(r.first);
   }
 
-  silent(a) {
-    if (a === this.audio) {
+  silent(a, next) {
+    if (a === this.audio && !next) {
       this.refuse(this.row());
       this.advance();
     } else if (this.pre) {
@@ -684,8 +734,14 @@ export class Player {
   dropPre() {
     if (this.pre) {
       this.app.push('WEB_PLAY_END', { playId: this.pre.rep.playId });
+      const { joined } = this.pre;
       this.pre = null;
-      this.blank(this.spare);
+      if (joined && this.feeds.has(this.audio))
+        this.feeds.get(this.audio).cut();
+      else
+        this.blank(this.spare);
+      if (this.ahead)
+        this.regain();
     }
   }
 
@@ -767,8 +823,12 @@ export class Player {
       this.waitLead = !late;
       return;
     }
-    this.pre = { row, rep, dead: level !== this.level };
-    this.source(this.spare, rep);
+    const joined = this.joins(row, rep);
+    this.pre = { row, rep, joined, dead: level !== this.level };
+    if (joined)
+      this.feeds.get(this.audio).add(this.song(this.audio, rep));
+    else
+      this.source(this.spare, rep);
   }
 
   move(i, j) {
@@ -844,9 +904,10 @@ export class Player {
     if (this.holding && !how.own)
       return false;
     this.wake();
+    const from = how.join ? this.slip() : 0;
     if (how.over)
       this.leave();
-    else
+    else if (!how.join)
       this.end();
     this.unskip();
     this.far = false;
@@ -904,7 +965,7 @@ export class Player {
     }
     if (this.row() !== r || this.play || this.asking !== r) {
       this.app.push('WEB_PLAY_END', { playId: rep.playId });
-      if (pre)
+      if (pre && !pre.joined)
         this.blank(this.spare);
       return false;
     }
@@ -924,28 +985,33 @@ export class Player {
       return false;
     }
     const at = rep.handoffMs || back;
-    const begin = rep.beginMs || 0;
-    const end = rep.endMs || 0;
+    const begin = from + (rep.beginMs || 0);
+    const end = rep.endMs ? from + rep.endMs : 0;
+    const loaded = !!pre && (!pre.joined || !!how.join);
     this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
       gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, channels: rep.channels || 2, refTrack: rep.refTrack,
       refAlbum: rep.refAlbum, from: begin + at };
     this.sentAt = 0;
-    if (pre) {
+    if (pre && !pre.joined) {
       const old = this.audio;
       this.audio = this.spare;
       this.spare = old;
     }
-    this.regain();
+    if (how.join && this.ahead)
+      this.ahead = false;
+    else
+      this.regain();
     this.shape();
-    if (!pre)
+    if (!loaded)
       this.source(this.audio, rep, at);
     if (at)
       this.audio.currentTime = (begin + at) / 1000;
-    if (!how.paused) {
+    if (!how.paused && !how.join) {
+      const p = this.play;
       this.audio.play().then(() => {
         this.fails = 0;
-        if (begin + at && this.audio.currentTime * 1000 < begin + at - 500)
-          this.audio.currentTime = (begin + at) / 1000;
+        if (this.play === p && this.audio.currentTime * 1000 < p.from - 500)
+          this.audio.currentTime = p.from / 1000;
       }, (e) => this.refused(e));
     }
     if (how.over)
@@ -1029,14 +1095,24 @@ export class Player {
   }
 
   overlap() {
-    const ms = this.fadeS * 1000;
     const p = this.pre;
-    if (!ms || !p || p.dead || p.rep.continues || p.rep.playId === this.gone || p.row !== this.wanted() ||
-      p.row === this.row() || this.fading || !this.ctx || this.ctx.state !== 'running' ||
-      this.spare.readyState < this.spare.HAVE_FUTURE_DATA)
-      return 0;
-    const fits = Math.min(this.play.dur, p.rep.durationMs || 0) >= 2 * ms;
-    return fits && (p.rep.channels || 2) === this.play.channels ? ms : 0;
+    const ready = !!p && !p.dead && !p.joined && p.rep.playId !== this.gone && p.row === this.wanted() &&
+      !this.fading && !!this.ctx && this.ctx.state === 'running' &&
+      this.spare.readyState >= this.spare.HAVE_FUTURE_DATA;
+    return ready && this.fades(p.row, p.rep) ? this.fadeS * 1000 : 0;
+  }
+
+  join() {
+    const p = this.pre;
+    const at = p && p.joined && !p.dead && p.row === this.wanted() ? this.feeds.get(this.audio).join : null;
+    return at === null ? Infinity : (at - this.audio.currentTime) * 1000;
+  }
+
+  raise(ms) {
+    if (this.ahead || !this.ctx)
+      return;
+    this.ahead = true;
+    this.songs.get(this.audio).song.gain.setValueAtTime(this.gainOf(this.pre.rep), this.ctx.currentTime + ms / 1000);
   }
 
   time() {
@@ -1050,12 +1126,20 @@ export class Player {
         this.go(this.step(this.at, 1), { auto: true, over: left });
         return;
       }
-      if (this.play.end && left <= 1) {
+      const join = this.join();
+      if (join <= 1) {
+        this.sample(false);
+        this.go(this.step(this.at, 1), { auto: true, join: true });
+        return;
+      }
+      if (join < CUE_MS && !this.audio.paused)
+        this.raise(join);
+      if (this.play.end && left <= 1 && join === Infinity) {
         this.audio.pause();
         this.ended();
         return;
       }
-      const cue = over && left > over ? left - over : this.play.end ? left : CUE_MS;
+      const cue = over && left > over ? left - over : join < CUE_MS ? join : this.play.end ? left : CUE_MS;
       if (cue < CUE_MS && !this.cueT && !this.audio.paused)
         this.cueT = setTimeout(() => {
           this.cueT = 0;
@@ -1151,6 +1235,17 @@ export class Player {
     this.skipT = 0;
   }
 
+  slip() {
+    this.app.push('WEB_PLAY_END', { playId: this.play.id });
+    this.lastId = this.play.id;
+    this.play = null;
+    clearTimeout(this.seekT);
+    clearTimeout(this.cueT);
+    this.seekT = 0;
+    this.cueT = 0;
+    return this.feeds.get(this.audio).turn() * 1000;
+  }
+
   leave() {
     this.judge();
     this.fading = { a: this.audio, play: this.play, s: 1, until: 0, timer: 0 };
@@ -1243,7 +1338,12 @@ export class Player {
   jump(ms) {
     if (this.fading)
       this.faded();
+    if (this.ahead)
+      this.regain();
     this.far = false;
+    const end = this.pre && this.pre.joined ? this.feeds.get(this.audio).join : null;
+    if (end !== null)
+      ms = Math.min(ms, end * 1000);
     this.play.from = ms;
     this.audio.currentTime = ms / 1000;
   }
@@ -1507,7 +1607,11 @@ export class Player {
 
   replayMb(p = this.play) {
     const mb = !p ? 0 : p.untagged || this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
-    return Math.max(-GAIN_MB, Math.min(GAIN_MB, mb));
+    return Math.max(-GAIN_MB, Math.min(GAIN_MB, mb || 0));
+  }
+
+  gainOf(p) {
+    return 10 ** (this.replayMb(p) / 2000);
   }
 
   regain() {
@@ -1516,8 +1620,12 @@ export class Player {
     const at = [[this.audio, this.play]];
     if (this.fading)
       at.push([this.fading.a, this.fading.play]);
-    for (const [a, p] of at)
-      this.songs.get(a).song.gain.setValueAtTime(10 ** (this.replayMb(p) / 2000), this.ctx.currentTime);
+    this.ahead = false;
+    for (const [a, p] of at) {
+      const { gain } = this.songs.get(a).song;
+      gain.cancelScheduledValues(0);
+      gain.setValueAtTime(this.gainOf(p), this.ctx.currentTime);
+    }
   }
 
   shape() {

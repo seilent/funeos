@@ -63975,7 +63975,7 @@ Rect App::page_direct(int64_t now, Presenter& p)
         press_drawn_c_ = press_chrome_;
         press_drawn_ = part;
     }
-    if (page_full_ || (top() == PageId::Np && np_.stale(now)))
+    if (page_full_ || (top() == PageId::Np && np_.stale(now) && !np_.slides_alone(now)))
         p.begin_full();
     Canvas c(p.draw_target());
     if (page_full_) {

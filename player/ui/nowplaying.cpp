@@ -739,6 +739,8 @@ void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int b
     clip.x1 = std::max(clip.x1, std::min(cap, clip.x1 + ((r.ink_right64 + 63) >> 6)));
     row_draws_.push_back({line, x64, r.width64, base, clip, r.is_plain, r.st.px, (r.ink_top64 + 63) >> 6,
                           (r.ink_bottom64 + 63) >> 6, y0, y1});
+    if (y1 + (y1 - y0) <= c.clip().y0 || y0 - (y1 - y0) >= c.clip().y1)
+        return;
     if (!row_ink(c, r, x64, base, a, clip))
         mark(kSiteDrawRow);
 }
@@ -5370,10 +5372,31 @@ bool NowPlaying::thumb_step(int64_t now, Rect& r)
     return true;
 }
 
+bool NowPlaying::slides_alone(int64_t now) const
+{
+    if (kQuadDim)
+        return false;
+    Scope scope(Fit::Kept, "np");
+    std::array<uint64_t, 2> own{};
+    for (Site s : {kSiteStaleLyric, kSiteLyricsSlide})
+        own[s >> 6] |= 1ull << (s & 63);
+    return (sites_[0] | sites_[1]) && !(sites_[0] & ~own[0]) && !(sites_[1] & ~own[1]) && !forms_.empty() &&
+           has_lyrics() && !plain_shown() && !lines_still() && !variant_ && !twin_ && !held_view_.on &&
+           !status_stale(now) && !backdrop_stale(now) && !backdrop_runs(now) && !pressing(now) && !focus_stale(now) &&
+           !slide_busy() && !drag_.live && drag_.d == 0 && idle_fade_.done(now);
+}
+
 Rect NowPlaying::update(Canvas& c, int64_t now)
 {
     Scope scope(Fit::Kept, "np");
     if (stale(now)) {
+        if (slides_alone(now)) {
+            Rect r = lyric_band(), bound = c.bound();
+            render(c, now, false, true, 0, NpParts{}, r);
+            c.set_bound(bound);
+            c.set_clip(kScreen);
+            return r;
+        }
         render(c, now, false);
         return kScreen;
     }

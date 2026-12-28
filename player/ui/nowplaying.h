@@ -434,6 +434,7 @@ public:
     bool strip_turned(int64_t now) const;
     void skip_lines(bool on) { skip_lines_ = on; }
     void skip_strip(bool on) { skip_strip_ = on; }
+    bool slides_alone(int64_t now) const;
     bool np_layer(uint16_t id, LayerRef& r) const;
     bool np_extent(uint16_t id, PaintedExt& e) const;
     bool np_extent_at(uint16_t id, uint32_t v, PaintedExt& e) const;

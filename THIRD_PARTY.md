@@ -289,7 +289,9 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 |---|---|---|---|---|
 | Linux, the Android common kernel, tag `android13-5.15-2024-09_r1` (commit `a5cbf9472ba5`; the `Image` in `boot.img`) | 5.15.153 | GPL-2.0-only; the exFAT up-case table in `fs/exfat/nls.c` CC BY 4.0 | https://android.googlesource.com/kernel/common, the tag's `git archive --format=tar` output android13-5.15-2024-09_r1.tar, sha256 `c066b029b63e3d9c83abf84fac0c1b074b1fbdd463cdd02c36a6eed82e85eb3c` | `funeos-m500-kernel.tar.gz` (the patched tree as `common/`, `build/m500/kernel/` as `kernel/`: patches, the module certificate, build scripts and the kernel table) |
 | funeOS kernel patches and build scripts (`build/m500/kernel/`) | this repo | GPL-2.0-only | this repo | `funeos-m500-kernel.tar.gz` |
-| Linux WCN3950 Bluetooth support, backported (patch 0001) | `1e61db4fe7c3` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-m500-kernel.tar.gz` |
+| Linux WCN3950 Bluetooth support, backported (patches 0001 and 0002) | `1e61db4fe7c3` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-m500-kernel.tar.gz` |
+| Linux ath10k driver, `qmi.c` and `qmi_wlfw_v01.{c,h}`, reference for the messages `funeos-m500vendor` sends to the Wi-Fi firmware | `a5cbf9472ba5` | ISC | https://android.googlesource.com/kernel/common | `funeos-m500-kernel.tar.gz` |
+| Linux Bluetooth driver, `btqca.c`, reference for how `funeos-m500bt` reads the Bluetooth settings file | `a5cbf9472ba5` | GPL-2.0-only | https://android.googlesource.com/kernel/common | `funeos-m500-kernel.tar.gz` |
 
 ## Sony NW-A30, NW-A40 and NW-A50 Series GNU C Library and GCC Runtime (`/lib/arm-linux-gnueabihf`)
 

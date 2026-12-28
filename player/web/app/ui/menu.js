@@ -9,6 +9,7 @@ export class Menu {
     this.box.setAttribute('role', 'menu');
     this.shown = false;
     this.hold = null;
+    this.hides = () => false;
     frame.appendChild(this.box);
     addEventListener('pointerdown', (e) => {
       if (this.shown && !this.box.contains(e.target))
@@ -42,7 +43,7 @@ export class Menu {
       if (this.hold)
         clearTimeout(this.hold.t);
       this.hold = null;
-      if (e.pointerType !== 'touch')
+      if (e.pointerType !== 'touch' || this.hides(e.target))
         return;
       let n = e.target;
       while (n && n !== this.frame && typeof n.oncontextmenu !== 'function')

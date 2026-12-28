@@ -23,8 +23,10 @@ namespace fd {
 namespace {
 
 const uint8_t kBase25519[32] = {9};
-constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kWebFileStallMs = 60000;
+constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kWebFileStallMs = 60000,
+                  kWebPhotoStallMs = 10000;
 constexpr const char* kWebFileMime = "application/octet-stream";
+constexpr const char* kWebPhotoMime = "image/jpeg";
 
 bool follow_failed(const WebCardJob& job) { return job.code == proto::err::busy || job.code == proto::err::noCard; }
 
@@ -205,6 +207,9 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::CARD_GET:
         card_get(p, c, now);
         return true;
+    case m::PHOTO_GET:
+        photo_get(p, c, now);
+        return true;
     default:
         return false;
     }
@@ -231,7 +236,8 @@ void LinkServer::web_page(bool open)
         return;
     }
     end_plays([](const WebPlay&) { return true; }, "the page left");
-    file_end("the page left");
+    file_end(file_, "the page left");
+    file_end(photo_, "the page left");
     run_end();
     map_gen_ = 0;
     for (bool area : {false, true}) {
@@ -254,8 +260,9 @@ std::string LinkServer::web_label(const Peer& p) const
 void LinkServer::web_closed(const Peer& p, int64_t now)
 {
     end_plays([&](const WebPlay& w) { return w.gen == p.gen; }, "its session closed");
-    if (file_.gen == p.gen)
-        file_end("its session closed");
+    for (WebFile* f : {&file_, &photo_})
+        if (f->gen == p.gen)
+            file_end(*f, "its session closed");
     if (!cards_)
         return;
     cards_->forget(p.gen);
@@ -595,12 +602,28 @@ void LinkServer::web_served(const std::string& id, uint64_t bytes)
             w.served = std::max(w.served, std::min(bytes, w.size));
             web_owed(w);
         }
-    if (!file_.gen || file_.stream != id)
-        return;
-    file_.moved = clock_().mono;
-    file_.sent = bytes >= file_.size;
-    if (Peer* p = peer(file_.gen); p && p->web)
-        p->web->used = file_.moved;
+    for (WebFile* f : {&file_, &photo_}) {
+        if (!f->gen || f->stream != id)
+            continue;
+        f->moved = clock_().mono;
+        f->sent = bytes >= f->size;
+        if (Peer* p = peer(f->gen); p && p->web && f == &file_)
+            p->web->used = f->moved;
+    }
+}
+
+bool LinkServer::file_take(WebFile& f, const Peer& p, LinkCommand& c)
+{
+    WebFile n;
+    n.stream.assign((size_t)proto::webStreamIdBytes, '\0');
+    if (!web_->random(&n.stream[0], n.stream.size()))
+        return false;
+    n.gen = p.gen;
+    n.c = c;
+    n.c.body = LinkBody();
+    f = std::move(n);
+    c.deferred = true;
+    return true;
 }
 
 void LinkServer::card_get(Peer& p, LinkCommand& c, int64_t now)
@@ -618,73 +641,149 @@ void LinkServer::card_get(Peer& p, LinkCommand& c, int64_t now)
         return fail(e, text);
     if (file_.gen)
         return fail(proto::err::busy, "download");
-    WebFile f;
-    f.stream.assign((size_t)proto::webStreamIdBytes, '\0');
-    if (!web_->random(&f.stream[0], f.stream.size()))
+    if (!file_take(file_, p, c))
         return fail(proto::err::busy, "random");
-    f.gen = p.gen;
-    f.holds = store(area)->holds();
-    f.rel = c.body.str("path");
-    f.c = c;
-    f.c.body = LinkBody();
-    f.job = store(area)->open_file(f.rel);
-    file_ = std::move(f);
-    c.deferred = true;
+    file_.holds = store(area)->holds();
+    file_.rel = c.body.str("path");
+    file_.job = store(area)->open_file(file_.rel);
 }
 
-void LinkServer::file_tick(int64_t now)
+void LinkServer::photo_get(Peer& p, LinkCommand& c, int64_t now)
 {
-    if (!file_.gen)
-        return;
-    if (!file_.job) {
-        if (file_.sent)
-            file_end("all sent");
-        else if (now - file_.moved >= kWebFileStallMs)
-            file_end("no byte moved");
-        else if (next_at_ < 0 || file_.moved + kWebFileStallMs < next_at_)
-            next_at_ = file_.moved + kWebFileStallMs;
+    auto fail = [&](uint8_t code, const char* text) { p.s->fail(c, code, text, now); };
+    const char* text = nullptr;
+    std::string name = c.body.str("artist");
+    if (!cards_ || !streams_ || !art_)
+        return fail(proto::err::busy, "no helper");
+    if (name.size() > kLinkNameMax)
+        return fail(proto::err::badValue, "bad value");
+    if (trim(name).empty() || !app_.prefs().artist_photo)
+        return fail(proto::err::notFound, "not found");
+    if (uint8_t e = card_gate(text))
+        return fail(e, text);
+    if (photo_.gen)
+        return fail(proto::err::busy, "photo");
+    uint32_t have = (uint32_t)c.body.u("have");
+    if (!file_take(photo_, p, c))
+        return fail(proto::err::busy, "random");
+    photo_.have = have;
+    photo_.ask = ++req_;
+    GetJob j;
+    j.id = photo_.ask;
+    j.photo = artist_key(name);
+    art_->art_get(std::move(j));
+}
+
+void LinkServer::photo_found(GetDone& d, int64_t now)
+{
+    photo_.ask = 0;
+    Peer* p = peer(photo_.gen);
+    if (!p || p->s->ending() || !p->s->owes(photo_.c)) {
+        photo_ = WebFile();
         return;
     }
-    if (!file_.job->ready())
+    const char* text = d.code == GetCode::Busy ? "busy" : "not found";
+    uint8_t code = d.code == GetCode::Ok ? 0 : d.code == GetCode::Busy ? proto::err::busy : proto::err::notFound;
+    bool same = !code && d.photo.crc && d.photo.crc == photo_.have;
+    if (!code && !same)
+        code = card_gate(text);
+    if (!code && !same) {
+        photo_.holds = cards_->holds();
+        photo_.rel = d.file;
+        photo_.photo = std::move(d);
+        photo_.job = cards_->open_stream(photo_.rel);
         return;
-    std::shared_ptr<WebOpenJob> job = std::move(file_.job);
-    file_.job.reset();
-    WebCards& at = *store(web_area(file_.rel));
-    Peer* p = peer(file_.gen);
-    bool live = p && p->web && !p->s->ending() && p->s->owes(file_.c);
+    }
+    if (same)
+        p->s->reply(photo_.c, LinkWriter().u32(proto::tag::PHOTO_GET_reply::crc, d.photo.crc), now);
+    else
+        p->s->fail(photo_.c, code, text, now);
+    photo_ = WebFile();
+    tick(*p, now);
+}
+
+void LinkServer::file_tick(WebFile& f, int64_t now)
+{
+    if (!f.gen)
+        return;
+    Peer* p = peer(f.gen);
+    if (f.ask) {
+        if (!p || !p->s->owes(f.c))
+            file_end(f, "no answer in time");
+        return;
+    }
+    if (!f.job) {
+        int64_t stall = &f == &photo_ ? kWebPhotoStallMs : kWebFileStallMs;
+        if (f.sent)
+            file_end(f, "all sent");
+        else if (now - f.moved >= stall)
+            file_end(f, "no byte moved");
+        else if (next_at_ < 0 || f.moved + stall < next_at_)
+            next_at_ = f.moved + stall;
+        return;
+    }
+    if (!f.job->ready())
+        return;
+    std::shared_ptr<WebOpenJob> job = std::move(f.job);
+    f.job.reset();
+    WebCards& at = *store(web_area(f.rel));
+    bool live = p && p->web && !p->s->ending() && p->s->owes(f.c), photo = &f == &photo_;
     uint8_t code = job->code;
     std::string text = job->text;
-    if (!code && (job->fd < 0 || at.holds() != file_.holds)) {
+    if (!code && (job->fd < 0 || at.holds() != f.holds)) {
         code = proto::err::busy;
         text = "hold";
-    } else if (!code && live && !streams_->stream_open(file_.stream, job->fd, job->size, p->web->ip, kWebFileMime)) {
+    } else if (!code && photo && job->size != f.photo.photo.size) {
+        code = proto::err::busy;
+        text = "photo changed";
+    } else if (!code && live &&
+               !streams_->stream_open(f.stream, job->fd, job->size, p->web->ip, photo ? kWebPhotoMime : kWebFileMime)) {
         code = proto::err::busy;
         text = "stopped";
     }
     if (code || !live) {
         if (job->fd >= 0)
-            at.close_stream(job->fd, file_.rel);
+            at.close_stream(job->fd, f.rel);
         if (live)
-            p->s->fail(file_.c, code, text, now);
-        file_ = WebFile();
+            p->s->fail(f.c, code, text, now);
+        f = WebFile();
         return;
     }
     at.close_fd(job->fd);
-    file_.size = job->size;
-    file_.moved = now;
+    f.size = job->size;
+    f.moved = now;
     LinkWriter r;
-    r.bytes(proto::tag::CARD_GET_reply::stream, file_.stream.data(), file_.stream.size())
-        .u64(proto::tag::CARD_GET_reply::size, job->size);
-    p->s->reply(file_.c, r, now);
-    log_event("funeos: web download to session %u, %llu bytes\n", file_.gen, (unsigned long long)file_.size);
+    if (photo) {
+        namespace t = proto::tag::PHOTO_GET_reply;
+        const ArtistEntry& e = f.photo.photo;
+        r.u32(t::crc, e.crc)
+            .bytes(t::stream, f.stream.data(), f.stream.size())
+            .u32(t::size, (uint32_t)job->size)
+            .u16(t::w, (uint16_t)f.photo.w)
+            .u16(t::h, (uint16_t)f.photo.h);
+        if (e.fx != kNoFocus && e.fy != kNoFocus)
+            r.u16(t::focusX, e.fx).u16(t::focusY, e.fy);
+        if (!e.credit.empty())
+            r.str(t::credit, cap_meta(e.credit));
+        log_info("funeos: web photo to session %u, %llu bytes\n", f.gen, (unsigned long long)f.size);
+    } else {
+        r.bytes(proto::tag::CARD_GET_reply::stream, f.stream.data(), f.stream.size())
+            .u64(proto::tag::CARD_GET_reply::size, job->size);
+        log_event("funeos: web download to session %u, %llu bytes\n", f.gen, (unsigned long long)f.size);
+    }
+    p->s->reply(f.c, r, now);
 }
 
-void LinkServer::file_end(const char* why, bool tell)
+void LinkServer::file_end(WebFile& at, const char* why, bool tell)
 {
-    if (!file_.gen)
+    if (!at.gen)
         return;
-    WebFile f = std::move(file_);
-    file_ = WebFile();
+    WebFile f = std::move(at);
+    at = WebFile();
+    if (f.ask) {
+        art_->art_drop(f.ask);
+        return;
+    }
     if (f.job) {
         {
             std::lock_guard<std::mutex> l(f.job->mu);
@@ -693,7 +792,10 @@ void LinkServer::file_end(const char* why, bool tell)
         web_swept_.push_back({f.gen, f.job, f.rel});
         return;
     }
-    log_event("funeos: web download to session %u ended, %s\n", f.gen, why);
+    if (&at == &photo_)
+        log_info("funeos: web photo to session %u ended, %s\n", f.gen, why);
+    else
+        log_event("funeos: web download to session %u ended, %s\n", f.gen, why);
     if (tell && streams_)
         streams_->stream_end(f.stream);
     store(web_area(f.rel))->unstream(f.rel);
@@ -702,11 +804,13 @@ void LinkServer::file_end(const char* why, bool tell)
 void LinkServer::web_plays_dropped()
 {
     end_plays([](const WebPlay&) { return true; }, "a card hold", false);
-    if (file_.job && file_.job->ready() && file_.job->fd >= 0) {
-        store(web_area(file_.rel))->close_stream(file_.job->fd, file_.rel);
-        file_.job->fd = -1;
-    } else if (!file_.job) {
-        file_end("a card hold", false);
+    for (WebFile* f : {&file_, &photo_}) {
+        if (f->job && f->job->ready() && f->job->fd >= 0) {
+            store(web_area(f->rel))->close_stream(f->job->fd, f->rel);
+            f->job->fd = -1;
+        } else if (!f->job && !f->ask) {
+            file_end(*f, "a card hold", false);
+        }
     }
     for (WebWait& w : web_waits_)
         if (cards_ && w.job->ready() && w.job->fd >= 0) {
@@ -2871,7 +2975,8 @@ void LinkServer::web_poll(int64_t now)
     card_poll(now);
     web_waits(now);
     scrob_tick(now, false);
-    file_tick(now);
+    file_tick(file_, now);
+    file_tick(photo_, now);
     if (!plays_.empty()) {
         uint32_t g = app_.audible_gen();
         end_plays([g](const WebPlay& w) { return w.play_gen != g; }, "a play start on the device");
@@ -2939,8 +3044,8 @@ void LinkServer::web_wake(int64_t now)
                           (area || (!app_.link_card_busy() && !cards_->cardfw_held())));
     }
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || !web_waits_.empty() ||
-        !web_swept_.empty() || file_.job || file_.sent || jobs || map_ || drain || !up_jobs_.empty() ||
-        !put_checks_.empty() || copy_wait_)
+        !web_swept_.empty() || file_.job || file_.sent || photo_.job || photo_.sent || jobs || map_ || drain ||
+        !up_jobs_.empty() || !put_checks_.empty() || copy_wait_)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);

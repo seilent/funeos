@@ -303,6 +303,7 @@ struct GetJob {
     int64_t at = 0;
     std::string file;
     int64_t size = 0, mtime = 0;
+    uint64_t photo = 0;
 };
 
 constexpr int64_t kGetFileMax = 1 << 20;
@@ -315,6 +316,9 @@ struct GetDone {
     uint64_t track = 0, cid = 0;
     int px = 0;
     ArtJpeg jpg;
+    ArtistEntry photo;
+    std::string file;
+    int w = 0, h = 0;
 };
 
 enum class UpdCode : uint8_t { Ok, BadValue, Other, NoSpace, ReadOnly, WriteError, Busy, Md5, Offset, Signature, Older, Kept, Exists };
@@ -1018,6 +1022,7 @@ private:
     void fetch_close(bool flush);
     void note_fill();
     void get_job(GetJob& j);
+    void get_photo(const GetJob& j);
     void upd_job(UpdJob& j);
     void fly_set();
     void upd_busy(const UpdJob& j);

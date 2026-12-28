@@ -182,6 +182,7 @@ export class NowPlaying {
     this.lyrCredit = null;
     this.list = null;
     this.also = null;
+    this.creditText = '';
     this.tries = 0;
     this.music.on('track', () => this.track());
     this.music.on('queue', () => this.requeue());
@@ -247,8 +248,10 @@ export class NowPlaying {
     const order = s.browser || s.lyrics || s.lyricsPlain ? ['list', 'lyrics', ''] : ['list', ''];
     this.panel = order[(order.indexOf(this.panel) + 1) % order.length];
     this.paintToggle();
-    if (this.on())
+    if (this.on()) {
       this.drawPanel(true);
+      this.app.backdrop.clips.look();
+    }
   }
 
   paintToggle() {
@@ -258,6 +261,7 @@ export class NowPlaying {
   played() {
     if (!this.on())
       return;
+    this.app.backdrop.clips.look();
     const v = this.app.view();
     const web = this.app.browser();
     if (itemKey(v) !== this.shown || web !== this.web) {
@@ -300,7 +304,9 @@ export class NowPlaying {
         this.music.toggle(v.track, this.music.shownHeart(v));
     };
     this.sleepLine = this.line('f-caps8 sl', '');
-    add(info, this.artFrame, this.text);
+    this.creditLine = el('div', 'npcredit f-sb10', this.creditText);
+    this.creditLine.dir = 'auto';
+    add(info, this.artFrame, this.text, this.creditLine);
     host.appendChild(info);
     host.appendChild(el('div', 'npfade'));
     this.paneBox = el('div', 'nppanel');
@@ -384,9 +390,16 @@ export class NowPlaying {
       this.list.repaint();
   }
 
+  credit(s) {
+    this.creditText = s;
+    if (this.creditLine)
+      this.creditLine.textContent = s;
+  }
+
   tick() {
     if (!this.on())
       return;
+    this.app.backdrop.clips.look();
     this.paintFav();
     this.drawSleep();
     const l = this.lyr;

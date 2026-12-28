@@ -4701,6 +4701,10 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
 
 void ArtService::get_job(GetJob& j)
 {
+    if (j.photo) {
+        get_photo(j);
+        return;
+    }
     if (!j.file.empty() && j.owner == GetOwner::Link) {
         GetDone d;
         d.id = j.id;
@@ -7339,6 +7343,50 @@ bool ArtService::source_failed(const char* kind, uint64_t key, const ArtistEntry
 constexpr size_t kPhotoHead = 4u << 20;
 constexpr int kPhotoLarge = 1 << 15;
 
+namespace {
+
+ssize_t photo_head(int fd, int& w, int& h, bool& read)
+{
+    std::vector<uint8_t> b;
+    ssize_t got = 0;
+    bool progressive = false;
+    for (size_t most = 64u << 10; !read && most <= kPhotoHead; most *= 4) {
+        b.resize(most);
+        got = pread(fd, b.data(), b.size(), 0);
+        read = got > 0 && jpeg_info(b.data(), (size_t)got, w, h, progressive);
+        if (got < (ssize_t)most)
+            break;
+    }
+    return got;
+}
+
+}
+
+void ArtService::get_photo(const GetJob& j)
+{
+    GetDone d;
+    d.owner = j.owner;
+    d.id = j.id;
+    d.code = GetCode::NotFound;
+    std::string path, root = card_root_ + "/";
+    d.photo = store_.drawn(j.photo, &path);
+    bool in = d.photo.key && d.photo.size <= kSrcMaxBytes && path.compare(0, root.size(), root) == 0, read = false;
+    int fd = in ? ::open(path.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    struct stat st {};
+    if (fd >= 0 && fstat(fd, &st) == 0 && st.st_size == (off_t)d.photo.size)
+        photo_head(fd, d.w, d.h, read);
+    if (fd >= 0)
+        ::close(fd);
+    if (read) {
+        d.code = GetCode::Ok;
+        d.file = path.substr(root.size());
+    } else if (holding_.load()) {
+        d.code = GetCode::Busy;
+    }
+    std::lock_guard<std::mutex> l(mu_);
+    get_done_.push_back(std::move(d));
+}
+
 void ArtService::photo_side(const ArtSource& s)
 {
     {
@@ -7353,16 +7401,8 @@ void ArtService::photo_side(const ArtSource& s)
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC), w = 0, h = 0;
     if (fd < 0)
         return;
-    std::vector<uint8_t> b;
-    ssize_t got = 0;
-    bool progressive = false, read = false;
-    for (size_t most = 64u << 10; !read && most <= kPhotoHead; most *= 4) {
-        b.resize(most);
-        got = pread(fd, b.data(), b.size(), 0);
-        read = got > 0 && jpeg_info(b.data(), (size_t)got, w, h, progressive);
-        if (got < (ssize_t)most)
-            break;
-    }
+    bool read = false;
+    ssize_t got = photo_head(fd, w, h, read);
     ::close(fd);
     if (got <= 0)
         return;

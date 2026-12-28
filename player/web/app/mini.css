@@ -23,6 +23,10 @@ body.small #scaler { visibility: hidden; }
 }
 .mm .cut:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 14px); mask-image: linear-gradient(to right, transparent, var(--mask) 14px); }
 
+.mmphoto { position: absolute; left: 0; right: 0; top: -4px; bottom: 34px; opacity: 0.3; pointer-events: none; }
+.mm:not([data-view="play"]) .mmphoto { display: none; }
+.mmphoto img { width: 100%; height: 100%; object-fit: cover; object-position: 50% 50%; animation: mm-in 2s linear both; }
+
 .mmwho { position: absolute; left: 14px; right: 14px; top: 16px; height: 125px; overflow: hidden; display: none; }
 .mmwho .ar { font-weight: 700; font-size: 17px; line-height: 18px; padding-bottom: 4px; margin-bottom: -4px; text-transform: uppercase; color: var(--mm-name); }
 .mmwho .al { font-weight: 400; font-size: 15px; line-height: 18px; text-transform: uppercase; color: var(--mm-name); }
@@ -87,5 +91,5 @@ body.small #scaler { visibility: hidden; }
 .mm[data-view="off"] .mmnote, .mm.loaded:not([data-view="off"]) .mmbar { display: block; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mm { animation: none; }
+  .mm, .mmphoto img { animation: none; }
 }

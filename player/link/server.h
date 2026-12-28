@@ -345,7 +345,7 @@ public:
     void set_logs(LogStream* s) { log_stream_ = s; }
     void web_page(bool open);
     void carry_back(uint32_t gen, uint32_t play, PlayCarry c);
-    bool web_active() const { return run_.open || web_streaming() || logs_.gen || file_.gen; }
+    bool web_active() const { return run_.open || web_streaming() || logs_.gen || file_.gen || photo_.gen; }
     bool web_live(const WebPlay& w, int64_t now) const
     {
         return w.playing && now - w.seen < proto::webSampleMs * proto::deadIntervals;
@@ -853,9 +853,13 @@ private:
     std::shared_ptr<const std::vector<int64_t>> web_added(const Snapshot& s) const;
     std::shared_ptr<const std::vector<uint32_t>> web_newest(const Snapshot& s) const;
     void web_play(Peer& p, LinkCommand& c, int64_t now);
+    struct WebFile;
     void card_get(Peer& p, LinkCommand& c, int64_t now);
-    void file_tick(int64_t now);
-    void file_end(const char* why, bool tell = true);
+    void photo_get(Peer& p, LinkCommand& c, int64_t now);
+    void photo_found(GetDone& d, int64_t now);
+    bool file_take(WebFile& f, const Peer& p, LinkCommand& c);
+    void file_tick(WebFile& f, int64_t now);
+    void file_end(WebFile& f, const char* why, bool tell = true);
     void web_played(Peer& p, const LinkCommand& c);
     void web_owed(WebPlay& w);
     void web_play_end(Peer& p, const LinkCommand& c);
@@ -1244,9 +1248,10 @@ private:
         std::string rel;
     };
     struct WebFile {
-        uint32_t gen = 0, holds = 0;
+        uint32_t gen = 0, holds = 0, ask = 0, have = 0;
         std::shared_ptr<WebOpenJob> job;
         std::string rel, stream;
+        GetDone photo;
         uint64_t size = 0;
         int64_t moved = 0;
         bool sent = false;
@@ -1254,7 +1259,7 @@ private:
     };
     std::vector<WebPlay> plays_;
     std::vector<WebWait> web_waits_;
-    WebFile file_;
+    WebFile file_, photo_;
     std::vector<WebSwept> web_swept_;
     uint32_t play_ids_ = 0, now_play_ = 0, now_snap_ = 0, now_index_ = 0xFFFFFFFFu;
     std::shared_ptr<WebNow> now_last_;

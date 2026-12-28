@@ -4,13 +4,16 @@ export const KEY = 'funeos-web/theme';
 export const PICKS = ['system', 'dark', 'light'];
 export const SCALE_KEY = 'funeos-web/scale';
 export const SCALES = ['auto', '100', '125', '150', '175', '200'];
+const SLIDES_KEY = 'funeos-web/slideshow';
 const PROBE = 'funeos-web/probe';
 const PHONE_W = 734;
 
 let held = null;
 let heldScale = null;
+let heldSlides = null;
 const seen = new Set();
 const scaled = new Set();
+const slid = new Set();
 const keeps = save(PROBE, '1') && forget(PROBE);
 
 export function pick() {
@@ -94,6 +97,31 @@ export function scaleAuto() {
 
 export function scaleKept() {
   return heldScale === null && keeps;
+}
+
+export function slides() {
+  if (heldSlides !== null)
+    return heldSlides;
+  try {
+    const s = area();
+    return !s || s.getItem(SLIDES_KEY) !== 'off';
+  } catch (e) {
+    return true;
+  }
+}
+
+export function slidesKept() {
+  return heldSlides === null && keeps;
+}
+
+export function setSlides(on) {
+  heldSlides = save(SLIDES_KEY, on ? 'on' : 'off') ? null : on;
+  for (const fn of slid)
+    fn();
+}
+
+export function onSlides(fn) {
+  slid.add(fn);
 }
 
 export function setScale(p) {

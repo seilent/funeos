@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 62
+const minor 64
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1234,6 +1234,17 @@ msg BOOK_STATE 0x87 dev push
 tag BOOK_STATE 1 name str one
 tag BOOK_STATE 2 state BOOK_RESULT one
 tag BOOK_STATE 3 text str one
+msg PHOTO_GET 0x88 app req
+tag PHOTO_GET 1 artist str one
+tag PHOTO_GET 2 have u32 one
+tag PHOTO_GET.reply 1 crc u32 one
+tag PHOTO_GET.reply 2 stream bytes one
+tag PHOTO_GET.reply 3 size u32 one
+tag PHOTO_GET.reply 4 w u16 one
+tag PHOTO_GET.reply 5 h u16 one
+tag PHOTO_GET.reply 6 focusX u16 one
+tag PHOTO_GET.reply 7 focusY u16 one
+tag PHOTO_GET.reply 8 credit str one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

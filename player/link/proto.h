@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "62"},
+    {"minor", "64"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -571,8 +571,9 @@ inline constexpr Msg kMsgs[] = {
     {"BOOK_END", 0x85, "app", "req"},
     {"BOOK_ABORT", 0x86, "dev", "push"},
     {"BOOK_STATE", 0x87, "dev", "push"},
+    {"PHOTO_GET", 0x88, "app", "req"},
 };
-inline constexpr int kMsgCount = 109;
+inline constexpr int kMsgCount = 110;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1296,6 +1297,16 @@ inline constexpr Tag kTags[] = {
     {"BOOK_STATE", 1, "name", "str", Kind::Str, false},
     {"BOOK_STATE", 2, "state", "BOOK_RESULT", Kind::Enum, false},
     {"BOOK_STATE", 3, "text", "str", Kind::Str, false},
+    {"PHOTO_GET", 1, "artist", "str", Kind::Str, false},
+    {"PHOTO_GET", 2, "have", "u32", Kind::U32, false},
+    {"PHOTO_GET.reply", 1, "crc", "u32", Kind::U32, false},
+    {"PHOTO_GET.reply", 2, "stream", "bytes", Kind::Bytes, false},
+    {"PHOTO_GET.reply", 3, "size", "u32", Kind::U32, false},
+    {"PHOTO_GET.reply", 4, "w", "u16", Kind::U16, false},
+    {"PHOTO_GET.reply", 5, "h", "u16", Kind::U16, false},
+    {"PHOTO_GET.reply", 6, "focusX", "u16", Kind::U16, false},
+    {"PHOTO_GET.reply", 7, "focusY", "u16", Kind::U16, false},
+    {"PHOTO_GET.reply", 8, "credit", "str", Kind::Str, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1490,12 +1501,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 914;
+inline constexpr int kTagCount = 924;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 62;
+inline constexpr int64_t minor = 64;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1778,6 +1789,7 @@ inline constexpr uint8_t BOOK_DATA = 0x84;
 inline constexpr uint8_t BOOK_END = 0x85;
 inline constexpr uint8_t BOOK_ABORT = 0x86;
 inline constexpr uint8_t BOOK_STATE = 0x87;
+inline constexpr uint8_t PHOTO_GET = 0x88;
 }
 
 namespace val {
@@ -3149,6 +3161,20 @@ namespace BOOK_STATE {
 inline constexpr uint8_t name = 1;
 inline constexpr uint8_t state = 2;
 inline constexpr uint8_t text = 3;
+}
+namespace PHOTO_GET {
+inline constexpr uint8_t artist = 1;
+inline constexpr uint8_t have = 2;
+}
+namespace PHOTO_GET_reply {
+inline constexpr uint8_t crc = 1;
+inline constexpr uint8_t stream = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t w = 4;
+inline constexpr uint8_t h = 5;
+inline constexpr uint8_t focusX = 6;
+inline constexpr uint8_t focusY = 7;
+inline constexpr uint8_t credit = 8;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

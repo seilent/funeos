@@ -3,6 +3,7 @@ import * as themes from './themes.js';
 
 const IDLE_MS = 5000;
 const ESC_MS = 5000;
+const BLIND_MS = 500;
 const PIV_GAP = 11;
 const PIV_ARROWS = 30;
 const SUB_GAP = 13;
@@ -61,6 +62,11 @@ export class Shell {
     this.frame.addEventListener('mousemove', (e) => this.moved(e));
     this.frame.addEventListener('pointerdown', () => this.wake());
     this.frame.addEventListener('focusin', () => this.wake());
+    this.frame.addEventListener('wheel', () => this.wake(), { passive: true });
+    this.blind = false;
+    this.blindTo = 0;
+    for (const name of ['pointerdown', 'click', 'contextmenu'])
+      this.frame.addEventListener(name, (e) => this.unseen(e), true);
     this.esc = el('div', 'escnote f-caps14', 'press esc to exit');
     this.frame.appendChild(this.esc);
     document.addEventListener('fullscreenchange', () => this.escNote());
@@ -310,7 +316,28 @@ export class Shell {
     this.wake();
   }
 
+  hides(t) {
+    const c = this.frame.dataset.clips;
+    if (c === undefined || (!this.frame.classList.contains('idle') && performance.now() >= this.blindTo))
+      return false;
+    return !!t.closest('.npinfo, #top, #bottom' + (c === 'all' ? ', .nppanel' : ''));
+  }
+
+  unseen(e) {
+    if (e.type === 'pointerdown')
+      this.blind = this.hides(e.target);
+    if (!this.blind || (e.type === 'click' && !e.detail))
+      return;
+    e.stopPropagation();
+    e.preventDefault();
+    this.wake();
+    if (e.type !== 'pointerdown')
+      this.blind = false;
+  }
+
   wake() {
+    if (this.frame.classList.contains('idle'))
+      this.blindTo = performance.now() + BLIND_MS;
     this.frame.classList.remove('idle');
     clearTimeout(this.idleT);
     if (this.cur && this.cur.page === 'nowplaying' && !this.overlay.classList.contains('on'))

@@ -6,6 +6,7 @@ import { Pages } from '../lib.js';
 import { clock } from './transport.js';
 import { HEARTS } from '../music.js';
 import { artOf, itemKey } from '../art.js';
+import { artistsOf } from '../photo.js';
 
 const W = 170;
 const H = 250;
@@ -14,6 +15,7 @@ const SMALL = 350;
 const IDLE_MS = 5000;
 const TICK_MS = 250;
 const LINK_MS = 5000;
+const ASK_MS = 1000;
 const NEXT = 4;
 const NEXT_ROW = 9;
 const ROW = 15;
@@ -62,6 +64,7 @@ class View {
   build(own) {
     const t = this.app.transport;
     this.root = el('div', 'mm');
+    this.behind = el('div', 'mmphoto');
     this.who = button('mmwho', 'Song list', () => this.show(true));
     this.artist = el('div', 'ar cut');
     this.album = el('div', 'al cut');
@@ -103,7 +106,7 @@ class View {
     setIcon(this.fwd, 'next', 'dark');
     this.stops = [t.hold(this.prev, 'prev', -1, this.win), t.hold(this.fwd, 'next', 1, this.win)];
     add(bar, this.prev, this.play, this.fwd, this.mute, this.fav);
-    add(this.root, this.who, this.sk, this.next, this.list, this.start, this.note, bar, this.back);
+    add(this.root, this.behind, this.who, this.sk, this.next, this.list, this.start, this.note, bar, this.back);
     if (own) {
       const b = button('compact', 'Restore', () => this.mini.restore());
       b.title = 'Restore';
@@ -120,6 +123,8 @@ class View {
     for (const t of this.timers)
       this.win.clearInterval(t);
     this.win.clearTimeout(this.idleT);
+    this.win.clearTimeout(this.photoT);
+    this.photoKey = undefined;
     this.root.remove();
   }
 
@@ -157,8 +162,7 @@ class View {
   }
 
   playing() {
-    const p = this.app.player;
-    return !!this.app.transport.st.playing || (this.app.browser() && p.active() && (!p.play || p.audio.ended));
+    return this.app.playing(this.app.transport.st);
   }
 
   slot() {
@@ -207,6 +211,7 @@ class View {
     this.sound();
     this.heart();
     this.cover();
+    this.photo();
     this.times();
     this.songs();
     if (this.root.dataset.view === 'start' && (was !== 'start' || this.had !== has || this.pinWeb !== this.app.browser()))
@@ -257,6 +262,35 @@ class View {
       img.src = url;
       clear(this.art).appendChild(img);
     });
+  }
+
+  photo() {
+    const s = this.app.transport.st;
+    const key = themes.slides() ? artistsOf(s)[0] || '' : '';
+    const song = itemKey(s);
+    if (key === this.photoKey && (!this.photoMiss || song === this.photoSong))
+      return;
+    const was = this.photoKey;
+    this.photoKey = key;
+    this.photoSong = song;
+    this.photoMiss = false;
+    clear(this.behind);
+    this.win.clearTimeout(this.photoT);
+    if (key)
+      this.photoT = this.win.setTimeout(() => this.ask(key), was ? ASK_MS : 0);
+  }
+
+  async ask(key) {
+    const p = await this.app.music.photos.get(key);
+    if (this.photoKey !== key)
+      return;
+    this.photoMiss = !p;
+    if (!p)
+      return;
+    const img = el('img');
+    img.alt = '';
+    img.src = p.url;
+    clear(this.behind).appendChild(img);
   }
 
   recover() {
@@ -455,6 +489,10 @@ export class Mini {
     this.btn.onclick = () => this.open();
     app.np.also = this;
     app.qp.also = this;
+    themes.onSlides(() => this.each((v) => v.photo()));
+    app.on('lost', () => this.each((v) => {
+      v.photoKey = undefined;
+    }));
     globalThis.funeosMini = (w) => this.attach(w);
     addEventListener('pagehide', () => this.close());
     addEventListener('resize', () => this.check());
@@ -516,7 +554,10 @@ export class Mini {
     const z = (Number(document.documentElement.getAttribute('data-scale')) || 100) / 100;
     const want = innerWidth / z <= SMALL && innerHeight / z <= SMALL && !this.busy();
     document.getElementById('scaler').inert = want;
-    document.body.classList.toggle('small', want);
+    if (want !== document.body.classList.contains('small')) {
+      document.body.classList.toggle('small', want);
+      this.app.backdrop.clips.look();
+    }
     if (!want) {
       if (this.page) {
         this.page.drop();

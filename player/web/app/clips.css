@@ -1,0 +1,54 @@
+:root {
+  --clip-in: cubic-bezier(0.2, 0.3, 0.5, 1);
+  --clip-out: cubic-bezier(0.5, 0, 0.6, 0.9);
+  --clip-drift: cubic-bezier(0.25, 0.33, 0.55, 1);
+  --clip-log: cubic-bezier(0.1, 0.6, 0.2, 1);
+}
+@supports (transition-timing-function: linear(0, 1)) {
+  :root {
+    --clip-in: linear(0, 0.717 50%, 0.833 60%, 0.906 70%, 0.952 80%, 0.982 90%, 1);
+    --clip-out: linear(0, 0.021 5%, 0.047 10%, 0.12 20%, 0.237 30%, 0.423 40%, 0.717 50%, 1);
+    --clip-drift: linear(0, 0.666 50%, 0.781 60%, 0.864 70%, 0.925 80%, 0.968 90%, 1);
+    --clip-log: linear(0, 0.208 5%, 0.373 10%, 0.608 20%, 0.756 30%, 0.85 40%, 0.909 50%, 0.946 60%, 0.97 70%, 0.985 80%, 1);
+  }
+}
+.clips { position: absolute; inset: 0; overflow: hidden; isolation: isolate; visibility: hidden; pointer-events: none; background: var(--clip-ground); }
+.clips.on { visibility: visible; }
+.clpics, .clwords, .clip, .clfill { position: absolute; inset: 0; }
+.clip { overflow: hidden; }
+.clpic { position: absolute; max-width: none; object-fit: cover; filter: saturate(0.1) contrast(0.95); }
+.wash.print { mix-blend-mode: normal; opacity: 1; }
+.print .tint { mix-blend-mode: multiply; }
+#frame[data-look="light"] .clpics { opacity: 0.35; }
+#frame[data-look="light"] .print .tint { opacity: 0.5; }
+.print .light { mix-blend-mode: overlay; }
+.clwords { color: var(--clip-text); mix-blend-mode: overlay; transition: opacity 0.5s linear; }
+#frame[data-look="light"] .clwords { mix-blend-mode: multiply; }
+#frame[data-look="light"]:not(.idle) .clips:not(.mute) .clwords { opacity: 0.4; }
+.clips.mute .clwords { opacity: 0; }
+.clstage, .clup, .cldown, .clblock { position: absolute; transform-origin: 0 0; }
+.cldrift, .clwall, .clmid, .clpanel, .clblock .cl { position: absolute; }
+.cl { font-weight: 700; text-transform: uppercase; white-space: pre; }
+.cl.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
+.cl.end { text-align: right; }
+.cl.cut { -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 32px); mask-image: linear-gradient(to left, transparent, var(--mask) 32px); }
+.cl.cut:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 32px); mask-image: linear-gradient(to right, transparent, var(--mask) 32px); }
+.clstack { position: absolute; left: 0; top: 0; width: 800px; max-height: 720px; overflow: hidden; }
+.clblock { clip-path: inset(-300px 0 -300px -2000px); }
+.clup { transform: rotate(-90deg); }
+.cldown { transform: rotate(90deg); }
+.clmid { width: 0; display: flex; justify-content: center; }
+
+.mosaic.faded .cell.shown { opacity: 0; transition-duration: 2s; transition-timing-function: var(--clip-out); }
+.wash:not(.print) { transition: opacity 2s var(--clip-in); }
+.wash.faded { opacity: 0; visibility: hidden; transition: opacity 2s var(--clip-out), visibility 0s 2s; }
+
+.npcredit { position: absolute; left: 104px; right: 348px; bottom: 88px; color: var(--text); opacity: 0.8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:root[data-form="phone"] .npcredit { left: 20px; right: 20px; bottom: 158px; }
+#frame[data-look="light"][data-clips] .nptext .sl { color: var(--text); }
+.npinfo, .npfade, .nppanel { transition: opacity 2s var(--clip-in); }
+#frame[data-clips] #top, #frame[data-clips] #bottom { transition: opacity 2s var(--clip-in); }
+#frame.idle[data-clips] :is(.npinfo, #top, #bottom), #frame.idle[data-clips="all"] :is(.npfade, .nppanel) { opacity: 0; transition: opacity 2s var(--clip-out); }
+@media (prefers-reduced-motion: reduce) {
+  .npinfo, .npfade, .nppanel, #frame[data-clips] :is(#top, #bottom), .mosaic.faded .cell.shown, .wash:not(.print), .wash.faded { transition: none !important; }
+}

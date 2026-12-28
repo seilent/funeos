@@ -293,6 +293,8 @@ role nprate-off-ring-hover dark #ffffffcc light #000000f1
 role nprate-on dark #ffffff light #00000066
 role nprate-on-hover dark #ffffff light #000000
 role mosaic-gutter dark #000000 light #ffffff
+role clip-ground dark #000000 light #ffffff
+role clip-text dark #ffffff light #8c8c8c
 role mood-fill dark #ffffff light #ffffff
 role mood-r1-p dark #70a3c8 light #70a3c8
 role mood-r1-h1 dark #f8ed44 light #f8ed44

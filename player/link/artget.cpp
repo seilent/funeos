@@ -149,6 +149,12 @@ void LinkServer::art_get_started(uint32_t id, int64_t now)
 
 void LinkServer::art_get_done(GetDone& d, int64_t now)
 {
+#if FD_NET
+    if (photo_.ask && photo_.ask == d.id) {
+        photo_found(d, now);
+        return;
+    }
+#endif
     auto it = std::find_if(pending_.begin(), pending_.end(), [&](const Pending& q) { return q.id == d.id; });
     if (it == pending_.end())
         return;

@@ -1,6 +1,7 @@
 import { el, add, place } from './dom.js';
 import * as themes from './themes.js';
 import { Pages } from '../lib.js';
+import { Clips } from './clips.js';
 
 const CELL = 70;
 const COLS = 12;
@@ -49,22 +50,31 @@ export class Backdrop {
     this.root = document.getElementById('backdrop');
     this.np = el('div', 'npbg');
     this.mosaic = el('div', 'mosaic');
-    this.wash = el('div', 'wash');
-    this.tint = el('div', 'tint');
-    this.wash.appendChild(this.tint);
-    add(this.np, this.mosaic, this.wash);
+    this.washes = [this.build('wash'), this.build('wash print')];
+    this.wash = this.washes[0].root;
+    this.clips = new Clips(app, this.washes[1].root);
+    this.clips.bare = () => !this.mosaic.classList.contains('on');
+    this.clips.changed = (on, leaving) => {
+      if (!leaving) {
+        this.mosaic.classList.toggle('faded', on);
+        this.wash.classList.toggle('faded', on);
+      }
+      if (on)
+        app.shell.frame.dataset.clips = this.clips.lyrics ? 'words' : 'all';
+      else
+        delete app.shell.frame.dataset.clips;
+    };
+    add(this.np, this.clips.root, this.mosaic, this.wash);
     this.root.appendChild(this.np);
     this.cells = [];
     this.ids = [];
     this.on = false;
     this.frame = 0;
     this.timers = [];
-    this.lights = [];
     this.nx = 0;
     this.ny = 0;
     this.w = 0;
     this.h = 0;
-    this.build();
     const cover = () => {
       if (this.on)
         this.cover();
@@ -91,21 +101,26 @@ export class Backdrop {
     });
   }
 
-  build() {
+  build(cls) {
+    const root = el('div', cls);
+    const tint = el('div', 'tint');
+    const lights = [];
+    root.appendChild(tint);
     for (const pal of MOODS.flat())
-      this.tint.appendChild(el('i', pal[0]));
-    for (const [cls, size, slot] of [['fill', 1600, -1], ['f1', 1000, 1], ['f2', 1000, 2]]) {
-      const l = el('div', 'light ' + cls);
+      tint.appendChild(el('i', pal[0]));
+    for (const [name, size, slot] of [['fill', 1600, -1], ['f1', 1000, 1], ['f2', 1000, 2]]) {
+      const l = el('div', 'light ' + name);
       place(l, null, null, size, size);
       if (slot < 0)
         l.appendChild(el('i', 'mood-fill'));
       else
         for (const pal of MOODS.flat())
           l.appendChild(el('i', pal[slot]));
-      this.wash.appendChild(l);
-      this.lights.push(l);
+      root.appendChild(l);
+      lights.push(l);
     }
-    this.lights[0].firstChild.style.opacity = '1';
+    lights[0].firstChild.style.opacity = '1';
+    return { root, tint, lights };
   }
 
   block(bx, by) {
@@ -128,7 +143,9 @@ export class Backdrop {
   cover() {
     this.w = this.root.clientWidth;
     this.h = this.root.clientHeight;
-    place(this.lights[0], this.w / 2 - 800, this.h / 2 - 800);
+    for (const { lights } of this.washes)
+      place(lights[0], this.w / 2 - 800, this.h / 2 - 800);
+    this.clips.size();
     const nx = Math.min(MAX_BLOCKS, Math.max(this.nx, Math.ceil((this.w - LEFT) / (COLS * CELL))));
     const ny = Math.min(MAX_BLOCKS, Math.max(this.ny, Math.ceil((this.h - TOP) / (ROWS * CELL))));
     const made = [];
@@ -220,6 +237,7 @@ export class Backdrop {
       return;
     this.on = on;
     this.root.classList.toggle('np', on);
+    this.clips.show(on);
     for (const t of this.timers)
       clearInterval(t);
     this.timers = [];
@@ -239,15 +257,18 @@ export class Backdrop {
       this.timers.push(setInterval(() => this.swap(), SWAP_MS));
     const t0 = performance.now();
     const path = PATHS[Math.floor(Math.random() * PATHS.length)];
-    place(this.lights[1], -500, -500);
-    place(this.lights[2], -500, -500);
+    for (const { lights } of this.washes)
+      for (const k of [1, 2])
+        place(lights[k], -500, -500);
     const flare = () => {
       if (!this.on)
         return;
       const t = (performance.now() - t0) / FLARE_MS;
+      const seen = this.washes.filter(({ root }) => (root === this.wash ? !root.classList.contains('faded') : this.clips.root.classList.contains('on')));
       for (let k = 0; k < 2; k++) {
         const [x, y] = along(path[k], t);
-        this.lights[k + 1].style.translate = this.w * x + 'px ' + this.h * y + 'px';
+        for (const { lights } of seen)
+          lights[k + 1].style.translate = this.w * x + 'px ' + this.h * y + 'px';
       }
       this.frame = requestAnimationFrame(flare);
     };
@@ -257,13 +278,16 @@ export class Backdrop {
 
   paint(mood, pal) {
     const set = MOODS[mood][pal];
-    [this.tint, this.lights[1], this.lights[2]].forEach((host, j) => {
-      for (const i of host.children)
-        i.style.opacity = i.classList.contains(set[j]) ? '1' : '0';
-    });
+    for (const { tint, lights } of this.washes)
+      [tint, lights[1], lights[2]].forEach((host, j) => {
+        for (const i of host.children)
+          i.style.opacity = i.classList.contains(set[j]) ? '1' : '0';
+      });
   }
 
   swap() {
+    if (this.wash.classList.contains('faded'))
+      return;
     const c = this.cells[Math.floor(Math.random() * this.cells.length)];
     const a = c.firstChild;
     const u = this.random();

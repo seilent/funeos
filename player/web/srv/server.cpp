@@ -500,7 +500,8 @@ bool Server::ctl_stream(const std::string& msg, const std::vector<int>& fds)
     s.fd = fds[0];
     s.ip = addr.s_addr;
     s.size = (uint64_t)st.st_size;
-    s.file = mime == kFileMime;
+    s.save = mime == kFileMime;
+    s.file = s.save || mime == kPhotoMime;
     cut(s);
     streams_.push_back(s);
     return true;
@@ -867,7 +868,7 @@ void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
     uint64_t from = 0, to = 0;
     Range k = range_parse(r.range, s->length, from, to);
     std::string tag = std::string("Accept-Ranges: bytes\r\nCache-Control: no-store\r\n") + kSafe;
-    if (s->file)
+    if (s->save)
         tag += "Content-Disposition: attachment\r\n";
     if (close)
         tag += "Connection: close\r\n";

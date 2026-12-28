@@ -62,6 +62,7 @@ export class App {
     this.login = new Login(this);
     this.music = new Music(this);
     this.menu = new Menu(document.getElementById('frame'));
+    this.menu.hides = (t) => this.shell.hides(t);
     this.drag = new Drag(document.getElementById('frame'));
     this.eq = new Eq(this);
     this.player = new Player(this);
@@ -407,6 +408,11 @@ export class App {
     document.getElementById('dap').textContent = name;
     document.title = name;
     this.who();
+  }
+
+  playing(v) {
+    const p = this.player;
+    return !!v.playing || (this.browser() && p.active() && (!p.play || p.audio.ended));
   }
 
   view() {

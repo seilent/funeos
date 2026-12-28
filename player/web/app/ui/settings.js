@@ -232,6 +232,7 @@ export class Settings {
     this.eqStaged = new Map();
     this.themeStaged = undefined;
     this.scaleStaged = undefined;
+    this.slidesStaged = undefined;
   }
 
   on() {
@@ -359,7 +360,7 @@ export class Settings {
 
   pending() {
     return this.staged.size > 0 || this.eqStaged.size > 0 || this.themeStaged !== undefined ||
-      this.scaleStaged !== undefined;
+      this.scaleStaged !== undefined || this.slidesStaged !== undefined;
   }
 
   hold(to, again) {
@@ -400,6 +401,7 @@ export class Settings {
     const eqs = [...this.eqStaged];
     const theme = this.themeStaged;
     const scale = this.scaleStaged;
+    const slides = this.slidesStaged;
     const gen = this.gen;
     this.drop();
     for (const [k, v] of sent)
@@ -419,6 +421,8 @@ export class Settings {
       themes.setPick(theme);
     if (scale !== undefined)
       themes.setScale(scale);
+    if (slides !== undefined)
+      themes.setSlides(slides);
     if (text)
       this.app.request('SET', { text }).then((rep) => {
         back(new Set([...(rep.kept || []), ...(rep.refused || [])]));
@@ -895,6 +899,13 @@ export class Settings {
     add(box, el('div', 'slabel f-sb14', 'Theme'), opts,
       el('div', 'note f-sb10', themes.kept() ? 'Kept in this browser.' : 'Kept until this page reloads.'));
     body.appendChild(box);
+    const on = this.slidesStaged !== undefined ? this.slidesStaged : themes.slides();
+    const show = el('div', 'srowbox');
+    add(show, el('div', 'slabel f-sb14', 'Artist slideshow'), choice('check', 'Show artist photos on Now Playing and in the mini player', on, () => {
+      this.slidesStaged = !on === themes.slides() ? undefined : !on;
+      this.redraw();
+    }, false, 'slides'), el('div', 'note f-sb10', themes.slidesKept() ? 'Kept in this browser.' : 'Kept until this page reloads.'));
+    body.appendChild(show);
   }
 
   general(body) {

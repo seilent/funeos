@@ -25330,10 +25330,9 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     }
     std::vector<Rect>& spans = mv_spans_;
     spans.clear();
-    if constexpr (P) {
-        mv_span_runs_.clear();
+    mv_span_runs_.clear();
+    if constexpr (P)
         mv_span_dx_.clear();
-    }
     for (size_t k = 0; k < s.g.size();) {
         if (!done(k)) {
             k++;
@@ -25344,17 +25343,16 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
         for (; b < s.g.size() && s.g[b].run == s.g[k].run && done(b); b++)
             u = u.unite(s.g[b].box);
         spans.push_back(u);
-        if constexpr (P) {
-            mv_span_runs_.push_back(s.g[k].run);
+        mv_span_runs_.push_back(s.g[k].run);
+        if constexpr (P)
             mv_span_dx_.push_back(spreading ? mv_spread_[k] : 0);
-        }
         k = b;
     }
     size_t ns = spans.size();
     if (P && s.cursor >= 0)
         spans.push_back(s.g[(size_t)s.cursor].box);
     auto moved = [&](size_t x) { return !spreading ? 0 : x < ns ? mv_span_dx_[x] : mv_spread_[(size_t)s.cursor]; };
-    auto grown = [&](const Rect& u, int reach, int du) {
+    auto grown = [&](const Rect& u, int run, int reach, int du) {
         Rect r{u.x0 - reach, u.y0 - reach, u.x1 + reach, u.y1 + reach};
         auto clip = [&](const Rect& o) {
             if (o.x1 <= u.x0)
@@ -25373,18 +25371,36 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             if (d)
                 clip({o.x0 + d, o.y0, o.x1 + d, o.y1});
         }
+        for (size_t k = 0; k < s.g.size(); k++) {
+            const Rect& o = s.g[k].box;
+            const bool across = o.x1 > u.x0 && o.x0 < u.x1, along = o.y1 > u.y0 && o.y0 < u.y1;
+            if (done(k) || !(across || along))
+                continue;
+            if (across != along)
+                clip(o);
+            else if (s.g[k].run == run)
+                continue;
+            else if (s.vert && o.x0 > u.x0 && o.x1 > u.x1)
+                r.x1 = u.x1;
+            else if (s.vert && o.x0 < u.x0 && o.x1 < u.x1)
+                r.x0 = u.x0;
+            else if (!s.vert && o.y0 > u.y0 && o.y1 > u.y1)
+                r.y1 = u.y1;
+            else if (!s.vert && o.y0 < u.y0 && o.y1 < u.y1)
+                r.y0 = u.y0;
+        }
         return r;
     };
     fx tb = P ? fx_mul(fx_int(kMvLevels - 1), pull) : 0, walk = std::max({fx_mul(fx_int(kMvLevels - 1), q), inb, tb});
     int w0 = fx_floor(walk), w1 = std::min(w0 + 1, kMvLevels - 1);
     fx wf = walk - fx_int(w0);
-    auto part = [&](const Rect& u, int lv, int qa, uint32_t pi, int dx) {
+    auto part = [&](const Rect& u, int run, int lv, int qa, uint32_t pi, int dx) {
         if (lv <= 0 || j->whole[lv].empty()) {
             qd.add(strip(u, 0), tx + dx, ty, kOne, pi, qa);
             return;
         }
         const Rect& c = j->whole[lv];
-        Rect g = grown(u, j->pad, dx);
+        Rect g = grown(u, run, j->pad, dx);
         int x0 = (g.x0 - j->ink.x0 + j->pad) / kMvCellDiv, y0 = (g.y0 - j->ink.y0 + j->pad) / kMvCellDiv,
             x1 = (g.x1 - j->ink.x0 + j->pad + kMvCellDiv - 1) / kMvCellDiv,
             y1 = (g.y1 - j->ink.y0 + j->pad + kMvCellDiv - 1) / kMvCellDiv;
@@ -25394,16 +25410,17 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
     for (int pass = 0; pass < 2; pass++) {
         uint32_t rgb = pass ? ink : halo;
         for (size_t x = 0; x < ns; x++) {
-            int sdx = P ? mv_span_dx_[x] : 0;
+            const int sdx = P ? mv_span_dx_[x] : 0, run = mv_span_runs_[x];
+            const uint32_t tint = P ? ink_of(run) : ink;
             if (const Rect& u = spans[x]; !pass)
-                qd.add(strip(grown(u, std::min(j->pad, 2 * j->shade), sdx), 1), tx + sdx, ty - j->lh, kOne, rgb,
+                qd.add(strip(grown(u, run, std::min(j->pad, 2 * j->shade), sdx), 1), tx + sdx, ty - j->lh, kOne, rgb,
                        shade(la, walk));
             else if (!going && inb <= 0 && tb <= 0)
-                qd.add(strip(u, 0), tx + sdx, ty, kOne, P ? ink_of(mv_span_runs_[x]) : ink, la);
+                qd.add(strip(u, 0), tx + sdx, ty, kOne, tint, la);
             else {
-                part(u, w0, la - fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink, sdx);
+                part(u, run, w0, la - fx_mul(la, wf), tint, sdx);
                 if (wf > 0)
-                    part(u, w1, fx_mul(la, wf), P ? ink_of(mv_span_runs_[x]) : ink, sdx);
+                    part(u, run, w1, fx_mul(la, wf), tint, sdx);
             }
         }
         if (!pass && mode < 3)

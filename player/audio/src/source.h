@@ -156,7 +156,7 @@ public:
     void close_next();
     void close_all();
     void trim();
-    bool pump();
+    bool pump(bool deep = false);
     Source* current();
     StreamSource* current_stream() { return slot_[0].stream.get(); }
     const std::string& current_path() const { return slot_[0].path; }
@@ -175,6 +175,7 @@ private:
         int64_t hold = -1;
         int64_t file_lo = 0;
         int64_t file_hi = 0;
+        int64_t asked = 0;
         uint64_t ring_lo = 0;
         bool started = false;
         bool failed = false;
@@ -200,6 +201,7 @@ private:
     void reclaim();
     bool fill(Slot& s, uint64_t at, uint32_t chunk);
     bool fill_dry();
+    void ask_ahead();
     void reset_at(int64_t pos);
 
     uint8_t* buf_;

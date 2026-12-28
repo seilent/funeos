@@ -202,6 +202,7 @@ ssize_t music_pread(int fd, void* dst, size_t n, off_t off)
 }
 
 static constexpr uint32_t kDryChunk = 128 << 10;
+static constexpr int64_t kAskStep = 128 << 10, kAskMax = 512 << 10;
 
 std::atomic<int> ReadAhead::inject_fail{0};
 std::atomic<int> ReadAhead::inject_eio_at{-1};
@@ -435,7 +436,29 @@ bool ReadAhead::fill(Slot& s, uint64_t at, uint32_t chunk)
     return true;
 }
 
-bool ReadAhead::pump()
+void ReadAhead::ask_ahead()
+{
+    int64_t left = cap_, room = kAskMax, from = awake_ms();
+    for (Slot& s : slot_) {
+        if (s.fd < 0)
+            break;
+        int64_t end = std::min(s.size, s.file_hi + left);
+        int64_t at = s.asked >= s.file_hi && s.asked <= end ? s.asked : s.file_hi;
+        while (at < end && room > 0) {
+            int64_t n = std::min({kAskStep, end - at, room});
+            ::readahead(s.fd, at, size_t(n));
+            at += n;
+            room -= n;
+        }
+        s.asked = at;
+        left -= end - s.file_hi;
+    }
+    int64_t took = awake_ms() - from;
+    if (took >= slow_read_ms.load(std::memory_order_relaxed))
+        fprintf(stderr, "funeos: asking for music data took %lld ms\n", (long long)took);
+}
+
+bool ReadAhead::pump(bool deep)
 {
     Slot& a = slot_[0];
     if (a.kind == Slot::Kind::None)
@@ -443,6 +466,8 @@ bool ReadAhead::pump()
     reclaim();
     if (end_abs() - a.ring_lo + chunk_ > cap_)
         return false;
+    if (deep)
+        ask_ahead();
     if (a.kind == Slot::Kind::File && a.file_hi < a.size)
         return fill(a, end_abs(), chunk_);
     Slot& b = slot_[1];
@@ -462,7 +487,7 @@ void ReadAhead::reset_at(int64_t pos)
 {
     Slot& a = slot_[0];
     a.ring_lo = 0;
-    a.file_lo = a.file_hi = pos;
+    a.file_lo = a.file_hi = a.asked = pos;
     Slot& b = slot_[1];
     if (b.fd >= 0) {
         b.started = false;

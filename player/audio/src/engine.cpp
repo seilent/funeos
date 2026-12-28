@@ -3850,6 +3850,7 @@ void Engine::decode_loop()
         uint64_t rate = uint64_t(f.rate) * ob;
         uint32_t mark = refill_mark(rate);
         uint32_t cap = ring_.capacity();
+        bool deep = rate > cap;
         bool turned = rate == ring_rate && ring_.passed(turn_at);
         if (turned) {
             turn_at = ring_.tail();
@@ -3912,7 +3913,7 @@ void Engine::decode_loop()
         uint32_t least = ring_.room_need(fx_use ? rec * ob + FxStage::kRecBytes + FxStage::kRoomRecs * 64 : rec * fb);
         uint32_t need = std::max(batch && turned ? early_mark(mark, rate, ahead_ns) : 0u, least);
         if (!refill && !ring_.has_room(need)) {
-            if (ra->pump())
+            if (ra->pump(deep))
                 dec_w_.worked();
             else
                 room_wait(need, rate, batch);
@@ -3923,7 +3924,7 @@ void Engine::decode_loop()
             set_nice(-5);
         RecHeader* r = !fx_use ? ring_.reserve(rec * fb) : ring_.has_room(least) ? fx->own(rec * fb) : nullptr;
         if (!r) {
-            if (ra->pump()) {
+            if (ra->pump(deep)) {
                 dec_w_.worked();
             } else {
                 refill = false;

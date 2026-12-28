@@ -3,7 +3,7 @@
 #include <cstring>
 #include <vector>
 
-#include "../lib/util.h"
+#include "util.h"
 
 namespace fd {
 

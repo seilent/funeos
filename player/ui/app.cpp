@@ -793,11 +793,14 @@ void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> n
     pending_not_read_ = std::move(not_read);
     pending_keys_ = std::move(keys);
     pending_search_ = std::move(search);
-    if (pending_moves_dir_ != card.dir && (!moves.empty() || !ids.empty())) {
+    if ((pending_moves_dir_ != card.dir || (card.moves && !same)) && (!moves.empty() || !ids.empty())) {
         pending_moves_.clear();
         pending_ids_.clear();
         pending_moves_dir_ = card.dir;
+        pending_moves_stamp_ = 0;
     }
+    if (card.moves)
+        pending_moves_stamp_ = card.moves;
     pending_moves_.insert(pending_moves_.end(), moves.begin(), moves.end());
     join_moves(pending_ids_, ids);
     pending_ = std::move(s);
@@ -67203,6 +67206,7 @@ void App::apply_library(int64_t now)
     if (pending_moves_dir_ != pending_card_.dir) {
         pending_moves_.clear();
         pending_ids_.clear();
+        pending_moves_stamp_ = 0;
     }
     AlbumMoves moves = pending_moves_;
     lib_area_ = pending_card_.area;
@@ -67358,6 +67362,8 @@ void App::apply_library(int64_t now)
     part();
     hearts_.set_library(pending_, pending_not_read_, keys_);
     pled_.set_library(pending_, pending_not_read_, keys_);
+    if (uint64_t stamp = std::exchange(pending_moves_stamp_, 0); stamp && moves_applied_)
+        moves_applied_(pending_card_.dir, stamp);
     part();
     pending_.reset();
     turn_bump(TurnSite::Library);

@@ -25,11 +25,11 @@
 
 namespace fd {
 
-const char* const kCardFiles[18] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
+const char* const kCardFiles[19] = {"library.bin", "playlists.bin", "history.bin", "pins.bin",
                                     "queue.bin",   kSpotFile,       "paths.bin",   kTreeFile,
                                     kArtSumFile,   kEqFilesFile,    kReparseFile,  "seekidx.bin",
                                     kBooksFile,    kAlbumIdsFile,   kRulesFile,    "plays.bin",
-                                    "shelf.bin",   "reads.bin"};
+                                    "shelf.bin",   "reads.bin",     kMovesFile};
 
 namespace {
 

@@ -56,6 +56,7 @@
 #include "../lib/crc.h"
 #include "../lib/cue.h"
 #include "../lib/fetchtab.h"
+#include "../lib/fileframe.h"
 #include "../lib/flacseek.h"
 #include "../lib/folders.h"
 #include "../lib/hold.h"

@@ -2297,6 +2297,7 @@ public:
         net_alone_ = std::move(alone);
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
+    void set_moves_applied(std::function<void(const std::string&, uint64_t)> f) { moves_applied_ = std::move(f); }
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
@@ -7050,6 +7051,8 @@ private:
     AlbumMoves pending_moves_;
     IdMoves pending_ids_;
     std::string pending_moves_dir_;
+    uint64_t pending_moves_stamp_ = 0;
+    std::function<void(const std::string&, uint64_t)> moves_applied_;
     AlbumMoves pending_area_;
     IdMoves pending_area_ids_;
     std::vector<std::string> area_not_read_;

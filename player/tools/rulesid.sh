@@ -19,7 +19,8 @@ mapfile -t art < "$lib/artrules.txt"
 ((${#art[@]})) || { echo "rulesid.sh: lib/artrules.txt is empty" >&2; exit 1; }
 out=(
     arena.cpp arena.h art.cpp art.h artfs.cpp artfs.h artkeys.h artrules.txt artstore.cpp artstore.h bootlogo.cpp
-    bootlogo.h cardlog.cpp cardlog.h cards.cpp cards.h chglog.cpp chglog.h fetchtab.cpp fetchtab.h folders.cpp folders.h
+    bootlogo.h cardlog.cpp cardlog.h cards.cpp cards.h chglog.cpp chglog.h fetchtab.cpp fetchtab.h fileframe.h
+    folders.cpp folders.h
     hex.h hidden.h hold.h ident.cpp ident.h inflate.cpp inflate.h jmemarena.c jpegio.h logseam.h lrc.cpp lrc.h
     lrcstore.cpp lrcstore.h lyricfind.h md5.h memres.cpp memres.h nwa.h nwaset.h persist.cpp persist.h playlog.cpp
     playlog.h

@@ -22,6 +22,7 @@
 #include "../core/logevent.h"
 #include "../ui/tokens.h"
 #include "artid.h"
+#include "fileframe.h"
 #include "section.h"
 #include "tags.h"
 #include "util.h"
@@ -35,6 +36,9 @@ constexpr size_t kTouchedMax = 4096;
 constexpr uint32_t kShelfSaveRows = 32;
 constexpr uint64_t kShelfKeySalt = 0x73686c66626f6f6bull;
 constexpr int64_t kShelfGapMs = 1000, kShelfGapMaxMs = 60000;
+constexpr char kMovesMagic[8] = {'F', 'D', 'M', 'O', 'V', 'E', 'S', '1'};
+constexpr size_t kMoveRow = 17, kMovesMax = 16u << 20;
+constexpr uint8_t kMoveAlbum = 1, kMoveBooks = 2, kMoveOwn = 4;
 
 int64_t steady_ms()
 {
@@ -1056,14 +1060,118 @@ void Library::hand_moves()
 {
     bool area = area_ && (ready_ == area_ || (ready_ == join_ && view_whole_));
     ready_card_.area = area ? area_->head().paths_stamp : 0;
+    if (view_whole_ && (!held_moves_.empty() || !held_ids_.empty())) {
+        moves_.insert(moves_.end(), held_moves_.begin(), held_moves_.end());
+        join_moves(id_moves_, held_ids_);
+        held_moves_.clear();
+        held_ids_.clear();
+    }
+    ready_card_.moves = view_whole_ ? file_stamp_ : 0;
     if (!view_whole_)
         return;
-    moves_.insert(moves_.end(), held_moves_.begin(), held_moves_.end());
-    join_moves(id_moves_, held_ids_);
-    held_moves_.clear();
-    held_ids_.clear();
     if (area_known_ || !area_ || !area_->tracks())
         ready_card_.scanned = ready_card_.scanned || card_scanned_;
+}
+
+void Library::load_moves(uint64_t stamp, uint32_t gen)
+{
+    if (!area_on_)
+        return;
+    uint64_t seq;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen != card_gen_)
+            return;
+        seq = file_seq_;
+        held_moves_.clear();
+        held_ids_.clear();
+        if (file_dir_ == dir_ && file_stamp_ == stamp) {
+            held_moves_ = file_moves_;
+            held_ids_ = file_ids_;
+            return;
+        }
+    }
+    if (persist_ && seq)
+        persist_->wait_done(seq);
+    std::string path = dir_ + "/" + kMovesFile;
+    std::vector<uint8_t> in;
+    AlbumMoves albums;
+    IdMoves ids;
+    uint32_t n = 0;
+    const uint8_t* p = nullptr;
+    bool there = read_file(path, in, kMovesMax);
+    bool ok = there && unframe(in, kMovesMagic, kMoveRow, n, p) && n > 0 && !memcmp(p, &stamp, sizeof stamp);
+    for (uint32_t i = 1; ok && i < n; i++) {
+        uint64_t v[2];
+        memcpy(v, p + i * kMoveRow, sizeof v);
+        uint8_t how = p[i * kMoveRow + sizeof v];
+        if (how & kMoveAlbum)
+            albums.push_back({v[0], v[1], (how & kMoveBooks) != 0, (how & kMoveOwn) != 0});
+        else
+            ids.push_back({v[0], v[1]});
+    }
+    if (there)
+        log_event("funeos: library %s: %u moved songs and albums %s\n", kMovesFile, ok ? n - 1 : 0,
+                  ok ? "not applied yet" : "of another scan, dropped");
+    std::lock_guard<std::mutex> l(mu_);
+    file_dir_ = dir_;
+    file_stamp_ = ok ? stamp : 0;
+    file_moves_ = albums;
+    file_ids_ = ids;
+    if (there && !ok && persist_)
+        file_seq_ = persist_->remove(path, dir_);
+    if (gen != card_gen_)
+        return;
+    held_moves_ = std::move(albums);
+    held_ids_ = std::move(ids);
+}
+
+void Library::save_moves(uint64_t was, uint64_t stamp, const AlbumMoves& albums, const IdMoves& ids)
+{
+    if (!area_on_ || dir_.empty())
+        return;
+    std::vector<uint8_t> body;
+    uint32_t n = 0;
+    auto row = [&](uint64_t from, uint64_t to, uint8_t how) {
+        for (uint64_t v : {from, to})
+            body.insert(body.end(), (const uint8_t*)&v, (const uint8_t*)&v + sizeof v);
+        body.push_back(how);
+        n++;
+    };
+    std::lock_guard<std::mutex> l(mu_);
+    if (file_dir_ != dir_ || file_stamp_ != was) {
+        file_moves_.clear();
+        file_ids_.clear();
+        file_dir_ = dir_;
+    }
+    file_moves_.insert(file_moves_.end(), albums.begin(), albums.end());
+    join_moves(file_ids_, ids);
+    file_stamp_ = stamp;
+    if (file_moves_.empty() && file_ids_.empty())
+        return;
+    row(stamp, 0, 0);
+    for (const AlbumMove& m : file_moves_)
+        row(m.first, m.second, kMoveAlbum | (m.books ? kMoveBooks : 0) | (m.own ? kMoveOwn : 0));
+    for (const auto& m : file_ids_)
+        row(m.first, m.second, 0);
+    std::vector<uint8_t> b = frame(kMovesMagic, n, body);
+    std::string path = dir_ + "/" + kMovesFile;
+    if (persist_)
+        file_seq_ = persist_->write(path, std::move(b), "", board::kDataMode);
+    else
+        write_atomic(path, b.data(), b.size(), "", board::kDataMode);
+}
+
+void Library::moves_applied(const std::string& dir, uint64_t stamp)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    if (!stamp || file_dir_ != dir || file_stamp_ != stamp)
+        return;
+    bool any = !file_moves_.empty() || !file_ids_.empty();
+    file_moves_.clear();
+    file_ids_.clear();
+    if (any && persist_)
+        file_seq_ = persist_->remove(dir + "/" + kMovesFile, dir);
 }
 
 void Library::boot_done()
@@ -1162,6 +1270,8 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
         log_event("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
     else if (!dir_.empty())
         log_event("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
+    if (s)
+        load_moves(s->head().paths_stamp, gen);
     std::shared_ptr<const Snapshot> v = view_of(s);
     if (!publish(v ? v : Snapshot::empty(), gen, false, s != nullptr))
         return nullptr;
@@ -1361,6 +1471,8 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     if (adopted) {
         std::string err;
         std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
+        if (s)
+            load_moves(s->head().paths_stamp, gen);
         std::shared_ptr<const Snapshot> v = view_of(s);
         if (publish(v ? v : Snapshot::empty(), gen, true, s != nullptr))
             cur = s;
@@ -1593,6 +1705,8 @@ void Library::run()
         ScanStats st;
         shelf_watch(so, false, gen);
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
+        if (next && next != cur)
+            save_moves(cur ? cur->head().paths_stamp : 0, next->head().paths_stamp, st.moves, st.ids);
         if (st.raw_failed)
             raw_fails_ = st.raw_fails;
         if (so.partial || st.status != ScanStatus::Done || !st.error.empty())

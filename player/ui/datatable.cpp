@@ -294,6 +294,7 @@ const std::vector<DataPath>& data_paths()
         {"home.bin", T},
         {"cards/*/library.bin", T},
         {"cards/*/paths.bin", T},
+        {"cards/*/moves.bin", T},
         {"phonetracks.bin", T, true},
         {"playlog.bin.phone", T, true},
         {".funeos-dir", K},

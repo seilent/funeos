@@ -119,7 +119,7 @@ struct CardView {
     uint32_t gen = 0, latest = 0;
     std::string dir;
     bool scanned = false, adopted = false, indexed = false;
-    uint64_t area = 0;
+    uint64_t area = 0, moves = 0;
     bool ids = false;
 };
 
@@ -152,6 +152,7 @@ public:
     void set_area(const ScanOptions& a);
     void stop();
     uint32_t rescan(bool confirm = false, bool retry = false);
+    void moves_applied(const std::string& dir, uint64_t stamp);
     uint32_t rescan_sourceless();
     uint32_t rebuild();
     void rescan_paths(const std::vector<std::string>& paths, const std::vector<LogBy>& by = {});
@@ -223,6 +224,8 @@ private:
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     void join_of(const Snapshot& card);
     void hand_moves();
+    void load_moves(uint64_t stamp, uint32_t gen);
+    void save_moves(uint64_t was, uint64_t stamp, const AlbumMoves& albums, const IdMoves& ids);
     std::vector<std::string> all_not_read() const;
     void publish_lists(PlaylistSet set, uint32_t gen, const std::shared_ptr<const Snapshot>& view, bool area = false);
     bool store_lists(bool area, uint64_t stamp, PlaylistSet& out) const;
@@ -261,6 +264,10 @@ private:
     std::shared_ptr<const AlbumArtistList> artists_;
     AlbumMoves moves_, held_moves_;
     IdMoves id_moves_, held_ids_;
+    AlbumMoves file_moves_;
+    IdMoves file_ids_;
+    std::string file_dir_;
+    uint64_t file_stamp_ = 0, file_seq_ = 0;
     std::vector<std::string> not_read_, last_not_read_, area_not_read_;
     std::vector<uint32_t> last_held_;
     std::shared_ptr<const PlaylistSet> lists_, found_lists_[2], joined_lists_;

@@ -14,6 +14,7 @@ constexpr const char* kCardsDir = "cards";
 constexpr const char* kCardDir = ".funeos";
 constexpr const char* kCardIdFile = "card.id";
 constexpr const char* kSpotFile = "spot.json";
+constexpr const char* kMovesFile = "moves.bin";
 constexpr const char* kBooksFile = "books.bin";
 constexpr const char* kReadsFile = "reads.bin";
 constexpr const char* kLegacySpot = "legacy.spot";
@@ -25,7 +26,7 @@ constexpr uint64_t kUpdStageReserve = 1u << 20;
 constexpr const char* kCardfwLock = "/tmp/funeos/funeos-cardfw.lock";
 constexpr const char* kCardfwLockOld = "/tmp/funeos-cardfw.lock";
 
-extern const char* const kCardFiles[18];
+extern const char* const kCardFiles[19];
 
 enum class CardIdState : uint8_t { Pinned, Volume, Bad, IoError };
 

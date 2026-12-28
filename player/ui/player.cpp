@@ -1429,6 +1429,7 @@ bool Player::restore(Resume mode)
             fa::decode_state(std::string(b.begin(), b.end()), st, rev)) {
             q_.set_repeat(st.repeat);
             st.rev = rev;
+            save_ = std::max(save_, st.save);
             legacy_ = std::move(st);
             legacy_on_ = access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
         }

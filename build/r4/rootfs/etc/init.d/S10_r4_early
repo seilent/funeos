@@ -165,6 +165,7 @@ start() {
     ro persist ext4 ro,noload,nodev,nosuid,noexec /mnt/vendor/persist
     data
     pstore
+    "$r/usr/libexec/funeos-startkeep" start < /dev/null > /dev/null 2>&1 &
     rfs
 }
 

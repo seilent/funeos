@@ -1690,7 +1690,7 @@ hang_state() {
 }
 
 kcrash_state() {
-    ls "$u/kcrash" 2> /dev/null | tr '\n' ' '
+    ls "$u/kcrash" 2> /dev/null | grep -vx -e boot -e starts | tr '\n' ' '
 }
 
 mod_state() {

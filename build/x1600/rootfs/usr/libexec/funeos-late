@@ -269,6 +269,7 @@ fi
 put funeos.late "$radio"
 rec late done
 [ ! -f "$r/etc/init.d/S13_funeos_cpufreq" ] || item governor nice -n 10 sh "$r/etc/init.d/S13_funeos_cpufreq" governor
+nice -n 19 "$r/usr/libexec/funeos-startkeep" start < /dev/null > /dev/null 2>&1 &
 n=0
 while [ -n "$aud" ] && [ -n "$radio" ] && [ $n -lt 120 ]; do
     ! ended "$aud_pid" || audio_end

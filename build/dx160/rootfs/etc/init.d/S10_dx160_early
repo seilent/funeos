@@ -212,6 +212,7 @@ start() {
     data
     pstore
     update
+    "$r/usr/libexec/funeos-startkeep" start < /dev/null > /dev/null 2>&1 &
     vendor
     gpu
 }

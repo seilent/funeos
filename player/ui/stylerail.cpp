@@ -8100,6 +8100,10 @@ Rect Style::curve_cell(const Side& sd, int k) const
 
 void Style::curve_dots(const Side& sd, int64_t now, std::vector<CurveDot>& out) const
 {
+    constexpr int kOut = kCurvePick + kCurveRim;
+    static_assert(kCurveY0 - kCurveTop >= kOut && kCurveEnd - kCurveY1 >= kOut && kCurveCut - kCurveY1 >= kCurvePick,
+                  "a picked point with its rim lies inside the graph's rows at both ends of the scale, its square "
+                  "under the moving curve's picture");
     const CurveModel& m = curve_;
     const Roles& r = tint_to_;
     int panel = ms_of(tok::rail_panelMs), n = (int)m.bands.size();
@@ -8107,7 +8111,7 @@ void Style::curve_dots(const Side& sd, int64_t now, std::vector<CurveDot>& out) 
     auto dot = [&](int i, fx g) {
         CurveDot d;
         curve_spot(sd, i, now, d.x, d.y);
-        d.half = fx_round(fx_lerp(fx_int(7), fx_int(14), g));
+        d.half = fx_round(fx_lerp(fx_int(7), fx_int(kCurvePick), g));
         fx lit = (m.edit & 1 << (int)CurveField::Gain) && i == m.band ? curve_lit((int)CurveField::Gain, now) : 0;
         d.rgb = key_mix(key_mix(r.key, r.light, g), r.accent, lit);
         out.push_back(d);

@@ -2250,9 +2250,10 @@ private:
         int due = 0;
         CurveFace face[kCurveTiles];
     };
-    static constexpr int kCurveTop = 168, kCurveY0 = 176, kCurveY1 = 568, kCurveEnd = 608, kCurveCut = 584,
+    static constexpr int kCurveTop = 168, kCurveY0 = 186, kCurveY1 = 568, kCurveEnd = 608, kCurveCut = 584,
                          kCurveTileY = 632, kCurveTileH = 96, kCurveFoot = 736, kCurveRows = 744,
-                         kCurveHalf = 250, kCurveReach = 40, kCurveDot = 28, kCurveSame = 24;
+                         kCurveHalf = 250, kCurveReach = 40, kCurveDot = 28, kCurveSame = 24,
+                         kCurvePick = 14;
     int cols_top() const { return curve_.on ? kCurveRows : kColRowsTop; }
     int cols_foot() const { return curve_.on ? kCurveFoot : kColFoot; }
     void cols_relay();

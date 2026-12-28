@@ -610,7 +610,7 @@ for t in 'שירים שהקלטנו בלילות החורף הארוכים לי�
     i=$((i + 1))
     g "zrtllong/$i.flac" "TITLE=$t" 'ARTIST=להקת החוף הצפוני והתזמורת של בית הספר הישן' "ALBUM=$t" TRACKNUMBER=1
 done
-mkdir -p group/nfd group/greek group/cyrcaps group/greekmix
+mkdir -p group/nfd group/greek group/cyrcaps group/greekmix group/lettermix group/lettercaps
 ff -i grp.flac -c copy -metadata title='Lent' -metadata artist=$'Cafe\xcc\x81 Sola' -metadata album='Matin' \
     -metadata track='1' group/nfd/1.flac
 ff -i grp.flac -c copy -metadata title='Vif' -metadata artist=$'Cafe\xcc\x81 Sola' -metadata album='Matin' \
@@ -627,6 +627,18 @@ ff -i grp.flac -c copy -metadata title='Πρωινός' -metadata artist='Αύρ
     -metadata track='1' group/greekmix/1.flac
 ff -i grp.flac -c copy -metadata title='Βράδυ' -metadata artist='Αύρα Νότος' -metadata album='Ώρες Φωτός' \
     -metadata track='2' group/greekmix/2.flac
+i=0
+for t in 'Моє світло ґаздині' 'Ђачка љуљашка' 'Қысқы әңгіме' 'Ήσυχος ύπνος'; do
+    i=$((i + 1))
+    ff -i grp.flac -c copy -metadata title="$t" -metadata artist='Њени Ћилими' -metadata album='Її Ґанок' \
+        -metadata track="$i" "group/lettermix/$i.flac"
+done
+i=0
+for t in 'МОЄ СВІТЛО ҐАЗДИНІ' 'ЂАЧКА ЉУЉАШКА' 'ҚЫСҚЫ ӘҢГІМЕ' 'ΉΣΥΧΟΣ ΎΠΝΟΣ'; do
+    i=$((i + 1))
+    ff -i grp.flac -c copy -metadata title="$t" -metadata artist='ΈΝΑ ΌΝΕΙΡΟ' -metadata album='ҚҰС ҮНІ' \
+        -metadata track="$i" "group/lettercaps/$i.flac"
+done
 for i in 1 2 3; do
     g "vatag/$i.flac" "TITLE=Tagged Mix $i" "ARTIST=Delta $i" 'ALBUM=Tagged Mix' 'ALBUMARTIST=Various Artists' "TRACKNUMBER=$i"
     g "feat/$i.flac" "TITLE=Solo $i" ARTIST=Solo 'ALBUM=Solo Album' "TRACKNUMBER=$i"

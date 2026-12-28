@@ -107,6 +107,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     plview:500:empty plview:500:head:ja plview:500:head:ar plview:500:head:th plview:500:head:thlow plview:500:head:thtwo plview:500:head:en
     plview:100:head:thtwo:back plview:200:head:thtwo:back
     plview:500:head:thdot plview:500:head:dots
+    plview:500:head:uk plview:500:head:sr plview:500:head:kk plview:500:head:el
     plview:60:@ผู้หญิง plview:130:@ผู้หญิง plview:200:@ผู้หญิง plview:270:@ผู้หญิง plview:340:@ผู้หญิง plview:410:@ผู้หญิง plview:480:@ผู้หญิง
     plview:60:@ผู้หญิง:back plview:130:@ผู้หญิง:back plview:200:@ผู้หญิง:back plview:270:@ผู้หญิง:back
     plview:60:@mr.sora_vol.2,_re plview:130:@mr.sora_vol.2,_re plview:200:@mr.sora_vol.2,_re plview:270:@mr.sora_vol.2,_re plview:340:@mr.sora_vol.2,_re plview:410:@mr.sora_vol.2,_re plview:480:@mr.sora_vol.2,_re
@@ -789,7 +790,8 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:38 group-album-mixed
     group-np-heen=npalbum:1000:title:@הקלטות_מהקיץ_האחרון_Recorded_On_The_Long_Way_Home_From_The_Sea
     group-np-enhe=npalbum:1000:title:@Evening_Trains_שירים_שהקלטנו_בלילות_החורף_הארוכים
     group-np-ar=npalbum:1000:title:@أغنيات_سجلناها_في_ليالي_الشتاء_الطويلة_قرب_البحر_الشمالي_القديم
-    group-album-greekmix=album:2500:@Ώρες_Φωτός)
+    group-album-greekmix=album:2500:@Ώρες_Φωτός group-album-lettermix=album:2500:@Її_Ґанок
+    group-album-lettercaps=album:2500:@ҚҰС_ҮНІ)
 cue_list=(cue-albums-play=hub:albums:play)
 style_list=()
 for style_scheme in teal red; do

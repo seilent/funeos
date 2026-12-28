@@ -214,16 +214,23 @@ noto_th=NotoSansThai-v2.002
 noto_th_url=https://github.com/notofonts/thai/releases/download/$noto_th/$noto_th.zip
 noto_th_sha=af889cc673fc714060ce5e4e088fbad32aa4c0571a19958efeaff128a22da485
 noto_th_w=(Light Regular)
+noto_lgc=NotoSans-v2.015
+noto_lgc_url=https://github.com/notofonts/latin-greek-cyrillic/releases/download/$noto_lgc/$noto_lgc.zip
+noto_lgc_sha=0c34df072a3fa7efbb7cbf34950e1f971a4447cffe365d3a359e2d4089b958f5
+lgc=NotoSans-Regular
 serif=NotoSerifJP-Regular
 serif_rel=Serif2.003
 serif_url=https://github.com/notofonts/noto-cjk/releases/download/$serif_rel/12_NotoSerifJP.zip
 serif_sha=53bdd2a6e4eb63bf24f7890e018dddb94366e3555d0814c72b74fbb128f328f0
 serif_cut_sha=684948188a1ebbbcac8952e5884fd9aa636e76f75d4fe47d85130dd0ca0bc90d
+lgc_cut_sha=f586edd45451a30d77a199bd22b3b6bc6c03f26770683325d7e8520019f0fc50
 korean_cut_sha=9fa31da6d3381ce45ec74195141599fa0b9ccca983b1d2eb9289a78b14054be9
 ft_ver=4.63.0
 ft_url=https://files.pythonhosted.org/packages/2c/47/c99d5268f354002ce80f8d029cd9d7d872969da1de8b93d32de4dc56d6f4/fonttools-$ft_ver-py3-none-any.whl
 ft_sha=445af2eab030a16b9171ea8bdda7ebf7d96bda2df88ee182a464252f6e05e20d
-declare -A noto_sha=([NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00fc69775b78fa041378a9f907af28fe01
+declare -A noto_sha=([NotoSans-Regular.ttf]=f3961a9cde016d41a4879aecda1474d3a36d6bf54fa0e4643de029cc2248b0e8
+    [NotoSans-OFL.txt]=cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a
+    [NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00fc69775b78fa041378a9f907af28fe01
     [NotoSansArabic-OFL.txt]=a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
     [NotoSansHebrew-Light.ttf]=3b0373eb776e76628e63b82e1698938f3174d7b45fc7f1a1abb761c23774f52c
     [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47
@@ -356,12 +363,28 @@ serif_cut() {
     mv "$part" "$dst"
 }
 
+lgc_cut() {
+    local dst=$cache/$lgc-cut.ttf whl=$cache/fonttools-$ft_ver-py3-none-any.whl part
+    if [[ -f $dst ]] && echo "$lgc_cut_sha  $dst" | sha256sum -c --status; then
+        return
+    fi
+    fetch "$ft_url" "$whl" "$ft_sha"
+    part=$dst.part.$$
+    env LC_ALL=C PYTHONPATH="$whl" python3 -s -m fontTools.subset "$cache/$lgc.ttf" --output-file="$part" \
+        --unicodes-file="$here/gfx/fontletter.txt" --layout-features=kern --no-hinting --no-harfbuzz-repacker ||
+        { rm -f "$part"; echo "build.sh: fontTools $ft_ver could not subset $lgc.ttf" >&2; exit 1; }
+    echo "$lgc_cut_sha  $part" | sha256sum -c --status ||
+        { rm -f "$part"; echo "build.sh: sha256 mismatch for the $lgc.ttf subset of player/gfx/fontletter.txt" >&2; exit 1; }
+    mv "$part" "$dst"
+}
+
 faces_check() {
     local whl=$cache/fonttools-$ft_ver-py3-none-any.whl
     fetch "$ft_url" "$whl" "$ft_sha"
     env LC_ALL=C PYTHONPATH="$whl" python3 -s "$here/tools/facebox.py" "$here/gfx/font.h" "$here/gfx/font.cpp" \
         "$tokens" "$out/fonts" "$fall" > "$out/facebox.txt"
-    [[ ${font_sha:0:16}${cjk_sha:0:16}${hangul_sha:0:16} == 3f62c51e05e3b5a1f3e035dbcb69d8289a83877e343381d0 ]] ||
+    [[ ${font_sha:0:16}${cjk_sha:0:16}${hangul_sha:0:16}${lgc_cut_sha:0:16} == \
+        3f62c51e05e3b5a1f3e035dbcb69d8289a83877e343381d0f586edd45451a30d ]] ||
         { echo "build.sh: a font pin moved, measure kHudInkTopMille and kHudInkBottomMille again" >&2; exit 1; }
 }
 
@@ -646,6 +669,7 @@ deps() {
     fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"
     fetch "$noto_he_url" "$cache/$noto_he.zip" "$noto_he_sha"
     fetch "$noto_th_url" "$cache/$noto_th.zip" "$noto_th_sha"
+    fetch "$noto_lgc_url" "$cache/$noto_lgc.zip" "$noto_lgc_sha"
     fetch "$serif_url" "$cache/NotoSerifJP-$serif_rel.zip" "$serif_sha"
     rm -f "${out:?}"/fonts/Noto*
     local s z w ws=()
@@ -661,6 +685,11 @@ deps() {
         noto_get "$z" OFL.txt "NotoSans$s-OFL.txt"
         cp "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
     done
+    noto_get "$cache/$noto_lgc.zip" "NotoSans/unhinted/ttf/$lgc.ttf" "$lgc.ttf"
+    noto_get "$cache/$noto_lgc.zip" OFL.txt NotoSans-OFL.txt
+    lgc_cut
+    cp "$cache/$lgc-cut.ttf" "$out/fonts/$lgc.ttf"
+    cp "$cache/NotoSans-OFL.txt" "$out/fonts/"
     noto_get "$cache/NotoSerifJP-$serif_rel.zip" "SubsetOTF/JP/$serif.otf" "$serif.otf"
     noto_get "$cache/NotoSerifJP-$serif_rel.zip" LICENSE NotoSerifJP-OFL.txt
     serif_cut

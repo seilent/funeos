@@ -16,7 +16,6 @@ GREEK = ((0x0370, 0x03FF), (0x1F00, 0x1FFF))
 DROP = {0x0300, 0x0301, 0x0304, 0x0306, 0x0313, 0x0314, 0x0342}
 DIALYTIKA = 0x0308
 SHARP_S, CAPITAL_SHARP_S = 0x00DF, 0x1E9E
-FINAL_SIGMA, SIGMA = 0x03C2, 0x03A3
 FORMATS = {0, 4, 6, 12, 13}
 RANGE = re.compile(r'\{(0x[0-9A-Fa-f]+), (0x[0-9A-Fa-f]+)\}')
 DIRS = (('UPPER', 'Upper'), ('lower', 'Lower'))
@@ -100,6 +99,7 @@ def sources():
     tables.update(range_tables(h))
     prim = re.findall(r'"([^"]+)"', grab(cpp, r'kFaceFiles\[Fonts::kPrimFaces\] = \{(.*?)\};', 'kFaceFiles',
                                          FONT_CPP).group(1))
+    letter = grab(cpp, r'kLetterFace = "([^"]+)";', 'kLetterFace', FONT_CPP).group(1)
     serif = grab(cpp, r'kSerifFace = "([^"]+)";', 'kSerifFace', FONT_CPP).group(1)
     han_files = re.findall(r'\{"([^"]+)"', grab(cpp, r'kHanFaces\[\] = \{(.*?)\};', 'kHanFaces', FONT_CPP).group(1))
     han_name = grab(cpp, r'v\.ranges\.assign\(std::begin\((k\w+)\), std::end\(\1\)\)', 'the Han view ranges',
@@ -125,7 +125,7 @@ def sources():
         die('the fallback faces differ: %s in %s, %s in %s' % (' '.join(fall), MAIN_CPP, ' '.join(rescue), RESCUE_CPP))
     if len(prim) != 5 or not fall:
         die('%d kFaceFiles names in %s and %d fallback faces in %s' % (len(prim), FONT_CPP, len(fall), MAIN_CPP))
-    return prim, serif, fall, (han_files, tables[han_name]), saver
+    return prim, letter, serif, fall, (han_files, tables[han_name]), saver
 
 
 def unidata(path):
@@ -173,16 +173,16 @@ def inside(c, ranges):
 
 
 class Faces:
-    def __init__(self, fonts, fallback, prim, serif, fall, han, saver):
-        self.names = ['kFaceFiles'] + fall
+    def __init__(self, fonts, fallback, prim, letter, serif, fall, han, saver):
+        self.names = ['kFaceFiles', letter] + fall
         self.files = []
         self.weights = []
         for n in prim:
             m, sha = cmap(os.path.join(fonts, n))
             self.weights.append([m])
             self.files.append((n, sha, len(m)))
-        for n in fall:
-            m, sha = cmap(os.path.join(fallback, n))
+        for d, n in [(fonts, letter)] + [(fallback, n) for n in fall]:
+            m, sha = cmap(os.path.join(d, n))
             for w in self.weights:
                 w.append(m)
             self.files.append((n, sha, len(m)))
@@ -255,11 +255,6 @@ class Data:
 
 def build(ud, faces):
     weights = range(len(faces.weights))
-    for w in weights:
-        f = faces.draw(SIGMA, w)
-        if f is not None and FINAL_SIGMA in faces.weights[w][f]:
-            die('U+03C2 has a glyph in %s, the face of U+03A3: the final sigma rule lands with that face'
-                % faces.names[f])
     out = {}
     for direction, _ in DIRS:
         taken, left = [], []
@@ -385,8 +380,8 @@ def main(argv):
     if len(argv) != 6 or argv[1] not in ('write', 'check'):
         die('usage: fontcase.py write|check UNICODEDATA FONTS_DIR FALLBACK_DIR HEADER')
     ud = Data(*unidata(argv[2]))
-    prim, serif, fall, han, saver = sources()
-    faces = Faces(argv[3], argv[4], prim, serif, fall, han, saver)
+    prim, letter, serif, fall, han, saver = sources()
+    faces = Faces(argv[3], argv[4], prim, letter, serif, fall, han, saver)
     table = build(ud, faces)
     text = header(table)
     sys.stdout.write(report(table, faces))

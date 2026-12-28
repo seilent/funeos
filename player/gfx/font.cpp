@@ -66,6 +66,7 @@ constexpr size_t kCapsSteps = (size_t)kCapsWays << kCapsSetBits;
 constexpr int kCapsZoom = 15;
 
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf", "selawksb.ttf"};
+const char* kLetterFace = "NotoSans-Regular.ttf";
 const char* kSerifFace = "NotoSerifJP-Regular.otf";
 static_assert((int)Weight::SemiBold + 1 == Fonts::kPrimFaces);
 const char* kStyleFiles[Fonts::kStyleFaces] = {"Gabarito-Regular.ttf", "Gabarito-Medium.ttf", "Gabarito-SemiBold.ttf",
@@ -86,7 +87,7 @@ const std::pair<uint32_t, uint32_t> kHalfKanaRanges[] = {{0xFF61, 0xFF9F}};
 
 const std::pair<uint32_t, uint32_t> kHangulRanges[] = {{0x1100, 0x11FF}, {0xAC00, 0xD7AF}};
 
-const std::pair<uint32_t, uint32_t> kCasedRanges[] = {{0x386, 0x3AB}, {0x400, 0x42F}};
+const std::pair<uint32_t, uint32_t> kCasedRanges[] = {{0x386, 0x3AB}, {0x400, 0x42F}, {0x490, 0x4F9}};
 
 constexpr std::pair<uint32_t, uint32_t> kNoLetters[] = {{0x05BE, 0x05BE}, {0x05C0, 0x05C0}, {0x05C3, 0x05C3},
                                                         {0x05C6, 0x05C6}, {0x05F3, 0x05F4}, {0x0600, 0x060F},
@@ -419,7 +420,8 @@ void Fonts::edge_keep(Face& f, bool prim)
     if (!prim)
         for (const std::pair<uint32_t, uint32_t>& r : kCasedRanges)
             for (uint32_t c = r.first; c <= r.second; c++)
-                if (int g = stbtt_FindGlyphIndex(f.info, (int)c); g > 0 && g < f.info->numGlyphs)
+                if (int g = stbtt_FindGlyphIndex(f.info, (int)apply_case(c, Case::Upper));
+                    g > 0 && g < f.info->numGlyphs)
                     keep[(size_t)g] = true;
     for (size_t i = 0; prim && i < std::size(kMarks); i++)
         f.mark[i] = stbtt_FindGlyphIndex(f.info, kMarks[i]);
@@ -872,10 +874,8 @@ bool Fonts::load_face(Face& f, bool worker)
         }
         log_info("fonts: %s loaded\n", base_of(f.path).c_str());
     }
-    if (ok && !f.ranged)
-        for (const auto& h : kHanFaces)
-            if (base_of(f.path) == h.file)
-                edge_keep(f, false);
+    if (ok && base_of(f.path) == kLetterFace)
+        edge_keep(f, false);
     {
         std::lock_guard<std::mutex> lk(face_mu_);
         for (Face& v : fall_) {
@@ -1032,6 +1032,10 @@ bool Fonts::open_faces(const std::string& dir, const std::vector<std::string>& f
             fprintf(stderr, "funeos: font %s missing\n", prim_[i].path.c_str());
             ok = false;
         }
+    }
+    if (!fallback.empty()) {
+        fall_.emplace_back();
+        fall_.back().path = dir + "/" + kLetterFace;
     }
     for (const std::string& p : fallback) {
         for (const auto& h : kHanFaces) {

@@ -1277,7 +1277,10 @@ public:
     bool swipe_waits() const { return sw_.on && sw_.goal >= 0 && !sw_.seen; }
     bool swipe_leads(int64_t now) const { return swipe_waits() && !sw_.tried && runs(move_.asked, now, kSwipeLead); }
     bool in_sweep() const { return sweeps(); }
-    bool sweep_due(int64_t now) const { return scrub_on_ && due() && seq_ != tried_seq_ && rows_wait(now); }
+    bool sweep_due(int64_t now) const
+    {
+        return due() && seq_ != tried_seq_ && (swipe_waits() || (scrub_on_ && rows_wait(now)));
+    }
     void tried()
     {
         sw_.tried = true;

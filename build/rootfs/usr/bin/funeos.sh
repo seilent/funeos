@@ -165,6 +165,8 @@ rums=0
 rlogo=0
 rcrash=0
 rbusy=
+cown=
+cmark=
 rtook=0
 rran=0
 safe1=0
@@ -2889,6 +2891,9 @@ card() {
         if [ $rc = 5 ]; then
             say "card $dev needs a check, left to funeos"
             return 0
+        elif [ $rc != 0 ]; then
+            say "card $dev not probed, funeos-fatck --probe exit $rc, left to funeos"
+            return 0
         fi
     fi
     if ! fmtpend "$c" "$lnode"; then
@@ -4227,6 +4232,13 @@ rrec() {
     fi
 }
 
+card_marked() {
+    local x= y=
+    read -r x y 2> /dev/null < "$t/funeos-rescue.card"
+    case "$x $y" in "ro "?*) return 0 ;; esac
+    return 1
+}
+
 mtp_stop() {
     umtprd_on || return 0
     if [ $fam = mt8590 ]; then
@@ -4238,8 +4250,21 @@ mtp_stop() {
     ! umtprd_on || mtp_cut
 }
 
+card_try() {
+    local rc=0
+    bounded_for "$@" || rc=$?
+    [ -z "$bleft" ] || return 125
+    return $rc
+}
+
+card_wait() {
+    echo $blv 2> /dev/null > "$bl"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+}
+
 rcard() {
-    local dev i=0 u x y f p rc key= sc= kr=0 cls= ro= h rep=0 why= lty lnode lrec
+    local dev i=0 x f p rc ro= h lty lnode lrec
+    local cans ccls crep cwhy ckey cscale
     lun_clear
     if lun_set; then
         rrec exported
@@ -4338,74 +4363,23 @@ rcard() {
     x=
     read -r x 2> /dev/null < "$r/sys/block/mmcblk0/ro"
     if [ -n "$lty" ] && [ "$x" != 1 ]; then
-        rc=0
-        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
-        if [ -n "$bleft" ]; then
-            rrec none card check still running
-            return 0
-        fi
-        if [ $rc = 5 ]; then
-            rm -f "$t/funeos-rescue.vol"
-            bounded sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$dev" "$t/funeos-rescue.vol" || kr=$?
-            if [ -n "$bleft" ]; then
+        card_sound "$dev" "$d" card_try card_wait "$t/funeos-rescue.checked"
+        case $cans in
+            running)
                 rrec none card check still running
                 return 0
-            fi
-            read -r key sc x 2> /dev/null < "$t/funeos-rescue.vol"
-            rm -f "$t/funeos-rescue.vol"
-            case $key in *[!0-9A-Za-z:-]*) key= ;; esac
-            case $sc in *[!0-9]*) sc= ;; esac
-            if [ -n "$key" ] && [ -f "$t/funeos-rescue.checked" ]; then
-                while read -r u x y; do
-                    [ "$u" = "$key" ] && cls=$x && rep=${y:-0}
-                done < "$t/funeos-rescue.checked"
-            fi
-            if [ -z "$cls" ] && [ -n "$sc" ]; then
-                say "card check skipped, scale $sc, CHECK CARD checks it"
-            elif [ -z "$cls" ]; then
-                echo $blv 2> /dev/null > "$bl"
-                bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
-                rm -f "$t/funeos-rescue.fatck"
-                rc=0
-                bounded_for 310 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" \
-                    --bound 300000 || rc=$?
-                if [ -n "$bleft" ]; then
-                    rrec none card check still running
-                    return 0
-                fi
-                { read -r cls x; read -r x why; } 2> /dev/null < "$t/funeos-rescue.fatck"
-                [ "$x" = why ] || why=
-                case $cls in '' | *[!0-9]*) cls=none ;; esac
-                if [ "$cls" = 2 ] &&
-                    "$r/usr/bin/funeos-fatck" --repairable "$t/funeos-rescue.fatck" --record "$d/fatcheck.vol"; then
-                    rep=1
-                fi
-                [ -z "$key" ] || echo "$key $cls $rep" >> "$t/funeos-rescue.checked"
-                say "card check class $cls, exit $rc${why:+, why $why}"
-            fi
-            case $cls in
-                2)
-                    ro="card has errors, fix on a computer"
-                    [ "$rep" != 1 ] || ro="card has errors, START FUNE to fix"
-                    ;;
-                8) ro="card has errors, fix on a computer" ;;
-                *)
-                    if [ -s "$d/fatfix.pend" ]; then
-                        if [ -n "$sc" ]; then
-                            ro="repair pending"
-                        elif [ -z "$key" ]; then
-                            say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"
-                            ro="repair pending"
-                        elif ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then
-                            say "fatfix.pend not read, kept as a pending repair"
-                            ro="repair pending"
-                        elif printf '%s\n' "$x" | awk -v k="$key" '$1 == k {f = 1} END {exit !f}'; then
-                            ro="repair pending"
-                        fi
-                    fi
-                    ;;
-            esac
-        fi
+                ;;
+            changed)
+                rrec none card not read
+                return 0
+                ;;
+            errors)
+                ro="card has errors, fix on a computer"
+                [ "$crep" != 1 ] || ro="card has errors, START FUNE to fix"
+                ;;
+            pending) ro="repair pending" ;;
+            unchecked) ro="check needed" ;;
+        esac
     fi
     rc=0
     card_mount "$dev" "$lty" ${ro:+ro} || rc=$?
@@ -4429,7 +4403,8 @@ mt_rec() {
 }
 
 mt_card() {
-    local m=$1 sd=$asd disk dev f p i=0 u x y rc key= sc= kr=0 cls= ro= lty lnode lrec
+    local m=$1 sd=$asd disk dev f p i=0 x rc ro= seen= lty lnode lrec
+    local cans ccls crep cwhy ckey cscale
     cmnt=
     if [ "$m" = menu ]; then
         lun_clear
@@ -4512,68 +4487,21 @@ mt_card() {
     x=
     read -r x 2> /dev/null < "$r/sys/block/$disk/ro"
     if [ -n "$lty" ] && [ "$x" != 1 ]; then
-        rc=0
-        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
-        if [ -n "$bleft" ]; then
-            mt_rec none card check still running
-            return 1
-        fi
-        if [ $rc = 5 ]; then
-            rm -f "$t/funeos-rescue.vol"
-            bounded sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$dev" "$t/funeos-rescue.vol" || kr=$?
-            if [ -n "$bleft" ]; then
+        [ "$m" != menu ] || seen=$t/funeos-rescue.checked
+        card_sound "$dev" "$d" card_try card_wait "$seen"
+        case $cans in
+            running)
                 mt_rec none card check still running
                 return 1
-            fi
-            read -r key sc x 2> /dev/null < "$t/funeos-rescue.vol"
-            rm -f "$t/funeos-rescue.vol"
-            case $key in *[!0-9A-Za-z:-]*) key= ;; esac
-            case $sc in *[!0-9]*) sc= ;; esac
-            if [ "$m" = menu ] && [ -n "$key" ] && [ -f "$t/funeos-rescue.checked" ]; then
-                while read -r u x y; do
-                    [ "$u" = "$key" ] && cls=$x
-                done < "$t/funeos-rescue.checked"
-            fi
-            if [ "$m" != menu ]; then
-                :
-            elif [ -z "$cls" ] && [ -n "$sc" ]; then
-                say "card check skipped, scale $sc"
-            elif [ -z "$cls" ]; then
-                echo $blv 2> /dev/null > "$bl"
-                bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
-                    "checking the card, keep it in"
-                rm -f "$t/funeos-rescue.fatck"
-                rc=0
-                bounded_for 310 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" \
-                    --bound 300000 || rc=$?
-                if [ -n "$bleft" ]; then
-                    mt_rec none card check still running
-                    return 1
-                fi
-                read -r cls x 2> /dev/null < "$t/funeos-rescue.fatck"
-                case $cls in '' | *[!0-9]*) cls=none ;; esac
-                [ -z "$key" ] || echo "$key $cls 0" >> "$t/funeos-rescue.checked"
-                say "card check class $cls, exit $rc"
-            fi
-            case $cls in
-                2 | 8) ro="card has errors, fix on a computer" ;;
-                *)
-                    if [ -s "$d/fatfix.pend" ]; then
-                        if [ -n "$sc" ]; then
-                            ro="repair pending"
-                        elif [ -z "$key" ]; then
-                            say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"
-                            ro="repair pending"
-                        elif ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then
-                            say "fatfix.pend not read, kept as a pending repair"
-                            ro="repair pending"
-                        elif printf '%s\n' "$x" | awk -v k="$key" '$1 == k {f = 1} END {exit !f}'; then
-                            ro="repair pending"
-                        fi
-                    fi
-                    ;;
-            esac
-        fi
+                ;;
+            changed)
+                mt_rec none card not read
+                return 1
+                ;;
+            errors) ro="card has errors, fix on a computer" ;;
+            pending) ro="repair pending" ;;
+            unchecked) ro="check needed" ;;
+        esac
     fi
     if [ "$m" != menu ]; then
         if [ -n "$ro" ]; then
@@ -4671,6 +4599,23 @@ gone_wait() {
     say "funeos.gone dirs still there after 120 s"
 }
 
+card_leave() {
+    local sd=$sd x=
+    case $fam in
+        x1600) ;;
+        ap80 | mt8590) sd=$asd ;;
+        *) return 0 ;;
+    esac
+    [ $fam = mt8590 ] || card_marked || return 0
+    cown=1
+    if runmount; then
+        rm -f "$t/funeos-rescue.card"
+        return 0
+    fi
+    read -r x 2> /dev/null < "$t/funeos-rescue.card"
+    say "card left to funeos as it is, ${x:-no record}"
+}
+
 rleave() {
     say "$1"
     vwait
@@ -4684,6 +4629,7 @@ rleave() {
         return 0
     fi
     rtook=1
+    card_leave
     resc= rwhy= gwhy= rums=0 rlogo=0 pst=
     say "rescue left"
     data_stop && settle && data_dir
@@ -4711,6 +4657,8 @@ slot_reset() {
 
 rexit() {
     local e=$1 rc=0
+    [ -z "$cmark" ] || rrec "$cmark"
+    cmark=
     if [ -e "$lock/stop" ]; then
         vwait
         lun_clear
@@ -4725,7 +4673,7 @@ rexit() {
             0 | 10)
                 lun_clear
                 [ -z "$rq" ] || vwait
-                [ $fam != mt8590 ] || runmount
+                card_leave
                 [ "$e" != data ] || data_stop || return 0
                 jrun || rc=$?
                 if [ $rc = 1 ]; then
@@ -4809,6 +4757,7 @@ rexit() {
                 ;;
             14)
                 say "rescue exit 14, card step"
+                rm -f "$t/funeos-rescue.checked"
                 lun_clear
                 rums=0 gwhy=
                 if lun_set; then
@@ -4848,6 +4797,7 @@ rexit() {
         quiet_mark rescue "$rq"
         rq= resc= rwhy= gwhy= rlogo=0
         if data_stop && settle; then
+            card_leave
             slot_reset
             safe1=0 pst=
             data_dir
@@ -4886,6 +4836,7 @@ rpass() {
         fi
         lun_set && rums=1
         if [ -n "$rbusy" ]; then
+            ! card_marked || read -r cmark 2> /dev/null < "$t/funeos-rescue.card"
             rrec busy "$rbusy"
             rbusy=
         fi
@@ -5156,6 +5107,7 @@ launch() {
     case $fam in a105 | m500 | dx160) safe_next ;; esac
     case $fam in m500 | dx160) want_drop ;; esac
     [ $fam != m500 ] || true 2> /dev/null > "$t/funeos.menu" || say "funeos.menu not written"
+    [ -n "$resc" ] || ! card_marked || card_leave
     while :; do
         data_here
         if [ -e "$lock/stop" ]; then
@@ -5259,6 +5211,7 @@ launch() {
             "$t/funeos.scanned" "$t/funeos.deadend"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
         webkeep=0
+        { card_marked && mnt_opts "$asd" > /dev/null; } || rm -f "$t/funeos-rescue.card"
         seen_h=0
         seen_s=0
         rm -f "$d/crash.seen" "$d/rested"
@@ -5272,7 +5225,7 @@ launch() {
             say "start count $nmem not written, counted for this boot alone"
         fi
         gadget
-        if [ $fam = x1600 ] && [ $first = 1 ]; then
+        if [ $fam = x1600 ] && [ $first = 1 ] && [ -z "$cown" ]; then
             rec card start
             card
             rec card end $?

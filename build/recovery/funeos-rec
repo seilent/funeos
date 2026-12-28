@@ -150,7 +150,8 @@ card_ro() {
         say "card $lnode probe still running after 10 s"
         return 1
     fi
-    if [ $rc = 5 ]; then
+    if [ $rc != 0 ]; then
+        [ $rc = 5 ] || say "card $lnode not probed, funeos-fatck --probe exit $rc"
         echo "check needed"
     elif [ "$board" = dx160 ] && [ "$ty" = exfat ] && [ ! -e "$r/etc/funeos/exfat.rw" ]; then
         echo "card is exfat, read only"

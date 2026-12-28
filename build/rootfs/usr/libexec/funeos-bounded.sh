@@ -41,6 +41,119 @@ layout_line() {
     return 1
 }
 
+card_volkey() {
+    local v=$t/funeos-rescue.vol x rc=0
+    rm -f "$v"
+    "$2" 10 sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$1" "$v" || rc=$?
+    ckey= cscale=
+    read -r ckey cscale x 2> /dev/null < "$v"
+    rm -f "$v"
+    case $ckey in *[!0-9A-Za-z:-]*) ckey= ;; esac
+    case $cscale in *[!0-9]*) cscale= ;; esac
+    return $rc
+}
+
+card_fixdue() {
+    local x y
+    [ -s "$1" ] || return 1
+    [ -z "$cscale" ] || return 0
+    if [ -z "$ckey" ]; then
+        say "no card key, kept as a pending repair"
+        return 0
+    fi
+    if ! y=$(cat "$1" 2> /dev/null); then
+        say "fatfix.pend not read, kept as a pending repair"
+        return 0
+    fi
+    while read -r x y; do
+        [ "$x" != "$ckey" ] || return 0
+    done << EOF
+$y
+EOF
+    return 1
+}
+
+card_sound() {
+    local dev=$1 at=$2 try=$3 show=$4 seen=$5 out=$t/funeos-rescue.fatck n=0 rc=0 was u x y
+    cans=sound ccls= crep=0 cwhy= ckey= cscale=
+    "$try" 10 "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$at/fatcheck.vol" --pend "$at/fatfix.pend" || rc=$?
+    case $rc in
+        0) return 0 ;;
+        5) ;;
+        125)
+            cans=running
+            return 1
+            ;;
+        *)
+            say "card check: funeos-fatck --probe exit $rc"
+            cans=unchecked
+            return 1
+            ;;
+    esac
+    rc=0
+    card_volkey "$dev" "$try" || rc=$?
+    if [ $rc = 125 ]; then
+        cans=running
+        return 1
+    fi
+    if [ -n "$seen" ] && [ -n "$ckey" ] && [ -f "$seen" ]; then
+        while read -r u x y; do
+            [ "$u" = "$ckey" ] && ccls=${x%%,*} cwhy=${x#*,} crep=${y:-0}
+        done < "$seen"
+    fi
+    if [ -z "$ccls" ] && [ -n "$cscale" ]; then
+        say "card check skipped, scale $cscale, CHECK CARD checks it"
+        ccls=0
+    fi
+    while [ -z "$ccls" ]; do
+        "$show"
+        rm -f "$out"
+        rc=0
+        "$try" 310 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$out" --bound 300000 || rc=$?
+        if [ $rc = 125 ]; then
+            cans=running
+            return 1
+        fi
+        x=
+        { read -r ccls y; read -r x cwhy y; } 2> /dev/null < "$out"
+        [ "$x" = why ] || cwhy=
+        case $ccls in '' | *[!0-9]*) ccls=none ;; esac
+        say "card check class $ccls, exit $rc${cwhy:+, why $cwhy}"
+        was=$ckey
+        rc=0
+        card_volkey "$dev" "$try" || rc=$?
+        if [ $rc = 125 ]; then
+            cans=running
+            return 1
+        fi
+        if [ "$was" != "$ckey" ]; then
+            say "card changed during the check"
+            n=$((n + 1))
+            ccls=
+            [ $n -lt 2 ] || {
+                cans=changed
+                return 1
+            }
+            continue
+        fi
+        if [ "$ccls" = 2 ] &&
+            "$r/usr/bin/funeos-fatck" --repairable "$out" --record "$at/fatcheck.vol"; then
+            crep=1
+        fi
+        [ -z "$seen" ] || [ -z "$ckey" ] || echo "$ckey $ccls,$cwhy $crep" >> "$seen"
+    done
+    case $ccls in
+        0 | 6) ;;
+        2 | 8) cans=errors ;;
+        3) [ "$cwhy" = budget ] || cans=unchecked ;;
+        *) cans=unchecked ;;
+    esac
+    if [ $cans != errors ] && card_fixdue "$at/fatfix.pend"; then
+        cans=pending
+    fi
+    [ $cans = sound ]
+}
+
 card_start() {
     local s
     s=$(cat "$2/$1/stat" 2> /dev/null) || return 0

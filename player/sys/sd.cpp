@@ -646,6 +646,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.holders = data_dir + "/sd.holders";
     p.release = run_dir + "/funeos.sdrel";
     p.fail = run_dir + "/funeos.fail";
+    p.menu = run_dir + "/funeos-rescue.card";
     p.fix_marker = run_dir + "/funeos.fatfix";
     p.fix_out = run_dir + "/funeos.fatfix.out";
     p.fix_prog = run_dir + "/funeos.fatfix.prog";
@@ -1348,6 +1349,8 @@ void SdMachine::set(SdState s)
             ident_on_ = false;
             hooks_.card_ident(nullptr, "");
         }
+        if (!mounted())
+            menu_over();
     }
     if (state_ == SdState::Releasing && s != SdState::Releasing)
         ::unlink(p_.release.c_str());
@@ -2110,6 +2113,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         drop_mount(own);
         return;
     }
+    menu_over();
     detached_present_ = held_logged_ = false;
     ro_noted_ = ro_by_check_ = false;
     if (ro_only) {
@@ -2169,6 +2173,15 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         have_vol_ = j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2);
         if (have_vol_)
             vol_ = j.vol;
+    }
+    std::string menu = adopt_ == Adopt::Kept ? "" : read_small(p_.menu);
+    bool left = !rw && !mode && boot_run_ <= 0 && !exists(p_.check_marker) &&
+                menu.compare(0, 3, "ro ") == 0;
+    if (left) {
+        log_event("funeos: sd left read only by the recovery menu, %s\n", trim(menu).c_str());
+        restart_check_ = true;
+    }
+    if (adopt_ == Adopt::Boot && !left) {
         if (boot_run_ > 0) {
             check_ = boot_run_;
             check_own_ = false;
@@ -4184,6 +4197,7 @@ void SdMachine::check_end(char stopped)
         fprintf(stderr, "funeos: sd check ended class %d with the card gone\n", cls);
         return;
     }
+    menu_over();
     if (commit && cls != kFatIo && rvol == fat_vol(ioend_vol_.serial, ioend_vol_.total)) {
         count_fail(ioend_vol_);
         fprintf(stderr, "funeos: sd repair io end counted after the check\n");
@@ -4422,6 +4436,11 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
            if (after)
                after(e == 0);
        });
+}
+
+void SdMachine::menu_over()
+{
+    ::unlink(p_.menu.c_str());
 }
 
 void SdMachine::mode_ro()

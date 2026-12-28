@@ -1271,7 +1271,7 @@ private:
         GpuLayer l;
         uint32_t prev_ver = 0, prev_lver = 0;
         uint32_t ver = 0;
-        bool known = false, cover = false, stale_ok = false, move = false;
+        bool known = false, cover = false, stale_ok = false, stale_start = false, move = false;
     };
     struct PaintRec {
         PaintedExt e;
@@ -1615,6 +1615,7 @@ private:
     bool left_land(Frame& f);
     bool old_land(const Frame& f, const GlStale& stale);
     bool old_known(const Frame& f) const;
+    bool old_same(const Frame& f, const FrameSources& src, const GlStale& stale) const;
     GlStale left_, left_ask_, left_seen_;
     LeftOp lefts_[32];
     const char *left_run_ = "", *refused_ = "";

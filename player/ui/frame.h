@@ -202,7 +202,7 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
-    bool pieces = false, copy = false, stale_ok = false, strip = false, move = false,
+    bool pieces = false, copy = false, stale_ok = false, stale_start = false, strip = false, move = false,
          part_copy = false, landed = false;
     int band0 = 0, bands = 0;
     uint32_t band_ver[3] = {};

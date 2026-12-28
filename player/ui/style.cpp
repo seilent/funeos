@@ -8648,6 +8648,7 @@ bool Style::StyleSrc::layer(uint16_t id, LayerRef& r) const
     r.bind = art ? LayerBind::Live : LayerBind::Still;
     r.gen = art ? st->art_gen_ : st->mark_gen_;
     r.stale_ok = art && st->art_whole_ && !st->art_late_;
+    r.stale_start = r.stale_ok && !st->art_left_;
     r.keyed = false;
     r.part_copy = art;
     return true;

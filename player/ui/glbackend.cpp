@@ -3843,6 +3843,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
     m.l.oy = r.oy;
     m.cover = maskless_cover(r);
     m.stale_ok = r.stale_ok;
+    m.stale_start = r.stale_start;
     m.move = r.move;
 }
 
@@ -5499,6 +5500,29 @@ bool GlBackend::old_known(const Frame& f) const
     return old_asks_ >= kLeftAsks && std::strcmp(old_run_, f.label) == 0;
 }
 
+bool GlBackend::old_same(const Frame& f, const FrameSources& src, const GlStale& stale) const
+{
+    for (int i = 0; i < f.n; i++) {
+        if (!stale[(size_t)i])
+            continue;
+        const Op& o = f.ops[i];
+        int key = o.kind == OpKind::Quad ? chain_key(o) : 0, stride = 0;
+        uint32_t ver = 0, layer = 0;
+        if (key <= 0 || key >= (int)master_.size() || !master_[(size_t)key].stale_start || gpu_half(key) ||
+            !table_.now(key, &stride, false, nullptr, &ver, &layer) ||
+            layer != gpu_key((uint16_t)key, master_[(size_t)key].l))
+            return false;
+        Rect parts[DamageLog::kParts];
+        int n = src.damage_bands(o.layer, ver, o.version, parts, DamageLog::kParts);
+        if (n < 0)
+            n = src.damage(o.layer, ver, o.version, parts[0]) ? 1 : -1;
+        Rect in = o.src.grow(o.sample == Sample::Linear);
+        if (n < 0 || std::any_of(parts, parts + n, [&](Rect r) { return !r.intersect(in).empty(); }))
+            return false;
+    }
+    return true;
+}
+
 bool GlBackend::old_land(const Frame& f, const GlStale& stale)
 {
     if (board::kGlLoss != board::GlLoss::End)
@@ -6163,7 +6187,10 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                   "an end board holds the begin, lead and hold moves, cuts a frame past the cap and ends on a loss");
     int64_t begin_owed = !run.rest && run.path == GpuPath::None ? id_owed() : 0;
     bool cold = begin_owed > kGpuBeginBytes;
-    bool old = t == Try::Stale && (left_late_ || (board::kGlLoss == board::GlLoss::End && old_known(f)));
+    bool same = t == Try::Stale && run.path == GpuPath::None && run.rest && o.lead < 0 && old_same(f, src, stale);
+    bool old = same || (t == Try::Stale && (left_late_ || (board::kGlLoss == board::GlLoss::End && old_known(f))));
+    if (same && log_info_on())
+        log_info("funeos: gl start %s: a waiting layer is drawn as it was, its shown part is the same\n", f.label);
     if constexpr (board::kGlLoss == board::GlLoss::End) {
         if (run.path != GpuPath::Cpu &&
             (t == Try::Hold || (t == Try::Stale && !old && (run.path == GpuPath::None || o.lead >= 0))))

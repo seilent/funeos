@@ -4765,6 +4765,7 @@ rexit() {
                 say "rescue exit 11, reboot"
                 vwait
                 lun_clear
+                slot_reset
                 rescue_close
                 rfix_term
                 fix_card off

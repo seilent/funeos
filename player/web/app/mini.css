@@ -1,0 +1,91 @@
+.compact { position: absolute; width: 14px; height: 15px; z-index: 1; }
+.compact::before { content: ""; position: absolute; inset: -6px; }
+.compact .back { fill: var(--compact-back); }
+.compact .front { fill: var(--compact-front); }
+.compact:hover .back { fill: var(--compact-back-hover); }
+.compact:hover .front { fill: var(--compact-front-hover); }
+#compact { right: 20px; top: 8px; }
+:root[data-form="phone"] #compact { display: none; }
+
+body.small { overflow: hidden; }
+body.small #scaler { visibility: hidden; }
+.mmbox { position: fixed; inset: 0; z-index: 100; overflow: hidden; background: var(--mm-ground); }
+.mm {
+  position: absolute; left: 0; top: 0; overflow: hidden; transform-origin: 0 0; color: var(--mm-text); background: var(--mm-ground);
+  animation: mm-in 0.5s linear both; user-select: none; -webkit-user-select: none;
+}
+@keyframes mm-in { from { opacity: 0; } }
+.mm button { text-align: left; }
+.mm button:focus-visible { outline-offset: 1px; }
+.mm .cut {
+  white-space: nowrap; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to left, transparent, var(--mask) 14px); mask-image: linear-gradient(to left, transparent, var(--mask) 14px);
+}
+.mm .cut:dir(rtl) { -webkit-mask-image: linear-gradient(to right, transparent, var(--mask) 14px); mask-image: linear-gradient(to right, transparent, var(--mask) 14px); }
+
+.mmwho { position: absolute; left: 14px; right: 14px; top: 16px; height: 125px; overflow: hidden; display: none; }
+.mmwho .ar { font-weight: 700; font-size: 17px; line-height: 18px; padding-bottom: 4px; margin-bottom: -4px; text-transform: uppercase; color: var(--mm-name); }
+.mmwho .al { font-weight: 400; font-size: 15px; line-height: 18px; text-transform: uppercase; color: var(--mm-name); }
+.mmwho .art { position: relative; width: 87px; height: 87px; margin: 2px 0 0 1px; border: 1px solid var(--mm-soft); }
+.mmwho .art img { width: 85px; height: 85px; }
+
+.mmsk { position: absolute; left: 14px; top: 139px; width: 89px; height: 24px; display: none; touch-action: none; }
+.mmsk::before { content: ""; position: absolute; left: -4px; right: -4px; top: 0; bottom: 8px; cursor: pointer; }
+.mmsk .bar { position: absolute; left: 0; right: 0; top: 7px; height: 3px; background: var(--slider); pointer-events: none; }
+.mmsk i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: var(--slider-fill); }
+.mmsk i::after { content: ""; position: absolute; right: -1px; top: 0; width: 1px; height: 3px; background: var(--slider-thumb); }
+.mmsk:hover i::after, .mmsk.drag i::after { top: -3px; width: 4px; height: 9px; background: var(--slider-grip); box-shadow: inset -1px 0 0 var(--slider-grip-edge); }
+.mmsk span { position: absolute; bottom: 0; pointer-events: none; }
+.mmsk .p0 { left: 1px; }
+.mmsk .p1 { right: 1px; }
+
+.mmnext { position: absolute; left: 14px; right: 14px; top: 164px; bottom: 40px; overflow: hidden; display: none; }
+.mmnext .now { height: 18px; line-height: 15px; }
+.mmnext .one { margin-left: 14px; font-weight: 600; font-size: 8px; line-height: 9px; color: var(--mm-soft); }
+.mmnext .one:nth-child(3) { opacity: 0.75; }
+.mmnext .one:nth-child(n+4) { opacity: 0.5; }
+.mmnext:hover .one { color: var(--mm-text); }
+
+.mmlist { position: absolute; left: 14px; right: 7px; top: 36px; bottom: 61px; display: none; }
+.mmrow { position: absolute; left: 0; right: 0; height: 15px; font-weight: 600; font-size: 11px; line-height: 15px; color: var(--mm-name); }
+.mmrow:hover { color: var(--mm-text); }
+.mmrow.cur { font-weight: 700; font-size: 13px; color: var(--playing); }
+.mmrow.off { color: var(--text-off); }
+.mmback { position: absolute; left: 12px; top: 0; width: 36px; height: 28px; display: none; }
+.mmback svg { width: 36px; height: 27px; }
+.mmback .halo { fill: none; stroke: none; }
+.mmback .line, .mmback .arrow { fill: none; stroke: var(--tp-ring); }
+.mmback .arrow, .mmback:hover .line { stroke: var(--mm-text); }
+
+.mmstart { position: absolute; left: 10px; right: 10px; top: 15px; bottom: 46px; overflow: hidden auto; scrollbar-width: none; display: none; }
+.mmstart::-webkit-scrollbar { display: none; }
+.mmstart > button { display: block; width: 100%; }
+.mmstart .act { font-weight: 600; font-size: 11px; line-height: 17px; }
+.mmstart .line { height: 1px; margin: 5px 0 6px; background: var(--mm-line); }
+.mmstart .head { font-weight: 700; font-size: 11px; line-height: 14px; margin-bottom: 5px; text-transform: uppercase; color: var(--playing); }
+.mmstart .pin { margin-bottom: 4px; font-weight: 700; font-size: 11px; line-height: 13px; text-transform: uppercase; }
+.mmstart .pin .by { font-size: 9px; line-height: 12px; color: var(--mm-name); }
+.mmstart .pin:disabled { opacity: 0.3; }
+.mmstart .none { font-weight: 600; font-size: 11px; line-height: 17px; color: var(--mm-soft); }
+
+.mmbar { position: absolute; left: 0; bottom: 0; width: 170px; height: 46px; display: none; }
+.mmbar button { position: absolute; }
+.mmbar button::before { content: ""; position: absolute; inset: -6px 0; }
+.mmbar .b3::before, .mmbar .b4::before { inset: -6px -3px; }
+.mmbar .b0 { left: 10px; top: 7px; width: 25px; height: 25px; }
+.mmbar .b1 { left: 35px; top: 5px; width: 35px; height: 35px; }
+.mmbar .b2 { left: 70px; top: 7px; width: 25px; height: 25px; }
+.mmbar .b3 { left: 100px; top: 15px; width: 19px; height: 16px; }
+.mmbar .b4 { left: 126px; top: 16px; width: 17px; height: 15px; opacity: 1; }
+
+.mmnote { position: absolute; left: 14px; right: 14px; top: 50%; translate: 0 -50%; font-weight: 600; font-size: 11px; line-height: 15px; color: var(--mm-soft); text-align: center; display: none; }
+.mm.told .mmnote { display: block; top: auto; bottom: 43px; translate: none; padding: 4px 0; text-align: left; color: var(--mm-text); background: var(--mm-list); }
+.mm .compact { right: 7px; top: 3px; }
+.mm.idle .compact { visibility: hidden; }
+
+.mm[data-view="play"] :is(.mmwho, .mmsk, .mmnext), .mm[data-view="list"] :is(.mmlist, .mmback), .mm[data-view="start"] .mmstart,
+.mm[data-view="off"] .mmnote, .mm.loaded:not([data-view="off"]) .mmbar { display: block; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mm { animation: none; }
+}

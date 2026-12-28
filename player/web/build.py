@@ -377,7 +377,7 @@ def tokens_css(roles, hues):
         return lines + ['}']
     out = block(':root', 'light', 'light')
     out += ['@media (prefers-color-scheme: dark) {'] + ['  ' + l for l in block(':root', 'dark', 'dark')] + ['}']
-    out += block(':root[data-theme=dark]', 'dark', 'dark')
+    out += block(':root[data-theme=dark], .mm', 'dark', 'dark')
     out += block(':root[data-theme=light]', 'light', 'light')
     out += ['.hue-%d { --hue: %s; }' % h for h in hues]
     return '\n'.join(out) + '\n'

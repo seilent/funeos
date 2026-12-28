@@ -24,6 +24,7 @@ import { Eq } from './eq.js';
 import { Uploads } from './upload/run.js';
 import { setBoard } from './upload/names.js';
 import { MiniGauge } from './ui/gauge.js';
+import { Mini } from './ui/mini.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
@@ -68,12 +69,15 @@ export class App {
     this.gauge = new MiniGauge(this);
     this.player.on(() => this.transport.update(this.view()));
     this.backdrop = new Backdrop(this);
-    this.shell.addPage('quickplay', new Quickplay(this));
+    this.qp = new Quickplay(this);
+    this.shell.addPage('quickplay', this.qp);
     this.shell.addPage('collection', new Collection(this));
     this.device = new Device(this);
     this.shell.addPage('device', this.device);
-    this.shell.addPage('nowplaying', new NowPlaying(this));
+    this.np = new NowPlaying(this);
+    this.shell.addPage('nowplaying', this.np);
     this.shell.addPage('settings', new Settings(this));
+    this.mini = new Mini(this);
     this.lease = new Lease({
       store: store.area(),
       now: () => Date.now(),
@@ -83,15 +87,21 @@ export class App {
     this.lease.lost = () => this.elsewhere();
     addEventListener('storage', (e) => this.storage(e));
     addEventListener('pagehide', () => this.lease.release());
-    document.addEventListener('visibilitychange', () => {
-      if (!document.hidden && this.waiting === -1)
-        this.begin();
-    });
+    document.addEventListener('visibilitychange', () => this.woke());
     this.links();
     this.search();
     this.bar();
     this.fit();
     this.music.art.on(() => this.reart());
+  }
+
+  hidden() {
+    return document.hidden && !this.mini.seen();
+  }
+
+  woke() {
+    if (!this.hidden() && this.waiting === -1)
+      this.begin();
   }
 
   fit() {
@@ -273,6 +283,7 @@ export class App {
   elsewhere() {
     const m = this.main;
     this.main = null;
+    this.mini.close();
     if (m)
       m.close('another tab');
     this.reset();
@@ -294,7 +305,7 @@ export class App {
           if (s === this.main)
             this.lost(why);
         },
-        playing: () => s === this.main && !!this.player.play && !this.player.audio.paused,
+        playing: () => s === this.main && (this.mini.seen() || (!!this.player.play && !this.player.audio.paused)),
       });
       s.early = [];
       s.start('web').then((hello) => resolve({ s, hello }), (e) => reject(e));
@@ -334,7 +345,7 @@ export class App {
 
   retry(why) {
     this.shell.say('link', why || 'open Settings > connect > WEB UI on the device');
-    if (document.hidden && !this.player.resumes()) {
+    if (this.hidden() && !this.player.resumes()) {
       this.waiting = -1;
       return;
     }
@@ -421,6 +432,7 @@ export class App {
     }
     this.player.clear();
     this.remembered = false;
+    this.mini.close();
     const m = this.main;
     this.main = null;
     if (m)

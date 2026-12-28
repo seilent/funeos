@@ -52,6 +52,7 @@ export class Quickplay {
     this.tries = 0;
     this.loading = null;
     this.failed = false;
+    this.also = null;
     this.showing = false;
     this.off = 0;
     this.acc = 0;
@@ -62,6 +63,10 @@ export class Quickplay {
       this.items = null;
     });
     app.player.on(() => this.grey());
+  }
+
+  wanted() {
+    return this.on() || (!!this.also && this.also.menus());
   }
 
   on() {
@@ -86,7 +91,7 @@ export class Quickplay {
     this.items = null;
     if (this.loading)
       this.dirty = true;
-    else if (this.on())
+    else if (this.wanted())
       this.load();
   }
 
@@ -99,7 +104,7 @@ export class Quickplay {
       if (this.dirty) {
         this.dirty = false;
         this.items = null;
-        if (this.on())
+        if (this.wanted())
           this.load();
       }
     });
@@ -128,7 +133,7 @@ export class Quickplay {
           this.later();
           return;
         }
-        this.failed = true;
+        this.failed = this.on();
         this.app.fail('quickplay', e);
         if (this.on())
           this.app.shell.render(false);
@@ -147,6 +152,8 @@ export class Quickplay {
     this.tries = 0;
     this.failed = false;
     this.items = out.filter((it) => it.kind !== 'service');
+    if (this.also && this.also.menus())
+      this.also.pinned();
     if (this.on())
       this.app.shell.render(false);
   }

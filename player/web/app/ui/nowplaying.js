@@ -181,6 +181,7 @@ export class NowPlaying {
     this.lyrFrame = 0;
     this.lyrCredit = null;
     this.list = null;
+    this.also = null;
     this.tries = 0;
     this.music.on('track', () => this.track());
     this.music.on('queue', () => this.requeue());
@@ -471,6 +472,30 @@ export class NowPlaying {
       this.want(0);
       this.list.repaint();
     }
+    if (this.asks())
+      this.also.queued();
+  }
+
+  asks() {
+    return !!this.also && this.also.on();
+  }
+
+  need(i) {
+    if (this.queue.rev === undefined)
+      this.queue.rev = (this.app.state || {}).queueRev;
+    const it = this.queue.rows[i];
+    if (!it)
+      this.want(Math.floor(i / PAGE) * PAGE);
+    return it;
+  }
+
+  playAt(i) {
+    if (this.app.browser()) {
+      this.app.player.go(i);
+      return;
+    }
+    if (!this.app.flipping)
+      this.app.request('QUEUE_OP', { cmd: 'playAt', slot: i, rev: this.queue.rev }).catch((e) => this.app.fail('now playing', e));
   }
 
   want(at) {
@@ -487,7 +512,7 @@ export class NowPlaying {
       q.asked.delete(at);
       if (e.code === L.E.busy)
         setTimeout(() => {
-          if (this.queue === q && this.list)
+          if (this.queue === q && (this.list || this.asks()))
             this.want(at);
         }, BACKOFF[Math.min(this.tries++, BACKOFF.length - 1)]);
     });
@@ -509,6 +534,8 @@ export class NowPlaying {
       this.list.resize(this.size());
       this.refocus();
     }
+    if (this.asks())
+      this.also.queued();
   }
 
   refocus() {

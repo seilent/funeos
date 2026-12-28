@@ -22,7 +22,6 @@ export class Transport {
   constructor(app) {
     this.app = app;
     this.st = {};
-    this.held = 0;
     this.keyAt = 0;
     this.volTimer = 0;
     this.before = 0;
@@ -89,21 +88,21 @@ export class Transport {
     return this.app.request('TRANSPORT', Object.assign({ cmd }, extra)).catch((e) => this.app.fail(what, e));
   }
 
-  hold(btn, cmd, dir) {
+  hold(btn, cmd, dir, win = globalThis) {
     let t = 0;
+    let held = 0;
     let seeking = false;
     const stop = () => {
-      clearTimeout(t);
-      clearInterval(this.held);
-      this.held = 0;
+      win.clearTimeout(t);
+      win.clearInterval(held);
     };
     btn.onpointerdown = (e) => {
       if (btn.disabled || e.button !== 0)
         return;
       seeking = false;
-      t = setTimeout(() => {
+      t = win.setTimeout(() => {
         seeking = true;
-        this.held = setInterval(() => {
+        held = win.setInterval(() => {
           if (btn.disabled) {
             stop();
             return;
@@ -121,6 +120,7 @@ export class Transport {
         this.send(cmd);
       seeking = false;
     };
+    return stop;
   }
 
   bind() {
@@ -149,20 +149,7 @@ export class Transport {
       if (d)
         this.send('seek', { seekMs: Math.round(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d) });
     };
-    this.sk.onkeydown = (e) => {
-      const d = this.st.durationMs || 0;
-      const k = e.key;
-      const step = k === 'ArrowRight' || k === 'ArrowUp' ? 1 : k === 'ArrowLeft' || k === 'ArrowDown' ? -1 : 0;
-      if (!step || !d)
-        return;
-      e.preventDefault();
-      e.stopPropagation();
-      const now = performance.now();
-      if (e.repeat && now - this.keyAt < SEEK_STEP_MS)
-        return;
-      this.keyAt = now;
-      this.send('seek', { seekMs: Math.max(0, Math.min(Math.round(this.position()) + step * SEEK_JUMP_MS, d)) });
-    };
+    this.sk.onkeydown = (e) => this.seekKey(e);
     this.vol.onmouseenter = () => this.volOpen();
     this.vol.onmouseleave = () => {
       if (!this.vol.contains(document.activeElement))
@@ -201,14 +188,22 @@ export class Transport {
         return;
       e.preventDefault();
     };
-    this.mute.onclick = () => {
-      if (this.muted())
-        this.setVolume(this.before || 1);
-      else {
-        this.before = this.st.volumePct || 0;
-        this.setVolume(0);
-      }
-    };
+    this.mute.onclick = () => this.flipMute();
+  }
+
+  seekKey(e) {
+    const d = this.st.durationMs || 0;
+    const k = e.key;
+    const step = k === 'ArrowRight' || k === 'ArrowUp' ? 1 : k === 'ArrowLeft' || k === 'ArrowDown' ? -1 : 0;
+    if (!step || !d)
+      return;
+    e.preventDefault();
+    e.stopPropagation();
+    const now = performance.now();
+    if (e.repeat && now - this.keyAt < SEEK_STEP_MS)
+      return;
+    this.keyAt = now;
+    this.send('seek', { seekMs: Math.max(0, Math.min(Math.round(this.position()) + step * SEEK_JUMP_MS, d)) });
   }
 
   volOpen() {
@@ -226,6 +221,15 @@ export class Transport {
 
   muted() {
     return this.st.volumePct === 0;
+  }
+
+  flipMute() {
+    if (this.muted()) {
+      this.setVolume(this.before || 1);
+      return;
+    }
+    this.before = this.st.volumePct || 0;
+    this.setVolume(0);
   }
 
   setVolume(v) {
@@ -285,6 +289,8 @@ export class Transport {
     this.times();
     this.art(artOf(st));
     this.favView();
+    if (this.app.mini)
+      this.app.mini.update();
   }
 
   rotate(track) {

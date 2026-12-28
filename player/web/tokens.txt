@@ -84,6 +84,16 @@ role mini-fav-ring dark #ffffffbf light #0000006c
 role mini-time dark #ffffff light #373a3d
 role mini-time-left dark #ffffff80 light #828689
 role mini-track dark #9c9c9c light #9c9c9c
+role mm-ground dark #000000 light #000000
+role mm-list dark #000000e6 light #000000e6
+role mm-text dark #ffffff light #ffffff
+role mm-name dark #eeeeee light #eeeeee
+role mm-soft dark #828689 light #828689
+role mm-line dark #373a3d light #373a3d
+role compact-back dark #ffffff66 light #00000033
+role compact-back-hover dark #ffffffb3 light #00000099
+role compact-front dark #ffffffb3 light #00000066
+role compact-front-hover dark #ffffff light #000000
 role mask dark #000000 light #000000
 role tp-ring dark #ffffff99 light #00000066
 role tp-ring-hover dark #ffffff light #373a3d

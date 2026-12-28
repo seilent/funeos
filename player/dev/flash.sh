@@ -22,6 +22,8 @@ settle_s=${FUNEOS_FLASH_SETTLE_S:-600}
 grace_s=${FUNEOS_FLASH_GRACE_S:-30}
 job_s=${FUNEOS_FLASH_JOB_S:-900}
 poll=${FUNEOS_FLASH_POLL:-2}
+home_s=${FUNEOS_FLASH_HOME_S:-11}
+late_s=${FUNEOS_FLASH_LATE_S:-90}
 adb_s=${FUNEOS_FLASH_ADB_S:-300}
 stmp=${FUNEOS_FLASH_TMP:-$flash_tmp}
 hflock=${FUNEOS_FLASH_FLOCK:-$flash_flock}
@@ -1092,8 +1094,20 @@ flash_ready() {
     push_twin "$img" "$x_twin" "$x_md5"
 }
 
+home_rest() {
+    local p
+    p=$(D "[ -e $R/tmp/funeos/funeos.home ] && pidof funeos | cut -d ' ' -f 1; true") || p=
+    if [[ -z $p ]]; then
+        hpid=
+        ((SECONDS - first >= late_s))
+        return
+    fi
+    [[ $p == "$hpid" ]] || hpid=$p hat=$SECONDS
+    ((SECONDS - hat >= home_s))
+}
+
 recovery_boot() {
-    local desc=$1 nb=$2 nn=$3 kept=$4 b0 t0 w rb= ok= lr
+    local desc=$1 nb=$2 nn=$3 kept=$4 b0 t0 w rb= ok= lr hpid= hat=0 first=
     unit || revert "no complete unit read before the reboot"
     b0=$(fact bootid)
     [[ $x_testkey == 1 ]] || usbdebug_pin
@@ -1124,15 +1138,16 @@ recovery_boot() {
             rb=1
         elif [[ -n $w ]]; then
             rb=
+            [[ -n $first ]] || first=$SECONDS
             if ((!locked)); then
                 lr=0
                 lock_try || lr=$?
                 ((lr != 1)) || { say "$nb: $nn once the lock is free" >&2; x_left=; exit 75; }
                 ((lr != 0)) || helper
             fi
-            ((locked)) && unit && ok=1 && [[ $(fact version) != none ]] && break
+            ((locked)) && home_rest && unit && ok=1 && [[ $(fact version) != none ]] && break
         fi
-        ((SECONDS - t0 < back_s)) || break
+        ((SECONDS - t0 < back_s || (${#first} && SECONDS - first < late_s + 2 * home_s))) || break
         sleep "$poll"
     done
     if [[ -n $rb ]]; then

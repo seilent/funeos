@@ -12,6 +12,11 @@ const ROUNDS = 3;
 const BASS_DB = 5;
 const T1 = { half: 1761, top: 543, step: 1 / 64 };
 const T2 = { half: 824, top: 776, step: 0.25 };
+const CROSSFEED = {
+  janMeier: { down: 1.5, direct: 0.025, late: 0.224, corner: 685 },
+  chuMoy: { down: 1.5, direct: 0.095, late: 0.21, corner: 825 },
+  default: { down: 1.5, direct: 0.1, late: 0.262, corner: 1895 },
+};
 let tables = null;
 
 function volumeDb(n) {
@@ -159,6 +164,37 @@ export function width(ctx, percent) {
       nodes.push(g);
     }
   return { in: split, out: join, nodes };
+}
+
+export function crossfeed(ctx, strength) {
+  const { down, direct, late, corner } = CROSSFEED[strength];
+  const k = Math.PI * corner / ctx.sampleRate;
+  const back = [1 + k * (k + Math.SQRT2), 2 * (k * k - 1), 1 + k * (k - Math.SQRT2)];
+  const low = 2 * late * k * k;
+  const ahead = [1, 2, 1].map((v, i) => (1 - 2 * direct) * back[i] - low * v);
+
+  const input = gain(ctx, 10 ** (-down / 20) / 2);
+  input.channelCount = 2;
+  input.channelCountMode = 'explicit';
+  input.channelInterpretation = 'speakers';
+  const split = ctx.createChannelSplitter(2);
+  const minusRight = gain(ctx, -1);
+  const side = ctx.createIIRFilter(ahead, back);
+  const minusSide = gain(ctx, -1);
+  const merge = ctx.createChannelMerger(2);
+
+  input.connect(split);
+  split.connect(merge, 0, 0);
+  split.connect(merge, 0, 1);
+  split.connect(merge, 1, 0);
+  split.connect(merge, 1, 1);
+  split.connect(side, 0);
+  split.connect(minusRight, 1);
+  link(minusRight, side, minusSide);
+  side.connect(merge, 0, 0);
+  minusSide.connect(merge, 0, 1);
+
+  return { in: input, out: merge, nodes: [input, split, minusRight, side, minusSide, merge] };
 }
 
 export function bass(ctx, mode, up) {

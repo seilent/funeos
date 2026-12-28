@@ -5,7 +5,7 @@ import { fold } from './auth.js';
 import { hex } from './bytes.js';
 import { Pages } from './lib.js';
 import { biquad } from './eq.js';
-import { Stage, bass, makeup, rung, tube, volumeGain, width } from './sound.js';
+import { Stage, bass, crossfeed, makeup, rung, tube, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
 import { Feed } from './alac/alacfeed.js';
 
@@ -125,6 +125,7 @@ export class Player {
     this.rg = 'off';
     this.tube = 'off';
     this.width = 'off';
+    this.cross = 'off';
     this.bass = 0;
     this.lift = null;
     this.level = 'off';
@@ -154,6 +155,7 @@ export class Player {
       this.rg = setting(b.text, 'replaygain');
       this.tube = setting(b.text, 'tube');
       this.width = setting(b.text, 'stereoWidth');
+      this.cross = setting(b.text, 'crossfeed');
       this.bass = BASS[setting(b.text, 'fbass')] || 0;
       this.goOn(setting(b.text, 'playThrough'), setting(b.text, 'throughPick'));
       this.regain();
@@ -1406,8 +1408,11 @@ export class Player {
     const step = rung(this.tube, this.play || {}, this.rg, this.replayMb());
     this.warm.set(step < 0 ? '' : String(step), () => step < 0 ? [] : [tube(this.ctx, step)]);
     const parts = [];
-    if (this.width !== 'off' && (!this.play || this.play.channels === 2))
+    const pair = !this.play || this.play.channels === 2;
+    if (this.width !== 'off' && pair)
       parts.push([this.width, () => width(this.ctx, +this.width)]);
+    if (this.cross !== 'off' && pair)
+      parts.push([this.cross, () => crossfeed(this.ctx, this.cross)]);
     if (this.bass)
       parts.push(['bass ' + this.bass, () => {
         const part = bass(this.ctx, this.bass, makeup(this.shown(), this.bass));

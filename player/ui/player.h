@@ -185,6 +185,7 @@ public:
     void set_wall(std::function<int64_t()> f) { wall_ = std::move(f); }
     void use_cards() { cards_ = true; }
     void attach_card(const std::string& dir, bool adopted);
+    static void files_ahead(const std::string& data, const std::string& card);
     void set_card_ready(bool on);
     bool card_in() const { return !cards_ || card_ready_; }
     bool card_ready() const { return card_in() || area_alone(); }

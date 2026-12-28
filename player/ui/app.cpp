@@ -67154,7 +67154,7 @@ void App::close_card_overlays(int64_t now)
 void App::apply_library(int64_t now)
 {
     rt_give();
-    static const char* const kParts[] = {"player", "hub",       "pages", "card",   "moves",   "marks",
+    static const char* const kParts[] = {"player", "hub",   "books",     "pages", "card",   "moves",   "marks",
                                          "queue",  "playlists", "tiles", "hearts", "recents", "quickplay"};
     int64_t laps[std::size(kParts) + 1] = {prof::mono_ns()};
     prof::Use uses[std::size(kParts) + 1] = {prof::use_now()};
@@ -67218,6 +67218,7 @@ void App::apply_library(int64_t now)
     if (keys_)
         genre_cache_.set(keys_->genres);
     hub_.set_library(pending_, now, std::move(pending_folders_));
+    part();
     if (books_on())
         books_hub_.set_library(pending_, now);
     part();
@@ -67251,6 +67252,7 @@ void App::apply_library(int64_t now)
     }
     uint32_t offsets = marks_ ? marks_->offsets_rev() : 0;
     bool marks_load = false, other = pending_card_.gen && pending_card_.dir != card_dir_;
+    int64_t card_queue = 0;
     part();
     if (marks_)
         marks_->set_library(pending_);
@@ -67270,7 +67272,9 @@ void App::apply_library(int64_t now)
         web_gap_.clear();
         if (player_) {
             uint32_t was = player_->building();
+            int64_t t0 = prof::mono_ns();
             player_->attach_card(card_dir_, pending_card_.adopted);
+            card_queue = prof::mono_ns() - t0;
             if (player_->building() != was)
                 play_end(was, LinkResult(proto::err::refused, kLinkLibChanged));
         }
@@ -67347,12 +67351,15 @@ void App::apply_library(int64_t now)
     if (log_info_on()) {
         std::string s;
         for (size_t i = 0; i < lap; i++) {
-            s += std::string(" ") + kParts[i] + " " + std::to_string((laps[i + 1] - laps[i]) / 1000);
-            if (long n = uses[i + 1].majflt - uses[i].majflt)
+            const prof::Use &a = uses[i], &b = uses[i + 1];
+            s += std::string(" ") + kParts[i] + " " + std::to_string((laps[i + 1] - laps[i]) / 1000) + "/" +
+                 std::to_string((b.cpu - a.cpu) / 1000) + "/" + std::to_string(b.nvcsw - a.nvcsw);
+            if (long n = b.majflt - a.majflt)
                 s += " (" + std::to_string(n) + " major)";
         }
-        log_info("funeos: library taken in %lld us:%s, cpu %lld us, faults %ld minor %ld major\n",
-                 (long long)((laps[lap] - laps[0]) / 1000), s.c_str(),
+        log_info("funeos: library taken in %lld us, each part time/cpu/waits:%s, queue of the card %lld us, "
+                 "cpu %lld us, faults %ld minor %ld major\n",
+                 (long long)((laps[lap] - laps[0]) / 1000), s.c_str(), (long long)card_queue / 1000,
                  (long long)((uses[lap].cpu - uses[0].cpu) / 1000), uses[lap].minflt - uses[0].minflt,
                  uses[lap].majflt - uses[0].majflt);
     }

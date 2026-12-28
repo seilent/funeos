@@ -22407,6 +22407,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kRescue || board::kSleep)
         library.on_scanned = [&mk] { mk.scanned(); };
     library.on_names = [&fonts](std::string_view s) { fonts.text_ahead(s); };
+    library.on_card = [data = dirs.data](const std::string& dir) {
+        Marks::files_ahead(dir);
+        Player::files_ahead(data, dir);
+    };
     library.boot_hold(true);
     const bool area_on = sys && *board::kUserArea && sys->area_bound() && scan_now;
     if (area_on) {

@@ -506,6 +506,24 @@ bool fail_record(const std::string& path, const char* area, const std::string& w
     return false;
 }
 
+void file_ahead(const std::string& path)
+{
+    constexpr size_t kMost = size_t(1) << 20;
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return;
+    char buf[4096];
+    for (size_t at = 0; at < kMost;) {
+        ssize_t r = ::read(fd, buf, sizeof buf);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        at += (size_t)r;
+    }
+    ::close(fd);
+}
+
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags)
 {
     out.clear();

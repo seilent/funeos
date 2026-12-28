@@ -1462,6 +1462,27 @@ bool Player::restore(Resume mode)
     return true;
 }
 
+void Player::files_ahead(const std::string& data, const std::string& card)
+{
+    auto queue = [](const std::string& dir) {
+        file_ahead(dir + "/" + kSpotFile);
+        file_ahead(dir + "/queue.bin");
+    };
+    if (!card.empty())
+        queue(card);
+    if (*board::kUserArea) {
+        if (!card.empty()) {
+            std::string join = data + "/" + kJoinDir + "/" + base_of(card);
+            file_ahead(join + "/" + kQueueSrcFile);
+            queue(join);
+        }
+        queue(data + "/" + kAreaDir);
+        file_ahead(data + "/" + kAreaDir + "/" + kLoudFile);
+    }
+    if (!card.empty())
+        file_ahead(card + "/" + kLoudFile);
+}
+
 void Player::attach_card(const std::string& dir, bool adopted)
 {
     if (!cards_ || (dir == card_ && !(adopted && q_.empty() && !stashed_)))
@@ -5278,18 +5299,25 @@ uint32_t Player::resolve(uint32_t row) const
                   [this](uint32_t a, uint32_t b) { return snap_->track(a).id < snap_->track(b).id; });
     }
     const std::vector<uint32_t>& ids = keys_ ? keys_->ids : by_id_;
+    auto id_at = [&](size_t i) { return keys_ ? keys_->keys[i] : snap_->track(ids[i]).id; };
     fa::Span sp = q_.span(row);
     PathRec rec;
     auto find = [&](const std::string& name, uint32_t sub, bool begin) {
         for (uint64_t s = 0; s < 4; s++) {
             uint64_t h = hash64(name, s);
-            auto it = std::lower_bound(ids.begin(), ids.end(), h,
-                                       [this](uint32_t i, uint64_t id) { return snap_->track(i).id < id; });
-            for (; it != ids.end() && snap_->track(*it).id == h; ++it) {
-                const LibTrack& t = snap_->track(*it);
-                if (track_sub(t) == sub && (!begin || t.begin_ms == sp.begin_ms) && snap_->path(*it, rec) &&
+            size_t i = 0;
+            for (size_t end = ids.size(); i < end;) {
+                size_t mid = i + (end - i) / 2;
+                if (id_at(mid) < h)
+                    i = mid + 1;
+                else
+                    end = mid;
+            }
+            for (; i < ids.size() && id_at(i) == h; i++) {
+                const LibTrack& t = snap_->track(ids[i]);
+                if (track_sub(t) == sub && (!begin || t.begin_ms == sp.begin_ms) && snap_->path(ids[i], rec) &&
                     rec.path == rel)
-                    return *it;
+                    return ids[i];
             }
         }
         return kNone;

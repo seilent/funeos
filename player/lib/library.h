@@ -207,6 +207,7 @@ public:
     ShelfParser* shelf_parser = nullptr;
     std::function<bool(bool area)> shelf_keeps;
     std::function<void(std::string_view)> on_names;
+    std::function<void(const std::string& dir)> on_card;
     std::function<void(uint64_t, std::shared_ptr<const Snapshot>, TagMoves)> tag_moved;
 
 private:
@@ -214,6 +215,8 @@ private:
     std::shared_ptr<const Snapshot> switch_to(const CardReq& r, uint32_t gen);
     void mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
     bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed);
+    std::string ahead_dir_;
+    bool ahead_ = false;
     std::shared_ptr<const Snapshot> view_of(const std::shared_ptr<const Snapshot>& card);
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
     void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);

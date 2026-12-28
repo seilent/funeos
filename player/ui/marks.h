@@ -75,6 +75,7 @@ class Marks {
 public:
     void attach(Persist* p, const std::string& dir);
     void attach_card(const std::string& dir);
+    static void files_ahead(const std::string& dir);
     void set_log(ChgLog* l) { log_ = l; }
     void set_card_root(const std::string& root) { root_ = root; }
     void set_unit(const std::string& dir, const std::string& cards);

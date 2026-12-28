@@ -668,6 +668,16 @@ void Marks::save_order()
                     board::kDataMode);
 }
 
+void Marks::files_ahead(const std::string& dir)
+{
+    if (dir.empty())
+        return;
+    for (const char* f : {kHistFile, kMarkFiles[0], kMarkFiles[1], kThroughFile, kBooksFile, kReadsFile, kPlaysFile})
+        file_ahead(dir + "/" + f);
+    if (*board::kUserArea)
+        file_ahead(dir + "/" + kOrderFile);
+}
+
 void Marks::attach_card(const std::string& dir)
 {
     off_owed_.clear();

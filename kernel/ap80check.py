@@ -122,7 +122,7 @@ def config(path, level, pm):
         "CONFIG_BT_RFCOMM": "y", "CONFIG_BT_HCIUART_H4": "y", "CONFIG_BT_AP80_POWER": "y",
         "CONFIG_SERIAL_INGENIC_LARGE_BAUDRATE": "y", "CONFIG_INPUT_UINPUT": "y",
         "CONFIG_PSTORE_CONSOLE": "y", "CONFIG_PSTORE_PMSG": "y", "CONFIG_PSTORE_RAM": "y", "CONFIG_LOCKUP_DETECTOR": "y",
-        "CONFIG_INET": "y", "CONFIG_PACKET": "y",
+        "CONFIG_INET": "y", "CONFIG_PACKET": "y", "CONFIG_SECCOMP": "y", "CONFIG_SECCOMP_FILTER": "y",
     }
     for k, v in need.items():
         if c.get(k) != v:

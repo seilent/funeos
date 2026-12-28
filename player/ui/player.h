@@ -476,7 +476,7 @@ public:
     bool remove_at(uint32_t slot);
     void drop_track(uint32_t track, const std::string& path);
     void drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
-    void clear();
+    void clear(bool area = true);
     bool move_at(uint32_t slot, int dir);
     bool move_to(uint32_t slot, uint32_t to);
     bool play_next_at(uint32_t slot);

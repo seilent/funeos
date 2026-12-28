@@ -3391,7 +3391,7 @@ void Player::drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<
     removed(tail);
 }
 
-void Player::clear()
+void Player::clear(bool area)
 {
     adopt_ = false;
     adds_.clear();
@@ -3410,7 +3410,9 @@ void Player::clear()
         requeue();
     else
         shown_ = fa::Session::Status::Stopped;
-    std::string qd = cards_ ? card_ : dir_;
+    std::string qd = cards_ ? card_ : dir_, ad = area && cards_ ? area_dir() : std::string();
+    if (persist_ && eng_ && !ad.empty())
+        persist_->remove(ad + "/queue.bin", ad);
     if (persist_ && eng_ && !qd.empty()) {
         persist_->remove(qd + "/queue.bin", qd);
         if (queue_hook_)

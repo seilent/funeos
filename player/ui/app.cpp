@@ -14723,7 +14723,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         if (e.note == SdNote::Formatted) {
             if (player_) {
                 play_drop(kLinkQueueCleared);
-                player_->clear();
+                player_->clear(false);
             }
             if (marks_)
                 marks_->clear();

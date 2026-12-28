@@ -1135,7 +1135,7 @@ private:
             }
             if (!n)
                 continue;
-            if (n > 1 || hit->name != w.part || !hit->dir || hit->hash != hash)
+            if (n > 1 || hit->name != w.part || !hit->dir || (hit->hash != hash && !o_.any_hash))
                 return fail("sub");
             bool leaf = w.rest.empty();
             std::string rel = leaf || p.rel.empty() ? w.part : p.rel + "/" + w.part;
@@ -1393,7 +1393,8 @@ private:
                 for (uint8_t b : {(uint8_t)up_[x], (uint8_t)(up_[x] >> 8)})
                     hash = (uint16_t)((hash & 1 ? 0x8000 : 0) + (hash >> 1) + b);
             uint64_t hit = 0;
-            if (want.empty() || !lookup(at, end, want, hash, hit)) {
+            if (want.empty() || (!lookup(at, end, want, hash, hit) &&
+                                 !(o_.any_hash && lookup(at, end, want, le16(e + 36), hit)))) {
                 out_.dropped[sur                              ? kDropSurrogate
                              : want.size() != full            ? kDropDots
                              : le16(e + 36) != hash           ? kDropHash

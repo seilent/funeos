@@ -22259,7 +22259,9 @@ bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, Tr
         out.why = no;
         return false;
     }
-    out.covered = m.type == "exfat" && exfat_tree_covered(m.opts, read_small("/sys/fs/exfat/version"));
+    std::string driver = m.type == "exfat" ? read_small("/sys/fs/exfat/version") : "";
+    o.any_hash = exfat_any_hash(driver);
+    out.covered = m.type == "exfat" && exfat_tree_covered(m.opts, driver);
     if (out.list_only && !out.covered) {
         out.why = "no raw listing";
         return false;

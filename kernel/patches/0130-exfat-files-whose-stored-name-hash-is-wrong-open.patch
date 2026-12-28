@@ -1,0 +1,148 @@
+Subject: exfat: files whose stored name hash is wrong open
+
+diff --git a/fs/exfat/core_exfat.c b/fs/exfat/core_exfat.c
+--- a/fs/exfat/core_exfat.c
++++ b/fs/exfat/core_exfat.c
+@@ -453,12 +453,41 @@
+ 	return __write_partial_entries_in_entry_set(sb, es, es->sector, es->offset, es->num_entries);
+ }
+ 
++static void __update_name_hash(struct super_block *sb, ENTRY_SET_CACHE_T *es)
++{
++	DENTRY_T *ep = (DENTRY_T *)&(es->__buf);
++	STRM_DENTRY_T *strm_ep = (STRM_DENTRY_T *)(ep + 1);
++	NAME_DENTRY_T *name_ep;
++	u16 unichar, hash = 0;
++	s32 i;
++
++	if (EXFAT_SB(sb)->options.casesensitive || (es->num_entries < 3))
++		return;
++	if (!strm_ep->name_len || (strm_ep->name_len > (es->num_entries - 2) * 15))
++		return;
++
++	for (i = 0; i < strm_ep->name_len; i++) {
++		name_ep = (NAME_DENTRY_T *)(ep + 2 + i / 15);
++		if (exfat_get_entry_type((DENTRY_T *)name_ep) != TYPE_EXTEND)
++			return;
++
++		unichar = le16_to_cpu(name_ep->unicode_0_14[i % 15]);
++		if (!unichar)
++			return;
++		hash = exfat_nls_add_hash(sb, unichar, hash);
++	}
++
++	strm_ep->name_hash = cpu_to_le16(hash);
++}
++
+ s32 exfat_update_dir_chksum_with_entry_set(struct super_block *sb, ENTRY_SET_CACHE_T *es)
+ {
+ 	DENTRY_T *ep;
+ 	u16 chksum = 0;
+ 	s32 chksum_type = CS_DIR_ENTRY, i;
+ 
++	__update_name_hash(sb, es);
++
+ 	ep = (DENTRY_T *)&(es->__buf);
+ 	for (i = 0; i < es->num_entries; i++) {
+ 		MMSG("%s %p\n", __func__, ep);
+@@ -690,6 +719,7 @@
+ {
+ 	s32 i, rewind = 0, dentry = 0, end_eidx = 0, num_ext = 0, len;
+ 	s32 order, step, name_len = 0;
++	s32 hash_ok = 0, wrong_hash_entry = -1;
+ 	s32 dentries_per_clu, num_empty = 0;
+ 	u32 entry_type;
+ 	u16 entry_uniname[16], *uniname = NULL, unichar;
+@@ -788,7 +818,8 @@
+ 				}
+ 				step = DIRENT_STEP_FILE;
+ 				strm_ep = (STRM_DENTRY_T *) ep;
+-				if ((p_uniname->name_hash == le16_to_cpu(strm_ep->name_hash)) &&
++				hash_ok = (p_uniname->name_hash == le16_to_cpu(strm_ep->name_hash));
++				if ((hash_ok || (wrong_hash_entry < 0)) &&
+ 						(p_uniname->name_len == strm_ep->name_len)) {
+ 					step = DIRENT_STEP_NAME;
+ 					order = 1;
+@@ -815,14 +846,17 @@
+ 				unichar = *(uniname+len);
+ 				*(uniname+len) = 0x0;
+ 
+-				if (exfat_nls_cmp_uniname(sb, uniname, entry_uniname)) {
++				if (((len < 15) && (name_len != p_uniname->name_len)) ||
++						exfat_nls_cmp_uniname(sb, uniname, entry_uniname)) {
+ 					step = DIRENT_STEP_FILE;
+ 				} else if (name_len == p_uniname->name_len) {
++					step = DIRENT_STEP_SECD;
+ 					if (order == num_ext) {
+-						//fid->hint_femp.eidx = -1;
+-						goto found;
++						if (hash_ok)
++							goto found;
++						wrong_hash_entry = dentry - num_ext;
++						step = DIRENT_STEP_FILE;
+ 					}
+-					step = DIRENT_STEP_SECD;
+ 				}
+ 
+ 				*(uniname+len) = unichar;
+@@ -831,8 +865,12 @@
+ 
+ 			if (entry_type & (TYPE_CRITICAL_SEC | TYPE_BENIGN_SEC)) {
+ 				if (step == DIRENT_STEP_SECD) {
+-					if (++order == num_ext)
+-						goto found;
++					if (++order == num_ext) {
++						if (hash_ok)
++							goto found;
++						wrong_hash_entry = dentry - num_ext;
++						step = DIRENT_STEP_FILE;
++					}
+ 					continue;
+ 				}
+ 			}
+@@ -867,7 +905,7 @@
+ 	/* initialized hint_stat */
+ 	hint_stat->clu = p_dir->dir;
+ 	hint_stat->eidx = 0;
+-	return -ENOENT;
++	return (wrong_hash_entry < 0) ? -ENOENT : wrong_hash_entry;
+ 
+ found:
+ 	/* next dentry we'll find is out of this cluster */
+diff --git a/fs/exfat/exfat.h b/fs/exfat/exfat.h
+--- a/fs/exfat/exfat.h
++++ b/fs/exfat/exfat.h
+@@ -237,6 +237,7 @@
+ 
+ /* exfat/nls.c */
+ /* NLS management function */
++u16  exfat_nls_add_hash(struct super_block *sb, u16 a, u16 hash);
+ s32  exfat_nls_cmp_uniname(struct super_block *sb, u16 *a, u16 *b);
+ s32  exfat_nls_sfn_to_uni16s(struct super_block *sb, DOS_NAME_T *p_dosname, UNI_NAME_T *p_uniname);
+ s32  exfat_nls_uni16s_to_vfsname(struct super_block *sb, UNI_NAME_T *uniname, u8 *p_cstring, s32 len);
+diff --git a/fs/exfat/nls.c b/fs/exfat/nls.c
+--- a/fs/exfat/nls.c
++++ b/fs/exfat/nls.c
+@@ -46,6 +46,12 @@
+ 		return a;
+ }
+ 
++u16 exfat_nls_add_hash(struct super_block *sb, u16 a, u16 hash)
++{
++	a = nls_upper(sb, a);
++	return exfat_calc_chksum_2byte((void *) &a, sizeof(a), hash, CS_DEFAULT);
++}
++
+ u16 *nls_wstrchr(u16 *str, u16 wchar)
+ {
+ 	while (*str) {
+diff --git a/fs/exfat/version.h b/fs/exfat/version.h
+--- a/fs/exfat/version.h
++++ b/fs/exfat/version.h
+@@ -7,5 +7,5 @@
+ 
+ #define EXFAT_BASE_VERSION	"2.2.0"
+ #define EXFAT_EXTRAVERSION	"3"
+-#define EXFAT_VARIANT		"arter97"
++#define EXFAT_VARIANT		"arter97-namehash"
+ #define EXFAT_VERSION		EXFAT_BASE_VERSION "-" EXFAT_EXTRAVERSION EXFAT_VARIANT

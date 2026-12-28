@@ -19,6 +19,7 @@ struct FatTreeOpts {
     uint64_t read_cap = kTreeReadCap;
     bool drop_new = true;
     bool utf8 = false;
+    bool any_hash = false;
     std::string fs;
     std::string* why_at = nullptr;
     std::vector<std::string> subs;

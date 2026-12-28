@@ -897,6 +897,8 @@ void Style::prepare(int64_t now)
     if (rd_.hold >= 0 && (!menu_up(now) || menu_g(now) >= kOne))
         rd_.hold = -1;
     int64_t at = place_of_now(), second = nw.valid ? at / 1000 : -1;
+    if (int64_t stood = slots_[newest()].second; dark_ && nw.valid && stood >= 0)
+        second = stood;
     seek_note(nw, at, now);
     bool live = rv_.to >= 0 && rv_.next < 0;
     if (second != shown_.second || second != slots_[newest()].second) {
@@ -953,6 +955,14 @@ void Style::prepare(int64_t now)
     shown_.playing = playing;
     for (uint16_t id = kStyP0; id <= kStyD; id++)
         whole_read(id);
+    if (lit_at_ >= 0 && posted_) {
+        auto fresh = [&](uint16_t id) { return pl_[pl_of(id)].whole == pl_[pl_of(id)].ver; };
+        if (fresh((uint16_t)(kStyP0 + front_)) && fresh((uint16_t)(kStyL0 + front_)) && fresh(kStyT) &&
+            fresh(kStyText2)) {
+            lit_at_ = -1;
+            seq_++;
+        }
+    }
     Side& fr = sides_[front_];
     if (home_lim_ && (fr.screen != (int)Screen::Home || !drawn_)) {
         home_lim_ = false;

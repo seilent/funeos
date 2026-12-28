@@ -25186,7 +25186,9 @@ void App::style_feed(int64_t now)
         st.percent = prefs().battery_percent;
         st.charging = sys_ && sys_->charging();
         st.power = battery_.power;
-        style_.set_status(st);
+        style_.set_dark(off_, now);
+        if (!off_)
+            style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
         const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
@@ -39735,9 +39737,10 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (!style_on()) {
         if (over_ == Over::PullDown) {
-            status_refresh(now);
-            PullDown::Info i = pulldown_info(now);
+            if (!off_)
+                status_refresh(now);
             const PullDown::Info& o = pull_.info();
+            PullDown::Info i = pulldown_info(now, off_ ? &o : nullptr);
             if (holds() && (i.artist != o.artist || i.title != o.title)) {
                 std::vector<WarmText> l;
                 PullDown::warm_track(i.artist, i.title, false, l);
@@ -42855,7 +42858,7 @@ void App::open_volume(int64_t now)
     over_dirty_ = true;
 }
 
-PullDown::Info App::pulldown_info(int64_t now) const
+PullDown::Info App::pulldown_info(int64_t now, const PullDown::Info* stood) const
 {
     PullDown::Info i;
     i.bt_on = prefs().bt_radio;
@@ -42882,6 +42885,10 @@ PullDown::Info App::pulldown_info(int64_t now) const
     i.has_bt = board::kBtCleared;
     i.has_light = !board::kHosted;
     i.status = np_.status_look();
+    if (stood) {
+        i.sleep = stood->sleep;
+        i.status = stood->status;
+    }
     return i;
 }
 
@@ -63509,10 +63516,10 @@ void App::pull_warm(int64_t now)
 {
     bool on = !style_on() && panel_id() == kOvLayerId && pull_owns() &&
               (over_ == Over::PullDown || (!storage_ && page_settled()));
-    if (on && over_ == Over::None)
+    if (on && over_ == Over::None && !off_)
         status_refresh(now);
-    if (on)
-        pull_rest_take(over_ == Over::PullDown ? pull_.info() : pulldown_info(now), now);
+    if (const PullDown::Info* stood = off_ && pull_rest_.visible(now) ? &pull_rest_.info() : nullptr; on)
+        pull_rest_take(over_ == Over::PullDown ? pull_.info() : pulldown_info(now, stood), now);
     const uint16_t ids[] = {kOvLayerId};
     backend_.warm_layers(WarmBy::Pull, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
 }

@@ -5045,7 +5045,7 @@ private:
     bool np_track() const;
     bool np_target() const;
     void leave_home(PageId id, int64_t now, bool word = false);
-    PullDown::Info pulldown_info(int64_t now) const;
+    PullDown::Info pulldown_info(int64_t now, const PullDown::Info* stood = nullptr) const;
     void accept_menu(int64_t now, bool knob);
     bool menu_moving(int64_t now) const
     {

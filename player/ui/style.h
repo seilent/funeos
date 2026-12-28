@@ -1115,6 +1115,11 @@ public:
         }
         lib_ = l;
     }
+    void set_dark(bool on, int64_t now)
+    {
+        lit_at_ = on ? -1 : dark_ ? now : lit_at_;
+        dark_ = on;
+    }
     void set_status(const Status& s) { status_ = s; }
     void set_scan(bool on) { scan_ = on; }
     void set_home(const Home& h) { home_ = h; }
@@ -3610,7 +3615,8 @@ private:
     bool soft_back_ = false, soft_home_ = false;
     std::string in_by_;
     int ahead_ = 0;
-    bool landed_ = false, drawn_ = false, posted_ = false;
+    bool landed_ = false, drawn_ = false, posted_ = false, dark_ = false;
+    int64_t lit_at_ = -1;
     Now prov_;
     uint32_t prov_from_ = kNone, prov_id_ = 0;
     bool prov_on_ = false, primed_ = false, prov_cut_ = false;
@@ -3859,6 +3865,7 @@ struct NoStyle {
     bool black() const;
     uint32_t ground() const;
     void set_lib(const Lib& l);
+    void set_dark(bool on, int64_t now);
     void set_status(const Status& s);
     void set_scan(bool on);
     void set_home(const Home& h);

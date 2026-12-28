@@ -264,8 +264,8 @@ trait kLedLights {{0,1,2},{1,2,3},{2,3,4}}
 trait kLedBlocks {{0,31},{10,31},{20,31},{31,31},{41,31}}
 trait kPanelGamma ""
 trait kBatterySupply "/sys/class/power_supply/cw2015"
-trait kAcOnline ""
-trait kUsbOnline "/sys/class/power_supply/mp2731-charger/online"
+trait kAcOnline "/sys/class/power_supply/mp2731-charger/online"
+trait kUsbOnline "/sys/class/power_supply/tcpm-source-psy-7-0022/online"
 trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0

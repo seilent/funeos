@@ -303,8 +303,8 @@ constexpr std::array<LedLight, 5> kLedBlocks{{{0, 31}, {10, 31}, {20, 31}, {31, 
 constexpr std::array<LedPick, 0> kLedPicks{};
 constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
 constexpr const char* kBatterySupply = "/sys/class/power_supply/cw2015";
-constexpr const char* kAcOnline = "";
-constexpr const char* kUsbOnline = "/sys/class/power_supply/mp2731-charger/online";
+constexpr const char* kAcOnline = "/sys/class/power_supply/mp2731-charger/online";
+constexpr const char* kUsbOnline = "/sys/class/power_supply/tcpm-source-psy-7-0022/online";
 constexpr bool kExtNeedsCharging = false;
 constexpr bool kBatteryGauge = true;
 constexpr const char* kSetupDisk = "";

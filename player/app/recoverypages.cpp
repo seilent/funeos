@@ -47,9 +47,11 @@ RecoveryPages::~RecoveryPages()
 
 bool RecoveryPages::unmount()
 {
-    bool card = away(board::kMount);
+    bool card = card_away();
     return away(kRootData) && card;
 }
+
+bool RecoveryPages::card_away() { return upd_umount_card(board::kMount, std::string(kRootData) + "/funeos", proof_); }
 
 std::string RecoveryPages::mount()
 {
@@ -59,7 +61,7 @@ std::string RecoveryPages::mount()
             usleep(kCardTryUs);
         if (feed_)
             feed_();
-        why = upd_mount_card_rw(env_, board::kMount, data);
+        why = upd_mount_card_rw(env_, board::kMount, data, proof_);
         if (why != "no card" || access((env_.dev_dir + "/mmcblk1").c_str(), F_OK) != 0)
             break;
         why = "card not read";
@@ -145,7 +147,7 @@ void RecoveryPages::tick(int64_t now)
         if (page_->done() && page_->exit_code() == kRescueCard) {
             RescuePage at = page_->at() == RescuePage::Backups ? RescuePage::Data : page_->at();
             page_.reset();
-            if (!away(board::kMount))
+            if (!card_away())
                 fprintf(stderr, "funeos: recovery card not unmounted: %s\n", strerror(errno));
             printf("funeos: recovery page %s, card %s\n", rescue_page_name(at), mount().c_str());
             show(at, now);

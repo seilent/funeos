@@ -634,6 +634,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_out = run_dir + "/funeos.fatfix.out";
     p.fix_prog = run_dir + "/funeos.fatfix.prog";
     p.fix_want = run_dir + "/funeos.fatfix.want";
+    p.card_rw = run_dir + "/funeos.cardrw";
     p.fix_fold = data_dir + "/fatfix.out";
     p.fix_log = data_dir + "/fatfix.log";
     p.fix_pend = data_dir + "/fatfix.pend";
@@ -1936,7 +1937,9 @@ void SdMachine::volume_done(SdJob& j)
     if (board::kFormatK && fmt_note_ == 1 && !j.rc[1] && !j.vol.fs.empty())
         hooks_.card_made(j.vol, j.cid);
     label_ok_ = j.ok[0];
-    bool need = wants_check(disk_, j.rc[0], j.vol) && !detached_present_;
+    bool asked = wants_check(disk_, j.rc[0], j.vol), need = asked && !detached_present_;
+    if (asked && !need)
+        record("deep");
     fix_card_ = false;
     int want = detached_present_ ? 0 : repair_wanted(j);
     if (want == 2) {
@@ -2152,7 +2155,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         } else {
             append(rw ? adopt_kind(j) : AppendKind::Restart);
             single_ = rw && known_single();
-            opened();
+            opened(rw);
         }
         boot_run_ = 0;
     } else {
@@ -3929,6 +3932,7 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
         return false;
     };
     have_vol_ = false;
+    ::unlink(p_.card_rw.c_str());
     mount_kind_ = AppendKind::Restart;
     if (trim(read_small(p_.block + "/" + d + "/ro")) == "1")
         return skip();
@@ -4384,6 +4388,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
            } else {
                ro_by_check_ = ro_noted_ = false;
                log_event("funeos: sd remounted rw\n");
+               rw_mark();
                hooks_.card_writable(true);
                hooks_.raw_ok(true);
            }
@@ -4398,10 +4403,26 @@ void SdMachine::mode_ro()
     append(AppendKind::Restart);
 }
 
-void SdMachine::opened()
+void SdMachine::opened(bool adopted)
 {
     if (have_vol_ && !fat_record(record_line()).closed.empty())
         rec(vol_, [](FatRecord& r) { r.closed.clear(); });
+    rw_mark(adopted);
+}
+
+void SdMachine::rw_mark(bool adopted)
+{
+    unsigned a = 0, b = 0;
+    if (board::kUpdateKind != board::UpdateKind::A105Ab || !have_vol_ || !mount_dev(&a, &b))
+        return;
+    std::string text = std::to_string(a) + ":" + std::to_string(b) + " " + fat_vol(vol_.serial, vol_.total) + "\n";
+    if (adopted) {
+        if (read_small(p_.card_rw) != text)
+            record("deep");
+        return;
+    }
+    if (!write_atomic(p_.card_rw, text.data(), text.size()))
+        fprintf(stderr, "funeos: sd %s not written\n", p_.card_rw.c_str());
 }
 
 bool SdMachine::appendable(const std::string& line) const

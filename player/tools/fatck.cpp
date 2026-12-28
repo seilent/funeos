@@ -38,7 +38,7 @@ int usage()
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS] [--fs exfat]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
-                    "       funeos-fatck --close PATH --record FILE\n"
+                    "       funeos-fatck --close PATH --record FILE [--vol SERIAL:TOTAL]\n"
                     "       funeos-fatck --key PATH\n"
                     "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n"
                     "       funeos-fatck --repairable FILE [--record FILE]\n"
@@ -1129,7 +1129,7 @@ int probe(const std::string& path, const std::string& record, const std::string&
     return fd::fat_probe(v, std::string(text.begin(), text.end()), p);
 }
 
-int close_record(const std::string& path, const std::string& record)
+int close_record(const std::string& path, const std::string& record, const std::string& vol)
 {
     int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (f < 0)
@@ -1146,7 +1146,7 @@ int close_record(const std::string& path, const std::string& record)
     close(f);
     if (rc == fd::kFatIo)
         return fd::kFatIo;
-    if (rc != fd::kFatClean || v.dirty)
+    if (rc != fd::kFatClean || (vol.empty() ? v.dirty : vol != fd::fat_vol(v.serial, v.total)))
         return fd::kFatProbeCheck;
     std::vector<uint8_t> text;
     fd::read_file(record, text, 64 << 10);
@@ -1438,12 +1438,12 @@ int main(int argc, char** argv)
     if (!fs.empty() && !fix)
         return usage();
     if (!close_path.empty()) {
-        if (fix || record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() || !vol.empty() ||
-            !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||
+        if (fix || record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() || !start.empty() ||
+            !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||
             !key_path.empty() || !fmt_path.empty() || !dev.empty() || !cid.empty() || !bound.empty() ||
             !rep_path.empty() || !layout_path.empty() || !fs.empty())
             return usage();
-        return close_record(close_path, record);
+        return close_record(close_path, record, vol);
     }
     if (!layout_path.empty()) {
         if (fix || !rep_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() ||

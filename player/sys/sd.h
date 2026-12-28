@@ -75,7 +75,7 @@ const char* run_step_name(RunStep s);
 struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release, fail, holders, proven, stray;
-    std::string fix_marker, fix_out, fix_prog, fix_want, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
+    std::string fix_marker, fix_out, fix_prog, fix_want, card_rw, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
     std::string run_off, writer, fmt_pend, fmt_out, uevent_seq, mdev_seq;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
@@ -473,7 +473,8 @@ private:
     void turned_ro(const MountLine& m);
     bool known_single() const;
     void mode_ro();
-    void opened();
+    void opened(bool adopted = false);
+    void rw_mark(bool adopted = false);
     bool appendable(const std::string& line) const;
     AppendKind adopt_kind(const SdJob& j) const;
     void append(AppendKind a);

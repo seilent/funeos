@@ -4655,7 +4655,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
                           : sub == "settings" ? kSettingsLine
                           : v.kept_two        ? kDataKeptTwo
                           : !v.card           ? card_line({"none", "no card"})
-                          : !v.card_rw        ? card_line({"ro", "card needs a check"})
+                          : !v.card_rw        ? card_line({"ro", kCardCheckLine})
                                               : "";
         std::vector<RecoveryPage::Row> rows;
         for (const char* n : {"a105-20261226-101500.tar", "a105-20261224-213000.tar"})
@@ -4685,7 +4685,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.toast("logs copied", "in funeos-logs on the card", 0);
     } else if (how == "logsfailed") {
         page.menu(line, "", false, !slot_b, "copylogs");
-        page.toast("logs not copied", sub.empty() ? "no card" : sub, 0);
+        page.toast("logs not copied", sub.empty() ? kCardCheckLine : sub, 0);
     } else if (how == "crash") {
         crash_toast(page, 0);
     } else if (how == "builtin") {
@@ -5265,12 +5265,13 @@ int run_recovery(Fonts& fonts)
         return why;
     };
     rio.logs = [&e] {
-        bool data = upd_mount_data(e, "/data", {}, true);
-        std::string why = data ? upd_mount_card_rw(e, board::kMount, "/data/funeos") : "data not read";
+        CardProof proof;
+        bool rw = upd_mount_data_rw(e, "/data", {}) == UpdData::Ok, data = rw || upd_mount_data(e, "/data", {}, true);
+        std::string why = data ? upd_mount_card_rw(e, board::kMount, "/data/funeos", proof) : "data not read";
         if (why.empty()) {
             LogCopier copier;
             LogsDone done;
-            if (!copier.start()) {
+            if ((rw && !upd_data_ro(e, "/data", true)) || !copier.start()) {
                 why = "logs not copied";
             } else {
                 while (!copier.take(done))
@@ -5278,7 +5279,9 @@ int run_recovery(Fonts& fonts)
                 why = done.rc == 0 ? "" : done.line.empty() ? "logs not copied" : done.line;
             }
             sync();
-            if (umount(board::kMount) != 0)
+            if (rw && !upd_data_ro(e, "/data", false))
+                proof = {};
+            if (!upd_umount_card(board::kMount, "/data/funeos", proof))
                 printf("funeos: recovery card not unmounted, %s\n", strerror(errno));
         }
         if (data && umount2("/data", MNT_DETACH) != 0)
@@ -22959,7 +22962,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
     std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
-    bool powered_off = false, installing = false;
+    bool powered_off = false, installing = false, rebooting = false;
     struct MainPanel : PowerPanel {
         Presenter& p;
         Backlight& light;
@@ -24675,8 +24678,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sleep_loop->step(nms, sf, player.playing());
         }
 #ifdef FD_BOARD_A105
-        if (running && !powered_off && boot_req.take(dirs.run))
+        if (running && !powered_off && boot_req.take(dirs.run)) {
+            rebooting = true;
             running = false;
+        }
 #endif
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n", mark = "/funeos.rescue";
@@ -25270,6 +25275,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (batrec)
             batrec->mark("exit", battery_sample());
         persist.stop();
+        if (rebooting && sys) {
+            rd.stopped = true;
+            relay.stop();
+            sys->logs_stop();
+            ident.log().hold(true);
+            rd.pause_at(SdStep::Poweroff);
+            sync();
+            sys->sd().power_release(3000);
+        }
     }
 #if FD_NET
     if (net) {

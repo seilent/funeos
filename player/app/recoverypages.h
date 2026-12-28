@@ -30,6 +30,7 @@ public:
 private:
     std::string mount();
     bool unmount();
+    bool card_away();
     void show(RescuePage at, int64_t now);
     void mark();
 
@@ -43,6 +44,7 @@ private:
     std::atomic<bool> detached_{false};
     RescuePage from_ = RescuePage::Data;
     int64_t close_at_ = 0, try_at_ = 0;
+    CardProof proof_;
 };
 
 }

@@ -2133,6 +2133,28 @@ a105_msg() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$@"
 }
 
+card_closed() {
+    local a b n m x node= dev= was= vol=
+    read -r was vol 2> /dev/null < "$t/funeos.cardrw" && [ -n "$vol" ] || return 0
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
+    bounded_for 10 "$r/usr/bin/funeos-syncfs" "$asd" && [ $hung = 0 ] || return 0
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
+    while read -r a b n x m x; do
+        [ "$m" = "$asd" ] && dev=$n
+    done < "$r/proc/self/mountinfo"
+    while read -r a m x; do
+        [ "$m" = "$asd" ] && node=$a
+    done < "$r/proc/mounts"
+    n=
+    read -r n 2> /dev/null < "$r/sys/class/block/${node##*/}/dev"
+    [ "$dev" = "$was" ] && [ "$n" = "$was" ] || return 0
+    card_close 30 recovery || return 0
+    [ -z "$ckeep" ] && [ -z "$bleft" ] && [ $hung = 0 ] || return 0
+    x=0
+    bounded_for 5 "$r/usr/bin/funeos-fatck" --close "$r$node" --record "$d/fatcheck.vol" --vol "$vol" || x=$?
+    say "card check record closed after the unmount, exit $x"
+}
+
 to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
@@ -2162,6 +2184,7 @@ to_rec() {
     fi
     if [ $rc = 0 ]; then
         say "$1, crash net, recovery"
+        card_closed
         rm -rf "$lock"
         "$r/sbin/reboot"
         exit 0
@@ -3356,7 +3379,7 @@ watch() {
             pw=$mw
         fi
         l=$limit
-        if [ -e "$t/funeos.poweroff" ] || [ -e "$t/funeos.recovery" ]; then
+        if [ -e "$t/funeos.poweroff" ] || [ -e "$t/funeos.recovery" ] || [ -e "$t/funeos.reboot" ]; then
             l=15
             [ $polls = 0 ] || wd_feed
         fi
@@ -5264,10 +5287,11 @@ launch() {
             fi
             exit 0
         fi
-        if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ] && [ "$status" = 0 ]; then
+        if [ -e "$t/funeos.reboot" ] && [ $fam = a105 ] && { [ "$status" = 0 ] || [ $killed = 1 ]; }; then
             put_n 0
             say "exit $status, reboot"
             [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
+            card_closed
             fix_card cut
             rm -rf "$lock"
             "$r/sbin/reboot"

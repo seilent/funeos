@@ -17,6 +17,7 @@ constexpr const char* kUpdDataRel = "/funeos/update";
 constexpr const char* kUpdModel = "/data/funeos/model";
 constexpr const char* kInstallState = "funeos.install";
 constexpr const char* kUpdComputer = "plug it into a computer";
+constexpr const char* kCardCheckLine = "boot funeos to check the card";
 
 struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
@@ -30,6 +31,10 @@ struct UpdEnv {
     int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
     int (*mount)(const char* src, const char* at, const char* type, unsigned long flags, const void* data) = ::mount;
+};
+
+struct CardProof {
+    std::string node, vol;
 };
 
 struct UpdWriter {
@@ -139,7 +144,9 @@ bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function
 UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
-std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data);
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof);
+bool upd_umount_card(const std::string& at, const std::string& data, CardProof& proof);
+bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro);
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older = false,
                                  std::string* version = nullptr);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,

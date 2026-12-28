@@ -11,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <vector>
 
@@ -1908,21 +1909,44 @@ void card_say(const std::string& line)
         fprintf(stderr, "funeos-update: card layout: %s\n", line.c_str());
 }
 
-std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data)
+int card_volume(const std::string& node, FatVolume& v, uint8_t* first = nullptr, int* first_rc = nullptr)
+{
+    int f = ::open(node.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return -1;
+    FatFdReader r(f);
+    uint64_t size = 0;
+    int rc = ioctl(f, BLKGETSIZE64, &size) == 0 ? fat_volume(r, size, &v) : kFatIo;
+    if (first)
+        *first_rc = r.read(0, first, 512);
+    ::close(f);
+    return rc;
+}
+
+bool card_note(const std::string& data, const FatVolume& v, bool closed)
+{
+    std::string path = data + "/fatcheck.vol", old = read_text(path);
+    FatRecord r = fat_record(fat_line(old, v));
+    if (r.cls.empty() || r.closed == (closed ? v.fp : ""))
+        return true;
+    r.closed = closed ? v.fp : "";
+    std::string text = fat_put(old, v, fat_record_text(r));
+    if (write_atomic(path, text.data(), text.size(), "", board::kDataMode))
+        return true;
+    fprintf(stderr, "funeos-update: %s not written: %s\n", path.c_str(), strerror(errno));
+    return false;
+}
+
+std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data, FatVolume& v, int& rc)
 {
     if (board::kExfatReadOnly && l.fs == "exfat")
         return "card is exfat, read only";
     std::string node = env.dev_dir + "/" + l.node;
-    int f = ::open(node.c_str(), O_RDONLY | O_CLOEXEC);
-    if (f < 0)
-        return "card not read";
-    FatFdReader r(f);
-    uint64_t size = 0;
     uint8_t s[512];
-    FatVolume v;
-    int rc = ioctl(f, BLKGETSIZE64, &size) == 0 ? fat_volume(r, size, &v) : kFatIo;
-    int e = r.read(0, s, sizeof s);
-    ::close(f);
+    int e = 0;
+    rc = card_volume(node, v, s, &e);
+    if (rc < 0)
+        return "card not read";
     std::string pend;
     FatFileStore store;
     int pe = store.get(data + "/fatfix.pend", &pend);
@@ -1931,7 +1955,7 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
     if (rc != kFatIo && rc != kFatNotChecked &&
         (rc != kFatClean || (pe && pe != ENOENT) ||
          fat_probe(v, std::string(rec.begin(), rec.end()), pe ? "" : pend) == kFatProbeCheck))
-        return "card needs a check";
+        return kCardCheckLine;
     std::string fmt = data + "/format.pend", cid = trim(read_text(env.sys_block + "/mmcblk1/device/cid"));
     if (!exists(fmt) || cid.empty())
         return "";
@@ -1955,7 +1979,7 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
 }
 
 bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true,
-                const std::string& data = "", std::string* refused = nullptr)
+                const std::string& data = "", std::string* refused = nullptr, CardProof* proof = nullptr)
 {
     std::string disk = env.dev_dir + "/mmcblk1", why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
@@ -1976,14 +2000,27 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     card_say("");
-    std::string no = ro ? "" : card_rw_why(env, l, data);
+    FatVolume v;
+    int rc = kFatIo;
+    std::string no = ro ? "" : card_rw_why(env, l, data, v, rc);
     if (!no.empty()) {
         if (refused)
             *refused = no;
         return false;
     }
     const char* type = card_mount_type(l.fs);
-    return *type && mount_part(env, env.dev_dir + "/" + l.node, at, type, "", ro);
+    std::string node = env.dev_dir + "/" + l.node;
+    bool known = !ro && *type && rc == kFatClean,
+         closed = known && !fat_record(fat_line(read_text(data + "/fatcheck.vol"), v)).closed.empty(),
+         noted = known && card_note(data, v, false);
+    if (!*type || !mount_part(env, node, at, type, "", ro)) {
+        if (noted && closed)
+            card_note(data, v, true);
+        return false;
+    }
+    if (noted && proof)
+        *proof = {node, fat_vol(v.serial, v.total)};
+    return true;
 }
 
 std::string file_stamp(const std::string& path)
@@ -2401,12 +2438,40 @@ bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::functio
     return false;
 }
 
-std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data)
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof)
 {
     std::string why;
-    if (card_in(env) && card_mount(env, at, nullptr, false, data, &why))
+    proof = {};
+    if (card_in(env) && card_mount(env, at, nullptr, false, data, &why, &proof))
         return "";
     return why.empty() ? "no card" : why;
+}
+
+bool upd_umount_card(const std::string& at, const std::string& data, CardProof& proof)
+{
+    struct stat on, node;
+    struct statvfs fs;
+    int d = proof.node.empty() ? -1 : ::open(at.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool own = d >= 0 && syncfs(d) == 0 && fstat(d, &on) == 0 && stat(proof.node.c_str(), &node) == 0 &&
+               on.st_dev == node.st_rdev && fstatvfs(d, &fs) == 0 && !(fs.f_flag & ST_RDONLY);
+    if (d >= 0)
+        ::close(d);
+    if (umount(at.c_str()) != 0) {
+        if (errno != EINVAL && errno != ENOENT)
+            return false;
+        own = false;
+    }
+    FatVolume v;
+    if (own && card_volume(proof.node, v) == kFatClean && fat_vol(v.serial, v.total) == proof.vol)
+        card_note(data, v, true);
+    proof = {};
+    return true;
+}
+
+bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro)
+{
+    return env.mount("none", at.c_str(), "ext4",
+                     MS_REMOUNT | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_NOATIME | (ro ? MS_RDONLY : 0), nullptr) == 0;
 }
 
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older, std::string* version)

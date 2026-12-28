@@ -142,6 +142,7 @@ void CpuBoost::tick(int64_t now, bool drawing)
             raise(now, board::kBoostKhz);
         if (on_ || held_)
             return;
+        drift_ = false;
         raised_ = now;
         for (Policy& p : pols_) {
             if (p.path.empty())
@@ -168,9 +169,39 @@ void CpuBoost::tick(int64_t now, bool drawing)
         off();
 }
 
+void CpuBoost::drift(int64_t now, bool on)
+{
+    if (!on) {
+        if (drift_)
+            off();
+        return;
+    }
+    last_ = now;
+    if (drift_) {
+        raise(now, board::kBoostDriftKhz);
+        return;
+    }
+    on_ = stuck_ = false;
+    drift_ = true;
+    raised_ = now;
+    awake(false);
+    place(false);
+    for (Policy& p : pols_) {
+        if (p.path.empty())
+            continue;
+        std::string v = wanted(p, board::kBoostDriftKhz);
+        p.on = put(p, v);
+        p.floor = v;
+        if (p.on)
+            log_info("funeos: cpu boost drift, %s min %s\n", p.name.c_str(), v.c_str());
+        else if (!p.path.empty())
+            write_line(p.path, p.min);
+    }
+}
+
 void CpuBoost::off()
 {
-    on_ = false;
+    on_ = drift_ = false;
     for (Policy& p : pols_) {
         if (!p.on)
             continue;
@@ -399,7 +430,7 @@ void CpuBoost::stop()
 {
     start_hold_ = false;
     start_until_ = -1;
-    if (on_)
+    if (on_ || drift_)
         off();
     steady(false);
     cap_ = need_ = 0;

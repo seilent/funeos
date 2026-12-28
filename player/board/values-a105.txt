@@ -126,6 +126,7 @@ trait kBoostAtInput 1
 trait kBoostDriftFree 1
 trait kBoostSteadyPct 0
 trait kDriftKhz 0
+trait kBoostDriftKhz 0
 trait kBoostPolicies {"/sys/devices/system/cpu/cpufreq/policy0"}
 trait kBoostKhz 0
 trait kBoostWakeNode ""

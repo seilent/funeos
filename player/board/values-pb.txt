@@ -121,6 +121,7 @@ trait kBoostAtInput 0
 trait kBoostDriftFree 0
 trait kBoostSteadyPct 0
 trait kDriftKhz 0
+trait kBoostDriftKhz 0
 trait kBoostPolicies {}
 trait kBoostKhz 0
 trait kBoostWakeNode ""

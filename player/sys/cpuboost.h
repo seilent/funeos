@@ -25,11 +25,14 @@ public:
     bool start_held(int64_t now_ms, bool busy);
     int64_t next_at() const
     {
-        return start_until_ >= 0 ? start_until_ : on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1;
+        if (start_until_ >= 0)
+            return start_until_;
+        return (on_ || drift_) && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1;
     }
     void stop();
     void cap(int step, int need, int64_t now_ms);
     void steady(bool on, bool floor = true);
+    void drift(int64_t now_ms, bool on);
     bool on() const { return on_; }
     int errors() const { return errors_; }
     int lead_ms() const { return lead_; }
@@ -52,7 +55,7 @@ private:
 
     std::vector<Policy> pols_;
     bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false,
-         steady_ = false, placed_ = false, place_gone_ = false;
+         steady_ = false, placed_ = false, place_gone_ = false, drift_ = false;
     int errors_ = 0, lead_ = 0, cap_ = 0, need_ = 0, wake_fd_ = -1;
     int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1, raised_ = 0;
 };
@@ -67,6 +70,7 @@ struct NoBoost {
     void stop() {}
     void cap(int, int, int64_t) {}
     void steady(bool) {}
+    void drift(int64_t, bool) {}
     int lead_ms() const { return 0; }
 };
 
@@ -130,6 +134,9 @@ template <class B>
 void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, bool motion, bool steady = false)
 {
     boost.hold(now_ms, held && !board::kBoostMotionOnly);
+    if constexpr (board::kBoostDriftKhz > 0)
+        if (!motion)
+            boost.drift(now_ms, steady);
     boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (board::kBoostMovesOnly ? move : motion));
     if constexpr (board::kBoostSteadyPct > 0 || board::kDriftKhz > 0)
         boost.steady(steady && !motion);

@@ -130,6 +130,7 @@ constexpr int kRechargeMv = 0, kRechargeCareMv = 0;
 constexpr bool kBoostDriftFree = false;
 constexpr unsigned kBoostSteadyPct = 0;
 constexpr uint32_t kDriftKhz = 0;
+constexpr uint32_t kBoostDriftKhz = 0;
 constexpr const char* kBoostPlaceNode = "";
 constexpr const char* kChargeLimitPref = "4200";
 constexpr const char* kChargeLimitWord = "4.20 v";
@@ -266,6 +267,10 @@ static_assert((*fd::board::kUsbRoleRead != '\0') == (*fd::board::kUsbRoleSet != 
 static_assert(!fd::board::kScreenOffIdle || !fd::board::kCpuBoost ||
                   (fd::board::kBoostMotionOnly && !fd::board::kBoostMovesOnly),
               "the screen off idle holds a boost that only motion raises");
+static_assert(!fd::board::kBoostDriftKhz || (fd::board::kBoostDriftFree && fd::board::kBoostMotionOnly &&
+                                             !fd::board::kBoostSteadyPct && !fd::board::kDriftKhz &&
+                                             !fd::board::kHasHold),
+              "a clock of its own for drifting text goes with a boost only motion raises and no cpu cap");
 #ifdef FD_SCREEN_OFF_IDLE
 static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOffIdle");
 #ifdef FD_LPA_FALLS

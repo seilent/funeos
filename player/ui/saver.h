@@ -17,8 +17,10 @@
 
 #include "../core/memledger.h"
 #include "../core/tween.h"
+#include "../gfx/backdrop.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../gfx/paneltiles.h"
 #include "../lib/memres.h"
 #include "../gfx/shape.h"
 #include "../lib/art.h"
@@ -635,6 +637,13 @@ public:
     int64_t event_at(int64_t now) const;
     int64_t drift_at(int64_t now) const;
     void invalidate() { full_ = true; }
+    static constexpr bool kKeeps = !kQuadDim && !board::kFbFlip && PanelTiles::kCols <= 64;
+    const PanelTiles* sent() const { return kept_ && kept_->part ? &kept_->sent : nullptr; }
+    void redrawn()
+    {
+        if (kept_)
+            kept_->on = kept_->part = false;
+    }
     Stage stage(int64_t now) const;
     int scene() const { return ar_.scene; }
     int64_t scene_at() const { return ar_.scene_at; }
@@ -1486,7 +1495,23 @@ private:
     void lay();
     void lay_band(int64_t now);
     void grounded(int64_t now);
+    struct Under {
+        uint32_t fill = 0, id[2] = {};
+        const void* px[2] = {};
+        int a[2] = {};
+        bool operator==(const Under& o) const
+        {
+            return fill == o.fill && id[0] == o.id[0] && id[1] == o.id[1] && px[0] == o.px[0] && px[1] == o.px[1] &&
+                   a[0] == o.a[0] && a[1] == o.a[1];
+        }
+    };
+    BackdropProgram ground_program(int64_t now, Under& u) const;
     void draw_ground(Canvas& c, Rect r, int64_t now);
+    void inked(Rect r)
+    {
+        if (kept_)
+            kept_->now.add(r);
+    }
     bool draw_lane(Canvas& c, Lane& l, Pt pen, Rect r, int64_t now);
     bool changed(int64_t now) const;
     bool whooshing(int64_t now) const;
@@ -2011,6 +2036,14 @@ private:
     std::weak_ptr<const Backdrop> lay_of_;
     Stage drawn_stage_ = Stage::Scene;
     bool drawn_turn_ = false;
+    struct Kept {
+        PanelTiles was, now, sent;
+        const void* at = nullptr;
+        Under under;
+        bool on = false, part = false;
+        std::vector<Rect> runs;
+    };
+    std::unique_ptr<Kept> kept_;
     int drawn_scene_ = -1;
     int64_t drawn_scene_at_ = -1;
     bool half_ = false;

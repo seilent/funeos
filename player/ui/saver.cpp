@@ -16,7 +16,6 @@
 #include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/prof.h"
-#include "../gfx/backdrop.h"
 #include "../lib/util.h"
 #include "luma.h"
 #include "nfdbase.h"
@@ -10586,7 +10585,7 @@ int64_t Saver::event_at(int64_t now) const
     return w;
 }
 
-void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
+BackdropProgram Saver::ground_program(int64_t now, Under& u) const
 {
     Stage st = stage(now);
     bool scene = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap;
@@ -10601,7 +10600,52 @@ void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
         p.src[1] = frame_view(frame_.get());
         p.a[1] = a2;
     }
-    backdrop_mix(c, {r}, p);
+    u.fill = p.fill;
+    for (int k = 0; k < 2; k++) {
+        const Image* i = !p.src[k].px ? nullptr : k ? frame_.get() : g;
+        u.id[k] = i ? i->id : 0;
+        u.px[k] = p.src[k].px;
+        u.a[k] = p.a[k];
+    }
+    return p;
+}
+
+void Saver::draw_ground(Canvas& c, Rect r, int64_t now)
+{
+    Under u;
+    BackdropProgram p = ground_program(now, u);
+    if constexpr (!kKeeps) {
+        backdrop_mix(c, {r}, p);
+        return;
+    }
+    if (!kept_)
+        kept_ = std::make_unique<Kept>();
+    Kept& k = *kept_;
+    const void* at = c.surface().px;
+    k.part = k.on && !changed(now) && !collide_ && k.at == at && k.under == u;
+    k.at = at;
+    k.under = u;
+    k.now = {};
+    if (!k.part) {
+        backdrop_mix(c, {r}, p);
+        return;
+    }
+    k.runs.clear();
+    constexpr int s = PanelTiles::kSide;
+    auto row = [&](int y) { return k.was.row[y] | (k.was.row[y] << 1 & k.was.row[y] >> 1); };
+    for (int y = 0, y1 = 0; y < PanelTiles::kRows; y = y1) {
+        uint64_t left = row(y);
+        for (y1 = y + 1; y1 < PanelTiles::kRows && row(y1) == left; y1++)
+            ;
+        while (left) {
+            int c0 = __builtin_ctzll(left), n = ~(left >> c0) ? __builtin_ctzll(~(left >> c0)) : 64;
+            left &= ~PanelTiles::cols(c0, c0 + n);
+            Rect q = Rect{c0 * s, y * s, (c0 + n) * s, y1 * s}.intersect(r);
+            if (!q.empty())
+                k.runs.push_back(q);
+        }
+    }
+    backdrop_mix(c, k.runs.data(), (int)k.runs.size(), p);
 }
 
 bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
@@ -10615,13 +10659,22 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
         }
         if (tj->no) {
             const Image& one = tj->tile[0];
-            if (l.spec->angle == 0 && !one.mem.empty())
+            if (l.spec->angle == 0 && !one.mem.empty()) {
+                inked({p.x, p.y - one.h, p.x + one.w, p.y});
                 c.blit(one, p.x, p.y - one.h, a);
+            }
             return true;
         }
         const Image &base = tj->tile[0], &img = tj->tile[j];
         const uint8_t* cov = tj->cover[j].empty() ? nullptr : tj->cover[j].data();
         int s = px(l.spec->size), h = rnd((int64_t)s * kR);
+        if (l.spec->angle == 0) {
+            inked({p.x, p.y - base.h, p.x + img.w, p.y - base.h + img.h});
+        } else {
+            const SpanTile& t = tj->span[j];
+            int x = p.x + (l.spec->angle > 0 ? h : 0) - base.w / 2, y = p.y - (l.spec->angle > 0 ? 0 : h) - base.h / 2;
+            inked({x, y, x + t.w, y + t.h});
+        }
         if (l.spec->angle == 0 && !cov)
             c.blit(img, p.x, p.y - base.h, a);
         else if (l.spec->angle == 0)
@@ -10639,6 +10692,10 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
     auto put = [&](const G& g, int k, const GlyphRaster* gr) {
         Pt o = origin(l, p, g, k);
         o.y += down;
+        if (l.spec->angle == 90 && !gr->spans)
+            inked({o.x + gr->yoff, o.y - gr->xoff - gr->w, o.x + gr->yoff + gr->h, o.y - gr->xoff});
+        else
+            inked({o.x + gr->xoff, o.y + gr->yoff, o.x + gr->xoff + gr->w, o.y + gr->yoff + gr->h});
         if (gr->spans)
             c.spans(gr->cov.data(), gr->h, o.x + gr->xoff, o.y + gr->yoff, kWhite, a);
         else if (l.spec->angle == 90)
@@ -10687,6 +10744,8 @@ bool Saver::draw_lane(Canvas& c, Lane& l, Pt p, Rect r, int64_t now)
 void Saver::drew(int64_t now)
 {
     full_ = false;
+    if (kept_)
+        kept_->on = false;
     mv_wide_ran_ = false;
     if (mv_on_) {
         mv_drawn_ = mv_pos(now);
@@ -10747,6 +10806,15 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
     c.set_clip(keep);
     if (r.y0 == 0 && r.y1 == kPortraitH)
         drew(now);
+    if (Kept* k = kept_.get()) {
+        k->sent = k->was;
+        k->sent.add(k->now);
+        if (!k->part)
+            k->was.add(kScreen);
+        k->was.cut(r);
+        k->was.add(k->now);
+        k->on = !collide_;
+    }
 }
 
 void Saver::set_collide(bool on, std::function<void(const char*, bool)> say, std::function<const char*()> ground)

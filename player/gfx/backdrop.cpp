@@ -4,10 +4,8 @@
 #include <type_traits>
 
 #include "../core/prof.h"
-#include "pairs.h"
-#if defined(__aarch64__)
 #include "kernels.h"
-#endif
+#include "pairs.h"
 
 namespace fd {
 
@@ -185,7 +183,7 @@ void mix_line(uint32_t* d, const uint32_t* c, const uint32_t* s0, const uint32_t
 {
     if constexpr (N == 0 && !K) {
         if constexpr (C)
-            copy_px(d, c, n);
+            kern::copy_lines(d, c, n);
         else
             fill_px(d, m.fill, n);
         return;

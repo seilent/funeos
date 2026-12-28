@@ -30,6 +30,7 @@
 #include "../gfx/mip.h"
 #include "../gfx/pagealloc.h"
 #include "../gfx/pairs.h"
+#include "../gfx/paneltiles.h"
 #include "../gfx/pixel.h"
 #include "../gfx/png.h"
 #include "../gfx/present.h"

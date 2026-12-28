@@ -37,6 +37,7 @@ gfx/mip.cpp
 gfx/mip.h
 gfx/pagealloc.h
 gfx/pairs.h
+gfx/paneltiles.h
 gfx/pixel.h
 gfx/png.cpp
 gfx/png.h

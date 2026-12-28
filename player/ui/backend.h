@@ -137,6 +137,12 @@ template <class P>
 inline constexpr bool kTilesOut<P, std::void_t<decltype(std::declval<P&>().changed(std::declval<PanelTiles&>()))>> =
     true;
 
+template <class P> void send_tiles([[maybe_unused]] P& p, [[maybe_unused]] const PanelTiles& t)
+{
+    if constexpr (kTilesOut<P>)
+        p.changed(t);
+}
+
 class CpuBackend {
 public:
     static constexpr bool kWarm = false;

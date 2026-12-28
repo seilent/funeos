@@ -7078,6 +7078,7 @@ private:
     int saver_mode_seen_ = -1;
     bool saver_dropped_ = false;
     int64_t saver_ask_at_ = -1, saver_logged_at_ = -1, saver_drop_at_ = -1;
+    uint32_t sv_draws_ = 0, sv_layer_gen_ = 0;
     const char* saver_block_seen_ = nullptr;
     const char* input_by_ = "start";
     int input_kind_ = -1, input_src_ = -1;

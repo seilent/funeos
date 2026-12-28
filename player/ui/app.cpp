@@ -16643,8 +16643,11 @@ void App::vol_saver(int64_t now)
         return;
     Canvas c(layer_[0].surface());
     layer0_back("the saver under the volume overlay");
+    if (sv_layer_gen_ != layer0_gen_)
+        saver_.redrawn();
     saver_frame(c, now, r);
     behind_wrote(r);
+    sv_layer_gen_ = layer0_gen_;
     if (board::kSaverDropBehind)
         layer0_show_gen_ = layer0_gen_;
     over_dirty_ = true;
@@ -20047,6 +20050,7 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
         saver_.render(c, now, r);
         return;
     }
+    saver_.redrawn();
     saver_.step(now);
     if (saver_np_ops(saver_fr_, now)) {
         saver_np_draw(c, saver_fr_);
@@ -20157,15 +20161,21 @@ void App::draw_saver(int64_t now, Presenter& p)
         p.begin_full();
     else
         p.begin_cover(r);
+    if (sv_draws_ != backend_.draws())
+        saver_.redrawn();
     Canvas c(p.draw_target());
     saver_frame(c, now, r);
     toast_drawn_ = toast_.visible(now);
     if (toast_drawn_) {
         c.set_clip(r);
         toast_.draw(c, fonts_, now);
+        saver_.redrawn();
+    } else if (const PanelTiles* t = saver_.sent()) {
+        send_tiles(p, *t);
     }
     p.present(r);
     backend_.direct(r);
+    sv_draws_ = backend_.draws();
     glass_gpu_ = false;
     saver_black(now);
 }

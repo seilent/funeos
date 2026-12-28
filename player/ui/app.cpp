@@ -67079,11 +67079,15 @@ void App::close_card_overlays(int64_t now)
 void App::apply_library(int64_t now)
 {
     rt_give();
-    static const char* const kParts[] = {"player", "hub",   "pages",  "card",    "moves",
-                                         "marks",  "lists", "hearts", "recents", "quickplay"};
+    static const char* const kParts[] = {"player", "hub",       "pages", "card",   "moves",   "marks",
+                                         "queue",  "playlists", "tiles", "hearts", "recents", "quickplay"};
     int64_t laps[std::size(kParts) + 1] = {prof::mono_ns()};
+    prof::Use uses[std::size(kParts) + 1] = {prof::use_now()};
     size_t lap = 0;
-    auto part = [&] { laps[++lap] = prof::mono_ns(); };
+    auto part = [&] {
+        laps[++lap] = prof::mono_ns();
+        uses[lap] = prof::use_now();
+    };
     std::shared_ptr<const Snapshot> was = hub_.library();
     if (!del_armed_.empty()) {
         std::unordered_set<uint64_t> armed, held;
@@ -67240,10 +67244,12 @@ void App::apply_library(int64_t now)
     pending_ids_.clear();
     part();
     queue_.set_library(pending_, now);
+    part();
     playlists_.set_library(pending_, now);
     list_page_.set_library(pending_, now);
     history_.set_keys(keys_);
     history_.set_library(pending_, now);
+    part();
     tiles_.set_library(pending_);
     drop_art_ask();
     if (player_)
@@ -67264,9 +67270,15 @@ void App::apply_library(int64_t now)
     part();
     if (log_info_on()) {
         std::string s;
-        for (size_t i = 0; i < lap; i++)
+        for (size_t i = 0; i < lap; i++) {
             s += std::string(" ") + kParts[i] + " " + std::to_string((laps[i + 1] - laps[i]) / 1000);
-        log_info("funeos: library taken in %lld us:%s\n", (long long)((laps[lap] - laps[0]) / 1000), s.c_str());
+            if (long n = uses[i + 1].majflt - uses[i].majflt)
+                s += " (" + std::to_string(n) + " major)";
+        }
+        log_info("funeos: library taken in %lld us:%s, cpu %lld us, faults %ld minor %ld major\n",
+                 (long long)((laps[lap] - laps[0]) / 1000), s.c_str(),
+                 (long long)((uses[lap].cpu - uses[0].cpu) / 1000), uses[lap].minflt - uses[0].minflt,
+                 uses[lap].majflt - uses[0].majflt);
     }
     page_full_ = true;
     if (!delete_exits_.empty())

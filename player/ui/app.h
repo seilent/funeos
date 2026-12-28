@@ -3064,6 +3064,9 @@ private:
     bool svc_row_fetches(const std::string& verb) const;
     void svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, uint32_t start, const std::string& verb,
                       const std::string& origin, bool open, int64_t now, bool knob);
+    bool svc_owes_rest(const SvcPage& pg, int item) const;
+    void svc_fetch_list(const SvcPage& pg, const std::string& verb, int item, const SvcRow& from, int64_t now,
+                        bool knob);
     bool svc_fetch_shown();
     void page_hold_tick(int64_t now);
     void svc_fetch_tick(int64_t now);
@@ -9299,6 +9302,8 @@ private:
         std::string id, verb, title, origin;
         SvcFeed feed;
         bool knob = false;
+        int item = -1;
+        SvcRow from = {};
     };
     SvcFetch svc_fetch_;
     std::vector<std::string> svc_values_;

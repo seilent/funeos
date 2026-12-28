@@ -18,6 +18,7 @@ public:
 
     void reset(const std::string& node, bool search, bool all = false, bool local = false);
     void reload();
+    void want_all();
     bool fresh(uint32_t i) const;
     const std::string& node() const { return node_; }
     bool search() const { return search_; }
@@ -126,6 +127,10 @@ public:
     const SvcRow& picked() const { return picked_; }
     bool tracks(std::vector<SvcRow>& out, uint32_t& start) const;
     bool tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) const;
+    bool whole(int item) const;
+    int play_item() const { return want_ == Want::Play ? picked_item_ : -1; }
+    const SvcRow& play_row() const { return picked_; }
+    std::string list_name() const;
     bool sheet_row(SvcRow& out, int& item) const;
     int pivot() const { return pivot_; }
     int pivots() const { return chrome_.pivots(); }

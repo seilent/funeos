@@ -7608,6 +7608,13 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
     uint32_t start = 0;
     if (!player_ || !svc_view(pg.id()) || !pg.tracks(rows, start))
         return;
+    if (svc_owes_rest(pg, pg.play_item())) {
+        svc_fetch_list(pg, a == DetailPage::Act::Add       ? "add to now playing"
+                           : a == DetailPage::Act::Shuffle ? "shuffle"
+                                                           : "play",
+                       pg.play_item(), pg.play_row(), now, knob);
+        return;
+    }
     std::vector<uint32_t> q = svc_queue(pg.id(), rows);
     std::string origin = pg.id() + ":" + pg.feed().node();
     if (a == DetailPage::Act::Add) {
@@ -7658,6 +7665,10 @@ void App::svc_row_verb(const std::string& verb, int64_t now, bool knob)
         svc_fetch_ = SvcFetch{svc_target_, verb, sheet_.title, svc_target_ + ":" + svc_row_.node, SvcFeed(), knob};
         svc_fetch_.feed.reset(svc_row_.node, false, true, svc_row_.flags & svcproto::rowLocal);
         svc_fetch_tick(now);
+        return;
+    }
+    if (verb == "play" && svc_owes_rest(*pg, svc_item_)) {
+        svc_fetch_list(*pg, verb, svc_item_, svc_row_, now, knob);
         return;
     }
     std::vector<SvcRow> rows;
@@ -7796,6 +7807,26 @@ void App::page_hold_tick(int64_t now)
     page_give_at_ = page_held_ && page_tail_ < 0 && !online ? page_up_at_ + kPageHoldGiveUpMs : -1;
 }
 
+bool App::svc_owes_rest(const SvcPage& pg, int item) const
+{
+    const SvcView* v = svc_view(pg.id());
+    return v && (v->online || pg.feed().local()) && !pg.whole(item);
+}
+
+void App::svc_fetch_list(const SvcPage& pg, const std::string& verb, int item, const SvcRow& from, int64_t now,
+                         bool knob)
+{
+    const SvcFeed& list = pg.feed();
+    std::string origin = pg.id() + ":" + list.node();
+    svc_verb_at_ = now;
+    if (svc_fetch_.item == item && svc_fetch_.from.key == from.key && svc_fetch_.verb == verb &&
+        svc_fetch_.origin == origin)
+        return;
+    svc_fetch_ = SvcFetch{pg.id(), verb, pg.list_name(), origin, list, knob, item, from};
+    svc_fetch_.feed.want_all();
+    svc_fetch_tick(now);
+}
+
 bool App::svc_fetch_shown()
 {
     for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum})
@@ -7841,19 +7872,29 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
     f.feed.answer(r);
     uint32_t n = std::min(f.feed.total(), SvcFeed::kAllMax);
     for (uint32_t i = 0; i < n; i++)
-        if (!f.feed.row(i))
+        if (!f.feed.fresh(i))
             return true;
     std::vector<SvcRow> rows;
-    for (uint32_t i = 0; i < n; i++)
-        if (f.feed.row(i)->kind == SvcRowKind::Track)
-            rows.push_back(*f.feed.row(i));
+    int start = f.item < 0 ? 0 : -1;
+    for (uint32_t i = 0; i < n; i++) {
+        const SvcRow& r = *f.feed.row(i);
+        if (r.kind != SvcRowKind::Track)
+            continue;
+        if (f.item >= 0 && r.key == f.from.key && (start < 0 || (int)i == f.item))
+            start = (int)rows.size();
+        rows.push_back(r);
+    }
+    if (start < 0) {
+        rows = {f.from};
+        start = 0;
+    }
     SvcFetch done = std::move(f);
     f = SvcFetch();
     play_via_ = "fetch";
     bool open = last_input_ <= svc_verb_at_ && !saver_.shown();
     if (open && (done.verb == "play" || done.verb == "shuffle") && over_closing_ && over_motion())
         overlay_land(now);
-    svc_row_play(done.id, rows, 0, done.verb, done.origin, open, now, done.knob);
+    svc_row_play(done.id, rows, (uint32_t)start, done.verb, done.origin, open, now, done.knob);
     play_via_ = nullptr;
     if (player_)
         player_->release_art();

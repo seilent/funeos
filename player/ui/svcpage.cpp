@@ -68,6 +68,14 @@ void SvcFeed::reload()
     seen_first_ = seen_last_ = UINT32_MAX;
 }
 
+void SvcFeed::want_all()
+{
+    all_ = true;
+    asks_.clear();
+    out_.clear();
+    failed_.clear();
+}
+
 bool SvcFeed::fresh(uint32_t i) const
 {
     if (!row(i))
@@ -910,7 +918,7 @@ uint64_t SvcPage::pane_version()
 
 bool SvcPage::tracks(std::vector<SvcRow>& out, uint32_t& start) const
 {
-    return tracks_from(want_ == Want::Play ? picked_item_ : -1, out, start);
+    return tracks_from(play_item(), out, start);
 }
 
 bool SvcPage::tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) const
@@ -938,6 +946,27 @@ bool SvcPage::tracks_from(int item, std::vector<SvcRow>& out, uint32_t& start) c
                 take((int)(w.first + j), w.second[j]);
     }
     return !out.empty();
+}
+
+bool SvcPage::whole(int item) const
+{
+    if (levels_.empty())
+        return true;
+    const SvcFeed& f = feed();
+    if (f.search() || (mode_ == Mode::Hub && f.mixed()) || item >= (int)SvcFeed::kAllMax)
+        return true;
+    for (uint32_t i = 0; i < std::min(f.total(), SvcFeed::kAllMax); i++)
+        if (!f.fresh(i))
+            return false;
+    return true;
+}
+
+std::string SvcPage::list_name() const
+{
+    if (mode_ != Mode::Hub || levels_.empty())
+        return title_;
+    const std::vector<Level>& lv = levels_[(size_t)pivot_];
+    return lv.size() > 1 ? lv.back().title : labels_[(size_t)pivot_];
 }
 
 bool SvcPage::sheet_row(SvcRow& out, int& item) const

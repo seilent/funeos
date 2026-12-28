@@ -77,7 +77,7 @@ imagesh() {
     local l=image.sh
     [[ $kind != Sidecar ]] || sidecar_reader "$board" "the $board image"
     [[ $kind != Sidecar || $sr_part != ubi ]] || l=identity.sh
-    env -i "${cenv[@]}" b="$board" repo="$a" idlib="$l" bash -c 'set -euo pipefail
+    env -i "${cenv[@]}" b="$board" repo="$a" recipe="$a/$board_image/image.conf" idlib="$l" bash -c 'set -euo pipefail
         die() { echo "pl-sign: $*" >&2; exit 1; }
         . "$repo/build/lib/$idlib"
         "$@"' imagesh "$@"

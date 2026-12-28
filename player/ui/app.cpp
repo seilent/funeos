@@ -16961,7 +16961,7 @@ bool App::vol_base(Frame& f, int64_t now, int64_t at, uint16_t first, bool& tone
         f.reset(bg, "vol-mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
         f.damage = kScreen;
         mv_frame_ops(f, at, a, Saver::kMvTail + vol_.op_count(now), mv_twin_ ? MvPage::Twin : MvPage::Flat);
-        if (kMvDims && a >= 256 && !mv_twin_ && mv_gpu()) {
+        if (a >= 256 && !mv_twin_ && mv_gpu()) {
             saver_.mv_lift_ops(f, 0, f.n, vol_.dim(now), 0, true);
             toned = true;
         }

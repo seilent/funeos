@@ -14,6 +14,7 @@ run=${FUNEOS_DX160_RUN:-}
 images=${FUNEOS_DX160_IMAGES:-}
 bootok=${FUNEOS_DX160_BOOT_MD5:-}
 dataok=${FUNEOS_DX160_DATA:-}
+upt=${FUNEOS_DX160_UPT:-}
 upath=${FUNEOS_DX160_USB:-}
 serial=
 bk=
@@ -54,6 +55,7 @@ dmd5=
 pushed=0
 rebooted=0
 bstart=
+urows=
 pnames=()
 declare -A plba=([parameter]=0) pcnt=([parameter]=8192)
 
@@ -105,8 +107,11 @@ another build or a data write clears it.
 resource is the unit's own resource with logo.bmp and logo_kernel.bmp the BMP of the logo row of
 build/dx160/kernel.txt (build/dx160/logo.bmp.gz by build/dx160/rsce.py logo, tried on the resource cut before the
 loader step). Before any write, dev boot reads the unit's boot, equal to the last boot install.txt records, and keeps
-it as parts/boot-prev.img (600), and dev resource reads the unit's resource, equal to the last resource install.txt
-records or, with none, the cut, and keeps it as parts/resource-prev.img (600); back removes both, commit boot-prev.img.
+it as parts/boot-prev.img (600). A unit the installer or a card update wrote reads the boot of that release instead:
+\$FUNEOS_DX160_UPT names its dx160.upt, whose funeos rows of its own seq give the boot's length and sha256, and
+install.txt gets an installer line with the boot's md5. dev resource reads the unit's resource, equal to the last
+resource install.txt records or, with none, the cut, and keeps it as parts/resource-prev.img (600); back removes both,
+commit boot-prev.img.
 boot-back: from rockusb (or funeOS, recovery menu or recovery adb, through the loader), after commit: misc from its cut
 when it differs, then each image kept, parts/resource-prev.img to resource and parts/boot-prev.img to boot, then funeOS
 adb; it ends class $c_funeos, or $c_rockusb when the boot misses to rockusb again. Started on funeOS and stopped before
@@ -407,7 +412,7 @@ images_check() {
 }
 
 ud_written() {
-    awk '$1 == "back" {d = 0} $1 == "userdata" {d = 1} $1 == "dev" || $1 == "data" {for (i = 2; i <= NF - 3; i++) if ($i == "data") d = 1}
+    awk '$1 == "back" {d = 0} $1 == "userdata" || $1 == "installer" {d = 1} $1 == "dev" || $1 == "data" {for (i = 2; i <= NF - 3; i++) if ($i == "data") d = 1}
         END {exit !d}' "$parts/install.txt" 2> /dev/null
 }
 
@@ -433,7 +438,7 @@ record() {
 
 boot_last() {
     awk '$1 == "back" {m = ""}
-        $1 == "commit" || $1 == "dev" || $1 == "boot-back" {
+        $1 == "commit" || $1 == "dev" || $1 == "boot-back" || $1 == "installer" {
             for (i = 2; i < NF; i++)
                 if ($i == "boot.img" || $i == "boot-prev.img") m = $(i + 1)
         }
@@ -679,31 +684,54 @@ backs_room() {
     room "$run" $((big + big / 10)) "the largest read back of $verb"
 }
 
+upt_boots() {
+    [[ -f $upt ]] || die "no $upt, FUNEOS_DX160_UPT names the dx160.upt of the release on the unit"
+    python3 -I "$repo/build/dx160/upt.py" info "$upt" > "$run/upt.txt" || die "$upt does not read as a dx160.upt"
+    urows=$(awk '$1 == "seq" {s = $2} $1 == "heads" && $2 == "funeos" && $3 == s {print $6, $7}' "$run/upt.txt")
+    [[ -n $urows ]] || die "$upt holds no funeos row of its own seq"
+}
+
 boot_keep() {
-    local want got p=$parts/boot-prev.img
+    local want got from p=$parts/boot-prev.img
     want=$(boot_last)
-    [[ $want =~ ^[0-9a-f]{32}$ ]] || die "install.txt names no md5 for the unit's last boot write: boot not kept, nothing written"
+    [[ $want =~ ^[0-9a-f]{32}$ ]] || want=
+    [[ -n $want || -n $urows ]] ||
+        die "install.txt names no md5 for the unit's last boot write: boot not kept, nothing written"
     room "$parts" $((pcnt[boot] * 512)) "the read of boot"
     rk_rl boot "$p.part" || die "the loader read of boot failed, nothing written"
-    got=$(python3 - "$p.part" "$want" <<'EOF'
+    got=$(python3 - "$p.part" "$want" "$urows" <<'EOF'
 import hashlib, struct, sys
-path, want = sys.argv[1:3]
+path, want, rows = sys.argv[1:4]
 d = open(path, "rb").read()
 ks, rs, ss, page = (struct.unpack_from("<I", d, o)[0] for o in (8, 16, 24, 36))
 pg = lambda x: -(-x // page) * page if page else 0
 n = page + pg(ks) + pg(rs) + pg(ss) if d[:8] == b"ANDROID!" and page else len(d)
 head = hashlib.md5(d[:n]).hexdigest()
+how = "install"
 if want != head:
-    print(f"md5 {head} over its {n} image bytes")
-    sys.exit(1)
-open(path, "r+b").truncate(n)
-print(f"{n} image bytes")
+    fits = [int(r.split()[0]) for r in rows.splitlines()
+            if int(r.split()[0]) <= len(d) and hashlib.sha256(d[:int(r.split()[0])]).hexdigest() == r.split()[1]]
+    if not fits:
+        print(f"md5 {head} over its {n} image bytes")
+        sys.exit(1)
+    n, how = fits[0], "installer"
+    head = hashlib.md5(d[:n]).hexdigest()
+with open(path, "r+b") as f:
+    f.truncate(n)
+print(how, head, n)
 EOF
-    ) || die "boot reads ${got:-unread}, install.txt's last boot write is $want: boot not kept, nothing written"
+    ) || die "boot reads ${got:-unread}, install.txt's last boot write is ${want:-not named}${urows:+, and $upt has no such boot}: boot not kept, nothing written"
+    read -r from want got <<< "$got"
     chmod 600 "$p.part"
     mv -f "$p.part" "$p"
     echo "$want  boot-prev.img" > "$parts/prev-md5.txt"
-    say "boot read equal to install.txt's last boot write, md5 $want over its $got, kept as $p"
+    if [[ $from == installer ]]; then
+        record installer boot.img "$want"
+        from="the boot of $upt"
+    else
+        from="install.txt's last boot write"
+    fi
+    say "boot read equal to $from, md5 $want over its $got image bytes, kept as $p"
     return 0
 }
 
@@ -1431,6 +1459,7 @@ cmd_dev() {
             images_check boot.img
             [[ $bootok == "$(listed "$images/verified.txt" boot.img)" ]] ||
                 die "dev boot writes boot.img only when FUNEOS_DX160_BOOT_MD5 names its md5 $(listed "$images/verified.txt" boot.img)"
+            [[ -z $upt ]] || upt_boots
         fi
         if [[ " $* " == *" data "* ]]; then
             f=$(fune_serial) || die "funeOS adb at usb:$upath is gone"

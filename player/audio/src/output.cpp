@@ -5200,6 +5200,8 @@ void Engine::output_loop()
                 sink_->waiting(Wait::None);
                 empty_ns += mono_ns() - t0;
                 dl_hold(held);
+                if (dl_pend && !lng)
+                    update_position();
                 dl_check();
             }
             continue;

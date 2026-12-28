@@ -25373,6 +25373,8 @@ void App::style_feed(int64_t now)
         if (!off_)
             style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
+        if (style_.keys_lit() && own_down_ && held_.empty() && po_held_.empty())
+            style_.keys_sync(own_down_(), now);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
         const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
         const NowPlaying::Shown& s = style_src_;
@@ -26284,6 +26286,7 @@ bool App::style_fold_keys(const Event& e, int key, int64_t now)
         switch (e.kind) {
         case Ev::PrevDown:
         case Ev::NextDown:
+            style_fold_key_ = style_fold_key_ == key ? -1 : style_fold_key_;
             if (!style_.fold_turn(e.kind == Ev::NextDown ? 1 : -1, now)) {
                 style_.fold_key(now);
                 return false;
@@ -26359,7 +26362,6 @@ bool App::style_pull_key(const Event& e, int key, int64_t now)
             style_play_up_ = true;
             return true;
         case Ev::PlayHold:
-            style_.release(board::kKeyPlay, now);
             if (exit_arm_) {
                 style_.pull_close(now);
                 return false;

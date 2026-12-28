@@ -1642,6 +1642,7 @@ public:
     void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
     void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
     void set_all_up(std::function<bool()> f) { all_up_ = std::move(f); }
+    void set_own_down(std::function<int()> f) { own_down_ = std::move(f); }
     void set_power_since(std::function<int64_t()> f) { power_since_ = std::move(f); }
     void set_key_down(std::function<void(bool)> f)
     {
@@ -6386,6 +6387,7 @@ private:
     } leave_;
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_, all_up_;
+    std::function<int()> own_down_;
     std::function<int64_t()> power_since_;
     std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;

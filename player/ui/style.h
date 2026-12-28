@@ -1348,6 +1348,8 @@ public:
     void verb_artist(uint32_t artist, int64_t now);
     void press(int key, int64_t now);
     void release(int key, int64_t now);
+    bool keys_lit() const;
+    void keys_sync(int down, int64_t now);
     void play_want(int64_t until, int64_t now);
     void play_drop();
     void volume(int dir, int pct, int64_t now);
@@ -4059,6 +4061,8 @@ struct NoStyle {
     void play_failed(uint32_t id);
     void press(int key, int64_t now);
     void release(int key, int64_t now);
+    bool keys_lit() const;
+    void keys_sync(int down, int64_t now);
     void play_want(int64_t until, int64_t now);
     void play_drop();
     void volume(int dir, int pct, int64_t now);

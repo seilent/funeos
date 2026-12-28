@@ -10048,6 +10048,21 @@ void Style::release(int key, int64_t now)
     seq_++;
 }
 
+bool Style::keys_lit() const
+{
+    return std::any_of(key_down_.begin(), key_down_.end(), [](bool down) { return down; });
+}
+
+void Style::keys_sync(int down, int64_t now)
+{
+    bool menu = (form_.kind == Form::Menu && form_.drawn && form_.in_at < 0) || form_next_.kind == Form::Menu;
+    for (int key : {board::kKeyPrev, board::kKeyPlay, board::kKeyNext}) {
+        int bit = key == board::kKeyPrev ? kDownPrev : key == board::kKeyNext ? kDownNext : kDownPlay;
+        if (!(down & bit) && !(menu && key == board::kKeyPlay))
+            release(key, now);
+    }
+}
+
 void Style::play_want(int64_t until, int64_t now)
 {
     if (!up_ || !now_.valid || quiet(now))

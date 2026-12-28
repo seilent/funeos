@@ -721,6 +721,12 @@ bool Input::release_all(int64_t ms, std::vector<Event>& out)
 }
 #endif
 
+int Input::own_down() const
+{
+    return (key_down_[0] >= 0 ? kDownPrev : 0) | (key_down_[1] >= 0 && !key_held_[1] ? kDownPlay : 0) |
+           (key_down_[2] >= 0 ? kDownNext : 0);
+}
+
 bool Input::any_down() const
 {
     if (power_down_ >= 0 || rew_down_ || ff_down_)

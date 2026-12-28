@@ -77,6 +77,8 @@ struct Event {
     int64_t pressed() const { return press_at < 0 ? ms : press_at; }
 };
 
+constexpr int kDownPrev = 1, kDownPlay = 2, kDownNext = 4;
+
 inline bool press_end(Ev k)
 {
     return k == Ev::PrevHoldEnd || k == Ev::NextHoldEnd || k == Ev::RemoteRewEnd || k == Ev::RemoteFfEnd ||

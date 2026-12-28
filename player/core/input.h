@@ -64,6 +64,7 @@ public:
     void resume_key(int code, int64_t at);
     bool all_up() const;
     uint32_t key_edges() const { return key_edges_; }
+    int own_down() const;
 #if FD_DEVCTL
     bool release_all(int64_t ms, std::vector<Event>& out);
     const TouchCal& touch_cal_now() const { return cal_; }

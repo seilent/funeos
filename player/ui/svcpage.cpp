@@ -218,6 +218,15 @@ bool SvcFeed::all_of(SvcRowKind k) const
     return true;
 }
 
+bool SvcFeed::any_of(SvcRowKind k) const
+{
+    for (const auto& w : wins_)
+        for (const SvcRow& r : w.second)
+            if (r.kind == k)
+                return true;
+    return false;
+}
+
 std::string svc_state_word(const SvcFeed& f, bool unfinished)
 {
     switch (f.err()) {
@@ -437,6 +446,12 @@ const SvcFeed& SvcPage::feed() const { return levels_[mode_ == Mode::Artist ? 0 
 void SvcPage::layout(int p)
 {
     SvcRows& m = rows_[p];
+    if (mode_ == Mode::Album) {
+        tracks_ = m.feed && m.feed->any_of(SvcRowKind::Track);
+        attach_rows(m, !panes_[p].model());
+        panes_[p].press_rows = true;
+        return;
+    }
     bool grid = mode_ == Mode::Hub && !m.query_row && m.feed && m.feed->all_of(SvcRowKind::Album);
     bool first = !panes_[p].model();
     if (!first && grid == m.grid)
@@ -445,7 +460,7 @@ void SvcPage::layout(int p)
     fx pitch = grid                               ? kept_u(tok::tileRowPitch)
                : mode_ == Mode::Artist && p == 0 ? kept_u(tok::detailRow)
                                                  : sz().rowHeight;
-    panes_[p].attach(&m, pitch, rows_top(), bottom_);
+    panes_[p].attach(&m, pitch, pane_top(), bottom_);
     panes_[p].press_rows = true;
     panes_[p].art_rows = mode_ == Mode::Artist && p == 0;
     panes_[p].cell_h = grid ? kept_u(tok::tileCellH) : 0;
@@ -588,6 +603,8 @@ void SvcPage::open_detail(const SvcView& v, const SvcRow& r, int64_t now)
     title_ = r.title;
     subtitle_ = r.subtitle;
     art_ = r.art;
+    row_ = r;
+    body_ = stamp_mix({hash64_join(v.id, '\n', r.node), ++opens_});
     levels_.assign(1, std::vector<Level>(1));
     levels_[0][0].feed.reset(r.node, false, mode_ == Mode::Artist, r.flags & svcproto::rowLocal);
     int n = mode_ == Mode::Artist ? 2 : 1;
@@ -611,6 +628,9 @@ void SvcPage::close()
     id_.clear();
     query_.clear();
     art_.clear();
+    row_ = SvcRow();
+    body_ = 0;
+    tracks_ = false;
     levels_.clear();
     for (int p = 0; p < kPivotsMax; p++) {
         rows_[p] = SvcRows();
@@ -673,12 +693,18 @@ bool SvcPage::answer(const SvcPageReply& r, int64_t now)
                 int pv = mode_ == Mode::Artist ? q : (int)p;
                 if (rows_[pv].feed != &l.feed)
                     continue;
-                uint64_t key = panes_[pv].model() && panes_[pv].model()->count() ? panes_[pv].focus_key() : 0;
+                int had = panes_[pv].model() ? panes_[pv].model()->count() : 0;
+                uint64_t key = had ? panes_[pv].focus_key() : 0;
+                bool rings = has_rings();
+                pos64 off = panes_[pv].offset();
+                bool moved = had && (touch_down_ || panes_[pv].focus_row() || off);
                 layout(pv);
                 panes_[pv].reset_model(&rows_[pv], now, key);
                 if (rows_[pv].label(panes_[pv].focus_row()) && rows_[pv].count() > 1)
                     panes_[pv].set_focus(1, 0, now, false);
                 refocus(l, pv, now);
+                if (rings != has_rings())
+                    rings_land(moved, off);
                 panes_[pv].invalidate();
             }
             l.refocus = l.refocus != UINT32_MAX && (l.feed.fresh(l.refocus) || l.feed.total() <= l.refocus)
@@ -688,6 +714,14 @@ bool SvcPage::answer(const SvcPageReply& r, int64_t now)
             return true;
         }
     return false;
+}
+
+void SvcPage::rings_land(bool moved, pos64 off)
+{
+    rings_.on = has_rings() && !moved;
+    rings_.ring = 0;
+    if (moved)
+        pane().scroll().set(off);
 }
 
 void SvcPage::changed(const std::string& id, const std::vector<std::string>& nodes)
@@ -973,6 +1007,11 @@ bool SvcPage::sheet_row(SvcRow& out, int& item) const
 {
     if (levels_.empty() || (mode_ == Mode::Artist && rings_.on))
         return false;
+    if (mode_ == Mode::Album && (on_rings() || head_pressed())) {
+        out = row_;
+        item = -1;
+        return !row_.node.empty();
+    }
     const ListView& p = pane();
     const SvcRows& m = rows_[pivot_];
     item = p.model() && m.count() ? m.item(p.focus_row(), p.focus_col()) : -1;
@@ -1067,35 +1106,53 @@ DetailPage::Act SvcPage::pick(int row, int col, int64_t now)
     return Act::None;
 }
 
-fx SvcPage::rows_top() const
-{
-    if (mode_ == Mode::Hub)
-        return tok::page_contentTop;
-    return kept_u(mode_ == Mode::Artist ? tok::detailRowsTop : tok::albumRowsTop);
-}
+fx SvcPage::pane_top() const { return mode_ == Mode::Hub ? tok::page_contentTop : kept_u(tok::detailRowsTop); }
 
-Rect SvcPage::content_rect() const { return {0, px(rows_top()), canvas_px(), px(content_bottom())}; }
+Rect SvcPage::content_rect() const
+{
+    if (mode_ == Mode::Album)
+        return AlbumBody::content_rect();
+    return {0, px(pane_top()), canvas_px(), px(content_bottom())};
+}
 
 void SvcPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
-    if (mode_ == Mode::Artist) {
-        int top = -1;
-        name_dy(&top);
-        detail_leave_bands(px(rows_top()), top, pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
+    if (mode_ == Mode::Album)
+        AlbumBody::leave_bands(r, p);
+    if (mode_ != Mode::Artist)
         return;
-    }
-    if (mode_ != Mode::Album)
-        return;
-    Rect art;
-    std::string artist, album;
-    {
-        Scope scope(Fit::Std, "svc.block");
-        int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
-        art = {ax, ay, ax + side, ay + side};
-        artist = album_line(role::npArtist, subtitle_);
-        album = album_line(role::npAlbum, title_);
-    }
-    album_leave_bands(fonts_, artist.c_str(), album.c_str(), art, px(rows_top()), pane(), r, p);
+    int top = -1;
+    name_dy(&top);
+    detail_leave_bands(px(pane_top()), top, pane(), rings_.on ? rings_.ring : -1, !rings_.on, r, p);
+}
+
+const Image* SvcPage::art_pick(int side, bool large_first)
+{
+    (void)side;
+    (void)large_first;
+    return tiles_.service(id_, art_, std_px(tok::tileL), SvcArtPrio::Tile);
+}
+
+const Image* SvcPage::art_held(int side, uint32_t& gen, bool touch)
+{
+    if (touch)
+        tiles_.service(id_, art_, side, SvcArtPrio::Tile);
+    return tiles_.service_held(id_, art_, side, gen);
+}
+
+void SvcPage::draw_state(Canvas& c)
+{
+    const ListView& p = pane();
+    std::string status = rows_[pivot_].status();
+    if (!status.empty())
+        draw_line(c, p.row_top(0), status, p.view_px());
+}
+
+DetailPage::Act SvcPage::ring_act()
+{
+    want_ = rings_.ring == 0 ? Want::Play : rings_.ring == 1 ? Want::Add : Want::Shuffle;
+    picked_item_ = -1;
+    return AlbumBody::ring_act();
 }
 
 Rect SvcPage::act_press(Canvas& c, int64_t now)
@@ -1115,7 +1172,7 @@ Rect SvcPage::act_press(Canvas& c, int64_t now)
     c.set_clip(band);
     c.fill(band, palette(ui_scheme()).bg);
     if (rings_.on)
-        draw_rings(c, at, false);
+        draw_artist_rings(c, at, false);
     else
         draw_content(c, at, false, false);
     c.set_clip(keep);
@@ -1371,18 +1428,14 @@ bool SvcPage::shows_art(const std::string& id, const std::string& ref) const
     return false;
 }
 
-void SvcPage::art_head()
+void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
-    art_cells_.clear();
-    int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
-    if (mode_ == Mode::Album)
-        art_cells_.push_back({Rect{ax, ay, ax + side, ay + side}, side, 0xFFFFFFFFu, art_});
-}
-
-void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
-{
+    if (mode_ == Mode::Album) {
+        AlbumBody::draw_content(c, now, hide_focus, covered);
+        return;
+    }
     if (!twin_)
-        art_head();
+        art_cells_.clear();
     if (mode_ == Mode::Hub)
         page_ground(c, content_rect(), ui_scheme());
     draw_rows(c, now, hide_focus);
@@ -1391,7 +1444,9 @@ void SvcPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 void SvcPage::list_live(int64_t now)
 {
     (void)now;
-    art_head();
+    if (mode_ == Mode::Album)
+        return;
+    art_cells_.clear();
     ListView& p = pane();
     if (!p.model() || p.model()->count() == 0)
         return;
@@ -1424,7 +1479,7 @@ void SvcPage::list_live(int64_t now)
     }
 }
 
-void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
+void SvcPage::draw_artist_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     Scope scope(Fit::Std, "svc.block");
     int ring = px(tok::detailBlockRing);
@@ -1435,6 +1490,8 @@ void SvcPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 
 int SvcPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
 {
+    if (mode_ == Mode::Album)
+        return AlbumBody::ring_press(now, focus, at, lit, cap);
     if (mode_ != Mode::Artist)
         return 0;
     Scope scope(Fit::Std, "svc.block");
@@ -1474,6 +1531,8 @@ Rect SvcPage::ring_band() const
 
 Rect SvcPage::ring_area() const
 {
+    if (mode_ == Mode::Album)
+        return AlbumBody::ring_area();
     Scope scope(Fit::Std, "svc.block");
     int top = px(tok::detailRingTop), h = ring_halo(px(tok::detailBlockRing)) + 1;
     return Rect{0, top - h, kPortraitW, top + px(tok::detailBlockRing) + h};
@@ -1481,11 +1540,13 @@ Rect SvcPage::ring_area() const
 
 Rect SvcPage::draw_press(Canvas& c, int64_t now)
 {
+    if (mode_ == Mode::Album)
+        return AlbumBody::draw_press(c, now);
     Rect area = ring_area();
     Rect keep = c.clip();
     c.set_clip(area);
     c.fill(area, palette(ui_scheme()).bg);
-    draw_rings(c, now, false);
+    draw_artist_rings(c, now, false);
     c.set_clip(keep);
     return area;
 }
@@ -1529,11 +1590,6 @@ uint64_t SvcPage::block_version() const
     return stamp_text(stamp_mix({(uint64_t)mode_, (uint64_t)ui_scheme()}), title_);
 }
 
-std::string SvcPage::album_line(const Role& r, const std::string& s) const
-{
-    return one_line(fonts_, r.style(), s, px(canvas_w() - tok::edge) * 64 - to64(tok::edge));
-}
-
 std::string SvcPage::name_line() const
 {
     return one_line(fonts_, role::detailName.style(), title_, kPortraitW * 64 - to64(tok::hubEdge));
@@ -1565,46 +1621,12 @@ int SvcPage::name_dy(int* top) const
 
 void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
-    bool was = retry_;
-    retry_ = false;
     if (mode_ == Mode::Album) {
-        bool missing = false;
-        c.set_clip(kScreen);
-        c.ground(kScreen, flat_ground(c, ui_scheme()));
-        {
-            Scope scope(Fit::Std, "svc.block");
-            Rect clip{px(tok::edge), 0, px(canvas_w() - tok::edge), kPortraitH};
-            std::string artist = album_line(role::npArtist, subtitle_), album = album_line(role::npAlbum, title_);
-            bool drawn = bare || draw_album_header(c, fonts_);
-            PageInk lines(c, InkRole::Plane, kPgTitle);
-            drawn = draw_clipped(c, fonts_, role::npArtist.style(), artist, to64(tok::edge), px(tok::npTextTop),
-                                 alpha256(role::npArtist.alpha), clip, {}, kWhite) &&
-                    drawn;
-            drawn = draw_clipped(c, fonts_, role::npAlbum.style(), album, to64(tok::edge), px(tok::npAlbumBaseline),
-                                 alpha256(role::npAlbum.alpha), clip, {}, kWhite) &&
-                    drawn;
-            if (!drawn)
-                retry_ = true;
-            int ax = px(tok::albumArtX), ay = px(tok::albumArtTop), side = std_px(tok::tileL);
-            const Image* img = tiles_.service(id_, art_, side, SvcArtPrio::Tile);
-            missing = !img;
-            PageInk tile(c, InkRole::Tile, kPgTile, tile_line({ax, ay, ax + side, ay + side}));
-            if (img)
-                c.blit(*img, ax, ay);
-            else
-                c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
-        }
-        c.set_clip(content_rect());
-        draw_content(c, now, hide_focus, covered);
-        if (!twin_ && !art_cells_.empty())
-            art_cells_.front().bare = missing;
-        paint_thumb(c, now);
-        c.set_clip(kScreen);
-        drawn_off_ = pane().offset();
-        drawn_at_ = now;
-        dirty_ = retry_;
+        AlbumBody::render(c, now, bare, hide_focus, covered);
         return;
     }
+    bool was = retry_;
+    retry_ = false;
     c.set_clip(kScreen);
     if (mode_ == Mode::Hub)
         page_ground(c, kScreen, ui_scheme());
@@ -1616,7 +1638,7 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
     if (mode_ == Mode::Artist) {
         if (!draw_name(c, 0))
             retry_ = true;
-        draw_rings(c, now, hide_focus);
+        draw_artist_rings(c, now, hide_focus);
     }
     c.set_clip(content_rect());
     if (motion_.active(now) && !rest_)
@@ -1637,6 +1659,10 @@ void SvcPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool co
 
 void SvcPage::key_down(int64_t now)
 {
+    if (mode_ == Mode::Album) {
+        AlbumBody::key_down(now);
+        return;
+    }
     if (motion_.active(now))
         land(motion_.kept());
     key_held_ = true;
@@ -1646,17 +1672,29 @@ void SvcPage::key_down(int64_t now)
         DetailPage::key_down(now);
 }
 
-void SvcPage::key_up(int64_t now)
+DetailPage::Act SvcPage::album_event(const Event& e, int64_t now)
 {
-    key_held_ = false;
-    rings_.key_up(now);
-    DetailPage::key_up(now);
+    if (e.kind == Ev::KnobSelect && !rows_[pivot_].count()) {
+        retry();
+        return Act::None;
+    }
+    if (e.kind == Ev::TouchMove && touch_down_ && !rows_[pivot_].count() && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+        cancel_touch();
+        return Act::None;
+    }
+    bool list = e.kind == Ev::TouchUp && touch_down_ && touch_list_;
+    Act a = AlbumBody::event(e, now);
+    if (list && a == Act::None && touch_tap(touch_x_, touch_y_, e.x, e.y))
+        retry();
+    return a;
 }
 
 DetailPage::Act SvcPage::event(const Event& e, int64_t now)
 {
     if (!shown())
         return Act::None;
+    if (mode_ == Mode::Album)
+        return album_event(e, now);
     if (motion_.lands(e, now))
         land(motion_.kept());
     if (motion_.active(now))
@@ -1715,7 +1753,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = e.y >= rows_top();
+        touch_list_ = e.y >= pane_top();
         was_on_ = rings_.on;
         was_ring_ = mode_ == Mode::Artist ? rings_.ring : -1;
         rings_.touch = mode_ == Mode::Artist && !touch_list_ ? rings_.hit(e.x, e.y) : -1;
@@ -1761,8 +1799,6 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
             rings_.press[i].cancel(now);
         if (!tap)
             return Act::None;
-        if (mode_ == Mode::Album)
-            return header_box().hit(touch_x_, touch_y_) ? Act::Back : Act::None;
         if (i >= 0) {
             dirty_ = true;
             want_ = i == 0 ? Want::Play : i == 1 ? Want::Add : Want::Shuffle;

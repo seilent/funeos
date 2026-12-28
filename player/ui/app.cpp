@@ -32206,7 +32206,7 @@ bool App::sheet_find(SheetAsk& a)
         verbs = {"play", "play next", "add to now playing"};
         if (r.kind != SvcRowKind::Track)
             verbs.push_back("shuffle");
-        if (v->download)
+        if (v->download && a.svc_item >= 0)
             svc_dl_items(r.flags, verbs);
         return true;
     }
@@ -51844,7 +51844,6 @@ bool App::rows_in_clip(PageId id)
     case PageId::Apps:
     case PageId::Service:
     case PageId::SvcArtist:
-    case PageId::SvcAlbum:
     case PageId::SvcLogin:
     case PageId::Eq:
     case PageId::Led:
@@ -61792,12 +61791,11 @@ uint32_t page_need(PageId id)
         return head | title;
     case PageId::Album:
     case PageId::AlbumCol:
+    case PageId::SvcAlbum:
         return head | title | ring | tile;
     case PageId::SvcArtist:
     case PageId::CompanionPair:
         return head | title | ring;
-    case PageId::SvcAlbum:
-        return head | title | tile;
     case PageId::SvcLogin:
         return head | number;
     case PageId::Rescan:
@@ -63033,9 +63031,9 @@ const HeldRows* App::page_rows(PageId id) const
 {
     if (hub_page(id))
         return hub_at(id).rows_owed();
+    if (album_on(id))
+        return album_body(id).rows_owed();
     switch (id) {
-    case PageId::Album:
-        return album_.rows_owed();
     case PageId::Artist:
         return artist_.rows_owed();
     case PageId::List:
@@ -63055,10 +63053,11 @@ void App::page_rows_rest(PageId id, int64_t now)
         hub_at(id).rows_rest(now);
         return;
     }
+    if (album_on(id)) {
+        album_body(id).rows_rest(now);
+        return;
+    }
     switch (id) {
-    case PageId::Album:
-        album_.rows_rest(now);
-        break;
     case PageId::Artist:
         artist_.rows_rest(now);
         break;

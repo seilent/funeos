@@ -153,6 +153,7 @@ public:
     void set_phone(PhoneCover f) { phone_ = std::move(f); }
     const Image* service(const std::string& id, const std::string& ref, int px, SvcArtPrio prio,
                          CoverTile* cover = nullptr, Rect at = {});
+    const Image* service_held(const std::string& id, const std::string& ref, int px, uint32_t& gen);
     void set_library(std::shared_ptr<const Snapshot> s);
     void set_shelf(std::shared_ptr<const ShelfList> s);
     std::vector<uint64_t> take_lost() { return std::exchange(kept_lost_, {}); }

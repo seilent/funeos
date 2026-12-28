@@ -4844,10 +4844,11 @@ private:
     bool page_gradient(PageId id) const;
     Scheme over_scheme() const;
     Chrome* chrome_of(PageId id);
-    static constexpr bool album_on(PageId id) { return id == PageId::Album; }
+    static constexpr bool album_on(PageId id) { return id == PageId::Album || id == PageId::SvcAlbum; }
     AlbumBody& album_body(PageId id)
     {
-        (void)id;
+        if (id == PageId::SvcAlbum)
+            return svc_album_;
         return album_;
     }
     const AlbumBody& album_body(PageId id) const { return const_cast<App*>(this)->album_body(id); }

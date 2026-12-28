@@ -697,8 +697,8 @@ DevTree::Surf::Hit DevTree::Surf::page_hit(App& a, const Event& in)
     int r = v->hit(e.x, e.y, col, ring);
     if (r >= 0 && !ring && v->ring_r == 0 && ring_spot(a, pg, *v, sp))
         ring = v->ring_in(r, e.x, e.y, sp[0], sp[1], sp[2]);
-    if (r < 0 && pg == PageId::Album) {
-        int i = a.album_.ring_hit(in.x, in.y);
+    if (r < 0 && App::album_on(pg)) {
+        int i = a.album_body(pg).ring_hit(in.x, in.y);
         return i >= 0 ? Hit{SPart, PRing, i} : Hit{};
     }
     if (r < 0)
@@ -711,9 +711,10 @@ DevTree::Surf::Hit DevTree::Surf::own_hit(App& a, PageId pg, const Event& in)
     fx x = in.x, y = in.y;
     int i = -1;
     switch (pg) {
-    case PageId::Album: {
-        const AlbumPage& p = a.album_;
-        if ((pos64)y >= p.rows_top())
+    case PageId::Album:
+    case PageId::SvcAlbum: {
+        const AlbumBody& p = a.album_body(pg);
+        if ((pg == PageId::SvcAlbum && !a.svc_album_.shown()) || (pos64)y >= p.rows_top())
             return {};
         if (p.header_hit(x, y))
             return {SPart, PHeader};
@@ -723,8 +724,6 @@ DevTree::Surf::Hit DevTree::Surf::own_hit(App& a, PageId pg, const Event& in)
     }
     case PageId::AlbumCol:
         return a.albcol_.header_at(x, y) ? Hit{SPart, PHeader} : Hit{};
-    case PageId::SvcAlbum:
-        return a.svc_album_.header_at(x, y) ? Hit{SPart, PHeader} : Hit{};
     case PageId::Artist:
         i = a.artist_.ring_at(x, y);
         break;
@@ -1583,18 +1582,16 @@ void DevTree::Surf::own(const char* sc)
     PageId pg = a.top();
     uint16_t cls = page_cls(pg);
     Scope scope(Fit::Page, "devtree.own");
-    bool svc = pg == PageId::SvcAlbum && a.svc_album_.shown();
-    if (pg == PageId::Album || pg == PageId::AlbumCol || svc) {
-        HeaderBox b = pg == PageId::Album      ? a.album_.header_box()
-                      : pg == PageId::AlbumCol ? a.albcol_.header_box()
-                                               : a.svc_album_.header_box();
+    bool body = pg == PageId::Album || (pg == PageId::SvcAlbum && a.svc_album_.shown());
+    if (body || pg == PageId::AlbumCol) {
+        HeaderBox b = body ? a.album_body(pg).header_box() : a.albcol_.header_box();
         Id id(sc);
         id.part("header");
         if (DevEl* e = emit(id, b.rect(), cls, 0, {SPart, PHeader}))
             set_text(*e, a.album_word(pg));
     }
-    if (pg == PageId::Album) {
-        const AlbumPage& p = a.album_;
+    if (body) {
+        const AlbumBody& p = a.album_body(pg);
         Id art(sc);
         art.part("art");
         emit(art, p.art_rect(), cls, 0, {SPart, PArt});
@@ -2138,17 +2135,15 @@ bool DevTree::Surf::own_press(App& a, PageId pg, const char* sc, Id& id)
     const char* part = nullptr;
     int ring = -1;
     switch (pg) {
-    case PageId::Album: {
-        const AlbumPage& p = a.album_;
+    case PageId::Album:
+    case PageId::SvcAlbum: {
+        const AlbumBody& p = a.album_body(pg);
         ring = p.ring_row().touch;
         part = p.art_touched() ? "art" : p.head_touched() ? "head" : p.header_pressed() ? "header" : nullptr;
         break;
     }
     case PageId::AlbumCol:
         part = a.albcol_.header_pressed() ? "header" : nullptr;
-        break;
-    case PageId::SvcAlbum:
-        part = a.svc_album_.header_pressed() ? "header" : nullptr;
         break;
     case PageId::Artist:
         ring = a.artist_.ring_pressed();

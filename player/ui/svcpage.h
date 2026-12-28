@@ -34,6 +34,7 @@ public:
     bool waiting(uint32_t ask) const { return asks_.count(ask) != 0; }
     const std::map<uint32_t, std::vector<SvcRow>>& windows() const { return wins_; }
     bool all_of(SvcRowKind k) const;
+    bool any_of(SvcRowKind k) const;
     bool headed() const { return headed_; }
     bool mixed() const { return mixed_; }
 
@@ -72,31 +73,41 @@ public:
     std::string status() const;
 };
 
-class SvcPage : public DetailPage {
+class SvcPage : public AlbumBody {
 public:
     enum class Mode : uint8_t { Hub, Artist, Album };
     enum class Want : uint8_t { None, Search, Artist, Album, Play, Shuffle, Add };
     static constexpr int kPivotsMax = 8;
     static constexpr bool kRestFrame = true;
 
-    SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
-    HeaderBox header_box() const { return album_header_box(fonts_); }
-    bool header_hit(fx x, fx y) const
+    SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : AlbumBody(f, t, g), mode_(m)
     {
-        return mode_ == Mode::Album ? header_box().hit(x, y) : chrome_.header_hit(x, y);
+        if (mode_ == Mode::Album)
+            return;
+        rings_.glyphs = kArtistRingGlyphs;
+        rings_.xs = kArtistRingX;
+        rings_.lefts = true;
+    }
+    PageId body_page() const override
+    {
+        return mode_ == Mode::Hub ? PageId::Service : mode_ == Mode::Artist ? PageId::SvcArtist : PageId::SvcAlbum;
+    }
+    uint64_t body_id() const override { return body_; }
+    bool has_rings() const override { return mode_ == Mode::Album && tracks_; }
+    int playing_row() const override { return -1; }
+    const Image* art_held(int side, uint32_t& gen, bool touch) override;
+    bool rows_local() const override { return mode_ == Mode::Album; }
+    bool step(int64_t now) override { return mode_ == Mode::Album ? AlbumBody::step(now) : DetailPage::step(now); }
+    bool pressed_item() const override
+    {
+        return mode_ == Mode::Album ? AlbumBody::pressed_item() : DetailPage::pressed_item();
     }
 #if FD_DEVCTL
-    bool header_at(fx x, fx y) const { return shown() && mode_ == Mode::Album && y < rows_top() && header_hit(x, y); }
-    bool header_pressed() const
-    {
-        return touch_down_ && !touch_list_ && mode_ == Mode::Album && header_hit(touch_x_, touch_y_);
-    }
     int ring_at(fx x, fx y) const
     {
-        return shown() && mode_ == Mode::Artist && y < rows_top() ? rings_.hit(x, y) : -1;
+        return shown() && mode_ == Mode::Artist && y < pane_top() ? rings_.hit(x, y) : -1;
     }
     int ring_pressed() const { return touch_down_ && !touch_list_ ? rings_.touch : -1; }
-    const RingRow& ring_row() const { return rings_; }
 #endif
     const Chrome& chrome() const { return chrome_; }
     void start();
@@ -196,15 +207,11 @@ public:
     Rect name_band() const;
     void name_prev(Rect r) { name_prev_ = r; }
     bool shows_art(const std::string& id, const std::string& ref) const;
-    bool on_rings() const { return rings_.on; }
-    int ring() const { return rings_.ring; }
-    bool rings_rest(int64_t now) const { return rings_.rest(now); }
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
     std::string name_line() const;
-    std::string album_line(const Role& r, const std::string& s) const;
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;
@@ -219,31 +226,30 @@ public:
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
     void cancel_touch() override
     {
-        rings_.drop();
-        DetailPage::cancel_touch();
+        AlbumBody::cancel_touch();
         for (ListView& p : panes_)
             for (int k = 0; k < 2; k++)
                 p.glow_at(k).clear();
     }
-    bool pressing(int64_t now) const override { return rings_.pressing(now); }
-    void hold_presses(int64_t now) override
+    bool pressing(int64_t now) const override
     {
-        rings_.hold(now);
-        DetailPage::hold_presses(now);
+        return mode_ == Mode::Album ? AlbumBody::pressing(now) : rings_.pressing(now);
     }
-    bool presses_rest(int64_t now) const override { return rings_.rest(now) && DetailPage::presses_rest(now); }
     uint64_t row_art(int row) override;
     bool tile_rows() const override { return mode_ == Mode::Artist && pivot_ == 0; }
-    bool row_steps() const override { return mode_ != Mode::Artist || !rings_.on; }
     bool tile_text(int row, int top, int64_t now, TileText& t) override;
     bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g) override;
     void glow_holes(std::vector<Rect>& out) override;
     bool search_row(int row) const override { return rows_[pivot_].query_row && row == 0; }
     int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
     bool focus_ring(int row, RingAt& at) override;
-    bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
-    int ring_focus() const override { return mode_ == Mode::Artist && rings_.on ? rings_.ring : -1; }
-    void rings_shown(int64_t now) override { rings_.shown(now); }
+    void rings_shown(int64_t now) override
+    {
+        if (mode_ == Mode::Album)
+            AlbumBody::rings_shown(now);
+        else
+            rings_.shown(now);
+    }
     Rect focus_box(int row, int col);
     void reset_presses() override
     {
@@ -252,9 +258,7 @@ public:
             p.reset_presses();
         key_held_ = false;
     }
-    int64_t press_due(int64_t now) const override { return rings_.due(now, DetailPage::press_due(now)); }
     void key_down(int64_t now) override;
-    void key_up(int64_t now) override;
     void set_bottom(fx b) override;
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
@@ -270,8 +274,17 @@ protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
     Rect draw_press(Canvas& c, int64_t now) override;
-    fx rows_top() const;
-    void art_head();
+    std::string head_line(bool title) const override { return docked_line(title, title ? title_ : subtitle_); }
+    const Image* art_pick(int side, bool large_first) override;
+    bool art_cell(ArtCell& cell) const override
+    {
+        cell.ref = art_;
+        return true;
+    }
+    bool art_small() const override { return false; }
+    void draw_state(Canvas& c) override;
+    Act ring_act() override;
+    Act row_act(int row, int64_t now) override { return pick(row, 0, now); }
 
 private:
     struct Level {
@@ -293,6 +306,9 @@ private:
     void layout(int p);
     void refilter();
     void retry();
+    fx pane_top() const;
+    void rings_land(bool moved, pos64 off);
+    Act album_event(const Event& e, int64_t now);
     void skip_label(int64_t now);
     Act pick(int row, int col, int64_t now);
     void draw_grid_row(Canvas& c, const Row& r, int top, int row, bool hide_focus, int64_t now);
@@ -301,7 +317,7 @@ private:
     bool tile_at(int row, int col, Rect& t, int& side, const SvcRow*& sr);
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
-    void draw_rings(Canvas& c, int64_t now, bool hide_focus);
+    void draw_artist_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
     void draw_rows(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
@@ -321,8 +337,9 @@ private:
     LineEdges name_edge_;
     ListView panes_[kPivotsMax];
     int pivot_ = 0, search_pivot_ = -1;
-    RingRow rings_{kArtistRingGlyphs, kArtistRingX, 3, true, false};
-    bool was_on_ = true, key_held_ = false, unfinished_ = false;
+    bool was_on_ = true, unfinished_ = false, tracks_ = false;
+    uint64_t body_ = 0, opens_ = 0;
+    SvcRow row_;
     int was_ring_ = -1;
     Want want_ = Want::None;
     SvcRow picked_;

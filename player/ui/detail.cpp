@@ -1562,6 +1562,11 @@ std::string AlbumPage::head_line(bool title) const
     const ShelfBook* b = shelf_book();
     std::string text = b ? (title ? b->title : b->creator.empty() ? "unknown author" : b->creator)
                          : snap_->str(title ? snap_->album(album_).title : snap_->album(album_).artist);
+    return docked_line(title, text);
+}
+
+std::string AlbumBody::docked_line(bool title, const std::string& text) const
+{
     Scope scope(Fit::Std, "album.block");
     int room64 = px(canvas_w() - tok::edge) * 64 - to64(kAlbum.docks ? kDockX : kAlbum.text_x);
     return one_line(fonts_, (title ? role::npAlbum : role::npArtist).style(), text, room64);
@@ -1753,10 +1758,12 @@ void AlbumBody::draw_art(Canvas& c)
     const Image* img = art_tile(shown);
     if (!shown)
         return;
-    int grid = std_px(kGridTile), want = side <= grid ? grid : std_px(tok::tileL);
+    int grid = std_px(kGridTile), large = std_px(tok::tileL), want = art_small() && side <= grid ? grid : large;
     if (ArtCell cell; !twin_ && art_cell(cell)) {
         cell.r = Rect{ax, ay, ax + side, ay + side};
-        for (int s : {grid, std_px(tok::tileL)}) {
+        for (int s : {grid, large}) {
+            if (s != large && !art_small())
+                continue;
             cell.px = s;
             cell.bare = !img || (s == want && img->w != want);
             art_cells_.push_back(cell);
@@ -2124,7 +2131,8 @@ bool AlbumBody::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_sho
                  : l.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
     if (rings_.on)
         a = l.row_flat(r, a);
-    return draw_list_row(c, fonts_, &glyphs_, row, top, a, false, l.glow(r, now), now, focus_shown && !rings);
+    bool framed = row.kind == Row::Divider && focus_shown && !rings && r == l.focus_row();
+    return draw_list_row(c, fonts_, &glyphs_, row, top, a, framed, l.glow(r, now), now, focus_shown && !rings);
 }
 
 bool AlbumBody::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown)
@@ -2254,7 +2262,8 @@ void AlbumBody::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     }
     draw_header(c);
     draw_art(c);
-    if (!has_rings())
+    draw_state(c);
+    if (!has_rings() && !row_count())
         return;
     prof::Scope ps(prof::AlbRows);
     Rect keep = c.clip();

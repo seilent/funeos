@@ -568,8 +568,11 @@ struct Walk {
         if (app.phase() == Phase::Home)
             top = std::max<fx>(top, tok::statusTop + tok::statusHeight);
         fx slop = std_u(tok::touchSlop) + kOne, edge = (bottom - top) / 10, far = top;
-        if (d > 0 && app.phase() == Phase::Page && app.top() == PageId::Album)
-            far = std::min(top, app.album_page().pane().top() - app.album_page().pane().collapse());
+        const ListView* docks = app.top() == PageId::Album      ? &app.album_page().pane()
+                                : app.top() == PageId::SvcAlbum ? &app.svc_album().pane()
+                                                                : nullptr;
+        if (d > 0 && app.phase() == Phase::Page && docks)
+            far = std::min(top, docks->top() - docks->collapse());
         fx bound = d > 0 ? far + (bottom - far) / 10 : bottom - edge,
            most = (d > 0 ? bottom - edge - bound : bound - top - edge) - slop,
            len = std::min({std::abs(d), room, most});

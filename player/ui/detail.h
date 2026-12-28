@@ -829,6 +829,9 @@ protected:
     virtual std::string head_line(bool title) const = 0;
     virtual const Image* art_pick(int side, bool large_first) = 0;
     virtual bool art_cell(ArtCell& cell) const = 0;
+    virtual bool art_small() const { return true; }
+    virtual void draw_state(Canvas& c) { (void)c; }
+    std::string docked_line(bool title, const std::string& text) const;
     virtual Act ring_act();
     virtual Act row_act(int row, int64_t now)
     {

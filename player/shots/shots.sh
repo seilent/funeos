@@ -748,6 +748,14 @@ for h in hub albums album albumlong artists artist artistsongs playlists node se
     setnologin setwide; do
     browse_list+=("svcbrowse:500:$h")
 done
+svcalbum_list=()
+for h in albumloading albumnonetwork albumrefused albumnothing albumnotrack albumdiscs albumscroll:12 albumscroll:34 \
+    albumscroll:62 albumscroll:115 albumscroll:177 albumring albumpress albumrow albumringsheet albumheadsheet \
+    album:navon albumrow:navon albumlong:navon; do
+    svcalbum_list+=("svcbrowse:500:$h")
+done
+[[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=("${svcalbum_list[@]}")
+[[ $board == a105 ]] && shot_list+=(svcbrowse:500:album svcbrowse:500:albumlong svcbrowse:500:sheetalbumtrack)
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${browse_list[@]}")
 [[ $board == v1 || $board == r1 ]] && shot_list+=(phonenp:1000 phonenp:1000:buffering phonenp:1000:toast
     phonenp:1000:cover phonenp:1000:long)

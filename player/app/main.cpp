@@ -2934,8 +2934,13 @@ struct ShotSvc : SvcSend {
                                 "mix:" + std::to_string(i)));
         } else if (node.compare(0, 6, "album:") == 0 || node.compare(0, 9, "playlist:") == 0 ||
                    node.compare(0, 4, "mix:") == 0) {
-            for (int i = 0; i < 12; i++)
+            for (int i = 0; i < 12; i++) {
+                if (how == "albumdiscs" && i % 6 == 0)
+                    v.push_back(row(SvcRowKind::Header, "disc " + std::to_string(i / 6 + 1), ""));
                 v.push_back(song(i, artists[2]));
+                if (how == "albumnotrack")
+                    v.back().kind = SvcRowKind::Info;
+            }
         } else if (node.compare(0, 7, "artist:") == 0) {
             for (int i = 0; i < 3; i++)
                 v.push_back(row(SvcRowKind::Album, lng && i == 0 ? longt : std::string(songs[i + 4]) + " Sessions",
@@ -2983,7 +2988,8 @@ struct ShotSvc : SvcSend {
     uint32_t ask(const std::string& id, const std::string& node, const std::string& query, uint32_t off, uint16_t count)
     {
         uint32_t a = ++asks;
-        if (how == "loading")
+        bool album = node.compare(0, 6, "album:") == 0;
+        if (how == "loading" || (how == "albumloading" && album))
             return a;
         SvcPageReply r;
         r.id = id;
@@ -3010,12 +3016,12 @@ struct ShotSvc : SvcSend {
             return a;
         }
 #endif
-        r.err = how == "nonetwork"                                        ? SvcPageErr::NoNetwork
-                : how == "refused"                                        ? SvcPageErr::Refused
-                : how == "nocard"                                         ? SvcPageErr::NoCard
-                : how == "sheetfail" && node.compare(0, 6, "album:") == 0 ? SvcPageErr::Refused
-                                                                          : SvcPageErr::None;
-        if (r.err == SvcPageErr::None && how != "nothing") {
+        r.err = how == "nonetwork" || (how == "albumnonetwork" && album) ? SvcPageErr::NoNetwork
+                : how == "refused"                                       ? SvcPageErr::Refused
+                : how == "nocard"                                        ? SvcPageErr::NoCard
+                : (how == "sheetfail" || how == "albumrefused") && album ? SvcPageErr::Refused
+                                                                         : SvcPageErr::None;
+        if (r.err == SvcPageErr::None && how != "nothing" && !(how == "albumnothing" && album)) {
             std::vector<SvcRow> all = rows(node, query);
             r.total = (uint32_t)all.size();
             for (uint32_t i = off; i < all.size() && i - off < count; i++)
@@ -8169,7 +8175,7 @@ std::string fonts_dir();
             int moves = how == "sheettrack"                                ? 2
                         : how == "sheetmix"                                ? 5
                         : how == "sheetartist" || how == "sheetartistsong" ? 3
-                        : how == "sheetalbumtrack"                         ? 1
+                        : how == "sheetalbumtrack"                         ? 4
                                                                            : 0;
             for (int i = 0; i < moves; i++) {
                 acts.push_back({at, [&app](int t) { app.event({Ev::KnobCw, t}, t); }});
@@ -8199,12 +8205,35 @@ std::string fonts_dir();
                 acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
                 at += 800;
                 key(at, Ev::KnobSelect);
-            } else if (how == "albums" || how == "album" || how == "albumlong" || how == "albumtap") {
+            } else if (how.compare(0, 5, "album") == 0) {
                 pivot(1);
                 if (how != "albums") {
                     key(at, Ev::KnobSelect);
                     at += 1800;
                 }
+                int scroll = how == "albumscroll" ? num(3, 34) : how == "albumtap" ? 34 : 0;
+                if (scroll) {
+                    acts.push_back({at, [&app, scroll](int) {
+                                        app.svc_album().pane().scroll().set(kept_u(fx_int(scroll)));
+                                        app.svc_album().invalidate();
+                                    }});
+                    at += 400;
+                }
+                if (how == "albumring" || how == "albumrow")
+                    at = knob(at, how == "albumring" ? 1 : 3) + 800;
+                if (how == "albumringsheet" || how == "albumheadsheet") {
+                    bool head = how == "albumheadsheet";
+                    fx x = head ? tok::albumArtX + tok::tileS / 2 : tok::albumRingCx0;
+                    fx y = head ? tok::albumArtTop + tok::tileS / 2 : tok::albumRowsTop + tok::detailBlockRing / 2;
+                    if (head)
+                        at = knob(at, 3) + 800;
+                    std_ev(at, Ev::TouchDown, x, y);
+                    std_ev(at + 1000, Ev::TouchUp, x, y);
+                    at += 1500;
+                }
+                if (how == "albumpress")
+                    std_ev(at + num(1, 500) - 150, Ev::TouchDown, tok::albumRingCx0,
+                           tok::albumRowsTop + tok::detailBlockRing / 2);
                 if (how == "albumtap") {
                     auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
                     acts.push_back({at, [&app, pt, on_land](int t) {

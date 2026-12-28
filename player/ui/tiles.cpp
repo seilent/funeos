@@ -385,6 +385,14 @@ CoverTile TileCache::service_cover(const std::string& id, const std::string& ref
     return !e ? CoverTile::Wait : e->ok ? CoverTile::Ready : CoverTile::None;
 }
 
+const Image* TileCache::service_held(const std::string& id, const std::string& ref, int px, uint32_t& gen)
+{
+    SvcArtState st = SvcArtState::Missed;
+    const Entry* e = svc_entry(id, ref, px, st);
+    gen = e && e->ok ? e->gen : 0;
+    return gen ? &e->img : nullptr;
+}
+
 CoverTile TileCache::album_cover(uint32_t album, int px, uint32_t* gen)
 {
     const ArtSource* s = source(album);

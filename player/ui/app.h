@@ -194,7 +194,7 @@ const char* sleep_block_name(SleepBlock b);
 
 constexpr int64_t kPreloadIdleMs = 5000;
 constexpr int kPreloadGapMs = 50;
-constexpr int64_t kSleepAlarmFloorMs = 15000, kSleepSaidMs = 30000;
+constexpr int64_t kSleepAlarmFloorMs = 15000, kSleepSaidMs = 30000, kWakePressMs = 1500;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kPageHoldTailMs = 30000;
 constexpr int64_t kPageHoldGiveUpMs = 45000;
@@ -2771,6 +2771,7 @@ public:
     }
     void slept(int64_t d);
     void sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now);
+    void sleep_light(int64_t now);
     bool menu_sleep_pending() const { return menu_sleep_; }
     bool take_menu_sleep()
     {
@@ -6802,7 +6803,7 @@ private:
     bool battery_over_ = false;
     PreloadFacts pre_facts_;
     bool pass_power_ = false, usb_audio_ = false, pass_wait_ = false;
-    int64_t off_at_ = 0, sleep_again_ = 0, on_at_ = -1;
+    int64_t off_at_ = 0, sleep_again_ = 0, on_at_ = -1, asked_at_ = -1;
     std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;
     SleepBlock sleep_why_ = SleepBlock::None;

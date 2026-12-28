@@ -34769,6 +34769,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end == SleepEnd::None || w.end == SleepEnd::Aborted || w.end == SleepEnd::Retry)
         return;
     slept(w.slept_ms);
+    asked_at_ = w.ask ? now : -1;
     bt_short_ = !w.play && w.end == SleepEnd::Bt && w.slept_ms < kSleepShortMs ? bt_short_ + 1 : 0;
     bool own = w.end == SleepEnd::Other || w.end == SleepEnd::Rtc;
     own_short_ = !w.play && own && w.slept_ms < kSleepRetryMs ? own_short_ + 1 : 0;
@@ -34783,11 +34784,16 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     bool idle_due = idle_ms > 0 && now - idle_start() >= idle_ms - kSleepAlarmFloorMs;
     if (w.end == SleepEnd::Other || w.end == SleepEnd::Key) {
-        finger_ = false;
-        wake(now);
-    }
-    else if (!cable && (timer || (idle_due && !(wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs))))
+        if (!w.ask)
+            sleep_light(now);
+    } else if (!cable && (timer || (idle_due && !(wifi_from_ > 0 && wifi_from_ <= now + kSleepAlarmFloorMs))))
         auto_power_off(timer ? "sleep timer" : "idle shutdown");
+}
+
+void App::sleep_light(int64_t now)
+{
+    finger_ = false;
+    wake(now);
 }
 
 void App::auto_power_off(const char* why)
@@ -37234,6 +37240,8 @@ void App::handle(Event e, int64_t now)
         (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw ||
          e.kind == Ev::KnobDouble || (!nav_key && (e.kind == Ev::PlayHold || e.kind == Ev::PlayDouble))))
         drop_pulldown();
+    if (e.kind == Ev::PowerDouble && off_ && asked_at_ >= 0 && now - asked_at_ < kWakePressMs)
+        e.kind = Ev::PowerTap;
     if (board::kKeyMap == board::KeyMap::Icons && e.kind == Ev::PowerDouble)
         e.kind = Ev::Play;
     if (e.kind == Ev::PowerHoldShortEnd) {

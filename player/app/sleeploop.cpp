@@ -115,6 +115,15 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
 {
     SleepFacts f = facts;
     f.ride = ride(now);
+    if (light_at_ >= 0 && (app_.screen_on() || in_.key_edges() != keys_)) {
+        light_at_ = -1;
+    } else if (light_at_ >= 0 && now >= light_at_) {
+        light_at_ = -1;
+        in_.after_wake(clock_());
+        app_.sleep_light(now);
+    } else if (light_at_ >= 0) {
+        in_.wait_key(light_at_);
+    }
     f.input_at = in_.deadline();
     f.key_down = !in_.all_up();
     f.menu_wait = menu_wait_;
@@ -152,10 +161,16 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();
         bool pass = sleep_key_passes(w.end) && !w.play;
-        if ((w.end == SleepEnd::Other || w.end == SleepEnd::Key) && !w.play && !pass)
+        w.ask = w.end == SleepEnd::Other && !w.play && !pass;
+        if (w.ask) {
+            keys_ = in_.key_edges();
+            light_at_ = t + kSleepLightMs;
+            in_.wait_key(light_at_);
+        } else if (w.end == SleepEnd::Key && !w.play && !pass) {
             in_.after_wake(t);
-        else if (pass || w.end == SleepEnd::Key || w.key)
+        } else if (pass || w.end == SleepEnd::Key || w.key) {
             in_.wait_key(t + kSleepKeyWaitMs);
+        }
         app_.sleep_woke(w, w.end == SleepEnd::Rtc && cable_(), timer_, t);
         if (w.end != SleepEnd::None) {
             if (board::kSleepAuto && menu_ && (w.end == SleepEnd::Bound || w.end == SleepEnd::Jack))

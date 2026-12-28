@@ -13,7 +13,8 @@ struct SleepFacts;
 struct SleepWake;
 enum class SleepBlock : uint8_t;
 
-constexpr int64_t kSleepTtyReadMs = 1000, kSleepGateLogMs = 10000, kSleepKeyWaitMs = 100;
+constexpr int64_t kSleepTtyReadMs = 1000, kSleepGateLogMs = 10000, kSleepKeyWaitMs = 100,
+                  kSleepLightMs = 300;
 
 class SleepLoop {
 public:
@@ -41,8 +42,8 @@ private:
     std::function<bool()> cable_;
     bool menu_ = false, menu_wait_ = false, pending_ = false, linked_ = false, timer_ = false, tty_ = false;
     int others_ = 0;
-    int64_t tty_at_ = -1, held_from_ = -1, held_at_ = INT64_MIN / 2;
-    uint32_t held_ = 0;
+    int64_t light_at_ = -1, tty_at_ = -1, held_from_ = -1, held_at_ = INT64_MIN / 2;
+    uint32_t held_ = 0, keys_ = 0;
 };
 
 }

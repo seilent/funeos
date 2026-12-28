@@ -62,6 +62,7 @@ public:
     void after_wake(int64_t now, bool open = false);
     void wait_key(int64_t until) { key_wait_ = until; }
     bool all_up() const;
+    uint32_t key_edges() const { return key_edges_; }
 #if FD_DEVCTL
     bool release_all(int64_t ms, std::vector<Event>& out);
     const TouchCal& touch_cal_now() const { return cal_; }
@@ -188,6 +189,7 @@ private:
     bool gas_ = false, brake_ = false;
     int gas_flat_ = 0, brake_flat_ = 0;
     int64_t wake_until_ = -1, key_wait_ = -1;
+    uint32_t key_edges_ = 0;
     std::vector<std::pair<int, int>> wake_down_, open_down_;
     int ring_code_ = -1;
     int64_t ring_at_ = -1;

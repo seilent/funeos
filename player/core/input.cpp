@@ -777,6 +777,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
 {
     if (value == 2 || open_drop(read_fd_, code, value))
         return;
+    key_edges_ += value == 1;
     if (!wake_done(ms) || (!value && wake_held(read_fd_, code))) {
         if (power_wake_ && wake_power_ && !avrcp && code == board::kKeyPower) {
             power_down_ = value ? ms : -1;
@@ -933,6 +934,7 @@ void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
         wake_track(read_fd_, code, value);
         return;
     }
+    key_edges_ += value == 1;
     if (code == KEY_REWIND || code == KEY_FASTFORWARD) {
         bool ff = code == KEY_FASTFORWARD;
         bool& down = ff ? ff_down_ : rew_down_;

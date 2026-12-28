@@ -1438,14 +1438,22 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
                  (held.empty() ? std::string("none") : journal_shown(held)));
     if (!j_.add("seen", word))
         return journal_failed();
+    std::string state = !held.empty() ? state_name() : st.start ? kM500StateEarlier : kM500StateWritten;
     if (failed == "part" || failed == "tries")
         return told(Outcome::Failed, "apply",
                     fill(kM500ApplyRetry, {failed == "part" ? kM500WhyTwice : kM500WhyTries, rerun_word(),
                                            io_.ui.restore_hiby(false)}),
-                    state_name());
+                    state);
     std::string why = apply_why(failed);
+    if (st.start) {
+        std::string hiby = io_.ui.restore_hiby(false);
+        return told(Outcome::Failed, why.empty() ? "not_applied" : "apply",
+                    why.empty() ? fill(kM500NotUpdated, {rerun_word(), hiby})
+                                : fill(kM500ApplyRetry, {why, rerun_word(), hiby}),
+                    state);
+    }
     return told(Outcome::Failed, why.empty() ? "not_applied" : "apply",
-                why.empty() ? fill(kM500NotApplied, {back}) : fill(kM500ApplyFailed, {why, back}), state_name());
+                why.empty() ? fill(kM500NotApplied, {back}) : fill(kM500ApplyFailed, {why, back}), state);
 }
 
 std::string Flow::m5_state() const

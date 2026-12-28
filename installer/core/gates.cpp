@@ -686,6 +686,8 @@ const char* const kM500ApplyRetry =
     "funeOS did not install on the player ({0}). To try again, {1}. To put HiBy's firmware back, {2}.";
 const char* const kM500NotApplied =
     "This release did not install on the player. {0}, then install again, and keep the report.";
+const char* const kM500NotUpdated =
+    "This release did not install on the player. To try again, {0}. To put HiBy's firmware back, {1}.";
 const char* const kM500SeqUnread = "The player restarted to install funeOS. Check that funeOS starts on the player. To "
                                    "confirm the install here, turn on Settings > connect > USB DEBUGGING on the "
                                    "player. The setting takes effect when the player restarts. Restart the player, "
@@ -730,6 +732,7 @@ const char* const kM500StateBack = "HiBy's firmware is not restored yet.";
 const char* const kM500StateWritten = "funeOS is partly installed.";
 const char* const kM500StatePart = "funeOS is partly installed. The player's internal storage was erased.";
 const char* const kM500StateCopied = "funeOS is copied to the player and installs when the player restarts.";
+const char* const kM500StateEarlier = "The earlier funeOS is still on the player.";
 const char* const kM500Refused = "{0} was refused by the player's bootloader ({1}). Run the installer again.";
 const char* const kM500WritingFuneos = "Writing funeOS";
 const char* const kM500WritingHiby = "Restoring HiBy's firmware";

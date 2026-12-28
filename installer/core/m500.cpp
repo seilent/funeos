@@ -169,6 +169,17 @@ bool first_install(const Journal& j, const std::string& kind)
     return kind == "m500-install" && j.get("rootfs_inode").empty();
 }
 
+void charger_on(Adb& a, Log& log)
+{
+    std::string out;
+    int rc = -1;
+    bool ran = sh(a, "e=/sys/bus/i2c/devices/2-004b/mp2731_charge_enable; [ ! -e $e ] || echo 1 > $e; "
+                     "l=/sys/class/power_supply/mp2731-charger/charge_control_limit; "
+                     "[ \"$(cat $l 2> /dev/null)\" != 1000000 ] || echo 4000000 > $l", out, rc);
+    if (!ran || rc != 0)
+        log.line("m500 the charger was not set back before the restart (" + (ran ? "exit " + std::to_string(rc) : a.error()) + ")");
+}
+
 bool window_off(Adb& a, Log& log)
 {
     std::string out;
@@ -182,6 +193,7 @@ bool window_off(Adb& a, Log& log)
     }
     if (trimmed(out) != "closed")
         return false;
+    charger_on(a, log);
     if (!a.reboot()) {
         log.line("m500 the restart that closes the install window was not sent (" + a.error() + ")");
         return false;
@@ -803,6 +815,8 @@ Flow::Step Flow::m5_enter(Adb& a, const Seen& s)
             note(kM500Restarts);
     }
     lock_owner_.clear();
+    if (!m5_.init.empty())
+        charger_on(a, io_.log);
     a.reboot_bootloader();
     m5_.left_at = io_.clock.now_ms() + 1;
     gate_ = Gate::None;
@@ -1420,6 +1434,7 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
     lock_owner_.clear();
     if (!j_.add("reboot", "apply"))
         return journal_failed();
+    charger_on(a, io_.log);
     a.reboot();
     lost_at_ = usb_.lost;
     if (!gone(s.dev.id, kLeaveMs, s.kind))

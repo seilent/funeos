@@ -17,7 +17,7 @@ namespace fd::inst {
 namespace {
 
 constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 15000, kWindowMs = 60000,
-                   kPulledMs = 10000;
+                   kPulledMs = 10000, kBackMs = 15000;
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
 constexpr uint64_t kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
@@ -203,6 +203,12 @@ std::string seen_word(UnitKind k)
 Flow::Step Flow::m500_step(const Seen& s)
 {
     m5_.on = true;
+    if (m5_.cut_at || s.dev.addr != m5_.addr)
+        io_.log.line("m500 at usb address " + std::to_string(s.dev.addr));
+    m5_.cut_at = 0;
+    m5_.init = s.kind == UnitKind::M500Init ? s.dev.id : "";
+    m5_.addr = s.dev.addr;
+    m5_.seen_at = io_.clock.now_ms() + 1;
     if (m5_.boot_at)
         return m5_boot(s);
     bool fb = s.kind == UnitKind::M500Fastboot;
@@ -236,6 +242,15 @@ Flow::Step Flow::m5_none(const Seen& s)
         return m5_boot(s);
     if (gate_ == Gate::Reconnect)
         return again(kPollMs);
+    if (m5_.cut_at) {
+        if (io_.clock.now_ms() + 1 - m5_.cut_at < kBackMs) {
+            wait_line(kM500UsbBack);
+            return again(kPollMs);
+        }
+        m5_.cut_at = 0;
+        m5_.cuts = kM500CutsMax;
+        return reconnect();
+    }
     Step w;
     if (io_.m500_bare && io_.m500_bare() && !m5_driver(w)) {
         if (m5_.left_at)
@@ -255,6 +270,10 @@ Flow::Step Flow::m5_none(const Seen& s)
         m5_.on = false;
         if (run_board() != Board::M500)
             return again();
+    }
+    if (!m5_.init.empty() && io_.clock.now_ms() + 1 - m5_.seen_at < kBackMs) {
+        wait_line(kM500UsbBack);
+        return again(kPollMs);
     }
     if (want_ == "install" && !m5_release(w))
         return w;
@@ -736,7 +755,7 @@ Flow::Step Flow::m5_android(const Seen& s)
         return told(Outcome::Failed, "not_started", kM500InAndroid, state_name());
     if (!m5_asks(&a, true, w))
         return w;
-    return m5_enter(a);
+    return m5_enter(a, s);
 }
 
 bool Flow::m5_driver(Step& w)
@@ -758,11 +777,15 @@ bool Flow::m5_driver(Step& w)
     return false;
 }
 
-Flow::Step Flow::m5_enter(Adb& a)
+Flow::Step Flow::m5_enter(Adb& a, const Seen& s)
 {
     Step w;
     if (!m5_driver(w))
         return w;
+    std::string out;
+    int rc = -1;
+    if (!m5_.init.empty() && !sh(a, "true", out, rc))
+        return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
     if (!j_.has("to_fastboot") && !j_.add("to_fastboot"))
         return journal_failed();
     lock_owner_.clear();
@@ -1257,7 +1280,7 @@ Flow::Step Flow::m5_back(Adb& a, const Seen& s)
         return m5_stop("no_hiby", kM500NoHiby);
     if (!m5_asks(&a, false, w))
         return w;
-    return m5_enter(a);
+    return m5_enter(a, s);
 }
 
 Flow::Step Flow::m5_push(Adb& a, const Seen& s)
@@ -1270,7 +1293,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     if (!file_size(r.sig, sizes[1]))
         return fail(r.sig + " did not read.");
     auto pulled = [&](bool failed) {
-        return lost() || (failed && !io_.ui.cancelled() && gone(s.dev.id, kPulledMs, s.kind) && !io_.ui.cancelled());
+        return lost() || (failed && m5_left(kPulledMs));
     };
     std::string sig_sha = sha256_file(r.sig), out, why;
     int rc = -1;
@@ -1470,6 +1493,8 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
         wait_line(m5_.wait);
         return again(kPollMs);
     }
+    if (lost() || m5_left(kPollMs))
+        return reconnect();
     m5_.boot_at = 0;
     io_.log.line("m500 after the apply: start " + std::string(st.start ? "yes" : "no") + ", window " +
                  (st.window ? "yes" : "no") + ", seq " + (seq.empty() ? std::string("unread") : journal_shown(seq)) +

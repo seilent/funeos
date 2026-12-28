@@ -184,13 +184,16 @@ struct DxRun {
     bool reset = false, staged = false;
 };
 
+constexpr int kM500CutsMax = 5;
+
 struct M5Run {
     M500Release rel;
-    std::string model, slot, read_fw, inode, wait, inf;
-    uint64_t left_at = 0, boot_at = 0;
+    std::string model, slot, read_fw, inode, wait, inf, init;
+    uint64_t left_at = 0, boot_at = 0, cut_at = 0, cut_from = 0, seen_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
     bool home = false, wiped = false, staged = false;
-    int before = -1, runs = -1;
+    int before = -1, runs = -1, cuts = 0;
+    uint8_t addr = 0;
 };
 
 struct Seen {
@@ -344,6 +347,8 @@ private:
     std::string loader_end(Fastboot& fb);
     Step leave_blocked(Fastboot& fb);
     bool gone(const std::string& id, uint64_t ms, UnitKind kind = UnitKind::Fastboot);
+    bool m5_left(uint64_t ms);
+    bool cut_off(const UsbDevice& d, uint64_t ms);
     bool fb_blocked() const;
     int64_t flash_until() const;
     bool seen_outside(Step& w, Adb* a);
@@ -541,7 +546,7 @@ private:
     Step m5_funeos(const Seen& s);
     Step m5_boot(const Seen& s);
     Step m5_check(const Seen& s, bool over);
-    Step m5_enter(Adb& a);
+    Step m5_enter(Adb& a, const Seen& s);
     Step m5_back(Adb& a, const Seen& s);
     Step m5_push(Adb& a, const Seen& s);
     Step m5_restart(Adb& a, const Seen& s);

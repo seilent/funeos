@@ -651,6 +651,7 @@ const char* const kM500StartedRestart =
     "funeOS {0} is installed on the player. The player is restarting, then funeOS starts.";
 const char* const kM500LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
                                      "the installer again to finish or to restore HiBy's firmware.";
+const char* const kM500UsbBack = "funeOS is reconnecting its USB.";
 const char* const kM500Locked = "This player's bootloader is locked. funeOS cannot be installed on it.";
 const char* const kM500LockedRestore = "This player's bootloader is locked, so HiBy's firmware cannot be restored.";
 const char* const kM500NotFastboot = "The player did not restart into its bootloader. Run the installer again.";

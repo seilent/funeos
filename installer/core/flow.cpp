@@ -34,6 +34,7 @@ constexpr int kTriesMin = 3;
 constexpr size_t kListShown = 20;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 10000, kFbGoneMs = 2000;
+constexpr uint64_t kSetupMs = 30000;
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr const char* kNoChoice =
@@ -545,6 +546,15 @@ Flow::Step Flow::reconnect()
         return again(kSlowMs);
     if (b == Board::M500 && (m5_.left_at || m5_.boot_at))
         return again(kSlowMs);
+    if (b == Board::M500 && !m5_.init.empty() && gate_ != Gate::Reconnect && (m5_.fune || !flow_wrote()) &&
+        m5_.cuts < kM500CutsMax) {
+        io_.log.line("the connection to the player was lost, read again once it is back");
+        m5_.cuts++;
+        m5_.cut_at = m5_.cut_from = io_.clock.now_ms() + 1;
+        usb_.close();
+        present(Gate::Wait, kM500UsbBack);
+        return again(kSlowMs);
+    }
     if (b == Board::A30 || b == Board::DX160 || b == Board::M500) {
         if (gate_ == Gate::Reconnect)
             return again(kSlowMs);
@@ -557,7 +567,8 @@ Flow::Step Flow::reconnect()
                               : b == Board::M500 ? kM500LostWriting
                                                  : kDX160LostWriting;
         const char* cut = a30_tie_.no_band || (a30_start_ && none) ? kA30LostCutNoBand : kA30LostCut;
-        const char* text = flow_wrote() ? written
+        bool writing = flow_wrote() && !(b == Board::M500 && m5_.fune && !m5_.init.empty());
+        const char* text = writing ? written
                            : a30        ? (a30_tie_.cut || a30_start_ ? cut : kA30Lost)
                                         : kDX160Lost;
         s.res = {Outcome::Failed, "lost", text, state_name()};
@@ -630,7 +641,7 @@ Flow::Step Flow::begin_again(const std::string& code, const std::string& text)
 
 Flow::Step Flow::fail(const std::string& text)
 {
-    if (lost())
+    if (lost() || m5_left(kFbGoneMs))
         return reconnect();
     if (bound_)
         j_.add("error", text);
@@ -1013,7 +1024,15 @@ Flow::Step Flow::wait_state(const Seen& s)
         return again();
     }
     none_since_ = 0;
-    if (s.state == "two-units")
+    uint64_t now = io_.clock.now_ms() + 1;
+    if (m5_.cut_at)
+        m5_.cut_at = now;
+    bool held = s.state == "noperm" || s.state == "busy" || s.state == "nodriver";
+    bool back = held && ((m5_.cut_at && now - m5_.cut_from < kSetupMs) ||
+                         (!m5_.init.empty() && !m5_.left_at && now - m5_.seen_at < kSetupMs));
+    if (back)
+        wait_line(kM500UsbBack);
+    else if (s.state == "two-units")
         show(Gate::One);
     else if (s.state == "other-serial")
         show(Gate::Same, {journal_shown(s.dev.serial), io_.ui.start_over(want_ == "install")});
@@ -1023,7 +1042,7 @@ Flow::Step Flow::wait_state(const Seen& s)
         show(Gate::Busy);
     else if (s.state == "nodriver")
         no_driver(s.dev);
-    return again(s.state == "busy" || s.state == "noperm" || s.state == "nodriver" ? kSlowMs : 1000);
+    return again(held ? kSlowMs : 1000);
 }
 
 bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
@@ -1078,7 +1097,7 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
             io_.log.line("restore: " + text);
             w = lost() ? reconnect() : restore_wait(s.dev);
         } else {
-            w = gone(s.dev.id, kFaultGoneMs, s.kind) ? reconnect() : fail(text);
+            w = cut_off(s.dev, kFaultGoneMs) ? reconnect() : fail(text);
         }
         return false;
     }
@@ -1316,6 +1335,40 @@ std::string Flow::loader_end(Fastboot& fb)
     return "";
 }
 
+bool Flow::m5_left(uint64_t ms)
+{
+    if (m5_.init.empty())
+        return false;
+    auto there = [&] {
+        for (const UsbDevice& d : usb_.list())
+            if (d.id == m5_.init && d.addr == m5_.addr && unit_kind(d) == UnitKind::M500Init)
+                return true;
+        return false;
+    };
+    for (uint64_t t = 0; there(); t += kGoneStepMs) {
+        if (io_.ui.cancelled())
+            return false;
+        if (t >= ms) {
+#ifdef _WIN32
+            usb_.close();
+            return !there();
+#else
+            return false;
+#endif
+        }
+        nap(kGoneStepMs);
+    }
+    return true;
+}
+
+bool Flow::cut_off(const UsbDevice& d, uint64_t ms)
+{
+    UnitKind kind = unit_kind(d);
+    if (kind == UnitKind::M500Init && d.id == m5_.init)
+        return lost() || m5_left(ms);
+    return lost() || gone(d.id, ms, kind);
+}
+
 bool Flow::gone(const std::string& id, uint64_t ms, UnitKind kind)
 {
     for (uint64_t t = 0;; t += kGoneStepMs) {
@@ -1373,7 +1426,7 @@ Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d, const std::string& 
         if (!leaving && kind_ == "r1" && j_.has("restore_asked"))
             return lost() ? reconnect() : restore_wait(d);
         uint64_t ms = unit_kind(d) == UnitKind::Fastboot ? kFbGoneMs : kFaultGoneMs;
-        if (lost() || gone(d.id, ms, unit_kind(d))) {
+        if (cut_off(d, ms)) {
             if (!leaving)
                 return reconnect();
             wait_line(kToLoader);

@@ -187,6 +187,7 @@ public:
                 continue;
             UsbDevice u;
             u.id = path_of(dev);
+            u.addr = libusb_get_device_address(dev);
             u.vid = dd.idVendor;
             u.pid = dd.idProduct;
             u.bcd = dd.bcdDevice;

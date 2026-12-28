@@ -50,6 +50,7 @@
 #else
 #include "ap80.h"
 #define FD_FB_ROTATED 1
+#define FD_READER 1
 #define FD_WEB 1
 #endif
 #ifndef FD_WEB

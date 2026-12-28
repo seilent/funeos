@@ -24331,14 +24331,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 fetch->lrc_done(d);
         });
     }
+    companion.set_scrob(scrob.get());
+    companion.set_scrob_sign(sign_web.get());
+#endif
     if (*board::kUserArea && sys && sys->user_area() && scan_now)
         companion.set_book_area([data = dirs.data] { return area_floor(data); });
     companion.set_book_rescan([&rd, root = dirs.root](const std::string& rel) {
         rd.web_paths({media_path(root, board::kUserArea, rel)}, false, {LogBy::Phone});
     });
-    companion.set_scrob(scrob.get());
-    companion.set_scrob_sign(sign_web.get());
-#endif
 #if FD_WEB
     std::unique_ptr<WebHost> web;
     WebModel web_model;

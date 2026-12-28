@@ -467,7 +467,11 @@ void Player::set_eq_owner(int out, const std::string& owner)
     if (out < 0 || out >= fa::kEqOuts)
         return;
     eq_owned_ = true;
+    if (eq_owner_[out] == owner)
+        return;
     eq_owner_[out] = owner;
+    std::lock_guard<std::mutex> l(eq_mu_);
+    eq_moved_[out] = true;
 }
 
 void Player::set_eq_link(uint32_t rate)
@@ -479,6 +483,7 @@ void Player::set_eq_link(uint32_t rate)
     eq_link_ = rate;
     if (!eq_on_[o] && !eq_corr_on_[o])
         return;
+    eq_moved_[o] = true;
     eq_want_[o] = true;
     eq_busy_ = true;
     eq_cv_.notify_all();
@@ -554,11 +559,12 @@ void Player::eq_run()
         eq_last_ = o;
         eq_want_[o] = false;
         eq_building_ = true;
-        bool on = eq_on_[o], con = eq_corr_on_[o], peaks = eq_peaks_[o];
+        bool on = eq_on_[o], con = eq_corr_on_[o], peaks = eq_peaks_[o], moved = eq_moved_[o];
+        eq_moved_[o] = false;
         EqProfileI p = eq_next_[o], c = eq_corr_[o];
         uint32_t link = o == int(fa::EqOut::Pipe) ? eq_link_ : 0;
         l.unlock();
-        bool row = clock_ms(CLOCK_MONOTONIC) - ends[o] < kEqRowMs && !eng_->dac_eq_gated();
+        bool row = !moved && clock_ms(CLOCK_MONOTONIC) - ends[o] < kEqRowMs && !eng_->dac_eq_gated();
         if (nice != (row ? kBuildNice : 0)) {
             nice = row ? kBuildNice : 0;
             setpriority(PRIO_PROCESS, (id_t)tid, nice);

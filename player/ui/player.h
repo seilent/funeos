@@ -884,7 +884,7 @@ private:
     std::thread eq_th_;
     std::mutex eq_mu_;
     std::condition_variable eq_cv_;
-    bool eq_want_[fa::kEqOuts] = {}, eq_on_[fa::kEqOuts] = {};
+    bool eq_want_[fa::kEqOuts] = {}, eq_on_[fa::kEqOuts] = {}, eq_moved_[fa::kEqOuts] = {};
     bool eq_quit_ = false, eq_building_ = false;
     int eq_last_ = 1;
     uint32_t eq_link_ = 0;

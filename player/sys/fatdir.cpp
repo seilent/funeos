@@ -10,6 +10,7 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/time.h>
 #include <sys/utsname.h>
 #include <unistd.h>
@@ -18,6 +19,7 @@
 #include <vector>
 
 #include "../lib/tags.h"
+#include "../lib/util.h"
 #include "exfatup.h"
 #include "fat.h"
 
@@ -995,6 +997,8 @@ private:
             for (uint64_t o = 0; o < whole; o += 4096) {
                 int err = r_.read(off + o, t.data() + o, (size_t)std::min<uint64_t>(4096, whole - o));
                 if (err) {
+                    if (err == EIO)
+                        out_.unread = "upcase table, sector " + std::to_string((off + o) / 512);
                     fail_io(err);
                     return -1;
                 }
@@ -1478,6 +1482,8 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     std::string why;
     int e = r.read(0, s, sizeof s);
     if (e) {
+        if (e == EIO)
+            out.unread = "boot sector, sector 0";
         out.why = std::string("read: ") + strerror(e);
         out.failed = true;
         return false;
@@ -1588,6 +1594,26 @@ int device_miss(const std::string& root, const std::string& src)
     return S_ISBLK(ds.st_mode) && ds.st_rdev == rs.st_dev ? 0 : -1;
 }
 
+bool card_sync(const std::string& root)
+{
+    int fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    bool ok = fd >= 0 && syncfs(fd) == 0;
+    if (fd >= 0)
+        close(fd);
+    return ok;
+}
+
+bool sectors_written(const std::string& root, unsigned long long& n)
+{
+    struct stat st;
+    std::vector<uint8_t> b;
+    if (stat(root.c_str(), &st) != 0)
+        return false;
+    std::string path = "/sys/dev/block/" + std::to_string(major(st.st_dev)) + ":" + std::to_string(minor(st.st_dev));
+    return read_file(path + "/stat", b, 512) &&
+           sscanf(std::string(b.begin(), b.end()).c_str(), "%*u %*u %*u %*u %*u %*u %llu", &n) == 1;
+}
+
 }
 
 bool fat_tree_mounted(const std::string& root, const std::string& src, const std::string& opts,
@@ -1625,10 +1651,7 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
     out.sync_ms = 0;
     if (rw) {
         int64_t s0 = now_ms();
-        int dfd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-        bool synced = dfd >= 0 && syncfs(dfd) == 0;
-        if (dfd >= 0)
-            close(dfd);
+        bool synced = card_sync(root);
         out.sync_ms = now_ms() - s0;
         if (!synced) {
             out.why = "syncfs";
@@ -1636,6 +1659,8 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
             return false;
         }
     }
+    unsigned long long before = 0, after = 0;
+    bool counted = rw && out.list_only && sectors_written(root, before);
     int fd = open(src.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0) {
         out.why = std::string("open: ") + strerror(errno);
@@ -1647,6 +1672,10 @@ bool fat_tree_mounted(const std::string& root, const std::string& src, const std
         size = 0;
     bool ok = fat_tree_fd(fd, size, cancel, out, o);
     close(fd);
+    if (rw && out.list_only && !(cancel && cancel->load()))
+        out.moved = !counted || !card_sync(root) || !sectors_written(root, after) ? "no write count"
+                    : after != before                                             ? "card write"
+                                                                                  : "";
     return ok;
 }
 

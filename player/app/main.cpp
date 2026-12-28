@@ -21215,6 +21215,10 @@ bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, Tr
         return false;
     }
     out.covered = m.type == "exfat" && exfat_tree_covered(m.opts, read_small("/sys/fs/exfat/version"));
+    if (out.list_only && !out.covered) {
+        out.why = "no raw listing";
+        return false;
+    }
     if (TreeCapture* cap = out.covered ? out.capture : nullptr)
         o.on_list = [cap](const std::string& rel, int fault, std::vector<TreeEnt>& ents) {
             cap->add(rel, fault, ents);

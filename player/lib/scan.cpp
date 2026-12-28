@@ -544,6 +544,8 @@ bool walk_uses(const std::string& n)
            !lone_tmp(n).empty() || eq_file_kind(n.c_str());
 }
 
+bool is_lrc(const std::string& n) { return n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".lrc") == 0; }
+
 struct StageSpan {
     int64_t cpu = 0, wall = 0;
 };
@@ -645,10 +647,11 @@ private:
             }
         if (n)
             fprintf(stderr, "funeos: scan: raw listing dropped %llu names:%s\n", (unsigned long long)n, d.c_str());
-        const char* trig = busy0_ || card_busy() ? "mtp session"
-                           : card_mtp() != mtp0  ? "mtp event"
-                           : card_gen() != gen0_ ? "persist write"
-                                                 : nullptr;
+        const char* trig = busy0_ || card_busy()    ? "mtp session"
+                           : card_mtp() != mtp0     ? "mtp event"
+                           : !pass_a_.moved.empty() ? pass_a_.moved.c_str()
+                           : card_gen() != gen0_    ? "persist write"
+                                                    : nullptr;
         rest_ = !trig;
         log_pass('A', pass_a_, &cap_, !trig);
         if (pass_a_.covered && pass_a_.bound)
@@ -1569,7 +1572,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
             no("write");
         return;
     }
-    if (!have_a_)
+    if (!have_a_ || !o_.confirm)
         return;
     if (!st_.not_read.empty() || reread_owed_)
         return no("not read");
@@ -1769,9 +1772,9 @@ void Scan::eq_file(const std::string& rel, const std::string& name, int kind)
 
 bool Scan::walk()
 {
-    st_.side_lrc = !use_cap_;
-    st_.lrc_all = use_cap_ && !o_.partial;
-    st_.lrc_dirs = use_cap_ && o_.partial ? touched_ : std::vector<std::string>();
+    st_.side_lrc = !use_cap_ || !o_.confirm;
+    st_.lrc_all = !st_.side_lrc && !o_.partial;
+    st_.lrc_dirs = !st_.side_lrc && o_.partial ? touched_ : std::vector<std::string>();
     std::vector<std::pair<std::string, uint32_t>> stack{{"", kNone}};
     std::vector<TreeEnt> ents;
     std::vector<const TreeEnt*> files, cues;
@@ -1846,7 +1849,7 @@ bool Scan::walk()
                     art.size = t.size;
                 }
                 bool cue = n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0;
-                if (cue || (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".lrc") == 0))
+                if (cue || is_lrc(n))
                     st_.side.push_back({rel.empty() ? n : rel + "/" + n, t.size, t.mtime});
                 if (format_of(n.c_str()) != Format::None)
                     files.push_back(&t);
@@ -2448,17 +2451,21 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         rules_moved_ = old_ && moved;
     }
     st_.raw_fails = o_.raw_fails;
-    if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
+    if (o_.tree_pass && !o_.fs && !o_.partial && (o_.confirm || !card_busy())) {
         gen0_ = card_gen();
         busy0_ = card_busy();
         uint64_t mtp0 = card_mtp();
-        if (found_ && old_)
+        if (o_.confirm && found_ && old_)
             found_->store((int)old_->tracks(), std::memory_order_relaxed);
-        cap_.keep = [](const std::string& n, uint8_t kind) { return kind == kEntDir || walk_uses(n); };
+        cap_.keep = [side = !o_.confirm](const std::string& n, uint8_t kind) {
+            return kind == kEntDir || walk_uses(n) || (side && is_lrc(n));
+        };
         pass_a_.capture = &cap_;
+        pass_a_.list_only = !o_.confirm;
         have_a_ = o_.tree_pass(o_.root, o_.cancel, pass_a_);
         pass_a_.capture = nullptr;
-        raw_use(mtp0);
+        if (o_.confirm || pass_a_.covered)
+            raw_use(mtp0);
         if (!have_a_ && pass_a_.covered && !pass_a_.bound && rest_ && !cancelled() && !raw_logic(pass_a_.why)) {
             struct stat bs;
             if (!root_answers() || (!pass_a_.src.empty() && (stat(pass_a_.src.c_str(), &bs) != 0 ||
@@ -2468,11 +2475,16 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                 done(ScanStatus::CardOut);
                 return nullptr;
             }
-            st_.error = "raw listing: " + pass_a_.why;
-            st_.raw_defect = true;
-            fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
-            done(ScanStatus::Failed);
-            return nullptr;
+            if (o_.confirm || pass_a_.unread.empty()) {
+                st_.error = "raw listing: " + pass_a_.why;
+                st_.raw_defect = true;
+                fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+                done(ScanStatus::Failed);
+                return nullptr;
+            }
+            fprintf(stderr, "funeos: scan: raw listing not used: read error on the card, %s, listing through the driver\n",
+                    pass_a_.unread.c_str());
+            st_.raw_faults = 1;
         }
         st_.raw_ms = pass_a_.ms;
         st_.raw_sync_ms = pass_a_.sync_ms;
@@ -2480,16 +2492,18 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
             done(ScanStatus::CardOut);
             return nullptr;
         }
-        if (!have_a_) {
+        if (!have_a_ && (o_.confirm || pass_a_.covered)) {
             st_.raw_why = pass_a_.why;
             st_.raw_failed = pass_a_.failed;
             if (pass_a_.failed)
                 fprintf(stderr, "funeos: scan: raw pass failed: %s\n", pass_a_.why.c_str());
         }
         st_.raw_fails += pass_a_.failed && !have_a_;
+        if (!o_.confirm)
+            std::vector<TreeDir>().swap(pass_a_.dirs);
         TreeSum t;
         std::vector<std::string> touched;
-        if (have_a_ && old_ && read_sum(pass_a_.env, t)) {
+        if (o_.confirm && have_a_ && old_ && read_sum(pass_a_.env, t)) {
             int r = raw_changed(t, touched);
             if (r == 1 && o_.raw_partial) {
                 o_.partial = true;
@@ -2509,6 +2523,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
             }
         }
     }
+    if (o_.tree_pass && !o_.fs && !o_.partial && !o_.confirm && pass_a_.why.empty() && !have_a_)
+        log_info("funeos: scan: raw listing not used: mtp session, listing through the driver\n");
     st_.partial = o_.partial;
     if (loaded < 0)
         loaded = staged(stages_.load, [&] { return load_old(); });

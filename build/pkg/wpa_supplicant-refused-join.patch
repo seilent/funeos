@@ -1,0 +1,13 @@
+--- a/wpa_supplicant/wpa_supplicant.c
++++ b/wpa_supplicant/wpa_supplicant.c
+@@ -9148,7 +9148,9 @@
+ 	 * next. Otherwise, we may as well try this one once more
+ 	 * before allowing other, likely worse, ESSes to be considered.
+ 	 */
+-	if (count == 1 && wpa_supplicant_fast_associate(wpa_s) == 1)
++	if (count == 1 && wpa_supplicant_fast_associate(wpa_s) == 1 &&
++	    (radio_work_pending(wpa_s, "connect") ||
++	     radio_work_pending(wpa_s, "sme-connect")))
+ 		return;
+ 
+ 	wpa_s->consecutive_conn_failures++;

@@ -145,6 +145,10 @@ lib/shelf.h
 lib/sizeword.h
 lib/tags.cpp
 lib/tags.h
+lib/tagsave.cpp
+lib/tagsave.h
+lib/tagwrite.cpp
+lib/tagwrite.h
 lib/treefs.h
 lib/treepass.h
 lib/uni.cpp

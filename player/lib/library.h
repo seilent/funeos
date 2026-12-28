@@ -155,6 +155,8 @@ public:
     void moves_applied(const std::string& dir, uint64_t stamp);
     uint32_t rescan_sourceless();
     uint32_t rebuild();
+    void card_writable(bool on);
+    void finish_tags(bool area);
     void rescan_paths(const std::vector<std::string>& paths, const std::vector<LogBy>& by = {});
     uint32_t requested() const;
     uint32_t scan_done() const;
@@ -222,6 +224,9 @@ private:
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
     void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
+    bool tags_ready() const;
+    void tags_job(bool area, uint32_t gen);
+    void tell_tags(uint32_t gen, const std::shared_ptr<const Snapshot>& s, TagMoves tags, bool area = false);
     void join_of(const Snapshot& card);
     void hand_moves();
     void load_moves(uint64_t stamp, uint32_t gen);
@@ -294,6 +299,7 @@ private:
     LogHint touched_by_;
     bool sourceless_ = false;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
+    bool tags_want_ = false, tags_area_ = false;
     CardReq req_;
     std::string names_;
     std::vector<CardId> formatted_;
@@ -325,6 +331,7 @@ private:
     std::shared_ptr<const Snapshot> area_, join_;
     std::string join_root_, join_dir_, join_src_;
     uint64_t join_card_stamp_ = 0, join_area_stamp_ = 0, taken_stamp_ = 0;
+    TagMoves area_tags_;
     uint32_t join_base_ = 0;
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};

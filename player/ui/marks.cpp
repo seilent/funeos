@@ -1256,13 +1256,22 @@ bool Marks::move_albums(MarkSet& set, const AlbumMoves& moves, const Snapshot& s
         return false;
     bool moved = false, books = false;
     std::unordered_set<uint64_t> keys;
-    auto end_of = [&](uint64_t key, bool book) {
+    auto end_of = [&](uint64_t key, bool book, bool artist = false) {
         for (const AlbumMove& m : moves)
-            if (key == m.first && (m.books || !book))
+            if (key == m.first && (m.books || !book) && m.artist == artist)
                 key = m.second;
         return key;
     };
     for (Pin& p : set.pins) {
+        if (p.kind == Kind::Artist) {
+            uint64_t to = end_of(p.key, false, true);
+            if (to != p.key) {
+                renumber(set, (uint8_t)Kind::Artist, p.key, to);
+                p.key = to;
+                moved = true;
+            }
+            continue;
+        }
         if (p.kind != Kind::Album)
             continue;
         const BookSpot* b = find_in(set.books, p.key);

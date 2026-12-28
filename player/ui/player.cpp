@@ -4420,7 +4420,8 @@ void Player::drain()
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: %s failed: %s\n", ev.type == fa::EngineEvent::ReadFailed ? "read" : "decode",
                     row < 0 ? "?" : bt_masked(q_.path((uint32_t)row)).c_str());
-            if (row >= 0 && failed)
+            if (row >= 0 && failed &&
+                !(q_.path((uint32_t)row)[0] == '/' && fa::stream_gone(std::string(q_.path((uint32_t)row)))))
                 count_fail((uint32_t)row);
         } else if (ev.type == fa::EngineEvent::Buffering) {
             buffering_ = true;
@@ -6036,6 +6037,15 @@ uint32_t Player::next_track() const
         return kNone;
     std::vector<uint32_t> up = q_.upcoming(1);
     return up.empty() ? kNone : track_of_row(q_.row_at(up[0]));
+}
+
+std::vector<uint32_t> Player::next_tracks(uint32_t n) const
+{
+    std::vector<uint32_t> out;
+    if (!q_.empty())
+        for (uint32_t s : q_.upcoming(n))
+            out.push_back(track_of_row(q_.row_at(s)));
+    return out;
 }
 
 uint32_t Player::prev_track() const

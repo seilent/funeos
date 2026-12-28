@@ -175,7 +175,7 @@ struct VChap {
 
 struct Fields {
     bool lyrics_on = false;
-    std::string title, album, album_artist, genre, track, disc, date, compilation;
+    std::string title, album, album_artist, genre, track, disc, date, compilation, tracks, discs;
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
@@ -434,6 +434,10 @@ void comment(Fields& f, const std::string& kv)
         set_if_empty(f.track, v);
     else if (k == "DISCNUMBER")
         set_if_empty(f.disc, v);
+    else if (k == "TRACKTOTAL" || k == "TOTALTRACKS")
+        set_if_empty(f.tracks, v);
+    else if (k == "DISCTOTAL" || k == "TOTALDISCS")
+        set_if_empty(f.discs, v);
     else if (k == "COMPILATION")
         set_if_empty(f.compilation, v);
     else if (k == "DATE" || k == "YEAR")
@@ -516,8 +520,26 @@ std::string isrc_of(const std::string& v)
     return s;
 }
 
+void number_of(const std::string& v, const std::string& of, std::string& n, std::string& total)
+{
+    size_t slash = v.find('/');
+    n = trim(v.substr(0, slash));
+    total = slash == std::string::npos ? of : trim(v.substr(slash + 1));
+}
+
+void raw_of(const Fields& f, RawTags& w)
+{
+    w = {f.title, "", f.album, f.album_artist, f.genre, f.date, "", "", "", ""};
+    for (const std::string& a : f.artists.empty() ? f.artist : f.artists)
+        w.artist += (w.artist.empty() ? "" : "; ") + a;
+    number_of(f.track, f.tracks, w.track, w.tracks);
+    number_of(f.disc, f.discs, w.disc, w.discs);
+}
+
 void finish(Fields& f, Tags& t)
 {
+    if (t.raw)
+        raw_of(f, *t.raw);
     t.title = f.title;
     t.album = f.album;
     t.album_artist = f.album_artist;
@@ -827,7 +849,7 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
         uint16_t flags = ver == 2 ? 0 : be16(fh + 8);
         std::string id((const char*)fh, ver == 2 ? 3 : 4);
         if (len == 0)
-            return;
+            continue;
         size_t extra = id3_extra(ver, flags);
         bool chap = !r.lyrics && id == "CHAP";
         bool isrc = (id == "TSRC" || id == "TRC") && len <= kTextCap;
@@ -895,9 +917,11 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
         uint32_t len = ver == 2 ? be24(fh + 3) : ver == 4 ? syncsafe(fh + 4) : be32(fh + 4);
         uint16_t flags = ver == 2 ? 0 : be16(fh + 8);
         uint64_t data = pos + hdr;
-        if (len == 0 || data + len > end)
+        if (data + len > end)
             break;
         pos = data + len;
+        if (len == 0)
+            continue;
         bool compressed = ver == 3 ? (flags & 0xC0) != 0 : ver == 4 ? (flags & 0x0C) != 0 : false;
         if (compressed)
             continue;
@@ -1005,7 +1029,8 @@ bool names_track(const Fields& f)
 void fill_names(Fields& f, Fields& id3)
 {
     for (auto m : {&Fields::title, &Fields::album, &Fields::album_artist, &Fields::genre, &Fields::track, &Fields::disc,
-                   &Fields::date, &Fields::compilation, &Fields::cuesheet, &Fields::isrc})
+                   &Fields::date, &Fields::compilation, &Fields::cuesheet, &Fields::isrc, &Fields::tracks,
+                   &Fields::discs})
         set_if_empty(f.*m, id3.*m);
     for (int i = 0; i < 4; i++)
         set_if_empty(f.gain[i], id3.gain[i]);
@@ -1563,9 +1588,11 @@ struct Mp4 {
                 return;
             }
             if ((strcmp(type, "trkn") == 0 || strcmp(type, "disk") == 0) && n >= 4) {
-                uint8_t d[4];
-                if (r.get(v, d, 4)) {
+                uint8_t d[6] = {};
+                if (r.get(v, d, n < 6 ? 4 : 6)) {
                     std::string s = std::to_string(be16(d + 2));
+                    if (be16(d + 4))
+                        s += "/" + std::to_string(be16(d + 4));
                     set_if_empty(strcmp(type, "trkn") == 0 ? f.track : f.disc, s);
                 }
                 return;
@@ -2459,6 +2486,14 @@ bool dff(const Reader& r, Tags& t)
 
 Format format_of(const char* name) { return format_ext(name, true); }
 
+int tag_genre(const std::string& name)
+{
+    for (int i = 0; i < kGenreCount; i++)
+        if (strcasecmp(kGenres[i], name.c_str()) == 0)
+            return i;
+    return -1;
+}
+
 ArtKind art_kind_of(const uint8_t* h, size_t n)
 {
     if (n >= 3 && h[0] == 0xFF && h[1] == 0xD8 && h[2] == 0xFF)
@@ -2595,6 +2630,32 @@ std::vector<std::string> read_lyrics(int fd, uint64_t size, Format fmt, std::str
     if (err)
         *err = r.err;
     return std::move(t.lyrics);
+}
+
+std::vector<std::string> read_lyrics(fa::Source& src, uint64_t size, Format fmt, std::string* isrc)
+{
+    Reader r{-1, size, true};
+    r.src = &src;
+    Tags t;
+    parse(r, fmt, t);
+    if (isrc)
+        *isrc = std::move(t.isrc);
+    return std::move(t.lyrics);
+}
+
+bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end)
+{
+    Reader r{fd, size};
+    std::vector<uint8_t> buf;
+    uint64_t scan = std::min<uint64_t>(kSyncScan, end > start ? end - start : 0);
+    if (scan < 4 || !r.block(start, (size_t)scan, buf))
+        return false;
+    MpegFrame h;
+    for (size_t i = 0; i + 4 <= buf.size(); i++)
+        if (mpeg_pair(buf.data() + i, buf.size() - i, h) &&
+            (i + h.len + 4 <= buf.size() || start + buf.size() >= end))
+            return true;
+    return false;
 }
 
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err, const std::atomic<bool>* stop,

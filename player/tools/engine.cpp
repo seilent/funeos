@@ -80,6 +80,8 @@
 #include "../lib/shelf.h"
 #include "../lib/sizeword.h"
 #include "../lib/tags.h"
+#include "../lib/tagsave.h"
+#include "../lib/tagwrite.h"
 #include "../lib/treefs.h"
 #include "../lib/treepass.h"
 #include "../lib/uni.h"

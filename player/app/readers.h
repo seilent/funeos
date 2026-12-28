@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,7 @@ struct Readers : SysReaders {
     CardUser* svc = nullptr;
     CardUser* web = nullptr;
     CardUser* loud = nullptr;
+    std::function<void()> tags;
     std::string prefix, pause_file;
     bool safe = false, holding = false, stopped = false;
     std::atomic<bool> raw_ok_{true};

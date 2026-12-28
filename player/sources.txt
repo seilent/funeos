@@ -83,6 +83,9 @@ lib lib/shelf.cpp reader
 lib lib/section.cpp
 lib lib/svcplay.cpp
 lib lib/tags.cpp
+lib lib/tagjob.cpp
+lib lib/tagsave.cpp
+lib lib/tagwrite.cpp
 lib lib/tz.cpp
 lib lib/uni.cpp
 lib lib/util.cpp

@@ -33,6 +33,7 @@
 #include "../lib/cardlog.h"
 #include "../lib/lyricfind.h"
 #include "../lib/svcplay.h"
+#include "../lib/tagjob.h"
 #include "../link/library.h"
 #include "../link/server.h"
 #include "../sys/jackwatch.h"
@@ -1032,6 +1033,16 @@ public:
     void web_play_resume(const char* why);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
+    std::vector<std::string> open_songs(bool area, int64_t ahead_ms) const;
+    void set_streamed(std::function<std::vector<std::string>(bool)> f) { streamed_ = std::move(f); }
+    bool tag_writing(uint32_t track) const;
+    DelWhy tag_song(uint32_t track, bool& area, std::string& rel) const;
+    bool tag_look(TagLook& look, bool area, std::vector<std::string> rels);
+    DelWhy tag_start(std::vector<TagAsk> songs, bool area, LogBy by);
+    void tag_stop() { tags_.stop(); }
+    void tag_held() { tags_.again(true); }
+    bool tags_on() const { return tags_on_; }
+    TagView tag_view() const { return tags_.view(); }
     std::vector<uint32_t> web_queue() const;
     void mtp_moves_wait(uint32_t n, uint32_t area) { web_gap_.wait(root_, n, area); }
     void mtp_lists_written(const std::vector<M3uMove>& moves);
@@ -2298,6 +2309,7 @@ public:
     }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_moves_applied(std::function<void(const std::string&, uint64_t)> f) { moves_applied_ = std::move(f); }
+    void set_retagged(std::function<void(const std::vector<std::string>&, LogBy, bool, bool)> f) { retagged_ = std::move(f); }
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
@@ -3159,6 +3171,8 @@ private:
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);
     void delete_tick(int64_t now);
+    bool tag_low() const;
+    void tag_tick();
     bool dialog_leads() const;
     void dialog_accept(int64_t now);
     void dialog_act(const std::string& item, int64_t now);
@@ -9073,6 +9087,12 @@ private:
     std::vector<std::string> deleted_;
     std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_, delete_waits_;
     std::function<void(const std::vector<std::string>&)> rescan_paths_;
+    std::function<void(const std::vector<std::string>&, LogBy, bool, bool)> retagged_;
+    std::function<std::vector<std::string>(bool)> streamed_;
+    int64_t tags_ahead_ms_ = 0;
+    TagJob tags_;
+    LogBy tags_by_ = LogBy::Unit;
+    bool tags_area_ = false, tags_on_ = false;
     std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;
     bool debug_unsaved_ = false;

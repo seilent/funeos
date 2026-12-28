@@ -23578,6 +23578,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_rescan([&library] { return library.rescan(false, true); });
     app.set_moves_applied([&library](const std::string& dir, uint64_t stamp) { library.moves_applied(dir, stamp); });
     app.set_rescan_paths([&library](const std::vector<std::string>& paths) { library.rescan_paths(paths); });
+    rd.tags = [&app] { app.tag_held(); };
+    app.set_retagged([&library](const std::vector<std::string>& paths, LogBy by, bool cut, bool area) {
+        if (!paths.empty())
+            library.rescan_paths(paths, std::vector<LogBy>(paths.size(), by));
+        if (cut)
+            library.finish_tags(area);
+    });
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_GL
     app.set_up_probe(up_probe);

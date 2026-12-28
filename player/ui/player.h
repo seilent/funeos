@@ -542,6 +542,7 @@ public:
     int volume_step_pct() const { return step_pct_; }
     uint32_t track() const;
     uint32_t next_track() const;
+    std::vector<uint32_t> next_tracks(uint32_t n) const;
     uint32_t prev_track() const;
     bool prev_restarts() const;
     uint32_t prev_target() const;

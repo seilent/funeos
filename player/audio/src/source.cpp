@@ -99,7 +99,7 @@ bool stream_gone(const std::string& path)
     Streams& st = streams();
     std::lock_guard<std::mutex> g(st.mu);
     for (const std::string& p : st.gone)
-        if (has_prefix(path, p))
+        if (path == p || (p.back() == ':' && has_prefix(path, p)))
             return true;
     return false;
 }

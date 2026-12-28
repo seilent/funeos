@@ -720,6 +720,7 @@ private:
     void write_splits(Persist* persist);
     void move_rule(const Snapshot& next, std::vector<uint32_t>& new_of);
     void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
+    void artist_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     void id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     void tag_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
@@ -2287,6 +2288,45 @@ void Scan::album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of
     }
 }
 
+void Scan::artist_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
+{
+    if (!old_ || new_of.size() != old_->tracks())
+        return;
+    auto key = [](const Snapshot& s, uint32_t a) { return hash64(s.str(s.artist(a).name)); };
+    std::vector<uint64_t> keys(next.artists());
+    for (uint32_t a = 0; a < next.artists(); a++)
+        keys[a] = key(next, a);
+    std::sort(keys.begin(), keys.end());
+    std::vector<uint64_t> gone(old_->artists());
+    size_t left = 0;
+    for (uint32_t a = 0; a < old_->artists(); a++) {
+        uint64_t k = key(*old_, a);
+        if (!std::binary_search(keys.begin(), keys.end(), k)) {
+            gone[a] = k;
+            left++;
+        }
+    }
+    for (uint32_t j = 0; left && j < new_of.size(); j++) {
+        if (new_of[j] == kNone || !(new_of[j] & kReparsed))
+            continue;
+        uint32_t i = new_of[j] & ~kReparsed, from = old_->track(j).artist_first, to = next.track(i).artist_first;
+        uint32_t n = old_->track_artists_end(j) - from;
+        if (n != next.track_artists_end(i) - to)
+            continue;
+        for (uint32_t k = 0; k < n; k++) {
+            uint64_t &g = gone[old_->track_artist(from + k)], now = g ? key(next, next.track_artist(to + k)) : 0;
+            bool had = !g;
+            for (uint32_t m = 0; m < n && !had; m++)
+                had = key(*old_, old_->track_artist(from + m)) == now;
+            if (had)
+                continue;
+            st_.moves.push_back({g, now, false, false, true});
+            g = 0;
+            left--;
+        }
+    }
+}
+
 void Scan::id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
 {
     if (!old_ || new_of.size() != old_->tracks())
@@ -2691,6 +2731,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     staged(stages_.remap, [&] {
         move_rule(*snap, new_of);
         album_moves(*snap, new_of);
+        artist_moves(*snap, new_of);
         id_moves(*snap, new_of);
         tag_moves(*snap, new_of);
     });

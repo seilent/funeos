@@ -66,7 +66,7 @@ std::string lib_room(const std::string& dir, uint64_t need, bool* full = nullptr
 
 struct AlbumMove {
     uint64_t first = 0, second = 0;
-    bool books = false, own = false;
+    bool books = false, own = false, artist = false;
 };
 
 using AlbumMoves = std::vector<AlbumMove>;
@@ -89,6 +89,8 @@ struct TagMove {
 };
 
 using TagMoves = std::vector<TagMove>;
+
+constexpr uint64_t kTagsArea = UINT64_MAX;
 
 struct SideFile {
     std::string path;

@@ -51,6 +51,8 @@ void Readers::hold(HoldKind k)
     if (eq)
         eq->hold(true);
     persist->hold(prefix, k);
+    if (tags)
+        tags();
     if (chglog)
         chglog->hold(k == HoldKind::Gone);
     if (engine)
@@ -236,6 +238,8 @@ void Readers::card_writable(bool on)
         svc->card_writable(on);
     if (web)
         web->card_writable(on);
+    if (library)
+        library->card_writable(on);
 }
 
 void Readers::rescan()

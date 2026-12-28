@@ -18,6 +18,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "../audio/src/source.h"
 #include "../core/clock.h"
 #include "../core/crash.h"
 #include "../core/fiber.h"
@@ -5785,6 +5786,11 @@ bool App::play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int6
     drop_deleting(req.tracks, &req.start);
     if (!player_ || req.tracks.empty())
         return false;
+    if (req.start < req.tracks.size() && tag_writing(req.tracks[req.start])) {
+        row_veto();
+        toast_.show(now, "saving tags", "");
+        return false;
+    }
     if (play_stays_ || np_pend_ || play_asked_ || np_commit_) {
         row_veto();
         local_play(std::move(req), std::move(then), now);
@@ -21891,7 +21897,123 @@ std::vector<std::string> App::web_busy() const
         out.push_back(std::move(rel));
     for (std::string& m : pled_.moving())
         out.push_back(std::move(m));
+    if (std::string w = tags_on_ ? tags_.view().writing : std::string(); !w.empty())
+        out.push_back(tags_area_ ? kAreaPrefix + w : w);
     return out;
+}
+
+constexpr int kTagBattery = 15;
+constexpr uint32_t kTagAhead = 64;
+constexpr int64_t kTagAheadMs = 30000, kTagBytesMs = 1500;
+
+std::vector<std::string> App::open_songs(bool area, int64_t ahead_ms) const
+{
+    std::vector<std::string> out;
+    std::string rel;
+    auto add = [&](const std::string& path) {
+        if (!path.empty() && media_rel(root_, board::kUserArea, path, rel) && area_rel(rel) == area)
+            out.push_back(area ? rel.substr(kAreaPrefixLen) : rel);
+    };
+    for (std::string& s : streamed_ ? streamed_(area) : std::vector<std::string>())
+        out.push_back(area_rel(s) ? s.substr(kAreaPrefixLen) : std::move(s));
+    if (!player_)
+        return out;
+    add(player_->path());
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    PathRec rec;
+    int64_t left = std::max<int64_t>(0, player_->duration_ms() - player_->position_ms());
+    auto track = [&](uint32_t t) {
+        if (!lib || t >= lib->tracks() || !lib->path(t, rec))
+            return false;
+        add(media_path(root_, board::kUserArea, rec.path));
+        return true;
+    };
+    track(player_->prev_track());
+    std::vector<uint32_t> next = player_->next_tracks(kTagAhead);
+    for (size_t i = 0; i < next.size() && (i < 2 || left < ahead_ms); i++)
+        if (track(next[i]) && i)
+            left += lib->track(next[i]).dur_ms;
+    return out;
+}
+
+bool App::tag_writing(uint32_t track) const
+{
+    if (!tags_on_)
+        return false;
+    std::string w = tags_.view().writing, rel;
+    bool area = false;
+    return !w.empty() && tag_song(track, area, rel) == DelWhy::Ok && area == tags_area_ && rel == w;
+}
+
+bool App::tag_low() const
+{
+    return battery_.level >= 0 && battery_.level < kTagBattery && !(sys_ && sys_->charging());
+}
+
+DelWhy App::tag_song(uint32_t track, bool& area, std::string& rel) const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    PathRec rec;
+    if (!lib || track >= lib->tracks())
+        return DelWhy::Missing;
+    if (lib->track(track).kind || track_sub(lib->track(track)) != 0)
+        return DelWhy::Cue;
+    if (!lib->path(track, rec) || !card_rel(rec.path))
+        return DelWhy::Path;
+    area = area_rel(rec.path);
+    rel = area ? rec.path.substr(kAreaPrefixLen) : rec.path;
+    return DelWhy::Ok;
+}
+
+bool App::tag_look(TagLook& look, bool area, std::vector<std::string> rels)
+{
+    return persist_ && look.start(*persist_, area ? std::string(board::kUserArea) : root_, area, std::move(rels), nullptr);
+}
+
+DelWhy App::tag_start(std::vector<TagAsk> songs, bool area, LogBy by)
+{
+    std::string id = sys_ ? sys_->card_id() : "";
+    if (tags_on_)
+        return DelWhy::Running;
+    if (songs.empty())
+        return DelWhy::Changed;
+    if (DelWhy w = delete_check(id, lib_gen_, area); w != DelWhy::Ok)
+        return w;
+    TagPlan plan;
+    plan.root = area ? std::string(board::kUserArea) : root_;
+    plan.area = area;
+    plan.songs = std::move(songs);
+    for (TagAsk& a : plan.songs)
+        a.keep = (uint64_t)proto::fileReserveBytes;
+    std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
+    if (!area && cid)
+        plan.card = [id, cid] { return cid() == id; };
+    plan.shut = fa::gone_stream;
+    uint64_t most = 0;
+    for (const TagAsk& a : plan.songs)
+        most = std::max(most, a.size);
+    tags_ahead_ms_ = kTagAheadMs + (int64_t)(most / kTagBytesMs);
+    if (!tags_.start(*persist_, std::move(plan), open_songs(area, tags_ahead_ms_), tag_low()))
+        return DelWhy::Running;
+    tags_by_ = by;
+    tags_area_ = area;
+    tags_on_ = true;
+    return DelWhy::Ok;
+}
+
+void App::tag_tick()
+{
+    if (!tags_on_)
+        return;
+    tags_.facts(open_songs(tags_area_, tags_ahead_ms_), tag_low());
+    tags_.again();
+    TagView v = tags_.view();
+    if (v.on)
+        return;
+    tags_on_ = false;
+    std::vector<std::string> paths = tags_.take_paths();
+    if (retagged_ && (!paths.empty() || v.cut))
+        retagged_(paths, tags_by_, v.cut, tags_area_);
 }
 
 std::vector<uint32_t> App::web_queue() const
@@ -41591,6 +41713,7 @@ void App::tick_at(int64_t now, bool frame_only)
         if (link_)
             link_->eq_exported(m, now);
     delete_tick(now);
+    tag_tick();
     debug_tick(now);
     rename_tick(now);
     if (rescan_at_ >= 0 && now >= rescan_at_) {
@@ -42582,7 +42705,7 @@ int64_t App::wake_step() const
     take(rescan_at_);
     take(lyr_save_at_);
     bool drain = card_ok() && !(persist_ && persist_->holding());
-    if (!del_batches_.empty() || pled_.wake(drain) || hearts_.wake(drain))
+    if (!del_batches_.empty() || tags_on_ || pled_.wake(drain) || hearts_.wake(drain))
         take(now_ + 50);
     if (eqs_.listing() || eqs_.renaming() || pled_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);

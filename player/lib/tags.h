@@ -34,6 +34,10 @@ struct Chapter {
     std::string title;
 };
 
+struct RawTags {
+    std::string title, artist, album, album_artist, genre, date, track, tracks, disc, discs;
+};
+
 struct Tags {
     std::string title, album, album_artist, genre;
     std::vector<std::string> artists, mbids;
@@ -53,6 +57,7 @@ struct Tags {
     std::vector<Chapter> chapters;
     bool stik2 = false;
     std::string unplayable;
+    RawTags* raw = nullptr;
 };
 
 inline Format format_ext(const char* name, bool books)
@@ -91,10 +96,13 @@ ArtKind art_kind_of(const uint8_t* head, size_t n);
 bool read_tags(int fd, uint64_t size, Format f, Tags& out, int* err = nullptr, const std::atomic<bool>* stop = nullptr,
                bool* stopped = nullptr);
 bool read_tags(fa::Source& src, uint64_t size, Format f, Tags& out, const std::atomic<bool>* stop = nullptr);
+int tag_genre(const std::string& name);
 constexpr uint32_t kMp3WalkCap = 64u << 20;
 void set_mp3_walk_cap(uint32_t bytes);
 constexpr size_t kTagLyricCap = 64u << 10;
 std::vector<std::string> read_lyrics(int fd, uint64_t size, Format f, std::string* isrc = nullptr, int* err = nullptr);
+std::vector<std::string> read_lyrics(fa::Source& src, uint64_t size, Format f, std::string* isrc = nullptr);
+bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end);
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err = nullptr,
                  const std::atomic<bool>* stop = nullptr, bool* stopped = nullptr);
 int16_t parse_gain(const std::string& s);

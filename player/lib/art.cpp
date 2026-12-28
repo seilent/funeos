@@ -6869,6 +6869,8 @@ void ArtService::tag_one(size_t i, LrcDone& d)
 
 bool ArtService::tag_live()
 {
+    if (tag_card_ == kTagsArea)
+        return *board::kUserArea && !fetch_stopped();
     return tag_card_ && log_ && log_->card() == tag_card_ && !card_dir_.empty() && tabs_.on && !fetch_stopped() &&
            !tabs_.read_only();
 }
@@ -6960,7 +6962,8 @@ void ArtService::tag_idle(const Snapshot* s, uint32_t t)
 bool ArtService::tag_late(const LrcJob& j, uint64_t key)
 {
     return tag_gen_ && j.snap && j.snap->gen() < tag_gen_ &&
-           std::binary_search(tag_keys_.begin(), tag_keys_.end(), key) && log_ && log_->card() == tag_card_;
+           std::binary_search(tag_keys_.begin(), tag_keys_.end(), key) &&
+           (tag_card_ == kTagsArea || (log_ && log_->card() == tag_card_));
 }
 
 void ArtService::tag_art()

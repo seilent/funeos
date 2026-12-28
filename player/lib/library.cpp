@@ -25,6 +25,7 @@
 #include "fileframe.h"
 #include "section.h"
 #include "tags.h"
+#include "tagsave.h"
 #include "util.h"
 
 namespace fd {
@@ -138,7 +139,7 @@ void Library::set_area(const ScanOptions& a)
     join_root_ = dir_of(a.data_dir) + "/join";
     if (area_on_ && !mkdirs(a.data_dir, dir_mode(board::kDataMode)))
         fprintf(stderr, "funeos: library %s not made: %s\n", a.data_dir.c_str(), strerror(errno));
-    area_want_ = area_full_ = area_on_;
+    area_want_ = area_full_ = tags_area_ = area_on_;
 }
 
 void Library::stop()
@@ -1369,6 +1370,65 @@ void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen
     join_of(*card);
     view_whole_ = true;
     publish(j, gen, false, true);
+    if (!area_tags_.empty())
+        tell_tags(gen, j, std::exchange(area_tags_, {}));
+}
+
+void Library::tell_tags(uint32_t gen, const std::shared_ptr<const Snapshot>& s, TagMoves tags, bool area)
+{
+    if (!tag_moved)
+        return;
+    uint64_t card;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        card = gen == card_gen_ ? mseq_.card.id : 0;
+    }
+    if (card || area)
+        tag_moved(card ? card : kTagsArea, s, std::move(tags));
+}
+
+bool Library::tags_ready() const { return !held_ && (tags_area_ || (tags_want_ && !mount_want_ && scan_ok_)); }
+
+void Library::card_writable(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        tags_want_ = on;
+    }
+    cv_.notify_all();
+}
+
+void Library::finish_tags(bool area)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        (area ? tags_area_ : tags_want_) = true;
+    }
+    cv_.notify_all();
+}
+
+void Library::tags_job(bool area, uint32_t gen)
+{
+    const std::string root = area ? area_o_.root : o_.root;
+    auto stop = [this, area, gen] {
+        std::lock_guard<std::mutex> l(mu_);
+        return quit_ || held_ || (!area && gen != card_gen_);
+    };
+    std::vector<std::string> songs;
+    tag_finish(root, stop, &songs);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        touching_ = false;
+        if (held_) {
+            (area ? tags_area_ : tags_want_) = true;
+            ack_ = gen_.load();
+        }
+    }
+    cv_.notify_all();
+    for (std::string& s : songs)
+        s = root + "/" + s;
+    if (!songs.empty())
+        rescan_paths(songs, std::vector<LogBy>(songs.size(), LogBy::Unit));
 }
 
 void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so)
@@ -1386,11 +1446,15 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     bool done = next && st.status == ScanStatus::Done;
     std::shared_ptr<const Snapshot> was = view_of(card);
     bool fresh = next && next != area_;
-    if (fresh)
+    if (fresh) {
         area_ = next;
+        area_tags_.insert(area_tags_.end(), std::make_move_iterator(st.tags.begin()), std::make_move_iterator(st.tags.end()));
+    }
     std::unordered_set<uint64_t> held;
     for (uint32_t a = 0; !st.moves.empty() && card && a < card->albums(); a++)
         held.insert(album_key(*card, a));
+    for (uint32_t a = 0; !st.moves.empty() && card && a < card->artists(); a++)
+        held.insert(hash64(card->str(card->artist(a).name)));
     std::shared_ptr<const Snapshot> view = view_of(card);
     if (done)
         publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen, view, true);
@@ -1438,6 +1502,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         signal_fd(efd_);
     if (view != was || told || (fresh && view == area_))
         publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
+    if (!area_tags_.empty() && !join_due_)
+        tell_tags(gen, area_, std::exchange(area_tags_, {}), true);
 }
 
 void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
@@ -1518,14 +1584,14 @@ void Library::run()
             log_event("funeos: library no internal index in %s, %s\n", area_o_.data_dir.c_str(), err.c_str());
     }
     for (;;) {
-        enum class Job { Card, Formatted, Artists, Mount, Scan, Area, Join, Shelf } job;
+        enum class Job { Card, Formatted, Artists, Mount, Tags, Scan, Area, Join, Shelf } job;
         ScanOptions so;
         LogHint sources;
         CardReq req;
         std::string names;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
-        bool lent = false, sourceless = false, remode = false, retry = false, shelf_area = false;
+        bool lent = false, sourceless = false, remode = false, retry = false, shelf_area = false, tags_area = false;
         std::string mark0;
         for (int i = 0; i < 2; i++)
             shelf_[i].due = shelf_next(i) != nullptr;
@@ -1533,7 +1599,7 @@ void Library::run()
             std::unique_lock<std::mutex> l(mu_);
             auto wanted = [this] {
                 return quit_ || card_want_ || !formatted_.empty() || artists_want_ || (mount_want_ && !held_) ||
-                       (want_ && !held_ && scan_ok_) || area_want_ || join_due_.load();
+                       (want_ && !held_ && scan_ok_) || area_want_ || join_due_.load() || tags_ready();
             };
             auto shelf = [this] {
                 return !held_ && o_.books &&
@@ -1573,6 +1639,11 @@ void Library::run()
                 names = names_;
                 mount_want_ = false;
                 want = mseq_.want;
+                touching_ = true;
+            } else if (tags_ready()) {
+                job = Job::Tags;
+                tags_area = tags_area_;
+                (tags_area ? tags_area_ : tags_want_) = false;
                 touching_ = true;
             } else if (book) {
                 job = Job::Shelf;
@@ -1668,6 +1739,10 @@ void Library::run()
             cv_.notify_all();
             continue;
         }
+        if (job == Job::Tags) {
+            tags_job(tags_area, gen);
+            continue;
+        }
         boot_done();
         if (job == Job::Shelf) {
             shelf_read(shelf_area, gen);
@@ -1716,17 +1791,18 @@ void Library::run()
         st.bad.clear();
         TagMoves tags;
         tags.swap(st.tags);
-        if (next && next != cur && tag_moved) {
-            uint64_t card;
-            {
-                std::lock_guard<std::mutex> l(mu_);
-                card = gen == card_gen_ ? mseq_.card.id : 0;
-            }
-            if (card)
-                tag_moved(card, next, std::move(tags));
-        }
+        if (next && next != cur)
+            tell_tags(gen, next, std::move(tags));
         AlbumMoves moves;
         moves.swap(st.moves);
+        if (area_ && std::any_of(moves.begin(), moves.end(), [](const AlbumMove& m) { return m.artist; })) {
+            std::unordered_set<uint64_t> here;
+            for (uint32_t a = 0; a < area_->artists(); a++)
+                here.insert(hash64(area_->str(area_->artist(a).name)));
+            moves.erase(std::remove_if(moves.begin(), moves.end(),
+                                       [&here](const AlbumMove& m) { return m.artist && here.count(m.first); }),
+                        moves.end());
+        }
         IdMoves ids;
         ids.swap(st.ids);
         LogDiff diff;

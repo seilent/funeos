@@ -45,6 +45,7 @@ constexpr long kCutWaitMs = 50;
 constexpr long kGestMaxMs = fd::kDevWaitMaxMs - 1000;
 constexpr long kGapMaxMs = 100;
 constexpr long kAgainMaxMs = 500;
+constexpr long kHeldMaxMs = 5000;
 constexpr size_t kDragLegs = 6;
 constexpr long kPollMs = 20;
 
@@ -78,8 +79,10 @@ int usage()
                     "       funeos-devctl drag FROM HOLD TO MS HOLD [TO MS HOLD]... (up to 6 TO)\n"
                     "         one touch: down at FROM for HOLD ms, then to each TO in MS ms and HOLD ms there, then up\n"
                     "       funeos-devctl fling FROM TO MS\n"
-                    "       funeos-devctl key NAME [MS] [--key volup|voldown AT] | knob cw|ccw [N]\n"
+                    "       funeos-devctl key NAME [MS] [--key volup|voldown AT] | knob cw|ccw [N] [--held KEY MS]\n"
                     "         --key: a 60 ms volume key press AT ms into play, prev or next, over before that is up\n"
+                    "         --held: play, prev or next goes down MS (0 to 5000) before the clicks, up 60 ms after\n"
+                    "         its own hold needs --hold, its key records end in 2\n"
                     "       funeos-devctl double play [GAP] [--again MS] (GAP 0 to 100 ms)\n"
                     "         --again: a second double, its first press MS (0 to 500) after the first one is up\n"
                     "         under a style play has no double press: each double is two plays\n"
@@ -377,7 +380,7 @@ struct Opts {
     Words pos;
     std::string sig, then, flags, key;
     long then_ms = 0, key_at = 0, again = -1;
-    bool moving = false, back = false;
+    bool moving = false, back = false, held = false;
 };
 
 bool parse(int argc, char** argv, Opts& o)
@@ -395,6 +398,11 @@ bool parse(int argc, char** argv, Opts& o)
         } else if (a == "--key" && i + 2 < argc && o.key.empty() && word(argv[i + 1]) &&
                    num(argv[i + 2], 1, fd::kDevWaitMaxMs, o.key_at)) {
             o.key = argv[i + 1];
+            i += 2;
+        } else if (a == "--held" && i + 2 < argc && o.key.empty() && word(argv[i + 1]) &&
+                   num(argv[i + 2], 0, kHeldMaxMs, o.key_at)) {
+            o.key = argv[i + 1];
+            o.held = true;
             i += 2;
         } else if (a == "--then" && i + 2 < argc && kind_word(argv[i + 1]) &&
                    num(argv[i + 2], 1, fd::kDevWaitMaxMs, o.then_ms)) {
@@ -600,12 +608,12 @@ bool scroll_of(const Words& w, const std::string& scope, long& delta, bool& mine
     return true;
 }
 
-bool key_rec(const Words& w)
+bool key_rec(const Words& w, const char* mine = "1")
 {
     if (w[1] != "key" || w.size() < 7)
         return false;
     size_t m = digits(w[4]) ? 6 : 7;
-    return w.size() > m && w[m] == "1";
+    return w.size() > m && w[m] == mine;
 }
 
 bool key_is(const Words& w, const char* name)
@@ -1005,6 +1013,27 @@ void press_frames(const Gest& g, const Spot& a, std::vector<input_event>& dn, st
     add(up, EV_SYN, SYN_REPORT, 0);
 }
 
+int second_key(Gest& h, int code, bool& down, bool on)
+{
+    std::vector<input_event> kv;
+    add(kv, EV_KEY, code, on ? 1 : 0);
+    add(kv, EV_SYN, SYN_REPORT, 0);
+    if (on) {
+        g_key_ups[0] = kv[0];
+        g_key_ups[0].value = 0;
+        g_key_ups[1] = kv[1];
+        g_key_out = h.out;
+        g_key_live = 1;
+        down = true;
+    }
+    int r = h.frame(kv);
+    if (!on && !r) {
+        g_key_live = 0;
+        down = false;
+    }
+    return r;
+}
+
 struct Leg {
     Spot to;
     long ms = 0, hold = 0;
@@ -1061,23 +1090,7 @@ int touch(const char* kind, const El& e, const Opts& o, const Spot& a, const Spo
                     break;
                 if (int r = g.idle(due))
                     return r;
-                std::vector<input_event> kv;
-                add(kv, EV_KEY, h.code, turn ? 0 : 1);
-                add(kv, EV_SYN, SYN_REPORT, 0);
-                if (!turn) {
-                    g_key_ups[0] = kv[0];
-                    g_key_ups[0].value = 0;
-                    g_key_ups[1] = kv[1];
-                    g_key_out = h.out;
-                    g_key_live = 1;
-                    h.down = true;
-                }
-                int r = h.frame(kv);
-                if (turn && !r) {
-                    g_key_live = 0;
-                    h.down = false;
-                }
-                if (r)
+                if (int r = second_key(h, h.code, h.down, !turn))
                     return r;
             }
             return g.idle(at);
@@ -1148,6 +1161,8 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
     bool twice = gap >= 0;
     bool two = twice && again >= 0;
     long one = 2 * ms + gap, total = n ? (n - 1) * 2 * rp + 3 * d : two ? 2 * one + again : twice ? one : ms;
+    long lead = o.held ? o.key_at : 0;
+    total += o.held ? lead + kKeyMs : 0;
     std::string line = std::string("lease ") + kind + " " + name + " - " + std::to_string(total) + o.flags;
     if (n)
         line += " --count " + std::to_string(n);
@@ -1188,13 +1203,7 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
             send(g.lease, "end", 3, MSG_NOSIGNAL);
         return k;
     }
-    std::vector<input_event> dn, up, kdn, kup;
-    if (keyed) {
-        add(kdn, EV_KEY, g.kcode, 1);
-        add(kdn, EV_SYN, SYN_REPORT, 0);
-        add(kup, EV_KEY, g.kcode, 0);
-        add(kup, EV_SYN, SYN_REPORT, 0);
-    }
+    std::vector<input_event> dn, up;
     add(dn, EV_KEY, g.code, 1);
     add(dn, EV_SYN, SYN_REPORT, 0);
     add(up, EV_KEY, g.code, 0);
@@ -1207,26 +1216,20 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
     int64_t t0 = mono_ns();
     g_live = 1;
     Gest& v = apart ? h : g;
+    if (o.held)
+        k = g.check();
+    if (!k && o.held)
+        k = second_key(v, g.kcode, h.down, true);
     for (long i = 0; !k && i < (n ? n * 4 : two ? 8 : twice ? 4 : 2); i++) {
         bool on = i % 2 == 0;
-        for (int j = 0; !k && keyed && !on && j < 2; j++) {
+        for (int j = 0; !k && keyed && !o.held && !on && j < 2; j++) {
             k = g.idle(t0 + (o.key_at + j * kKeyMs) * kNsMs);
-            if (k)
-                break;
-            if (!j) {
-                g_key_ups[0] = kup[0];
-                g_key_ups[1] = kup[1];
-                g_key_out = v.out;
-                g_key_live = 1;
-            }
-            h.down = !j;
-            k = v.frame(j ? kup : kdn);
-            if (j && !k)
-                g_key_live = 0;
+            if (!k)
+                k = second_key(v, g.kcode, h.down, !j);
         }
         if (k)
             break;
-        k = g.idle(t0 + (n ? (i / 4) * 2 * rp + (i % 4) * d
+        k = g.idle(t0 + (n ? lead + (i / 4) * 2 * rp + (i % 4) * d
                            : (i / 4) * (one + again) + (i % 4 / 2) * (ms + gap) + (i % 2) * ms) *
                             kNsMs);
         if (!k && on)
@@ -1236,6 +1239,10 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
         g.down = on;
         k = g.frame(on ? dn : up);
     }
+    if (!k && o.held)
+        k = g.idle(t0 + total * kNsMs);
+    if (!k && o.held)
+        k = second_key(v, g.kcode, h.down, false);
     g.done = h.done = !k;
     if (k == 3)
         g.foreign();
@@ -1248,11 +1255,14 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
     if (k)
         return k;
     long got = 0, want = n ? n : two || keyed ? 2 : 1;
+    bool other = !o.held;
     int s = scan(mark, mono_ns() + kKeyEndMs * kNsMs, [&](const Words& w, const std::string&) {
         Hit h;
         if (w[1] == "cut" || (hit_of(w, h) && h.a == 2))
             return 1;
-        return key_rec(w) && ++got >= want ? 1 : 0;
+        got += key_rec(w);
+        other = other || key_rec(w, "2");
+        return got >= want && other ? 1 : 0;
     });
     if (s == 1 || s == 2)
         return s;
@@ -1614,8 +1624,8 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
 {
     const Words& p = o.pos;
     long ms = 0, n = 0;
-    if ((o.back && verb != "swipe") || (!o.key.empty() && verb != "swipe" && verb != "key") ||
-        (o.again >= 0 && verb != "double"))
+    if ((o.back && verb != "swipe") || (o.again >= 0 && verb != "double") ||
+        (!o.key.empty() && (o.held ? verb != "knob" : verb != "swipe" && verb != "key")))
         return usage();
     if (verb == "key") {
         ms = kKeyMs;
@@ -1654,7 +1664,7 @@ int run(const std::string& verb, const Opts& o, std::string& mark)
             fprintf(stderr, "funeos-devctl: no knob on this board\n");
             return 1;
         }
-        if (int k = over((n - 1) * 2 * rp + 3 * std::max(1L, rp / 6)))
+        if (int k = over((o.held ? o.key_at + kKeyMs : 0) + (n - 1) * 2 * rp + 3 * std::max(1L, rp / 6)))
             return k;
         if (int k = press("knob", "ring." + p[0], 0, n, o, mark))
             return k;

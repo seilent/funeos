@@ -2453,6 +2453,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     dev0_ = rs.st_dev;
     if (!mkdirs(o_.data_dir, dir_mode(board::kDataMode))) {
+        st_.no_room = errno == ENOSPC;
         st_.error = o_.data_dir + ": cannot create";
         done(ScanStatus::Failed);
         return nullptr;
@@ -2574,6 +2575,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     use_cap_ = false;
     sample();
     if (!ok) {
+        st_.no_room = paths_.full();
         paths_.abort();
         if (!write_failed_ && !cap_miss_ && st_.error != "cancelled")
             fprintf(stderr, "funeos: scan stopped: %s\n", st_.error.c_str());
@@ -2604,6 +2606,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     }
     StageTimer written(stage_log_, stages_.write);
     if (!writing_ && !start_paths((uint32_t)tracks_.size())) {
+        st_.no_room = paths_.full();
         paths_.abort();
         written.stop();
         done(ScanStatus::Failed);
@@ -2622,6 +2625,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     bool lib_staged = false;
     auto unsaved = [&](std::string why) -> std::shared_ptr<const Snapshot> {
         st_.error = std::move(why);
+        st_.no_room = st_.no_room || paths_.full();
         fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
         paths_.abort();
         if (lib_staged)
@@ -2645,12 +2649,14 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                        " MiB cap");
     if (persist && o_.drop_seq)
         persist->wait_done(o_.drop_seq);
-    std::string room = lib_room(o_.data_dir, need);
+    std::string room = lib_room(o_.data_dir, need, &st_.no_room);
     if (!room.empty())
         return unsaved(room);
     written.stop();
-    if (!staged(stages_.lib, [&] { return write_staged(lib_tmp, snap->segments(), board::kDataMode); }))
+    if (!staged(stages_.lib, [&] { return write_staged(lib_tmp, snap->segments(), board::kDataMode); })) {
+        st_.no_room = errno == ENOSPC;
         return unsaved(lib_path + ": write failed: " + strerror(errno));
+    }
     lib_staged = true;
     bool synced = true;
     size_t landed = staged(stages_.commit, [&] {
@@ -2659,8 +2665,10 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
                          synced);
     });
     int e = errno;
-    if (!landed)
+    if (!landed) {
+        st_.no_room = e == ENOSPC;
         return unsaved(paths_path_ + ": rename failed: " + strerror(e));
+    }
     paths_.landed();
     if (landed == 1) {
         st_.error = lib_path + ": rename failed: " + strerror(e);
@@ -2692,15 +2700,17 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
 
 }
 
-std::string lib_room(const std::string& dir, uint64_t need)
+std::string lib_room(const std::string& dir, uint64_t need, bool* full)
 {
     uint64_t free = 0;
     if (!fs_free(dir, free))
         return dir + ": free room not read: " + strerror(errno);
-    if (free < need + kCardMargin)
-        return dir + ": " + std::to_string(free >> 10) + " kB free of " + std::to_string((need + kCardMargin) >> 10) +
-               " kB wanted for " + kLibFile;
-    return "";
+    if (free >= need + kCardMargin)
+        return "";
+    if (full)
+        *full = true;
+    return dir + ": " + std::to_string(free >> 10) + " kB free of " + std::to_string((need + kCardMargin) >> 10) +
+           " kB wanted for " + kLibFile;
 }
 
 int art_rank(const char* n)
@@ -2888,6 +2898,7 @@ std::shared_ptr<const Snapshot> join_library(const Snapshot& card, const Snapsho
     };
     auto fail = [&](std::string why) -> std::shared_ptr<const Snapshot> {
         st.error = std::move(why);
+        st.no_room = st.no_room || pw.full();
         pw.abort();
         if (lib_staged)
             unlink(lib_tmp.c_str());
@@ -2903,8 +2914,10 @@ std::shared_ptr<const Snapshot> join_library(const Snapshot& card, const Snapsho
     uint64_t stamp;
     if (!new_stamp(stamp))
         return fail("no paths stamp");
-    if (!mkdirs(dir, dir_mode(board::kDataMode)))
+    if (!mkdirs(dir, dir_mode(board::kDataMode))) {
+        st.no_room = errno == ENOSPC;
         return fail(dir + ": not made: " + strerror(errno));
+    }
     if (!pw.open(paths, stamp, board::kDataMode))
         return fail(paths + ": cannot write");
     Pool pool;
@@ -3102,19 +3115,23 @@ std::shared_ptr<const Snapshot> join_library(const Snapshot& card, const Snapsho
     if (need > kLibCap)
         return fail(lib + ": " + std::to_string(need >> 10) + " kB, over the " + std::to_string(kLibCap >> 20) +
                     " MiB cap");
-    std::string room = lib_room(dir, need);
+    std::string room = lib_room(dir, need, &st.no_room);
     if (!room.empty())
         return fail(room);
-    if (!write_staged(lib_tmp, snap->segments(), board::kDataMode))
+    if (!write_staged(lib_tmp, snap->segments(), board::kDataMode)) {
+        st.no_room = errno == ENOSPC;
         return fail(lib + ": write failed: " + strerror(errno));
+    }
     lib_staged = true;
     bool synced = true;
     size_t landed =
         rename_in(dir, {{std::string(kPathsFile) + ".tmp", kPathsFile}, {std::string(kLibFile) + ".tmp", kLibFile}},
                   synced);
     int e = errno;
-    if (landed != 2)
+    if (landed != 2) {
+        st.no_room = e == ENOSPC;
         return fail((landed ? lib : paths) + ": rename failed: " + strerror(e));
+    }
     pw.landed();
     lib_staged = false;
     snap->write_ids(dir, board::kDataMode);

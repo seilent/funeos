@@ -11,6 +11,7 @@
 #include "accent.h"
 #include "overlay.h"
 #include "pages.h"
+#include "prefs.h"
 #include "size.h"
 
 namespace fd {
@@ -1223,7 +1224,7 @@ std::string Hub::next_step() const
         return card_step_;
     if (set_ == HubSet::Music && pivot_ != kGenrePivot && snap_ && !snap_->music_tracks() && !scan_shown() &&
         !line(pivot_).empty())
-        return board::kMusicHint;
+        return fault_ == ScanFault::None ? board::kMusicHint : fault_ == ScanFault::Room ? kNoRoom : "scan failed";
     return {};
 }
 
@@ -1760,7 +1761,8 @@ uint64_t Hub::pane_version()
 {
     const ListView& pane = panes_[pivot_];
     uint64_t h = stamp_mix({pane_stamp(), (uint64_t)(int64_t)pane.focus_row(), (uint64_t)(int64_t)pane.focus_col(),
-                            (uint64_t)(uintptr_t)hits_.get(), (uint64_t)ready_, (uint64_t)scan_shown()});
+                            (uint64_t)(uintptr_t)hits_.get(), (uint64_t)ready_, (uint64_t)scan_shown(),
+                            (uint64_t)fault_});
     return stamp_text(stamp_text(h, status_), line(pivot_));
 }
 

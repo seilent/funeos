@@ -222,6 +222,7 @@ public:
     bool seal();
     void landed() { sealed_ = false; }
     void abort();
+    bool full() const { return full_; }
 
 private:
     bool flush();
@@ -231,7 +232,7 @@ private:
     std::vector<uint8_t> buf_;
     uint64_t pos_ = 0;
     uint32_t crc_ = 0, count_ = 0;
-    bool ok_ = true, sealed_ = false;
+    bool ok_ = true, sealed_ = false, full_ = false;
 };
 
 class PathsReader {

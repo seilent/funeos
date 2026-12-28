@@ -900,6 +900,7 @@ bool PathsWriter::open(const std::string& path, uint64_t stamp, mode_t mode)
     abort();
     path_ = path;
     fd_ = open_staged(path + ".tmp", mode);
+    full_ = fd_ < 0 && errno == ENOSPC;
     if (fd_ < 0)
         return false;
     buf_.assign(kPathHead, 0);
@@ -921,6 +922,7 @@ bool PathsWriter::flush()
         ssize_t w = write(fd_, buf_.data() + done, buf_.size() - done);
         if (w < 0 && errno == EINTR)
             continue;
+        full_ = full_ || (w < 0 && errno == ENOSPC);
         if (w <= 0)
             ok_ = false;
         else
@@ -954,7 +956,11 @@ bool PathsWriter::seal()
     memcpy(t + 4, &count_, 4);
     memcpy(t + 8, kPathEnd, 8);
     buf_.insert(buf_.end(), t, t + sizeof t);
-    bool ok = flush() && fsync(fd_) == 0;
+    bool ok = flush();
+    if (ok && fsync(fd_) != 0) {
+        ok = false;
+        full_ = errno == ENOSPC;
+    }
     ok = ::close(fd_) == 0 && ok;
     fd_ = -1;
     sealed_ = ok;

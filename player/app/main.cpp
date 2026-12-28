@@ -6907,6 +6907,8 @@ std::string fonts_dir();
                   kind == "cardlocked";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
+    if (empty_hub && f.size() > 4)
+        app.set_scan_fault(f[4] == "room" ? ScanFault::Room : ScanFault::Failed);
     bool held_hub = kind == "hub" && f.size() == 3 && f[2] == "unfinished";
     bool books_hub = kind == "hub" && f.size() == 3 && f[2] == "booksonly";
     bool keep_lib = (!nocard || target == "queue") && !empty_hub && !held_hub && !books_hub;
@@ -9360,10 +9362,13 @@ std::string fonts_dir();
                         }});
         key(at + 100, Ev::KnobSelect);
         at += 1300;
-        if (how == "end" || how == "fail") {
+        if (how == "end" || how == "fail" || how == "failroom") {
             acts.push_back({at, [&app, how, found](int) {
-                                bool fail = how == "fail";
+                                bool room = how == "failroom", fail = how == "fail" || room;
                                 app.set_scan(false, found, 1, 1, fail ? ScanStatus::Failed : ScanStatus::Done, !fail);
+                                app.set_scan_fault(room   ? ScanFault::Room
+                                                   : fail ? ScanFault::Failed
+                                                          : ScanFault::None);
                             }});
             at += 1300;
         } else if (how == "hold") {
@@ -10953,11 +10958,14 @@ std::string fonts_dir();
                                 app.settings_page().focus_on(k, t);
                             }});
             at += 600;
-        } else if (how == "scanfailed" || how == "errors") {
-            bool errors = how == "errors";
-            acts.push_back({at, [&app, errors](int t) {
+        } else if (how == "scanfailed" || how == "scanroom" || how == "errors") {
+            bool errors = how == "errors", room = how == "scanroom";
+            acts.push_back({at, [&app, errors, room](int t) {
                                 app.set_scan(false, 1234, 0, 0, errors ? ScanStatus::Done : ScanStatus::Failed, errors,
-                                             0, 0, errors, errors ? "shot" : "");
+                                             0, room, errors, errors ? "shot" : "");
+                                app.set_scan_fault(errors ? ScanFault::None
+                                                   : room ? ScanFault::Room
+                                                          : ScanFault::Failed);
                                 app.settings_page().focus_on(K::Rescan, t);
                             }});
             at += 600;
@@ -19636,6 +19644,7 @@ std::string fonts_dir();
                     acts.push_back({end + 8600, [&app, good](int) {
                                         app.set_scan(false, 1240, 1, 1, good ? ScanStatus::Done : ScanStatus::Failed,
                                                      good);
+                                        app.set_scan_fault(good ? ScanFault::None : ScanFault::Failed);
                                     }});
                 }
                 if (name == "seteq" || name == "seteqback" || name == "seteqask" || name == "seteqhold" ||
@@ -25021,6 +25030,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_scan(scans, library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
                      raw_faults ? library.scan_card() : std::string());
+        app.set_scan_fault(library.scan_fault());
         app.set_join_over(library.join_over());
         if constexpr (board::kPlayerPkg)
             app.set_unit_low(library.store().unit_low(), nms);

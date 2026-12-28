@@ -165,6 +165,7 @@ public:
     bool scan_ok() const;
     uint32_t scan_not_read() const;
     uint32_t scan_fails() const;
+    ScanFault scan_fault() const;
     uint32_t scan_raw_faults() const;
     std::string scan_card() const;
     void hold(bool on);
@@ -272,6 +273,7 @@ private:
     void want(bool confirm);
     uint32_t ask();
     void close_asks(ScanStatus s, bool ok);
+    void fault(ScanFault& at, ScanFault f);
     static bool mark_id(const std::string& path, std::string& id);
     static bool lent_mark(const std::string& mark, std::string& id);
     static void drop_mark(const std::string& mark, const std::string& seen);
@@ -292,6 +294,7 @@ private:
     uint32_t raw_faults_ = 0;
     std::string raw_card_;
     ScanStatus answer_ = ScanStatus::Done;
+    ScanFault card_fault_ = ScanFault::None, area_fault_ = ScanFault::None, join_fault_ = ScanFault::None;
     bool answer_ok_ = true;
     CardView ready_card_;
     MountSeq mseq_;

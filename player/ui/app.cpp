@@ -845,6 +845,11 @@ QpKeys App::qp_keys() const
     return k;
 }
 
+bool App::lib_answered() const
+{
+    return lib_ready_ || (scan_fault_ != ScanFault::None && (!card_gen_ || card_gen_() == lib_gen_));
+}
+
 bool App::card_sure() const
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -1290,6 +1295,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"not connected", "*", nullptr},
     {"no ip address", "*", nullptr},
     {"connected", "*", nullptr},
+    {"scan failed", kNoRoom, "Scan failed: not enough room"},
     {"* failed", "*", nullptr},
     {"*", "connect from your phone", "Connect from your phone"},
     {"*", "pair again", "Pair {a} again"},
@@ -10668,7 +10674,7 @@ void App::card_look(const std::string& status, int64_t now)
     }
     if (style_on())
         return;
-    bool wait = mounted_or_changing() && !lib_ready_ && !area_only();
+    bool wait = mounted_or_changing() && !lib_answered() && !area_only();
     if (wait != idx_wait_) {
         idx_wait_ = wait;
         qp_.set_waiting(wait);
@@ -22976,7 +22982,8 @@ SettingsInfo App::settings_info() const
     i.songs = lib ? (int)lib->music_tracks() : 0;
     i.not_read = (int)scan_not_read_;
     i.history = marks_ ? (int)marks_->history().size() : 0;
-    i.scan_failed = scan_status_ == ScanStatus::Failed;
+    i.scan_failed = scan_fault_ != ScanFault::None;
+    i.scan_room = scan_fault_ == ScanFault::Room;
     i.scanning = hub_.scanning();
     i.eq = eqs_.on(eq_output()) ? eqs_.profile_text(eq_output()) : "off";
     i.ear_eq = eqs_.on(eq_correction_slot(eq_output())) ? eqs_.profile_text(eq_correction_slot(eq_output())) : "off";
@@ -30337,9 +30344,10 @@ void App::open_rescan(int64_t now)
 void App::rescan_tick(int64_t now)
 {
     bool shows = phase_ == Phase::Page || phase_ == Phase::Np || phase_ == Phase::Home;
+    const char* why = scan_fault_ == ScanFault::Room ? kNoRoom : "";
     if (scan_fail_owed_ && !rescan_n_ && !rebuild_n_ && shows) {
         scan_fail_owed_ = false;
-        toast_.show(now, "scan failed", "");
+        toast_.show(now, "scan failed", why);
     }
     if (!rescan_n_ || scan_done_ < rescan_n_)
         return;
@@ -30349,8 +30357,8 @@ void App::rescan_tick(int64_t now)
     if (pop && (!rescan_drawn_ || style_view_up()))
         return;
     rescan_n_ = 0;
-    scan_fail_owed_ = false;
     bool failed = !scan_good_ && scan_status_ != ScanStatus::CardOut;
+    scan_fail_owed_ = scan_fail_owed_ && !failed && scan_fault_ != ScanFault::None;
     if (held(PageId::Rescan)) {
         if (pop) {
             pop_page(now);
@@ -30371,7 +30379,7 @@ void App::rescan_tick(int64_t now)
     }
     if (failed) {
         scan_failed_ = true;
-        toast_.show(now, "scan failed", "");
+        toast_.show(now, "scan failed", why);
     }
 }
 
@@ -41413,7 +41421,7 @@ void App::tick_at(int64_t now, bool frame_only)
         fail_card_out(now);
     fail_.mounted = mounted;
     if (!style_on()) {
-        bool rows = mounted ? lib_ready_ : area, queue = mounted || area;
+        bool rows = mounted ? lib_answered() : area, queue = mounted || area;
         if (stale) {
             rows = rows || hub_.ready();
             queue = queue || queue_.ready();

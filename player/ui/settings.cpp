@@ -713,6 +713,8 @@ void SettingsPage::row_words(SRow& r) const
         r.sub = "only until the next restart";
     if (r.key == Key::Bass && prefs_.bass != Bass::Off && info_.bass_quiet)
         r.sub = "quieter on this output";
+    if (r.key == Key::Rescan && info_.scan_room && !info_.scanning)
+        r.sub = kNoRoom;
     if (r.key == Key::Dsee && prefs_.dsee && (info_.fx_failed || !info_.fx_jack))
         r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
     r.cut = scrob_named(r.key);

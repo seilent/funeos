@@ -2124,6 +2124,15 @@ public:
             sys_event({SysEvent::Toast, SdNote::CheckErrors}, now_);
         }
     }
+    void set_scan_fault(ScanFault f)
+    {
+        if (f == scan_fault_)
+            return;
+        scan_fault_ = f;
+        hub_.set_fault(f);
+        books_hub_.set_fault(f);
+        turn_bump(TurnSite::Scan);
+    }
     void set_join_over(bool on)
     {
         if (on && !join_over_)
@@ -2999,6 +3008,7 @@ private:
     const QpLists& qp_lists(bool link = false, bool full = false);
     bool pin_room(Kind k, uint64_t key);
     bool card_sure() const;
+    bool lib_answered() const;
     bool pin_sure(const Pin& p, bool card) const;
     uint32_t recent_row(uint64_t id, std::string& origin);
     void svc_tick(int64_t now);
@@ -8971,6 +8981,7 @@ private:
     uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0, scan_fails_ = 0;
     std::vector<std::string> errors_shown_;
     ScanStatus scan_status_ = ScanStatus::Done, rebuild_end_ = ScanStatus::Done;
+    ScanFault scan_fault_ = ScanFault::None;
     bool rebuild_ended_ = false;
     std::string rebuild_card_;
     bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, rescan_rest_ = false;

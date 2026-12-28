@@ -226,6 +226,7 @@ uint32_t Library::rescan(bool confirm)
         want(confirm);
         full_ = true;
         touched_.clear();
+        area_fault_ = join_fault_ = ScanFault::None;
         n = ask();
         area_want_ = area_full_ = area_on_;
         area_touched_.clear();
@@ -299,6 +300,18 @@ uint32_t Library::scan_not_read() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return not_read_n_;
+}
+
+void Library::fault(ScanFault& at, ScanFault f)
+{
+    fails_ += f != ScanFault::None && f != at;
+    at = f;
+}
+
+ScanFault Library::scan_fault() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return card_fault_ != ScanFault::None ? card_fault_ : std::max(area_fault_, join_fault_);
 }
 
 uint32_t Library::scan_fails() const
@@ -410,6 +423,7 @@ void Library::card(const CardReq& r)
         scan_ok_ = false;
         close_asks(ScanStatus::CardOut, false);
         answer_ = ScanStatus::CardOut;
+        card_fault_ = join_fault_ = ScanFault::None;
         confirm_ = true;
         touched_.clear();
         touched_by_.clear();
@@ -1153,12 +1167,17 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
                       card->tracks(), area_->tracks(), kJoinMax);
     }
     view_whole_ = true;
+    auto whole = [&](const std::shared_ptr<const Snapshot>& v) {
+        std::lock_guard<std::mutex> l(mu_);
+        join_fault_ = ScanFault::None;
+        return v;
+    };
     if (!area_ || !area_->tracks())
-        return card;
+        return whole(card);
     if (!card || !card->tracks() || dir_.empty())
-        return area_;
+        return whole(area_);
     if (over)
-        return card;
+        return whole(card);
     std::string jd = join_root_ + "/" + base_of(dir_);
     if (join_dir_ != jd) {
         std::string err;
@@ -1173,7 +1192,7 @@ std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Sna
             log_event("funeos: library %u joined tracks from %s\n", join_->tracks(), jd.c_str());
     }
     if (join_ && join_src_ == join_sources(*card, *area_))
-        return join_;
+        return whole(join_);
     join_due_ = true;
     view_whole_ = !join_;
     return join_ ? join_ : card;
@@ -1196,6 +1215,11 @@ void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen
     bool due = card && card->tracks() && area_ && area_->tracks() && !dir_.empty() &&
                (uint64_t)card->tracks() + area_->tracks() <= kJoinMax;
     std::string jd = join_root_ + "/" + base_of(dir_), src = due ? join_sources(*card, *area_) : "";
+    auto ended = [&](ScanFault f) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (gen == card_gen_)
+            fault(join_fault_, f);
+    };
     if (!due || (join_ && join_dir_ == jd && join_src_ == src)) {
         area_scanning_ = false;
         return;
@@ -1211,8 +1235,11 @@ void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen
     if (!j) {
         if (st.error == "cancelled")
             join_due_ = true;
+        else
+            ended(st.no_room ? ScanFault::Room : ScanFault::None);
         return;
     }
+    ended(ScanFault::None);
     join_ = j;
     join_dir_ = jd;
     join_src_ = src;
@@ -1256,6 +1283,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
             area_not_read_ = std::move(unread);
         }
         if (st.error != "cancelled") {
+            fault(area_fault_, st.no_room ? ScanFault::Room : ScanFault::None);
             told = told || (!area_known_ && card_scanned_);
             area_known_ = true;
         }
@@ -1697,6 +1725,10 @@ void Library::run()
             }
             fails_ += !again && now_card &&
                       (st.status == ScanStatus::Failed || (st.status == ScanStatus::Done && !st.error.empty()));
+            if (!again && now_card)
+                card_fault_ = st.status != ScanStatus::Failed ? ScanFault::None
+                              : st.no_room                    ? ScanFault::Room
+                                                              : ScanFault::Failed;
             rebuilding_ = 0;
             if (again) {
                 sourceless_ = sourceless;

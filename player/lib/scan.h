@@ -56,12 +56,13 @@ struct ScanOptions {
 };
 
 enum class ScanStatus { Done, CardOut, Failed };
+enum class ScanFault : uint8_t { None, Failed, Room };
 
 bool is_mount(const std::string& root);
 bool disc_dir(const std::string& rel, uint16_t& disc);
 int art_rank(const char* n);
 int eq_file_kind(const char* name);
-std::string lib_room(const std::string& dir, uint64_t need);
+std::string lib_room(const std::string& dir, uint64_t need, bool* full = nullptr);
 
 struct AlbumMove {
     uint64_t first = 0, second = 0;
@@ -98,7 +99,7 @@ struct ScanStats {
     ScanStatus status = ScanStatus::Failed;
     uint32_t tracks = 0, parsed = 0, reused = 0, removed = 0, dirs = 0, unplayable = 0;
     bool unchanged = false, partial = false, confirmed = false, sum_written = false, raw_defect = false;
-    bool side_lrc = false, lrc_all = false;
+    bool side_lrc = false, lrc_all = false, no_room = false;
     std::vector<std::string> lrc_dirs;
     uint32_t raw_faults = 0;
     uint32_t changed_dirs = 0, reparse = 0, walks = 0;
@@ -139,6 +140,7 @@ constexpr const char* kJoinSrcFile = "join.src";
 
 struct JoinStats {
     uint32_t tracks = 0, albums = 0, artists = 0;
+    bool no_room = false;
     int64_t ms = 0;
     long peak_anon_kb = 0;
     std::string error;

@@ -89,6 +89,7 @@ constexpr int kBookPivots = 1;
 
 enum class HubSet : uint8_t { Music, Search, Books };
 
+enum class ScanFault : uint8_t;
 class Favorites;
 class Player;
 
@@ -205,6 +206,12 @@ public:
     void land(bool kept = false);
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);
+    void set_fault(ScanFault f)
+    {
+        if (f != fault_)
+            text_changed();
+        fault_ = f;
+    }
     void set_status(const std::string& s, const std::string& step)
     {
         if (s != status_ || step != card_step_)
@@ -459,6 +466,7 @@ private:
     Chrome chrome_;
     PivotMotion motion_;
     bool scanning_ = false, ready_ = false, found_held_ = false;
+    ScanFault fault_{};
     uint32_t text_rev_ = 0;
     int found_ = 0, found_drawn_ = -1;
     std::string status_;

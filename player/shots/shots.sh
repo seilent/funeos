@@ -25,7 +25,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     queue:500:head queue:500:count queue:500:headclear queue:500:removed queue:500:removelast queue:500:tailgone queue:500:movemid queue:500:moveask queue:500:moverefused queue:500:moved queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 vol:300 vol:3000 vol:300:home vol:300:tilt:200:60 vol:300:tiltup:200:60:250 usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
-    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard rescan:500:rebuild settings:500:scanning settings:500:notread settings:500:scanfailed settings:500:errors settings:500:notread:50000 settings:500:notread:3:blur
+    rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:failroom rescan:500:nocard rescan:500:rebuild settings:500:scanning settings:500:notread settings:500:scanfailed settings:500:scanroom settings:500:errors settings:500:notread:50000 settings:500:notread:3:blur
     mount:64:bootknown mount:500:bootknown mount:600:bootapply mount:64:bootnew
     poweroff:500:update poweroff:500:wait poweroff:500:abandon
     firststart:500:3
@@ -102,7 +102,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     playlists:500:play playlists:500:make playlists:500:move playlists:500:npsheet playlists:500:npremove playlists:500:npadd playlists:500:npadded playlists:500:qsheet playlists:500:qadd playlists:500:qclear playlists:500:qcleared playlists:500:favclear playlists:500:favcleared
     artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
-    hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders hub:500:booksonly
+    hub:500:empty:songs:room hub:500:empty:songs:failed hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders hub:500:booksonly
     queue:500:empty
     plview:500:empty plview:500:head:ja plview:500:head:ar plview:500:head:th plview:500:head:en eq:500
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:fieldedit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband

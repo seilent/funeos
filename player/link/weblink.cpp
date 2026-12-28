@@ -369,6 +369,10 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     pl.file_ms = tr.dur_ms;
     pl.cover = (Codec)tr.codec == Codec::Alac ? tr.art_len : 0;
     pl.channels = tr.channels;
+    if (c.body.has("after")) {
+        uint32_t before = link_tracks(*s, {c.body.u("after")})[0];
+        pl.continues = before != kNone && app_.web_continues(*s, before, t);
+    }
     pl.gain_track = replay_gain(tr, ReplayGain::Track);
     pl.gain_album = replay_gain(tr, ReplayGain::Album);
     pl.untagged = tr.track_gain == kNoGain && tr.album_gain == kNoGain;
@@ -485,6 +489,8 @@ void LinkServer::web_waits(int64_t now)
             r.i32(t::refTrack, *d.play.ref_track);
         if (d.play.ref_album)
             r.i32(t::refAlbum, *d.play.ref_album);
+        if (d.play.continues)
+            r.flag(t::continues, true);
         PlayCarry carry;
         d.play.handoff = d.handoff;
         if (d.handoff && app_.play_carry_out(0, d.play.track, carry)) {

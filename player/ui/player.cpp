@@ -1375,11 +1375,16 @@ bool Player::continues(uint32_t prev, uint32_t row) const
     }
     if (a == kNone || b == kNone || !snap_ || a >= snap_->tracks() || b >= snap_->tracks())
         return false;
-    const LibTrack& x = snap_->track(a);
-    const LibTrack& y = snap_->track(b);
+    return follows(*snap_, a, b);
+}
+
+bool Player::follows(const Snapshot& s, uint32_t a, uint32_t b) const
+{
+    const LibTrack& x = s.track(a);
+    const LibTrack& y = s.track(b);
     if (books_on() && x.kind && x.album == y.album)
         return true;
-    return x.album < snap_->albums() && album_continues(x, y, snap_->str(snap_->album(x.album).title));
+    return x.album < s.albums() && album_continues(x, y, s.str(s.album(x.album).title));
 }
 
 bool Player::restore(Resume mode)

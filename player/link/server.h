@@ -289,7 +289,7 @@ struct WebPlay {
     PlayTracker tracker{true};
     std::vector<PlayEntry> owed;
     bool playing = false, handoff = false, frozen = false, heard = false, shuffle = false, repeat = false,
-         untagged = false;
+         untagged = false, continues = false;
 };
 
 class LinkServer : public LinkHandler {

@@ -1021,6 +1021,12 @@ public:
     bool link_usb_mtp() const { return sys_ && sys_->usb_row() == UsbMode::Mtp; }
     LinkResult web_play_gate(bool& paused);
     int32_t web_level_gain(const LibTrack& t) const { return player_ ? player_->level_gain(t) : 0; }
+    bool web_continues(const Snapshot& s, uint32_t a, uint32_t b) const
+    {
+        const LibTrack& x = s.track(a);
+        const LibTrack& y = s.track(b);
+        return (x.end_ms && x.path == y.path && x.end_ms == y.begin_ms) || (player_ && player_->follows(s, a, b));
+    }
     int32_t web_tube_ref(const LibTrack& t) const { return player_ ? player_->tube_ref(t) : kTubeQuietRef; }
     void web_play_resume(const char* why);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }

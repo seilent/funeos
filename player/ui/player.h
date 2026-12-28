@@ -408,6 +408,7 @@ public:
     bool dop_wanted() const;
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
+    bool follows(const Snapshot& s, uint32_t a, uint32_t b) const;
     void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr, bool peaks = false);
     bool eq_peaks(int out, uint32_t& gen, fa::EqPeaks& set, fa::EqPeaks& alone);
     void wait_dac_eq(bool on);

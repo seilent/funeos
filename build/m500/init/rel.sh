@@ -453,7 +453,7 @@ adbon() {
 }
 menu() {
   adbon
-  $REC run $1
+  $REC run $1 "$2"
 }
 lost() {
   $B grep -q " $UD " /proc/mounts || return 0
@@ -585,7 +585,7 @@ TREE=0
 AP=
 UDC=
 HL=
-REQ=
+REQ= WHY=
 UDN=/dev/block/by-name/userdata
 MARK=funeos-userdata-format-1
 $B mkdir -p $UD /tmp/funeos
@@ -638,10 +638,13 @@ fi
 JR=0
 [ $UM = 1 ] && settle
 if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
-  read REQ < $UD/funeos/recovery.want
+  read REQ WHY < $UD/funeos/recovery.want
   $B rm -f $UD/funeos/recovery.want
   $B sync
-  [ "$REQ" = memory ] || REQ=crash
+  case "$REQ" in
+    memory | package) ;;
+    *) REQ=crash WHY= ;;
+  esac
 elif [ $UM = 1 ] && [ $KEY = 1 ]; then
   REQ=key
 elif [ $JR != 0 ]; then
@@ -716,7 +719,7 @@ if [ $UM = 1 ]; then
 fi
 clock log $UD/funeos
 if [ -n "$REQ" ]; then
-  menu $REQ
+  menu $REQ "$WHY"
   settle
 fi
 while [ $UM = 0 ]; do

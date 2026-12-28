@@ -424,7 +424,7 @@ hold() {
 }
 
 run() {
-    why=${1:-nostart}
+    why=${1:-nostart} because=${2:-}
     mkdir -p "$r/tmp"
     mounted "$r/tmp" || mount -t tmpfs tmpfs "$r/tmp"
     mkdir -p "$t" && chmod 755 "$t"
@@ -435,7 +435,8 @@ run() {
     i=0
     while [ $i -lt 3 ]; do
         FUNEOS_RUN_DIR=$t FUNEOS_FONTS=$r/usr/share/funeos/fonts FUNEOS_LIBRARY_ROOT=$card FUNEOS_DATA_DIR=$data \
-            FUNEOS_DATA_MOUNT=$ud "$r/usr/bin/funeos-rescue" --rescue "$why" < /dev/null >> "$t/funeos.log" 2>&1
+            FUNEOS_DATA_MOUNT=$ud "$r/usr/bin/funeos-rescue" --rescue "$why" --player - \
+            ${because:+--why "$because"} < /dev/null >> "$t/funeos.log" 2>&1
         rc=$?
         case $rc in
             0)
@@ -456,7 +457,7 @@ run() {
 }
 
 case ${1:-} in
-    run) run "${2:-}" ;;
+    run) run "${2:-}" "${3:-}" ;;
     journal)
         data_verb journal
         rc=$?
@@ -472,7 +473,7 @@ case ${1:-} in
     reset) installed && data_verb "$@" ;;
     set) data_verb "$@" ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|memory|key|journal | journal | logs |" \
+        echo "usage: funeos-m500-rec run nostart|crash|memory|key|journal|package [WHY] | journal | logs |" \
             "install FILE [--older] | repair [boot] | safe | backup DIR | restore TAR | takeold |" \
             "reset device|user | factory | set KEY VALUE" >&2
         exit 2

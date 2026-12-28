@@ -102,6 +102,7 @@ usr/bin/funeos-rescue $po/$arch/funeos-rescue
 usr/bin/funeos-flock $po/$arch/funeos-flock
 usr/bin/funeos-fbmsg $po/$arch/funeos-fbmsg
 usr/bin/funeos-fatck $po/$arch/funeos-fatck
+usr/bin/funeos-plslot $po/$arch/funeos-plslot
 usr/bin/e2fsck $e2fs/e2fsck
 usr/bin/mke2fs $e2fs/mke2fs
 usr/share/funeos/mke2fs.conf $repo/build/m500/rootfs/etc/mke2fs.conf
@@ -110,6 +111,7 @@ usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
 usr/libexec/funeos-m500-clock.sh $repo/build/m500/init/clock.sh
 usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
 etc/funeos/datatable $po/datatable
+etc/funeos/build $dir/init/extra/build
 EOF
             rm -rf "${t:?}"
             echo "fw-m500: $1 holds this build's init, adbd, flasher, slot tool, recovery and its tools"

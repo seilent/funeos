@@ -5,7 +5,7 @@ r=${FUNEOS_ROOT:-}
 case ${1:-} in
     ended)
         rm -f "$2"
-        sync
+        "$r/usr/bin/funeos-syncfs" "$r/data"
         exit 0
         ;;
     out) ;;
@@ -34,12 +34,12 @@ n=$(echo "$old" | grep -c .)
 echo "$n"
 if [ "$n" -ge 2 ]; then
     echo "$sum out $b" > "$f"
-    sync
+    "$r/usr/bin/funeos-syncfs" "$r/data"
     exit 0
 fi
 {
     [ -z "$old" ] || echo "$old"
     echo "$sum $b"
 } 2> /dev/null > "$f" || exit 2
-sync
+"$r/usr/bin/funeos-syncfs" "$r/data"
 exit 1

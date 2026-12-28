@@ -971,6 +971,7 @@ private:
     bool mix_started_ = false;
     bool live_made_ = false;
     std::atomic<int> mix_want_{-1};
+    std::atomic<bool> mix_walk_{false};
     std::atomic<int> filter_want_{-1};
     std::atomic<int> balance_want_{0};
     std::atomic<int> dop_trim_{0};

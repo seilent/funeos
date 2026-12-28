@@ -304,6 +304,7 @@ constexpr bool kSaverDropBehind = true;
 constexpr bool kBtCleared = true;
 constexpr bool kHybrid = false;
 constexpr bool kVolumeRamp = true;
+constexpr bool kVolumeWalk = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kReceiverStart = 0;

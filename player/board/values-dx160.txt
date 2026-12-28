@@ -351,6 +351,7 @@ trait kReceiverPeriods 4
 trait kReceiverStart 0
 trait kHybrid 0
 trait kVolumeRamp 0
+trait kVolumeWalk 0
 trait kPcmRateMin 44100
 trait kPcmRateMax 192000
 trait kInternalCardId "RKRK3368I2S"

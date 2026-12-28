@@ -353,6 +353,7 @@ trait kReceiverPeriods 4
 trait kReceiverStart 0
 trait kHybrid 0
 trait kVolumeRamp 0
+trait kVolumeWalk 0
 trait kPcmRateMin 11025
 trait kPcmRateMax 192000
 trait kInternalCardId "imxaudiocxd3778"

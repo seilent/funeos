@@ -39,6 +39,8 @@ constexpr uint32_t kChunkBytes = 32 * 1024;
 constexpr uint64_t kStartMarginMs = 130;
 constexpr int64_t kSettlePollNs = 5000000;
 constexpr long kFadeStepUs = 1000;
+constexpr int kWalkLeast = 6, kWalkWrites = 4;
+constexpr int64_t kWalkStepNs = 5000000;
 constexpr int kMixPriority = 5;
 constexpr double kPi = 3.14159265358979323846;
 constexpr uint32_t kXfadeEofMs = 5;
@@ -1935,6 +1937,7 @@ void Engine::mixer_loop()
         mc = MixCost{};
     };
     int cmd = 0;
+    int walk_to = -1, walk_by = 0;
     while (!mix_quit_) {
         bool watch = settle_watch_.load(std::memory_order_relaxed);
         mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), [&]() {
@@ -1961,12 +1964,27 @@ void Engine::mixer_loop()
                 mc.add(MixCost::OpOther, c0, w0);
         }
         int v = mix_want_.load();
+        if (gated || v == last)
+            walk_to = -1;
         if (!gated && !usb_port && v >= 0 && v != last) {
             mc_on = debug_.load(std::memory_order_relaxed);
             if (mc_on)
                 MixCost::begin(c0, w0);
+            int to = v;
+            int64_t t0 = fd::board::kVolumeWalk ? mono_ns() : 0;
+            if (fd::board::kVolumeWalk && last >= 0 && (walk_to >= 0 || mix_walk_.load(std::memory_order_relaxed))) {
+                if (v != walk_to) {
+                    walk_to = v;
+                    walk_by = std::max(kWalkLeast, (std::abs(v - last) + kWalkWrites - 1) / kWalkWrites);
+                }
+                v = v > last ? std::min(v, last + walk_by) : std::max(v, last - walk_by);
+            }
             level(w(v));
             last = v;
+            if (v == to)
+                walk_to = -1;
+            else if (int64_t left = kWalkStepNs - (mono_ns() - t0); left > 0)
+                sleep_us(long(left / 1000));
             if (mc_on)
                 mc.add(MixCost::OpVol, c0, w0);
             mix_w_.worked();

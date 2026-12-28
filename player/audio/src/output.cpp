@@ -38,8 +38,8 @@ static_assert(!fd::board::kLpaLong || kLpQuietNs < int64_t(fd::board::kLpaNoStep
 static_assert(!fd::board::kLpaLong || fd::board::kPcmRateMax < 352800,
               "a block the long buffer hands back is made again, and its delay line has moved on by then");
 constexpr uint32_t kLevelDues = 8;
-static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp,
-              "two levels write N in one step, so a board that mixes needs a codec that ramps its own volume writes");
+static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp || fd::board::kVolumeWalk,
+              "two levels move N at once: a board that mixes needs a codec that ramps its volume writes, or the walk");
 constexpr std::array<int32_t, kMaxVolume + 1> kUsbGain = [] {
     std::array<int32_t, kMaxVolume + 1> t{};
     double g = double(kUnityGain);
@@ -1343,6 +1343,8 @@ void Engine::output_loop()
         bool fixed = open && sink_->dac() && line_level();
         int t = fixed ? kMaxVolume : lv_top();
         lv_gains(t, fixed);
+        if (fd::board::kVolumeWalk)
+            mix_walk_.store(true, std::memory_order_relaxed);
         if (t < 0)
             return;
         bool direct = (fade_at || warm_due || !open) && !(live && open) && !(mx_.pcm_live && open);
@@ -5149,6 +5151,9 @@ void Engine::output_loop()
                 if (fd::board::kHybrid && phone_set >= 0) {
                     lv_change();
                 } else {
+                    lv_dues = 0;
+                    if (fd::board::kVolumeWalk)
+                        mix_walk_.store(false, std::memory_order_relaxed);
                     vol_target = open && sink_->dac() && line_level() ? kMaxVolume : vol_set;
                     if (vol_cur >= 0 && (fade_at || warm_due || !open) && !(live && open) &&
                         !(fd::board::kHybrid && mx_.pcm_live && open)) {

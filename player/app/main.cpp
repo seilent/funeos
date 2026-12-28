@@ -186,7 +186,7 @@ constexpr int64_t kBtWorkMostMs = 240000, kStartSaidMs = 120000;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
-constexpr int64_t kTailHoldMs = (tok::input_knobHoldLongMs >> kFxBits) + 1000;
+constexpr int64_t kTailHoldMs = (tok::input_knobHoldLongMs >> kFxBits) + 1000, kTailLitMs = 60000;
 
 template <class P> bool scan_lit(P& p)
 {
@@ -22893,7 +22893,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (!dark)
         light.on();
     bool lit = true;
-    int64_t light_at = -1, log_at = 0, tail_press = -1;
+    int64_t light_at = -1, log_at = 0, tail_press = -1, tail_at = -1;
     if (sys) {
         sys->set_charge_limit(prefs.get().charge_limit);
         sys->set_charge_speed(prefs.get().charge_speed);
@@ -25429,6 +25429,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 nms - in.power_key_since() >= kTailHoldMs) {
                 tail_press = in.power_key_since();
                 persist.call([log_tail] { log_tail->put("power key"); });
+            }
+            if (tail_at < 0 || !app.screen_on()) {
+                tail_at = nms + kTailLitMs;
+            } else if (nms >= tail_at) {
+                tail_at = nms + kTailLitMs;
+                persist.call([log_tail] { log_tail->put("screen on"); });
             }
 #if FD_NET
             std::vector<M3uMove> moves;

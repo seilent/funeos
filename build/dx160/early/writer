@@ -79,6 +79,11 @@ for p in misc boot recovery backup userdata; do
     [ $# = 1 ] && [ -b "/dev/$1" ] || say "no block node for $p"
 done
 funeos-writer run; [ $? = 3 ] || { sync; poweroff -f; while :; do sleep 60; done; }
+if bounded_run 5 say /dev/null : sh -c 'echo 0x02-0x7c > "$1"' sh /sys/bus/i2c/devices/0-006a/charge_info; then
+    say "charge line test off written"
+else
+    say "charge line test off not written"
+fi
 mkdir -p "$ud" /dev/pts /tmp/funeos
 chmod 755 /tmp/funeos
 mount -t devpts devpts /dev/pts

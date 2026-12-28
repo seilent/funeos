@@ -38,11 +38,13 @@ constexpr int kAxp192Ma[16] = {100, 190, 280, 360, 450, 550, 630, 700, 780, 880,
 
 struct RegWrite {
     const char* text;
-    int reg, value;
+    int reg, value, mask = 0xff;
 };
 constexpr RegWrite kRegLimitOn{"0x06-0x42", 6, 0x42}, kRegLimitOff{"0x06-0x7e", 6, 0x7e};
 constexpr RegWrite kRegSlow{"0x04-0x10", 4, 0x10}, kRegFast{"0x04-0x27", 4, 0x27};
 constexpr RegWrite kRegInput{"0x00-0x48", 0, 0x48}, kRegCharge{"0x03-0x1a", 3, 0x1a};
+constexpr RegWrite kRegTestOff{"0x02-0x7c", 2, 0x7c, 0x7f};
+constexpr int kRegTestOn = 0x7d;
 constexpr int kRegInputs[] = {kRegInput.value, 0x58, 0x66, 0x7f};
 constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
 constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3, kRegBackMax = 12;
@@ -1161,7 +1163,7 @@ bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string&
         if (kmsg >= 0)
             ::close(kmsg);
         went = went || ok;
-        if (got == w.value) {
+        if (got >= 0 && (got & w.mask) == w.value) {
             log_event("funeos: charge %s, the charger reads %02x\n", what.c_str(), got);
             return true;
         }
@@ -1275,6 +1277,7 @@ public:
     }
 
 private:
+    void test_off();
     void put_limit();
     void put_fast();
     void put_slow(int ma);
@@ -1286,7 +1289,7 @@ private:
     const Paths& p_;
     bool first_ = true, on_ = false, slow_ = false, bridge_ = false, cable_ = true, again_ = false, limited_, slowed_,
          off_, back_ = false, held_ = false, away_ = false;
-    int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0;
+    int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0, test_left_ = kUnread;
     int64_t slow_at_ = 0, fast_at_ = 0, plug_at_ = 0;
 };
 
@@ -1294,11 +1297,14 @@ void ChargeRegs::Work::step(const Ask& a)
 {
     bool first = std::exchange(first_, false), limit = first || a.on != on_, speed = first || a.slow != slow_;
     bool out = a.out || !a.cable || !cable_, back = bridge_ && !a.bridge;
-    if (first || (a.cable && (a.out || !cable_)))
-        plug_at_ = clock_ms(CLOCK_BOOTTIME);
+    bool plug = a.cable && (a.out || !cable_);
     on_ = a.on;
     slow_ = a.slow;
     cable_ = a.cable;
+    if (first || plug) {
+        plug_at_ = clock_ms(CLOCK_BOOTTIME);
+        test_off();
+    }
     if (out) {
         again_ = again_ || off_;
         reg_mark(slowed_, p_.slow_mark, false);
@@ -1336,6 +1342,21 @@ void ChargeRegs::Work::step(const Ask& a)
         return;
     std::string v = trim(read_small(p_.status));
     rest_ = (v == "Full" && ma <= 0) || (v == "Not charging" && ma == 0) ? rest_ + 1 : 0;
+}
+
+void ChargeRegs::Work::test_off()
+{
+    int got = reg_dump(p_)[(size_t)kRegTestOff.reg], set = got < 0 ? got : got & kRegTestOff.mask;
+    if (set != kRegTestOff.value && set != kRegTestOn) {
+        if (std::exchange(test_left_, set) != set)
+            fprintf(stderr, "funeos: charge line test left as it is, the charger reads 02 %s\n",
+                    shown(got, "%02x").c_str());
+        return;
+    }
+    test_left_ = kUnread;
+    bool went;
+    if (set == kRegTestOn)
+        reg_write(p_, kRegTestOff, "line test off", went);
 }
 
 void ChargeRegs::Work::put_limit()

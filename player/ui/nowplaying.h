@@ -1538,7 +1538,7 @@ private:
     bool lyric_stale() const;
     static constexpr int kLyrRoles = 3, kWraps = 2 + kLyrRoles;
     static constexpr int kRowTurns = 1, kRoleClearDu = 4;
-    static constexpr size_t kRoleRows = 2;
+    static constexpr size_t kRoleRows = 2, kTellRows = 3, kCreditRows = 2;
     static constexpr int64_t kWordLeadMs = 80, kWordLeastMs = 120, kWordSpreadMs = 1600, kLastWordMs = 500;
     static constexpr int64_t kLetterLeastMs = 260, kLetterMostMs = 600, kLetterStepMs = 50, kSmallStepMs = 100;
     static constexpr int64_t kHeldFromMs = 700, kHeldFullMs = 900, kGlowLeadMs = 200, kGlowOutMs = 700;

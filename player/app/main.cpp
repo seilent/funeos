@@ -3628,6 +3628,27 @@ Lyrics shot_lyric(const std::string& how)
     else if (how == "credit" || how == "creditlong" || how == "creditred")
         lrc = "[00:00.00]Frost on the glade\n[00:01.00]Every wave sings once more\n[00:02.00]Hang on until the evening\n"
               "[00:03.00]Behind the still grove\n[00:04.00]Nothing lost to rest\n";
+    else if (how == "sametime")
+        lrc = "[00:00.00]Frost on the glade\n[00:00.00]Givre sur la clairière\n[00:01.00]Every wave sings once more\n"
+              "[00:01.00]Chaque vague chante encore\n[00:02.00]Hang on until the evening\n[00:02.00]Tiens bon jusqu'au soir\n"
+              "[00:03.00]Behind the still grove\n[00:03.00]Derrière le bois calme\n[00:04.00]Nothing lost to rest\n"
+              "[00:04.00]Rien de perdu au repos\n";
+    else if (how == "sametimelong" || how == "sametimefull")
+        lrc = how == "sametimelong"
+                  ? "[00:00.00]Every wave sings once more\n[00:04.00]Nothing lost to rest\n"
+                    "[00:04.00]Rien de perdu au repos, rien de perdu à la peur, et encore un pas à faire avant le matin\n"
+                  : "[00:00.00]Every wave sings once more\n[00:04.00]夜明けの空に浮かぶ舟は静かに遠い港へ帰る\n"
+                    "[00:04.00]yoake no sora ni ukabu fune wa shizuka ni tooi minato e kaeru, itsuka mata au hi made\n"
+                    "[00:04.00]The boat that floats in the sky at dawn goes home without a sound to a harbour far away, "
+                    "until the day we meet again\n";
+    else if (how == "sametime3")
+        lrc = "[00:00.00]青い空\n[00:00.00]aoi sora\n[00:00.00]Blue sky\n[00:02.00]遠い海\n[00:02.00]Far sea\n"
+              "[00:02.00]tooi umi\n[00:04.00]静かな夜\n[00:04.00]Quiet night\n[00:04.00]shizukana yoru\n";
+    else if (how == "sametimeduet")
+        lrc = "[00:00.00]<00:00.00>Frost <00:00.50>on <00:01.00>the <00:01.50>glade<00:02.00>\n"
+              "[00:00.00]<00:00.20>Snow <00:00.60>on <00:01.10>the <00:01.60>rail<00:02.00>\n"
+              "[00:04.00]<00:04.00>Nothing <00:04.50>lost <00:05.00>to <00:05.50>rest<00:06.00>\n"
+              "[00:04.00]<00:04.20>Nothing <00:04.60>lost <00:05.10>to <00:05.60>fear<00:06.20>\n";
     else if (how == "idtag")
         lrc = "[ar:Demo Artist]\n[ti:Demo Title]\n[al:Demo Album]\n[by:demo]\n[offset:0]\n[length:03:00]\n";
     else if (how == "plain" || how == "creditplain" || how == "creditplainlong")

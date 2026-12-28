@@ -11726,7 +11726,7 @@ void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
                 continue;
             if (l.main < 0)
                 l.main = k;
-            else if (l.sub < 0 && !roles)
+            else if (l.sub < 0 && (!roles || w.rat[(size_t)l.main] == w.rat[(size_t)l.main + 1]))
                 l.sub = k;
             else
                 extra++;
@@ -11735,15 +11735,19 @@ void Saver::mv_group(const Words& w, MvPlan& p, int& extra)
         if (l.blank)
             l.main = i;
         if (!l.blank && roles) {
-            int tl = -1, ro = -1;
+            int tl = -1, ro = -1, voice = -1;
             for (uint32_t r = w.rat[(size_t)l.main]; r < w.rat[(size_t)l.main + 1]; r++)
                 if (w.roles[r].kind == LrcRoleKind::Translation)
                     tl = (int)r;
                 else if (w.roles[r].kind == LrcRoleKind::Translit)
                     ro = (int)r;
+                else
+                    voice = (int)r;
+            int under = voice >= 0 ? voice : tl;
+            extra += tl >= 0 && voice >= 0;
             bool timed = ro >= 0 && w.roles[(size_t)ro].w1 > w.roles[(size_t)ro].w0;
-            l.ruby = timed || tl >= 0 ? ro : -1;
-            l.tr = tl >= 0 ? tl : l.ruby < 0 ? ro : -1;
+            l.ruby = timed || under >= 0 ? ro : -1;
+            l.tr = under >= 0 ? under : l.ruby < 0 ? ro : -1;
         }
         for (int k = i; k < j; k++)
             p.of[(size_t)k] = (int)p.lines.size();

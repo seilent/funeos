@@ -279,6 +279,118 @@ bool id_tag(std::string_view t)
     return true;
 }
 
+
+bool latin(std::string_view s)
+{
+    const char* p = s.data();
+    const char* e = p + s.size();
+    bool any = false;
+    while (p < e) {
+        uint32_t c = utf8_next(p, e);
+        if (c >= 0x370 && !(c >= 0x1E00 && c < 0x1F00) && !(c >= 0x2000 && c < 0x2C00))
+            return false;
+        any = any || (c < 0x80 ? std::isalpha((int)c) != 0 : c >= 0xC0 && c < 0x250);
+    }
+    return any;
+}
+
+bool own_role(const LrcLine& l)
+{
+    return std::any_of(l.roles.begin(), l.roles.end(),
+                       [](const LrcRole& r) { return r.kind != LrcRoleKind::Background; });
+}
+
+bool join_at(std::vector<LrcLine>& lines, size_t a, size_t b, LrcLine& out)
+{
+    std::vector<size_t> own;
+    for (size_t i = a; i < b; i++) {
+        if (!lines[i].text.empty())
+            own.push_back(i);
+        else if (!lines[i].roles.empty())
+            return false;
+    }
+    if (own.empty()) {
+        out = std::move(lines[a]);
+        return true;
+    }
+    auto timed = [&lines](size_t i) { return !lines[i].words.empty(); };
+    auto first = std::find_if(own.begin(), own.end(), timed);
+    size_t main = first == own.end() ? own[0] : *first;
+    std::vector<size_t> rows;
+    size_t backed = lines[main].roles.empty() ? SIZE_MAX : main;
+    for (size_t i : own) {
+        if (i == main)
+            continue;
+        if (!lines[i].roles.empty()) {
+            if (backed != SIZE_MAX)
+                return false;
+            backed = i;
+        }
+        auto same = [&](size_t k) { return lines[k].text == lines[i].text; };
+        if (same(main))
+            continue;
+        auto at = std::find_if(rows.begin(), rows.end(), same);
+        if (at == rows.end())
+            rows.push_back(i);
+        else if (timed(i) && !timed(*at))
+            *at = i;
+        if (rows.size() > 2)
+            return false;
+    }
+    bool west = latin(lines[main].text);
+    std::vector<LrcRoleKind> kinds;
+    for (size_t i : rows) {
+        bool roman = !west && latin(lines[i].text);
+        kinds.push_back(!timed(i) ? LrcRoleKind::Translation
+                        : roman   ? LrcRoleKind::Translit
+                                  : LrcRoleKind::Background);
+    }
+    if (rows.size() == 2 && kinds[0] == LrcRoleKind::Translation && kinds[1] == LrcRoleKind::Translation) {
+        bool second = !latin(lines[rows[0]].text) && latin(lines[rows[1]].text);
+        kinds[second] = LrcRoleKind::Translit;
+    }
+    bool voice = std::count(kinds.begin(), kinds.end(), LrcRoleKind::Background) > 0;
+    if ((voice && backed != SIZE_MAX) || (kinds.size() == 2 && kinds[0] == kinds[1]))
+        return false;
+    std::vector<LrcRole> roles;
+    if (backed != SIZE_MAX)
+        roles = std::move(lines[backed].roles);
+    for (size_t k = 0; k < rows.size(); k++) {
+        LrcLine& l = lines[rows[k]];
+        LrcRole r;
+        r.kind = kinds[k];
+        r.line = true;
+        r.text = std::move(l.text);
+        if (r.kind != LrcRoleKind::Translation)
+            r.words = std::move(l.words);
+        roles.insert(std::find_if(roles.begin(), roles.end(), [&r](const LrcRole& x) { return x.kind > r.kind; }),
+                     std::move(r));
+    }
+    out = std::move(lines[main]);
+    out.roles = std::move(roles);
+    return true;
+}
+
+void join(std::vector<LrcLine>& lines)
+{
+    if (std::any_of(lines.begin(), lines.end(), own_role))
+        return;
+    size_t to = 0;
+    for (size_t a = 0, b; a < lines.size(); a = b) {
+        for (b = a + 1; b < lines.size() && lines[b].ms == lines[a].ms;)
+            b++;
+        LrcLine one;
+        if (b == a + 1 || !join_at(lines, a, b, one)) {
+            for (size_t i = a; i < b; i++, to++)
+                if (to != i)
+                    lines[to] = std::move(lines[i]);
+            continue;
+        }
+        lines[to++] = std::move(one);
+    }
+    lines.resize(to);
+}
+
 }
 
 std::string lrc_path(const std::string& audio)
@@ -457,6 +569,7 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
     for (LrcLine& l : out)
         l.ms = std::min<int64_t>(l.ms - shift, kMaxStampMs);
     std::stable_sort(out.begin(), out.end(), [](const LrcLine& x, const LrcLine& y) { return x.ms < y.ms; });
+    join(out);
     for (size_t q = 0; q < out.size(); q++) {
         LrcLine& l = out[q];
         int64_t next = q + 1 < out.size() ? out[q + 1].ms - l.ms : -1;
@@ -464,8 +577,10 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
         l.text.shrink_to_fit();
         l.words.shrink_to_fit();
         l.roles.shrink_to_fit();
+        bool made = std::any_of(l.roles.begin(), l.roles.end(), [](const LrcRole& r) { return r.line; });
         for (LrcRole& r : l.roles) {
-            ends(r.words, l.end_ms, next);
+            bool past = made && !r.words.empty() && r.words.back().ms >= l.end_ms;
+            ends(r.words, past ? -1 : l.end_ms, next);
             r.text.shrink_to_fit();
             r.words.shrink_to_fit();
         }

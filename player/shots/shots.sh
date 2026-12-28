@@ -621,7 +621,8 @@ lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:acce
     lymode:1000:kana lymode:1000:kananfc lymode:1000:cjkmark lymode:1000:cjkcomma lymode:1000:cjkopen
     lymode:1000:cjkspace lymode:1000:cjkwave lymode:1000:cjktilde
     lymode:1000:credit lymode:1000:creditlong lymode:1000:creditplain lymode:1000:creditplainlong
-    lymode:1000:creditred)
+    lymode:1000:creditred lymode:1000:sametime lymode:1000:sametime3 lymode:1000:sametimeduet
+    lymode:1000:sametimelong lymode:1000:sametimefull)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
 lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)

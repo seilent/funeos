@@ -15933,7 +15933,7 @@ std::shared_ptr<const Saver::Words> App::saver_words(int64_t dur) const
         w->words.insert(w->words.end(), l.words.begin(), l.words.end());
         w->rat.push_back((uint32_t)w->roles.size());
         for (const LrcRole& r : l.roles)
-            if (r.kind != LrcRoleKind::Background) {
+            if (r.kind != LrcRoleKind::Background || r.line) {
                 uint32_t w0 = (uint32_t)w->rwords.size();
                 w->roles.push_back({r.kind, (uint32_t)w->rtext.size(), (uint32_t)r.text.size(), w0,
                                     w0 + (uint32_t)r.words.size()});

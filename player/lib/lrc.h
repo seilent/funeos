@@ -42,6 +42,7 @@ struct LrcWord {
 
 struct LrcRole {
     LrcRoleKind kind = LrcRoleKind::Translit;
+    bool line = false;
     std::string text;
     std::vector<LrcWord> words;
 };

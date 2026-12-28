@@ -1807,15 +1807,15 @@ std::vector<GlyphRun> NowPlaying::credit_runs()
     TextStyle st = lyric_role(false).style();
     int w64 = to64(tok::canvasW - tok::edge - np_lay().lyric_x);
     std::string s = credit_words(lyrics_->credit);
-    std::vector<GlyphRun> out = wrap_runs(fonts_, st, s, Dir::Ltr, w64, kRoleRows + 1);
-    if (out.size() <= kRoleRows)
+    std::vector<GlyphRun> out = wrap_runs(fonts_, st, s, Dir::Ltr, w64, kCreditRows + 1);
+    if (out.size() <= kCreditRows)
         return out;
-    const GlyphRun& last = out[kRoleRows - 1];
+    const GlyphRun& last = out[kCreditRows - 1];
     size_t from = last.is_plain ? last.at : s.size();
     for (const GlyphRun::G& g : last.g)
         from = std::min<size_t>(from, last.at + g.byte);
     std::string cut = ellipsis_cut(fonts_, st, *fonts_.layout(st, s, Dir::Ltr), s, from, w64);
-    out.resize(kRoleRows - 1);
+    out.resize(kCreditRows - 1);
     for (GlyphRun& r : wrap_runs(fonts_, st, cut, Dir::Ltr, INT_MAX, 1))
         out.push_back(std::move(r));
     return out;
@@ -1869,9 +1869,13 @@ const std::vector<GlyphRun>& NowPlaying::wrapped(int i, int form)
             for (GlyphRun& r : out)
                 r.ink_right64 = 0;
         } else {
+            bool told = role && (role->line || role->kind == LrcRoleKind::Translation);
             out = wrap_runs(fonts_, st, t, lyric_line_dir(t, lyr_dir_),
                             to64(tok::canvasW - tok::edge - np_lay().lyric_x),
-                            form < 2 ? SIZE_MAX : kRoleRows, sung ? kRowTurns : INT_MAX);
+                            form < 2 ? SIZE_MAX
+                            : told   ? kTellRows
+                                     : kRoleRows,
+                            sung ? kRowTurns : INT_MAX);
         }
         wrap_done_[form][k] = std::all_of(out.begin(), out.end(), [](const GlyphRun& r) { return r.complete; });
         if (form_words(i, form)) {
@@ -1914,9 +1918,10 @@ fx NowPlaying::lyric_blocks(int line, std::vector<LyricBlock>& out)
                 under[k] = (int)wrapped(line, wrap_form(false, role_of(kUnder[k]))).size();
         if (back_rides(line))
             ride = (int)wrapped(line - 1, wrap_form(false, role_of(LrcRoleKind::Background))).size();
-        for (int* n : {&under[2], &ride, &under[1], &under[0]})
-            if (used + (fx)(under[0] + under[1] + under[2] + ride) * np > room)
-                *n = 0;
+        for (int least : {(int)kRoleRows, 0})
+            for (int* n : {&under[2], &ride, &under[1], &under[0]})
+                if (used + (fx)(under[0] + under[1] + under[2] + ride) * np > room)
+                    *n = std::min(*n, least);
         used += (fx)(under[0] + under[1] + under[2] + ride) * np;
     }
     int prev_n = !none && line >= 1 ? (int)wrapped(line - 1, false).size() : 0;
@@ -2095,17 +2100,17 @@ void NowPlaying::column_layout(int from, int to, fx p)
     }
     col_bottom_ = std::max(vis_a, vis_b);
     int col_y0 = edge(tok::npTextTop), col_y1 = edge(col_bottom_), room_y1 = edge(lyric_room());
-    auto rows = [&](const LyricBlock& k) {
+    auto rows = [&](const LyricBlock& k, int least = 0) {
         const std::vector<GlyphRun>& w = wrapped(k.line, wrap_form(k.big, k.role));
-        return k.big ? std::min(w.size(), (size_t)k.rows) : w.size();
+        return k.big || k.role ? std::min(w.size(), (size_t)std::max(k.rows, least)) : w.size();
     };
-    auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip) {
+    auto form = [&](const LyricBlock& k, fx top, fx alpha, Rect clip, int least = 0) {
         if (k.role == role_of(LrcRoleKind::Background))
             alpha = fx_mul(alpha, back_alpha(k.line));
         int as = wrap_form(k.big, k.role);
         if (form_words(k.line, as))
             clip.y1 = std::min(room_y1, clip.y1 + word_rise(as));
-        forms_.push_back({k.line, k.big, k.top, top, (int)rows(k), k.pitch, alpha, clip, k.role});
+        forms_.push_back({k.line, k.big, k.top, top, (int)rows(k, least), k.pitch, alpha, clip, k.role});
     };
     auto grow = [&](const LyricBlock& k, const ColumnDraw& d, int& y0, int& y1) {
         const std::vector<GlyphRun>& w = wrapped(k.line, wrap_form(k.big, k.role));
@@ -2159,7 +2164,7 @@ void NowPlaying::column_layout(int from, int to, fx p)
             col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, 1});
         }
         if (fn && shown(an)) {
-            form(*fn, d.top, an, clip);
+            form(*fn, d.top, an, clip, side ? 0 : d.fa->rows);
             col_rows_.push_back({line, y0, y1, d.top, d.h, ao, an, change, side});
         }
     }
@@ -2824,10 +2829,11 @@ void NowPlaying::lyric_draws(int64_t now)
         Rect rest = clip;
         int a = -1;
         fx dy = 0;
-        for (int r = 0; r < e.rows; r++) {
+        int n = std::min(e.rows, f.rows);
+        for (int r = 0; r < n; r++) {
             row_spans(f, (size_t)r, s.rows[(size_t)(e.row + r)].run, clip, spans_);
             int y0 = r ? form_pen(f.rest, f.top, (fx)r * f.pitch) : clip.y0,
-                y1 = r + 1 < e.rows ? form_pen(f.rest, f.top, (fx)(r + 1) * f.pitch) : clip.y1;
+                y1 = r + 1 < n ? form_pen(f.rest, f.top, (fx)(r + 1) * f.pitch) : clip.y1;
             bool whole = spans_.size() == 1;
             if (a >= 0 && (!whole || spans_[0].a != a || spans_[0].dy != dy)) {
                 put(Rect{rest.x0, rest.y0, rest.x1, std::min(y0, clip.y1)}, a, dy);

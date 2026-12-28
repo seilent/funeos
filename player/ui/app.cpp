@@ -63406,7 +63406,7 @@ void App::page_warm_set()
             over_scr_ = LayerBuf(kPortraitW, kPanelRows);
     }
     bool on = rest || (over_ != Over::None && !style_draws() && !(style_shut_owed_ && style_on()) && !move_.live() &&
-                       page_gen_ != kPageSaver);
+                       page_gen_ != kPageSaver && page_screen() != kPageSaver);
     const uint16_t ids[] = {kOvPage};
     backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, on ? 1 : 0);
     const uint16_t strip[] = {kTailNpStatus};
@@ -70565,7 +70565,8 @@ Painted App::keys_content(uint32_t v, Canvas& c, int ox, int oy, int a)
 
 Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
 {
-    if ((v != page_ver_ && !(page_named_ && v == page_named_)) || a < 256 || page_gen_ == kPageSaver)
+    if ((v != page_ver_ && !(page_named_ && v == page_named_)) || a < 256 || page_gen_ == kPageSaver ||
+        page_screen() == kPageSaver)
         return Painted::Gone;
     int64_t t = page_t_ >= 0 ? page_t_ : now_;
     if (page_np_at_ >= 0 && np_behind() && !(np_.page_key(t, &page_np_) == page_np_))

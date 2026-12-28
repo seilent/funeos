@@ -45,7 +45,8 @@ public:
     int capacity() const { return cap_; }
     int raw() const { return raw_; }
     bool charging() const { return status_charging(status_); }
-    bool charging_now() const { return status_ == "Charging"; }
+    bool charging_shown() const { return status_charging(shown_); }
+    bool charging_now() const { return shown_ == "Charging"; }
     bool external() const { return ext_; }
     bool onbatt() const { return onbatt_; }
     bool powered() const { return powered_; }
@@ -70,6 +71,7 @@ private:
     static void run(Shared& s);
     void ask(bool all);
     void set(const Facts& f);
+    void show_status();
     int paced(int raw);
     void count(int64_t now);
 
@@ -77,8 +79,8 @@ private:
     std::shared_ptr<Shared> s_;
     pthread_t th_{};
     std::deque<BatteryEvent> ev_;
-    std::string status_;
-    int64_t start_ = 0, paced_at_ = 0, level_at_ = 0;
+    std::string status_, shown_;
+    int64_t start_ = 0, paced_at_ = 0, level_at_ = 0, shown_at_ = 0, fell_at_ = -1;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
     int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
     bool ext_ = false, onbatt_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false;

@@ -1268,7 +1268,7 @@ private:
     };
     LogStream* log_stream_ = nullptr;
     LogsPull logs_;
-    uint32_t logs_ids_ = 0;
+    uint32_t logs_ids_ = 0, logs_over_gen_ = 0, logs_over_id_ = 0;
     int64_t logs_next_ = 0;
     bool trashed_ = false, copy_wait_ = false, emptying_ = false, restoring_ = false;
     std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> web_rescan_;

@@ -61,6 +61,8 @@ void LinkServer::logs_get(Peer& p, LinkCommand& c, int64_t now)
         logs_.web = p.cls == LinkClass::web;
         logs_.id = logs_ids_;
         logs_next_ = now + kLogsGapMs;
+    } else if (id == logs_over_id_ && p.gen == logs_over_gen_) {
+        return fail(proto::err::cancelled, "stopped");
     } else if (logs_.gen != p.gen || logs_.id != id || logs_.at != at || logs_.waits) {
         return fail(proto::err::badValue, "refused");
     }
@@ -131,6 +133,8 @@ void LinkServer::logs_end(const char* why, int64_t now)
         return;
     LogsPull d = std::move(logs_);
     logs_ = LogsPull();
+    logs_over_gen_ = d.gen;
+    logs_over_id_ = d.id;
     log_stream_->cancel();
     log_event("funeos: logs to session %u ended at %u bytes, %s\n", d.gen, d.at, why);
     Peer* p = d.waits ? peer(d.gen) : nullptr;

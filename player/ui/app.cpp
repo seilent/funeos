@@ -38706,6 +38706,8 @@ void App::fonts_ready()
         toast_ver_++;
         toast_glow_ver_++;
     }
+    if (std::exchange(letter_missed_, false))
+        letter_ver_++;
     if (Keyboard* k = keypad(); std::exchange(keys_missed_, false) && k)
         k->keys_refresh();
     home_missed_apply();
@@ -73100,7 +73102,10 @@ Painted App::letter_draw(uint32_t v, Canvas* c, AlphaRows* o, int ox, int oy, in
     Scope scope(page_fit(rest_id_), "letter");
     TextStyle st = role::jumpLetter.style();
     int x64 = letter_x64_ + 64 * ox, base = letter_base_ + oy;
+    uint32_t misses = fonts_.fallback_misses();
     bool ok = o ? fonts_.cover(*o, st, letter_of_, x64, base) : fonts_.draw(*c, st, letter_of_, x64, base, kWhite, a);
+    if (fonts_.fallback_misses() != misses)
+        letter_missed_ = true;
     return ok ? Painted::Done : Painted::Owed;
 }
 

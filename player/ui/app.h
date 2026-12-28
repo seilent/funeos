@@ -8379,6 +8379,7 @@ private:
     LetterLook letter_drawn_;
     const char* letter_of_ = nullptr;
     uint32_t letter_ver_ = 0;
+    bool letter_missed_ = false;
     int letter_x64_ = 0, letter_base_ = 0;
     Rect letter_box_;
     enum class ListBy : uint8_t { None, List, Rect };

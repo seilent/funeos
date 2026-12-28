@@ -2236,6 +2236,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     const char* type = card_mount_type(l.fs);
+    const char* names = strcmp(type, "vfat") == 0 ? "utf8" : "";
     if (!*type)
         return false;
     bool closed = !vol.empty() && fat_record(fat_line(read_text(data + "/fatcheck.vol"), v)).closed == v.fp;
@@ -2244,7 +2245,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
             *refused = "data not read";
         return false;
     }
-    if (!mount_part(env, node, at, type, "", ro)) {
+    if (!mount_part(env, node, at, type, names, ro)) {
         if (closed)
             card_note(data, v, true);
         return false;

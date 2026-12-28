@@ -1545,13 +1545,14 @@ Rect AlbumPage::spot_tick()
     return owed;
 }
 
-void AlbumPage::attach_rows(bool force)
+void AlbumBody::attach_rows(const ListModel& m, bool force)
 {
+    ListView& l = pane();
     fx band = has_rings() ? tok::detailBlockRing + tok::albumRowsGap : 0;
     fx top = kept_u(tok::albumRowsTop + band), collapse = kept_u(kShrink + kDock + band);
-    if (force || top != list_.top() || collapse != list_.collapse())
-        list_.attach(&rows_, sz().rowHeight, top, content_bottom(), collapse);
-    list_.first_docks = band > 0;
+    if (force || top != l.top() || collapse != l.collapse())
+        l.attach(&m, sz().rowHeight, top, content_bottom(), collapse);
+    l.first_docks = band > 0;
 }
 
 std::string AlbumPage::head_line(bool title) const
@@ -1571,7 +1572,7 @@ void AlbumPage::open(std::shared_ptr<const Snapshot> s, uint32_t album, const Pl
     snap_ = std::move(s);
     rows_.player = p;
     load(album);
-    attach_rows(false);
+    attach_rows(rows_, false);
     touch_down_ = touch_list_ = key_held_ = false;
     rings_.drop();
     rings_.reset();
@@ -1609,7 +1610,7 @@ void AlbumPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
             break;
         }
     load(found);
-    attach_rows(false);
+    attach_rows(rows_, false);
     list_.reset_model(&rows_, now, key);
     if (!has_rings())
         rings_.on = false;
@@ -1623,7 +1624,7 @@ void AlbumPage::set_shelf(std::shared_ptr<const ShelfList> s, int64_t now)
     if (!epub())
         return;
     load(shelf_ ? shelf_->find(key_) : kNone);
-    attach_rows(false);
+    attach_rows(rows_, false);
     list_.reset_model(&rows_, now, key);
     dirty_ = true;
 }
@@ -1655,13 +1656,13 @@ void AlbumPage::set_pages(std::shared_ptr<const TocPages> p, int64_t now)
     dirty_ = true;
 }
 
-pos64 AlbumPage::text_rise() const
+pos64 AlbumBody::text_rise() const
 {
     fx descent = fx_div(fx_int(fonts_.descent(role::npAlbum.std_style().px)), ppu());
     return std::max<pos64>(1, (pos64)kept_u(tok::albumArtTop - tok::npAlbumBaseline) - descent);
 }
 
-pos64 AlbumPage::text_x() const
+pos64 AlbumBody::text_x() const
 {
     if (!kAlbum.docks)
         return kept_u(kAlbum.text_x);
@@ -1670,9 +1671,9 @@ pos64 AlbumPage::text_x() const
            (pos64)kept_u(kDockX - tok::edge) * std::min(dock(), end) / end;
 }
 
-int AlbumPage::art_side_px() const { return px64(art_top() + art_side()) - px64(art_top()); }
+int AlbumBody::art_side_px() const { return px64(art_top() + art_side()) - px64(art_top()); }
 
-Rect AlbumPage::content_rect() const
+Rect AlbumBody::content_rect() const
 {
     int top = px64(rows_top()), art = std::min(px64(art_top()), art_top_drawn_);
     if (to64((fx)text_x()) != text_drawn_)
@@ -1682,7 +1683,7 @@ Rect AlbumPage::content_rect() const
     return {px(kAlbum.rows_x), top, kPortraitW, px(content_bottom())};
 }
 
-void AlbumPage::draw_header(Canvas& c)
+void AlbumBody::draw_header(Canvas& c)
 {
     int x64 = to64((fx)text_x()), x = px64(text_x());
     text_drawn_ = x64;
@@ -1700,7 +1701,7 @@ void AlbumPage::draw_header(Canvas& c)
         retry_ = true;
 }
 
-Rect AlbumPage::art_rect() const
+Rect AlbumBody::art_rect() const
 {
     int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
     return Rect{ax, ay, ax + side, ay + side};
@@ -1711,12 +1712,15 @@ const Image* AlbumPage::art_image() const
     return has_album() ? tiles_.peek(album_, std_px(tok::tileL)) : nullptr;
 }
 
-const Image* AlbumPage::art_tile(bool& shown, bool large_first)
+const Image* AlbumPage::art_held(int side, uint32_t& gen, bool touch)
 {
-    shown = !no_art_;
-    if (no_art_)
-        return nullptr;
-    int side = art_side_px();
+    const Image* t = touch ? tiles_.get(album_, side) : tiles_.peek(album_, side);
+    gen = t ? tiles_.entry_gen(album_, side) : 0;
+    return t;
+}
+
+const Image* AlbumPage::art_pick(int side, bool large_first)
+{
     bool ok = has_album();
     int grid = std_px(kGridTile), large = std_px(tok::tileL);
     const Image* img = ok && !large_first && side <= grid ? tiles_.get(album_, grid) : nullptr;
@@ -1727,7 +1731,19 @@ const Image* AlbumPage::art_tile(bool& shown, bool large_first)
     return img;
 }
 
-void AlbumPage::draw_art(Canvas& c)
+bool AlbumPage::art_cell(ArtCell& cell) const
+{
+    cell.album = album_;
+    return has_album();
+}
+
+const Image* AlbumBody::art_tile(bool& shown, bool large_first)
+{
+    shown = !no_art_;
+    return shown ? art_pick(art_side_px(), large_first) : nullptr;
+}
+
+void AlbumBody::draw_art(Canvas& c)
 {
     prof::Scope ps(prof::AlbArt);
     int side = art_side_px(), ax = std_px(tok::albumArtX), ay = px64(art_top());
@@ -1738,10 +1754,14 @@ void AlbumPage::draw_art(Canvas& c)
     if (!shown)
         return;
     int grid = std_px(kGridTile), want = side <= grid ? grid : std_px(tok::tileL);
-    if (!twin_ && has_album())
-        for (int s : {grid, std_px(tok::tileL)})
-            art_cells_.push_back(
-                {Rect{ax, ay, ax + side, ay + side}, s, album_, {}, !img || (s == want && img->w != want)});
+    if (ArtCell cell; !twin_ && art_cell(cell)) {
+        cell.r = Rect{ax, ay, ax + side, ay + side};
+        for (int s : {grid, std_px(tok::tileL)}) {
+            cell.px = s;
+            cell.bare = !img || (s == want && img->w != want);
+            art_cells_.push_back(cell);
+        }
+    }
     Rect keep = c.clip();
     c.set_clip(Rect{ax, ay, ax + side, ay + side}.intersect(keep));
     PageInk ink(c, InkRole::Tile, kPgTile, tile_line({ax, ay, ax + side, ay + side}));
@@ -1754,25 +1774,25 @@ void AlbumPage::draw_art(Canvas& c)
     c.set_clip(keep);
 }
 
-HeaderBox AlbumPage::header_box() const { return album_header_box(fonts_, word(), kAlbum.header_right); }
+HeaderBox AlbumBody::header_box() const { return album_header_box(fonts_, word(), kAlbum.header_right); }
 
-bool AlbumPage::header_hit(fx x, fx y) const { return header_box().hit(x, y); }
+bool AlbumBody::header_hit(fx x, fx y) const { return header_box().hit(x, y); }
 
-bool AlbumPage::art_hit(fx x, fx y) const
+bool AlbumBody::art_hit(fx x, fx y) const
 {
     int hx = px(x), hy = px(y);
     Rect art = art_rect();
     return hx >= art.x0 && hx < art.x1 && hy >= art.y0 && hy < art.y1;
 }
 
-Rect AlbumPage::lines_rect() const
+Rect AlbumBody::lines_rect() const
 {
     int lx = px64(text_x()), top = lines_top();
     Scope scope(Fit::Std, "album.block");
     return {lx, top, px(canvas_w() - tok::edge), lines_bottom()};
 }
 
-bool AlbumPage::head_hit(fx x, fx y) const
+bool AlbumBody::head_hit(fx x, fx y) const
 {
     if (header_hit(x, y))
         return false;
@@ -1782,9 +1802,9 @@ bool AlbumPage::head_hit(fx x, fx y) const
     return art || (hx >= l.x0 && hx < l.x1 && hy >= l.y0 && hy < l.y1);
 }
 
-void AlbumPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
+void AlbumBody::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
 {
-    album_leave_bands(fonts_, head_line(false).c_str(), head_line(true).c_str(), art_rect(), px64(rows_top()), list_,
+    album_leave_bands(fonts_, head_line(false).c_str(), head_line(true).c_str(), art_rect(), px64(rows_top()), pane(),
                       r, p);
 }
 
@@ -1878,15 +1898,15 @@ void detail_leave_bands(int rows, int name_top, const ListView& list, int press_
     }
 }
 
-int AlbumPage::ring_alpha() const
+int AlbumBody::ring_alpha() const
 {
     if (!has_rings())
         return 0;
-    pos64 fade = kept_u(tok::albumRingFade), l = std::clamp<pos64>(list_.lift() - ring_fade_start(), 0, fade);
+    pos64 fade = kept_u(tok::albumRingFade), l = std::clamp<pos64>(pane().lift() - ring_fade_start(), 0, fade);
     return (int)(256 * (fade - l) / fade);
 }
 
-int AlbumPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
+int AlbumBody::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
 {
     if (ring_alpha() != 256)
         return 0;
@@ -1900,14 +1920,14 @@ int AlbumPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
     return n;
 }
 
-bool AlbumPage::ring_box_y(pos64& y0, pos64& y1) const
+bool AlbumBody::ring_box_y(pos64& y0, pos64& y1) const
 {
     y0 = rows_top();
     y1 = std::min<pos64>(ring_bottom(), content_bottom());
     return ring_alpha() > 0;
 }
 
-int AlbumPage::ring_hit(fx x, fx y) const
+int AlbumBody::ring_hit(fx x, fx y) const
 {
     pos64 y0, y1;
     if (!ring_box_y(y0, y1) || (pos64)y < y0 || (pos64)y >= y1)
@@ -1915,7 +1935,7 @@ int AlbumPage::ring_hit(fx x, fx y) const
     return rings_.hit(to_std(x));
 }
 
-bool AlbumPage::ring_px(int i, int& x, int& y) const
+bool AlbumBody::ring_px(int i, int& x, int& y) const
 {
     if (i < 0 || i >= rings_.count || !has_rings() || ring_alpha() < 256)
         return false;
@@ -1927,13 +1947,13 @@ bool AlbumPage::ring_px(int i, int& x, int& y) const
     return true;
 }
 
-Rect AlbumPage::ring_area() const
+Rect AlbumBody::ring_area() const
 {
-    int bottom = std::min(list_.view_px(), px(content_bottom()));
+    int bottom = std::min(pane().view_px(), px(content_bottom()));
     return Rect{0, px64(rows_top() - kept_u(tok::albumRowsGap)), kPortraitW, bottom}.intersect(kScreen);
 }
 
-void AlbumPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
+void AlbumBody::draw_rings(Canvas& c, int64_t now, bool hide_focus)
 {
     int a = ring_alpha();
     if (a <= 0)
@@ -1953,7 +1973,7 @@ void AlbumPage::draw_rings(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(keep);
 }
 
-Rect AlbumPage::draw_press(Canvas& c, int64_t now)
+Rect AlbumBody::draw_press(Canvas& c, int64_t now)
 {
     Rect area = ring_area();
     if (area.empty())
@@ -1966,31 +1986,31 @@ Rect AlbumPage::draw_press(Canvas& c, int64_t now)
     return area;
 }
 
-int AlbumPage::lines_top() const
+int AlbumBody::lines_top() const
 {
     Scope scope(Fit::Std, "album.block");
     return px(tok::npTextTop) - fonts_.ascent(role::npArtist.style().px);
 }
 
-int AlbumPage::lines_bottom() const
+int AlbumBody::lines_bottom() const
 {
     Scope scope(Fit::Std, "album.block");
     return px(tok::npAlbumBaseline) + fonts_.descent(role::npAlbum.style().px);
 }
 
-int AlbumPage::raster_top() const
+int AlbumBody::raster_top() const
 {
     Scope scope(Fit::Std, "album.block");
     return lines_top() - role::npArtist.style().px / 6;
 }
 
-int AlbumPage::raster_bottom() const
+int AlbumBody::raster_bottom() const
 {
     Scope scope(Fit::Std, "album.block");
     return lines_bottom() + role::npAlbum.style().px / 12;
 }
 
-void AlbumPage::raster_size(AlbumRaster r, int& w, int& h)
+void AlbumBody::raster_size(AlbumRaster r, int& w, int& h)
 {
     Scope scope(Fit::Std, "album.block");
     int d = px(tok::detailBlockRing), si = px(tok::ringStrokeIdle), sf = px(tok::ringStrokeFocused);
@@ -2019,7 +2039,7 @@ void AlbumPage::raster_size(AlbumRaster r, int& w, int& h)
     h = cv->h;
 }
 
-bool AlbumPage::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool focused)
+bool AlbumBody::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool focused)
 {
     Rect keep = c.clip();
     c.set_clip(at.intersect(keep));
@@ -2061,11 +2081,11 @@ bool AlbumPage::paint_raster(AlbumRaster r, Canvas& c, Rect at, int ring, bool f
     return ok;
 }
 
-AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
+AlbumQuads AlbumBody::quads(int64_t now, bool hide_focus, bool covered)
 {
     AlbumQuads q;
     int bottom = px(content_bottom()), top = ring_top_px(), tx = px64(text_x());
-    q.pane_y = list_.view_px();
+    q.pane_y = pane().view_px();
     q.rows_clip = rows_clip();
     q.press_clip = {0, px64(rows_top() - kept_u(tok::albumRowsGap)), kPortraitW, bottom};
     q.ring_a = ring_alpha();
@@ -2095,42 +2115,44 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
     return q;
 }
 
-bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown)
+bool AlbumBody::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown)
 {
+    ListView& l = pane();
     bool rings = rings_.on;
-    Row& row = list_.slot(r);
+    Row& row = l.slot(r);
     fx a = rings ? tok::type_listPrimary_alphaDim
-                 : list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
+                 : l.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
     if (rings_.on)
-        a = list_.row_flat(r, a);
-    return draw_list_row(c, fonts_, &glyphs_, row, top, a, false, list_.glow(r, now), now, focus_shown && !rings);
+        a = l.row_flat(r, a);
+    return draw_list_row(c, fonts_, &glyphs_, row, top, a, false, l.glow(r, now), now, focus_shown && !rings);
 }
 
-bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown)
+bool AlbumBody::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown)
 {
-    int n = rows_.count();
+    ListView& l = pane();
+    int n = row_count();
     if (n == 0)
         return true;
-    int rest = list_.rest_row();
+    int rest = l.rest_row();
     bool on = std::exchange(rings_.on, look.rings);
-    list_.set_rest(true);
-    list_.set_rest_row(look.rest);
-    list_.set_rest_mix(look.step, look.mix);
+    l.set_rest(true);
+    l.set_rest_row(look.rest);
+    l.set_rest_mix(look.step, look.mix);
     Rect keep = c.clip();
     c.set_clip(Rect{0, at, kPortraitW, at + y1 - y0}.intersect(keep));
     bool ok = true;
     for (int r = 0; r < n; r++) {
-        int top = px64(list_.row_top(r));
+        int top = px64(l.row_top(r));
         if (top >= y1)
             break;
-        if (px64(list_.row_top(r + 1)) <= y0)
+        if (px64(l.row_top(r + 1)) <= y0)
             continue;
         ok = paint_row(c, r, at + top - y0, now, focus_shown) && ok;
     }
     c.set_clip(keep);
-    list_.set_rest(false);
-    list_.set_rest_row(rest);
-    list_.set_rest_step(-1, false);
+    l.set_rest(false);
+    l.set_rest_row(rest);
+    l.set_rest_step(-1, false);
     rings_.on = on;
     return ok;
 }
@@ -2144,58 +2166,60 @@ int AlbumPage::playing_row() const
     return -1;
 }
 
-int AlbumPage::rows_reach() const { return px64(list_.row_top(rows_.count())); }
+int AlbumBody::rows_reach() const { return px64(pane().row_top(row_count())); }
 
-uint64_t AlbumPage::rows_base_version() const
+uint64_t AlbumBody::rows_base_version() const
 {
-    return stamp_mix({(uint64_t)list_.gen(), (uint64_t)list_.table_ver(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(),
-                      (uint64_t)accent_off(), (uint64_t)(int64_t)list_.hide_title});
+    const ListView& l = pane();
+    return stamp_mix({(uint64_t)l.gen(), (uint64_t)l.table_ver(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(),
+                      (uint64_t)accent_off(), (uint64_t)(int64_t)l.hide_title});
 }
 
-uint64_t AlbumPage::rows_version() const
+uint64_t AlbumBody::rows_version() const
 {
-    return stamp_mix({rows_base_version(), (uint64_t)(int64_t)list_.focus_row(), (uint64_t)rings_.on});
+    return stamp_mix({rows_base_version(), (uint64_t)(int64_t)pane().focus_row(), (uint64_t)rings_.on});
 }
 
-bool AlbumPage::moving(int64_t now) const
+bool AlbumBody::moving(int64_t now) const
 {
-    bool scroll = list_.moving();
-    bool focus = list_.focus_moving(now);
-    bool press = pressing(now) || list_.press_stale(now);
-    bool glow = list_.glow_live(now);
+    const ListView& l = pane();
+    bool scroll = l.moving();
+    bool focus = l.focus_moving(now);
+    bool press = pressing(now) || l.press_stale(now);
+    bool glow = l.glow_live(now);
     return scroll || focus || press || glow;
 }
 
-uint64_t AlbumPage::raster_version() const
+uint64_t AlbumBody::raster_version() const
 {
     return stamp_mix({(uint64_t)ui_scheme(), (uint64_t)fonts_.owed_epoch(),
                       hash64_join(head_line(false), '\n', head_line(true))});
 }
 
-uint64_t AlbumPage::press_version(int ring, bool focused) const
+uint64_t AlbumBody::press_version(int ring, bool focused) const
 {
     return stamp_mix({(uint64_t)(int64_t)ring, (uint64_t)focused, (uint64_t)ui_scheme(),
                       (uint64_t)fonts_.owed_epoch()});
 }
 
-void AlbumPage::fade_focus()
+void AlbumBody::fade_focus()
 {
     pos64 gone = ring_fade_start() + (pos64)kept_u(tok::albumRingFade);
-    if (rings_.on && ring_alpha() <= 0 && list_.scroll().target() >= gone) {
+    if (rings_.on && ring_alpha() <= 0 && pane().scroll().target() >= gone) {
         rings_.on = false;
         dirty_ = true;
     }
 }
 
-bool AlbumPage::step(int64_t now)
+bool AlbumBody::step(int64_t now)
 {
     head_sheet_ = false;
-    bool moved = list_.step(now);
+    bool moved = pane().step(now);
     fade_focus();
     return moved;
 }
 
-void AlbumPage::key_down(int64_t now)
+void AlbumBody::key_down(int64_t now)
 {
     key_held_ = true;
     head_sheet_ = false;
@@ -2205,21 +2229,22 @@ void AlbumPage::key_down(int64_t now)
         DetailPage::key_down(now);
 }
 
-void AlbumPage::key_up(int64_t now)
+void AlbumBody::key_up(int64_t now)
 {
     key_held_ = false;
     rings_.key_up(now);
     DetailPage::key_up(now);
 }
 
-DetailPage::Act AlbumPage::ring_act()
+DetailPage::Act AlbumBody::ring_act()
 {
     dirty_ = true;
     return rings_.ring == 0 ? Act::Play : rings_.ring == 1 ? Act::Add : Act::Shuffle;
 }
 
-void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
+void AlbumBody::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
 {
+    ListView& l = pane();
     if (!twin_)
         art_cells_.clear();
     {
@@ -2234,9 +2259,9 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     prof::Scope ps(prof::AlbRows);
     Rect keep = c.clip();
     c.set_clip(Rect{px(kAlbum.rows_x), px64(rows_top()), kPortraitW, px(content_bottom())}.intersect(keep));
-    list_.settle_view();
-    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        int top = list_.row_px(r);
+    l.settle_view();
+    for (int r = l.first_visible(); r <= l.last_visible(); r++) {
+        int top = l.row_px(r);
         if (!paint_row(c, r, top, now, !hide_focus && !covered))
             retry_ = true;
     }
@@ -2244,7 +2269,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     draw_rings(c, now, hide_focus);
 }
 
-void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
+void AlbumBody::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
 {
     retry_ = false;
     c.set_clip(kScreen);
@@ -2257,7 +2282,7 @@ void AlbumPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool 
     bare_ = false;
     paint_thumb(c, now);
     c.set_clip(kScreen);
-    drawn_off_ = list_.offset();
+    drawn_off_ = pane().offset();
     drawn_at_ = now;
     dirty_ = retry_;
 }
@@ -2269,44 +2294,45 @@ bool AlbumPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
     return !tracks.empty();
 }
 
-DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
+DetailPage::Act AlbumBody::event(const Event& e, int64_t now)
 {
+    ListView& l = pane();
     switch (e.kind) {
     case Ev::KnobCw:
         if (rings_.on && rings_.ring < rings_.count - 1) {
             rings_.turn(rings_.ring + 1, key_held_, now);
-            list_.to_top(now);
+            l.to_top(now);
         } else if (rings_.on) {
-            if (!rows_.count())
+            if (!row_count())
                 return Act::None;
             rings_.on = false;
-            list_.set_focus(0, 0, now, false);
-            list_.ensure_visible(now);
+            l.set_focus(0, 0, now, false);
+            l.ensure_visible(now);
             if (key_held_) {
                 rings_.press[rings_.ring].cancel(now);
-                list_.key_down(now);
+                l.key_down(now);
             }
         } else {
-            list_.move(1, now);
+            l.move(1, now);
             return Act::None;
         }
         dirty_ = true;
         return Act::None;
     case Ev::KnobCcw:
-        if (!rings_.on && has_rings() && list_.focus_row() == 0) {
+        if (!rings_.on && has_rings() && l.focus_row() == 0) {
             rings_.on = true;
             rings_.ring = rings_.count - 1;
-            list_.to_top(now);
+            l.to_top(now);
             if (key_held_) {
-                list_.key_up(now);
+                l.key_up(now);
                 rings_.press[rings_.ring].down(now);
             }
         } else if (!rings_.on) {
-            list_.move(-1, now);
+            l.move(-1, now);
             return Act::None;
         } else if (rings_.ring > 0) {
             rings_.turn(rings_.ring - 1, key_held_, now);
-            list_.to_top(now);
+            l.to_top(now);
         } else {
             return Act::None;
         }
@@ -2315,19 +2341,19 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
     case Ev::KnobSelect:
         if (rings_.on)
             return ring_act();
-        return rows_.count() ? Act::Play : Act::None;
+        return row_count() ? row_act(l.focus_row(), now) : Act::None;
     case Ev::TouchDown: {
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_ms_ = e.ms;
         bool head = (pos64)e.y < rows_top();
-        bool catches = head && list_.scroll().flinging() && !header_hit(e.x, e.y);
+        bool catches = head && l.scroll().flinging() && !header_hit(e.x, e.y);
         touch_list_ = !head || catches;
         head_drag_ = !touch_list_;
         if (touch_list_)
-            list_.press(e.x, e.y, e.ms, now, catches ? -1 : ListView::kByPlace);
-        rings_.touch = touch_list_ && list_.caught() ? -1 : ring_hit(e.x, e.y);
+            l.press(e.x, e.y, e.ms, now, catches ? -1 : ListView::kByPlace);
+        rings_.touch = touch_list_ && l.caught() ? -1 : ring_hit(e.x, e.y);
         head_touch_ = !touch_list_ && rings_.touch < 0 && head_hit(e.x, e.y);
         art_touch_ = head_touch_ && art_hit(e.x, e.y);
         head_sheet_ = false;
@@ -2337,7 +2363,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             rings_.press[rings_.ring].down(now);
             dirty_ = true;
         }
-        if (touch_list_ && list_.pressed_row() >= 0 && rings_.on) {
+        if (touch_list_ && l.pressed_row() >= 0 && rings_.on) {
             rings_.on = false;
             ring_flip_ = true;
         }
@@ -2349,7 +2375,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             if (axis_of((int64_t)e.x - touch_x_, (int64_t)e.y - touch_y_) == Axis::Vertical) {
                 head_touch_ = art_touch_ = false;
                 touch_list_ = true;
-                list_.press(touch_x_, touch_y_, touch_ms_, now, -1, true);
+                l.press(touch_x_, touch_y_, touch_ms_, now, -1, true);
             }
         }
         if (rings_.touch >= 0 && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {
@@ -2359,7 +2385,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         if (touch_list_) {
             int row;
             list_touch(e, now, row);
-            if (list_.dragging() && rings_.on && has_rings()) {
+            if (l.dragging() && rings_.on && has_rings()) {
                 rings_.on = false;
                 ring_flip_ = true;
             }
@@ -2384,14 +2410,14 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
             fade_focus();
             if (row >= 0)
-                return Act::Play;
+                return row_act(row, now);
             return ring >= 0 && tap ? ring_act() : Act::None;
         }
         if (touch_tap(touch_x_, touch_y_, e.x, e.y) && header_hit(touch_x_, touch_y_))
             return Act::Back;
-        pos64 docked = std::min<pos64>(list_.collapse(), list_.scroll().limit());
-        if (tap && art && list_.scroll().target() < docked) {
-            list_.scroll_to(now, docked, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+        pos64 docked = std::min<pos64>(l.collapse(), l.scroll().limit());
+        if (tap && art && l.scroll().target() < docked) {
+            l.scroll_to(now, docked, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
             dirty_ = true;
         }
         return Act::None;

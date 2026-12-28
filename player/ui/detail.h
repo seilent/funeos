@@ -18,6 +18,7 @@
 #include "../lib/shelf.h"
 #include "list.h"
 #include "marks.h"
+#include "pageid.h"
 #include "pagemove.h"
 #include "player.h"
 #include "playing.h"
@@ -705,51 +706,22 @@ struct AlbumQuads {
     Rect lines_clip;
 };
 
-class AlbumPage : public DetailPage {
+class AlbumBody : public DetailPage {
 public:
-    static constexpr bool kRestFrame = true;
-    AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
-    bool rows_local() const override { return true; }
     static constexpr fx kShrink = tok::tileL - tok::tileS;
     static constexpr fx kDockX = tok::albumArtX + tok::tileS + tok::tileLGutter;
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
-    void start()
-    {
-        list_.set_fonts(&fonts_, track_row_line);
-        attach_rows(true);
-        list_.press_rows = true;
-    }
-    void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
-    void restore(pos64 off, int focus, int64_t now);
-    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void release(int64_t now) override;
+    AlbumBody(Fonts& f, TileCache& t, GlyphCache& g) : DetailPage(f, t, g) {}
+    virtual PageId body_page() const = 0;
+    virtual uint64_t body_id() const = 0;
+    virtual const char* word() const { return "albums"; }
+    virtual bool has_rings() const = 0;
+    virtual int playing_row() const = 0;
+    virtual int spot_row() const { return -1; }
+    virtual uint32_t spot_rev() const { return 0; }
+    virtual const Image* art_held(int side, uint32_t& gen, bool touch) = 0;
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false) override;
     Act event(const Event& e, int64_t now) override;
-    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
-    ListView& pane() override { return list_; }
-    const ListView& pane() const override { return list_; }
-    uint32_t album() const { return album_; }
-    uint64_t key() const { return key_; }
-    bool book() const { return book_; }
-    bool epub() const { return shelf_album(album_); }
-    const char* word() const { return book_ || epub() ? "books" : "albums"; }
-    void set_shelf(std::shared_ptr<const ShelfList> s, int64_t now);
-    void set_toc(std::shared_ptr<const BookToc> t, int64_t now);
-    void set_pages(std::shared_ptr<const TocPages> p, int64_t now);
-    bool toc_row(int row) const { return rows_.toc && row >= 0 && (size_t)row < rows_.toc->rows.size(); }
-    void spot_changed();
-    bool spot_stale() const;
-    Rect spot_tick();
-    int spot_row() const { return rows_.spot; }
-    int spot_secs() const { return rows_.spot >= 0 ? (int)spot_left(rows_.spot, rows_.spot_ms) : -1; }
-    Rect spot_rect() const { return list_.row_rect(rows_.spot, 0); }
-    uint32_t spot_rev() const { return spot_rev_; }
-    void move_key(const AlbumMoves& moves)
-    {
-        for (const auto& m : moves)
-            if (key_ == m.first)
-                key_ = m.second;
-    }
     HeaderBox header_box() const;
     bool header_hit(fx x, fx y) const;
     bool head_hit(fx x, fx y) const;
@@ -762,17 +734,15 @@ public:
     bool head_touched() const { return head_touch_; }
     const RingRow& ring_row() const { return rings_; }
 #endif
-    const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
-    pos64 dock() const { return std::clamp<pos64>(list_.lift() - kept_u(kShrink), 0, kept_u(kDock)); }
-    pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
+    pos64 dock() const { return std::clamp<pos64>(pane().lift() - kept_u(kShrink), 0, kept_u(kDock)); }
+    pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(pane().lift(), kept_u(kShrink)); }
     pos64 art_top() const { return (pos64)kept_u(album_lay().art_top) - dock(); }
     pos64 text_rise() const;
     pos64 text_x() const;
     pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
-    bool has_rings() const { return epub() || !rows_.tracks.empty(); }
-    int ring_top_px() const { return px64((pos64)kept_u(tok::albumRowsTop) - list_.top()) + list_.view_px(); }
-    pos64 ring_bottom() const { return (pos64)list_.top() - list_.offset(); }
+    int ring_top_px() const { return px64((pos64)kept_u(tok::albumRowsTop) - pane().top()) + pane().view_px(); }
+    pos64 ring_bottom() const { return (pos64)pane().top() - pane().offset(); }
     pos64 ring_fade_start() const
     {
         return std::max<pos64>(0, (pos64)kept_u(tok::albumRowsTop + tok::detailBlockRing) - content_bottom());
@@ -791,7 +761,6 @@ public:
         bool rings = false;
     };
     bool paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, const Look& look, bool focus_shown = true);
-    int playing_row() const;
     Rect rows_clip() const { return {0, px64(rows_top()), kPortraitW, px(content_bottom())}; }
     Thumb album_thumb(int64_t now) { return thumb_step(now); }
     int rows_reach() const;
@@ -830,7 +799,7 @@ public:
         rings_.hold(now);
         DetailPage::hold_presses(now);
     }
-    bool presses_rest(int64_t now) const override { return rings_.rest(now) && list_.presses().rest(now); }
+    bool presses_rest(int64_t now) const override { return rings_.rest(now) && pane().presses().rest(now); }
     void reset_presses() override
     {
         rings_.reset();
@@ -857,19 +826,30 @@ public:
     }
 
 protected:
+    virtual std::string head_line(bool title) const = 0;
+    virtual const Image* art_pick(int side, bool large_first) = 0;
+    virtual bool art_cell(ArtCell& cell) const = 0;
+    virtual Act ring_act();
+    virtual Act row_act(int row, int64_t now)
+    {
+        (void)row;
+        (void)now;
+        return Act::Play;
+    }
+    void attach_rows(const ListModel& m, bool force);
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
     Rect content_rect() const override;
     Rect draw_press(Canvas& c, int64_t now) override;
 
+    RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 3, false};
+    bool key_held_ = false;
+
 private:
-    void load(uint32_t album);
-    bool find_spot();
-    bool live_spot(int& row, uint32_t& ms) const;
-    uint32_t spot_left(int row, uint32_t ms) const;
-    void attach_rows(bool force);
-    std::string head_line(bool title) const;
-    const ShelfBook* shelf_book() const { return shelf_ ? shelf_->of(album_) : nullptr; }
-    bool has_album() const { return shelf_book() || (snap_ && album_ < snap_->albums()); }
+    int row_count() const
+    {
+        const ListModel* m = pane().model();
+        return m ? m->count() : 0;
+    }
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
     int lines_bottom() const;
@@ -877,22 +857,83 @@ private:
     int raster_bottom() const;
     bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown);
     void fade_focus();
-    Act ring_act();
     void draw_art(Canvas& c);
     void draw_header(Canvas& c);
     int art_side_px() const;
 
-    uint32_t album_ = kNone;
     int art_drawn_ = -1, art_top_drawn_ = -1, text_drawn_ = -1;
-    bool bare_ = false, no_art_ = false, key_held_ = false, head_touch_ = false, head_sheet_ = false, book_ = false;
-    bool art_touch_ = false, live_ = false, head_drag_ = false;
+    bool bare_ = false, no_art_ = false, head_touch_ = false, head_sheet_ = false;
+    bool art_touch_ = false, head_drag_ = false;
     int64_t touch_ms_ = 0;
+};
+
+class AlbumPage : public AlbumBody {
+public:
+    static constexpr bool kRestFrame = true;
+    AlbumPage(Fonts& f, TileCache& t, GlyphCache& g) : AlbumBody(f, t, g) {}
+    bool rows_local() const override { return true; }
+    void start()
+    {
+        list_.set_fonts(&fonts_, track_row_line);
+        attach_rows(rows_, true);
+        list_.press_rows = true;
+    }
+    void open(std::shared_ptr<const Snapshot> s, uint32_t album, const Player* p, int64_t now, uint32_t track = kNone);
+    void restore(pos64 off, int focus, int64_t now);
+    void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
+    void release(int64_t now) override;
+    bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const override;
+    ListView& pane() override { return list_; }
+    const ListView& pane() const override { return list_; }
+    PageId body_page() const override { return PageId::Album; }
+    uint64_t body_id() const override { return album_; }
+    uint32_t album() const { return album_; }
+    uint64_t key() const { return key_; }
+    bool book() const { return book_; }
+    bool epub() const { return shelf_album(album_); }
+    const char* word() const override { return book_ || epub() ? "books" : "albums"; }
+    void set_shelf(std::shared_ptr<const ShelfList> s, int64_t now);
+    void set_toc(std::shared_ptr<const BookToc> t, int64_t now);
+    void set_pages(std::shared_ptr<const TocPages> p, int64_t now);
+    bool toc_row(int row) const { return rows_.toc && row >= 0 && (size_t)row < rows_.toc->rows.size(); }
+    void spot_changed();
+    bool spot_stale() const;
+    Rect spot_tick();
+    int spot_row() const override { return rows_.spot; }
+    int spot_secs() const { return rows_.spot >= 0 ? (int)spot_left(rows_.spot, rows_.spot_ms) : -1; }
+    Rect spot_rect() const { return list_.row_rect(rows_.spot, 0); }
+    uint32_t spot_rev() const override { return spot_rev_; }
+    void move_key(const AlbumMoves& moves)
+    {
+        for (const auto& m : moves)
+            if (key_ == m.first)
+                key_ = m.second;
+    }
+    const Image* art_image() const;
+    const Image* art_held(int side, uint32_t& gen, bool touch) override;
+    bool has_rings() const override { return epub() || !rows_.tracks.empty(); }
+    int playing_row() const override;
+
+protected:
+    std::string head_line(bool title) const override;
+    const Image* art_pick(int side, bool large_first) override;
+    bool art_cell(ArtCell& cell) const override;
+
+private:
+    void load(uint32_t album);
+    bool find_spot();
+    bool live_spot(int& row, uint32_t& ms) const;
+    uint32_t spot_left(int row, uint32_t ms) const;
+    const ShelfBook* shelf_book() const { return shelf_ ? shelf_->of(album_) : nullptr; }
+    bool has_album() const { return shelf_book() || (snap_ && album_ < snap_->albums()); }
+
+    uint32_t album_ = kNone;
+    bool book_ = false, live_ = false;
     uint32_t spot_rev_ = 0;
     uint64_t key_ = 0;
     std::shared_ptr<const ShelfList> shelf_;
     TrackRows rows_;
     ListView list_;
-    RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 3, false};
 };
 
 class QueueRows : public ListModel {

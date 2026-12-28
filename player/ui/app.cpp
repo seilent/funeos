@@ -9252,6 +9252,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
     if (!presses_rest(now))
         return false;
     auto check = [&] {
+        if (album_on(id))
+            return album_body(id).still(now) && !album_body(id).pressing(now) && !(alb_last_ && alb_due_);
         switch (id) {
         case PageId::Hub:
         case PageId::Search:
@@ -9260,8 +9262,6 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return hub_at(id).still(now);
         case PageId::Artist:
             return artist_.still(now);
-        case PageId::Album:
-            return album_.still(now) && !album_.pressing(now) && !(alb_last_ && alb_due_);
         case PageId::AlbumCol:
             return albcol_.still(now);
         case PageId::Queue:
@@ -13271,12 +13271,13 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
             x = lv->cell_x[(size_t)index] + kept_u(lv->cell_w) / 2;
         return true;
     case WalkTarget::Ring: {
-        if (phase_ != Phase::Page || top() != PageId::Album || over_ != Over::None)
+        if (phase_ != Phase::Page || !album_on(top()) || over_ != Over::None)
             return false;
-        pos64 y0 = album_.rows_top(), y1 = std::min<pos64>(album_.ring_bottom(), content_bottom());
+        const AlbumBody& ap = album_body();
+        pos64 y0 = ap.rows_top(), y1 = std::min<pos64>(ap.ring_bottom(), content_bottom());
         x = tok::albumRingCx0;
         y = (fx)std::clamp<pos64>((y0 + y1) / 2, -reach, reach);
-        return y1 > y0 && album_.ring_hit(x, y) == 0;
+        return y1 > y0 && ap.ring_hit(x, y) == 0;
     }
     case WalkTarget::Back:
         if (saver_.visible(now_) || storage_ || lock_shown_)
@@ -13374,8 +13375,8 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         } else if (lv) {
             lo = (pos64)lv->top() - lv->lift();
             hi = lv->bottom();
-            if (top() == PageId::Album)
-                lo = std::max<pos64>(lo, album_.rows_top());
+            if (album_on(top()))
+                lo = std::max<pos64>(lo, album_body().rows_top());
         } else if (settings) {
             lo = tok::page_contentTop;
             hi = content_bottom();
@@ -44025,8 +44026,8 @@ App::PressCut App::np_press_cut(int64_t now)
         Scope scope(page_fit(id), "presscut");
         if (ListView* v = list_view(id))
             v->touch_rows(cut.rects, now);
-        if (id == PageId::Album && !album_.rings_rest(now)) {
-            held_add(cut.rects, album_.ring_area());
+        if (album_on(id) && !album_body(id).rings_rest(now)) {
+            held_add(cut.rects, album_body(id).ring_area());
         } else if (id == PageId::Artist && !artist_.rings_rest(now)) {
             held_add(cut.rects, artist_.ring_area());
         } else if (id == PageId::SvcArtist && !svc_artist_.rings_rest(now)) {
@@ -52654,11 +52655,11 @@ const char* App::leave_bar(PageId id) const
 
 const char* App::leave_lack(PageId id, const LeavePick& p, int64_t now)
 {
-    return !p.bound                                                                  ? "not bound"
-           : (id == PageId::Album && alb_last_) || (!p.list && rest_moving(id, now)) ? "scroll"
-           : !p.v                                                                    ? "page short"
-           : p.list && p.from.by == ListBy::None && !p.stands                        ? "list short"
-                                                                                     : nullptr;
+    return !p.bound                                                           ? "not bound"
+           : (album_on(id) && alb_last_) || (!p.list && rest_moving(id, now)) ? "scroll"
+           : !p.v                                                             ? "page short"
+           : p.list && p.from.by == ListBy::None && !p.stands                 ? "list short"
+                                                                              : nullptr;
 }
 
 template <class F> void App::leave_body(const LeavePick& p, F&& add)
@@ -57707,7 +57708,7 @@ void App::home_subs_rest()
 void App::album_art_rest()
 {
     const uint16_t ids[] = {kPivArt};
-    bool page = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album && over_ == Over::None && !off_ &&
+    bool page = phase_ == Phase::Page && !stack_.empty() && album_on(top()) && over_ == Over::None && !off_ &&
                 !po_ && !storage_ && !lock_shown_;
     uint32_t gen = 0;
     bool on = alb_art_shown_ && (move_.live() ? mv_.tile_rest : page) && album_art(gen);
@@ -62733,7 +62734,7 @@ void App::page_catch(int64_t now)
 {
     if (!page_gate())
         return;
-    if (top() == PageId::Album && !album_.moving(now) && rest_moving(PageId::Album, now))
+    if (album_on(top()) && !album_body().moving(now) && rest_moving(top(), now))
         album_settle(now);
     EqPane* q = eq_pane();
     if (rows_shown(q) && !rows_run() && q->changing() && !q->rows_held()) {
@@ -65661,7 +65662,7 @@ bool App::over_lowers() const
 
 bool App::over_page_ok() const
 {
-    return phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && top() != PageId::Album;
+    return phase_ == Phase::Page && !stack_.empty() && top() != PageId::Np && !album_on(top());
 }
 
 void App::page_warm_set()
@@ -69824,7 +69825,7 @@ void App::pane_warm(bool lock)
     const uint16_t ids[] = {kPivPaneL};
     bool on = phase_ == Phase::Page && !stack_.empty() && !move_.live() && !off_ && !po_ && !storage_ && !lock_shown_ &&
               !saver_.shown();
-    if (on && !lock && top() != PageId::Album && !block_page(top()) && !(pdrag_ && pdrag_id_ == top())) {
+    if (on && !lock && !album_on(top()) && !block_page(top()) && !(pdrag_ && pdrag_id_ == top())) {
         on = false;
         with_pivot_page(top(), [&](auto& pg) {
             const PivotMotion& m = pg.pivot_motion();
@@ -69957,8 +69958,9 @@ int App::shot_block_need(PageId id, int k) { return block_need(id, k); }
 
 bool App::shot_album_ring(int i, int& x, int& y)
 {
-    Scope scope(page_fit(PageId::Album), "shot");
-    return album_.ring_px(i, x, y);
+    const AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "shot");
+    return ap.ring_px(i, x, y);
 }
 
 void App::block_rest(int64_t now)
@@ -70768,7 +70770,7 @@ bool App::PivHooks::owed(Presenter&, int64_t& budget)
 
 bool App::PivHooks::holds(WarmBy by) const
 {
-    return album && (by == WarmBy::RestPage || by == WarmBy::PageDrag) && a.album_.pane().moving();
+    return album && (by == WarmBy::RestPage || by == WarmBy::PageDrag) && a.album_body().pane().moving();
 }
 
 void App::list_copy()
@@ -70786,7 +70788,7 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
     if (stands)
         return a.stand_copy();
     constexpr int kCopyFrames = 6;
-    if (album && !a.album_.pane().moving() && a.backend_.copy_owed(kRestPage, a.rest_ver_))
+    if (album && !a.album_body().pane().moving() && a.backend_.copy_owed(kRestPage, a.rest_ver_))
         a.backend_.ahead_once(a.backend_.painted_key(kRestPage), true, kPortraitH / kCopyFrames + 1);
     int first = !album && a.piv_took_ && leave == kPivPaneC ? 1 : 0;
     bool fed = enter;
@@ -70961,10 +70963,10 @@ bool App::stand_frame(PageId id, int64_t now, const ListGeom* list, Presenter& p
 
 bool App::album_rest(int64_t& budget)
 {
-    if (!chrome_ready() || top() != PageId::Album || press_.on || album_.moving(now_))
+    if (!chrome_ready() || !album_on(top()) || press_.on || album_body().moving(now_))
         return true;
-    AlbumPage& ap = album_;
-    Scope scope(page_fit(PageId::Album), "album");
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
     AlbumQuads q = ap.quads(now_);
     alb_lag_q_ = q;
     alb_lag_off_ = ap.pane().offset();
@@ -70985,7 +70987,7 @@ bool App::album_rest(int64_t& budget)
             alb_retry_at_ = now_ + kQuietMs;
     }
     const Image* art = ap.art_tile(alb_art_shown_, true);
-    alb_art_album_ = ap.album();
+    alb_art_id_ = ap.body_id();
     alb_art_px_ = art ? art->w : 0;
     alb_rev_ = tiles_.rev();
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
@@ -70997,10 +70999,10 @@ bool App::album_rest(int64_t& budget)
 
 void App::album_ring_up(int64_t& budget)
 {
-    AlbumPage& ap = album_;
-    Scope scope(page_fit(PageId::Album), "album");
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
     AlbumQuads q = ap.quads(now_);
-    if (q.press_ring < 0 || !alb_mark_.on || alb_mark_.page != PageId::Album || alb_mark_.gen != layer0_gen_)
+    if (q.press_ring < 0 || !alb_mark_.on || alb_mark_.page != ap.body_page() || alb_mark_.gen != layer0_gen_)
         return;
     q.press_focused = q.press_focused && !finger_;
     album_layout(ap, album_ring_h(ap));
@@ -71011,14 +71013,15 @@ void App::album_ring_up(int64_t& budget)
 
 bool App::album_lag() const
 {
-    if (!chrome_ready() || top() != PageId::Album || press_.on || album_.moving(now_))
+    if (!chrome_ready() || !album_on(top()) || press_.on || album_body().moving(now_))
         return false;
     bool pane = backend_.layer_whole(kPivPaneL, layer0_gen_);
-    bool press = !album_.has_rings() || alb_lag_q_.ring_a < 256 ||
+    const AlbumBody& ap = album_body();
+    bool press = !ap.has_rings() || alb_lag_q_.ring_a < 256 ||
                  (alb_press_.on && alb_press_.gen == layer0_gen_ &&
-                  alb_press_.version == stamp_mix({album_.press_version(album_.ring(), true), (uint64_t)alb_h_}));
+                  alb_press_.version == stamp_mix({ap.press_version(ap.ring(), true), (uint64_t)alb_h_}));
     return alb_owed_ || !pane || !press || alb_rev_ != tiles_.rev() || !alb_lag_on_ ||
-           album_.pane().offset() != alb_lag_off_ || album_marks(album_, alb_lag_q_) != 0 || !album_looks(album_);
+           ap.pane().offset() != alb_lag_off_ || album_marks(ap, alb_lag_q_) != 0 || !album_looks(ap);
 }
 
 #endif
@@ -72702,7 +72705,7 @@ void App::page_rest(int64_t now)
         moving = m.active(now);
         early = moving && m.run() == piv_early_run_;
     });
-    bool text = id == PageId::Album && alb_apart_;
+    bool text = album_on(id) && alb_apart_;
     const uint16_t ids[] = {kRestPage, text ? kListInk : kPageList};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && (!moving || early);
@@ -73041,7 +73044,7 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.part_copy = true;
         return true;
     }
-    if (id == kListInk && a.rest_id_ == PageId::Album) {
+    if (id == kListInk && album_on(a.rest_id_)) {
         if (!a.rest_bound() || !a.alb_apart_)
             return false;
         e.r = a.alb_at_[(int)AlbumRaster::Lines];
@@ -73115,7 +73118,7 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     }
     if (id == kPageList)
         return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
-    if (id == kListInk && p.rest_id_ == PageId::Album)
+    if (id == kListInk && album_on(p.rest_id_))
         return p.album_text(v, c, ox, oy, a);
     if (id == kListInk)
         return ox || v != p.list_pic_.ver ? Painted::Gone
@@ -73337,7 +73340,7 @@ Rect App::rest_take(PageId id, int64_t now)
     Surface none;
     none.w = none.h = 0;
     Canvas c(none);
-    bool lead = id == PageId::Album && alb_last_;
+    bool lead = album_on(id) && alb_last_;
     std::vector<Press::Mark> marks;
     std::vector<Press::Mark>* was = Press::marks;
     if (lead)
@@ -73512,7 +73515,7 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
             list_step_ops(f, *list, 60, kListStepOps, rest_flat_);
     }
     ListGeom lg;
-    bool album = id == PageId::Album && row_geom(id, lg);
+    bool album = album_on(id) && row_geom(id, lg);
     if (press)
         press_ops(f, list || album ? live_view(id) : 0, list ? list->r : album ? lg.r : kScreen, list && steps);
     Thumb t = rest_thumb(id, now);
@@ -73548,7 +73551,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     auto refuse = [&] {
         rest_due_ = false;
         piv_stand_.n = 0;
-        bool album = alb_live_ && page_gate() && top() == PageId::Album;
+        bool album = alb_live_ && page_gate() && album_on(top());
         if (!album && !list_draws(now)) {
             press_short_ = false;
             press_warm(nullptr, 0);
@@ -73605,7 +73608,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                   : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                          : 0;
-    bool runs = id == PageId::Album && alb_last_ && (album_.moving(now) || alb_due_);
+    bool runs = album_on(id) && alb_last_ && (album_body(id).moving(now) || alb_due_);
     bool stood = piv_stand_.n, stands = false;
     if constexpr (Backend::moves_tiles())
         stands = piv_stand_.n && stand_ready(id) && stand_owed();
@@ -73614,7 +73617,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     piv_stand_.on = stands;
     press_parts(id, now, qv ? qv : rest_ver_);
     press_hand_ = piv_stand_.on = false;
-    bool lead = id == PageId::Album && alb_last_ &&
+    bool lead = album_on(id) && alb_last_ &&
                 (!qv || press_short_ || (runs && backend_.copy_owed(kRestPage, qv)));
     if (lead && runs) {
         rest_due_ = false;
@@ -73711,7 +73714,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             list_shown_ = list_ver_;
         return true;
     }
-    RingHooks hooks(*this, press && !press_short_ && id == PageId::Album);
+    RingHooks hooks(*this, press && !press_short_ && album_on(id));
     list_still_ = list;
     ShowOpts o;
     o.newest = o.timed = list && list_pic_.drawn;
@@ -73743,7 +73746,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     m.thumb = t;
     m.at = now;
     page_mark(id, m, true);
-    if (id == PageId::Album) {
+    if (album_on(id)) {
         alb_last_ = false;
         alb_tail_ = AlbTail::None;
         alb_live_ = alb_due_ = false;
@@ -74290,11 +74293,11 @@ template <class V> void App::press_parts_on(PageId id, V* v, int64_t now, uint32
     rest_flat_ = !page_gradient(id);
     int count = v ? press_count(*v) : 0;
     const RestLook ring{alb_mark_.rest, alb_mark_.rest, 0};
-    const RestLook& named = piv_stand_.on                 ? piv_stand_.look
-                            : list && id == PageId::Album ? ring
-                            : list                        ? list_look_
-                            : qv == rest_ver_             ? rest_look_
-                                                          : rest_prev_look_;
+    const RestLook& named = piv_stand_.on          ? piv_stand_.look
+                            : list && album_on(id) ? ring
+                            : list                 ? list_look_
+                            : qv == rest_ver_      ? rest_look_
+                                                   : rest_prev_look_;
     int rest = named.rest;
     int rows[8], n = !v || id == PageId::AlbumCol || (list && kRowView) ? 0 : press_rows_in(*v, now, rest, rows);
     auto take = [&](int lo, int hi, int row) {
@@ -74847,7 +74850,7 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         if (a < 256 || (l && (!l->model() || q.row >= l->model()->count())))
             return Painted::Gone;
         Canvas o = ox ? origin_canvas(c, ox, 0) : c;
-        if (pg == PageId::Album)
+        if (album_on(pg))
             return album_step(o, oy, q.step, q.mix);
         EqPane* e = rows_kept();
         if (e)
@@ -74918,13 +74921,14 @@ bool App::list_geom(PageId id, ListGeom& g)
 
 bool App::row_geom(PageId id, ListGeom& g)
 {
-    if (id != PageId::Album)
+    if (!album_on(id))
         return list_geom(id, g);
     Scope scope(page_fit(id), "album");
-    const ListView& v = album_.pane();
+    const AlbumBody& ap = album_body(id);
+    const ListView& v = ap.pane();
     if (!v.model())
         return false;
-    g.r = album_.rows_clip();
+    g.r = ap.rows_clip();
     g.top = std::max(g.r.y0, px(v.top() - v.above()));
     g.view = v.view_px();
     g.lead = 0;
@@ -75680,7 +75684,7 @@ Painted App::list_pic(uint32_t v, uint8_t* rows, int stride, Rect clip, int oy)
 Painted App::RestSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
 {
     AlphaRows o{rows, stride, clip};
-    if (id == kListInk && app->rest_id_ == PageId::Album)
+    if (id == kListInk && album_on(app->rest_id_))
         return app->album_text(v, rows, stride, clip, ox, oy);
     return id == kJumpLetter       ? app->letter_draw(v, nullptr, &o, ox, oy, 256)
            : id == kListInk && !ox ? app->list_pic(v, rows, stride, clip, oy)
@@ -76627,7 +76631,7 @@ constexpr int kAlbLeadRows = (int)(kGpuUpTick / ((kPortraitW + 2) * (int64_t)siz
 
 }
 
-int App::album_ring_h(const AlbumPage& ap) const
+int App::album_ring_h(const AlbumBody& ap) const
 {
     const ListView& l = ap.pane();
     return px(content_bottom()) - px64((pos64)l.top() - (pos64)l.collapse()) + kAlbRingSlack;
@@ -76639,7 +76643,7 @@ void App::album_misfit(int w, int h)
         fprintf(stderr, "funeos: album pane of %dx%d has no room for %dx%d\n", kPortraitW, kPortraitH, w, h);
 }
 
-void App::album_layout(AlbumPage& ap, int h)
+void App::album_layout(AlbumBody& ap, int h)
 {
     int x = 0, band = 0, w = 0, rh = 0;
     for (int i = 0; i < (int)AlbumRaster::Lines; i++) {
@@ -76669,7 +76673,7 @@ Painted App::album_text(uint32_t v, Canvas& c, int ox, int oy, int a)
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
-    bool ok = album_.paint_raster(AlbumRaster::Lines, c, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy});
+    bool ok = album_body().paint_raster(AlbumRaster::Lines, c, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy});
     fonts_.set_budget(budget, press);
     return ok && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred ? Painted::Done : Painted::Owed;
 }
@@ -76708,7 +76712,7 @@ Painted App::album_text(uint32_t v, uint8_t* rows, int stride, Rect clip, int ox
     return alb_text_of_ == v ? Painted::Done : Painted::Owed;
 }
 
-bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
+bool App::album_paint(AlbumBody& ap, int y0, int y1, int64_t now, bool shown)
 {
     const AlbumMark& m = alb_mark_;
     Canvas c(layer_[0].surface());
@@ -76726,7 +76730,7 @@ bool App::album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown)
     return ok;
 }
 
-bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame)
+bool App::album_window(AlbumBody& ap, const AlbumQuads& q, int64_t now, bool frame)
 {
     AlbumMark& m = alb_mark_;
     int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
@@ -76739,10 +76743,10 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
     uint32_t owed = fonts_.owed_epoch();
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
-    bool same = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == rv && m.h == alb_h_ &&
+    bool same = m.on && m.page == ap.body_page() && m.id == ap.body_id() && m.rows_version == rv && m.h == alb_h_ &&
                 m.gen == buf_gen(layer_[0]) && m.shown == q.rows_focus;
     if (!same) {
-        m = AlbumMark{PageId::Album, ap.album(), rv, v0, v0, v0, alb_h_,
+        m = AlbumMark{ap.body_page(), ap.body_id(), rv, v0, v0, v0, alb_h_,
                       ap.on_rings() ? -1 : ap.pane().focus_row(), buf_gen(layer_[0]),
                       ap.on_rings(), q.rows_focus, true, ap.spot_row(), ap.spot_rev()};
     } else if (v0 >= m.bottom || v1 <= m.top) {
@@ -76801,7 +76805,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
     return m.on;
 }
 
-bool App::album_w7(AlbumPage& ap)
+bool App::album_w7(AlbumBody& ap)
 {
     uint64_t raw = ap.raster_version(), v = stamp_mix({raw, (uint64_t)alb_h_});
     AlbumBand& w = alb_w7_;
@@ -76831,7 +76835,7 @@ bool App::album_w7(AlbumPage& ap)
     return w.on;
 }
 
-bool App::album_press(AlbumPage& ap, const AlbumQuads& q)
+bool App::album_press(AlbumBody& ap, const AlbumQuads& q)
 {
     if (q.press_ring < 0 || q.press_a <= 0 || q.ring_a < 256)
         return true;
@@ -76851,11 +76855,11 @@ bool App::album_press(AlbumPage& ap, const AlbumQuads& q)
     return w.on;
 }
 
-int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
+int App::album_marks(const AlbumBody& ap, const AlbumQuads& q) const
 {
     const AlbumMark& m = alb_mark_;
     int v0 = std::max(0, q.rows_clip.y0 - q.pane_y), v1 = q.rows_clip.y1 - q.pane_y;
-    bool rows = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == ap.rows_base_version() &&
+    bool rows = m.on && m.page == ap.body_page() && m.id == ap.body_id() && m.rows_version == ap.rows_base_version() &&
                 m.h == alb_h_ && m.gen == layer0_gen_ && m.top <= v0 && m.bottom >= v1 && m.shown == q.rows_focus &&
                 m.spot_rev == ap.spot_rev();
     bool w7 = alb_w7_.on && alb_w7_.gen == layer0_gen_ &&
@@ -76863,33 +76867,33 @@ int App::album_marks(const AlbumPage& ap, const AlbumQuads& q) const
     return (rows ? 0 : 1) | (w7 ? 0 : 2);
 }
 
-bool App::album_looks(const AlbumPage& ap) const
+bool App::album_looks(const AlbumBody& ap) const
 {
     const AlbumMark& m = alb_mark_;
     return m.rings == ap.on_rings() && m.rest == (ap.on_rings() ? -1 : ap.pane().focus_row());
 }
 
-void App::album_steps(AlbumPage& ap, int64_t now, bool fresh)
+void App::album_steps(AlbumBody& ap, int64_t now, bool fresh)
 {
     list_steps_.clear();
     if (fresh)
         alb_shown_ = false;
     ListGeom g;
-    if (!row_geom(PageId::Album, g))
+    if (!row_geom(ap.body_page(), g))
         return;
     bool used[kPartsAll] = {};
     StepRun run{!alb_shown_, alb_shown_ && alb_shown_off_ == ap.pane().offset(),
                 row_hops(ap.pane().focus_row(), fresh)};
     RestLook look{alb_mark_.rest, alb_mark_.rest, 0};
-    row_steps(PageId::Album, ap.pane(), now, g, look, used, run);
-    list_steps_end(PageId::Album, now, g, used, run.first || run.still);
+    row_steps(ap.body_page(), ap.pane(), now, g, look, used, run);
+    list_steps_end(ap.body_page(), now, g, used, run.first || run.still);
 }
 
-void App::album_drew(AlbumPage& ap, int64_t now, bool cpu)
+void App::album_drew(AlbumBody& ap, int64_t now, bool cpu)
 {
     ListView& v = ap.pane();
     ListGeom g;
-    if (!row_geom(PageId::Album, g))
+    if (!row_geom(ap.body_page(), g))
         return;
     if (lat_at_ < 0 || alb_halo_at_ < lat_at_)
         alb_halo_at_ = -1;
@@ -76929,7 +76933,8 @@ void App::album_drew(AlbumPage& ap, int64_t now, bool cpu)
 
 Painted App::album_step(Canvas& c, int oy, int row, fx mix)
 {
-    Scope scope(page_fit(PageId::Album), "album");
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
     Rect cl = c.clip();
     Canvas b = c;
     b.set_bound(cl);
@@ -76937,7 +76942,7 @@ Painted App::album_step(Canvas& c, int oy, int row, fx mix)
     uint32_t owed = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
-    bool ok = album_.paint_rows(b, cl.y0 - oy, cl.y1 - oy, cl.y0, now_, {-1, row, mix, false});
+    bool ok = ap.paint_rows(b, cl.y0 - oy, cl.y1 - oy, cl.y0, now_, {-1, row, mix, false});
     fonts_.set_budget(budget, press);
     bool whole = fonts_.owed_epoch() == owed && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred;
     return ok && whole ? Painted::Done : Painted::Owed;
@@ -76954,14 +76959,13 @@ void App::album_lock_note(int rule, int marks, int travel, int64_t now)
 
 const Image* App::album_art(uint32_t& gen, bool touch)
 {
-    const Image* t = !alb_art_px_ || alb_art_album_ != album_.album() ? nullptr
-                     : touch                                          ? tiles_.get(alb_art_album_, alb_art_px_)
-                                                                      : tiles_.peek(alb_art_album_, alb_art_px_);
-    gen = t ? tiles_.entry_gen(alb_art_album_, alb_art_px_) : 0;
+    AlbumBody& ap = album_body();
+    gen = 0;
+    const Image* t = alb_art_px_ && alb_art_id_ == ap.body_id() ? ap.art_held(alb_art_px_, gen, touch) : nullptr;
     return gen ? t : nullptr;
 }
 
-void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
+void App::album_ops(Frame& f, AlbumBody& ap, const AlbumQuads& q, int64_t now)
 {
     f.reset(palette(ui_scheme()).bg, "album", (int)phase_, (int)over_, kFrameFull);
     f.run = alb_run_;
@@ -76990,7 +76994,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
         quad((uint16_t)(10 + i), Rect{0, r, kPortraitW, r + n}, 0, q.pane_y + y - r, q.rows_clip, 256);
         y += n;
     }
-    if (ListGeom g; row_geom(PageId::Album, g))
+    if (ListGeom g; row_geom(ap.body_page(), g))
         list_step_ops(f, g, 60, kListStepOps, true, 0);
     Rect la = alb_at_[(int)AlbumRaster::Lines];
     if (!alb_apart_) {
@@ -77048,7 +77052,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
         }
     if (nav_up(now))
         nav_ops(f, kNavBand, now);
-    if (int h = head_slot(PageId::Album); h >= 0)
+    if (int h = head_slot(ap.body_page()); h >= 0)
         if (Op* o = f.add(OpKind::Quad, 3)) {
             o->layer = kPivHeads[h];
             o->version = piv_head_[h].ver;
@@ -77061,15 +77065,15 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
 
 bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 {
-    bool on = backend_.rest_warm() && phase_ == Phase::Page && !stack_.empty() && top() == PageId::Album &&
+    bool on = backend_.rest_warm() && phase_ == Phase::Page && !stack_.empty() && album_on(top()) &&
               over_ == Over::None && !off_ && !move_.live() &&
-              (album_.moving(now) || alb_due_ || alb_tail_ != AlbTail::None);
+              (album_body().moving(now) || alb_due_ || alb_tail_ != AlbTail::None);
     if (!on) {
         alb_live_ = alb_due_ = false;
         return false;
     }
-    AlbumPage& ap = album_;
-    Scope scope(page_fit(PageId::Album), "album");
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
     bool moving = ap.moving(now);
     ap.step(now);
     AlbumQuads q = ap.quads(now);
@@ -77099,7 +77103,7 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
     alb_v0_ = v0;
     const Image* art = ap.art_tile(alb_art_shown_, true);
     if (uint32_t gen = 0; !album_art(gen, true) || !backend_.layer_whole(kPivArt, gen)) {
-        alb_art_album_ = ap.album();
+        alb_art_id_ = ap.body_id();
         alb_art_px_ = art ? art->w : 0;
     }
     piv_flat_ = true;
@@ -77166,19 +77170,19 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
 
 void App::album_land(int64_t now)
 {
-    if (!page_gate() || top() != PageId::Album)
+    if (!page_gate() || !album_on(top()))
         alb_last_ = false;
     if (alb_tail_ == AlbTail::None)
         return;
-    if (stack_.empty() || top() != PageId::Album) {
+    if (stack_.empty() || !album_on(top())) {
         alb_tail_ = AlbTail::None;
         alb_live_ = alb_due_ = false;
         return;
     }
-    AlbumPage& ap = album_;
+    AlbumBody& ap = album_body();
     if (!page_gate() || ap.moving(now))
         return;
-    bool stale = rest_moving(PageId::Album, now);
+    bool stale = rest_moving(ap.body_page(), now);
     if (alb_due_ || (stale && alb_tail_ == AlbTail::Moving))
         return;
     alb_tail_ = AlbTail::None;
@@ -77191,38 +77195,42 @@ void App::album_land(int64_t now)
 
 void App::album_settle(int64_t now)
 {
-    rest_take(PageId::Album, now);
+    const PageId id = album_body().body_page();
+    rest_take(id, now);
     DrawMark m;
-    page_mark(PageId::Album, m, false);
+    page_mark(id, m, false);
     m.at = now;
-    m.off = album_.pane().offset();
-    page_mark(PageId::Album, m, true);
+    m.off = album_body().pane().offset();
+    page_mark(id, m, true);
     rest_bump(kScreen, {}, false);
 }
 
 #ifndef FD_ALSA
 bool App::shot_album_cpu(Canvas& c, int64_t now)
 {
-    if (stack_.empty() || top() != PageId::Album)
+    if (stack_.empty() || !album_on(top()))
         return false;
     DrawMarks keep(*this);
-    Scope scope(page_fit(PageId::Album), "render_page");
-    album_.render(c, now, false, false);
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "render_page");
+    ap.render(c, now, false, false);
     return true;
 }
 
 int App::shot_album_marks()
 {
-    Scope scope(page_fit(PageId::Album), "album");
-    AlbumQuads q = album_.quads(now_);
-    album_layout(album_, album_ring_h(album_));
-    return album_marks(album_, q);
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
+    AlbumQuads q = ap.quads(now_);
+    album_layout(ap, album_ring_h(ap));
+    return album_marks(ap, q);
 }
 
 AlbumQuads App::shot_album_quads()
 {
-    Scope scope(page_fit(PageId::Album), "album");
-    return album_.quads(now_);
+    AlbumBody& ap = album_body();
+    Scope scope(page_fit(ap.body_page()), "album");
+    return ap.quads(now_);
 }
 
 bool App::shot_album_lag() const

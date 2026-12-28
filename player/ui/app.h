@@ -4844,6 +4844,15 @@ private:
     bool page_gradient(PageId id) const;
     Scheme over_scheme() const;
     Chrome* chrome_of(PageId id);
+    static constexpr bool album_on(PageId id) { return id == PageId::Album; }
+    AlbumBody& album_body(PageId id)
+    {
+        (void)id;
+        return album_;
+    }
+    const AlbumBody& album_body(PageId id) const { return const_cast<App*>(this)->album_body(id); }
+    AlbumBody& album_body() { return album_body(top()); }
+    const AlbumBody& album_body() const { return album_body(top()); }
     static bool album_header(PageId id)
     {
         return id == PageId::Album || id == PageId::SvcAlbum || id == PageId::AlbumCol;
@@ -6270,7 +6279,7 @@ private:
     };
     struct AlbumMark {
         PageId page = PageId::Np;
-        uint32_t album = 0;
+        uint64_t id = 0;
         uint64_t rows_version = 0;
         int base = 0, top = 0, bottom = 0, h = 0, rest = -1;
         uint32_t gen = 0;
@@ -6307,19 +6316,19 @@ private:
     uint16_t pane_layer(const void* px);
     bool pivot_frame(int64_t now, Presenter& p, Rect& d);
     void pivot_ops(Frame& f, PageId id, int64_t now);
-    int album_ring_h(const AlbumPage& ap) const;
+    int album_ring_h(const AlbumBody& ap) const;
     void album_misfit(int w, int h);
-    void album_layout(AlbumPage& ap, int h);
+    void album_layout(AlbumBody& ap, int h);
     Painted album_text(uint32_t v, Canvas& c, int ox, int oy, int a);
     Painted album_text(uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy);
-    bool album_paint(AlbumPage& ap, int y0, int y1, int64_t now, bool shown);
-    bool album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool frame);
-    bool album_looks(const AlbumPage& ap) const;
-    void album_steps(AlbumPage& ap, int64_t now, bool fresh);
-    void album_drew(AlbumPage& ap, int64_t now, bool cpu);
+    bool album_paint(AlbumBody& ap, int y0, int y1, int64_t now, bool shown);
+    bool album_window(AlbumBody& ap, const AlbumQuads& q, int64_t now, bool frame);
+    bool album_looks(const AlbumBody& ap) const;
+    void album_steps(AlbumBody& ap, int64_t now, bool fresh);
+    void album_drew(AlbumBody& ap, int64_t now, bool cpu);
     Painted album_step(Canvas& c, int oy, int row, fx mix);
-    bool album_w7(AlbumPage& ap);
-    bool album_press(AlbumPage& ap, const AlbumQuads& q);
+    bool album_w7(AlbumBody& ap);
+    bool album_press(AlbumBody& ap, const AlbumQuads& q);
     struct RingHooks : FrameHooks {
         App& a;
         bool on;
@@ -6327,9 +6336,9 @@ private:
         bool fills() const override { return on; }
         void fill(int64_t& budget) override { a.album_ring_up(budget); }
     };
-    int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
+    int album_marks(const AlbumBody& ap, const AlbumQuads& q) const;
     void album_lock_note(int rule, int marks, int travel, int64_t now);
-    void album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    void album_ops(Frame& f, AlbumBody& ap, const AlbumQuads& q, int64_t now);
     const Image* album_art(uint32_t& gen, bool touch = false);
     bool album_frame(int64_t now, Presenter& p, Rect& d);
     void album_land(int64_t now);
@@ -8049,7 +8058,7 @@ private:
     pos64 alb_shown_off_ = 0;
     int64_t alb_halo_at_ = -1, alb_said_at_ = -1;
     int alb_h_ = 0, alb_v0_ = 0;
-    uint32_t alb_art_album_ = kNone;
+    uint64_t alb_art_id_ = kNone;
     int alb_art_px_ = 0;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false;
     bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false, alb_last_ = false;
@@ -8252,7 +8261,7 @@ private:
     template <class F> bool with_list_page(PageId id, F&& f)
     {
         bool on = false;
-        if (id != PageId::Album)
+        if (!album_on(id))
             with_rest_page(id, [&](auto& pg) {
                 if constexpr (kListPaged<std::decay_t<decltype(pg)>>) {
                     on = true;

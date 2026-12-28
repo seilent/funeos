@@ -25,6 +25,8 @@ std::string digits(const std::string& v)
 
 std::string freq(const std::string& path) { return digits(trim(read_small(path))); }
 
+uint64_t khz_of(const std::string& v) { return strtoull(v.c_str(), nullptr, 10); }
+
 int write_line(const std::string& path, const std::string& v)
 {
     char line[32];
@@ -98,9 +100,35 @@ bool CpuBoost::put(Policy& p, const std::string& v)
         fprintf(stderr, "funeos: cpu boost: write %s to %s: %s\n", v.c_str(), p.path.c_str(), strerror(err));
     p.refused = true;
     errors_++;
-    if (err == ENOENT || err == EACCES)
+    if (err == ENOENT || err == EACCES) {
         p.path.clear();
+        p.on = false;
+    }
     return false;
+}
+
+std::string CpuBoost::wanted(Policy& p, uint32_t khz)
+{
+    std::string max = freq(p.max_path);
+    if (!max.empty())
+        p.max = max;
+    return khz && khz_of(p.max) > khz ? std::to_string(khz) : p.max;
+}
+
+void CpuBoost::raise(int64_t now, uint32_t khz)
+{
+    if (now - raised_ < kBoostRaiseMs)
+        return;
+    raised_ = now;
+    for (Policy& p : pols_) {
+        if (!p.on || p.path.empty() || khz_of(p.floor) >= (khz ? khz : khz_of(p.top)))
+            continue;
+        std::string v = wanted(p, khz);
+        if (khz_of(v) <= khz_of(p.floor) || !put(p, v))
+            continue;
+        p.floor = v;
+        log_info("funeos: cpu boost raised, %s min %s\n", p.name.c_str(), v.c_str());
+    }
 }
 
 void CpuBoost::tick(int64_t now, bool drawing)
@@ -110,18 +138,17 @@ void CpuBoost::tick(int64_t now, bool drawing)
         if (held_ && now - last_ >= kBoostIdleMs)
             held_ = false;
         last_ = now;
+        if (on_)
+            raise(now, board::kBoostKhz);
         if (on_ || held_)
             return;
+        raised_ = now;
         for (Policy& p : pols_) {
             if (p.path.empty())
                 continue;
-            std::string max = freq(p.max_path);
-            if (!max.empty())
-                p.max = max;
-            std::string v = board::kBoostKhz && strtoull(p.max.c_str(), nullptr, 10) > board::kBoostKhz
-                                ? std::to_string(board::kBoostKhz)
-                                : p.max;
+            std::string v = wanted(p, board::kBoostKhz);
             p.on = put(p, v);
+            p.floor = v;
             if (!p.on) {
                 if (!p.path.empty())
                     write_line(p.path, p.min);
@@ -152,7 +179,7 @@ void CpuBoost::off()
             log_info("funeos: cpu boost off, %s min %s\n", p.name.c_str(), p.min.c_str());
             continue;
         }
-        on_ = true;
+        on_ = on_ || p.on;
     }
     stuck_ = on_;
     awake(false);

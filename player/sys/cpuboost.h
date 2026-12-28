@@ -11,6 +11,7 @@ namespace fd {
 
 constexpr int kBoostIdleMs = 300;
 constexpr int kBoostStartMs = 5000 - kBoostIdleMs;
+constexpr int kBoostRaiseMs = 1000;
 constexpr int kCpuCapSteps = 3;
 constexpr int kCpuCapRetryMs = 1000;
 constexpr bool kBoostTermOn = board::kCpuBoost && !board::kBoostMovesOnly && !board::kBoostMotionOnly;
@@ -35,11 +36,13 @@ public:
 
 private:
     struct Policy {
-        std::string name, path, max_path, avail_path, max, min, top, capped, orig, mark;
+        std::string name, path, max_path, avail_path, max, min, top, capped, orig, mark, floor;
         bool on = false, refused = false, max_refused = false, max_gone = false;
     };
     bool put(Policy& p, const std::string& v);
     bool put_max(Policy& p, const std::string& v);
+    std::string wanted(Policy& p, uint32_t khz);
+    void raise(int64_t now_ms, uint32_t khz);
     bool restore(Policy& p);
     unsigned cap_share() const;
     void put_caps();
@@ -51,7 +54,7 @@ private:
     bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false, wake_gone_ = false,
          steady_ = false, placed_ = false, place_gone_ = false;
     int errors_ = 0, lead_ = 0, cap_ = 0, need_ = 0, wake_fd_ = -1;
-    int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1;
+    int64_t last_ = 0, cap_retry_ = 0, start_until_ = -1, raised_ = 0;
 };
 
 struct NoBoost {

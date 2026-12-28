@@ -4737,6 +4737,10 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         return false;
     };
     std::vector<uint8_t> b;
+    auto prov = [&found, &b] {
+        lrc_prov(b.data(), b.size(), found.from, found.want);
+        found.credit = lrc_credit(b.data(), b.size());
+    };
     PathRec pr;
     if (t < s.tracks() && track_sub(s.track(t))) {
         const LibTrack& tr = s.track(t);
@@ -4757,7 +4761,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
             read_file(lrc_store_path(store_dir(area_rel(pr.path)), track_key(pr.path, track_sub(tr))), b, kLrcCap))
             take(b.data(), b.size(), LrcSource::Store);
         if (found.source == LrcSource::Store)
-            lrc_prov(b.data(), b.size(), found.from, found.want);
+            prov();
         return found;
     }
     if (read_file(beside, b, kLrcCap) && take(b.data(), b.size(), LrcSource::Beside))
@@ -4771,7 +4775,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     if (known && has) {
         LyricsFound was = found;
         if (read_file(kept, b, kLrcCap) && take(b.data(), b.size(), LrcSource::Store)) {
-            lrc_prov(b.data(), b.size(), found.from, found.want);
+            prov();
             if (found.from != FetchSrc::Netease || !unsearched(key))
                 return found;
         }
@@ -4797,7 +4801,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     if (!hit && has && read_file(kept, b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
     if (found.source == LrcSource::Store)
-        lrc_prov(b.data(), b.size(), found.from, found.want);
+        prov();
     found.isrc = std::move(isrc);
     found.unread = err != 0;
     return found;
@@ -4808,7 +4812,7 @@ LyricsFound ArtService::lyrics_for(const TrackView& v, bool* sink)
     LyricsFound found;
     if (sink)
         *sink = false;
-    auto take = [&found](const std::string& path, LrcSource src, bool* had) {
+    auto take = [&found](const std::string& path, bool own, bool* had) {
         std::vector<uint8_t> b;
         if (!read_file(path, b, kLrcCap))
             return false;
@@ -4816,18 +4820,18 @@ LyricsFound ArtService::lyrics_for(const TrackView& v, bool* sink)
             *had = true;
         std::vector<std::string> plain;
         std::vector<LrcLine> lines = lrc_parse(b.data(), b.size(), &plain);
-        if (!lines.empty()) {
-            found = {std::move(lines), {}, src};
-            return true;
-        }
-        if (found.source == LrcSource::None && !plain.empty())
-            found = {{}, std::move(plain), src};
-        return false;
+        bool timed = !lines.empty();
+        if (!timed && (found.source != LrcSource::None || plain.empty()))
+            return false;
+        found = {std::move(lines), std::move(plain), LrcSource::Store};
+        if (own)
+            found.credit = lrc_credit(b.data(), b.size());
+        return timed;
     };
-    if (v.path.empty() || card_dir_.empty() ||
-        take(lrc_store_path(card_dir_, v.path), LrcSource::Store, nullptr) || v.service.empty())
+    if (v.path.empty() || card_dir_.empty() || take(lrc_store_path(card_dir_, v.path), true, nullptr) ||
+        v.service.empty())
         return found;
-    take(lrc_store_path(card_dir_ + "/svcsink/" + v.service, v.path), LrcSource::Store, sink);
+    take(lrc_store_path(card_dir_ + "/svcsink/" + v.service, v.path), false, sink);
     return found;
 }
 
@@ -4961,6 +4965,8 @@ void ArtService::lrc_job(LrcJob& j)
         if (j.kind == LrcJob::Get) {
             d.lines = std::move(lines);
             d.plain = std::move(plain);
+            if (had)
+                d.credit = lrc_credit(b.data(), b.size());
         }
     }
     const Snapshot* s = j.snap.get();
@@ -5084,6 +5090,7 @@ void ArtService::lrc_job(LrcJob& j)
         if (j.kind == LrcJob::Get) {
             d.lines = off ? cut(off) : std::move(base);
             d.plain = std::move(f.plain);
+            d.credit = std::move(f.credit);
         }
     }
     bool walked = walk && !late && j.walk_end && d.went == j.tracks.size();
@@ -9971,6 +9978,7 @@ void ArtService::read_job(Read& rd)
         fr.lines = std::move(l.lines);
         fr.plain = std::move(l.plain);
         fr.source = l.source;
+        fr.credit = std::move(l.credit);
         fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
     } else if (rd.lrc && rd.snap) {
         LyricsFound l = lyrics_for(*rd.snap, rd.track, fr.path);
@@ -9978,6 +9986,7 @@ void ArtService::read_job(Read& rd)
         fr.plain = std::move(l.plain);
         fr.source = l.source;
         fr.isrc = std::move(l.isrc);
+        fr.credit = std::move(l.credit);
         fr.from = l.from;
         fr.want = l.want;
         fr.span = l.span;

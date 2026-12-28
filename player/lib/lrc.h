@@ -61,6 +61,14 @@ struct LrcKeep {
     size_t bytes = 0;
 };
 
+enum class LrcService : uint8_t { None, Unison, Lrcred };
+
+struct LrcCredit {
+    LrcService service = LrcService::None;
+    std::string name, video, key;
+    bool on() const { return service != LrcService::None; }
+};
+
 struct Lyrics {
     uint32_t track = 0xFFFFFFFFu;
     std::string path;
@@ -77,6 +85,7 @@ struct Lyrics {
     bool span = false;
     bool unread = false;
     bool timed = false;
+    LrcCredit credit;
 };
 
 struct LyricsFound {
@@ -87,6 +96,7 @@ struct LyricsFound {
     std::string isrc;
     FetchSrc from = FetchSrc::None;
     bool want = false, unread = false;
+    LrcCredit credit;
 };
 
 std::string lrc_path(const std::string& audio);

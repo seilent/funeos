@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 61
+const minor 62
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -796,6 +796,7 @@ tag LYR_GET.reply 5 more bool one
 tag LYR_GET.reply 6 line LyrLine list
 tag LYR_GET.reply 7 offsetMs i32 one
 tag LYR_GET.reply 8 crcFull u32 one
+tag LYR_GET.reply 9 credit str one
 msg ART_PICK 0x3a dev req
 tag ART_PICK 1 name str one
 tag ART_PICK 2 mbid str one

@@ -3611,9 +3611,12 @@ Lyrics shot_lyric(const std::string& how)
     else if (how == "cue")
         lrc = "[00:01.50]Frost on the glade\n[00:02.50]Every wave sings once more\n[00:03.50]Hang on until the evening\n"
               "[00:04.00]Under a broad dome\n[00:04.50]We were proud and the shore was kind\n[00:05.50]Sparks off\n";
+    else if (how == "credit" || how == "creditlong" || how == "creditred")
+        lrc = "[00:00.00]Frost on the glade\n[00:01.00]Every wave sings once more\n[00:02.00]Hang on until the evening\n"
+              "[00:03.00]Behind the still grove\n[00:04.00]Nothing lost to rest\n";
     else if (how == "idtag")
         lrc = "[ar:Demo Artist]\n[ti:Demo Title]\n[al:Demo Album]\n[by:demo]\n[offset:0]\n[length:03:00]\n";
-    else if (how == "plain")
+    else if (how == "plain" || how == "creditplain" || how == "creditplainlong")
         lrc = "[ar:Demo Artist]\n[ti:Demo Title]\nFrost on the glade, we were proud\nEvery wave sings once more\nHang on until the evening comes\nUnder a "
               "broad dome\n\nWe held on dancing towards the rain\nUntil the mill flares were low\nSew my head again, say it "
               "slow\nBehind the still grove\n\nNothing lost to rest tonight\nNothing lost to fear\nOne more opus before the "
@@ -3621,7 +3624,19 @@ Lyrics shot_lyric(const std::string& how)
               "until the evening comes\nUnder a broad dome\n\nWhen the stone falls to glass\nAnd the last ferry "
               "leaves the bank\nI will find you at the gate\nI will not set her down\n\nFrost on the glade\nEvery "
               "wave sings once more\n";
-    l.lines = lrc_parse((const uint8_t*)lrc, strlen(lrc), &l.plain);
+    std::string text;
+    if (how == "creditred")
+        text = "[funeos:lrcred]\n";
+    else if (how == "credit")
+        text = "[credit:unison;demoVideo01;demoKey01;Nolu Fine]\n";
+    else if (how == "creditplain")
+        text = "[credit:unison;;;Nolu Fine]\n";
+    else if (how == "creditlong" || how == "creditplainlong")
+        text = "[credit:unison;demoVideo01;demoKey01;Marlow Quenby and the Copper Kettle Choir of the Lantern Hill "
+               "Harbour]\n";
+    text += lrc;
+    l.lines = lrc_parse((const uint8_t*)text.data(), text.size(), &l.plain);
+    l.credit = lrc_credit((const uint8_t*)text.data(), text.size());
     l.span = how == "cue";
     return l;
 }
@@ -14860,8 +14875,9 @@ std::string fonts_dir();
         acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
         acts.push_back({at + 100, [&app, how](int) { app.shot_lyrics(shot_lyric(how), true); }});
         at += 100;
-        if (how == "plain" || how == "heplain" || how == "arplain" || how == "arplainend") {
-            bool end = how == "arplainend";
+        bool credit = how == "creditplain" || how == "creditplainlong";
+        if (how == "plain" || how == "heplain" || how == "arplain" || how == "arplainend" || credit) {
+            bool end = how == "arplainend" || credit;
             acts.push_back({at + 300, [&app, end](int) { end ? app.shot_plain_end() : app.shot_plain_middle(); }});
             at += 300;
         }

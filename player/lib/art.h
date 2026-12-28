@@ -160,6 +160,7 @@ struct FileRead {
     uint64_t track = 0;
     bool span = false, sink = false;
     uint8_t left = 0;
+    LrcCredit credit;
 };
 
 struct PushJob {
@@ -264,6 +265,7 @@ struct LrcDone {
     std::vector<int32_t> offsets;
     std::vector<LrcLine> lines;
     std::vector<std::string> plain;
+    LrcCredit credit;
     bool same = false, fetch = false;
     LogBy by = LogBy::Unit;
     std::vector<FetchRec> recs;

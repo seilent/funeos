@@ -5,6 +5,7 @@
 #include "../lib/art.h"
 #include "../lib/index.h"
 #include "../lib/library.h"
+#include "../lib/lrcstore.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
 #include "../ui/app.h"
@@ -502,9 +503,9 @@ void LinkServer::probe_lyrics(int64_t now)
 }
 
 void LinkServer::lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcLine>& lines,
-                           const std::vector<std::string>& plain, uint32_t crc, uint32_t crc_full, int32_t shift,
-                           bool timed, uint32_t offset, bool has_have, uint32_t have, bool has_full,
-                           uint32_t have_full, int64_t now)
+                           const std::vector<std::string>& plain, const LrcCredit& credit, uint32_t crc,
+                           uint32_t crc_full, int32_t shift, bool timed, uint32_t offset, bool has_have, uint32_t have,
+                           bool has_full, uint32_t have_full, int64_t now)
 {
     namespace t = proto::tag::LYR_GET_reply;
     namespace l = proto::tag::LyrLine;
@@ -531,6 +532,8 @@ void LinkServer::lyr_reply(Peer& p, const LinkCommand& c, const std::vector<LrcL
         w.u32(t::crcFull, crc_full);
     if (offset == 0 && shift)
         w.i32(t::offsetMs, shift);
+    if (offset == 0 && credit.on())
+        w.str(t::credit, lrc_credit_text(credit));
     const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     size_t used = w.size() + 2 * proto::tlvHeaderBytes + 5;
     std::vector<LinkWriter> recs;
@@ -591,7 +594,7 @@ void LinkServer::lyr_svc(Peer& p, const LinkCommand& c, int64_t now)
         p.s->fail(c, code, link_err_text(code), now);
         return;
     }
-    lyr_reply(p, c, l->lines, l->plain, l->crc, l->crc_full, l->offset_ms, l->timed,
+    lyr_reply(p, c, l->lines, l->plain, l->credit, l->crc, l->crc_full, l->offset_ms, l->timed,
               (uint32_t)std::min<uint64_t>(b.u("offset"), UINT32_MAX), b.has("have"), (uint32_t)b.u("have"),
               b.has("haveFull"), (uint32_t)b.u("haveFull"), now);
 }
@@ -640,13 +643,13 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
     }
     if (mem) {
         log_info("funeos: companion LYR_GET %016llx offset %u, playing\n", (unsigned long long)id, offset);
-        lyr_reply(p, c, mem->lines, mem->plain, mem->crc, mem->crc_full, mem->offset_ms, mem->timed, offset, has_have,
-                  have, has_full, have_full, now);
+        lyr_reply(p, c, mem->lines, mem->plain, mem->credit, mem->crc, mem->crc_full, mem->offset_ms, mem->timed,
+                  offset, has_have, have, has_full, have_full, now);
         return;
     }
     if (!code && offset > 0 && lyr_cache_.ok && lyr_cache_.track == id && lyr_cache_.rev == snap_rev()) {
-        lyr_reply(p, c, lyr_cache_.lines, lyr_cache_.plain, lyr_cache_.crc, lyr_cache_.crc_full, lyr_cache_.shift,
-                  lyr_cache_.timed, offset, has_have, have, has_full, have_full, now);
+        lyr_reply(p, c, lyr_cache_.lines, lyr_cache_.plain, lyr_cache_.credit, lyr_cache_.crc, lyr_cache_.crc_full,
+                  lyr_cache_.shift, lyr_cache_.timed, offset, has_have, have, has_full, have_full, now);
         return;
     }
     if (!code && lyr_get_)
@@ -706,6 +709,7 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
         lyr_cache_.timed = timed;
         lyr_cache_.lines = d.lines;
         lyr_cache_.plain = d.plain;
+        lyr_cache_.credit = d.credit;
     } else {
         lyr_cache_ = LyrCache();
     }
@@ -719,8 +723,8 @@ void LinkServer::lyr_get_done(LrcDone& d, int64_t now)
             d.code == LrcCode::Ok ? (uint8_t)proto::err::busy : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
         p->s->fail(q.c, code, text_of(d.code, code), now);
     } else {
-        lyr_reply(*p, q.c, d.lines, d.plain, crc, crc_full, shift, timed, q.offset, q.has_have, q.have, q.has_full,
-                  q.have_full, now);
+        lyr_reply(*p, q.c, d.lines, d.plain, d.credit, crc, crc_full, shift, timed, q.offset, q.has_have, q.have,
+                  q.has_full, q.have_full, now);
     }
     tick(*p, now);
 }

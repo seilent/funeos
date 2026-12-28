@@ -17,6 +17,8 @@ namespace {
 
 constexpr const char kProv[] = "[funeos:";
 constexpr size_t kProvLen = sizeof kProv - 1;
+constexpr std::string_view kCredit = "[credit:";
+constexpr size_t kCreditNameMax = 256, kCreditIdMax = 128;
 
 bool hex_key(const char* s, uint64_t& out)
 {
@@ -43,6 +45,31 @@ std::string store_file(uint64_t key, const std::string& suffix)
     char b[40];
     snprintf(b, sizeof b, "/%02x/%016llx", (unsigned)(key & 0xFF), (unsigned long long)key);
     return b + suffix;
+}
+
+std::string credit_name(std::string_view s)
+{
+    std::string out;
+    if (!utf8_valid(s.data(), s.size()))
+        return out;
+    const char* p = s.data();
+    const char* e = p + s.size();
+    while (p < e) {
+        const char* at = p;
+        if (text_control(utf8_next(p, e)))
+            continue;
+        if (out.size() + (size_t)(p - at) > kCreditNameMax)
+            break;
+        out.append(at, p);
+    }
+    return trim(out);
+}
+
+std::string credit_id(std::string_view s)
+{
+    bool ok = s.size() <= kCreditIdMax && s != "." && s != ".." &&
+              std::all_of(s.begin(), s.end(), [](char c) { return c > ' ' && c < 0x7f; });
+    return ok ? std::string(s) : std::string();
 }
 
 }
@@ -211,6 +238,58 @@ bool lrc_prov_strip(std::string& text)
     }
     text = std::move(out);
     return cut;
+}
+
+LrcCredit lrc_credit(const uint8_t* p, size_t n)
+{
+    LrcCredit c;
+    FetchSrc src = FetchSrc::None;
+    bool ro = false;
+    if (lrc_prov(p, n, src, ro) && (src == FetchSrc::Lrclib || src == FetchSrc::Netease))
+        return c;
+    std::string_view text((const char*)p, n);
+    while (!text.empty()) {
+        size_t e = text.find_first_of("\r\n");
+        std::string_view line = trim_view(text.substr(0, e));
+        text.remove_prefix(e == std::string_view::npos ? text.size() : e + 1);
+        if (line.empty())
+            continue;
+        if (line[0] != '[' || line.back() != ']' || (line[1] >= '0' && line[1] <= '9'))
+            break;
+        if (line.substr(0, kCredit.size()) != kCredit)
+            continue;
+        std::string_view body = line.substr(kCredit.size(), line.size() - kCredit.size() - 1);
+        auto part = [&body] {
+            size_t at = body.find(';');
+            std::string_view v = body.substr(0, at);
+            body.remove_prefix(at == std::string_view::npos ? body.size() : at + 1);
+            return v;
+        };
+        if (body.find(']') != std::string_view::npos)
+            continue;
+        std::string_view service = part();
+        if (service == "lrcred") {
+            c.service = LrcService::Lrcred;
+            return c;
+        }
+        if (service != "unison")
+            continue;
+        c.service = LrcService::Unison;
+        c.video = credit_id(part());
+        c.key = credit_id(part());
+        c.name = credit_name(body);
+        return c;
+    }
+    if (src == FetchSrc::Lrcred)
+        c.service = LrcService::Lrcred;
+    return c;
+}
+
+std::string lrc_credit_text(const LrcCredit& c)
+{
+    if (c.service == LrcService::Lrcred)
+        return "lrcred";
+    return c.on() ? "unison;" + c.video + ";" + c.key + ";" + c.name : std::string();
 }
 
 void StoreIndex::start(const std::string& top, const char* suffix, bool meta)

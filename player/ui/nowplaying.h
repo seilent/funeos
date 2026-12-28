@@ -947,7 +947,7 @@ public:
     }
     void keep_lyrics(Lyrics& l);
     void set_wrap_clock(std::function<int64_t()> c) { wrap_clock_ = std::move(c); }
-    bool plain_wrapped() const { return lyrics_ && plain_track_ == lyrics_->track && plain_next_ >= lyrics_->plain.size(); }
+    bool plain_wrapped() const { return lyrics_ && plain_track_ == lyrics_->track && plain_next_ >= plain_count(); }
     void set_lyrics_mode(bool on);
     bool lyrics_mode() const { return lyrics_mode_; }
     bool lyrics_shown() const { return lyrics_mode_ && !variant_; }
@@ -1519,6 +1519,13 @@ private:
     bool thumb_step(int64_t now, Rect& r);
     fx lyrics_bottom(fx pitch) const;
     enum class LyrView : uint8_t { None, Column, Plain };
+    size_t plain_count() const
+    {
+        return lyrics_->plain.empty() ? 0 : lyrics_->plain.size() + lyrics_->credit.on();
+    }
+    pos64 plain_top(size_t row) const;
+    fx plain_mid(size_t row) const;
+    int plain_alpha(size_t row) const;
     pos64 plain_limit() const;
     void draw_lyrics(Canvas& c, int64_t now);
     LyrView lyric_layout(int64_t now);
@@ -1543,6 +1550,10 @@ private:
     static int wrap_form(bool big, uint8_t role) { return role ? 1 + role : big; }
     static uint8_t role_of(LrcRoleKind k) { return (uint8_t)(1 + (int)k); }
     const std::vector<GlyphRun>& wrapped(int i, int form);
+    std::vector<GlyphRun> credit_runs();
+    int lyric_count(bool big) const { return (int)lyrics_->lines.size() + (!big && lyrics_->credit.on()); }
+    bool credit_at(int i) const { return i >= 0 && lyrics_ && i == (int)lyrics_->lines.size(); }
+    bool lyric_blank(int i) const { return !credit_at(i) && lyrics_->lines[(size_t)i].text.empty(); }
     const LrcRole* lyric_role_at(int i, uint8_t role) const;
     const std::vector<LrcWord>* form_words(int i, int form) const;
     static int64_t words_end(const std::vector<LrcWord>& words);
@@ -1861,7 +1872,7 @@ private:
     Thumb plain_bar_, plain_thumb_;
     ThumbFade plain_fade_;
     std::vector<GlyphRun> plain_lines_;
-    size_t plain_next_ = 0;
+    size_t plain_next_ = 0, plain_from_ = SIZE_MAX;
     int64_t plain_ns_ = 0;
     std::function<int64_t()> wrap_clock_;
     uint32_t plain_track_ = kNone;
@@ -2012,7 +2023,7 @@ private:
         const SizeTable* wrap_size = nullptr;
         const SizeTable* plain_size = nullptr;
         std::vector<GlyphRun> plain_lines;
-        size_t plain_next = 0;
+        size_t plain_next = 0, plain_from = SIZE_MAX;
         Scroll plain_scroll{ScrollKind::List};
         Thumb plain_bar, plain_thumb;
     };

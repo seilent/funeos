@@ -12697,6 +12697,7 @@ bool App::file_read(FileRead& fr)
     lyrics_.plain = std::move(fr.plain);
     lyrics_.source = fr.source;
     lyrics_.isrc = std::move(fr.isrc);
+    lyrics_.credit = std::move(fr.credit);
     lyrics_.from = fr.from;
     lyrics_.want = fr.want;
     lyrics_.span = fr.span;

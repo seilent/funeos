@@ -132,7 +132,10 @@
 .lyr { padding: 1px 0 3px 23px; display: flex; flex-direction: column; gap: 5px; }
 .ly, .ly .line { position: relative; }
 .ly { color: var(--text); }
-.ly.off { color: var(--text-soft); }
+.ly.off, .lycred { color: var(--text-soft); }
+.lycred { margin-top: 14px; overflow-wrap: anywhere; }
+.lycred .link { font-size: inherit; }
+.lycred .link:not(:hover):not(:focus-visible) { color: inherit; }
 .ly .sung { position: absolute; inset: 0; color: var(--playing); opacity: 0; transition: opacity .5s linear; }
 .ly.now .sung { opacity: 1; transition: opacity .5s var(--pop); }
 .ly.now .rest { opacity: 0; transition: opacity 0s .5s; }

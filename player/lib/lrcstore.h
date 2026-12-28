@@ -9,6 +9,7 @@
 namespace fd {
 
 struct PathRec;
+struct LrcCredit;
 
 constexpr uint64_t kLrcStoreCap = 16u << 20, kCoverStoreCap = 64u << 20, kCoverMaxBytes = 4u << 20;
 constexpr size_t kStoreWalkStep = 128;
@@ -45,6 +46,8 @@ uint64_t cover_store_cap(uint32_t card_mib);
 std::string lrc_prov_line(FetchSrc src, bool ro);
 bool lrc_prov(const uint8_t* p, size_t n, FetchSrc& src, bool& ro);
 bool lrc_prov_strip(std::string& text);
+LrcCredit lrc_credit(const uint8_t* p, size_t n);
+std::string lrc_credit_text(const LrcCredit& c);
 
 constexpr size_t kLrcSeenCap = 65536, kLrcSeenLot = 512, kLrcSeenFiles = 8;
 constexpr int kLrcSeenDays = 90;

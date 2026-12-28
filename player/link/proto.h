@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "61"},
+    {"minor", "62"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -932,6 +932,7 @@ inline constexpr Tag kTags[] = {
     {"LYR_GET.reply", 6, "line", "LyrLine", Kind::Rec, true},
     {"LYR_GET.reply", 7, "offsetMs", "i32", Kind::I32, false},
     {"LYR_GET.reply", 8, "crcFull", "u32", Kind::U32, false},
+    {"LYR_GET.reply", 9, "credit", "str", Kind::Str, false},
     {"ART_PICK", 1, "name", "str", Kind::Str, false},
     {"ART_PICK", 2, "mbid", "str", Kind::Str, false},
     {"ART_PICK.reply", 1, "shown", "bool", Kind::Bool, false},
@@ -1489,12 +1490,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 913;
+inline constexpr int kTagCount = 914;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 61;
+inline constexpr int64_t minor = 62;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2554,6 +2555,7 @@ inline constexpr uint8_t more = 5;
 inline constexpr uint8_t line = 6;
 inline constexpr uint8_t offsetMs = 7;
 inline constexpr uint8_t crcFull = 8;
+inline constexpr uint8_t credit = 9;
 }
 namespace ART_PICK {
 inline constexpr uint8_t name = 1;

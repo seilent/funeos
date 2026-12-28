@@ -36,6 +36,8 @@ const LEAST_MS = 300;
 const BACK_MS = 250;
 const INK_PX = 2;
 const STILL = 0.85;
+const UNISON = 'https://unison.betterlyrics.org/';
+const LRC_RED = 'https://lrc.red/';
 
 function way(ms) {
   return Math.abs(ms) + ' ms' + (ms > 0 ? ' ahead' : ms < 0 ? ' behind' : '');
@@ -139,6 +141,31 @@ function clearIn(need, gap0, gap1) {
   return GLIDE_MS / GLIDE_W * ((GLIDE_W + 1) ** ((need - gap0) / (gap1 - gap0)) - 1);
 }
 
+function creditLink(text, url) {
+  const a = el('a', 'link', text);
+  a.dir = 'auto';
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  return a;
+}
+
+function creditRow(credit) {
+  const [service, video, key, ...rest] = credit.split(';');
+  const row = el('div', 'lycred f-sb10', 'lyrics from ');
+  if (service === 'lrcred')
+    return add(row, creditLink('lrc.red', LRC_RED));
+  if (service !== 'unison')
+    return null;
+  row.appendChild(creditLink('unison', UNISON + (video ? 'song/' + encodeURIComponent(video) : '')));
+  const name = rest.join(';');
+  if (!name)
+    return row;
+  const who = key ? creditLink(name, UNISON + 'curator/' + encodeURIComponent(key)) : el('span', '', name);
+  who.dir = 'auto';
+  return add(row, document.createTextNode(', '), who);
+}
+
 export class NowPlaying {
   constructor(app) {
     this.app = app;
@@ -152,6 +179,7 @@ export class NowPlaying {
     this.showEnds = 0;
     this.rows = null;
     this.lyrFrame = 0;
+    this.lyrCredit = null;
     this.list = null;
     this.tries = 0;
     this.music.on('track', () => this.track());
@@ -630,8 +658,8 @@ export class NowPlaying {
     const sig = this.lyrState();
     if ((old && !this.lyrStale(old)) || (this.lyrAsk && this.lyrAsk.track === track && this.lyrAsk.sig === sig))
       return;
-    const l = { track, sig, remote: s.track === undefined, lines: [], kind: null, offsetMs: 0, want: 0, failed: false,
-      asked: performance.now() };
+    const l = { track, sig, remote: s.track === undefined, lines: [], kind: null, credit: '', offsetMs: 0, want: 0,
+      failed: false, asked: performance.now() };
     this.lyrAsk = l;
     let crc, full;
     let done = false;
@@ -656,6 +684,7 @@ export class NowPlaying {
         l.lines = [];
         l.offsetMs = r.offsetMs || 0;
         l.want = l.offsetMs;
+        l.credit = r.credit || '';
       }
       if (r.crc !== undefined)
         crc = r.crc;
@@ -701,8 +730,20 @@ export class NowPlaying {
     this.lyr = l;
     if (l.kind === 'synced')
       this.rows.forEach((row, i) => this.setTimes(row, l.lines[i]));
+    if (l.credit !== old.credit) {
+      l.at = null;
+      this.drawCredit();
+      this.lyrSync();
+    }
     this.drawOffset();
     this.syncLyrics(true);
+  }
+
+  drawCredit() {
+    if (this.lyrCredit)
+      this.lyrCredit.remove();
+    this.lyrCredit = this.lyr.lines.length ? creditRow(this.lyr.credit) : null;
+    add(this.lyrRows, this.lyrCredit);
   }
 
   drawLyrics(fresh) {
@@ -722,6 +763,7 @@ export class NowPlaying {
     rows.classList.toggle('bysyl', this.rows.some((r) => r.syl.length));
     body.appendChild(rows);
     this.lyrRows = rows;
+    this.drawCredit();
     this.drawOffset();
     l.at = null;
     l.carry = null;
@@ -899,7 +941,10 @@ export class NowPlaying {
     const z = zoom();
     const now = performance.now();
     const spot = (n) => n.getBoundingClientRect();
-    const was = this.rows.map((r) => spot(r.node));
+    const nodes = this.rows.map((r) => r.node);
+    if (this.lyrCredit)
+      nodes.push(this.lyrCredit);
+    const was = nodes.map(spot);
     const kept = carry && carry.back.o.open && !carry.back.o.until && !carry.back.o.gone ? carry.back.o : null;
     const keptWas = kept ? spot(kept.box) : null;
     const out = [];
@@ -951,7 +996,7 @@ export class NowPlaying {
       this.lyrRows.classList.add('snap');
     const body = this.lyrBody;
     body.scrollTop = row ? Math.max(0, row.node.offsetTop + row.node.offsetHeight / 2 - body.clientHeight / 2) : 0;
-    const is = this.rows.map((r) => spot(r.node));
+    const is = nodes.map(spot);
     const dist = (i) => (was[i].top - is[i].top) / z;
     const jump = !quiet && Math.abs(dist(Math.max(at, 0))) > body.clientHeight;
     l.at = at;
@@ -980,9 +1025,9 @@ export class NowPlaying {
       this.glides.push(g);
       return g;
     };
-    this.rows.forEach((r, i) => {
+    nodes.forEach((n, i) => {
       if (Math.abs(dist(i)) >= 0.5 && (near(was[i]) || near(is[i])))
-        go(r.node, dist(i));
+        go(n, dist(i));
     });
     if (kept) {
       const d = (keptWas.top - was[at - 1].top - spot(kept.box).top + spot(carry.node).top) / z;
@@ -1003,7 +1048,7 @@ export class NowPlaying {
           continue;
         const need = o.box.offsetTop + o.box.offsetHeight - INK_PX;
         const below = this.rows[i + 1];
-        const room = (tops) => ((below ? tops[i + 1].top : view.bottom) - tops[i].top) / z;
+        const room = (tops) => ((nodes[i + 1] ? tops[i + 1].top : view.bottom) - tops[i].top) / z;
         last = Math.max(last + NEXT_IN_MS, clearIn(need, room(was), room(is)));
         const from = fresh.get(o);
         const delay = hold + last;

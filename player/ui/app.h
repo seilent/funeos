@@ -2083,6 +2083,13 @@ public:
         bt_glyph_ = true;
         np_.invalidate("shot_bt_glyph");
     }
+    void shot_song_modes(bool shuffle, fa::Repeat repeat, int64_t now)
+    {
+        player_->set_shuffle(shuffle);
+        player_->set_repeat(repeat);
+        poll_player(now);
+        np_.invalidate("shot_song_modes");
+    }
     void shot_link_glyph()
     {
         link_glyph_ = true;
@@ -3840,7 +3847,7 @@ private:
     std::string web_card_value(std::string& head) const;
     void play_edge();
     enum class GuardGo : uint8_t {
-        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Search, Wifi, UsbDac, UsbAnswer
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Crossfeed, Search, Wifi, UsbDac, UsbAnswer
     };
     void guard_toast(int64_t now);
     void open_guard(GuardGo go, int64_t now);
@@ -4692,7 +4699,7 @@ private:
     void sheet_open(PageId to, uint32_t idx, int64_t now);
     void load_list(const Playlist& pl, int64_t now);
     void open_list(const Playlist& pl, int row, int64_t now);
-    static bool pull_jump(int item, PageId& to);
+    bool pull_jump(int item, PageId& to) const;
     static int svc_key(const std::string& id);
     DetailPage* press_page(PageId id);
     void press_arm(PageId to, int key, bool bare);
@@ -5249,6 +5256,10 @@ private:
     bool np_target() const;
     void leave_home(PageId id, int64_t now, bool word = false);
     PullDown::Info pulldown_info(int64_t now, const PullDown::Info* stood = nullptr) const;
+    bool pull_song() const;
+    bool pull_hearts() const;
+    bool pull_lit(PullFn f) const;
+    void pull_tiles_warm();
     void accept_menu(int64_t now, bool knob);
     bool menu_moving(int64_t now) const
     {

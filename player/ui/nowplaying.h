@@ -1002,6 +1002,16 @@ public:
         mark(kSiteShotText);
     }
     bool shows(uint32_t key) const { return !variant_ && shown_.key == key; }
+    Heart heart() const
+    {
+        if (remote_track(shown_.track))
+            return svc_heart() == 1 ? Heart::Favorite : Heart::None;
+        return hearts_ ? hearts_->of(shown_.track) : Heart::None;
+    }
+    bool heart_shown() const
+    {
+        return (variant_ && !web_src_) || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
+    }
     uint32_t shown_track() const { return variant_ && !web_src_ ? kNone : shown_.track; }
     const std::string& shown_next() const { return shown_.next; }
     const std::string& shown_later(int i) const { return shown_.later[(size_t)i]; }
@@ -1401,16 +1411,6 @@ private:
     int svc_heart() const
     {
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
-    }
-    Heart heart() const
-    {
-        if (remote_track(shown_.track))
-            return svc_heart() == 1 ? Heart::Favorite : Heart::None;
-        return hearts_ ? hearts_->of(shown_.track) : Heart::None;
-    }
-    bool heart_shown() const
-    {
-        return (variant_ && !web_src_) || (shown_.track != kNone && (!remote_track(shown_.track) || svc_heart() >= 0));
     }
     bool book_rings() const { return !variant_ && shown_.book; }
     bool ring_shown(int i) const

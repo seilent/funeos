@@ -26,8 +26,7 @@ constexpr int kMaxActs = 64;
 const char* const kNavNames[] = {"back", "home", "custom"};
 const char* const kButtonNames[] = {"play", "nowplaying", "bluetooth", "next", "shuffle", "search", "settings"};
 const char* const kVolNames[] = {"exit", "plus", "minus", "prev", "ring", "next", "lyrics"};
-const char* const kPullNames[] = {"bluetooth", "wifi", "gain", "sleep", "dimmer", "brighter",
-                                  "brightness", "prev", "play", "next", "track"};
+const char* const kPullNames[] = {"dimmer", "brighter", "brightness", "prev", "play", "next", "track"};
 const char* const kAdjNames[] = {"exit", "up0", "down0", "up1", "down1"};
 const char* const kPickerSlots[] = {"done", "cancel"};
 const char* const kRingNames[3][3] = {
@@ -37,7 +36,8 @@ const char* const kDetailRings[] = {"play", "add", "shuffle"};
 static_assert(sizeof(kNavNames) / sizeof(*kNavNames) == NavBar::kSlots, "one name per nav slot");
 static_assert(sizeof(kButtonNames) / sizeof(*kButtonNames) == kNavButtons, "one name per nav button");
 static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Find + 1, "one name per volume part");
-static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems, "one name per pulldown item");
+static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems - PullDown::Dimmer,
+              "one name per pulldown item under the tiles");
 static_assert(sizeof(kAdjNames) / sizeof(*kAdjNames) == AdjustHud::Down1 + 1, "one name per adjust part");
 static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlots, "one name per picker band slot");
 
@@ -49,6 +49,11 @@ const char* const kHitNames[] = {"none", "item", "hero", "recent", "row", "heade
                                  "next", "column", "tile", "pin",  "choice", "heard", "device", "nine"};
 static_assert(sizeof(kZoneNames) / sizeof(*kZoneNames) == (size_t)style::DevZone::Out + 1, "one name per style zone");
 static_assert(sizeof(kHitNames) / sizeof(*kHitNames) == (size_t)style::Hit::Nine + 1, "one name per style hit");
+
+const char* pull_name(int item)
+{
+    return item < PullDown::Dimmer ? pull_tile((PullFn)item).id : kPullNames[item - PullDown::Dimmer];
+}
 
 struct Id {
     char s[kDevIdMax] = {};
@@ -1447,7 +1452,7 @@ void DevTree::Surf::pull()
     Scope scope(Fit::Kept, "devtree.pull");
     for (int i = 0; i < PullDown::kItems; i++) {
         Id id("pull");
-        id.part(kPullNames[i]);
+        id.part(pull_name(i));
         uint16_t c = cls_pull(i);
         if (i == PullDown::Prev || i == PullDown::Play || i == PullDown::Next)
             c |= transport_cls(app);
@@ -1458,7 +1463,7 @@ void DevTree::Surf::pull()
         set_text(*e, i == PullDown::Gain    ? std::string_view(f.gain)
                      : i == PullDown::Sleep ? std::string_view(f.sleep)
                      : i == PullDown::Track ? std::string_view(f.title)
-                                            : std::string_view(kPullNames[i]));
+                                            : std::string_view(pull_name(i)));
     }
 }
 
@@ -2002,7 +2007,7 @@ bool DevTree::Surf::over_press(App& a, Id& id)
         if (!a.touch_down_ || a.touch_item_ < 0 || a.touch_item_ >= PullDown::kItems)
             return false;
         id.add("pull");
-        id.part(kPullNames[a.touch_item_]);
+        id.part(pull_name(a.touch_item_));
         return true;
     case Over::Adjust:
         if (!a.adj_down_)

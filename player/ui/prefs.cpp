@@ -1,6 +1,7 @@
 #include "prefs.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
@@ -101,6 +102,35 @@ bool dev_name_ok(const std::string& v)
     return std::none_of(v.begin(), v.end(), [](char c) { return (uint8_t)c < 0x20 || c == 0x7f; });
 }
 
+std::array<std::string, kPullPlaces> pull_words(const std::string& v)
+{
+    std::array<std::string, kPullPlaces> out;
+    size_t at = 0;
+    for (std::string& w : out) {
+        size_t c = std::min(v.find(',', at), v.size());
+        w = trim(std::string_view(v).substr(at, c - at));
+        at = std::min(c + 1, v.size());
+    }
+    return out;
+}
+
+void pull_tiles_read(const std::string& v, PullTiles& t)
+{
+    std::array<std::string, kPullPlaces> w = pull_words(v);
+    t.fn.fill(PullFn::None);
+    for (size_t i = 0; i < w.size(); i++)
+        for (const PullTile& k : kPullTiles)
+            if (w[i] == k.word && t.place(k.fn) < 0)
+                t.fn[i] = k.fn;
+}
+
+void pull_icons_read(const std::string& v, PullTiles& t)
+{
+    std::array<std::string, kPullPlaces> w = pull_words(v);
+    for (size_t i = 0; i < w.size(); i++)
+        t.icon[i] = pull_icon(w[i]);
+}
+
 bool address(const std::string& v)
 {
     if (v.size() != 17)
@@ -124,6 +154,24 @@ std::string hold_lines(uint8_t set)
     };
     return std::string("hold=") + kHolds[hold_near(set)] + "\nholdSet=" + words(kLockAll) + "\nholdModes=" +
            words(kHoldActs) + "\n";
+}
+
+std::string pull_tiles_text(const PullTiles& t)
+{
+    std::string out;
+    for (PullFn f : t.fn)
+        out += (out.empty() ? "" : ",") + std::string(f == PullFn::None ? "none" : pull_tile(f).word);
+    return out;
+}
+
+std::string pull_icons_text(const PullTiles& t)
+{
+    std::string out;
+    for (int i = 0; i < kPullPlaces; i++) {
+        int at = t.icon[(size_t)i];
+        out += std::string(i ? "," : "") + (at < 0 ? "" : kPullIcons[at].word);
+    }
+    return out;
 }
 
 int hold_near(uint8_t set)
@@ -524,6 +572,10 @@ std::string prefs_text(const Prefs& p)
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("gestures", p.gestures ? "on" : "off");
+    if (p.pull.fixed())
+        kv("pullTiles", pull_tiles_text(p.pull));
+    if (p.pull.iconed())
+        kv("pullIcons", pull_icons_text(p.pull));
     kv("kanaKeys", p.kana_keys ? "on" : "off");
     kv("accentKeys", p.accent_keys ? "on" : "off");
     kv("artists", kArtistsBy[(int)p.artists]);
@@ -660,6 +712,10 @@ std::string prefs_backup_text(const Prefs& p)
         if (at != std::string::npos)
             t.erase(at + 1, t.find('\n', at + 1) - at);
     }
+    if (!q.pull.fixed())
+        t += "pullTiles=" + pull_tiles_text(q.pull) + "\n";
+    if (!q.pull.iconed())
+        t += "pullIcons=" + pull_icons_text(q.pull) + "\n";
     return t;
 }
 
@@ -974,6 +1030,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "gestures") {
             if (v == "on" || v == "off")
                 p.gestures = v == "on";
+        } else if (k == "pullTiles") {
+            pull_tiles_read(v, p.pull);
+        } else if (k == "pullIcons") {
+            pull_icons_read(v, p.pull);
         } else if (k == "kanaKeys") {
             if (v == "on" || v == "off")
                 p.kana_keys = v == "on";

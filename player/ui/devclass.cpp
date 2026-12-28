@@ -432,9 +432,21 @@ uint16_t DevTree::cls_pull(int item)
     case PullDown::Wifi:
         return kClsNet;
     case PullDown::Gain:
+    case PullDown::Eq:
         return kClsVol;
     case PullDown::Sleep:
         return kClsPower;
+    case PullDown::Favorite:
+        return kClsData | kClsNet;
+    case PullDown::LockVolume:
+        return kClsLock;
+    case PullDown::UsbDac:
+        return kClsUsb;
+    case PullDown::Crossfeed:
+    case PullDown::Shuffle:
+    case PullDown::Repeat:
+    case PullDown::Search:
+    case PullDown::Settings:
     case PullDown::Dimmer:
     case PullDown::Brighter:
     case PullDown::Brightness:

@@ -4422,7 +4422,7 @@ void App::prebuild_menu(int64_t now)
 void App::start_icons()
 {
     icons_.clear();
-    PullDown::icons(icons_);
+    PullDown::icons(icons_, prefs().pull);
     VolumeHud::icons(icons_);
     NowPlaying::icons(icons_);
     NavBar::icons(icons_);
@@ -4439,7 +4439,7 @@ void App::start_icons()
     std::vector<Icon> pressed;
     back_ring_press_icons(pressed);
     back_ring_press_icons(pressed, kNpBackRing);
-    PullDown::press_icons(pressed);
+    PullDown::press_icons(pressed, prefs().pull);
     if (nav_on())
         NavBar::press_icons(pressed, prefs().nav_button);
     ClockPicker::press_icons(pressed);
@@ -4454,6 +4454,15 @@ void App::start_icons()
     }
     icons_.insert(icons_.end(), pressed.begin(), pressed.end());
     icon_at_ = 0;
+    pull_tiles_warm();
+}
+
+void App::pull_tiles_warm()
+{
+    std::vector<WarmText> l;
+    if (!(prefs().pull == PullTiles{}))
+        PullDown::warm_labels(prefs().pull, l);
+    warm_list(std::move(l), Need::Warm);
 }
 
 bool App::icon_due() const
@@ -7163,12 +7172,14 @@ void App::svc_fav_reply(const SvcFavReply& r, int64_t now)
             np_fav_.state = w.on ? 1 : 0;
             np_.favorite_changed();
         }
-        if (!w.link)
+        if (!w.link && !(drawn && pull_hearts()))
             toast_.show(now, w.on ? "added to favorites" : "removed from favorites", w.title);
         for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
             pg->changed(r.id, r.changed);
         return;
     }
+    if (!w.link && pull_hearts())
+        pull_close(now);
     if (!w.link)
         toast_.show(now, r.err == SvcFavErr::NoNetwork   ? "no network"
                          : r.err == SvcFavErr::SignedOut ? "not signed in"
@@ -12904,7 +12915,7 @@ void App::heart_step(uint32_t t, Heart to, int64_t now)
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     if (!favs_ || !lib || t >= lib->tracks())
         return;
-    if (list_refused(set_heart(t, to, LogBy::Unit), "", now))
+    if (list_refused(set_heart(t, to, LogBy::Unit), "", now) || pull_hearts())
         return;
     toast_.show(now,
                 to == Heart::Favorite   ? "added to favorites"
@@ -21000,6 +21011,8 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
         style_.set_dynamic(p.dynamic_color);
         style_.set_card({p.nothing_picture, p.nothing_text, p.nothing_subtext});
     }
+    if (!(p.pull == old.pull))
+        start_icons();
     nav_.set_order(p.nav_order);
 #ifdef FD_GL
     bool shows = phase_ == Phase::Np || (phase_ == Phase::NpEnter && mv_.to == PageId::Np);
@@ -38006,8 +38019,11 @@ void App::guard_go(PageId mode, GuardGo go, int64_t now)
         break;
     case GuardGo::Gain:
     case GuardGo::Brightness:
+    case GuardGo::Crossfeed:
         open_settings_page(now);
-        pd_value_ = go == GuardGo::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Brightness;
+        pd_value_ = go == GuardGo::Gain        ? SettingsPage::Key::Gain
+                    : go == GuardGo::Crossfeed ? SettingsPage::Key::Crossfeed
+                                               : SettingsPage::Key::Brightness;
         break;
     case GuardGo::Search:
         open_search_page(now);
@@ -45060,11 +45076,56 @@ PullDown::Info App::pulldown_info(int64_t now, const PullDown::Info* stood) cons
     i.has_bt = board::kBtCleared;
     i.has_light = !board::kHosted;
     i.status = np_.status_look();
+    i.tiles = prefs().pull;
+    for (PullFn f : i.tiles.fn) {
+        if (f == PullFn::None || !pull_tile_listed(f))
+            continue;
+        i.offered |= 1u << (int)f;
+        if (pull_lit(f))
+            i.lit |= 1u << (int)f;
+    }
+    i.repeat_one = (i.lit >> PullDown::Repeat & 1) && player_->repeat() == fa::Repeat::One;
+    i.disliked = (i.lit >> PullDown::Favorite & 1) && np_.heart() == Heart::Disliked;
     if (stood) {
         i.sleep = stood->sleep;
         i.status = stood->status;
     }
     return i;
+}
+
+bool App::pull_song() const
+{
+    return player_ && !player_->empty() && !web_track() && !phone_track_ && !rx_leave_ && !receiver_idle() &&
+           !held(PageId::UsbDac) && !player_->book() && !player_->book_queue();
+}
+
+bool App::pull_hearts() const
+{
+    return over_ == Over::PullDown && !pull_.closing() && prefs().pull.place(PullFn::Favorite) >= 0;
+}
+
+bool App::pull_lit(PullFn f) const
+{
+    switch (f) {
+    case PullFn::Sleep:
+        return sleep_at_ >= 0 || (player_ && player_->end_armed());
+    case PullFn::Eq:
+        return eqs_.on(eq_output());
+    case PullFn::Crossfeed:
+        return prefs().crossfeed != Crossfeed::Off;
+    case PullFn::Shuffle:
+        return pull_song() && player_->shuffle();
+    case PullFn::Repeat:
+        return pull_song() && player_->repeat() != fa::Repeat::Off;
+    case PullFn::Favorite:
+        return pull_song() && np_.heart_shown() && np_.heart() != Heart::None;
+    case PullFn::LockVolume:
+        return prefs().lock_knob;
+    case PullFn::UsbDac:
+        return !(sys_ && sys_->charge_file());
+    default:
+        return true;
+    }
 }
 
 #ifndef FD_ALSA
@@ -45563,14 +45624,22 @@ void App::go_np(int64_t now)
 
 void App::pulldown_act(int item, int64_t now)
 {
+    if (item == PullDown::UsbDac && !pull_lit(PullFn::UsbDac))
+        return;
     PageId to = PageId::Hub;
     bool jump = pull_jump(item, to) && item != PullDown::Bluetooth && item != PullDown::Wifi;
     PageId mode = jump_mode();
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
-    if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
+    if (jump && item != PullDown::UsbDac && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
         drop_pulldown();
         if (item != PullDown::Gain || !dac) {
-            guard_leave(mode, item == PullDown::Gain ? GuardGo::Gain : GuardGo::Brightness, now);
+            guard_leave(mode,
+                        item == PullDown::Gain        ? GuardGo::Gain
+                        : item == PullDown::Crossfeed ? GuardGo::Crossfeed
+                        : item == PullDown::Settings  ? GuardGo::Settings
+                        : item == PullDown::Search    ? GuardGo::Search
+                                                      : GuardGo::Brightness,
+                        now);
             return;
         }
         pivot_settle(PageId::UsbDac, now);
@@ -45606,10 +45675,62 @@ void App::pulldown_act(int item, int64_t now)
         return;
     case PullDown::Gain:
     case PullDown::Brightness:
+    case PullDown::Crossfeed:
         drop_pulldown();
         open_settings_page(now);
-        pd_value_ = item == PullDown::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Brightness;
+        pd_value_ = item == PullDown::Gain        ? SettingsPage::Key::Gain
+                    : item == PullDown::Crossfeed ? SettingsPage::Key::Crossfeed
+                                                  : SettingsPage::Key::Brightness;
         return;
+    case PullDown::Search:
+    case PullDown::Settings:
+    case PullDown::UsbDac:
+        drop_pulldown();
+        if (phase_ == Phase::Page && top() == to)
+            return;
+        if (item == PullDown::Search)
+            open_search_page(now);
+        else if (item == PullDown::Settings)
+            open_settings_page(now);
+        else if (held(PageId::UsbDac))
+            pd_page(PageId::UsbDac, now);
+        else
+            usb_mode_to(UsbMode::Audio, now);
+        return;
+    case PullDown::Eq: {
+        int o = eq_output();
+        if (eqs_.set_on(o, !eqs_.on(o), now))
+            eq_changed(now);
+        return;
+    }
+    case PullDown::Shuffle:
+    case PullDown::Repeat:
+        if (!pull_song())
+            return;
+        if (item == PullDown::Shuffle)
+            player_->toggle_shuffle();
+        else
+            player_->cycle_repeat();
+        poll_player(now);
+        np_.invalidate("pulldown_act");
+        return;
+    case PullDown::Favorite: {
+        if (!pull_song() || !np_.heart_shown())
+            return;
+        uint32_t shows = toast_.shows();
+        Heart was = np_.heart();
+        toggle_favorite(now);
+        if (toast_.shows() != shows && np_.heart() == was)
+            pull_close(now);
+        return;
+    }
+    case PullDown::LockVolume: {
+        Prefs p = prefs();
+        p.lock_knob = !p.lock_knob;
+        apply_prefs(p, now);
+        settings_.set_prefs(p, now);
+        return;
+    }
     case PullDown::Sleep:
         drop_pulldown();
         pd_value_ = SettingsPage::Key::Sleep;
@@ -55493,7 +55614,7 @@ void App::pull_prepare(int item, int64_t now)
     PageId to = PageId::Hub;
     bool dac = phase_ == Phase::Page && top() == PageId::UsbDac;
     if (move_.live() || !pull_jump(item, to) || jump_blocked(to) || (dac && item == PullDown::Gain) ||
-        (item == PullDown::Wifi && !wifi_send_))
+        (item == PullDown::Wifi && !wifi_send_) || item == PullDown::Search || item == PullDown::UsbDac)
         return;
     press_from_ = PressFrom::Pull;
     press_item_ = item;
@@ -56255,11 +56376,18 @@ bool App::press_held()
 
 int App::svc_key(const std::string& id) { return (int)(std::hash<std::string>{}(id) & 0x7fffffff); }
 
-bool App::pull_jump(int item, PageId& to)
+bool App::pull_jump(int item, PageId& to) const
 {
-    to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
-    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain ||
-           item == PullDown::Brightness;
+    PageId search = in_stack(PageId::SearchHits) ? PageId::SearchHits : PageId::Search;
+    to = item == PullDown::Bluetooth ? PageId::Bt
+         : item == PullDown::Wifi    ? PageId::Wifi
+         : item == PullDown::UsbDac  ? PageId::UsbDac
+         : item == PullDown::Search  ? search
+                                     : PageId::Settings;
+    if (item < 0 || item >= PullDown::Dimmer)
+        return item == PullDown::Brightness;
+    PullKind k = pull_tile((PullFn)item).kind;
+    return item == PullDown::Bluetooth || item == PullDown::Wifi || k == PullKind::RowSheet || k == PullKind::Page;
 }
 
 bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
@@ -65889,7 +66017,7 @@ void App::pull_rest_take(const PullDown::Info& i, int64_t now)
 {
     bool ready = fonts_.faces_ready(), open = pull_rest_.visible(now);
     const PullDown::Info& was = pull_rest_.info();
-    bool fresh = !open || ready != pull_ready_ || i.gain.empty() != was.gain.empty() || i.np != was.np;
+    bool fresh = !open || ready != pull_ready_ || !i.same_form(was);
     if (!fresh && i == was)
         return;
     bool shape = fresh || i.artist != was.artist || i.title != was.title;

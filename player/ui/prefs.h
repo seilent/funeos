@@ -15,6 +15,7 @@
 #include "mvlook.h"
 #include "navkind.h"
 #include "palette.h"
+#include "pulltile.h"
 #include "steps.h"
 #include "tokens.h"
 
@@ -82,6 +83,24 @@ constexpr HoldClass kHoldClasses[] = {{kLockTouch, "screen", "screen"},
                                       {kLockPower, "power", "power key"},
                                       {kHoldAirplane, "airplane", "airplane mode"},
                                       {kHoldLowPower, "low power", "low power mode"}};
+constexpr bool pull_tile_listed(PullFn f)
+{
+    switch (pull_tile(f).need) {
+    case PullNeed::Bluetooth:
+        return board::kBtCleared;
+    case PullNeed::Wifi:
+        return board::kHasWifi;
+    case PullNeed::Gain:
+        return board::kHasFullScale;
+    case PullNeed::Unit:
+        return !board::kHosted;
+    case PullNeed::UsbDac:
+        return board::kUsbDac;
+    case PullNeed::None:
+        break;
+    }
+    return true;
+}
 constexpr int kWidths[] = {100, 50, 75, 125, 150, 200};
 constexpr int kWbSteps = 10;
 constexpr int kWbFloor = 600;
@@ -153,6 +172,7 @@ struct Prefs {
     NavOrder nav_order = NavOrder::BackLeft;
     NavButton nav_button = NavButton::Play;
     bool gestures = false;
+    PullTiles pull;
     bool kana_keys = false;
     bool accent_keys = true;
     ArtistsBy artists = ArtistsBy::Album;
@@ -215,7 +235,7 @@ struct Prefs {
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && sleep_pause == o.sleep_pause && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold_set == o.hold_set && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && saver_half == o.saver_half && np_when_idle == o.np_when_idle && np_buttons == o.np_buttons && np_hide == o.np_hide && quickplay == o.quickplay &&
-               jack_detect == o.jack_detect && artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && mv_random == o.mv_random && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && kana_keys == o.kana_keys && accent_keys == o.accent_keys && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
+               jack_detect == o.jack_detect && artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && mv_random == o.mv_random && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && pull == o.pull && kana_keys == o.kana_keys && accent_keys == o.accent_keys && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&
                eq_graphic[1] == o.eq_graphic[1] && eq_preset[0] == o.eq_preset[0] && eq_preset[1] == o.eq_preset[1] &&
                eq_on[0] == o.eq_on[0] && eq_on[1] == o.eq_on[1] &&
                bt_role == o.bt_role && bt_codec == o.bt_codec &&
@@ -275,6 +295,8 @@ bool hold_set_of(const std::string& value, uint8_t& out, uint8_t of = kLockAll);
 std::string hold_set_shown(uint8_t set);
 const char* hold_acts_shown(uint8_t set);
 std::string hold_lines(uint8_t set);
+std::string pull_tiles_text(const PullTiles& t);
+std::string pull_icons_text(const PullTiles& t);
 int hold_near(uint8_t set);
 uint8_t hold_near_set(int near);
 const char* codec_word(BtCodec c);

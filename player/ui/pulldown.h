@@ -7,6 +7,7 @@
 #include "../gfx/glyph.h"
 #include "../gfx/wrap.h"
 #include "list.h"
+#include "pulltile.h"
 #include "rows.h"
 
 namespace fd {
@@ -23,7 +24,31 @@ int panel_close_ms();
 
 class PullDown {
 public:
-    enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
+    enum Item {
+        Bluetooth,
+        Wifi,
+        Gain,
+        Sleep,
+        Eq,
+        Crossfeed,
+        Shuffle,
+        Repeat,
+        Favorite,
+        LockVolume,
+        Search,
+        Settings,
+        UsbDac,
+        Dimmer,
+        Brighter,
+        Brightness,
+        Prev,
+        Play,
+        Next,
+        Track,
+        kItems
+    };
+    static_assert(Dimmer == (int)PullFn::Count && UsbDac == (int)PullFn::UsbDac && Search == (int)PullFn::Search &&
+                  Repeat == (int)PullFn::Repeat && Sleep == (int)PullFn::Sleep);
     enum LitFit { LitAll, LitOne, LitTwo };
     static constexpr int kRects = kItems + 2, kDirty = kItems + 1;
 
@@ -37,12 +62,20 @@ public:
         bool has_bt = true, has_light = true;
         std::string artist, title;
         StatusLook status;
+        PullTiles tiles;
+        uint32_t offered = 0, lit = 0;
+        bool repeat_one = false, disliked = false;
+        bool same_form(const Info& o) const
+        {
+            return gain.empty() == o.gain.empty() && np == o.np && tiles == o.tiles && offered == o.offered;
+        }
         bool operator==(const Info& o) const
         {
             return bt_on == o.bt_on && wifi_on == o.wifi_on && wifi == o.wifi && gain == o.gain && sleep == o.sleep &&
                    brightness == o.brightness && dimmer == o.dimmer && brighter == o.brighter && playing == o.playing &&
                    np == o.np && has_bt == o.has_bt && has_light == o.has_light && artist == o.artist &&
-                   title == o.title && status == o.status;
+                   title == o.title && status == o.status && tiles == o.tiles && offered == o.offered &&
+                   lit == o.lit && repeat_one == o.repeat_one && disliked == o.disliked;
         }
     };
 
@@ -95,15 +128,20 @@ public:
     int64_t next_change(int64_t now) const;
     void render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d = kScreen, bool press = false);
     void mark_drawn();
-    static void icons(std::vector<Icon>& out);
-    static void press_icons(std::vector<Icon>& out);
+    static void icons(std::vector<Icon>& out, const PullTiles& tiles);
+    static void press_icons(std::vector<Icon>& out, const PullTiles& tiles);
+    static void warm_labels(const PullTiles& tiles, std::vector<WarmText>& out);
     static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
 #ifndef FD_ALSA
     void set_box_inset(int px) { inset_ = px; }
 #endif
 
 private:
+    bool offered(int item) const;
     bool has(int item) const;
+    bool own_icon(int item) const;
+    bool shows_value(int item) const;
+    bool on(int item) const;
     Rect cell(int item) const;
     Rect box_of(int item) const;
     Rect value_box() const;
@@ -119,6 +157,7 @@ private:
     Rect track_lit(Fonts& f) const;
     PressGlow* glow_of(int item, fx lit, int64_t now);
     void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now, bool press);
+    void draw_icon(Canvas& c, Fonts& f, GlyphCache& g, int item, Rect t, fx lit);
     void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press);
 
     Info info_, drawn_;

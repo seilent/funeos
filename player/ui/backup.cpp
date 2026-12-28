@@ -35,7 +35,8 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "ledUsbAudioLevel", "ledChargingLevel",    "uiStyle",
                                               "colorScheme",      "btHybrid",            "holdSet",
                                               "holdModes",        "accentKeys",          "dynamicColor",
-                                              "nothingPicture",   "nothingText",         "nothingSubtext"};
+                                              "nothingPicture",   "nothingText",         "nothingSubtext",
+                                              "pullTiles",        "pullIcons"};
 
 std::string folded(std::string s)
 {
@@ -313,6 +314,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     };
     Prefs cur = prefs();
     std::map<std::string, std::string> known = ini_map(prefs_text(cur));
+    known["pullTiles"] = pull_tiles_text(cur.pull);
+    known["pullIcons"] = pull_icons_text(cur.pull);
     std::vector<std::pair<std::string, std::string>> lines;
     int unknown = 0;
     bool stayed = false;

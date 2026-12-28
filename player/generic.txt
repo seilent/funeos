@@ -83,6 +83,7 @@ ui/palette.cpp
 ui/palette.h
 ui/pulldown.cpp
 ui/pulldown.h
+ui/pulltile.h
 ui/qr.cpp
 ui/qr.h
 ui/roles.h

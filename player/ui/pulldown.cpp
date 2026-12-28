@@ -1,6 +1,7 @@
 #include "pulldown.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "../core/curves.h"
 #include "../board/board.h"
@@ -14,7 +15,7 @@ namespace {
 
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
-constexpr int kCols = 4;
+constexpr int kCols = kPullPlaces;
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -39,14 +40,55 @@ void centered(Canvas& c, Fonts& f, const char* t, Rect r, int a, PressGlow* glow
     f.draw(c, s, t, x64, base, kWhite, a);
 }
 
+int corner_room64(Rect r) { return (r.x1 - r.x0 - 2 * px(tok::letterInsetX)) * 64; }
+
+const char* corner_break(Fonts& f, const char* t, Rect r)
+{
+    return f.width64(role::sectionLabel.style(), t) > corner_room64(r) ? std::strchr(t, ' ') : nullptr;
+}
+
+const char* corner_word(Fonts& f, const PullTile& k, Rect r)
+{
+    int l = 0, e = 0;
+    f.ink64(role::sectionLabel.style(), k.label, l, e);
+    return k.brief && e - l > (r.x1 - r.x0 - 2) * 64 ? k.brief : k.label;
+}
+
 void corner(Canvas& c, Fonts& f, const char* t, Rect r, int a)
 {
     TextStyle s = role::sectionLabel.style();
     Rect keep = c.clip();
     c.set_clip(r.intersect(keep));
-    f.draw(c, s, t, (r.x1 - px(tok::letterInsetX)) * 64 - f.width64(s, t), r.y1 - px(tok::letterInsetBaseline), kWhite,
+    int w = f.width64(s, t), x64 = (r.x1 - px(tok::letterInsetX)) * 64 - w;
+    if (w > corner_room64(r)) {
+        int l = 0, e = 0;
+        f.ink64(s, t, l, e);
+        x64 = (r.x0 + r.x1) * 32 - (l + e) / 2;
+    }
+    f.draw(c, s, t, x64, r.y1 - px(tok::letterInsetBaseline), kWhite,
            mul_a(a, role::sectionLabel.alpha));
     c.set_clip(keep);
+}
+
+bool bare_icon(const PullTiles& t, PullFn f)
+{
+    return (f == PullFn::Bluetooth || f == PullFn::Wifi) && t.icon_of(f) == pull_tile(f).icon;
+}
+
+template <class Put> void tile_glyphs(const PullTiles& t, Put put)
+{
+    for (PullFn f : t.fn) {
+        int i = f == PullFn::None || bare_icon(t, f) ? -1 : t.icon_of(f);
+        if (i < 0)
+            continue;
+        for (const char* n : kPullIcons[(size_t)i].part)
+            if (n)
+                put(n);
+        if (f == PullFn::Repeat && i == pull_tile(f).icon)
+            put("one");
+        if (f == PullFn::Favorite && i == pull_tile(f).icon)
+            put("heartBroken");
+    }
 }
 
 }
@@ -130,7 +172,7 @@ int PullDown::dirty(int64_t, Rect* out) const
     Scope scope(Fit::Kept, "pull");
     if (!shown_)
         return 0;
-    if (!drawn_ok_ || drawn_.gain.empty() != info_.gain.empty() || drawn_.np != info_.np) {
+    if (!drawn_ok_ || !drawn_.same_form(info_)) {
         out[0] = kScreen;
         return 1;
     }
@@ -316,7 +358,7 @@ bool PullDown::value_changed(int item) const
     case Gain:
         return drawn_.gain != info_.gain;
     case Sleep:
-        return drawn_.sleep != info_.sleep;
+        return shows_value(Sleep) ? drawn_.sleep != info_.sleep : (drawn_.lit ^ info_.lit) >> Sleep & 1;
     case Dimmer:
         return drawn_.dimmer != info_.dimmer;
     case Brighter:
@@ -327,37 +369,74 @@ bool PullDown::value_changed(int item) const
         return drawn_.playing != info_.playing;
     case Track:
         return retitled(drawn_);
+    case Repeat:
+        return ((drawn_.lit ^ info_.lit) >> Repeat & 1) || drawn_.repeat_one != info_.repeat_one;
+    case Favorite:
+        return ((drawn_.lit ^ info_.lit) >> Favorite & 1) || drawn_.disliked != info_.disliked;
     default:
-        return false;
+        return item < Dimmer && ((drawn_.lit ^ info_.lit) >> item & 1);
     }
 }
 
-bool PullDown::has(int item) const
+bool PullDown::offered(int item) const
 {
     switch (item) {
     case Bluetooth:
         return info_.has_bt;
     case Wifi:
         return board::kHasWifi;
+    case Gain:
+        return !info_.gain.empty();
+    case Sleep:
+        return true;
+    default:
+        return item >= 0 && item < Dimmer && (info_.offered >> item & 1);
+    }
+}
+
+bool PullDown::has(int item) const
+{
+    if (item < Dimmer)
+        return offered(item) && info_.tiles.place((PullFn)item) >= 0;
+    switch (item) {
     case Dimmer:
     case Brighter:
     case Brightness:
         return info_.has_light;
-    case Gain:
-        return !info_.gain.empty();
     case Track:
         return info_.np;
     default:
-        return item >= 0 && item < kItems;
+        return item < kItems;
     }
 }
 
 int PullDown::slot(int item) const
 {
-    int s = 0;
-    for (int i = Bluetooth; i < item; i++)
-        s += has(i);
+    int at = info_.tiles.place((PullFn)item), s = 0;
+    for (int i = 0; i < at; i++)
+        s += info_.tiles.fixed() || offered((int)info_.tiles.fn[(size_t)i]);
     return s;
+}
+
+bool PullDown::own_icon(int item) const
+{
+    return info_.tiles.icon_of((PullFn)item) == pull_tile((PullFn)item).icon;
+}
+
+bool PullDown::shows_value(int item) const { return info_.tiles.icon_of((PullFn)item) < 0; }
+
+bool PullDown::on(int item) const
+{
+    switch (item) {
+    case Bluetooth:
+        return info_.bt_on;
+    case Wifi:
+        return info_.wifi_on;
+    case Favorite:
+        return (info_.lit >> Favorite & 1) && (own_icon(Favorite) || !info_.disliked);
+    default:
+        return info_.lit >> item & 1;
+    }
 }
 
 fx PullDown::grid_top() const { return tok::qpFirstBaseline + tok::qpContentDrop; }
@@ -394,14 +473,11 @@ Rect PullDown::cell(int item) const
 {
     fx top = grid_top(), w = tok::kb_keyW;
     fx row2 = top + w + tok::qpGutter;
-    switch (item) {
-    case Bluetooth:
-    case Wifi:
-    case Gain:
-    case Sleep: {
+    if (item < Dimmer) {
         fx x = col_x(slot(item));
         return box(x, top, x + w, top + w);
     }
+    switch (item) {
     case Dimmer:
         return box(col_x(0), row2, col_x(0) + w, row2 + w);
     case Brighter:
@@ -490,6 +566,10 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
     c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, 256);
     int gpx = px(tok::overlayGlyph), cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
     PressGlow* glow = press ? glow_of(item, lit, now) : nullptr;
+    if (item < Dimmer && !shows_value(item) && !bare_icon(info_.tiles, (PullFn)item)) {
+        draw_icon(c, f, g, item, t, lit);
+        return;
+    }
     switch (item) {
     case Bluetooth:
         draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, 256);
@@ -521,6 +601,29 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
     default:
         break;
     }
+}
+
+void PullDown::draw_icon(Canvas& c, Fonts& f, GlyphCache& g, int item, Rect t, fx lit)
+{
+    const char* word = corner_word(f, pull_tile((PullFn)item), t);
+    const char* gap = corner_break(f, word, t);
+    int pitch = gap ? role::sectionLabel.style().px : 0, gpx = px(tok::overlayGlyph);
+    int cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2 - pitch;
+    int a = alpha256(on(item) ? tok::alpha_full : tok::alpha_low);
+    std::array<const char*, 3> part = kPullIcons[(size_t)info_.tiles.icon_of((PullFn)item)].part;
+    if (item == Favorite && own_icon(item) && info_.disliked)
+        part[0] = "heartBroken";
+    for (const char* n : part)
+        if (n)
+            draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
+    for (const char* n : part)
+        if (n)
+            draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, a);
+    if (item == Repeat && own_icon(item) && info_.repeat_one)
+        draw_centered(c, g.glyph("one", gpx), cx - gpx * 11 / 160, cy, kWhite, a);
+    if (gap)
+        corner(c, f, std::string(word, gap).c_str(), {t.x0, t.y0, t.x1, t.y1 - pitch}, 256);
+    corner(c, f, gap ? gap + 1 : word, t, 256);
 }
 
 void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press)
@@ -570,7 +673,15 @@ void PullDown::warm_track(const std::string& artist, const std::string& title, b
     }
 }
 
-void PullDown::icons(std::vector<Icon>& out)
+void PullDown::warm_labels(const PullTiles& tiles, std::vector<WarmText>& out)
+{
+    Scope scope(Fit::Kept, "pull");
+    for (PullFn f : tiles.fn)
+        if (f != PullFn::None && !bare_icon(tiles, f))
+            warm_add(out, role::sectionLabel.style(), pull_tile(f).label);
+}
+
+void PullDown::icons(std::vector<Icon>& out, const PullTiles& tiles)
 {
     Scope scope(Fit::Kept, "pull");
     int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing);
@@ -581,9 +692,10 @@ void PullDown::icons(std::vector<Icon>& out)
     out.push_back({nullptr, ring, px(tok::ringStrokeFocused)});
     for (const char* n : {"play", "pause"})
         out.push_back({n, ring / 2});
+    tile_glyphs(tiles, [&](const char* n) { out.push_back({n, gpx}); });
 }
 
-void PullDown::press_icons(std::vector<Icon>& out)
+void PullDown::press_icons(std::vector<Icon>& out, const PullTiles& tiles)
 {
     Scope scope(Fit::Kept, "pull");
     int gpx = px(tok::overlayGlyph), ring = px(tok::overlayRing), stroke = px(tok::ringStrokeFocused);
@@ -593,6 +705,9 @@ void PullDown::press_icons(std::vector<Icon>& out)
     out.push_back({nullptr, ring, stroke, kOne, ring_halo(ring)});
     if (in > 0)
         out.push_back({nullptr, in, in / 2});
+    tile_glyphs(tiles, [&](const char* n) {
+        out.push_back({n, gpx, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
+    });
 }
 
 void PullDown::mark_drawn()

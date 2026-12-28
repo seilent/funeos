@@ -285,7 +285,7 @@ private:
     ScanOptions area_o_;
     std::shared_ptr<const Snapshot> area_, join_;
     std::string join_root_, join_dir_, join_src_;
-    uint64_t join_card_stamp_ = 0, join_area_stamp_ = 0;
+    uint64_t join_card_stamp_ = 0, join_area_stamp_ = 0, taken_stamp_ = 0;
     uint32_t join_base_ = 0;
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};

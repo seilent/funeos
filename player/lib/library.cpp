@@ -503,6 +503,8 @@ std::shared_ptr<const Snapshot> Library::take(std::vector<uint32_t>* newest, std
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const Snapshot> s;
     s.swap(ready_);
+    if (s)
+        taken_stamp_ = s->head().paths_stamp;
     if (card) {
         *card = ready_card_;
         card->latest = card_gen_;
@@ -567,6 +569,8 @@ std::shared_ptr<const PlaylistSet> Library::take_playlists()
 {
     std::lock_guard<std::mutex> l(mu_);
     std::shared_ptr<const PlaylistSet> p;
+    if (lists_ && lists_gen_ == card_gen_ && lists_->stamp != taken_stamp_)
+        return p;
     p.swap(lists_);
     return lists_gen_ == card_gen_ ? p : nullptr;
 }

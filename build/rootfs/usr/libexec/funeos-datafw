@@ -399,6 +399,10 @@ ini() {
         }' "$3"
 }
 
+full() {
+    [ "$(freekb "$dt")" -lt 64 ] 2> /dev/null && printf ', data full'
+}
+
 inito() {
     ini "$1" "$2" "$3" > "$4" && [ "$(ini "$1" "$2" "$3" | wc -c)" -eq "$(wc -c < "$4")" ]
 }
@@ -1292,11 +1296,11 @@ cmd_factory() {
     esac
     table_ok && settled || return 1
     quiesce || return 1
-    ( umask 077 && mkdir "$n" ) || { say "funeos.new not made"; return 1; }
-    carry "state keep" || return 1
+    ( umask 077 && mkdir "$n" ) || { say "funeos.new not made$(full)"; return 1; }
+    carry "state keep" || { say "state not carried$(full)"; return 1; }
     if [ -f "$d/settings.ini" ]; then
         ( umask 077 && inito drop "user device secret" "$d/settings.ini" "$n/settings.ini" ) && chmod 600 "$n/settings.ini" ||
-            { say "settings not kept"; return 1; }
+            { say "settings not kept$(full)"; return 1; }
     fi
     x=$dt/media
     if real "$x" && real "$x/funeos-logs"; then
@@ -1364,7 +1368,7 @@ cmd_reset() {
     if [ -f "$d/settings.ini" ]; then
         ( umask 077 && inito drop "$what" "$d/settings.ini" "$d/settings.ini.tmp" ) && chmod 600 "$d/settings.ini.tmp" && sync &&
             mv -f "$d/settings.ini.tmp" "$d/settings.ini" && sync ||
-            { rm -f "$d/settings.ini.tmp"; say "settings.ini not written"; return 1; }
+            { rel=$(full); rm -f "$d/settings.ini.tmp"; say "settings.ini not written$rel"; return 1; }
     fi
     if [ "$what" = user ]; then
         entries "$d" | classify | while IFS= read -r l; do

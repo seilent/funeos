@@ -352,6 +352,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                                  : title + " not done";
     bool busy = head(l, "data dir busy") || head(l, "card writer lock held by") || head(l, "a card repair runs");
     bool part = has(" not moved") || head(l, "funeos.new not marked complete");
+    bool room = has(", data full");
     if (id == "backup" || id == "logs") {
         bool full = head(l, "card free ") && (has(", the backup needs ") || has(", the logs need "));
         sub = busy                                                  ? "try again in a minute"
@@ -374,14 +375,16 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "resetuser") {
         sub = busy                             ? "try again in a minute"
               : head(l, "user files not removed") ? "settings reset, some files left. try again"
+              : room                              ? "not enough room on the dap"
                                                   : "nothing changed";
     } else if (id == "factory") {
         sub = busy                                  ? "try again in a minute"
               : part                                ? "stopped part way, see the data page"
               : head(l, "a card repair is pending") ? "take the card out, then try again"
+              : room                                ? "not enough room on the dap"
                                                     : "nothing changed";
     } else if (id == "resetdevice") {
-        sub = busy ? "try again in a minute" : "nothing changed";
+        sub = busy ? "try again in a minute" : room ? "not enough room on the dap" : "nothing changed";
     } else if (id == "usbdebug") {
         sub = busy ? "try again in a minute" : "";
     } else if (id == "flash" || id == "keepk") {

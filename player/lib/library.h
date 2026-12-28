@@ -285,7 +285,7 @@ private:
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;
-    bool area_known_ = false, lists_due_ = false;
+    bool area_known_ = false, area_reparse_ = false, lists_due_ = false;
     std::shared_ptr<const Snapshot> area_done_;
     AreaNews area_news_;
     bool area_news_due_ = false, card_read_ = false;

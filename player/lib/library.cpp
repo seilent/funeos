@@ -134,6 +134,7 @@ void Library::stop()
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
         cancel_ = true;
+        area_cancel_ = true;
     }
     cv_.notify_all();
     {
@@ -254,6 +255,8 @@ uint32_t Library::rebuild()
         touched_.clear();
         want(false);
         n = ask();
+        area_want_ = area_full_ = area_reparse_ = area_on_;
+        area_touched_.clear();
     }
     cv_.notify_all();
     return n;
@@ -1004,6 +1007,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         }
         if (st.error == "cancelled") {
             area_want_ = true;
+            area_reparse_ = area_reparse_ || so.reparse;
             if (so.partial && !area_full_)
                 area_touched_.insert(area_touched_.end(), so.touched.begin(), so.touched.end());
             else if (!so.partial)
@@ -1132,6 +1136,8 @@ void Library::run()
                 area_scanning_ = true;
                 so = area_o_;
                 so.books = o_.books;
+                so.reparse = area_reparse_;
+                area_reparse_ = false;
                 so.partial = !area_full_ && !area_touched_.empty();
                 if (so.partial) {
                     so.touched.swap(area_touched_);

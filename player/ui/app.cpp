@@ -13585,9 +13585,9 @@ void App::begin_overlay(Over k, int64_t now)
     const char* term = page_term();
     land_np_fade();
     np_apart(k != Over::Keyboard);
-    uint32_t was = 0;
-    bool own = style_kind(k);
-    const char* miss = over_card(k) && !own ? under_make(was, now) : nullptr;
+    uint32_t was = 0, named = page_named_;
+    bool own = style_kind(k), under = under_opens(k) && !own && !(k == Over::Keyboard && lift_ops_);
+    const char* miss = under ? under_make(was, now) : nullptr;
     fx fading = over_card(k) && row_fades() ? row_fade_level(now) : 0;
     if (over_ == Over::None)
         row_fade_rows(k, now);
@@ -13660,8 +13660,10 @@ void App::begin_overlay(Over k, int64_t now)
     if (!lift_open_ && list_home(now))
         page_keep_drop();
     page_state(now, hides, covers);
-    if (over_card(k) && !own)
+    if (under)
         under_take(miss, was, now);
+    if (k == Over::Keyboard && !page_named_)
+        page_named_ = named;
     jump_held_ = jump_list_ = jump_list(now);
     if (k == Over::Jump) {
         log_info("funeos: jump open: the page's list draws %s\n", jump_list_ ? "live" : "from kOvPage");
@@ -33188,6 +33190,7 @@ void App::resume_keyboard()
             log_info("funeos: style keyboard resumed %u at %lld\n", (unsigned)style_kb_seq_, (long long)now_);
         }
     over_ = Over::Keyboard;
+    under_drop("the keyboard is back");
     style_seq_ = style_kind(Over::Keyboard) ? over_seq_ : 0;
     over_nav_ = nav_here();
     over_room_ = false;
@@ -62558,7 +62561,9 @@ uint32_t App::page_version() const
     uint32_t v = page_ver_;
     bool gpu = backend_.gpu_on() && !backend_.cpu_run();
     bool left = over_closing_ && !jump_held_ && page_named_ <= page_left_ver_;
-    bool older = gpu && !left && page_named_ && page_named_ != v && !page_whole(v) && page_whole(page_named_);
+    bool stays = under_stands() && over_ == Over::Keyboard && over_moving_;
+    bool older =
+        gpu && !left && page_named_ && page_named_ != v && (stays || !page_whole(v)) && page_whole(page_named_);
     return older ? page_named_ : v;
 }
 
@@ -63025,7 +63030,8 @@ bool App::under_stands() const
 
 bool App::under_due() const
 {
-    return under_stands() && backend_.layer_whole(kOvPage, page_ver_) &&
+    bool moves = over_ == Over::Keyboard && over_moving_;
+    return under_stands() && !moves && backend_.layer_whole(kOvPage, page_ver_) &&
            (!over_moves() || !backend_.copy_owed(kOvPage, page_ver_));
 }
 
@@ -64782,10 +64788,10 @@ void App::over_put(int64_t& budget, const OverHooks& h)
                  (sheet_live_ && !first && (sheet_part_owed() || (sheet_lag_ && (!touch_down_ || menu_.turning())))) ||
                  (first && sheet_apart() && sheet_up_.ver != over_ver_);
     budget -= was - cap;
-    bool lifts = lift_open_ || lifting_ || lift_ops_;
-    if (over_moving_ && under_stands() && !lifts && backend_.layer_whole(kOvPage, page_ver_))
+    bool lifts = lift_open_ || lifting_ || lift_ops_, stands = under_stands() && over_ != Over::Keyboard;
+    if (over_moving_ && stands && !lifts && backend_.layer_whole(kOvPage, page_ver_))
         backend_.copy_stale(kOvPage, {}, kPageCopy);
-    else if (over_moving_ && under_stands())
+    else if (over_moving_ && stands)
         backend_.copy_ahead(kOvPage);
     else if (over_ == Over::PullDown && page_late_)
         backend_.copy_ahead(kOvPage);
@@ -64799,6 +64805,9 @@ void App::over_put(int64_t& budget, const OverHooks& h)
 
 void App::OverHooks::first(Presenter&, int64_t& budget)
 {
+    if (a.over_ == Over::Keyboard && a.kbd_hold_ && a.page_whole(a.page_named_) &&
+        a.backend_.warm_first(kOvKeys, budget))
+        return;
     if (a.over_ != Over::PullDown && !(over_card(a.over_) && a.page_whole(a.page_named_)))
         return;
     if (a.over_ == Over::PullDown && !a.pull_lit_r_.empty()) {
@@ -64829,7 +64838,7 @@ bool App::OverHooks::owed(Presenter&, int64_t& budget)
 bool App::kbd_hold()
 {
     kbd_hold_ = over_ == Over::Keyboard && !over_closing_ && !kbd_fan_ && !keys_named_ && backend_.gpu_on() &&
-                !backend_.layer_whole(kOvKeys, kbd_.keys_seq()) && !backend_.warm_miss(kOvKeys);
+                (!keys_whole() || (over_moving_ && !backend_.layer_near(kOvKeys))) && !backend_.warm_miss(kOvKeys);
     return kbd_hold_;
 }
 

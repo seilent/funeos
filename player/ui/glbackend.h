@@ -1003,6 +1003,8 @@ public:
             p_->gpu_unqueue();
     }
     void warm_now(uint16_t layer, int64_t& budget);
+    bool warm_first(uint16_t layer, int64_t& budget);
+    bool layer_near(uint16_t layer) const;
     bool warm_drag(int64_t end);
     void rest_step(const RestTick& tick);
     bool warm_owed() const;

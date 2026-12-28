@@ -2221,6 +2221,31 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     return (int64_t)(table_.upload() - sent);
 }
 
+bool GlBackend::warm_first(uint16_t layer, int64_t& budget)
+{
+    if constexpr (board::kGlUpSpans == 0)
+        return false;
+    int64_t cap = 3 * kGpuUpTick, was = cap;
+    warm_now(layer, cap);
+    budget = std::max<int64_t>(budget - (was - cap), 0);
+    int at[kGlPieces], n = layer_keys(layer, at);
+    uint16_t keys[kGlPieces];
+    std::copy_n(at, n, keys);
+    span_ahead(keys, n, wait_tick());
+    return true;
+}
+
+bool GlBackend::layer_near(uint16_t layer) const
+{
+    bool near = true;
+    if constexpr (board::kGlUpSpans > 0) {
+        int keys[kGlPieces], n = layer_keys(layer, keys);
+        for (int i = 0; i < n && near; i++)
+            copy_left(keys[i], near);
+    }
+    return near;
+}
+
 void GlBackend::warm_now(uint16_t layer, int64_t& budget)
 {
     if (!open_ || budget <= 0)

@@ -4858,7 +4858,10 @@ private:
     void render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered, bool chrome, bool under, bool pure);
     void render_ended(PageId id, Canvas& c, int64_t now, bool hide_focus, bool covered);
     static constexpr bool over_card(Over k) { return k == Over::Sheet || k == Over::Dialog || k == Over::Guard; }
-    static constexpr bool over_stands(Over k) { return over_card(k) || k == Over::Volume || k == Over::Adjust; }
+    static constexpr bool over_stands(Over k)
+    {
+        return over_card(k) || k == Over::Volume || k == Over::Adjust || k == Over::Keyboard;
+    }
     static constexpr int kRowFades = JumpGrid::kDecos;
     static constexpr uint16_t row_fade_op(int i) { return (uint16_t)(kOverDeco + i); }
     bool row_fades() const { return row_fade_.seq && row_fade_.seq == over_seq_ && over_card(over_); }
@@ -5460,6 +5463,11 @@ private:
         void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
         void first(Presenter&, int64_t& budget) override;
         bool owed(Presenter&, int64_t& budget) override;
+        bool holds(WarmBy by) const override
+        {
+            return by == WarmBy::OvPage && a.over_ == Over::Keyboard && (a.over_moving_ || !a.keys_whole()) &&
+                   !a.over_closing_ && a.page_whole(a.page_named_);
+        }
         void after(Presenter&, int64_t& budget) override { a.over_put(budget, *this); }
     };
     static int over_role(uint16_t layer);
@@ -5557,6 +5565,7 @@ private:
     void pull_snap_take(const char* owed);
     const char* pull_snap_open(const char* owed, bool always);
     void pull_snap_drop();
+    bool under_opens(Over k) const { return over_card(k) || (k == Over::Keyboard && phase_ != Phase::Np); }
     const char* under_make(uint32_t& was, int64_t now);
     void under_take(const char* miss, uint32_t was, int64_t now);
     bool under_stands() const;
@@ -5745,6 +5754,7 @@ private:
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
     static constexpr void pull_snap_drop() {}
+    static constexpr bool under_opens(Over k) { return over_card(k); }
     static constexpr const char* under_make(uint32_t&, int64_t) { return nullptr; }
     void under_take(const char*, uint32_t, int64_t now) { row_fade_hold(now); }
     static constexpr bool under_stands() { return false; }

@@ -57,8 +57,9 @@ bool Playing::update(const Player* p, const std::shared_ptr<const Snapshot>& s, 
         for (uint32_t k = tr.artist_first; k < s->track_artists_end(t); k++)
             artists_.push_back(s->track_artist(k));
     }
-    std::string aa = tr.album < s->albums() ? fold_lower(trim(s->str(s->album(tr.album).artist))) : "";
-    if (!artists && aa != kVariousArtists && aa != kUnknownArtist) {
+    std::string aa =
+        artist_rows_ && !artists && tr.album < s->albums() ? fold_lower(trim(s->str(s->album(tr.album).artist))) : "";
+    if (artist_rows_ && !artists && aa != kVariousArtists && aa != kUnknownArtist) {
         if (rows_gen_ != s->gen()) {
             rows_.clear();
             for (uint32_t a = 0; a < s->artists(); a++)

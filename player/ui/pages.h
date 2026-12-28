@@ -267,7 +267,7 @@ private:
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;
-    Playing lit_;
+    Playing lit_{false};
     HistoryRows rows_[2];
     ListView panes_[2];
     int pivot_ = 0, from_pivot_ = 0;

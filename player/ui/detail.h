@@ -670,7 +670,7 @@ private:
     bool hidden_ring_ = false;
     uint64_t key_ = 0;
     std::shared_ptr<const AlbumArtistList> list_;
-    Playing lit_;
+    Playing lit_{false};
     AlbumRows albums_;
     TrackRows songs_;
     ListView panes_[2];

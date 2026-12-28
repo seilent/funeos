@@ -15,6 +15,7 @@ struct AlbumArtistList;
 
 class Playing {
 public:
+    explicit Playing(bool artists = true) : artist_rows_(artists) {}
     bool update(const Player* p, const std::shared_ptr<const Snapshot>& s, const std::shared_ptr<const Folders>& f,
                 const AlbumArtistList* artists = nullptr);
     uint32_t track() const { return track_; }
@@ -29,7 +30,7 @@ private:
     uint32_t key_ = 0, snap_ = 0, from_ = 0;
     uint64_t stamp_ = 0;
     const AlbumArtistList* list_ = nullptr;
-    bool folders_ = false, done_ = false;
+    bool artist_rows_, folders_ = false, done_ = false;
     uint32_t track_ = kNone, album_ = kNone, rows_gen_ = 0;
     uint64_t genre_ = 0;
     std::vector<uint32_t> artists_, folders_in_;

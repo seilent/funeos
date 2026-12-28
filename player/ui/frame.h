@@ -284,7 +284,7 @@ struct PaintedExt {
     uint32_t ground = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
-    bool bands = false;
+    bool bands = false, cols = false;
 };
 
 template <class V> void zero_vec(V& v)
@@ -447,10 +447,10 @@ struct FrameScratch {
     struct Window {
         uint16_t layer = 0;
         int place = -1;
-        bool warm = false, shown = false, opaque = false, bands = false;
+        bool warm = false, shown = false, opaque = false, bands = false, cols = false;
         uint32_t version = 0, gen = 0, epoch = 0, used = 0, drawn = 0;
         Rect r;
-        int y0 = 0, n = 0, p0 = 0, p1 = 0, o0 = 0, o1 = 0, tries = 0, gain = 0, f0 = 0, f1 = 0;
+        int y0 = 0, n = 0, p0 = 0, p1 = 0, c0 = 0, c1 = 0, o0 = 0, o1 = 0, tries = 0, gain = 0, f0 = 0, f1 = 0;
         size_t at = 0;
         std::vector<Pix> px;
         std::vector<uint8_t> m;

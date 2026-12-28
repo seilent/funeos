@@ -2549,7 +2549,22 @@ void band_next(FrameScratch::Window& w)
             k = i;
     w.p0 = w.band[k].y0;
     w.p1 = w.band[k].y1;
+    w.c0 = w.band[k].x0;
+    w.c1 = w.band[k].x1;
     w.band[k] = w.band[--w.bn];
+}
+
+void owe_part(FrameScratch::Window& w, Rect r)
+{
+    r = r.intersect(Rect{w.r.x0, w.y0, w.r.x1, w.y0 + w.n});
+    if (!w.cols)
+        r = r.empty() ? r : Rect{w.r.x0, r.y0, w.r.x1, r.y1};
+    if (r.empty())
+        return;
+    if (w.p0 < w.p1)
+        w.bn = band_put(w.band, w.bn, DamageLog::kParts, Rect{w.c0, w.p0, w.c1, w.p1}, w.cols);
+    w.bn = band_put(w.band, w.bn, DamageLog::kParts, r, w.cols);
+    band_next(w);
 }
 
 void owe_rows(FrameScratch::Window& w, int y0, int y1)
@@ -2558,10 +2573,7 @@ void owe_rows(FrameScratch::Window& w, int y0, int y1)
         return;
     bool owed = w.p0 < w.p1;
     if (w.bands) {
-        if (owed)
-            w.bn = band_put(w.band, w.bn, DamageLog::kParts, Rect{w.r.x0, w.p0, w.r.x1, w.p1}, false);
-        w.bn = band_put(w.band, w.bn, DamageLog::kParts, Rect{w.r.x0, y0, w.r.x1, y1}, false);
-        band_next(w);
+        owe_part(w, Rect{w.r.x0, y0, w.r.x1, y1});
         return;
     }
     w.p0 = owed ? std::min(w.p0, y0) : y0;
@@ -3904,6 +3916,7 @@ bool window_extent(FrameScratch& sc, FrameScratch::Window& w, const PaintedExt& 
 {
     if (w.gen != e.gen || w.opaque != e.opaque || w.r.x0 != e.r.x0 || w.r.x1 != e.r.x1 || w.n > e.r.y1 - e.r.y0)
         return false;
+    w.cols = w.bands && w.opaque && e.cols;
     if (same_rect(w.r, e.r))
         return true;
     w.r = e.r;
@@ -3926,6 +3939,9 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
     w.epoch = e.epoch;
     w.opaque = e.opaque;
     w.bands = e.bands && n == e.r.y1 - e.r.y0;
+    w.cols = w.bands && w.opaque && e.cols;
+    w.c0 = e.r.x0;
+    w.c1 = e.r.x1;
     w.y0 = w.p0 = y0;
     w.n = n;
     w.p1 = y0 + n;
@@ -3982,7 +3998,7 @@ void window_sync(FrameScratch::Window& w, const FrameSources& src, uint32_t vers
     if (k < 0)
         owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
     for (int i = 0; i < k; i++)
-        owe_rows(w, std::max(parts[i].y0, w.y0), std::min(parts[i].y1, end));
+        owe_part(w, parts[i]);
     owe_rows(w, w.o0, w.o1);
     w.o0 = w.o1 = w.tries = 0;
     w.version = version;
@@ -4003,6 +4019,9 @@ Painted window_rows(FrameScratch& sc, FrameScratch::Window& w, const FrameSource
     }
     Surface ws = surface_of(px, width, done);
     Canvas c(ws, m);
+    bool part = w.cols && w.opaque && w.f0 >= w.f1 && (w.c0 > w.r.x0 || w.c1 < w.r.x1);
+    if (part)
+        c.set_bound(Rect{w.c0 - w.r.x0, 0, w.c1 - w.r.x0, done});
     Painted r = src.content(w.layer, w.version, c, -w.r.x0, -y0, 256);
     int g = std::min(done, w.gain);
     w.gain -= g;
@@ -4012,7 +4031,7 @@ Painted window_rows(FrameScratch& sc, FrameScratch::Window& w, const FrameSource
         bool owed = w.o0 < w.o1;
         w.o0 = owed ? std::min(w.o0, y0) : y0;
         w.o1 = owed ? std::max(w.o1, y1) : y1;
-    } else if (r == Painted::Done && w.o0 < w.o1) {
+    } else if (r == Painted::Done && !part && w.o0 < w.o1) {
         if (y0 <= w.o0 && y1 > w.o0)
             w.o0 = std::min(y1, w.o1);
         else if (y0 < w.o1 && y1 >= w.o1)

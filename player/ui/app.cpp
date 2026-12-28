@@ -10926,7 +10926,7 @@ void App::page_np(int64_t now)
     np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
-        Rect r[2];
+        Rect r[3];
         int n = np_.page_band(page_np_, k, r);
         page_t_ = now;
         page_log_.add(page_ver_, page_ver_ + 1, r, n);
@@ -61220,7 +61220,7 @@ int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
     if (id == kOvRows)
         return app->rows_log_.bands(v0, v1, out, cap);
     if (id == kOvPage)
-        return app->page_log_.bands(v0, v1, out, cap);
+        return app->page_log_.bands(v0, v1, out, cap, kLayerPrep && app->np_behind());
     if (id == kOvParts)
         return app->jparts_log_.bands(v0, v1, out, cap, true);
     if (int k = pick_sheet(id); k >= 0)
@@ -61263,6 +61263,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
         e.version = app->page_ver_;
         e.bind = PaintedBind::Twin;
         e.opaque = e.hold = e.overlap = e.copy = e.bands = true;
+        e.cols = kLayerPrep && app->np_behind();
         e.secret = app->page_secret_ || app->page_wipe_ ||
                    ((app->page_gen_ == 4 || app->page_screen() == 4) && (app->kbd_.secret_text() || app->keys_secret_));
         e.nowindow = e.secret;

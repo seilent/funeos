@@ -512,7 +512,7 @@ public:
     };
     PageMoving page_moving(int64_t t) const;
     PageKey page_key(int64_t t, const PageKey* at = nullptr) const;
-    int page_band(const PageKey& a, const PageKey& b, Rect (&out)[2]);
+    int page_band(const PageKey& a, const PageKey& b, Rect (&out)[3]);
     int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
     {
         int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);

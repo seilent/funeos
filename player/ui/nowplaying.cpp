@@ -1162,7 +1162,7 @@ Rect NowPlaying::mark_box() const
     return Rect{cx - s / 2 - 2, cy - s / 2 - 2, cx + s / 2 + 2, cy + s / 2 + 2}.intersect(kScreen);
 }
 
-int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[2])
+int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[3])
 {
     out[0] = kScreen;
     if (a.track != b.track || a.view != b.view || a.look != b.look)
@@ -1175,7 +1175,8 @@ int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[2])
     if (a.ring != b.ring && more_songs())
         r = r.unite(more_box(screen_drop()));
     if (a.ring != b.ring)
-        r = r.unite(p[kPartShuffle]).unite(p[kPartRings]).unite(hide_ && mark_on_ && !np_lay().column ? mark_box() : Rect{});
+        r = r.unite(p[kPartShuffle]).unite(p[kPartRings]);
+    Rect mark = a.ring != b.ring && hide_ && mark_on_ && !np_lay().column ? mark_box() : Rect{};
     Rect strip = a.status != b.status || a.strip_apart != b.strip_apart ? status_rect() : Rect{};
     if (a.art != b.art || a.slide != b.slide) {
         Scope scope(Fit::Kept, "np");
@@ -1190,14 +1191,15 @@ int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[2])
         r = r.unite(w.empty() ? Rect{band.x0, band.y0, band.x0 + 1, band.y0 + 1} : w);
     }
     bool one = kQuadDim || a.line != b.line || a.art != b.art || a.slide != b.slide || (b.view == 1 && !words_whole());
-    if (!strip.empty() && !r.empty() && !one) {
-        out[0] = strip;
-        out[1] = r;
-        return 2;
+    if (one) {
+        r = r.unite(strip).unite(mark);
+        strip = mark = {};
     }
-    if (Rect u = r.unite(strip); !u.empty())
-        out[0] = u;
-    return 1;
+    int n = 0;
+    for (const Rect& u : {strip, r, mark})
+        if (!u.empty())
+            out[n++] = u;
+    return std::max(n, 1);
 }
 
 int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const

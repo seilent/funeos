@@ -1,0 +1,16 @@
+Subject: pinctrl: ingenic: the x1000's pull registers
+
+diff --git a/module_drivers/drivers/pinctrl/pinctrl-ingenic.h b/module_drivers/drivers/pinctrl/pinctrl-ingenic.h
+--- a/module_drivers/drivers/pinctrl/pinctrl-ingenic.h
++++ b/module_drivers/drivers/pinctrl/pinctrl-ingenic.h
+@@ -65,6 +65,10 @@ enum gpio_function {
+ 	#define PxPEN	0x80
+ 	#define PxPENS	0x84
+ 	#define PxPENC	0x88
++#elif defined(CONFIG_SOC_X1000)
++	#define PxPEN	0x70
++	#define PxPENS	0x74
++	#define PxPENC	0x78
+ #else
+ 	#define PxPEN	-1
+ 	#define PxPENS	-1

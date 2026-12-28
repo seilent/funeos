@@ -2714,7 +2714,10 @@ void Engine::output_loop()
         pcm_refused = false;
         if (port_cur != port_held && mixer_ && sink_->next_dac()) {
             mix_sync(MixMute, 1);
-            mix_sync(MixPort, port_cur);
+            if (out_power_ && port_cur == fd::board::kOutputPortCoax)
+                mix_long(MixPort, port_cur, "output port coax");
+            else
+                mix_sync(MixPort, port_cur);
             port_held = port_cur;
             port_on = port_on && !usb_port();
             port_up_.store(port_on, std::memory_order_relaxed);

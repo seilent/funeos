@@ -224,7 +224,14 @@ bool SysMixer::set_mute(bool on)
     return a && b;
 }
 
-bool SysMixer::set_port(int value) { return ok_ && put(AttrPort, value); }
+bool SysMixer::set_port(int value)
+{
+    if (!ok_)
+        return false;
+    if (value == fd::board::kOutputPortCoax && value != set_[AttrPort] && has_power())
+        rest();
+    return put(AttrPort, value);
+}
 
 bool SysMixer::set_filter(int value)
 {

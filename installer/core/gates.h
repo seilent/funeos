@@ -248,6 +248,7 @@ extern const char* const kA30RestoreChanged;
 extern const char* const kA30NoFat;
 extern const char* const kA30Installed;
 extern const char* const kA30Updated;
+extern const char* const kA30OnPlayer;
 extern const char* const kA30PutOn;
 extern const char* const kA30Restored;
 extern const char* const kA30RestoredEarlier;

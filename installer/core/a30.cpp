@@ -1628,6 +1628,12 @@ Flow::Step Flow::a30_boot(const Seen& s)
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
+        if (j_.flow() == "a30-update") {
+            std::string v = j_.get("release");
+            v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
+            io_.log.line("a30 no funeOS seen on USB in the wait after the update");
+            return done("done", fill(kA30OnPlayer, {v}) + a30_note_words(j_));
+        }
         std::string words;
         if (sony)
             words = fill(earlier ? kA30NotStartedEarlier : kA30NotStartedSony, {io_.ui.restore_sony(true)});

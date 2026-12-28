@@ -467,6 +467,8 @@ const char* const kA30Installed = "The player is turning off. To start it, hold 
                                   "Power meanwhile. If the screen stays dark, hold Power again until the WALKMAN logo appears.";
 const char* const kA30Updated =
     "funeOS is updated. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
+const char* const kA30OnPlayer =
+    "funeOS {0} is on the player. If the player is dark, hold Power until the WALKMAN logo appears.";
 const char* const kA30PutOn =
     "funeOS {0} is installed. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "

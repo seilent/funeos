@@ -1,0 +1,236 @@
+Check the length of received audio packets
+
+A packet that ends inside its RTP header, CSRC list, header extension or
+media header is dropped. The header extension is no longer decoded as sound.
+SBC, LDAC and FastStream decoding stops at a frame that is longer than the
+rest of the packet, aptX decoding at the first error. The AAC decoder gets
+the size of its output buffer in samples, not in bytes.
+
+--- a/src/a2dp-aac.c
++++ b/src/a2dp-aac.c
+@@ -490,7 +490,7 @@
+ 
+ 		const uint8_t *rtp_latm;
+ 		const rtp_header_t *rtp_header = bt.data;
+-		if ((rtp_latm = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_latm = rtp_a2dp_get_payload(rtp_header, len, 0)) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+@@ -537,7 +537,7 @@
+ 
+ 		if ((err = aacDecoder_Fill(handle, (uint8_t **)&latm.data, &data_len, &valid)) != AAC_DEC_OK)
+ 			error("AAC buffer fill error: %s", aacdec_strerror(err));
+-		else if ((err = aacDecoder_DecodeFrame(handle, pcm.tail, ffb_blen_in(&pcm), 0)) != AAC_DEC_OK)
++		else if ((err = aacDecoder_DecodeFrame(handle, pcm.tail, ffb_len_in(&pcm), 0)) != AAC_DEC_OK)
+ 			error("AAC decode frame error: %s", aacdec_strerror(err));
+ 		else if ((info = aacDecoder_GetStreamInfo(handle)) == NULL)
+ 			error("Couldn't get AAC stream info");
+--- a/src/a2dp-aptx.c
++++ b/src/a2dp-aptx.c
+@@ -273,7 +273,7 @@
+ 			size_t decoded = ffb_len_in(&pcm);
+ 			if ((len = aptxdec_decode(handle, input, input_len, pcm.tail, &decoded)) <= 0) {
+ 				error("Apt-X decoding error: %s", strerror(errno));
+-				continue;
++				break;
+ 			}
+ 
+ 			input += len;
+--- a/src/a2dp-aptx-hd.c
++++ b/src/a2dp-aptx-hd.c
+@@ -288,7 +288,7 @@
+ 
+ 		const uint8_t *rtp_payload;
+ 		const rtp_header_t *rtp_header = bt.data;
+-		if ((rtp_payload = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_payload = rtp_a2dp_get_payload(rtp_header, len, 0)) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+@@ -307,7 +307,7 @@
+ 			size_t decoded = ffb_len_in(&pcm);
+ 			if ((len = aptxhddec_decode(handle, rtp_payload, rtp_payload_len, pcm.tail, &decoded)) <= 0) {
+ 				error("Apt-X decoding error: %s", strerror(errno));
+-				continue;
++				break;
+ 			}
+ 
+ 			rtp_payload += len;
+--- a/src/a2dp-faststream.c
++++ b/src/a2dp-faststream.c
+@@ -307,6 +307,11 @@
+ 				break;
+ 			}
+ 
++			if ((size_t)len > input_len) {
++				error("FastStream SBC decoding error: Frame exceeds packet");
++				break;
++			}
++
+ 			input += len;
+ 			input_len -= len;
+ 
+--- a/src/a2dp-lc3plus.c
++++ b/src/a2dp-lc3plus.c
+@@ -486,7 +486,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+@@ -568,7 +568,7 @@
+ 		 * of LC3plus frames within a single RTP payload. In case of fragmented
+ 		 * transfer, the last fragment should have the frame count set to 1. */
+ 		size_t lc3plus_frames = rtp_media_header->frame_count;
+-		size_t lc3plus_frame_len = ffb_blen_out(&bt_payload) / lc3plus_frames;
++		size_t lc3plus_frame_len = lc3plus_frames > 0 ? ffb_blen_out(&bt_payload) / lc3plus_frames : 0;
+ 
+ 		/* Decode retrieved LC3plus frames. */
+ 		while (lc3plus_frames--) {
+--- a/src/a2dp-ldac.c
++++ b/src/a2dp-ldac.c
+@@ -347,7 +347,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+@@ -373,6 +373,11 @@
+ 				break;
+ 			}
+ 
++			if (used < 0 || (size_t)used > rtp_payload_len) {
++				error("LDAC decoding error: Frame exceeds packet");
++				break;
++			}
++
+ 			rtp_payload += used;
+ 			rtp_payload_len -= used;
+ 
+--- a/src/a2dp-lhdc.c
++++ b/src/a2dp-lhdc.c
+@@ -475,7 +475,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_lhdc_media_header_t *rtp_lhdc_media_header;
+-		if ((rtp_lhdc_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_lhdc_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_lhdc_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-mpeg.c
++++ b/src/a2dp-mpeg.c
+@@ -434,7 +434,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_mpeg_audio_header_t *rtp_mpeg_header;
+-		if ((rtp_mpeg_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_mpeg_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_mpeg_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-opus.c
++++ b/src/a2dp-opus.c
+@@ -324,7 +324,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+--- a/src/a2dp-sbc.c
++++ b/src/a2dp-sbc.c
+@@ -352,7 +352,7 @@
+ 
+ 		const rtp_header_t *rtp_header = bt.data;
+ 		const rtp_media_header_t *rtp_media_header;
+-		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header)) == NULL)
++		if ((rtp_media_header = rtp_a2dp_get_payload(rtp_header, len, sizeof(*rtp_media_header))) == NULL)
+ 			continue;
+ 
+ 		int missing_rtp_frames = 0;
+@@ -377,6 +377,11 @@
+ 				break;
+ 			}
+ 
++			if ((size_t)len > rtp_payload_len) {
++				error("SBC decoding error: Frame exceeds packet");
++				break;
++			}
++
+ #if DEBUG
+ 			if (sbc_bitpool != sbc.bitpool) {
+ 				sbc_bitpool = sbc.bitpool;
+--- a/src/rtp.c
++++ b/src/rtp.c
+@@ -56,7 +56,11 @@
+  * @param hdr The pointer to data with RTP header.
+  * @return On success, this function returns pointer to data just after
+  *   the RTP header - RTP header payload. On failure, NULL is returned. */
+-void *rtp_a2dp_get_payload(const rtp_header_t *hdr) {
++void *rtp_a2dp_get_payload(const rtp_header_t *hdr, size_t len, size_t phdr_size) {
++
++	size_t hdr_len = RTP_HEADER_LEN;
++	if (len < hdr_len)
++		goto fail;
+ 
+ #if ENABLE_PAYLOADCHECK
+ 	if (hdr->paytype < 96) {
+@@ -65,7 +69,24 @@
+ 	}
+ #endif
+ 
+-	return (void *)&hdr->csrc[hdr->cc];
++	hdr_len += hdr->cc * sizeof(hdr->csrc[0]);
++
++	if (hdr->extbit) {
++		const rtp_header_ext_t *ext = (void *)((uint8_t *)hdr + hdr_len);
++		hdr_len += sizeof(*ext);
++		if (len < hdr_len)
++			goto fail;
++		hdr_len += be16toh(ext->length) * sizeof(uint32_t);
++	}
++
++	if (len < hdr_len + phdr_size)
++		goto fail;
++
++	return (uint8_t *)hdr + hdr_len;
++
++fail:
++	warn("Invalid RTP packet length: %zu", len);
++	return NULL;
+ }
+ 
+ /**
+--- a/src/rtp.h
++++ b/src/rtp.h
+@@ -43,6 +43,11 @@
+  * The length of the RTP header assuming that the `cc` field is set to zero. */
+ #define RTP_HEADER_LEN (sizeof(rtp_header_t) - sizeof(((rtp_header_t *)0)->csrc))
+ 
++typedef struct rtp_header_ext {
++	uint16_t profile;
++	uint16_t length;
++} __attribute__ ((packed)) rtp_header_ext_t;
++
+ /**
+  * Media payload header. */
+ typedef struct rtp_media_header {
+@@ -83,7 +88,7 @@
+ } __attribute__ ((packed)) rtp_lhdc_media_header_t;
+ 
+ void *rtp_a2dp_init(void *s, rtp_header_t **hdr, void **phdr, size_t phdr_size);
+-void *rtp_a2dp_get_payload(const rtp_header_t *hdr);
++void *rtp_a2dp_get_payload(const rtp_header_t *hdr, size_t len, size_t phdr_size);
+ 
+ /* Structure for storing local state
+  * of the ongoing RTP transmission. */

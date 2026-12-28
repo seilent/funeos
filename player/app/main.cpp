@@ -881,6 +881,7 @@ const std::vector<MotionCase>& motion_cases()
           {13110, {H::Header, 0}},
           {13910, {}, kKey, Ev::Next},
           {15110, {}, kKey, Ev::PlayDown},
+          {15510, {}, kKey, Ev::PlayHold},
           {16310, {}, kKey, Ev::VolUp},
           {16410, {}, kKey, Ev::VolUpRelease},
           {16460, {}, kKey, Ev::VolUp},
@@ -1303,8 +1304,7 @@ const std::vector<MotionCase>& motion_cases()
           {8400, {}, kEdge},
           {9000, {}, kRaw, Ev::PlayDown},
           {9400, {}, kRaw, Ev::PlayHold},
-          {11000, {}, kRaw, Ev::PlayHoldLong},
-          {11100, {}, kRaw, Ev::PlayUp}}},
+          {11000, {}, kRaw, Ev::PlayHoldLong}}},
         {"setdrops", 10800, {S::Home, 0},
          {set_open,
           motion_path(3400, 360, 1276, 360, 988, 13),
@@ -1388,8 +1388,7 @@ const std::vector<MotionCase>& motion_cases()
           {2500, {H::Row, 0}},
           {3300, {}, kRaw, Ev::PlayDown},
           {3700, {}, kRaw, Ev::PlayHold},
-          {5300, {}, kRaw, Ev::PlayHoldLong},
-          {5400, {}, kRaw, Ev::PlayUp}}},
+          {5300, {}, kRaw, Ev::PlayHoldLong}}},
         {"setbtpair", 13600, {S::Home, 0},
          {{2000, {H::Row, 1}},
           {3400, {H::Row, 0}},
@@ -1413,6 +1412,18 @@ const std::vector<MotionCase>& motion_cases()
                 motion_path(14600, 300, 640, 300, 640, 0), {16000, {H::Row, 0}}, {18600, {}, kEdge}}})},
         {"rowfold", 5600, {S::Albums, 0},
          {row1, motion_press(2000, {H::Verb, 4}, 200), motion_press(4000, {H::Row, 0}, 100)}},
+        {"foldskip", 8000, {S::Albums, 1, true},
+         {row1,
+          {2400, {}, kRaw, Ev::NextDown},
+          {2560, {}, kRaw, Ev::Next},
+          {6000, {}, kRaw, Ev::NextDown},
+          {6080, {}, kRaw, Ev::Next}}},
+        {"foldeaten", 7000, {S::Albums, 1, true},
+         {row1,
+          {2400, {}, kRaw, Ev::NextDown},
+          {2560, {}, kRaw, Ev::Next},
+          {5000, {}, kRaw, Ev::NextDown},
+          {5080, {}, kRaw, Ev::Next}}},
         {"rowfoldplay", 4000, {S::Albums, 0}, {row1, vtap(2000, 0)}},
         {"rowfoldshuffle", 4000, {S::Albums, 0}, {row1, vtap(2000, 1)}},
         {"rowfoldlow", 6000, {S::Albums, 0}, {motion_press(600, {H::Row, 6}, 600)}},
@@ -1575,7 +1586,7 @@ const std::vector<MotionCase>& motion_cases()
         {"pullkeys", 10000, {S::Np, 1, true},
          join({{pull}, turn(1800, true), turn(2100, true), turn(2400, true), turn(2700, false), turn(2900, true),
                play_tap(3200), play_tap(3500), play_tap(3800),
-               {{4200, {}, kRaw, Ev::PlayDown}, {4600, {}, kRaw, Ev::PlayHold}, {4900, {}, kRaw, Ev::PlayUp}}})},
+               {{4200, {}, kRaw, Ev::PlayDown}, {4600, {}, kRaw, Ev::PlayHold}}})},
         {"pullbright", 6400, {S::Home, 1, true},
          join({{{0, {H::Item, 3}}, motion_path(2600, 712, 240, 456, 240, 16),
                 motion_path(3200, 442, bar_y, 442, bar_y, 0)},
@@ -1685,8 +1696,7 @@ const std::vector<MotionCase>& motion_cases()
          join({{{600, {}, kKey, Ev::PowerHoldShort},
                 {680, {}, kKey, Ev::PowerHoldShortEnd},
                 {1800, {}, kRaw, Ev::PlayDown},
-                {2200, {}, kRaw, Ev::PlayHold},
-                {2500, {}, kRaw, Ev::PlayUp}},
+                {2200, {}, kRaw, Ev::PlayHold}},
                turn(3800, false), {motion_path(5000, 100, 900, 100, 900, 0)}})},
         {"pulltoggle", 7000, {S::Home, 1, true},
          {pull, motion_path(2000, 560, play_y, 560, play_y, 0), motion_path(3000, 560, play_y, 560, play_y, 0),
@@ -1717,7 +1727,6 @@ const std::vector<MotionCase>& motion_cases()
                motion_segs(4800, 560, play_y, 560, play_y + 1, 40, true, true), play_tap(6200),
                {{7000, {}, kRaw, Ev::PlayDown},
                 {7400, {}, kRaw, Ev::PlayHold},
-                {7700, {}, kRaw, Ev::PlayUp},
                 motion_path(8600, 100, 900, 100, 900, 0)}})},
         {"pullnudge", 3400, {S::Songs, 1, true},
          join({{motion_path(600, 712, 240, 680, 240, 2)}, motion_segs(1600, 712, 300, 696, 300, 1, true, false),
@@ -1832,6 +1841,7 @@ const std::vector<MotionCase>& motion_cases()
         {"asktwo", 8200, {S::Home, 0}, {}},
         {"askbtplay", 5200, {S::Home, 1, true}, {}},
         {"askbtusb", 5200, {S::Home, 1, true}, {}},
+        {"askheld", 5200, {S::Home, 1, true}, {{500, {}, kRaw, Ev::PlayDown}, {900, {}, kRaw, Ev::PlayHold}}},
         {"asklong", 8000, {S::Home, 0},
          join({motion_segs(2200, 340, 1000, 340, 400, 12, true, true),
                motion_segs(3100, 340, 1000, 340, 400, 12, true, true),
@@ -6129,6 +6139,30 @@ struct ShotGlyphGate {
     }
 };
 
+int shot_own_down(int down, Ev k)
+{
+    switch (k) {
+    case Ev::PrevDown:
+        return down | kDownPrev;
+    case Ev::PlayDown:
+        return down | kDownPlay;
+    case Ev::NextDown:
+        return down | kDownNext;
+    case Ev::Prev:
+    case Ev::PrevHoldEnd:
+        return down & ~kDownPrev;
+    case Ev::Play:
+    case Ev::PlayUp:
+    case Ev::PlayHold:
+        return down & ~kDownPlay;
+    case Ev::Next:
+    case Ev::NextHoldEnd:
+        return down & ~kDownNext;
+    default:
+        return down;
+    }
+}
+
 struct ShotGlyphFree {
     std::shared_ptr<ShotGlyphGate> g;
 
@@ -6935,10 +6969,17 @@ std::string fonts_dir();
         return at + n * 120;
     };
     Src key_src = board::kHasNav && kind != "nav" ? Src::Remote : Src::Board;
+    int own_down = 0;
+    app.set_own_down([&own_down] { return own_down; });
     auto key = [&](int at, Ev k) {
         bool nav = key_src == Src::Board && (k == Ev::VolUp || k == Ev::VolDown);
         bool wait = key_src == Src::Remote && k != Ev::VolUpRelease && k != Ev::VolDownRelease;
-        acts.push_back({at, [&app, k, nav, key_src](int t) { app.event({k, t, 0, 0, key_src, nav}, t); }, wait});
+        acts.push_back({at,
+                        [&app, &own_down, k, nav, key_src](int t) {
+                            own_down = shot_own_down(own_down, k);
+                            app.event({k, t, 0, 0, key_src, nav}, t);
+                        },
+                        wait});
     };
     auto back_again = [&](int at) {
         for (const std::string& w : f)
@@ -19430,10 +19471,26 @@ std::string fonts_dir();
                     builtin_at(end + (pulled ? 7600 : 11400));
                     ask_tap(end + (pulled ? 9400 : 13200), kNo);
                 }
-                if (name == "askbtplay" || name == "askbtusb") {
-                    bool play = name == "askbtplay";
+                if (name == "askbtplay" || name == "askbtusb" || name == "askheld") {
+                    bool play = name != "askbtusb";
                     acts.push_back({end + 600, [&app, play](int t) { app.shot_bt_ask(play, "Pixel 8", t); }});
                     ask_tap(end + 3000, "cancel");
+                }
+                if (name == "foldskip" || name == "foldeaten") {
+                    bool dark = name == "foldeaten";
+                    if (dark) {
+                        acts.push_back({end + 2480, [&app](int t) { app.screen_off(t); }});
+                        acts.push_back({end + 3400, [&app](int t) { app.wake(t); }});
+                    } else {
+                        acts.push_back({end + 2480, [&app](int t) { app.shot_bt_ask(false, "Pixel 8", t); }});
+                        ask_tap(end + 4200, "cancel");
+                    }
+                    auto was = std::make_shared<uint32_t>(0);
+                    acts.push_back({end + (dark ? 4900 : 5900), [&player, was](int) { *was = player.track(); }});
+                    acts.push_back({end + (dark ? 6400 : 7400), [&player, was](int) {
+                                        fprintf(stderr, "funeos: shot style next after the row's actions skips %d\n",
+                                                (int)(player.track() != *was));
+                                    }});
                 }
                 if (name == "asktwo") {
                     app.set_sys(&shot_sys);
@@ -19973,6 +20030,10 @@ std::string fonts_dir();
                         "ready at 1800, NO at 3400, the power key held from 4800, the built in ask at 7600 and NO at "
                         "9400, 10800 ms; asktwo, with the shots' system: a signed update ready at 600, the built in "
                         "ask due at 1800, NO at 2600, the import ask due at 4000 and NO at 4800 and 6800, 8200 ms; "
+                        "foldskip: Next goes down over a row's actions at 2400, a question takes its lift, Cancel at "
+                        "4200, Next at 6080 has to skip, 8000 ms; foldeaten: the same with the screen off at 2480, "
+                        "the lift in the dark and the screen on at 3400, Next at 5080 has to skip, 7000 ms; "
+                        "askheld: askbtplay's question opens while Play is down, the hold comes under it, 5200 ms; "
                         "askbtplay and askbtusb: the question before music starts while a phone is kept, or before "
                         "USB audio, at 600 and Cancel at 3000, 5200 ms; "
                         "asklong, with the shots' system: an update with sixteen versions of changes at 600, four "

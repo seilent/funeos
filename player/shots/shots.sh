@@ -1084,6 +1084,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setnothingnone=style:home:1000:0:none:moves:setnothingnone:still:accentoff:$hold_scheme
     setholdnone=style:home:1000:0:moves:setholdnone:still:accentoff:$hold_scheme
     rowfold=style:albums:1000:0:moves:rowfold:still:accentoff:black:$hold_scheme
+    foldskip=style:albums:1000:1:play:moves:foldskip:still:accentoff:black:$hold_scheme
+    foldeaten=style:albums:1000:1:play:moves:foldeaten:still:accentoff:black:$hold_scheme
     rowfoldplay=style:albums:1000:0:moves:rowfoldplay:still:accentoff:black:$hold_scheme
     rowfoldshuffle=style:albums:1000:0:moves:rowfoldshuffle:still:accentoff:black:$hold_scheme
     rowfoldlow=style:albums:1000:0:moves:rowfoldlow:still:accentoff:black:$hold_scheme
@@ -1285,6 +1287,7 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     askpull=style:home:1000:1:play:moves:askpull:still:accentoff:black:$hold_scheme
     asktwo=style:home:1000:0:moves:asktwo:still:accentoff:$hold_scheme
     askbtplay=style:home:1000:1:play:moves:askbtplay:still:accentoff:black:$hold_scheme
+    askheld=style:home:1000:1:play:moves:askheld:still:accentoff:black:$hold_scheme
     askbtusb=style:home:1000:1:play:moves:askbtusb:still:accentoff:black:$hold_scheme
     asklong=style:home:1000:0:moves:asklong:still:accentoff:$hold_scheme
     askcode=style:home:1000:0:moves:askcode:still:accentoff:$hold_scheme

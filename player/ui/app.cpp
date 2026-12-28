@@ -77134,6 +77134,12 @@ void App::draw_np_variant(int64_t now, Presenter& p)
         dc.set_clip(kScreen);
         draw_strip(dc, now);
     }
+    toast_drawn_ = toast_.visible(now);
+    if (toast_drawn_) {
+        dc.set_clip(kScreen);
+        toast_.draw(dc, fonts_, now);
+        toast_drawn_rect_ = toast_.rect();
+    }
     p.present_warp();
     backend_.page_cpu("np variant");
     backend_.direct(kScreen);

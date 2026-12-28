@@ -132,6 +132,7 @@ cpend=
 crecn=0
 cleft=
 tstuck=
+tailp=
 asked=0
 refilled=0
 seen_h=0
@@ -583,6 +584,28 @@ data_sync() {
     bounded_for 5 "$r/usr/bin/funeos-syncfs" "$d" || rc=1
     hung=$h
     return $rc
+}
+
+hang_tail() {
+    local k=$d/funeos.log.kept.tail n=0 u x
+    umask 077
+    read -r u x < /proc/uptime
+    [ ! -f "$k" ] || n=$(wc -c < "$k")
+    [ $((n)) -lt 65536 ] || mv -f "$k" "$k.1"
+    {
+        echo "tail $(date +%s) up ${u%.*} no heartbeat"
+        log_cut 16384 "$log.1" "$log"
+    } >> "$k" && "$r/usr/bin/funeos-syncfs" "$d"
+}
+
+hang_near() {
+    local h=$hung
+    [ $rmode = 0 ] && [ "$log" != /dev/null ] || return 0
+    [ ! -e "$t/funeos.poweroff" ] && [ ! -e "$t/funeos.recovery" ] && [ ! -e "$t/funeos.reboot" ] || return 0
+    [ -z "$tailp" ] || ! kill -0 "$tailp" 2> /dev/null || return 0
+    bounded_for 5 hang_tail || say "log tail not written in $d"
+    tailp=$bleft
+    hung=$h
 }
 
 log_lost() {
@@ -3656,6 +3679,7 @@ watch() {
                 dn=0
             fi
             pw=$mw
+            [ $polls != 2 ] || [ $hbs = 0 ] || hang_near
         fi
         l=$limit
         if [ -e "$t/funeos.poweroff" ] || [ -e "$t/funeos.recovery" ] || [ -e "$t/funeos.reboot" ]; then

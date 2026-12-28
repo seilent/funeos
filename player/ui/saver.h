@@ -116,7 +116,7 @@ public:
     static constexpr int kNoPen = -(1 << 30);
     static const Spec kNoSpec;
     static const std::string kNoText;
-    static constexpr int64_t kAskHoldMs = 3000;
+    static constexpr int64_t kAskHoldMs = 3000, kHoldCapMs = 500, kOutPrepMs = 100;
     static constexpr int64_t kLayLeadMs = 500, kAskLeadMs = 1000;
     static constexpr int64_t kAskTickMs = 1000, kAskRestMs = 100;
     static constexpr int64_t kHeldTickMs = 16;
@@ -468,6 +468,10 @@ public:
     void set_mv_style(MvStyle s) { mv_style_ = s; }
     MvStyle mv_style() const { return mv_style_; }
     bool mv() const { return mv_on_; }
+    bool mv_leaves() const { return mv_down_; }
+    int mv_dark(int64_t now) const { return mv_on_ ? alpha256(dark_.at(now)) : 0; }
+    int dim(int64_t now) const { return mv_on_ ? 0 : alpha256(dim_.at(now)); }
+    bool going() const { return go_at_ >= 0; }
     void mv_ground(std::shared_ptr<const Image> g, uint64_t key, const MvMap& map, int64_t now);
     const Image* mv_ground_image() const { return mv_g_.get(); }
     std::weak_ptr<const Image> mv_ground_ref() const { return mv_g_; }
@@ -522,7 +526,7 @@ public:
     uint16_t mv_ground_ops(Frame& f, int64_t now, uint16_t op, uint16_t end, int a = 256) const;
     uint16_t mv_open_ops(Frame& f, int64_t now, uint16_t op, uint16_t end) const;
     void mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int tail, int from = 0) const;
-    void mv_lift_ops(Frame& f, int from, int n, int w, int grey) const;
+    void mv_lift_ops(Frame& f, int from, int n, int w, int grey, bool ground) const;
     void mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const;
     void mv_probe(int64_t now, int tail);
     bool mv_owes(int64_t now) const;
@@ -1505,11 +1509,11 @@ private:
     struct Under {
         uint32_t fill = 0, id[2] = {};
         const void* px[2] = {};
-        int a[2] = {};
+        int a[2] = {}, dim = 0;
         bool operator==(const Under& o) const
         {
             return fill == o.fill && id[0] == o.id[0] && id[1] == o.id[1] && px[0] == o.px[0] && px[1] == o.px[1] &&
-                   a[0] == o.a[0] && a[1] == o.a[1];
+                   a[0] == o.a[0] && a[1] == o.a[1] && dim == o.dim;
         }
     };
     BackdropProgram ground_program(int64_t now, Under& u) const;
@@ -1750,6 +1754,8 @@ private:
         std::atomic<bool> done{false};
     };
     void mv_begin();
+    void mv_from_black(int64_t now);
+    void mv_rise(int64_t now);
     void mv_drop();
     void mv_late_line();
     void mv_drop_ground();
@@ -2017,6 +2023,14 @@ private:
     int64_t start_at_ = -1, ask_from_ = -1, ready_at_ = -1, light_at_ = -1, hold_at_ = -1, black_ = 0;
     int64_t cut_due_ = -1, key_until_ = -1, skip_end_ = -1;
     bool keyed_ = false;
+    Tween dark_, dim_;
+    int64_t go_at_ = -1, mv_wait_at_ = -1, mv_black_at_ = -1;
+    bool mv_known_ = true, mv_down_ = false, mv_old_g_ = false;
+    int drawn_level_ = 0;
+    void levels_drop();
+    bool fading(int64_t now) const;
+    void tiles_out(int64_t now, int64_t window);
+    void leave_for_mv(int64_t now);
     std::weak_ptr<const Backdrop> src_;
     std::weak_ptr<const void> latched_;
     std::weak_ptr<const Image> fsrc_, wsrc_;

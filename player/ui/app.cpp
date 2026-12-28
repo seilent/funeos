@@ -11833,7 +11833,8 @@ void App::mv_follow(int64_t now)
         lyr_other_ = false;
     if (mv_session_ && !saver_.shown())
         mv_session_ = false;
-    if (player_ && !phone_on() && (lyrics_.track != player_->track() || lyrics_.pending))
+    if (player_ && !phone_on() && !(mv_session_ && web_track()) &&
+        (lyrics_.track != player_->track() || lyrics_.pending))
         return;
     bool up = mv_up();
     if (!up || !saver_.sliced() || unwind_.joinable())
@@ -14090,6 +14091,8 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         Frame f;
         f.reset(palette(dark_scheme()).bg, "mv", (int)phase_, (int)over_, kFrameFull);
         saver_.mv_ops(f, now, 256, saver_.mv_ground_ops(f, now, kMvOp, kMvOpEnd), kMvOpEnd, Saver::kMvTail);
+        if (const int dark = saver_.mv_dark(now); dark > 0)
+            saver_.mv_lift_ops(f, 0, f.n, dark, 0, true);
         saver_np_draw(c, f);
         if (!pure)
             saver_.invalidate();
@@ -16053,8 +16056,8 @@ bool App::saver_mv_due() const
 
 bool App::mv_known() const
 {
-    return !mv_session_ || lyrics_style() != LyricsStyle::MV || phone_track_ || web_track() || !player_ ||
-           (lyrics_.track == player_->track() && !lyrics_.pending);
+    return !mv_session_ || lyrics_style() != LyricsStyle::MV || phone_track_ ||
+           (!web_track() && (!player_ || (lyrics_.track == player_->track() && !lyrics_.pending)));
 }
 
 uint64_t App::mv_key() const
@@ -16093,7 +16096,7 @@ MvStyle App::mv_style_want()
 void App::mv_tick(int64_t now)
 {
     if (MvStyle s = mv_style_want();
-        s != saver_.mv_style() && (!saver_.mv_ground_image() || saver_.mv_ground_key() == mv_key())) {
+        s != saver_.mv_style() && !mv_past() && (!saver_.mv_ground_image() || saver_.mv_ground_key() == mv_key())) {
         if (!saver_.mv_ground_image() ||
             room_wait(now, mv_style_room_, "mv style", (uint64_t)s + 1,
                       saver_.mv_style_kb(board::kMvGroundMax, board::kMvGroundMax, s), true,
@@ -16443,15 +16446,21 @@ void App::saver_text()
     std::string title, artist, album;
     saver_strings(title, artist, album);
     saver_.set_track(title, artist, album, phone_track_);
-    if (!saver_.mv_ground_image())
+    if (!saver_.mv_ground_image() && !mv_past())
         saver_.set_mv_style(mv_style_want());
-    if (saver_lyr_held())
+    if (saver_lyr_held() && !saver_.mv_leaves())
         return;
-    bool mv = saver_mv_due();
+    bool mv = saver_mv_due(), was = saver_.mv();
+    saver_.set_mv(mv, mv_known(), now_);
     SaverLyrKey key = saver_lyr_want();
     bool held = mv && prefs().mv_random && !(saver_lyr_key_.on && saver_lyr_key_.track == key.track) &&
                 mv_style_want() != saver_.mv_style();
-    if (!(key == saver_lyr_key_)) {
+    if (mv_past()) {
+        if (key.track != saver_lyr_key_.track && !web_track()) {
+            saver_lyr_key_ = saver_lyr_none();
+            saver_.set_words(nullptr);
+        }
+    } else if (!(key == saver_lyr_key_)) {
         std::shared_ptr<const Saver::Words> w = key.on && !held ? saver_words(key.dur) : nullptr;
         const Saver::Words* had = saver_.wanted_words();
         auto word = [](const LrcWord& a, const LrcWord& b) {
@@ -16471,8 +16480,6 @@ void App::saver_text()
         if (!same)
             saver_.set_words(std::move(w));
     }
-    bool was = saver_.mv();
-    saver_.set_mv(mv, mv_known(), now_);
     if (was && !saver_.mv()) {
         saver_start(now_, false);
         sv_fade_start(now_);
@@ -17668,6 +17675,18 @@ void App::saver_ground_ops(Frame& f, int64_t now, int fv)
         }
 }
 
+void App::saver_dim_ops(Frame& f, int64_t now) const
+{
+    const int a = saver_.dim(now);
+    if (a <= 0)
+        return;
+    if (Op* o = f.add(OpKind::Fill, kSaverOpDim)) {
+        o->src = o->bounds = kScreen;
+        o->rgb = tok::color_black;
+        o->a = a;
+    }
+}
+
 void App::wake_ground_ops(Frame& f, int64_t now)
 {
     bool under = sv_gpu() && (sv_lower(now) || !sv_pic_whole(sv_laid_gen()));
@@ -18535,6 +18554,8 @@ void App::sv_scene_ops(Frame& f, int64_t now, const char* label)
             sv_ground_np(f, 256);
         saver_ground_ops(f, now);
     }
+    if (p <= 0)
+        saver_dim_ops(f, now);
     if (st == Saver::Stage::Out)
         np_zoom_ops(f, saver_.np_parts(now), now - saver_.out_at());
     else if (st == Saver::Stage::In || st == Saver::Stage::Hold)
@@ -18555,7 +18576,8 @@ void App::sv_fade_ground(Frame& f, int64_t now, int p)
     int s = 256 - p, ga = g ? saver_.ground_a(now) : 0, dim = np_.ground_dim();
     bool pair = saver_.paired(), one = g && g == saver_.laid_frame(), stands = ga >= 256 || sv_under_;
     bool plain = g && b && g == b->plain.get() && !saver_.ramped(), whole = g && sv_pic_whole(sv_laid_gen());
-    if (b && dim >= 0 && ((plain && !pair) || !g || (one && sv_under_ && !whole))) {
+    const bool lit = saver_.dim(now) <= 0;
+    if (lit && b && dim >= 0 && ((plain && !pair) || !g || (one && sv_under_ && !whole))) {
         uint16_t layer = saver_pic(sv_laid_gen(), 0);
         uint32_t ver = sv_laid_gen();
         int w = std::min(256, p + (s * (!g ? 0 : stands ? 256 : ga) >> 8));
@@ -18575,7 +18597,7 @@ void App::sv_fade_ground(Frame& f, int64_t now, int p)
             }
         return;
     }
-    if (plain && !pair && dim < 0 && stands) {
+    if (lit && plain && !pair && dim < 0 && stands) {
         int from = f.n;
         np_.ops(f, NowPlaying::OpsMode::Ground, kSaverOpNpGround);
         for (int i = from + 1; i < f.n; i++) {
@@ -18584,7 +18606,7 @@ void App::sv_fade_ground(Frame& f, int64_t now, int p)
         }
         return;
     }
-    if ((one || (pair && plain)) && stands && sv_pic_whole(saver_.frame_gen())) {
+    if (lit && (one || (pair && plain)) && stands && sv_pic_whole(saver_.frame_gen())) {
         int a = s * (one ? ga : saver_.pair_f(now)) >> 8;
         if (a <= 0) {
             sv_ground_np(f, 256);
@@ -18594,6 +18616,7 @@ void App::sv_fade_ground(Frame& f, int64_t now, int p)
             return;
     }
     saver_ground_ops(f, now);
+    saver_dim_ops(f, now);
     if (b) {
         sv_ground_np(f, p);
     } else if (Op* o = f.add(OpKind::Fill, kSaverOpNpGround)) {
@@ -18978,6 +19001,7 @@ bool App::saver_np_ops(Frame& f, int64_t now)
     if (Backend::cpu_saver() && out)
         np_out_layer(now);
     saver_ground_ops(f, now);
+    saver_dim_ops(f, now);
     if (out)
         np_zoom_ops(f, saver_.np_parts(now), now - saver_.out_at());
     else if (!black)
@@ -19020,6 +19044,11 @@ bool App::np_rest(int64_t now)
 bool App::saver_np_frame(int64_t now, Presenter& p)
 {
     saver_.step(now);
+    if (saver_.mv()) {
+        gpu_cpu_tick();
+        draw_mv(now, p);
+        return true;
+    }
     Frame& f = saver_fr_;
     bool gpu = sv_gpu(), toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
     if (gpu && !sv_owed_ && !toast && !saver_.stale(now, false) &&
@@ -19348,7 +19377,8 @@ void App::hide_saver(int64_t now, Hide h)
     np_.unidle(now);
     if (mv_page(saver_.mv()) && saver_.moving(now) && saver_.progress(now) <= 0)
         h = Hide::Land;
-    if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode() || mv_twin_))
+    if (h == Hide::Wake && (phase_ != Phase::Np || lock_shown_ || np_.lyrics_mode() || mv_twin_ ||
+                            saver_.mv_dark(now) > 0 || saver_.dim(now) > 0))
         h = Hide::Fade;
     Wake w;
     int src = np_src_;
@@ -19589,7 +19619,8 @@ void App::saver_drop()
 
 bool App::saver_ask_held(int64_t now) const
 {
-    return saver_ask_at_ > now || (saver_ask_at_ >= 0 && saver_.lay_waits(now, Saver::kAskLeadMs));
+    return saver_.going() || saver_ask_at_ > now ||
+           (saver_ask_at_ >= 0 && saver_.lay_waits(now, Saver::kAskLeadMs));
 }
 
 void App::saver_restore()
@@ -20184,7 +20215,7 @@ bool App::latch_due() const
 {
     bool latch = prefs().saver_blur && saver_.laid_frame() && ground_current() && lay_key_ != shown_photo() &&
                  (copy_dst_ || !qp_loan_ || qp_loan_.use_count() == 1);
-    return latch && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()));
+    return latch && !saver_.going() && !copy_dst_ && copy_band_ < 0 && (!bd_src_ || !bd_src_->lay_busy(qp_loan_.get()));
 }
 
 bool App::saver_blur_t16(NpParts& parts) const
@@ -20326,8 +20357,9 @@ void App::saver_frame(Canvas& c, int64_t now, Rect r)
     } else {
         NpParts q = saver_.np_parts(now);
         q.ground = saver_.laid_ground();
-        q.ground_a = q.ground ? saver_.ground_a(now) : 0;
-        np_.render(c, now, false, false, q.ground ? saver_.ground_under(now) : tok::color_black, q);
+        const int lit = 256 - saver_.dim(now);
+        q.ground_a = q.ground ? saver_.ground_a(now) * lit >> 8 : 0;
+        np_.render(c, now, false, false, q.ground && lit >= 256 ? saver_.ground_under(now) : tok::color_black, q);
     }
     saver_.drew(now);
 }
@@ -20554,7 +20586,7 @@ void ops_over(Frame& f, int from, int a)
 
 void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
 {
-    const int from = f.n, twin_a = a;
+    const int from = f.n, twin_a = a, dark = saver_.mv_dark(at);
     const bool twin = page_as == MvPage::Twin, under = page_as == MvPage::Under,
                held = page_as != MvPage::Flat && backend_.scratch().plates;
     const uint16_t plate_id = under ? kMoveMvPlate : kSaverOpPlate, last = under ? kMoveMvOpEnd : kMvOpEnd;
@@ -20567,6 +20599,9 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
     saver_.mv_mix_step(at, a);
     Op* plate = held ? f.add(OpKind::Group, plate_id) : nullptr;
     uint16_t op = saver_.mv_ground_ops(f, at, under ? kMoveMvOp : kMvOp, last, a), ground = op;
+    const bool plated = plate && plate[1].kind == OpKind::Quad;
+    if (dark > 0 && under && !plated)
+        saver_.mv_lift_ops(f, from, f.n, dark, 0, false);
     if (plate) {
         plate->layer = kSvPlate;
         plate->version = ++mv_plate_ver_;
@@ -20574,8 +20609,9 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
         plate->rgb = under ? palette(dark_scheme()).bg : f.ground;
         plate->gain = plate[1].gain;
         plate->lift = plate[1].lift;
+        plate->post_a = plated ? dark : 0;
         f.add(OpKind::End, plate_id);
-        if (under && plate[1].kind != OpKind::Quad) {
+        if (under && !plated) {
             *plate = plate[1];
             f.n = from + 1;
         }
@@ -20594,8 +20630,10 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
                  (prof::mono_ns() - mv_ask_ns_) / 1e6);
         mv_ask_ns_ = 0;
     }
+    const int white = f.n;
     if (a < 256)
         op = saver_.mv_open_ops(f, at, op, last);
+    const int back = f.n;
     if (under)
         ops_over(f, from, a);
     bool card = op != ground;
@@ -20612,8 +20650,15 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
             o->a = 256 - a;
         }
     }
+    const int front = f.n;
     if (!card)
         saver_.mv_ops(f, at, a, op, last, tail, from);
+    if (dark <= 0)
+        return;
+    if (!under && !plated)
+        saver_.mv_lift_ops(f, from, white, dark, 0, false);
+    saver_.mv_lift_ops(f, white, back, dark, 0, false);
+    saver_.mv_lift_ops(f, front, f.n, dark, 0, !under);
 }
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }

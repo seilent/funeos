@@ -4589,6 +4589,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     int64_t touch = -1, key = -1, vol = -1, back = -1, start = -1;
     int64_t power = -1, sheet = -1, usb = -1, pin = -1, guard = -1, close = -1;
     int64_t gone = -1, play = -1, next = -1, pull = -1;
+    int64_t bare = -1, timed = -1, late = -1, lost = -1;
     bool accent_off = false, every = false;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
@@ -4612,20 +4613,23 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                  !stamp(f[n], "back=", back) && !stamp(f[n], "from=", start) && !stamp(f[n], "power=", power) &&
                  !stamp(f[n], "sheet=", sheet) && !stamp(f[n], "usb=", usb) && !stamp(f[n], "pin=", pin) &&
                  !stamp(f[n], "guard=", guard) && !stamp(f[n], "close=", close) && !stamp(f[n], "gone=", gone) &&
-                 !stamp(f[n], "play=", play) && !stamp(f[n], "next=", next) && !stamp(f[n], "pull=", pull))
+                 !stamp(f[n], "play=", play) && !stamp(f[n], "next=", next) && !stamp(f[n], "pull=", pull) &&
+                 !stamp(f[n], "bare=", bare) && !stamp(f[n], "timed=", timed) && !stamp(f[n], "late=", late) &&
+                 !stamp(f[n], "lost=", lost))
             bad = true;
     int64_t over0 = INT64_MAX, over1 = -1;
-    for (int64_t v : {power, sheet, usb, pin, guard, close, gone, play, next, pull})
+    for (int64_t v : {power, sheet, usb, pin, guard, close, gone, play, next, pull, bare, timed, lost})
         if (v >= 0) {
             over0 = std::min(over0, v);
             over1 = std::max(over1, v);
         }
-    const bool all = text || every, over = over1 >= 0;
+    const bool all = text || every, over = over1 >= 0, hand = bare >= 0 || timed >= 0 || lost >= 0;
     auto alone = [&](int64_t v) { return v >= 0 && !(over && v > over0); };
     for (int64_t v : {touch, back})
         over1 = over && !alone(v) ? std::max(over1, v) : over1;
     bad = bad || (!pic.empty() && !look.empty()) ||
-          (over && (text || over0 == close || over0 == play || over0 == next || over0 == pull));
+          (over && (text || over0 == close || over0 == play || over0 == next || over0 == pull)) ||
+          (hand && (gone >= 0 || next >= 0)) || (late >= 0 && timed < 0);
     len += std::max<int64_t>(0, start);
     int64_t to = (int64_t)secs * 1000, end = to;
     bad = bad || touch > to || key > to || back > to;
@@ -4637,6 +4641,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         end = back + (tok::motion_npWake >> kFxBits);
     if (!bad && over)
         end = over1 + 2 * (tok::motion_saver >> kFxBits);
+    if (!bad && hand)
+        end = std::max(end, to);
     if (bad || alone(touch) + (key >= 0) + alone(back) + over > 1 || end > to) {
         std::string styles;
         for (int i = 0; i < (int)MvStyle::Count; i++)
@@ -4644,9 +4650,13 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         fprintf(stderr,
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:text][:STYLE][:song:FORM[:flat|:peak]]"
                 "[:cover=FILE][:from=MS][:touch=MS|:key=MS|:back=MS|:power=MS|:sheet=MS|:usb=MS|:pin=MS|:guard=MS]"
-                "[:close=MS][:gone=MS][:play=MS|:next=MS|:pull=MS][:volMS][:accentoff][:every]], power, sheet, usb, "
+                "[:close=MS][:gone=MS][:play=MS|:next=MS|:pull=MS][:bare=MS][:timed=MS[:late=MS]][:lost=MS][:volMS]"
+                "[:accentoff][:every]], power, sheet, usb, "
                 "pin and guard what opens over STATIC MV, close its close, gone the lyrics gone, so STATIC MV fades "
-                "out, play, next, pull, touch, back and vol after one of them an input in that fade, every each "
+                "out, play, next, pull, touch, back and vol after one of them an input in that fade, bare the next "
+                "song with no lyrics, timed the next song with timed lyrics and a cover of its own, late how long "
+                "after its start they land, lost the lyrics gone, these under NO SYNCED LYRICS SAVER and for all "
+                "SECONDS, every each "
                 "tick's frame at 60 a second, text the lyrics view in place of STATIC "
                 "MV at 60 frames a second, from the song's position at the start, STYLE %s, FORM plain, sub, long, "
                 "ruby, longsub, "
@@ -4701,22 +4711,41 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                                  "[00:29.80]星の上へ渡ろう\n"
                                  "[00:31.60]ふたりの影を連れて\n";
     const std::string second = "  TRACK 02 AUDIO\n    TITLE \"Evening Platform\"\n    INDEX 01 00:01:00\n",
-                      cue = (form == "longtag" ? tag_cue : latin ? latin_cue : kana_cue) + (next < 0 ? "" : second);
+                      cue = (form == "longtag" ? tag_cue : latin ? latin_cue : kana_cue) +
+                            (next < 0 && bare < 0 ? "" : second),
+                      timed_title = "Night Platform",
+                      timed_cue = "TITLE \"Night Letters\"\nPERFORMER \"Lantern Hill\"\nFILE \"mv.flac\" WAVE\n"
+                                  "  TRACK 01 AUDIO\n    TITLE \"" + timed_title + "\"\n    INDEX 01 00:00:00\n";
     const std::string &lrc = !song.empty() ? song : latin ? latin_lrc : kana_lrc;
-    std::vector<uint8_t> flac, jpg;
+    std::vector<uint8_t> flac, jpg, own;
+    const std::string away = root + "/night";
     bool built = mkdirs(root) && mkdirs(data) && mkdirs(run) && mkdirs(arts) &&
                  read_file(paths().root + "/flac/cjk.flac", flac, 64 << 20) &&
                  (look.empty() ? read_file(cover, jpg, 64 << 20) : mvclip_cover(look, scratch.dir, jpg)) &&
                  write_atomic(root + "/mv.flac", flac.data(), flac.size()) &&
                  write_atomic(root + "/" + art_name, jpg.data(), jpg.size()) &&
-                 write_atomic(root + "/mv.cue", cue.data(), cue.size());
+                 write_atomic(root + "/mv.cue", cue.data(), cue.size()) &&
+                 (timed < 0 || (mkdirs(away) && mvclip_cover(look == "peak" ? "flat" : "peak", scratch.dir, own) &&
+                                write_atomic(away + "/mv.flac", flac.data(), flac.size()) &&
+                                write_atomic(away + "/cover.jpg", own.data(), own.size()) &&
+                                write_atomic(away + "/mv.cue", timed_cue.data(), timed_cue.size())));
     ScanStats st;
     std::shared_ptr<const Snapshot> snap =
         built ? scan_library({root, data, run, false, ~0ull}, nullptr, nullptr, nullptr, st) : nullptr;
-    const uint32_t songs = next < 0 ? 1 : 2;
-    bool art_on = snap && snap->tracks() == songs &&
-                  (snap->track(0).art_kind ||
-                   (snap->track(0).album < snap->albums() && snap->album(snap->track(0).album).art_kind));
+    const uint32_t songs = 1 + (next >= 0 || bare >= 0) + (timed >= 0);
+    bool art_on = snap && snap->tracks() == songs;
+    std::vector<uint32_t> queue;
+    for (uint32_t i = 0; art_on && i < songs; i++) {
+        const LibTrack& tr = snap->track(i);
+        art_on = tr.art_kind || (tr.album < snap->albums() && snap->album(tr.album).art_kind);
+        const bool night = timed >= 0 && timed_title == snap->str(tr.title);
+        queue.insert(night || queue.empty() || timed_title != snap->str(snap->track(queue.back()).title)
+                         ? queue.end()
+                         : queue.end() - 1,
+                     i);
+    }
+    if (queue.size() == 3 && timed < bare)
+        std::swap(queue[1], queue[2]);
     Presenter p;
     if (!art_on || !mkdirs(out) || !p.open(present_spec("warp+kick"), false)) {
         fprintf(stderr, "funeos: mvclip library with the cover %s or frames dir %s not ready\n", cover.c_str(),
@@ -4733,8 +4762,8 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     pr.lyrics_style = text ? LyricsStyle::Text : LyricsStyle::MV;
     pr.mv_style = style;
     pr.mv_random = false;
-    if (gone >= 0)
-        pr.no_synced = NoSynced::Text;
+    if (gone >= 0 || hand)
+        pr.no_synced = hand ? NoSynced::Saver : NoSynced::Text;
     pr.lyrics_mode = true;
     prefs.set(pr, 0);
     ArtService art;
@@ -4773,7 +4802,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         if (from < 0 && t >= 1000) {
             from = t;
             k0 = k;
-            player.play(songs > 1 ? std::vector<uint32_t>{0, 1} : std::vector<uint32_t>{0}, 0, PlayIntent::InOrder);
+            player.play(queue, 0, PlayIntent::InOrder);
             app.shot_lyrics_load(l);
             if (start > 0)
                 player.seek_ms(start);
@@ -4840,6 +4869,19 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             app.event({Ev::Next, t}, t);
         if (due(pull))
             app.open_pulldown(t);
+        if (due(lost))
+            app.shot_lyrics_load(Lyrics());
+        if (due(bare))
+            app.event({Ev::Next, t}, t);
+        if (due(timed)) {
+            Lyrics waits;
+            waits.pending = late > 0;
+            late = late > 0 ? late + t - from : -1;
+            app.event({Ev::Next, t}, t);
+            app.shot_lyrics_load(waits.pending ? waits : l);
+        } else if (timed < 0 && due(late)) {
+            app.shot_lyrics_load(l);
+        }
         if (fonts.pump())
             app.fonts_ready();
         if (tiles.pump())

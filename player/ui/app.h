@@ -230,7 +230,7 @@ constexpr const char* kUnpinToast = "Unpinned from Quickplay.";
 constexpr const char* kDownloadsUnchanged = "downloads not changed";
 constexpr const char* kSignOutNotDone = "not signed out";
 constexpr int64_t kBootAnswerMs = 150;
-constexpr int64_t kHoldCapMs = 500;
+constexpr int64_t kHoldCapMs = Saver::kHoldCapMs;
 constexpr int64_t kNpStartBound = 336;
 constexpr int64_t kStartPostponeSlackMs = 100;
 constexpr int64_t kArtHoldMs = 587;
@@ -2703,6 +2703,7 @@ public:
         return over_ == Over::Volume && !mini_ && (saver_.visible(now_) || wake_.t0 >= 0) && !po_ && !storage_ &&
                !kbd_.active() && !boot_logo_shown();
     }
+    bool mv_past() const { return saver_.shown() && saver_.mv() && !saver_mv_due(); }
     bool mv_behind() const { return saver_behind() && wake_.t0 < 0 && saver_.mv(); }
     bool mv_fade_on() const
     {
@@ -2756,14 +2757,15 @@ public:
     }
     bool shot_saver_backdrop(LayerRef& r) const { return saver_src_.layer(kSvBackdrop, r); }
     uint32_t t16_layers() const { return t16_layers_; }
-    static constexpr int64_t kT16PrepMs = 100, kOutPrepMs = 100;
+    static constexpr int64_t kT16PrepMs = 100, kOutPrepMs = Saver::kOutPrepMs;
     static constexpr uint16_t kSaverOpGround = op_ids(OpFamily::Np).first, kSaverOpBackdrop = kSaverOpGround + 1,
                               kSaverOpFrame = kSaverOpGround + 2, kSaverOpRing = kSaverOpGround + 3,
                               kSaverOpPart = kSaverOpGround + 4, kSaverOpBand = kSaverOpPart + NowPlaying::kParts,
                               kSaverOpPage = kSaverOpBand + NowPlaying::kWakeBands, kSaverOpLayer = kSaverOpPage + 1,
                               kSaverOpToast = kSaverOpLayer + 1, kSaverOpNpGround = kSaverOpToast + 3,
-                              kSaverOpPlate = kSaverOpNpGround + 4, kSaverOpNp = op_ids(OpFamily::NpParts).first;
-    static_assert(kSaverOpPlate < op_ids(OpFamily::Np).end() && op_ids(OpFamily::NpParts).count >= Frame::kOps,
+                              kSaverOpPlate = kSaverOpNpGround + 4, kSaverOpDim = kSaverOpPlate + 1,
+                              kSaverOpNp = op_ids(OpFamily::NpParts).first;
+    static_assert(kSaverOpDim < op_ids(OpFamily::Np).end() && op_ids(OpFamily::NpParts).count >= Frame::kOps,
                   "the saver ops and the toast ops fit the np op block, the parts of now playing their own");
     static constexpr uint16_t kMvOp = op_ids(OpFamily::Mv).first, kMvOpEnd = op_ids(OpFamily::Mv).end();
     static_assert(kMvOpEnd - kMvOp >= 2, "the mv ops start with a ground and a second pose");
@@ -4356,6 +4358,7 @@ private:
     void wake_ops(Frame& f, int64_t now);
     void saver_ground_name(Op& o, bool sharp) const;
     void saver_ground_ops(Frame& f, int64_t now, int fv = -1);
+    void saver_dim_ops(Frame& f, int64_t now) const;
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
@@ -7281,7 +7284,8 @@ private:
                    hidden == o.hidden && dur == o.dur;
         }
     };
-    SaverLyrKey saver_lyr_key_{0, UINT32_MAX - 1, 0, 0, false, false, 0};
+    static SaverLyrKey saver_lyr_none() { return {0, UINT32_MAX - 1, 0, 0, false, false, 0}; }
+    SaverLyrKey saver_lyr_key_ = saver_lyr_none();
     struct SaverLead {
         std::string title, artist, album;
         uint64_t track = 0;

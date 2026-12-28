@@ -69,7 +69,7 @@ ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
 ui/app.cpp|fill(kOverThumb, Rect{at(th.r.x0, xf.x), at(th.r.y0, xf.y), at(th.r.x1, xf.x), at(th.r.y1, xf.y)}, kWhite,|1
-ui/app.cpp|o->rgb = tok::color_black;|5
+ui/app.cpp|o->rgb = tok::color_black;|6
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(fx_mul(th.a, l.alpha)));|1
 ui/app.cpp|fill(kOverThumb, hole, kWhite, alpha256(th.a));|1
 ui/app.cpp|o->rgb = tok::color_bgElevated;|1
@@ -259,6 +259,7 @@ ui/saver.cpp|c.coverage_turn(i.cov, h, w, x, y, kWhite, i.a);|1
 ui/saver.cpp|c.coverage(i.cov, w, h, x, y, kWhite, i.a);|1
 ui/saver.cpp|q.rgb = kWhite;|1
 ui/saver.cpp|p.fill = g ? ground_under(now) : scene ? palette(dark_scheme()).bg : tok::color_black;|1
+ui/saver.cpp|c.blend(q, tok::color_black, shade);|1
 ui/saver.cpp|under_ = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap ? palette(dark_scheme()).bg : tok::color_black;|1
 ui/scrollbar.cpp|uint32_t thumb_rgb() { return kWhite; }|1
 ui/settings.cpp|ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,|1
@@ -278,7 +279,7 @@ ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
 ui/app.cpp|o->rgb = tok::color_tile;|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? saver_.ground_under(now) : tok::color_black, black ? "saver-black" : "saver-np",|1
-ui/app.cpp|np_.render(c, now, false, false, q.ground ? saver_.ground_under(now) : tok::color_black, q);|1
+ui/app.cpp|np_.render(c, now, false, false, q.ground && lit >= 256 ? saver_.ground_under(now) : tok::color_black, q);|1
 ui/app.cpp|c.fill(band, tok::color_bgElevated);|1
 ui/app.cpp|bool ok = fonts_.draw(c, ms, "WB", to64(tok::edge), base, kWhite, a);|1
 ui/app.cpp|ok = fonts_.draw(c, ts, v.c_str(), vx, base, kWhite, a) && ok;|1

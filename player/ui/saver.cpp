@@ -2369,6 +2369,7 @@ void Saver::show(int64_t now, int64_t at)
     shown_ = true;
     warmed_ = false;
     ilude_scene_ = false;
+    levels_drop();
     shown_at_ = now;
     hide_at_ = -1;
     fade_.run(now, fade_.at(now), kOne, ms(tok::motion_saverFade), Curve::Linear);
@@ -2646,8 +2647,17 @@ void Saver::land_lanes(int64_t now)
     release_lanes(now);
 }
 
+void Saver::levels_drop()
+{
+    dark_.set(0);
+    dim_.set(0);
+    go_at_ = mv_wait_at_ = mv_black_at_ = -1;
+    mv_down_ = false;
+}
+
 void Saver::release()
 {
+    levels_drop();
     mv_layer_drop();
     bool text = mv_fx_ || mv_plan_ || mv_job_ || mv_wide_ || mv_card_.job || mv_card_old_.job || mv_ahead_.job;
     for (const MvSlot& m : mv_slot_)
@@ -2662,6 +2672,7 @@ void Saver::release()
 
 void Saver::release_lanes(int64_t now)
 {
+    levels_drop();
     if (now >= 0 && leg_ == GLeg::Content && leg_at_ < 0) {
         if (start_at_ < 0)
             leg_ = GLeg::None;
@@ -2712,6 +2723,7 @@ void Saver::release_ground()
 
 void Saver::drop_ground()
 {
+    dim_.set(0);
     gen_ = ++pics_;
     frame_gen_ = ++pics_;
     if constexpr (board::kSaverGroundCut)
@@ -8115,7 +8127,7 @@ Saver::Stage Saver::stage(int64_t now) const
             return Stage::Hold;
         if (now < out_at() + ms(tok::motion_saverFade))
             return Stage::Out;
-        if (now < next_at())
+        if (now < next_at() || go_at_ >= 0)
             return Stage::Black;
     }
     if (cut_due_ >= 0)
@@ -8143,14 +8155,19 @@ void Saver::step(int64_t now)
         mv_step(now);
         return;
     }
-    if (cut_due_ >= 0 && now >= cut_due_)
-        cut(std::exchange(cut_due_, -1));
-    if (start_at_ >= 0) {
-        if (hold_at_ >= 0 && !ilude_ && (now >= ask_from_ + kAskHoldMs || now >= next_at()) && mv_want_) {
-            drop_ground();
-            mv_begin();
-            return;
-        }
+    if (go_at_ >= 0 && now >= go_at_ && mv_want_) {
+        mv_from_black(now);
+        return;
+    }
+    if (go_at_ >= 0 ? now >= go_at_ && (mv_known_ || now >= go_at_ + kHoldCapMs) : cut_due_ >= 0 && now >= cut_due_) {
+        const int64_t at = go_at_ >= 0 ? now : cut_due_;
+        cut_due_ = -1;
+        cut(at);
+    }
+    const bool asks = start_at_ >= 0 && hold_at_ >= 0 && !ilude_ && (now >= ask_from_ + kAskHoldMs || now >= next_at());
+    if (go_at_ < 0 && cut_due_ < 0 && mv_want_ && (asks || ilude_scene_ || (start_at_ < 0 && now >= whoosh_end())))
+        leave_for_mv(now);
+    if (start_at_ >= 0 && go_at_ < 0) {
         if (hold_at_ >= 0 && !ilude_ && ((now >= ask_from_ + kAskHoldMs && !lay_waits(now)) || now >= next_at())) {
             if (next_scene(false, next_at(), now)) {
                 ilude_ = true;
@@ -8166,12 +8183,6 @@ void Saver::step(int64_t now)
             start_at_ = -1;
             ilude_ = false;
         }
-    }
-    if (cut_due_ < 0 && mv_want_ &&
-        (ilude_scene_ || (start_at_ < 0 && now >= whoosh_end()))) {
-        drop_ground();
-        mv_begin();
-        return;
     }
     if (start_at_ < 0 && cut_due_ < 0) {
         while (now >= whoosh_end()) {
@@ -8321,6 +8332,11 @@ void Saver::track_start(int64_t now, bool local)
     }
     drop_search("song");
     Stage st = stage(now);
+    if (std::exchange(go_at_, -1) >= 0) {
+        dim_.retarget(now, 0, fx_round(fx_mul(dim_.at(now), fx_int(ms(tok::motion_saverFade)))), Curve::Linear);
+        if (st == Stage::In)
+            hold_at_ = now;
+    }
     switch (st) {
     case Stage::Scene:
     case Stage::Whoosh:
@@ -8338,7 +8354,7 @@ void Saver::track_start(int64_t now, bool local)
         hold_at_ = now;
         ask_from_ = now;
         clear_lanes();
-        ilude_ = false;
+        ilude_ = ilude_scene_ = false;
         drop_window();
         break;
     case Stage::Out:
@@ -8351,7 +8367,7 @@ void Saver::track_start(int64_t now, bool local)
         light_at_ = hold_at_ = now - lit_for(np_parts(now).content) + ms(tok::motion_npWakeLight);
         ask_from_ = now;
         clear_lanes();
-        ilude_ = false;
+        ilude_ = ilude_scene_ = false;
         drop_window();
         break;
     }
@@ -8376,17 +8392,8 @@ void Saver::skip(int64_t now, int64_t window)
     drop_search("key");
     switch (stage(now)) {
     case Stage::Scene:
-        for (Lane& l : ar_.lanes)
-            l.skip = l.skip || l.t0 >= now || l.art_wait;
-        skip_end_ = now + skip_wait(now, window);
-        keyed_ = true;
-        cut_due_ = skip_end_ + ms(tok::motion_saverWhoosh);
-        break;
     case Stage::Whoosh:
-        for (Lane& l : ar_.lanes)
-            l.skip = l.skip || l.art_wait;
-        skip_end_ = scene_end() + ar_.wdelay;
-        cut_due_ = whoosh_end();
+        tiles_out(now, window);
         break;
     case Stage::Gap:
         cut(now);
@@ -8394,6 +8401,47 @@ void Saver::skip(int64_t now, int64_t window)
     default:
         break;
     }
+}
+
+void Saver::tiles_out(int64_t now, int64_t window)
+{
+    const bool scene = stage(now) == Stage::Scene;
+    for (Lane& l : ar_.lanes)
+        l.skip = l.skip || (scene && l.t0 >= now) || l.art_wait;
+    skip_end_ = scene ? now + skip_wait(now, window) : scene_end() + ar_.wdelay;
+    swap_room_ = 0;
+    keyed_ = keyed_ || scene;
+    cut_due_ = skip_end_ + ms(tok::motion_saverWhoosh);
+}
+
+void Saver::leave_for_mv(int64_t now)
+{
+    const int64_t whoosh = ms(tok::motion_saverWhoosh), fade = ms(tok::motion_saverFade);
+    int64_t from = now, to = now + whoosh;
+    drop_search("video");
+    if (start_at_ >= 0) {
+        if (now < out_at())
+            hold_at_ = std::max<int64_t>(0, std::min(out_at(), std::max(now + kOutPrepMs, np_zoom() + legs_ms())) -
+                                                ms(tok::motion_saverNpHold));
+        from = std::max(now, out_at());
+        to = std::max(to, out_at() + fade);
+        clear_lanes();
+        ilude_ = ilude_scene_ = false;
+        drop_window();
+    } else {
+        Stage st = stage(now);
+        if (st == Stage::Scene || st == Stage::Whoosh) {
+            tiles_out(now, whoosh);
+            to = std::max(to, cut_due_);
+        } else {
+            clear_lanes();
+            drop_window();
+        }
+        cut_due_ = to + kHoldCapMs;
+    }
+    dim_.run(from, dim_.at(now), kOne, (int)(to - from), Curve::Linear);
+    go_at_ = to;
+    full_ = true;
 }
 
 int64_t Saver::skip_wait(int64_t now, int64_t cap)
@@ -8851,6 +8899,7 @@ void Saver::tile_wait(int y, int64_t now, bool whole)
 
 void Saver::cut(int64_t now)
 {
+    go_at_ = -1;
     from_scale_ = from_page_ = 0;
     ilude_ = ilude_scene_ = false;
     black_due_ = true;
@@ -8873,6 +8922,7 @@ void Saver::clear_lanes()
     strips_drop();
     ar_.lanes.clear();
     early_.clear();
+    swap_room_ = 0;
     if (swap && freed_)
         freed_();
 }
@@ -10463,12 +10513,18 @@ bool Saver::changed(int64_t now) const
 bool Saver::turning(int64_t now) const
 {
     Stage st = stage(now);
-    return !mv_on_ && (st == Stage::In || st == Stage::Out || (!waits_ && ground_moving(now)));
+    return fading(now) || (!mv_on_ && (st == Stage::In || st == Stage::Out || (!waits_ && ground_moving(now))));
+}
+
+bool Saver::fading(int64_t now) const
+{
+    const Tween& t = mv_on_ ? dark_ : dim_;
+    return mv_wait_at_ >= 0 || (now >= t.start && !t.done(now)) || alpha256(t.at(now)) != drawn_level_;
 }
 
 bool Saver::gate(int64_t now) const
 {
-    return shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now);
+    return shown_ && !full_ && !mv_wide_ && !np_shown(now) && !moving(now) && !fading(now);
 }
 
 bool Saver::changing(int64_t now) const
@@ -10496,7 +10552,7 @@ bool Saver::stale(int64_t now, bool pan) const
 {
     Scope scope(Fit::Kept, "saver");
     if (mv_on_)
-        return full_ || mv_wide_ || mv_moving(now) || mv_pos(now) != mv_drawn_ ||
+        return full_ || mv_wide_ || mv_moving(now) || fading(now) || mv_pos(now) != mv_drawn_ ||
                (mv_clk_run_ && !mv_card_up(now, mv_pos(now)));
     if (changed(now))
         return true;
@@ -10511,6 +10567,8 @@ bool Saver::stale(int64_t now, bool pan) const
 bool Saver::drifting(int64_t now) const
 {
     Scope scope(Fit::Kept, "saver");
+    if (fading(now))
+        return true;
     if (mv_on_)
         return mv_moving(now) || mv_pos(now) != mv_drawn_;
     for (const Lane& l : ar_.lanes)
@@ -10593,6 +10651,12 @@ int64_t Saver::event_at(int64_t now) const
     take(key_until_);
     if (search_ && search_->tile >= 0)
         take(search_->at);
+    take(dark_.end());
+    take(dim_.end());
+    take(go_at_);
+    for (int64_t t : {go_at_, mv_black_at_})
+        if (t >= 0)
+            take(t + kHoldCapMs);
     if (lay_n_ >= 0 || (by_whole_ && now == start_at_ && !wsrc_.expired()))
         take(now + kHeldTickMs);
     if (start_at_ >= 0) {
@@ -10649,6 +10713,7 @@ BackdropProgram Saver::ground_program(int64_t now, Under& u) const
         p.a[1] = a2;
     }
     u.fill = p.fill;
+    u.dim = dim(now);
     for (int k = 0; k < 2; k++) {
         const Image* i = !p.src[k].px ? nullptr : k ? frame_.get() : g;
         u.id[k] = i ? i->id : 0;
@@ -10806,6 +10871,7 @@ void Saver::draw_inks(Canvas& c) const
 void Saver::drew(int64_t now)
 {
     full_ = false;
+    drawn_level_ = alpha256((mv_on_ ? dark_ : dim_).at(now));
     if (kept_)
         kept_->on = false;
     mv_wide_ran_ = false;
@@ -10861,6 +10927,7 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
         for (const LaneInk& i : inks_)
             kept_->now.add(i.at);
     Rect keep = c.clip();
+    int shade = dim(now);
     for (int y = r.y0, y1 = 0; y < r.y1; y = y1) {
         y1 = std::min(r.y1, (y / kBandRows + 1) * kBandRows);
         Rect b{r.x0, y, r.x1, y1};
@@ -10870,6 +10937,9 @@ void Saver::render(Canvas& c, int64_t now, Rect r)
             if (Rect g = q.intersect(b); !g.empty())
                 band_.push_back(g);
         backdrop_mix(c, band_.data(), (int)band_.size(), ground);
+        if (shade > 0)
+            for (const Rect& q : band_)
+                c.blend(q, tok::color_black, shade);
         draw_inks(c);
     }
     c.set_clip(r);
@@ -15663,12 +15733,43 @@ std::string Saver::scene_census(Fonts& fonts, const StripBuffers& buffers, int64
 void Saver::set_mv(bool on, bool known, int64_t now)
 {
     mv_want_ = on;
-    if (!shown_ || !mv_on_ || on || !known)
+    mv_known_ = known;
+    if (!shown_ || !mv_on_)
         return;
+    if (on) {
+        const bool black = mv_dark(now) >= 256;
+        if (!mv_down_ || (mv_old_g_ && !black))
+            return;
+        mv_down_ = false;
+        mv_black_at_ = -1;
+        if (black)
+            mv_wait_at_ = now;
+        else
+            dark_.retarget(now, 0, fx_round(fx_mul(dark_.at(now), fx_int(ms(tok::motion_saverFade)))), Curve::Linear);
+        return;
+    }
+    if (!mv_down_) {
+        if (!known && mv_wait_at_ < 0)
+            return;
+        mv_down_ = true;
+        mv_wait_at_ = -1;
+        if (mv_dark(now) < 256)
+            dark_.retarget(now, kOne, ms(tok::motion_saver), Curve::Decel);
+    }
+    if (mv_dark(now) < 256)
+        return;
+    if (mv_black_at_ < 0)
+        mv_black_at_ = now;
+    if (!known && now < mv_black_at_ + kHoldCapMs)
+        return;
+    const bool held = mv_g_ != nullptr;
+    levels_drop();
     mv_on_ = false;
     ar_.scene_at = now;
     early_.clear();
     mv_drop();
+    if (held && freed_)
+        freed_();
     strips_drop();
     mv_probe_.reset();
     mv_scratch_.reset();
@@ -15680,8 +15781,30 @@ void Saver::set_mv(bool on, bool known, int64_t now)
     full_ = true;
 }
 
+void Saver::mv_from_black(int64_t now)
+{
+    drop_ground();
+    mv_begin();
+    dark_.set(kOne);
+    mv_wait_at_ = now;
+}
+
+void Saver::mv_rise(int64_t now)
+{
+    if (mv_wait_at_ < 0)
+        return;
+    const bool plan = mv_plan_ && want_words_ && mv_words_ == want_words_,
+               ground = mv_laid_ && !mv_old_g_ && now > mv_land_at_ && (!mv_g_ || mv_in_),
+               sent = !board::kMvGpu || !strips_on() || (mv_ran_gen_ == mv_seeks_ + mv_plan_gen_ && !mv_owes(now));
+    if (!(plan && ground && sent) && now < mv_wait_at_ + kHoldCapMs)
+        return;
+    mv_wait_at_ = -1;
+    dark_.run(now, kOne, 0, ms(tok::motion_saverFade), Curve::Linear);
+}
+
 void Saver::mv_begin()
 {
+    levels_drop();
     mv_on_ = mv_in_ = true;
     ilude_scene_ = false;
     start_at_ = cut_due_ = key_until_ = -1;
@@ -15854,6 +15977,14 @@ void Saver::mv_swap_end(int64_t now)
 
 void Saver::mv_dip(int64_t now)
 {
+    if (mv_on_ && visible(now) && mv_dark(now) >= 256) {
+        const bool held = mv_g_ != nullptr;
+        mv_dip_at_ = mv_up_at_ = mv_walk_.landed = mv_land_at_ = -1;
+        mv_drop_ground();
+        if (held && freed_)
+            freed_();
+        return;
+    }
     if (mv_on_ && visible(now) && now != shown_at_) {
         if (mv_dip_at_ < 0)
             mv_dip_at_ = mv_dip_from(now);
@@ -15961,6 +16092,7 @@ void Saver::mv_blur_build(MvBlur& j)
 
 void Saver::mv_drop_ground()
 {
+    mv_old_g_ = false;
     if (!mv_laid_ && !mv_g_)
         return;
     mv_g_.reset();
@@ -15993,13 +16125,15 @@ void Saver::mv_halves(const std::shared_ptr<const Image>& soon)
 
 void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const MvMap& map, int64_t now)
 {
+    const bool black = mv_dark(now) >= 256;
+    mv_old_g_ = false;
     if (mv_laid_ && key == mv_key_ && g == mv_g_) {
         mv_await_ = mv_await_ && mv_dip_at_ >= 0;
         return;
     }
     if (mv_laid_ && key == mv_key_ && mv_g_ && g) {
         mv_await_ = mv_await_ && mv_dip_at_ >= 0;
-        if (mv_probe_ && strips_on() && visible(now) && mv_ground_a(now) > 0) {
+        if (mv_probe_ && strips_on() && visible(now) && mv_ground_a(now) > 0 && !black) {
             if (mv_dip_at_ < 0) {
                 mv_dip_at_ = mv_dip_from(now);
                 mv_up_at_ = -1;
@@ -16024,7 +16158,7 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const MvMap&
         return;
     }
     int64_t half = ms(tok::motion_backdropFade) / 2;
-    bool up = mv_on_ && visible(now) && now != shown_at_;
+    bool up = mv_on_ && visible(now) && now != shown_at_ && !black;
     mv_up_at_ = !up ? -1 : mv_dip_at_ >= 0 ? std::max(now, mv_dip_at_ + half) : now;
     mv_dip_at_ = -1;
     mv_swap_ = false;
@@ -16120,6 +16254,7 @@ int Saver::mv_card_on(int64_t now) const
 
 void Saver::mv_track(int64_t now)
 {
+    mv_old_g_ = mv_old_g_ || mv_laid_;
     mv_turn_mix_ = mv_mixing_ ? mv_last_mix_ : -1;
     mv_turn_e_ = mv_last_e_;
     mv_turn_k_ = mv_last_k_;
@@ -16401,7 +16536,7 @@ void Saver::mv_step(int64_t now)
         if (held && freed_)
             freed_();
     }
-    if (mv_g_ && !mv_in_ && mv_dip_at_ < 0)
+    if (mv_g_ && !mv_in_ && mv_dip_at_ < 0 && mv_dark(now) < 256)
         mv_up_at_ = std::max(mv_up_at_, now);
     if (mv_up_at_ >= 0 && now >= mv_up_at_ + half)
         mv_up_at_ = -1;
@@ -16643,6 +16778,7 @@ void Saver::mv_step(int64_t now)
             full_ = true;
         }
     }
+    mv_rise(now);
 }
 
 int64_t Saver::mv_off(int i) const { return mv_off_in(mv_plan_, i); }
@@ -23294,7 +23430,7 @@ void Saver::mv_want(int64_t now)
         flip = mv_pick(mv_boxes(mv_card_, 0), -1, {mv_shown_}).dark != mv_card_.pick.dark ||
                mv_pick(mv_boxes(mv_card_, 1), -1, {mv_shown_}).dark != mv_card_.lower.dark;
     }
-    if (!same || (mv_card_.job && flip)) {
+    if (!mv_down_ && (!same || (mv_card_.job && flip))) {
         if (mv_card_.job)
             mv_card_swap(now, pos);
         mv_card_key_ = ar_.title + "\n" + ar_.artist;
@@ -26398,14 +26534,14 @@ void Saver::mv_ops(Frame& f, int64_t now, int a, uint16_t op, uint16_t end, int 
         f.ops[f.n++].id += op - from;
     }
     if (lat >= 0 && lift > 0)
-        mv_lift_ops(f, from0, u0 + lat - n0, lift, grey);
+        mv_lift_ops(f, from0, u0 + lat - n0, lift, grey, true);
     op = (uint16_t)(lop + (op - from));
     mv_ops_peak_ = std::max<int>(mv_ops_peak_, op - op0);
     int left = std::min<int>(end - op, Frame::kOps - f.n - tail);
     mv_ops_least_ = mv_ops_least_ < 0 ? left : std::min(mv_ops_least_, left);
 }
 
-void Saver::mv_lift_ops(Frame& f, int from, int n, int w, int grey) const
+void Saver::mv_lift_ops(Frame& f, int from, int n, int w, int grey, bool ground) const
 {
     auto up = [&](uint32_t c) {
         uint32_t o = c & 0xFF000000u;
@@ -26418,12 +26554,14 @@ void Saver::mv_lift_ops(Frame& f, int from, int n, int w, int grey) const
         if (o.kind == OpKind::Quad && (o.layer == kMvGround || o.layer == kMvShot || o.layer == kMvBlur ||
                                        o.layer == kMvBlur + 1 || o.layer == kMvGrey || o.layer == kMvGreyBlur ||
                                        o.layer == kMvGreyBlur + 1)) {
-            o.post_a = w;
-            o.post_v = grey;
+            const int on = 65536 - (256 - o.post_a) * (256 - w);
+            o.post_v = on > 0 ? (o.post_a * o.post_v * (256 - w) + w * grey * 256 + on / 2) / on : 0;
+            o.post_a = (on + 128) >> 8;
         }
         o.rgb = up(o.rgb);
     }
-    f.ground = up(f.ground);
+    if (ground)
+        f.ground = up(f.ground);
 }
 
 void Saver::mv_rest_ops(Frame& f, int64_t now, int64_t t0, uint16_t op) const

@@ -1419,13 +1419,24 @@ Rect NowPlaying::words_rect(int64_t from, int64_t to)
         auto base_of = [&](size_t row) {
             return form_pen(f.rest, f.top, (fx)row * f.pitch + form_mid(f.pitch, f.big));
         };
+        auto kept = std::find_if(inks_.begin(), inks_.end(),
+                                 [&](const WordInk& w) { return w.line == f.line && w.form == form; });
+        size_t inked = SIZE_MAX;
+        std::pair<int, int> ink;
+        auto ink_of = [&](size_t row) {
+            if (inked == row)
+                return;
+            const RowInk* m = kept != inks_.end() && row < kept->rows.size() ? &kept->rows[row] : nullptr;
+            ink = m && m->whole ? std::pair{m->up, m->h - m->up} : run_ink(runs[row]);
+            inked = row;
+        };
         for (size_t i = 0; i < segs.size(); i++) {
             const WordSeg& s = segs[i];
             auto [at, len] = seg_span(s);
             if (s.row >= f.rows || s.row >= runs.size() || !moved(at, len))
                 continue;
             const GlyphRun& r = runs[s.row];
-            std::pair<int, int> ink = run_ink(r);
+            ink_of(s.row);
             int x = lyr_dir_ == Dir::Rtl ? right64 - r.width64 : x64, base = base_of(s.row);
             Rect k{(x + s.x0 + 32) >> 6, base - ink.first, (x + s.x1 + 32) >> 6, base + ink.second + rise};
             if (!i || segs[i - 1].row != s.row)
@@ -1439,7 +1450,7 @@ Rect NowPlaying::words_rect(int64_t from, int64_t to)
             if (g.row >= f.rows || g.row >= runs.size() || (!moved(g.at, g.each) && !moved(g.out, kGlowOutMs)))
                 continue;
             const GlyphRun& r = runs[g.row];
-            std::pair<int, int> ink = run_ink(r);
+            ink_of(g.row);
             int x = lyr_dir_ == Dir::Rtl ? right64 - r.width64 : x64, base = base_of(g.row);
             out = out.unite(Rect{((x + g.x0 + 32) >> 6) - reach, base - ink.first - reach,
                                  ((x + g.x1 + 32) >> 6) + reach, base + ink.second + rise + reach});

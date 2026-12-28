@@ -50,6 +50,7 @@ constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
 constexpr bool kBack = fd::board::kGlReadOut;
+constexpr bool kLean = fd::board::kGlFragHigh;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
 static_assert(kUp == (kWin || kBack) && !(kWin && kBack),
               "an upload span board shows its frames in a window or reads them back into the scanout buffers");
@@ -153,6 +154,22 @@ const char* kFsTone = FRAG("uniform sampler2D s0;\n"
                            "  vec3 e = clamp(floor(t * ex.x + 0.5) + ex.y, 0.0, 255.0);\n"
                            "  e = floor(e + (ex.w - e) * ex.z + 0.5) / 255.0;\n"
                            "  gl_FragColor = vec4(e * a, a * k); }\n");
+
+const char* kFsExpoLean = FRAG("uniform sampler2D s0;\n"
+                               "uniform vec4 c0;\n"
+                               "uniform vec4 cp;\n"
+                               "uniform vec4 up;\n"
+                               "varying highp vec2 v0;\n"
+                               "void main() { gl_FragColor = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * cp + up; }\n");
+
+const char* kFsToneLean = FRAG("uniform sampler2D s0;\n"
+                               "uniform vec4 c0;\n"
+                               "uniform vec4 cp;\n"
+                               "uniform vec4 up;\n"
+                               "uniform vec4 lim;\n"
+                               "varying highp vec2 v0;\n"
+                               "void main() { vec4 c = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * cp + up;\n"
+                               "  gl_FragColor = vec4(clamp(c.rgb, lim.x, lim.y), c.a); }\n");
 
 const char* kFsStrip = FRAG("uniform sampler2D s0;\n"
                             "uniform float a;\n"
@@ -472,7 +489,8 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 struct Prog {
     GLuint id = 0;
     GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, s2 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1,
-          sel = -1, st2 = -1, c2 = -1, wt = -1, opq = -1, ex = -1, lum = -1, rec = -1;
+          sel = -1, st2 = -1, c2 = -1, wt = -1, opq = -1, ex = -1, lum = -1, rec = -1, cp = -1, up = -1,
+          lim = -1;
 };
 
 struct Buf {
@@ -513,13 +531,13 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
-    Prog texin, expoin, tonein, coverin;
+    Prog texin, expoin, tonein, coverin, expol, tonel;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
     std::vector<Strip> strips;
     uint32_t after_err = 0;
-    bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
+    bool strip_on = true, snap_on = true, lean_on = kLean, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     int issue_slow = 0;
     uint64_t msgs = 0;
@@ -768,7 +786,10 @@ Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs, bool straight = fal
     p.ex = gl.GetUniformLocation(p.id, "ex");
     p.lum = gl.GetUniformLocation(p.id, "lum");
     p.rec = gl.GetUniformLocation(p.id, "rec");
-    if (p.p < 0 || p.m < 0 || p.k < 0 || (!g.linked.empty() && p.p != g.linked[0].p))
+    p.cp = gl.GetUniformLocation(p.id, "cp");
+    p.up = gl.GetUniformLocation(p.id, "up");
+    p.lim = gl.GetUniformLocation(p.id, "lim");
+    if (p.p < 0 || p.m < 0 || (p.k < 0 && p.cp < 0) || (!g.linked.empty() && p.p != g.linked[0].p))
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
     if (p.s0 >= 0)
@@ -891,6 +912,14 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
                : d.fmt == fd::GlFmt::Unground ? g.unground
                                               : g.tex;
     }
+}
+
+const Prog& lean_of(const Gpu& g, const GlDraw& d, const Prog& p)
+{
+    if (!g.lean_on || (&p != &g.expo && &p != &g.tone) || d.scrim & fd::kGlLuma)
+        return p;
+    const bool fits = d.lift >= 0 && (int)d.gain * 255 + d.lift * 256 <= 255 * 256;
+    return fits || (&p == &g.expo && d.alpha == fd::kGlAlphaOne) ? g.expol : g.tonel;
 }
 
 bool blend_of(const GlDraw& d)
@@ -1063,7 +1092,7 @@ fd::GlRect inside(const Gpu& g, const GlDraw& d, const float* m, const fd::GlRec
 
 void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells = nullptr)
 {
-    const Prog& p = prog_of(g, d);
+    const Prog& p = lean_of(g, d, prog_of(g, d));
     bool on = blend_of(d);
     float a = d.alpha / (float)fd::kGlAlphaOne;
     float m[16];
@@ -1130,6 +1159,15 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
                            (float)(d.scrim & 255));
         if (q.lum >= 0)
             g.gl.Uniform1f(q.lum, d.scrim & fd::kGlLuma ? 1 : 0);
+        if (q.cp >= 0) {
+            const float one = (float)fd::kGlAlphaOne, by = (1 - d.scrim_k / one) * a, gain = d.gain / one * by,
+                        low = (d.scrim & 255) / 255.0f * (a - by),
+                        off = ((float)d.lift + 1.0f / 512) / 255.0f * by + low;
+            g.gl.Uniform4f(q.cp, gain, gain, gain, 0);
+            g.gl.Uniform4f(q.up, off, off, off, on || g.group == 1 ? a : 0);
+            if (q.lim >= 0)
+                g.gl.Uniform4f(q.lim, low, low + by, 0, 0);
+        }
         if (d.op == GlOp::ScrimOver)
             g.gl.Uniform4f(q.wt, d.sa[1] / (float)fd::kGlAlphaOne, 0, 0, 0);
         if constexpr (!fd::board::kGlFragHigh)
@@ -1439,10 +1477,18 @@ void warm(Gpu& g)
         d.fmt = fmt;
         draw(g, d, d.clip);
     }
-    d.fmt = fd::GlFmt::Ground;
     d.filter = GlFilter::Nearest;
     d.blend = fd::GlBlend::Copy;
     d.alpha = fd::kGlAlphaOne;
+    d.fmt = fd::GlFmt::Opaque;
+    for (uint32_t k : {fd::kGlAlphaOne / 2, 2 * fd::kGlAlphaOne}) {
+        d.gain = k;
+        d.scrim_k = fd::kGlAlphaOne / 2;
+        draw(g, d, d.clip);
+    }
+    d.gain = fd::kGlAlphaOne;
+    d.scrim_k = 0;
+    d.fmt = fd::GlFmt::Ground;
     draw(g, d, d.clip);
     d.fmt = fd::GlFmt::Reground;
     draw(g, d, d.clip);
@@ -1652,6 +1698,10 @@ void up(Gpu& g)
         g.tonein = make_prog(g, unclamped(kFsTone).c_str(), kVs, true);
         g.coverin = make_prog(g, unclamped(kFsCover).c_str(), kVs, true);
     }
+    if constexpr (kLean) {
+        g.expol = make_prog(g, kFsExpoLean);
+        g.tonel = make_prog(g, kFsToneLean);
+    }
     g.ground = make_prog(g, kFsGround);
     g.reground = make_prog(g, kFsReground);
     g.unground = make_prog(g, kFsUnground);
@@ -1681,6 +1731,10 @@ void up(Gpu& g)
     g.snap_on = !(getenv("FUNEOS_GL_SNAP") && !strcmp(getenv("FUNEOS_GL_SNAP"), "0"));
     if (!g.snap_on)
         say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
+    if (kLean && getenv("FUNEOS_GL_LEAN") && !strcmp(getenv("FUNEOS_GL_LEAN"), "0")) {
+        g.lean_on = false;
+        say("FUNEOS_GL_LEAN=0 set, exposures and tones draw through the rounding programs");
+    }
     g.slot_read = gp::kReadback && getenv("FUNEOS_GL_SLOTREAD") != nullptr;
     if (g.slot_read)
         say("FUNEOS_GL_SLOTREAD set, a kGlCmdSlotRead frame reads its group target back into a dump buffer");
@@ -1728,6 +1782,10 @@ void up(Gpu& g)
             g.coverin.sel < 0)
             init_fail(gp::kErrGl, "program locations");
     }
+    if constexpr (kLean)
+        for (const Prog* p : {&g.expol, &g.tonel})
+            if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || p->c0 < 0 || (p == &g.tonel && p->lim < 0))
+                init_fail(gp::kErrGl, "program locations");
     if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
         g.reground.rec < 0 || g.unground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");

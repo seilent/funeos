@@ -100,7 +100,11 @@ constexpr int kSleepFails = 3;
 constexpr int64_t kSleepInputWaitMs = 2000;
 constexpr int64_t kSleepRetryMs = 60000;
 constexpr int64_t kSleepShortMs = 5000;
-constexpr bool kSleepKeysPass = !board::kWakeIrqKey.empty();
+constexpr bool kSleepKeysPass = !board::kWakeIrqKey.empty() || board::kSleepAuto;
+constexpr bool sleep_key_passes(SleepEnd end)
+{
+    return kSleepKeysPass && (end == SleepEnd::Other || (board::kSleepAuto && end == SleepEnd::Key));
+}
 #ifdef FD_PREFETCH
 constexpr int64_t kSleepPrefetchMs = 10000;
 #endif

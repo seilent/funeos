@@ -151,7 +151,7 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
     } else if (run_.active()) {
         SleepWake w = run_.tick(now, app_.sleep_ready(now, menu_));
         int64_t t = clock_();
-        bool pass = kSleepKeysPass && w.end == SleepEnd::Other && !w.play;
+        bool pass = sleep_key_passes(w.end) && !w.play;
         if ((w.end == SleepEnd::Other || w.end == SleepEnd::Key) && !w.play && !pass)
             in_.after_wake(t);
         else if (pass || w.end == SleepEnd::Key || w.key)

@@ -976,6 +976,12 @@ void Input::play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out)
 
 void Input::tick(int64_t now, std::vector<Event>& out)
 {
+    if (!ahead_.empty()) {
+        std::vector<int> fds = fds_;
+        for (int fd : fds)
+            if (std::any_of(ahead_.begin(), ahead_.end(), [fd](const auto& e) { return e.first == fd; }))
+                read(fd, out);
+    }
     wake_done(now);
     pad_tick(now, out);
     if (rew_end_)

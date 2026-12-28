@@ -34778,7 +34778,7 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || w.end == SleepEnd::Bound ||
         (w.play && w.end != SleepEnd::Rtc))
         return;
-    if (kSleepKeysPass && w.end == SleepEnd::Other)
+    if (sleep_key_passes(w.end))
         return;
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     bool idle_due = idle_ms > 0 && now - idle_start() >= idle_ms - kSleepAlarmFloorMs;

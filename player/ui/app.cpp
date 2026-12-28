@@ -4693,7 +4693,8 @@ void App::draw_pan(int64_t now, Presenter& p)
     if constexpr (board::kMipPan) {
         if (!pan_built_)
             pan_levels();
-        if (!pan_drag_ && pt >= pan_.end() && !pan_fills(now)) {
+        bool owed = qp_front_ && !pan_finishing_ && pan_drawn_ >= 0 && pan_drawn_ != t && !backend_.gpu_on();
+        if (!pan_drag_ && pt >= pan_.end() && !owed && !pan_fills(now)) {
             pan_finish(now);
             return;
         }

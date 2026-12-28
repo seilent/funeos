@@ -11875,11 +11875,11 @@ std::string fonts_dir();
             g.bands[2] = {fa::BandType::Peak, 5500, 3, 3};
             g.bands[3] = {fa::BandType::HighShelf, 10000, 2, 0.7};
             double db[fa::kGraphicPoints];
-            fa::eq_response(g, 96000, fa::kGraphicFreqs, fa::kGraphicPoints, db);
+            fa::eq_response(g, 96000, fa::kGraphicFreqs.data(), fa::kGraphicPoints, db);
             std::string text = "GraphicEQ: ";
             char b[48];
             for (int i = 0; i < fa::kGraphicPoints; i++) {
-                snprintf(b, sizeof b, "%s%g %.1f", i ? "; " : "", fa::kGraphicFreqs[i], db[i]);
+                snprintf(b, sizeof b, "%s%g %.1f", i ? "; " : "", fa::kGraphicFreqs[size_t(i)], db[i]);
                 text += b;
             }
             text += "\n";

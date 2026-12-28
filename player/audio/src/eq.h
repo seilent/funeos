@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -77,10 +78,10 @@ EqStages combine_eq(const EqProfile* correction, const EqProfile* user, EqProfil
 int eq_tenths_up(double db);
 bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db);
 
-constexpr int kGraphicPoints = 127;
+constexpr int kGraphicPoints = 121;
 constexpr size_t kGraphicMinPoints = 31;
 constexpr size_t kGraphicMaxPoints = 1024;
-extern const double kGraphicFreqs[kGraphicPoints];
+extern const std::array<double, kGraphicPoints> kGraphicFreqs;
 
 enum class EqFitEnd { Done, Cancelled, Boost };
 

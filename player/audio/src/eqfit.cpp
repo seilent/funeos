@@ -9,15 +9,12 @@
 
 namespace fa {
 
-const double kGraphicFreqs[kGraphicPoints] = {
-    20,    21,    22,    23,    24,    26,    27,    29,    30,    32,    34,    36,    38,    40,    43,    45,
-    48,    50,    53,    56,    59,    63,    66,    70,    74,    78,    83,    87,    92,    97,    103,   109,
-    115,   121,   128,   136,   143,   151,   160,   169,   178,   188,   199,   210,   222,   235,   248,   262,
-    277,   292,   309,   326,   345,   364,   385,   406,   429,   453,   479,   506,   534,   565,   596,   630,
-    665,   703,   743,   784,   829,   875,   924,   977,   1032,  1090,  1151,  1216,  1284,  1357,  1433,  1514,
-    1599,  1689,  1784,  1885,  1991,  2103,  2221,  2347,  2479,  2618,  2766,  2921,  3086,  3260,  3443,  3637,
-    3842,  4058,  4287,  4528,  4783,  5052,  5337,  5637,  5955,  6290,  6644,  7018,  7414,  7831,  8272,  8738,
-    9230,  9749,  10298, 10878, 11490, 12137, 12821, 13543, 14305, 15110, 15961, 16860, 17809, 18812, 19871};
+const std::array<double, kGraphicPoints> kGraphicFreqs = [] {
+    std::array<double, kGraphicPoints> f{};
+    for (int k = 0; k < kGraphicPoints; k++)
+        f[size_t(k)] = 20 * pow(1000, double(k) / (kGraphicPoints - 1));
+    return f;
+}();
 
 namespace {
 
@@ -220,16 +217,16 @@ struct Fit {
         auto at = [&](double f0) {
             double lf = log(f0);
             for (int k = 1; k < kGraphicPoints; k++)
-                if (lf <= log(kGraphicFreqs[k])) {
-                    double a = log(kGraphicFreqs[k - 1]), b = log(kGraphicFreqs[k]);
+                if (lf <= log(kGraphicFreqs[size_t(k)])) {
+                    double a = log(kGraphicFreqs[size_t(k - 1)]), b = log(kGraphicFreqs[size_t(k)]);
                     return tgt[k - 1] + (tgt[k] - tgt[k - 1]) * (lf - a) / (b - a);
                 }
             return tgt[kGraphicPoints - 1];
         };
         types[0] = BandType::LowShelf;
-        x[0] = log(105.0), x[1] = at(60), x[2] = log(0.7);
+        x[0] = log(120.0), x[1] = at(60), x[2] = log(0.7);
         types[1] = BandType::HighShelf;
-        x[3] = log(10000.0), x[4] = at(14000), x[5] = log(0.7);
+        x[3] = log(8000.0), x[4] = at(14000), x[5] = log(0.7);
         for (int b = 2; b < kFitBands; b++) {
             types[b] = BandType::Off;
             x[3 * b] = log(1000.0), x[3 * b + 1] = 0, x[3 * b + 2] = log(1.4);
@@ -243,7 +240,7 @@ struct Fit {
                 if (fabs(tgt[k] - resp[k]) > bv)
                     bv = fabs(tgt[k] - resp[k]), best = k;
             types[b] = BandType::Peak;
-            x[3 * b] = log(kGraphicFreqs[best]), x[3 * b + 1] = tgt[best] - resp[best];
+            x[3 * b] = log(kGraphicFreqs[size_t(best)]), x[3 * b + 1] = tgt[best] - resp[best];
         }
         cascade(x, pw, resp);
         cost = cost_of(resp);
@@ -381,7 +378,7 @@ EqFitEnd fit_graphiceq(const std::vector<double>& freqs, const std::vector<doubl
     double half[kGraphicPoints];
     size_t n = std::min(freqs.size(), gains.size());
     for (int k = 0; k < kGraphicPoints; k++) {
-        double f0 = kGraphicFreqs[k];
+        double f0 = kGraphicFreqs[size_t(k)];
         size_t j = 0;
         while (j < n && freqs[j] < f0)
             j++;
@@ -401,7 +398,7 @@ EqFitEnd fit_graphiceq(const std::vector<double>& freqs, const std::vector<doubl
     for (int h = 0; h < 2; h++)
         for (int p = 0; p < kGraphicPoints; p++) {
             int k = h * kGraphicPoints + p;
-            double w = 2 * pi * kGraphicFreqs[p] / kFitRates[h];
+            double w = 2 * pi * kGraphicFreqs[size_t(p)] / kFitRates[h];
             f.cr[k] = cos(w), f.ci[k] = -sin(w), f.c2r[k] = cos(2 * w), f.c2i[k] = -sin(2 * w);
         }
     f.seed(half);

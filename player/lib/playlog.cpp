@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -21,6 +22,7 @@ constexpr size_t kReadCap = 4u << 20;
 constexpr size_t kSideReadCap = 64u << 10;
 constexpr size_t kSideIdMax = 12;
 constexpr size_t kRecordMax = 1u << 20;
+constexpr size_t kTornMax = 2048;
 constexpr int64_t kJobPollMs = 1000;
 constexpr int64_t kRxLenMax = 86400000;
 constexpr int64_t kRxBackMs = 600000;
@@ -171,6 +173,22 @@ bool play_parse(const uint8_t* p, size_t n, PlayEntry& e)
     return c.ok && c.at == n;
 }
 
+static bool keep_old(const std::string& path, const std::string& name)
+{
+    std::string old = path + kPlayLogOld, older = path + kPlayLogOlder;
+    struct stat a, b;
+    if (stat(path.c_str(), &a) != 0)
+        return errno == ENOENT;
+    if (stat(old.c_str(), &b) == 0 && a.st_ino == b.st_ino && a.st_dev == b.st_dev)
+        return true;
+    if ((rename(old.c_str(), older.c_str()) != 0 && errno != ENOENT) || link(path.c_str(), old.c_str()) != 0) {
+        fprintf(stderr, "funeos: %s not kept as %s: %s\n", name.c_str(), old.c_str(), strerror(errno));
+        return false;
+    }
+    fprintf(stderr, "funeos: %s kept as %s\n", name.c_str(), old.c_str());
+    return true;
+}
+
 PlayLog::PlayLog()
     : disk_(std::make_shared<Disk>()), durable_(std::make_shared<std::atomic<uint32_t>>(0)),
       landed_(std::make_shared<std::atomic<uint32_t>>(0)), dirty_(std::make_shared<std::atomic<bool>>(false)),
@@ -244,34 +262,59 @@ void PlayLog::load()
             fprintf(stderr, "funeos: %s not started, no random bytes, plays are not logged\n", name_.c_str());
             return;
         }
-        if (have)
-            fprintf(stderr, "funeos: %s header bad, a new log starts\n", name_.c_str());
+        if (have || (!path_.empty() && access(path_.c_str(), F_OK) == 0)) {
+            fprintf(stderr, "funeos: %s %s, a new log starts\n", name_.c_str(), have ? "header bad" : "not read");
+            disk_->old = true;
+        }
         bytes_ = header().size();
         return;
     }
-    uint32_t low = first;
-    while (in.size() - at >= 8) {
-        uint32_t len;
-        memcpy(&len, in.data() + at, 4);
-        if (len > kRecordMax || in.size() - at - 8 < len)
-            break;
+    uint32_t low = first, bad = 0;
+    size_t lost = 0, least = play_record(PlayEntry()).size() - 8;
+    bool torn = true;
+    auto fits = [&](size_t p, uint32_t& len) {
+        memcpy(&len, in.data() + p, 4);
+        return len <= kRecordMax && in.size() - p - 8 >= len;
+    };
+    auto record = [&](size_t p, uint32_t& len, PlayEntry& e) {
         uint32_t crc;
-        memcpy(&crc, in.data() + at + 4 + len, 4);
+        if (!fits(p, len) || len < least || !play_parse(in.data() + p + 4, len, e) || e.seq < low)
+            return false;
+        memcpy(&crc, in.data() + p + 4 + len, 4);
+        return crc == crc32(in.data() + p + 4, len);
+    };
+    while (in.size() - at >= 8) {
+        uint32_t len = 0;
         PlayEntry e;
-        if (crc != crc32(in.data() + at + 4, len) || !play_parse(in.data() + at + 4, len, e) || e.seq < low)
+        size_t p = at;
+        while (in.size() - p >= 8 && !record(p, len, e))
+            p++;
+        if (in.size() - p < 8) {
+            if (fits(at, len))
+                bad++;
+            else
+                torn = len <= kTornMax;
             break;
+        }
+        if (p != at)
+            bad++;
+        lost += p - at;
         low = e.seq + 1;
         entries_.push_back(std::move(e));
-        at += 8 + len;
+        at = p + 8 + len;
     }
     edits_++;
     load_side();
     load_phone();
-    next_ = step_from_ = std::max(next, low) + (uint32_t)((in.size() - at) / play_record(PlayEntry()).size());
+    lost += in.size() - at;
+    next_ = step_from_ = std::max(next, low) + (uint32_t)(lost / (least + 8));
     durable_->store(next_ - 1);
-    if (at != in.size()) {
-        fprintf(stderr, "funeos: %s cut at byte %zu of %zu, %zu entries kept\n", name_.c_str(), at, in.size(),
-                entries_.size());
+    if (lost) {
+        std::string why = "read to byte " + std::to_string(at) + " of " + std::to_string(in.size()) + ", " +
+                          std::to_string(bad) + " damaged parts and " + std::to_string(entries_.size()) +
+                          " good entries";
+        fprintf(stderr, "funeos: %s %s\n", name_.c_str(), why.c_str());
+        disk_->old = bad || !torn;
         disk_->size = -1;
         dirty_->store(true);
         want_rewrite();
@@ -279,7 +322,7 @@ void PlayLog::load()
         disk_->size = (int64_t)in.size();
         dirty_->store(false);
     }
-    bytes_ = at;
+    bytes_ = in.size() - lost;
     cap();
 }
 
@@ -526,6 +569,11 @@ void PlayLog::tick(int64_t now)
                 name = name_, io = io_, disk = disk_, durable = durable_, landed = landed_, dirty = dirty_, ok = ok_,
                 side_bad = side_bad_, phone_bad = phone_bad_]() {
         bool done;
+        if (disk->old && !keep_old(path, name)) {
+            ok->store(false);
+            return;
+        }
+        disk->old = false;
         if (io.rewrite) {
             side_done(write_side(io, path + kPlayLogSide, svc), name, *side_bad);
             side_done(write_side(io, path + kPlayLogPhone, phone), name, *phone_bad, "phone");

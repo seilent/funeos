@@ -218,8 +218,12 @@ bool asked_now(const Journal& j, const std::string& what)
 int tries_of(const Journal& j, const std::string& part, const std::string& step)
 {
     int n = 0;
-    std::string tail = " " + step;
+    std::string tail = " " + step, ran;
     since_flow(j, [&](const std::string& k, const std::string& v) {
+        if (k == "run" && head_word(v) != ran) {
+            ran = head_word(v);
+            n = 0;
+        }
         n += k == "try" && head_word(v) == part && v.size() > tail.size() &&
              v.compare(v.size() - tail.size(), tail.size(), tail) == 0;
     });
@@ -1034,7 +1038,7 @@ bool Flow::dx_restore_asks(Step& w)
 {
     if (dx_.dir.empty()) {
         bool chosen = !io_.folder.empty();
-        std::string fw = j_.kept("fw").empty() ? dx_.fw : j_.kept("fw"), k = chosen ? unit_line(io_.folder, "key") : "";
+        std::string fw = dx_.fw.empty() ? j_.kept("fw") : dx_.fw, k = chosen ? unit_line(io_.folder, "key") : "";
         std::string sub = chosen ? unit_line(io_.folder, "set") : "", row;
         std::vector<std::string> dirs = {dx_set_dir("stock")};
         if (unit_key_ok(k) && sub_form(sub))
@@ -1070,6 +1074,8 @@ bool Flow::dx_restore_asks(Step& w)
             }
             j_.add("asked", "other_set");
         }
+        if (dx_.other)
+            dx_label("fw", row);
     }
     if (!asked_now(j_, "restore")) {
         bool image = !dx_.other && file_exists(path_join(dx_.dir, "userdata.img"));
@@ -2111,8 +2117,7 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
             back.clear();
         }
         if (r == DxPut::Tries && back.empty())
-            return told(Outcome::Stopped, "tries", fill(kDX160TriesOut, {upper_first(io_.ui.restore_ibasso(false))}),
-                        state_name());
+            return told(Outcome::Stopped, "tries", fill(kDX160TriesOut, {io_.ui.restore_ibasso(false)}), state_name());
         if (back.empty())
             return told(Outcome::Failed, "write",
                         st.held ? fill(kDX160WriteStopped, {why, io_.ui.restore_ibasso(false)})

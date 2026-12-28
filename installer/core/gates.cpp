@@ -657,9 +657,9 @@ const char* const kDX160ReadCut =
     "firmware.";
 const char* const kDX160ReadTwice =
     "Part of the player's storage read differently twice. Run the installer again.";
-const char* const kDX160TriesOut = "Writing part of the player's storage failed twice, so it is not written again. "
-                                   "{0}.";
-const char* const kDX160RestoreTries = "Writing part of the player's storage failed twice in this restore. {0}.";
+const char* const kDX160TriesOut = "Writing part of the player's storage failed twice. Run the installer again to "
+                                   "finish, or {0}.";
+const char* const kDX160RestoreTries = "Writing part of the player's storage failed twice. {0}.";
 const char* const kDX160SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it "
                                     "was, then run the installer again to finish or to restore iBasso's firmware.";
 const char* const kDX160StockGone =

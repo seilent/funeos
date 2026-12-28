@@ -5483,6 +5483,11 @@ bool Style::holds(Screen s) const
     return std::any_of(stack_.begin(), stack_.end(), [s](const Entry& e) { return e.screen == s; });
 }
 
+bool Style::holds(Screen s, uint64_t key) const
+{
+    return std::any_of(stack_.begin(), stack_.end(), [&](const Entry& e) { return e.screen == s && e.key == key; });
+}
+
 std::vector<PageId> Style::drop_from(size_t at)
 {
     std::vector<PageId> out;

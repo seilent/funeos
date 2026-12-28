@@ -36374,6 +36374,8 @@ const char* App::pass_gate(int64_t now, bool& wait) const
         return "mtp";
     if (hub_.scanning())
         return "scan";
+    if (tags_on_ || tagging_)
+        return "tags";
     if (!hub_.library())
         return "library";
     wait = now - std::max(off_at_, last_input_) < kPassAfterMs;
@@ -67620,6 +67622,7 @@ void App::apply_library(int64_t now)
             for (const auto& m : moves)
                 if (e.key == m.first)
                     e.key = m.second;
+    tag_moved(moves);
     if (in_stack(PageId::Album)) {
         album_.move_key(moves);
         album_.set_library(pending_, now);

@@ -3,10 +3,12 @@
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
 #include <initializer_list>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -182,24 +184,27 @@ std::string redo_name(const std::string& rel, uint32_t id)
     return b;
 }
 
-std::vector<std::string> redo_list(int dir)
+bool redo_list(int dir, std::vector<std::string>& out)
 {
-    std::vector<std::string> out;
     int fd = ::openat(dir, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
     if (!d) {
         if (fd >= 0)
             ::close(fd);
-        return out;
+        return false;
     }
     size_t end = strlen(kTagRedo);
+    errno = 0;
     while (const dirent* e = readdir(d)) {
         std::string n = e->d_name;
         if (n.size() > end && n.compare(n.size() - end, end, kTagRedo) == 0)
             out.push_back(n);
+        errno = 0;
     }
+    int err = errno;
     closedir(d);
-    return out;
+    errno = err;
+    return !err;
 }
 
 bool on_fat(int fd)
@@ -256,8 +261,11 @@ bool probes_of(int fd, Redo& r)
 {
     std::vector<uint64_t> at;
     for (size_t i = 0; i < r.ranges.size() && i < 8; i++)
-        for (uint64_t k = 0; k < 8 && k * kSector < r.ranges[i].len; k++)
-            at.push_back(r.ranges[i].at + k * kSector);
+        for (uint64_t k = 0; k < 8; k++) {
+            if (k * kSector < r.ranges[i].len)
+                at.push_back(r.ranges[i].at + k * kSector);
+            at.push_back((r.ranges[i].at + r.ranges[i].len) / kSector * kSector + k * kSector);
+        }
     for (uint64_t i = 0; i < 32 && r.bytes; i++) {
         uint64_t k = r.bytes / 32 * i;
         for (const TagRange& x : r.ranges) {
@@ -287,7 +295,7 @@ bool probes_of(int fd, Redo& r)
 
 enum class Whole : uint8_t { Yes, No, Part, Later, Unread };
 
-Whole redo_open(int fd, Redo& r, std::vector<uint8_t>& buf)
+Whole redo_open(int fd, Redo& r, std::vector<uint8_t>& buf, const std::function<bool()>& stopped)
 {
     struct stat st;
     uint8_t h[kFixed];
@@ -346,6 +354,8 @@ Whole redo_open(int fd, Redo& r, std::vector<uint8_t>& buf)
     }
     r.misses = size - r.head - r.bytes;
     for (Piece& x : r.pieces) {
+        if (stopped())
+            return Whole::Unread;
         x.crc = (uint32_t)take(sums, 4);
         if (!pull(fd, x.redo, buf.data(), x.len))
             return Whole::Unread;
@@ -363,7 +373,12 @@ bool redo_bytes(int fd, const Redo& r, uint64_t at, uint8_t* dst, size_t n)
     return false;
 }
 
-enum class Song : uint8_t { Old, Same, Other, Unread };
+enum class Song : uint8_t { Old, Same, Odd, Other, Unread };
+
+bool in_ranges(const Redo& r, uint64_t at)
+{
+    return std::any_of(r.ranges.begin(), r.ranges.end(), [at](const TagRange& x) { return at >= x.at && at - x.at < x.len; });
+}
 
 Song song_is(int song, int redo, const Redo& r)
 {
@@ -373,18 +388,31 @@ Song song_is(int song, int redo, const Redo& r)
     uint64_t size = (uint64_t)st.st_size;
     if (!S_ISREG(st.st_mode) || size < std::min(r.was, r.now) || size > std::max(r.was, r.now))
         return Song::Other;
-    bool old = size == r.was;
+    size_t olds = 0, news = 0, odd = 0;
     for (const Probe& p : r.probes) {
         uint8_t a[kSector], b[kSector];
         if (!pull(song, p.at, a, p.len))
             return Song::Unread;
-        if (crc32(a, p.len) == p.crc)
+        bool was = crc32(a, p.len) == p.crc;
+        if (!in_ranges(r, p.at)) {
+            if (!was)
+                return Song::Other;
             continue;
-        old = false;
-        if (!redo_bytes(redo, r, p.at, b, p.len) || memcmp(a, b, p.len) != 0)
-            return Song::Other;
+        }
+        errno = 0;
+        bool got = redo_bytes(redo, r, p.at, b, p.len), now = got && memcmp(a, b, p.len) == 0;
+        if (!got && errno && errno != ENODATA)
+            return Song::Unread;
+        olds += was && !now;
+        news += now && !was;
+        odd += !was && !now;
     }
-    return old ? Song::Old : Song::Same;
+    if (odd * 2 > r.probes.size())
+        return Song::Other;
+    bool ours = (olds && news) || size != r.was || std::abs((int64_t)st.st_mtime - r.mtime) <= 2;
+    if (odd && !ours)
+        return Song::Odd;
+    return size == r.was && !odd && !news ? Song::Old : Song::Same;
 }
 
 }
@@ -450,6 +478,11 @@ struct TagSave::Run {
     bool longer(uint64_t n)
     {
         return ftruncate(song.fd, (off_t)n) == 0 && fsync(redo.fd) == 0 && fsync(redo.fd) == 0 && fsync(song.fd) == 0;
+    }
+    bool stamp(int64_t s)
+    {
+        struct timespec t[2] = {{0, UTIME_OMIT}, {(time_t)s, 0}};
+        return futimens(song.fd, t) == 0 && fsync(song.fd) == 0;
     }
     bool shorter(uint64_t n) { return ftruncate(song.fd, (off_t)n) == 0 && fsync(song.fd) == 0 && fsync(redo.fd) == 0; }
     void forget(int fd, const TagRange& x)
@@ -522,7 +555,7 @@ TagSaved TagSave::Run::step()
         if ((uint64_t)st.st_size < r.now && (ftruncate(song.fd, st.st_size) != 0 || !longer(r.now))) {
             bool full = errno == ENOSPC || errno == EFBIG;
             say("song not made longer");
-            if ((uint64_t)st.st_size == r.was && shorter(r.was))
+            if ((uint64_t)st.st_size == r.was && shorter(r.was) && stamp(r.mtime))
                 drop();
             return full ? TagSaved::Full : TagSaved::Failed;
         }
@@ -556,9 +589,7 @@ TagSaved TagSave::Run::step()
     }
     case At::End: {
         struct stat st;
-        struct timespec t[2] = {{0, UTIME_OMIT}, {(time_t)(r.mtime + 2), 0}};
-        if (fstat(song.fd, &st) != 0 || (uint64_t)st.st_size < r.now || !shorter(r.now) || futimens(song.fd, t) != 0 ||
-            fsync(song.fd) != 0)
+        if (fstat(song.fd, &st) != 0 || (uint64_t)st.st_size < r.now || !shorter(r.now) || !stamp(r.mtime + 2))
             return fail("song not closed");
         if (!drop())
             say("redo file not removed");
@@ -621,7 +652,12 @@ RawTags tags_shared(const std::vector<TagForm>& songs, uint16_t& mixed)
             t.track.clear();
             t.disc.clear();
         }
-        mixed |= first ? 0 : tag_changes(out, t);
+        uint16_t ch = first ? 0 : tag_changes(out, t);
+        if ((ch & kEditDate) && out.date.substr(0, 4) == t.date.substr(0, 4)) {
+            out.date.resize(4);
+            ch &= (uint16_t)~kEditDate;
+        }
+        mixed |= ch;
         if (std::exchange(first, false))
             out = std::move(t);
     }
@@ -728,7 +764,12 @@ TagSaved TagSave::start(const std::string& root, const TagAsk& ask)
         return quit(TagSaved::Failed);
     }
     std::string mark = n.name.substr(0, 16);
-    for (const std::string& other : redo_list(n.dir.fd))
+    std::vector<std::string> others;
+    if (!redo_list(n.dir.fd, others)) {
+        n.say("tags folder");
+        return quit(TagSaved::Failed);
+    }
+    for (const std::string& other : others)
         if (other.compare(0, mark.size(), mark) == 0)
             return quit(TagSaved::Unfinished);
     if (on_fat(n.song.fd) && std::max(n.r.now, n.r.head + n.r.bytes + kMissCap) > 0xFFFFFFFFu)
@@ -742,6 +783,10 @@ TagSaved TagSave::start(const std::string& root, const TagAsk& ask)
         return quit(TagSaved::Failed);
     }
     n.mine = true;
+    if (flock(n.redo.fd, LOCK_EX | LOCK_NB) != 0) {
+        n.say("redo file held");
+        return quit(TagSaved::Failed);
+    }
     return TagSaved::More;
 }
 
@@ -776,7 +821,10 @@ int tag_finish(const std::string& root, const std::function<bool()>& stop, std::
     Fd dir(open_tags(root, false));
     int done = 0;
     auto stopped = [&stop] { return stop && stop(); };
-    for (const std::string& name : dir ? redo_list(dir.fd) : std::vector<std::string>()) {
+    std::vector<std::string> names;
+    if (dir && !redo_list(dir.fd, names))
+        fprintf(stderr, "funeos: tags folder not read: %s\n", strerror(errno));
+    for (const std::string& name : names) {
         if (stopped())
             break;
         TagSave::Run n;
@@ -784,8 +832,14 @@ int tag_finish(const std::string& root, const std::function<bool()>& stop, std::
         n.r.rel = name;
         n.dir.reset(::openat(dir.fd, ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC));
         n.redo.reset(::openat(dir.fd, name.c_str(), O_RDWR | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC));
+        struct stat own;
+        if (!n.redo ? errno == ENOENT
+                    : flock(n.redo.fd, LOCK_EX | LOCK_NB) != 0 || (fstat(n.redo.fd, &own) == 0 && !own.st_nlink))
+            continue;
         errno = n.redo ? 0 : errno;
-        Whole whole = n.redo ? redo_open(n.redo.fd, n.r, n.buf) : Whole::Unread;
+        Whole whole = n.redo ? redo_open(n.redo.fd, n.r, n.buf, stopped) : Whole::Unread;
+        if (stopped())
+            break;
         if ((whole == Whole::Yes || whole == Whole::Part) && name != redo_name(n.r.rel, n.r.id))
             whole = Whole::No;
         auto kept = [&n](const char* why) { fprintf(stderr, "funeos: tags %s: %s, redo file kept\n", n.r.rel.c_str(), why); };
@@ -833,6 +887,15 @@ int tag_finish(const std::string& root, const std::function<bool()>& stop, std::
             away("another song now");
             continue;
         }
+        if (song == Song::Odd && n.r.misses >= kMissCap) {
+            away("another song now");
+            continue;
+        }
+        if (song == Song::Odd) {
+            kept("song changed in places");
+            mark();
+            continue;
+        }
         if (whole == Whole::Part) {
             if (song == Song::Old || n.r.misses >= kMissCap) {
                 away(song == Song::Old ? "an edit that had not begun" : "redo file damaged");
@@ -851,6 +914,11 @@ int tag_finish(const std::string& root, const std::function<bool()>& stop, std::
             if (songs)
                 songs->push_back(n.r.rel);
             done++;
+        } else if (s == TagSaved::Failed && n.redo && !errno) {
+            if (n.r.misses >= kMissCap)
+                away("song not written as asked");
+            else
+                mark();
         }
     }
     return done;

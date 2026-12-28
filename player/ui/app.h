@@ -1045,6 +1045,7 @@ public:
     void tag_stop() { tags_.stop(); }
     void tag_held() { tags_.again(true); }
     bool tags_on() const { return tags_on_; }
+    void set_tagging(bool on) { tagging_ = on; }
     bool tag_low() const;
     TagView tag_view() const { return tags_.view(); }
     std::vector<uint32_t> web_queue() const;
@@ -3205,9 +3206,10 @@ private:
     int tag_bar() const;
     void tag_shut();
     void tag_drop();
+    void tag_moved(const AlbumMoves& moves);
     bool tag_waits() const;
     bool tag_lost() const;
-    std::array<int, 3> tag_place() const;
+    std::array<int64_t, 4> tag_place() const;
     bool tag_reads() const;
     bool tag_jump(int slot, int64_t now);
     bool dialog_leads() const;
@@ -9133,7 +9135,7 @@ private:
     TagFindCalls tag_find_calls_;
     uint32_t tag_find_seq_ = 0;
     LogBy tags_by_ = LogBy::Unit;
-    bool tags_area_ = false, tags_on_ = false;
+    bool tags_area_ = false, tags_on_ = false, tagging_ = false;
     std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;
     bool debug_unsaved_ = false;

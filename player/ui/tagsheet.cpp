@@ -107,7 +107,7 @@ struct App::TagEdit {
     TagView view;
     TagFindView found;
     int64_t ms = 0;
-    std::array<int, 3> place{};
+    std::array<int64_t, 4> place{};
     uint32_t left() const
     {
         return (uint32_t)std::count_if(forms.begin(), forms.end(), [](const TagForm& f) { return !f.read || !f.can; });
@@ -243,6 +243,7 @@ std::vector<App::RowItem> App::tag_hits() const
         std::string value = !e.album ? apart(h.ms, e.ms) : h.songs ? count_label(h.songs, "song", "songs") : "";
         out.push_back({SettingsPage::Key::None, EqField::Type, e.album ? h.album : h.title, value,
                        kHit + std::to_string(i), false, true, sub});
+        out.back().word = true;
     }
     return out;
 }
@@ -449,12 +450,25 @@ void App::tag_drop()
         tag_edit_.p.reset();
 }
 
-std::array<int, 3> App::tag_place() const
+void App::tag_moved(const AlbumMoves& moves)
+{
+    TagEdit* e = tag_edit_.p.get();
+    if (!e || e->place[0] || (PageId)e->place[2] != PageId::Album)
+        return;
+    for (const AlbumMove& m : moves)
+        if ((uint64_t)e->place[3] == m.first)
+            e->place[3] = (int64_t)m.second;
+}
+
+std::array<int64_t, 4> App::tag_place() const
 {
     if constexpr (board::kStyleUi)
         if (style_on())
-            return {1, (int)style_.page(), style_.tops(style_.page_top()) ? (int)style_.page_top() : -1};
-    return {0, (int)phase_, (phase_ == Phase::Page || phase_ == Phase::Np) && !stack_.empty() ? (int)top() : -1};
+            return {1, (int)style_.page(), style_.tops(style_.page_top()) ? (int)style_.page_top() : -1,
+                    (int64_t)style_.page_key()};
+    if ((phase_ != Phase::Page && phase_ != Phase::Np) || stack_.empty())
+        return {0, (int)phase_, -1, 0};
+    return {0, (int)phase_, (int)top(), (int64_t)stack_.back().key};
 }
 
 bool App::tag_lost() const
@@ -463,17 +477,20 @@ bool App::tag_lost() const
     if (!e || !e->back || off_ || storage_ || over_ != Over::None || !page_settled())
         return false;
     PageId id = (PageId)e->place[2];
+    uint64_t key = (uint64_t)e->place[3];
     if constexpr (board::kStyleUi)
         if (style_on())
-            return e->place[0] == 1 && !(e->place[2] < 0 ? style_.holds((style::Screen)e->place[1]) : style_.holds(id));
-    return e->place[0] == 0 && e->place[2] >= 0 && !in_stack(id);
+            return e->place[0] == 1 &&
+                   !(e->place[2] < 0 ? style_.holds((style::Screen)e->place[1], key) : style_.holds(id));
+    return e->place[0] == 0 && e->place[2] >= 0 &&
+           std::none_of(stack_.begin(), stack_.end(), [&](const StackEntry& s) { return s.id == id && s.key == key; });
 }
 
 bool App::tag_waits() const
 {
     if (!tag_edit_.p || !tag_edit_.p->back)
         return false;
-    std::array<int, 3> at = tag_place();
+    std::array<int64_t, 4> at = tag_place();
     return (at == tag_edit_.p->place || at[0] != tag_edit_.p->place[0]) && !off_ && !storage_ && !lock_shown_ && !pair_wait_ && !web_ask_wait_;
 }
 

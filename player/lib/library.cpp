@@ -1387,7 +1387,13 @@ void Library::tell_tags(uint32_t gen, const std::shared_ptr<const Snapshot>& s, 
         tag_moved(card ? card : kTagsArea, s, std::move(tags));
 }
 
-bool Library::tags_ready() const { return !held_ && (tags_area_ || (tags_want_ && !mount_want_ && scan_ok_)); }
+bool Library::tags_ready() const { return tags_area_ || (!held_ && tags_want_ && !mount_want_ && scan_ok_); }
+
+bool Library::tagging() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return tagging_ || tags_ready();
+}
 
 void Library::card_writable(bool on)
 {
@@ -1412,15 +1418,17 @@ void Library::tags_job(bool area, uint32_t gen)
     const std::string root = area ? area_o_.root : o_.root;
     auto stop = [this, area, gen] {
         std::lock_guard<std::mutex> l(mu_);
-        return quit_ || held_ || (!area && gen != card_gen_);
+        return quit_ || (!area && (held_ || gen != card_gen_));
     };
     std::vector<std::string> songs;
     tag_finish(root, stop, &songs);
     {
         std::lock_guard<std::mutex> l(mu_);
-        touching_ = false;
-        if (held_) {
-            (area ? tags_area_ : tags_want_) = true;
+        tagging_ = false;
+        if (!area)
+            touching_ = false;
+        if (!area && held_) {
+            tags_want_ = true;
             ack_ = gen_.load();
         }
     }
@@ -1644,7 +1652,8 @@ void Library::run()
                 job = Job::Tags;
                 tags_area = tags_area_;
                 (tags_area ? tags_area_ : tags_want_) = false;
-                touching_ = true;
+                tagging_ = true;
+                touching_ = !tags_area;
             } else if (book) {
                 job = Job::Shelf;
                 shelf_area = !(shelf_[0].due && scan_ok_);

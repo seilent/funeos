@@ -1523,6 +1523,7 @@ public:
     void enter_pivot(int p);
     bool holds(PageId id) const { return depth_of(id) < depth(); }
     bool holds(Screen s) const;
+    bool holds(Screen s, uint64_t key) const;
     uint32_t epub_held() const;
     Rect page_box() const;
     Rect page_text() const;
@@ -1532,6 +1533,7 @@ public:
     bool head_at(const Event& e) const;
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
+    uint64_t page_key() const { return stack_.back().key; }
     bool row_menu() const { return fold_.on; }
     bool page_rest() const { return fed_entry(stack_.back()) && top_rest() && !viewing(); }
     void set_bands(bool on) { bands_ = on; }
@@ -4290,6 +4292,7 @@ struct NoStyle {
     void enter_pivot(int p);
     bool holds(PageId id) const;
     bool holds(Screen s) const;
+    bool holds(Screen s, uint64_t key) const;
     uint32_t epub_held() const;
     Rect page_box() const;
     Rect page_text() const;
@@ -4299,6 +4302,7 @@ struct NoStyle {
     bool head_at(const Event& e) const;
     bool tops(PageId id) const;
     PageId page_top() const;
+    uint64_t page_key() const;
     bool row_menu() const;
     bool page_rest() const;
     void set_bands(bool on);

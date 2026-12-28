@@ -1150,7 +1150,7 @@ Out meta_new(const Out& ilst)
     return m;
 }
 
-TagResult mp4(In& in, const Edit& e, Out& o)
+TagResult mp4(In& in, const Edit& e, Out& o, bool& moves)
 {
     std::vector<Atom> top;
     if (!atoms(in, 0, in.size, top))
@@ -1249,6 +1249,10 @@ TagResult mp4(In& in, const Edit& e, Out& o)
         return TagResult::NoPlace;
     if (last) {
         o.copy(0, moov->at);
+        uint64_t from = meta ? path[1].a.at : bare.at ? bare.at : moov->end;
+        moves = moov->body != moov->at + 8 || std::any_of(path[0].kids.begin(), path[0].kids.end(), [from](const Atom& a) {
+            return a.type == "trak" && a.at > from;
+        });
     } else {
         o.copy(0, moov->at + 4);
         Bytes f;
@@ -1818,7 +1822,7 @@ TagResult tag_write(int fd, uint64_t size, Format f, const RawTags& want, uint16
         r = mp3(in, e, o, w.moves);
         break;
     case Format::Mp4:
-        r = mp4(in, e, o);
+        r = mp4(in, e, o, w.moves);
         break;
     case Format::Wav:
         if (in.get(0, h, 12) && !memcmp(h, "RIFF", 4))

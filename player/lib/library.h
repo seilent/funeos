@@ -201,6 +201,7 @@ public:
     std::shared_ptr<const Snapshot> take_area();
     bool take_area_news(AreaNews& out);
     bool scanning() const { return scanning_.load() || hashing_.load() || area_scanning_.load(); }
+    bool tagging() const;
     bool join_over() const { return join_over_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
@@ -299,7 +300,7 @@ private:
     LogHint touched_by_;
     bool sourceless_ = false;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
-    bool tags_want_ = false, tags_area_ = false;
+    bool tags_want_ = false, tags_area_ = false, tagging_ = false;
     CardReq req_;
     std::string names_;
     std::vector<CardId> formatted_;

@@ -25512,6 +25512,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                      raw_faults ? library.scan_card() : std::string());
         app.set_scan_fault(library.scan_fault());
         app.set_join_over(library.join_over());
+        app.set_tagging(library.tagging());
         if constexpr (board::kPlayerPkg)
             app.set_unit_low(library.store().unit_low(), nms);
         if (sys) {

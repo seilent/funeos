@@ -29,6 +29,28 @@ uint32_t cp_before(std::string_view s, size_t b)
     return utf8_next(p, e);
 }
 
+bool thai_held(std::string_view s, size_t p, uint32_t c)
+{
+    if (!in_range(c, kThaiRange) && !in_range(c, kLaoRange))
+        return false;
+    uint32_t b = cp_before(s, p);
+    if (thai_lead(b) || (thai_tail(c) && b > ' ' && b != 0x3000 && c != b))
+        return true;
+    if (thai_of(c) != 0x0E27)
+        return false;
+    if (thai_of(b) >= 0x0E48 && thai_of(b) <= 0x0E4B)
+        b = cp_before(s, p - 3);
+    return thai_of(b) == 0x0E31 || b == 0x0EBB;
+}
+
+bool thai_tied(std::string_view s, size_t p, uint32_t c)
+{
+    uint32_t t = thai_of(c);
+    bool sonorant = t == 0x0E07 || t == 0x0E0D || t == 0x0E19 || t == 0x0E21 || t == 0x0E22 || t == 0x0E23 ||
+                    t == 0x0E25 || t == 0x0E27;
+    return thai_held(s, p, c) || (sonorant && thai_of(cp_before(s, p)) == 0x0E2B);
+}
+
 uint32_t bidi_first_strong(std::string_view s, Dir& d)
 {
     const char* p = s.data();

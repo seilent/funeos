@@ -75,6 +75,8 @@ constexpr bool deva_tied(uint32_t prev, uint32_t c)
 }
 
 uint32_t cp_before(std::string_view s, size_t b);
+bool thai_held(std::string_view s, size_t p, uint32_t c);
+bool thai_tied(std::string_view s, size_t p, uint32_t c);
 uint32_t bidi_first_strong(std::string_view s, Dir& d);
 uint32_t bidi_first_rtl(std::string_view s);
 bool bidi_ignorable(uint32_t cp);

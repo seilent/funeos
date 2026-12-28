@@ -2479,7 +2479,7 @@ bool App::pan_layers(bool front, int64_t now)
         return false;
     if (press_mask_)
         prep_drop();
-    if (board::kSaverGroundCut && saver_.visible(now) && !saver_.shown()) {
+    if (board::kSaverGroundCut && saver_.visible(now) && !saver_.shown() && (!mv_fade_on() || saver_.laid_frame())) {
         land_saver(-1);
         full_redraw("pan_layers");
     }
@@ -3102,7 +3102,7 @@ bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
 {
     if (pan_held_ || !kQpPans || !prebuild_on_ || phase_ != Phase::Home || over_ != Over::None ||
         pan_moving_ || pan_drag_ || front == qp_front_ || (front && !prefs().quickplay) ||
-        (board::kSaverGroundCut && saver_.visible(now)) || !qp_back())
+        (saver_.visible(now) && (board::kSaverGroundCut || (mv_fade_on() && !backend_.gpu_on()))) || !qp_back())
         return false;
     qp_lands_apply();
     pan_wait_view(front, now);
@@ -4773,11 +4773,20 @@ void App::draw_pan(int64_t now, Presenter& p)
 #ifdef FD_GL
     gpu_pan_masters(f);
 #endif
+    if (mv_moves())
+        mv_stand(now);
+    const bool mv = mv_moves() && mv_move_ops(f, p, now);
+    Frame& out = mv ? mv_sheet(f, now) : f;
     PanHooks prep(*this);
     ShowOpts o;
     o.late_warm = true;
-    fd::Shown sh = show(f, home_src_, p, now, prep, o);
+    o.plain = &out != &f ? &f : nullptr;
+    fd::Shown sh = show(out, home_src_, p, now, prep, o);
     bool held = sh == fd::Shown::Held;
+    if (mv) {
+        saver_.drew(now);
+        mv_held_at_ = held ? now : -1;
+    }
 #ifdef FD_GL
     if (sh == fd::Shown::Gpu)
         backend_.cmd_t(t);
@@ -9859,6 +9868,7 @@ void App::run_ask(int64_t now)
 void App::run_start(int64_t now)
 {
     if constexpr (board::kStyleUi) {
+        mv_under_was_ = mv_twin_ = mv_twin_page_ = mv_list_ = false;
         srun_ = StyleRun{};
         srun_.scheme = style_want_.scheme;
         srun_.black = style_want_.black;
@@ -9878,7 +9888,6 @@ void App::run_start(int64_t now)
 bool App::run_ready(int64_t now)
 {
     if constexpr (board::kStyleUi) {
-        mv_under_was_ = mv_twin_ = mv_twin_page_ = false;
         bool to = style_want_.style != style::UiStyle::Base;
         if (to == style_on())
             return true;
@@ -11892,7 +11901,10 @@ void App::mv_under_tick(int64_t now)
         mv_stood_ = 0;
         over_cap_said_ = false;
     }
-    const bool shows = mv_twin_ && !under && !move_.live();
+    mv_list_ = !under && mv_list_due(now);
+    if (mv_list_ || mv_moves())
+        page_named_ = 0;
+    const bool shows = mv_twin_ && !under && !move_.live() && !(home_pans() && over_ == Over::None) && !mv_list_;
     if (shows)
         mv_twin_form();
     else
@@ -19731,7 +19743,8 @@ bool App::qp_back()
             lay_key_ = loan_cover_ = 0;
             loan_shown_ = false;
         }
-        if (lent_mask_ && phase_ == Phase::Home && !move_.live() && !saver_.visible(now_) && !np_mask_due(now_))
+        if (lent_mask_ && phase_ == Phase::Home && !move_.live() && (!saver_.visible(now_) || mv_fade_on()) &&
+            !np_mask_due(now_))
             mask_home();
         return !lent_mask_;
     }
@@ -20553,13 +20566,42 @@ bool App::mv_move_ops(Frame& f, Presenter& p, int64_t now)
         return false;
     if (Frame::kOps - f.n < kLeast) {
         if (!std::exchange(over_cap_said_, true))
-            fprintf(stderr, "funeos: move %u of %d ops leaves static mv no room\n", mv_.seq, f.n);
+            fprintf(stderr, "funeos: %s frame of %d ops, move %u, leaves static mv no room\n", f.label, f.n, mv_.seq);
         return false;
     }
     mv_.head_keep = 0;
     saver_.step(now);
     mv_frame_ops(f, p.show_at(now), a, 0, MvPage::Under);
     over_cap_say(f);
+    return true;
+}
+
+bool App::mv_list_due(int64_t now)
+{
+    if (!mv_twin_ || over_cap_said_ || !page_gate() || edge_drag() || list_pic_.on || stage_runs())
+        return false;
+    if (mv_list_)
+        return list_draws(now) || (backend_.gpu_on() && rest_draws(now));
+    const bool set = top() == PageId::Settings;
+    const ListView* v = set ? nullptr : rest_list(top());
+    return (set ? settings_.scroll().moving() || settings_.dragging() : v && v->moving()) && list_draws(now);
+}
+
+bool App::mv_list_ops(Frame& f, Presenter& p, int64_t now)
+{
+    f.flags &= ~kFrameRest;
+    return mv_move_ops(f, p, now) || alpha256(saver_.progress(now)) <= 0;
+}
+
+bool App::mv_list_frame(int64_t now, Presenter& p, Rect& d)
+{
+    mv_stand(now);
+    page_full_ = true;
+    shown_gpu_ = false;
+    if (!rest_frame(now, p, d) && !list_frame(now, p, d))
+        return false;
+    mv_held_at_ = shown_gpu_ || !d.empty() ? -1 : now;
+    saver_.drew(now);
     return true;
 }
 
@@ -49940,7 +49982,8 @@ void App::lend_planes(const void* to)
     menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
     const bool on[3] = {over && !saver_behind() && !saver_.visible(now_) && page_gen_ != kPageSaver &&
                             !page_snapped() && !snap_secret_,
-                        over || rest || (mv_twin_ && !move_.live()), menu_lent_ || (over && over_ == Over::Keyboard)};
+                        over || rest || (mv_twin_ && !move_.live() && !home_pans() && !mv_list_),
+                        menu_lent_ || (over && over_ == Over::Keyboard)};
     FramePlane pl[3];
     for (int i = 0; i < 3; i++) {
         if (gens[i] != lend_seen_[i]) {
@@ -50184,7 +50227,7 @@ void App::home_scratch(int64_t now)
         }
     }
     if (home_seq_ + 1 < frame_seq_)
-        sc.release();
+        sc.release(mv_moves());
     home_seq_ = frame_seq_;
 }
 
@@ -50751,6 +50794,8 @@ void App::PanHooks::after(Presenter&, int64_t& budget)
     if (a.pan_lag_)
         a.backend_.master_pieces(a.home_src_, kLayerQp, moved_by(a.pan_qp(), a.qp_view_top()), left);
     budget -= was - left;
+    if (kMvOver && a.mv_moves())
+        a.strips_put(budget);
 }
 
 bool App::peek_glides() const { return kQpPans && !qp_front_ && qp_.scroll().moving(); }
@@ -67039,7 +67084,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                  jump_.deco_rect(i), k);
         };
         ListGeom lg;
-        if (pa > 0 && jump_list_ && list_geom(top(), lg)) {
+        if (bare) {
+            if (pa < 256)
+                fill(kOverScrim, kScreen, under, 256 - pa);
+        } else if (pa > 0 && jump_list_ && list_geom(top(), lg)) {
             bool split = false;
             Rect holes[kListHoles];
             int n = jump_holes(lg, pv, now, holes, split);
@@ -67542,7 +67590,7 @@ void App::page_warm_set()
         if (over_scr_.buf.pix.empty())
             over_scr_ = LayerBuf(kPortraitW, kPanelRows);
     }
-    bool on = rest || (mv_twin_ && !move_.live()) ||
+    bool on = rest || (mv_twin_ && !move_.live() && !home_pans() && !mv_list_) ||
               (over_ != Over::None && !style_draws() && !(style_shut_owed_ && style_on()) && !move_.live() &&
                page_gen_ != kPageSaver && page_screen() != kPageSaver);
     const uint16_t ids[] = {kOvPage};
@@ -70323,7 +70371,7 @@ void App::frame_at(int64_t now, Presenter& p)
         return;
     if (draw_wake(now, p))
         return;
-    if (saver_.visible(now) && !mv_moves()) {
+    if (saver_.visible(now) && !mv_moves() && !mv_list_) {
         draw_saver(now, p);
         return;
     }
@@ -70384,6 +70432,11 @@ void App::frame_at(int64_t now, Presenter& p)
     if (storage_) {
         storage_frame(now, p, d);
         page = true;
+    } else if (mv_list_) {
+        if (!mv_list_frame(now, p, d)) {
+            draw_saver(now, p);
+            return;
+        }
     } else {
         if (move_.live()) {
             draw_move(at, p);
@@ -70429,6 +70482,10 @@ void App::frame_at(int64_t now, Presenter& p)
                 draw_pan(now, p);
                 if (!board::kMipPan || pan_moving_ || pan_drag_)
                     return;
+                if (saver_.visible(now)) {
+                    draw_saver(now, p);
+                    return;
+                }
             }
             {
                 prof::Scope pp(prof::Page);
@@ -73590,6 +73647,9 @@ namespace {
 
 constexpr uint16_t kOpRows = 60, kOpListSteer = 120, kOpListRect = 121, kOpListTail = 122,
                    kOpList = 123;
+static_assert(kOpList < op_ids(OpFamily::ListInk).first && kOpList < op_ids(OpFamily::Nav).first &&
+                  kOpList < op_ids(OpFamily::MoveMv).first,
+              "a list page's own op ids lie below the list ink's, the bar's and static mv's over it");
 constexpr int kRowsSeen = (tok::canvasH - tok::page_contentTop) / tok::settingsPitch + 2;
 static_assert(!Backend::rest_warm() || 2 * kRowsSeen + 3 <= kListStepOps,
               "a row change draws the rows of two views and splits three that fade");
@@ -75569,7 +75629,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     if (runs)
         press_warm(press_list_ids_, press_list_n_);
     if constexpr (Backend::moves_tiles())
-        if (stands)
+        if (stands && !mv_list_)
             return stand_frame(id, now, list ? &g : nullptr, p, d);
     if (stood && press_short_ && piv_stand_.look != rest_look_) {
         rest_wait_ = true;
@@ -75660,12 +75720,19 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             list_shown_ = list_ver_;
         return true;
     }
-    RingHooks hooks(*this, press && !press_short_ && album_on(id));
+    const bool mv = mv_list_ && mv_list_ops(f, p, now);
+    if (mv != mv_list_)
+        return true;
+    Frame& out = mv ? mv_sheet(f, now) : f;
+    RingHooks ring(*this, press && !press_short_ && album_on(id));
+    SaverHooks words(*this, mv, false);
+    FrameHooks& hooks = mv ? static_cast<FrameHooks&>(words) : ring;
     list_still_ = list;
     ShowOpts o;
     o.newest = o.timed = list && list_pic_.drawn;
     o.late_warm = o.late_floor = press;
-    fd::Shown s = show(f, rest_src_, p, now, hooks, o);
+    o.plain = &out != &f ? &f : nullptr;
+    fd::Shown s = show(out, rest_src_, p, now, hooks, o);
     list_still_ = false;
     if (o.newest && s == fd::Shown::Gpu)
         pic_shown();
@@ -76939,7 +77006,7 @@ bool App::lift_list(int64_t now)
 
 bool App::jump_list(int64_t now)
 {
-    if (!page_on() || over_ != Over::Jump || rest_stale())
+    if (!page_on() || over_ != Over::Jump || rest_stale() || mv_under())
         return false;
     PageId id = top();
     bool gpu = backend_.gpu_on(), col = id == PageId::AlbumCol;
@@ -78505,13 +78572,18 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         tick_nones_ += !backend_.due();
         return true;
     }
-    FrameHooks hooks;
+    const bool mv = mv_list_ && mv_list_ops(f, p, now);
+    if (mv != mv_list_)
+        return true;
+    Frame& out = mv ? mv_sheet(f, now) : f;
+    SaverHooks hooks(*this, mv, false);
     ShowOpts o;
     o.newest = list_pic_.drawn;
     o.timed = list_timed_.lead >= 0 || list_timed_.way || o.newest;
     o.lead = list_timed_.lead;
+    o.plain = &out != &f ? &f : nullptr;
     list_show_seq_ = frame_seq_;
-    fd::Shown s = show(f, rest_src_, p, now, hooks, o);
+    fd::Shown s = show(out, rest_src_, p, now, hooks, o);
     if (o.newest && s == fd::Shown::Gpu)
         pic_shown();
     glide_by_ = off - m.off;
@@ -81639,7 +81711,8 @@ bool App::nav_due(int64_t now) const
 
 bool App::nav_up(int64_t now) const
 {
-    if (!nav_on() || stack_.empty() || storage_ || off_ || saver_.visible(now) || lock_shown_ || over_ != Over::None)
+    if (!nav_on() || stack_.empty() || storage_ || off_ || (saver_.visible(now) && !mv_list_) || lock_shown_ ||
+        over_ != Over::None)
         return false;
     if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
         return false;

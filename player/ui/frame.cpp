@@ -4524,7 +4524,7 @@ size_t FrameScratch::kept_bytes() const
     return n;
 }
 
-void FrameScratch::release()
+void FrameScratch::release(bool keep_plate)
 {
     for (Level& l : lv) {
         drop_pages(l.px);
@@ -4553,7 +4553,8 @@ void FrameScratch::release()
     std::vector<Window>().swap(windows);
     spare_windows(0, 0);
     held.reset();
-    plate.reset();
+    if (!keep_plate)
+        plate.reset();
     for (KeptRows& k : rows)
         k = {};
     for (KeptTurn& k : turns)

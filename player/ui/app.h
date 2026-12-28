@@ -311,8 +311,10 @@ inline constexpr OpFamily kMoveMvOps[] = {OpFamily::Move,     OpFamily::MoveBand
                                           OpFamily::Nav,      OpFamily::NpLyr,      OpFamily::MoveWord,
                                           OpFamily::MoveMv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
+inline constexpr OpFamily kPanMvOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::MoveMv};
+inline constexpr OpFamily kListMvOps[] = {OpFamily::ListInk, OpFamily::Nav, OpFamily::MoveMv};
 inline constexpr OpFamily kOverMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Overlay, OpFamily::Adjust,
-                                          OpFamily::NpLyr};
+                                          OpFamily::NpLyr, OpFamily::Nav};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
@@ -330,7 +332,8 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
 }
 
 static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps) && op_ids_apart(kVolMvOps) &&
-                  op_ids_apart(kMoveMvOps) && op_ids_apart(kOverMvOps) && op_ids_apart(kStyleOps),
+                  op_ids_apart(kMoveMvOps) && op_ids_apart(kPanMvOps) && op_ids_apart(kListMvOps) &&
+                  op_ids_apart(kOverMvOps) && op_ids_apart(kStyleOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
@@ -2040,6 +2043,12 @@ public:
     void shot_saver_after(int64_t ms) { saver_after_ms_ = ms; }
     int64_t saver_after() const { return saver_after_ms_; }
     void shot_open_adjust(int64_t now) { open_adjust(Adj::Balance, now); }
+    void shot_open_clock(int64_t now) { open_clock_picker(false, now); }
+    void shot_open_music(int64_t now)
+    {
+        item_open(PageId::Hub, now);
+        leave_home(PageId::Hub, now);
+    }
     void shot_np_return_after(int64_t ms) { np_return_ms_ = ms; }
     void shot_page_thumb(int64_t now)
     {
@@ -2712,13 +2721,13 @@ public:
     bool mv_under() const
     {
         return (over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard || over_ == Over::Keyboard ||
-                over_ == Over::Adjust || over_ == Over::PullDown) &&
+                over_ == Over::Adjust || over_ == Over::PullDown || over_ == Over::Jump || over_ == Over::Picker) &&
                mv_fade_on() && !po_ && !storage_ && !boot_logo_shown();
     }
     bool mv_moves() const
     {
-        return mv_fade_on() && over_ == Over::None && move_.live() && !po_ && !storage_ && !lock_shown_ &&
-               !boot_logo_shown();
+        return mv_fade_on() && over_ == Over::None && (move_.live() || home_pans()) && !po_ && !storage_ &&
+               !lock_shown_ && !boot_logo_shown();
     }
     uint32_t np_src_slices() const { return np_src_slices_; }
     Surface np_source_layer() { return content_.surface(); }
@@ -4193,6 +4202,9 @@ private:
     void mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as = MvPage::Flat);
     bool mv_move_ops(Frame& f, Presenter& p, int64_t now);
     void mv_stand(int64_t now);
+    bool mv_list_due(int64_t now);
+    bool mv_list_ops(Frame& f, Presenter& p, int64_t now);
+    bool mv_list_frame(int64_t now, Presenter& p, Rect& d);
     void mv_twin_ops(Frame& f, int a);
     void mv_under_ops(Frame& f, Presenter& p, int64_t now);
     void mv_under_tick(int64_t now);
@@ -4322,13 +4334,20 @@ private:
     static_assert(!board::kMvMixRows || !board::kMvSmooth, "a mix in the cover's rows is drawn with no smoothing");
     struct SaverHooks : FrameHooks {
         App& a;
-        explicit SaverHooks(App& app) : a(app) {}
+        bool mv, np;
+        explicit SaverHooks(App& app, bool words = true, bool parts = true) : a(app), mv(words), np(parts) {}
         void after(Presenter&, int64_t& budget) override
         {
-            a.strips_put(budget);
-            a.sv_np_put(budget, -1);
+            if (mv)
+                a.strips_put(budget);
+            if (np)
+                a.sv_np_put(budget, -1);
         }
-        void posted(uint32_t seq) override { a.strips_posted(seq); }
+        void posted(uint32_t seq) override
+        {
+            if (mv)
+                a.strips_posted(seq);
+        }
     };
     static constexpr uint16_t kSvNp = 192, kSvRing = 193, kSvGround = 194, kSvFrame = 195, kSvSaver = 196,
                               kSvPage = 197, kSvBackdrop = 198, kSvPlate = kSaverText + kSaverTexts, kSvTile = 208,
@@ -4604,6 +4623,7 @@ private:
     void drop_vol_due(const Event& e);
     bool drops_volume(const Event& e) const;
     bool panning() const { return phase_ == Phase::Home && pan_moving_; }
+    bool home_pans() const { return pan_moving_ || pan_drag_; }
     bool pan_settling() const { return panning() && !pan_finishing_; }
     bool pan_pressed(const Event& e) const { return e.pressed() >= pan_from_ && e.pressed() < pan_until_; }
     bool continuation(const Event& e) const;
@@ -5756,6 +5776,11 @@ private:
         void after(Presenter& p, int64_t& budget) override;
         bool fills() const override { return a.pan_menu_owed(); }
         void fill(int64_t&) override { a.pan_menu_fill(); }
+        void posted(uint32_t seq) override
+        {
+            if (kMvOver && a.mv_moves())
+                a.strips_posted(seq);
+        }
     };
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
@@ -7260,6 +7285,7 @@ private:
     bool vol_mv_open_ = false;
     uint32_t vol_mv_drops_ = 0;
     bool mv_reshown_ = false, mv_twin_ = false, mv_twin_page_ = false, mv_under_was_ = false, over_cap_said_ = false;
+    bool mv_list_ = false;
     int64_t mv_held_at_ = -1, mv_stood_ = 0;
     uint32_t over_mv_drops_ = 0, over_mv_first_ = 0, over_mv_age_ = 0, mv_plate_ver_ = 0;
     uint32_t starts_seen_ = 0, start_key_ = kNone;

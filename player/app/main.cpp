@@ -4590,6 +4590,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     int64_t power = -1, sheet = -1, usb = -1, pin = -1, guard = -1, close = -1;
     int64_t gone = -1, play = -1, next = -1, pull = -1;
     int64_t bare = -1, timed = -1, late = -1, lost = -1;
+    int64_t leave = -1, pan = -1, flick = -1, jump = -1, clock = -1;
     bool accent_off = false, every = false;
     auto stamp = [&bad](const std::string& s, const char* name, int64_t& v) {
         size_t m = strlen(name);
@@ -4601,9 +4602,12 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         v = x;
         return true;
     };
-    std::string pic;
+    std::string pic, on;
     for (; n < f.size(); n++)
-        if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 && f[n].find('/') == std::string::npos)
+        if ((f[n] == "on=settings" || f[n] == "on=music") && on.empty())
+            on = f[n].substr(3);
+        else if (f[n].compare(0, 6, "cover=") == 0 && pic.empty() && f[n].size() > 6 &&
+                 f[n].find('/') == std::string::npos)
             pic = f[n].substr(6);
         else if (f[n] == "accentoff" && !accent_off)
             accent_off = true;
@@ -4615,10 +4619,12 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                  !stamp(f[n], "guard=", guard) && !stamp(f[n], "close=", close) && !stamp(f[n], "gone=", gone) &&
                  !stamp(f[n], "play=", play) && !stamp(f[n], "next=", next) && !stamp(f[n], "pull=", pull) &&
                  !stamp(f[n], "bare=", bare) && !stamp(f[n], "timed=", timed) && !stamp(f[n], "late=", late) &&
-                 !stamp(f[n], "lost=", lost))
+                 !stamp(f[n], "lost=", lost) && !stamp(f[n], "leave=", leave) && !stamp(f[n], "pan=", pan) &&
+                 !stamp(f[n], "flick=", flick) && !stamp(f[n], "jump=", jump) && !stamp(f[n], "clock=", clock))
             bad = true;
     int64_t over0 = INT64_MAX, over1 = -1;
-    for (int64_t v : {power, sheet, usb, pin, guard, close, gone, play, next, pull, bare, timed, lost})
+    for (int64_t v : {power, sheet, usb, pin, guard, close, gone, play, next, pull, bare, timed, lost, leave, pan,
+                      flick, jump, clock})
         if (v >= 0) {
             over0 = std::min(over0, v);
             over1 = std::max(over1, v);
@@ -4628,7 +4634,10 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     for (int64_t v : {touch, back})
         over1 = over && !alone(v) ? std::max(over1, v) : over1;
     bad = bad || (!pic.empty() && !look.empty()) ||
-          (over && (text || over0 == close || over0 == play || over0 == next || over0 == pull)) ||
+          (over && (text || over0 == close || over0 == play || over0 == next || over0 == pull || over0 == leave ||
+                    over0 == pan || over0 == flick || over0 == jump || over0 == clock)) ||
+          (std::max({pan, flick, jump, clock}) >= 0 && leave < 0) ||
+          (pan >= 0 && (flick >= 0 || !on.empty())) || (flick >= 0 && on.empty()) || (jump >= 0 && on != "music") ||
           (hand && (gone >= 0 || next >= 0)) || (late >= 0 && timed < 0);
     len += std::max<int64_t>(0, start);
     int64_t to = (int64_t)secs * 1000, end = to;
@@ -4651,12 +4660,15 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                 "funeos: FUNEOS_SHOT_SCREEN mvclip[:SECONDS[:latin][:text][:STYLE][:song:FORM[:flat|:peak]]"
                 "[:cover=FILE][:from=MS][:touch=MS|:key=MS|:back=MS|:power=MS|:sheet=MS|:usb=MS|:pin=MS|:guard=MS]"
                 "[:close=MS][:gone=MS][:play=MS|:next=MS|:pull=MS][:bare=MS][:timed=MS[:late=MS]][:lost=MS][:volMS]"
-                "[:accentoff][:every]], power, sheet, usb, "
+                "[:on=settings|:on=music][:leave=MS][:pan=MS|:flick=MS][:jump=MS|:clock=MS][:accentoff][:every]], "
+                "power, sheet, usb, "
                 "pin and guard what opens over STATIC MV, close its close, gone the lyrics gone, so STATIC MV fades "
                 "out, play, next, pull, touch, back and vol after one of them an input in that fade, bare the next "
                 "song with no lyrics, timed the next song with timed lyrics and a cover of its own, late how long "
                 "after its start they land, lost the lyrics gone, these under NO SYNCED LYRICS SAVER and for all "
-                "SECONDS, every each "
+                "SECONDS, on the page under Now Playing in place of Home, leave a back out of Now Playing in that "
+                "fade, pan, flick, jump and clock an input after it that ends its move: a swipe from Home to "
+                "Quickplay, a flick of the page's list, the letter grid of music, the clock picker, every each "
                 "tick's frame at 60 a second, text the lyrics view in place of STATIC "
                 "MV at 60 frames a second, from the song's position at the start, STYLE %s, FORM plain, sub, long, "
                 "ruby, longsub, "
@@ -4795,11 +4807,20 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     int idx = 0, quads = 0, run_ticks = 0, run_drawn = 0;
     int64_t quads_at = 0;
     uint64_t first = 0;
-    bool moved = false, ground = false, down = false, up = false, lifted = false, backed = false;
+    bool moved = false, ground = false, down = false, up = false, lifted = false, backed = false, opened = false;
+    constexpr int kDrag = 8;
+    int drag = 0;
     fx cx = fx_int(kPortraitW / 2), cy = fx_int(kPortraitH / 2);
     for (int64_t k = 0; from < 0 || t <= from + end; t = ++k * 1000 / 60) {
         app.drain(t);
-        if (from < 0 && t >= 1000) {
+        if (!on.empty() && !opened && t >= 1000) {
+            if (on == "music")
+                app.shot_open_music(t);
+            else
+                app.shot_open_page(PageId::Settings, t);
+            opened = true;
+        }
+        if (from < 0 && t >= (on.empty() ? 1000 : 2500)) {
             from = t;
             k0 = k;
             player.play(queue, 0, PlayIntent::InOrder);
@@ -4869,6 +4890,27 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             app.event({Ev::Next, t}, t);
         if (due(pull))
             app.open_pulldown(t);
+        if (due(leave))
+            app.event({Ev::KnobDouble, t}, t);
+        const bool grid = due(jump), dial = due(clock), sweep = from >= 0 && std::max(pan, flick) >= 0 &&
+                                                                drag <= kDrag && t - from >= std::max(pan, flick);
+        if (grid || dial || (sweep && !drag)) {
+            const fx x = grid ? fx_int(kPortraitW - 2) : cx, y = fx_int(grid ? kPortraitH * 3 / 4 : 1);
+            app.event({Ev::TouchDown, t, x, y}, t);
+            app.event({Ev::TouchUp, t, x, y}, t);
+        }
+        if (sweep) {
+            const int part = std::min(drag, kDrag - 1);
+            app.event({!drag ? Ev::TouchDown : drag < kDrag ? Ev::TouchMove : Ev::TouchUp, t,
+                       pan >= 0 ? fx_int(kPortraitW / 4 + kPortraitW * part / (2 * kDrag)) : cx,
+                       pan >= 0 ? cy : fx_int(kPortraitH * 3 / 4 - kPortraitH * part / (2 * kDrag))},
+                      t);
+            drag++;
+        }
+        if (grid)
+            app.open_jump(t);
+        if (dial)
+            app.shot_open_clock(t);
         if (due(lost))
             app.shot_lyrics_load(Lyrics());
         if (due(bare))

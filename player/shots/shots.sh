@@ -28,6 +28,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     rescan:500 rescan:500:1 rescan:500:99999 rescan:500+vol rescan:500:end rescan:500:fail rescan:500:nocard rescan:500:rebuild settings:500:scanning settings:500:notread settings:500:scanfailed settings:500:errors settings:500:notread:50000 settings:500:notread:3:blur
     mount:64:bootknown mount:500:bootknown mount:600:bootapply mount:64:bootnew
     poweroff:500:update poweroff:500:wait poweroff:500:abandon
+    firststart:500:3
     note:500:0 note:500:1 note:500:2 note:500:3
     note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 delro:600 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
     toast:1200:wrap toast:1200:wrap3 toast:1200:line toast:1500:shrink toast:50:wrap3 toast:3900:wrap3

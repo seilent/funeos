@@ -11752,7 +11752,8 @@ void App::auto_notice(int64_t now)
     if (p.minor_updates)
         return;
     fw_dialog(DialogKind::AutoNotice, "auto update", {"", ""}, "turn on", "not now", now);
-    menu_.notes({"install player updates when not in use", "settings > system > about > update firmware"},
+    menu_.notes({"install player updates from the phone app when idle",
+                 "settings > system > about > update firmware"},
                 {false, false});
 }
 
@@ -20882,7 +20883,7 @@ void App::first_rows(int64_t now)
         }
         break;
     case FirstStep::Updates:
-        lead = "install player updates when not in use";
+        lead = "install player updates from the phone app when idle";
         row(K::MinorUpdates, "auto update", prefs().minor_updates ? "on" : "off");
         break;
     case FirstStep::Online:

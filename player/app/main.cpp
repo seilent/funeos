@@ -22247,6 +22247,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (sys->open())
             watch(sys->fd());
+        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab ||
+                      board::kUpdateKind == board::UpdateKind::InitUpt) {
+            sys->set_keep_beat([&mk] { mk.heartbeat(); });
+        }
         if (board::kMtp) {
             CardGate* cg = &sys->mtp_gate();
             persist.set_card_gate([cg](const std::string& who) { return cg->begin(10000, who); }, [cg] { cg->end(); });

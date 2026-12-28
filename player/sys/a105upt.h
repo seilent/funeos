@@ -58,6 +58,7 @@ struct UptKeepIo {
     int (*sync)(int fd) = ::fsync;
     int (*rename)(const char* from, const char* to) = rename_sync;
     const std::atomic<bool>* cancel = nullptr;
+    std::function<void()> beat;
 };
 
 bool upt_computer_only(uint64_t seq);

@@ -12,7 +12,6 @@
 #include "../board/board.h"
 #include "../lib/hex.h"
 #include "../lib/util.h"
-#include "a105upt.h"
 #include "fwid.h"
 
 namespace fd {
@@ -79,7 +78,7 @@ UptCheck init_check_upt(const std::string& path, const std::atomic<bool>* cancel
     return UptCheck::Ok;
 }
 
-std::string init_arm(const std::string& dir, const std::string& path, const UptInfo& info)
+std::string init_arm(const std::string& dir, const std::string& path, const UptInfo& info, const UptKeepIo& io)
 {
     struct stat st;
     if ((mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) || lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
@@ -87,7 +86,7 @@ std::string init_arm(const std::string& dir, const std::string& path, const UptI
         return "no update dir";
     std::string to = dir + "/" + board::kUpdateFile;
     if (path != to) {
-        std::string why = upt_keep(path, dir);
+        std::string why = upt_keep(path, dir, io);
         if (!why.empty())
             return why;
     }

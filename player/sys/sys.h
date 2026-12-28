@@ -308,8 +308,8 @@ public:
     bool image_arm(const std::string& file, std::function<std::string()> copy = {});
     bool image_arm_take(std::string& why) { return arm_.take(why); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
+    void set_keep_beat(std::function<void()> f) { keep_beat_ = std::move(f); }
 #ifdef FD_BOARD_A105
-    void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
     void set_upd_env(const UpdEnv* env) { upd_env_ = env; }
 #endif
     bool update_run();
@@ -525,9 +525,7 @@ private:
     uint32_t upt_floor_ = sig::running_seq();
     bool upt_ok_ = false, upt_data_ = false;
     const UpdEnv* upd_env_ = nullptr;
-#ifdef FD_BOARD_A105
-    UptKeepIo keep_io_;
-#endif
+    std::function<void()> keep_beat_;
 };
 
 }

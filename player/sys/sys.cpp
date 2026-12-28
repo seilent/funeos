@@ -1217,7 +1217,9 @@ bool Sys::update_run()
     if (upt_info_.sign == UptSign::Older)
         image_left();
 #ifdef FD_BOARD_A105
-    std::string why = upt_data_ ? "" : upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep_io_);
+    UptKeepIo keep;
+    keep.beat = keep_beat_;
+    std::string why = upt_data_ ? "" : upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep);
     if (!why.empty()) {
         UptInfo info;
         info.other = upt_keep_text(why);
@@ -1233,7 +1235,9 @@ bool Sys::update_run()
     }
 #endif
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
-        std::string why = init_arm(data_ + "/update", upt_path_, upt_info_);
+        UptKeepIo keep;
+        keep.beat = keep_beat_;
+        std::string why = init_arm(data_ + "/update", upt_path_, upt_info_, keep);
         if (!why.empty()) {
             UptInfo info;
             info.other = why == "record not written" ? upt_result_text("arm")

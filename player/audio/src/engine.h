@@ -799,7 +799,7 @@ private:
     bool mixer_full_scale() const { return fd::board::kHasFullScale && mixer_ && mixer_->has_full_scale(); }
     bool mixer_dre() const { return fd::board::kHasDre && mixer_ && mixer_->has_dre(); }
     static int64_t backstop(int64_t ns);
-    static int64_t second_backstop();
+    int64_t second_backstop() const;
     int64_t room_backstop(const PcmRing& ring, uint32_t need, uint64_t rate) const;
     int64_t refill_keep(uint64_t rate, bool raised = true) const;
     uint32_t refill_mark(uint64_t rate, bool raised = true) const;

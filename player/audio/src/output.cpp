@@ -317,17 +317,19 @@ int64_t Engine::clock_ns(clockid_t id)
     return int64_t(ts.tv_sec) * 1000000000 + ts.tv_nsec;
 }
 
+constexpr int64_t kDarkNetNs = 2000000000;
+
 int64_t Engine::backstop(int64_t ns)
 {
     uint32_t o = backstop_ms_.load(std::memory_order_relaxed);
     return mono_ns() + (o ? int64_t(o) * 1000000 : ns);
 }
 
-int64_t Engine::second_backstop()
+int64_t Engine::second_backstop() const
 {
     uint32_t o = backstop_ms_.load(std::memory_order_relaxed);
-    int64_t now = mono_ns();
-    return o ? now + int64_t(o) * 1000000 : (now / 1000000000 + 1) * 1000000000;
+    int64_t now = mono_ns(), step = screen_off_.load(std::memory_order_relaxed) ? kDarkNetNs : 1000000000;
+    return o ? now + int64_t(o) * 1000000 : (now / step + 1) * step;
 }
 
 uint32_t Engine::mix_post(MixOp op, int arg)

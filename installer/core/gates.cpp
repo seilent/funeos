@@ -267,8 +267,9 @@ const char* const kA30BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kA30BatteryDark =
     "Charge the player on a USB charger first. Its battery must be at {0} % or more. Is it charged?";
 const char* const kA30Charge = "Charge the player, then run the installer again.";
-const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
-                                 "files off the player first. Updating funeOS keeps them.";
+const char* const kA30EraseAsk = "Updating funeOS keeps your music and settings. Installing it on a player "
+                                 "without funeOS erases the internal storage, music included. Copy your files off "
+                                 "the player first.";
 const char* const kA30RestoreAsk =
     "Restore Sony's firmware. funeOS's data on the internal storage is erased, music included.";
 const char* const kA30RestoreAskEarlier = "Restore the player's earlier firmware from the backup. funeOS's data on the "

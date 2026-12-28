@@ -885,21 +885,70 @@ template <class T> struct Lanes;
 
 template <> struct Lanes<uint16_t> {
     using W = uint32_t;
+    using Off = W;
+    static constexpr int kGray = 0;
     static constexpr W kMask = 0x07E0F81Fu, kRound = 0x02008010u, kGuard = 0xF81F07E0u;
     static constexpr int kSh[3] = {11, 5, 0}, kTop[3] = {31, 63, 31}, kAt[3] = {11, 21, 0};
     static W spread(uint16_t p) { return spread565(p); }
     static uint16_t fold(W x) { return fold565(x); }
 };
 
-template <> struct Lanes<uint32_t> {
+struct WideLanes {
     using W = uint64_t;
+    using Off = W;
+    static constexpr int kGray = 0;
     static constexpr W kMask = 0x00FF00FF00FFull, kRound = 0x001000100010ull, kGuard = ~0x00FF00FF00FFull;
     static constexpr int kSh[3] = {16, 8, 0}, kTop[3] = {255, 255, 255}, kAt[3] = {32, 16, 0};
     static W spread(uint32_t p) { return wide888(p); }
     static uint32_t fold(W x) { return narrow888(x); }
 };
 
+struct Pair888 {
+    uint32_t rb, g;
+};
+
+struct SplitLanes {
+    using W = uint32_t;
+    using Off = Pair888;
+    static constexpr int kGray = 1 << 30;
+    static constexpr Pair888 kMask{0x00FF00FFu, 0x0000FF00u}, kRound{0x00100010u, 0x00001000u};
+    static constexpr W kGuard = 0xFF000000u;
+    static constexpr int kSh[3] = {16, 8, 0}, kTop[3] = {255, 255, 255}, kAt[3] = {16, 8, 0};
+    static W spread(uint32_t p) { return p & 0x00FFFFFFu; }
+    static uint32_t fold(W x) { return x; }
+    static W shifted(W v, Off o)
+    {
+        uint32_t rb = (v & kMask.rb) + o.rb, g = (v & kMask.g) + o.g;
+        return (rb & ~kMask.rb) | g >> 16 ? kGuard : rb | g;
+    }
+    static bool gray(const uint32_t* p, int n)
+    {
+        uint32_t odd = 0;
+        for (int i = 0; i < n; i++)
+            odd |= p[i] ^ p[i] >> 8;
+        return !(odd & 0xFFFF);
+    }
+};
+
+template <> struct Lanes<uint32_t> : std::conditional_t<kSplitLanes, SplitLanes, WideLanes> {};
+
 template <class W> W lerp_w(W a, W b, int f, W mask, W half) { return ((a << 5) + (b - a) * (W)f + half) >> 5 & mask; }
+
+inline uint32_t lerp_w(uint32_t a, uint32_t b, int f, Pair888 mask, Pair888 half)
+{
+    uint32_t rb = a & mask.rb, g = a & mask.g;
+    rb = (rb + ((((b & mask.rb) - rb) * (uint32_t)f + half.rb) >> 5)) & mask.rb;
+    g = (g + ((((b & mask.g) - g) * (uint32_t)f + half.g) >> 5)) & mask.g;
+    return rb | g;
+}
+
+inline int lerp_gray(uint32_t a, uint32_t b, int f)
+{
+    int v = (int)(a & 0xFF);
+    return v + ((((int)(b & 0xFF) - v) * f + 16) >> 5);
+}
+
+inline uint32_t gray888(int v) { return (uint32_t)v * 0x010101u; }
 
 uint32_t rot16(uint32_t w) { return w >> 16 | w << 16; }
 
@@ -917,28 +966,30 @@ template <> struct LinBufs<uint64_t> {
     static std::vector<uint64_t>& q(LinearScratch& sc) { return sc.q64; }
 };
 
-void add_run(std::vector<int>& r, int a, int b)
+template <int Gray> void add_run(std::vector<int>& r, int a, int b)
 {
-    if (a >= b)
+    if ((a & ~Gray) >= b)
         return;
-    if (!r.empty() && r.back() >= a) {
+    if (!r.empty() && r.back() >= (a & ~Gray)) {
         r.back() = std::max(r.back(), b);
+        if constexpr (Gray != 0)
+            r[r.size() - 2] &= a | ~Gray;
         return;
     }
     r.push_back(a);
     r.push_back(b);
 }
 
-void join_runs(const std::vector<int>& a, const std::vector<int>& b, std::vector<int>& out)
+template <int Gray> void join_runs(const std::vector<int>& a, const std::vector<int>& b, std::vector<int>& out)
 {
     out.clear();
     size_t i = 0, j = 0;
     while (i < a.size() || j < b.size()) {
-        if (j >= b.size() || (i < a.size() && a[i] <= b[j])) {
-            add_run(out, a[i], a[i + 1]);
+        if (j >= b.size() || (i < a.size() && (a[i] & ~Gray) <= (b[j] & ~Gray))) {
+            add_run<Gray>(out, a[i], a[i + 1]);
             i += 2;
         } else {
-            add_run(out, b[j], b[j + 1]);
+            add_run<Gray>(out, b[j], b[j + 1]);
             j += 2;
         }
     }
@@ -982,6 +1033,17 @@ template <class F, bool Full>
         if (xq & 0xF81F07E0u)
             return band_edge<F>(d, c, m, key, a, a5);
         return fold565(((xd << 5) + (xq - xd) * (uint32_t)a5 + 0x02008010u) >> 5);
+    } else if constexpr (Lanes<typename F::T>::kGray != 0) {
+        if (m >= 255)
+            return Full ? c : blend_px(d, c, a);
+        uint32_t w = kC8[m], krb = xk & 0xFF00FF, kg = xk & 0xFF00;
+        uint32_t rb = (krb + ((((d & 0xFF00FF) - krb) * w + 0x800080u) >> 8)) & 0xFF00FF;
+        uint32_t g = (kg + ((((d & 0xFF00) - kg) * w + 0x8000u) >> 8)) & 0xFF00;
+        rb += (c & 0xFF00FF) - krb;
+        g += (c & 0xFF00) - kg;
+        if ((rb & 0xFF00FF00u) | g >> 16)
+            return band_edge<F>(d, c, m, key, a, a5);
+        return Full ? rb | g : blend_px(d, rb | g, a);
     } else {
         if (m >= 255)
             return Full ? c : blend_px(d, c, a);
@@ -1036,7 +1098,7 @@ template <class F, bool Solid>
     using Ln = Lanes<typename F::T>;
     using W = typename Ln::W;
     for (size_t k = 0; k < nu; k += 2) {
-        int i0 = u[k] - s0, i1 = u[k + 1] - s0;
+        int i0 = (u[k] & ~Ln::kGray) - s0, i1 = u[k + 1] - s0;
         if (!fy) {
             for (int i = i0; i < i1; i++) {
                 V[i] = S0[i];
@@ -1045,6 +1107,14 @@ template <class F, bool Solid>
             continue;
         }
         int i = i0;
+        if constexpr (Ln::kGray != 0)
+            if (m0 && (u[k] & Ln::kGray)) {
+                for (; i < i1; i++) {
+                    V[i] = gray888(lerp_gray(S0[i], S1[i], fy));
+                    Mv[i] = (uint16_t)((m0[i] << kLinFrac) + (m1[i] - m0[i]) * fy);
+                }
+                continue;
+            }
 #if defined(__aarch64__)
         if constexpr (std::is_same_v<F, X888>)
             if (m0)
@@ -1091,7 +1161,8 @@ void lin_b_row(const LinRow<F>& r, typename F::T* d, const int* u, size_t nu, ty
     const W xk = r.xk;
     int from = 0;
     for (size_t k = 0; k < nu; k += 2) {
-        int x = lo[u[k] - s0], x1 = hi[u[k + 1] - s0];
+        [[maybe_unused]] const bool gray = (u[k] & Ln::kGray) != 0;
+        int x = lo[(u[k] & ~Ln::kGray) - s0], x1 = hi[u[k + 1] - s0];
         if (Fr && x > from)
             fill_px(d + from, G, x - from);
         from = std::max(from, std::max(x, x1));
@@ -1111,6 +1182,12 @@ void lin_b_row(const LinRow<F>& r, typename F::T* d, const int* u, size_t nu, ty
                     continue;
                 }
             }
+            if constexpr (Ln::kGray != 0)
+                if (gray && (Fr ? G : d[x]) == key) {
+                    int v = lerp_gray(V[i0], V[i1], f), g = (int)(key & 0xFF);
+                    d[x] = gray888(Full ? v : g + ((v - g) * a >> 8));
+                    continue;
+                }
             T cv = Ln::fold(lerp_w(V[i0], V[i1], f, Ln::kMask, Ln::kRound)), dv = Fr ? G : d[x];
             if constexpr (Inline)
                 d[x] = dv == key ? key_over<F>(key, cv, a, a5) : band_inline<F, Full>(dv, cv, cov, key, xk, a, a5);
@@ -1136,33 +1213,42 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
     if (s.empty() || c.empty() || a <= 0 || scale <= 0)
         return;
     a = std::min(a, 256);
-    sc.cols.resize((size_t)(c.x1 - c.x0) * 3);
-    sc.rows.resize((size_t)(c.y1 - c.y0) * 3);
-    int xa = 0, ya = 0;
-    int xb = lin_taps(sc.cols.data(), c.x0, c.x1, s.x0, s.x1, tx, scale, xa);
-    int yb = lin_taps(sc.rows.data(), c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
-    if (xa >= xb || ya >= yb)
+    sc.rows.resize((size_t)std::max(c.x1 - c.x0, c.y1 - c.y0) * 3);
+    LinearScratch::Cols cols{scale, tx, c.x0, c.x1, s.x0, s.x1};
+    bool kept = sc.kept.same(cols);
+    if (kept)
+        cols = sc.kept;
+    else
+        cols.xb = lin_taps(sc.rows.data(), c.x0, c.x1, s.x0, s.x1, tx, scale, cols.xa);
+    int xa = cols.xa, ya = 0;
+    if (xa >= cols.xb)
         return;
-    int w = xb - xa, s0 = s.x0, s1 = s.x1, span = s1 - s0;
-    const int* col = sc.cols.data() + 3 * (xa - c.x0);
+    int w = cols.xb - xa, s0 = s.x0, s1 = s.x1, span = s1 - s0;
     sc.taps.resize((size_t)w);
     uint32_t* tp = sc.taps.data();
-    for (int x = 0; x < w; x++) {
-        const int* e = col + 3 * x;
-        tp[x] = (uint32_t)(e[0] - s0) | (uint32_t)(e[1] - e[0]) << 16 | (uint32_t)e[2] << 24;
-    }
     sc.at.resize((size_t)(2 * (span + 1)));
     int *lo = sc.at.data(), *hi = lo + span + 1;
-    for (int i = 0, x = 0; i <= span; i++) {
-        while (x < w && (int)(tp[x] & 0xFFFF) < i)
-            x++;
-        lo[i] = x;
+    if (!kept) {
+        const int* col = sc.rows.data() + 3 * (xa - c.x0);
+        for (int x = 0; x < w; x++) {
+            const int* e = col + 3 * x;
+            tp[x] = (uint32_t)(e[0] - s0) | (uint32_t)(e[1] - e[0]) << 16 | (uint32_t)e[2] << 24;
+        }
+        for (int i = 0, x = 0; i <= span; i++) {
+            while (x < w && (int)(tp[x] & 0xFFFF) < i)
+                x++;
+            lo[i] = x;
+        }
+        for (int i = 0, x = 0; i <= span; i++) {
+            while (x < w && (int)(tp[x] & 0xFFFF) + (int)(tp[x] >> 16 & 1) < i)
+                x++;
+            hi[i] = x;
+        }
+        sc.kept = cols;
     }
-    for (int i = 0, x = 0; i <= span; i++) {
-        while (x < w && (int)(tp[x] & 0xFFFF) + (int)(tp[x] >> 16 & 1) < i)
-            x++;
-        hi[i] = x;
-    }
+    int yb = lin_taps(sc.rows.data(), c.y0, c.y1, s.y0, s.y1, ty, scale, ya);
+    if (ya >= yb)
+        return;
     T key = F::pack(ground);
     W kw = Ln::spread(key);
     for (int b = 0; b < 2; b++) {
@@ -1170,11 +1256,11 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         sc.runs[b].clear();
     }
     LinBufs<W>::v(sc).resize((size_t)span);
-    sc.m[0].resize((size_t)span);
+    sc.m.resize((size_t)span);
     sc.segs.resize((size_t)(span / 2 + 8));
     W* hs[2] = {LinBufs<W>::held(sc, 0).data(), LinBufs<W>::held(sc, 1).data()};
     W* V = LinBufs<W>::v(sc).data();
-    uint16_t* Mv = sc.m[0].data();
+    uint16_t* Mv = sc.m.data();
     W* Q = nullptr;
     if (under) {
         LinBufs<W>::q(sc).resize((size_t)span);
@@ -1183,11 +1269,14 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
     bool solid = !keyed && !mask, table = !solid && ink && ink->same(layer, mask, ground), scan = !solid;
     int held[2] = {INT32_MIN, INT32_MIN}, seen = 0;
     long inked = 0;
+    [[maybe_unused]] bool gray_key = false;
+    if constexpr (Ln::kGray != 0)
+        gray_key = Ln::gray(&key, 1);
     auto load = [&](int b, int j) {
         W* S = hs[b];
         std::vector<int>& R = sc.runs[b];
         for (size_t k = 0; k < R.size(); k += 2)
-            for (int e = R[k]; e < R[k + 1]; e++)
+            for (int e = R[k] & ~Ln::kGray; e < R[k + 1]; e++)
                 S[e - s0] = kw;
         R.clear();
         held[b] = j;
@@ -1196,7 +1285,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         auto put = [&](int e0, int e1) {
             for (int e = e0; e < e1; e++)
                 S[e - s0] = (solid || (m ? m[e] != 0 : p[e] != key)) ? Ln::spread(p[e]) : kw;
-            add_run(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
+            add_run<Ln::kGray>(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
         };
         const Run* tr = nullptr;
         int tn = 0;
@@ -1213,7 +1302,11 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
                     const W* sp = ink->sp.data() + tr[k].at + (e0 - tr[k].x0);
                     std::copy(sp, sp + (e1 - e0), S + (e0 - s0));
                 }
-                add_run(R, std::max(e0 - 1, s0), std::min(e1 + 1, s1));
+                int from = std::max(e0 - 1, s0);
+                if constexpr (Ln::kGray != 0)
+                    if (gray_key && (tr[k].m ? Ln::gray(&tr[k].v, 1) : tr[k].gray()))
+                        from |= Ln::kGray;
+                add_run<Ln::kGray>(R, from, std::min(e1 + 1, s1));
             }
             return;
         }
@@ -1235,7 +1328,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
     int a5 = alpha5(a);
     T dg = key;
     bool dbuilt = false;
-    W dt[256];
+    typename Ln::Off dt[256];
     const LinRow<F> lr{tp, Mv, V, Q, lo, hi, s0, w, a, a5, key, kw};
     using RowB = void (*)(const LinRow<F>&, T*, const int*, size_t, T);
     static constexpr RowB pass_b[16] = {
@@ -1266,7 +1359,7 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         }
         const std::vector<int>* U = &sc.runs[b0];
         if (fy) {
-            join_runs(sc.runs[b0], sc.runs[b1], sc.join);
+            join_runs<Ln::kGray>(sc.runs[b0], sc.runs[b1], sc.join);
             U = &sc.join;
         }
         T G = under ? under[y] : key;
@@ -1288,11 +1381,14 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
         if (gr) {
             if (!dbuilt || G != dg) {
                 for (int mm = 0; mm < 256; mm++) {
-                    W x = 0;
+                    typename Ln::Off x{};
                     for (int l = 0; l < 3; l++) {
                         int dl = (int)(G >> Ln::kSh[l] & Ln::kTop[l]) - (int)(key >> Ln::kSh[l] & Ln::kTop[l]);
                         int t = dl * (255 - mm), r = t >= 0 ? (t + 127) / 255 : -((127 - t) / 255);
-                        x += (W)(int64_t)r << Ln::kAt[l];
+                        if constexpr (Ln::kGray != 0)
+                            (l == 1 ? x.g : x.rb) += (uint32_t)r << Ln::kAt[l];
+                        else
+                            x += (W)(int64_t)r << Ln::kAt[l];
                     }
                     dt[mm] = x;
                 }
@@ -1300,8 +1396,11 @@ void linear_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const
                 dbuilt = true;
             }
             for (size_t k = 0; k < nu; k += 2)
-                for (int i = u[k] - s0; i < u[k + 1] - s0; i++)
-                    Q[i] = V[i] + dt[(Mv[i] + 16) >> 5];
+                for (int i = (u[k] & ~Ln::kGray) - s0; i < u[k + 1] - s0; i++)
+                    if constexpr (Ln::kGray != 0)
+                        Q[i] = Ln::shifted(V[i], dt[(Mv[i] + 16) >> 5]);
+                    else
+                        Q[i] = V[i] + dt[(Mv[i] + 16) >> 5];
         }
         pass_b[pick | (gr ? 1 : 0) | (fr ? 2 : 0) | (a >= 256 ? 4 : 0)](lr, dst.row(y) + xa, u, nu, G);
     }
@@ -1321,6 +1420,7 @@ bool fuse_impl(const RowSet<F, L>& under, const RowSet<F, L>& over, const Surfac
     int emin[2] = {0, 0}, emax[2] = {0, 0}, qbase[2] = {0, 0}, nq[2] = {0, 0}, ibase[2] = {0, 0}, wide = 8;
     sc.quads.clear();
     sc.at.clear();
+    sc.kept.scale = 0;
     for (int k = 0; k < 2; k++) {
         const RowSet<F, L>& r = *set[k];
         if (r.n <= 0 || r.a <= 0)
@@ -3374,7 +3474,7 @@ size_t LinearScratch::bytes() const
                    sizeof(int) +
                (taps.capacity() + s[0].capacity() + s[1].capacity() + v.capacity() + q.capacity()) * sizeof(uint32_t) +
                (h[0].capacity() + h[1].capacity() + v64.capacity() + q64.capacity()) * sizeof(uint64_t);
-    return n + (m[0].capacity() + m[1].capacity()) * sizeof(uint16_t);
+    return n + m.capacity() * sizeof(uint16_t);
 }
 
 template <class F, class L>
@@ -3410,6 +3510,8 @@ void ink_rows_build(InkRowsT<F, L>& t, const SurfaceT<F, L>& layer, const uint8_
             t.runs.push_back(Run{(uint16_t)x0, (uint16_t)x1, 0, T{}, (uint32_t)t.sp.size()});
             for (int x = x0; x < x1; x++)
                 t.sp.push_back(Lanes<T>::spread(p[x]));
+            if constexpr (Lanes<T>::kGray != 0)
+                t.runs.back().v = Lanes<T>::gray(t.sp.data() + t.runs.back().at, x1 - x0);
         };
         size_t first = t.runs.size();
         for (int x = 0; x < layer.w;) {

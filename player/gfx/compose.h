@@ -98,15 +98,17 @@ void image_homography(const SurfaceT<F, L>& layer, Rect src, const SurfaceT<F, L
 void scale_taps(int* out, int n, fx t, fx scale);
 Rect linear_span(Rect src, Rect clip, fx scale, fx tx, fx ty);
 constexpr int kFlatRun = 8;
+constexpr bool kSplitLanes = UINTPTR_MAX == UINT32_MAX || board::kFbRotated;
 template <class F = LiveF, class L = LiveL> struct InkRowsT {
     using T = typename F::T;
-    using W = std::conditional_t<std::is_same_v<T, uint16_t>, uint32_t, uint64_t>;
+    using W = std::conditional_t<std::is_same_v<T, uint16_t> || kSplitLanes, uint32_t, uint64_t>;
     using Self = InkRowsT;
     struct Run {
         uint16_t x0 = 0, x1 = 0;
         uint8_t m = 0;
         T v = 0;
         uint32_t at = 0;
+        bool gray() const { return !m && v; }
     };
     const T* px = nullptr;
     const uint8_t* mask = nullptr;
@@ -176,9 +178,19 @@ template <class F = LiveF, class L = LiveL> struct FlatRowsT {
 template <class F = LiveF, class L = LiveL>
 void flat_rows_build(FlatRowsT<F, L>& t, const SurfaceT<F, L>& s, uint32_t gen);
 struct LinearScratch {
+    struct Cols {
+        fx scale = 0, t = 0;
+        int c0 = 0, c1 = 0, s0 = 0, s1 = 0, xa = 0, xb = 0;
+
+        bool same(const Cols& o) const
+        {
+            return scale == o.scale && t == o.t && c0 == o.c0 && c1 == o.c1 && s0 == o.s0 && s1 == o.s1;
+        }
+    };
+    Cols kept;
     std::vector<int> cols, rows;
     std::vector<uint64_t> h[2];
-    std::vector<uint16_t> m[2];
+    std::vector<uint16_t> m;
     std::vector<uint32_t> s[2], v, q, taps;
     std::vector<uint64_t> v64, q64;
     std::vector<int> at, runs[2], join, quads, segs;

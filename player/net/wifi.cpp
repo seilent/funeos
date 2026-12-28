@@ -785,6 +785,8 @@ void Wifi::timers(int64_t now)
 
 int Wifi::next_wait(int64_t now) const
 {
+    if (!events_.empty())
+        return 0;
     int64_t at = -1;
     auto at_most = [&](int64_t t) {
         if (t > 0 && (at < 0 || t < at))

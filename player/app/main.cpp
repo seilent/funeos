@@ -25237,7 +25237,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         close(link_dev);
         unlink((dirs.run + "/funeos-link.sock").c_str());
     }
-    pdown.exit(powered_off, lit && !dark, light_at);
+    bool stay_dark = !app.screen_on() && app.rescue_line().rfind(std::string(kHandoffQuiet) + " ", 0) == 0;
+    pdown.exit(powered_off, lit && !dark, light_at, stay_dark);
     led.close(0);
 #ifdef FD_FB_ROTATED
     if (board::kFbTe && p.rest_at() >= 0 && now_ns() > p.rest_at())

@@ -78,7 +78,7 @@ void PowerDown::done()
     seq_ = seq();
 }
 
-bool PowerDown::exit(bool powered_off, bool lit, int64_t light_at)
+bool PowerDown::exit(bool powered_off, bool lit, int64_t light_at, bool stay_dark)
 {
     bool late = done_ && seq() != seq_;
     if (late)
@@ -86,7 +86,7 @@ bool PowerDown::exit(bool powered_off, bool lit, int64_t light_at)
     if (!lit)
         pn_.sleep(false);
     pn_.stop();
-    if ((!lit && !powered_off) || light_at >= 0)
+    if ((!lit && !powered_off && !stay_dark) || light_at >= 0)
         pn_.light_on();
     return !late;
 }

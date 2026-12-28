@@ -1915,8 +1915,12 @@ plinstall() {
         return 0
     fi
     pst=$(slot_id)
-    echo $blv 2> /dev/null > "$bl"
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "installing fune $hver"
+    y=
+    read -r y 2> /dev/null < "$bl"
+    if [ "${1%% *}" != quiet ] || [ "$y" != 0 ]; then
+        echo $blv 2> /dev/null > "$bl"
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "installing fune $hver"
+    fi
     plslot 300 install ${q:+--quiet} ${b:+--back} ${cdir:+--card "$cdir"} "$board" "$himg" "$hver" "$hseq" "$hsize" \
         "$hmt" "$hneed" || rc=$?
     [ -z "$own" ] || bounded "$r/bin/umount" "$t/mnt-pkg"

@@ -23,7 +23,7 @@ public:
 
     void enter(App& app, bool recovery, int64_t now, bool& lit, int64_t& light_at);
     void done();
-    bool exit(bool powered_off, bool lit, int64_t light_at);
+    bool exit(bool powered_off, bool lit, int64_t light_at, bool stay_dark);
 
 private:
     void frames(App& app);

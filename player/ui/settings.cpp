@@ -251,7 +251,7 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
 
 void SettingsPage::set_info(const SettingsInfo& info, int64_t now)
 {
-    if (info == info_)
+    if (layouts_ > 0 && info == info_)
         return;
     bool still = !editing_ && !rest_busy(now);
     RowKind r = editing_ ? row_kind(edit_key_) : RowKind::None;
@@ -666,6 +666,74 @@ std::vector<SettingsPage::Shown> SettingsPage::listed(const Prefs& p, const Sett
     return out;
 }
 
+void SettingsPage::row_words(SRow& r) const
+{
+    r.lines = {r.title};
+    r.sub = key_sub(r.key);
+    if (!kUsbWebKept && r.key == Key::UsbMode &&
+        (editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode) == UsbMode::Web)
+        r.sub = "only until the next restart";
+    r.cut = scrob_named(r.key);
+    if (r.swatch || r.cut)
+        return;
+    r.words = values(r.key).words;
+    if (r.key == Key::CheckCard)
+        r.words.push_back("checking");
+    else if (r.key == Key::EjectCard)
+        r.words.push_back("ejecting");
+    else if (r.key == Key::CopyLogs)
+        r.words.push_back("copying");
+    else if (r.key == Key::CardState) {
+        r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
+        r.words.push_back("ejected");
+    } else if (r.key == Key::Rescan) {
+        r.words.push_back("scanning");
+        r.words.push_back("scan failed");
+    } else if (r.key == Key::Scrobble && info_.scrob_parked)
+        r.words.push_back(scrobble_shown(prefs_.scrobble, true));
+    else if (r.key == Key::UsbMode && !r.read_only) {
+        r.words.push_back(usb_live());
+        r.words.push_back(kUsbNames[(int)prefs_.usb_mode]);
+    }
+    if (r.key == Key::Rescan && info_.not_read)
+        r.words.push_back(std::to_string(info_.not_read) + " unreadable");
+}
+
+void SettingsPage::row_fit(SRow& r) const
+{
+    std::vector<std::string> cands;
+    if (!r.swatch && !r.cut) {
+        cands = r.words;
+        cands.push_back(r.value);
+        r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands, editable(r));
+    }
+    measure(r, cands);
+}
+
+bool SettingsPage::fit_ahead(const Prefs& p, const std::function<SettingsInfo()>& info,
+                             const std::function<bool()>& room)
+{
+    if (layouts_ > 0)
+        return true;
+    if (!room())
+        return false;
+    if (all_.empty() || fit_bold_ != accent_off()) {
+        all_.clear();
+        prefs_ = base_ = p;
+        info_ = info();
+        fit_bold_ = accent_off();
+    }
+    std::vector<SRow> out = listed_rows();
+    for (size_t i = all_.size(); i < out.size(); i++) {
+        if (!room())
+            return false;
+        row_words(out[i]);
+        row_fit(out[i]);
+        all_.push_back(std::move(out[i]));
+    }
+    return room();
+}
+
 void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
 {
     std::vector<SRow> was_rows = scope_ ? rows_ : std::vector<SRow>();
@@ -689,46 +757,10 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         return false;
     };
     std::vector<SRow> out = listed_rows();
-    std::string unread = std::to_string(info_.not_read) + " unreadable";
     for (SRow& r : out) {
-        r.lines = {r.title};
-        r.sub = key_sub(r.key);
-        if (!kUsbWebKept && r.key == Key::UsbMode &&
-            (editing_ && edit_key_ == Key::UsbMode ? usb_draft_ : prefs_.usb_mode) == UsbMode::Web)
-            r.sub = "only until the next restart";
-        r.cut = scrob_named(r.key);
-        if (r.swatch || r.cut) {
-            if (!fitted(r))
-                measure(r, {});
-            continue;
-        }
-        r.words = values(r.key).words;
-        if (r.key == Key::CheckCard)
-            r.words.push_back("checking");
-        else if (r.key == Key::EjectCard)
-            r.words.push_back("ejecting");
-        else if (r.key == Key::CopyLogs)
-            r.words.push_back("copying");
-        else if (r.key == Key::CardState) {
-            r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
-            r.words.push_back("ejected");
-        } else if (r.key == Key::Rescan) {
-            r.words.push_back("scanning");
-            r.words.push_back("scan failed");
-        } else if (r.key == Key::Scrobble && info_.scrob_parked)
-            r.words.push_back(scrobble_shown(prefs_.scrobble, true));
-        else if (r.key == Key::UsbMode && !r.read_only) {
-            r.words.push_back(usb_live());
-            r.words.push_back(kUsbNames[(int)prefs_.usb_mode]);
-        }
-        if (r.key == Key::Rescan && info_.not_read)
-            r.words.push_back(unread);
-        if (fitted(r))
-            continue;
-        std::vector<std::string> cands = r.words;
-        cands.push_back(r.value);
-        r.lines = settings_title_lines(fonts_, role::pageRowTitle, r.title, cands, editable(r));
-        measure(r, cands);
+        row_words(r);
+        if (!fitted(r))
+            row_fit(r);
     }
     all_ = std::move(out);
     fit_bold_ = accent_off();

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <ctime>
+#include <functional>
 #include <map>
 #include <string>
 #include <vector>
@@ -342,6 +343,7 @@ public:
     explicit SettingsPage(Fonts& f) : fonts_(f) {}
     void start();
     void open(const Prefs& p, const SettingsInfo& info, int64_t now);
+    bool fit_ahead(const Prefs& p, const std::function<SettingsInfo()>& info, const std::function<bool()>& room);
     void set_info(const SettingsInfo& info, int64_t now);
     void set_prefs(const Prefs& p, int64_t now);
     void rebase(const Prefs& p, const Overlay& keys);
@@ -584,6 +586,8 @@ private:
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
     std::vector<SRow> listed_rows(bool phone = false) const;
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
+    void row_words(SRow& r) const;
+    void row_fit(SRow& r) const;
     void measure(SRow& r, const std::vector<std::string>& cands) const;
     bool lift_fits(const SRow& r, int room, int& by) const;
     bool scrob_named(Key k) const;

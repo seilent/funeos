@@ -1739,6 +1739,7 @@ public:
     void set_press_rows(int rows) { press_rows_ = rows; }
     void set_prep_late(bool on) { prep_late_ = on; }
     bool press_late() const;
+    bool home_ahead() const;
     void prep_after(int64_t target, bool drew);
     void set_press_words(bool on) { press_words_ = on; }
     void set_press_home(bool on) { press_home_on_ = on; }
@@ -4472,7 +4473,7 @@ private:
     Painted keys_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void kbd_snap(Canvas& c, int64_t now);
     void press_zoom_tick(int64_t spare);
-    void press_home_tick(bool clock, int64_t t0, int64_t budget);
+    void press_home_tick(bool clock, int64_t t0, int64_t budget, int64_t spare);
     void press_start(int64_t now);
     void sheet_prepare(int item, int64_t now);
     void pull_prepare(int item, int64_t now);

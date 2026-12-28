@@ -1022,7 +1022,7 @@ constexpr int kWarmGlyphs = 4;
 constexpr int kVolTries = 12;
 constexpr int kArriveStepMs = 17;
 constexpr int kArriveSlices = 4, kArriveStrips = 3 * kArriveSlices;
-constexpr int64_t kArriveSpareNs = 2000000;
+constexpr int64_t kArriveSpareNs = 2000000, kSettingsRowNs = 1000000;
 constexpr int64_t kTouchNs = 1500000;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
@@ -39372,7 +39372,7 @@ void App::tick_at(int64_t now, bool frame_only)
         if (finger_)
             edge_arm(now);
         pan_ahead(now);
-        prep_tick(period_ns_ - frame_ns_, false, true);
+        prep_tick(period_ns_ - (home_ahead() && !animating() ? 0 : frame_ns_), false, true);
         home_rest_warm();
     }
     kbd_warm();
@@ -40441,7 +40441,7 @@ int64_t App::wake_step() const
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (!style_on() && (pan_wait_.on || enter_wait_.on || pan_ahead_due(now_)))
         take(now_ + 16);
-    if (!style_on() && press_late() && press_from_ != PressFrom::None && !move_.live() &&
+    if (!style_on() && (press_late() || home_ahead()) && press_from_ != PressFrom::None && !move_.live() &&
         (press_.band >= 0 || press_cells_due() || press_up_owed() || prep_band_ >= 0 || press_home_ > 0 ||
          (!board::kWordResident && press_words_ && press_zoom_ >= 0)) &&
         !animating())
@@ -53312,6 +53312,11 @@ void App::home_rest_warm()
     backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 
+bool App::home_ahead() const
+{
+    return !Backend::kWarm && board::kPressArriveHome && press_from_ == PressFrom::Home;
+}
+
 bool App::press_late() const
 {
     return prep_late_ && (kLayerPrep || press_from_ == PressFrom::Home || press_from_ == PressFrom::Page);
@@ -53401,9 +53406,8 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         forced = true;
         return std::clamp(n, 1, left);
     };
-    if constexpr (!Backend::kWarm && board::kPressArriveHome)
-        if (!none && press_from_ == PressFrom::Home && press_home_ > 0 && now_ > press_home_at_)
-            press_home_tick(clock, t0, open_budget);
+    if (home_ahead() && !none && press_home_ > 0 && now_ > press_home_at_)
+        press_home_tick(clock, t0, open_budget, budget);
     if (press_.on && !later) {
         PrepStamp s = prep_stamp(press_.to);
         s.gen = 0;
@@ -53583,7 +53587,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         move_tables();
 }
 
-void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
+void App::press_home_tick(bool clock, int64_t t0, int64_t budget, int64_t spare)
 {
     auto fits = [&](int64_t ns) {
         return !clock || (budget - (prof::mono_ns() - t0) > ns && (ns > 0 || !input_waiting_ || !input_waiting_()));
@@ -53604,6 +53608,13 @@ void App::press_home_tick(bool clock, int64_t t0, int64_t budget)
             press_mask_ = true;
             press_steps_++;
         }
+    if (clock && press_home_to_ == PageId::Settings) {
+        auto room = [&] {
+            return spare - (prof::mono_ns() - t0) > kSettingsRowNs && !(input_waiting_ && input_waiting_());
+        };
+        if (!settings_.fit_ahead(prefs(), [this] { return settings_info(); }, room))
+            return;
+    }
     int64_t& open_ns = open_ns_[(size_t)press_home_to_];
     if (!fits(open_ns))
         return;

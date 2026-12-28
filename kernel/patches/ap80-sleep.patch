@@ -4,7 +4,7 @@ diff --git a/arch/mips/xburst/Kconfig b/arch/mips/xburst/Kconfig
 --- a/arch/mips/xburst/Kconfig
 +++ b/arch/mips/xburst/Kconfig
 @@ -177,4 +177,14 @@
- 	range 0 2047
+ 	range 0 1424
  	default 0
  
 +config AP80_SLEEP
@@ -447,7 +447,7 @@ diff --git a/module_drivers/drivers/pinctrl/pinctrl-ingenic.c b/module_drivers/d
 diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/drivers/watchdog/ingenic_wdt.c
 --- a/module_drivers/drivers/watchdog/ingenic_wdt.c
 +++ b/module_drivers/drivers/watchdog/ingenic_wdt.c
-@@ -226,6 +226,10 @@
+@@ -231,6 +231,10 @@ static const struct of_device_id ingenic
  };
  MODULE_DEVICE_TABLE(of, ingenic_wdt_of_matches)
  
@@ -458,7 +458,7 @@ diff --git a/module_drivers/drivers/watchdog/ingenic_wdt.c b/module_drivers/driv
  #ifdef CONFIG_PM_SLEEP
  static int ingenic_wdt_suspend(struct device *dev)
  {
-@@ -233,6 +237,12 @@
+@@ -238,6 +242,12 @@ static int ingenic_wdt_suspend(struct de
  #ifdef CONFIG_SOC_X1000
  	drvdata->running = readb(drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE) & 0x1;
  #endif

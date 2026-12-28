@@ -20,7 +20,7 @@ index 6df71ff..da67e43 100644
 +	sw	t1, 0x3c(t0)
 +	li	t1, (5 << 3) | (1 << 1)
 +	sh	t1, 0xc(t0)
-+	li	t1, CONFIG_AP80_HEAD_WDT_SECS * 32
++	li	t1, CONFIG_AP80_HEAD_WDT_SECS * 46
 +	sh	t1, 0x0(t0)
 +	sh	zero, 0x8(t0)
 +	li	t1, 1
@@ -41,7 +41,7 @@ index ecf1742..46cc5c6 100644
 +config AP80_HEAD_WDT_SECS
 +	int "Watchdog timeout armed by the xImage head, in seconds (0 off)"
 +	depends on SOC_X1000
-+	range 0 2047
++	range 0 1424
 +	default 0
 +
  endif
@@ -102,7 +102,19 @@ index 4efd79e..85208e3 100644
  	return 0;
  }
  
-@@ -129,7 +145,11 @@ static int ingenic_wdt_set_timeout(struc
+@@ -109,6 +125,11 @@ static  void wdt_set_half_and_full(struc
+ 	int tmp ;
+ 	if (value > INGENIC_WDT_FULL_MAX)
+ 		value = INGENIC_WDT_FULL_MAX;
++#ifdef CONFIG_SOC_X1000
++	if (ch == 'F')
++		writew(value, drvdata->base + INGENIC_REG_WDT_TIMER_DATA);
++	return;
++#endif
+ 	tmp =readl(drvdata->base + INGENIC_REG_WDT_TIMER_DATA);
+ 	if('H' == ch){
+ 		tmp &= ~(INGENIC_WDT_FULL_MAX << INGENIC_WDT_OFFSET_16);
+@@ -129,10 +150,18 @@ static int ingenic_wdt_set_timeout(struc
  	unsigned int timeout_value;
  	short clock_div = INGENIC_WDT_CLOCK_DIV_1;
  
@@ -113,8 +125,15 @@ index 4efd79e..85208e3 100644
 +#endif
  
  		writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
++#ifdef CONFIG_SOC_X1000
++		rtc_clk_rate = 24000000 / 512;
++#else
  		rtc_clk_rate = clk_get_rate(drvdata->wdt_clk);
-@@ -142,7 +162,9 @@ static int ingenic_wdt_set_timeout(struc
++#endif
+ 
+ 		/*new_timeout max = 2047s */
+ 		clock_div = INGENIC_WDT_CLOCK_DIV_1024;
+@@ -142,7 +171,9 @@ static int ingenic_wdt_set_timeout(struc
  			timeout_value = INGENIC_WDT_FULL_MAX;
  		}
  
@@ -124,7 +143,7 @@ index 4efd79e..85208e3 100644
  		writel(INGENIC_WDT_TIMER_STOP,drvdata->base + INGENIC_REG_WDT_TIMER_STOP_CLR);
  
  		/*Reach this value set to reboot*/
-@@ -151,8 +173,13 @@ static int ingenic_wdt_set_timeout(struc
+@@ -151,8 +182,13 @@ static int ingenic_wdt_set_timeout(struc
  		/*When the set value is reached, the flag bit will be set to 1 and an interrupt will be triggered.*/
  		wdt_set_half_and_full(drvdata,timeout_value * 2/3,'H');
  
@@ -138,7 +157,7 @@ index 4efd79e..85208e3 100644
  		writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
  
  		drvdata->timeout = wdt_dev->timeout = new_timeout;
-@@ -163,7 +190,9 @@ static int ingenic_wdt_set_timeout(struc
+@@ -163,7 +199,9 @@ static int ingenic_wdt_set_timeout(struc
  static int ingenic_wdt_start(struct watchdog_device *wdt_dev)
  {
  	struct ingenic_wdt_drvdata *drvdata = watchdog_get_drvdata(wdt_dev);
@@ -148,7 +167,7 @@ index 4efd79e..85208e3 100644
  	writeb(0x1, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
  	//ingenic_wdt_set_timeout(wdt_dev, wdt_dev->timeout);
  
-@@ -201,6 +230,9 @@ MODULE_DEVICE_TABLE(of, ingenic_wdt_of_m
+@@ -201,6 +239,9 @@ MODULE_DEVICE_TABLE(of, ingenic_wdt_of_m
  static int ingenic_wdt_suspend(struct device *dev)
  {
  	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
@@ -158,7 +177,7 @@ index 4efd79e..85208e3 100644
  	writeb(0x0, drvdata->base + INGENIC_REG_WDT_COUNTER_ENABLE);
  	return 0;
  }
-@@ -208,12 +240,19 @@ static int ingenic_wdt_suspend(struct de
+@@ -208,12 +249,19 @@ static int ingenic_wdt_suspend(struct de
  static int ingenic_wdt_resume(struct device *dev)
  {
  	struct ingenic_wdt_drvdata *drvdata = dev_get_drvdata(dev);
@@ -178,7 +197,7 @@ index 4efd79e..85208e3 100644
  	return 0;
  }
  
-@@ -261,7 +300,11 @@ static int ingenic_wdt_probe(struct plat
+@@ -261,7 +309,11 @@ static int ingenic_wdt_probe(struct plat
  		goto err_out;
  	}
  
@@ -190,7 +209,7 @@ index 4efd79e..85208e3 100644
  
  	if (IS_ERR(drvdata->wdt_clk)) {
  		dev_err(&pdev->dev, "cannot find WDT clock\n");
-@@ -294,8 +337,10 @@ static int ingenic_wdt_probe(struct plat
+@@ -294,8 +346,10 @@ static int ingenic_wdt_probe(struct plat
  	if (ret)
  		dev_err(&pdev->dev, "cannot register restart handler\n");
  

@@ -158,8 +158,8 @@ def config(path, level, pm):
     if level == "m1" and "CONFIG_MTD_UBI" in c:
         fail("CONFIG_MTD_UBI must be off at level m1")
     secs = int(c.get("CONFIG_AP80_HEAD_WDT_SECS", "0"))
-    if not 1 <= secs <= 2047:
-        fail("CONFIG_AP80_HEAD_WDT_SECS %d, want 1 to 2047" % secs)
+    if not 1 <= secs <= 1424:
+        fail("CONFIG_AP80_HEAD_WDT_SECS %d, want 1 to 1424" % secs)
     line = c.get("CONFIG_CMDLINE", "").strip('"')
     for w in ("panic=0", "clk_ignore_unused") + (("rdinit=/init",) if level == "m1" else ()) + (
             ("usbcore.autosuspend=-1",) if pm else ()):
@@ -193,7 +193,7 @@ def head(dis, text, image, secs):
         m = re.match(r"\s*([0-9a-f]+):\s+[0-9a-f]{8}\s+(\S+)\s*(\S*)", line)
         if m:
             ins.append((int(m.group(1), 16), m.group(2), m.group(3)))
-    tdr = secs * 32
+    tdr = secs * 46
     tdr = "%d" % tdr if tdr <= 0x7fff else "0x%x" % tdr
     want = [(op, arg.replace("%d", tdr)) for op, arg in HEAD]
     seq = [(op, arg) for _, op, arg in ins]
@@ -300,7 +300,7 @@ def main():
     if a.pm:
         print("check: sleep on, PM_DEBUG " + ("on" if debug else "off"))
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
-    print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
+    print("check: head WDT arm %d s at head 0x%x to 0x%x, 24 MHz / 512 / 1024" % (secs, start, end))
     print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
           "otg by PA17, PD2 and PB25, uart0 on, msc0 card detect by PB6, crash records at 0x13f0000, wake by the four keys and 5 V in")
 

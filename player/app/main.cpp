@@ -22365,7 +22365,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         library.on_scanned = [&mk] { mk.scanned(); };
     library.on_names = [&fonts](std::string_view s) { fonts.text_ahead(s); };
     library.boot_hold(true);
-    if (sys_on && *board::kUserArea && scan_now) {
+    const bool area_on = sys && *board::kUserArea && sys->area_bound() && scan_now;
+    if (area_on) {
         ScanOptions ao{board::kUserArea, dirs.data + "/" + kAreaDir, dirs.run, false, ~0ull};
         ao.pkg = so.pkg;
         ao.books = so.books;
@@ -22579,7 +22580,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     marks.set_log(&ident.log());
     if (sys) {
         marks.set_card_root(dirs.root);
-        if (*board::kUserArea && sys_on && scan_now)
+        if (area_on)
             marks.set_unit(dirs.data + "/" + kUnitMarksDir, library.store().root());
         marks.attach_card("");
     } else {

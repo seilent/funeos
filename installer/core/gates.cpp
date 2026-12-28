@@ -811,8 +811,8 @@ const char* const kM500EraseNoFiles =
     "1.10. If a Google account is on the player, keep its password: Android can ask for it after a restore. Erase and "
     "go on?";
 const char* const kM500RestoreAsk =
-    "Restore HiBy's firmware on the connected HiBy M500 (serial number {0}). funeOS and everything in the player's "
-    "internal storage are erased.";
+    "Restore HiBy's firmware on the connected HiBy M500 (serial number {0}). funeOS and the player's internal "
+    "storage are erased, music included.";
 const char* const kM500Restored =
     "HiBy's firmware is restored on the player and starts as new. If funeOS starts instead, run the installer again.";
 const char* const kM500StateHiby = "HiBy's firmware is on the player.";

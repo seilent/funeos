@@ -200,7 +200,7 @@ unlinked() {
 
 sweep() {
     local g p
-    for g in "$dt"/funeos.gone.*; do
+    for g in "$dt"/funeos.gone.* "$dt"/media/.funeos/funeos.gone.*; do
         real "$g" || continue
         case $g in
             *.l)
@@ -938,8 +938,13 @@ older_set() {
     esac
 }
 
+work_in() {
+    cd "$1" && [ "$(pwd -P)" = "$1" ] &&
+        [ "$(find . -maxdepth 0 -type d -user 0 ! -perm /077 2> /dev/null)" = . ]
+}
+
 logs_area() {
-    local at=$1 top=$1/funeos-logs x m y o z= g n=0 free
+    local at=$1 top=$1/funeos-logs wk=$dt x m y o z= g n=0 free
     case $at in
         *//* | */ | */. | */.. | */./* | */../* | *[!A-Za-z0-9/._-]*) at= ;;
         "$dt"/?*) ;;
@@ -948,9 +953,10 @@ logs_area() {
     [ -n "$at" ] || { say "area $1 is not a folder under /data"; return 1; }
     while read -r x m y o x; do
         [ "$m" = "$dt" ] && z=$y,$o
+        [ "$m" = "$at" ] && z=$y,$o wk=$at/.funeos
         case $at/ in
             "$m"/*)
-                [ ${#m} -le ${#dt} ] || { say "area $at is on another mount"; return 1; }
+                [ ${#m} -le ${#dt} ] || [ "$m" = "$at" ] || { say "area $at is on another mount"; return 1; }
                 ;;
         esac
     done < "$pr/mounts"
@@ -963,14 +969,16 @@ logs_area() {
         say "area free ${free} KB, the logs need 65536 KB"
         return 1
     fi
-    x=$dt/funeos.gone.$$.l
+    real "$wk" || { say "area $at has no work dir"; return 1; }
+    x=$wk/funeos.gone.$$.l
     none "$x" && (umask 077 && mkdir "$x") || { say "work dir not made"; return 1; }
     part=$x
-    step 170 copy_full "$part" || { say "logs not copied"; return 1; }
+    work_in "$x" && [ -z "$(ls -A)" ] || { say "work dir ${x##*/} is not root's own"; return 1; }
+    step 170 copy_full . || { say "logs not copied"; return 1; }
     real "$top" || { mkdir "$top" && chown "0:$g" "$top" && chmod 2775 "$top"; } ||
         { say "$top not made"; return 1; }
-    chown -R "0:$g" "$part" && find "$part" -type f -exec chmod 664 {} \; &&
-        find "$part" -mindepth 1 -type d -exec chmod 2775 {} \; && chmod 2775 "$part" ||
+    chown -R "0:$g" . && find . -type f -exec chmod 664 {} \; &&
+        find . -mindepth 1 -type d -exec chmod 2775 {} \; && chmod 2775 . ||
         { say "logs owner not set"; return 1; }
     sync
     x=$(stamp "$top" "$board" "")
@@ -983,13 +991,13 @@ logs_area() {
         older_set "$g" "$x" && n=$((n + 1))
     done
     if [ $n -gt 2 ]; then
-        part=$dt/funeos.gone.$$.o
+        part=$wk/funeos.gone.$$.o
         none "$part" && (umask 077 && mkdir "$part") || { part=; n=0; say "older logs kept, no work dir"; }
     fi
     for g in "$@"; do
         [ $n -gt 2 ] || break
         older_set "$g" "$x" || continue
-        mv "$g" "$part/${g#./}" && say "older logs ${g#./} removed"
+        (work_in "$part" && mv "$top/${g#./}" .) && say "older logs ${g#./} removed"
         n=$((n - 1))
     done
     [ -z "$part" ] || rm -rf "${part:?}"

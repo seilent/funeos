@@ -52,7 +52,7 @@ const std::vector<RescueRow> kTable = {
     {"repairall", "repair storage", kRescueM500, P::Top, S::Unfixed, K::Write, 0, P::None, kRecHelper,
      {"repair", "all"}, 300, {"repair storage?"}, A::Row, "damaged files may be lost", "music on the card stays"},
     {"format", "format storage", kRescueM500, P::Top, S::Failed, K::Write, 0, P::None, kRecHelper, {"format"}, 300,
-     {"format storage?"}, A::Row, "everything on the internal storage will be erased", "music on the card stays"},
+     {"format storage?"}, A::Row, "the internal storage will be erased, music included", "music on the card stays"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kRecHelper,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "the version on the card, in place of this one"},
     {"settings", "settings", kRescueRec, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},

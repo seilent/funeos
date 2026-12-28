@@ -215,12 +215,22 @@ int Mtp::area_dir(int at, const std::string& path, dev_t dev) const
     return fd;
 }
 
+bool Mtp::area_bound() const
+{
+    std::string mounts = read_small(p_.mounts);
+    return !find_mount(mounts, p_.data, nullptr) || find_mount(mounts, board::kUserArea, nullptr);
+}
+
 bool Mtp::make_area()
 {
     area_ok_ = false;
     if (p_.area.empty() || board::kMtpId <= 0)
         return false;
     std::string top = dir_of(p_.area), card = p_.area + "/" + kCardDir, part = card + "/mtp";
+    if (!area_bound()) {
+        fprintf(stderr, "funeos: user area %s is not mounted, refused\n", p_.area.c_str());
+        return false;
+    }
     int t = ::open(top.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     struct stat st;
     if (t < 0 || fstat(t, &st) != 0) {

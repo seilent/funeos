@@ -17,7 +17,7 @@ constexpr uint64_t kAreaThumbRoom = 256u << 20, kAreaIndexRoom = 32u << 20;
 constexpr uint64_t image_room()
 {
     uint64_t n = 0;
-    if constexpr (board::card_stage(board::kUpdateKind))
+    if constexpr (board::staged_image(board::kUpdateKind))
         for (size_t i = 0; i < kUptBoard.entries; i++)
             n += kUptBoard.caps[i];
     return std::max(std::min(n, kUptBoard.total), kUpdReserve);

@@ -164,6 +164,7 @@ public:
     void mtp_area_followed() { mtp_.area_followed(); }
     uint32_t mtp_area_moving() const { return mtp_.area_moving(); }
     bool user_area() const { return mtp_.area(); }
+    bool area_bound() const { return mtp_.area_bound(); }
     bool mtp_quiet() const { return mtp_.quiet(ops_.now_ms()); }
     void mtp_list_written(const std::string& path) { mtp_.list_written(path); }
     void set_mtp_hook(std::function<bool()> f) { usb_.set_mtp_hook(std::move(f)); }

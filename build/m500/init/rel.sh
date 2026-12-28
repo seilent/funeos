@@ -486,6 +486,17 @@ adboff() {
   AP=
   log "adb closed"
 }
+mediabind() {
+  M=$UD/rootfs/data/media
+  if [ ! -L $UD/media ] && $B mkdir -p $UD/media $M && $B mount --bind $UD/media $M; then
+    $B mount -o remount,bind,nosuid,nodev,noexec $UD/media $M && return
+    $B umount $M
+  fi
+  log "music storage not bound, nothing is stored there until the next start"
+  $B rmdir $M
+  msg "internal storage not ready" "restart the player"
+  $B sleep 5
+}
 windowhold() {
   WI=0
   WN=0
@@ -855,6 +866,7 @@ if [ $RS = 1 ]; then
     $B mount --bind $UD/funeos-wadb $UD/rootfs/data/funeos-wadb
   fi
   $B mount --bind $UD/funeos $UD/rootfs/data/funeos
+  mediabind
   $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
   SP=$!
   log "rootfs start $SP"

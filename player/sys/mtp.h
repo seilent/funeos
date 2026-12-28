@@ -71,6 +71,7 @@ public:
     bool holding() const { return holding_; }
     void card_out();
     bool area() const { return area_ok_; }
+    bool area_bound() const;
     bool make_area();
     void sweep(const std::string& card_dir) const;
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);

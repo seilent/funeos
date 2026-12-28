@@ -1840,6 +1840,7 @@ bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
     for (int i = 0, n = line[0] ? chrome_bands(b) : 1; i < n; i++)
         page_fill(c, Rect{b[i].x0 + ox, b[i].y0 + oy, b[i].x1 + ox, b[i].y1 + oy});
     PageInk title(c, InkRole::Plane, kPgChrome);
+    uint32_t misses = fonts_.fallback_misses();
     bool head = head_.paint_header(c, fonts_, ox, oy, alpha256(head_.header_alpha()));
     if (!line[0])
         return head;
@@ -1848,7 +1849,7 @@ bool ReaderPage::chrome_lines(Canvas& c, int s, int ox, int oy)
     int base = box_.y1 - std_px(tok::edge) - fonts_.descent(ts.px);
     return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,
                        alpha256(role::quickplayHint.alpha)) &&
-           head;
+           head && fonts_.fallback_misses() == misses;
 }
 
 int ReaderPage::chrome_bands(Rect* out) const

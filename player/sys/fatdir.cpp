@@ -181,6 +181,13 @@ struct PassReader : FatReader {
     }
 };
 
+constexpr size_t kDirPart = 8192, kDirEndRoom = 1024;
+
+bool dir_done(const std::vector<uint8_t>& b)
+{
+    return b.size() >= kDirEndRoom && std::all_of(b.end() - kDirEndRoom, b.end(), [](uint8_t c) { return c == 0; });
+}
+
 struct Pending {
     uint32_t cluster, parent;
     int depth;
@@ -290,12 +297,20 @@ private:
                 return fail("loop");
             if (buf_.size() + g_.csize() > kTreeDirBytes)
                 return fail("chain");
-            size_t at = buf_.size();
-            buf_.resize(at + g_.csize());
-            int e = r_.read(g_.cluster_off(c), buf_.data() + at, g_.csize());
+            size_t at = buf_.size(), part = std::min<size_t>(g_.csize(), kDirPart);
+            buf_.resize(at + part);
+            int e = r_.read(g_.cluster_off(c), buf_.data() + at, part);
             if (e)
                 return fail_io(e);
             out_.clusters++;
+            if (part < g_.csize()) {
+                if (dir_done(buf_))
+                    return cap();
+                buf_.resize(at + g_.csize());
+                e = r_.read(g_.cluster_off(c) + part, buf_.data() + at + part, g_.csize() - part);
+                if (e)
+                    return fail_io(e);
+            }
             if (!cap())
                 return false;
             uint32_t n = 0;

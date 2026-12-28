@@ -1034,6 +1034,7 @@ bool Menu::grab(fx x, fx y, int64_t at, int64_t now)
     if (laid_ && rp_.on && rp_.view() != was)
         lay_rows();
     edge_.press(x, y, edge_map(), p.s.pos(), fade_.at(now) > 0);
+    start_.press(x, y, at, caught_ && !edge_.near());
     caught_ = caught_ || edge_.on_thumb();
     touch_ = Touch::Down;
     last_y_ = y;
@@ -1051,13 +1052,17 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
     int way = y < last_y_ ? 1 : y > last_y_ ? -1 : heading_;
     heading_ = edge_.on() ? heading_ : way;
     last_y_ = y;
-    if (touch_ == Touch::Down) {
-        int64_t dx = (int64_t)x - x0, dy = (int64_t)y - y0, slop = std_u(tok::touchSlop);
-        if (dx * dx + dy * dy <= slop * slop)
-            return false;
-        touch_ = axis_of(dx, dy) == Axis::Horizontal ? Touch::Off : Touch::Drag;
-        if (touch_ != Touch::Drag)
-            return false;
+    DragStart::Step step = start_.move(x, y, at, touch_ == Touch::Drag);
+    if (step == DragStart::Step::Wait)
+        return false;
+    if (step == DragStart::Step::Aside) {
+        bool was = std::exchange(touch_, Touch::Off) == Touch::Drag;
+        if (was)
+            p.s.end_drag();
+        return was;
+    }
+    if (step == DragStart::Step::Start) {
+        touch_ = Touch::Drag;
         edge_.press(x0, y0, edge_map(), p.s.pos(), false);
         if (edge_.begin(p.s, edge_map(), x, y, at)) {
             heading_ = y > y0 ? 1 : -1;
@@ -1066,6 +1071,10 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
             p.s.begin(y, at);
         }
         return true;
+    }
+    if (step == DragStart::Step::Catch) {
+        touch_ = Touch::Drag;
+        p.s.begin(start_.y(), start_.ms());
     }
     if (edge_.on() && !edge_.follow(p.s, edge_map(), x)) {
         touch_ = Touch::Off;
@@ -1093,7 +1102,7 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
     if (was == Touch::Drag) {
         int px = p.view();
         vel_.add(at, y);
-        if (stop || lost)
+        if (stop || lost || start_.stops())
             p.s.end_drag();
         else
             p.s.release(now, vel_);
@@ -1553,6 +1562,7 @@ void JumpGrid::press(fx x, fx y, int64_t at, int64_t now)
     drag_ = false;
     down_x_ = x;
     down_y_ = y;
+    start_.press(x, y, at, caught_);
     vel_.clear();
     vel_.add(at, y);
     if (caught_)
@@ -1577,25 +1587,27 @@ bool JumpGrid::move_touch(fx x, fx y, int64_t at, int64_t now)
     if (!down_)
         return false;
     vel_.add(at, y);
-    if (drag_) {
-        pos64 was = scroll_.pos();
-        int f = focus_;
-        scroll_.drag(y, at);
-        focus_after_scroll(now);
-        return scroll_.pos() != was || focus_ != f;
-    }
-    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
-    int64_t slop = std_u(tok::touchSlop);
-    if (dx * dx + dy * dy <= slop * slop)
+    DragStart::Step step = start_.move(x, y, at, drag_);
+    if (step == DragStart::Step::Wait)
         return false;
-    press_.slop_cancel(now, true);
-    if (axis_of(dx, dy) == Axis::Horizontal) {
-        down_ = false;
-        return false;
+    if (step != DragStart::Step::Follow) {
+        press_.slop_cancel(now, true);
+        if (step == DragStart::Step::Aside) {
+            if (drag_)
+                scroll_.end_drag();
+            down_ = drag_ = false;
+            return false;
+        }
+        drag_ = true;
+        scroll_.begin(start_.y(), start_.ms());
+        if (step == DragStart::Step::Start)
+            return false;
     }
-    drag_ = true;
-    scroll_.begin(y, at);
-    return false;
+    pos64 was = scroll_.pos();
+    int f = focus_;
+    scroll_.drag(y, at);
+    focus_after_scroll(now);
+    return scroll_.pos() != was || focus_ != f;
 }
 
 int JumpGrid::release(const Event& in, int64_t now)
@@ -1614,7 +1626,10 @@ int JumpGrid::release(fx x, fx y, int64_t at, int64_t now)
     vel_.add(at, y);
     if (drag_) {
         drag_ = false;
-        scroll_.release(now, vel_);
+        if (start_.stops())
+            scroll_.end_drag();
+        else
+            scroll_.release(now, vel_);
         return -2;
     }
     int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;

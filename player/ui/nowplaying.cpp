@@ -5879,6 +5879,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         plain_caught_ = plain_down_ && plain_scroll_.grab(e.ms);
         if (plain_down_) {
             plain_edge_.press(e.x, e.y, plain_map(), plain_scroll_.pos(), plain_fade_.at(now) > 0);
+            plain_start_.press(e.x, e.y, e.ms, plain_caught_ && !plain_edge_.near());
             plain_caught_ = plain_caught_ || plain_edge_.on_thumb();
             plain_vel_.clear();
             plain_vel_.add(e.ms, e.y);
@@ -5890,20 +5891,25 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         if (!plain_down_)
             return Act::None;
         plain_vel_.add(e.ms, e.y);
-        if (!plain_drag_) {
-            int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
-            int64_t slop = std_u(tok::touchSlop);
-            if (dx * dx + dy * dy <= slop * slop)
-                return Act::None;
-            if (axis_of(dx, dy) == Axis::Horizontal) {
-                plain_down_ = false;
-                return Act::None;
+        DragStart::Step step = plain_start_.move(e.x, e.y, e.ms, plain_drag_);
+        if (step == DragStart::Step::Wait)
+            return Act::None;
+        if (step == DragStart::Step::Aside) {
+            plain_down_ = false;
+            if (std::exchange(plain_drag_, false)) {
+                plain_scroll_.end_drag();
+                mark(kSiteLyricsUp);
             }
-            plain_drag_ = true;
+            return Act::None;
+        }
+        if (step == DragStart::Step::Start) {
             plain_edge_.press(touch_x_, touch_y_, plain_map(), plain_scroll_.pos(), false);
             if (!plain_edge_.begin(plain_scroll_, plain_map(), e.x, e.y, e.ms))
                 plain_scroll_.begin(e.y, e.ms);
+        } else if (step == DragStart::Step::Catch) {
+            plain_scroll_.begin(plain_start_.y(), plain_start_.ms());
         }
+        plain_drag_ = true;
         if (plain_edge_.on() && !plain_edge_.follow(plain_scroll_, plain_map(), e.x)) {
             plain_down_ = plain_drag_ = false;
             plain_edge_.drop();
@@ -5922,7 +5928,7 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
         release_presses(touch_tap(touch_x_, touch_y_, e.x, e.y), now);
         if (plain_drag_) {
             plain_vel_.add(e.ms, e.y);
-            if (plain_edge_.lost(plain_scroll_))
+            if (plain_edge_.lost(plain_scroll_) || plain_start_.stops())
                 plain_scroll_.end_drag();
             else
                 plain_scroll_.release(now, plain_vel_);

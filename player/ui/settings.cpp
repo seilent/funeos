@@ -2560,6 +2560,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.clear();
         vel_.add(e.ms, e.y);
         edge_.press(e.x, e.y, editing_ ? ThumbMap{} : edge_map(), scroll_.pos(), fade_.at(now) > 0);
+        start_.press(e.x, e.y, e.ms, caught && e.y >= tok::page_contentTop && !editing_ && !edge_.near());
         touch_header_ = chrome_.header_hit(e.x, e.y);
         down_row_ = e.y >= tok::page_contentTop && !caught && !edge_.on_thumb()
                         ? row_at((pos64)(e.y - tok::page_contentTop) + scroll_.pos())
@@ -2576,34 +2577,40 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         }
         return Act::None;
     }
-    case Ev::TouchMove:
+    case Ev::TouchMove: {
         if (!down_)
             return Act::None;
         vel_.add(e.ms, e.y);
-        if (drag_) {
-            if (edge_.on() && !edge_.follow(scroll_, edge_map(), e.x)) {
-                down_ = drag_ = false;
-                edge_.drop();
-                scroll_.end_drag();
-                return Act::None;
-            }
-            scroll_.drag(e.y, e.ms);
-            clamp_focus_to_view(now);
-        } else if (!touch_tap(down_x_, down_y_, e.x, e.y)) {
+        if (drag_ && edge_.on() && !edge_.follow(scroll_, edge_map(), e.x)) {
+            down_ = drag_ = false;
+            edge_.drop();
+            scroll_.end_drag();
+            return Act::None;
+        }
+        DragStart::Step step = start_.move(e.x, e.y, e.ms, drag_);
+        if (step == DragStart::Step::Wait)
+            return Act::None;
+        if (step != DragStart::Step::Follow) {
             lit_.up();
             press_dirty_ = glow_.off() || press_dirty_;
-            int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
-            if (editing_ || axis_of(dx, dy) == Axis::Horizontal) {
-                down_ = false;
+            if (editing_ || step == DragStart::Step::Aside) {
+                down_ = drag_ = false;
                 scroll_.end_drag();
                 return Act::None;
             }
             drag_ = true;
             was_focus_ = -1;
-            if (!edge_.begin(scroll_, edge_map(), e.x, e.y, e.ms))
-                scroll_.begin(e.y, e.ms);
+            if (step == DragStart::Step::Start) {
+                if (!edge_.begin(scroll_, edge_map(), e.x, e.y, e.ms))
+                    scroll_.begin(e.y, e.ms);
+                return Act::None;
+            }
+            scroll_.begin(start_.y(), start_.ms());
         }
+        scroll_.drag(e.y, e.ms);
+        clamp_focus_to_view(now);
         return Act::None;
+    }
     case Ev::TouchUp: {
         if (!down_)
             return Act::None;
@@ -2618,7 +2625,7 @@ SettingsPage::Act SettingsPage::event(const Event& e, int64_t now)
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
-            if (lost)
+            if (lost || start_.stops())
                 scroll_.end_drag();
             else
                 scroll_.release(now, vel_);

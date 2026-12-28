@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/gesture.h"
 #include "../core/input.h"
 #include "../core/press.h"
 #include "../core/scroll.h"
@@ -317,6 +318,7 @@ private:
     Velocity vel_;
     bool down_ = false, drag_ = false, slop_quiet_ = false;
     fx down_x_ = 0, down_y_ = 0;
+    DragStart start_;
     int down_tile_ = -1;
     bool retry_ = false;
     PressSlots press_;

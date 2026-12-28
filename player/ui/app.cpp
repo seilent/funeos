@@ -2458,6 +2458,7 @@ bool App::pan_layers(bool front, int64_t now)
         menu_stale_ = staled("pan_layers");
     home_scroll_.set(home_scroll_.target());
     home_drag_ = false;
+    home_start_.drop();
     home_press_.drop();
     qp_rest();
     if (front)
@@ -2936,6 +2937,7 @@ void App::qp_focus(bool front, int64_t now)
         return;
     knob_at_ = -1;
     home_drag_ = false;
+    home_start_.drop();
     home_press_.drop();
     qp_.land();
     if (front)
@@ -8520,6 +8522,7 @@ void App::home_item_done(int64_t now, const char* by)
     home_press_.drop();
     touch_item_ = -1;
     home_drag_ = false;
+    home_start_.drop();
     home_limit();
     word_room_at_ = 0;
     home_scroll_.set(home_scroll_.pos());
@@ -32927,6 +32930,7 @@ void App::take_touch(bool np)
         np_.cancel_touch();
     kbd_.cancel_touch();
     home_press_.drop();
+    home_start_.drop();
     home_items_.drop();
     home_lit_.up();
     home_glow_.clear();
@@ -35714,6 +35718,7 @@ void App::overlay_event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_at_ = e.pressed();
+        home_start_.press(e.x, e.y, e.ms, false);
         drag_top_ = jump ? jump_.offset() == 0 : menu_.at_top(e.y);
         drag_scrolled_ = false;
         drag_y_min_ = e.y;
@@ -39355,25 +39360,33 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         break;
     case Ev::KnobSelect:
         return HomeGo::Select;
-    case Ev::TouchMove:
+    case Ev::TouchMove: {
         if (!touch_down_)
             break;
         home_vel_.add(e.ms, e.y);
-        if (home_drag_) {
-            home_scroll_.drag(e.y, e.ms, home_vel_.per_s());
-            home_focus_after_scroll(now);
+        DragStart::Step step = home_start_.move(e.x, e.y, e.ms, home_drag_);
+        if (step == DragStart::Step::Wait)
             break;
-        }
-        if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
+        if (step != DragStart::Step::Follow) {
             home_press_.slop_cancel(now);
             home_items_.slop_cancel(now, true);
             home_lit_.up();
-            if (home && home_scroll_.limit() > 0 && axis_of(e.x - touch_x_, e.y - touch_y_) == Axis::Vertical) {
-                home_drag_ = true;
-                home_scroll_.begin(e.y, e.ms);
+            if (step == DragStart::Step::Aside) {
+                if (std::exchange(home_drag_, false))
+                    home_scroll_.end_drag();
+                break;
             }
+            if (!home || home_scroll_.limit() <= 0)
+                break;
+            home_drag_ = true;
+            home_scroll_.begin(home_start_.y(), home_start_.ms());
+            if (step == DragStart::Step::Start)
+                break;
         }
+        home_scroll_.drag(e.y, e.ms, home_vel_.per_s());
+        home_focus_after_scroll(now);
         break;
+    }
     case Ev::TouchDown: {
         touch_down_ = true;
         touch_x_ = e.x;
@@ -39383,6 +39396,7 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         home_vel_.clear();
         home_vel_.add(e.ms, e.y);
         touch_item_ = home ? home_hit(e) : -1;
+        home_start_.press(e.x, e.y, e.ms, caught && touch_item_ != -2);
         knob_focus(now, false);
         if (caught && touch_item_ != -2)
             touch_item_ = -1;
@@ -39410,7 +39424,10 @@ App::HomeGo App::home_event(const Event& in, bool home, int64_t now)
         if (home_drag_) {
             home_drag_ = false;
             home_vel_.add(e.ms, e.y);
-            home_scroll_.release(now, home_vel_);
+            if (home_start_.stops())
+                home_scroll_.end_drag();
+            else
+                home_scroll_.release(now, home_vel_);
             break;
         }
         int64_t dx = e.x - touch_x_, dy = e.y - touch_y_;
@@ -45253,6 +45270,7 @@ void App::pulldown_event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
+        home_start_.press(e.x, e.y, e.ms, false);
         touch_item_ = pull_.hit(e.x, e.y);
         pull_lp_item_ = touch_item_;
         pull_lp_at_ = pull_lp_item_ == PullDown::Bluetooth || pull_lp_item_ == PullDown::Wifi ? e.ms : -1;

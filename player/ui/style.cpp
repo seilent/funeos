@@ -6945,6 +6945,8 @@ Act Style::event(const Event& e, int64_t now)
             } else if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_) {
                 cdrag_ = {t.n, p.px_y >> kFxBits, cols_.cols[(size_t)t.n].gain10, false, p.px_x >> kFxBits};
             }
+            if (!tap_ok_ && !pull && !scrub_arm_ && !mp_.arm && cdrag_.col < 0 && !sheet_on())
+                drag_.caught();
             bool free = tap_ok_ && form_down_ == Form::None && !pull;
             if (free && dips(sd, t))
                 dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
@@ -7033,6 +7035,8 @@ Act Style::event(const Event& e, int64_t now)
         bool was = drag_.state() == Gesture::State::Vertical;
         drag_.move(e.x, e.y, e.ms);
         Gesture::State st = drag_.state();
+        if (was && st == Gesture::State::Horizontal)
+            scroll_.end_drag();
         if (st != Gesture::State::Pending)
             press_cancel(now);
         if (st == Gesture::State::Vertical && !was && sheet_on()) {
@@ -7086,7 +7090,7 @@ Act Style::event(const Event& e, int64_t now)
             dev_did(DevDid::Drag, DevZone::Scroll, now);
             bool lets = !was && eq_held();
             if (!was)
-                scroll_.begin(e.y, e.ms);
+                scroll_.begin(drag_.start_y(), drag_.start_ms());
             tap_ok_ = false;
             pos64 was_at = scroll_.pos();
             scroll_.drag(e.y, e.ms);
@@ -7164,6 +7168,7 @@ Act Style::event(const Event& e, int64_t now)
     }
     rd_.armed = false;
     bool dragged = mp_.on || drag_.state() == Gesture::State::Vertical, scrubbed = scrub_on_, mapped = mp_.arm;
+    bool stops = drag_.stops();
     if (scrubbed && !busy()) {
         scrub_move(e.y, now);
         if (scrub_on_ && scrub_to_ >= 0 && scrub_to_ != scrub_at_)
@@ -7175,8 +7180,12 @@ Act Style::event(const Event& e, int64_t now)
     map_end(now);
     if (bar_open())
         bar_last_ = now;
-    if (dragged && !scrubbed && !ran && scrolls(sides_[front_]))
-        scroll_.release(now, vel_);
+    if (dragged && !scrubbed && !ran && scrolls(sides_[front_])) {
+        if (stops)
+            scroll_.end_drag();
+        else
+            scroll_.release(now, vel_);
+    }
     lift_press(now);
     Gesture::Edge armed = edge_.edge();
     Swipe sw = edge_.state() != Gesture::State::Idle ? edge_.up(e.x, e.y, e.ms, e.bare_lift) : Swipe::None;

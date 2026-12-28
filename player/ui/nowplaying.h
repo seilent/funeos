@@ -1869,6 +1869,7 @@ private:
     EdgeDrag plain_edge_;
     ThumbMap plain_map() const;
     bool plain_down_ = false, plain_drag_ = false, plain_caught_ = false;
+    DragStart plain_start_;
     Thumb plain_bar_, plain_thumb_;
     ThumbFade plain_fade_;
     std::vector<GlyphRun> plain_lines_;

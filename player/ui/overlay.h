@@ -392,6 +392,7 @@ private:
     At want_;
     bool want_on_ = false, scrolls_ = false, apart_ = false, caught_ = false;
     Touch touch_ = Touch::Up;
+    DragStart start_;
     fx last_y_ = 0;
     Pane rp_, np_;
     bool live_notes_ = false, grip_notes_ = false;
@@ -547,6 +548,7 @@ private:
     Scroll scroll_{ScrollKind::Grid};
     Velocity vel_;
     bool down_ = false, drag_ = false, caught_ = false, lifted_ = false, deco_ = false;
+    DragStart start_;
     int dx_ = 0, dy_ = 0;
     fx down_x_ = 0, down_y_ = 0;
     Thumb bar_, thumb_;

@@ -2321,9 +2321,13 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
         touch_x_ = e.x;
         touch_y_ = e.y;
         touch_ms_ = e.ms;
-        touch_list_ = (pos64)e.y >= rows_top();
+        bool head = (pos64)e.y < rows_top();
+        bool catches = head && list_.scroll().flinging() && !header_hit(e.x, e.y);
+        touch_list_ = !head || catches;
         head_drag_ = !touch_list_;
-        rings_.touch = ring_hit(e.x, e.y);
+        if (touch_list_)
+            list_.press(e.x, e.y, e.ms, now, catches ? -1 : ListView::kByPlace);
+        rings_.touch = touch_list_ && list_.caught() ? -1 : ring_hit(e.x, e.y);
         head_touch_ = !touch_list_ && rings_.touch < 0 && head_hit(e.x, e.y);
         art_touch_ = head_touch_ && art_hit(e.x, e.y);
         head_sheet_ = false;
@@ -2333,13 +2337,9 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             rings_.press[rings_.ring].down(now);
             dirty_ = true;
         }
-        if (touch_list_) {
-            int row;
-            list_touch(e, now, row);
-            if (list_.pressed_row() >= 0 && rings_.on) {
-                rings_.on = false;
-                ring_flip_ = true;
-            }
+        if (touch_list_ && list_.pressed_row() >= 0 && rings_.on) {
+            rings_.on = false;
+            ring_flip_ = true;
         }
         return Act::None;
     }
@@ -2349,7 +2349,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             if (axis_of((int64_t)e.x - touch_x_, (int64_t)e.y - touch_y_) == Axis::Vertical) {
                 head_touch_ = art_touch_ = false;
                 touch_list_ = true;
-                list_.press(touch_x_, touch_y_, touch_ms_, now, -1);
+                list_.press(touch_x_, touch_y_, touch_ms_, now, -1, true);
             }
         }
         if (rings_.touch >= 0 && !touch_tap(touch_x_, touch_y_, e.x, e.y)) {

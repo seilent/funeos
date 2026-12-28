@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/gesture.h"
 #include "../core/input.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
@@ -682,6 +683,7 @@ private:
     int scrob_ = 0;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;
+    DragStart start_;
     EdgeDrag edge_;
     fx down_x_ = 0, down_y_ = 0;
     int down_row_ = -1;

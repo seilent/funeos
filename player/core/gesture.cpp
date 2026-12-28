@@ -40,6 +40,25 @@ Swipe swipe_down_of(int64_t dx, int64_t dy)
     return Swipe::Down;
 }
 
+DragStart::Step DragStart::move(fx x, fx y, int64_t ms, bool on)
+{
+    if (on && !caught_)
+        return Step::Follow;
+    int64_t dx = (int64_t)x - x0_, dy = (int64_t)y - y0_;
+    fx early = std_u(tok::pickerDragStart);
+    bool near = touch_tap(x0_, y0_, x, y), vertical = axis_of(dx, dy) == Axis::Vertical, caught = caught_;
+    if (near && !on && !(caught && vertical && mag(dy) > early))
+        return Step::Wait;
+    caught_ = caught && near;
+    if (!near && !vertical)
+        return Step::Aside;
+    if (on)
+        return Step::Follow;
+    y_ = !caught ? y : dy < 0 ? y0_ - early : y0_ + early;
+    ms_ = caught ? ms0_ : ms;
+    return caught ? Step::Catch : Step::Start;
+}
+
 void Gesture::arm(fx x, fx y, Edge edge, bool bottom, bool turn, int64_t ms)
 {
     state_ = State::Pending;
@@ -51,6 +70,7 @@ void Gesture::arm(fx x, fx y, Edge edge, bool bottom, bool turn, int64_t ms)
     bottom_ = bottom;
     turn_ = turn;
     vertical_ = down_ = turned_ = land_ = kept_ = false;
+    start_.press(x, y, ms, false);
 }
 
 void Gesture::arm_vertical(fx x, fx y, bool down, int64_t ms)
@@ -75,9 +95,13 @@ bool Gesture::move(fx x, fx y, int64_t ms)
         ay_ = py_ = y;
         return false;
     }
-    if (state_ != State::Pending || touch_tap(x0_, y0_, x, y))
+    bool on = stops();
+    if (state_ != State::Pending && !on)
         return false;
-    state_ = axis_of((int64_t)x - x0_, (int64_t)y - y0_) == Axis::Horizontal ? State::Horizontal : State::Vertical;
+    DragStart::Step step = start_.move(x, y, ms, on);
+    if (step == DragStart::Step::Wait || step == DragStart::Step::Follow)
+        return false;
+    state_ = step == DragStart::Step::Aside ? State::Horizontal : State::Vertical;
     ax_ = px_ = x;
     ay_ = py_ = y;
     return true;

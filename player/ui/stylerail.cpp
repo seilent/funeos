@@ -3226,6 +3226,8 @@ Act Style::pull_event(const Event& e, int64_t now)
             int at = pull_row_at(y);
             pr_.touch = kTouchList;
             pr_.tap = !pr_.sc.grab(e.ms);
+            if (!pr_.tap)
+                pr_.g.caught();
             pr_.path = at < 0 ? std::string() : pshow_.dev[(size_t)at].path;
             pr_.pick = -1;
             pr_.edged = pr_.mode != PullMode::List && edge <= kScreen.x0 && edge_band(e.x) == Gesture::Edge::Left;
@@ -3277,6 +3279,7 @@ Act Style::pull_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchMove) {
         if (pr_.touch == kTouchColumn)
             return Act::None;
+        bool was = pr_.g.state() == Gesture::State::Vertical;
         pr_.g.move(e.x, e.y, e.ms);
         pr_.vel.add(e.ms, e.x);
         Gesture::State st = pr_.g.state();
@@ -3331,10 +3334,12 @@ Act Style::pull_event(const Event& e, int64_t now)
             if (wh_.press >= 0 && !wh_.play && wh_.lift < 0)
                 menu_lift(now);
         }
+        if (st == Gesture::State::Horizontal && std::exchange(pr_.scroll, false))
+            pr_.sc.end_drag();
         if (st == Gesture::State::Vertical && pr_.touch == kTouchList && pl_[kPlD].whole) {
             dev_did(DevDid::Drag, DevZone::Scroll, now);
             if (!std::exchange(pr_.scroll, true))
-                pr_.sc.begin(e.y, e.ms);
+                pr_.sc.begin(was ? e.y : pr_.g.start_y(), was ? e.ms : pr_.g.start_ms());
             pr_.sc.drag(e.y, e.ms);
             pr_.vy.add(e.ms, e.y);
             seq_++;
@@ -3351,6 +3356,7 @@ Act Style::pull_event(const Event& e, int64_t now)
         return Act::None;
     int kind = std::exchange(pr_.touch, 0), tile = std::exchange(pr_.tile, -1);
     Gesture::State ended = pr_.g.state();
+    bool stops = pr_.g.stops();
     bool tap = ended == Gesture::State::Pending && !pr_.bar, moved = ended == Gesture::State::Horizontal;
     bool full = (pr_.slid ? pr_.base : pull_edge(now)) <= kScreen.x0;
     bool card = kind == kTouchList && tap && pr_.tap && full && card_at(x, y, now);
@@ -3363,8 +3369,12 @@ Act Style::pull_event(const Event& e, int64_t now)
     pr_.down = false;
     pr_.last = now;
     pr_.hold = -1;
-    if (std::exchange(pr_.scroll, false))
-        pr_.sc.release(now, pr_.vy);
+    if (std::exchange(pr_.scroll, false)) {
+        if (stops)
+            pr_.sc.end_drag();
+        else
+            pr_.sc.release(now, pr_.vy);
+    }
     if (kind == kTouchColumn) {
         dev_tap(now);
         pull_close(now);
@@ -4507,6 +4517,8 @@ Act Style::quest_event(const Event& e, int64_t now)
             pr_.tap = !pr_.sc.grab(e.ms);
             pr_.scroll = false;
             pr_.g.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
+            if (!pr_.tap)
+                pr_.g.caught();
             pr_.vy.clear();
             pr_.vy.add(e.ms, e.y);
         }
@@ -4523,12 +4535,15 @@ Act Style::quest_event(const Event& e, int64_t now)
         return Act::None;
     }
     if (e.kind == Ev::TouchMove && pr_.down && pr_.touch == kTouchList) {
+        bool was = pr_.g.state() == Gesture::State::Vertical;
         pr_.g.move(e.x, e.y, e.ms);
+        if (pr_.g.state() == Gesture::State::Horizontal && std::exchange(pr_.scroll, false))
+            pr_.sc.end_drag();
         if (pr_.g.state() != Gesture::State::Vertical || pl_[kPlD].whole < qu_.ver)
             return Act::None;
         dev_did(DevDid::Drag, DevZone::Scroll, now);
         if (!std::exchange(pr_.scroll, true))
-            pr_.sc.begin(e.y, e.ms);
+            pr_.sc.begin(was ? e.y : pr_.g.start_y(), was ? e.ms : pr_.g.start_ms());
         pr_.sc.drag(e.y, e.ms);
         pr_.vy.add(e.ms, e.y);
         seq_++;
@@ -4556,9 +4571,13 @@ Act Style::quest_event(const Event& e, int64_t now)
     if (slid)
         return Act::None;
     if (std::exchange(pr_.touch, 0) == kTouchList) {
+        bool stops = pr_.g.stops();
         pr_.g.reset();
         if (std::exchange(pr_.scroll, false)) {
-            pr_.sc.release(now, pr_.vy);
+            if (stops)
+                pr_.sc.end_drag();
+            else
+                pr_.sc.release(now, pr_.vy);
             return Act::None;
         }
         i = pr_.tap ? i : -1;

@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "../core/gesture.h"
 #include "../core/press.h"
 #include "../core/scroll.h"
 #include "../core/tween.h"
@@ -256,7 +257,7 @@ public:
     void scroll_to(int64_t now, pos64 to, int row, int ms, Curve c);
 
     static constexpr int kByPlace = -2;
-    void press(fx x, fx y, int64_t at, int64_t now, int row = kByPlace);
+    void press(fx x, fx y, int64_t at, int64_t now, int row = kByPlace, bool late = false);
     int hit(fx x, fx y, int& col, bool& ring);
     bool ring_in(int row, fx x, fx y, int rx, int ry, int rr) const;
     fx hit_h(int row, bool& box, bool& line);
@@ -270,6 +271,7 @@ public:
     void move_touch(fx x, fx y, int64_t at, int64_t now);
     bool release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col);
     bool dragging() const { return drag_; }
+    bool caught() const { return down_ && caught_; }
     bool edge_dragging() const { return edge_.on(); }
     bool edge_near() const { return down_ && edge_.near(); }
     bool pressed() const { return down_; }
@@ -451,8 +453,9 @@ private:
     int prev_row_ = -1;
     int64_t focus_at_ = -1000000;
     Tween alpha_in_, alpha_out_;
-    bool down_ = false, drag_ = false, slid_ = false;
+    bool down_ = false, drag_ = false, slid_ = false, caught_ = false;
     fx down_x_ = 0, down_y_ = 0;
+    DragStart start_;
     int down_row_ = -1, down_col_ = 0;
     int was_row_ = -1, was_col_ = 0;
     bool ring_down_ = false;

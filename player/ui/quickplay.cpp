@@ -1209,6 +1209,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         down_y_ = e.y;
         vel_.clear();
         vel_.add(e.ms, e.y);
+        start_.press(e.x, e.y, e.ms, caught);
         down_tile_ = caught ? -1 : hit(e.x, e.y);
         if (down_tile_ >= 0) {
             focus_ = down_tile_;
@@ -1220,24 +1221,26 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         if (!down_)
             return Act::None;
         vel_.add(e.ms, e.y);
-        if (drag_) {
-            scroll_.drag(e.y, e.ms);
-            clamp_focus_to_view();
-            return Act::None;
-        }
-        int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
-        int64_t slop = std_u(tok::touchSlop);
-        if (dx * dx + dy * dy <= slop * slop) {
+        DragStart::Step step = start_.move(e.x, e.y, e.ms, drag_);
+        if (step == DragStart::Step::Wait) {
             slop_quiet_ = down_tile_ >= 0;
             return Act::None;
         }
-        press_.slop_cancel(now);
-        if (axis_of(dx, dy) == Axis::Horizontal) {
-            down_ = false;
-            return Act::None;
+        if (step != DragStart::Step::Follow) {
+            press_.slop_cancel(now);
+            if (step == DragStart::Step::Aside) {
+                if (drag_)
+                    scroll_.end_drag();
+                down_ = drag_ = false;
+                return Act::None;
+            }
+            drag_ = true;
+            scroll_.begin(start_.y(), start_.ms());
+            if (step == DragStart::Step::Start)
+                return Act::None;
         }
-        drag_ = true;
-        scroll_.begin(e.y, e.ms);
+        scroll_.drag(e.y, e.ms);
+        clamp_focus_to_view();
         return Act::None;
     }
     case Ev::TouchUp: {
@@ -1247,7 +1250,10 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         vel_.add(e.ms, e.y);
         if (drag_) {
             drag_ = false;
-            scroll_.release(now, vel_);
+            if (start_.stops())
+                scroll_.end_drag();
+            else
+                scroll_.release(now, vel_);
             clamp_focus_to_view();
             return Act::None;
         }

@@ -6467,6 +6467,7 @@ private:
     Press home_press_;
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
+    DragStart home_start_;
     Velocity home_vel_;
     bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false, bt_item_ = board::kBtCleared,
          apps_item_ = false, lists_item_ = true, history_item_ = true;

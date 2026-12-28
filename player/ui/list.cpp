@@ -917,10 +917,10 @@ bool ListView::ring_in(int row, fx x, fx y, int rx, int ry, int rr) const
     return dx * dx + dy * dy <= (int64_t)rr * rr;
 }
 
-void ListView::press(fx x, fx y, int64_t at, int64_t now, int row)
+void ListView::press(fx x, fx y, int64_t at, int64_t now, int row, bool late)
 {
     bool flung = scroll_.flinging();
-    bool caught = scroll_.grab(at);
+    bool caught = caught_ = scroll_.grab(at);
     if (flung) {
         landed_ = first_visible();
         grabbed_ = true;
@@ -933,6 +933,7 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now, int row)
     vel_.add(at, y);
     down_row_ = was_row_ = -1;
     edge_.press(x, y, thumb_map(*this), scroll_.pos() - collapse_, thumb_shown);
+    start_.press(x, y, at, caught && !late && !edge_.near());
     if (caught || edge_.on_thumb())
         return;
     int col = 0;
@@ -975,27 +976,29 @@ void ListView::move_touch(fx x, fx y, int64_t at, int64_t now)
         scroll_.end_drag();
         return;
     }
-    if (drag_) {
-        scroll_.drag(y, at);
-        focus_after_scroll(now);
+    DragStart::Step step = start_.move(x, y, at, drag_);
+    if (step == DragStart::Step::Wait)
         return;
+    if (step != DragStart::Step::Follow) {
+        press_.slop_cancel(now);
+        if (glow_.key() == down_row_)
+            glow_.clear();
+        if (step == DragStart::Step::Aside) {
+            down_ = drag_ = false;
+            scroll_.end_drag();
+            return;
+        }
+        drag_ = true;
+        was_row_ = -1;
+        if (step == DragStart::Step::Start) {
+            if (!edge_.begin(scroll_, thumb_map(*this), x, y, at))
+                scroll_.begin(y, at);
+            return;
+        }
+        scroll_.begin(start_.y(), start_.ms());
     }
-    int64_t dx = (int64_t)x - down_x_, dy = (int64_t)y - down_y_;
-    int64_t slop = std_u(tok::touchSlop);
-    if (dx * dx + dy * dy <= slop * slop)
-        return;
-    press_.slop_cancel(now);
-    if (glow_.key() == down_row_)
-        glow_.clear();
-    if (axis_of(dx, dy) == Axis::Horizontal) {
-        down_ = false;
-        scroll_.end_drag();
-        return;
-    }
-    drag_ = true;
-    was_row_ = -1;
-    if (!edge_.begin(scroll_, thumb_map(*this), x, y, at))
-        scroll_.begin(y, at);
+    scroll_.drag(y, at);
+    focus_after_scroll(now);
 }
 
 bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& tap_col)
@@ -1008,7 +1011,7 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     vel_.add(at, y);
     if (drag_) {
         drag_ = false;
-        if (lost)
+        if (lost || start_.stops())
             scroll_.end_drag();
         else
             scroll_.release(now, vel_);

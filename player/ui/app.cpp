@@ -20778,7 +20778,7 @@ void App::media_key(const Event& e, int64_t now)
     now = step_time(now);
     cancel_exit();
     if (!screen_on() && !off_key(e.kind)) {
-        note_off_input();
+        note_off_input(now, false);
         return;
     }
     if (web_track()) {
@@ -34662,6 +34662,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Wait;
     if (playing && !lpa)
         return SleepBlock::Playing;
+    if (!menu && !playing && now < stay_until())
+        return SleepBlock::Wait;
     if (board::kSleepAuto && !f.display_down)
         return SleepBlock::Display;
     if (lpa && !f.lpa_ready)
@@ -36955,7 +36957,9 @@ void App::run_event(const Event& e, int64_t now)
         select_edge(e.kind == Ev::SelectDown, now);
         return;
     }
-    note_off_input();
+    bool touched = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+    bool stepped = e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw || e.kind == Ev::VolUp || e.kind == Ev::VolDown;
+    note_off_input(now, off_key(e.kind) && !touched && !(stepped && prefs().lock_knob));
     if (e.kind == Ev::TouchUp)
         release_thumbs(now);
     resume_keyboard();
@@ -38999,6 +39003,10 @@ void App::poll_player(int64_t now)
         if (std::exchange(end_off_, false))
             sleep_off_at_ = -1;
     }
+    if (playing || was_playing_)
+        stay_from_ = playing || player_->ended() ? -1 : now;
+    if (!playing && was_playing_ && stay_until() > now && prefs().when_idle == WhenIdle::Sleep)
+        log_event("funeos: paused, no sleep for %d min\n", prefs().sleep_pause);
     was_playing_ = playing;
     uint32_t key = player_->track();
     bool keyed = key != start_key_, started = player_->starts() != starts_seen_, fire = keyed;
@@ -40769,7 +40777,7 @@ int64_t App::wake_step() const
         take(end);
     }
     if (off_ && board::kSleep)
-        take(sleep_again_);
+        take(std::max(sleep_again_, stay_until()));
     if (off_ && pass_wait_)
         take(std::max(off_at_, last_input_) + kPassAfterMs);
     if (now_ < wifi_until_)

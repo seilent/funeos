@@ -185,6 +185,7 @@ trait kRingBytes 4194304
 trait kPcmCleared 1
 trait kAudioAgm 0
 trait kSleepAuto 1
+trait kPlayWakes 1
 trait kSleepParksWifi 1
 trait kSpmWake "/sys/devices/platform/icx_pm_helper/spm_r12"
 trait kSpmLines "/sys/devices/platform/icx_pm_helper/eint_sta"

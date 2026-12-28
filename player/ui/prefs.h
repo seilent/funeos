@@ -39,6 +39,7 @@ constexpr NpButtons kNpButtonsFirst =
     tok::npRingColumn != 0 && tok::npArtRow == tok::npArt ? NpButtons::Bottom : NpButtons::Side;
 enum class Resume : uint8_t { Off, Track, Position };
 enum class WhenIdle : uint8_t { PowerOff, Sleep };
+constexpr int kSleepPauseMin[] = {0, 5, 15};
 enum class SaverMode : uint8_t { Off, On, Charge };
 enum class OutputGain : uint8_t { Low = 0, Mid = 1, High = 3 };
 enum class DsdOutput : uint8_t { Dop, Pcm };
@@ -117,6 +118,7 @@ struct Prefs {
     SaverMode saver_mode = SaverMode::On;
     int screen_off_s = (int)(tok::settings_screenOffDefault >> kFxBits);
     int idle_min = (int)(tok::settings_idleDefault >> kFxBits);
+    int sleep_pause = kSleepPauseMin[1];
     WhenIdle when_idle = board::kIdleSleep ? WhenIdle::Sleep : WhenIdle::PowerOff;
     bool charge_limit = false;
     int charge_speed = board::kChargeFastMa;
@@ -205,7 +207,7 @@ struct Prefs {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && dynamic_color == o.dynamic_color && brightness == o.brightness && wb == o.wb &&
                nothing_picture == o.nothing_picture && nothing_text == o.nothing_text &&
                nothing_subtext == o.nothing_subtext &&
-               saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
+               saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && sleep_pause == o.sleep_pause && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&
                lock_knob == o.lock_knob && power_menu == o.power_menu && off_keys == o.off_keys && hold_set == o.hold_set && swap_keys == o.swap_keys && fourth_key == o.fourth_key && boot_logo == o.boot_logo && remote == o.remote && artists == o.artists && play_through == o.play_through &&
                clock == o.clock && battery_percent == o.battery_percent && status_volume == o.status_volume && screen_lock == o.screen_lock && saver_lyrics_scene == o.saver_lyrics_scene && saver_blur == o.saver_blur && saver_half == o.saver_half && np_when_idle == o.np_when_idle && np_buttons == o.np_buttons && np_hide == o.np_hide && quickplay == o.quickplay &&
                jack_detect == o.jack_detect && artist_photo == o.artist_photo && lyrics_style == o.lyrics_style && no_synced == o.no_synced && mv_style == o.mv_style && mv_random == o.mv_random && nav_bar == o.nav_bar && nav_order == o.nav_order && nav_button == o.nav_button && gestures == o.gestures && kana_keys == o.kana_keys && accent_keys == o.accent_keys && usb_mode == o.usb_mode && usb_feedback == o.usb_feedback && usb_debug == o.usb_debug && usb_output == o.usb_output && eq[0] == o.eq[0] && eq[1] == o.eq[1] && eq_graphic[0] == o.eq_graphic[0] &&

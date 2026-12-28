@@ -489,6 +489,8 @@ std::string prefs_text(const Prefs& p)
         kv("whenIdle", p.when_idle == WhenIdle::Sleep ? "sleep" : "powerOff");
     if (board::kIdleSleep)
         kv("whenIdleDefault", "sleep");
+    if (board::kSleep && !board::kPlayWakes)
+        kv("sleepAfterPause", std::to_string(p.sleep_pause));
     if (board::kChargeLimit)
         kv("chargeLimit", p.charge_limit ? board::kChargeLimitPref : "off");
     if (*board::kChargeCurrent)
@@ -998,6 +1000,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "whenIdle") {
             if (board::kSleep && (v == "sleep" || v == "powerOff"))
                 p.when_idle = v == "sleep" ? WhenIdle::Sleep : WhenIdle::PowerOff;
+        } else if (k == "sleepAfterPause") {
+            for (int m : kSleepPauseMin)
+                if (v == std::to_string(m))
+                    p.sleep_pause = m;
         } else if (k == "whenIdleDefault") {
             idle_marked = v == "sleep";
         } else if (k == "chargeLimit") {

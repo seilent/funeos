@@ -201,6 +201,7 @@ public:
         Wifi,
         Streaming,
         WhenIdle,
+        SleepPause,
         Crossfeed,
         Brightness,
         Led,

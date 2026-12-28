@@ -84,6 +84,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::ArtistPhoto: return "show it behind now playing";
     case K::NavButton: return "the extra button on the nav bar";
     case K::WhenIdle: return "sleep or power off when not in use";
+    case K::SleepPause: return "play and volume keys are off during sleep, wake it with power or next";
     case K::ChargeSpeed: return "how fast it charges while it is on";
     case K::LockKnob: return "no volume changes with the screen off";
     case K::PowerMenu: return "OFF: hold power to turn off";
@@ -344,6 +345,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::WhenIdle:
     case Key::ChargeLimit:
     case Key::ChargeSpeed:
+    case Key::SleepPause:
     case Key::LockKnob:
     case Key::PowerMenu:
     case Key::OffKeys:
@@ -586,6 +588,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (!host && board::kSleep && info_.sleep)
         row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
+    if (!host && board::kSleep && !board::kPlayWakes && info_.sleep &&
+        (editing_ && edit_key_ == Key::WhenIdle ? original_ : prefs_).when_idle == WhenIdle::Sleep)
+        row(Key::SleepPause, "sleep after pause",
+            prefs_.sleep_pause ? std::to_string(prefs_.sleep_pause) + " min" : std::string("right away"), false);
     if (!host && board::kChargeLimit && info_.charge)
         row(Key::ChargeLimit, "charge limit", prefs_.charge_limit ? board::kChargeLimitWord : "off", false);
     if (!host && *board::kChargeCurrent && info_.speed)
@@ -1347,6 +1353,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Scrobble:
     case Key::ChargeLimit:
     case Key::ChargeSpeed:
+    case Key::SleepPause:
     case Key::BootLogo:
     case Key::UiStyle:
     case Key::ColorScheme:
@@ -1504,6 +1511,8 @@ std::vector<int> SettingsPage::codes(Key k) const
         return c;
     case Key::Gain:
         return {(int)OutputGain::High, (int)OutputGain::Mid, (int)OutputGain::Low};
+    case Key::SleepPause:
+        return {std::begin(kSleepPauseMin), std::end(kSleepPauseMin)};
     case Key::ChargeSpeed:
         return {board::kChargeFastMa, board::kChargeSlowMa};
     case Key::BootLogo:
@@ -1687,6 +1696,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.when_idle == WhenIdle::Sleep;
     case Key::ChargeLimit:
         return p.charge_limit;
+    case Key::SleepPause:
+        return p.sleep_pause;
     case Key::ChargeSpeed:
         return p.charge_speed;
     case Key::SwapKeys:
@@ -1926,6 +1937,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::ChargeLimit:
         p.charge_limit = v != 0;
+        break;
+    case Key::SleepPause:
+        p.sleep_pause = v;
         break;
     case Key::ChargeSpeed:
         p.charge_speed = v == board::kChargeSlowMa ? board::kChargeSlowMa : board::kChargeFastMa;

@@ -6775,6 +6775,13 @@ std::string fonts_dir();
     }
     bool shot_flag =
         std::find(f.begin(), f.end(), "sleepflag") != f.end() || std::find(f.begin(), f.end(), "whenidle") != f.end();
+    if (std::find(f.begin(), f.end(), "sleeppause") != f.end()) {
+        Prefs pr = shot_prefs.get();
+        pr.when_idle = WhenIdle::Sleep;
+        shot_prefs.set(pr, 0);
+        app.set_prefs(&shot_prefs);
+        shot_flag = true;
+    }
     bool shot_lost = std::find(f.begin(), f.end(), "sleeplost") != f.end();
     if (shot_flag || shot_lost) {
         SleepFacts sf;
@@ -9414,7 +9421,7 @@ std::string fonts_dir();
                 {"codec", K::BtCodec},           {"gain", K::Gain},           {"dsdoutput", K::DsdOutput},
                 {"width", K::Width},             {"priority", K::OutputPriority}, {"scrobble", K::Scrobble},
                 {"chargelimit", K::ChargeLimit}, {"navbar", K::NavBar}, {"navorder", K::NavOrder},
-                {"chargespeed", K::ChargeSpeed},
+                {"chargespeed", K::ChargeSpeed}, {"sleeppause", K::SleepPause},
                 {"navbutton", K::NavButton},     {"bootlogo", K::BootLogo},
                 {"background", K::Background},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
@@ -9696,7 +9703,7 @@ std::string fonts_dir();
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
                 {"saver", K::Saver},             {"format", K::Format},
                 {"navbutton", K::NavButton},
-                {"whenidle", K::WhenIdle},
+                {"whenidle", K::WhenIdle}, {"sleeppause", K::SleepPause},
 #ifdef FD_BOARD_A105
                 {"restore", K::RestoreAndroid},
 #endif

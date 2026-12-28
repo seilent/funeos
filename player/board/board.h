@@ -113,6 +113,7 @@ constexpr int kVblankOffMs = 0;
 constexpr const char* kEmmcDisk = "";
 constexpr bool kAudioAgm = false;
 constexpr bool kSleepAuto = false;
+constexpr bool kPlayWakes = true;
 constexpr bool kSleepParksWifi = false;
 constexpr const char* kSpmWake = "";
 constexpr const char* kSpmLines = "";

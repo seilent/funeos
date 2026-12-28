@@ -450,10 +450,12 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     settings:500:editkey:whenidle:2 settings:1200:pivot:power:chargeon settings:500:editkey:chargelimit settings:1200:pivot:power:speed300 settings:500:editkey:chargespeed
     nav:500:power:sleepflag settings:500:editkey:usbmode:1 settings:500:editkey:usbmodemtp
     settings:500:focus:chargespeed settings:500:focus:whenidle:sleepflag
+    settings:500:focus:sleeppause settings:500:editkey:sleeppause
     note:500:13 "${wifi_list[@]}" "${keys_list[@]}")
 [[ $board == r1 ]] && shot_list+=(settings:500:led settings:100:led:0:sheet:close settings:500:led:0:sheet:close settings:500:led:11 settings:500:led:7 settings:500:led:11:sheet settings:500:led:7:sheet settings:500:led:0:sheet settings:500:led:3:sheet settings:500:led:3:bright settings:500:led:5:sheet settings:500:led:7:color settings:500:led:11:color settings:500:led:9:sheet settings:500:led:11:accentoff
     settings:500:editkey:dsdoutput
     settings:500:focus:chargespeed:speed300 settings:500:editkey:chargespeed
+    settings:500:focus:sleeppause settings:500:editkey:sleeppause
     settings:500:focus:fourthkey settings:500:editkey:fourthkey "${wifi_list[@]}" "${keys_list[@]}")
 [[ $board == a105 || $board == a30 || $board == a40 || $board == a50 || $board == m500 ]] && shot_list+=(settings:500:focus:hold
     settings:500:focus:hold:holdnone settings:500:focus:hold:holdpower settings:500:focus:hold:holdmost

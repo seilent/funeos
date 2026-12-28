@@ -2762,9 +2762,16 @@ public:
     bool bt_audio_connected() const { return bt_connected(bt_, link_scope()) != nullptr; }
     bool route_holds_sleep() const;
     bool sleep_log_due(SleepBlock b, int64_t now);
-    void note_off_input()
+    int64_t stay_until() const
+    {
+        bool none = board::kPlayWakes || stay_from_ < 0 || prefs().off_keys == OffKeys::None;
+        return none ? 0 : stay_from_ + (int64_t)prefs().sleep_pause * 60000;
+    }
+    void note_off_input(int64_t now, bool acts)
     {
         if (off_) {
+            if (acts)
+                stay_from_ = now;
             sleep_again_ = 0;
             own_short_ = 0;
         }
@@ -2777,6 +2784,8 @@ public:
     {
         bool r = menu_sleep_;
         menu_sleep_ = false;
+        if (r)
+            stay_from_ = -1;
         return r;
     }
     void cancel_exit();
@@ -6803,7 +6812,7 @@ private:
     bool battery_over_ = false;
     PreloadFacts pre_facts_;
     bool pass_power_ = false, usb_audio_ = false, pass_wait_ = false;
-    int64_t off_at_ = 0, sleep_again_ = 0, on_at_ = -1, asked_at_ = -1;
+    int64_t off_at_ = 0, sleep_again_ = 0, stay_from_ = -1, on_at_ = -1, asked_at_ = -1;
     std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;
     SleepBlock sleep_why_ = SleepBlock::None;

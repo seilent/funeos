@@ -118,6 +118,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Sleep:
     case K::Idle:
     case K::WhenIdle:
+    case K::SleepPause:
         return kClsPower;
     case K::UsbMode:
     case K::UsbStorage:

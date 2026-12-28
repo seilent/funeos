@@ -276,6 +276,11 @@ RowDesc desc(K k, BtRole role)
         d.flags = {flag::boardOnly};
         return d;
     }
+    case K::SleepPause: {
+        RowDesc d = words("sleepAfterPause", kind::choice, true, {"0", "5", "15"}, {"RIGHT AWAY", "5 MIN", "15 MIN"});
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::ChargeLimit: {
         RowDesc d = words("chargeLimit", kind::choice, true, {"off", board::kChargeLimitPref},
                           {"OFF", row_upper(board::kChargeLimitWord)});

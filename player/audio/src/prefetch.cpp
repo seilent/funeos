@@ -121,7 +121,7 @@ void run()
                     wake = wake < 0 ? at : std::min(wake, at);
                     continue;
                 }
-                if (!pick) {
+                if (!pick || (pk.second == slot && f.id < pick->id)) {
                     pick = &f;
                     pk = it.first;
                 }

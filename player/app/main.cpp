@@ -23312,6 +23312,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         engine->set_start_ease(on);
     };
     start_ease();
+    auto next_ahead = [&] {
+        if (!engine)
+            return;
+        bool on = !FD_DEV_FLAG(dev_dir, "nonextahead");
+        if (!on)
+            log_info("funeos: decode next song ahead off (dev/nonextahead)\n");
+        engine->set_next_ahead(on);
+    };
+    next_ahead();
     auto rate_drop = [&] {
         if (!engine || !board::kCodecRampMuteMs)
             return;
@@ -25363,6 +25372,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         rate_drop();
                         full_gen();
                         start_ease();
+                        next_ahead();
                         prep_cut();
 #if FD_DEVCTL
                         panel_gamma.dev(dev_dir + "/panelgain");
@@ -25539,8 +25549,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if constexpr (board::kTilesFreeKb > 0)
                         if (gate.read_now() && mem_step != GateStep::Exit)
                             app.covers_fit(gate.avail_kb(), gate.floor_kb() - board::kMemFloorKb + board::kTilesFreeKb);
-                    if (mem_step == GateStep::Low)
+                    if (mem_step == GateStep::Low) {
                         app.memory_low(gate.avail_kb());
+                        if (engine)
+                            engine->memory_low();
+                    }
                     if (first_pages.holds()) {
                         long kb = board::kMemFloorKb > 0       ? gate.avail_kb()
                                   : ++first_pages_beats % 3 == 0 ? mem::available_kb("/proc/meminfo")
@@ -26597,6 +26610,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 gpu_short_at = nms;
                 log_event("funeos: gl out of memory, covers are given back so the next try has room\n");
                 app.memory_low(gate.avail_kb());
+                if (engine)
+                    engine->memory_low();
             }
         }
         if (lost_gen != gpu_lost_seen) {

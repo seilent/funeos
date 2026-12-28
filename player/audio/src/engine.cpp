@@ -17,6 +17,7 @@
 #include <sys/socket.h>
 #include <utility>
 #include "../../core/crashpath.h"
+#include "../../core/memledger.h"
 #include "../../lib/util.h"
 #include "decoder.h"
 #include "filterrow.h"
@@ -2102,7 +2103,7 @@ void Engine::decode_loop()
         FileKey key;
         SeekData data;
         uint32_t used = 0;
-    } files[2];
+    } files[3];
     uint32_t file_use = 0;
     SeekData* dec_sd = nullptr;
     std::unique_ptr<Decoder> keep_dec;
@@ -2172,6 +2173,14 @@ void Engine::decode_loop()
     uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
     bool x_used = false;
+    auto other = [&]() { return ra == &ra_ ? &xra_ : &ra_; };
+    struct Ahead {
+        std::unique_ptr<Decoder> dec;
+        ReadAhead* ra = nullptr;
+        SeekData* sd = nullptr;
+        bool exact = false;
+    } ahead;
+    bool ahead_due = false;
     ReadAhead* tail_ra = nullptr;
     std::unique_ptr<Decoder> tail;
     bool route_seen = dac_route();
@@ -2209,7 +2218,31 @@ void Engine::decode_loop()
         prime_src.reset();
         prime_path.clear();
     };
-    auto free_sources = [&]() {
+    auto ahead_drop = [&](const char* why) {
+        if (!ahead.dec)
+            return;
+        ahead.dec.reset();
+        ahead.sd = nullptr;
+        ahead.ra->close_all();
+        next_path.clear();
+        if (debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: decode next dropped: %s\n", why);
+    };
+    auto ahead_for = [&](uint32_t i) {
+        return ahead.dec && i < queue.size() && ahead.ra->current_path() == queue[i].path &&
+               ahead.exact == queue[i].exact && (!ahead.dec->dsd_mode() || ahead.dec->dsd_mode() == dec_flags().mode);
+    };
+    auto trim_other = [&]() {
+        ReadAhead* o = other();
+        if (keep_src && keep_src == o->current_stream()) {
+            keep_dec.reset();
+            keep_src = nullptr;
+        }
+        o->trim();
+        x_used = false;
+    };
+    auto free_sources = [&](const char* why) {
+        ahead_drop(why);
         keep_dec.reset();
         keep_src = nullptr;
         prime_drop();
@@ -2659,7 +2692,7 @@ void Engine::decode_loop()
         live_stop(false);
         if (!mix || (was && !was_mix)) {
             dec.reset();
-            free_sources();
+            free_sources("a live stream");
             pending.on = false;
             reopen_cur = waits = false;
             flush_all(false, std::exchange(quieted, false));
@@ -2893,7 +2926,7 @@ void Engine::decode_loop()
                 hit = &f;
         if (!hit) {
             for (FileSlot& f : files)
-                if (&f.data != dec_sd && (!hit || f.used < hit->used))
+                if (&f.data != dec_sd && &f.data != ahead.sd && (!hit || f.used < hit->used))
                     hit = &f;
             *hit = FileSlot{};
             hit->key = k;
@@ -2918,13 +2951,20 @@ void Engine::decode_loop()
         note_event();
     };
     auto prepare_next = [&](uint32_t i, StreamSource* replaces = nullptr) {
-        next_path.clear();
+        bool stands = !joins(i) && ahead_for(i + 1);
+        if (!stands)
+            ahead_drop("another next song");
+        std::string opened = std::exchange(next_path, std::string());
+        ahead_due = false;
+        ReadAhead* r = stands ? ahead.ra : ra;
+        i += stands;
         if (i + 1 >= queue.size() || joins(i)) {
             prime_drop();
             return;
         }
         const QueueEntry& e = queue[i + 1];
-        if ((stream_held(e.path) && !primed_for(i + 1)) || stream_gone(e.path) || shut_out(e.path)) {
+        if ((stream_held(e.path) && !primed_for(i + 1)) || stream_gone(e.path) || shut_out(e.path) ||
+            (stands && stream_claimed(e.path))) {
             prime_drop();
             return;
         }
@@ -2949,14 +2989,71 @@ void Engine::decode_loop()
             return;
         }
         prime_drop();
-        if (ra->open_next(e.path))
+        if ((r->has_next() && opened == e.path) || r->open_next(e.path)) {
             next_path = e.path;
+            ahead_due = true;
+        }
     };
     auto preload_next = [&]() { prepare_next(cur); };
+    auto open_on = [&](ReadAhead* o, const QueueEntry& e, SeekData*& sd, std::string& err, bool heavy) {
+        std::unique_ptr<Decoder> d;
+        fd::crash::PathScope at(e.path.c_str());
+        if (o->open_current(e.path)) {
+            sd = slot_for(o, e);
+            DecFlags f = dec_flags();
+            d = make_decoder(o->current(), err, f.dop, sd, e.exact, f.mix, heavy);
+        }
+        if (d && !d->route(!next_dac(), pipe_codec())) {
+            err = d->error();
+            d.reset();
+        }
+        return d;
+    };
+    auto ahead_open = [&]() {
+        ahead_due = false;
+        bool log = debug_.load(std::memory_order_relaxed);
+        long kb = fd::mem::available_kb("/proc/meminfo");
+        if (kb >= 0 && kb < fd::board::kAheadFloorKb) {
+            if (log)
+                fprintf(stderr, "funeos: decode next not opened ahead: %ld kB available\n", kb);
+            return;
+        }
+        const QueueEntry& e = queue[cur + 1];
+        int was = nice;
+        int64_t t0 = mono_ns(), c0 = cpu_now();
+        set_nice(0);
+        std::string err;
+        SeekData* sd = nullptr;
+        ahead.ra = other();
+        x_used = true;
+        ahead.dec = open_on(ahead.ra, e, sd, err, false);
+        kb = fd::mem::available_kb("/proc/meminfo");
+        if (ahead.dec && kb >= 0 && kb < fd::board::kAheadFloorKb) {
+            ahead.dec.reset();
+            err = std::to_string(kb) + " kB left with it open";
+        }
+        if (ahead.dec) {
+            ahead.sd = sd;
+            ahead.exact = e.exact;
+            ra->close_next();
+            preload_next();
+        } else {
+            ahead.ra->close_all();
+        }
+        int64_t t1 = mono_ns(), c1 = cpu_now();
+        set_nice(was);
+        if (!log)
+            return;
+        if (ahead.dec)
+            fprintf(stderr, "funeos: decode next opened ahead in %.1f ms, cpu %.1f ms\n", double(t1 - t0) / 1e6,
+                    double(c1 - c0) / 1e6);
+        else
+            fprintf(stderr, "funeos: decode next not opened ahead: %s\n", err.empty() ? "open failed" : err.c_str());
+    };
     auto park = [&](uint32_t i) {
         unstall();
         dec.reset();
-        free_sources();
+        free_sources("a parked stream");
         stream_fails = 0;
         cur = i;
         gap_due = true;
@@ -2966,7 +3063,7 @@ void Engine::decode_loop()
     auto shut_at = [&](uint32_t i, uint64_t at, uint32_t rate, bool announce) {
         unstall();
         dec.reset();
-        free_sources();
+        free_sources("hold");
         cur = i;
         gap_due = true;
         waits = true;
@@ -3001,6 +3098,9 @@ void Engine::decode_loop()
         SeekData* fade_sd = nullptr;
         if (stream_held(e.path) || stream_gone(e.path) || shut_out(e.path))
             return false;
+        bool had = ahead.dec != nullptr;
+        if (!ahead_for(cur + 1))
+            ahead_drop("another next song");
         if (stream_claimed(e.path)) {
             PcmFormat pf;
             uint64_t plen = 0;
@@ -3017,7 +3117,7 @@ void Engine::decode_loop()
             uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * pf.rate / 1000 : plen;
             if (pdsd || !joinable(pf, dec->format()) || hi <= lo || !fade_fits(hi - lo, len))
                 return false;
-            o = ra == &ra_ ? &xra_ : &ra_;
+            o = other();
             x_used = true;
             std::shared_ptr<StreamSource> src = std::move(prime_src);
             d = prime_take(prime_job);
@@ -3038,28 +3138,32 @@ void Engine::decode_loop()
         }
         if (!d) {
             dec->fade_out();
-            fd::crash::PathScope at(e.path.c_str());
-            o = ra == &ra_ ? &xra_ : &ra_;
+            o = other();
             x_used = true;
             std::string err;
-            if (o->open_current(e.path)) {
-                fade_sd = slot_for(o, e);
-                DecFlags f = dec_flags();
-                d = make_decoder(o->current(), err, f.dop, fade_sd, e.exact, f.mix);
+            if (ahead.dec) {
+                d = std::move(ahead.dec);
+                fade_sd = std::exchange(ahead.sd, nullptr);
+                if (!d->route(!next_dac(), pipe_codec())) {
+                    err = d->error();
+                    d.reset();
+                } else if (debug_.load(std::memory_order_relaxed)) {
+                    fprintf(stderr, "funeos: decode next taken by a crossfade\n");
+                }
+            } else {
+                d = open_on(o, e, fade_sd, err, true);
             }
-            if (d && !d->route(!next_dac(), pipe_codec())) {
-                err = d->error();
-                d.reset();
-            }
-            if (!d && !err.empty())
-                fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), err.c_str());
             if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
                 d.reset();
+            if (!d && !err.empty())
+                fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), err.c_str());
         }
         if (!d || d->dsd() || !joinable(d->format(), dec->format()) || !fade_fits(range_len(*d, e), len)) {
             d.reset();
             dec->fade_back();
             o->close_all();
+            if (had)
+                preload_next();
             return false;
         }
         if (meters[meter_at].m.count() != frame)
@@ -3169,7 +3273,7 @@ void Engine::decode_loop()
         int64_t left_b = tl && sz > 0 ? int64_t((x_len - x_done) * uint64_t(sz) / tl) : 0;
         return ts->ready(left_b) != Ready::Wait;
     };
-    auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce) {
+    auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce, const char* by = "the end") {
         if (eased)
             pace.end_track();
         unease();
@@ -3190,18 +3294,10 @@ void Engine::decode_loop()
                 drop(wait_gen, wait_gen + 1, false);
         }
         wait_gen = 0;
-        if (x_used && !xfade_ms_.load()) {
-            if (keep_src && keep_src == xra_.current_stream()) {
-                keep_dec.reset();
-                keep_src = nullptr;
-            }
-            if (ra == &xra_) {
-                ra = &ra_;
-                next_path.clear();
-            }
-            xra_.trim();
-            x_used = false;
-        }
+        if (!ahead_for(i))
+            ahead_drop("another song");
+        if (x_used && !xfade_ms_.load() && !ahead.dec)
+            trim_other();
         auto failed = [&](bool stream) {
             if (!stream) {
                 stream_fails = 0;
@@ -3236,11 +3332,19 @@ void Engine::decode_loop()
             bool reuse = keep_dec && now_src && now_src == keep_src && now_src->timed() &&
                          now_src->ready(1) != Ready::Changed && ra->current_path() == p && !primed_for(i) &&
                          (!keep_dec->dsd_mode() || keep_dec->dsd_mode() == f.mode);
+            bool took = !reuse && ahead_for(i);
             if (!reuse)
                 keep_dec.reset();
             if (reuse) {
                 now_src->clear_abort();
                 ok = true;
+            } else if (took) {
+                handed = std::move(ahead.dec);
+                ra->close_all();
+                ra = ahead.ra;
+                ok = true;
+                if (debug_.load(std::memory_order_relaxed))
+                    fprintf(stderr, "funeos: decode next taken by %s\n", by);
             } else if (stream && primed_for(i)) {
                 std::shared_ptr<StreamSource> src = std::move(prime_src);
                 handed = prime_take(prime_job);
@@ -3272,7 +3376,9 @@ void Engine::decode_loop()
             gap_end = false;
             std::string err;
             bool primed = handed != nullptr;
-            SeekData* sd = primed || reuse ? nullptr : slot_for(ra, queue[i]);
+            SeekData* sd = took              ? std::exchange(ahead.sd, nullptr)
+                           : primed || reuse ? nullptr
+                                             : slot_for(ra, queue[i]);
             name_dec(&p);
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
@@ -3300,7 +3406,7 @@ void Engine::decode_loop()
             }
             uint64_t want = in_len(i, in_dec(at, at_rate));
             uint64_t to = at_ms(queue[i].begin_ms) + want;
-            if (dec && (to || reuse) && !(primed && !want) && !dec->seek(to)) {
+            if (dec && (to || reuse) && !(primed && !took && !want) && !dec->seek(to)) {
                 if (cs && cs->aborted()) {
                     stop_here();
                     return;
@@ -3330,7 +3436,7 @@ void Engine::decode_loop()
             return;
         }
         name_dec(nullptr);
-        free_sources();
+        free_sources("the end of the queue");
         cur = i;
         end_pending = true;
     };
@@ -3401,12 +3507,13 @@ void Engine::decode_loop()
                         tail = std::make_unique<CutTail>();
                         tail_ra->close_all();
                     }
+                    ahead_drop("hold");
                     keep_dec.reset();
                     keep_src = nullptr;
                     if (tail)
                         tail_ra->close_next();
                     else
-                        (ra == &ra_ ? xra_ : ra_).close_all();
+                        other()->close_all();
                     ra->close_next();
                     preload_next();
                 } else if (waits || over) {
@@ -3439,6 +3546,7 @@ void Engine::decode_loop()
                     }
                     drop_tail();
                     dec.reset();
+                    ahead_drop("hold");
                     keep_dec.reset();
                     prime_drop();
                     pending.on = false;
@@ -3499,7 +3607,7 @@ void Engine::decode_loop()
                 flush_all(c.index < queue.size(), std::exchange(quieted, false));
                 if (c.req)
                     req_done_.store(c.req, std::memory_order_release);
-                open_track(c.index, c.frame, c.rate, true);
+                open_track(c.index, c.frame, c.rate, true, "next");
             } else if (c.type == DecodeCmd::Edit && (pending.on || parked)) {
                 take(c);
                 pending.i = c.index;
@@ -3731,6 +3839,13 @@ void Engine::decode_loop()
             prime_drop();
             prepare_next(cur, was.get());
         }
+        bool low = memory_low_.exchange(false, std::memory_order_relaxed), off = !next_ahead_.load();
+        if (ahead.dec && (low || off || !ahead_for(cur + 1))) {
+            ahead_drop(low ? "low memory" : off ? "switched off" : "another next song or dsd mode");
+            preload_next();
+            if (low)
+                ahead_due = false;
+        }
         if (stalled && !ra->current_stream() && tail_holds())
             unstall();
         if (stalled && !ra->current_stream())
@@ -3778,14 +3893,8 @@ void Engine::decode_loop()
             end_pending = false;
             continue;
         }
-        if (x_used && !tail && ra != &xra_ && !xfade_ms_.load()) {
-            if (keep_src && keep_src == xra_.current_stream()) {
-                keep_dec.reset();
-                keep_src = nullptr;
-            }
-            xra_.trim();
-            x_used = false;
-        }
+        if (x_used && !tail && !ahead.dec && !xfade_ms_.load())
+            trim_other();
         if (!dec) {
             put_need(need_dec_, 0);
             put_need(fx_need_, 0);
@@ -4044,6 +4153,11 @@ void Engine::decode_loop()
                         fg_open = false;
                     }
                 }
+                if (full && ahead_due && !ahead.dec && !tail && !batch && !cmd_ready() && next_ahead_.load() &&
+                    dec->dec_load() != DecLoad::Heavy) {
+                    ahead_open();
+                    continue;
+                }
                 room_wait(need, rate, batch);
             }
             continue;
@@ -4218,6 +4332,7 @@ void Engine::decode_loop()
     drop_tail();
     prime_drop();
     keep_dec.reset();
+    ahead_drop("stop");
     put_need(need_dec_, 0);
     xra_.close_all();
     ra_.close_all();

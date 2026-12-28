@@ -639,6 +639,12 @@ public:
     int64_t rt_cpu() const;
     void set_start_pace(bool on) { start_on_ = on; }
     void set_start_ease(bool on) { ease_on_.store(on, std::memory_order_relaxed); }
+    void set_next_ahead(bool on) { next_ahead_.store(on, std::memory_order_relaxed); }
+    void memory_low()
+    {
+        memory_low_.store(true, std::memory_order_relaxed);
+        dec_w_.wake_all();
+    }
     void set_rate_drop(bool on) { rate_drop_.store(on, std::memory_order_relaxed); }
     void set_full_gen(bool on) { full_gen_.store(on, std::memory_order_relaxed); }
     void set_prep_cut(bool on) { prep_cut_.store(on, std::memory_order_relaxed); }
@@ -917,6 +923,7 @@ private:
     uint32_t ring_put_ = 0;
     std::atomic<bool> start_on_{fd::board::kStartPace};
     std::atomic<bool> ease_on_{fd::board::kStartEase > 0};
+    std::atomic<bool> next_ahead_{true}, memory_low_{false};
     std::atomic<bool> rate_drop_{false};
     std::atomic<bool> full_gen_{true};
     std::atomic<bool> prep_cut_{true};

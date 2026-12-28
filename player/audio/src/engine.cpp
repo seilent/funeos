@@ -19,6 +19,7 @@
 #include "../../core/crashpath.h"
 #include "../../lib/util.h"
 #include "decoder.h"
+#include "filterrow.h"
 #include "seekidx.h"
 #include "thread.h"
 
@@ -270,6 +271,7 @@ Engine::~Engine()
     delete eq_fade_split_;
     delete[] stats_;
     delete[] live_in_;
+    delete[] filt_rows_;
     delete[] live_buf_;
     delete[] x_buf_;
     delete[] mix_in_;
@@ -922,8 +924,24 @@ void Engine::lower_volume_now(int value)
 
 void Engine::set_dac_cap(int value) { dac_cap_ = std::max(0, std::min(kMaxVolume, value)); }
 
+double filter_load(int value, const PcmFormat& f)
+{
+    if (!fd::board::kFilterStage || value == FilterDefault || !filter_fits(f))
+        return 0;
+    return fd::board::kFilterCost * filter_taps(value) * (2 * f.rate) / 1000;
+}
+
 void Engine::set_filter(int value)
 {
+    if constexpr (fd::board::kFilterStage) {
+        int v = std::max(0, std::min(kFilterRows, value));
+        if (v && !filt_rows_)
+            filt_rows_ = new FilterRow[kFilterRows];
+        if (v && !filt_rows_[v - 1].taps)
+            design_filter(v, filt_rows_[v - 1]);
+        want_out(filt_want_, v);
+        return;
+    }
     bool nos = fd::board::kNosFilter >= 0 && value == fd::board::kNosFilter;
     if (!nos) {
         filter_want_ = value;
@@ -2092,7 +2110,7 @@ void Engine::decode_loop()
                     [&]() { return cmd_ready() || conv_due() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
-    double eqb_load = -1;
+    double eqb_load = -1, eqb_filt = 0;
     uint32_t eqb_rate = 0;
     int eqb_cls = 0;
     PipeCodec eqb_codec = PipeCodec::Ldac;
@@ -2107,13 +2125,17 @@ void Engine::decode_loop()
         }
         int cls = dsd_class(r->fmt);
         PipeCodec pc = pipe_codec();
-        if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls || pc != eqb_codec) {
+        double filt = filter_load(filt_want_.load(), r->fmt);
+        if (load != eqb_load || filt != eqb_filt || r->fmt.rate != eqb_rate || cls != eqb_cls || pc != eqb_codec) {
             eqb_load = load;
+            eqb_filt = filt;
             eqb_rate = r->fmt.rate;
             eqb_cls = cls;
             eqb_codec = pc;
-            for (int o = 0; o < kEqOuts; o++)
-                eqb[o] = load > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, pc, eqb_rate, eqb_cls, load)) : -1;
+            for (int o = 0; o < kEqOuts; o++) {
+                double all = load + (EqOut(o) == EqOut::Pipe ? 0 : filt);
+                eqb[o] = all > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, pc, eqb_rate, eqb_cls, all)) : -1;
+            }
             if constexpr (fd::board::kHybrid) {
                 double mix = load + live_cost(eqb_rate);
                 for (int o = 0; o < kEqOuts; o++)

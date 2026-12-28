@@ -385,6 +385,8 @@ trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 0
 trait kFourthKey 1
 trait kFilterRow 1
+trait kFilterStage 0
+trait kFilterCost 0
 trait kChargeLimit 1
 trait kChargeLimitPref "4200"
 trait kChargeLimitWord "4.20 v"

@@ -715,6 +715,7 @@ void Engine::output_loop()
     };
     int nos_cur = 0, nos_set = -1;
     bool nos_moved = false;
+    int filt_cur = 0;
     uint64_t sent = 0;
 
     int vol_target = -1, vol_set = -1;
@@ -1363,10 +1364,12 @@ void Engine::output_loop()
 
     auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
 
+    auto filt_due = [&]() { return fd::board::kFilterStage && filt_want_.load() != filt_cur; };
+
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && !(past_done && open) && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
-        return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 ||
+        return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 || filt_due() ||
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
                ((retire_pending || (past_set && !past_on)) && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due() ||
@@ -2723,6 +2726,8 @@ void Engine::output_loop()
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool lw) {
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
+        if constexpr (fd::board::kFilterStage)
+            sink_->set_filter(filt_cur && !mix_scope() ? &filt_rows_[filt_cur - 1] : nullptr);
         uint32_t card_rate = lw ? sink_->out_rate(f) : f.rate;
         SinkRequest deep = lpa_geometry(card_rate);
         if (lw)
@@ -4951,6 +4956,11 @@ void Engine::output_loop()
             if constexpr (fd::board::kHybrid)
                 mx_route();
             if (open && nos_due(fmt))
+                reroute();
+        }
+        if (filt_due()) {
+            filt_cur = filt_want_.load();
+            if (open && !live && !dop && sink_->dac() && !mix_scope() && filter_fits(fmt))
                 reroute();
         }
         if (void (*fn)() = drain_fn_.load(std::memory_order_relaxed))

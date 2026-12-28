@@ -70,6 +70,7 @@ public:
     }
     uint32_t out_rate(const PcmFormat& f) const override;
     uint32_t down_ratio(const PcmFormat& f, uint32_t top) override;
+    void set_filter(const FilterRow* row) override { filter_ = row; }
     int poll_fd() const override;
     bool broken() const override;
     int stream_state() const override;
@@ -96,6 +97,7 @@ private:
     bool held();
     uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
+    uint32_t twice(const PcmFormat& f) const;
     bool refused(uint32_t rate) const;
     static bool gap_rate(uint32_t rate);
     uint32_t target(const PcmFormat& in, uint32_t channels) const;
@@ -112,6 +114,7 @@ private:
     SinkInfo info_, pcm_info_;
     PcmFormat in_{};
     RateStage stage_;
+    const FilterRow* filter_ = nullptr;
     std::string sound_dir_ = kSoundDir, dev_dir_ = "/dev/snd";
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;

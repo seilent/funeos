@@ -168,6 +168,13 @@ inline DecLoad need_load(uint32_t key) { return DecLoad(key & 3); }
 constexpr uint32_t kLpaBlock = 1024, kLpaFrameBytes = 8;
 constexpr uint32_t kLpaPeriodTop = fd::board::kLpaPeriodBytes / kLpaFrameBytes / kLpaBlock * kLpaBlock;
 
+inline bool filter_fits(const PcmFormat& f)
+{
+    return !(f.pad & (kLiveFlag | kDopFlag)) && !dsd_class(f) && f.channels <= 2 && f.rate >= 44100 && f.rate <= 96000;
+}
+
+double filter_load(int value, const PcmFormat& f);
+
 inline SinkRequest lpa_geometry(uint32_t rate)
 {
     SinkRequest r = lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
@@ -939,6 +946,8 @@ private:
                   "a stamped volume fits a positive int");
     std::atomic<int> vol_want_{-1};
     std::atomic<int> nos_want_{-1};
+    std::atomic<int> filt_want_{0};
+    FilterRow* filt_rows_ = nullptr;
     static constexpr int kPhoneIdle = -2;
     std::atomic<int> phone_want_{kPhoneIdle};
     int vol_held_ = -1;

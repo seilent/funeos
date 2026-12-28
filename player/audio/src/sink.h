@@ -9,6 +9,8 @@
 
 namespace fa {
 
+struct FilterRow;
+
 enum class OutFormat : uint8_t { S16, S24, S32 };
 
 struct SinkInfo {
@@ -204,6 +206,7 @@ public:
     virtual bool native_rate(const PcmFormat&) const { return true; }
     virtual uint32_t out_rate(const PcmFormat& f) const { return f.rate; }
     virtual uint32_t down_ratio(const PcmFormat&, uint32_t) { return 1; }
+    virtual void set_filter(const FilterRow*) {}
     virtual int poll_fd() const { return -1; }
     virtual int64_t deep_wait_ns(int64_t period_ns) { return period_ns; }
     virtual uint32_t tail() const { return 0; }

@@ -177,6 +177,11 @@ public:
     {
         return (want_alt_.load() ? b_ : a_)->down_ratio(f, top);
     }
+    void set_filter(const FilterRow* row) override
+    {
+        a_->set_filter(row);
+        b_->set_filter(row);
+    }
     int poll_fd() const override { return cur_->poll_fd(); }
     int64_t deep_wait_ns(int64_t period_ns) override { return cur_->deep_wait_ns(period_ns); }
     uint32_t tail() const override { return cur_->tail(); }

@@ -147,8 +147,19 @@ bool AlsaSink::gap_rate(uint32_t rate)
     return rate && !listed;
 }
 
+uint32_t AlsaSink::twice(const PcmFormat& f) const
+{
+    if (!fd::board::kFilterStage || !filter_ || !slot_ || internal_ == 0 || !filter_fits(f))
+        return 0;
+    PcmFormat o = f;
+    o.rate *= 2;
+    return native_rate(o) ? o.rate : 0;
+}
+
 uint32_t AlsaSink::out_rate(const PcmFormat& f) const
 {
+    if (uint32_t t = twice(f))
+        return t;
     if (native_rate(f))
         return f.rate;
     if ((f.pad & kDopFlag) || f.channels > 2)
@@ -160,6 +171,8 @@ uint32_t AlsaSink::out_rate(const PcmFormat& f) const
 
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
+    if (uint32_t t = twice(in))
+        return t;
     if (ceil_ && in.rate > ceil_)
         return down_rate(in, channels, ceil_, 2);
     if (in.rate >= lo_ && !(gaps_ && gap_rate(in.rate)))
@@ -329,11 +342,14 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         return false;
     }
     bool gapped = gaps_ && gap_rate(in.rate);
-    bool direct = in.rate >= lo_ && !down && !gapped;
+    uint32_t up2 = twice(in);
+    bool direct = in.rate >= lo_ && !down && !gapped && !up2;
     uint32_t tries[2 + kStdRateCount];
-    uint32_t n = direct ? 1 : 0;
-    tries[0] = in.rate;
-    if (req.exact) {
+    uint32_t n = direct || up2 ? 1 : 0;
+    tries[0] = up2 ? up2 : in.rate;
+    if (up2) {
+        set_error("filter stage not set up");
+    } else if (req.exact) {
         uint32_t up = direct ? 0 : out_rate(in);
         if (up > in.rate)
             tries[n++] = up;
@@ -364,7 +380,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
             break;
         if (t == in.rate) {
             stage_.off();
-        } else if (!stage_.setup(in.rate, t)) {
+        } else if (!stage_.setup(in.rate, t, up2 ? filter_ : nullptr)) {
             if (!stage_.lock_err())
                 continue;
             open_err_ = stage_.lock_err();
@@ -538,7 +554,8 @@ bool AlsaSink::position(uint32_t& delay, timespec& ts)
     if (bound_ && played >= bound_at_)
         bound_ = false;
     uint64_t before = bound_ ? std::min<uint64_t>(q, bound_at_ - played) : 0;
-    uint64_t d = before * bound_in_ / pcm_rate_ + (q - before) * rate_ / pcm_rate_;
+    uint64_t up = fd::board::kFilterStage && pcm_rate_ == 2 * rate_ ? rate_ : 0;
+    uint64_t d = before * bound_in_ / pcm_rate_ + ((q - before) * rate_ + up) / pcm_rate_;
     delay = uint32_t(d) + stage_.delay();
     return true;
 }
@@ -635,7 +652,7 @@ void AlsaSink::drain()
 
 bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)
 {
-    if (!pcm_ || exact_ || (in.pad & kDopFlag))
+    if (!pcm_ || exact_ || (in.pad & kDopFlag) || twice(in))
         return false;
     uint32_t delay = 0;
     timespec ts{};

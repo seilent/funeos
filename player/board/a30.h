@@ -228,6 +228,8 @@ constexpr int kOutputPortUsb = -1;
 constexpr unsigned kCoaxCard = 0, kCoaxDevice = 0;
 constexpr bool kOutputRest = false;
 constexpr int kOutputRestPort = 0;
+constexpr bool kFilterStage = true;
+constexpr double kFilterCost = 0.0008;
 constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 0;
 constexpr int kJackDetectMs = 2500;

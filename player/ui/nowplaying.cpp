@@ -72,6 +72,29 @@ void white_ink(Canvas& c, const uint8_t* m, int w, int h, int x, int y, int a)
     c.coverage(m, w, h, x, y, kWhite, a);
 }
 
+void mix_rows(uint8_t* o, const uint8_t* lower, const uint8_t* upper, int n, uint32_t part)
+{
+    constexpr uint32_t kEven = 0x00FF00FF;
+    uint32_t rest = 256 - part;
+    auto mix = [&](int x, size_t bytes) {
+        uint32_t a = 0, b = 0;
+        if (lower)
+            memcpy(&a, lower + x, bytes);
+        if (upper)
+            memcpy(&b, upper + x, bytes);
+        uint32_t v = 0;
+        if (a | b)
+            v = (((a & kEven) * rest + (b & kEven) * part) >> 8 & kEven) |
+                (((a >> 8 & kEven) * rest + (b >> 8 & kEven) * part) & ~kEven);
+        memcpy(o + x, &v, bytes);
+    };
+    int x = 0;
+    for (; x + 4 <= n; x += 4)
+        mix(x, 4);
+    for (; x < n; x++)
+        mix(x, 1);
+}
+
 void mark_center(int ax, int ay, int side, int slot, int& cx, int& cy)
 {
     int ring = px(tok::npRing);
@@ -920,15 +943,17 @@ void NowPlaying::ink_span(Canvas& c, const RowInk& m, const WordSpan& s, int bas
     int x0 = std::max({s.x0, m.x, cut.x0}), n = std::min({s.x1, m.x + m.w, cut.x1}) - x0;
     if (n <= 0)
         return;
-    mix_ink_.resize((size_t)n * (size_t)(m.h + 1));
-    for (int i = 0; i <= m.h; i++) {
+    int from = std::max(0, cut.y0 - y), rows = std::min(m.h + 1, cut.y1 - y) - from;
+    if (rows <= 0)
+        return;
+    mix_ink_.resize((size_t)n * (size_t)rows);
+    for (int i = from; i < from + rows; i++) {
         const uint8_t* lower = i < m.h ? m.m.data() + (size_t)i * (size_t)m.w + (x0 - m.x) : nullptr;
         const uint8_t* upper = i > 0 ? m.m.data() + (size_t)(i - 1) * (size_t)m.w + (x0 - m.x) : nullptr;
-        uint8_t* o = mix_ink_.data() + (size_t)i * (size_t)n;
-        for (int x = 0; x < n; x++)
-            o[x] = (uint8_t)(((lower ? lower[x] * (256 - part) : 0) + (upper ? upper[x] * part : 0)) >> 8);
+        uint8_t* o = mix_ink_.data() + (size_t)(i - from) * (size_t)n;
+        mix_rows(o, lower, upper, n, (uint32_t)part);
     }
-    white_ink(c, mix_ink_.data(), n, m.h + 1, x0, y, a);
+    white_ink(c, mix_ink_.data(), n, rows, x0, y + from, a);
 }
 
 void NowPlaying::draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip,

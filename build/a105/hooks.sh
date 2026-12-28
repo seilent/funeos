@@ -57,6 +57,9 @@ hook_kernel() {
             add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 755 "$o/a64/funeos-plslot" usr/bin/funeos-plslot player
             add 755 "$o/a64/funeos-flock" usr/bin/funeos-flock player
+            add 755 "$o/a64/funeos-fatck" usr/bin/funeos-fatck player
+            add 755 "$exf/fsck.exfat" usr/lib/funeos/fsck/fsck.exfat exfatprogs
+            echo "./usr/lib/funeos/fsck d 111 exfatprogs" >> "$manifest"
             add 755 "$repo/build/rootfs/usr/libexec/funeos-datafw" usr/libexec/funeos-datafw player
             add 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" usr/libexec/funeos-bounded.sh player
             add 644 "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" usr/libexec/funeos-logmask.sed player
@@ -76,7 +79,7 @@ hook_kernel() {
             add 644 "$repo/build/a105/rootfs/etc/funeos/board" etc/funeos/board a105
             add 644 "$repo/build/a105/stock.txt" etc/funeos/stock.txt a105
             add 644 "$repo/build/lib/bootscreen.bmp.gz" etc/funeos/bootscreen.bmp.gz a105
-            for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses"; do
+            for d in "$o/licenses" "$o/audio/a105/licenses" "$adbd/licenses" "$exf/licenses"; do
                 compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
                 for f in "$d"/*.txt; do
                     add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
@@ -193,6 +196,7 @@ def data(p):
 elf = sum(1 for t, m, src in want.values() if t == "f" and open(src, "rb").read(4) == b"\x7fELF")
 assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and want.get("usr/bin/funeos-fbmsg", ("",))[0] == "f" and elf >= 5, "no /usr/bin/funeos, funeos-abrefill, funeos-fbmsg, busybox or adbd"
 assert all(want.get(p, ("",))[0] == "f" for p in ("usr/bin/funeos-flock", "usr/libexec/funeos-datafw", "usr/libexec/funeos-bounded.sh", "usr/libexec/funeos-logmask.sed")), "no funeos-flock, funeos-datafw, funeos-bounded.sh or funeos-logmask.sed, which COPY LOGS runs"
+assert all(want.get(p, ("",))[0] == "f" for p in ("usr/bin/funeos-fatck", "usr/lib/funeos/fsck/fsck.exfat")), "no funeos-fatck or fsck.exfat, which check the card before COPY LOGS"
 assert want.get("etc/funeos/board", ("",))[0] == "f" and data("etc/funeos/board") == b"a105\n", "no etc/funeos/board reading a105, which COPY LOGS's logs verb needs"
 assert want.get("etc/funeos/seq", ("",))[0] == "f" and data("etc/funeos/seq").strip().isdigit(), "no etc/funeos/seq"
 assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"

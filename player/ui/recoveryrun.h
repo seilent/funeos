@@ -21,7 +21,7 @@ public:
     struct Io {
         std::function<UpdData(std::string& line)> builtin;
         std::function<std::string(bool older, std::string& version)> install;
-        std::function<std::string()> logs;
+        std::function<std::string(const std::function<void(const char*)>& step)> logs;
         std::function<std::string(bool on)> safe;
         std::function<void()> wake;
     };
@@ -58,6 +58,7 @@ private:
     Job job_ = Job::None;
     std::thread worker_;
     std::atomic<bool> finished_{false};
+    std::atomic<const char*> step_{nullptr};
     UpdData result_ = UpdData::Failed;
     std::string line_, menu_line_, why_, older_v_, top_line_, top_confirm_;
     bool top_player_ = false, top_own_ = false;

@@ -4789,7 +4789,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.toast("logs copied", "in funeos-logs on the card", 0);
     } else if (how == "logsfailed") {
         page.menu(line, "", false, !slot_b, "copylogs");
-        page.toast("logs not copied", sub.empty() ? kCardCheckLine : sub, 0);
+        page.toast("logs not copied", sub.empty() ? kLogsNotChecked : sub, 0);
     } else if (how == "crash") {
         crash_toast(page, player, 0);
     } else if (how == "builtin") {
@@ -5368,10 +5368,22 @@ int run_recovery(Fonts& fonts)
         printf("funeos: recovery install from the card%s%s\n", why.empty() ? " armed" : ", ", why.c_str());
         return why;
     };
-    rio.logs = [&e] {
+    rio.logs = [&e](const std::function<void(const char*)>& step) {
         CardProof proof;
-        bool rw = upd_mount_data_rw(e, "/data", {}) == UpdData::Ok, data = rw || upd_mount_data(e, "/data", {}, true);
-        std::string why = data ? upd_mount_card_rw(e, board::kMount, "/data/funeos", proof) : "data not read";
+        bool rw = false, data = upd_mount_data(e, "/data", {}, true);
+        std::string key, why = data ? upd_card_probe(e, "/data/funeos", key) : "data not read";
+        if (why == kCardCheckLine) {
+            step("checking the card, keep it in");
+            why = upd_card_sound(e, "/data/funeos", key);
+            step("copying logs");
+        }
+        if (why.empty() && umount("/data") == 0) {
+            rw = upd_mount_data_rw(e, "/data", {}) == UpdData::Ok;
+            data = rw || upd_mount_data(e, "/data", {}, true);
+            why = data ? "" : "data not read";
+        }
+        if (why.empty())
+            why = upd_mount_card_rw(e, board::kMount, "/data/funeos", proof, key);
         if (why.empty()) {
             LogCopier copier;
             LogsDone done;

@@ -147,9 +147,12 @@ bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function
 UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
-std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof);
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof,
+                              const std::string& key = "");
 bool upd_umount_card(const std::string& at, const std::string& data, CardProof& proof);
 bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro);
+std::string upd_card_probe(const UpdEnv& env, const std::string& data, std::string& key);
+std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::string& key);
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older = false,
                                  std::string* version = nullptr);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,

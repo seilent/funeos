@@ -27,6 +27,7 @@
 #include "a105upt.h"
 #include "cardlayout.h"
 #include "setup.h"
+#include "upttext.h"
 
 namespace fd {
 
@@ -36,7 +37,7 @@ constexpr size_t kChunk = 1u << 20;
 constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
 constexpr int64_t kRemoveMs = 30000, kOffMs = 30000;
-constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
+constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot", kSd[] = "mmcblk1";
 constexpr uint64_t kNwaMiscBytes = 0x80000, kNwaRecoveryBytes = 0x1000000;
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
 constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
@@ -2109,8 +2110,17 @@ bool card_note(const std::string& data, const FatVolume& v, bool closed)
     return false;
 }
 
-std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data, FatVolume& v, int& rc)
+std::string card_key(const std::string& node, FatVolume& v)
 {
+    int rc = card_volume(node, v);
+    return rc == kFatClean ? node + " " + fat_vol(v.serial, v.total) : rc < 0 ? "-" : "";
+}
+
+std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data, bool sound, FatVolume& v,
+                        int& rc)
+{
+    if (trim(read_text(env.sys_block + "/" + kSd + "/ro")) == "1")
+        return "card read only: write protected";
     if (board::kExfatReadOnly && l.fs == "exfat")
         return "card is exfat, read only";
     std::string node = env.dev_dir + "/" + l.node;
@@ -2124,10 +2134,12 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
     int pe = store.get(data + "/fatfix.pend", &pend);
     std::vector<uint8_t> rec;
     read_file(data + "/fatcheck.vol", rec, 64 << 10);
-    if (rc != kFatIo && rc != kFatNotChecked &&
+    if (!sound && rc != kFatIo && rc != kFatNotChecked &&
         (rc != kFatClean || (pe && pe != ENOENT) ||
          fat_probe(v, std::string(rec.begin(), rec.end()), pe ? "" : pend) == kFatProbeCheck))
         return kCardCheckLine;
+    if (rc == kFatIo)
+        return "card not read";
     std::string fmt = data + "/format.pend", cid = trim(read_text(env.sys_block + "/mmcblk1/device/cid"));
     if (!exists(fmt) || cid.empty())
         return "";
@@ -2151,7 +2163,8 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
 }
 
 bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true,
-                const std::string& data = "", std::string* refused = nullptr, CardProof* proof = nullptr)
+                const std::string& data = "", std::string* refused = nullptr, CardProof* proof = nullptr,
+                const std::string& key = "")
 {
     std::string disk = env.dev_dir + "/mmcblk1", why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
@@ -2174,24 +2187,45 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
     card_say("");
     FatVolume v;
     int rc = kFatIo;
-    std::string no = ro ? "" : card_rw_why(env, l, data, v, rc);
+    std::string node = env.dev_dir + "/" + l.node, vol;
+    std::string no = ro ? "" : card_rw_why(env, l, data, !key.empty(), v, rc);
+    if (no.empty() && !ro && rc == kFatClean)
+        vol = fat_vol(v.serial, v.total);
+    if (no.empty() && !key.empty() && key != node + " " + vol)
+        no = kLogsCardChanged;
     if (!no.empty()) {
         if (refused)
             *refused = no;
         return false;
     }
     const char* type = card_mount_type(l.fs);
-    std::string node = env.dev_dir + "/" + l.node;
-    bool known = !ro && *type && rc == kFatClean,
-         closed = known && !fat_record(fat_line(read_text(data + "/fatcheck.vol"), v)).closed.empty(),
-         noted = known && card_note(data, v, false);
-    if (!*type || !mount_part(env, node, at, type, "", ro)) {
-        if (noted && closed)
+    if (!*type)
+        return false;
+    bool closed = !vol.empty() && fat_record(fat_line(read_text(data + "/fatcheck.vol"), v)).closed == v.fp;
+    if (!ro && !card_note(data, v, false)) {
+        if (refused)
+            *refused = "data not read";
+        return false;
+    }
+    if (!mount_part(env, node, at, type, "", ro)) {
+        if (closed)
             card_note(data, v, true);
         return false;
     }
-    if (noted && proof)
-        *proof = {node, fat_vol(v.serial, v.total)};
+    if (vol.empty())
+        return true;
+    struct stat on, dev;
+    FatVolume now;
+    if (!card_in(env) || card_key(node, now) != node + " " + vol || stat(at.c_str(), &on) != 0 ||
+        stat(node.c_str(), &dev) != 0 || on.st_dev != dev.st_rdev) {
+        if (umount(at.c_str()) != 0)
+            fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));
+        if (refused)
+            *refused = kLogsCardChanged;
+        return false;
+    }
+    if (proof)
+        *proof = {node, vol};
     return true;
 }
 
@@ -2612,11 +2646,12 @@ bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::functio
     return false;
 }
 
-std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof)
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data, CardProof& proof,
+                              const std::string& key)
 {
     std::string why;
     proof = {};
-    if (card_in(env) && card_mount(env, at, nullptr, false, data, &why, &proof))
+    if (card_in(env) && card_mount(env, at, nullptr, false, data, &why, &proof, key))
         return "";
     return why.empty() ? "no card" : why;
 }
@@ -2646,6 +2681,67 @@ bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro)
 {
     return env.mount("none", at.c_str(), "ext4",
                      MS_REMOUNT | MS_NODEV | MS_NOSUID | MS_NOEXEC | MS_NOATIME | (ro ? MS_RDONLY : 0), nullptr) == 0;
+}
+
+static std::string card_find(const UpdEnv& env, CardLayout& l)
+{
+    int f = card_in(env) ? ::open((env.dev_dir + "/" + kSd).c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    if (f < 0)
+        return card_in(env) ? "card not read" : "no card";
+    FatFdReader r(f);
+    std::string why;
+    int e = card_layout(r, env.sys_block, kSd, &l, &why);
+    ::close(f);
+    return e ? "card not read" : "";
+}
+
+std::string upd_card_probe(const UpdEnv& env, const std::string& data, std::string& key)
+{
+    key.clear();
+    CardLayout l;
+    std::string why = card_find(env, l);
+    if (!why.empty())
+        return why;
+    FatVolume v;
+    int rc = kFatIo;
+    why = card_rw_why(env, l, data, false, v, rc);
+    if (why.empty() && rc == kFatClean)
+        key = env.dev_dir + "/" + l.node + " " + fat_vol(v.serial, v.total);
+    return why;
+}
+
+std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::string& key)
+{
+    key.clear();
+    CardLayout l;
+    std::string why = card_find(env, l);
+    if (!why.empty())
+        return why;
+    std::string node = env.dev_dir + "/" + l.node, text, out = env.run_dir + "/card.fatck";
+    FatVolume v;
+    std::string was = card_key(node, v);
+    bool cut = false;
+    unlink(out.c_str());
+    int rc = spawn_for({"/usr/bin/funeos-fatck", "--claim", node, "--out", out, "--bound", "300000"}, 310000, nullptr,
+                       text, cut);
+    std::string res = read_text(out);
+    unlink(out.c_str());
+    int cls = cut || res.empty() || res[0] < '0' || res[0] > '9' ? -1 : atoi(res.c_str());
+    fprintf(stderr, "funeos-update: card check class %d, exit %d%s\n", cls, rc, cut ? ", stopped" : "");
+    if (!card_in(env) || card_key(node, v) != was)
+        return kLogsCardChanged;
+    if (cls == kFatBlocking || cls == kFatMismatch)
+        return kLogsCardErrors;
+    bool part = cls == kFatNotChecked && res.find("\nwhy budget\n") != std::string::npos;
+    if (was.empty() || (cls != kFatClean && cls != kFatReport && !part))
+        return kLogsNotChecked;
+    std::string pend;
+    FatFileStore store;
+    int pe = store.get(data + "/fatfix.pend", &pend);
+    if ((pe && pe != ENOENT) || (!pe && fat_pend_has(pend, v)))
+        return kLogsCardErrors;
+    key = was;
+    return "";
 }
 
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older, std::string* version)

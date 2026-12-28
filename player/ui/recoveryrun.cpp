@@ -100,7 +100,13 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
         return;
     }
     if (a == RecoveryPage::Act::Logs && io_.logs) {
-        start(Job::Logs, "copying logs", [this] { why_ = io_.logs(); });
+        start(Job::Logs, "copying logs", [this] {
+            why_ = io_.logs([this](const char* line) {
+                step_ = line;
+                if (io_.wake)
+                    io_.wake();
+            });
+        });
         return;
     }
     BootTarget t;
@@ -157,6 +163,8 @@ void RecoveryRun::tick(int64_t now)
         page_.set_row(older_row_, menu_rows_[(size_t)older_row_].value, menu_rows_[(size_t)older_row_].asks);
         older_row_ = -1;
     }
+    if (const char* line = step_.exchange(nullptr); line && job_ == Job::Logs)
+        page_.working(line);
     if (!worker_.joinable() || !finished_.load())
         return;
     worker_.join();

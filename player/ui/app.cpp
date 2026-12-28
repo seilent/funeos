@@ -44683,7 +44683,8 @@ const char* App::service_term() const
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
     if (usb_dac_leave_ && shown(PageId::UsbDac))
         return "usb_dac_leave_ && shown(PageId::UsbDac)";
-    if ((usb_due() || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
+    bool asks = update_pending_ || (row_return_.kind && !kbd_.active()) || format_asking_ || format_back_;
+    if (((usb_due() && slot_free()) || (asks && over_ == Over::None)) && page_settled())
         return "(usb_due() || update_pending_ || row_return_.kind || format_aski...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
         return "apps_free() && apps_errors_.empty() && apps_waiting()";

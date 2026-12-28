@@ -21618,6 +21618,10 @@ std::string fonts_dir();
         return 1;
     }
 #ifndef FD_ALSA
+    if (std::string lost = kind == "settings" && !board::kHosted ? app.import_lost() : std::string(); !lost.empty()) {
+        fprintf(stderr, "funeos: %s: no import list has %s\n", path.c_str(), lost.c_str());
+        return 1;
+    }
     if (int n = app.shot_np_sheets()) {
         fprintf(stderr, "funeos: %s: rects, %d px or pairs of a lyric sheet off\n", path.c_str(), n);
         return 1;

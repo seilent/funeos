@@ -39,6 +39,14 @@ int hold_index(const std::string& id)
 const uint8_t kBandTypes[] = {proto::val::BAND_TYPE::off, proto::val::BAND_TYPE::peak, proto::val::BAND_TYPE::lowShelf,
                               proto::val::BAND_TYPE::highShelf};
 
+Prefs open_rows(Prefs p)
+{
+    p.nav_bar = p.apps = p.wifi_radio = p.bt_radio = true;
+    p.lyrics_style = LyricsStyle::MV;
+    p.when_idle = WhenIdle::Sleep;
+    return p;
+}
+
 std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo& info)
 {
     SettingsPage page(fonts);
@@ -305,9 +313,23 @@ void App::link_cancel(int64_t now)
         log_info("funeos: companion cancels the local edit\n");
 }
 
+#ifndef FD_ALSA
+std::vector<std::string> App::import_rows() const
+{
+    SettingsInfo i = settings_info();
+    i.held = 0;
+    i.jack_reads = i.full_scale = i.led = i.fx = i.sleep = i.charge = i.speed = i.streaming = i.boot_own = true;
+    std::vector<std::string> out;
+    for (const LiveRow& r : live_rows(fonts_, open_rows(Prefs{}), i))
+        if (r.d.settable())
+            out.push_back(r.d.id);
+    return out;
+}
+#endif
+
 uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
                          std::vector<std::string>& refused, int64_t now, bool apply, bool import, bool web,
-                         LogBy by)
+                         LogBy by, std::vector<std::string>* left)
 {
     kept.clear();
     refused.clear();
@@ -315,7 +337,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     SettingsInfo info = settings_info();
     if (import)
         info.held = 0;
-    std::vector<LiveRow> rows = live_rows(fonts_, cur, info);
+    std::vector<LiveRow> rows = live_rows(fonts_, import ? open_rows(cur) : cur, info);
+    std::map<std::string, std::string> same = import ? ini_map(prefs_text(cur)) : std::map<std::string, std::string>();
     std::string lines, seconds, base_lines;
     bool mode = false, mode_ok = false, locked = false;
     uint8_t locks = cur.hold_set;
@@ -403,6 +426,14 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             line = hold_lines(locks);
             line.pop_back();
             locked = true;
+        }
+        if (auto o = same.find(k); !ok && o != same.end() && eq != std::string::npos &&
+                                   o->second == trim(std::string_view(line).substr(eq + 1)))
+            continue;
+        if (import && !more && !r) {
+            if (left)
+                left->push_back(k);
+            continue;
         }
         mode = mode || k == "saverMode";
         mode_ok = mode_ok || (ok && k == "saverMode");

@@ -36,7 +36,17 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "colorScheme",      "btHybrid",            "holdSet",
                                               "holdModes",        "accentKeys",          "dynamicColor",
                                               "nothingPicture",   "nothingText",         "nothingSubtext",
-                                              "pullTiles",        "pullIcons"};
+                                              "pullTiles",        "pullIcons",           "wb",
+                                              "onlineLyrics",     "onlinePhotos",        "minorUpdates",
+                                              "btReceiver"};
+const char* const kImportMarks[] = {"volumeLaw",          "output",            "dre",             "lyricsMode",
+                                    "saverDelay",         "saverLyrics",       "saverDrift",      "saverLyricsForm",
+                                    "saverLyricsDefault", "backgroundDefault", "whenIdleDefault", "usbPromptDefault",
+                                    "autoUpdateNotice",   "usbDebug",          "setupDone"};
+#ifndef FD_ALSA
+const char* const kImportOwn[] = {"usbMode",       "jackDetect",    "btAudio",    "btRole",       "eqOnHeadphones",
+                                  "eqOnBluetooth", "powerOnVolume", "background", "digitalFilter"};
+#endif
 
 std::string folded(std::string s)
 {
@@ -258,6 +268,43 @@ void App::open_backup_sheet(int64_t now)
     begin_rows({}, now);
 }
 
+bool App::import_bt_linked() const
+{
+    return std::any_of(bt_.devices.begin(), bt_.devices.end(), [](const BtDevice& d) { return d.connected; });
+}
+
+bool App::import_bt_free() const
+{
+    return bt_present_ && prefs().bt_radio && bt_.up && !bt_.switching && !bt_.stopped && !held(PageId::Bt) &&
+           !dac_held() && !import_bt_linked();
+}
+
+bool App::import_lacks(const std::string& k, const std::string& v) const
+{
+    return (k == "bootLogo" && ((v == "picture" && !board::kBootLogo) || (v == "original" && !board::kBootLogoOwn))) ||
+           (k == "usbMode" && ((v == "mtp" && !board::kMtp) || (v == "web" && !usb_web_listed()))) ||
+           (k == "outputPriority" && v == "newest" && !jack_reads_) ||
+           (k == "navButton" && v == "bt" && !board::kBtCleared);
+}
+
+#ifndef FD_ALSA
+std::string App::import_lost() const
+{
+    std::string out;
+    std::vector<std::string> rows = import_rows();
+    for (const auto& kv : ini_map(prefs_backup_text(Prefs{}))) {
+        const std::string& k = kv.first;
+        bool named = listed(kImportMarks, std::size(kImportMarks), k) || listed(kImportOwn, std::size(kImportOwn), k) ||
+                     data_key_is(k, DataTag::Secret) ||
+                     std::find(kImportKeys.begin(), kImportKeys.end(), k) != kImportKeys.end() ||
+                     std::find(rows.begin(), rows.end(), k) != rows.end();
+        if (!named)
+            out += (out.empty() ? "" : " ") + k;
+    }
+    return out;
+}
+#endif
+
 void App::apply_backup(const EqBackupRead& b, int64_t now)
 {
     if (b.held) {
@@ -314,14 +361,32 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     };
     Prefs cur = prefs();
     std::map<std::string, std::string> known = ini_map(prefs_text(cur));
-    known["pullTiles"] = pull_tiles_text(cur.pull);
-    known["pullIcons"] = pull_icons_text(cur.pull);
+    std::map<std::string, std::string> own = ini_map(prefs_backup_text(cur));
+    for (const char* k : {"usbMode", "pullTiles", "pullIcons"})
+        known[k] = own[k];
     std::vector<std::pair<std::string, std::string>> lines;
-    int unknown = 0;
+    std::string role_to, rx_to;
     bool stayed = false;
+    std::vector<std::string> stays, left;
+    auto stay = [&](const std::string& k) {
+        stayed = true;
+        if (std::find(stays.begin(), stays.end(), k) == stays.end())
+            stays.push_back(k);
+    };
     int on_line[kEqOutputs] = {-1, -1};
     std::vector<std::pair<std::string, std::string>> settings = backup_lines(file("settings.ini"));
     bool marked = false, idle_marked = false;
+    PrefsRead style_read;
+    std::string style_line;
+    for (auto& kv : settings)
+        if (same && kv.first == "uiStyle")
+            style_line = "uiStyle=" + kv.second + "\n";
+    Prefs styled = parse_prefs(prefs_text(cur) + style_line, &style_read);
+    fit_style(styled, style_faces_, style_read);
+    bool rail_to = styled.ui_style != style::UiStyle::Base, into_rail = rail_to && !style_on();
+    bool style_stays = into_rail && known["btReceiver"] == "on" && import_bt_linked();
+    if (style_stays)
+        rail_to = into_rail = false;
     for (auto& kv : settings)
         if (kv.first == "backgroundDefault")
             marked = kv.second == "black";
@@ -329,17 +394,20 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             idle_marked = kv.second == "sleep";
     for (auto& kv : settings) {
         const std::string& k = kv.first;
-        if (k == "volumeLaw" || k == "output" || k == "dre" || k == "lyricsMode" || k == "saverDelay" ||
-            k == "saverLyrics" || k == "saverLyricsDefault" || k == "saverDrift" || k == "saverLyricsForm" ||
-            k == "usbDebug" || k == "backgroundDefault" || k == "whenIdleDefault" || k == "autoUpdateNotice" ||
-            k == "setupDone" ||
+        if (k == "companion") {
+            if (known.count(k) && known[k] != kv.second)
+                stay(k);
+            continue;
+        }
+        if (listed(kImportMarks, std::size(kImportMarks), k) ||
             (k == "saverLyricsScene" && head["saverLyricsForm"] != "words") ||
             (k == "whenIdle" && board::kIdleSleep && !idle_marked) ||
             data_key_is(k, DataTag::Secret) || listed(kRetiredKeys, std::size(kRetiredKeys), k) ||
             (k == "swapTrackKeys" && board::kFourthKey) || (k == "digitalFilter" && board::kFilterStage))
             continue;
-        if (k == "background" && kv.second == "gray" && !marked) {
-            stayed = stayed || known[k] != kv.second;
+        if (board::kBackgroundRow && k == "background" && kv.second == "gray" && !marked) {
+            if (known[k] != kv.second)
+                stay(k);
             continue;
         }
         if (k == "eqOnHeadphones" || k == "eqOnBluetooth") {
@@ -348,8 +416,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             continue;
         }
         if (!known.count(k)) {
-            unknown++;
-            stayed = true;
+            left.push_back(k);
             continue;
         }
         bool led_ok = true;
@@ -361,7 +428,10 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             else if (k == led_slot_level_key((LedSlot)i))
                 led_ok = led_level_of(kv.second, level);
         if (!led_ok) {
-            stayed = true;
+            if (same)
+                stay(k);
+            else
+                left.push_back(k);
             continue;
         }
         if (k == "chargeSpeed" && kv.second == "normal")
@@ -369,27 +439,44 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         if (k == "bootLogo" && kv.second == "stock")
             kv.second = "fune";
         bool differs = known[k] != kv.second;
-        bool keep = !same && board_key(k);
-        keep = keep || (loud_key(k) && differs);
+        if ((!same && board_key(k)) || import_lacks(k, kv.second)) {
+            if (differs)
+                left.push_back(k);
+            continue;
+        }
+        bool keep = false;
+        keep = keep || ((loud_key(k) || k == "usbMode") && differs);
+        bool role = k == "btRole", receiver = k == "btReceiver", rail = receiver && style_on();
+        keep = keep || (role && differs && (style_on() || rail_to || !import_bt_free()));
+        keep = keep || (rail && differs && !import_bt_free());
+        keep = keep || (receiver && differs && into_rail && kv.second == "on" && import_bt_linked());
+        keep = keep || (k == "uiStyle" && differs && style_stays);
         keep = keep || (k == "stereoWidth" && differs && known[k] != "off");
         keep = keep || (k == "chargeLimit" && differs && kv.second != board::kChargeLimitPref);
         keep = keep || (k == "chargeSpeed" && differs && kv.second != std::to_string(board::kChargeSlowMa));
         keep = keep || (k == "balance" && differs && louder_balance(known[k], kv.second));
         if (keep) {
-            stayed = stayed || differs;
+            if (differs)
+                stay(k);
+            continue;
+        }
+        if (k == "usbMode")
+            continue;
+        if (role || rail) {
+            (role ? role_to : rx_to) = differs ? kv.second : std::string();
             continue;
         }
         if (k == "bootLogo" && kv.second == "original" && !own_logo_there()) {
-            stayed = true;
+            stay(k);
             continue;
         }
         if (k == "bootLogo" && kv.second == "picture" && known[k] != "picture") {
-            stayed = true;
+            stay(k);
             continue;
         }
         if (k == "playThrough" && kv.second == "playlist" && known[k] != "playlist" &&
             !(marks_ && !marks_->through().empty())) {
-            stayed = true;
+            stay(k);
             continue;
         }
         lines.push_back(kv);
@@ -500,7 +587,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         if (new_user_on[o])
             new_user[o] = np;
         keep_eq[o] = eq_louder(new_c, es.on && on ? &np : nullptr, cur_c, cur_u);
-        stayed = stayed || keep_eq[o];
+        if (keep_eq[o])
+            stay(kKey[o]);
         for (const Preset* q : {pk, pg, ck, cg})
             if (q)
                 (keep_eq[o] ? dropped : used).insert(q->rel);
@@ -518,7 +606,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         bool keep = eq_louder(now_on ? &cp : nullptr, bt_user, was_on ? &wp : nullptr, bt_user);
         if (keep)
             ear_keep.insert(name);
-        stayed = stayed || keep;
+        if (keep)
+            stay("eqear");
         for (const Preset* q : {ck, cg})
             if (q)
                 (keep ? dropped : used).insert(q->rel);
@@ -541,10 +630,11 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     int max = got.max_volume, power = got.power_on_volume;
     OutputGain gain = (int)want.output_gain < (int)cur.output_gain ? want.output_gain : cur.output_gain;
     for (const auto& kv : lines)
-        stayed = stayed || (kv.first == "maxVolume" && back.max_volume != max) ||
-                 ((kv.first == "powerOnScale" || kv.first == "powerOnVolume") &&
-                  power_on_n(back.power_on_volume, back.max_volume) != power_on_n(power, max)) ||
-                 (kv.first == "outputGain" && want.output_gain != gain);
+        if ((kv.first == "maxVolume" && back.max_volume != max) ||
+            ((kv.first == "powerOnScale" || kv.first == "powerOnVolume") &&
+             power_on_n(back.power_on_volume, back.max_volume) != power_on_n(power, max)) ||
+            (kv.first == "outputGain" && want.output_gain != gain))
+            stay(kv.first);
     auto render = [&](bool plan) {
         std::string t;
         for (const auto& kv : lines) {
@@ -564,9 +654,9 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     std::vector<std::string> kept, refused;
     std::string plan = render(true);
     uint8_t r = plan.empty() ? 0 : merge_prefs(plan, kImportKeys, kept, refused, now, false, true);
-    log_event("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
-              refused.size(), unknown, (int)r);
-    if (r) {
+    log_event("funeos: settings import %s: %zu kept, %zu refused, rc %d\n", b.name.c_str(), kept.size(), refused.size(),
+              (int)r);
+    if (r && !refused.empty()) {
         toast_.show(now, "import failed", "backup unreadable");
         return;
     }
@@ -577,8 +667,26 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         }
     text = render(false);
     if (!text.empty())
-        merge_prefs(text, kImportKeys, kept, refused, now, true, true);
-    stayed = stayed || !refused.empty();
+        merge_prefs(text, kImportKeys, kept, refused, now, true, true, false, LogBy::Unit, &left);
+    for (const std::string& k : refused)
+        stay(k);
+    auto say = [](const char* what, const std::vector<std::string>& keys) {
+        std::string all;
+        for (const std::string& k : keys)
+            all += " " + k;
+        if (!all.empty())
+            log_event("funeos: settings import %s:%s\n", what, all.c_str());
+    };
+    say("refused", stays);
+    say("not on this player", left);
+    if (role_to == "receiver" || role_to == "headphones") {
+        BtCommand c;
+        c.type = BtCommand::Role;
+        c.role = role_to == "receiver" ? BtRole::Receiver : BtRole::Headphones;
+        tap_.post(c);
+    }
+    if (rx_to == "on" || rx_to == "off")
+        rx_switch(rx_to == "on", now);
     for (int o = 0; o < kEqOutputs; o++) {
         if (keep_eq[o])
             continue;
@@ -597,13 +705,14 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         eqs_.apply_ear(name, e, now);
     }
     eq_changed(now);
-    BtCodec was = bt_.role == BtRole::Receiver ? cur.bt_codec : cur.bt_codec_headphones,
-            now_codec = bt_.role == BtRole::Receiver ? prefs().bt_codec : prefs().bt_codec_headphones;
-    if (now_codec != was && bt_present_ && bt_send_) {
+    for (BtRole role : {BtRole::Receiver, BtRole::Headphones}) {
+        BtCodec Prefs::*codec = role == BtRole::Receiver ? &Prefs::bt_codec : &Prefs::bt_codec_headphones;
+        if (prefs().*codec == cur.*codec || !bt_present_ || !bt_send_)
+            continue;
         BtCommand c;
         c.type = BtCommand::Codec;
-        c.role = bt_.role;
-        c.codec = now_codec;
+        c.role = role;
+        c.codec = prefs().*codec;
         bt_send_->post(c);
     }
     if (stayed)

@@ -961,7 +961,14 @@ public:
                      int64_t now, bool web = false, LinkPages pages = LinkPages::None, LogBy by = LogBy::Unit);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
                         std::vector<std::string>& refused, int64_t now, bool apply = true, bool import = false,
-                        bool web = false, LogBy by = LogBy::Unit);
+                        bool web = false, LogBy by = LogBy::Unit, std::vector<std::string>* left = nullptr);
+#ifndef FD_ALSA
+    std::string import_lost() const;
+    std::vector<std::string> import_rows() const;
+#endif
+    bool import_bt_linked() const;
+    bool import_bt_free() const;
+    bool import_lacks(const std::string& key, const std::string& value) const;
     bool boot_logo_shown() const { return boot_preview_.w > 0; }
     bool boot_logo_valid() const { return boot_valid_; }
     void set_own_logo(std::string path, std::function<void()> write = nullptr)

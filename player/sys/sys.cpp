@@ -560,6 +560,15 @@ void Sys::drain()
             read_hold();
         else if (e.subsystem != "block")
             pending_.push_back(e);
+    lost();
+}
+
+void Sys::lost()
+{
+    if (!sock_.lost())
+        return;
+    log_event("funeos: kernel events lost\n");
+    pending_.push_back({"change", "sound"});
 }
 
 void Sys::dispatch(const Uevent& e)
@@ -649,6 +658,7 @@ void Sys::on_uevent()
     Uevent e;
     while (sock_.next(e))
         dispatch(e);
+    lost();
     while (!pending_.empty()) {
         e = pending_.front();
         pending_.pop_front();
@@ -1304,6 +1314,8 @@ void Sys::tick(int64_t now)
 {
     if (next_ == 0)
         stirred_ = now;
+    if (!pending_.empty())
+        on_uevent();
     poll_update();
     if (poweroff_)
         return;
@@ -1390,7 +1402,7 @@ void Sys::tick(int64_t now)
     if (host_end_at_)
         next_ = std::min(next_, host_end_at_);
     if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || usb_.bridge_waits() || batt_.waiting() ||
-        usb_node_at_)
+        usb_node_at_ || !pending_.empty())
         next_ = std::min(next_, now + 50);
     if (next_ <= now)
         next_ = now + 50;

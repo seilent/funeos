@@ -1,10 +1,12 @@
 #include "uevent.h"
 
+#include <cerrno>
 #include <cstring>
 #include <fcntl.h>
 #include <linux/netlink.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <utility>
 
 namespace fd {
 
@@ -62,14 +64,22 @@ bool UeventSocket::open()
 
 bool UeventSocket::next(Uevent& e)
 {
+    if (fd_ < 0)
+        return false;
     char buf[4096];
     for (;;) {
-        ssize_t n = fd_ >= 0 ? read(fd_, buf, sizeof buf) : -1;
+        ssize_t n = read(fd_, buf, sizeof buf);
+        if (n < 0 && errno == ENOBUFS) {
+            lost_ = true;
+            continue;
+        }
         if (n <= 0)
             return false;
         if (parse_uevent(buf, (size_t)n, e))
             return true;
     }
 }
+
+bool UeventSocket::lost() { return std::exchange(lost_, false); }
 
 }

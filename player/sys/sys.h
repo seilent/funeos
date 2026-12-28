@@ -326,6 +326,7 @@ public:
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
     bool battery_ok() const;
     void dispatch(const Uevent& e);
+    void lost();
     bool charge_available() const
     {
         return *board::kChargeCare   ? care_.available()

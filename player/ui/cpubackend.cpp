@@ -261,6 +261,9 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t,
         f.damage = diff(f, src, o.extra);
         if (f.damage.empty())
             return Shown::None;
+        if (const Rect& d = f.damage;
+            (d.x1 - d.x0) * (d.y1 - d.y0) * 100L >= (long)kPortraitW * kPortraitH * o.whole_from)
+            f.damage = kScreen;
         left = slice(f, o.slices);
     } else {
         still_n_ = slices_ = 0;

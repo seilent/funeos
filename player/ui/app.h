@@ -4329,6 +4329,7 @@ private:
     };
     static constexpr bool kSaverGpu = Backend::draws_saver();
     static constexpr bool kMvGpu = board::kMvGpu;
+    static constexpr bool kMvParts = std::is_same_v<Backend, CpuBackend>;
     static constexpr bool kMvMenuFade = false, kMvOver = kMvMenuFade && Backend::draws_over_mv();
     static_assert(!kMvGpu || kSaverGpu, "static mv's text is drawn from the saver's text buffers");
     static_assert(!board::kMvMixRows || !board::kMvSmooth, "a mix in the cover's rows is drawn with no smoothing");
@@ -4381,6 +4382,7 @@ private:
     void wake_ground_ops(Frame& f, int64_t now);
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
+    static constexpr int kMvWholeFrom = 85;
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
     bool mv_gpu() const { return kMvGpu && (saver_.mv() || wake_mv_) && saver_.strips_on() && backend_.gpu_on(); }
     bool mv_wake() const { return kMvGpu && wake_mv_ && sv_gpu(); }

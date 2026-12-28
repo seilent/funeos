@@ -114,6 +114,7 @@ struct AheadMark {
 
 struct ShowOpts {
     bool commit = false;
+    int whole_from = 101;
     Rect extra;
     bool cpu_run_uploads = true;
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;

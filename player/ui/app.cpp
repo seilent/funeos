@@ -17802,6 +17802,8 @@ void App::saver_show(Frame& f, Presenter& p, int64_t now, bool gpu, Frame* plain
     ShowOpts o;
     o.probe = gpu ? 0 : saver_shows_;
     o.sole = true;
+    o.commit = kMvParts && saver_.mv();
+    o.whole_from = !o.commit ? 101 : board::kMvSmooth || f.nh > 0 ? 0 : kMvWholeFrom;
     o.plain = plain;
     o.lean = gpu && sv_lean_;
     fd::Shown s = show(f, saver_src_, p, now, h, o);
@@ -20537,9 +20539,13 @@ void App::draw_mv(int64_t now, Presenter& p)
     saver_.step(now);
     int a = saver_.moving(now) ? alpha256(saver_.progress(now)) : 256;
     Frame& f = saver_fr_;
-    f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);
+    f.reset(palette(dark_scheme()).bg, "mv", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_,
+            kMvParts && !mv_twin_ ? 0 : kFrameFull);
     f.damage = kScreen;
     mv_frame_ops(f, p.show_at(now), a, Saver::kMvTail, mv_twin_ ? MvPage::Twin : MvPage::Flat);
+    for (int i = 0; kMvParts && i < f.n; i++)
+        if (LayerRef l; saver_src_.layer(f.ops[i].layer, l))
+            f.ops[i].version = l.gen;
     saver_tail(f, now);
     Frame& g = mv_sheet(f, now);
     saver_show(g, p, now, &g != &f, &g != &f ? &f : nullptr);

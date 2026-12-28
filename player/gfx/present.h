@@ -250,6 +250,7 @@ private:
     bool te_ok_ = false;
     bool te_grid_ = false;
     int64_t te_pan_ = -1;
+    bool te_idle_ = false;
     int64_t te_last_pan_ = -1;
     uint32_t te_last_seq_ = 0;
     int64_t te_pan_margin_ = 0;

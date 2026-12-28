@@ -1047,10 +1047,11 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
         return fallback;
     if (te_pan_ < 0 && std::exchange(te_now_, false))
         return now;
-    if (te_pan_ >= 0 && amb(te_pan_))
+    const bool pan = te_pan_ >= 0 && !te_idle_;
+    if (pan && amb(te_pan_))
         return std::max(l_after(te_pan_) - slack() - w - kTeLead, now);
-    int64_t base = te_pan_ >= 0 ? due(te_pan_) : l_after(now + w + kTeLead);
-    if (te_pan_ >= 0)
+    int64_t base = pan ? due(te_pan_) : l_after(now + w + kTeLead);
+    if (pan)
         base -= early_;
     return std::max(base - w - kTeLead, now);
 }
@@ -1102,11 +1103,13 @@ void RotPresenter::flip()
     scope_ = false;
     if (held_)
         post();
+    else
+        te_idle_ = true;
 }
 
 void RotPresenter::post()
 {
-    held_ = false;
+    held_ = te_idle_ = false;
     Rect asked = std::exchange(asked_, Rect{}), box = std::exchange(whole_, Rect{});
     bool parts = std::exchange(parts_, false);
     if (parts || two_)
@@ -1843,10 +1846,8 @@ void PresenterT<R565, Rows>::check_post(int h, Rect allowed)
 void PresenterT<R565, Rows>::flip()
 {
     note(PresentOp::Flip);
-    if (show_call_ns_) {
-        rest_est_ns_ += (clk() - show_call_ns_ - rest_est_ns_) / 8;
-        show_call_ns_ = 0;
-    }
+    if (int64_t call = std::exchange(show_call_ns_, 0); call && !dirty_.empty())
+        rest_est_ns_ += (clk() - call - rest_est_ns_) / 8;
     flipped_ = {};
     if (!open_frame_ && dirty_.empty()) {
         end_frame();

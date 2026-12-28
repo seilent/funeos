@@ -132,6 +132,7 @@ constexpr unsigned kBoostSteadyPct = 0;
 constexpr uint32_t kDriftKhz = 0;
 constexpr uint32_t kBoostDriftKhz = 0;
 constexpr const char* kBoostPlaceNode = "";
+constexpr uint64_t kGpuDriftHz = 0;
 constexpr const char* kChargeLimitPref = "4200";
 constexpr const char* kChargeLimitWord = "4.20 v";
 constexpr int kChargeFastMa = 500, kChargeSlowMa = 300, kChargeUnit = 1;
@@ -271,6 +272,9 @@ static_assert(!fd::board::kBoostDriftKhz || (fd::board::kBoostDriftFree && fd::b
                                              !fd::board::kBoostSteadyPct && !fd::board::kDriftKhz &&
                                              !fd::board::kHasHold),
               "a clock of its own for drifting text goes with a boost only motion raises and no cpu cap");
+static_assert(!fd::board::kGpuDriftHz ||
+                  (fd::board::kBoostDriftFree && fd::board::kGpuDriftHz < fd::board::kGpuFloorHz),
+              "a gpu clock of its own for drifting text is below the one for motion");
 #ifdef FD_SCREEN_OFF_IDLE
 static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOffIdle");
 #ifdef FD_LPA_FALLS

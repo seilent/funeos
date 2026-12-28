@@ -129,6 +129,7 @@ trait kBoostPlaceNode ""
 trait kGpuFloorNode ""
 trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0
+trait kGpuDriftHz 0
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kMvGpu 0

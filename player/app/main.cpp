@@ -24981,7 +24981,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
     Floor gpu_floor;
 #ifdef FD_ALSA
-    gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz);
+    gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz, board::kGpuDriftHz);
 #endif
     Gamma panel_gamma;
     auto wb_gains = [](int step) {
@@ -26550,6 +26550,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 st.done(d);
                 t5_done(d);
 #ifdef FD_GL
+                gpu_floor.took(now_ns() / 1000000, gpu_part(d));
                 motiondump_done(d);
 #endif
             }
@@ -26674,12 +26675,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         drawn || finger, app.move_boost(), App::term_pulls(term) || finger,
                         board::kDriftKhz > 0 ? term == App::kTermDrift : App::term_free(term));
 #endif
-        if constexpr (kGpuFloorOn)
+        if constexpr (kGpuFloorOn) {
+            bool shown = drawn && !idles && !app.frames_cpu(), drift = shown && App::term_free(term);
             gpu_floor.tick(now_ns() / 1000000,
-                           drawn && !idles && !app.frames_cpu()
-                               ? (App::term_pulls(term) || board::kBoostDriftKhz > 0 ? term : nullptr)
+                           shown                 ? (drift && !board::kGpuDriftHz ? nullptr : term)
                            : app.pictures_wait() ? "page wait"
-                                                 : nullptr);
+                                                 : nullptr,
+                           drift);
+        }
         bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {
             std::string ph = stats_label(app, nms);
@@ -26951,6 +26954,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             prof::pan_returned(pd.end_ns);
             st.done(pd);
 #ifdef FD_GL
+            gpu_floor.took(now_ns() / 1000000, gpu_part(pd));
             motiondump_done(pd);
 #endif
         }

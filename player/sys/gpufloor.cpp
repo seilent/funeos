@@ -76,7 +76,7 @@ int put(const std::string& path, uint64_t v)
 
 GpuFloor::~GpuFloor() { stop(last_); }
 
-bool GpuFloor::open(const char* node, uint64_t floor, uint64_t rest)
+bool GpuFloor::open(const char* node, uint64_t floor, uint64_t rest, uint64_t easy)
 {
     std::string dir = node, path = dir + "/min_freq";
     if (access(path.c_str(), W_OK) != 0) {
@@ -86,6 +86,7 @@ bool GpuFloor::open(const char* node, uint64_t floor, uint64_t rest)
     uint64_t found = rest, low = rest;
     bool got = hz(path, found), listed = lowest(dir + "/available_frequencies", low);
     floor_ = floor;
+    easy_hz_ = easy;
     rest_ = std::min(found, low);
     on_ = gone_ = false;
     since_ = -1;
@@ -94,6 +95,7 @@ bool GpuFloor::open(const char* node, uint64_t floor, uint64_t rest)
     clock_ = dir + "/target_freq";
     s_->hz[0] = rest_;
     s_->hz[1] = floor_;
+    s_->hz[2] = easy_hz_;
     s_->written = got && found == rest_ ? 0 : -1;
     g_rest_n = (size_t)snprintf(g_rest, sizeof g_rest, "%llu\n", (unsigned long long)rest_);
     if (snprintf(g_path, sizeof g_path, "%s", path.c_str()) < (int)sizeof g_path)
@@ -137,18 +139,54 @@ bool GpuFloor::late(int64_t now)
     return true;
 }
 
-void GpuFloor::tick(int64_t now, const char* motion)
+void GpuFloor::unease()
+{
+    easy_ = false;
+    easy_from_ = -1;
+    easy_n_ = slow_n_ = 0;
+}
+
+void GpuFloor::took(int64_t now, int64_t gpu_ns)
+{
+    if (!easy_hz_ || !drift_ || gpu_ns < 0)
+        return;
+    if (easy_) {
+        slow_n_ = gpu_ns > kEasySlowNs ? slow_n_ + 1 : 0;
+        if (slow_n_ >= kEasySlow || gpu_ns > kEasyEndNs)
+            unease();
+        return;
+    }
+    if (gpu_ns > kEasyNs) {
+        unease();
+        return;
+    }
+    if (easy_from_ < 0)
+        easy_from_ = now;
+    easy_ = ++easy_n_ >= kEasyFrames && now - easy_from_ >= kEasySpanMs;
+}
+
+void GpuFloor::tick(int64_t now, const char* motion, bool drift)
 {
     if (!s_ || gone_ || late(now))
         return;
     if (motion) {
         last_ = now;
-        if (on_)
+        drift_ = drift;
+        if (!drift)
+            unease();
+        int level = easy_ ? 2 : 1;
+        if (on_ && level == level_)
             return;
+        if (on_) {
+            log_info("funeos: gpu floor %llu for %s at %lld ms\n",
+                     (unsigned long long)(level == 2 ? easy_hz_ : floor_), motion, (long long)now);
+        } else {
+            first_ = now;
+            motion_ = motion;
+        }
         on_ = true;
-        first_ = now;
-        motion_ = motion;
-        post(1, now);
+        level_ = level;
+        post(level, now);
         return;
     }
     if (on_ && now - last_ >= kBoostIdleMs)
@@ -157,11 +195,14 @@ void GpuFloor::tick(int64_t now, const char* motion)
 
 void GpuFloor::off(int64_t now)
 {
-    on_ = false;
+    uint64_t held = level_ == 2 ? easy_hz_ : floor_;
+    on_ = drift_ = false;
+    level_ = 0;
+    unease();
     post(0, now);
     log_info("funeos: gpu floor %llu for %s from the frame at %lld ms to the frame at %lld ms, released at %lld ms "
              "to %llu\n",
-             (unsigned long long)floor_, motion_, (long long)first_, (long long)last_, (long long)now,
+             (unsigned long long)held, motion_, (long long)first_, (long long)last_, (long long)now,
              (unsigned long long)rest_);
 }
 

@@ -134,6 +134,7 @@ trait kBoostPlaceNode "/proc/sys/walt/sched_boost"
 trait kGpuFloorNode "/sys/class/devfreq/5900000.qcom,kgsl-3d0"
 trait kGpuFloorHz 785000000
 trait kGpuFloorRestHz 320000000
+trait kGpuDriftHz 0
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kMvGpu 0

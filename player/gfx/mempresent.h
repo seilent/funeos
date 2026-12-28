@@ -21,6 +21,13 @@ struct PanDone {
 #endif
 };
 
+#if defined(FD_DRM) || defined(FD_GL)
+inline int64_t gpu_part(const PanDone& d)
+{
+    return d.gpu_ns - std::clamp<int64_t>(d.done_ns, 0, std::max<int64_t>(0, d.gpu_ns));
+}
+#endif
+
 inline int frame_wait_ms(int64_t period_us, bool claimed, int64_t now_ms, int64_t drawn_ms)
 {
     if (!claimed)

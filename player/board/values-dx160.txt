@@ -131,6 +131,7 @@ trait kBoostPlaceNode ""
 trait kGpuFloorNode "/sys/class/devfreq/ffa30000.rogue-g6110"
 trait kGpuFloorHz 576000000
 trait kGpuFloorRestHz 200000000
+trait kGpuDriftHz 400000000
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kMvGpu 1

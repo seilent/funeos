@@ -4524,7 +4524,6 @@ private:
     bool bd_stage_owed() const;
     bool bd_copy_owed() const;
     bool bd_copy_wait();
-    void bd_copy_end();
     void bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const;
     void bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, const char* how);
     void bd_set(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, bool cut, int64_t at,
@@ -9280,7 +9279,7 @@ private:
         bool cover = false;
     };
     BdAhead bd_ahead_[2], bd_ahead_ask_, bd_stage_;
-    int bd_ahead_side_ = -1, bd_copy_ticks_ = -1;
+    int bd_ahead_side_ = -1, bd_copy_ticks_ = 0;
     int64_t bd_stage_at_ = -1;
     const char* bd_stage_how_ = "";
     bool bd_stage_said_ = false, bd_yield_ = false;

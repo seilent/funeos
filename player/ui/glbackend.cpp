@@ -4358,19 +4358,17 @@ bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t
     return kCopyClasses > 0 && master_copy_slot(src, layer, version, id) != 0;
 }
 
-void GlBackend::late_copies(LateBy by, const uint16_t* layers, int n)
+void GlBackend::late_copies(const uint16_t* layers, int n)
 {
     if constexpr (kCopyClasses > 0) {
-        std::array<int, 2>& keys = late_keys_[(size_t)by];
-        for (int key : keys)
+        for (int key : late_keys_)
             table_.late_copy(key, false);
-        keys = {};
-        for (int i = 0; i < std::min(n, (int)keys.size()); i++) {
-            keys[(size_t)i] = set_key(layers[i]);
-            table_.late_copy(keys[(size_t)i], true);
+        late_keys_ = {};
+        for (int i = 0; i < std::min(n, (int)late_keys_.size()); i++) {
+            late_keys_[(size_t)i] = set_key(layers[i]);
+            table_.late_copy(late_keys_[(size_t)i], true);
         }
     } else {
-        (void)by;
         (void)layers;
         (void)n;
     }

@@ -998,7 +998,7 @@ public:
     }
     void copy_slim(uint16_t layer) { table_.copy_slim(layer ? set_key(layer) : 0); }
     bool master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const;
-    void late_copies(LateBy by, const uint16_t* layers, int n);
+    void late_copies(const uint16_t* layers, int n);
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool pieces_rows(const FrameSources& src, uint16_t layer, Rect at) const;
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
@@ -1554,7 +1554,7 @@ private:
     bool edge_ = false, edge_quiet_ = true, issue_on_ = false, issue_go_ = false;
     const char* edge_label_ = "";
     int edge_holds_ = 0, edge_copies_ = 0, issue_np_ = 0;
-    std::array<int, 2> late_keys_[2] = {};
+    std::array<int, 2> late_keys_{};
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool wait_copy_ = false;

@@ -42693,23 +42693,14 @@ bool App::bd_copy_wait()
 {
     if (bd_copy_ticks_ >= kBdCopyTicks || !bd_copy_owed())
         return false;
-    if (bd_copy_ticks_ < 0) {
-        uint16_t layers[2] = {};
-        uint32_t ver = 0;
-        int n = 0;
-        for (int i : {0, 2})
-            n += np_.stage_layer(i, layers[n], ver);
-        backend_.late_copies(LateBy::Backdrop, layers, n);
-        bd_copy_ticks_ = 0;
-    }
     bd_copy_ticks_++;
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    for (int i : {0, 2})
+        if (np_.stage_layer(i, layer, ver) && backend_.master_copying(np_rest_src_, layer, ver) &&
+            backend_.master_copy(np_rest_src_, layer, ver, true))
+            break;
     return true;
-}
-
-void App::bd_copy_end()
-{
-    if (std::exchange(bd_copy_ticks_, -1) >= 0)
-        backend_.late_copies(LateBy::Backdrop, nullptr, 0);
 }
 
 void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
@@ -42744,7 +42735,7 @@ void App::bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool
     if (img && !cut && at < 0 && bd_stage_on()) {
         np_.stage(0, img->plain);
         bd_keep_left();
-        bd_copy_end();
+        bd_copy_ticks_ = 0;
         if (!bd_stage_whole() || bd_copy_owed()) {
             bd_stage_.key = key;
             bd_stage_.crc = crc;
@@ -42795,7 +42786,7 @@ void App::bd_keep_left()
 void App::bd_stage_tick(int64_t now)
 {
     if (!bd_stage_.img) {
-        bd_copy_end();
+        bd_copy_ticks_ = 0;
         return;
     }
     bool whole = bd_stage_whole();
@@ -42816,8 +42807,8 @@ void App::bd_stage_tick(int64_t now)
              : cut                                ? "a cut"
              : np_gpu_ahead() || np_enter_ahead() ? "the lyrics"
                                                   : "Now Playing left the GPU",
-             std::max(bd_copy_ticks_, 0), whole && bd_copy_owed() ? ", still owed" : "");
-    bd_copy_end();
+             bd_copy_ticks_, whole && bd_copy_owed() ? ", still owed" : "");
+    bd_copy_ticks_ = 0;
     std::shared_ptr<BdImage> img = std::move(bd_stage_.img);
     uint64_t key = bd_stage_.key;
     uint32_t crc = bd_stage_.crc;
@@ -43051,7 +43042,7 @@ void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
     int64_t at = !cut && wake_.t0 >= 0 ? wake_end() : -1;
     if (img && !cut && at < 0 && bd_stage_on()) {
         np_.stage(0, img->plain);
-        bd_copy_end();
+        bd_copy_ticks_ = 0;
         if (!bd_stage_whole() || bd_copy_owed()) {
             bd_stage_ = {id, 0, std::move(img), true};
             bd_stage_at_ = now;
@@ -65208,7 +65199,7 @@ void App::power_warm(int64_t now)
     bool on = at >= 0 && now - at >= kPowerPrepMs && power_due(now);
     if (p.ready && !opens && !(on && p.at == at && power_ready())) {
         p.ready = false;
-        backend_.late_copies(LateBy::Power, nullptr, 0);
+        backend_.late_copies(nullptr, 0);
         backend_.warm_layers(WarmBy::Power, fd::Warm::Rest, &over_src_, nullptr, 0);
         log_info("funeos: power panel let go, %s\n", p.taken ? "the menu is open" : "not opened");
     }
@@ -65243,7 +65234,7 @@ void App::power_warm(int64_t now)
         return;
     const uint16_t ids[] = {kOvCoverId};
     backend_.warm_layers(WarmBy::Power, fd::Warm::Rest, &over_src_, ids, 1);
-    backend_.late_copies(LateBy::Power, ids, on && now - at < kPowerSliceMs ? 1 : 0);
+    backend_.late_copies(ids, on && now - at < kPowerSliceMs ? 1 : 0);
 }
 
 void App::power_take(int64_t now)

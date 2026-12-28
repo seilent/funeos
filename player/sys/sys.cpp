@@ -111,7 +111,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       regs_(ChargeRegs::Paths{root + board::kChargeRegs, root + board::kChargerStatus, root + board::kChargeNow,
                               root + "/dev/kmsg", run_dir + "/charge.limit", run_dir + "/charge.slow",
                               run_dir + "/charge.off", data_dir + "/charge.bridge",
-                              root + board::kCodecSys + "/" + board::kBridgeNode}),
+                              root + board::kCodecSys + "/" + board::kBridgeNode, root + board::kUsbVerdict}),
       upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {

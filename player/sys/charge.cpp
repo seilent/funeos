@@ -46,7 +46,8 @@ constexpr RegWrite kRegInput{"0x00-0x48", 0, 0x48}, kRegCharge{"0x03-0x1a", 3, 0
 constexpr int kRegInputs[] = {kRegInput.value, 0x58, 0x66, 0x7f};
 constexpr int kRegCount = 0x15, kRegTemp = 0x10, kRegTempMask = 0x7f, kRegWarm = 0x33;
 constexpr int kRegTries = 2, kRegReads = 2, kRegOverMa = 1150, kRegSlowMax = 3, kRegBackMax = 12;
-constexpr int kRegSource = 0x0b, kRegSourceShift = 5, kRegSourceUsb = 1, kRegSourceCdp = 2;
+constexpr int kVerdictUsb = 1, kVerdictCdp = 3;
+constexpr int64_t kVerdictMs = 5000;
 constexpr int64_t kRegSeenMs = 300, kRegSlowGapMs = 60000, kRegWarmMs = 300000;
 
 bool node_write(const std::string& path, const std::string& s)
@@ -1182,6 +1183,44 @@ bool reg_write(const ChargeRegs::Paths& p, const RegWrite& w, const std::string&
     return false;
 }
 
+int usb_verdict(const std::string& path)
+{
+    std::string v = trim(read_small(path));
+    return v.empty() || !isdigit((unsigned char)v[0]) ? -1 : atoi(v.c_str());
+}
+
+struct UsbPlug {
+    bool found = false, reset = false, gap = false;
+};
+
+UsbPlug usb_plug(const std::string& path)
+{
+    UsbPlug u;
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return u;
+    char b[8192];
+    for (bool end = false; !end;) {
+        ssize_t n = ::read(fd, b, sizeof b - 1);
+        if (n > 0) {
+            b[n] = 0;
+            if (strstr(b, "*vbus detect*")) {
+                u = UsbPlug{};
+                u.found = true;
+            } else if (strstr(b, ";USB RESET")) {
+                u.reset = true;
+            }
+        } else if (n < 0 && errno == EPIPE) {
+            u.gap = true;
+        } else if (n == 0 || errno != EINTR) {
+            end = true;
+            u.gap = u.gap || n == 0 || errno != EAGAIN;
+        }
+    }
+    ::close(fd);
+    return u;
+}
+
 bool reg_input_known(int value)
 {
     return std::find(std::begin(kRegInputs), std::end(kRegInputs), value) != std::end(kRegInputs);
@@ -1248,13 +1287,15 @@ private:
     bool first_ = true, on_ = false, slow_ = false, bridge_ = false, cable_ = true, again_ = false, limited_, slowed_,
          off_, back_ = false, held_ = false, away_ = false;
     int slow_n_ = 0, over_ = 0, rest_ = 0, back_n_ = 0;
-    int64_t slow_at_ = 0, fast_at_ = 0;
+    int64_t slow_at_ = 0, fast_at_ = 0, plug_at_ = 0;
 };
 
 void ChargeRegs::Work::step(const Ask& a)
 {
     bool first = std::exchange(first_, false), limit = first || a.on != on_, speed = first || a.slow != slow_;
     bool out = a.out || !a.cable || !cable_, back = bridge_ && !a.bridge;
+    if (first || (a.cable && (a.out || !cable_)))
+        plug_at_ = clock_ms(CLOCK_BOOTTIME);
     on_ = a.on;
     slow_ = a.slow;
     cable_ = a.cable;
@@ -1388,17 +1429,25 @@ void ChargeRegs::Work::bridge_in()
         fprintf(stderr, "funeos: usb audio not started, the charger is not back from the last time\n");
         return;
     }
-    RegValues r = reg_dump(p_);
-    int input = r[(size_t)kRegInput.reg], charge = r[(size_t)kRegCharge.reg], source = r[(size_t)kRegSource];
-    int by = source >> kRegSourceShift;
-    if (source >= 0 && by != kRegSourceUsb && by != kRegSourceCdp) {
+    int verdict = usb_verdict(p_.verdict);
+    if (verdict >= 0 && verdict != kVerdictUsb && verdict != kVerdictCdp) {
         away_ = true;
-        log_event("funeos: usb audio waits, no usb host on this cable, 0b %02x\n", source);
+        log_event("funeos: usb audio waits, no usb host on this cable, the usb driver reads %d\n", verdict);
         return;
     }
-    if (source < 0 || !reg_input_known(input) || charge != kRegCharge.value) {
-        fprintf(stderr, "funeos: usb audio not started, the charger reads 00 %s, 03 %s, 0b %s\n",
-                shown(input, "%02x").c_str(), shown(charge, "%02x").c_str(), shown(source, "%02x").c_str());
+    if (verdict >= 0 && clock_ms(CLOCK_BOOTTIME) - plug_at_ < kVerdictMs) {
+        UsbPlug u = usb_plug(p_.kmsg);
+        if (!u.found || !u.reset) {
+            away_ = true;
+            log_event("funeos: usb audio waits, no usb reset since the plug, the usb driver reads %d\n", verdict);
+            return;
+        }
+    }
+    RegValues r = reg_dump(p_);
+    int input = r[(size_t)kRegInput.reg], charge = r[(size_t)kRegCharge.reg];
+    if (verdict < 0 || !reg_input_known(input) || charge != kRegCharge.value) {
+        fprintf(stderr, "funeos: usb audio not started, the charger reads 00 %s, 03 %s, the usb driver %s\n",
+                shown(input, "%02x").c_str(), shown(charge, "%02x").c_str(), shown(verdict, "%d").c_str());
         return;
     }
     if (!charge_mark_write(p_.bridge_mark, boot_id().c_str()) || !back_marked(p_.bridge_mark)) {
@@ -1408,8 +1457,8 @@ void ChargeRegs::Work::bridge_in()
     }
     back_ = held_ = true;
     back_n_ = 0;
-    log_event("funeos: charger before usb audio, input %d ma, 00 %02x, 03 %02x, 0b %02x\n", reg_input_ma(input), input,
-              charge, source);
+    log_event("funeos: charger before usb audio, input %d ma, 00 %02x, 03 %02x, the usb driver %d\n",
+              reg_input_ma(input), input, charge, verdict);
 }
 
 void ChargeRegs::Work::put_back()

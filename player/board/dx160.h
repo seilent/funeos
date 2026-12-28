@@ -277,6 +277,7 @@ constexpr const char* kBridgeOff = "1";
 constexpr bool kUsbBtOutput = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "/sys/class/android_usb/android0/state";
+constexpr const char* kUsbVerdict = "/sys/bus/platform/drivers/usb20_otg/vbus_status";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
 #ifdef FD_RESCUE

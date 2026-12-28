@@ -218,7 +218,7 @@ bool bridge_reads(const std::string& path, const char* mode);
 class ChargeRegs {
 public:
     struct Paths {
-        std::string regs, status, now, kmsg, limit_mark, slow_mark, off_mark, bridge_mark, bridge_mode;
+        std::string regs, status, now, kmsg, limit_mark, slow_mark, off_mark, bridge_mark, bridge_mode, verdict;
     };
     explicit ChargeRegs(Paths p) : p_(std::move(p)) {}
     ~ChargeRegs();

@@ -172,6 +172,7 @@ private:
     bool play_long_[2] = {};
     bool power_immediate_ = false, power_wake_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
+    std::vector<Event> lost_;
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false, wake_power_ = false;
     bool lock_touch_ = false, hold_on_ = false, hold_cut_ = false;

@@ -38753,6 +38753,11 @@ bool App::nav_event(Event& e, int64_t now)
     bool menu = over_ != Over::None && over_ != Over::Volume && over_ != Over::PullDown;
     if (!menu && !storage_ && saver_.shown() && (e.kind == Ev::PrevHold || e.kind == Ev::NextHold))
         return false;
+    if (storage_ && over_ == Over::Volume && (e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::PrevHold ||
+                                              e.kind == Ev::NextHold)) {
+        vol_close(now);
+        return true;
+    }
     bool acts = e.kind == Ev::Prev || e.kind == Ev::Next || e.kind == Ev::Play || e.kind == Ev::PlayDouble ||
                 e.kind == Ev::PlayHold || e.kind == Ev::PrevHold || e.kind == Ev::NextHold ||
                 e.kind == Ev::PowerDouble;
@@ -41408,7 +41413,9 @@ void App::tick_at(int64_t now, bool frame_only)
             nav_rep_ = nav_rep_bit_ = 0;
         if (nav_rep_ && !off_ && now >= nav_rep_at_) {
             nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);
-            event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now, 0, 0, Src::Board, false, -1, false, nav_rep_press_}, now);
+            if (!backend_.scheme_holding() && !pan_wait_.on && !np_cold_pend_)
+                event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now, 0, 0, Src::Board, false, -1, false, nav_rep_press_},
+                      now);
         }
     }
     if (prefs_)

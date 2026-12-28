@@ -1,0 +1,45 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+case ${1:-} in
+    ended)
+        rm -f "$2"
+        sync
+        exit 0
+        ;;
+    out) ;;
+    *)
+        echo "usage: funeos-loadmark out SUM MARK [MARK_LOADED_LATER...] | ended MARK" >&2
+        exit 2
+        ;;
+esac
+
+sum=$2 f=$3
+shift 3
+b=
+read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+b=${b:-none}
+if grep -q -x -F -e "$sum out $b" "$f" 2> /dev/null; then
+    echo 2
+    exit 0
+fi
+old=$(grep -F -e "$sum " "$f" 2> /dev/null | grep -v -F -e " $b" | sort -u)
+later=
+[ $# = 0 ] || later=$(sed -n '/ out /!s/.* //p' "$@" 2> /dev/null)
+for i in $later; do
+    old=$(echo "$old" | grep -v -F -e " $i")
+done
+n=$(echo "$old" | grep -c .)
+echo "$n"
+if [ "$n" -ge 2 ]; then
+    echo "$sum out $b" > "$f"
+    sync
+    exit 0
+fi
+{
+    [ -z "$old" ] || echo "$old"
+    echo "$sum $b"
+} 2> /dev/null > "$f" || exit 2
+sync
+exit 1

@@ -1,6 +1,7 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
+lm=$r/usr/libexec/funeos-loadmark
 
 say() {
     echo "funeos-s12: $*" 2> /dev/null >> "$r/dev/kmsg"
@@ -15,23 +16,25 @@ nvp() {
     esac
 }
 
+tell() {
+    say "$*"
+    echo "$(cut -d' ' -f1 "$r/proc/uptime") funeos-s12: $*" >> "$r/tmp/funeos/funeos.log"
+}
+
 swi() {
-    local k=$r/lib/modules/funeos-swi.ko m=$r/data/funeos-swi.load s n e
+    local k=$r/lib/modules/funeos-swi.ko m=$r/data/funeos-swi.load s e n
     s=$(md5sum < "$k")
-    n=$(grep -c -x -F -e "$s" "$m")
-    if [ "${n:-0}" -ge 2 ]; then
-        e="not loaded, two loads in a row did not end"
-    elif ! echo "$s" >> "$m"; then
-        e="not loaded, no mark on /data"
-    else
-        sync
-        "$r/sbin/insmod" "$k" && e=loaded || e="not loaded"
-        rm -f "$m"
-        sync
-        [ "${n:-0}" = 0 ] || e="$e, the load before did not end"
-    fi
-    say "${k##*/} $e"
-    echo "$(cut -d' ' -f1 "$r/proc/uptime") funeos-s12: ${k##*/} $e" >> "$r/tmp/funeos/funeos.log"
+    n=$("$lm" out "${s%% *}" "$m")
+    case $? in
+        0) e="not loaded, two loads in a row did not end" ;;
+        2) e="not loaded, no mark on /data" ;;
+        *)
+            "$r/sbin/insmod" "$k" && e=loaded || e="not loaded"
+            "$lm" ended "$m"
+            [ "$n" = 0 ] || e="$e, the load before did not end"
+            ;;
+    esac
+    tell "${k##*/} $e"
 }
 
 unused_pcm() {
@@ -64,7 +67,7 @@ wifi_mods() {
 }
 
 start() {
-    local n k
+    local n k m s
     swi
     n=$(nvp)
     if [ -n "$n" ]; then
@@ -74,7 +77,15 @@ start() {
     fi
     "$r/sbin/insmod" "$r/lib/modules/wm_key.ko" eint_num_key_wake=6 || say "wm_key.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/cxd3778gf_dnc_core.ko" || say "cxd3778gf_dnc_core.ko not loaded"
-    "$r/sbin/insmod" "$r/lib/modules/funeos-card.ko" || say "funeos-card.ko not loaded"
+    k=$r/lib/modules/funeos-card.ko m=$r/data/funeos-card.load
+    s=$(md5sum < "$k")
+    if n=$("$lm" out "${s%% *}" "$m" "$r/data/funeos-wifi.load" "$r/data/funeos-wifi.on"); then
+        tell "${k##*/} not loaded, two loads in a row did not end, no memory card"
+    else
+        [ "${n:-0}" = 0 ] || tell "${k##*/} loaded again, the load before did not end"
+        "$r/sbin/insmod" "$k" || tell "${k##*/} not loaded"
+        { sleep 5; "$lm" ended "$m"; } < /dev/null > /dev/null &
+    fi
     "$r/sbin/insmod" "$r/lib/modules/icx_usbconn.ko" || say "icx_usbconn.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"

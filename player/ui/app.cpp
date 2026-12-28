@@ -22105,11 +22105,10 @@ void App::web_changing(const std::string& label, int64_t now)
         toast_.show(now, "web ui", label.empty() ? "changing files" : label + " is changing files");
 }
 
-void App::web_logs(const std::string& label, int64_t now)
+void App::link_logs(const std::string& by, int64_t now)
 {
-    std::string by = label.empty() ? "in browser" : label;
     if (off_)
-        web_logs_owed_ = by;
+        link_logs_owed_ = by;
     else
         toast_.show(now, "downloading logs", by);
 }
@@ -41803,9 +41802,9 @@ void App::tick_at(int64_t now, bool frame_only)
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
     bt_ask_tick(now);
-    if (!web_logs_owed_.empty() && !off_ && !po_ && !storage_ && over_ == Over::None && page_settled() &&
+    if (!link_logs_owed_.empty() && !off_ && !po_ && !storage_ && over_ == Over::None && page_settled() &&
         !toast_.visible(now))
-        toast_.show(now, "logs downloaded", std::exchange(web_logs_owed_, std::string()));
+        toast_.show(now, "logs downloaded", std::exchange(link_logs_owed_, std::string()));
     if constexpr (board::kReader)
         read_tick(now);
     find_tick(now);

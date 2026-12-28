@@ -136,7 +136,6 @@ int group_of(uint8_t type)
     case m::WEB_SCROB_LB:
     case m::WEB_SCROB_OUT:
     case m::WEB_SCROB:
-    case m::LOGS_GET:
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:
@@ -890,11 +889,11 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             .flag(t::webAccount, hello_.web_account);
         if (hello_.web_usb_setup)
             w.flag(t::webUsbSetup, true);
-        if (hello_.logs)
-            w.flag(t::logs, true);
         if (hello_.web_internal)
             w.flag(t::internal, true);
     }
+    if (hello_.logs)
+        w.flag(t::logs, true);
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)
             w.rec(t::aboutLine, link_about_rec(a));

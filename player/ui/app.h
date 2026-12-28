@@ -887,6 +887,7 @@ public:
         return bt_.companion && !device.empty() && device == bt_.companion_phone;
     }
     bool link_bind_bonded(const std::string& device) const;
+    std::string link_phone_name(const std::string& device) const;
     bool link_bind_pending(const std::string& device, int64_t now) const;
     std::shared_ptr<const PlaylistSet> link_lists() const { return shown_lists_; }
     uint32_t link_favorites_rev() const { return favs_ && favs_->ready() ? favs_->rev() : 0; }
@@ -1034,7 +1035,7 @@ public:
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
     void web_changing(const std::string& label, int64_t now);
-    void web_logs(const std::string& label, int64_t now);
+    void link_logs(const std::string& by, int64_t now);
     void web_data_low(int64_t now);
     void web_lists_changed() { pled_.reread(); }
     const std::string& link_card_root() const { return root_; }
@@ -9063,7 +9064,7 @@ private:
     std::vector<uint32_t> web_forget_;
     std::vector<std::string> web_values_;
     uint32_t web_opens_ = 0, web_asked_ = 0, web_target_ = 0, web_acts_ = 0;
-    std::string web_logs_owed_;
+    std::string link_logs_owed_;
     bool web_ask_wait_ = false, audible_ = false, web_usb_ = false, web_served_ = false, web_paged_ = false;
     std::vector<uint64_t> web_empty_ids_;
     uint64_t web_empty_key_ = 0;

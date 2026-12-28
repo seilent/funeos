@@ -10,7 +10,6 @@
 #include "../ui/app.h"
 #include "../lib/playlists.h"
 #include "../lib/tags.h"
-#include "../sys/logstream.h"
 #include "../sys/mtp.h"
 #include "../ui/webmodel.h"
 #include "../web/cardfs.h"
@@ -24,9 +23,8 @@ namespace fd {
 namespace {
 
 const uint8_t kBase25519[32] = {9};
-constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kLogsGapMs = 30000, kWebFileStallMs = 60000;
+constexpr int64_t kMovesRetryMs = 5000, kQuietLookMs = 500, kWebFileStallMs = 60000;
 constexpr const char* kWebFileMime = "application/octet-stream";
-constexpr size_t kLogsPiece = 16000;
 
 bool follow_failed(const WebCardJob& job) { return job.code == proto::err::busy || job.code == proto::err::noCard; }
 
@@ -140,7 +138,7 @@ void LinkServer::web_hello(Peer& p, LinkHello& reply)
     reply.web_id = bytes_of(web_->id().data(), web_->id().size());
     reply.web_account = web_->account() != nullptr;
     reply.web_usb_setup = web_usb_open(p);
-    reply.logs = log_stream_ && LogStream::offered();
+    reply.logs = logs_offered();
     reply.web_internal = area_ != nullptr;
 }
 
@@ -204,9 +202,6 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::WEB_SCROB_OUT:
         scrob_out(p, c, now);
         return true;
-    case m::LOGS_GET:
-        logs_get(p, c, now);
-        return true;
     case m::CARD_GET:
         card_get(p, c, now);
         return true;
@@ -220,7 +215,7 @@ void LinkServer::web_page(bool open)
     if (open == page_ && !open)
         return;
     page_ = open;
-    if (!open)
+    if (!open && logs_.web)
         logs_end("the page left", clock_().mono);
     if (!cards_)
         return;
@@ -261,8 +256,6 @@ void LinkServer::web_closed(const Peer& p, int64_t now)
     end_plays([&](const WebPlay& w) { return w.gen == p.gen; }, "its session closed");
     if (file_.gen == p.gen)
         file_end("its session closed");
-    if (logs_.gen == p.gen)
-        logs_end("its session closed", now);
     if (!cards_)
         return;
     cards_->forget(p.gen);
@@ -2866,99 +2859,6 @@ void LinkServer::scrob_tick(int64_t now, bool flush)
             sent(*p);
 }
 
-void LinkServer::logs_get(Peer& p, LinkCommand& c, int64_t now)
-{
-    auto fail = [&](uint8_t code, const char* text) { p.s->fail(c, code, text, now); };
-    if (!log_stream_ || !LogStream::offered())
-        return fail(proto::err::off, link_err_text(proto::err::off));
-    if (!c.body.has("id") || !c.body.has("at"))
-        return fail(proto::err::badValue, "refused");
-    uint32_t id = (uint32_t)c.body.u("id"), at = (uint32_t)c.body.u("at");
-    if (!id) {
-        if (at)
-            return fail(proto::err::badValue, "refused");
-        if (logs_.waits || now < logs_next_ || app_.link_logs_copying() || !log_stream_->start())
-            return fail(proto::err::busy, "logs");
-        logs_ = LogsPull();
-        if (!++logs_ids_)
-            ++logs_ids_;
-        logs_.gen = p.gen;
-        logs_.id = logs_ids_;
-        logs_next_ = now + kLogsGapMs;
-    } else if (logs_.gen != p.gen || logs_.id != id || logs_.at != at || logs_.waits) {
-        return fail(proto::err::badValue, "refused");
-    }
-    if (logs_serve(p, c, now))
-        return;
-    logs_.c = LinkCommand();
-    logs_.c.type = c.type;
-    logs_.c.flags = c.flags;
-    logs_.c.seq = c.seq;
-    logs_.drop_at = now + proto::svcReplyMs - kLinkSvcMarginMs;
-    logs_.waits = true;
-    c.deferred = true;
-}
-
-bool LinkServer::logs_serve(Peer& p, const LinkCommand& c, int64_t now)
-{
-    namespace t = proto::tag::LOGS_GET_reply;
-    std::string piece;
-    LogStream::Pull r = log_stream_->pull(kLogsPiece, piece);
-    if (r == LogStream::Pull::Wait)
-        return false;
-    if (r == LogStream::Pull::Failed) {
-        bool busy = log_stream_->busy() || app_.link_logs_copying();
-        p.s->fail(c, busy ? proto::err::busy : proto::err::cancelled, busy ? "logs" : "stopped", now);
-        logs_ = LogsPull();
-        return true;
-    }
-    bool last = r == LogStream::Pull::Last;
-    LinkWriter w;
-    w.u32(t::id, logs_.id).u32(t::at, logs_.at).bytes(t::data, piece.data(), piece.size()).flag(t::last, last);
-    p.s->reply(c, w, now);
-    if (!logs_.at) {
-        log_event("funeos: web logs to session %u\n", p.gen);
-        app_.web_logs(web_label(p), now);
-    }
-    logs_.at += (uint32_t)piece.size();
-    logs_.waits = false;
-    if (last) {
-        log_event("funeos: web logs to session %u done, %u bytes\n", p.gen, logs_.at);
-        logs_ = LogsPull();
-    }
-    return true;
-}
-
-void LinkServer::logs_tick(int64_t now)
-{
-    if (!logs_.gen)
-        return;
-    if (!logs_.waits) {
-        if (!log_stream_->live())
-            logs_end(app_.link_logs_copying() ? "the logs are copied on the player" : "no request came", now);
-        return;
-    }
-    Peer* p = peer(logs_.gen);
-    LinkCommand c = logs_.c;
-    if (!p || p->s->closed() || p->s->ending() || now >= logs_.drop_at)
-        logs_end("no piece in time", now);
-    else
-        logs_serve(*p, c, now);
-}
-
-void LinkServer::logs_end(const char* why, int64_t now)
-{
-    if (!logs_.gen)
-        return;
-    LogsPull d = std::move(logs_);
-    logs_ = LogsPull();
-    log_stream_->cancel();
-    log_event("funeos: web logs to session %u ended at %u bytes, %s\n", d.gen, d.at, why);
-    Peer* p = d.waits ? peer(d.gen) : nullptr;
-    if (p && p->s->open() && !p->s->ending())
-        p->s->fail(d.c, proto::err::cancelled, "stopped", now);
-}
-
 void LinkServer::web_poll(int64_t now)
 {
     if (cards_) {
@@ -2971,7 +2871,6 @@ void LinkServer::web_poll(int64_t now)
     card_poll(now);
     web_waits(now);
     scrob_tick(now, false);
-    logs_tick(now);
     file_tick(now);
     if (!plays_.empty()) {
         uint32_t g = app_.audible_gen();
@@ -3041,10 +2940,8 @@ void LinkServer::web_wake(int64_t now)
     }
     if (web_->committing() || web_->saving() || web_->faking() || !card_waits_.empty() || !web_waits_.empty() ||
         !web_swept_.empty() || file_.job || file_.sent || jobs || map_ || drain || !up_jobs_.empty() ||
-        !put_checks_.empty() || copy_wait_ || logs_.waits)
+        !put_checks_.empty() || copy_wait_)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
-    if (logs_.gen)
-        t = t < 0 ? now + 1000 : std::min(t, now + 1000);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);
     for (const ScrobAsk* a : {&lfm_ask_, &lb_ask_})

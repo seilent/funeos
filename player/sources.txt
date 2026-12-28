@@ -18,6 +18,7 @@ lib core/input.cpp
 lib link/artget.cpp
 lib link/frame.cpp
 lib link/image.cpp
+lib link/logpull.cpp
 lib link/lyrics.cpp
 lib link/server.cpp
 lib link/update.cpp

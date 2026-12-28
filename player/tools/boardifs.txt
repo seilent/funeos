@@ -8,6 +8,7 @@ gfx/drm.cpp 2 warn
 gfx/drmpick.h 1 warn
 gfx/mip.cpp 2 warn
 gfx/present.h 7 warn
+link/logpull.cpp 1 warn
 link/server.cpp 15 warn
 link/svclink.cpp 1 warn
 net/wpactl.cpp 1 warn

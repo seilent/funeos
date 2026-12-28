@@ -147,6 +147,12 @@ bool App::link_bind_bonded(const std::string& device) const
     return d && d->bonded;
 }
 
+std::string App::link_phone_name(const std::string& device) const
+{
+    const BtDevice* d = bt_device(bt_, device);
+    return d ? d->alias : std::string();
+}
+
 bool App::link_bind_pending(const std::string& device, int64_t now) const
 {
     return !device.empty() && bind_ == device && bt_.companion_phone.empty() && now - bind_at_ < proto::svcReplyMs;

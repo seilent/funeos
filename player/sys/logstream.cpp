@@ -219,8 +219,7 @@ LogStream::~LogStream() { stop(); }
 
 bool LogStream::offered()
 {
-    static const bool has = board::kHasWifi && board::kWebPeers > 0 && board::kLogCopy != board::LogCopy::None &&
-                            logs_form("logs_out()");
+    static const bool has = board::kLogCopy != board::LogCopy::None && logs_form("logs_out()");
     return has;
 }
 
@@ -455,7 +454,7 @@ void LogStream::run()
         failed_ = true;
         busy_ = line.compare(0, 13, "data dir busy") == 0;
         buf_.clear();
-        fprintf(stderr, "funeos: web logs %s%s%s\n", why.c_str(), line.empty() ? "" : ", ", line.c_str());
+        fprintf(stderr, "funeos: logs not sent, %s%s%s\n", why.c_str(), line.empty() ? "" : ", ", line.c_str());
     }
     live_ = false;
     cv_.notify_all();

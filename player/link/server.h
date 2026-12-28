@@ -860,10 +860,14 @@ private:
     void web_owed(WebPlay& w);
     void web_play_end(Peer& p, const LinkCommand& c);
     void web_waits(int64_t now);
+    bool logs_offered() const;
+    bool logs_may(const Peer& p) const;
+    std::string logs_label(const Peer& p) const;
     void logs_get(Peer& p, LinkCommand& c, int64_t now);
     bool logs_serve(Peer& p, const LinkCommand& c, int64_t now);
     void logs_tick(int64_t now);
     void logs_end(const char* why, int64_t now);
+    void logs_wake(int64_t now);
     void end_plays(const std::function<bool(const WebPlay&)>& which, const char* why, bool tell = true);
     void del_poll(int64_t now);
     LinkResult pl_edit(Peer& p, LinkCommand& c, int64_t now);
@@ -1257,7 +1261,7 @@ private:
     WebStreams* streams_ = nullptr;
     struct LogsPull {
         uint32_t gen = 0, id = 0, at = 0;
-        bool waits = false;
+        bool waits = false, web = false;
         LinkCommand c;
         int64_t drop_at = 0;
     };

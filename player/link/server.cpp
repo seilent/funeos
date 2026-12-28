@@ -879,6 +879,7 @@ void LinkServer::poll(int64_t now)
     scrob_poll(now);
     book_poll(now);
     idx_poll(now);
+    logs_tick(now);
 #if FD_NET
     web_poll(now);
 #endif
@@ -954,6 +955,8 @@ void LinkServer::poll(int64_t now)
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
+            if (logs_.gen == (*it)->gen)
+                logs_end("its session closed", now);
 #if FD_NET
             if ((*it)->web)
                 web_closed(**it, now);
@@ -1053,6 +1056,7 @@ void LinkServer::poll(int64_t now)
         if (t > now && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
     }
+    logs_wake(now);
 #if FD_NET
     web_wake(now);
 #endif
@@ -1266,6 +1270,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (p->web && web_command(*p, c, now))
         return;
 #endif
+    if (c.type == m::LOGS_GET)
+        return logs_get(*p, c, now);
     if (c.type == m::PHONE_LIST)
         return phone_list(*p, c, now);
     if (c.type == m::SET || c.type == m::DRAFT || c.type == m::EQ_SET || c.type == m::EQ_PRESET) {

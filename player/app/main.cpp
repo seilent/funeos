@@ -23227,6 +23227,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     companion.set_epoll(ep);
     companion.set_late(true);
     companion.set_art(&art);
+    if (sys)
+        companion.set_logs(&sys->log_stream());
     if constexpr (board::kLpaSleep)
         companion.set_lpa_fresh([&engine] {
             fa::LpaSample s;
@@ -23380,8 +23382,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         cards->set_moving([&sys] { return sys && sys->mtp_moving(); });
         rd.set_web(cards.get());
         companion.set_cards(cards.get());
-        if (sys)
-            companion.set_logs(&sys->log_stream());
         if (*board::kUserArea && sys && sys->user_area() && scan_now) {
             area_cards = std::make_unique<WebCards>(&persist);
             area_cards->set_card([data = dirs.data] {

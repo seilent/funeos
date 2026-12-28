@@ -1334,7 +1334,9 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
     int vol = volume ? volume() : -1;
     if (!flagged("noscrob") && !scrob)
         return say(fd, "refused scrob");
-    if (!flagged("noaudio") && !(vol == 0 && (flagged("nullsink") || sound)))
+    const KeyName* press = kind == DevLk::Key ? key_named(l.id) : nullptr;
+    bool softer = press && press->ev == Ev::VolDown && in_.tap_of(press->code) == Ev::VolDown;
+    if (!flagged("noaudio") && !((vol == 0 || softer) && (flagged("nullsink") || sound)))
         return say(fd, "refused sound");
     uint16_t need = 0;
     const std::string* path = nullptr;

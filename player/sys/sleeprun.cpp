@@ -283,6 +283,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
         return abort("alarm", e, false);
     SleepIo& io = s_.io();
     p_.heartbeat();
+    p_.rest();
     io.sync();
     s_.log("enter boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(alarm_) + " battery " +
            std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0"));
@@ -330,6 +331,7 @@ SleepWake SleepRun::fall(int64_t now, bool settled)
     if (e)
         return abort("guard", e, true);
     p_.heartbeat();
+    p_.rest();
     io.sync();
     s_.log("enter boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(alarm_) + " battery " +
            std::to_string(p_.battery()) + " flag " + (flag_ ? "1" : "0") + " settled " + (settled ? "1" : "0") +
@@ -416,6 +418,7 @@ SleepWake SleepRun::prime(int64_t now)
         return abort("alarm", e, false);
     SleepIo& io = s_.io();
     p_.heartbeat();
+    p_.rest();
     if (sync_due_)
         io.sync();
     s_.log("enter play boot " + std::to_string(io.boot_ms()) + " alarm " + std::to_string(user_) + " refill " +

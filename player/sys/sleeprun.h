@@ -21,6 +21,7 @@ public:
     virtual bool bt() = 0;
     virtual void bt_post(bool suspend) = 0;
     virtual void heartbeat() = 0;
+    virtual void rest() {}
     virtual void resumed() {}
     virtual bool input_pending() = 0;
     virtual bool woke_key() { return input_pending(); }

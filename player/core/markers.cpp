@@ -34,6 +34,7 @@ void Markers::start(const std::string& run_dir, const std::string& healthy_file,
 {
     dir_ = run_dir;
     clean_ = clean_file;
+    rested_ = dir_of(clean_) + "/rested";
     unlink(clean_.c_str());
     fsync_dir(dir_of(clean_));
     if (FILE* f = fopen(healthy_file.c_str(), "r")) {
@@ -94,6 +95,15 @@ void Markers::scanned()
     scanned_ = true;
     if (board::kRescue && !put(dir_ + "/funeos.scanned", ""))
         fprintf(stderr, "funeos: %s/funeos.scanned not written\n", dir_.c_str());
+}
+
+void Markers::rest()
+{
+    if (rest_ || rested_.empty())
+        return;
+    rest_ = true;
+    if (!write_atomic(rested_, "", 0, "", 0600))
+        fprintf(stderr, "funeos: %s not written\n", rested_.c_str());
 }
 
 void Markers::poweroff() { put(dir_ + "/funeos.poweroff", ""); }

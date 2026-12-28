@@ -15,6 +15,7 @@ public:
     void heartbeat();
     void scanned();
     bool scan_over() const { return scanned_; }
+    void rest();
     void stop();
     void poweroff();
     void recovery();
@@ -25,11 +26,11 @@ public:
 
 private:
     std::string dir_;
-    std::string clean_;
+    std::string clean_, rested_;
     int healthy_s_ = 600;
     std::vector<std::pair<std::string, int64_t>> stamps_;
     int64_t first_ = -1, first_boot_ = -1;
-    bool healthy_ = false;
+    bool healthy_ = false, rest_ = false;
     std::atomic<bool> scanned_{false};
     uint32_t seq_ = 0;
 };

@@ -20661,6 +20661,7 @@ struct RunPorts : SleepPorts {
         bt_->post(c);
     }
     void heartbeat() override { mk->heartbeat(); }
+    void rest() override { mk->rest(); }
     void resumed() override
     {
         if (sys)

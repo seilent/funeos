@@ -284,6 +284,15 @@ down_mark() {
     return 1
 }
 
+slept_last() {
+    [ -f "$d/rested" ] && [ -r "$d/sleep.log" ] || return 1
+    sl=
+    while read -r _ sk _; do
+        case $sk in enter | wake | abort) sl=$sk ;; esac
+    done < "$d/sleep.log"
+    [ "$sl" = enter ]
+}
+
 put_n() {
     [ $dok = 1 ] || return 1
     [ "$1" != 0 ] || rm -f "$d/rested"
@@ -4888,7 +4897,7 @@ launch() {
         fi
     fi
     if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ] ||
-        { { [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -f "$d/rested" ]; }; } && [ $first = 1 ] &&
+        { { [ $fam = a105 ] || [ $fam = mt8590 ]; } && slept_last; }; } && [ $first = 1 ] &&
         [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0

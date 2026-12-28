@@ -18,6 +18,7 @@
 
 #include "../../core/memledger.h"
 #include "../../core/monocond.h"
+#include "source.h"
 
 namespace fa::prefetch {
 
@@ -164,7 +165,7 @@ void run()
         l.unlock();
         ssize_t r;
         do {
-            r = s.o.pread ? s.o.pread(fd, buf.data(), n, (off_t)from) : ::pread(fd, buf.data(), n, (off_t)from);
+            r = s.o.pread ? s.o.pread(fd, buf.data(), n, (off_t)from) : music_pread(fd, buf.data(), n, (off_t)from);
         } while (r < 0 && errno == EINTR);
         l.lock();
         auto it = s.files.find(cur);

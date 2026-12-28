@@ -1,12 +1,14 @@
 #include "source.h"
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -179,6 +181,26 @@ int64_t StreamSource::pread(void* dst, int64_t n, int64_t off)
     return done;
 }
 
+static int64_t awake_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
+}
+
+ssize_t music_pread(int fd, void* dst, size_t n, off_t off)
+{
+    int64_t from = awake_ms();
+    ssize_t r = ::pread(fd, dst, n, off);
+    int e = errno;
+    int64_t took = awake_ms() - from;
+    if (took >= kSlowReadMs)
+        fprintf(stderr, "funeos: a music read of %zu bytes took %lld ms%s%s\n", n, (long long)took,
+                r < 0 ? ", failed: " : "", r < 0 ? strerror(e) : "");
+    errno = e;
+    return r;
+}
+
 static constexpr uint32_t kDryChunk = 128 << 10;
 
 std::atomic<int> ReadAhead::inject_fail{0};
@@ -192,7 +214,7 @@ static ssize_t file_pread(int fd, void* dst, size_t n, int64_t off)
         errno = EIO;
         return -1;
     }
-    return ::pread(fd, dst, n, off);
+    return music_pread(fd, dst, n, off);
 }
 
 ReadAhead::ReadAhead(uint32_t capacity, uint32_t chunk) : cap_(capacity), chunk_(chunk), stream_(this)

@@ -12,6 +12,9 @@
 
 namespace fa {
 
+constexpr int64_t kSlowReadMs = 1000;
+ssize_t music_pread(int fd, void* dst, size_t n, off_t off);
+
 class Source {
 public:
     virtual ~Source() {}

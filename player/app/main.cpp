@@ -186,6 +186,7 @@ constexpr int64_t kBtWorkMostMs = 240000, kStartSaidMs = 120000;
 static_assert(kLightDelayMs * 1000000 >= 2 * kFrameNs, "the backlight comes on two panel frames after the wake pan");
 constexpr int kStep = 16;
 constexpr size_t kLogCap = 256 * 1024;
+constexpr int64_t kTailHoldMs = (tok::input_knobHoldLongMs >> kFxBits) + 1000;
 
 template <class P> bool scan_lit(P& p)
 {
@@ -22892,7 +22893,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (!dark)
         light.on();
     bool lit = true;
-    int64_t light_at = -1, log_at = 0;
+    int64_t light_at = -1, log_at = 0, tail_press = -1;
     if (sys) {
         sys->set_charge_limit(prefs.get().charge_limit);
         sys->set_charge_speed(prefs.get().charge_speed);
@@ -24339,6 +24340,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (in.deadline() >= 0)
             limit(in.deadline());
+        if (log_tail && in.power_key_down() && in.power_key_since() != tail_press)
+            limit(in.power_key_since() + kTailHoldMs);
         if (rest_ask_at >= 0)
             limit(rest_ask_at);
 #if FD_DEVCTL
@@ -25422,6 +25425,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             app.power_is(power_sign(*sys), nms);
             if (batrec && batrec->due(nms))
                 batrec->tick(nms, battery_sample());
+            if (log_tail && in.power_key_down() && in.power_key_since() != tail_press &&
+                nms - in.power_key_since() >= kTailHoldMs) {
+                tail_press = in.power_key_since();
+                persist.call([log_tail] { log_tail->put("power key"); });
+            }
 #if FD_NET
             std::vector<M3uMove> moves;
             if (sys->mtp_moves(moves)) {

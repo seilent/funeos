@@ -53,7 +53,7 @@ public:
     int usb() const { return usb_; }
     bool full() const { return status_ == "Full"; }
     int cell_mv() const { return mv_; }
-    bool cable() const { return (!p_.ac.empty() && ac_ != 0) || usb_ != 0; }
+    bool cable() const { return cable_in(ac_, usb_); }
     bool cable_now() const;
     bool take(BatteryEvent& e);
 
@@ -66,6 +66,7 @@ private:
     struct Shared;
     static void read_cable(const BatteryPaths& p, Facts& f);
     static void read_level(const BatteryPaths& p, Facts& f);
+    static bool cable_in(int ac, int usb) { return ac > 0 || usb > 0 || (ac < 0 && usb < 0); }
     static void* entry(void* arg);
     static void run(Shared& s);
     void ask(bool all);

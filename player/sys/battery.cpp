@@ -176,7 +176,7 @@ bool Battery::cable_now() const
 {
     Facts f;
     read_cable(p_, f);
-    return (!p_.ac.empty() && f.ac != 0) || f.usb != 0;
+    return cable_in(f.ac, f.usb);
 }
 
 void Battery::start(int64_t now)

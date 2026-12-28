@@ -5202,11 +5202,12 @@ void Player::save_state(bool timed)
     }
     st.save = kept ? frozen_.save : ++save_;
     Home h = home();
+    WriteForm form = timed ? WriteForm::OneSync : WriteForm::Replace;
     if (h == Home::Area && !stashed_) {
         if (!rest_)
-            persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+            persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode, form);
     } else if (h == Home::Mixed && !stashed_) {
-        persist_->write(join_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+        persist_->write(join_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode, form);
         fa::PlayState cs = st;
         uint32_t cur = q_.current_row(), k = 0;
         cs.index = 0;
@@ -5223,9 +5224,9 @@ void Player::save_state(bool timed)
             cs.position = 0;
             cs.rate = 0;
         }
-        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(cs)), "", board::kDataMode);
+        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(cs)), "", board::kDataMode, form);
     } else if (cards_ && !card_.empty() && !stashed_) {
-        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode, form);
     }
     legacy_on_ = legacy_on_ && access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
     if (cards_ && legacy_on_) {

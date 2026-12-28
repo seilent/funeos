@@ -88,7 +88,7 @@ struct Segment {
     size_t n;
 };
 
-enum class WriteForm : uint8_t { Replace, Fresh, Synced };
+enum class WriteForm : uint8_t { Replace, Fresh, Synced, OneSync };
 
 int open_staged(const std::string& tmp, mode_t mode);
 bool write_staged(const std::string& tmp, const std::vector<Segment>& segs, mode_t mode = 0644,
@@ -105,6 +105,7 @@ bool fsync_dir(const std::string& path);
 bool fsync_file(int dir, const std::string& name);
 constexpr long kMsdosMagic = 0x4d44;
 constexpr long kExfatMagic = 0x2011BAB0;
+constexpr long kExt4Magic = 0xEF53;
 bool on_card_fs(int dir, const char* name);
 bool sync_moved(int dir, const char* name);
 int renameat_sync(int from_dir, const char* from, int to_dir, const char* to);

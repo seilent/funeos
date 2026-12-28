@@ -312,6 +312,14 @@ int rename_sync(const char* from, const char* to) { return renameat_sync(AT_FDCW
 
 namespace {
 
+bool on_ext4(const std::string& dir)
+{
+    struct statfs s;
+    return statfs(dir.c_str(), &s) == 0 && (long)s.f_type == kExt4Magic;
+}
+
+constexpr unsigned kWritten = SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER;
+
 bool write_segs(int fd, const std::vector<Segment>& segs)
 {
     std::vector<iovec> v;
@@ -376,7 +384,11 @@ bool write_staged(const std::string& tmp, const std::vector<Segment>& segs, mode
     int fd = open_staged(tmp, mode);
     if (fd < 0)
         return false;
-    bool ok = write_segs(fd, segs) && (form == WriteForm::Fresh || fsync(fd) == 0);
+    bool ok = write_segs(fd, segs);
+    if (form == WriteForm::OneSync)
+        ok = ok && ::sync_file_range(fd, 0, 0, kWritten) == 0;
+    else
+        ok = ok && (form == WriteForm::Fresh || fsync(fd) == 0);
     ok = ::close(fd) == 0 && ok;
     if (!ok) {
         int e = errno;
@@ -392,7 +404,9 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
 {
     if (landed)
         *landed = false;
-    bool fresh = form == WriteForm::Fresh;
+    if (form == WriteForm::OneSync && !on_ext4(dir_of(path)))
+        form = WriteForm::Replace;
+    bool fresh = form == WriteForm::Fresh, one = form == WriteForm::OneSync;
     std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
     if (!write_staged(tmp, segs, mode, form))
         return false;
@@ -408,11 +422,11 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
     }
     if (landed)
         *landed = true;
-    bool synced = form == WriteForm::Synced    ? fsync_file(AT_FDCWD, path)
-                  : form == WriteForm::Replace ? sync_moved(AT_FDCWD, path.c_str())
-                                               : true;
+    bool synced = one || form == WriteForm::Synced ? fsync_file(AT_FDCWD, path)
+                  : form == WriteForm::Replace     ? sync_moved(AT_FDCWD, path.c_str())
+                                                   : true;
     int e = errno;
-    bool dir_ok = (fresh && !had) || fsync_dir(dir_of(path));
+    bool dir_ok = one || (fresh && !had) || fsync_dir(dir_of(path));
     if (!synced)
         errno = e;
     return synced && dir_ok;

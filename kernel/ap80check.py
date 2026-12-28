@@ -251,8 +251,9 @@ def dtb(path):
         if want not in otg:
             fail("otg_new FIFO layout differs from 3.10 plus tx fifo 8: no " + want)
     msc0 = node("msc@0x13450000")
-    if "ingenic,removal-dontcare;" not in msc0 or "cd-gpios" in msc0:
-        fail("msc0 wants removal-dontcare and no cd gpio")
+    if "ingenic,removal-removable;" not in msc0 or "removal-dontcare" in msc0:
+        fail("msc0 wants removal-removable")
+    gpio("msc@0x13450000", "ingenic,cd-gpios", "gpb", 6, 1)
     if "voltage-ranges = <0xce4 0xd48>;" not in msc0 or "max-frequency = <0x28df2b6>;" not in msc0:
         fail("msc0 wants voltage-ranges 3300 3400 and max-frequency 42857142 as on 3.10")
     if 'dr_mode = "otg";' not in otg or "external-id-pin;" in otg:
@@ -301,7 +302,7 @@ def main():
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, RTCCLK / 1024" % (secs, start, end))
     print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
-          "otg by PA17, PD2 and PB25, uart0 on, msc0 dontcare, crash records at 0x13f0000, wake by the four keys and 5 V in")
+          "otg by PA17, PD2 and PB25, uart0 on, msc0 card detect by PB6, crash records at 0x13f0000, wake by the four keys and 5 V in")
 
 
 main()

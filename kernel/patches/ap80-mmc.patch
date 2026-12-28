@@ -1,0 +1,140 @@
+Subject: mmc: ingenic: card detect pin of the ap80's slot
+
+diff --git a/module_drivers/drivers/mmc/host/ingenic_mmc.c b/module_drivers/drivers/mmc/host/ingenic_mmc.c
+--- a/module_drivers/drivers/mmc/host/ingenic_mmc.c
++++ b/module_drivers/drivers/mmc/host/ingenic_mmc.c
+@@ -25,6 +25,7 @@
+ #include <asm-generic/delay.h>
+ 
+ #include <linux/init.h>
++#include <linux/irq.h>
+ #include <linux/slab.h>
+ #include <linux/stat.h>
+ #include <linux/module.h>
+@@ -821,7 +822,11 @@
+ static void ingenic_mmc_request(struct mmc_host *mmc, struct mmc_request *mrq)
+ {
+ 	struct ingenic_mmc_host *host = mmc_priv(mmc);
++	bool pio;
++
++	local_bh_disable();
+ 	if (!test_bit(INGENIC_MMC_CARD_PRESENT, &host->flags)) {
++		local_bh_enable();
+ 		dev_vdbg(host->dev, "No card present\n");
+ 		mrq->cmd->error = -ENOMEDIUM;
+ 		mmc_request_done(mmc, mrq);
+@@ -856,6 +861,9 @@
+ 
+ 		ingenic_mmc_data_pre(host, host->data);
+ 	}
++	pio = is_pio_mode(host);
++	if (pio)
++		local_bh_enable();
+ 	/*
+ 	 * We would get mmc_request_done at last, unless some terrible error
+ 	 * occurs such as intensity rebounding of VDD, that maybe result in
+@@ -869,6 +877,8 @@
+ 		ingenic_mmc_data_start(host, host->data);
+ 
+ 	}
++	if (!pio)
++		local_bh_enable();
+ 	if (unlikely(test_and_clear_bit(INGENIC_MMC_CARD_NEED_INIT, &host->flags)))
+ 		host->cmdat_def &= ~CMDAT_INIT;
+ }
+@@ -981,14 +991,13 @@
+ 	present = get_pin_status(&host->pdata->gpio->cd);
+ 	present_old = test_bit(INGENIC_MMC_CARD_PRESENT, &host->flags);
+ 
+-	if ((present != present_old) || (present_old && host->mmc->card)) {
+-		if (present && present_old)
+-			dev_warn(host->dev, "rapidly remove\n");
+-		else
+-			dev_notice(host->dev, "card %s, state=%d\n",
+-					   present ? "inserted" : "removed", host->state);
++	if (present && present_old) {
++		mmc_detect_change(host->mmc, msecs_to_jiffies(500));
++	} else if (present != present_old) {
++		dev_notice(host->dev, "card %s, state=%d\n",
++				   present ? "inserted" : "removed", host->state);
+ 
+-		if (!present || present_old) {
++		if (!present) {
+ 			clear_bit(INGENIC_MMC_CARD_PRESENT, &host->flags);
+ 			if(!irq_disable_count) {
+ 				disable_irq_nosync(host->irq);
+@@ -1009,21 +1018,14 @@
+ 			mmc_detect_change(host->mmc, 0);
+ 		} else {
+ 			if(irq_disable_count) {
++				ingenic_mmc_reset(host);
++				msc_writel(host, DMAC, 0);
+ 				enable_irq(host->irq);
+ 				irq_disable_count = 0;
+ 			}
+ 			set_bit(INGENIC_MMC_CARD_PRESENT, &host->flags);
+-			/*
+-			 * spin_lock() here may case recursion,
+-			 * so discard the clk operation.
+-			 */
+-			ingenic_mmc_clk_onoff(host, 1);
+ 			mmc_detect_change(host->mmc, msecs_to_jiffies(1000));
+ 		}
+-
+-		if (!test_bit(INGENIC_MMC_CARD_PRESENT, &host->flags)) {
+-			ingenic_mmc_clk_onoff(host, 0);
+-		}
+ 	}
+ 
+ 	enable_irq(gpio_to_irq(host->pdata->gpio->cd.num));
+@@ -1469,10 +1471,8 @@
+ 				break;
+ 			}
+ 
+-			if(!timer_pending(&host->detect_timer)){
+-				disable_irq_nosync(gpio_to_irq(card_gpio->cd.num));
+-				mod_timer(&host->detect_timer, jiffies);
+-			}
++			disable_irq(gpio_to_irq(card_gpio->cd.num));
++			mod_timer(&host->detect_timer, jiffies);
+ 		} else {
+ 			dev_err(host->dev, "card-detect pin must be valid "
+ 					"when host->pdata->removal = 1, errno=%d\n",
+@@ -1554,7 +1554,7 @@
+ 	ingenic_mmc_get_gpio(np, &card_gpio->rst, "ingneic,rst-gpios");
+ 	ingenic_mmc_get_gpio(np, &card_gpio->wp, "ingneic,wp-gpios");
+ 	ingenic_mmc_get_gpio(np, &card_gpio->pwr, "ingneic,pwr-gpios");
+-	ingenic_mmc_get_gpio(np, &card_gpio->cd, "ingneic,cd-gpios");
++	ingenic_mmc_get_gpio(np, &card_gpio->cd, "ingenic,cd-gpios");
+ 	pdata->gpio = card_gpio;
+ 
+ 	if(of_property_read_bool(np, "pio-mode")) {
+@@ -1759,8 +1759,14 @@
+ {
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct ingenic_mmc_host *host = platform_get_drvdata(pdev);
++	int cd = host->pdata->gpio->cd.num;
+ 	int ret = 0;
+ 
++	if (host->pdata->removal == REMOVABLE && gpio_is_valid(cd)) {
++		disable_irq(gpio_to_irq(cd));
++		if (del_timer_sync(&host->detect_timer))
++			enable_irq(gpio_to_irq(cd));
++	}
+ 	ingenic_mmc_clk_onoff(host, 0);
+ 	/* if (host->mmc->card && host->mmc->card->type != MMC_TYPE_SDIO) { */
+ 	/* 	ret = mmc_suspend_host(host->mmc); */
+@@ -1772,8 +1778,13 @@
+ {
+ 	struct platform_device *pdev = to_platform_device(dev);
+ 	struct ingenic_mmc_host *host = platform_get_drvdata(pdev);
++	int cd = host->pdata->gpio->cd.num;
+ 	int ret = 0;
+ 	ingenic_mmc_clk_onoff(host, 1);
++	if (host->pdata->removal == REMOVABLE && gpio_is_valid(cd)) {
++		irq_set_irq_type(gpio_to_irq(cd), IRQ_TYPE_EDGE_BOTH);
++		mod_timer(&host->detect_timer, jiffies + msecs_to_jiffies(200));
++	}
+ 	/* if (host->mmc->card && host->mmc->card->type != MMC_TYPE_SDIO) { */
+ 	/* 	ret = mmc_resume_host(host->mmc); */
+ 	/* } */

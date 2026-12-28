@@ -236,7 +236,8 @@
 	ingenic,sdio_clk = <0>;
 	ingenic,wp-gpios = <0>;
 	ingenic,rst-gpios = <0>;
-	ingenic,removal-dontcare;
+	ingenic,cd-gpios = <&gpb 6 GPIO_ACTIVE_LOW INGENIC_GPIO_NOBIAS>;
+	ingenic,removal-removable;
 };
 
 &msc1 {

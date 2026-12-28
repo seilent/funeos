@@ -123,6 +123,7 @@ patches=(
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-gpio-pull.patch
+    ap80-mmc.patch
     ap80-x1000-wdt.patch
     ap80-x1000-reset.patch
     ap80-sfc.patch

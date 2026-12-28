@@ -112,11 +112,15 @@ node_wait() {
 }
 
 card() {
-    local x= o= f dev v cid=
+    local x= o= f dev v cid= i=0
     grep -q " $sd " "$r/proc/mounts" 2> /dev/null
     [ $? != 1 ] || rm -rf "${sd:?}"
     read -r x 2> /dev/null < "$p"
     [ "$x" = Y ] || { say "no card, nothing mounted"; return 0; }
+    while [ ! -e "$r/dev/mmcblk0" ] && [ $i -lt 15 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
     if [ ! -e "$r/dev/mmcblk0" ]; then
         if [ -e "$r/sys/block/mmcblk0" ]; then
             say "mmcblk0 detected with no $r/dev/mmcblk0 node, card not mounted"

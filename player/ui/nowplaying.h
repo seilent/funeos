@@ -1357,6 +1357,7 @@ private:
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     int art_in(int64_t now);
     void draw_times(Canvas& c, int64_t now, int oy = 0);
+    void times_drawn(int64_t now);
     bool held_times(int64_t now, int64_t& pos, int64_t& dur) const;
     bool buffering_shown() const
     {

@@ -4114,6 +4114,11 @@ void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
 {
     prof::Scope pn(prof::NpTimes);
     paint_ticks(c, ticks_at(now), oy);
+    times_drawn(now);
+}
+
+void NowPlaying::times_drawn(int64_t now)
+{
     nout_drawn_ = nout_at(now);
     next_tick_ = tick_after(now);
 }
@@ -4198,6 +4203,8 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestL
         fx ra = fx_mul(look ? look->ra : hide_alpha(now), parts_.rings << 8);
         fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(np_lay().ring_x[i]), cy = rest ? rest->slot[i] : px(slot_y(i));
+        if (!c.recs() && c.clip().intersect(Rect{cx - size, cy - size, cx + size, cy + size}).empty())
+            continue;
         int stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, look ? look->look : press_[i].look(now),
                         alpha256(ra));
@@ -4386,6 +4393,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     c.set_clip(band);
     if (InkRecs* r = c.recs())
         r->clear(c.clip());
+    auto seen = [&](Rect r) { return c.recs() || !r.intersect(c.clip()).empty(); };
     int tile = np_art_px(), side = art_row_side(), ax = px(tok::npArtX), ay = art_row_y();
     const Image* phone_art =
         phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->cover().w == tile
@@ -4420,7 +4428,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         if (!skip_lines_)
             draw_lyrics(c, now);
         draw_rings(c, now, hide_focus);
-        if (!skip_strip_)
+        if (!skip_strip_ && seen(Rect{0, 0, kPortraitW, strip_low() + 1}))
             draw_status_bar(c, now);
         if (idle_moving(now))
             mark(kSiteLyricsIdle);
@@ -4494,8 +4502,10 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         paint_ticks(c, hv->ticks, 0);
         nout_drawn_ = nout_at(now);
         next_tick_ = tick_after(now);
-    } else {
+    } else if (seen(ticks_rect())) {
         draw_times(c, now);
+    } else {
+        times_drawn(now);
     }
     TextStyle ts = title_role().style();
     {
@@ -4526,7 +4536,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     for (RingLook& r : rest.ring)
         r.ra = hide_alpha(now);
     draw_rings(c, now, hide_focus, hv ? &rest : nullptr);
-    if (!skip_strip_)
+    if (!skip_strip_ && seen(Rect{0, 0, kPortraitW, strip_low() + 1}))
         draw_status_bar(c, now, hv ? &hv->status : nullptr);
     if (idle_moving(now))
         mark(kSiteEndIdle);

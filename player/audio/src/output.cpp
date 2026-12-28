@@ -2703,9 +2703,14 @@ void Engine::output_loop()
         }
         mix_sync(MixFade, FadeHold);
         if constexpr (fd::board::kPortLevelMs > 0) {
-            if (on_dac && port_new) {
+            if (on_dac && !usb) {
                 lpa_idle_set(false);
-                sleep_us(long(fd::board::kPortLevelMs) * 1000);
+                int64_t until = mono_ns() + int64_t(fd::board::kPortLevelMs) * 1000000;
+                auto asked = [&]() {
+                    return quit_.load() || (!port_new && !ui_out_.empty() && (paused_.load() || out_hold_.load()));
+                };
+                while (!asked() && mono_ns() < until)
+                    out_w_.wait_deadline(WakeCmd, until, asked);
                 port_new = false;
             }
         }

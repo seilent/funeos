@@ -413,6 +413,13 @@ down() {
     $B sleep 60
   done
 }
+serial() {
+  SN=$($B sed -n 's/^androidboot.serialno = "\([0-9a-f]*\)"$/\1/p' /proc/bootconfig)
+  case $SN in
+    '' | ? | ?? | ???) echo fune_m500_dev ;;
+    *) echo "fune_m500_${SN#"${SN%????}"}" ;;
+  esac
+}
 gadget() {
   [ -d $G ] && return
   I=0
@@ -433,7 +440,7 @@ gadget() {
   $B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
   echo fune > $G/strings/0x409/manufacturer
   echo "fune m500" > $G/strings/0x409/product
-  echo m500init > $G/strings/0x409/serialnumber
+  serial > $G/strings/0x409/serialnumber
   echo adb > $G/configs/c.1/strings/0x409/configuration
   echo 1 > $G/os_desc/use
   echo 0xcd > $G/os_desc/b_vendor_code

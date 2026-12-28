@@ -760,6 +760,18 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     std::vector<SRow> was_rows = scope_ ? rows_ : std::vector<SRow>();
     std::vector<fx> was_tops = scope_ ? tops_ : std::vector<fx>();
     int was_row = focus_;
+    Key held = Key::None;
+    std::string held_svc;
+    pos64 held_top = 0;
+    if (!rows_.empty()) {
+        pos64 at = scroll_.target();
+        size_t f = (size_t)std::clamp(focus_, 0, (int)rows_.size() - 1);
+        if (tops_[f] + heights_[f] <= at || tops_[f] >= at + view())
+            f = (size_t)std::max(0, row_at(at));
+        held = rows_[f].key;
+        held_svc = rows_[f].svc;
+        held_top = tops_[f];
+    }
     was_focus_ = -1;
     layouts_++;
     size_t from = 0;
@@ -812,6 +824,10 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     content_h_ = y;
     if (motion_.switching(now) && (tops_ != in_tops_ || heights_ != in_heights_))
         motion_.restage();
+    if (int h = held == Key::None ? -1 : row_of(held, held_svc); h >= 0 && tops_[(size_t)h] != held_top) {
+        pos64 by = tops_[(size_t)h] - held_top, to = scroll_.target(), aim = std::max<pos64>(to + by, 0) - to;
+        scroll_.carry(by, aim, aim);
+    }
     scroll_.set_limit(overflow());
     int k = keep == Key::None ? -1 : row_of(keep, keep_svc);
     if (k >= 0 && k != focus_) {

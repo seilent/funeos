@@ -7778,6 +7778,213 @@ template <class F> void alb_lines(bool timed)
            tag, cases, grid, large, (large + grid) / 2, large, grid, sides[8].second, bad, bad ? "NO" : "yes");
 }
 
+void sv_px(Pix& d, Pix v, int c, int a)
+{
+    int aa = (c + 1) * a >> 8;
+    if (c)
+        d = aa >= 256 ? v : LiveF::blend(d, v, aa);
+}
+
+Rect sv_clip(int k)
+{
+    const Rect r[] = {kScreen, {1, 0, kPortraitW - 1, kPortraitH}, {3, 5, kPortraitW - 2, kPortraitH - 7},
+                      {kPortraitW / 3 | 1, 9, kPortraitW / 3 + 40, kPortraitH / 2}};
+    return r[k];
+}
+
+void sv_letters(const char* name, const std::vector<ZkWord>& w, const Buffer& ground)
+{
+    Buffer one = ground, two = ground;
+    Canvas c(one.surface());
+    Surface o = two.surface();
+    int n = 0, bad = 0, area = 0, cells[3] = {};
+    auto places = [&](auto&& put) {
+        int x = 3, y = 0;
+        for (size_t i = 0; y < kPortraitH; i++) {
+            const ZkWord& g = w[i % w.size()];
+            put(g, x, y);
+            x += g.w + 1;
+            if (x >= kPortraitW) {
+                x = -(int)(i % 7);
+                y += w[0].h;
+            }
+        }
+    };
+    auto old = [&](Rect clip, int a) {
+        Pix v = LiveF::pack(0xFFFFFF);
+        int k = even_alpha<LiveF>(v, a);
+        places([&](const ZkWord& g, int x, int y) {
+            Rect r = Rect{x, y, x + g.w, y + g.h}.intersect(clip);
+            for (int py = r.y0; py < r.y1; py++) {
+                const uint8_t* s = g.cov.data() + (size_t)(py - y) * g.w - x;
+                Pix* d = o.row(py);
+                for (int px = r.x0; px < r.x1; px++)
+                    sv_px(d[px], v, s[px], k);
+            }
+        });
+    };
+    auto now = [&](Rect clip, int a) {
+        c.set_clip(clip);
+        places([&](const ZkWord& g, int x, int y) { c.coverage(g.cov.data(), g.w, g.h, x, y, 0xFFFFFF, a); });
+    };
+    places([&](const ZkWord& g, int x, int y) {
+        area += std::max(0, Rect{x, y, x + g.w, y + g.h}.intersect(kScreen).x1 - std::max(x, 0)) *
+                std::max(0, std::min(y + g.h, kPortraitH) - y);
+    });
+    for (const ZkWord& g : w)
+        for (uint8_t v : g.cov)
+            cells[v == 0 ? 0 : v == 255 ? 1 : 2]++;
+    for (int k = 0; k < 4; k++)
+        for (int a : {256, 255, 200, 97, 1}) {
+            one.pix = two.pix = ground.pix;
+            now(sv_clip(k), a);
+            old(sv_clip(k), a);
+            bad += one.pix != two.pix;
+            n++;
+        }
+    std::vector<std::vector<uint8_t>> rows;
+    for (const ZkWord& g : w) {
+        std::vector<uint8_t> head, run;
+        for (int y = 0; y < g.h; y++) {
+            const uint8_t* s = g.cov.data() + (size_t)y * g.w;
+            int x0 = 0, x1 = g.w;
+            while (x0 < x1 && !s[x0])
+                x0++;
+            while (x1 > x0 && !s[x1 - 1])
+                x1--;
+            int k = x1 - x0;
+            head.insert(head.end(), {(uint8_t)x0, (uint8_t)(x0 >> 8), (uint8_t)k, (uint8_t)(k >> 8)});
+            run.insert(run.end(), s + x0, s + x1);
+        }
+        head.insert(head.end(), run.begin(), run.end());
+        rows.push_back(std::move(head));
+    }
+    for (int k = 0; k < 4; k++)
+        for (int a : {256, 255, 97}) {
+            one.pix = two.pix = ground.pix;
+            c.set_clip(sv_clip(k));
+            places([&](const ZkWord& g, int x, int y) {
+                c.spans(rows[(size_t)(&g - w.data())].data(), g.h, x, y, 0xFFFFFF, a);
+            });
+            old(sv_clip(k), a);
+            bad += one.pix != two.pix;
+            n++;
+        }
+    double all = std::max(1, cells[0] + cells[1] + cells[2]);
+    printf("sv %s: letters empty %.0f %% full %.0f %% edge %.0f %%, %d draws, %d differ, equal to the old %s\n", name,
+           100 * cells[0] / all, 100 * cells[1] / all, 100 * cells[2] / all, n, bad, bad ? "NO" : "yes");
+    for (int a : {256, 200}) {
+        char row[96];
+        snprintf(row, sizeof row, "sv %s a %d", name, a);
+        bench(row, area, [&] { now(kScreen, a); });
+        snprintf(row, sizeof row, "sv %s a %d old", name, a);
+        bench(row, area, [&] { old(kScreen, a); });
+    }
+}
+
+void sv_cover(const Image& art, int side, int angle, fx sx, fx sy, const Buffer& ground)
+{
+    Image tile;
+    std::vector<uint8_t> cov;
+    tile_into(art, side, side, angle, tile, cov, sx, sy, true);
+    SpanTile spans;
+    if (angle)
+        pack_spans(tile, cov, spans);
+    Buffer one = ground, two = ground;
+    Canvas c(one.surface());
+    Surface o = two.surface();
+    int n = 0, bad = 0;
+    auto now = [&](int x, int y, int a) {
+        if (angle)
+            c.blit_spans(spans, x, y, a);
+        else
+            c.blit_edges(tile, cov.data(), sy != 0, x, y, a);
+    };
+    auto old = [&](Rect clip, int x, int y, int a) {
+        Rect r = Rect{x, y, x + tile.w, y + tile.h}.intersect(clip);
+        for (int py = r.y0; py < r.y1; py++)
+            for (int px = r.x0; px < r.x1; px++) {
+                int lx = px - x, ly = py - y, k = 255;
+                if (angle)
+                    k = cov[tile.index(lx, ly)];
+                else if (sy && (!ly || ly == tile.h - 1))
+                    k = cov[(size_t)(ly ? tile.w : 0) + (size_t)lx];
+                else if (!sy && (!lx || lx == tile.w - 1))
+                    k = cov[(size_t)(lx ? tile.h : 0) + (size_t)ly];
+                sv_px(o.at(px, py), tile.mem[tile.index(lx, ly)], k, a);
+            }
+    };
+    for (int k = 0; k < 4; k++)
+        for (int a : {256, 255, 200, 1})
+            for (int x : {-tile.w / 3, -tile.w + 1, 0, 5, kPortraitW - tile.w / 2, kPortraitW - 1}) {
+                one.pix = two.pix = ground.pix;
+                c.set_clip(sv_clip(k));
+                now(x, x / 2 + 7, a);
+                old(sv_clip(k), x, x / 2 + 7, a);
+                bad += one.pix != two.pix;
+                n++;
+            }
+    char row[96];
+    const char* form = angle ? "turned" : sy ? "rows" : "columns";
+    printf("sv cover %d %s: %d draws, %d differ, equal to the old %s\n", side, form, n, bad, bad ? "NO" : "yes");
+    c.set_clip(kScreen);
+    snprintf(row, sizeof row, "sv cover %d %s", side, form);
+    bench(row, side * side, [&] { now(5, 9, 256); });
+    snprintf(row, sizeof row, "sv cover %d %s old", side, form);
+    bench(row, side * side, [&] { old(kScreen, 5, 9, 256); });
+}
+
+void sv_forms()
+{
+    const char* env = getenv("FUNEOS_FONTS");
+    std::string dir = env ? env : "/usr/share/funeos/fonts";
+    std::vector<uint32_t> px((size_t)kPortraitW * kPortraitW);
+    for (int y = 0; y < kPortraitW; y++)
+        for (int x = 0; x < kPortraitW; x++)
+            px[(size_t)y * kPortraitW + x] = (uint32_t)(x * 255 / kPortraitW) << 16 |
+                                             (uint32_t)(y * 255 / kPortraitW) << 8 | ((x * 7 ^ y * 13) & 255);
+    Image art = Image::from_portrait(px.data(), kPortraitW, kPortraitW);
+    Buffer ground;
+    Surface g = ground.surface();
+    for (int y = 0; y < kPortraitH; y++)
+        for (int x = 0; x < kPortraitW; x++)
+            g.at(x, y) = LiveF::pack((uint32_t)(x * 90 / kPortraitW) << 16 | (uint32_t)(y * 70 / kPortraitH) << 8 |
+                                     ((x ^ y) & 63));
+    Image full;
+    full.w = kPortraitW;
+    full.h = kPortraitH;
+    full.mem.assign(ground.pix.begin(), ground.pix.end());
+    Buffer one, two;
+    Canvas c(one.surface());
+    Surface o = two.surface();
+    bench("sv ground", kPx, [&] { c.blit(full, 0, 0); });
+    bench("sv ground old", kPx, [&] {
+        for (int y = 0; y < kPortraitH; y++)
+            copy_px(o.row(y), full.mem.data() + (size_t)y * kPortraitW, kPortraitW);
+    });
+    printf("sv ground equal to the old %s\n", one.pix == two.pix ? "yes" : "NO");
+    for (int u : {33, 58, 170}) {
+        std::vector<ZkWord> w;
+        for (const char* t : {"M", "u", "s", "i", "c", "A", "e", "8"}) {
+            ZkWord d;
+            if (zk_raster(dir + "/selawkl.ttf", t, text_px(fx_int(u)), d))
+                w.push_back(std::move(d));
+        }
+        char name[32];
+        snprintf(name, sizeof name, "letters %d", u);
+        if (w.empty())
+            printf("sv %s: no font in %s, skipped\n", name, dir.c_str());
+        else
+            sv_letters(name, w, ground);
+    }
+    for (int u : {56, 120}) {
+        int side = fd::px(fx_int(u));
+        sv_cover(art, side, 0, 0, kOne / 4, ground);
+        sv_cover(art, side, 0, kOne / 4, 0, ground);
+        sv_cover(art, side, 45, 0, 0, ground);
+    }
+}
+
 int main(int argc, char** argv)
 {
     bool fb = true, x32 = true, coh = true;
@@ -7831,6 +8038,12 @@ int main(int argc, char** argv)
             cpu_clock();
             strip_note();
             zk_forms();
+            return 0;
+        }
+        if (!strcmp(argv[i], "sv")) {
+            printf("gfxbench sv %dx%d, %d px, median of %d runs\n", kPortraitW, kPortraitH, kPx, kRuns);
+            cpu_clock();
+            sv_forms();
             return 0;
         }
         if (!strcmp(argv[i], "zkword")) {

@@ -10,6 +10,36 @@
 
 namespace fd {
 
+namespace {
+
+using CovWord = uint32_t __attribute__((may_alias));
+
+template <class Full, class Part> inline void cov_runs(const uint8_t* c, int n, bool solid, Full&& full, Part&& part)
+{
+    int i = 0;
+    for (; i < n && ((uintptr_t)(c + i) & 3); i++)
+        part(i);
+    while (i + 4 <= n) {
+        uint32_t w = *(const CovWord*)(c + i);
+        int at = i;
+        i += 4;
+        if (!w)
+            continue;
+        if (solid && w == 0xFFFFFFFF) {
+            while (i + 4 <= n && *(const CovWord*)(c + i) == 0xFFFFFFFF)
+                i += 4;
+            full(at, i - at);
+            continue;
+        }
+        for (int k = at; k < i; k++)
+            part(k);
+    }
+    for (; i < n; i++)
+        part(i);
+}
+
+}
+
 Rect Rect::unite(const Rect& o) const
 {
     if (empty())
@@ -249,7 +279,7 @@ template <class F, class L> void CanvasT<F, L>::blit(const ImageT<F, L>& img, in
         const T* s = img.mem.data() + (size_t)(py - y) * img.w + (pr.x0 - x);
         T* d = s_.row(py) + (pr.x0 - s_.x0);
         if (a >= 256)
-            copy_px(d, s, n);
+            kern::copy_lines(d, s, n);
         else
             for (int i = 0; i < n; i++)
                 d[i] = F::blend(d[i], s[i], a);
@@ -292,16 +322,18 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
         if (!mask_) {
             uint32_t vrb = lanes565(v), vg = v >> 5 & 63;
             auto rows = [&](auto aa_at) {
+                bool solid = aa_at(255) >= 256;
                 for (int py = pr.y0; py < pr.y1; py++) {
                     const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
                     T* d = s_.row(py) + (pr.x0 - s_.x0);
-                    for (int i = 0; i < n; i++) {
+                    auto part = [&](int i) {
                         int c = s[i];
                         if (!c)
-                            continue;
+                            return;
                         uint32_t aa = aa_at(c);
                         d[i] = aa >= 256 ? v : blend565_lanes(d[i], vrb, vg, aa);
-                    }
+                    };
+                    cov_runs(s, n, solid, [&](int i, int k) { fill_px(d + i, v, k); }, part);
                 }
             };
             if (aa_of)
@@ -315,9 +347,11 @@ void CanvasT<F, L>::coverage(const uint8_t* cov, int w, int h, int x, int y, uin
         for (int py = pr.y0; py < pr.y1; py++) {
             const uint8_t* s = cov + (size_t)(py - y) * w + (pr.x0 - x);
             T* d = s_.row(py) + (pr.x0 - s_.x0);
-            for (int i = 0; i < n; i++)
+            auto part = [&](int i) {
                 if (s[i])
                     put(store, d[i], s_.index(pr.x0 + i, py), s[i]);
+            };
+            cov_runs(s, n, a >= 256 && !mask_, [&](int i, int k) { fill_px(d + i, v, k); }, part);
         }
     });
 }
@@ -342,7 +376,6 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
         if (tints_)
             tints_->tint(box.intersect(clip_), rgb);
     }
-    const ptrdiff_t step = (ptrdiff_t)s_.index(clip_.x0 + 1, clip_.y0) - (ptrdiff_t)s_.index(clip_.x0, clip_.y0);
     glyph_mask(a, [&](auto store) {
         const uint8_t* run = rows + (size_t)h * 4;
         for (int r = 0; r < h; r++) {
@@ -350,16 +383,19 @@ void CanvasT<F, L>::spans(const uint8_t* rows, int h, int x, int y, uint32_t rgb
             int py = y + r, c0 = x + (hd[0] | hd[1] << 8), n = hd[2] | hd[3] << 8;
             int x0 = std::max(c0, clip_.x0), x1 = std::min(c0 + n, clip_.x1);
             if (py >= clip_.y0 && py < clip_.y1 && x0 < x1) {
-                ptrdiff_t i = (ptrdiff_t)s_.index(x0, py);
-                for (int px = x0; px < x1; px++, i += step) {
-                    int c = run[px - c0];
+                const uint8_t* s = run + (x0 - c0);
+                size_t at = s_.index(x0, py);
+                T* d = s_.px + at;
+                auto part = [&](int i) {
+                    int c = s[i];
                     if (!c)
-                        continue;
+                        return;
                     int aa = (c + 1) * a >> 8;
                     if (!tints_)
-                        s_.px[(size_t)i] = aa >= 256 ? v : F::blend(s_.px[(size_t)i], v, aa);
-                    store((size_t)i, aa);
-                }
+                        d[i] = aa >= 256 ? v : F::blend(d[i], v, aa);
+                    store(at + (size_t)i, aa);
+                };
+                cov_runs(s, x1 - x0, a >= 256 && !mask_ && !tints_, [&](int i, int k) { fill_px(d + i, v, k); }, part);
             }
             run += n;
         }
@@ -398,17 +434,21 @@ template <class F, class L> void CanvasT<F, L>::blit_spans(const SpanTileT<F, L>
         for (int py = pr.y0; py < pr.y1; py++) {
             size_t ly = (size_t)(py - y);
             int x0 = std::max(pr.x0, x + (int)t.x0[ly]), x1 = std::min(pr.x1, x + (int)t.x1[ly]);
-            size_t rb = s_.row_at(py);
-            for (int px = x0; px < x1; px++) {
-                size_t k = t.at[ly] + (size_t)(px - x - (int)t.x0[ly]);
-                int c = t.cov[k];
+            if (x0 >= x1)
+                continue;
+            size_t k = t.at[ly] + (size_t)(x0 - x - (int)t.x0[ly]), at = s_.index(x0, py);
+            const uint8_t* cov = t.cov.data() + k;
+            const T* s = t.mem.data() + k;
+            T* d = s_.px + at;
+            auto part = [&](int i) {
+                int c = cov[i];
                 if (!c)
-                    continue;
-                size_t i = rb + s_.col_at(px);
+                    return;
                 int aa = (c + 1) * a >> 8;
-                s_.px[i] = aa >= 256 ? t.mem[k] : F::blend(s_.px[i], t.mem[k], aa);
-                store(i, aa);
-            }
+                d[i] = aa >= 256 ? s[i] : F::blend(d[i], s[i], aa);
+                store(at + (size_t)i, aa);
+            };
+            cov_runs(cov, x1 - x0, a >= 256 && !mask_, [&](int i, int n) { copy_px(d + i, s + i, n); }, part);
         }
     });
 }
@@ -421,8 +461,18 @@ void CanvasT<F, L>::blit_edges(const ImageT<F, L>& img, const uint8_t* edge, boo
         return;
     for (int py = pr.y0; py < pr.y1; py++) {
         size_t rb = s_.row_at(py);
+        int ly = py - y, in0 = pr.x1, in1 = pr.x1;
+        if (a >= 256 && !mask_ && (!rows || (ly && ly != img.h - 1))) {
+            in0 = rows ? pr.x0 : std::min(pr.x1, std::max(pr.x0, x + 1));
+            in1 = rows ? pr.x1 : std::max(in0, std::min(pr.x1, x + img.w - 1));
+            copy_px(s_.row(py) + (in0 - s_.x0), img.mem.data() + img.index(in0 - x, ly), in1 - in0);
+        }
         for (int px = pr.x0; px < pr.x1; px++) {
-            int lx = px - x, ly = py - y, c = 255;
+            if (px == in0)
+                px = in1;
+            if (px >= pr.x1)
+                break;
+            int lx = px - x, c = 255;
             if (rows && (ly == 0 || ly == img.h - 1))
                 c = edge[(size_t)(ly ? img.w : 0) + (size_t)lx];
             else if (!rows && (lx == 0 || lx == img.w - 1))

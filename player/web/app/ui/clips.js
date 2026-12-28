@@ -128,7 +128,9 @@ function wall(stage, info) {
       const p = el('span', '', c);
       const d = 1 + Math.random() * 3;
       const q = 0.7 + Math.random() * 0.3;
-      move(p, [[d, { opacity: 0 }], [d + 0.2 * q, { opacity: 1 }], [d + 10 * q, { opacity: 1 }], [d + 10.2 * q, { opacity: 0 }]]);
+      const fade = { duration: 200 * q };
+      p.animate({ color: ['transparent', 'currentcolor'] }, { ...fade, delay: d * 1000, fill: 'backwards' });
+      p.animate({ color: ['currentcolor', 'transparent'] }, { ...fade, delay: (d + 10 * q) * 1000, fill: 'forwards' });
       t.appendChild(p);
     }
     const x = 20 * (9 - r);

@@ -47,6 +47,7 @@ constexpr int64_t kSaveEveryMs = 10000;
 constexpr int64_t kTouchSaveMs = 500;
 constexpr size_t kEdgesKept = 16;
 constexpr int kBuildNice = 10;
+constexpr int64_t kEqRowMs = 300;
 constexpr uint32_t kHeadMin = 512;
 constexpr int64_t kArtDrainMs = 100;
 constexpr int64_t kStartCapMs = 1500;
@@ -522,6 +523,9 @@ void Player::lower_volume_now(int v, int64_t now)
 
 void Player::eq_run()
 {
+    pid_t tid = self_tid();
+    int64_t ends[fa::kEqOuts] = {};
+    int nice = 0;
     std::unique_lock<std::mutex> l(eq_mu_);
     for (;;) {
         if (eq_quit_)
@@ -538,6 +542,11 @@ void Player::eq_run()
         bool on = eq_on_[o], con = eq_corr_on_[o], peaks = eq_peaks_[o];
         EqProfileI p = eq_next_[o], c = eq_corr_[o];
         l.unlock();
+        bool row = clock_ms(CLOCK_MONOTONIC) - ends[o] < kEqRowMs && !eng_->dac_eq_gated();
+        if (nice != (row ? kBuildNice : 0)) {
+            nice = row ? kBuildNice : 0;
+            setpriority(PRIO_PROCESS, (id_t)tid, nice);
+        }
         if (eq_hook_)
             eq_hook_();
         fa::EqProfile user = eq_to(p), corr = eq_to(c), both, alone;
@@ -548,6 +557,7 @@ void Player::eq_run()
             fa::build_eq_set(on || con ? &both : nullptr, con && on ? &alone : nullptr, eng_->eq_splits());
         l.lock();
         eq_building_ = false;
+        ends[o] = clock_ms(CLOCK_MONOTONIC);
         delete eq_ready_[o];
         eq_ready_[o] = set;
         eq_mark(o, both, s, con && on && peaks ? &alone : nullptr, peaks);

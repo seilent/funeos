@@ -94,7 +94,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1, Sony NW-A105 and iBasso DX160)
+## umtprd (`/usr/bin/umtprd`, TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and HiBy M500)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|

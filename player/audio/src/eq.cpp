@@ -263,23 +263,50 @@ static double mag2(const BiquadCoef& c, double cr, double ci, double c2r, double
     return (nr * nr + ni * ni) / (dr * dr + di * di);
 }
 
-static double mag(const BiquadCoef& c, double w) { return sqrt(mag2(c, cos(w), -sin(w), cos(2 * w), -sin(2 * w))); }
-
-static double curve_mag2(const BiquadCoef* c, int n, double cr, double sn)
+double curve_mag2(const BiquadCoef* c, int n, double w)
 {
-    double m = 1;
+    double cr = cos(w), sn = sin(w), m = 1;
     for (int k = 0; k < n; k++)
         m *= mag2(c[k], cr, -sn, 2 * cr * cr - 1, -2 * sn * cr);
     return m;
 }
 
-double curve_mag2(const BiquadCoef* c, int n, double w) { return curve_mag2(c, n, cos(w), sin(w)); }
+struct PowerCoef {
+    double n0, n1, n2, d0, d1, d2;
+};
+
+static PowerCoef power_coef(const BiquadCoef& c)
+{
+    double n = c.b0 + c.b1 + c.b2, nd = c.b0 - c.b2, d = 1 + c.a1 + c.a2, dd = 1 - c.a2;
+    return {n * n, 4 * (nd * nd - n * (c.b0 + c.b2)), 16 * c.b0 * c.b2,
+            d * d, 4 * (dd * dd - d * (1 + c.a2)),    16 * c.a2};
+}
+
+static double power_at(double w)
+{
+    double s = sin(w / 2);
+    return s * s;
+}
+
+static double power(const PowerCoef* c, int n, double x)
+{
+    double m = 1;
+    for (int k = 0; k < n;) {
+        double num = 1, den = 1;
+        for (int e = std::min(n, k + 4); k < e; k++) {
+            num *= c[k].n0 + x * (c[k].n1 + x * c[k].n2);
+            den *= c[k].d0 + x * (c[k].d1 + x * c[k].d2);
+        }
+        m *= num / den;
+    }
+    return m;
+}
 
 constexpr int kLoudPoints = 240;
 constexpr uint32_t kLoudRate = 352800;
 
 struct LoudTable {
-    double w[kLoudPoints], cr[kLoudPoints], sn[kLoudPoints];
+    double w[kLoudPoints], x[kLoudPoints];
     double sum = 0;
 };
 
@@ -293,8 +320,7 @@ static LoudTable make_loud_table()
     for (int i = 0; i < kLoudPoints; i++) {
         double f = 20 * pow(1000.0, (i + 0.5) / kLoudPoints), w = 2 * pi * f / kLoudRate;
         t.w[i] = curve_mag2(k, 2, 2 * pi * f / 48000);
-        t.cr[i] = cos(w);
-        t.sn[i] = sin(w);
+        t.x[i] = power_at(w);
         t.sum += t.w[i];
     }
     return t;
@@ -302,52 +328,105 @@ static LoudTable make_loud_table()
 
 static std::atomic<uint32_t> g_scans{0};
 
-static double peak_db(const EqProfile& p, bool boosts)
+struct PeakScan {
+    const PowerCoef* c;
+    int n;
+    double best, at = 0;
+
+    void grid(double m, double w)
+    {
+        if (m > best) {
+            best = m;
+            at = w;
+        }
+    }
+    double refine(const double* centre, double ratio) const
+    {
+        const double pi = 3.14159265358979323846, cut = 0.61803398874989485;
+        double top = best;
+        for (int k = 0; k < n; k++)
+            top = std::max(top, power(c, n, power_at(centre[k])));
+        if (at <= 0)
+            return top;
+        double a = at / ratio, b = std::min(at * ratio, pi);
+        double w1 = b - (b - a) * cut, w2 = a + (b - a) * cut;
+        double m1 = power(c, n, power_at(w1)), m2 = power(c, n, power_at(w2));
+        for (int i = 0; i < 22; i++) {
+            top = std::max({top, m1, m2});
+            if (m1 < m2) {
+                a = w1;
+                w1 = w2;
+                m1 = m2;
+                w2 = a + (b - a) * cut;
+                m2 = power(c, n, power_at(w2));
+            } else {
+                b = w2;
+                w2 = w1;
+                m2 = m1;
+                w1 = b - (b - a) * cut;
+                m1 = power(c, n, power_at(w1));
+            }
+        }
+        return std::max({top, m1, m2});
+    }
+};
+
+static void peaks_db(const EqProfile& p, double* tp, double* pp)
 {
     const double pi = 3.14159265358979323846;
     g_scans++;
-    double base = boosts ? 1 : 0, peak = base;
+    double all_top = 0, up_top = 1;
     for (uint32_t rate : kEqRateList) {
-        BiquadCoef c[kEqSetBands];
+        PowerCoef c[kEqSetBands];
         double centre[kEqSetBands];
-        int n = 0;
-        for (const EqBand& b : p.bands)
-            if ((boosts ? b.gain > 0 : b.gain != 0) && design_biquad(b, rate, c[n]))
-                centre[n++] = 2 * pi * b.freq / rate;
+        int n = 0, up = 0;
+        for (bool boost : {true, false}) {
+            for (const EqBand& b : p.bands) {
+                BiquadCoef q;
+                if ((boost ? b.gain > 0 : tp && b.gain < 0) && design_biquad(b, rate, q)) {
+                    c[n] = power_coef(q);
+                    centre[n++] = 2 * pi * b.freq / rate;
+                }
+            }
+            if (boost)
+                up = n;
+        }
         if (!n)
             continue;
-        auto at = [&](double w) { return curve_mag2(c, n, w); };
         double lo = 2 * pi * 10 / rate;
         int steps = int(ceil(24 * log2(pi / lo)));
-        double ratio = pow(pi / lo, 1.0 / steps), best = base, bw = 0, w = lo;
+        double ratio = pow(pi / lo, 1.0 / steps), w = lo;
+        PeakScan all{c, n, 0}, ups{c, up, 1};
         for (int i = 0; i <= steps; i++, w *= ratio) {
-            double m = at(std::min(w, pi));
-            if (m > best) {
-                best = m;
-                bw = w;
-            }
+            double x = power_at(std::min(w, pi)), m = power(c, up, x);
+            ups.grid(m, w);
+            if (tp)
+                all.grid(m * power(c + up, n - up, x), w);
         }
-        for (int k = 0; k < n; k++)
-            best = std::max(best, at(centre[k]));
-        if (bw > 0) {
-            double a = bw / ratio, b = std::min(bw * ratio, pi);
-            for (int i = 0; i < 40; i++) {
-                double m1 = a + (b - a) * 0.381966, m2 = b - (b - a) * 0.381966;
-                if (at(m1) < at(m2))
-                    a = m1;
-                else
-                    b = m2;
-            }
-            best = std::max(best, at((a + b) / 2));
-        }
-        peak = std::max(peak, best);
+        if (tp)
+            all_top = std::max(all_top, all.refine(centre, ratio));
+        if (pp && up)
+            up_top = std::max(up_top, ups.refine(centre, ratio));
     }
-    return peak > 0 ? 10 * log10(peak) : 0;
+    if (tp)
+        *tp = all_top > 0 ? 10 * log10(all_top) : 0;
+    if (pp)
+        *pp = 10 * log10(up_top);
 }
 
-double eq_boost_peak(const EqProfile& p) { return peak_db(p, true); }
+double eq_boost_peak(const EqProfile& p)
+{
+    double pp = 0;
+    peaks_db(p, nullptr, &pp);
+    return pp;
+}
 
-double eq_true_peak(const EqProfile& p) { return peak_db(p, false); }
+double eq_true_peak(const EqProfile& p)
+{
+    double tp = 0;
+    peaks_db(p, &tp, nullptr);
+    return tp;
+}
 
 uint32_t eq_scans() { return g_scans.load(); }
 
@@ -379,8 +458,8 @@ bool EqPeaks::operator==(const EqPeaks& o) const
 void eq_scan_peaks(const EqProfile& set, bool two, EqPeaks& out)
 {
     std::copy(set.bands, set.bands + kEqSetBands, out.bands);
-    out.tp = eq_true_peak(set);
-    out.pp = two ? eq_boost_peak(set) : 0;
+    out.pp = 0;
+    peaks_db(set, &out.tp, two ? &out.pp : nullptr);
     out.has_tp = true;
     out.has_pp = two;
 }
@@ -475,33 +554,26 @@ bool eq_louder(const EqProfile* a, const EqProfile* b, double margin_db)
     return false;
 }
 
-static bool direct_ok(const BiquadCoef& c, const BiquadCoef& d, double w0)
+static bool direct_ok(const BiquadCoef& c, const BiquadCoef& d, double w0, double near_db)
 {
     const double ws[] = {w0, w0 / 2, w0 * 2, w0 / 8, 1e-3, 1.0, 2.0};
+    const double tight = 1.0002302850208247, lim = 1 - pow(10.0, -near_db / 20);
+    bool same = true, near = true;
     for (double w : ws) {
         if (w <= 0 || w >= 3.1)
             continue;
-        if (fabs(20 * log10(mag(d, w) / mag(c, w))) > 0.001)
-            return false;
+        double cr = cos(w), ci = -sin(w), c2r = 2 * cr * cr - 1, c2i = 2 * cr * ci;
+        double cnr = c.b0 + c.b1 * cr + c.b2 * c2r, cni = c.b1 * ci + c.b2 * c2i;
+        double cdr = 1 + c.a1 * cr + c.a2 * c2r, cdi = c.a1 * ci + c.a2 * c2i;
+        double dnr = d.b0 + d.b1 * cr + d.b2 * c2r, dni = d.b1 * ci + d.b2 * c2i;
+        double ddr = 1 + d.a1 * cr + d.a2 * c2r, ddi = d.a1 * ci + d.a2 * c2i;
+        double nr = dnr * cdr - dni * cdi, ni = dnr * cdi + dni * cdr;
+        double mr = cnr * ddr - cni * ddi, mi = cnr * ddi + cni * ddr;
+        double n2 = nr * nr + ni * ni, m2 = mr * mr + mi * mi, er = nr - mr, ei = ni - mi;
+        same = same && n2 <= tight * m2 && n2 * tight >= m2;
+        near = near && er * er + ei * ei <= lim * lim * m2;
     }
-    return true;
-}
-
-static bool direct_near(const BiquadCoef& c, const BiquadCoef& d, double w0, double db)
-{
-    auto h = [](const BiquadCoef& k, double w) {
-        std::complex<double> z = std::polar(1.0, -w);
-        return (k.b0 + k.b1 * z + k.b2 * z * z) / (1.0 + k.a1 * z + k.a2 * z * z);
-    };
-    const double ws[] = {w0, w0 / 2, w0 * 2, w0 / 8, 1e-3, 1.0, 2.0};
-    const double lim = 1 - pow(10.0, -db / 20);
-    for (double w : ws) {
-        if (w <= 0 || w >= 3.1)
-            continue;
-        if (std::abs(h(d, w) / h(c, w) - 1.0) > lim)
-            return false;
-    }
-    return true;
+    return same || near;
 }
 
 bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0, double direct_db)
@@ -512,7 +584,7 @@ bool quantize_biquad(const BiquadCoef& c, BiquadQ& q, double w0, double direct_d
             continue;
         BiquadQ t{{qv(c.b0, f), qv(c.b1, f), qv(c.b2, f), qv(c.a1, f), qv(c.a2, f)}, 0, int16_t(f), 0};
         BiquadCoef d = dequantize_biquad(t);
-        if (direct_ok(c, d, w0) || direct_near(c, d, w0, direct_db)) {
+        if (direct_ok(c, d, w0, direct_db)) {
             q = t;
             return true;
         }
@@ -566,12 +638,12 @@ double eq_loudness(const EqRateRow& row, double preamp_db)
     if (row.rate != kLoudRate)
         return preamp_db;
     static const LoudTable kLoud = make_loud_table();
-    BiquadCoef c[kEqSetBands];
+    PowerCoef c[kEqSetBands];
     for (uint32_t i = 0; i < row.count; i++)
-        c[i] = dequantize_biquad(row.bq[i]);
+        c[i] = power_coef(dequantize_biquad(row.bq[i]));
     double s = 0;
     for (int k = 0; k < kLoudPoints; k++)
-        s += kLoud.w[k] * curve_mag2(c, int(row.count), kLoud.cr[k], kLoud.sn[k]);
+        s += kLoud.w[k] * power(c, int(row.count), kLoud.x[k]);
     double l = preamp_db + 10 * log10(s / kLoud.sum);
     return std::isfinite(l) ? l : preamp_db;
 }
@@ -662,64 +734,121 @@ static void split_design(int32_t* h)
         h[j] = int32_t(std::nearbyint(w[j] * 0.25 / sum * 2147483648.0));
 }
 
+using Cplx = std::complex<double>;
+
+struct SplitGrid {
+    std::vector<Cplx> z[4];
+    SplitGrid(double rate, double lrate, double edge)
+    {
+        const double pi = 3.14159265358979323846;
+        for (std::vector<Cplx>& v : z)
+            v.reserve(kSplitGrid);
+        for (int j = 0; j < kSplitGrid; j++) {
+            double fa = 10 * pow(edge / 10, double(j) / (kSplitGrid - 1));
+            double fh = edge + (0.49 * rate - edge) * j / (kSplitGrid - 1);
+            double fl = edge + (0.49 * lrate - edge) * j / (kSplitGrid - 1);
+            z[0].push_back(std::polar(1.0, -2 * pi * fa / lrate));
+            z[1].push_back(std::polar(1.0, -2 * pi * fa / rate));
+            z[2].push_back(std::polar(1.0, -2 * pi * fh / rate));
+            z[3].push_back(std::polar(1.0, -2 * pi * fl / lrate));
+        }
+    }
+};
+
 struct SplitBand {
     double score;
     uint32_t s;
     double g;
-    std::vector<std::complex<double>> lo, hi, hl;
+    std::vector<Cplx> r[3];
 };
 
-static std::complex<double> split_h(const BiquadCoef& k, double w)
+static Cplx times(Cplx a, Cplx b)
 {
-    std::complex<double> z = std::polar(1.0, -w);
-    return (k.b0 + k.b1 * z + k.b2 * z * z) / (1.0 + k.a1 * z + k.a2 * z * z);
+    return {a.real() * b.real() - a.imag() * b.imag(), a.real() * b.imag() + a.imag() * b.real()};
 }
 
-static bool split_band(const EqBand& b, double rate, double lrate, double edge, SplitBand& out)
+static Cplx over(Cplx a, Cplx b)
+{
+    double m = 1 / (b.real() * b.real() + b.imag() * b.imag());
+    return {(a.real() * b.real() + a.imag() * b.imag()) * m, (a.imag() * b.real() - a.real() * b.imag()) * m};
+}
+
+static void split_h(const BiquadCoef& k, Cplx z, Cplx& n, Cplx& d)
+{
+    double zr = z.real(), zi = z.imag(), z2r = zr * zr - zi * zi, z2i = 2 * zr * zi;
+    n = {k.b0 + k.b1 * zr + k.b2 * z2r, k.b1 * zi + k.b2 * z2i};
+    d = {1 + k.a1 * zr + k.a2 * z2r, k.a1 * zi + k.a2 * z2i};
+}
+
+static double off_one(Cplx z)
+{
+    double r = z.real() - 1, i = z.imag();
+    return r * r + i * i;
+}
+
+static bool split_band(const EqBand& b, double rate, double lrate, const SplitGrid& grid, SplitBand& out)
 {
     BiquadCoef f, l;
     if (!design_biquad(b, rate, f) || !design_biquad(b, lrate, l))
         return false;
-    const double pi = 3.14159265358979323846;
-    out.g = std::abs(split_h(f, pi));
-    out.lo.resize(kSplitGrid);
-    out.hi.resize(kSplitGrid);
-    out.hl.resize(kSplitGrid);
-    double top = 0;
-    for (int j = 0; j < kSplitGrid; j++) {
-        double fa = 10 * pow(edge / 10, double(j) / (kSplitGrid - 1));
-        double fh = edge + (0.49 * rate - edge) * j / (kSplitGrid - 1);
-        double fl = edge + (0.49 * lrate - edge) * j / (kSplitGrid - 1);
-        out.lo[j] = std::log(split_h(l, 2 * pi * fa / lrate) / split_h(f, 2 * pi * fa / rate));
-        out.hi[j] = std::log(split_h(f, 2 * pi * fh / rate) / out.g);
-        out.hl[j] = std::log(split_h(l, 2 * pi * fl / lrate) / out.g);
-        top = std::max({top, std::abs(out.lo[j]), std::abs(out.hi[j]), std::abs(out.hl[j])});
+    constexpr double kFar = 2.05 * kSplitTol;
+    Cplx n, d, ln, ld, pi = std::polar(1.0, -3.14159265358979323846);
+    out.g = std::abs((f.b0 + f.b1 * pi + f.b2 * pi * pi) / (1.0 + f.a1 * pi + f.a2 * pi * pi));
+    double most = 0;
+    for (std::vector<Cplx>& r : out.r)
+        r.resize(kSplitGrid);
+    for (size_t j = kSplitGrid; j-- > 0;) {
+        split_h(l, grid.z[0][j], ln, ld);
+        split_h(f, grid.z[1][j], n, d);
+        out.r[0][j] = over(times(ln, d), times(ld, n));
+        split_h(f, grid.z[2][j], n, d);
+        out.r[1][j] = over(n, d * out.g);
+        split_h(l, grid.z[3][j], n, d);
+        out.r[2][j] = over(n, d * out.g);
+        for (const std::vector<Cplx>& r : out.r) {
+            double e = off_one(r[j]);
+            if (e > kFar * kFar)
+                return false;
+            most = std::max(most, e);
+        }
     }
+    most *= (1 - 2 * kFar) * (1 - 2 * kFar);
+    double top = 0;
+    for (const std::vector<Cplx>& r : out.r)
+        for (Cplx z : r)
+            if (off_one(z) >= most)
+                top = std::max(top, std::abs(std::log(z)));
     out.score = top;
     return true;
 }
 
-static bool split_fits(const std::vector<std::complex<double>>& acc, const std::vector<std::complex<double>>& add)
+static bool split_fits(const std::vector<Cplx>& acc, const std::vector<Cplx>& add)
 {
-    for (size_t j = 0; j < acc.size(); j++)
-        if (std::abs(acc[j] + add[j]) > kSplitTol)
+    constexpr double near = kSplitTol * kSplitTol * 0.98, far = kSplitTol * kSplitTol * 1.02;
+    for (size_t j = 0; j < acc.size(); j++) {
+        Cplx z = times(acc[j], add[j]);
+        double e = off_one(z);
+        if (e > near && (e > far || std::abs(std::log(z)) > kSplitTol))
             return false;
+    }
     return true;
 }
 
 static uint32_t split_choose(const EqProfile& p, const EqRateRow& row, const EqRateRow& low, BiquadQ* use, bool* in,
                              double& gain)
 {
-    const double e = row.rate * kSplitEdge / 384000;
+    const SplitGrid grid(row.rate, low.rate, row.rate * kSplitEdge / 384000);
     std::vector<SplitBand> cand;
     for (uint32_t s = 0; s < row.count; s++) {
         SplitBand sb;
         sb.s = s;
-        if (split_band(p.bands[row.bq[s].slot], row.rate, low.rate, e, sb))
+        if (split_band(p.bands[row.bq[s].slot], row.rate, low.rate, grid, sb))
             cand.push_back(std::move(sb));
     }
     std::sort(cand.begin(), cand.end(), [](const SplitBand& a, const SplitBand& b) { return a.score < b.score; });
-    std::vector<std::complex<double>> lo(kSplitGrid), hi(kSplitGrid), hl(kSplitGrid);
+    std::vector<Cplx> acc[3];
+    for (std::vector<Cplx>& a : acc)
+        a.assign(kSplitGrid, 1);
     uint32_t n = 0;
     gain = 1;
     for (const SplitBand& sb : cand) {
@@ -729,7 +858,7 @@ static uint32_t split_choose(const EqProfile& p, const EqRateRow& row, const EqR
             if (low.bq[t].slot == fq.slot)
                 lq = &low.bq[t];
         BiquadQ q;
-        bool ok = lq && split_fits(lo, sb.lo) && split_fits(hi, sb.hi) && split_fits(hl, sb.hl);
+        bool ok = lq && split_fits(acc[0], sb.r[0]) && split_fits(acc[1], sb.r[1]) && split_fits(acc[2], sb.r[2]);
         if (ok && fabs(log(sb.g)) < 1e-9) {
             q = *lq;
         } else if (ok) {
@@ -743,11 +872,9 @@ static uint32_t split_choose(const EqProfile& p, const EqRateRow& row, const EqR
         }
         if (!ok)
             continue;
-        for (int j = 0; j < kSplitGrid; j++) {
-            lo[j] += sb.lo[j];
-            hi[j] += sb.hi[j];
-            hl[j] += sb.hl[j];
-        }
+        for (int i = 0; i < 3; i++)
+            for (size_t j = 0; j < kSplitGrid; j++)
+                acc[i][j] = times(acc[i][j], sb.r[i][j]);
         gain *= sb.g;
         use[sb.s] = q;
         in[sb.s] = true;

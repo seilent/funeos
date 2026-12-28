@@ -405,7 +405,8 @@ fi
     settings:500:wb:5:navon)
 [[ $board == r4 || $board == pb || $board == pbrec ]] || shot_list+=(settings:500:imagenotice settings:500:imagenotice:16
     settings:500:imagenotice:16:scrolled settings:500:imagenotice:16:dragnotes settings:500:imagenotice:long
-    settings:500:imagenotice:row)
+    settings:500:imagenotice:row settings:500:imagenotice:16:dragend)
+[[ $board == v1 ]] && shot_list+=(settings:500:imagenotice:plain:dragend)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold

@@ -10643,8 +10643,8 @@ std::string fonts_dir();
                 at += 600;
                 acts.push_back({at, [&app](int t) {
                                     SysEvent e{SysEvent::FwReady};
-                                    e.fw.images = false;
-                                    e.fw.image_off = true;
+                                    e.fw.images = !board::lists_image(board::kUpdateKind);
+                                    e.fw.image_off = board::kUpdateKind == board::UpdateKind::NwRec;
                                     app.sys_event(e, t);
                                 }});
                 at += 600;

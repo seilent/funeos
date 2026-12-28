@@ -12595,7 +12595,7 @@ namespace {
 constexpr const char* kNoticeHow = "install it from a computer";
 constexpr const char* kNoticeWhere = "get the installer at funeos.com";
 constexpr const char* kNoticeClose = "close";
-constexpr const char* kNoticePhone = "sent from your phone";
+constexpr const char* kNoticeRestart = "this restarts the player";
 constexpr const char* kNoticeInstall = "install";
 constexpr const char* kNoticeKind = "firmware";
 constexpr const char* kNoticeRow = "\nnotice";
@@ -12634,7 +12634,7 @@ void App::open_notice(int64_t now)
     notice_ask_ = notice_again_ = false;
     std::string title = notice_.st.version + " is out";
     if (link_ && link_->upd_wants())
-        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticePhone, kNoticeInstall, kNoticeClose}, 1, now, 1);
+        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeRestart, kNoticeInstall, kNoticeClose}, 2, now, 1);
     else
         open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
     std::vector<std::string> lines;
@@ -14524,6 +14524,9 @@ bool App::confirm_dialog() const
     case DialogKind::WifiForget:
     case DialogKind::BtLeave:
     case DialogKind::BtPlay:
+#ifdef FD_IMAGE_NOTICE
+    case DialogKind::ImageNotice:
+#endif
         return true;
     default:
         return false;

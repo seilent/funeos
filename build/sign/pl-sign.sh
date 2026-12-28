@@ -246,7 +246,7 @@ helpers() {
             die "$a/$board_outdir/$gldir/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
     fi
     (
-        local p r t ps bs n rh gh only own= all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
+        local p r t d ps bs n rh gh only own= all=() keep=() miss=() differ=() other=() alwd=() tl=() img=() skip=("${excl[@]}" etc/funeos/build)
         ht=$(mktemp -d "$a/work/out/.pl-helpers.XXXXXX")
         trap '[[ -z $rec ]] || { writes && : > "$pd/rec-done"; } || echo "pl-sign: the writes record $rec is not whole" >&2
             mountpoint -q "$ht/iso" && sudo -n umount "$ht/iso"
@@ -291,6 +291,22 @@ helpers() {
                     fi
                     rm -f "${p:?}" && install -m 755 "$ht/rn/usr/bin/$t" "$p" || die "usr/bin/$t of $pinf does not copy to $p"
                 done < "$ht/tools"
+                if [[ $uk == RkRec ]]; then
+                    r=usr/libexec/funeos-writer/ramdisk.img t=usr/bin/funeos-rescue
+                    p=$hout${board_outdir#player/out}/$board_arch/funeos-rescue
+                    [[ -f $p && ! -L $p && -f $ht/rn/$r && ! -L $ht/rn/$r ]] || die "no $p or no $r in the rootfs of $pinf"
+                    gzip -dc "$ht/rn/$r" > "$ht/menu.cpio" 2>> "$log" &&
+                        [[ $(cpio -t --quiet < "$ht/menu.cpio" 2>> "$log" | grep -cx "$t") == 1 ]] ||
+                        die "$r of $pinf holds not one $t, log $log"
+                    cpio -i --quiet --to-stdout "$t" < "$ht/menu.cpio" > "$ht/menu.bin" 2>> "$log" && [[ -s $ht/menu.bin ]] ||
+                        die "$t of $r of $pinf does not copy out, log $log"
+                    d=differs
+                    ! cmp -s "$p" "$ht/menu.bin" || d="is the same"
+                    rm -f "${p:?}" && install -m 755 "$ht/menu.bin" "$p" || die "$t of $r of $pinf does not copy to $p"
+                    rm -f "$ht/menu.cpio" "$ht/menu.bin"
+                    echo "pl-sign: helpers check: $t of $a $d and is not compared, the package leaves the one of $pin in" \
+                        "its $r" >&2
+                fi
                 mapfile -t tl < "$ht/tools"
                 (cd "$a" && env -i "${cenv[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" \
                     FUNEOS_VERSION="$pin" FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
@@ -376,6 +392,7 @@ helpers() {
         ((${#differ[@]} == ${#alwd[@]})) || exit 1
         [[ $kind != Sidecar || $sr_part != ubi ]] ||
             own=", nor UPDATE.TXT but its rootfs md5, the owners and the modes of the directories, by the container image ${pimg//$'\n'/ }"
+        [[ $uk != RkRec ]] || own+=", nor usr/bin/funeos-rescue in usr/libexec/funeos-writer/ramdisk.img"
         echo "pl-sign: helpers check: the $((${#keep[@]} - ${#alwd[@]})) files of $a's $what byte equal to the rootfs of $pin," \
             "${alwd[*]:+${alwd[*]} at the sha256 pairs $allowf lists, }the package's ${excl[*]}, etc/funeos/build and the image's" \
             "tools ${img[*]} not compared$own${rec:+, its writes in $rec}" >&2
@@ -606,8 +623,9 @@ if [[ $mode == helpers ]]; then
     [[ $kind == V1Ota ]] || tree_check "$hrev"
     pin_file
     helpers "$hrev"
-    echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin" \
-        "but the package's files and the image's tools"
+    rest="the package's files and the image's tools"
+    [[ $uk != RkRec ]] || rest+=" and funeos-rescue in the writer ramdisk"
+    echo "pl-sign: $board $a (rev $hrev, version $(field "$a" version)) builds the files of $pin but $rest"
     exit 0
 fi
 signer_paths signed-player.txt

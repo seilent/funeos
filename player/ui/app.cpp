@@ -53459,9 +53459,10 @@ bool mv_leave(uint16_t id) { return id == kMvLeave || id == kMvNpLeave; }
 
 bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
 
-Sample word_sample() { return mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest; }
-
-Sample part_sample() { return kLayerPrep ? word_sample() : Sample::Linear; }
+Sample word_sample()
+{
+    return !kLayerPrep || mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
+}
 
 fx fx_of64(int x64) { return (fx)((int64_t)x64 * 1024); }
 
@@ -57511,7 +57512,7 @@ void App::word_compose(WordSet::Raster* rs)
             mip_blocks(s, r.color.mask.data(), area, tok::key_layer, area, r.b0);
         } else {
             mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);
-            bool runs = kLayerPrep && word_sample() == Sample::Nearest;
+            bool runs = word_sample() == Sample::Nearest;
             if (runs) {
                 r.r0 = mip_runs(r.cov.data(), (size_t)r.w, r.w, r.h);
                 r.r1 = mip_runs(r.l1.m.data(), (size_t)r.l1.w, r.l1.w, r.l1.h);
@@ -58660,7 +58661,7 @@ void App::move_tables()
         bool arrive = live && o.b == &move_buf(m.arrive), leave = live && o.b == &move_buf(m.leave);
         bool read = (arrive && (m.rows ? (m.arrive_on ? m.bands > 0 : bands(m.to))
                                        : m.morph && move_.has(Part::Content, Prop::S))) ||
-                    (leave && (m.leave_bands > 0 || (!m.leave_parts.empty() && part_sample() == Sample::Linear)) &&
+                    (leave && (m.leave_bands > 0 || (!m.leave_parts.empty() && word_sample() == Sample::Linear)) &&
                      !m.leave_opaque) ||
                     (!live && press_.on && o.b == &content_ && bands(press_.to)) ||
                     (!live && press_from_ == PressFrom::Edge && o.b == &layer_[0] && bands(prep_page_));
@@ -62050,7 +62051,7 @@ void App::move_ops(Frame& f, int64_t at)
             }
             fx ls = v.at(Part::Leave, Prop::S, at);
             if (!m.leave_parts.empty() && ls != kOne)
-                o->sample = part_sample();
+                o->sample = word_sample();
             place(o, fx_mul(m.leave_s, ls), fx_mul(m.leave_s, px - fx_mul(px, ls)) + m.leave_ox,
                   fx_mul(m.leave_s, py - fx_mul(py, ls) + v.at(Part::Leave, Prop::Y, at)) + m.leave_oy);
             return o;
@@ -62081,7 +62082,7 @@ void App::move_ops(Frame& f, int64_t at)
                 place(o, kOne, fx_int(fx_round(x)) + (homed ? 0 : m.leave_ox),
                       fx_int(fx_round(y)) + (homed ? 0 : m.leave_oy));
             } else {
-                o->sample = part_sample();
+                o->sample = word_sample();
                 zoom(o, s, v.at(Part::LeavePivots, Prop::PX, at), v.at(Part::LeavePivots, Prop::PY, at), y);
                 o->xf.x += x;
             }
@@ -62341,8 +62342,9 @@ void App::move_ops(Frame& f, int64_t at)
         int n0 = f.n, row_a = 0;
         move_chrome_ops(f, leave, row_a);
         if (row_a > 0)
-            sprite(leave ? Site::LeaveRow : Site::ArriveRow, true, m.row_text, m.row_st, kOne, m.row_x,
-                   fx_int(fx_round(m.row_y)), row_a, WordPath{}, kPortraitH);
+            sprite(leave ? Site::LeaveRow : Site::ArriveRow, true, m.row_text, m.row_st, kOne,
+                   kLayerPrep ? m.row_x : fx_int(fx_round(m.row_x)), fx_int(fx_round(m.row_y)), row_a, WordPath{},
+                   kPortraitH);
         std::rotate(f.ops + pos, f.ops + n0, f.ops + f.n);
         return f.n - n0;
     };

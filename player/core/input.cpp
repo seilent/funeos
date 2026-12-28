@@ -544,7 +544,10 @@ bool Input::drop(int fd)
     }
     fds_.erase(std::remove(fds_.begin(), fds_.end(), fd), fds_.end());
     ahead_.erase(std::remove_if(ahead_.begin(), ahead_.end(), [fd](const auto& e) { return e.first == fd; }), ahead_.end());
-    forget(fd, 0, nullptr);
+    forget(fd, 0, &lost_);
+    lost_.erase(std::remove_if(lost_.begin(), lost_.end(),
+                               [](const Event& e) { return e.kind != Ev::PrevHoldEnd && e.kind != Ev::NextHoldEnd; }),
+                lost_.end());
     return cut;
 }
 
@@ -659,6 +662,7 @@ void Input::after_wake(int64_t now, bool open)
     power_held_ = power_second_ = false;
     power_tier_ = power_short_ = false;
     rew_down_ = ff_down_ = rew_end_ = ff_end_ = false;
+    lost_.clear();
     pad_rep_ = 0;
     pad_rep_key_ = PadKey::None;
     pad_next_ = -1;
@@ -1032,6 +1036,11 @@ void Input::tick(int64_t now, std::vector<Event>& out)
     if (ff_end_)
         out.push_back({Ev::RemoteFfEnd, now, 0, 0, Src::Remote, false, -1, false, ff_at_});
     rew_end_ = ff_end_ = false;
+    for (Event& e : lost_) {
+        e.ms = now;
+        out.push_back(e);
+    }
+    lost_.clear();
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     for (int s = 0; s < 6; s++)
         if (key_down_[s] >= 0 && !key_held_[s] && now - key_down_[s] >= key_hold_ms_[s]) {
@@ -1091,7 +1100,7 @@ void Input::tick(int64_t now, std::vector<Event>& out)
 
 int64_t Input::deadline() const
 {
-    if (rew_end_ || ff_end_)
+    if (rew_end_ || ff_end_ || !lost_.empty())
         return 0;
     int64_t d = -1;
     auto take = [&](int64_t t) {

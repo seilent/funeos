@@ -14,6 +14,12 @@ constexpr uint32_t kRsCoefCap = 48 * 1024;
 constexpr uint32_t kRsServoScale = 1u << 24;
 constexpr uint32_t kRsChunk = 8192;
 constexpr uint32_t kRsBufFrames = kRsChunk + 2 * kRsMaxTaps;
+constexpr uint32_t kFilterTaps = 128;
+
+struct FilterRow {
+    uint32_t taps = 0, ahead = 0;
+    int32_t coef[2 * kFilterTaps] = {};
+};
 
 class Resampler {
 public:
@@ -25,6 +31,7 @@ public:
 
     static bool fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap);
     bool setup(uint32_t in_rate, uint32_t out_rate);
+    bool setup_twice(uint32_t in_rate, const FilterRow& row);
     bool setup_servo(uint32_t rate);
     bool servo_at(uint32_t rate)
     {
@@ -67,18 +74,20 @@ private:
     void compact();
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t produce_half(int32_t* out, uint32_t cap, uint32_t end);
+    uint32_t produce_twice(int32_t* out, uint32_t cap, uint32_t end);
+    uint32_t back() const { return taps_ - 1 - ahead_; }
 
     int32_t* coef_ = nullptr;
     int32_t* buf_ = nullptr;
     int32_t mix_[kRsMaxTaps];
-    uint32_t phases_ = 0, taps_ = 0;
+    uint32_t phases_ = 0, taps_ = 0, ahead_ = 0;
     uint32_t in_rate_ = 0, out_rate_ = 0;
     uint32_t step_q_ = 0, step_r_ = 0, den_ = 1;
     uint32_t frac_ = 0, pos_ = 0, have_ = 0;
     int32_t drift_ = 0;
     uint32_t cap_ = 0;
     bool half_rows_ = false, sig_ = false;
-    bool active_ = false, servo_ = false, fold_ = false, half_ = false;
+    bool active_ = false, servo_ = false, fold_ = false, half_ = false, twice_ = false;
 };
 
 }

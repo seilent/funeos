@@ -8,6 +8,7 @@ namespace fa {
 
 constexpr uint32_t kStageCoefCap = 4096;
 constexpr uint32_t kStageChunk = 512;
+constexpr int32_t kFilterGain = 380075501;
 constexpr uint32_t kStageOut = kStageChunk * 8 + 64;
 
 void q27_in(const void* data, uint32_t frames, OutFormat f, int32_t* q27);
@@ -23,7 +24,7 @@ public:
     RateStage& operator=(const RateStage&) = delete;
 
     static bool fits(uint32_t in_rate, uint32_t out_rate) { return Resampler::fits(in_rate, out_rate, kStageCoefCap); }
-    bool setup(uint32_t in_rate, uint32_t out_rate);
+    bool setup(uint32_t in_rate, uint32_t out_rate, const FilterRow* row = nullptr);
     void off();
     void reset();
     bool active() const { return rs_.active(); }
@@ -48,6 +49,7 @@ private:
     bool required_ = false;
     int lock_err_ = 0;
     size_t lock_size_ = 0;
+    int32_t gain_ = 1 << 29;
 };
 
 }

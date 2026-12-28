@@ -4,6 +4,9 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#if defined(__ARM_NEON)
+#include <arm_neon.h>
+#endif
 
 namespace fa {
 
@@ -79,6 +82,60 @@ int32_t half_row(const int32_t* c, const int32_t* x)
     a += int64_t(c[31]) * x[62];
     return clamp32(a >> 30);
 }
+
+#if defined(__ARM_NEON)
+
+void fold_pair(const int32_t* c, const int32_t* f, const int32_t* b, uint32_t n, int64_t& l, int64_t& r)
+{
+    int64x2_t s0 = vdupq_n_s64(0), s1 = s0;
+    for (uint32_t k = 0; k < n; k += 4, f += 8, b -= 8) {
+        const int32x4_t w = vld1q_s32(c + k), q0 = vld1q_s32(b - 2), q1 = vld1q_s32(b - 6);
+        const int32x4_t x0 = vaddq_s32(vld1q_s32(f), vextq_s32(q0, q0, 2));
+        const int32x4_t x1 = vaddq_s32(vld1q_s32(f + 4), vextq_s32(q1, q1, 2));
+        s0 = vmlal_lane_s32(s0, vget_low_s32(x0), vget_low_s32(w), 0);
+        s1 = vmlal_lane_s32(s1, vget_high_s32(x0), vget_low_s32(w), 1);
+        s0 = vmlal_lane_s32(s0, vget_low_s32(x1), vget_high_s32(w), 0);
+        s1 = vmlal_lane_s32(s1, vget_high_s32(x1), vget_high_s32(w), 1);
+    }
+    s0 = vaddq_s64(s0, s1);
+    l += vgetq_lane_s64(s0, 0);
+    r += vgetq_lane_s64(s0, 1);
+}
+
+void dot_pair(const int32_t* c, const int32_t* x, uint32_t n, int64_t& l, int64_t& r)
+{
+    int64x2_t s0 = vdupq_n_s64(0), s1 = s0;
+    for (uint32_t k = 0; k < n; k += 4, x += 8) {
+        const int32x4_t w = vld1q_s32(c + k), x0 = vld1q_s32(x), x1 = vld1q_s32(x + 4);
+        s0 = vmlal_lane_s32(s0, vget_low_s32(x0), vget_low_s32(w), 0);
+        s1 = vmlal_lane_s32(s1, vget_high_s32(x0), vget_low_s32(w), 1);
+        s0 = vmlal_lane_s32(s0, vget_low_s32(x1), vget_high_s32(w), 0);
+        s1 = vmlal_lane_s32(s1, vget_high_s32(x1), vget_high_s32(w), 1);
+    }
+    s0 = vaddq_s64(s0, s1);
+    l += vgetq_lane_s64(s0, 0);
+    r += vgetq_lane_s64(s0, 1);
+}
+
+#else
+
+void fold_pair(const int32_t* c, const int32_t* f, const int32_t* b, uint32_t n, int64_t& l, int64_t& r)
+{
+    for (uint32_t k = 0; k < n; k++, f += 2, b -= 2) {
+        l += int64_t(c[k]) * (f[0] + b[0]);
+        r += int64_t(c[k]) * (f[1] + b[1]);
+    }
+}
+
+void dot_pair(const int32_t* c, const int32_t* x, uint32_t n, int64_t& l, int64_t& r)
+{
+    for (uint32_t k = 0; k < n; k++, x += 2) {
+        l += int64_t(c[k]) * x[0];
+        r += int64_t(c[k]) * x[1];
+    }
+}
+
+#endif
 
 void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_t& taps)
 {
@@ -189,11 +246,11 @@ bool Resampler::fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap)
 
 bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
 {
-    if (active_ && !servo_ && in_rate == in_rate_ && out_rate == out_rate_) {
+    if (active_ && !servo_ && !twice_ && in_rate == in_rate_ && out_rate == out_rate_) {
         reset();
         return true;
     }
-    servo_ = false;
+    servo_ = twice_ = false;
     drift_ = 0;
     in_rate_ = in_rate;
     out_rate_ = out_rate;
@@ -210,6 +267,7 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     }
     phases_ = l;
     taps_ = taps;
+    ahead_ = taps / 2;
     den_ = l;
     step_q_ = m / l;
     step_r_ = m % l;
@@ -222,6 +280,27 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     for (uint32_t k = 1; half_ && k < taps_ / 2 - 1; k += 2)
         half_ = !coef_[k];
     active_ = true;
+    reset();
+    return true;
+}
+
+bool Resampler::setup_twice(uint32_t in_rate, const FilterRow& row)
+{
+    active_ = false;
+    if (!in_rate || !row.taps || 2 * row.taps > cap_)
+        return false;
+    servo_ = half_ = false;
+    drift_ = 0;
+    in_rate_ = in_rate;
+    out_rate_ = 2 * in_rate;
+    phases_ = den_ = 2;
+    taps_ = row.taps;
+    ahead_ = row.ahead;
+    step_q_ = 0;
+    step_r_ = 1;
+    memcpy(coef_, row.coef, size_t(2) * taps_ * sizeof(int32_t));
+    fold_ = ahead_ != 0;
+    twice_ = active_ = true;
     reset();
     return true;
 }
@@ -242,9 +321,10 @@ bool Resampler::setup_servo(uint32_t rate)
     bool same = active_ && servo_ && rate == in_rate_;
     in_rate_ = out_rate_ = rate;
     servo_ = true;
-    fold_ = half_ = false;
+    fold_ = half_ = twice_ = false;
     phases_ = kRsServoPhases;
     taps_ = kRsServoTaps;
+    ahead_ = taps_ / 2;
     den_ = kRsServoScale;
     if (!same)
         design(kRsServoPhases, taps_, kRsServoPhases + 1, kCut);
@@ -265,14 +345,14 @@ void Resampler::set_drift(int32_t ppb)
 void Resampler::reset()
 {
     frac_ = 0;
-    uint32_t pre = taps_ ? taps_ / 2 - 1 : 0;
+    uint32_t pre = taps_ ? back() : 0;
     memset(buf_, 0, size_t(pre) * 2 * sizeof(int32_t));
     pos_ = have_ = pre;
 }
 
 void Resampler::compact()
 {
-    uint32_t s = std::min(pos_ - (taps_ / 2 - 1), have_);
+    uint32_t s = std::min(pos_ - back(), have_);
     if (!s)
         return;
     memmove(buf_, buf_ + size_t(s) * 2, size_t(have_ - s) * 2 * sizeof(int32_t));
@@ -284,7 +364,7 @@ uint32_t Resampler::flush(int32_t* out, uint32_t cap)
 {
     if (!active_)
         return 0;
-    uint32_t pad = taps_ / 2;
+    uint32_t pad = ahead_;
     if (have_ + pad > kRsBufFrames)
         compact();
     uint32_t end = have_;
@@ -332,7 +412,7 @@ uint32_t Resampler::held_peak() const
     if (!active_)
         return 0;
     uint32_t top = 0;
-    for (uint32_t i = (pos_ - (taps_ / 2 - 1)) * 2; i < have_ * 2; i++)
+    for (uint32_t i = (pos_ - back()) * 2; i < have_ * 2; i++)
         top = std::max(top, uint32_t(buf_[i] < 0 ? -int64_t(buf_[i]) : int64_t(buf_[i])));
     return top;
 }
@@ -357,8 +437,41 @@ uint32_t Resampler::produce_half(int32_t* out, uint32_t cap, uint32_t end)
     return made;
 }
 
+uint32_t Resampler::produce_twice(int32_t* out, uint32_t cap, uint32_t end)
+{
+    const uint32_t t = taps_, mid = t / 2 - 1;
+    uint32_t made = 0;
+    while (pos_ + ahead_ < have_ && pos_ < end && made < cap) {
+        const int32_t* x = buf_ + size_t(pos_ - back()) * 2;
+        int32_t l = x[0], r = x[1];
+        if (t > 1) {
+            const int32_t* c = coef_ + size_t(frac_) * t;
+            int64_t al = int64_t(1) << 29, ar = al;
+            if (fold_) {
+                fold_pair(c, x, x + size_t(t - 2 + frac_) * 2, t / 2, al, ar);
+                if (!frac_) {
+                    al -= int64_t(c[mid]) * x[2 * mid];
+                    ar -= int64_t(c[mid]) * x[2 * mid + 1];
+                }
+            } else {
+                dot_pair(c, x, t, al, ar);
+            }
+            l = clamp32(al >> 30);
+            r = clamp32(ar >> 30);
+        }
+        out[2 * made] = sig_ ? clamp_sig(l) : l;
+        out[2 * made + 1] = sig_ ? clamp_sig(r) : r;
+        made++;
+        pos_ += frac_;
+        frac_ ^= 1;
+    }
+    return made;
+}
+
 uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
 {
+    if (twice_)
+        return produce_twice(out, cap, end);
     if (half_ && taps_ == 64)
         return produce_half(out, cap, end);
     uint32_t made = 0;

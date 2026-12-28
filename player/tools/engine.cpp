@@ -11,6 +11,7 @@
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/engine.h"
 #include "../audio/src/eq.h"
+#include "../audio/src/filterrow.h"
 #include "../audio/src/format.h"
 #include "../audio/src/jack.h"
 #include "../audio/src/live.h"

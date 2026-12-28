@@ -66,17 +66,17 @@ RateStage::~RateStage()
     delete[] bytes_;
 }
 
-bool RateStage::setup(uint32_t in_rate, uint32_t out_rate)
+bool RateStage::setup(uint32_t in_rate, uint32_t out_rate, const FilterRow* row)
 {
     lock_err_ = 0;
-    if (!Resampler::fits(in_rate, out_rate, rs_.cap()))
+    if (row ? out_rate != 2 * in_rate : !Resampler::fits(in_rate, out_rate, rs_.cap()))
         return false;
     if (!rs_.coef() || !rs_.buf()) {
         lock_err_ = ENOMEM;
         lock_size_ = rs_.coef() ? rs_.buf_bytes() : rs_.coef_bytes();
         return false;
     }
-    if (!rs_.setup(in_rate, out_rate))
+    if (row ? !rs_.setup_twice(in_rate, *row) : !rs_.setup(in_rate, out_rate))
         return false;
     if (rs_.active() && !locked_) {
         const void* p[] = {rs_.coef(), rs_.buf(), q27_, res_, bytes_};
@@ -91,6 +91,7 @@ bool RateStage::setup(uint32_t in_rate, uint32_t out_rate)
         if (!locked_)
             return false;
     }
+    gain_ = row && row->taps > 1 ? kFilterGain : 1 << 29;
     tpdf_.s = kStageSeed;
     return true;
 }
@@ -124,7 +125,7 @@ bool RateStage::run(const void* data, uint32_t frames, OutFormat f, StagePut put
             }
             uint32_t took = 0;
             uint32_t m = rs_.run(q27_ + size_t(at) * 2, n - at, res_, kStageOut - have, &took);
-            q27_out(res_, m, f, 1 << 29, bytes_ + size_t(have) * fb, dither);
+            q27_out(res_, m, f, gain_, bytes_ + size_t(have) * fb, dither);
             at += took;
             have += m;
             if (!took && !m)
@@ -142,7 +143,7 @@ bool RateStage::flush(OutFormat f, StagePut put, void* ctx)
     uint32_t m = rs_.flush(res_, kStageOut);
     if (!m)
         return true;
-    q27_out(res_, m, f, 1 << 29, bytes_, f == OutFormat::S16 ? &tpdf_ : nullptr);
+    q27_out(res_, m, f, gain_, bytes_, f == OutFormat::S16 ? &tpdf_ : nullptr);
     return put(ctx, bytes_, m);
 }
 

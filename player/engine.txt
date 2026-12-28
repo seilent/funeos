@@ -29,6 +29,7 @@ audio/src/engine.h
 audio/src/eq.cpp
 audio/src/eq.h
 audio/src/eqfit.cpp
+audio/src/filterrow.h
 audio/src/format.h
 audio/src/jack.h
 audio/src/live.h

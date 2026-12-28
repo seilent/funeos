@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <ivorbisfile.h>
 #include <opusfile.h>
 #include "decoder.h"
@@ -111,6 +113,115 @@ private:
     bool open_ = false;
 };
 
+uint32_t le32(const uint8_t* p)
+{
+    return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
+}
+
+class UntaggedOpus : public Source {
+public:
+    bool wrap(Source* src)
+    {
+        Page head, tags, p;
+        if (!page_at(src, 0, head) || head.size > kHeadMax || src->pread(pre_, head.size, 0) != head.size)
+            return false;
+        int64_t at = head.size;
+        uint32_t no = head.no;
+        do {
+            if (!page_at(src, at, p) || p.serial != head.serial || p.no != ++no || p.ends > 1 || (p.ends && p.open))
+                return false;
+            if (at == head.size)
+                tags = p;
+            at += p.size;
+        } while (p.open);
+        Page audio;
+        if (memcmp(tags.start, "OpusTags", 8) || !page_at(src, at, audio) || audio.serial != head.serial ||
+            audio.no != no + 1 || !src->seek(at))
+            return false;
+        uint8_t* t = pre_ + head.size;
+        memcpy(t, pre_, kPageHead);
+        t[5] = 0;
+        memset(t + 6, 0, 8);
+        t[26] = 1;
+        t[27] = kNoTags;
+        memcpy(t + 28, "OpusTags", 8);
+        memset(t + 36, 0, 8);
+        number(pre_, no - 1, head.size);
+        number(t, no, 28 + kNoTags);
+        src_ = src;
+        pre_len_ = head.size + 28 + kNoTags;
+        skip_ = at - pre_len_;
+        return true;
+    }
+    void opened() { opening_ = false; }
+    int64_t read(void* dst, int64_t n) override
+    {
+        int64_t r;
+        if (pos_ < pre_len_) {
+            r = std::min(n, pre_len_ - pos_);
+            memcpy(dst, pre_ + pos_, size_t(r));
+        } else if (opening_ && src_->tell() != pos_ + skip_) {
+            r = src_->pread(dst, n, pos_ + skip_);
+        } else {
+            r = src_->tell() == pos_ + skip_ || src_->seek(pos_ + skip_) ? src_->read(dst, n) : -1;
+        }
+        if (r > 0)
+            pos_ += r;
+        return r;
+    }
+    bool seek(int64_t pos) override
+    {
+        if (pos < 0 || pos > size())
+            return false;
+        pos_ = pos;
+        return true;
+    }
+    int64_t tell() const override { return pos_; }
+    int64_t size() const override { return src_->size() - skip_; }
+    int64_t pread(void*, int64_t, int64_t) override { return -1; }
+
+private:
+    static constexpr int kPageHead = 27, kNoTags = 16;
+    static constexpr int64_t kHeadMax = 27 + 255 + 512;
+    struct Page {
+        int64_t size = 0;
+        uint32_t serial = 0, no = 0;
+        int ends = 0;
+        bool open = false;
+        uint8_t start[8] = {};
+    };
+    static bool page_at(Source* src, int64_t at, Page& p)
+    {
+        uint8_t h[kPageHead + 255 + 8];
+        int64_t n = src->pread(h, sizeof h, at);
+        if (n < kPageHead || memcmp(h, "OggS", 5) || !h[26] || n < kPageHead + h[26] + 8)
+            return false;
+        p.size = kPageHead + h[26];
+        p.ends = 0;
+        for (int i = 0; i < h[26]; i++) {
+            p.size += h[kPageHead + i];
+            p.ends += h[kPageHead + i] < 255;
+        }
+        p.serial = le32(h + 14);
+        p.no = le32(h + 18);
+        p.open = h[kPageHead + h[26] - 1] == 255;
+        memcpy(p.start, h + kPageHead + h[26], 8);
+        return true;
+    }
+    static void number(uint8_t* page, uint32_t no, int64_t size)
+    {
+        for (int i = 0; i < 4; i++)
+            page[18 + i] = uint8_t(no >> 8 * i);
+        ogg_page og{page, kPageHead + page[26], page + kPageHead + page[26], long(size) - kPageHead - page[26]};
+        ogg_page_checksum_set(&og);
+    }
+
+    Source* src_ = nullptr;
+    uint8_t pre_[kHeadMax + 28 + kNoTags];
+    int64_t pre_len_ = 0, skip_ = 0, pos_ = 0;
+    bool opening_ = true;
+};
+
 class OpusFileDecoder : public Decoder {
 public:
     ~OpusFileDecoder() override
@@ -122,7 +233,10 @@ public:
     {
         OpusFileCallbacks cb{op_src_read, op_src_seek, op_src_tell, nullptr};
         int e = 0;
+        if (!dynamic_cast<StreamSource*>(src) && untagged_.wrap(src))
+            src = &untagged_;
         of_ = op_open_callbacks(src, &cb, nullptr, 0, &e);
+        untagged_.opened();
         if (!of_) {
             err = "opus open failed";
             return false;
@@ -164,6 +278,7 @@ public:
     }
 
 private:
+    UntaggedOpus untagged_;
     OggOpusFile* of_ = nullptr;
 };
 

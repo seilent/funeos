@@ -109,6 +109,7 @@
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
 #include "../sys/linewatch.h"
+#include "../sys/logtail.h"
 #ifdef FD_SCREEN_OFF_IDLE
 #include "../sys/lowpower.h"
 #endif
@@ -9999,7 +10000,7 @@ std::string fonts_dir();
                 acts.push_back({at - 100, [&app, which](int t) {
                                     SysEvent e{SysEvent::LogsCopied};
                                     e.logs.rc = which == "logscopied" ? 0 : 1;
-                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 26624 KB"
+                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 27648 KB"
                                                   : which == "logsbusy" ? "card writer lock held by 812"
                                                   : which == "logschecking" || which == "logserrors"
                                                       ? "card /mnt/sd_0 not mounted rw"
@@ -22251,21 +22252,25 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         rd.hold(HoldKind::Release);
     }
+    std::shared_ptr<LogTail> log_tail;
     std::unique_ptr<BatteryRecord> batrec;
-    if (sys)
+    if (sys) {
+        log_tail = std::make_shared<LogTail>(dirs.run + "/funeos.log", dirs.data + "/funeos.log.kept.tail");
         batrec = std::make_unique<BatteryRecord>(
             FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + board::kBatterySupply,
-            [&persist, path = dirs.data + "/battery.log"](std::function<std::string()> line) {
-                persist.call([path, line = std::move(line)] {
+            [&persist, log_tail, path = dirs.data + "/battery.log"](const char* why,
+                                                                    std::function<std::string()> line) {
+                persist.call([path, log_tail, why, line = std::move(line)] {
                     capped_append(path, line(), kBatteryLogCap, board::kDataMode);
+                    log_tail->put(why);
                 });
             },
             [&persist, path = dirs.data + "/battery.use"](std::string text) {
                 persist.write(path, {text.begin(), text.end()}, "", board::kDataMode);
             },
             [io = RealSleepIo{}]() mutable { return BatteryClock{io.wall(), io.boot_ms(), io.mono_ms()}; });
-    if (batrec)
         batrec->load(read_small(dirs.data + "/battery.use"));
+    }
     std::optional<HostPower> host_power;
     if constexpr (board::kHosted) {
         host_power.emplace(BatteryPaths::at("", dev_dir));

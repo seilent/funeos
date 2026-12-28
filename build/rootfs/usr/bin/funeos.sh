@@ -554,14 +554,48 @@ hexok() {
     return 0
 }
 
+log_cut() {
+    local c=$1 k=1
+    shift
+    if [ $(($(cat "$@" 2> /dev/null | wc -c))) -gt $c ] &&
+        [ $(($(cat "$@" 2> /dev/null | tail -c $c | wc -l))) -gt 1 ]; then
+        k=2
+    fi
+    cat "$@" 2> /dev/null | tail -c $c | tail -n +$k
+}
+
 log_keep() {
     local k=$d/funeos.log.kept
     [ "$log" != /dev/null ] || return 0
-    if ( umask 077 && cat "$log.1" "$log" 2> /dev/null | tail -c 262144 > "$k.$$.tmp" ) && mv -f "$k.$$.tmp" "$k"; then
+    if ( umask 077 && log_cut 262144 "$log.1" "$log" > "$k.$$.tmp" ) && mv -f "$k.$$.tmp" "$k"; then
+        if data_sync; then
+            rm -f "$d/funeos.log.kept.tail" "$d/funeos.log.kept.tail.1"
+        fi
         return 0
     fi
     rm -f "$k.$$.tmp"
     say "funeos.log not kept in $d"
+    return 1
+}
+
+data_sync() {
+    local rc=0 h=$hung
+    bounded_for 5 "$r/usr/bin/funeos-syncfs" "$d" || rc=1
+    hung=$h
+    return $rc
+}
+
+log_lost() {
+    local k=$d/funeos.log.kept.tail o=$d/funeos.log.kept.lost
+    [ -f "$k" ] || [ -f "$k.1" ] || return 0
+    if ( umask 077 && log_cut 131072 "$k.1" "$k" > "$o.$$.tmp" ) &&
+        { [ ! -f "$o" ] || mv -f "$o" "$o.1"; } && mv -f "$o.$$.tmp" "$o" && data_sync; then
+        rm -f "$k" "$k.1"
+        say "the last run had no end, its log is in $o"
+        return 0
+    fi
+    rm -f "$o.$$.tmp"
+    say "$k not moved to $o"
     return 1
 }
 
@@ -5180,7 +5214,7 @@ launch() {
         [ $rc = 11 ] && chargewait
     fi
     crash_take left
-    [ $first = 0 ] || { logs_age; log_turn; }
+    [ $first = 0 ] || { logs_age; log_turn; log_lost; }
     taint_notice
     [ $first = 0 ] || ktext start
     [ $first = 0 ] || pmu_boot

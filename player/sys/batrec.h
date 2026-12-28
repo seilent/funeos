@@ -27,7 +27,7 @@ struct BatteryClock {
 
 class BatteryRecord {
 public:
-    BatteryRecord(std::string supply, std::function<void(std::function<std::string()>)> write,
+    BatteryRecord(std::string supply, std::function<void(const char*, std::function<std::string()>)> write,
                   std::function<void(std::string)> save, std::function<BatteryClock()> clock)
         : files_(std::make_shared<Files>()), write_(std::move(write)), save_(std::move(save)), clock_(std::move(clock))
     {
@@ -68,7 +68,7 @@ public:
         count(s, c);
         last_ = s;
         at_ = now_ms;
-        write_(line(why, s, c));
+        write_(why, line(why, s, c));
     }
 
     void mark(const char* why, const BatterySample& s)
@@ -76,7 +76,7 @@ public:
         BatteryClock c = clock_();
         count(s, c);
         last_ = s;
-        write_(line(why, s, c));
+        write_(why, line(why, s, c));
     }
 
 private:
@@ -182,7 +182,7 @@ private:
     }
 
     std::shared_ptr<Files> files_;
-    std::function<void(std::function<std::string()>)> write_;
+    std::function<void(const char*, std::function<std::string()>)> write_;
     std::function<void(std::string)> save_;
     std::function<BatteryClock()> clock_;
     BatteryUses uses_;

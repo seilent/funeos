@@ -1964,17 +1964,17 @@ private:
         std::string sub_text;
         int64_t quit = -1, wipe = -1, bare_at = -1;
         bool on = false, arm = false, page = false, drag = false, down = false,
-             seen = false, fit = false, back = false, tap = false, scroll = false, laid = false, key = false,
-             power = false;
+             seen = false, fit = false, back = false, cast = false, tap = false, scroll = false, laid = false,
+             key = false, power = false;
         int stop = 0, from = 0, base = 0, x0 = 0, f = 0, ms = 0, lv_from = 0, roll_from = -1, roll_up = 1, touch = 0,
             tile = -1, win = 0, line = 0;
         int64_t set = -1, close = -1, last = -1, lv_at = -1, roll_at = -1, hold = -1;
         int64_t charge = -1, bar_in = -1, bar_out = -1, swap = -1;
         int64_t head_at = -1, aside_at = -1, bed_at = -1, drain_at = -1, drain_out = -1;
-        fx v = 0, pace = 0, charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
+        double v = 0, pace = 0, gap = 0;
+        fx charge0 = 0, bar0 = 0, pos0 = 0, aside0 = 0, drain0 = 0;
         int head = 0, down_x = 0, down_y = 0;
-        double rail = 0, most = 0;
-        int64_t led = -1, hide_at = -1;
+        int64_t hide_at = -1, born = -1;
         fx hide0 = 0;
         bool hide = false, joined = false;
         int pick = -1, pick_lo = 0;
@@ -2870,9 +2870,8 @@ private:
     int pull_edge(int64_t now) const;
     int pull_aim() const { return pr_.stop == 2 ? kScreen.x0 : pr_.stop == 1 ? kPullX0 : px_of(tok::rail_x0); }
     int pull_run(int64_t t) const;
-    void pull_ride(int to, fx v, int64_t now);
-    double pull_top(double e, bool in) const;
-    void pull_led(int64_t now);
+    static double pull_pace(int64_t v);
+    void pull_ride(int to, double v, int64_t now);
     PullPose pull_pose(int side, int64_t now) const;
     HomePose home_pose(const PullPose& p) const;
     int home_map(int y, fx k) const;
@@ -2910,10 +2909,11 @@ private:
     int next_x(const Side& sd) const;
     int64_t pull_close_at() const;
     void pull_start(const Event& e, int64_t now);
-    void pull_move(int f, int64_t now);
+    void pull_move(int f);
+    void pull_gap(int64_t now);
     void pull_lift(int64_t now, bool moved, int64_t up);
-    void pull_settle(int to, fx pace, int64_t now);
-    void pull_shut(fx pace, int64_t now);
+    void pull_settle(int to, double v, int64_t now);
+    void pull_shut(double v, int64_t now);
     void pull_grab(int64_t now);
     void pull_step(int64_t now);
     void pull_sub();
@@ -3125,6 +3125,9 @@ private:
     void swipe_move(const Event& e, int64_t now);
     Act swipe_lift(const Event& e, int64_t now);
     void swipe_run(bool on, int64_t now);
+    static double run_gap(double gap, int64_t t);
+    static double run_ms(double left, double span, double toward);
+    static double run_at(double from, double to, double v, double ms, double t);
     std::vector<PageId> swipe_take(int64_t now);
     void swipe_step(const Now& nw, int64_t now);
     double swipe_d(int64_t now) const;
@@ -3753,7 +3756,6 @@ private:
     bool kb_ride_ = false, kb_gone_ = false;
     mutable Rect code_at_;
     void rush_step(int64_t now);
-    double pull_lead(int64_t now, double* rest = nullptr) const;
     View view_, vshow_;
     std::shared_ptr<const View> vptr_;
     Entry vent_, vunder_;

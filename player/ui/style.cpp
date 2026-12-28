@@ -4630,6 +4630,7 @@ int64_t Style::in_wake(int64_t now) const
     };
     add((move_.kind == Kind::In || busy()) && move_.at < 0, move_.asked);
     add(tm_.to >= 0 && tm_.at < 0, tm_.asked);
+    add(pr_.given, pr_.last);
     add(rv_.to >= 0 && rv_.at < 0, rv_.asked);
     add(rm_.on && rm_.at < 0, rm_.asked);
     add(rm_.on && rm_.swapped && rm_.in < 0, rm_.end);
@@ -6416,19 +6417,33 @@ double Style::swipe_d(int64_t now) const
 {
     if (sw_.at < 0 && sw_.gap <= 0)
         return sw_.d;
-    if (sw_.at < 0) {
-        int t = (int)std::clamp<int64_t>(now - sw_.born + kSwipeStep, 0, kSwipeEase);
-        return std::max(0.0, sw_.d - sw_.gap * (1 - (double)curve(Curve::Soft, fx_int(t) / kSwipeEase) / kOne));
-    }
+    if (sw_.at < 0)
+        return std::max(0.0, sw_.d - run_gap(sw_.gap, now - sw_.born));
     if (sw_.side == SwipeSide::Bottom && sw_.goal >= 0) {
         int t = (int)std::clamp<int64_t>(now - sw_.at, 0, sw_.end - sw_.at);
         double q = (double)curve(Curve::Level, fx_div(fx_int(t), fx_int((int)(sw_.end - sw_.at)))) / kOne;
         return sw_.d + (sw_.to - sw_.d) * q;
     }
-    double ms = (double)(sw_.end - sw_.at), s = std::clamp((double)(now - sw_.at) / ms, 0.0, 1.0);
-    double s2 = s * s, s3 = s2 * s, m = sw_.v * ms / 1000;
-    double d = (2 * s3 - 3 * s2 + 1) * sw_.d + (s3 - 2 * s2 + s) * m + (3 * s2 - 2 * s3) * sw_.to;
+    double d = run_at(sw_.d, sw_.to, sw_.v, (double)(sw_.end - sw_.at), (double)(now - sw_.at));
     return std::clamp(d, 0.0, (double)swipe_span());
+}
+
+double Style::run_at(double from, double to, double v, double ms, double t)
+{
+    double s = std::clamp(t / ms, 0.0, 1.0), s2 = s * s, s3 = s2 * s, m = v * ms / 1000;
+    return (2 * s3 - 3 * s2 + 1) * from + (s3 - 2 * s2 + s) * m + (3 * s2 - 2 * s3) * to;
+}
+
+double Style::run_gap(double gap, int64_t t)
+{
+    int u = (int)std::clamp<int64_t>(t + kSwipeStep, 0, kSwipeEase);
+    return gap * (1 - (double)curve(Curve::Soft, fx_int(u) / kSwipeEase) / kOne);
+}
+
+double Style::run_ms(double left, double span, double toward)
+{
+    double ms = ms_of(tok::rail_settleMs) + (ms_of(tok::rail_pageMs) - ms_of(tok::rail_settleMs)) * left / span;
+    return toward > 0 ? std::min(ms, 3000 * left / toward) : ms;
 }
 
 fx Style::swipe_u() const { return (fx)(swipe_d(frame_now_) * kOne / swipe_span()); }
@@ -6452,14 +6467,12 @@ void Style::swipe_run(bool on, int64_t now)
         return;
     bool soft = sw_.goal < 0;
     double span = swipe_span(), left = on ? span - sw_.d : sw_.d, toward = on ? sw_.v : -sw_.v;
-    double ms = ms_of(tok::rail_settleMs) + (ms_of(tok::rail_pageMs) - ms_of(tok::rail_settleMs)) * left / span;
+    double ms = run_ms(left, span, toward);
     if (soft) {
         ms = ms_of(tok::rail_panelMs);
         sw_.v = 0;
     } else if (sw_.side == SwipeSide::Bottom) {
         ms = on ? ms_of(tok::rail_pageMs) : ms_of(tok::rail_panelMs);
-    } else if (toward > 0) {
-        ms = std::min(ms, 3000 * left / toward);
     }
     sw_.to = on ? span : 0;
     sw_.at = now;

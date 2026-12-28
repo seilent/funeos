@@ -20,6 +20,7 @@ constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr uint32_t kFrameBudgetUs = 0;
+constexpr bool kPanelCopyFills = false;
 constexpr Display kDisplay = Display::Wayland;
 constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = true;

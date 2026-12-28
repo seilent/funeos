@@ -21,6 +21,7 @@ constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr uint32_t kFrameBudgetUs = 15150;
+constexpr bool kPanelCopyFills = false;
 constexpr Display kDisplay = Display::Drm;
 constexpr bool kDrmKeepPicture = true;
 constexpr int kVblankOffMs = 20;

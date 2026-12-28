@@ -1026,7 +1026,7 @@ constexpr int64_t kArriveSpareNs = 2000000, kSettingsRowNs = 1000000;
 constexpr int64_t kTouchNs = 1500000;
 constexpr int kMapRows = kPortraitH / 5;
 constexpr int64_t kMapRoomNs = 9000000;
-constexpr bool kLayerPrep = !Backend::kWarm;
+constexpr bool kLayerPrep = !Backend::kWarm, kPaintAtOnce = kLayerPrep && board::kPanelCopyFills;
 constexpr int kArriveUpSteps = kLayerPrep ? 0 : 16;
 constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int kStyleWaitPaint = 8;
@@ -55171,12 +55171,12 @@ void App::move_slice(int64_t at, bool all)
         return (int)std::clamp<int64_t>(n, 0, 64);
     };
     if (!all && m.slice == 0) {
-        int own = slices_of(m.to), room = frames_left();
+        int own = slices_of(m.to), room = kPaintAtOnce ? 0 : frames_left();
         if (!m.paint_late && !m.arrive_on && m.leave_parts.empty() && room > own) {
             m.paint_late = true;
             return;
         }
-        m.early = kLayerPrep && room <= own && own == 2 && !m.arrive_on && m.leave_parts.empty() &&
+        m.early = kLayerPrep && !kPaintAtOnce && room <= own && own == 2 && !m.arrive_on && m.leave_parts.empty() &&
                   move_.held(Part::Content);
         m.slices = m.early                               ? kArriveSlices
                    : kLayerPrep && room > kArriveSlices ? kArriveStrips

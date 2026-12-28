@@ -28,6 +28,7 @@ constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
 constexpr const char* kFbNode = "/dev/graphics/fb0";
 constexpr uint32_t kFrameBudgetUs = 0;
+constexpr bool kPanelCopyFills = false;
 constexpr int64_t kFbPeriodNs = 16442000;
 constexpr int64_t kFbLatchNs = 13420000;
 constexpr Display kDisplay = Display::Fbdev;

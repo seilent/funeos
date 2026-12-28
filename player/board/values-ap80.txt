@@ -14,6 +14,7 @@ trait kFbFlip 0
 trait kFbTe 1
 trait kFbNode "/dev/fb0"
 trait kFrameBudgetUs 16240
+trait kPanelCopyFills 1
 trait kDisplay Fbdev
 trait kOutputW 360
 trait kOutputH 480

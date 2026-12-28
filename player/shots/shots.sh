@@ -1412,6 +1412,13 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     pairmany=style:np:1000:1:play:moves:pairmany:still:accentoff:black:$hold_scheme
     pullbthold=style:np:1000:1:play:moves:pullbthold:still:accentoff:black:$hold_scheme
     pullnotice2=style:np:1000:1:play:moves:pullnotice2:still:accentoff:black:$hold_scheme
+    pullmixnote=style:home:1000:1:play:moves:pullmixnote:still:accentoff:black:$hold_scheme
+    pullmixlong=style:home:1000:1:play:moves:pullmixlong:still:accentoff:black:$hold_scheme
+    pullmixphone=style:np:1000:1:play:moves:pullmixphone:still:accentoff:black:$hold_scheme
+    pullmixbars=style:np:1000:1:play:moves:pullmixbars:still:accentoff:black:$hold_scheme
+    pullmixdrag=style:np:1000:1:play:moves:pullmixdrag:still:accentoff:black:$hold_scheme
+    pullmixfull=style:np:1000:1:play:moves:pullmixfull:still:accentoff:black:$hold_scheme
+    pullmixpower=style:np:1000:1:play:moves:pullmixpower:still:accentoff:black:$hold_scheme
     pullslow=style:np:1000:1:play:upnext:moves:pullslow:still:accentoff:black:$hold_scheme
     pullslowhome=style:home:1000:1:play:moves:pullslowhome:still:accentoff:black:$hold_scheme
     pullpartshome=style:home:1000:1:play:recent9:pins9:moves:pullpartshome:still:accentoff:black:$hold_scheme

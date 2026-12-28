@@ -654,6 +654,7 @@ const std::vector<MotionCase>& motion_cases()
     };
     const int bar_y = board::kKnobSpan.empty() ? (span_mid(board::kKeyVolUp) + span_mid(board::kKeyVolDown)) / 2
                                                 : (board::kKnobSpan[0].top + board::kKnobSpan[0].bottom) / 2;
+    const int phone_y = bar_y + 96, music_y = bar_y + 192;
     const int play_y = span_mid(board::kKeyPlay), next_y = span_mid(board::kKeyNext);
     const MotionStep pull_far = motion_path(600, 712, 240, 112, 240, 40);
     auto pull_parts = [&](int at) {
@@ -1879,6 +1880,26 @@ const std::vector<MotionCase>& motion_cases()
           motion_path(8200, 360, 400, 360, 1000, 15)}},
         {"pullbthold", 5000, {S::Np, 1, true},
          join({{pull}, motion_segs(2000, 560, play_y, 560, play_y + 1, 30, true, true), turn(3600, false)})},
+        {"pullmixnote", 5400, {S::Home, 1, true}, {}},
+        {"pullmixlong", 5400, {S::Home, 1, true}, {}},
+        {"pullmixphone", 9000, {S::Np, 1, true},
+         join({{pull,
+                motion_path(2400, 560, phone_y, 460, phone_y, 30),
+                motion_path(3400, 620, phone_y, 620, phone_y, 0)},
+               turn(4400, true), turn(4700, true), {motion_path(7600, 100, 900, 100, 900, 0)}})},
+        {"pullmixbars", 11000, {S::Np, 1, true},
+         {pull, motion_path(3600, 560, phone_y, 640, phone_y, 24), motion_path(4600, 600, music_y, 480, music_y, 24),
+          motion_path(5600, 500, music_y, 500, music_y, 0), motion_path(9600, 100, 900, 100, 900, 0)}},
+        {"pullmixdrag", 6400, {S::Np, 1, true},
+         join({{pull}, motion_segs(2400, 560, music_y, 440, music_y, 70, true, true),
+               {motion_path(5200, 100, 900, 100, 900, 0)}})},
+        {"pullmixfull", 9000, {S::Np, 1, true},
+         join({{pull}, motion_segs(2000, 640, 1000, 200, 1000, 60, true, true),
+               motion_segs(4600, 100, 1000, 560, 1000, 60, true, true), {motion_path(7800, 100, 900, 100, 900, 0)}})},
+        {"pullmixpower", 7400, {S::Np, 1, true},
+         {pull, {2200, {}, kKey, Ev::PowerHoldShort}, {2500, {}, kKey, Ev::PowerHoldShortEnd},
+          {3600, {}, kKey, Ev::PowerHoldShort}, {5000, {}, kKey, Ev::PowerHoldShortEnd},
+          motion_path(6400, 100, 900, 100, 900, 0)}},
         {"pullnotice2", 5000, {S::Np, 1, true}, join({{pull}, play_tap(2000)})},
         {"pullslow", 7400, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
          join({motion_segs(600, 712, 240, 560, 240, 60, true, false),
@@ -19812,6 +19833,38 @@ std::string fonts_dir();
                                             m.devices.push_back(d);
                                         }
                                         app.bt_model(m, t);
+                                    }});
+                }
+                if (name == "pullmixnote" || name == "pullmixlong")
+                    acts.push_back({end + 800, [&app, name](int t) {
+                                        app.shot_mix_say(name == "pullmixlong" ? "A Phone Name Long Enough To Be Cut"
+                                                                               : "Pixel 8", t);
+                                    }});
+                else if (name.compare(0, 7, "pullmix") == 0) {
+                    auto levels = [&app](bool music) {
+                        style::PullMix m;
+                        m.phone = true;
+                        m.music = music;
+                        m.hint = !music;
+                        m.pct[0] = 62;
+                        m.pct[1] = 38;
+                        m.name = "Pixel 8";
+                        app.shot_mix(m);
+                    };
+                    bool phone = name == "pullmixphone", bars = name == "pullmixbars", drag = name == "pullmixdrag";
+                    acts.push_back({0, [levels, phone, bars](int) { levels(!phone && !bars); }});
+                    if (bars)
+                        acts.push_back({end + 2400, [levels](int) { levels(true); }});
+                    if (bars || drag)
+                        acts.push_back({end + (bars ? 7000 : 2900), [&app, levels](int) {
+                                            int was = app.shot_mix_pct(1);
+                                            levels(false);
+                                            fprintf(stderr, "funeos: shot style mix ends, music %d phone %d\n", was,
+                                                    app.shot_mix_pct(0));
+                                        }});
+                    acts.push_back({end + (drag ? 4600 : 6300), [&app](int) {
+                                        fprintf(stderr, "funeos: shot style mix levels phone %d music %d\n",
+                                                app.shot_mix_pct(0), app.shot_mix_pct(1));
                                     }});
                 }
                 if (name == "pullpct")

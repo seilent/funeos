@@ -4718,8 +4718,8 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         scratch_copy_ns_ += t2 - t1;
         copy_rate_[0].ns = t2 - t1;
         copy_rate_[0].b = std::max(up, up_bytes);
-        Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1};
-        wrote(key, {0, r0, w + 2, r1}, full, up, &paid, gx > 0 ? gx + (gx >= w ? 2 : 1) : 0, e.ground & 0xFFFFFF);
+        Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1}, put{0, r0, w + 2, r1};
+        wrote(key, put, full, up, &paid, gx > 0 ? gx + (gx >= w ? 2 : 1) : 0, e.ground & 0xFFFFFF, nullptr, {&put, 1});
         if (!master)
             stand_reset();
         budget -= std::max(up, up_bytes);

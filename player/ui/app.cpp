@@ -63857,6 +63857,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             else if (ka > 0 || !kbd_hold_)
                 if (Op* o = quad(kOverPanel, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka))
                     o->version = keys_named_ = keys_version();
+            if (ka <= 0 && !over_closing_ && !kbd_fan_ && !backend_.gpu_on()) {
+                lend_planes();
+                backend_.show_apart(over_src_, kOvKeys);
+                lend_back();
+            }
         }
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         bool back = over_closing_ && back_ms_ >= 0;

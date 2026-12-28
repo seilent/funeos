@@ -479,6 +479,26 @@ void CpuBackend::show_rows(const FrameSources& src, uint16_t layer, int y0, int 
         sc_.window_drop(layer);
 }
 
+void CpuBackend::show_apart(const FrameSources& src, uint16_t layer)
+{
+    constexpr int kMenuPlane = 2;
+    PaintedExt e;
+    if (!sc_.windows_on || !src.extent(layer, e) || e.r.empty() || !window_kind(e))
+        return;
+    FrameScratch::Window* w = sc_.window(layer);
+    const bool warm = w && w->warm;
+    if (w && (w->place != kMenuPlane || !window_extent(sc_, *w, e))) {
+        sc_.window_drop(layer);
+        w = nullptr;
+    }
+    if (!w)
+        w = window_place(sc_, layer, e, e.r.y0, std::min(e.r.y1 - e.r.y0, kPortraitH), window_own(e), false);
+    if (w)
+        w->warm = warm;
+    if (w && (w->place != kMenuPlane || window_need(sc_, *w, src, e, e.r.y0, e.r.y1) == Painted::Gone))
+        sc_.window_drop(layer);
+}
+
 void CpuBackend::hold_windows(bool on)
 {
     sc_.windows_on = on;

@@ -186,6 +186,7 @@ public:
     bool layer_rows(uint16_t layer, uint32_t version, int y0, int y1) const;
     bool held_rows(uint16_t layer, uint32_t version, int y0, int y1, WindowRows& out) const;
     void show_rows(const FrameSources& src, uint16_t layer, int y0, int y1);
+    void show_apart(const FrameSources& src, uint16_t layer);
     int rows_owed(uint16_t, uint32_t) const { return 0; }
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr int pack_rows(uint16_t, uint32_t) { return 0; }

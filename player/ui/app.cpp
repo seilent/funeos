@@ -14436,7 +14436,7 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
     if (dialog_ == DialogKind::ClearQueue) {
-        if (item == kYes && link_card_busy())
+        if (item == kYes && link_songs_off())
             toast_.show(now, kCardUnavailable, "");
         else if (item == kYes && player_)
             queue_clear(now);

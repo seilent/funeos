@@ -1009,6 +1009,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setpress=style:home:1000:0:moves:setpress:still:accentoff:black:$hold_scheme
     setlevel=style:home:1000:0:moves:setlevel:still:accentoff:black:$hold_scheme
     setchoice=style:home:1000:0:moves:setchoice:still:accentoff:black:$hold_scheme
+    setchoiceshut=style:home:1000:0:moves:setchoiceshut:still:accentoff:black:$hold_scheme
     setchoicelong=style:home:1000:0:moves:setchoicelong:still:accentoff:black:$hold_scheme
     setback=style:home:1000:0:moves:setback:still:accentoff:$hold_scheme
     setswipe=style:home:1000:0:moves:setswipe:still:accentoff:$hold_scheme
@@ -1216,6 +1217,7 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     pullflickfull=style:home:1000:1:play:recent9:pins5:moves:pullflickfull:still:accentoff:black:$hold_scheme
     pullflickup=style:np:1000:1:play:upnext:moves:pullflickup:still:accentoff:black:$hold_scheme
     pullflickback=style:albums:1000:1:play:moves:pullflickback:still:accentoff:black:$hold_scheme
+    pullflickshut=style:home:1000:1:play:moves:pullflickshut:still:accentoff:black:$hold_scheme
     pulldrag=style:home:1000:1:play:moves:pulldrag:still:accentoff:black:$hold_scheme
     pullkeyfull=style:home:1000:1:play:moves:pullkeyfull:still:accentoff:black:$hold_scheme
     pullvol=style:np:1000:1:play:moves:pullvol:still:accentoff:black:$hold_scheme

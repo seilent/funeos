@@ -1223,6 +1223,7 @@ const std::vector<MotionCase>& motion_cases()
         {"setpoweron", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {out_tap}})},
         {"setbedtap", 7000, {S::Home, 0}, {set_open, out_tap}},
         {"setchoice", 6400, {S::Home, 0}, join({{set_open}, turn(4000, true), play_tap(5000)})},
+        {"setchoiceshut", 6000, {S::Home, 0}, {set_open, motion_path(4200, 440, 900, 660, 900, 10)}},
         {"setchoicevol", 7000, {S::Home, 0},
          join({{set_open}, vol_up(3800), vol_down(4400), vol_down(4600), {out_tap}})},
         {"setchoicelong", 7600, {S::Home, 0},
@@ -1669,6 +1670,7 @@ const std::vector<MotionCase>& motion_cases()
         {"pullflickback", 5600, {S::Albums, 1, true},
          {pull, motion_path(1800, 640, 1000, 480, 1000, 4), motion_path(3200, 100, 1000, 260, 1000, 4),
           motion_path(4400, 640, 1000, 480, 1000, 4)}},
+        {"pullflickshut", 3600, {S::Home, 1, true}, {pull, motion_path(2000, 440, 1000, 640, 1000, 4)}},
         {"pulldrag", 5800, {S::Home, 1, true},
          join({motion_segs(600, 712, 240, 8, 240, 44, true, false),
                motion_segs(1320, 8, 240, 8, 241, 20, false, true),
@@ -18545,6 +18547,7 @@ std::string fonts_dir();
                     {"settoggle", "screens"}, {"setlevel", "display"}, {"setchoice", "screens"},
                     {"setlevelquick", "display"}, {"setlevelends", "display"}, {"setlevelback", "display"},
                     {"setchoicevol", "screens"}, {"setchoicelong", "screens"}, {"setback", "power"},
+                    {"setchoiceshut", "screens"},
                     {"setvaluebeside", "screens"}, {"setleveldrag", "display"},
                     {"setswipe", "output"},   {"setstack", "output"},
                 };
@@ -18595,7 +18598,8 @@ std::string fonts_dir();
                 }
                 if (name.compare(0, 8, "setlevel") == 0)
                     set_tap(end + 2800, SK::Brightness, false);
-                if (name == "setchoice" || name == "setchoicevol" || name == "setvaluebeside")
+                if (name == "setchoice" || name == "setchoiceshut" || name == "setchoicevol" ||
+                    name == "setvaluebeside")
                     set_tap(end + 2800, SK::Saver, false);
                 if (name == "setchoicelong") {
                     app.shot_style_mv(true);
@@ -19661,6 +19665,7 @@ std::string fonts_dir();
                         "4400 and 4600 and that tap at 5400, 7000 ms; setbedtap, with sleep999 in the shot "
                         "word: BEDTIME TIMER tapped at 3400 and a tap at x 360, y 312 at 5400, 7000 ms; setchoice: "
                         "SAVER tapped at 2800, the key below Play at 4000 and Play at 5000, 6400 ms; "
+                        "setchoiceshut: SAVER tapped at 2800 and its choice drawn back to the right at 4200, 6000 ms; "
                         "setchoicelong: MV STYLE, listed for this case, tapped at 2800, a drag up its list at 4200 "
                         "and a pick at 5600, 7600 ms; setvaluebeside: SAVER tapped at 2800, a finger held on a "
                         "value from 3600 and slid off it at 4400, and the page beside at 5600, 6800 ms; "
@@ -19860,7 +19865,8 @@ std::string fonts_dir();
                         "pullturn (Home): the quick menu's wheel turned while it opens and as it closes, 4600 ms; "
                         "pullflickfull (Home), pullflickup (Now Playing) and pullflickback (Albums): the quick menu "
                         "thrown to its full stop from the edge at 600, from its first stop at 2000 and 1800, and back "
-                        "at 2400, 3600 and 3200, 5000, 5000 and 5600 ms; pulldrag (Home): drawn at 1 px a ms to its "
+                        "at 2400, 3600 and 3200, 5000, 5000 and 5600 ms; pullflickshut (Home): thrown shut from its "
+                        "first stop at 2000, 3600 ms; pulldrag (Home): drawn at 1 px a ms to its "
                         "full stop at 600 and back to its first at 2800, the finger resting before each lift, 5800 "
                         "ms; pullkeyfull (Home): opened by power at 600, "
                         "to its full stop by Play held at 1800 and back by a key at 3800, 6400 ms; "

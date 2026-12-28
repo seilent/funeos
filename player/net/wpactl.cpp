@@ -364,7 +364,7 @@ WpaEvent wpa_event(const std::string& line)
         size_t to = s.find("Connection to ");
         if (to != std::string::npos)
             e.bssid = s.substr(to + 14, 17);
-    } else if (is("CTRL-EVENT-DISCONNECTED")) {
+    } else if (is("CTRL-EVENT-DISCONNECTED") || is("CTRL-EVENT-ASSOC-REJECT")) {
         e.type = WpaEvent::Disconnected;
         e.bssid = word(s, "bssid");
         e.reason = last_word(s, "reason");

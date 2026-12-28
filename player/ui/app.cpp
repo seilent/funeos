@@ -1205,6 +1205,8 @@ const char* guard_hint(const Prefs& p)
 
 constexpr const char* kHoldLine = "hold";
 constexpr const char* kHoldHint = "slide the switch to unlock";
+constexpr const char* kAirLine = "airplane mode";
+constexpr const char* kAirHint = "on";
 
 bool hold_words(const Toast& t) { return !t.track() && t.artist() == kHoldLine && t.title() == kHoldHint; }
 
@@ -1393,6 +1395,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"* card not supported", "use fat32", "{A} card not supported, use FAT32"},
     {"time zone set to *", "", "Time zone set to {a}"},
     {"* installed", "", "{a} installed"},
+    {"airplane mode", "on", "Airplane mode is on"},
 };
 
 bool notice_match(std::string_view p, std::string_view s, std::string& got)
@@ -20808,6 +20811,7 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
     p.bt_pick = old.bt_pick;
     p.auto_notice = old.auto_notice;
     p.setup_done = old.setup_done;
+    p.airplane = p.airplane && p.pull.place(PullFn::Airplane) >= 0;
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
         p.output_priority = old.output_priority;
     if (p.output_priority == OutputPriority::Newest && old.output_priority != OutputPriority::Newest)
@@ -20820,6 +20824,8 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
         cardlog_->set_comp(0);
     store_prefs(p, now);
     prefs_applied(old, p, now);
+    if (p.airplane != sw_air_)
+        switch_pos(sw_held_, now);
 }
 
 void App::store_prefs(const Prefs& p, int64_t now, uint32_t through)
@@ -20878,7 +20884,8 @@ void App::switch_pos(bool held, int64_t now)
     bool parts = style_on() && style_parts_shown(), watched = std::exchange(hold_parts_, parts) && parts;
     uint8_t acts = held ? base_prefs().hold_set & kHoldActs : 0;
     uint32_t rev = prefs_ ? prefs_->rev() : local_rev_;
-    if (sw_seen_ && held == sw_held_ && acts == sw_acts_ && (!acts || rev == sw_rev_))
+    bool air = base_prefs().airplane;
+    if (sw_seen_ && held == sw_held_ && acts == sw_acts_ && air == sw_air_ && (!(acts || air) || rev == sw_rev_))
         return;
     if constexpr (board::kStyleUi) {
         bool locked = hold_lock(held) != 0;
@@ -20891,7 +20898,12 @@ void App::switch_pos(bool held, int64_t now)
         last_input_ = std::max(last_input_, now);
         log_event("funeos: hold: %s %s\n", hold_acts_shown(acts ? acts : sw_acts_), acts ? "on" : "off");
     }
+    if (air != sw_air_) {
+        hold_ask_ = hold_ask_ && !hold_air_;
+        log_event("funeos: airplane mode %s\n", air ? "on" : "off");
+    }
     sw_seen_ = true;
+    sw_air_ = air;
     sw_held_ = held;
     sw_acts_ = acts;
     sw_rev_ = rev;
@@ -21153,6 +21165,16 @@ void App::set_wifi_radio(bool on, int64_t now)
     p.wifi_radio = on;
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
+}
+
+void App::set_airplane(bool on, int64_t now)
+{
+    if (on == base_prefs().airplane)
+        return;
+    Prefs p = prefs();
+    p.airplane = on;
+    apply_prefs(p, now);
+    settings_.set_prefs(prefs(), now);
 }
 
 void App::usb_debug_changed(bool on)
@@ -21625,7 +21647,7 @@ void App::first_pick(SettingsPage::Key k, int64_t now)
         return;
     if (k == K::Wifi) {
         if (ov_.has(PKey::WifiRadio)) {
-            hold_told(now);
+            hold_told(now, air_only(PKey::WifiRadio));
             return;
         }
         if (!prefs().wifi_radio) {
@@ -38201,10 +38223,13 @@ void App::hold_locked(int64_t now)
     toast_.show(now, kHoldLine, kHoldHint);
 }
 
-void App::hold_told(int64_t now)
+void App::hold_told(int64_t now, bool air)
 {
     hold_due_ = hold_ask_ = false;
-    toast_.show(now, kHoldLine, hold_acts_shown(sw_acts_));
+    if (air)
+        toast_.show(now, kAirLine, kAirHint);
+    else
+        toast_.show(now, kHoldLine, hold_acts_shown(sw_acts_));
 }
 
 void App::hold_word_tick(int64_t now)
@@ -38216,22 +38241,24 @@ void App::hold_word_tick(int64_t now)
     if constexpr (board::kStyleUi)
         if (style_on() && style_parts_shown() && !style_.hold_ready(now))
             return;
-    hold_told(now);
+    hold_told(now, !hold_due_ && hold_air_);
 }
 
 bool App::hold_refused(PKey k, int64_t now)
 {
     if (!ov_.has(k))
         return false;
+    bool air = air_only(k);
     if constexpr (board::kStyleUi)
         if (style_on() && style_parts_shown()) {
             if (k != PKey::Brightness)
                 style_.pull_close(now);
-            hold_ask_ = hold_ask_ || !toast_up(now) || toast_.artist() != kHoldLine;
+            hold_ask_ = hold_ask_ || !toast_up(now) || toast_.artist() != (air ? kAirLine : kHoldLine);
+            hold_air_ = air;
             return true;
         }
     pull_close(now);
-    hold_told(now);
+    hold_told(now, air);
     return true;
 }
 
@@ -45119,6 +45146,8 @@ bool App::pull_lit(PullFn f) const
         return pull_song() && player_->repeat() != fa::Repeat::Off;
     case PullFn::Favorite:
         return pull_song() && np_.heart_shown() && np_.heart() != Heart::None;
+    case PullFn::Airplane:
+        return base_prefs().airplane || (sw_acts_ & kHoldAirplane);
     case PullFn::LockVolume:
         return prefs().lock_knob;
     case PullFn::UsbDac:
@@ -45724,6 +45753,10 @@ void App::pulldown_act(int item, int64_t now)
             pull_close(now);
         return;
     }
+    case PullDown::Airplane:
+        if (!(sw_acts_ & kHoldAirplane) || !hold_refused(PKey::BtRadio, now))
+            set_airplane(!base_prefs().airplane, now);
+        return;
     case PullDown::LockVolume: {
         Prefs p = prefs();
         p.lock_knob = !p.lock_knob;

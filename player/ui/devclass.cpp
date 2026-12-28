@@ -431,6 +431,8 @@ uint16_t DevTree::cls_pull(int item)
         return kClsBt;
     case PullDown::Wifi:
         return kClsNet;
+    case PullDown::Airplane:
+        return kClsNet | kClsBt;
     case PullDown::Gain:
     case PullDown::Eq:
         return kClsVol;

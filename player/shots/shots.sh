@@ -705,7 +705,9 @@ pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pul
     pulldown:500:hometap:sleep:1500 pulldown:500:hometap:sleep:1500:left
     pulldown:500:tiles:eq+crossfeed+shuffle+favorite pulldown:500:tiles:repeat+lockvolume+crossfeed+shuffle::on
     pulldown:500:tiles:lockvolume+search+settings+usbdac pulldown:500:tiles:sleep+bluetooth+none+repeat:moon+phone)
-[[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:tiles:gain+wifi+favorite+eq:bolt+speaker)
+[[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:tiles:gain+wifi+favorite+eq:bolt+speaker
+    pulldown:500:tiles:airplane+bluetooth+wifi+sleep pulldown:500:tiles:airplane+bluetooth+wifi+sleep::on
+    pulldown:500:tiles:airplane+bluetooth+wifi+sleep::on:bt)
 shot_list+=("${pd_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(wifi:500:dropped pulldown:500:wifidown)
 usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:failed usbdac:500:host:guard

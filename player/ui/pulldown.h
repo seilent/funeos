@@ -27,6 +27,7 @@ public:
     enum Item {
         Bluetooth,
         Wifi,
+        Airplane,
         Gain,
         Sleep,
         Eq,

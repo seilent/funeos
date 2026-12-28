@@ -90,6 +90,8 @@ constexpr bool pull_tile_listed(PullFn f)
         return board::kBtCleared;
     case PullNeed::Wifi:
         return board::kHasWifi;
+    case PullNeed::Radios:
+        return board::kHasWifi && board::kBtCleared;
     case PullNeed::Gain:
         return board::kHasFullScale;
     case PullNeed::Unit:
@@ -216,6 +218,7 @@ struct Prefs {
     bool bt_radio = true;
     bool bt_receiver = false;
     bool wifi_radio = true;
+    bool airplane = false;
     std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
@@ -250,7 +253,7 @@ struct Prefs {
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&
                bt_receiver == o.bt_receiver &&
-               wifi_radio == o.wifi_radio && scrobble == o.scrobble &&
+               wifi_radio == o.wifi_radio && airplane == o.airplane && scrobble == o.scrobble &&
                streaming == o.streaming && books == o.books && playlists == o.playlists && history == o.history &&
                apps == o.apps && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&
                lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates &&

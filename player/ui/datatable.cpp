@@ -166,6 +166,7 @@ const std::vector<DataKey>& data_keys()
         {"onlineLyrics", U},
         {"onlinePhotos", U},
         {"wifiRadio", D, false, true},
+        {"airplane", D, false, true},
         {"minorUpdates", D},
         {"btLastPhone", S},
         {"btLastPhoneName", S},

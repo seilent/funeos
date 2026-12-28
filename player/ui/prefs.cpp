@@ -608,6 +608,8 @@ std::string prefs_text(const Prefs& p)
         kv("btHybrid", p.bt_hybrid ? "on" : "off");
     if (board::kBtCleared)
         kv("btRadio", p.bt_radio ? "on" : "off");
+    if (pull_tile_listed(PullFn::Airplane) && p.airplane)
+        kv("airplane", "on");
     if (board::kStyleUi)
         kv("btReceiver", p.bt_receiver ? "on" : "off");
     kv(kFilterKey, std::to_string(p.filter));
@@ -703,6 +705,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.companion_phone.clear();
     q.dev_name.clear();
     q.lyrics_mode = false;
+    q.airplane = false;
     std::string t = prefs_text(q), form = "saverLyricsForm=words\n";
     size_t at = t.find(form);
     if (at != std::string::npos)
@@ -854,6 +857,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "wifiRadio") {
             if (board::kHasWifi)
                 p.wifi_radio = v != "off";
+        } else if (k == "airplane") {
+            p.airplane = pull_tile_listed(PullFn::Airplane) && v == "on";
         } else if (k == "outputPriority") {
             r.priority = true;
             for (OutputPriority o : {OutputPriority::Newest, OutputPriority::Headphones, OutputPriority::Bluetooth})
@@ -1440,6 +1445,7 @@ void PrefStore::load()
         p_.saver_lyrics_scene = false;
     if ((board::kAdbToggle || board::kAdbAtStart) && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
+    p_.airplane = p_.airplane && p_.pull.place(PullFn::Airplane) >= 0;
     base_ = p_;
     dirty_ = false;
     rev_++;

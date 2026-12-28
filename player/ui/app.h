@@ -2188,6 +2188,7 @@ public:
     bool brightness_step(int dir, int64_t now);
     bool brightness_to(int pct, int64_t now);
     void set_wifi_radio(bool on, int64_t now);
+    void set_airplane(bool on, int64_t now);
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
     void set_first_start(bool on) { first_due_ = on; }
@@ -4401,7 +4402,8 @@ private:
     void replay(int64_t now);
     void run_event(const Event& e, int64_t now);
     void hold_locked(int64_t now);
-    void hold_told(int64_t now);
+    void hold_told(int64_t now, bool air = false);
+    bool air_only(PKey k) const { return (k == PKey::WifiRadio || k == PKey::BtRadio) && !(sw_acts_ & kHoldAirplane); }
     void hold_word_tick(int64_t now);
     bool hold_refused(PKey k, int64_t now);
     void hold_presses(int64_t now);
@@ -9069,10 +9071,10 @@ private:
     uint32_t ov_rev_ = 0, ov_refused_ = 0;
     mutable Prefs eff_;
     mutable uint32_t eff_rev_ = 0, eff_ov_ = 0;
-    bool sw_seen_ = false, sw_held_ = false, hold_parts_ = false;
+    bool sw_seen_ = false, sw_held_ = false, sw_air_ = false, hold_parts_ = false;
     uint8_t sw_acts_ = 0;
     uint32_t sw_rev_ = 0;
-    bool hold_due_ = false, hold_ask_ = false;
+    bool hold_due_ = false, hold_ask_ = false, hold_air_ = false;
     int cpu_cap_ = 0;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;

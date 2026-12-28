@@ -45,6 +45,7 @@ enum class PullFn : int8_t {
     None = -1,
     Bluetooth,
     Wifi,
+    Airplane,
     Gain,
     Sleep,
     Eq,
@@ -60,7 +61,7 @@ enum class PullFn : int8_t {
 };
 
 enum class PullKind : uint8_t { Switch, Sheet, RowSheet, Page };
-enum class PullNeed : uint8_t { None, Bluetooth, Wifi, Gain, Unit, UsbDac };
+enum class PullNeed : uint8_t { None, Bluetooth, Wifi, Radios, Gain, Unit, UsbDac };
 
 struct PullTile {
     PullFn fn;
@@ -77,6 +78,7 @@ inline constexpr PullTile kPullTiles[] = {
     {PullFn::Bluetooth, "bluetooth", "bluetooth", "bluetooth", pull_icon("bluetooth"), PullNeed::Bluetooth,
      PullKind::Switch, "bt"},
     {PullFn::Wifi, "wi-fi", "wifi", "wi-fi", pull_icon("wi-fi"), PullNeed::Wifi, PullKind::Switch},
+    {PullFn::Airplane, "airplane", "airplane", "airplane", pull_icon("airplane"), PullNeed::Radios, PullKind::Switch},
     {PullFn::Gain, "gain", "gain", "gain", -1, PullNeed::Gain, PullKind::RowSheet},
     {PullFn::Sleep, "bedtime", "sleep", "bedtime", -1, PullNeed::None, PullKind::Sheet},
     {PullFn::Eq, "eq", "eq", "eq", pull_icon("sliders"), PullNeed::None, PullKind::Switch},

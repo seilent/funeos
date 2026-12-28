@@ -149,6 +149,9 @@ int group_of(uint8_t type)
     case m::CARD_END:
     case m::CARD_ACK:
     case m::CARD_PLAN:
+    case m::TAG_GET:
+    case m::TAG_SET:
+    case m::TAG_STATE:
         return proto::feature::cardFiles;
     case m::LIB_INDEX:
         return proto::feature::libPages;
@@ -193,6 +196,7 @@ bool slow_reply(uint8_t type)
     case m::LOGS_GET:
     case m::CARD_GET:
     case m::PHOTO_GET:
+    case m::TAG_GET:
         return true;
     default:
         return false;

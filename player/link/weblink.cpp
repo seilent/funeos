@@ -119,6 +119,13 @@ void LinkServer::set_web(WebAuth* w)
 void LinkServer::set_cards(WebCards* c)
 {
     cards_ = c;
+    app_.set_streamed([this](bool area) {
+        std::vector<std::string> out = store(area) ? store(area)->streamed() : std::vector<std::string>();
+        for (const WebWait& w : web_waits_)
+            if (web_area(w.play.rel) == area)
+                out.push_back(w.play.rel);
+        return out;
+    });
     store_[0].drain_due = false;
     uint64_t bit = 1ull << proto::feature::cardFiles;
     hello_.features = c ? hello_.features | bit : hello_.features & ~bit;
@@ -210,6 +217,12 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::PHOTO_GET:
         photo_get(p, c, now);
         return true;
+    case m::TAG_GET:
+        tag_get(p, c, now);
+        return true;
+    case m::TAG_SET:
+        tag_set(p, c, now);
+        return true;
     default:
         return false;
     }
@@ -263,6 +276,7 @@ void LinkServer::web_closed(const Peer& p, int64_t now)
     for (WebFile* f : {&file_, &photo_})
         if (f->gen == p.gen)
             file_end(*f, "its session closed");
+    tag_closed(p.gen);
     if (!cards_)
         return;
     cards_->forget(p.gen);
@@ -307,6 +321,8 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
         return fail(e, text);
     if (!read || !store(area))
         return fail(proto::err::notFound, "not found");
+    if (app_.tag_writing(t))
+        return fail(proto::err::busy, "tags");
     WebWait w;
     WebPlay& pl = w.play;
     pl.stream.assign((size_t)proto::webStreamIdBytes, '\0');
@@ -2539,6 +2555,8 @@ void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
     case m::WEB_PLAY:
     case m::LOGS_GET:
     case m::CARD_GET:
+    case m::TAG_GET:
+    case m::TAG_SET:
         p.web->used = now;
         return;
     case m::WEB_PLAYED:
@@ -2996,6 +3014,7 @@ void LinkServer::web_poll(int64_t now)
     scrob_tick(now, false);
     file_tick(file_, now);
     file_tick(photo_, now);
+    tag_poll(now);
     if (!plays_.empty()) {
         uint32_t g = app_.audible_gen();
         end_plays([g](const WebPlay& w) { return w.play_gen != g; }, "a play start on the device");
@@ -3051,6 +3070,8 @@ void LinkServer::web_wake(int64_t now)
         int64_t at = area_follow_ || !area_own_.empty() ? now + 50 : std::max(area_at_, now + 1000);
         next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
     }
+    if (!tag_gets_.empty())
+        next_at_ = next_at_ < 0 ? now + 50 : std::min(next_at_, now + 50);
     if (!web_)
         return;
     int64_t t = web_ask_.gen ? web_ask_.until : -1;

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "../lib/art.h"
+#include "../lib/tagjob.h"
 #include "../svc/page.h"
 #include "library.h"
 #include "phonelist.h"
@@ -858,6 +859,11 @@ private:
     struct WebFile;
     void card_get(Peer& p, LinkCommand& c, int64_t now);
     void photo_get(Peer& p, LinkCommand& c, int64_t now);
+    void tag_get(Peer& p, LinkCommand& c, int64_t now);
+    void tag_set(Peer& p, LinkCommand& c, int64_t now);
+    void tag_poll(int64_t now);
+    void tag_closed(uint32_t gen);
+    bool tag_track(Peer& p, const LinkCommand& c, bool& area, std::string& rel, int64_t now);
     void photo_found(GetDone& d, int64_t now);
     bool file_take(WebFile& f, const Peer& p, LinkCommand& c);
     void file_tick(WebFile& f, int64_t now);
@@ -1262,6 +1268,17 @@ private:
     std::vector<WebPlay> plays_;
     std::vector<WebWait> web_waits_;
     WebFile file_, photo_;
+    struct WebTagGet {
+        uint32_t gen = 0;
+        LinkCommand c;
+        std::unique_ptr<TagLook> look;
+    };
+    std::vector<WebTagGet> tag_gets_;
+    std::vector<TagAsk> tag_songs_;
+    uint32_t tag_songs_gen_ = 0;
+    int64_t tag_told_at_ = 0;
+    bool tag_told_on_ = false;
+    bool tag_area_ = false;
     std::vector<WebSwept> web_swept_;
     uint32_t play_ids_ = 0, now_play_ = 0, now_snap_ = 0, now_index_ = 0xFFFFFFFFu;
     std::shared_ptr<WebNow> now_last_;

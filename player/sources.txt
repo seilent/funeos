@@ -280,6 +280,7 @@ lib app/lyricfind.cpp net
 lib app/fetchart.cpp net
 lib link/webauth.cpp net
 lib link/weblink.cpp net
+lib link/webtags.cpp net
 lib web/host.cpp net
 lib web/cardfs.cpp net
 lib web/upload.cpp net

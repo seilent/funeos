@@ -572,8 +572,11 @@ inline constexpr Msg kMsgs[] = {
     {"BOOK_ABORT", 0x86, "dev", "push"},
     {"BOOK_STATE", 0x87, "dev", "push"},
     {"PHOTO_GET", 0x88, "app", "req"},
+    {"TAG_GET", 0x89, "app", "req"},
+    {"TAG_SET", 0x8a, "app", "req"},
+    {"TAG_STATE", 0x8b, "dev", "push"},
 };
-inline constexpr int kMsgCount = 110;
+inline constexpr int kMsgCount = 113;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1309,6 +1312,50 @@ inline constexpr Tag kTags[] = {
     {"PHOTO_GET.reply", 6, "focusX", "u16", Kind::U16, false},
     {"PHOTO_GET.reply", 7, "focusY", "u16", Kind::U16, false},
     {"PHOTO_GET.reply", 8, "credit", "str", Kind::Str, false},
+    {"TAG_GET", 1, "track", "u64", Kind::U64, false},
+    {"TAG_GET", 2, "snapRev", "u32", Kind::U32, false},
+    {"TAG_GET.reply", 1, "can", "bool", Kind::Bool, false},
+    {"TAG_GET.reply", 2, "size", "u64", Kind::U64, false},
+    {"TAG_GET.reply", 3, "mtime", "i64", Kind::I64, false},
+    {"TAG_GET.reply", 4, "title", "str", Kind::Str, false},
+    {"TAG_GET.reply", 5, "artist", "str", Kind::Str, false},
+    {"TAG_GET.reply", 6, "album", "str", Kind::Str, false},
+    {"TAG_GET.reply", 7, "albumArtist", "str", Kind::Str, false},
+    {"TAG_GET.reply", 8, "genre", "str", Kind::Str, false},
+    {"TAG_GET.reply", 9, "date", "str", Kind::Str, false},
+    {"TAG_GET.reply", 10, "trackNo", "str", Kind::Str, false},
+    {"TAG_GET.reply", 11, "trackCount", "str", Kind::Str, false},
+    {"TAG_GET.reply", 12, "discNo", "str", Kind::Str, false},
+    {"TAG_GET.reply", 13, "discCount", "str", Kind::Str, false},
+    {"TAG_SET", 1, "track", "u64", Kind::U64, false},
+    {"TAG_SET", 2, "snapRev", "u32", Kind::U32, false},
+    {"TAG_SET", 3, "size", "u64", Kind::U64, false},
+    {"TAG_SET", 4, "mtime", "i64", Kind::I64, false},
+    {"TAG_SET", 5, "title", "str", Kind::Str, false},
+    {"TAG_SET", 6, "artist", "str", Kind::Str, false},
+    {"TAG_SET", 7, "album", "str", Kind::Str, false},
+    {"TAG_SET", 8, "albumArtist", "str", Kind::Str, false},
+    {"TAG_SET", 9, "genre", "str", Kind::Str, false},
+    {"TAG_SET", 10, "date", "str", Kind::Str, false},
+    {"TAG_SET", 11, "trackNo", "str", Kind::Str, false},
+    {"TAG_SET", 12, "trackCount", "str", Kind::Str, false},
+    {"TAG_SET", 13, "discNo", "str", Kind::Str, false},
+    {"TAG_SET", 14, "discCount", "str", Kind::Str, false},
+    {"TAG_SET", 15, "first", "bool", Kind::Bool, false},
+    {"TAG_SET", 16, "last", "bool", Kind::Bool, false},
+    {"TAG_STATE", 1, "on", "bool", Kind::Bool, false},
+    {"TAG_STATE", 2, "at", "u32", Kind::U32, false},
+    {"TAG_STATE", 3, "of", "u32", Kind::U32, false},
+    {"TAG_STATE", 4, "saved", "u32", Kind::U32, false},
+    {"TAG_STATE", 5, "playing", "u32", Kind::U32, false},
+    {"TAG_STATE", 6, "battery", "u32", Kind::U32, false},
+    {"TAG_STATE", 7, "changed", "u32", Kind::U32, false},
+    {"TAG_STATE", 8, "full", "u32", Kind::U32, false},
+    {"TAG_STATE", 9, "failed", "u32", Kind::U32, false},
+    {"TAG_STATE", 10, "cut", "bool", Kind::Bool, false},
+    {"TAG_STATE", 11, "noPlace", "u32", Kind::U32, false},
+    {"TAG_STATE", 12, "done", "u64", Kind::U64, false},
+    {"TAG_STATE", 13, "total", "u64", Kind::U64, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1503,7 +1550,7 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 926;
+inline constexpr int kTagCount = 970;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1792,6 +1839,9 @@ inline constexpr uint8_t BOOK_END = 0x85;
 inline constexpr uint8_t BOOK_ABORT = 0x86;
 inline constexpr uint8_t BOOK_STATE = 0x87;
 inline constexpr uint8_t PHOTO_GET = 0x88;
+inline constexpr uint8_t TAG_GET = 0x89;
+inline constexpr uint8_t TAG_SET = 0x8a;
+inline constexpr uint8_t TAG_STATE = 0x8b;
 }
 
 namespace val {
@@ -3179,6 +3229,58 @@ inline constexpr uint8_t h = 5;
 inline constexpr uint8_t focusX = 6;
 inline constexpr uint8_t focusY = 7;
 inline constexpr uint8_t credit = 8;
+}
+namespace TAG_GET {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t snapRev = 2;
+}
+namespace TAG_GET_reply {
+inline constexpr uint8_t can = 1;
+inline constexpr uint8_t size = 2;
+inline constexpr uint8_t mtime = 3;
+inline constexpr uint8_t title = 4;
+inline constexpr uint8_t artist = 5;
+inline constexpr uint8_t album = 6;
+inline constexpr uint8_t albumArtist = 7;
+inline constexpr uint8_t genre = 8;
+inline constexpr uint8_t date = 9;
+inline constexpr uint8_t trackNo = 10;
+inline constexpr uint8_t trackCount = 11;
+inline constexpr uint8_t discNo = 12;
+inline constexpr uint8_t discCount = 13;
+}
+namespace TAG_SET {
+inline constexpr uint8_t track = 1;
+inline constexpr uint8_t snapRev = 2;
+inline constexpr uint8_t size = 3;
+inline constexpr uint8_t mtime = 4;
+inline constexpr uint8_t title = 5;
+inline constexpr uint8_t artist = 6;
+inline constexpr uint8_t album = 7;
+inline constexpr uint8_t albumArtist = 8;
+inline constexpr uint8_t genre = 9;
+inline constexpr uint8_t date = 10;
+inline constexpr uint8_t trackNo = 11;
+inline constexpr uint8_t trackCount = 12;
+inline constexpr uint8_t discNo = 13;
+inline constexpr uint8_t discCount = 14;
+inline constexpr uint8_t first = 15;
+inline constexpr uint8_t last = 16;
+}
+namespace TAG_STATE {
+inline constexpr uint8_t on = 1;
+inline constexpr uint8_t at = 2;
+inline constexpr uint8_t of = 3;
+inline constexpr uint8_t saved = 4;
+inline constexpr uint8_t playing = 5;
+inline constexpr uint8_t battery = 6;
+inline constexpr uint8_t changed = 7;
+inline constexpr uint8_t full = 8;
+inline constexpr uint8_t failed = 9;
+inline constexpr uint8_t cut = 10;
+inline constexpr uint8_t noPlace = 11;
+inline constexpr uint8_t done = 12;
+inline constexpr uint8_t total = 13;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

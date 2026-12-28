@@ -28,6 +28,7 @@ LinkOp link_web_op(uint8_t type)
     case m::CARD_LIST:
     case m::STORAGE_GET:
     case m::TRASH_LIST:
+    case m::TAG_GET:
     case m::CARD_DATA:
     case m::WEB_SCROB_GET:
         return LinkOp::read;
@@ -61,6 +62,7 @@ LinkOp link_web_op(uint8_t type)
     case m::LOGS_GET:
     case m::CARD_GET:
     case m::PHOTO_GET:
+    case m::TAG_SET:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -100,6 +102,9 @@ bool link_comp_op(uint8_t type)
     case m::WEB_SCROB:
     case m::CARD_GET:
     case m::PHOTO_GET:
+    case m::TAG_GET:
+    case m::TAG_SET:
+    case m::TAG_STATE:
         return false;
     default:
         return true;

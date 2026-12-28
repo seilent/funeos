@@ -44,7 +44,7 @@ system_there() {
 
 entry() {
     local jr w=
-    want=key
+    want=key because=
     system_there || want=nostart
     if ! data; then
         want=nostart
@@ -53,12 +53,12 @@ entry() {
     /usr/libexec/funeos-rec journal
     jr=$?
     if [ -e "$ud/funeos/recovery.want" ]; then
-        read -r w 2> /dev/null < "$ud/funeos/recovery.want"
+        read -r w because 2> /dev/null < "$ud/funeos/recovery.want"
         rm -f "$ud/funeos/recovery.want"
         sync
     fi
     case $w in
-        crash | memory | menu) [ $want = nostart ] || want=$w ;;
+        crash | memory | menu | package) [ $want = nostart ] || want=$w ;;
         *) [ $jr = 0 ] || [ $want = nostart ] || want=journal ;;
     esac
 }
@@ -85,7 +85,7 @@ mount -t devpts devpts /dev/pts
 bounded_run 10 say /dev/null : hwclock -s -u
 entry
 /etc/init.d/S05adb on funemenu || say "adb not on"
-/usr/libexec/funeos-rec run $want
+/usr/libexec/funeos-rec run $want "$because"
 say "funeos-rec run exit $?"
 while :; do
     sleep 60

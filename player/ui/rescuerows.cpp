@@ -45,7 +45,7 @@ const std::vector<RescueRow> kTable = {
     {"start", "start fune", kRescueRec, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"safe", "start in safe mode", kRescueRec, P::Top, S::Safe, K::Write, 0, P::None, kRecHelper, {"safe"}, 10, {},
      A::Row},
-    {"builtin", "built in player", kRescueM500, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
+    {"builtin", "built in player", kRescueRec, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
     {"repair", "repair storage", kRescueRec, P::Top, S::NoData, K::Write, 0, P::None, kRecHelper, {"repair"}, 300,
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},

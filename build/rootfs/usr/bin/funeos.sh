@@ -1875,11 +1875,11 @@ plfail() {
         return 0
     fi
     [ $fam = a105 ] && to_rec "$1" "$2" "$1" package
-    if [ $fam = m500 ]; then
+    if [ $fam = m500 ] || [ $fam = dx160 ]; then
         rec_package "$1" "$2" "$3"
         return 0
     fi
-    if [ $fam = mt8590 ] || [ $fam = dx160 ]; then
+    if [ $fam = mt8590 ]; then
         mt_back "$1" "$2" "$3"
         return 0
     fi
@@ -1908,29 +1908,20 @@ mt_back() {
             fi
             say "$1, held $h s, power off"
             dead_mark poweroff hold
-            if [ $fam = dx160 ]; then
-                rm -rf "$lock"
-                "$r/sbin/poweroff"
-                exit 0
-            fi
             mt_off "$2"
             quit "$1, power off failed"
         fi
         wd_feed
         sleep 1
         s=
-        if [ $fam = dx160 ]; then
-            [ "$(cat "$r/sys/class/power_supply/bq25890-charger/online" 2> /dev/null)" = 1 ] && s=online
-        else
-            read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
-            case $s in
-                Charging | Full)
-                    [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
-                        [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
-                    ;;
-                *) s= ;;
-            esac
-        fi
+        read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
+        case $s in
+            Charging | Full)
+                [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
+                    [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
+                ;;
+            *) s= ;;
+        esac
         [ -n "$s" ] || devlock_on || i=$((i + 1))
     done
     wait "$p" || rc=$?
@@ -2381,9 +2372,13 @@ rec_package() {
     dead_logs && dlogs=1
     rm -f "$gls" "$glb"
     put "$crashes" 0 && put "$memx" 0 || say "$1, counts not reset"
-    rec_menu package package:recovery "$1" "$2"
+    if rec_ok; then
+        rec_menu package package:recovery "$1" "$2"
+    else
+        say "$1, no recovery menu"
+    fi
     [ "$3" = full ] || crash_dead "$1, recovery menu not opened" "$2"
-    say "$1, no room for the recovery request, the player update goes first"
+    say "$1, no recovery request, the player update goes first"
     echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
         "starting the built in player" "$2"

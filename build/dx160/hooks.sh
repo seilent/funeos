@@ -220,6 +220,7 @@ EOF
                 add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
                 add 755 "$o/$arch/funeos-rescue" usr/bin/funeos-rescue player
                 add 755 "$o/$arch/funeos-fatck" usr/bin/funeos-fatck player
+                add 755 "$o/$arch/funeos-plslot" usr/bin/funeos-plslot player
                 add 755 "$o/$arch/funeos-flock" usr/bin/funeos-flock player
                 add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
                 add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
@@ -406,6 +407,7 @@ usr/bin/funeos-fbmsg $o/$arch/funeos-fbmsg
 usr/bin/funeos-early $o/$arch/funeos-early
 usr/bin/funeos-rescue $o/$arch/funeos-rescue
 usr/bin/funeos-fatck $o/$arch/funeos-fatck
+usr/bin/funeos-plslot $o/$arch/funeos-plslot
 usr/bin/funeos-flock $o/$arch/funeos-flock
 usr/bin/adbd $adbd/$arch/adbd
 sbin/e2fsck $e2fs/e2fsck
@@ -435,7 +437,7 @@ EOF
                 die "the recovery menu's adb does not take the serial prefix funemenu, a computer reads it as funeOS"
             p=$(grep -hE '(poweroff|reboot) -f' "$repo/build/recovery/funeos-rec" || true)
             [[ $p == 'do_reboot=${FUNEOS_REBOOT:-reboot -f}'$'\n''do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}' ]] &&
-                grep -qxF '/usr/libexec/funeos-rec run $want' "${scripts[0]}" ||
+                grep -qxF '/usr/libexec/funeos-rec run $want "$because"' "${scripts[0]}" ||
                 die "the recovery menu's restart and power off are not funeos-rec's own two"
             ! grep -nE '(^|[^A-Za-z0-9_-])(poweroff|reboot)($|[^A-Za-z0-9_-])' "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
                 die "the writer ramdisk's S05adb runs a power command"

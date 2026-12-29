@@ -1359,7 +1359,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                      (spare_ < kSliceNs || whole > 0 || word_step_);
         tight_ = tight ? tight_ + 1 : 0;
         if (tight && log_info_on() && log_frames_on())
-            log_info("funeos: gl own wait seq %u key %d, room %.1f ms\n", seq, once, spare_ / 1e6);
+            log_info("funeos: gl own wait seq %u key %d, room %.1f ms, whole %d, word %d\n", seq, once, spare_ / 1e6,
+                     whole, (int)word_step_);
         bool more = !own && room && !rect && !tight, open = false, by_hand = false;
         bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
                     (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;

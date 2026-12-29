@@ -8209,15 +8209,17 @@ private:
     uint32_t pane_keyed_gen_ = 0;
 #ifdef FD_GL
     uint64_t over_land_seq_ = 0;
-    uint32_t piv_enter_run_ = 0;
+    uint32_t piv_enter_run_ = 0, piv_start_run_ = 0;
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t leave = 0;
         uint16_t in = 0;
         bool enter = false, rises = false, ahead = false;
-        bool album = false, stands = false;
+        bool album = false, stands = false, start = false;
         int64_t over = 0;
+        uint32_t run = 0;
         explicit PivHooks(App& app) : a(app) {}
+        void posted(uint32_t) override { a.piv_start_run_ = run ? run : a.piv_start_run_; }
         int land(uint16_t* keys, int cap) override;
         void first(Presenter& p, int64_t& budget) override;
         bool owed(Presenter& p, int64_t& budget) override;
@@ -8235,14 +8237,14 @@ private:
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);
-    void list_copy();
+    void list_copy(int least);
     int64_t pane_prep(int k, int64_t budget);
     bool album_rest(int64_t& budget);
     bool album_lag() const;
     int pivot_target(PageId id, int target, int fslot);
     void pivot_declare(PageId id, int target, int fslot);
     bool pivot_rest(int64_t& budget);
-    void pivot_ahead(int64_t& budget);
+    void pivot_ahead(int64_t& budget, bool start);
     bool chrome_ready() const;
     bool chrome_lag() const;
     struct ChromeRest {
@@ -8250,6 +8252,7 @@ private:
         int act = -1, n = 0;
         uint16_t ls[7] = {};
         uint32_t ver[7] = {};
+        uint32_t ground = 0;
     };
     ChromeRest chrome_rest_;
     int chrome_layers(PageId id, uint16_t* ls, int cap);

@@ -911,6 +911,7 @@ public:
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     static constexpr bool rest_warm() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
+    bool strip_rest(const FrameSources& src, uint16_t layer, int64_t& budget);
     void paint_share(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance, int64_t& room);
     int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still);
     AheadMark ahead_mark() const { return {ahead_used_, stats().upload}; }
@@ -1477,6 +1478,7 @@ private:
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
     void strips(const Frame& f, const FrameSources& src, int64_t& budget);
+    void strip_put(int k, uint16_t layer, const PaintedExt& e, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);
     void group_posted(uint32_t seq);
     void flats_lost();

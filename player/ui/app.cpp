@@ -71445,6 +71445,13 @@ bool App::pivot_rest(int64_t& budget)
     piv_rest_head_ = piv_head(ls[0]);
     if (n > 1)
         piv_rest_slot_ = piv_slot(ls[1]);
+    uint32_t ground = 0;
+    if (bool album = album_header(id); album || (chrome_of(id) && pivot_scene(id))) {
+        piv_flat_ = true;
+        if (!album)
+            with_pivot_page(id, [&](auto& pg) { piv_flat_ = pg.pivot_ground().kind == PaneGround::Kind::Flat; });
+        ground = backend_.strip_rest(pivot_src_, kPivGround, budget) ? ground_ver(piv_flat_) : 0;
+    }
     if (const Chrome* ch = chrome_of(id); ch && pivot_scene(id)) {
         int nbs[] = {ch->step(1), ch->step(-1)};
         int fslots[] = {-1, 1};
@@ -71460,7 +71467,7 @@ bool App::pivot_rest(int64_t& budget)
     }
     backend_.paint_ahead(pivot_src_, ls, n, budget);
     const Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
-    chrome_rest_ = ChromeRest{id, ch ? ch->active() : -1, n, {}, {}};
+    chrome_rest_ = ChromeRest{id, ch ? ch->active() : -1, n, {}, {}, ground};
     bool whole = true;
     for (int i = 0; i < n; i++) {
         int h = piv_head(ls[i]);
@@ -71471,7 +71478,7 @@ bool App::pivot_rest(int64_t& budget)
     return whole;
 }
 
-void App::pivot_ahead(int64_t& budget)
+void App::pivot_ahead(int64_t& budget, bool start)
 {
     if (stack_.empty() || budget <= 0)
         return;
@@ -71493,7 +71500,7 @@ void App::pivot_ahead(int64_t& budget)
     int fslots[] = {-1, 1};
     int nnb = nbs[0] == nbs[1] ? 1 : 2;
     for (int j = 0; j < nnb; j++) {
-        if (move != rest || (kOpenAfterPost && piv_early_on_ && backend_.warm_owed(WarmBy::RestPage)))
+        if (start || move != rest || (kOpenAfterPost && piv_early_on_ && backend_.warm_owed(WarmBy::RestPage)))
             break;
         if (pivot_target(id, nbs[j], fslots[j]) < 0)
             continue;
@@ -71541,7 +71548,8 @@ bool App::chrome_lag() const
     for (int i = 0; i < chrome_rest_.n; i++)
         if (!backend_.layer_whole(chrome_rest_.ls[i], chrome_rest_.ver[i]))
             return true;
-    return false;
+    return chrome_rest_.ground && (chrome_rest_.ground != ground_ver(piv_flat_) ||
+                                   !backend_.layer_whole(kPivGround, chrome_rest_.ground));
 }
 
 int App::chrome_layers(PageId id, uint16_t* ls, int cap)
@@ -71577,14 +71585,14 @@ bool App::PivHooks::holds(WarmBy by) const
     return album && (by == WarmBy::RestPage || by == WarmBy::PageDrag) && a.album_body().pane().moving();
 }
 
-void App::list_copy()
+void App::list_copy(int least)
 {
     ListGeom g;
     if (backend_.copy_rows(kPageList) <= kCopyNear || !list_geom(top(), g))
         return;
     Rect vis{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
     if (backend_.layer_whole(kPageList, list_ver_, vis))
-        backend_.copy_seen(kPageList, vis, kCopyNear, 2 * kCopyNear);
+        backend_.copy_seen(kPageList, vis, kCopyNear, least);
 }
 
 void App::PivHooks::after(Presenter&, int64_t& budget)
@@ -71603,11 +71611,12 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
         if ((done || a.backend_.stats().upload > was) && in == (k ? kPivPaneC : kPivPaneL))
             fed = true;
     }
+    uint64_t names = a.backend_.stats().upload;
+    a.pivot_ahead(budget, start);
     if (ahead && fed)
         in == kPivPaneL ? a.backend_.copy_ahead(in) : a.backend_.ahead_once(pivot_role(in), true);
     else if (rises && !album)
-        a.list_copy();
-    a.pivot_ahead(budget);
+        a.list_copy(a.backend_.stats().upload > names ? 0 : 2 * kCopyNear);
 }
 
 namespace {
@@ -71697,7 +71706,7 @@ void App::stand_copy()
 {
     if (!list_rows_.empty() && backend_.layer_whole(kPageList, list_ver_, list_rows_) &&
         backend_.copy_rows(kPageList, list_rows_) > kCopyNear)
-        list_copy();
+        list_copy(2 * kCopyNear);
     else if (backend_.copy_owed(kRestPage, rest_ver_))
         backend_.ahead_once(backend_.painted_key(kRestPage), true, 2 * kCopyNear);
 }
@@ -72157,6 +72166,8 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     uint16_t in = 0;
     with_pivot_page(id, [&](auto& pg) {
         const PivotMotion& m = pg.pivot_motion();
+        hooks.run = m.run();
+        hooks.start = piv_start_run_ != m.run();
         in = pane_layer(m.in().px);
         hooks.leave = pane_layer(m.out().px);
         hooks.in = in;

@@ -4081,47 +4081,64 @@ void GlBackend::strips(const Frame& f, const FrameSources& src, int64_t& budget)
         return;
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
-        int k = o.kind == OpKind::Strip ? id_key(o.layer) : 0;
         PaintedExt e;
-        if (!k || gpu_key_def(k).kind != GpuKind::Strip || !src.extent(o.layer, e) ||
-            e.bind != PaintedBind::Strip || e.r.empty() || e.version != o.version)
-            continue;
-        PaintRec& r = paint_[(size_t)k];
-        uint32_t id = gpu_painted_id(k, e.gen);
-        int rows = e.r.y1 - e.r.y0, h = rows + 2;
-        int64_t bytes = (int64_t)3 * h * (int64_t)sizeof(uint32_t);
-        if (held(k, id, e.version) || (board::kGlUpSpans > 0 && budget < bytes))
-            continue;
-        std::vector<uint32_t>& col = strip_col_;
-        col.resize((size_t)h);
-        bool answered = true, opaque = true, flat = true;
-        for (int y = 0; y < h && opaque; y++) {
-            uint32_t rgb = 0;
-            int a = 0;
-            answered = src.strip(o.layer, std::clamp(y - 1, 0, rows - 1), rgb, a);
-            opaque = answered && a >= 256;
-            col[(size_t)y] = 0xFF000000u | (rgb & 0xFFFFFF);
-            flat = flat && col[(size_t)y] == col[0];
-        }
-        if (!opaque) {
-            if (!std::exchange(r.said, true))
-                fprintf(stderr, "funeos: gl strip layer %u has a row %s\n", (unsigned)o.layer,
-                        answered ? "that is not opaque" : "its source does not answer");
-            continue;
-        }
-        GpuWrite w;
-        if (!write(k, id, e.version, false, w))
-            continue;
-        for (int j = 0; j < w.n; j++)
-            for (int y = 0; y < h; y++)
-                std::fill_n(w.px[j] + (size_t)y * w.stride, 3, col[(size_t)y]);
-        r.e = e;
-        r.known = true;
-        r.flat = flat ? (int)(col[0] & 0xFFFFFF) : -1;
-        int64_t up = (int64_t)w.n * bytes;
-        wrote(k, {0, 0, 3, h}, true, up);
-        budget -= up;
+        if (int k = o.kind == OpKind::Strip ? id_key(o.layer) : 0;
+            k && src.extent(o.layer, e) && e.version == o.version)
+            strip_put(k, o.layer, e, src, budget);
     }
+}
+
+bool GlBackend::strip_rest(const FrameSources& src, uint16_t layer, int64_t& budget)
+{
+    if (!up())
+        return false;
+    PaintedExt e;
+    int k = id_ask(layer, src);
+    if (k <= 0 || !src.extent(layer, e) || !bind(k, 2, true))
+        return false;
+    strip_put(k, layer, e, src, budget);
+    return true;
+}
+
+void GlBackend::strip_put(int k, uint16_t layer, const PaintedExt& e, const FrameSources& src, int64_t& budget)
+{
+    if (gpu_key_def(k).kind != GpuKind::Strip || e.bind != PaintedBind::Strip || e.r.empty())
+        return;
+    PaintRec& r = paint_[(size_t)k];
+    uint32_t id = gpu_painted_id(k, e.gen);
+    int rows = e.r.y1 - e.r.y0, h = rows + 2;
+    int64_t bytes = (int64_t)3 * h * (int64_t)sizeof(uint32_t);
+    if (held(k, id, e.version) || (board::kGlUpSpans > 0 && budget < bytes))
+        return;
+    std::vector<uint32_t>& col = strip_col_;
+    col.resize((size_t)h);
+    bool answered = true, opaque = true, flat = true;
+    for (int y = 0; y < h && opaque; y++) {
+        uint32_t rgb = 0;
+        int a = 0;
+        answered = src.strip(layer, std::clamp(y - 1, 0, rows - 1), rgb, a);
+        opaque = answered && a >= 256;
+        col[(size_t)y] = 0xFF000000u | (rgb & 0xFFFFFF);
+        flat = flat && col[(size_t)y] == col[0];
+    }
+    if (!opaque) {
+        if (!std::exchange(r.said, true))
+            fprintf(stderr, "funeos: gl strip layer %u has a row %s\n", (unsigned)layer,
+                    answered ? "that is not opaque" : "its source does not answer");
+        return;
+    }
+    GpuWrite w;
+    if (!write(k, id, e.version, false, w))
+        return;
+    for (int j = 0; j < w.n; j++)
+        for (int y = 0; y < h; y++)
+            std::fill_n(w.px[j] + (size_t)y * w.stride, 3, col[(size_t)y]);
+    r.e = e;
+    r.known = true;
+    r.flat = flat ? (int)(col[0] & 0xFFFFFF) : -1;
+    int64_t up = (int64_t)w.n * bytes;
+    wrote(k, {0, 0, 3, h}, true, up);
+    budget -= up;
 }
 
 void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget)

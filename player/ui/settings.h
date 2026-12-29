@@ -55,7 +55,7 @@ struct SettingsInfo {
     int64_t card_free = -1, card_total = -1;
     bool sleep = false, card = false, backups = false, charge = false, speed = false, boot_busy = false, streaming = false;
     bool boot_own = false;
-    bool fetch_full = false, style_faces = false, styled = false;
+    bool fetch_full = false, fetch_area = false, style_faces = false, styled = false;
     bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
     bool usb_debug_held = false, usb_host = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false, go_back = false, go_checking = false;
@@ -100,7 +100,8 @@ struct SettingsInfo {
                boot_busy == o.boot_busy && boot_own == o.boot_own &&
                card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && style_faces == o.style_faces && styled == o.styled &&
-               usb_debug_held == o.usb_debug_held && usb_host == o.usb_host && web == o.web && adb_off == o.adb_off &&
+               fetch_full == o.fetch_full && fetch_area == o.fetch_area && usb_debug_held == o.usb_debug_held &&
+               usb_host == o.usb_host && web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
                card_why == o.card_why && battery == o.battery && used == o.used && used_before == o.used_before &&

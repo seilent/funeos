@@ -14,7 +14,7 @@ FindFacts find_facts(const App& app, const NetService* net, int64_t now, bool ri
     f.on = app.prefs().fetch_lyrics;
     f.wall = App::wall_known(app.link_wall()) ? app.link_wall() : 0;
     std::string key;
-    if (app.link_card_key(key))
+    if (app.link_fetch_key(key))
         f.card = std::move(key);
     f.snap = app.link_snapshot();
     return f;
@@ -188,9 +188,10 @@ void LyricFind::lrc_done(const LrcDone& d)
     kick_ = true;
     if (d.kind == LrcJob::PutIfAbsent) {
         bool has = d.code == LrcCode::Ok || d.code == LrcCode::Synced || d.code == LrcCode::Syllable;
+        FindState full = f_.card == kFetchArea ? FindState::AreaFull : FindState::CardFull;
         log_info("funeos: lyric search kept %d\n", (int)d.code);
         end(has                               ? FindState::Saved
-            : d.code == LrcCode::NoSpace      ? FindState::CardFull
+            : d.code == LrcCode::NoSpace      ? full
             : d.code == LrcCode::BadValue     ? FindState::Nothing
             : d.code == LrcCode::TooBig       ? FindState::Nothing
                                               : FindState::Failed);
@@ -213,7 +214,9 @@ void LyricFind::tick(int64_t now, const FindFacts& f)
 {
     kick_ = false;
     f_ = f;
-    bool can = f.on && !net_.quiet() && !f.card.empty() && o_.art && o_.art->lrc_ready() && !o_.art->fetch_stopped();
+    bool area = f.card == kFetchArea;
+    bool can = f.on && !net_.quiet() && !f.card.empty() && o_.art && o_.art->lrc_ready(area) &&
+               !o_.art->fetch_stopped(area);
     if (can != view_.can) {
         view_.can = can;
         view_.seq++;
@@ -239,8 +242,8 @@ void LyricFind::tick(int64_t now, const FindFacts& f)
         end(FindState::Failed);
         return;
     }
-    if (step_ == Step::Lrclib && o_.art->fetch_room() == FetchRoom::Full) {
-        end(FindState::CardFull);
+    if (step_ == Step::Lrclib && o_.art->fetch_room(area) == FetchRoom::Full) {
+        end(area ? FindState::AreaFull : FindState::CardFull);
         return;
     }
     switch (net_.ready(now, f, job_ != 0)) {

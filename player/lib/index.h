@@ -29,6 +29,7 @@ constexpr uint8_t kNoAlbumTag = 32;
 
 constexpr const char* kAreaPrefix = ":internal/";
 constexpr size_t kAreaPrefixLen = 10;
+constexpr const char* kFetchArea = ":internal";
 constexpr const char* kAreaDir = "internal/media";
 constexpr const char* kJoinDir = "internal/join";
 constexpr const char* kUnitMarksDir = "internal/marks";

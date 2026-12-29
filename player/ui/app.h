@@ -871,6 +871,7 @@ public:
     PlayLog* link_play_log() const { return playlog_ && playlog_->id() ? playlog_ : nullptr; }
     CardLog* link_card_log() const { return cardlog_ && cardlog_->store().id() ? cardlog_ : nullptr; }
     bool link_card_key(std::string& key) const;
+    bool link_fetch_key(std::string& key) const;
     bool link_log_key(std::string& key) const;
     std::string link_bind_key() const;
     void link_card_read();
@@ -4518,6 +4519,7 @@ private:
     void card_back();
     CardWhy card_why() const;
     bool area_only() const;
+    bool fetch_area() const;
     bool area_stale() const;
     std::string pages_status() const;
     void area_exits(int64_t now);

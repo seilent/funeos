@@ -580,13 +580,13 @@ public:
     void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap,
                    uint64_t lyric = 0);
     FetchRoom fetch_room(bool area = false);
-    bool fetch_stopped();
+    bool fetch_stopped(bool area = false);
     uint64_t lrc_cap(bool area = false);
-    bool lrc_filled() const { return lrc_filled_.load(); }
-    bool marks_full() const { return marks_full_.load(); }
-    bool lrc_ready() const { return lrc_ready_.load(); }
+    bool lrc_filled(bool area = false) const { return fetch_st_[area].lrc.load(); }
+    bool marks_full(bool area = false) const { return fetch_st_[area].marks.load(); }
+    bool lrc_ready(bool area = false) const { return fetch_st_[area].ready.load(); }
     uint64_t cover_cap(bool area = false);
-    bool cover_filled() const { return cover_filled_.load(); }
+    bool cover_filled(bool area = false) const { return fetch_st_[area].cover.load(); }
     bool take_covers(std::vector<CoverNote>& out, bool& reset);
     bool holding()
     {
@@ -808,6 +808,9 @@ private:
         StoreCut lrc_cut, cover_cut{FetchKind::Cover};
         bool due = true;
     };
+    struct FetchState {
+        std::atomic<bool> ro{false}, lrc{false}, marks{false}, ready{false}, cover{false};
+    };
     void run();
     bool queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane);
     void sync_park(const Job& j);
@@ -944,13 +947,18 @@ private:
         Ground,
         Fold,
         Get,
+        Stat,
         Index,
         Ahead,
-        Sweep
+        Sweep,
+        Flush
     };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();
+    void area_flush();
+    void area_close();
+    FetchTabs& tabs() { return tabs_[apart_]; }
     void stores_start(int i);
     bool lrc_listed();
     void read_job(Read& rd);
@@ -974,6 +982,7 @@ private:
     int64_t art_free();
     int64_t made_now();
     void stat_card();
+    void stat_area();
     void lrc_job(LrcJob& j);
     void lrc_cut_log(uint64_t id);
     LrcCode unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, const PathRec& pr);
@@ -995,7 +1004,10 @@ private:
     bool set_ready(int i) const { return st_[i].lrc.ready() && st_[i].cover.ready(); }
     bool all_ready() const { return set_ready(0) && (sets() < 2 || set_ready(1)); }
     bool stores_ready(bool area) const { return set_ready(area && *board::kUserArea) && !naming_; }
-    bool covers_ready() const { return st_[0].cover.ready() && (sets() < 2 || st_[1].cover.ready()); }
+    bool covers_ready() const
+    {
+        return (apart_ || st_[0].cover.ready()) && (sets() < 2 || st_[1].cover.ready());
+    }
     bool ix_due() const { return st_[0].due || (sets() > 1 && st_[1].due); }
     bool ix_walking() const;
     void rename_all();
@@ -1221,10 +1233,10 @@ private:
     std::atomic<uint32_t> lays_{0};
     std::deque<LrcJob> lrcs_;
     std::deque<LrcDone> lrc_done_;
-    FetchTabs tabs_;
+    FetchTabs tabs_[2];
     LrcSeen seen_;
     std::atomic<bool> lit_{true};
-    int64_t tabs_at_ = -1;
+    int64_t tabs_at_ = -1, area_tabs_at_ = -1;
     Stores st_[2];
     const std::string area_dir_ = *board::kUserArea ? std::string(board::kUserArea) + "/" + kCardDir : std::string();
     const std::string area_thumbs_ = area_dir_ + "/thumbs";
@@ -1248,7 +1260,7 @@ private:
     bool area_known_ = false;
     int today_ = -1;
     std::string fetch_card_;
-    std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false}, cover_filled_{false};
+    FetchState fetch_st_[2];
     bool naming_ = false, named_ok_ = false, plays_new_ = false;
     uint32_t name_at_ = 0;
     std::vector<CoverNote> cover_news_;

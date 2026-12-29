@@ -6425,6 +6425,13 @@ bool App::link_card_key(std::string& key) const
     return !card_gen_ || !key.empty();
 }
 
+bool App::link_fetch_key(std::string& key) const
+{
+    if (!link_card_key(key) && fetch_area())
+        key = kFetchArea;
+    return !key.empty();
+}
+
 bool App::link_log_key(std::string& key) const
 {
     bool ok = link_card_key(key);
@@ -10728,6 +10735,8 @@ void App::card_back()
 }
 
 bool App::area_only() const { return *board::kUserArea && !card_mounted() && player_ && player_->area_alone(); }
+
+bool App::fetch_area() const { return card_why() != CardWhy::None && area_only(); }
 
 bool App::area_stale() const { return *board::kUserArea && card_gen_ && card_gen_() != lib_gen_; }
 
@@ -23344,7 +23353,8 @@ SettingsInfo App::settings_info() const
     }
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
-    i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
+    i.fetch_area = fetch_area();
+    i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room(i.fetch_area) == FetchRoom::Full;
     i.style_faces = style_faces_;
     i.styled = style_on();
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;

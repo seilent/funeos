@@ -131,6 +131,9 @@ std::vector<App::RowItem> App::find_rows() const
     case FindState::CardFull:
         line = "card full";
         break;
+    case FindState::AreaFull:
+        line = "internal storage full";
+        break;
     case FindState::Failed:
         line = "unavailable";
         break;

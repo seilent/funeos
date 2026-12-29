@@ -92,8 +92,11 @@ bool area_get(const GetJob& j) { return j.file.empty() && area_track(j); }
 
 bool area_lyrics(const LrcJob& j)
 {
-    return *board::kUserArea && !j.fetch && j.rel.empty() && !j.tracks.empty() && j.snap &&
-           area_rel(j.snap->prefix()) &&
+    if (!*board::kUserArea || !j.rel.empty() || !j.snap || !area_rel(j.snap->prefix()))
+        return false;
+    if (j.fetch)
+        return j.card == kFetchArea;
+    return !j.tracks.empty() &&
            (j.kind == LrcJob::Put || j.kind == LrcJob::Del || j.kind == LrcJob::Probe || j.kind == LrcJob::Get);
 }
 
@@ -4989,7 +4992,7 @@ void ArtService::lrc_job(LrcJob& j)
         tag_take();
     if (j.wall) {
         today_ = fetch_day(j.wall);
-        tabs_.set_guess(j.guess);
+        tabs().set_guess(j.guess);
     }
     if (j.kind == LrcJob::Skip) {
         skip_job(j, d);
@@ -5001,9 +5004,14 @@ void ArtService::lrc_job(LrcJob& j)
     bool stale = j.fetch && !card_is(j.card);
     if (stale)
         d.code = LrcCode::Stale;
+    if (apart_ && !stale && (j.fetch || j.kind == LrcJob::Put || j.kind == LrcJob::Del)) {
+        stat_area();
+        if (!tabs().on)
+            tabs().open(area_dir_);
+    }
     if (stale || ((j.kind == LrcJob::Read || j.kind == LrcJob::Mark) && !fetch_job(j, d))) {
-        if (tabs_.read_only())
-            fetch_ro_ = true;
+        if (tabs().read_only())
+            fetch_st_[apart_].ro = true;
         note_fill();
         std::lock_guard<std::mutex> l(mu_);
         lrc_done_.push_back(std::move(d));
@@ -5012,7 +5020,7 @@ void ArtService::lrc_job(LrcJob& j)
     }
     if (j.kind == LrcJob::CoverPut) {
         d.code = cover_put(j);
-        if (d.code == LrcCode::Ok)
+        if (!apart_ && d.code == LrcCode::Ok)
             stat_card();
         note_fill();
         std::lock_guard<std::mutex> l(mu_);
@@ -5228,29 +5236,29 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
     bool lyr = j.item == FetchKind::Lyrics;
     uint64_t key = !lyr ? j.key : s && !j.tracks.empty() ? track_store_key(*s, j.tracks[0]) : 0;
     uint8_t lk = (uint8_t)j.item;
-    if (!key || !tabs_.on) {
+    if (!key || !tabs().on) {
         d.code = LrcCode::Busy;
         return false;
     }
-    if (lyr)
+    if (lyr && !apart_)
         tag_now(key, d);
-    bool rec = today_ >= 0 && !fetch_stopped();
+    bool rec = today_ >= 0 && !fetch_stopped(apart_) && (!apart_ || fetch_room(true) == FetchRoom::Room);
     if (j.kind == LrcJob::Mark) {
         FetchRec m;
         if (j.again) {
             FetchRec row;
-            if (rec && tabs_.kept.get(lk, key, 0, row) && !(row.flags & kKeptSearched)) {
+            if (rec && tabs().kept.get(lk, key, 0, row) && !(row.flags & kKeptSearched)) {
                 row.flags |= kKeptSearched;
-                tabs_.kept.put(row, today_);
+                tabs().kept.put(row, today_);
             }
             return false;
         }
-        bool had = tabs_.marks.get(lk, key, 0, m), miss = had && (m.flags & kMarkMiss);
+        bool had = tabs().marks.get(lk, key, 0, m), miss = had && (m.flags & kMarkMiss);
         uint8_t step = miss && !j.sure ? (uint8_t)std::min<int>(m.step + 1, kFetchStepLast) : 0;
         uint8_t kept = !had ? 0 : (uint8_t)(j.sure ? m.flags & ~kMarkMiss : m.flags);
         if (rec)
-            tabs_.marks.put({key, 0, lk, 0, (uint8_t)(kept | (j.sure ? kMarkSure : kMarkMiss)), step, (uint16_t)today_},
-                            today_);
+            tabs().marks.put(
+                {key, 0, lk, 0, (uint8_t)(kept | (j.sure ? kMarkSure : kMarkMiss)), step, (uint16_t)today_}, today_);
         return false;
     }
     std::string text;
@@ -5268,23 +5276,23 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
                     : d.read == FetchVerdict::Rejected     ? kReqRejected
                                                            : 0;
     if (flags && j.req && rec)
-        tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, flags, 0, (uint16_t)today_}, today_);
+        tabs().reqs.put({key, j.req, lk, (uint8_t)j.src, flags, 0, (uint16_t)today_}, today_);
     return false;
 }
 
 void ArtService::fetch_recs(uint8_t lk, uint64_t key, uint32_t at, LrcDone& d)
 {
-    if (!tabs_.on)
+    if (!tabs().on)
         return;
     FetchRec m;
-    if (tabs_.marks.get(lk, key, 0, m)) {
+    if (tabs().marks.get(lk, key, 0, m)) {
         d.recs.push_back(m);
         d.of.push_back(at);
     }
     std::vector<FetchRec> got;
-    tabs_.reqs.range(lk, key, got);
+    tabs().reqs.range(lk, key, got);
     for (const FetchRec& r : got)
-        if (!tabs_.reqs.expired(r, today_)) {
+        if (!tabs().reqs.expired(r, today_)) {
             d.recs.push_back(r);
             d.of.push_back(at);
         }
@@ -5298,19 +5306,20 @@ bool ArtService::unit_unsure(uint64_t key)
     auto loose = [&](const ArtistEntry* e) {
         return !e || (unit_source(e->source) && (e->mbid.empty() || e->source == deezer));
     };
-    return tabs_.on && (art || src) && loose(art) && loose(src) &&
-           !(tabs_.marks.get((uint8_t)FetchKind::Artist, key, 0, m) && (m.flags & kMarkSure));
+    return tabs().on && (art || src) && loose(art) && loose(src) &&
+           !(tabs().marks.get((uint8_t)FetchKind::Artist, key, 0, m) && (m.flags & kMarkSure));
 }
 
 bool ArtService::unsearched(uint64_t key)
 {
     FetchRec row;
-    return tabs_.kept.get((uint8_t)FetchKind::Lyrics, key, 0, row) && !(row.flags & kKeptSearched);
+    return tabs().kept.get((uint8_t)FetchKind::Lyrics, key, 0, row) && !(row.flags & kKeptSearched);
 }
 
 bool ArtService::walk_stop(const LrcJob& j, size_t looks)
 {
-    return looks >= j.looks || holding_.load() || (j.walk_lit && !lit_.load());
+    bool cut = apart_ ? quit_.load() || !holding_.load() || ack_.load() != gen_.load() : holding_.load();
+    return looks >= j.looks || cut || (j.walk_lit && !lit_.load());
 }
 
 bool ArtService::seen_skip(uint32_t h, uint64_t key, const std::string& beside, bool guess)
@@ -5321,7 +5330,7 @@ bool ArtService::seen_skip(uint32_t h, uint64_t key, const std::string& beside, 
         return stat(beside.c_str(), &st) == 0 && st.st_size > 0;
     FetchRec m;
     return as == LrcSeenAs::Own ||
-           (as == LrcSeenAs::Open && tabs_.on && tabs_.marks.get((uint8_t)FetchKind::Lyrics, key, 0, m) &&
+           (as == LrcSeenAs::Open && tabs().on && tabs().marks.get((uint8_t)FetchKind::Lyrics, key, 0, m) &&
             fetch_mark_live(m, today_, guess, true, false));
 }
 
@@ -5329,7 +5338,7 @@ void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
 {
     int8_t h = 0;
     if (a.kind == (uint8_t)FetchKind::Cover) {
-        bool has = st_[0].cover.has(a.key) || (sets() > 1 && st_[1].cover.has(a.key));
+        bool has = (!apart_ && st_[0].cover.has(a.key)) || (sets() > 1 && st_[1].cover.has(a.key));
         h = !covers_ready() ? -1 : has ? 1 : 0;
     } else {
         PushCode g = artists_ ? walk_gate() : PushCode::Failed;
@@ -5361,15 +5370,17 @@ uint64_t ArtService::track_store_key(const Snapshot& s, uint32_t t, bool* area)
 
 bool ArtService::card_is(const std::string& key)
 {
+    if (apart_)
+        return key == kFetchArea;
     std::lock_guard<std::mutex> l(mu_);
     return !key.empty() && key == fetch_card_;
 }
 
 LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, const PathRec& pr)
 {
-    if (!card_is(j.card) || !tabs_.on)
+    if (!card_is(j.card) || !tabs().on)
         return LrcCode::Stale;
-    if (fetch_stopped() || tabs_.read_only())
+    if (fetch_stopped(apart_) || tabs().read_only())
         return LrcCode::ReadOnly;
     bool area = area_rel(pr.path);
     if (!stores_ready(area))
@@ -5391,13 +5402,14 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     uint8_t lk = (uint8_t)FetchKind::Lyrics;
     if (cut) {
         if (today_ >= 0)
-            tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
+            tabs().reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
         return LrcCode::TooBig;
     }
     LyricsFound f = lyrics_for(s, t, lrc_path(media_path(card_root_, board::kUserArea, pr.path)));
     LrcHave have = lrc_have(f.lines, f.plain);
     FetchRec row;
-    bool mine = f.source == LrcSource::Store && tabs_.kept.get(lk, key, 0, row);
+    bool mine = f.source == LrcSource::Store && tabs().kept.get(lk, key, 0, row) &&
+                (!apart_ || row.src == (uint8_t)f.from);
     bool again = have == LrcHave::Synced && f.from == FetchSrc::Netease && j.src == FetchSrc::Lrclib &&
                  !(row.flags & kKeptSearched);
     if (have != LrcHave::None && !((have == LrcHave::Plain || again) && mine && !lines.empty()))
@@ -5405,7 +5417,8 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     std::string text = lrc_prov_line(j.src, j.ro) + body;
     struct stat st;
     uint64_t was = stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
-    if (!store_room(ss.lrc, ss.lrc_cut, lrc_cap(area), key, text.size() > was ? text.size() - was : 0, &s))
+    uint64_t cap = lrc_cap(area), add = text.size() > was ? text.size() - was : 0;
+    if (apart_ ? ss.lrc.bytes() + add > cap : !store_room(ss.lrc, ss.lrc_cut, cap, key, add, &s))
         return LrcCode::NoSpace;
     bool landed = false;
     LrcCode c = lrc_store_write(dir, rel, text, &was, nullptr, &landed);
@@ -5416,24 +5429,24 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     if (c == LrcCode::Ok) {
         FetchRec got;
         uint8_t flags = (uint8_t)((j.ro ? kKeptRo : 0) | (j.searched ? kKeptSearched : 0));
-        if (!tabs_.kept.put({key, j.req, lk, (uint8_t)j.src, flags, 0, day}, today_) &&
-            !tabs_.kept.get(lk, key, 0, got)) {
+        if (!tabs().kept.put({key, j.req, lk, (uint8_t)j.src, flags, 0, day}, today_) &&
+            !tabs().kept.get(lk, key, 0, got)) {
             if (unlink(path.c_str()) == 0 || errno == ENOENT) {
                 ss.lrc.remove(key, text.size());
                 logged = false;
             } else if (errno == EROFS) {
-                fetch_ro_ = true;
+                fetch_st_[apart_].ro = true;
             }
-            c = tabs_.read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
+            c = tabs().read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
         } else {
-            tabs_.marks.drop(lk, key, 0);
-            if (plays_snap_ && j.snap != plays_snap_)
+            tabs().marks.drop(lk, key, 0);
+            if (!apart_ && plays_snap_ && j.snap != plays_snap_)
                 rename_all();
         }
     } else if (c == LrcCode::TooBig && today_ >= 0) {
-        tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, day}, today_);
+        tabs().reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, day}, today_);
     } else if (c == LrcCode::ReadOnly) {
-        fetch_ro_ = true;
+        fetch_st_[apart_].ro = true;
     }
     if (logged) {
         LogProv pv;
@@ -5441,8 +5454,8 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
         pv.source = fetch_src_name(j.src);
         lrc_put(rel, text, pv);
     }
-    if (tabs_.read_only())
-        fetch_ro_ = true;
+    if (tabs().read_only())
+        fetch_st_[apart_].ro = true;
     return c;
 }
 
@@ -5452,8 +5465,8 @@ void ArtService::phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t,
     Stores& ss = stores(area);
     ss.lrc.add(key, was, now, t);
     FetchRec row;
-    if (tabs_.kept.get(lk, key, 0, row))
-        tabs_.kept.drop(lk, key, 0);
+    if (tabs().kept.get(lk, key, 0, row))
+        tabs().kept.drop(lk, key, 0);
     if (ss.lrc.ready())
         store_room(ss.lrc, ss.lrc_cut, lrc_cap(area), key, 0, s);
 }
@@ -5463,21 +5476,24 @@ void ArtService::phone_del(uint64_t key, uint64_t was, bool area)
     uint8_t lk = (uint8_t)FetchKind::Lyrics;
     stores(area).lrc.remove(key, was);
     FetchRec row;
-    if (!tabs_.kept.get(lk, key, 0, row))
+    if (!tabs().kept.get(lk, key, 0, row)) {
+        if (area && was && tabs().on && today_ >= 0)
+            tabs().marks.put({key, 0, lk, 0, kMarkMiss, kFetchStepLast, (uint16_t)today_}, today_);
         return;
-    tabs_.kept.drop(lk, key, 0);
+    }
+    tabs().kept.drop(lk, key, 0);
     if (today_ >= 0)
-        tabs_.reqs.put({key, row.req, lk, row.src, kReqRejected, 0, (uint16_t)today_}, today_);
+        tabs().reqs.put({key, row.req, lk, row.src, kReqRejected, 0, (uint16_t)today_}, today_);
 }
 
 LrcCode ArtService::cover_put(LrcJob& j)
 {
     const Snapshot* s = j.snap.get();
-    if (!card_is(j.card) || !tabs_.on)
+    if (!card_is(j.card) || !tabs().on)
         return LrcCode::Stale;
     if (!s || j.album >= s->albums() || j.data.empty())
         return LrcCode::BadValue;
-    if (fetch_stopped() || tabs_.read_only())
+    if (fetch_stopped(apart_) || tabs().read_only())
         return LrcCode::ReadOnly;
     bool area = album_in_area(*s, j.album);
     if (!stores_ready(area) || !arena_ready())
@@ -5491,7 +5507,7 @@ LrcCode ArtService::cover_put(LrcJob& j)
     uint8_t ck = (uint8_t)FetchKind::Cover;
     auto reject = [&] {
         if (today_ >= 0)
-            tabs_.reqs.put({key, j.req, ck, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
+            tabs().reqs.put({key, j.req, ck, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
     };
     if (size > kCoverMaxBytes) {
         reject();
@@ -5502,7 +5518,8 @@ LrcCode ArtService::cover_put(LrcJob& j)
         reject();
         return LrcCode::BadValue;
     }
-    if (!store_room(ss.cover, ss.cover_cut, cover_cap(area), key, size, s))
+    uint64_t cap = cover_cap(area);
+    if (apart_ ? ss.cover.bytes() + size > cap : !store_room(ss.cover, ss.cover_cut, cap, key, size, s))
         return LrcCode::NoSpace;
     std::string path = cover_store_path(store_dir(area), key);
     uint32_t crc = info.crc;
@@ -5515,7 +5532,7 @@ LrcCode ArtService::cover_put(LrcJob& j)
         if (landed && unlink(path.c_str()) == 0)
             fsync_dir(dir_of(path));
         if (err == EROFS)
-            fetch_ro_ = true;
+            fetch_st_[apart_].ro = true;
         return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
     }
     std::string().swap(j.data);
@@ -5534,18 +5551,18 @@ LrcCode ArtService::cover_put(LrcJob& j)
     uint32_t mtime = (uint32_t)st.st_mtime;
     ss.cover.add(key, 0, size, j.album, mtime);
     FetchRec got;
-    if (!tabs_.kept.put({key, j.req, ck, (uint8_t)j.src, 0, 0, (uint16_t)std::max(today_, 0)}, today_) &&
-        !tabs_.kept.get(ck, key, 0, got)) {
+    if (!tabs().kept.put({key, j.req, ck, (uint8_t)j.src, 0, 0, (uint16_t)std::max(today_, 0)}, today_) &&
+        !tabs().kept.get(ck, key, 0, got)) {
         if (unlink(path.c_str()) == 0 || errno == ENOENT)
             ss.cover.remove(key, size);
         else if (errno == EROFS)
-            fetch_ro_ = true;
-        return tabs_.read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
+            fetch_st_[apart_].ro = true;
+        return tabs().read_only() ? LrcCode::ReadOnly : LrcCode::WriteError;
     }
-    tabs_.marks.drop(ck, key, 0);
-    if (tabs_.read_only())
-        fetch_ro_ = true;
-    if (plays_snap_ && j.snap != plays_snap_)
+    tabs().marks.drop(ck, key, 0);
+    if (tabs().read_only())
+        fetch_st_[apart_].ro = true;
+    if (!apart_ && plays_snap_ && j.snap != plays_snap_)
         rename_all();
     cover_note(key, (uint32_t)size, mtime, area);
     return LrcCode::Ok;
@@ -5627,7 +5644,7 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
     uint64_t was = meta ? size : (stat(path.c_str(), &st) == 0 ? (uint64_t)st.st_size : 0);
     if (unlink(path.c_str()) != 0 && errno != ENOENT) {
         if (errno == EROFS)
-            fetch_ro_ = true;
+            fetch_st_[apart_].ro = true;
         return false;
     }
     if (!evicted)
@@ -5645,15 +5662,15 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
         log_->here(card, LogKind::Lyric, key, false);
     uint8_t k = (uint8_t)kind;
     FetchRec row, m;
-    if (!tabs_.kept.get(k, key, 0, row))
+    if (!tabs().kept.get(k, key, 0, row))
         return true;
-    tabs_.kept.drop(k, key, 0);
+    tabs().kept.drop(k, key, 0);
     if (!evicted)
         return true;
-    bool had = tabs_.marks.get(k, key, 0, m);
+    bool had = tabs().marks.get(k, key, 0, m);
     uint16_t day = had ? m.day : (uint16_t)std::max(today_, 0);
-    tabs_.marks.put({key, 0, k, 0, (uint8_t)((had ? m.flags : 0) | kMarkEvicted), had ? m.step : (uint8_t)0, day},
-                    today_);
+    tabs().marks.put({key, 0, k, 0, (uint8_t)((had ? m.flags : 0) | kMarkEvicted), had ? m.step : (uint8_t)0, day},
+                     today_);
     return true;
 }
 
@@ -5664,7 +5681,7 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         d.code = LrcCode::Stale;
         return;
     }
-    if (!tabs_.on || !s) {
+    if (!tabs().on || !s) {
         d.code = LrcCode::Busy;
         return;
     }
@@ -5679,9 +5696,9 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         if (!r.key)
             continue;
         FetchRec had;
-        bool own = tabs_.reqs.get(r.kind, r.key, r.req, had) && (had.flags & kReqInstrumental) &&
-                   !tabs_.reqs.expired(had, today_);
-        if (!own && !tabs_.reqs.put(r, today_))
+        bool own = tabs().reqs.get(r.kind, r.key, r.req, had) && (had.flags & kReqInstrumental) &&
+                   !tabs().reqs.expired(had, today_);
+        if (!own && !tabs().reqs.put(r, today_))
             break;
         d.taken++;
     }
@@ -5710,16 +5727,16 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         uint8_t kind = j.asks[i].kind;
         if (kind == lk)
             tag_now(k, d);
-        tabs_.reqs.range(kind, k, got);
+        tabs().reqs.range(kind, k, got);
         for (const FetchRec& r : got) {
             bool shared = (r.flags & kReqEmpty) && !(r.flags & (kReqPhone | kReqRejected));
-            if (shared && !tabs_.reqs.expired(r, today_)) {
+            if (shared && !tabs().reqs.expired(r, today_)) {
                 d.recs.push_back(r);
                 d.of.push_back((uint32_t)i);
             }
         }
         FetchRec row;
-        if (tabs_.kept.get(kind, k, 0, row) && !(row.flags & kKeptRo) && today_ - (int)row.day < kFetchSkipDays &&
+        if (tabs().kept.get(kind, k, 0, row) && !(row.flags & kKeptRo) && today_ - (int)row.day < kFetchSkipDays &&
             stored(j.asks[i], k)) {
             d.recs.push_back(row);
             d.of.push_back((uint32_t)i);
@@ -5827,6 +5844,33 @@ void ArtService::area_index()
         ss.lrc.step(kStoreWalkStep);
     if (cover && ss.cover.ready())
         post_covers();
+    if (!ss.cover.walking() && !ss.lrc.walking()) {
+        note_fill();
+        wake();
+    }
+}
+
+void ArtService::area_flush()
+{
+    stat_area();
+    bool room = fetch_room(true) == FetchRoom::Room;
+    if (room) {
+        tabs_[1].flush(today_);
+        tabs_[1].squeeze(today_);
+    }
+    area_tabs_at_ = room && tabs_[1].dirty() ? mono_ns() : -1;
+    note_fill();
+}
+
+void ArtService::area_close()
+{
+    fetch_st_[1].ro = false;
+    if (!tabs_[1].on)
+        return;
+    seen_.save(false, today_, mono_ns());
+    area_flush();
+    tabs_[1].close();
+    area_tabs_at_ = -1;
 }
 
 void ArtService::ix_step()
@@ -5860,10 +5904,10 @@ void ArtService::ix_step()
         FetchRec row;
         stores(area).lrc.remove(ok, n);
         stores(area).lrc.add(nk, 0, n, kStoreNoTrack);
-        if (tabs_.on && tabs_.kept.get(lk, ok, 0, row)) {
-            tabs_.kept.drop(lk, ok, 0);
+        if (tabs().on && tabs().kept.get(lk, ok, 0, row)) {
+            tabs().kept.drop(lk, ok, 0);
             row.key = nk;
-            tabs_.kept.put(row, today_);
+            tabs().kept.put(row, today_);
         }
         if (!area)
             log_->rekey(card, LogKind::Lyric, ok, nk, m.to);
@@ -5876,8 +5920,9 @@ void ArtService::ix_step()
     if (ix_due()) {
         bool card_due = st_[0].due;
         if (card_due) {
-            fetch_ro_ = false;
-            tabs_.close();
+            fetch_st_[0].ro = false;
+            tabs().close();
+            area_close();
         }
         size_t files = 0;
         for (int i = 0; i < sets(); i++) {
@@ -5888,7 +5933,7 @@ void ArtService::ix_step()
             files += ss.lrc.files() + ss.cover.files();
         }
         if (card_due && !card_dir_.empty())
-            tabs_.open(card_dir_);
+            tabs().open(card_dir_);
         naming_ = named_ok_ = false;
         if (!ix_walking() && !files)
             named_ok_ = true;
@@ -5938,28 +5983,39 @@ void ArtService::ix_step()
 
 void ArtService::note_fill()
 {
-    bool lrc = false, cover = false;
-    for (int i = 0; i < sets(); i++) {
+    bool lrc[2] = {}, cover[2] = {};
+    for (int i = apart_; i < sets(); i++) {
         const Stores& ss = st_[i];
-        lrc = lrc || (ss.lrc.ready() && ss.lrc.bytes() * 100 >= lrc_cap(i == 1) * (uint64_t)kFetchFillPct);
-        cover = cover || (ss.cover.ready() && ss.cover.bytes() * 100 >= cover_cap(i == 1) * (uint64_t)kFetchFillPct);
+        lrc[i] = ss.lrc.ready() && ss.lrc.bytes() * 100 >= lrc_cap(i == 1) * (uint64_t)kFetchFillPct;
+        cover[i] = ss.cover.ready() && ss.cover.bytes() * 100 >= cover_cap(i == 1) * (uint64_t)kFetchFillPct;
     }
-    lrc_filled_ = lrc;
-    marks_full_ = tabs_.on && tabs_.marks.full();
-    lrc_ready_ = tabs_.on && all_ready() && !naming_;
-    cover_filled_ = cover;
+    if (!apart_) {
+        FetchState& f = fetch_st_[0];
+        f.lrc = lrc[0] || lrc[1];
+        f.marks = tabs_[0].on && tabs_[0].marks.full();
+        f.ready = tabs_[0].on && all_ready() && !naming_;
+        f.cover = cover[0] || cover[1];
+    }
+    if (sets() < 2)
+        return;
+    FetchState& f = fetch_st_[1];
+    f.lrc = lrc[1];
+    f.marks = tabs_[1].on && tabs_[1].marks.full();
+    f.ready = set_ready(1);
+    f.cover = cover[1];
 }
 
 void ArtService::fetch_close(bool flush)
 {
     seen_.save(false, today_, mono_ns());
-    if (flush && tabs_.on)
-        tabs_.flush(today_);
-    tabs_.close();
+    if (flush && tabs().on)
+        tabs().flush(today_);
+    tabs().close();
     st_[0].lrc.reset();
     st_[0].cover.reset();
     naming_ = named_ok_ = false;
-    lrc_filled_ = marks_full_ = lrc_ready_ = cover_filled_ = false;
+    FetchState& f = fetch_st_[0];
+    f.lrc = f.marks = f.ready = f.cover = false;
     st_[0].due = true;
 }
 
@@ -5988,10 +6044,12 @@ FetchRoom ArtService::fetch_room(bool area)
     return free < floor ? FetchRoom::Full : FetchRoom::Room;
 }
 
-bool ArtService::fetch_stopped()
+bool ArtService::fetch_stopped(bool area)
 {
+    if (area)
+        return fetch_st_[1].ro.load();
     std::lock_guard<std::mutex> l(mu_);
-    return !writable_ || fetch_ro_.load();
+    return !writable_ || fetch_st_[0].ro.load();
 }
 
 uint64_t ArtService::lrc_cap(bool area)
@@ -6865,13 +6923,13 @@ void ArtService::tag_one(size_t i, LrcDone& d)
                 }
                 gone = true;
             }
-            tabs_.marks.drop(lk, keys[k], 0);
+            tabs().marks.drop(lk, keys[k], 0);
         }
         if (gone)
             d.gone.push_back({m.id, shown});
     }
     for (TagArtist& a : m.artists) {
-        tabs_.marks.drop((uint8_t)FetchKind::Artist, a.key, 0);
+        tabs().marks.drop((uint8_t)FetchKind::Artist, a.key, 0);
         tag_arts_.push_back(std::move(a));
     }
     m.kind = 0;
@@ -6881,8 +6939,8 @@ bool ArtService::tag_live()
 {
     if (tag_card_ == kTagsArea)
         return *board::kUserArea && !fetch_stopped();
-    return tag_card_ && log_ && log_->card() == tag_card_ && !card_dir_.empty() && tabs_.on && !fetch_stopped() &&
-           !tabs_.read_only();
+    return tag_card_ && log_ && log_->card() == tag_card_ && !card_dir_.empty() && tabs().on && !fetch_stopped() &&
+           !tabs().read_only();
 }
 
 void ArtService::tag_drop()
@@ -6973,7 +7031,7 @@ bool ArtService::tag_late(const LrcJob& j, uint64_t key)
 {
     return tag_gen_ && j.snap && j.snap->gen() < tag_gen_ &&
            std::binary_search(tag_keys_.begin(), tag_keys_.end(), key) &&
-           (tag_card_ == kTagsArea || (log_ && log_->card() == tag_card_));
+           (tag_card_ == kTagsArea || (!apart_ && log_ && log_->card() == tag_card_));
 }
 
 void ArtService::tag_art()
@@ -9080,22 +9138,29 @@ void ArtService::stat_card()
     }
     if (opts_.on_stat)
         opts_.on_stat();
-    struct statvfs v {}, a {};
+    struct statvfs v {};
     bool ok = !card_root_.empty() &&
               (opts_.card_fs_stat ? opts_.card_fs_stat(card_root_, v) : statvfs(card_root_.c_str(), &v)) == 0;
-    bool area = *board::kUserArea && statvfs(board::kUserArea, &a) == 0;
+    stat_area();
     std::lock_guard<std::mutex> l(mu_);
-    area_known_ = area;
-    if (area) {
-        area_free_ = (uint32_t)((uint64_t)a.f_bavail * a.f_frsize >> 20);
-        area_total_ = (uint32_t)((uint64_t)a.f_blocks * a.f_frsize >> 20);
-    }
     if (gen != card_id_gen_)
         return;
     card_known_ = ok;
     if (ok) {
         card_free_ = (uint32_t)((uint64_t)v.f_bavail * v.f_frsize >> 20);
         card_total_ = (uint32_t)((uint64_t)v.f_blocks * v.f_frsize >> 20);
+    }
+}
+
+void ArtService::stat_area()
+{
+    struct statvfs a {};
+    bool area = *board::kUserArea && statvfs(board::kUserArea, &a) == 0;
+    std::lock_guard<std::mutex> l(mu_);
+    area_known_ = area;
+    if (area) {
+        area_free_ = (uint32_t)((uint64_t)a.f_bavail * a.f_frsize >> 20);
+        area_total_ = (uint32_t)((uint64_t)a.f_blocks * a.f_frsize >> 20);
     }
 }
 
@@ -9938,6 +10003,7 @@ void ArtService::area_lib(std::shared_ptr<const Snapshot> s)
     {
         std::lock_guard<std::mutex> l(mu_);
         area_lib_in_ = std::move(s);
+        stat_due_ = stat_due_ || held_;
     }
     cv_.notify_one();
 }
@@ -10248,12 +10314,16 @@ ArtService::AreaTask ArtService::area_pick() const
     if (dec && (std::any_of(gets_.begin(), gets_.end(), area_get) ||
                 std::any_of(bt_gets_.begin(), bt_gets_.end(), area_get)))
         return AreaTask::Get;
+    if (stat_due_)
+        return AreaTask::Stat;
     if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking())
         return AreaTask::Index;
     if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), area_job<Job>))
         return AreaTask::Ahead;
     if (area_sweep_due())
         return AreaTask::Sweep;
+    if (area_tabs_at_ >= 0 && mono_ns() - area_tabs_at_ >= kFetchFlushNs)
+        return AreaTask::Flush;
     return AreaTask::None;
 }
 
@@ -10326,6 +10396,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         auto it = std::find_if(lrcs_.begin(), lrcs_.end(), area_lyrics);
         lj = std::move(*it);
         lrcs_.erase(it);
+    } else if (t == AreaTask::Stat) {
+        stat_due_ = false;
     } else if (t == AreaTask::Ahead) {
         auto it = std::find_if(ahead_.begin(), ahead_.end(), area_job<Job>);
         j = std::move(*it);
@@ -10353,17 +10425,23 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         get_job(gj);
     else if (t == AreaTask::Lyrics)
         lrc_job(lj);
+    else if (t == AreaTask::Stat)
+        stat_area();
     else if (t == AreaTask::Index)
         area_index();
     else if (t == AreaTask::Sweep)
         area_sweep_step();
+    else if (t == AreaTask::Flush)
+        area_flush();
     else if (waited && waited > gate_left())
         park(std::move(j), fill, first, waited);
     else
         work(j, fill, first, t == AreaTask::Ahead);
+    if (t == AreaTask::Lyrics)
+        area_tabs_at_ = !tabs_[1].dirty() ? -1 : area_tabs_at_ < 0 ? mono_ns() : area_tabs_at_;
     apart_ = false;
     settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Parked || t == AreaTask::Ahead ||
-                 t == AreaTask::Index || t == AreaTask::Sweep);
+                 t == AreaTask::Index || t == AreaTask::Sweep || t == AreaTask::Flush);
     l.lock();
     if (t == AreaTask::Ahead) {
         ahead_run_ = false;
@@ -10386,8 +10464,11 @@ void ArtService::run()
         for (;;) {
             if (held_)
                 ack_ = gen_.load();
-            if (quit_)
+            if (quit_) {
+                l.unlock();
+                area_close();
                 return;
+            }
             if (!held_) {
                 if (enter_hold_) {
                     enter_wait(l);
@@ -10424,8 +10505,11 @@ void ArtService::run()
                 return quit_ || !held_ || ack_.load() != gen_.load() || boot_file() || stage_due() ||
                        area_pick() != AreaTask::None;
             };
-            if (parked_any() && !decode_hold_.load())
-                cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(parked_at_ - mono_ns(), 0)), up);
+            int64_t end = parked_any() && !decode_hold_.load() ? parked_at_ : INT64_MAX;
+            if (area_tabs_at_ >= 0)
+                end = std::min(end, area_tabs_at_ + kFetchFlushNs);
+            if (end != INT64_MAX)
+                cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(end - mono_ns(), 0)), up);
             else
                 cv_.wait(l, up);
             waiting_ = false;
@@ -10473,9 +10557,9 @@ void ArtService::run()
             log_timing(mono_ns(), false);
         batch_turn();
         int64_t tabs_now = mono_ns();
-        tabs_at_ = !tabs_.dirty() ? -1 : tabs_at_ < 0 ? tabs_now : tabs_at_;
+        tabs_at_ = !tabs().dirty() ? -1 : tabs_at_ < 0 ? tabs_now : tabs_at_;
         bool stale = tabs_at_ >= 0 && tabs_now - tabs_at_ >= kFetchFlushNs;
-        bool due = (artists_ && (store_.origins_due() || store_.index_due())) || stale || tabs_.squeeze_due(today_);
+        bool due = (artists_ && (store_.origins_due() || store_.index_due())) || stale || tabs().squeeze_due(today_);
         bool walking = artists_ && store_.walking();
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -10537,8 +10621,9 @@ void ArtService::run()
             } else if (parked_any() && !decode_hold_.load()) {
                 if (!cv_.wait_for(l, std::chrono::nanoseconds(std::max<int64_t>(parked_at_ - mono_ns(), 0)), up))
                     continue;
-            } else if (tabs_at_ >= 0 && !held_) {
-                if (!cv_.wait_for(l, std::chrono::nanoseconds(tabs_at_ + kFetchFlushNs - tabs_now), up))
+            } else if ((held_ ? area_tabs_at_ : tabs_at_) >= 0) {
+                int64_t end = (held_ ? area_tabs_at_ : tabs_at_) + kFetchFlushNs;
+                if (!cv_.wait_for(l, std::chrono::nanoseconds(end - tabs_now), up))
                     continue;
             } else {
                 cv_.wait(l, up);
@@ -10607,8 +10692,8 @@ void ArtService::run()
                         store_.flush_index();
                 }
                 if (stale)
-                    tabs_.flush(today_);
-                tabs_.squeeze(today_);
+                    tabs().flush(today_);
+                tabs().squeeze(today_);
                 note_fill();
                 batch_turn(true);
                 continue;
@@ -11104,6 +11189,7 @@ void ArtService::run()
         store_.flush_index();
     }
     fetch_close(!held);
+    area_close();
 }
 
 }

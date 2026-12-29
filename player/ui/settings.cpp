@@ -652,7 +652,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         out.push_back({pv, Key::Service, info_.services[i].name, info_.services[i].value, true});
         out.back().svc = info_.services[i].id;
     }
-    auto online = [this](bool on) { return !on ? "off" : info_.fetch_full ? "card full" : "on"; };
+    const char* full = info_.fetch_area ? "internal storage full" : "card full";
+    auto online = [this, full](bool on) { return !on ? "off" : info_.fetch_full ? full : "on"; };
     if (board::kHasWifi && prefs_.wifi_radio) {
         row(Key::OnlineLyrics, "online lyrics", online(prefs_.fetch_lyrics), held(Key::OnlineLyrics));
         row(Key::OnlinePhotos, "online photos", online(prefs_.fetch_art), held(Key::OnlinePhotos));

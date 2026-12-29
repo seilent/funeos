@@ -7,7 +7,7 @@
 
 namespace fd {
 
-enum class FindState : uint8_t { Off, Loading, Found, Nothing, NoNetwork, CardFull, Failed, Saving, Saved };
+enum class FindState : uint8_t { Off, Loading, Found, Nothing, NoNetwork, CardFull, AreaFull, Failed, Saving, Saved };
 
 struct FindRow {
     std::string title, artist;

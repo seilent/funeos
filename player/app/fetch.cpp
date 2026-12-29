@@ -178,7 +178,7 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
 {
     FetchFacts f;
     f.s = scrob_facts(app, link, net, sys, now, ring);
-    f.s.card = app.link_card_key(f.s.key) && !f.s.key.empty();
+    f.s.card = app.link_fetch_key(f.s.key);
     int64_t wall = net ? net->clock().local_s(f.s.timed, f.guess) : -1;
     if (wall >= 0) {
         f.s.wall = wall;
@@ -442,7 +442,8 @@ int64_t Fetch::pause_end(int64_t now) const
 
 bool Fetch::kind_set(FetchKind k, const FetchFacts& f) const
 {
-    return k == FetchKind::Lyrics ? f.lyrics : f.photos && (k == FetchKind::Cover || f.artist_photo);
+    return k == FetchKind::Lyrics ? f.lyrics
+                                  : f.photos && (k == FetchKind::Cover || (f.artist_photo && card_ != kFetchArea));
 }
 
 bool Fetch::kind_on(FetchKind k, const FetchFacts& f) const
@@ -1292,11 +1293,13 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
         unhold();
     }
     bool was_ok = card_ok_, was_filled = filled_, was_cover = cover_filled_;
-    card_ok_ = f.s.card && o_.art && !o_.art->fetch_stopped() && o_.art->fetch_room() == FetchRoom::Room;
-    filled_ = !o_.art || o_.art->lrc_filled();
-    cover_filled_ = !o_.art || o_.art->cover_filled();
-    marks_full_ = !o_.art || o_.art->marks_full();
-    lrc_ok_ = o_.art && o_.art->lrc_ready();
+    bool area = card_ == kFetchArea;
+    card_ok_ = f.s.card && o_.art && (!area || o_.art->holding()) && !o_.art->fetch_stopped(area) &&
+               o_.art->fetch_room(area) == FetchRoom::Room;
+    filled_ = !o_.art || o_.art->lrc_filled(area);
+    cover_filled_ = !o_.art || o_.art->cover_filled(area);
+    marks_full_ = !o_.art || o_.art->marks_full(area);
+    lrc_ok_ = o_.art && o_.art->lrc_ready(area);
     if (card_ok_ != was_ok || filled_ != was_filled || cover_filled_ != was_cover)
         room_gen_++;
     if (f.s.up && !up_) {
@@ -1477,7 +1480,7 @@ void Fetch::step(int64_t now, const FetchFacts& f)
     wait_at_ = -1;
     mem_short_ = false;
     if (!mask_ || req_.id || req_.reading || quiet_ || !f.s.up || !o_.net || !o_.net->up() || o_.net->down() ||
-        !o_.art || !o_.art->lrc_ready() || !f.s.idle)
+        !o_.art || !o_.art->lrc_ready(card_ == kFetchArea) || !f.s.idle)
         return;
     if (!f.s.ring && (ring_from_ < 0 || now - ring_from_ < kScrobRingWaitMs))
         return;

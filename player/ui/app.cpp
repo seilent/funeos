@@ -41661,7 +41661,7 @@ bool App::tick_light(int64_t now, bool sv) const
 bool App::saver_lean(int64_t now) const
 {
     return saver_light(now) && tick_light(now, true) && !ramp_.on() && hold_at_ < 0 && !sv_owed_ && !sv_copy_ &&
-           !np_.kept() && keep_view_at_ < 0 && np_page_from_ < 0 && !saver_.strips_owed() &&
+           !np_.kept() && keep_view_at_ < 0 && np_page_from_ < 0 && !saver_.strips_owed() && warm_now_.empty() &&
            !(backend_.gpu_on() && backend_.warm_owed());
 }
 

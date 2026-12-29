@@ -1,5 +1,5 @@
 app/devctl.cpp 2 warn
-app/main.cpp 96 warn
+app/main.cpp 99 warn
 app/stats.h 1 warn
 audio/src/alsamixer.cpp 1 warn
 audio/src/prefetch.h 2 warn

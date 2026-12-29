@@ -219,6 +219,7 @@ public:
     LogSeam log_seam;
     std::function<void()> on_scanned;
     std::function<bool(const std::function<bool()>& stop)> before_area;
+    std::function<void(bool area, const std::function<bool()>& stop)> before_scan;
     ShelfParser* shelf_parser = nullptr;
     std::function<bool(bool area)> shelf_keeps;
     std::function<void(std::string_view)> on_names;

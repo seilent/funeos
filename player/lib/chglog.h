@@ -53,8 +53,21 @@ struct LogInfo {
 };
 
 struct LogRest {
-    bool settled = false, full = false;
+    bool settled = false, full = false, swap = false;
     const char* why = "";
+};
+
+struct LogPair {
+    std::string from, to;
+    bool dir = false, theirs = false;
+    LogEntry entry;
+    uint64_t gone_hlc = 0, gone_origin = 0;
+};
+
+struct LogWalk {
+    size_t kind = 0;
+    uint64_t after = 0;
+    bool first = true;
 };
 
 enum class LogRowAs : uint8_t { Mine, Changed, Theirs };
@@ -126,7 +139,9 @@ public:
               const std::vector<std::string>& now, const LogProv& prov, const LogRowsAs& as = {});
     void reconcile(const LogDiff& d);
     LogRest rest(uint64_t card);
-    void swapped();
+    bool swapped(uint64_t card, bool relist);
+    int moved_here(uint64_t card, const std::vector<LogPair>& pairs, LogWalk& at);
+    bool put_now(uint64_t card);
     bool start_over(uint64_t limit, const std::function<bool(uint64_t)>& lower);
 
     std::function<void(uint64_t, const std::vector<std::pair<std::string, std::string>>&)> lrc_moved;
@@ -183,6 +198,9 @@ private:
     bool mounted(const ChgScope& s) const;
     int gone(Recon& r, const std::string& rel, uint64_t to = 0);
     int rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
+    bool move_entry(uint64_t scope, const LogEntry& e, LogItem to, uint64_t key, const LogPair* theirs);
+    bool move_gone(uint64_t scope, const LogEntry& e, const LogPair* theirs);
+    int move_list(uint64_t card, const LogEntry& e, const std::string& to);
     bool recon_lists(Recon& r);
     void recon_end(Recon& r);
     bool inherits(uint64_t card, LogKind kind);

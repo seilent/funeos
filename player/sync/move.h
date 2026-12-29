@@ -25,6 +25,7 @@ constexpr int64_t kSyncHeldMs = 2000, kSyncInUseMs = 60000;
 constexpr uint64_t kSyncSlowBytesMs = 4096;
 constexpr uint64_t kSyncAhead = 131072, kSyncHashStep = 262144;
 constexpr int64_t kSyncFileIdleMs = 10000;
+constexpr size_t kSyncSumsMax = 1024, kSyncNamesBytes = kSwapBytes - 1024, kSyncNameMost = 10240;
 constexpr size_t kSyncOwnMax = 8192;
 constexpr size_t kSyncMarksAhead = 12, kSyncGroupsAhead = 3;
 
@@ -136,8 +137,58 @@ struct SyncGetOptions {
     std::function<bool(const SyncWork&, const LogEntry&, bool& here)> area;
     std::function<std::vector<RowHad>(const SyncWork&)> had;
     uint64_t under = 0, seen = 0;
-    uint32_t run = 0;
+    uint32_t run = 0, page = 0;
     std::function<bool(const SyncWork&, const LogEntry&)> newer;
+    std::function<bool(const SyncWork&, RowHad&)> mine;
+    std::function<bool(const SyncWork&, SwapItem&)> old;
+    std::function<bool(const SyncWork&)> counts;
+};
+
+struct SyncAsksOptions {
+    SyncDesk* desk = nullptr;
+    std::function<uint32_t()> id;
+    std::function<uint16_t()> seq;
+    std::function<bool()> page;
+    std::function<bool(const std::vector<uint8_t>&)> send;
+    std::function<bool(const SyncAsk&, SyncFound&)> find;
+};
+
+class SyncAsks {
+public:
+    SyncAsks(SyncAsksOptions o, std::vector<SyncAsk> asks) : o_(std::move(o)), asks_(std::move(asks)) {}
+    ~SyncAsks() { shut(); }
+    SyncAsks(const SyncAsks&) = delete;
+    SyncAsks& operator=(const SyncAsks&) = delete;
+
+    [[nodiscard]] bool gave(const LinkFrame& f);
+    void told(const SyncBack& b);
+    void step(bool go, bool read);
+    bool done() const { return done_; }
+    bool broken() const { return cut_; }
+    bool moved() { return std::exchange(moved_, false); }
+    bool reads() const { return id_ && fd_ >= 0 && mine_.empty(); }
+    int64_t slack() const { return id_ ? (int64_t)(size_ / kSyncSlowBytesMs) : 0; }
+    const std::map<SyncAsk, bool>& same() const { return same_; }
+    const std::vector<SyncAsk>& failed() const { return failed_; }
+
+private:
+    void start();
+    void next(bool answered);
+    void shut();
+    void read_some();
+
+    SyncAsksOptions o_;
+    std::vector<SyncAsk> asks_, failed_;
+    std::map<SyncAsk, bool> same_;
+    size_t at_ = 0;
+    uint32_t id_ = 0;
+    uint16_t seq_ = 0;
+    int fd_ = -1;
+    uint64_t size_ = 0, hashed_ = 0;
+    int64_t mtime_ = 0;
+    WebHash hash_;
+    std::string mine_, theirs_;
+    bool done_ = false, cut_ = false, moved_ = false;
 };
 
 class SyncGet {
@@ -180,8 +231,10 @@ private:
         int64_t at = 0;
         std::shared_ptr<ArtIn> art;
         std::shared_ptr<std::string> bytes;
+        std::vector<SwapItem> names;
+        size_t room = kSyncNamesBytes;
 
-        bool many() const { return list || marks; }
+        bool many() const { return list || marks || !names.empty(); }
     };
 
     bool ask(const SyncAskOf& a, uint16_t seq);
@@ -189,6 +242,7 @@ private:
     void take(const SyncWork& w, SyncGave g);
     Head& group(const SyncWork& w);
     void put(const SyncWork& w, LogEntry e);
+    void put_name(const SyncWork& w, LogEntry e);
     void left_out(const SyncWork& w, const std::string& name, const std::string& text);
     bool whole(const Head& h) const;
     bool ahead(const SyncWork& w) const;
@@ -204,6 +258,7 @@ private:
     void start(Head h, int64_t now);
     void hand();
     void hand_store(SyncPass& p);
+    bool hand_file(SyncPass& p);
     void store_chunk(SyncGave g);
     void chunk(SyncGave g);
     void pull();

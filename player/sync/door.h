@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <utility>
 
+#include "consent.h"
 #include "engine.h"
 #include "land.h"
 
@@ -22,6 +23,7 @@ struct SyncDoor : SyncSend {
     SyncServe sent;
     std::string waits;
     SyncDesk desk;
+    SyncConsent consent;
     std::unique_ptr<SyncLand> land;
     std::unique_ptr<SyncEngine> engine;
 
@@ -54,6 +56,7 @@ struct SyncDoor : SyncSend {
                 engine->nudge();
         };
         o.desk = &desk;
+        o.consent = l.consent = &consent;
         if (err.empty()) {
             land = std::make_unique<SyncLand>(desk, std::move(l));
             engine = std::make_unique<SyncEngine>(std::move(o));
@@ -92,6 +95,7 @@ struct SyncDoor : SyncSend {
     }
     void serve(const SyncServe& s)
     {
+        consent.page(s.front);
         if (s.on == sent.on && s.open == sent.open && s.visible == sent.visible && s.ip == sent.ip &&
             s.dev == sent.dev && s.to_area == sent.to_area && s.name == sent.name && s.board == sent.board && s.unit == sent.unit)
             return;

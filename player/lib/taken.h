@@ -26,6 +26,7 @@ struct RowWon {
     uint8_t clock = 0;
     LogBy by_kind = LogBy::Unknown;
     bool own = false;
+    uint64_t act = 0;
 };
 
 struct ListMoved {
@@ -36,6 +37,7 @@ struct TakeLook {
     std::atomic<bool> done{false}, stored{false};
     uint32_t rev = 0;
     std::unordered_set<uint64_t> later, even;
+    std::unordered_map<uint64_t, uint64_t> acts;
     std::unordered_map<uint64_t, RowWon> lost;
     std::unordered_map<std::string, RowWon> beaten;
 };

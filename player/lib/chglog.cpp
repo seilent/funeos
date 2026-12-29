@@ -27,6 +27,7 @@
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
+#include "taken.h"
 #include "tags.h"
 #include "util.h"
 
@@ -3217,12 +3218,18 @@ LogPut ChgLog::change(uint64_t card, LogKind kind, uint64_t key, const LogItem& 
             return LogPut::NotReady;
         }
         LogRec cur;
-        bool row = kind == LogKind::PlRow && !gone && !item.moved;
+        bool row = kind == LogKind::PlRow && !gone;
         int got = seed || gone || row ? fetch(l, s, k, key, cur) : 0;
         if (got < 0 || s->gone)
             return LogPut::NotReady;
-        if (LogEntry was; row && got && !cur.tomb && log_parse(cur.entry, was) && !(was.item.flags & kLogGone))
-            e.item.moved = row_act(was);
+        if (row && got && !seed) {
+            LogEntry was;
+            const bool live = !cur.tomb && log_parse(cur.entry, was) && !(was.item.flags & kLogGone);
+            if (live && !item.moved)
+                e.item.moved = row_act(was);
+            else if (!live && item.moved)
+                e.item.moved = std::max(item.moved, (cur.tomb ? cur.hlc : row_act(was)) + 1);
+        }
         if (seed) {
             if (s->ro)
                 return LogPut::NotReady;
@@ -3245,6 +3252,8 @@ LogPut ChgLog::change(uint64_t card, LogKind kind, uint64_t key, const LogItem& 
         }
         e.hlc = st.hlc;
         e.origin = st.origin;
+        if (kind == LogKind::PlRow && e.item.moved >= e.hlc)
+            e.item.moved = 0;
         std::vector<uint8_t> b = log_bytes(e);
         return store(s, b.data(), b.size(), 1, false, gone && got > 0 && !cur.tomb);
     }
@@ -4291,6 +4300,13 @@ bool ChgLog::recon_step(Recon& r)
             r.clean = false;
         return p;
     };
+    auto stale = [&r](const std::string& rel, int64_t size, int64_t mtime) {
+        struct stat st;
+        bool is = lstat((r.s->root + "/" + rel).c_str(), &st) == 0 && st.st_size == size &&
+                  (int64_t)st.st_mtime >> 1 == mtime >> 1 && r.named(r.s->root, rel);
+        r.clean = r.clean && is;
+        return !is;
+    };
     std::string owed_path = r.s->dir + "/" + kLogOwed;
     if (r.phase == kReStart) {
         r.me = ident_.unit();
@@ -4448,6 +4464,8 @@ bool ChgLog::recon_step(Recon& r)
                     here(card, LogKind::File, n.key, true);
                 continue;
             }
+            if (f && stale(n.path, n.size, n.mtime))
+                continue;
             LogItem it;
             it.size = (uint64_t)n.size;
             it.mtime = n.mtime;
@@ -4584,6 +4602,8 @@ bool ChgLog::recon_step(Recon& r)
                 return;
             }
         }
+        if (f && stale(path, size, mtime))
+            return;
         if (side && !read) {
             read = read_file(r.s->root + "/" + path, b, 1u << 20);
             got += b.size();
@@ -4715,18 +4735,230 @@ int ChgLog::rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, co
         return -1;
     if (!got || cur.tomb || !log_parse(cur.entry, e) || (e.item.flags & kLogGone))
         return 1;
-    LogItem gone;
-    gone.flags = kLogGone | kLogMoved;
-    gone.moved = from;
-    gone.name = e.item.name;
-    gone.value = e.item.value;
-    LogPut a = change(card, kind, from, gone, e.prov);
     LogItem add = e.item;
-    add.flags = kLogMoved;
+    add.flags |= kLogMoved;
     add.moved = from;
     add.name = name;
-    LogPut b = change(card, kind, to, add, e.prov);
-    return a != LogPut::Full && a != LogPut::NotReady && b != LogPut::Full && b != LogPut::NotReady;
+    if (move_entry(card, e, std::move(add), to, nullptr) && move_gone(card, e, nullptr))
+        return 1;
+    return lookup(card, kind, from, cur) < 0 ? -1 : 0;
+}
+
+namespace {
+
+constexpr LogKind kMoveKinds[] = {LogKind::File, LogKind::Offset, LogKind::Pin, LogKind::Playlist, LogKind::History};
+constexpr size_t kMoveScan = 4096, kMoveSlice = 1024;
+
+const LogPair* pair_of(const std::vector<LogPair>& pairs, LogKind kind, std::string& name)
+{
+    std::string sub;
+    if (kind != LogKind::File && kind != LogKind::Playlist)
+        if (size_t cut = name.rfind('#'); cut != std::string::npos && cut + 1 < name.size() &&
+                                          name.find_first_not_of("0123456789", cut + 1) == std::string::npos)
+            sub = name.substr(cut);
+    const LogPair* last = nullptr;
+    for (const LogPair& p : pairs) {
+        size_t n = p.from.size();
+        if (p.dir ? name.size() > n && name.compare(0, n, p.from) == 0 && name[n] == '/'
+                  : name == p.from || (!sub.empty() && name.size() == n + sub.size() && name.compare(0, n, p.from) == 0)) {
+            name = p.to + name.substr(n);
+            last = &p;
+        }
+    }
+    return last;
+}
+
+bool kept(LogPut r) { return r != LogPut::Full && r != LogPut::NotReady; }
+
+}
+
+bool ChgLog::move_entry(uint64_t scope, const LogEntry& e, LogItem to, uint64_t key, const LogPair* theirs)
+{
+    LogEntry n = e;
+    n.key = key;
+    n.item = std::move(to);
+    if (theirs) {
+        n.hlc = theirs->entry.hlc;
+        n.origin = theirs->entry.origin;
+        n.clock = theirs->entry.clock;
+        n.prov = theirs->entry.prov;
+        n.item.flags = (uint8_t)((theirs->entry.item.flags & kLogFound) | (n.item.flags & kLogMoved));
+    }
+    LogRec have;
+    LogEntry was;
+    int got = lookup(scope, e.kind, key, have);
+    if (got < 0)
+        return false;
+    bool live = got > 0 && !have.tomb && log_parse(have.entry, was) && !(was.item.flags & kLogGone);
+    const bool row = e.kind == LogKind::PlRow;
+    if (row && live)
+        n.item.moved = std::max(n.item.moved, row_act(was));
+    if (live && !theirs && (row ? row_act(was) : was.item.moved) == n.item.moved && was.item.value == n.item.value &&
+        was.item.size == n.item.size && was.item.mtime == n.item.mtime)
+        return true;
+    if (row && got > 0 && !live)
+        n.item.moved = std::max(n.item.moved, (have.tomb ? have.hlc : row_act(was)) + 1);
+    if (got > 0 && !theirs && have.hlc >= n.hlc) {
+        n.hlc = have.hlc + 1;
+        n.origin = n.origin ? n.origin : ident_.unit();
+        n.item.flags = (uint8_t)(n.item.flags & ~kLogSeed);
+    }
+    LogPut r = apply(scope, log_bytes(n));
+    if (r == LogPut::Bad)
+        r = change(scope, n.kind, key, n.item, n.prov);
+    return kept(r);
+}
+
+bool ChgLog::move_gone(uint64_t scope, const LogEntry& e, const LogPair* theirs)
+{
+    LogEntry g = e;
+    g.item = LogItem();
+    g.item.flags = kLogGone | kLogMoved;
+    g.item.moved = e.key;
+    g.item.name = e.item.name;
+    g.item.value = e.item.value;
+    if (e.kind == LogKind::PlRow || e.kind == LogKind::Playlist) {
+        g.item.flags = kLogGone;
+        g.item.moved = e.kind == LogKind::PlRow ? row_act(e) + 1 : 0;
+    }
+    bool now = !theirs && (e.kind == LogKind::File || !e.hlc);
+    if (!now) {
+        g.hlc = theirs ? theirs->gone_hlc : e.hlc + 1;
+        g.origin = theirs ? theirs->gone_origin : e.origin;
+        LogPut r = apply(scope, log_bytes(g));
+        if (r != LogPut::Bad)
+            return kept(r);
+    }
+    return kept(change(scope, e.kind, e.key, g.item, e.prov));
+}
+
+int ChgLog::move_list(uint64_t card, const LogEntry& e, const std::string& to)
+{
+    std::vector<LogEntry> rows;
+    std::unordered_map<uint64_t, uint64_t> keys;
+    uint64_t after = 0;
+    for (bool first = true;; first = false) {
+        size_t n = 0;
+        int rc = scan_from(card, LogKind::PlRow, after, first, [&](const LogRec& x) {
+            LogEntry r;
+            after = x.key;
+            if (!x.tomb && log_parse(x.entry, r) && !(r.item.flags & kLogGone) && r.item.name == e.item.name) {
+                std::string row;
+                uint32_t c = 0;
+                uint64_t before = 0;
+                if (row_split(r.item.value, row, c, before))
+                    rows.push_back(std::move(r));
+            }
+            return ++n < kMoveScan;
+        });
+        if (rc < 0)
+            return -1;
+        if (!rc)
+            break;
+    }
+    struct Value {
+        std::string row;
+        uint32_t n = 0;
+        uint64_t before = 0;
+    };
+    std::vector<Value> values(rows.size());
+    for (size_t k = 0; k < rows.size(); k++) {
+        Value& v = values[k];
+        (void)row_split(rows[k].item.value, v.row, v.n, v.before);
+        keys[rows[k].key] = row_key(to, v.row, v.n);
+    }
+    size_t put = 0;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const LogEntry& r = rows[k];
+        const Value& v = values[k];
+        LogItem i = r.item;
+        auto b = keys.find(v.before);
+        i.name = to;
+        i.value = row_value(v.row, v.n, b == keys.end() ? v.before : b->second);
+        i.moved = row_act(r);
+        if (!move_entry(card, r, std::move(i), keys[r.key], nullptr) || (++put % kMoveSlice == 0 && !put_now(card)))
+            return -1;
+    }
+    LogItem list = e.item;
+    list.name = to;
+    if (!move_entry(card, e, std::move(list), hash64(to), nullptr) || !put_now(card))
+        return -1;
+    for (const LogEntry& r : rows)
+        if (!move_gone(card, r, nullptr) || (++put % kMoveSlice == 0 && !put_now(card)))
+            return -1;
+    return move_gone(card, e, nullptr) ? 1 : -1;
+}
+
+int ChgLog::moved_here(uint64_t card, const std::vector<LogPair>& pairs, LogWalk& at)
+{
+    if (at.kind >= std::size(kMoveKinds) || pairs.empty())
+        return 0;
+    LogKind kind = kMoveKinds[at.kind];
+    uint64_t scope = kind == LogKind::History ? 0 : card, after = at.after;
+    struct Hit {
+        LogEntry e;
+        std::string to;
+        const LogPair* pair;
+    };
+    std::vector<Hit> hits;
+    size_t n = 0;
+    int rc = audible_ ? -1 : scan_from(scope, kind, at.after, at.first, [&](const LogRec& x) {
+        Hit h;
+        after = x.key;
+        if (!x.tomb && log_parse(x.entry, h.e) && !(h.e.item.flags & kLogGone) &&
+            (kind != LogKind::Pin || h.e.item.value == std::string(1, '\0')) &&
+            (kind != LogKind::History ||
+             (h.e.item.value.size() >= 8 && take<uint64_t>((const uint8_t*)h.e.item.value.data()) == card))) {
+            h.to = h.e.item.name;
+            h.pair = pair_of(pairs, kind, h.to);
+            if (h.pair && h.to != h.e.item.name)
+                hits.push_back(std::move(h));
+        }
+        return ++n < kMoveScan && hits.size() < kMoveSlice;
+    });
+    if (rc < 0)
+        return -1;
+    for (const Hit& h : hits) {
+        if (kind == LogKind::Playlist) {
+            if (move_list(card, h.e, h.to) < 0)
+                return -1;
+            continue;
+        }
+        const LogPair* theirs = kind == LogKind::File && h.pair->theirs ? h.pair : nullptr;
+        LogItem i = h.e.item;
+        uint64_t key = 0;
+        i.name = h.to;
+        i.moved = h.e.key;
+        i.flags |= kLogMoved;
+        if (!log_key(kind, i.name, i.value, key) || (kind == LogKind::File && !card_rel_ok(i.name)))
+            continue;
+        if (!move_entry(scope, h.e, std::move(i), key, theirs) || !move_gone(scope, h.e, theirs))
+            return -1;
+    }
+    if (!hits.empty() && !put_now(scope))
+        return -1;
+    at.after = after;
+    at.first = false;
+    if (!rc) {
+        at.kind++;
+        at.after = 0;
+        at.first = true;
+    }
+    return at.kind < std::size(kMoveKinds);
+}
+
+bool ChgLog::put_now(uint64_t card)
+{
+    ScopeRef s;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        s = scope(card, card ? (uint8_t)LogKind::File : (uint8_t)LogKind::History);
+        if (!s || s->gone || s->ro || !s->log)
+            return false;
+        if (s->log->written == s->log->tail.size())
+            return true;
+    }
+    return flush(s);
 }
 
 bool ChgLog::recon_ran(Recon& r)
@@ -5121,24 +5353,55 @@ LogRest ChgLog::rest(uint64_t card)
             : s->ro                                               ? "read only"
             : s->state == LogState::NotReady || !s->log           ? "not ready"
             : s->state != LogState::Ok                            ? "no room"
-            : swap                                                ? "a song is being replaced"
             : s->adding                                           ? "a list is being added"
             : !s->unit && (recon_[s->area] || recon_next_[s->area]) ? "being compared"
             : s->dropped || s->owes || !s->unfit.recs.empty()     ? "entries were lost"
             : !s->unit && !s->compared                            ? "not compared"
+            : swap                                                ? "a song is being replaced"
                                                                   : "";
     r.settled = !*r.why;
+    r.swap = swap && s->compared && strcmp(r.why, "a song is being replaced") == 0;
     return r;
 }
 
-void ChgLog::swapped()
+bool ChgLog::swapped(uint64_t card, bool relist)
 {
+    ScopeRef s;
+    if (relist) {
+        std::lock_guard<std::mutex> l(mu_);
+        s = scope(card, (uint8_t)LogKind::File);
+    }
+    if (s)
+        moves_read(s);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bool held = false;
+        for (std::shared_ptr<Recon>* r : {s ? &recon_[s->area] : nullptr, s ? &recon_next_[s->area] : nullptr})
+            if (r && *r && (*r)->d.card == card) {
+                join_moves(s->moves, std::move((*r)->moves));
+                r->reset();
+                held = true;
+            }
+        s = held && !s->gone && !s->ro ? s : nullptr;
+        if (s) {
+            s->own_doubt = false;
+            s->compared = false;
+        }
+    }
+    if (s) {
+        moves_put(s);
+        const std::string path = s->dir + "/" + kLogOwed;
+        Owed o = Owed::get(path, s->id);
+        o.pending = true;
+        o.put(path, s->id);
+    }
     std::lock_guard<std::mutex> l(mu_);
     swaps_++;
     for (const std::shared_ptr<Recon>& r : recon_)
         if (r)
             r->waits = false;
     kick();
+    return s != nullptr;
 }
 
 bool ChgLog::start_over(uint64_t limit, const std::function<bool(uint64_t)>& lower)

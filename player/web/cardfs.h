@@ -17,6 +17,7 @@
 #include "../lib/m3u.h"
 #include "../link/frame.h"
 #include "../svc/builtin.h"
+#include "swap.h"
 
 namespace fd {
 
@@ -180,8 +181,8 @@ struct WebTrashPut {
 
 struct WebKeep {
     int64_t mtime = -1;
-    std::function<std::string()> before;
-    std::function<void(int64_t mtime)> after;
+    std::function<std::string(uint32_t seq)> before;
+    std::function<bool(int64_t mtime)> after;
 };
 
 struct WebCancel {
@@ -284,6 +285,8 @@ public:
     void set_outer(std::function<uint32_t()> f);
     void set_moving(std::function<bool()> f);
     void set_owed(bool owed);
+    void set_swap(CardSwap* s);
+    CardSwap* swap() const;
     bool cardfw_held() const;
     bool held() const;
     void page_open();
@@ -296,6 +299,10 @@ public:
     std::shared_ptr<WebCardJob> follow(std::vector<WebMove> moved, std::vector<std::string> cached);
     std::shared_ptr<WebCardJob> plan(WebPlanReq q);
     std::shared_ptr<WebCardJob> prep();
+    std::shared_ptr<WebCardJob> settle(std::vector<std::string> cached);
+    std::shared_ptr<WebCardJob> shift(SwapRecord r, WebOpReq q, std::function<std::string(const SwapItem&)> before);
+    std::shared_ptr<WebCardJob> close_swap();
+    std::shared_ptr<WebCardJob> retime(const std::string& rel, WebKeep keep);
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
     std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key);
     std::shared_ptr<WebCardJob> put_trash(WebTrashPut q);

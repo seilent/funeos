@@ -20,7 +20,7 @@ struct SyncCounts {
 enum class SyncPairEnd : uint8_t { None, Cancelled, Lost, Late, Failed, OtherGroup, Full, Clocks, Refused, Busy, Newer };
 
 struct SyncServe {
-    bool on = false, open = false, visible = false, grouped = false, to_area = false;
+    bool on = false, open = false, visible = false, front = false, grouped = false, to_area = false;
     std::string ip, dev, name, board;
     uint64_t unit = 0;
     SyncGroupId group{};
@@ -83,7 +83,7 @@ struct SyncView {
     uint64_t card_in = 0;
     SyncTime time;
     SyncNo no = SyncNo::None;
-    std::string joined_name;
+    std::string joined_name, stuck;
 };
 
 enum class SyncAct : uint8_t {

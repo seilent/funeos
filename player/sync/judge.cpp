@@ -11,11 +11,17 @@ uint64_t since_at(const SyncSet& s, SyncAt at)
     return at == SyncAt::Own ? s.since_of(0) : s.since_of(at == SyncAt::Card ? s.card : s.area);
 }
 
+uint64_t made(const SyncItem& i)
+{
+    return i.kind == LogKind::PlRow && i.time > 0 && (uint64_t)i.time < i.stamp ? (uint64_t)i.time : i.stamp;
+}
+
 SyncVerdict one_side(const SyncRule& r, const SyncItem& mine, const SyncItem& theirs)
 {
     bool sync = r.take == SyncTake::Sync, primary = r.take == SyncTake::Primary;
-    bool later = sync_later(theirs, mine);
-    bool own = !later;
+    const uint64_t t = made(theirs), m = made(mine);
+    bool later = t != m ? t > m : theirs.origin > mine.origin;
+    bool own = !sync_later(theirs, mine);
     if (theirs.live()) {
         if (mine.state == SyncState::None)
             return {SyncDo::Add, false};
@@ -24,8 +30,8 @@ SyncVerdict one_side(const SyncRule& r, const SyncItem& mine, const SyncItem& th
                 return {SyncDo::Add, own};
             bool kept_off = sync_fetched_kind(theirs.kind) && theirs.fetched() && !mine.fetched();
             bool chosen = sync_fetched_kind(theirs.kind) && !theirs.fetched() && mine.fetched();
-            return {sync && theirs.acts() && !kept_off && (later || chosen) ? SyncDo::Add : SyncDo::Nothing,
-                    sync && theirs.acts() && !kept_off && !later && chosen};
+            bool add = sync && theirs.acts() && !kept_off && (later || chosen);
+            return {add ? SyncDo::Add : SyncDo::Nothing, add && own};
         }
         return {sync && later ? SyncDo::Add : SyncDo::Nothing, false};
     }
@@ -40,7 +46,7 @@ SyncVerdict one_side(const SyncRule& r, const SyncItem& mine, const SyncItem& th
             if (later)
                 return {sync_fetched_kind(mine.kind) && theirs.fetched() && !mine.fetched() ? SyncDo::Nothing
                                                                                             : SyncDo::Remove,
-                        false};
+                        own};
             bool chosen = sync_fetched_kind(mine.kind) && mine.fetched() && !theirs.fetched();
             return {chosen ? SyncDo::Remove : SyncDo::Nothing, chosen};
         }
@@ -57,7 +63,7 @@ SyncVerdict one_side(const SyncRule& r, const SyncItem& mine, const SyncItem& th
 }
 
 bool sync_acts(const SyncGroup& g, const SyncMember& holder, const SyncMember& other, const SyncItem& i,
-               SyncAt other_at, bool other_has, uint64_t lifted)
+               SyncAt other_at, bool other_has, bool both, uint64_t lifted)
 {
     const SyncMember* maker = holder.set.unit == i.origin ? &holder : g.maker(i.origin);
     if (!maker)
@@ -71,7 +77,8 @@ bool sync_acts(const SyncGroup& g, const SyncMember& holder, const SyncMember& o
                                                                     since_at(other.set, SyncAt::Area)));
     if (maker != &holder)
         low = std::max(low, i.at == SyncAt::Own ? maker->set.since_of(0) : maker->set.newest_since());
-    return i.stamp >= low && i.stamp > lifted;
+    const uint64_t at = both ? i.stamp : made(i);
+    return at >= low && at > lifted;
 }
 
 bool sync_later(const SyncItem& a, const SyncItem& b)

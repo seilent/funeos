@@ -55,7 +55,7 @@ constexpr bool sync_fetched_kind(LogKind k)
 constexpr bool sync_valued_kind(LogKind k) { return k == LogKind::Setting || k == LogKind::EqFile; }
 
 bool sync_acts(const SyncGroup& g, const SyncMember& holder, const SyncMember& other, const SyncItem& i,
-               SyncAt other_at, bool other_has, uint64_t lifted);
+               SyncAt other_at, bool other_has, bool both, uint64_t lifted);
 bool sync_later(const SyncItem& a, const SyncItem& b);
 bool sync_same(const SyncItem& a, const SyncItem& b, bool& sure);
 SyncVerdict sync_judge(const SyncRule& r, const SyncItem& mine, const SyncItem& theirs,

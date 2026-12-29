@@ -293,6 +293,7 @@ lib link/weblink.cpp web
 lib link/webtags.cpp web
 lib web/host.cpp web
 lib web/cardfs.cpp web
+lib web/swap.cpp web
 lib web/upload.cpp web
 lib svc/spawn.cpp net|gl|reader|fsck
 lib sync/bytes.cpp net

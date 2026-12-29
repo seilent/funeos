@@ -59,6 +59,7 @@ public:
     bool editable() const { return ready() && !parked_; }
     bool failed() const { return failed_ && waiting_ == 0; }
     bool unreadable() const { return failed_; }
+    bool links_owed() const { return !owed_.empty() && !failed_; }
     bool has(uint32_t track) const;
     long set(uint32_t track, bool on, LogBy by);
     bool drop(const std::vector<uint32_t>& tracks, LogBy by);

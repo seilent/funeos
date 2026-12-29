@@ -1826,6 +1826,12 @@ void Library::run()
                 ack_ = gen_.load();
             continue;
         }
+        if (before_scan && (job == Job::Area || job == Job::Scan))
+            before_scan(job == Job::Area, [this, area = job == Job::Area] {
+                std::lock_guard<std::mutex> l(mu_);
+                return quit_ || held_ || card_want_ || mount_want_ || tags_want_ || tags_area_ ||
+                       (area ? area_cancel_.load() : cancel_.load());
+            });
         if (job == Job::Area) {
             if (before_area && !before_area([this] {
                     std::lock_guard<std::mutex> l(mu_);

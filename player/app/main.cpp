@@ -92,6 +92,7 @@
 #include "../sync/door.h"
 #endif
 #if FD_WEB
+#include "../web/swapcare.h"
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
@@ -23388,6 +23389,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         art.tag_moved(card, std::move(snap), std::move(m));
     };
     ident.log().log_ready = [&art] { art.wake_finds(); };
+#if FD_NET
+    std::mutex song_mu;
+    uint64_t song_now = 0;
+#endif
+#if FD_WEB
+    CardSwap swaps[] = {CardSwap(ident.log()), CardSwap(ident.log())};
+    swaps[0].set_storage([&log = ident.log()] { return log.card(); });
+    swaps[1].set_storage([&log = ident.log()] { return log.area(); });
+    ident.log().swap_open = [&swaps, &log = ident.log()](uint64_t id) { return swaps[id == log.area()].open(); };
+    library.before_scan = [&swaps, &persist, root = dirs.root](bool area, const std::function<bool()>& stop) {
+        const std::string top = (area ? std::string(board::kUserArea) : root) + "/" + kCardDir;
+        swaps[area].rest(top, [&] { return stop() || persist.ending(); });
+    };
+#endif
     if constexpr (board::kRescue || board::kSleep)
         library.on_scanned = [&mk] { mk.scanned(); };
     library.on_names = [&fonts](std::string_view s) { fonts.text_ahead(s); };
@@ -24585,7 +24600,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     WebModel web_model;
     std::unique_ptr<WebCards> cards, area_cards;
     bool web_mark = false, web_mark_said = false;
-    if (sys_on && kWebUi) {
+    std::unique_ptr<SwapCare> cares[2];
+    uint32_t swap_scans = 0;
+    bool swap_scanned = false;
+    if (kWebUi) {
         cards = std::make_unique<WebCards>(&persist);
         cards->set_card([&sys, &library, root = dirs.root, data = dirs.data] {
             WebCard c;
@@ -24603,7 +24621,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
         cards->set_moving([&sys] { return sys && sys->mtp_moving(); });
         rd.set_web(cards.get());
-        companion.set_cards(cards.get());
+        if (sys_on)
+            companion.set_cards(cards.get());
         if (*board::kUserArea && sys && sys->user_area() && scan_now) {
             area_cards = std::make_unique<WebCards>(&persist);
             area_cards->set_card([data = dirs.data] {
@@ -24619,7 +24638,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             area_cards->card_key(hash64(board::kUserArea));
             area_cards->set_build(hash64(FUNEOS_VERSION));
             area_cards->share_map(*cards);
-            companion.set_area(area_cards.get());
+            if (sys_on)
+                companion.set_area(area_cards.get());
         }
         companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by) {
             rd.web_paths(paths, all, by);
@@ -24628,6 +24648,32 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });
 #endif
         cards->set_build(hash64(FUNEOS_VERSION));
+        for (int i = 0; i < 2; i++) {
+            SwapCareOptions c;
+            c.cards = i ? area_cards.get() : cards.get();
+            if (!c.cards)
+                continue;
+            c.swap = &swaps[i];
+            c.persist = &persist;
+            c.area = i;
+            c.quiet = [&player] { return !player.playing(); };
+            c.owed = [&app] { return app.links_owed(); };
+            c.held = [&app] { return app.web_lists_held(); };
+            c.link = [&app, &companion, i](const std::vector<WebMove>& moves) {
+                uint32_t refused = 0;
+                if (i)
+                    companion.area_moved(moves, LogBy::Unit, false);
+                else
+                    app.web_relink(moves, true, LogBy::Unit, refused, {});
+            };
+            c.landed = [&rd](const std::vector<std::string>& paths) {
+                rd.web_paths(paths, false, std::vector<LogBy>(paths.size(), LogBy::Unit));
+            };
+            c.cards->set_swap(&swaps[i]);
+            cares[i] = std::make_unique<SwapCare>(std::move(c));
+        }
+    }
+    if (sys_on && kWebUi) {
         WebHostOptions wo;
         wo.dir = dirs.data + "/web";
         wo.fail = dirs.run + "/funeos.fail";
@@ -24657,6 +24703,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
 #if FD_NET
     std::atomic<uint32_t> sync_songs{0};
+    std::string song_path;
     SyncDoor sync_door;
     if (net && kSyncUi && (kSyncShown || FD_DEV_FLAG(dev_dir, "sync")))
         app.set_sync(&sync_door);
@@ -25534,6 +25581,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_WEB
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
+        if (std::any_of(std::begin(cares), std::end(cares), [](const auto& c) { return c && c->waits(); }))
+            limit(nms + kSwapJobMs);
 #endif
 #if FD_NET
         if (sync_door.land && sync_door.land->waits())
@@ -26532,8 +26581,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
 #endif
+        [[maybe_unused]] bool sync_front = false;
 #if FD_NET
         SyncServe sync_want = app.sync_want();
+        sync_front = sync_want.front;
         sync_door.failed = sync_door.failed && sync_want.open;
         if (sync_want.open && !sync_door.engine && !sync_door.failed) {
             SyncEngineOptions so;
@@ -26542,7 +26593,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             so.ident = &ident;
             so.log = &ident.log();
             so.songs = [&sync_songs] { return sync_songs.load(); };
+            so.swapping = [&swaps, &log = ident.log()](uint64_t id) {
+                return id && swaps[id == log.area()].state() == SwapState::Running;
+            };
             SyncLandOptions sl;
+            sl.log = &ident.log();
+            sl.song = [&song_mu, &song_now] {
+                std::lock_guard<std::mutex> lk(song_mu);
+                return song_now;
+            };
+            sl.root = [root = dirs.root](bool area) { return area ? std::string(board::kUserArea) : root; };
+            sl.lists = [&app] { return app.web_lists_held(); };
             sl.store = [&cards, &area_cards](bool area) { return area ? area_cards.get() : cards.get(); };
             sl.busy = [&app] { return app.web_busy(); };
             sl.booked = [m = svc.get()] { return m ? m->booked() : 0; };
@@ -26591,9 +26652,26 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             if (sync_door.take(v)) {
                 if (v.scans != std::exchange(sync_door.scans, v.scans))
                     library.rescan(false, true);
+                for (const CardSwap& w : swaps)
+                    v.stuck = v.stuck.empty() ? w.stuck().first : v.stuck;
                 app.set_sync_view(std::move(v), nms);
             }
         }
+        if (std::string path = player.path(); path != song_path) {
+            std::string rel;
+            const uint64_t now_id = media_rel(dirs.root, board::kUserArea, path, rel) ? hash64(rel) : 0;
+            {
+                std::lock_guard<std::mutex> lk(song_mu);
+                song_now = now_id;
+            }
+            song_path = std::move(path);
+        }
+#endif
+#if FD_WEB
+        swap_scans += std::exchange(swap_scanned, library.scanning()) && !swap_scanned;
+        for (const auto& c : cares)
+            if (c)
+                c->tick(nms, swap_scans, sync_front);
 #endif
         if (!rests(companion.next_at()))
             companion.poll(nms);

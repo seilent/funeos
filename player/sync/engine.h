@@ -5,10 +5,13 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
+#include "consent.h"
 #include "group.h"
 #include "link.h"
 #include "move.h"
@@ -26,6 +29,8 @@ constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000,
 constexpr int64_t kSyncSaveMs = 30000, kSyncWallMs = 60000;
 
 struct SyncEngineOptions {
+    const SyncConsent* consent = nullptr;
+    std::function<bool(uint64_t storage)> swapping;
     std::string dir, data;
     Ident* ident = nullptr;
     ChgLog* log = nullptr;
@@ -105,6 +110,21 @@ private:
         std::vector<SyncNot> nots;
         std::unordered_set<uint64_t> unfit;
         std::unique_ptr<SyncGet> get;
+        std::unique_ptr<SyncAsks> sums;
+        std::vector<SyncRename> names;
+        std::vector<SyncAsk> questions;
+        SyncAnswers answers;
+        std::set<SyncAsk> unasked;
+        std::unordered_set<uint64_t> unnamed;
+        std::unordered_map<uint64_t, std::pair<uint64_t, uint64_t>> gone;
+        std::unordered_map<uint64_t, RowHad> judged;
+        std::unordered_map<uint64_t, uint64_t> acts;
+        uint32_t naming = 0;
+        bool limited = false;
+        size_t name_at = 0, name_from = 0, name_to = 0;
+        int64_t name_wait = 0;
+        bool name_card = false;
+        int name_in = 0;
         std::unique_ptr<SyncGive> give;
     };
 
@@ -119,7 +139,10 @@ private:
     bool runs(const Peer& p) const;
     bool pairs(const Peer& p) const;
     static bool done(const Peer& p) { return p.counted && p.told; }
-    static bool takes(const Peer& p) { return p.get || (done(p) && !p.work.empty()); }
+    static bool takes(const Peer& p)
+    {
+        return p.get || p.sums || p.naming || (done(p) && (!p.work.empty() || !p.names.empty() || !p.questions.empty()));
+    }
     static void reset(Peer& p);
     Peer* turn(int64_t now);
     bool serve_one(int64_t now);
@@ -133,6 +156,9 @@ private:
     bool make_run(Peer& p);
     void plan(Peer& p, int64_t now);
     void take(Peer& p, bool go, int64_t now);
+    bool settles(Peer& p, bool go, int64_t now);
+    void replaces(Peer& p, bool primary);
+    static void clear_unfit(Peer& p);
     void begin(Peer& p);
     void give(Peer& p, const LinkFrame& f);
     bool gives(int64_t now, bool read);
@@ -189,6 +215,8 @@ private:
     int64_t tick_ = 0, quiet_ = 0, save_at_ = 0, own_till_ = 0;
     uint64_t card_in_ = 0;
     size_t served_ = 0;
+    uint32_t visit_ = 0, page_ = 0;
+    std::unordered_set<uint64_t> visited_;
     bool heavy_ = false;
     std::atomic<bool> stopping_{false};
 

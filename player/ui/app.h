@@ -1095,6 +1095,7 @@ public:
         return n;
     }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
+    bool links_owed() const { return (favs_ && favs_->links_owed()) || (dislikes_ && dislikes_->links_owed()); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
     void web_changing(const std::string& label, int64_t now);
     void link_logs(const std::string& by, int64_t now);

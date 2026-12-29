@@ -410,6 +410,8 @@ std::vector<App::RowItem> App::sync_info() const
         mine = mine || (m.linked && m.clash == SyncClash::Mine);
         apart = apart || (m.linked && m.clash == SyncClash::Apart);
     }
+    if (!v.stuck.empty())
+        out.push_back({SettingsPage::Key::None, EqField::Type, base_of(v.stuck), "not restored", "stuck", true, true});
     for (const SyncMemberView& m : v.members) {
         if (!m.me)
             continue;
@@ -916,6 +918,7 @@ SyncServe App::sync_want() const
     if (!s.open)
         return s;
     s.visible = at_top(PageId::Sync) && (over_ == Over::None || over_closing_ || sync_over());
+    s.front = at_top(PageId::Sync);
     s.name = bt_own_name(bt_);
     const WifiModel& m = wifi_page_.model();
     if (m.connected) {

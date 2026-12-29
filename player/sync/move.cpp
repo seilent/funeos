@@ -30,6 +30,8 @@ uint64_t chunk_of(uint64_t at, uint64_t size)
 
 bool together(const SyncWork& a, const SyncWork& b)
 {
+    if (a.step == SyncStep::Rename || b.step == SyncStep::Rename)
+        return a.step == b.step && a.at == b.at;
     return a.at == b.at && (sync_list_kind(a.kind) ? sync_list_kind(b.kind) && a.from == b.from : a.kind == b.kind);
 }
 
@@ -340,7 +342,7 @@ bool SyncGive::step(int64_t now, bool read)
 SyncGet::SyncGet(SyncGetOptions o, std::vector<SyncWork> work) : o_(std::move(o)), work_(std::move(work))
 {
     songs_ = (size_t)std::count_if(work_.begin(), work_.end(), [](const SyncWork& w) {
-        return w.step == SyncStep::Add && w.kind == LogKind::File;
+        return (w.step == SyncStep::Add || w.step == SyncStep::Replace) && w.kind == LogKind::File;
     });
 }
 
@@ -403,7 +405,7 @@ void SyncGet::put(const SyncWork& w, LogEntry e)
     }
     r.key = e.key;
     r.stamp = e.hlc;
-    r.act = row_act(e);
+    r.act = gone && !e.hlc ? 0 : row_act(e);
     r.origin = e.origin;
     r.by = e.prov.by;
     r.at = e.prov.at;
@@ -415,6 +417,30 @@ void SyncGet::put(const SyncWork& w, LogEntry e)
     l.losses = l.losses || gone;
     l.primary = o_.under != 0;
     l.rows.push_back(std::move(r));
+}
+
+void SyncGet::put_name(const SyncWork& w, LogEntry e)
+{
+    SwapItem i;
+    if (!o_.old(w, i)) {
+        miss(e.item.name, 0, "changed");
+        return;
+    }
+    i.pair.to = e.item.name;
+    i.pair.theirs = true;
+    i.pair.entry = std::move(e);
+    const size_t bytes = 128 + i.pair.from.size() + 2 * i.pair.to.size() + log_bytes(i.pair.entry).size();
+    auto h = std::find_if(ready_.begin(), ready_.end(), [&](const Head& x) {
+        return !x.names.empty() && together(x.work, w) && x.names.size() < kSwapPairs && x.room >= bytes;
+    });
+    if (h == ready_.end()) {
+        ready_.emplace_back();
+        h = ready_.end() - 1;
+        h->work = w;
+    }
+    h->works.push_back(w);
+    h->names.push_back(std::move(i));
+    h->room -= std::min(h->room, bytes);
 }
 
 void SyncGet::left_out(const SyncWork& w, const std::string& name, const std::string& text)
@@ -431,7 +457,8 @@ void SyncGet::left_out(const SyncWork& w, const std::string& name, const std::st
 
 bool SyncGet::whole(const Head& h) const
 {
-    if (!h.many() || (h.marks && h.marks->marks.size() >= sync_marks_max(h.marks->kind)))
+    if (!h.many() || h.names.size() >= kSwapPairs || (!h.names.empty() && h.room < kSyncNameMost) ||
+        (h.marks && h.marks->marks.size() >= sync_marks_max(h.marks->kind)))
         return true;
     return (next_ == work_.size() || !together(work_[next_], h.work)) &&
            std::none_of(heads_.begin(), heads_.end(), [&](const auto& x) { return together(work_[x.second], h.work); });
@@ -454,13 +481,15 @@ void SyncGet::take(const SyncWork& w, SyncGave g)
         left_out(w, g.entry.item.name, "refused");
         return;
     }
-    if (w.step == SyncStep::Stamp) {
+    if (w.step == SyncStep::Stamp && !(w.own && w.kind == LogKind::File)) {
         if (o_.stamp(w, std::move(g.entry)))
             taken_++;
         else
             miss("", 0, "not stored");
         return;
     }
+    if (w.step == SyncStep::Rename)
+        return put_name(w, std::move(g.entry));
     if (sync_mark_kind(w.kind))
         return put(w, std::move(g.entry));
     const LogItem& i = g.entry.item;
@@ -665,6 +694,28 @@ void SyncGet::told(const SyncBack& b)
     case SyncTell::Missed:
         miss(b.name.empty() ? cur_.entry.item.name : b.name, b.code, b.text);
         break;
+    case SyncTell::Named: {
+        Head busy;
+        taken_ += (size_t)b.size;
+        alone_ = b.size ? 0 : alone_;
+        for (size_t k = 0; k < cur_.names.size(); k++) {
+            const uint64_t from = hash64(cur_.names[k].pair.from);
+            if (std::find(b.busy.begin(), b.busy.end(), from) != b.busy.end()) {
+                busy.names.push_back(cur_.names[k]);
+                busy.works.push_back(cur_.works[k]);
+            } else if (std::find(b.unfit.begin(), b.unfit.end(), from) != b.unfit.end()) {
+                unfit_.push_back(cur_.works[k]);
+                miss(cur_.names[k].pair.to, proto::err::exists, "name taken");
+            }
+        }
+        busy.work = cur_.work;
+        finish();
+        if (!busy.names.empty()) {
+            behind_ = true;
+            in_use_.push_back(std::move(busy));
+        }
+        break;
+    }
     case SyncTell::Landed:
         for (const SyncWork& w : cur_.works)
             if (std::find(b.unfit.begin(), b.unfit.end(), w.key) != b.unfit.end())
@@ -711,7 +762,10 @@ void SyncGet::told(const SyncBack& b)
             unfit_.insert(unfit_.end(), cur_.works.begin(), cur_.works.end());
         else if (b.code == proto::err::refused && sync_own_kind(cur_.work.kind))
             unfit_.push_back(cur_.work);
-        miss(cur_.list ? cur_.list->list : cur_.entry.item.name, b.code, b.text);
+        miss(cur_.list           ? cur_.list->list
+             : cur_.names.empty() ? cur_.entry.item.name
+                                  : cur_.names[0].pair.to,
+             b.code, b.text);
         probe_ = false;
         finish();
         break;
@@ -855,7 +909,7 @@ void SyncGet::give_up()
 {
     size_t left = back_.size() + (store_end_ - store_next_) + (full() ? work_.size() - next_ : 0);
     for (Head& h : std::exchange(in_use_, {}))
-        miss(h.list ? h.list->list : h.entry.item.name, proto::err::busy, "in use");
+        miss(h.list ? h.list->list : h.names.empty() ? h.entry.item.name : h.names[0].pair.to, proto::err::busy, "in use");
     if (left)
         miss("", proto::err::busy, "in use");
     failed_ += left ? left - 1 : 0;
@@ -883,7 +937,7 @@ bool SyncGet::full() const
 
 bool SyncGet::ahead(const SyncWork& w) const
 {
-    if (sync_mark_kind(w.kind))
+    if (w.step == SyncStep::Rename || sync_mark_kind(w.kind))
         return heads_.size() < kSyncMarksAhead && ready_.size() < kSyncGroupsAhead;
     return heads_.size() + ready_.size() < kSyncEntriesAhead;
 }
@@ -915,6 +969,10 @@ void SyncGet::hand()
     p.run = o_.run;
     if (cur_.art) {
         hand_store(p);
+    } else if (!cur_.names.empty()) {
+        st_ = St::Sealed;
+        p.what = SyncHand::Names;
+        p.names = cur_.names;
     } else if (cur_.many()) {
         st_ = St::Sealed;
         p.what = SyncHand::Take;
@@ -930,8 +988,34 @@ void SyncGet::hand()
         p.what = own ? SyncHand::Own : SyncHand::Offer;
         p.data = cur_.data;
         p.entry = cur_.entry;
+        if (!own && cur_.work.step != SyncStep::Add && !hand_file(p)) {
+            finish();
+            return;
+        }
     }
     o_.desk->pass(std::move(p));
+}
+
+bool SyncGet::hand_file(SyncPass& p)
+{
+    const SyncWork& w = cur_.work;
+    const bool replace = w.step == SyncStep::Replace;
+    if (!o_.mine(w, p.mine)) {
+        miss(cur_.entry.item.name, 0, "changed");
+        return false;
+    }
+    if (replace && !o_.counts(w)) {
+        miss(cur_.entry.item.name, 0, "page closed");
+        return false;
+    }
+    p.replace = replace;
+    p.own = w.own;
+    p.page = std::max(o_.page, 1u);
+    if (!replace) {
+        p.what = SyncHand::Time;
+        st_ = St::Sealed;
+    }
+    return true;
 }
 
 void SyncGet::hand_store(SyncPass& p)
@@ -961,6 +1045,112 @@ void SyncGet::stop()
         drop(false);
     o_.desk->pass(SyncHand::Rest, 0);
     finish();
+}
+
+void SyncAsks::shut()
+{
+    if (uint32_t was = std::exchange(id_, 0))
+        o_.desk->pass(SyncHand::Shut, was);
+    fd_ = -1;
+}
+
+void SyncAsks::start()
+{
+    SyncFound f;
+    const SyncAsk& a = asks_[at_];
+    if (!o_.find(a, f))
+        return next(false);
+    id_ = o_.id();
+    seq_ = o_.seq();
+    size_ = f.entry.item.size;
+    mtime_ = f.entry.item.mtime;
+    hashed_ = 0;
+    hash_.reset();
+    mine_.clear();
+    theirs_.clear();
+    SyncPass p;
+    p.what = SyncHand::Look;
+    p.id = id_;
+    p.area = f.area;
+    p.entry = std::move(f.entry);
+    o_.desk->pass(std::move(p));
+    cut_ = !o_.send(sync_get_frame({SyncWants::Data, LogKind::File, a.key, a.theirs, size_}, seq_)) || cut_;
+}
+
+void SyncAsks::next(bool answered)
+{
+    if (answered)
+        same_[asks_[at_]] = mine_ == theirs_;
+    else
+        failed_.push_back(asks_[at_]);
+    shut();
+    seq_ = 0;
+    at_++;
+    moved_ = true;
+}
+
+void SyncAsks::told(const SyncBack& b)
+{
+    if (!id_ || b.id != id_)
+        return;
+    if (b.what == SyncTell::File && b.size == size_ && b.mtime >> 1 == mtime_ >> 1)
+        fd_ = b.fd;
+    else
+        next(false);
+}
+
+bool SyncAsks::gave(const LinkFrame& f)
+{
+    SyncGave g;
+    if (!sync_gave_parse(f, g))
+        return false;
+    if (!id_ || f.seq != seq_)
+        return true;
+    moved_ = true;
+    if (g.no != SyncWhy::None || !g.end || g.size != size_ || g.offset != size_ || g.sha.size() != 32) {
+        next(false);
+        return true;
+    }
+    theirs_ = std::move(g.sha);
+    return true;
+}
+
+void SyncAsks::read_some()
+{
+    std::vector<uint8_t> buf(65536);
+    for (uint64_t went = 0; hashed_ < size_ && went < kSyncHashStep;) {
+        ssize_t n = pread(fd_, buf.data(), (size_t)std::min<uint64_t>(buf.size(), size_ - hashed_), (off_t)hashed_);
+        if (n < 0 && errno == EINTR)
+            continue;
+        if (n <= 0)
+            return next(false);
+        hash_.add(buf.data(), (size_t)n);
+        hashed_ += (uint64_t)n;
+        went += (uint64_t)n;
+    }
+    uint8_t h[32];
+    if (hashed_ < size_)
+        return;
+    if (!hash_.end(h))
+        return next(false);
+    mine_.assign((const char*)h, sizeof h);
+}
+
+void SyncAsks::step(bool go, bool read)
+{
+    if (done_ || !go)
+        return;
+    if (!o_.page() || at_ == asks_.size()) {
+        shut();
+        done_ = true;
+        return;
+    }
+    if (!id_)
+        start();
+    if (read && id_ && fd_ >= 0 && mine_.empty())
+        read_some();
+    if (id_ && !mine_.empty() && !theirs_.empty())
+        next(true);
 }
 
 }

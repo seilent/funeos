@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <utility>
 
+#include "../core/clock.h"
 #include "../lib/index.h"
 #include "../link/proto.h"
 #include "../web/upload.h"
@@ -20,13 +21,15 @@ bool passes(uint8_t code, const std::string& text)
 {
     return code == proto::err::noCard ||
            (code == proto::err::busy &&
-            (text == "hold" || text == "mtp" || text == "card" || text == "cardfw" || text == "ended"));
+            (text == "hold" || text == "mtp" || text == "card" || text == "cardfw" || text == "ended" ||
+             text == "moves"));
 }
 
 bool writes(SyncHand h)
 {
     return h == SyncHand::Room || h == SyncHand::Offer || h == SyncHand::Data || h == SyncHand::Mark ||
-           h == SyncHand::End || h == SyncHand::Take || h == SyncHand::Want || h == SyncHand::Store;
+           h == SyncHand::End || h == SyncHand::Take || h == SyncHand::Want || h == SyncHand::Store ||
+           h == SyncHand::Names || h == SyncHand::Time;
 }
 
 }
@@ -117,6 +120,10 @@ void SyncLand::offer(SyncPass p)
     file_->put.size = p.entry.item.size;
     file_->put.mtime = p.entry.item.mtime;
     file_->put.busy = o_.busy();
+    file_->put.replace = p.replace;
+    file_->page = p.page;
+    file_->own = p.own;
+    file_->mine = p.mine;
     file_->put.booked = p.area ? 0 : o_.booked();
     file_->part = std::make_shared<WebPart>();
     file_->entry = std::move(p.entry);
@@ -226,24 +233,142 @@ void SyncLand::shut(uint32_t id)
     seen_.erase(it);
 }
 
+WebKeep SyncLand::keep(const LogEntry& e, bool area, bool replace, bool own, const RowHad& mine, uint32_t page) const
+{
+    WebKeep k;
+    const uint64_t storage = o_.storage(area);
+    k.mtime = e.item.mtime;
+    if (!page) {
+        k.after = [apply = o_.apply, storage, e](int64_t mtime) {
+            LogEntry x = e;
+            if (mtime >= 0)
+                x.item.mtime = mtime;
+            LogPut r = apply(storage, x);
+            if (r != LogPut::Stored && r != LogPut::Older)
+                fprintf(stderr, "funeos: sync entry of %s not stored: %d\n", x.item.name.c_str(), (int)r);
+            return r == LogPut::Stored || r == LogPut::Older;
+        };
+        return k;
+    }
+    auto item = std::make_shared<SwapItem>();
+    CardSwap* swap = store(area)->swap();
+    const std::string root = o_.root(area), top = root + "/" + kCardDir;
+    item->pair.from = e.item.name;
+    item->pair.entry = e;
+    item->hlc = mine.stamp;
+    item->origin = mine.origin;
+    item->own = own;
+    k.before = [item, swap, root, top, page, replace, storage, log = o_.log, consent = o_.consent, song = o_.song,
+                rel = rel_of(area, e.item.name)](uint32_t seq) -> std::string {
+        const std::string& name = item->pair.from;
+        LogRec r;
+        LogEntry was;
+        struct stat st;
+        if (replace && !consent->is(page))
+            return "page closed";
+        LogRest rest = log->rest(storage);
+        if (!swap || swap->open() || !rest.settled)
+            return "hold";
+        if (song && song() == hash64(rel))
+            return "in use";
+        if (!log->find(storage, LogKind::File, hash64(name), r) || r.tomb || !log_parse(r.entry, was) ||
+            (was.item.flags & kLogGone) || r.hlc != item->hlc || r.origin != item->origin ||
+            lstat((root + "/" + name).c_str(), &st) != 0 || (uint64_t)st.st_size != was.item.size ||
+            st.st_mtime >> 1 != was.item.mtime >> 1)
+            return "changed";
+        if (!replace)
+            return "";
+        item->seq = seq;
+        item->size = (uint64_t)st.st_size;
+        item->mtime = (int64_t)st.st_mtime;
+        SwapRecord rec;
+        rec.items = {*item};
+        return swap->write(top, std::move(rec));
+    };
+    k.after = [item, swap, top, replace](int64_t mtime) {
+        return swap->enter(*item, mtime) && (!replace || swap->clear(top, false));
+    };
+    return k;
+}
+
+void SyncLand::time(const SyncPass& p)
+{
+    WebCards* s = store(p.area);
+    if (!s || !p.storage || o_.storage(p.area) != p.storage)
+        return no(p.id, proto::err::noCard, "card changed");
+    add(Step::Time, p.id, p.area, s->retime(p.entry.item.name, keep(p.entry, p.area, false, true, p.mine, p.page)));
+}
+
+void SyncLand::names(SyncPass p)
+{
+    WebCards* s = store(p.area);
+    if (!s || !p.storage || o_.storage(p.area) != p.storage)
+        return no(p.id, proto::err::noCard, "card changed");
+    naming_ = std::make_unique<Naming>();
+    naming_->id = p.id;
+    naming_->area = p.area;
+    naming_->items = p.names;
+    desk_.naming = true;
+    WebOpReq q;
+    q.busy = o_.busy();
+    q.cached = o_.lists();
+    SwapRecord rec;
+    rec.kind = SwapKind::Names;
+    rec.items = std::move(p.names);
+    auto before = [log = o_.log, storage = p.storage, song = o_.song, area = p.area](const SwapItem& i) -> std::string {
+        LogRec r;
+        LogEntry e;
+        if (song && song() == hash64(rel_of(area, i.pair.from)))
+            return "in use";
+        if (!i.pair.theirs)
+            return "";
+        bool same = log->find(storage, LogKind::File, hash64(i.pair.from), r) && !r.tomb && log_parse(r.entry, e) &&
+                    !(e.item.flags & kLogGone) && r.hlc == i.hlc && r.origin == i.origin;
+        return same ? "" : "changed";
+    };
+    naming_->job = s->shift(std::move(rec), std::move(q), std::move(before));
+}
+
+void SyncLand::named()
+{
+    if (!naming_ || !naming_->job->ready())
+        return;
+    const WebCardJob& job = *naming_->job;
+    CardSwap* s = store(naming_->area)->swap();
+    if (!job.code && s && s->state() != SwapState::None && s->state() != SwapState::Open &&
+        s->state() != SwapState::Unknown)
+        return;
+    if (job.code || !s || s->open()) {
+        no(naming_->id, job.code ? job.code : (uint8_t)proto::err::unknown, job.code ? job.text : "not written");
+    } else {
+        SyncBack b;
+        b.what = SyncTell::Named;
+        b.id = naming_->id;
+        b.size = naming_->items.size() - std::min(naming_->items.size(), job.failed_paths.size());
+        for (size_t i = 0; i < job.failed_paths.size(); i++) {
+            bool busy = job.failed_why[i] == proto::val::CARD_OP_FAIL::busy;
+            (busy ? b.busy : b.unfit).push_back(hash64(job.failed_paths[i]));
+        }
+        desk_.back(std::move(b));
+    }
+    naming_.reset();
+    desk_.naming = false;
+}
+
 void SyncLand::end(const std::string& sha)
 {
     File& f = *file_;
+    if (f.put.replace && !o_.consent->is(f.page)) {
+        no(f.id, proto::err::busy, "page closed");
+        drop();
+        return;
+    }
     WebOpReq q;
     q.op = proto::val::CARD_OP_KIND::trash;
     q.origin = WebOrigin::Tracks;
     q.paths = {f.put.path};
     q.busy = o_.busy();
-    WebKeep k;
-    k.mtime = f.put.mtime;
-    k.after = [apply = o_.apply, storage = f.storage, e = f.entry](int64_t mtime) {
-        LogEntry x = e;
-        if (mtime >= 0)
-            x.item.mtime = mtime;
-        LogPut r = apply(storage, x);
-        if (r != LogPut::Stored && r != LogPut::Older)
-            fprintf(stderr, "funeos: sync entry of %s not stored: %d\n", x.item.name.c_str(), (int)r);
-    };
+    WebKeep k = keep(f.entry, f.area, f.put.replace, f.own, f.mine, f.page);
     f.ended = true;
     add(Step::End, f.id, f.area, store(f.area)->put_end(f.part, sha, std::move(q), std::move(k)));
 }
@@ -265,6 +390,10 @@ void SyncLand::pass(SyncPass p)
         if (!later_.empty() || !give(p))
             later_.push_back(std::move(p));
         return;
+    case SyncHand::Names:
+        return names(std::move(p));
+    case SyncHand::Time:
+        return time(p);
     case SyncHand::Shut:
         return shut(p.id);
     case SyncHand::Rest:
@@ -324,11 +453,13 @@ void SyncLand::looked(Job& j)
 
 void SyncLand::ended(Job& j)
 {
+    landed_at_ = clock_ms(CLOCK_MONOTONIC);
     paths_.insert(paths_.end(), j.job->changed.begin(), j.job->changed.end());
     if (j.job->more)
         gone_[j.area] += 2;
     if (j.job->code)
-        no(j.id, j.job->code, j.job->text, j.job->code == proto::err::badValue);
+        no(j.id, j.job->code, j.job->text, j.job->code == proto::err::badValue,
+           j.job->code == proto::err::busy && j.job->text == "in use");
     else
         back(SyncTell::Landed, j.id, 0);
     if (file_ && file_->id == j.id)
@@ -387,6 +518,7 @@ void SyncLand::ready(Job& j)
     case Step::Look:
         return looked(j);
     case Step::End:
+    case Step::Time:
         return ended(j);
     case Step::Prep:
         if (job.code)
@@ -487,6 +619,7 @@ void SyncLand::tick(bool still)
     while (!still_ && !later_.empty() && give(later_.front()))
         later_.pop_front();
     owned();
+    named();
     if (ended_ && owns_.empty() && later_.empty()) {
         ended_ = false;
         if (std::exchange(owned_, false) && o_.rested)
@@ -502,7 +635,8 @@ void SyncLand::tick(bool still)
         ready(j);
     }
     clean();
-    if (paths_.size() >= kSyncLandBatch || (rest_ && !file_))
+    const bool idle = !still_ && !file_ && jobs_.empty() && clock_ms(CLOCK_MONOTONIC) - landed_at_ >= kSyncLandMs;
+    if (paths_.size() >= kSyncLandBatch || (rest_ && !file_) || idle)
         land();
     rest_ = rest_ && (file_ || gone_[0] || gone_[1]);
 }
@@ -510,6 +644,8 @@ void SyncLand::tick(bool still)
 void SyncLand::stop()
 {
     drop();
+    naming_.reset();
+    desk_.naming = false;
     for (auto& [id, s] : seen_)
         if (WebCards* w = store(s.area))
             w->close_stream(s.fd, s.rel);

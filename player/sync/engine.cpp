@@ -215,6 +215,10 @@ void SyncEngine::reset(Peer& p)
     p.mine = p.theirs = SyncCounts{};
     p.counted = p.told = false;
     p.get.reset();
+    p.sums.reset();
+    p.names.clear();
+    p.questions.clear();
+    p.naming = 0;
     p.work.clear();
     p.work.shrink_to_fit();
 }
@@ -497,7 +501,7 @@ void SyncEngine::on_order(const SyncOrder& c, int64_t now)
         quiet_ = now;
         for (Peer& p : peers_) {
             p.stuck = false;
-            p.unfit.clear();
+            clear_unfit(p);
             p.skip = p.rest = 0;
             reset(p);
         }
@@ -616,7 +620,7 @@ void SyncEngine::on_frame(Peer& p, const LinkFrame& f, int64_t now)
         p.want = f;
         p.wanted = true;
     } else if (f.type == m::SYNC_GET && f.flags & proto::flagReply) {
-        if (!p.asks || (p.get && !p.get->gave(f)))
+        if (!p.asks || (p.get && !p.get->gave(f)) || (p.sums && !p.sums->gave(f)))
             fail(p, "bad answer");
         else
             p.asks--;
@@ -863,10 +867,51 @@ void SyncEngine::on_list(Peer& p, const LinkFrame& f, int64_t now)
         plan(p, now);
 }
 
+void SyncEngine::clear_unfit(Peer& p)
+{
+    p.unfit.clear();
+    p.unnamed.clear();
+    p.unasked.clear();
+}
+
+void SyncEngine::replaces(Peer& p, bool primary)
+{
+    const uint32_t page = o_.consent ? o_.consent->now() : 0;
+    if (page != visit_) {
+        visit_ = page;
+        visited_.clear();
+    }
+    auto swaps = [](const SyncWork& w) { return w.kind == LogKind::File && w.step == SyncStep::Replace; };
+    std::unordered_set<uint64_t> songs;
+    for (const SyncWork& w : p.work)
+        if (swaps(w) && !visited_.count(w.key))
+            songs.insert(w.key);
+    SyncCounts n, done;
+    n.replace = (uint32_t)songs.size();
+    done.replace = (uint32_t)visited_.size();
+    p.limited = page && p.questions.empty() && sync_needs_take(n, done, songs_, primary);
+    if (!page || !p.questions.empty() || p.limited)
+        p.work.erase(std::remove_if(p.work.begin(), p.work.end(), swaps), p.work.end());
+    p.judged.clear();
+    for (const SyncWork& w : p.work) {
+        LogRec r;
+        if (w.kind == LogKind::File && (w.step == SyncStep::Replace || w.step == SyncStep::Stamp) &&
+            o_.log->find(storage(w.at), LogKind::File, w.key, r))
+            p.judged[w.key ^ (uint64_t)w.at] = {w.key, r.hlc, r.origin};
+    }
+}
+
 void SyncEngine::plan(Peer& p, int64_t now)
 {
     p.went = now;
     p.work.clear();
+    p.names.clear();
+    p.questions.clear();
+    p.gone.clear();
+    p.acts.clear();
+    p.name_at = 0;
+    p.name_wait = 0;
+    p.name_in = 0;
     Run& r = *p.run;
     SyncRule rule;
     rule.full = p.say.full && !r.theirs->refused();
@@ -889,29 +934,50 @@ void SyncEngine::plan(Peer& p, int64_t now)
         r.theirs->acts_against(*r.mine);
         std::vector<SyncRename> names = sync_names(rule.take, *r.mine, *r.theirs, r.differ,
                                                    [this](uint64_t k) { return name_of(k); });
-        SyncAnswers none;
-        SyncPlan plan = sync_plan(rule, *r.mine, *r.theirs, r.differ, none);
+        for (SyncRename& x : names)
+            if (o_.desk && !p.unnamed.count(hash64(x.from)))
+                p.names.push_back(std::move(x));
+        SyncPlan plan = sync_plan(rule, *r.mine, *r.theirs, r.differ, p.answers);
         n = plan.n;
-        n.rename += (uint32_t)names.size();
+        n.rename += (uint32_t)p.names.size();
+        for (const SyncAsk& a : plan.ask)
+            if (o_.desk && o_.consent && o_.consent->now() && p.questions.size() < kSyncSumsMax && !p.unasked.count(a))
+                p.questions.push_back(a);
         std::fill_n(p.need, 2, 0);
         std::fill_n(p.files, 2, 0);
         for (SyncWork& w : plan.work) {
             bool own = sync_own_kind(w.kind), mark = sync_mark_kind(w.kind), file = w.kind == LogKind::File;
             bool art = sync_store_kind(w.kind), loss = mark && o_.losses, swap = own || mark || art;
             bool on = w.step == SyncStep::Add || w.step == SyncStep::Stamp ||
+                      (file && (w.step == SyncStep::Rename || w.step == SyncStep::Replace)) ||
                       (w.step == SyncStep::Replace &&
                        (loss || (art && o_.losses) || (swap && rule.take == SyncTake::Sync))) ||
                       (w.step == SyncStep::Remove && loss && w.kind != LogKind::Playlist);
             if (!o_.desk || (!swap && !file) || !on ||
-                (w.own && ((!mark && !art) || w.step == SyncStep::Stamp)))
+                (w.own && !file && ((!mark && !art) || w.step == SyncStep::Stamp)))
                 continue;
+            if (file && w.step == SyncStep::Rename) {
+                const SyncItem* old = r.theirs->find(LogKind::File, w.from);
+                if (!old || p.unfit.count(unfit_id(w)))
+                    continue;
+                p.gone[w.from] = {old->stamp, old->origin};
+            }
             if (mark || art)
                 lands(r, w);
             p.work.push_back(w);
-            const SyncItem* t = w.step == SyncStep::Add && file ? r.theirs->find(w.kind, w.key) : nullptr;
+            const bool gone = w.kind == LogKind::PlRow && w.step == SyncStep::Remove;
+            const SyncItem* t = gone || (file && (w.step == SyncStep::Add || w.step == SyncStep::Replace))
+                                    ? r.theirs->find(w.kind, w.key)
+                                    : nullptr;
+            if (gone) {
+                if (t && t->time > 0)
+                    p.acts[w.key] = (uint64_t)t->time;
+                continue;
+            }
             p.need[w.at == SyncAt::Area] += t ? t->size : 0;
             p.files[w.at == SyncAt::Area] += t != nullptr;
         }
+        replaces(p, rule.take == SyncTake::Primary);
         std::unordered_set<uint64_t> lists;
         for (const SyncWork& w : p.work)
             if (sync_list_kind(w.kind) && !p.unfit.count(unfit_id(w)))
@@ -931,6 +997,9 @@ void SyncEngine::plan(Peer& p, int64_t now)
         auto rank = [](const SyncWork& w) {
             bool mark = sync_mark_kind(w.kind), list = sync_list_kind(w.kind);
             bool art = sync_store_kind(w.kind), photo = w.kind == LogKind::Artist || w.kind == LogKind::Source;
+            if (w.kind == LogKind::File && (w.step == SyncStep::Rename || w.step == SyncStep::Replace))
+                return std::make_tuple(w.step == SyncStep::Rename ? -1 : 5, false, (uint64_t)0, SyncAt::Own,
+                                       LogKind::File, (uint64_t)0);
             int first = sync_text_kind(w.kind) ? 0 : sync_own_kind(w.kind) ? 1 : mark ? 4 : art ? 3 : 2;
             if (art)
                 return std::make_tuple(first, photo, photo ? w.key : 0, SyncAt::Own,
@@ -941,7 +1010,7 @@ void SyncEngine::plan(Peer& p, int64_t now)
         std::stable_sort(p.work.begin(), p.work.end(),
                          [&rank](const SyncWork& a, const SyncWork& b) { return rank(a) < rank(b); });
     }
-    if (p.work.empty() && !unfit) {
+    if (p.work.empty() && p.names.empty() && p.questions.empty() && !unfit) {
         p.nots.clear();
         p.landed = p.missed = 0;
         p.lacks = 0;
@@ -981,7 +1050,7 @@ SyncEngine::Peer* SyncEngine::turn(int64_t now)
         p.going = going;
         if (taker || !p.link || !takes(p))
             continue;
-        if (now - p.went < kSyncTurnMs + (p.get ? p.get->slack() : 0) ||
+        if (now - p.went < kSyncTurnMs + (p.get ? p.get->slack() : p.sums ? p.sums->slack() : 0) ||
             (!going && std::none_of(peers_.begin(), peers_.end(), open))) {
             taker = &p;
             continue;
@@ -1154,6 +1223,10 @@ bool SyncEngine::lost(const Peer& p, const SyncWork& w, LogEntry& e) const
     e.clock = 0;
     e.prov = {};
     e.item.flags = kLogGone;
+    if (w.kind == LogKind::PlRow) {
+        auto a = p.acts.find(w.key);
+        e.item.moved = a == p.acts.end() ? 0 : a->second;
+    }
     return true;
 }
 
@@ -1251,6 +1324,11 @@ bool SyncEngine::stamped(const Peer& p, const SyncWork& w, LogEntry e)
         x.e.item.value != e.item.value ||
         (text && m.item.crc && e.item.crc && m.item.crc != e.item.crc))
         return false;
+    if (w.kind == LogKind::PlRow && !p.under && row_act(m) > row_act(e)) {
+        m.item.moved = row_act(m);
+        m.item.flags = 0;
+        return o_.log->change(storage(w.at), w.kind, m.key, m.item, m.prov) == LogPut::Stored;
+    }
     m.hlc = e.hlc;
     m.origin = e.origin;
     m.clock = e.clock;
@@ -1323,6 +1401,42 @@ void SyncEngine::begin(Peer& p)
             v.push_back(it->row);
         return v;
     };
+    g.page = o_.consent ? o_.consent->now() : 0;
+    g.mine = [this, key](const SyncWork& w, RowHad& had) {
+        const Peer& x = *peer(key);
+        auto it = x.judged.find(w.key ^ (uint64_t)w.at);
+        had = it == x.judged.end() ? RowHad() : it->second;
+        return it != x.judged.end();
+    };
+    g.old = [this, key](const SyncWork& w, SwapItem& i) {
+        const Peer& x = *peer(key);
+        auto it = x.gone.find(w.from);
+        LogRec r;
+        LogEntry e;
+        i.pair.from = name_of(w.from);
+        if (it == x.gone.end() || i.pair.from.empty() ||
+            !o_.log->find(storage(w.at), LogKind::File, w.from, r) || !log_parse(r.entry, e))
+            return false;
+        i.size = e.item.size;
+        i.mtime = e.item.mtime;
+        i.hlc = r.hlc;
+        i.origin = r.origin;
+        std::tie(i.pair.gone_hlc, i.pair.gone_origin) = it->second;
+        return true;
+    };
+    g.counts = [this, page = g.page](const SyncWork& w) {
+        if (!o_.consent || !o_.consent->is(page) || page != visit_)
+            return false;
+        if (visited_.count(w.key))
+            return true;
+        SyncCounts n, done;
+        n.replace = 1;
+        done.replace = (uint32_t)visited_.size();
+        if (sync_needs_take(n, done, songs_, false))
+            return false;
+        visited_.insert(w.key);
+        return true;
+    };
     g.under = p.under;
     g.seen = p.run ? p.run->seen : 0;
     g.run = ++takes_;
@@ -1330,8 +1444,85 @@ void SyncEngine::begin(Peer& p)
     p.songs = (uint32_t)p.get->songs();
 }
 
+bool SyncEngine::settles(Peer& p, bool go, int64_t now)
+{
+    if (p.naming || now < p.name_wait)
+        return true;
+    while (go && p.name_at < p.names.size()) {
+        const SyncAt at = p.name_in ? SyncAt::Area : SyncAt::Card;
+        SyncPass s;
+        size_t end = p.name_from = p.name_at, bytes = 0;
+        for (; end < p.names.size() && end - p.name_at < kSwapPairs && bytes < kSwapBytes / 2; end++) {
+            const SyncRename& x = p.names[end];
+            SwapItem i;
+            i.pair.from = x.from;
+            i.pair.to = x.to;
+            i.pair.dir = x.dir;
+            bytes += 128 + x.from.size() + 2 * x.to.size();
+            s.names.push_back(std::move(i));
+        }
+        if (++p.name_in > 1) {
+            p.name_in = 0;
+            p.name_at = end;
+        }
+        if (!storage(at))
+            continue;
+        s.what = SyncHand::Names;
+        s.id = p.naming = ++ids_;
+        s.area = at == SyncAt::Area;
+        s.storage = storage(at);
+        p.name_to = end;
+        p.name_card = !s.area;
+        o_.desk->pass(std::move(s));
+        return true;
+    }
+    if (!p.names.empty()) {
+        if (go)
+            reset(p);
+        return true;
+    }
+    if (p.questions.empty() && !p.sums)
+        return false;
+    if (!p.sums) {
+        SyncAsksOptions o;
+        WebKey key = p.key;
+        o.desk = o_.desk;
+        o.id = [this] { return ++ids_; };
+        o.seq = [this, key] { return ++peer(key)->seq; };
+        o.page = [this] { return o_.consent && o_.consent->now(); };
+        o.send = [this, key](const std::vector<uint8_t>& f) {
+            Peer& x = *peer(key);
+            x.asks++;
+            return pump_->send(x.link, f);
+        };
+        o.find = [this](const SyncAsk& a, SyncFound& f) {
+            LogRec r;
+            f.area = a.at == SyncAt::Area;
+            return o_.log->find(storage(a.at), LogKind::File, a.key, r) && !r.tomb && r.hlc == a.mine &&
+                   log_parse(r.entry, f.entry) && !(f.entry.item.flags & kLogGone);
+        };
+        p.sums = std::make_unique<SyncAsks>(std::move(o), std::exchange(p.questions, {}));
+    }
+    p.sums->step(go, true);
+    if (p.sums->moved())
+        p.went = now;
+    if (p.sums->broken()) {
+        fail(p, "not sent");
+        return true;
+    }
+    if (!p.sums->done())
+        return true;
+    p.answers.same.insert(p.sums->same().begin(), p.sums->same().end());
+    p.unasked.insert(p.sums->failed().begin(), p.sums->failed().end());
+    p.sums.reset();
+    reset(p);
+    return true;
+}
+
 void SyncEngine::take(Peer& p, bool go, int64_t now)
 {
+    if (!p.get && settles(p, go, now))
+        return;
     if (!go) {
         if (p.get)
             p.get->step(false, now);
@@ -1353,7 +1544,7 @@ void SyncEngine::take(Peer& p, bool go, int64_t now)
     p.missed = (uint32_t)p.get->failed();
     p.nots = p.get->nots();
     if (took)
-        p.unfit.clear();
+        clear_unfit(p);
     for (const SyncWork& w : p.get->unfit())
         if (!took)
             p.unfit.insert(unfit_id(w));
@@ -1406,6 +1597,27 @@ void SyncEngine::on_back(const SyncBack& b, int64_t now)
             p.lacks += b.size;
             dirty_ = true;
         }
+        if (p.naming && b.id == p.naming) {
+            p.naming = 0;
+            p.went = now;
+            own_till_ = now + kSyncOwnMs;
+            if (b.what != SyncTell::Named && b.held) {
+                p.name_at = p.name_from;
+                p.name_in = p.name_card ? 0 : 1;
+                p.name_wait = now + kSyncHeldMs;
+                continue;
+            }
+            for (size_t k = p.name_from; k < p.name_to && k < p.names.size(); k++) {
+                const uint64_t from = hash64(p.names[k].from);
+                if (b.what != SyncTell::Named || std::find(b.unfit.begin(), b.unfit.end(), from) != b.unfit.end() ||
+                    std::find(b.busy.begin(), b.busy.end(), from) != b.busy.end())
+                    p.unnamed.insert(from);
+            }
+            dirty_ = true;
+            continue;
+        }
+        if (p.sums)
+            p.sums->told(b);
         if (p.get)
             p.get->told(b);
         if (p.give)
@@ -1424,6 +1636,7 @@ void SyncEngine::refresh(int64_t now)
     ids.push_back(0);
     for (uint64_t id : ids) {
         LogRest r = o_.log->rest(id);
+        r.settled = r.settled || (r.swap && o_.desk && (o_.desk->naming || (o_.swapping && o_.swapping(id))));
         whole = whole && r.settled;
         full = full && r.full;
         if (!r.settled && waits.empty())
@@ -1436,12 +1649,28 @@ void SyncEngine::refresh(int64_t now)
     if (uint32_t songs = o_.songs ? o_.songs() : 0; songs != songs_) {
         songs_ = songs;
         for (Peer& p : peers_) {
-            bool left = !p.unfit.empty();
-            p.unfit.clear();
+            bool left = !p.unfit.empty() || p.limited;
+            clear_unfit(p);
             if (left && p.run && !takes(p) && !p.say.takes)
                 reset(p);
         }
     }
+    if (uint32_t page = o_.consent ? o_.consent->now() : 0; page != page_) {
+        page_ = page;
+        for (Peer& p : peers_) {
+            if (!page)
+                continue;
+            clear_unfit(p);
+            if (p.run && !takes(p) && !p.say.takes)
+                reset(p);
+        }
+    }
+    if (std::any_of(peers_.begin(), peers_.end(),
+                    [](const Peer& p) {
+                        return p.get != nullptr || p.naming || !p.names.empty() || (p.link && p.say.takes);
+                    }) ||
+        (now < own_till_ && !whole))
+        own_till_ = now + kSyncOwnMs;
     std::vector<Mark> m = marks();
     if (!(m == marks_) || ids != marked_) {
         if (ids == marked_ && now >= own_till_)
@@ -1451,16 +1680,13 @@ void SyncEngine::refresh(int64_t now)
         for (Peer& p : peers_) {
             p.stuck = false;
             if (now >= own_till_)
-                p.unfit.clear();
+                clear_unfit(p);
             if (p.run && !(p.run->marks == m) && !takes(p) && !p.say.takes)
                 reset(p);
         }
     }
     for (const Peer& p : peers_)
         dirty_ = dirty_ || p.get;
-    if (std::any_of(peers_.begin(), peers_.end(), [](const Peer& p) { return p.get != nullptr; }) ||
-        (now < own_till_ && !whole))
-        own_till_ = now + kSyncOwnMs;
     bool ahead = sync_time_ahead(o_.pump.time());
     uint64_t card = o_.log->card();
     if (unsaved_ && record_ && now >= save_at_) {
@@ -1533,7 +1759,7 @@ void SyncEngine::pass(int64_t now)
         const Peer* t = turn(now);
         for (size_t i = 0; i < peers_.size(); i++) {
             step(peers_[i], t, heavy_, now);
-            more = more || peers_[i].wanted || !peers_[i].record.empty();
+            more = more || peers_[i].wanted || !peers_[i].record.empty() || (peers_[i].sums && peers_[i].sums->reads());
         }
         more = gives(now, waits_.empty() && !pairing()) || (!pairing() && (more || (heavy_ && t && !t->run)));
     }

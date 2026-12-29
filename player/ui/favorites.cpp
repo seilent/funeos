@@ -115,8 +115,12 @@ std::function<bool()> Favorites::mark_first() const
     uint64_t card = log_ && !data_.empty() ? log_->card() : 0;
     return [log = log_, card, key = hash64(d_.list.source), path = bare_file(), marked = marked_] {
         LogRec r;
-        if (!card || *marked || (log->findable(card) && !log->find(card, LogKind::Playlist, key, r)))
+        if (!card || *marked)
             return true;
+        if (log->findable(card) && !log->find(card, LogKind::Playlist, key, r)) {
+            *marked = true;
+            return true;
+        }
         *marked = write_atomic(path, "", 0, "", board::kDataMode, WriteForm::Synced);
         if (!*marked)
             fprintf(stderr, "funeos: %s not written: %s\n", path.c_str(), strerror(errno));

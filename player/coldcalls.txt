@@ -79,9 +79,14 @@ fd::TagLook::start
 fd::TagLook::stop
 fd::TagLook::take
 fd::WebCards::WebCards
+fd::WebCards::cardfw_held
+fd::WebCards::close_swap
+fd::WebCards::held
 fd::WebCards::set_build
 fd::WebCards::set_moving
 fd::WebCards::set_outer
+fd::WebCards::set_swap
+fd::WebCards::settle
 fd::album_name
 fd::book_join
 fd::book_split

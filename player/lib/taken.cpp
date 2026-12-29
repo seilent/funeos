@@ -74,6 +74,7 @@ void won(LogEntry& e, const RowWon& w)
     e.prov.by_kind = w.by_kind;
     e.prov.by = w.by;
     e.prov.at = w.at;
+    e.item.moved = w.act < w.stamp ? w.act : 0;
 }
 
 void line_end(M3u& m)
@@ -325,8 +326,17 @@ void list_later(ChgLog& log, const ListIn& in, TakeLook& look)
             return false;
         act = std::max(act, row_act(e));
         if (std::tie(o.hlc, o.origin) >= std::tie(mine.stamp, mine.origin))
-            mine = {o.hlc, o.origin, e.prov.by, e.prov.at, e.clock, e.prov.by_kind, false};
+            mine = {o.hlc, o.origin, e.prov.by, e.prov.at, e.clock, e.prov.by_kind, false, 0};
         return true;
+    };
+    auto pressed = [&](uint64_t scope, uint64_t key, const ListRowIn& r) {
+        LogRec o;
+        LogEntry e;
+        if (!log.find(scope, LogKind::PlRow, key, o) || o.tomb || !log_parse(o.entry, e) ||
+            (e.item.flags & kLogGone) || row_act(e) <= r.act)
+            return;
+        uint64_t& act = look.acts[r.key];
+        act = std::max(act, row_act(e));
     };
     uint64_t scope = in.area ? log.area() : log.card();
     bool two = !in.area && log.area();
@@ -336,6 +346,11 @@ void list_later(ChgLog& log, const ListIn& in, TakeLook& look)
             (two && mine_later(log, scope, LogKind::PlRow, row_key(in.list, log_view(r.row), r.n), theirs, r.own,
                                in.seen)))
             look.later.insert(r.key);
+        if (!in.primary && !r.gone()) {
+            pressed(scope, r.key, r);
+            if (two)
+                pressed(scope, row_key(in.list, log_view(r.row), r.n), r);
+        }
         if (in.other.empty() || r.gone())
             continue;
         RowWon mine;
@@ -345,11 +360,13 @@ void list_later(ChgLog& log, const ListIn& in, TakeLook& look)
         if (!there)
             continue;
         if (r.own || in.primary || r.act > act) {
-            look.beaten[r.row] = {std::max(r.act, mine.stamp + 1), r.origin, r.by, r.at, r.clock, r.by_kind, !r.origin};
+            look.beaten[r.row] = {std::max(r.act, mine.stamp + 1), r.origin, r.by, r.at, r.clock, r.by_kind, !r.origin,
+                                  std::max(r.act, act + 1)};
         } else if (r.act == act) {
             look.even.insert(r.key);
         } else {
             mine.stamp = std::max(act, r.stamp + 1);
+            mine.act = act;
             look.lost[r.key] = mine;
         }
     }
@@ -382,8 +399,9 @@ LogRowsAs list_entries(const std::string& source, const std::vector<std::string>
         auto t = in.through.find(r.before);
         bool gone = item.flags & kLogGone;
         uint64_t under = t == in.through.end() ? r.before : t->second;
-        e.item.moved = gone ? 0 : r.act;
-        if (r.own || r.gone() != gone || (!gone && (s == shared->end() ? before : s->second) != under))
+        const uint64_t kept = in.look && in.look->acts.count(r.key) ? in.look->acts.at(r.key) : 0;
+        e.item.moved = std::max(kept, r.act);
+        if (r.own || kept || r.gone() != gone || (!gone && (s == shared->end() ? before : s->second) != under))
             return LogRowAs::Changed;
         e.kind = LogKind::PlRow;
         e.item = item;
@@ -412,7 +430,6 @@ LogRowsAs list_beaten(std::shared_ptr<const TakeLook> look)
             return LogRowAs::Mine;
         e.kind = LogKind::PlRow;
         e.item = item;
-        e.item.moved = 0;
         won(e, it->second);
         return LogRowAs::Theirs;
     };

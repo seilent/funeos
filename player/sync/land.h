@@ -10,6 +10,7 @@
 
 #include "../lib/took.h"
 #include "../web/cardfs.h"
+#include "consent.h"
 #include "desk.h"
 
 namespace fd {
@@ -18,8 +19,14 @@ struct WebPart;
 
 constexpr int64_t kSyncJobMs = 20;
 constexpr size_t kSyncLandBatch = 200, kSyncGoneBatch = 32;
+constexpr int64_t kSyncLandMs = 5000;
 
 struct SyncLandOptions {
+    const SyncConsent* consent = nullptr;
+    ChgLog* log = nullptr;
+    std::function<uint64_t()> song;
+    std::function<std::string(bool area)> root;
+    std::function<std::vector<std::string>()> lists;
     std::function<WebCards*(bool area)> store;
     std::function<std::vector<std::string>()> busy;
     std::function<uint64_t()> booked;
@@ -40,13 +47,13 @@ public:
     void tick(bool still);
     bool waits() const
     {
-        return !jobs_.empty() || !owns_.empty() || (file_ && file_->copy) ||
+        return !jobs_.empty() || !owns_.empty() || (file_ && file_->copy) || (naming_ && !still_) ||
                (!still_ && (!todo_.empty() || !later_.empty()));
     }
     void stop();
 
 private:
-    enum class Step : uint8_t { Prep, Room, Check, Dir, Open, Data, Mark, End, Close, Gone, Look, Drain };
+    enum class Step : uint8_t { Prep, Room, Check, Dir, Open, Data, Mark, End, Close, Gone, Look, Drain, Time };
 
     struct File {
         uint32_t id = 0;
@@ -56,6 +63,15 @@ private:
         WebPutReq put;
         std::string why;
         std::shared_ptr<WebPart> part;
+        uint32_t page = 0;
+        bool own = false;
+        RowHad mine;
+    };
+    struct Naming {
+        uint32_t id = 0;
+        bool area = false;
+        std::vector<SwapItem> items;
+        std::shared_ptr<WebCardJob> job;
     };
     struct Job {
         Step step = Step::Check;
@@ -93,6 +109,10 @@ private:
     void take(SyncPass p);
     void back(SyncTell what, uint32_t id, uint64_t offset);
     void end(const std::string& sha);
+    WebKeep keep(const LogEntry& e, bool area, bool replace, bool own, const RowHad& mine, uint32_t page) const;
+    void names(SyncPass p);
+    void named();
+    void time(const SyncPass& p);
     void drop(bool discard = false);
     void clean();
     void land();
@@ -100,10 +120,12 @@ private:
     SyncDesk& desk_;
     SyncLandOptions o_;
     std::unique_ptr<File> file_;
+    std::unique_ptr<Naming> naming_;
     std::deque<Job> jobs_;
     std::deque<SyncPass> todo_, later_;
     std::map<uint32_t, Seen> seen_;
     std::vector<std::string> paths_;
+    int64_t landed_at_ = 0;
     struct Own {
         SyncPass pass;
         std::shared_ptr<Took> took;

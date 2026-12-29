@@ -218,8 +218,11 @@ int drop_empty(WebCardOps& o, int at, const std::string& name, bool& out)
     return !out || o.fsync(at) != 0 ? errno : 0;
 }
 
+thread_local int unsynced = 0;
+
 void sync_note(int err, const char* op, const std::string& rel)
 {
+    unsynced += err != 0;
     if (err)
         fprintf(stderr, "funeos: web %s %s: fsync: %s\n", op, rel.c_str(), strerror(err));
 }
@@ -913,6 +916,7 @@ struct WebCards::State {
     uint32_t copy_gen = 0;
     std::atomic<bool> copying{false};
     std::atomic<bool> owed{false};
+    CardSwap* swap = nullptr;
     std::atomic<int> follows{0};
     std::set<std::string> mine;
 
@@ -1139,6 +1143,10 @@ void WebCards::set_moving(std::function<bool()> f)
 
 void WebCards::set_owed(bool owed) { st_->owed = owed; }
 
+void WebCards::set_swap(CardSwap* s) { st_->swap = s; }
+
+CardSwap* WebCards::swap() const { return st_->swap; }
+
 void WebCards::set_outer(std::function<uint32_t()> f)
 {
     std::lock_guard<std::mutex> l(st_->mu);
@@ -1180,6 +1188,9 @@ uint64_t WebCards::queue(const WebCard& c, std::shared_ptr<WebCardJob> job, std:
 }
 
 namespace {
+
+uint8_t prep_card(WebCards::State& st, WebCardOps& o, const WebCard& c, std::string& why);
+bool settle_swap(WebCards::State& st, WebCardOps& o, const WebCard& c, const std::vector<std::string>& cached = {});
 
 bool fw_held(const WebCards::State& st, const WebCard& c) { return !c.area && web_cardfw_held(st.proc); }
 
@@ -1677,6 +1688,7 @@ struct OpRun {
     bool wrote = false;
     std::vector<WebMove> folders = {};
     uint32_t crc = 0;
+    bool every = false;
 
     uint8_t refuse(uint8_t code, const std::string& t)
     {
@@ -1689,7 +1701,7 @@ struct OpRun {
         size_t used = 0;
         for (const std::string& f : job.failed_paths)
             used += f.size() + 2 * proto::tlvHeaderBytes + 1;
-        if (used + path.size() + 2 * proto::tlvHeaderBytes + 1 < (size_t)proto::maxPayload / 2) {
+        if (every || used + path.size() + 2 * proto::tlvHeaderBytes + 1 < (size_t)proto::maxPayload / 2) {
             job.failed_paths.push_back(path);
             job.failed_why.push_back(why);
         }
@@ -2571,6 +2583,8 @@ void run_op(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCardJob
         return job.fail(proto::err::busy, "moves");
     if (fw_held(st, c) || (!q.dry && q.op != k::mkdir && st.owed))
         return job.fail(proto::err::busy, "cardfw");
+    if (!q.dry && !settle_swap(st, o, c, q.cached))
+        return job.fail(proto::err::busy, "moves");
     int root = open_root(o, c, job);
     if (root < 0)
         return;
@@ -2623,6 +2637,8 @@ void run_follow(WebCards::State& st, const WebCard& c, const WebOpReq& q, WebCar
     WebCardOps& o = *st.ops;
     if (fw_held(st, c))
         return job.fail(proto::err::busy, "cardfw");
+    if (!settle_swap(st, o, c, q.cached))
+        return job.fail(proto::err::busy, "moves");
     int root = open_root(o, c, job);
     if (root < 0)
         return;
@@ -2867,6 +2883,8 @@ std::shared_ptr<WebCardJob> WebCards::empty(std::vector<uint32_t> ids, uint64_t 
         WebCardOps& o = *st->ops;
         if (fw_held(*st, c))
             return job->fail(proto::err::busy, "cardfw");
+        if (!settle_swap(*st, o, c))
+            return job->fail(proto::err::busy, "moves");
         if (key != c.key)
             return job->fail(proto::err::noCard, "card changed");
         int root = open_root(o, c, *job);
@@ -2929,6 +2947,8 @@ std::shared_ptr<WebCardJob> WebCards::drain()
         }
         if (fw_held(*st, c))
             return job->fail(proto::err::busy, "cardfw");
+        if (!settle_swap(*st, o, c))
+            return job->fail(proto::err::busy, "moves");
         int root = open_root(o, c, *job);
         if (root < 0)
             return;
@@ -3302,6 +3322,8 @@ std::shared_ptr<WebCardJob> WebCards::put_trash(WebTrashPut q)
         WebCardOps& o = *st->ops;
         if (fw_held(*st, c))
             return job->fail(proto::err::busy, "cardfw");
+        if (!settle_swap(*st, o, c))
+            return job->fail(proto::err::busy, "moves");
         std::vector<std::string> parts;
         if (c.foreign(q.path) || !c.split(q.path, parts) || parts.empty() || web_locked(parts) || !c.inside(q.path))
             return job->fail(proto::err::badValue, "refused");
@@ -3462,29 +3484,10 @@ std::shared_ptr<WebCardJob> WebCards::prep()
             return;
         o.close(root);
         std::string why;
-        if (!st->open_fat(c, why)) {
-            fprintf(stderr, "funeos: web card prep: %s\n", why.c_str());
-            return job->fail(proto::err::unknown, why);
-        }
-        st->loaded = false;
-        Trash t;
-        int e = open_trash(*st, o, c, t, true);
-        if (!e)
-            e = reconcile(*st, o, c, t);
-        bool seen = false;
-        if (!e)
-            e = sweep_parts(*st, o, c, t, seen);
-        if (!e && !absent(o, t.web, kWebListTmp)) {
-            e = gone_file(*st, o, t, kWebListTmp);
-            seen = true;
-        }
-        if (!e && seen)
-            e = write_index(*st, o, t.web, t.gone);
-        if (e) {
-            fprintf(stderr, "funeos: web card prep: trash: %s\n", strerror(e));
-            return job->fail(io_code(e), io_text(e));
-        }
-        st->publish(c.key);
+        if (!settle_swap(*st, o, c))
+            return job->fail(proto::err::busy, "moves");
+        if (uint8_t code = prep_card(*st, o, c, why))
+            return job->fail(code, why);
         job->more = !st->gone_size.empty();
         struct statvfs dv {};
         if (!c.area && !c.data.empty() && c.need && statvfs(c.data.c_str(), &dv) == 0) {
@@ -3811,6 +3814,536 @@ static bool keep_time(WebCardOps& o, int fd, int64_t mtime)
     return o.futimens(fd, t) == 0;
 }
 
+namespace {
+
+uint8_t prep_card(WebCards::State& st, WebCardOps& o, const WebCard& c, std::string& why)
+{
+    if (!st.open_fat(c, why)) {
+        fprintf(stderr, "funeos: web card prep: %s\n", why.c_str());
+        return proto::err::unknown;
+    }
+    st.loaded = false;
+    Trash t;
+    int e = open_trash(st, o, c, t, true);
+    if (!e)
+        e = reconcile(st, o, c, t);
+    bool seen = false;
+    if (!e)
+        e = sweep_parts(st, o, c, t, seen);
+    if (!e && !absent(o, t.web, kWebListTmp)) {
+        e = gone_file(st, o, t, kWebListTmp);
+        seen = true;
+    }
+    if (!e && seen)
+        e = write_index(st, o, t.web, t.gone);
+    if (e) {
+        fprintf(stderr, "funeos: web card prep: trash: %s\n", strerror(e));
+        why = io_text(e);
+        return io_code(e);
+    }
+    st.publish(c.key);
+    return 0;
+}
+
+struct SwapRun {
+    WebCards::State& st;
+    WebCardOps& o;
+    const WebCard& c;
+    WebWalk& w;
+    bool vfat = false;
+    int err = 0;
+    std::vector<std::string> changed = {};
+
+    std::string rel(const std::string& name) const { return (c.area ? kAreaPrefix : "") + name; }
+    int parent(const std::string& name, std::vector<std::string>& parts, int& e)
+    {
+        if (!c.split(rel(name), parts) || parts.empty()) {
+            e = EINVAL;
+            return -1;
+        }
+        int d = w.dir(parts, parts.size() - 1, e);
+        if (d >= 0 && !w.entries(d)) {
+            e = errno ? errno : EIO;
+            return -1;
+        }
+        return d;
+    }
+    int synced(int d, const std::string& name, int from)
+    {
+        int fd = o.openat(d, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0), e = 0;
+        for (int at : {fd, d, from})
+            if (!e && (at < 0 || o.fsync(at) != 0))
+                e = errno ? errno : EIO;
+        if (fd >= 0)
+            o.close(fd);
+        return e;
+    }
+    void rest()
+    {
+        if (w.held() + 4 * (size_t)kWebDepthMax > kWebWalkDirs)
+            w.reset();
+    }
+    bool gone(int e) const { return e == ENOENT || e == ENOTDIR || e == EINVAL; }
+    bool there(const std::string& name)
+    {
+        std::vector<std::string> parts;
+        int e = 0, d = parent(name, parts, e);
+        if (d < 0 && !gone(e))
+            err = e;
+        return d >= 0 && w.has(d, parts.back());
+    }
+    int move(const std::string& from, const std::string& to, bool dir)
+    {
+        std::vector<std::string> a, b;
+        int e = 0, pa = parent(from, a, e), pb = pa < 0 ? -1 : parent(to, b, e);
+        if (pb < 0)
+            return e;
+        if (!c.area && !absent(o, pb, b.back()))
+            return EEXIST;
+        bool landed = false;
+        e = sync_rename(o, pa, a.back(), pb, b.back(), &landed, c.area);
+        if (!landed)
+            return e;
+        w.removed(pa, a.back());
+        w.added(pb, {b.back(), dir});
+        if (dir)
+            w.reset();
+        err = e ? e : err;
+        return 0;
+    }
+    void tidy(const std::string& name)
+    {
+        std::vector<std::string> parts;
+        if (!c.split(rel(name), parts))
+            return;
+        while (parts.size() > 1) {
+            parts.pop_back();
+            int e = 0, up = w.dir(parts, parts.size() - 1, e), d = w.dir(parts, parts.size(), e);
+            const std::vector<WebEntry>* in = d < 0 ? nullptr : w.entries(d);
+            if (up < 0 || !in || !in->empty())
+                return;
+            bool out = false;
+            (void)drop_empty(o, up, parts.back(), out);
+            if (!out)
+                return;
+            w.reset();
+        }
+    }
+};
+
+bool let_go(int e) { return e == EEXIST || e == ENOTDIR || e == EINVAL || e == ENAMETOOLONG || e == ENOTEMPTY; }
+
+int take_back(SwapRun& r, Trash& t, uint32_t seq, const std::string& name)
+{
+    std::vector<std::string> parts;
+    int e = 0;
+    if (!r.c.split(r.rel(name), parts) || parts.empty())
+        return EINVAL;
+    WebOpReq q;
+    WebCardJob job;
+    OpRun run{r.st, r.o, r.c, q, job, r.w, r.vfat, std::string(), false};
+    int d = run.dirs(parts, parts.size() - 1, e);
+    if (d < 0)
+        return e ? e : EIO;
+    if (r.w.taken(d, parts.back()) || !absent(r.o, d, parts.back()))
+        return EEXIST;
+    bool landed = false;
+    e = sync_rename(r.o, t.dir, std::to_string(seq), d, parts.back(), &landed, r.c.area);
+    if (!landed || e)
+        return e;
+    r.changed.push_back(abs_of(r.c, r.rel(name)));
+    std::vector<WebTrashEntry>& all = r.st.trash;
+    all.erase(std::remove_if(all.begin(), all.end(), [&](const WebTrashEntry& x) { return x.seq == seq; }), all.end());
+    if (int i = write_index(r.st, r.o, t.web, t.gone))
+        fprintf(stderr, "funeos: web restore index not written: %s\n", strerror(i));
+    r.st.publish(r.c.key);
+    log_info("funeos: %s back in its place after a cut\n", name.c_str());
+    return 0;
+}
+
+int settle_song(SwapRun& r, Trash& t, SwapItem& i, bool gone)
+{
+    const std::string& name = i.pair.from;
+    const LogItem& now = i.pair.entry.item;
+    std::vector<std::string> parts;
+    int e = 0, d = r.parent(name, parts, e);
+    if (d < 0 && !r.gone(e))
+        return e;
+    struct stat st;
+    bool kept = r.o.fstatat(t.dir, std::to_string(i.seq).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0;
+    if (!kept && errno != ENOENT)
+        return errno;
+    kept = kept && S_ISREG(st.st_mode) && (uint64_t)st.st_size == i.size;
+    const WebEntry* at = d < 0 ? nullptr : r.w.has(d, parts.back());
+    if (at && at->dir)
+        return 0;
+    if (at) {
+        if (gone)
+            return 0;
+        if (r.o.fstatat(d, parts.back().c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+            return errno;
+        bool old = (uint64_t)st.st_size == i.size && swap_same_time(st.st_mtime, i.mtime, r.vfat);
+        bool size = (uint64_t)st.st_size == now.size, same = size && swap_same_time(st.st_mtime, now.mtime, r.vfat);
+        i.there = (same && (!old || kept)) || (kept && size && !old);
+        i.pair.entry.item.mtime = (int64_t)st.st_mtime;
+        return old || i.there ? r.synced(d, parts.back(), t.dir) : 0;
+    }
+    if (gone) {
+        i.there = kept;
+        return 0;
+    }
+    e = !kept || e == ENOTDIR || e == EINVAL ? 0 : take_back(r, t, i.seq, name);
+    if (e && let_go(e))
+        fprintf(stderr, "funeos: %s stays in the trash: %s\n", name.c_str(), strerror(e));
+    return let_go(e) ? 0 : e;
+}
+
+int settle_names(SwapRun& r, std::vector<SwapItem>& items)
+{
+    for (SwapItem& i : items) {
+        const LogPair& p = i.pair;
+        r.rest();
+        bool to = r.there(p.to), mid = !i.mid.empty() && r.there(i.mid), from = r.there(p.from);
+        if (r.err)
+            return r.err;
+        if (mid && !to) {
+            int e = r.move(i.mid, p.to, p.dir);
+            to = !e;
+            if (e && r.move(i.mid, p.from, p.dir) != 0)
+                return e;
+        }
+        i.there = to && !from;
+        if (i.there)
+            r.tidy(p.from);
+        if (r.err)
+            return r.err;
+    }
+    return 0;
+}
+
+int settle_lost(SwapRun& r, Trash& t, CardSwap& w)
+{
+    std::vector<WebTrashEntry> all = r.st.trash;
+    std::sort(all.begin(), all.end(), [](const WebTrashEntry& a, const WebTrashEntry& b) { return a.seq > b.seq; });
+    for (const WebTrashEntry& e : all) {
+        std::string name = e.paths.size() == 1 ? e.paths[0] : std::string();
+        if (name.empty() || e.dir || (r.c.area && !area_rel(name)))
+            continue;
+        name.erase(0, r.c.area ? kAreaPrefixLen : 0);
+        LogRec x;
+        LogEntry was;
+        std::vector<std::string> parts;
+        r.rest();
+        int err = 0, d = r.parent(name, parts, err);
+        if (d < 0 && !r.gone(err))
+            return err;
+        if ((d >= 0 && r.w.has(d, parts.back())) || (d < 0 && err != ENOENT) ||
+            !w.log().find(w.storage(), LogKind::File, hash64(name), x) || x.tomb || !log_parse(x.entry, was) ||
+            (was.item.flags & kLogGone) || was.item.size != e.bytes)
+            continue;
+        int back = take_back(r, t, e.seq, name);
+        if (!let_go(back))
+            return back;
+    }
+    return -1;
+}
+
+void swap_lists(WebCards::State& st, WebCardOps& o, const WebCard& c, WebWalk& w, int root, bool vfat,
+                const std::vector<SwapItem>& items, const std::vector<std::string>& cached, WebCardJob& job)
+{
+    WebOpReq q;
+    q.cached = cached;
+    OpRun run{st, o, c, q, job, w, vfat, std::string(), false};
+    const std::string head = c.area ? kAreaPrefix : "";
+    for (const SwapItem& i : items)
+        if (i.there)
+            run.moved(head + i.pair.from, head + i.pair.to, i.pair.dir);
+    run.relink(root);
+}
+
+bool settle_swap(WebCards::State& st, WebCardOps& o, const WebCard& c, const std::vector<std::string>& cached)
+{
+    CardSwap* s = st.swap;
+    SwapState was = s ? s->state() : SwapState::None;
+    if (was == SwapState::None || was == SwapState::Placed)
+        return true;
+    WebCardJob job;
+    int root = card_ok(st, c, job) ? open_root(o, c, job) : -1;
+    if (root < 0) {
+        s->set(was == SwapState::Unknown ? was : SwapState::Open);
+        return false;
+    }
+    SwapRecord rec;
+    int got = s->look(c.dir, rec);
+    if (!got) {
+        o.close(root);
+        s->set(SwapState::None);
+        s->log().swapped(s->storage(), false);
+        return true;
+    }
+    s->set(SwapState::Settling);
+    std::string why;
+    struct statfs f {};
+    Trash t;
+    int e = got < 0 ? EIO : got == 2 && !s->ready() ? EBUSY : o.fstatfs(root, &f) != 0 ? errno : 0;
+    uint8_t code = e ? io_code(e) : prep_card(st, o, c, why);
+    if (!e && !code)
+        e = open_trash(st, o, c, t, true);
+    bool ok = !e && !code, vfat = web_fs((long)f.f_type) == WebFs::Vfat, moved = false;
+    if (ok) {
+        WebWalk w(o, root);
+        SwapRun r{st, o, c, w, vfat};
+        if (got == 2) {
+            e = settle_lost(r, t, *s);
+            if (e < 0)
+                s->bad(c.dir);
+            e = std::max(e, 0);
+        } else if (rec.kind == SwapKind::Names) {
+            e = settle_names(r, rec.items);
+        } else {
+            for (size_t k = 0; k < rec.items.size() && !e; k++)
+                e = settle_song(r, t, rec.items[k], rec.kind == SwapKind::Gone);
+        }
+        e = e ? e : r.err;
+        job.fold = web_fs((long)f.f_type) != WebFs::Other;
+        if (!e && got == 1 && rec.kind == SwapKind::Names)
+            swap_lists(st, o, c, w, root, vfat, rec.items, cached, job);
+        moved = !r.changed.empty() || !job.moved.empty();
+        s->moved(r.changed);
+        s->moved(job.changed);
+        ok = !e;
+    }
+    o.close(root);
+    if (!ok) {
+        const std::string name = rec.items.empty() ? std::string() : rec.items[0].pair.from;
+        s->note(name, e ? io_text(e) : why);
+        fprintf(stderr, "funeos: %s not settled after a cut: %s\n", name.c_str(), e ? strerror(e) : why.c_str());
+        s->set(SwapState::Open);
+        return false;
+    }
+    s->note("", "");
+    bool some = got == 1 && std::any_of(rec.items.begin(), rec.items.end(), [](const SwapItem& i) { return i.there; });
+    if (!some)
+        return s->clear(c.dir, moved);
+    bool names = rec.kind == SwapKind::Names;
+    s->placed(std::move(rec), moved);
+    if (!names && s->entries() == 0)
+        return s->clear(c.dir, moved);
+    return true;
+}
+
+}
+
+std::shared_ptr<WebCardJob> WebCards::settle(std::vector<std::string> cached)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    CardSwap* s = st->swap;
+    if (!s || c.root.empty() || !c.key || !persist_) {
+        job->fail(proto::err::noCard, "no card");
+        return job;
+    }
+    (void)s->settling();
+    auto open = [s] {
+        if (s->state() == SwapState::Settling)
+            s->set(SwapState::Open);
+    };
+    persist_->call(
+        c.web(),
+        [st, job, c, cached = std::move(cached), open] {
+            bool ok = settle_swap(*st, *st->ops, c, cached);
+            open();
+            if (!ok)
+                return job->fail(proto::err::busy, "moves");
+            job->finish();
+        },
+        [job, open] {
+            open();
+            job->fail(proto::err::busy, "hold");
+        });
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::close_swap()
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c] {
+        CardSwap* s = st->swap;
+        if (!s || s->state() != SwapState::Placed || !card_ok(*st, c, *job))
+            return job->fail(proto::err::busy, "moves");
+        if (!s->clear(c.dir, s->relist()))
+            return job->fail(proto::err::unknown, "io");
+        job->finish();
+    });
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::shift(SwapRecord rec, WebOpReq q,
+                                            std::function<std::string(const SwapItem&)> before)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, rec = std::move(rec), q = std::move(q), before = std::move(before)]() mutable {
+        namespace f = proto::val::CARD_OP_FAIL;
+        WebCardOps& o = *st->ops;
+        CardSwap* s = st->swap;
+        q.busy = st->busy(std::move(q.busy));
+        if (!s || !card_ok(*st, c, *job))
+            return job->fail(proto::err::busy, "moves");
+        if (st->computer_moved() || st->follows || st->owed || !settle_swap(*st, o, c) || s->open())
+            return job->fail(proto::err::busy, "moves");
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        struct statfs fs {};
+        std::string why;
+        if (o.fstatfs(root, &fs) != 0 || !st->open_fat(c, why)) {
+            o.close(root);
+            return job->fail(proto::err::unknown, why.empty() ? "io" : why);
+        }
+        bool vfat = web_fs((long)fs.f_type) == WebFs::Vfat, stuck = false;
+        job->fold = web_fs((long)fs.f_type) != WebFs::Other;
+        {
+            WebWalk w(o, root);
+            SwapRun r{*st, o, c, w, vfat};
+            OpRun op{*st, o, c, q, *job, w, vfat, std::string(), false};
+            op.every = true;
+            std::vector<std::string> failed;
+            auto below = [&](const std::string& name) {
+                return std::any_of(failed.begin(), failed.end(), [&](const std::string& p) { return under(name, p); });
+            };
+            auto left = [&](const SwapItem& i, uint8_t code) {
+                op.miss(i.pair.from, code);
+                if (i.pair.dir)
+                    failed.insert(failed.end(), {i.pair.from, i.pair.to});
+            };
+            auto can = [&](SwapItem& i) {
+                std::vector<std::string> a, b;
+                int e = 0, d = r.parent(i.pair.from, a, e), n = 0;
+                const WebEntry* at = d < 0 ? nullptr : w.has(d, a.back());
+                if (!at && (d >= 0 || r.gone(e)))
+                    return -1;
+                if (!at)
+                    return (int)f::io;
+                if (at->dir != i.pair.dir || below(i.pair.from) || below(i.pair.to))
+                    return (int)f::exists;
+                if (!c.split(r.rel(i.pair.to), b) || web_locked(a) || web_locked(b) || !web_name_ok(b.back(), vfat))
+                    return (int)f::badName;
+                if (in_use(q.busy, r.rel(i.pair.from)) || in_use(q.busy, r.rel(i.pair.to)))
+                    return (int)f::busy;
+                int p = r.parent(i.pair.to, b, n);
+                if (p < 0)
+                    return n == ENOENT ? 0 : (int)f::exists;
+                struct stat x, y;
+                bool found = o.fstatat(p, b.back().c_str(), &y, AT_SYMLINK_NOFOLLOW) == 0;
+                bool same = found && o.fstatat(d, a.back().c_str(), &x, AT_SYMLINK_NOFOLLOW) == 0 &&
+                            x.st_ino == y.st_ino && x.st_dev == y.st_dev;
+                if (w.has(p, b.back()) || (found && !same))
+                    return (int)f::exists;
+                if (same) {
+                    i.mid = i.pair.to + ".tmp";
+                    if (web_units(b.back()) + 4 > kWebNameUnits || r.there(i.mid))
+                        return (int)f::badName;
+                }
+                return before && !before(i).empty() ? (int)f::busy : 0;
+            };
+            std::vector<SwapItem> go;
+            for (SwapItem& i : rec.items) {
+                r.rest();
+                int code = can(i);
+                if (code > 0 || (code < 0 && i.pair.theirs))
+                    left(i, code > 0 ? (uint8_t)code : f::notFound);
+                else if (!code)
+                    go.push_back(std::move(i));
+            }
+            rec.items = std::move(go);
+            if (!rec.items.empty() && !(why = s->write(c.dir, rec)).empty()) {
+                o.close(root);
+                return job->fail(why == "card full" ? proto::err::noSpace : proto::err::unknown, why);
+            }
+            for (SwapItem& i : rec.items) {
+                std::vector<std::string> b;
+                int e = 0;
+                r.rest();
+                if (below(i.pair.from) || below(i.pair.to))
+                    e = ENOENT;
+                else if (c.split(r.rel(i.pair.to), b) && op.dirs(b, b.size() - 1, e) >= 0)
+                    e = r.move(i.pair.from, i.mid.empty() ? i.pair.to : i.mid, i.pair.dir);
+                else
+                    e = e ? e : EIO;
+                if (!e && !i.mid.empty() && (e = r.move(i.mid, i.pair.to, i.pair.dir)) != 0)
+                    stuck = r.move(i.mid, i.pair.from, i.pair.dir) != 0 || stuck;
+                i.there = !e;
+                if (e) {
+                    fprintf(stderr, "funeos: sync rename %s: %s\n", i.pair.from.c_str(), strerror(e));
+                    left(i, e == EEXIST ? f::exists : f::io);
+                } else {
+                    r.tidy(i.pair.from);
+                }
+            }
+            stuck = stuck || r.err;
+            if (!stuck && !rec.items.empty())
+                swap_lists(*st, o, c, w, root, vfat, rec.items, q.cached, *job);
+        }
+        o.close(root);
+        if (rec.items.empty())
+            return job->finish();
+        if (stuck) {
+            s->set(SwapState::Open);
+            return job->fail(proto::err::unknown, "io");
+        }
+        st->wrote(q.peer);
+        if (std::none_of(rec.items.begin(), rec.items.end(), [](const SwapItem& i) { return i.there; })) {
+            (void)s->clear(c.dir, false);
+            return job->finish();
+        }
+        s->moved(job->changed);
+        s->placed(std::move(rec), true);
+        job->finish();
+    }, true, true, SongUse::Change);
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::retime(const std::string& rel, WebKeep keep)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, rel, keep = std::move(keep)] {
+        WebCardOps& o = *st->ops;
+        int root = card_ok(*st, c, *job) ? open_root(o, c, *job) : -1;
+        if (root < 0)
+            return job->fail(proto::err::busy, "card");
+        o.close(root);
+        std::string why = keep.before ? keep.before(0) : std::string();
+        if (!why.empty())
+            return job->fail(proto::err::busy, why);
+        std::vector<std::string> up;
+        web_split(rel, up);
+        const std::string name = up.empty() ? std::string() : up.back();
+        const size_t cut = rel.rfind('/');
+        int at = name.empty() ? -1 : open_under(o, c.root, cut == std::string::npos ? std::string() : rel.substr(0, cut));
+        int fd = at < 0 ? -1 : o.openat(at, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+        struct stat sb;
+        bool ok = fd >= 0 && keep_time(o, fd, keep.mtime) && o.fsync(fd) == 0 && fstat(fd, &sb) == 0;
+        int e = errno;
+        for (int d : {fd, at})
+            if (d >= 0)
+                o.close(d);
+        if (!ok)
+            return job->fail(io_code(e), io_text(e));
+        if (keep.after && !keep.after((int64_t)sb.st_mtime))
+            return job->fail(proto::err::unknown, "not entered");
+        job->changed.push_back(c.root + "/" + rel);
+        job->finish();
+    }, true, true, SongUse::Change);
+    return job;
+}
+
 std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
 {
     auto job = std::make_shared<WebCardJob>();
@@ -4023,6 +4556,11 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         uint8_t h[32];
         if (!card_ok(*st, c, *job))
             return done();
+        if (!settle_swap(*st, o, c)) {
+            job->fail(proto::err::busy, "moves");
+            return done();
+        }
+        unsynced = 0;
         if (part->fd < 0 || part->at != part->size || part->due || sha.size() != sizeof h) {
             job->fail(proto::err::badValue, "incomplete");
             return done();
@@ -4085,7 +4623,7 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         const WebEntry* old = code ? nullptr : w.has(parent, name);
         const bool swap = c.area && old && part->replace;
         uint32_t old_seq = st->counter;
-        if (!code && keep.before && !(why = keep.before()).empty()) {
+        if (!code && keep.before && !(why = keep.before(old_seq)).empty()) {
             code = proto::err::busy;
         } else if (old && old->dir) {
             code = proto::err::exists;
@@ -4133,10 +4671,12 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
                 sync_note(re, "upload", part->path);
             }
         }
-        if (landed && keep.after) {
-            struct stat ls {};
-            keep.after(o.fstatat(parent, name.c_str(), &ls, AT_SYMLINK_NOFOLLOW) == 0 ? (int64_t)ls.st_mtime : -1);
-        }
+        const bool swapping = st->swap && st->swap->state() == SwapState::Running;
+        struct stat ls {};
+        bool entered = !landed || !keep.after ||
+                       ((!swapping || !unsynced) &&
+                        keep.after(o.fstatat(parent, name.c_str(), &ls, AT_SYMLINK_NOFOLLOW) == 0 ? (int64_t)ls.st_mtime
+                                                                                                  : -1));
         o.close(root);
         if (landed) {
             st->part_size.erase(part->name + kWebPartExt);
@@ -4162,6 +4702,15 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
             log_info("funeos: web upload %s sealed\n", part->path.c_str());
         }
         done();
+        if (st->swap && st->swap->state() == SwapState::Running) {
+            st->swap->set(SwapState::Open);
+            if (!landed && !unsynced)
+                (void)settle_swap(*st, o, c);
+        }
+        if (!code && !entered) {
+            code = proto::err::unknown;
+            why = "not entered";
+        }
         if (code)
             return job->fail(code, why);
         LinkWriter body;

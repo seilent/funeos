@@ -372,7 +372,10 @@ bool SyncTable::add(const SyncEntry& x)
             i.size = e.item.size;
             i.crc = e.item.crc;
         }
-        i.time = e.kind == LogKind::Book ? sync_book_time(e.item) : e.kind == LogKind::File ? e.item.mtime : 0;
+        i.time = e.kind == LogKind::Book    ? sync_book_time(e.item)
+                 : e.kind == LogKind::File  ? e.item.mtime
+                 : e.kind == LogKind::PlRow ? (int64_t)row_act(e)
+                                            : 0;
         bool live = x.state == SyncState::Live, file = e.kind == LogKind::File, list = e.kind == LogKind::Playlist;
         if (file || list) {
             uint32_t dir = dir_of_file(e.item.name);
@@ -562,7 +565,8 @@ void SyncTable::acts_against(const SyncTable& theirs)
     for (SyncItem& i : items_) {
         const SyncItem* o = theirs.find(i.kind, i.key);
         uint64_t lifted = std::max(lift_of(i.kind, i.key), theirs.lift_of(i.kind, i.key));
-        bool on = sync_acts(group_, holder_, other_, i, o ? o->at : SyncAt::Own, o != nullptr, lifted);
+        const bool both = i.live() && o && o->live();
+        bool on = sync_acts(group_, holder_, other_, i, o ? o->at : SyncAt::Own, o != nullptr, both, lifted);
         i.flags = (uint8_t)((i.flags & ~kSyncActs) | (on ? kSyncActs : 0));
     }
 }

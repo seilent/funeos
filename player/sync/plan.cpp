@@ -321,7 +321,9 @@ void Planner::lists()
         return;
     for (const SyncItem& m : mine_.items()) {
         uint64_t list = m.kind == LogKind::PlRow ? mine_.list_of(m.key) : 0;
-        if (list && lists_gone_.count(list) && sync_later(m, at(theirs_, LogKind::Playlist, list)))
+        SyncItem act = m;
+        act.stamp = m.time > 0 ? std::min(m.stamp, (uint64_t)m.time) : m.stamp;
+        if (list && lists_gone_.count(list) && sync_later(act, at(theirs_, LogKind::Playlist, list)))
             lists_kept_.insert(list);
     }
     for (const SyncItem& m : mine_.items()) {

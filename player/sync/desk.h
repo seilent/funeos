@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <deque>
 #include <functional>
@@ -11,13 +12,14 @@
 #include "../lib/arttake.h"
 #include "../lib/chglog.h"
 #include "../lib/taken.h"
+#include "../web/swap.h"
 
 namespace fd {
 
 constexpr const char* kSyncNotKept = "old state not saved";
 
-enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take, Want, Store };
-enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, Missed, File, Shut };
+enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take, Want, Store, Names, Time };
+enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, Missed, File, Shut, Named };
 
 struct SyncPass {
     SyncHand what = SyncHand::Offer;
@@ -31,6 +33,10 @@ struct SyncPass {
     std::shared_ptr<ListIn> list;
     std::shared_ptr<MarksIn> marks;
     std::shared_ptr<ArtIn> art;
+    uint32_t page = 0;
+    bool replace = false, own = false;
+    RowHad mine;
+    std::vector<SwapItem> names;
 };
 
 struct SyncBack {
@@ -42,12 +48,13 @@ struct SyncBack {
     uint64_t offset = 0, size = 0;
     int64_t mtime = -1;
     std::string text, name;
-    std::vector<uint64_t> unfit;
+    std::vector<uint64_t> unfit, busy;
 };
 
 class SyncDesk {
 public:
     std::function<void()> wake_main, wake_pump;
+    std::atomic<bool> naming{false};
 
     void pass(SyncPass p)
     {

@@ -30323,21 +30323,6 @@ bool App::ask_touch() const
     }
 }
 
-namespace {
-
-[[maybe_unused]] std::string cased_path(const std::string& s)
-{
-    std::string out;
-    for (size_t at = 0; at < s.size();) {
-        size_t e = std::min(s.find(" > ", at), s.size());
-        out += (at ? " > " : "") + style::cased(s.substr(at, e - at));
-        at = std::min(e + 3, s.size());
-    }
-    return out;
-}
-
-}
-
 void App::style_ask_feed(style::View& v) const
 {
     if constexpr (board::kStyleUi) {
@@ -30365,7 +30350,7 @@ void App::style_ask_feed(style::View& v) const
         std::vector<std::string> notes = menu_.note_lines();
         for (std::string& l : notes)
             if (ask_.kind == DialogKind::AutoNotice || l == kNoChanges)
-                l = cased_path(l);
+                l = style::cased(l);
         for (size_t i = 0; i < given.size(); i++)
             given[i] = (int)i < ask_.lead && (ask_.named || (int)i < ask_.names || (names && i == 0));
         v.ask = (int)ask_.kind;

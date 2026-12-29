@@ -182,7 +182,7 @@ std::string cased(const std::string& s)
         return "Pin";
     std::string out = s;
     bool first = true, number = false;
-    size_t last = std::string::npos;
+    size_t last = std::string::npos, path = out.find(" > ");
     for (size_t b = 0; b < out.size();) {
         if (!word_char(out, b)) {
             b++;
@@ -211,7 +211,8 @@ std::string cased(const std::string& s)
             out.replace(b, e - b, fixed);
         else if (!up || !low)
             out.replace(b, e - b, w);
-        if (first && !fixed && (!up || !low) && std::islower((unsigned char)out[b]))
+        bool step = path != std::string::npos && (e == path || (b >= 3 && out.compare(b - 3, 3, " > ") == 0));
+        if ((first || step) && !fixed && (!up || !low) && std::islower((unsigned char)out[b]))
             out[b] = (char)std::toupper((unsigned char)out[b]);
         first = false;
         b = e;

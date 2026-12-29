@@ -4860,7 +4860,21 @@ inline int quads_lerp(uint32_t* d, const uint32_t* s, int base, const int* i0, c
 
 inline int roll_quads(uint32_t* h, const uint32_t* sr, int64_t u, int64_t du, int s0, int s1, int k, int k1)
 {
+    const bool near = du > 0 && du < 2 << 16;
+    const uint32_t step[4] = {0, (uint32_t)du, 2 * (uint32_t)du, 3 * (uint32_t)du};
+    const uint32x4_t by = vld1q_u32(step), low = vdupq_n_u32(255), first = vdupq_n_u32(0x03020100);
     for (; k + 4 <= k1; k += 4) {
+        if (const int64_t t = u >> 16; near && t >= s0 && t + 8 <= s1) {
+            const uint32x4_t f = vaddq_u32(vdupq_n_u32((uint32_t)u & 0xFFFF), by);
+            const uint8x16_t at = vreinterpretq_u8_u32(vmlaq_n_u32(first, vshrq_n_u32(f, 16), 0x04040404));
+            const uint8x16x2_t s = {{vreinterpretq_u8_u32(vld1q_u32(sr + t)),
+                                     vreinterpretq_u8_u32(vld1q_u32(sr + t + 4))}};
+            vst1q_u32(h + k, lerp4(vreinterpretq_u32_u8(vqtbl2q_u8(s, at)),
+                                   vreinterpretq_u32_u8(vqtbl2q_u8(s, vaddq_u8(at, vdupq_n_u8(4)))),
+                                   vmulq_n_u32(vandq_u32(vshrq_n_u32(f, 8), low), 0x01010101)));
+            u += 4 * du;
+            continue;
+        }
         uint32_t p[4], q[4], w[4];
         for (int i = 0; i < 4; i++, u += du) {
             int t = (int)(u >> 16);
@@ -4942,9 +4956,16 @@ template <class F> void out_run(typename F::T* d, const uint32_t* a, const uint3
         const int32_t at[4] = {v, v + dv, v + 2 * dv, v + 3 * dv};
         int32x4_t vs = vld1q_s32(at), st = vdupq_n_s32(4 * dv);
         const uint32x4_t top = vdupq_n_u32(255);
-        for (; x + 4 <= n; x += 4, vs = vaddq_s32(vs, st)) {
+        auto put = [&](int i) {
             uint32x4_t w = vmulq_n_u32(vandq_u32(vreinterpretq_u32_s32(vshrq_n_s32(vs, 8)), top), 0x01010101u);
-            vst1q_u32(d + x, lerp4(vld1q_u32(a + x), vld1q_u32(b + x), w));
+            vst1q_u32(d + i, lerp4(vld1q_u32(a + i), vld1q_u32(b + i), w));
+        };
+        for (; x + 4 <= n; x += 4, vs = vaddq_s32(vs, st))
+            put(x);
+        if (x && x < n) {
+            vs = vsubq_s32(vs, vdupq_n_s32((x + 4 - n) * dv));
+            put(n - 4);
+            x = n;
         }
         v += x * dv;
     }
@@ -5141,9 +5162,9 @@ void rows_lerp(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int 
     }
 }
 
-template <class O> std::pair<int, int> area_cols(const O& o, int j, int ya, int yb)
+template <class O> std::pair<int, int> area_cols(const O& o, int j, int ya, int yb, int my, int32_t hy)
 {
-    double a = o.back[3], c = a * 0.5 + o.back[5] + o.hy / 65536.0, lo = o.xa, hi = o.xb;
+    double a = o.back[3], c = a * 0.5 + o.back[5] + hy / 65536.0, lo = o.xa, hi = o.xb;
     auto edge = [&](double r, bool under) {
         if (under == (a > 0))
             hi = std::min(hi, r / a + 2);
@@ -5153,7 +5174,7 @@ template <class O> std::pair<int, int> area_cols(const O& o, int j, int ya, int 
     if (j < o.at.y1 - 1)
         edge(j + 1 - c - o.back[4] * (ya + 0.5), true);
     if (j > o.at.y0)
-        edge(j - o.my + 1 - c - o.back[4] * (yb - 0.5), false);
+        edge(j - my + 1 - c - o.back[4] * (yb - 0.5), false);
     int x0 = (int)std::floor(lo) - o.xa, x1 = (int)std::ceil(hi) - o.xa;
     return x0 < x1 ? std::pair{x0, x1} : std::pair{0, o.xb - o.xa};
 }
@@ -5176,7 +5197,8 @@ void area_short(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, typ
             slot = ring_next(slot, o.ring);
         }
         if (const int* t = tag + 3 * (size_t)slot; t[0] != at || t[1] == t[2]) {
-            auto [x0, x1] = area_cols(o, at, kept ? c.kept.made.ya : o.ya, kept ? c.kept.made.yb : o.yb);
+            auto [x0, x1] =
+                area_cols(o, at, kept ? c.kept.made.ya : o.ya, kept ? c.kept.made.yb : o.yb, o.my, o.hy);
             smooth_line(c, o, at, slot, x0, x1);
         }
         c.ln[(size_t)(j - lo)] = lb + (size_t)slot * n;
@@ -5321,32 +5343,45 @@ void smooth_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
                 j0 = jn;
             }
         };
-        struct Need {
-            int j, s, a, b;
-        };
-        Need need[4];
-        int nn = 0;
-        walk([&](int x, int e, int j0, int s0, int j1, int s1, int32_t) {
-            for (int i = 0; i < nn;)
-                if (need[i].j != j0 && need[i].j != j1) {
-                    smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
-                    need[i] = need[--nn];
-                } else {
-                    i++;
+        if constexpr (std::is_same_v<F, X888>) {
+            const bool kept = o.form == kFormLines;
+            const int* tag = kept ? c.kept.at.data() : c.tags.data() + o.tag;
+            const int32_t va = (int32_t)(v - 32768), vb = va + (m - 1) * dv;
+            const int hi = std::clamp((std::max(va, vb) >> 16) + 1, o.at.y0, o.at.y1 - 1);
+            int j = std::clamp(std::min(va, vb) >> 16, o.at.y0, o.at.y1 - 1);
+            for (int s = j % o.ring; j <= hi; j++, s = ring_next(s, o.ring))
+                if (const int* t = tag + 3 * (size_t)s; t[0] != j || t[1] == t[2]) {
+                    auto [x0, x1] = kept || ad <= 512 ? std::pair{0, n} : area_cols(o, j, o.ya, o.yb, 2, -32768);
+                    smooth_line(c, o, j, s, x0, x1);
                 }
-            auto note = [&](int jl, int sl) {
-                for (int i = 0; i < nn; i++)
-                    if (need[i].j == jl) {
-                        need[i].b = e;
-                        return;
-                    }
-                need[nn++] = {jl, sl, x, e};
+        } else {
+            struct Need {
+                int j, s, a, b;
             };
-            note(j0, s0);
-            note(j1, s1);
-        });
-        for (int i = 0; i < nn; i++)
-            smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
+            Need need[4];
+            int nn = 0;
+            walk([&](int x, int e, int j0, int s0, int j1, int s1, int32_t) {
+                for (int i = 0; i < nn;)
+                    if (need[i].j != j0 && need[i].j != j1) {
+                        smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
+                        need[i] = need[--nn];
+                    } else {
+                        i++;
+                    }
+                auto note = [&](int jl, int sl) {
+                    for (int i = 0; i < nn; i++)
+                        if (need[i].j == jl) {
+                            need[i].b = e;
+                            return;
+                        }
+                    need[nn++] = {jl, sl, x, e};
+                };
+                note(j0, s0);
+                note(j1, s1);
+            });
+            for (int i = 0; i < nn; i++)
+                smooth_line(c, o, need[i].j, need[i].s, need[i].a, need[i].b);
+        }
         const uint32_t* lb = o.form == kFormLines ? c.kept.px.data() : c.lines.data() + o.line;
         walk([&](int x, int e, int, int s0, int, int s1, int32_t vv) {
             out_run<F>(d + (x - k0), lb + (size_t)s0 * n + x, lb + (size_t)s1 * n + x, vv, dv, e - x);
@@ -5587,6 +5622,48 @@ SurfaceT<F, L> blend_rows(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::
     return s;
 }
 
+#if defined(__aarch64__)
+inline void grid_quad(uint32_t* h, const uint32_t* p, size_t st, uint32_t iu, uint32_t iv, uint32_t su, uint32_t sv)
+{
+    uint32x2_t a[4], b[4];
+    uint32_t u[4], v[4];
+    for (int i = 0; i < 4; i++, iu += su, iv += sv) {
+        const uint32_t* s = p + (size_t)(iv >> 16) * st + (iu >> 16);
+        a[i] = vld1_u32(s);
+        b[i] = vld1_u32(s + st);
+        u[i] = iu;
+        v[i] = iv;
+    }
+    auto part = [](const uint32_t* w) {
+        return vmulq_n_u32(vandq_u32(vshrq_n_u32(vld1q_u32(w), 8), vdupq_n_u32(255)), 0x01010101);
+    };
+    const uint32x4_t a0 = vcombine_u32(a[0], a[1]), a1 = vcombine_u32(a[2], a[3]), b0 = vcombine_u32(b[0], b[1]),
+                     b1 = vcombine_u32(b[2], b[3]), x = part(u);
+    vst1q_u32(h, lerp4(lerp4(vuzp1q_u32(a0, a1), vuzp2q_u32(a0, a1), x),
+                       lerp4(vuzp1q_u32(b0, b1), vuzp2q_u32(b0, b1), x), part(v)));
+}
+
+inline int mid_quads(uint32_t* d, const uint32_t* a, const uint32_t* b, int n)
+{
+    int x = 0;
+    for (; x + 4 <= n; x += 4)
+        vst1q_u32(d + x, vreinterpretq_u32_u8(vhaddq_u8(vreinterpretq_u8_u32(vld1q_u32(a + x)),
+                                                        vreinterpretq_u8_u32(vld1q_u32(b + x)))));
+    return x;
+}
+
+inline int pair_quads(uint32_t* d, const uint32_t* q, int n)
+{
+    int x = 0;
+    for (; x + 8 <= n; x += 8, q += 4) {
+        const uint32x4_t a = vld1q_u32(q), b = vld1q_u32(q + 1);
+        vst2q_u32(d + x, (uint32x4x2_t{{a, vreinterpretq_u32_u8(vhaddq_u8(vreinterpretq_u8_u32(a),
+                                                                         vreinterpretq_u8_u32(b)))}}));
+    }
+    return x;
+}
+#endif
+
 template <class F, class L>
 void grid_line(const typename CoverRowsT<F, L>::Op& o, uint32_t* h, int y, int m)
 {
@@ -5611,7 +5688,13 @@ void grid_line(const typename CoverRowsT<F, L>::Op& o, uint32_t* h, int y, int m
     const size_t st = (size_t)o.s.stride;
     uint32_t iu = (uint32_t)(u + lo * du), iv = (uint32_t)(v + lo * dv);
     const uint32_t su = (uint32_t)du, sv = (uint32_t)dv;
-    for (uint32_t *q = h + lo, *e = h + hi; q < e; q++, iu += su, iv += sv) {
+    uint32_t *q = h + lo, *e = h + hi;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>)
+        for (; q + 4 <= e; q += 4, iu += 4 * su, iv += 4 * sv)
+            grid_quad(q, p, st, iu, iv, su, sv);
+#endif
+    for (; q < e; q++, iu += su, iv += sv) {
         const typename F::T *a = p + (size_t)(iv >> 16) * st + (iu >> 16), *b = a + st;
         *q = Grid<F>::node(a[0], a[1], b[0], b[1], iu, iv);
     }
@@ -5638,7 +5721,12 @@ const uint32_t* grid_row(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::O
         return a;
     const uint32_t* b = line((r >> 1) + 1);
     uint32_t* q = base + 2 * (size_t)m;
-    for (int i = 0; i < m; i++)
+    int i = 0;
+#if defined(__aarch64__)
+    if constexpr (std::is_same_v<F, X888>)
+        i = mid_quads(q, a, b, m);
+#endif
+    for (; i < m; i++)
         q[i] = Grid<F>::mid(a[i], b[i]);
     return q;
 }
@@ -5676,6 +5764,11 @@ void grid_span(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int 
         if (k & 1 && n > 0)
             d[x++] = Grid<F>::mid(h[k >> 1], h[(k + 1) >> 1]);
         const uint32_t* q = h + ((k + x) >> 1);
+#if defined(__aarch64__)
+        const int quads = pair_quads(d + x, q, n - x);
+        x += quads;
+        q += quads / 2;
+#endif
         for (; x + 2 <= n; x += 2, q++) {
             d[x] = q[0];
             d[x + 1] = Grid<F>::mid(q[0], q[1]);

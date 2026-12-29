@@ -80,6 +80,7 @@ constexpr char kSyncIdMagic[] = "fsid";
 constexpr char kSyncPeersMagic[] = "fspe";
 constexpr char kSyncCtrMagic[] = "fsct";
 constexpr char kSyncPendMagic[] = "fspd";
+constexpr char kSyncGroupMagic[] = "fsgr";
 constexpr uint32_t kSyncFileVersion = 1;
 constexpr char kWebSlotMagic[] = "FWTRASH1";
 constexpr char kWebInfMagic[] = "FWPART01";
@@ -198,6 +199,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kSyncPeersMagic),
     FD_IFACE(kSyncCtrMagic),
     FD_IFACE(kSyncPendMagic),
+    FD_IFACE(kSyncGroupMagic),
     FD_IFACE(kSyncFileVersion),
     FD_IFACE(kWebSlotMagic),
     FD_IFACE(kWebInfMagic),

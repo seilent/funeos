@@ -29,6 +29,18 @@
 
 namespace fd {
 
+std::string card_fold(const std::string& s)
+{
+    std::string out;
+    const char* p = s.data();
+    const char* end = p + s.size();
+    while (p < end) {
+        uint32_t c = utf8_next(p, end);
+        utf8_put(out, c == 0x0131 ? 'i' : c == 0x017f ? 's' : c);
+    }
+    return fold_lower(out);
+}
+
 namespace {
 
 constexpr int kDirOpen = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
@@ -59,18 +71,6 @@ bool valid_utf8(const std::string& s)
             return false;
     }
     return true;
-}
-
-std::string card_fold(const std::string& s)
-{
-    std::string out;
-    const char* p = s.data();
-    const char* end = p + s.size();
-    while (p < end) {
-        uint32_t c = utf8_next(p, end);
-        utf8_put(out, c == 0x0131 ? 'i' : c == 0x017f ? 's' : c);
-    }
-    return fold_lower(out);
 }
 
 bool name_less(const WebEntry& a, const WebEntry& b)

@@ -67,6 +67,7 @@ public:
 
 WebCardOps& web_card_ops();
 
+std::string card_fold(const std::string& s);
 bool web_split(const std::string& rel, std::vector<std::string>& parts);
 std::string web_join(const std::vector<std::string>& parts, size_t n);
 bool web_locked(const std::vector<std::string>& parts, bool card = false);

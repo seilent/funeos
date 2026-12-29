@@ -3723,6 +3723,8 @@ uint8_t file_type(const std::string& name)
 
 }
 
+bool log_file_ok(const std::string& rel) { return card_rel_ok(rel) && file_type(rel) != kTypeOther; }
+
 static size_t album_folder(const std::string& name)
 {
     size_t at = name.find('\n');

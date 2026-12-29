@@ -71,6 +71,7 @@ constexpr size_t kBookHead = 51;
 std::string book_join(const std::string& head, const std::string& file);
 bool book_split(const std::string& value, std::string& head, std::string& file);
 std::string album_name(const Snapshot& s, uint32_t album);
+bool log_file_ok(const std::string& rel);
 std::string log_rel(const std::string& name);
 std::string log_view(const std::string& name);
 std::string log_view_album(const std::string& name);

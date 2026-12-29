@@ -11,6 +11,7 @@
 #include "../lib/util.h"
 #include "../link/frame.h"
 #include "beacon.h"
+#include "bytes.h"
 
 namespace fd {
 
@@ -18,123 +19,9 @@ namespace {
 
 constexpr size_t kPeersCap = 131072;
 
-enum class Got { absent, ok, bad, newer };
-
-struct Out {
-    std::string b;
-
-    void u8(uint8_t v) { b.push_back((char)v); }
-    void u64(uint64_t v)
-    {
-        for (int i = 0; i < 8; i++)
-            b.push_back((char)(v >> (8 * i)));
-    }
-    void raw(const void* p, size_t n) { b.append((const char*)p, n); }
-    void str(const std::string& s)
-    {
-        b.push_back((char)(s.size() & 0xff));
-        b.push_back((char)(s.size() >> 8));
-        b += s;
-    }
-};
-
-struct In {
-    const std::vector<uint8_t>& v;
-    size_t at = 0;
-    bool ok = true;
-
-    bool raw(void* p, size_t n)
-    {
-        ok = ok && n <= v.size() - at;
-        if (ok) {
-            memcpy(p, v.data() + at, n);
-            at += n;
-        }
-        return ok;
-    }
-    uint8_t u8()
-    {
-        uint8_t x = 0;
-        raw(&x, 1);
-        return x;
-    }
-    uint64_t u64()
-    {
-        uint8_t p[8] = {};
-        raw(p, 8);
-        uint64_t x = 0;
-        for (int i = 8; i-- > 0;)
-            x = x << 8 | p[i];
-        return x;
-    }
-    std::string str(size_t cap)
-    {
-        uint8_t p[2] = {};
-        raw(p, 2);
-        size_t n = p[0] | (size_t)p[1] << 8;
-        ok = ok && n <= cap && n <= v.size() - at;
-        std::string s;
-        if (ok) {
-            s.assign((const char*)v.data() + at, n);
-            at += n;
-        }
-        return s;
-    }
-};
-
-bool own_dir(const std::string& dir)
-{
-    mkdirs(dir_of(dir));
-    if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
-        return false;
-    return chmod(dir.c_str(), 0700) == 0;
-}
-
-bool write_file(const std::string& path, const char* magic, const std::string& body)
-{
-    std::string d;
-    d.reserve(body.size() + 9);
-    d.append(magic, 4);
-    d.push_back((char)kSyncFileVersion);
-    d += body;
-    uint32_t crc = crc32(d.data(), d.size());
-    for (int i = 0; i < 4; i++)
-        d.push_back((char)(crc >> (8 * i)));
-    bool ok = own_dir(dir_of(path)) && write_atomic(path, d.data(), d.size(), "", 0600);
-    link_wipe(&d[0], d.size());
-    return ok;
-}
-
-Got read_body(const std::string& path, const char* magic, size_t cap, std::vector<uint8_t>& body, std::string& why)
-{
-    errno = 0;
-    if (!read_file(path, body, cap)) {
-        if (errno == ENOENT)
-            return Got::absent;
-        why = errno ? strerror(errno) : "size";
-        return Got::bad;
-    }
-    if (body.size() < 9 || memcmp(body.data(), magic, 4)) {
-        why = "form";
-        return Got::bad;
-    }
-    uint32_t crc = 0;
-    for (int i = 4; i-- > 0;)
-        crc = crc << 8 | body[body.size() - 4 + (size_t)i];
-    if (crc32(body.data(), body.size() - 4) != crc) {
-        why = "crc";
-        return Got::bad;
-    }
-    if (body[4] > kSyncFileVersion)
-        return Got::newer;
-    if (body[4] != kSyncFileVersion) {
-        why = "form";
-        return Got::bad;
-    }
-    body.erase(body.end() - 4, body.end());
-    body.erase(body.begin(), body.begin() + 5);
-    return Got::ok;
-}
+using Got = SyncGot;
+using Out = SyncPack;
+using In = SyncUnpack;
 
 const char* magic_of(const std::string& file)
 {
@@ -188,7 +75,7 @@ bool SyncKeys::load()
         rng_ = std::make_unique<WebRandom>();
     std::vector<uint8_t> v;
     std::string why;
-    Got g = read_body(dir_ + "/id", kSyncIdMagic, 256, v, why);
+    Got g = sync_file_read(dir_ + "/id", kSyncIdMagic, 256, v, why);
     if (g == Got::newer)
         return fail("id", kSyncNewer);
     if (g == Got::bad)
@@ -209,12 +96,12 @@ bool SyncKeys::load()
         if (!sync_public(priv_, pub_))
             return fail("id", "key");
         o.raw(pub_.data(), pub_.size());
-        bool ok = write_file(dir_ + "/id", kSyncIdMagic, o.b);
+        bool ok = sync_file_write(dir_ + "/id", kSyncIdMagic, o.b);
         link_wipe(&o.b[0], o.b.size());
         if (!ok)
             return fail("id", strerror(errno));
     }
-    g = read_body(dir_ + "/peers", kSyncPeersMagic, kPeersCap, v, why);
+    g = sync_file_read(dir_ + "/peers", kSyncPeersMagic, kPeersCap, v, why);
     if (g == Got::newer)
         return fail("peers", kSyncNewer);
     if (g == Got::bad)
@@ -242,7 +129,7 @@ bool SyncKeys::load()
     for (const SyncPeer& p : peers_)
         if (!ctr(p.key))
             return false;
-    g = read_body(dir_ + "/pending", kSyncPendMagic, 1024, v, why);
+    g = sync_file_read(dir_ + "/pending", kSyncPendMagic, 1024, v, why);
     if (g == Got::newer)
         return fail("pending", kSyncNewer);
     bool lost = g == Got::bad;
@@ -287,7 +174,7 @@ bool SyncKeys::remake()
     for (const std::string& f : files) {
         std::vector<uint8_t> v;
         std::string why;
-        Got g = read_body(dir_ + "/" + f, magic_of(f), kPeersCap, v, why);
+        Got g = sync_file_read(dir_ + "/" + f, magic_of(f), kPeersCap, v, why);
         wipe(v);
         if (g == Got::newer)
             return fail(f, kSyncNewer);
@@ -346,7 +233,7 @@ bool SyncKeys::save_peers(const std::vector<SyncPeer>& v)
         o.u64((uint64_t)p.paired);
         o.u64((uint64_t)p.seen);
     }
-    if (write_file(dir_ + "/peers", kSyncPeersMagic, o.b))
+    if (sync_file_write(dir_ + "/peers", kSyncPeersMagic, o.b))
         return true;
     fprintf(stderr, "funeos: sync store peers not written: %s\n", strerror(errno));
     return false;
@@ -419,7 +306,7 @@ bool SyncKeys::keep(const SyncPending& p, int64_t now)
     o.str(k.board);
     o.str(k.addr);
     o.u64((uint64_t)k.until);
-    bool ok = write_file(dir_ + "/pending", kSyncPendMagic, o.b);
+    bool ok = sync_file_write(dir_ + "/pending", kSyncPendMagic, o.b);
     link_wipe(&o.b[0], o.b.size());
     if (!ok)
         return false;
@@ -492,7 +379,7 @@ SyncKeys::Ctr* SyncKeys::ctr(const WebKey& key)
         return &it->second;
     std::vector<uint8_t> v;
     std::string why, file = "ctr/" + name;
-    Got g = read_body(dir_ + "/" + file, kSyncCtrMagic, 64, v, why);
+    Got g = sync_file_read(dir_ + "/" + file, kSyncCtrMagic, 64, v, why);
     if (g == Got::newer) {
         fail(file, kSyncNewer);
         return nullptr;
@@ -521,7 +408,7 @@ bool SyncKeys::save_ctr(const WebKey& key, const Ctr& c)
     Out o;
     o.u64(c.out);
     o.u64(c.in);
-    if (write_file(dir_ + "/ctr/" + ctr_name(key), kSyncCtrMagic, o.b))
+    if (sync_file_write(dir_ + "/ctr/" + ctr_name(key), kSyncCtrMagic, o.b))
         return true;
     fprintf(stderr, "funeos: sync store counter not written: %s\n", strerror(errno));
     return false;

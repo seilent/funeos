@@ -23778,6 +23778,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (sys) {
         lh.image_build = sys->fw_build();
         lh.image_version = sys->fw_version();
+        if (uint32_t left = sys->image_left_seq(); left > sig::running_seq())
+            lh.image_left = sig::fwver(left);
     }
     LinkServer companion(app, lh, link_time);
     companion.set_epoll(ep);

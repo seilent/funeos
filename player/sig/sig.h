@@ -162,6 +162,7 @@ PlCheck pl_read(int fd, uint64_t size, const char* board, bool gl, PlStatement& 
 bool pl_tail(int fd, uint64_t size);
 bool version_ok(std::string_view v);
 uint32_t fwseq(const std::string& v);
+std::string fwver(uint32_t seq);
 std::string changes_problem(const char* p, size_t n, std::string_view own);
 std::vector<FloorLine> floor_parse(const std::string& text, std::vector<int>* skipped);
 int floor_load(const std::string& path, std::vector<FloorLine>& out, std::vector<int>* skipped);

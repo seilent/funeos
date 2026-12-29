@@ -947,6 +947,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         w.flag(t::playlistsOff, true);
     if (hello_.book_max)
         w.u32(t::bookMax, hello_.book_max);
+    if (!hello_.image_left.empty())
+        w.str(t::imageLeft, hello_.image_left);
     if (hello_.features2 && c.body.has("features2"))
         w.u64(t::features2, hello_.features2);
     send(c.type, proto::flagReply, c.seq, w.data(), now);

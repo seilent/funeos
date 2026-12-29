@@ -501,6 +501,14 @@ uint32_t fwseq(const std::string& v)
     return seq <= 0xffffffffull ? (uint32_t)seq : 0;
 }
 
+std::string fwver(uint32_t seq)
+{
+    uint32_t b = seq <= 4005 ? seq : seq / 1000, last = seq <= 4005 ? 0 : seq % 1000;
+    std::string v = "v" + std::to_string(b / 1000000) + "." + std::to_string(b / 1000 % 1000) + "." +
+                    std::to_string(b % 1000) + (last ? "." + std::to_string(last) : "");
+    return seq && fwseq(v) == seq ? v : "";
+}
+
 std::string changes_problem(const char* p, size_t n, std::string_view own)
 {
     if (n > kPlNotesMax)

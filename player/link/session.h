@@ -35,7 +35,7 @@ struct LinkPkgWent {
 };
 
 struct LinkHello {
-    std::string board, version, image_build, image_version, pkg_armed, pkg_prompt;
+    std::string board, version, image_build, image_version, image_left, pkg_armed, pkg_prompt;
     LinkPkgWent pkg_went;
     uint32_t pkg_min_seq = 0, pkg_go_min = 0;
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;

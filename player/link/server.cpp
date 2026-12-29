@@ -183,6 +183,8 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     if (p->cls != LinkClass::web) {
         h.idle_ms = kLinkIdleMs;
         h.features2 = 1ull << proto::val::FEATURE2::lowPower;
+    } else {
+        h.image_left.clear();
     }
     uint64_t web = 1ull << proto::feature::web | 1ull << proto::feature::cardFiles;
     h.features = p->cls == LinkClass::web ? h.features & link_web_features() : h.features & ~web;

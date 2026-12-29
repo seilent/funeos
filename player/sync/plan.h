@@ -16,6 +16,7 @@ namespace fd {
 constexpr size_t kSyncWorkMax = 16384;
 
 enum class SyncStep : uint8_t { Stamp, Note, Add, Replace, Rename, Remove };
+enum class SyncWith : uint8_t { None, Song, Folder };
 
 struct SyncWork {
     uint64_t key = 0, stamp = 0, origin = 0, from = 0;
@@ -23,8 +24,23 @@ struct SyncWork {
     SyncStep step = SyncStep::Stamp;
     SyncAt at = SyncAt::Own;
     bool own = false;
+    SyncWith with = SyncWith::None;
+    bool tie = false, asked = false;
 };
 static_assert(sizeof(SyncWork) == 40);
+
+struct SyncLoss {
+    LogKind kind = LogKind::File;
+    SyncStep step = SyncStep::Replace;
+    uint64_t key = 0, theirs = 0, their_maker = 0, mine = 0, my_maker = 0;
+
+    bool operator<(const SyncLoss& o) const
+    {
+        return std::tie(kind, step, key, theirs, their_maker, mine, my_maker) <
+               std::tie(o.kind, o.step, o.key, o.theirs, o.their_maker, o.mine, o.my_maker);
+    }
+    bool operator==(const SyncLoss& o) const { return !(*this < o) && !(o < *this); }
+};
 
 struct SyncRename {
     std::string from, to;
@@ -44,6 +60,7 @@ struct SyncAsk {
 struct SyncAnswers {
     std::map<SyncAsk, bool> same;
     std::unordered_set<uint64_t> gone, no_room;
+    std::vector<SyncLoss> use;
 
     static uint64_t id(LogKind kind, uint64_t key) { return key ^ ((uint64_t)kind + 1) * 0x9e3779b97f4a7c15ull; }
 };
@@ -53,11 +70,14 @@ struct SyncPlan {
     std::vector<SyncAsk> ask;
     std::vector<uint64_t> differ, clash;
     std::vector<std::pair<LogKind, uint64_t>> confirm;
+    std::vector<std::pair<uint64_t, uint64_t>> sides;
     SyncCounts n;
     uint64_t need[2] = {};
     uint32_t files[2] = {};
-    bool more = false;
+    bool more = false, cut = false;
 };
+
+bool sync_fixed_list(uint64_t list);
 
 using SyncNameOf = std::function<std::string(uint64_t)>;
 

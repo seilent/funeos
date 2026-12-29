@@ -11,7 +11,7 @@
 namespace fd {
 
 constexpr uint64_t kTreeReadCap = 256ull << 20;
-constexpr size_t kTreeDirBytes = 65536 * 32;
+constexpr size_t kTreeDirBytes = 65536 * 32, kTreeLookBytes = 4 * kTreeDirBytes;
 constexpr uint64_t kMusicPassBytes = 16ull << 20;
 constexpr int64_t kMusicPassMs = 6000;
 
@@ -22,13 +22,13 @@ struct FatTreeOpts {
     bool any_hash = false;
     std::string fs;
     std::string* why_at = nullptr;
-    std::vector<std::string> subs;
+    std::vector<std::string> subs, only;
     std::function<bool(const std::string& name, bool dir, int depth, bool& enter, bool& untimed)> rule;
     std::function<void()> on_dir;
     std::function<void(const std::string& path, bool dir, uint64_t size, uint32_t stamp)> on_entry;
     std::function<void(uint64_t bytes, int64_t ms, uint64_t used)> on_bitmap;
     std::function<int(int fd, uint64_t off, size_t len, std::vector<unsigned char>& pages)> resident;
-    std::function<void(const std::string& rel, int fault, std::vector<TreeEnt>& ents)> on_list;
+    TreeListFn on_list;
 };
 
 struct ExfatGeom {

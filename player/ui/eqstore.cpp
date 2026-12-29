@@ -20,6 +20,7 @@
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/scan.h"
+#include "../lib/taken.h"
 #include "../lib/took.h"
 #include "../lib/util.h"
 #include "prefs.h"
@@ -2204,6 +2205,24 @@ std::vector<std::pair<std::string, std::string>> EqStore::take_notes()
     return out;
 }
 
+void EqStore::turn_off(const std::string& path, bool g, int64_t now)
+{
+    for (int o = 0; o < kEqSlots; o++) {
+        if (keys_[o] == path)
+            keys_[o] = "off";
+        if (presets_[o] == path) {
+            presets_[o] = "off";
+            stale_[o] = true;
+        }
+        if (origin_[o] == path)
+            origin_[o].clear();
+        if (gorigin_[o] == path)
+            gorigin_[o].clear();
+        changed(o, false, now);
+    }
+    repath(path, "off", g);
+}
+
 bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why)
 {
     bool g = graphic_dir(path);
@@ -2223,20 +2242,7 @@ bool EqStore::delete_preset(const std::string& path, int64_t now, EqRefusal* why
     p.seq = persist_ ? drop_file(path, g ? dir_ + "/eq/graphic" : dir_ + "/eq") : 0;
     pending_[path] = p;
     merge();
-    for (int o = 0; o < kEqSlots; o++) {
-        if (keys_[o] == path)
-            keys_[o] = "off";
-        if (presets_[o] == path) {
-            presets_[o] = "off";
-            stale_[o] = true;
-        }
-        if (origin_[o] == path)
-            origin_[o].clear();
-        if (gorigin_[o] == path)
-            gorigin_[o].clear();
-        changed(o, false, now);
-    }
-    repath(path, "off", g);
+    turn_off(path, g, now);
     return true;
 }
 
@@ -2309,7 +2315,7 @@ void EqStore::renewed(const std::string& path, int64_t now)
 }
 
 std::shared_ptr<Took> EqStore::put_taken(const std::string& path, const std::string& text, const LogEntry& e,
-                                         const Old& old, uint64_t& seq)
+                                         bool own, uint64_t seen, const Old& old, uint64_t& seq)
 {
     auto t = std::make_shared<Took>();
     auto end = [t](const char* no) {
@@ -2318,10 +2324,10 @@ std::shared_ptr<Took> EqStore::put_taken(const std::string& path, const std::str
         t->took = !no;
         t->done = true;
     };
-    seq = persist_->call(path, [log = log_, path, text, e, old, end] {
+    seq = persist_->call(path, [log = log_, path, text, e, own, seen, old, end] {
         std::vector<uint8_t> was;
         struct stat st;
-        if (mine_later(*log, 0, e.kind, e.key, e.hlc, e.origin))
+        if (mine_later(*log, 0, e.kind, e.key, {e.key, e.hlc, e.origin}, own, seen))
             return end("changed");
         bool had = read_file(path, was, kTakenOver), there = had || stat(path.c_str(), &st) == 0 || errno != ENOENT;
         if (had != there || (!old.path.empty() && !file_is(old.path, old.text.data(), old.text.size())))
@@ -2330,7 +2336,7 @@ std::shared_ptr<Took> EqStore::put_taken(const std::string& path, const std::str
         if (mkdirs(dir_of(path), dir_mode(board::kDataMode)) &&
             write_atomic(path, text.data(), text.size(), "", board::kDataMode) &&
             file_is(path, text.data(), text.size()))
-            r = log->apply(0, log_bytes(e));
+            r = take_entry(*log, 0, e, own);
         if (r == LogPut::Stored)
             return end(nullptr);
         bool back = had ? file_is(path, was.data(), was.size()) ||
@@ -2343,8 +2349,87 @@ std::shared_ptr<Took> EqStore::put_taken(const std::string& path, const std::str
     return t;
 }
 
-std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, int64_t now, std::string& why,
-                                    bool& held)
+std::shared_ptr<Took> EqStore::drop_taken(const std::string& path, const LogEntry& e, int64_t now, bool own,
+                                          uint64_t seen, std::string& why)
+{
+    const bool g = graphic_dir(path);
+    const EqGraphicSource* gs = g ? graphic_source(path) : nullptr;
+    const EqSource* ps = g ? nullptr : source(path);
+    Old old;
+    Pending q;
+    q.graphic = g;
+    q.by = by_;
+    if (gs || ps) {
+        EqProfileI profile = ps ? ps->profile : EqProfileI();
+        int bands[fa::kEqStageBands] = {};
+        if (gs)
+            std::copy(gs->gains, gs->gains + fa::kEqStageBands, bands);
+        q.name = gs ? gs->name : ps->name;
+        if (!keep_old(g, q.name, profile, bands, now, old)) {
+            why = "too many presets";
+            return nullptr;
+        }
+    }
+    auto t = std::make_shared<Took>();
+    auto end = [t](const char* no) {
+        if (no)
+            t->no.push_back({"", no});
+        t->took = !no;
+        t->done = true;
+    };
+    q.seq = persist_->call(path, [log = log_, path, e, own, seen, old, end] {
+        std::vector<uint8_t> was;
+        if (mine_later(*log, 0, e.kind, e.key, {e.key, e.hlc, e.origin}, own, seen))
+            return end("changed");
+        const bool had = read_file(path, was, kTakenOver);
+        if ((!had && errno != ENOENT) ||
+            (!old.path.empty() && !file_is(old.path, old.text.data(), old.text.size())) ||
+            (had && (unlink(path.c_str()) != 0 || !fsync_dir(dir_of(path)))))
+            return end("not written");
+        LogEntry gone = e;
+        gone.item.size = 0;
+        gone.item.crc = 0;
+        LogPut r = take_entry(*log, 0, gone, own);
+        if (r == LogPut::Stored)
+            return end(nullptr);
+        if (had && !write_atomic(path, was.data(), was.size(), "", board::kDataMode))
+            fprintf(stderr, "funeos: sync: %s not put back: %s\n", path.c_str(), strerror(errno));
+        end(r == LogPut::Older ? "changed" : "not written");
+    }, [end] { end("not written"); });
+    if (!gs && !ps)
+        return t;
+    int keys = 0, presets = 0;
+    for (int o = 0; o < kEqSlots; o++) {
+        keys |= (keys_[o] == path) << o;
+        presets |= (presets_[o] == path) << o;
+    }
+    auto had = pending_.find(path);
+    if (had != pending_.end() && had->second.save)
+        q.prior = std::make_shared<const Pending>(had->second);
+    t->end = [this, t = t.get(), seq = q.seq, path, keys, presets] {
+        if (t->took)
+            return;
+        (t->no.front().second == "changed" ? later_ : lost_).push_back(seq);
+        for (int o = 0; o < kEqSlots; o++) {
+            if (keys >> o & 1 && keys_[o] == "off")
+                keys_[o] = path;
+            if (presets >> o & 1 && presets_[o] == "off") {
+                presets_[o] = path;
+                stale_[o] = true;
+            }
+            if ((keys | presets) >> o & 1)
+                changed(o, false, 0);
+        }
+    };
+    pending_[path] = q;
+    merge();
+    rev_++;
+    turn_off(path, g, now);
+    return t;
+}
+
+std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, int64_t now, bool own, uint64_t seen,
+                                    std::string& why, bool& held)
 {
     auto no = [&why](const char* t) {
         why = t;
@@ -2362,6 +2447,14 @@ std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, 
         return wait();
     if (!eq_logged(rel) || preset != device(path))
         return no("refused");
+    if (e.item.flags & kLogGone) {
+        auto was = pending_.find(path);
+        if (!preset)
+            return no("refused");
+        if (was != pending_.end() && (was->second.wait || was->second.keep_slot >= 0 || was->second.seq >= persist_->done_below()))
+            return wait();
+        return drop_taken(path, e, now, own, seen, why);
+    }
     EqProfileI p;
     fa::EqProfile f;
     int gains[fa::kEqStageBands] = {};
@@ -2392,7 +2485,7 @@ std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, 
         }
         was.fork = ++forks_[o];
         changed(o, false, now);
-        std::shared_ptr<Took> t = put_taken(path, text, e, old, seq);
+        std::shared_ptr<Took> t = put_taken(path, text, e, own, seen, old, seq);
         t->end = [this, t = t.get(), o, g, was] {
             if (!t->took)
                 curve_back(o, g, was);
@@ -2435,7 +2528,7 @@ std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, 
     for (int o = 0; o < kEqSlots; o++)
         if ((g ? presets_[o] : keys_[o]) == path)
             q.kept |= 1 << o;
-    std::shared_ptr<Took> t = put_taken(path, text, e, old, seq);
+    std::shared_ptr<Took> t = put_taken(path, text, e, own, seen, old, seq);
     t->end = [this, t = t.get(), seq] {
         if (!t->took)
             (t->no.front().second == "changed" ? later_ : lost_).push_back(seq);

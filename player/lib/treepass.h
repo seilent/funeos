@@ -123,6 +123,9 @@ struct TreePass {
     bool bound = false;
 };
 
+using TreeListFn = std::function<void(const std::string& rel, int fault, std::vector<TreeEnt>& ents)>;
+using TreeLookFn = std::function<int(const std::string& root, const std::atomic<bool>* cancel,
+                                     const std::vector<std::string>& dirs, const TreeListFn& on_list)>;
 using TreePassFn = std::function<bool(const std::string& root, const std::atomic<bool>* cancel, TreePass& out)>;
 
 inline uint64_t tree_names_hash(std::vector<std::string> names)

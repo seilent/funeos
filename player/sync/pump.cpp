@@ -258,7 +258,7 @@ void SyncPump::remake()
     post(std::move(c));
 }
 
-void SyncPump::pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox& mine)
+void SyncPump::pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox& mine, bool busy)
 {
     Cmd c;
     c.type = Cmd::Answer;
@@ -266,6 +266,7 @@ void SyncPump::pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox&
     c.link = id;
     c.digits = digits;
     c.box = mine;
+    c.busy = busy;
     post(std::move(c));
 }
 
@@ -1323,15 +1324,16 @@ bool SyncPump::pair_box(int64_t now)
 
 void SyncPump::pair_said(const Cmd& a, int64_t now)
 {
+    const SyncPairEnd no = a.busy ? SyncPairEnd::Busy : SyncPairEnd::Cancelled;
     if (!a.ok && !a.link && pair_ && !pair_in_ && !pair_shown_) {
-        pair_over(SyncPairEnd::Cancelled, true, now);
+        pair_over(no, true, now);
         return;
     }
     Conn* c = pair_ && a.link == pair_conn_ ? find(pair_conn_) : nullptr;
     if (!c || (a.ok && a.digits != pair_->digits()))
         return;
     if (!a.ok) {
-        pair_over(SyncPairEnd::Cancelled, true, now);
+        pair_over(no, true, now);
         return;
     }
     std::string box;
@@ -1361,7 +1363,7 @@ void SyncPump::pair_read(Conn& c, int64_t now)
             return;
         }
         if (c.in[3] != kSyncHello[3]) {
-            pair_over(SyncPairEnd::Newer, false, now);
+            pair_over(c.in[3] > kSyncHello[3] ? SyncPairEnd::Newer : SyncPairEnd::Older, false, now);
             return;
         }
         if (!fill(c, kSyncHelloHead + len, now))
@@ -1370,7 +1372,7 @@ void SyncPump::pair_read(Conn& c, int64_t now)
         c.in.clear();
         if (step == SyncPairStep::Called) {
             if (kind != (uint8_t)SyncSaid::Ok) {
-                pair_over(kind == (uint8_t)SyncSaid::Newer ? SyncPairEnd::Newer : SyncPairEnd::Busy, false, now);
+                pair_over(kind == (uint8_t)SyncSaid::Newer ? SyncPairEnd::Older : SyncPairEnd::Busy, false, now);
                 return;
             }
             bool ok = pair_->answered(in, show);
@@ -1384,11 +1386,13 @@ void SyncPump::pair_read(Conn& c, int64_t now)
             flush(c, now);
         } else if (kind == (uint8_t)SyncHi::No && len == 1) {
             uint8_t why = (uint8_t)in[0];
-            pair_over(why == (uint8_t)SyncPairEnd::Lost || why == (uint8_t)SyncPairEnd::OtherGroup ||
+            pair_over(why == (uint8_t)SyncPairEnd::Lost || why == (uint8_t)SyncPairEnd::Late ||
+                              why == (uint8_t)SyncPairEnd::Failed || why == (uint8_t)SyncPairEnd::OtherGroup ||
                               why == (uint8_t)SyncPairEnd::Clocks ||
                               why == (uint8_t)SyncPairEnd::Full || (why == (uint8_t)SyncPairEnd::Busy && !pair_in_)
                           ? (SyncPairEnd)why
-                          : SyncPairEnd::Refused,
+                      : why == (uint8_t)SyncPairEnd::Busy ? SyncPairEnd::Lost
+                                                          : SyncPairEnd::Refused,
                       false, now);
             return;
         } else if (step == SyncPairStep::Answered && kind == (uint8_t)SyncHi::Show) {

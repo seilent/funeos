@@ -9,7 +9,7 @@ namespace fd {
 constexpr bool kSyncUi = board::kHasWifi && board::kWebPeers > 0;
 constexpr bool kSyncShown = false;
 
-enum class SyncSheet : uint8_t { None, Info, Remake, Near, Players, Member, Mode, Removes, Card, What };
+enum class SyncSheet : uint8_t { None, Info, Remake, Near, Players, Member, Mode, Removes, Card, What, Changes, Differ };
 enum class SyncDialog : uint8_t { Pair, Forget, Leave, Copy, Date, Remake };
 enum class SyncStat : uint8_t {
     Starting,

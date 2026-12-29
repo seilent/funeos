@@ -114,9 +114,9 @@ void App::setting_back(const std::string& key, const std::string& from, const st
     prefs_->flush();
 }
 
-std::shared_ptr<Took> App::sync_own(const LogEntry& e, const std::string& data, int64_t now, std::string& why,
-                                    bool& held)
+std::shared_ptr<Took> App::sync_own(const SyncPass& p, int64_t now, std::string& why, bool& held)
 {
+    const LogEntry& e = p.entry;
     if (!log_ || !persist_ || !prefs_ || prefs_->unread()) {
         why = "not written";
         return nullptr;
@@ -130,7 +130,7 @@ std::shared_ptr<Took> App::sync_own(const LogEntry& e, const std::string& data, 
     if (e.kind != LogKind::Setting) {
         LogBy by = eqs_.by();
         eqs_.set_by(kPrefsApplied);
-        std::shared_ptr<Took> t = eqs_.take(e, data, now, why, held);
+        std::shared_ptr<Took> t = eqs_.take(e, p.data, now, p.own, p.seen, why, held);
         if (t)
             eq_changed(now);
         eqs_.set_by(by);
@@ -163,7 +163,7 @@ std::shared_ptr<Took> App::sync_own(const LogEntry& e, const std::string& data, 
         if (!t->took)
             setting_back(key, value, *back);
     };
-    persist_->call([t, back, log = log_, e, path = prefs_->path(), dir = eqs_.data_dir()] {
+    persist_->call([t, back, log = log_, e, own = p.own, path = prefs_->path(), dir = eqs_.data_dir()] {
         const std::string& name = e.item.name;
         std::vector<uint8_t> b;
         std::map<std::string, std::string> have;
@@ -171,7 +171,7 @@ std::shared_ptr<Took> App::sync_own(const LogEntry& e, const std::string& data, 
             have = sync_settings(std::string(b.begin(), b.end()));
         auto it = have.find(name);
         bool there = it != have.end() && sync_value(name, it->second, dir) == e.item.value;
-        LogPut r = there ? log->apply(0, log_bytes(e)) : LogPut::NotReady;
+        LogPut r = there ? take_entry(*log, 0, e, own) : LogPut::NotReady;
         LogRec cur;
         LogEntry mine;
         t->took = r == LogPut::Stored;
@@ -182,6 +182,16 @@ std::shared_ptr<Took> App::sync_own(const LogEntry& e, const std::string& data, 
         t->done = true;
     });
     return t;
+}
+
+void App::sync_list_gone(const std::string& source)
+{
+    if (pled_.saving(source) || pled_.there(source) || !pled_.drop(source, LogBy::Unit, false))
+        return;
+    if (marks_ && m3u_fold(marks_->through()) == m3u_fold(source))
+        marks_->set_through("");
+    if (player_)
+        player_->clear_origin(source);
 }
 
 void App::sync_own_end()
@@ -278,7 +288,7 @@ std::shared_ptr<Took> App::sync_take(const SyncPass& p, std::string& why, bool& 
         return nullptr;
     }
     if (f && l->losses) {
-        SyncOld::At at = sync_old().keep_list(f->file(), p.under, p.run);
+        SyncOld::At at = sync_old().keep_list(f->file(), log_->card(), p.under, p.run);
         if (at == SyncOld::At::No)
             why = persist_->holding() ? "hold" : kSyncNotKept;
         if (at != SyncOld::At::Ready)

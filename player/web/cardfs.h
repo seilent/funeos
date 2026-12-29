@@ -177,6 +177,8 @@ struct WebTrashPut {
     std::string path, text, from;
     uint64_t size = 0;
     uint32_t crc = 0;
+    WebOrigin origin = WebOrigin::File;
+    bool once = false;
 };
 
 struct WebKeep {
@@ -301,6 +303,7 @@ public:
     std::shared_ptr<WebCardJob> prep();
     std::shared_ptr<WebCardJob> settle(std::vector<std::string> cached);
     std::shared_ptr<WebCardJob> shift(SwapRecord r, WebOpReq q, std::function<std::string(const SwapItem&)> before);
+    std::shared_ptr<WebCardJob> remove(SwapRecord r, WebOpReq q, std::function<std::string(SwapItem&)> before);
     std::shared_ptr<WebCardJob> close_swap();
     std::shared_ptr<WebCardJob> retime(const std::string& rel, WebKeep keep);
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);

@@ -91,7 +91,7 @@ bool row_ok(const std::string& value)
     std::string row;
     uint32_t n = 0;
     uint64_t before = 0;
-    return row_split(value, row, n, before) && !area_rel(row) && clean_rel(row) == row &&
+    return row_split(value, row, n, before) && row.size() <= kLogNameMax && !area_rel(row) && clean_rel(row) == row &&
            row.find_first_of(std::string("\0\r\n", 3)) == std::string::npos;
 }
 
@@ -284,6 +284,7 @@ bool SyncTable::entry(SyncAt at, LogKind kind, const LogRec& r, SyncEntry& x) co
     if (!(x.e.item.flags & kLogGone) && !r.here && !store)
         return false;
     x.state = x.e.item.flags & kLogGone ? SyncState::Gone : r.here ? SyncState::Live : SyncState::Off;
+    x.bare = bare_ && kind == LogKind::File && x.state == SyncState::Live && (*bare_)[(size_t)at].count(x.e.key);
     return true;
 }
 
@@ -329,6 +330,7 @@ bool SyncTable::add(const SyncEntry& x)
     uint64_t lifted = 0, key = 0;
     bool seed = !e.hlc && !e.origin;
     if (!e.key || e.hlc > limit_ || (!seed && (!e.hlc || !e.origin)) ||
+        (x.whole && !seed && (e.item.flags & kLogSeed)) ||
         (x.whole && (!log_key(e.kind, e.item.name, e.item.value, key) || key != e.key))) {
         refused_++;
         return false;
@@ -354,7 +356,7 @@ bool SyncTable::add(const SyncEntry& x)
     i.state = x.state;
     i.at = x.at;
     if (x.whole) {
-        i.flags = kSyncWhole;
+        i.flags = (uint8_t)(kSyncWhole | (x.bare ? kSyncBare : 0));
         if (e.item.flags & kLogMoved)
             i.flags |= kSyncMoved;
         if (e.prov.by_kind == LogBy::Service)
@@ -384,9 +386,12 @@ bool SyncTable::add(const SyncEntry& x)
             if (live) {
                 if (fold.empty())
                     fold = sync_twin(e.item.name);
-                (file ? twins_ : lists_).push_back({hash64(fold), (uint32_t)items_.size(), dir});
+                const uint32_t stem = file ? (uint32_t)hash64(fold.substr(0, fold.rfind('.'))) : 0;
+                (file ? twins_ : lists_).push_back({hash64(fold), (uint32_t)items_.size(), dir, stem});
                 if (file)
                     dirs_[dir].at |= (uint8_t)(1u << (uint8_t)x.at);
+                if (file && log_side(e.item.name))
+                    i.flags |= kSyncSide;
                 if (file && e.item.flags & kLogMoved)
                     moved_[e.key] = e.item.moved;
                 if (file && against_ && against_->has_twin(hash64(fold), e.key)) {
@@ -533,7 +538,7 @@ void SyncTable::seal()
     auto keep = [&](const std::vector<SyncTwin>& from, std::vector<SyncTwin>& to, uint32_t n) {
         auto t = std::lower_bound(from.begin(), from.end(), n, [](const SyncTwin& a, uint32_t v) { return a.item < v; });
         if (t != from.end() && t->item == n)
-            to.push_back({t->fold, (uint32_t)out.size(), t->dir});
+            to.push_back({t->fold, (uint32_t)out.size(), t->dir, t->stem});
     };
     for (uint32_t n : order) {
         const SyncItem& i = items_[n];

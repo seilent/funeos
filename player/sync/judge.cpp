@@ -130,6 +130,8 @@ SyncVerdict sync_judge(const SyncRule& r, const SyncItem& mine, const SyncItem& 
         wins = theirs.time > m->time;
     if (same)
         return {(later && theirs.acts()) || !m->stamp ? SyncDo::Stamp : SyncDo::Nothing, false};
+    if (theirs.bare() && !m->bare())
+        return {};
     if (!primary && !(sync && wins)) {
         bool differ = sync && sync_file_kind(m->kind) && !m->acts() && !theirs.acts() && m->size != theirs.size;
         return {differ ? SyncDo::Differ : SyncDo::Nothing, false};

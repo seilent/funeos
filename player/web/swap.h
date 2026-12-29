@@ -19,7 +19,7 @@ enum class SwapState : uint8_t { Unknown, None, Running, Settling, Open, Placed 
 
 struct SwapItem {
     LogPair pair;
-    std::string mid;
+    std::string mid, with;
     uint32_t seq = 0;
     uint64_t size = 0, hlc = 0, origin = 0;
     int64_t mtime = 0;
@@ -55,7 +55,7 @@ public:
     bool clear(const std::string& top, bool relist);
     void bad(const std::string& top);
 
-    bool enter(const SwapItem& i, int64_t mtime);
+    bool enter(const SwapItem& i, int64_t mtime) { return stored(i, mtime) && log_.put_now(storage()); }
     int entries();
     void placed(SwapRecord r, bool relist);
     bool take_dropped() { return dropped_.exchange(false); }
@@ -71,6 +71,8 @@ public:
     std::pair<std::string, std::string> stuck() const;
 
 private:
+    bool stored(const SwapItem& i, int64_t mtime);
+
     ChgLog& log_;
     std::function<uint64_t()> storage_;
     std::atomic<SwapState> state_{SwapState::Unknown};

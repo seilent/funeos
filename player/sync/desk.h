@@ -13,12 +13,28 @@
 #include "../lib/chglog.h"
 #include "../lib/taken.h"
 #include "../web/swap.h"
+#include "view.h"
 
 namespace fd {
 
-constexpr const char* kSyncNotKept = "old state not saved";
-
-enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take, Want, Store, Names, Time };
+enum class SyncHand : uint8_t {
+    Room,
+    Offer,
+    Data,
+    Mark,
+    End,
+    Drop,
+    Rest,
+    Look,
+    Shut,
+    Own,
+    Take,
+    Want,
+    Store,
+    Names,
+    Time,
+    Gone
+};
 enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, Missed, File, Shut, Named };
 
 struct SyncPass {
@@ -28,7 +44,7 @@ struct SyncPass {
     uint64_t offset = 0, storage = 0;
     LogEntry entry;
     std::string data;
-    uint64_t under = 0;
+    uint64_t under = 0, seen = 0;
     uint32_t run = 0;
     std::shared_ptr<ListIn> list;
     std::shared_ptr<MarksIn> marks;

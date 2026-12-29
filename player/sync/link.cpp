@@ -56,7 +56,7 @@ std::vector<uint8_t> sync_say_frame(const SyncSay& s, uint16_t seq)
     namespace t = tg::SYNC_STATE;
     LinkWriter w;
     w.u8(t::version, s.version).i64(t::wallMs, s.time.wall).u64(t::highest, s.time.highest).u64(t::unit, s.unit);
-    w.u32(t::groupCrc, s.crc).u32(t::songs, s.songs).u32(t::run, s.run).u16(t::kinds, s.kinds);
+    w.u32(t::groupCrc, s.crc).u32(t::songs, s.songs).u32(t::run, s.run).u16(t::kinds, s.kinds).u16(t::can, s.can);
     w.flag(t::whole, s.whole).flag(t::full, s.full).flag(t::takes, s.takes);
     if (!s.waits.empty())
         w.str(t::waits, s.waits.substr(0, kSyncWaitsMax));
@@ -84,6 +84,7 @@ bool sync_say_parse(const LinkFrame& f, SyncSay& out)
     s.songs = (uint32_t)b.u("songs");
     s.run = (uint32_t)b.u("run");
     s.kinds = (uint16_t)b.u("kinds");
+    s.can = b.has("can") ? (uint16_t)b.u("can") : s.kinds;
     s.whole = b.u("whole");
     s.full = b.u("full");
     s.takes = b.u("takes");
@@ -147,6 +148,66 @@ bool sync_want_parse(const LinkFrame& f, SyncWant& out)
     return true;
 }
 
+std::vector<uint8_t> sync_names_frame(uint32_t run, const SyncNames& names, uint16_t seq)
+{
+    SyncPack o;
+    for (const auto& n : names) {
+        o.u8((uint8_t)n.first);
+        o.str(n.second);
+    }
+    LinkWriter w;
+    w.u32(tg::SYNC_LIST::run, run).str(tg::SYNC_LIST::names, o.b);
+    return link_frame(m::SYNC_LIST, 0, seq, w.data());
+}
+
+bool sync_names_parse(const LinkFrame& f, uint32_t& run, SyncNames& names)
+{
+    LinkBody b;
+    names.clear();
+    if (!body_of(f, m::SYNC_LIST, false, b) || !b.has("names"))
+        return false;
+    run = (uint32_t)b.u("run");
+    std::string body = b.str("names");
+    SyncUnpack r(body);
+    while (r.ok && r.at < r.n) {
+        LogKind kind = (LogKind)r.u8();
+        std::string name = r.str(kLogNameMax);
+        if ((kind != LogKind::File && kind != LogKind::Playlist) || names.size() == kSyncConfirmMax)
+            return false;
+        names.push_back({kind, std::move(name)});
+    }
+    return r.ok && !names.empty();
+}
+
+std::vector<uint8_t> sync_absent_frame(uint32_t run, const std::vector<bool>& absent, uint16_t seq)
+{
+    std::string bits((absent.size() + 7) / 8, '\0');
+    for (size_t i = 0; i < absent.size(); i++)
+        if (absent[i])
+            bits[i / 8] = (char)(bits[i / 8] | 1 << i % 8);
+    LinkWriter w;
+    w.u32(tg::SYNC_LIST_reply::run, run).bytes(tg::SYNC_LIST_reply::absent, bits.data(), bits.size());
+    return link_frame(m::SYNC_LIST, proto::flagReply, seq, w.data());
+}
+
+bool sync_absent_parse(const LinkFrame& f, size_t asked, uint32_t& run, std::vector<bool>& absent)
+{
+    LinkBody b;
+    if (!body_of(f, m::SYNC_LIST, true, b))
+        return false;
+    run = (uint32_t)b.u("run");
+    absent.clear();
+    if (!b.has("absent"))
+        return true;
+    std::string bits = b.str("absent");
+    if (bits.size() != (asked + 7) / 8)
+        return false;
+    absent.assign(asked, false);
+    for (size_t i = 0; i < asked; i++)
+        absent[i] = (uint8_t)bits[i / 8] >> i % 8 & 1;
+    return true;
+}
+
 std::vector<uint8_t> sync_list_frame(uint32_t run, const std::string& entries, const SyncCursor* next, uint16_t seq)
 {
     namespace t = tg::SYNC_LIST_reply;
@@ -183,14 +244,15 @@ bool sync_list_parse(const LinkFrame& f, SyncGot1& out)
         e.state = (SyncState)(head & 3);
         e.at = (SyncAt)(head >> 2 & 3);
         e.whole = head >> 4 & 1;
-        if (head >> 5 || e.at > SyncAt::Area || e.state == SyncState::None)
+        e.bare = head >> 5 & 1;
+        if (head >> 6 || (e.bare && e.state != SyncState::Live) || e.at > SyncAt::Area || e.state == SyncState::None)
             return false;
         if (e.whole) {
             std::string raw = r.str(kLogEntryMax + 4);
             if (!r.ok || !log_parse(std::vector<uint8_t>(raw.begin(), raw.end()), e.e) ||
                 (uint8_t)e.e.kind >= kLogKinds)
                 return false;
-            if ((e.state == SyncState::Gone) != bool(e.e.item.flags & kLogGone))
+            if ((e.state == SyncState::Gone) != bool(e.e.item.flags & kLogGone) || (e.bare && e.e.kind != LogKind::File))
                 return false;
         } else {
             uint8_t kind = r.u8();
@@ -241,7 +303,7 @@ bool sync_done_parse(const LinkFrame& f, SyncCounts& out, uint32_t& run)
 bool sync_entry_pack(const SyncEntry& e, std::string& out)
 {
     SyncPack o;
-    o.u8((uint8_t)((uint8_t)e.state | (uint8_t)e.at << 2 | (e.whole ? 16 : 0)));
+    o.u8((uint8_t)((uint8_t)e.state | (uint8_t)e.at << 2 | (e.whole ? 16 : 0) | (e.bare ? 32 : 0)));
     if (e.whole) {
         std::vector<uint8_t> b = log_bytes(e.e);
         if (b.empty() || b.size() > kLogEntryMax + 4)

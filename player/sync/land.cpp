@@ -8,6 +8,8 @@
 
 #include "../core/clock.h"
 #include "../lib/index.h"
+#include "../lib/playlists.h"
+#include "../lib/section.h"
 #include "../link/proto.h"
 #include "../web/upload.h"
 
@@ -29,7 +31,25 @@ bool writes(SyncHand h)
 {
     return h == SyncHand::Room || h == SyncHand::Offer || h == SyncHand::Data || h == SyncHand::Mark ||
            h == SyncHand::End || h == SyncHand::Take || h == SyncHand::Want || h == SyncHand::Store ||
-           h == SyncHand::Names || h == SyncHand::Time;
+           h == SyncHand::Names || h == SyncHand::Time || h == SyncHand::Gone;
+}
+
+WebOrigin list_origin(const std::string& list)
+{
+    return fold_lower(list.substr(0, list.find('/'))) == "playlists" ? WebOrigin::List : WebOrigin::Tracks;
+}
+
+bool as_judged(ChgLog& log, uint64_t storage, LogKind kind, const std::string& root, const SwapItem& i,
+               struct stat& st)
+{
+    const std::string& name = i.pair.from;
+    LogRec r;
+    LogEntry was;
+    return log.find(storage, kind, hash64(name), r) && !r.tomb && log_parse(r.entry, was) &&
+           !(was.item.flags & kLogGone) && r.hlc == i.hlc && r.origin == i.origin &&
+           lstat((root + "/" + name).c_str(), &st) == 0 &&
+           (kind != LogKind::File ||
+            ((uint64_t)st.st_size == was.item.size && st.st_mtime >> 1 == was.item.mtime >> 1));
 }
 
 }
@@ -160,23 +180,56 @@ void SyncLand::look(uint32_t id, bool area, std::vector<std::string> rels)
     j.holds = s->holds();
 }
 
+bool SyncLand::copied(const SyncPass& p, std::string& why)
+{
+    if (!p.list || !p.list->losses || p.list->list == kFavoritesFile || p.list->list == kDislikedFile)
+        return true;
+    if (std::exchange(copy_run_, p.run) != p.run)
+        copies_.clear();
+    const bool area = p.list->area;
+    const std::string source = rel_of(area, p.list->list);
+    auto [it, fresh] = copies_.emplace(source, nullptr);
+    if (fresh) {
+        WebTrashPut q;
+        q.path = source;
+        q.from = o_.root(area) + "/" + p.list->list;
+        q.origin = list_origin(p.list->list);
+        q.once = true;
+        it->second = store(area)->put_trash(std::move(q));
+        return false;
+    }
+    if (it->second && !it->second->ready())
+        return false;
+    std::shared_ptr<WebCardJob> job = std::exchange(it->second, nullptr);
+    if (!job || !job->code)
+        return true;
+    copies_.erase(it);
+    const bool waits = job->code == proto::err::busy || job->code == proto::err::noCard;
+    why = waits ? "hold" : job->code == proto::err::noSpace ? kSyncTrashFull : "not written";
+    return false;
+}
+
 bool SyncLand::give(const SyncPass& p)
 {
     if (p.storage && o_.storage(p.area) != p.storage) {
         no(p.id, proto::err::noCard, "card changed");
         return true;
     }
+    if (p.page && !o_.consent->is(p.page)) {
+        no(p.id, proto::err::busy, "page closed");
+        return true;
+    }
     const auto& ask = p.what == SyncHand::Own ? o_.own : p.what == SyncHand::Take ? o_.take : o_.art;
     std::string why = ask ? "" : "not here";
     bool held = false;
-    if (std::shared_ptr<Took> t = ask ? ask(p, why, held) : nullptr) {
+    if (std::shared_ptr<Took> t = ask && copied(p, why) ? ask(p, why, held) : nullptr) {
         owned_ = owned_ || p.what == SyncHand::Own;
         owns_.push_back({p, std::move(t)});
         return true;
     }
     if (why.empty())
         return false;
-    bool later = why == "changed" || why == "not written" || why == "trash full" || why == kSyncNotKept;
+    bool later = why == "changed" || why == "not written" || why == kSyncTrashFull || why == kSyncNotKept;
     uint8_t code = later ? proto::err::staleRev : proto::err::refused;
     no(p.id, held || why == "hold" ? proto::err::busy : code, why, false, held);
     return true;
@@ -203,6 +256,10 @@ void SyncLand::owned()
         if (t->want && t->took) {
             back(SyncTell::Ready, id, 0);
             continue;
+        }
+        if (p.list && t->took && p.list->list != kFavoritesFile && p.list->list != kDislikedFile) {
+            landed_at_ = clock_ms(CLOCK_MONOTONIC);
+            paths_.push_back(o_.root(p.area) + "/" + p.list->list);
         }
         for (const auto& n : t->no) {
             SyncBack b;
@@ -260,9 +317,6 @@ WebKeep SyncLand::keep(const LogEntry& e, bool area, bool replace, bool own, con
     item->own = own;
     k.before = [item, swap, root, top, page, replace, storage, log = o_.log, consent = o_.consent, song = o_.song,
                 rel = rel_of(area, e.item.name)](uint32_t seq) -> std::string {
-        const std::string& name = item->pair.from;
-        LogRec r;
-        LogEntry was;
         struct stat st;
         if (replace && !consent->is(page))
             return "page closed";
@@ -271,10 +325,7 @@ WebKeep SyncLand::keep(const LogEntry& e, bool area, bool replace, bool own, con
             return "hold";
         if (song && song() == hash64(rel))
             return "in use";
-        if (!log->find(storage, LogKind::File, hash64(name), r) || r.tomb || !log_parse(r.entry, was) ||
-            (was.item.flags & kLogGone) || r.hlc != item->hlc || r.origin != item->origin ||
-            lstat((root + "/" + name).c_str(), &st) != 0 || (uint64_t)st.st_size != was.item.size ||
-            st.st_mtime >> 1 != was.item.mtime >> 1)
+        if (!as_judged(*log, storage, LogKind::File, root, *item, st))
             return "changed";
         if (!replace)
             return "";
@@ -329,12 +380,88 @@ void SyncLand::names(SyncPass p)
     naming_->job = s->shift(std::move(rec), std::move(q), std::move(before));
 }
 
+void SyncLand::gone(SyncPass p)
+{
+    WebCards* s = store(p.area);
+    if (!s || !p.storage || o_.storage(p.area) != p.storage)
+        return no(p.id, proto::err::noCard, "card changed");
+    if (!o_.consent->is(p.page))
+        return no(p.id, proto::err::busy, "page closed");
+    const std::string& first = p.names.front().pair.from;
+    const LogKind kind = p.names.front().pair.entry.kind;
+    const bool list = kind == LogKind::Playlist;
+    if (list && o_.list_busy(rel_of(p.area, first)))
+        return no(p.id, proto::err::busy, "in use", false, true);
+    WebOpReq q;
+    q.op = proto::val::CARD_OP_KIND::trash;
+    q.origin = list ? list_origin(first) : WebOrigin::Tracks;
+    q.busy = o_.busy();
+    if (!list) {
+        q.snap = o_.snap();
+        q.queue = o_.queue();
+    }
+    naming_ = std::make_unique<Naming>();
+    naming_->id = p.id;
+    naming_->area = p.area;
+    naming_->gone = true;
+    naming_->items = p.names;
+    desk_.naming = true;
+    SwapRecord rec;
+    rec.kind = SwapKind::Gone;
+    rec.items = std::move(p.names);
+    auto before = [log = o_.log, consent = o_.consent, song = o_.song, storage = p.storage, page = p.page, seen = p.seen,
+                   area = p.area, root = o_.root(p.area), kind](SwapItem& i) -> std::string {
+        struct stat st;
+        if (!consent->is(page))
+            return "page closed";
+        if (!log->rest(storage).settled)
+            return "hold";
+        if (song && song() == hash64(rel_of(area, i.pair.from)))
+            return "in use";
+        if (!as_judged(*log, storage, kind, root, i, st) ||
+            (kind == LogKind::Playlist && log->list_later(storage, i.pair.from, seen)))
+            return "changed";
+        i.size = (uint64_t)st.st_size;
+        i.mtime = (int64_t)st.st_mtime;
+        return "";
+    };
+    naming_->job = s->remove(std::move(rec), std::move(q), std::move(before));
+}
+
+void SyncLand::told(const WebCardJob& job)
+{
+    naming_->told = true;
+    if (!naming_->gone)
+        return;
+    landed_at_ = clock_ms(CLOCK_MONOTONIC);
+    paths_.insert(paths_.end(), job.changed.begin(), job.changed.end());
+    if (naming_->items.front().pair.entry.kind == LogKind::Playlist)
+        for (const std::string& l : job.trashed)
+            lists_.push_back({naming_->area, l});
+    else if (!job.drop_paths.empty())
+        o_.lost(job.drop_tracks, job.drop_paths);
+}
+
+void SyncLand::lists()
+{
+    auto end = [&](const std::pair<bool, std::string>& l) {
+        WebCards* s = store(l.first);
+        if (s && s->swap() && s->swap()->state() != SwapState::None)
+            return false;
+        o_.list_gone(l.second);
+        return true;
+    };
+    lists_.erase(std::remove_if(lists_.begin(), lists_.end(), end), lists_.end());
+}
+
 void SyncLand::named()
 {
     if (!naming_ || !naming_->job->ready())
         return;
     const WebCardJob& job = *naming_->job;
     CardSwap* s = store(naming_->area)->swap();
+    if (!naming_->told)
+        told(job);
     if (!job.code && s && s->state() != SwapState::None && s->state() != SwapState::Open &&
         s->state() != SwapState::Unknown)
         return;
@@ -347,7 +474,7 @@ void SyncLand::named()
         b.size = naming_->items.size() - std::min(naming_->items.size(), job.failed_paths.size());
         for (size_t i = 0; i < job.failed_paths.size(); i++) {
             bool busy = job.failed_why[i] == proto::val::CARD_OP_FAIL::busy;
-            (busy ? b.busy : b.unfit).push_back(hash64(job.failed_paths[i]));
+            (busy ? b.busy : b.unfit).push_back(hash64(log_rel(job.failed_paths[i])));
         }
         desk_.back(std::move(b));
     }
@@ -392,6 +519,8 @@ void SyncLand::pass(SyncPass p)
         return;
     case SyncHand::Names:
         return names(std::move(p));
+    case SyncHand::Gone:
+        return gone(std::move(p));
     case SyncHand::Time:
         return time(p);
     case SyncHand::Shut:
@@ -620,6 +749,7 @@ void SyncLand::tick(bool still)
         later_.pop_front();
     owned();
     named();
+    lists();
     if (ended_ && owns_.empty() && later_.empty()) {
         ended_ = false;
         if (std::exchange(owned_, false) && o_.rested)

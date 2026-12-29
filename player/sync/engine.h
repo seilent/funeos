@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "consent.h"
+#include "first.h"
 #include "group.h"
 #include "link.h"
 #include "move.h"
@@ -25,8 +26,12 @@ namespace fd {
 class ChgLog;
 class Ident;
 
-constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000, kSyncOwnMs = 5000;
+constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000, kSyncOwnMs = 5000,
+                  kSyncRecordMs = 2000;
 constexpr int64_t kSyncSaveMs = 30000, kSyncWallMs = 60000;
+constexpr size_t kSyncKeepStep = 4096, kSyncDifferNames = 200, kSyncConfirmBytes = 12000;
+
+class Snapshot;
 
 struct SyncEngineOptions {
     const SyncConsent* consent = nullptr;
@@ -35,9 +40,9 @@ struct SyncEngineOptions {
     Ident* ident = nullptr;
     ChgLog* log = nullptr;
     std::function<uint32_t()> songs;
+    std::function<std::shared_ptr<const Snapshot>()> library;
     std::function<void()> wake;
     SyncDesk* desk = nullptr;
-    bool losses = false;
     SyncPumpOptions pump;
 };
 
@@ -82,11 +87,17 @@ private:
         RowHad row;
     };
 
+    struct Kept {
+        std::vector<LogKeep> items;
+        std::shared_ptr<const std::atomic<int>> job;
+        size_t at = 0;
+    };
+
     struct Peer {
         WebKey key{};
         uint64_t link = 0;
         uint16_t seq = 0;
-        bool heard = false, stranger = false, newer = false, told = false, counted = false, stuck = false;
+        bool heard = false, stranger = false, newer = false, older = false, told = false, counted = false, stuck = false;
         bool wanted = false, timed = false;
         LinkFrame want;
         std::string record;
@@ -100,6 +111,7 @@ private:
         SyncCounts mine, theirs;
         SyncTime time;
         std::string waits;
+        const char* fault = "";
         int64_t last = 0, went = 0;
         size_t asks = 0;
         bool going = false;
@@ -109,6 +121,7 @@ private:
         uint32_t files[2] = {}, rooms[2] = {}, songs = 0, landed = 0, missed = 0;
         std::vector<SyncNot> nots;
         std::unordered_set<uint64_t> unfit;
+        std::unordered_map<uint64_t, uint64_t> lists, lists_no;
         std::unique_ptr<SyncGet> get;
         std::unique_ptr<SyncAsks> sums;
         std::vector<SyncRename> names;
@@ -120,7 +133,17 @@ private:
         std::unordered_map<uint64_t, RowHad> judged;
         std::unordered_map<uint64_t, uint64_t> acts;
         uint32_t naming = 0;
-        bool limited = false;
+        bool limited = false, again = false, known = false, whole = false, unsaid = false, calm = false;
+        std::vector<SyncLoss> offered, taken, differ;
+        SyncOffer offer;
+        uint32_t offer_gen = 0;
+        SyncDiffer differs;
+        Kept kept;
+        std::vector<std::pair<LogKind, uint64_t>> confirm, asked;
+        std::unordered_set<uint64_t> stays;
+        size_t names_n = 0;
+        uint16_t names_seq = 0;
+        uint64_t gone_of = 0;
         size_t name_at = 0, name_from = 0, name_to = 0;
         int64_t name_wait = 0;
         bool name_card = false;
@@ -136,12 +159,14 @@ private:
     void judge(Peer& p, int64_t now);
     void on_record(Peer& p, const std::string& record, int64_t now);
     void on_want(Peer& p, const LinkFrame& f, int64_t now);
+    void on_names(Peer& p, uint32_t run, const SyncNames& names, uint16_t seq, int64_t now);
     bool runs(const Peer& p) const;
     bool pairs(const Peer& p) const;
     static bool done(const Peer& p) { return p.counted && p.told; }
     static bool takes(const Peer& p)
     {
-        return p.get || p.sums || p.naming || (done(p) && (!p.work.empty() || !p.names.empty() || !p.questions.empty()));
+        return p.get || p.sums || p.naming || p.names_n ||
+               (done(p) && (!p.work.empty() || !p.names.empty() || !p.questions.empty() || !p.confirm.empty()));
     }
     static void reset(Peer& p);
     Peer* turn(int64_t now);
@@ -157,7 +182,26 @@ private:
     void plan(Peer& p, int64_t now);
     void take(Peer& p, bool go, int64_t now);
     bool settles(Peer& p, bool go, int64_t now);
-    void replaces(Peer& p, bool primary);
+    void decide(Peer& p, const SyncPlan& plan, bool full);
+    void differs(Peer& p, const SyncPlan& plan);
+    const char* let(Peer& p, uint32_t page, const std::vector<SyncWork>& works);
+    void answer(const SyncOrder& c);
+    void keep(Peer& p, const std::vector<SyncLoss>& items);
+    void keeps(Peer& p, int64_t now);
+    bool confirms(Peer& p, bool go);
+    void send_names(Peer& p, const SyncNames& names);
+    void on_absent(Peer& p, const LinkFrame& f, int64_t now);
+    bool drops(const Peer& p, const SyncWork& w, SwapItem& i) const;
+    uint16_t kinds() const;
+    void drop_first();
+    static void drop_offer(Peer& p);
+    uint64_t same_number() const;
+    static uint16_t every(const Run& r);
+    bool save_first();
+    void answered(uint64_t number, bool all, bool clear);
+    void answered_same();
+    static uint64_t under_of(const SyncGroup& g);
+    void answered_under(const Peer& p);
     static void clear_unfit(Peer& p);
     void begin(Peer& p);
     void give(Peer& p, const LinkFrame& f);
@@ -179,18 +223,19 @@ private:
     void refuse(SyncNo no);
     void start_over();
     bool stamp(uint64_t& out);
-    bool save();
-    void changed();
-    void own_changed();
+    bool save(bool write = true);
+    void changed(int64_t theirs = -1);
+    void own_changed(int64_t theirs = -1);
     void out();
     void first_set(uint64_t at);
     void refresh(int64_t now);
     void put_members();
     void serve();
     std::vector<uint64_t> storages() const;
+    std::shared_ptr<const SyncBare> bare();
     std::vector<SyncSource> sources(const SyncSet& s) const;
     std::vector<Mark> marks() const;
-    std::string name_of(uint64_t key) const;
+    std::string name_of(uint64_t key, LogKind kind = LogKind::File) const;
     Peer* peer(const WebKey& key);
     Peer& peer_made(const WebKey& key);
     void publish();
@@ -200,10 +245,12 @@ private:
     std::unique_ptr<SyncPump> pump_;
     std::unique_ptr<SyncRecord> record_;
     std::string path_;
-    bool bad_ = false, dirty_ = true, whole_ = false, full_ = false, unsaved_ = false, ahead_ = false, wipe_ = false, joined_here_ = false;
+    bool bad_ = false, dirty_ = true, whole_ = false, full_ = false, unsaved_ = false, owes_ = false, ahead_ = false, wipe_ = false, joined_here_ = false;
     SyncNo no_ = SyncNo::None;
     uint32_t no_gen_ = 0;
     std::string why_, waits_, main_waits_;
+    std::weak_ptr<const Snapshot> library_;
+    std::shared_ptr<const SyncBare> bare_;
     uint32_t crc_ = 0, ids_ = 0, runs_ = 0, takes_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0, songs_ = 0;
     std::string joined_name_;
     std::vector<Peer> peers_;
@@ -212,11 +259,15 @@ private:
     SyncServe serve_;
     bool out_ = false;
     SyncPairView pair_;
-    int64_t tick_ = 0, quiet_ = 0, save_at_ = 0, own_till_ = 0;
+    int64_t tick_ = 0, quiet_ = 0, save_at_ = 0, own_till_ = 0, wrote_ = -kSyncRecordMs;
     uint64_t card_in_ = 0;
     size_t served_ = 0;
     uint32_t visit_ = 0, page_ = 0;
-    std::unordered_set<uint64_t> visited_;
+    uint64_t said_ = 0;
+    std::unordered_set<uint64_t> visited_[3];
+    SyncFirst first_;
+    uint32_t offers_ = 0;
+    uint16_t kinds_ = 0;
     bool heavy_ = false;
     std::atomic<bool> stopping_{false};
 

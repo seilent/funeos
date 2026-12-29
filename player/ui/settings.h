@@ -274,6 +274,7 @@ public:
         WebTrash,
         DeviceSync,
         SyncNow,
+        SyncDiffer,
         SyncAdd,
         SyncPlayers,
         SyncMode,

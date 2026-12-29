@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -37,14 +38,14 @@ struct SyncDir {
 
 struct SyncTwin {
     uint64_t fold = 0;
-    uint32_t item = 0, dir = 0;
+    uint32_t item = 0, dir = 0, stem = 0;
 };
 
 struct SyncEntry {
     LogEntry e;
     SyncState state = SyncState::None;
     SyncAt at = SyncAt::Own;
-    bool whole = true;
+    bool whole = true, bare = false;
 };
 
 constexpr size_t kSyncItemsMax = 131072, kSyncDirsMax = 32768, kSyncDeep = 32, kSyncTextMax = 4194304;
@@ -75,6 +76,8 @@ struct SyncLocal {
     std::unordered_map<uint64_t, uint64_t> before;
 };
 
+using SyncBare = std::array<std::unordered_set<uint64_t>, 3>;
+
 size_t sync_group_of(LogKind kind, uint64_t key);
 int64_t sync_book_time(const LogItem& i);
 bool sync_row_before(const std::string& value, uint64_t& before);
@@ -99,6 +102,7 @@ public:
     const std::vector<SyncItem>& items() const { return items_; }
     uint64_t local(SyncAt at, LogKind kind, uint64_t key) const;
     const std::shared_ptr<SyncLocal>& locals() const { return local_; }
+    void use_bare(std::shared_ptr<const SyncBare> b) { bare_ = std::move(b); }
     void use(std::shared_ptr<SyncLocal> l) { local_ = std::move(l); }
     uint64_t moved_from(uint64_t key) const;
     const std::vector<SyncTwin>& twins() const { return twins_; }
@@ -138,6 +142,7 @@ private:
     std::vector<SyncItem> items_;
     std::vector<Lift> lifts_;
     std::shared_ptr<SyncLocal> local_ = std::make_shared<SyncLocal>();
+    std::shared_ptr<const SyncBare> bare_;
     Pairs moved_;
     std::vector<SyncTwin> twins_, lists_;
     std::vector<std::pair<uint64_t, uint64_t>> row_list_;

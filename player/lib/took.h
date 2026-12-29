@@ -30,6 +30,16 @@ struct Took {
     }
 };
 
+inline LogPut take_entry(ChgLog& log, uint64_t scope, const LogEntry& e, bool own)
+{
+    if (!own)
+        return log.apply(scope, log_bytes(e));
+    LogItem i = e.item;
+    i.flags &= kLogGone;
+    i.moved = 0;
+    return log.change(scope, e.kind, e.key, i, e.prov);
+}
+
 inline bool mine_later(ChgLog& log, uint64_t scope, LogKind kind, uint64_t key, uint64_t stamp, uint64_t origin)
 {
     LogRec r;

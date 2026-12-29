@@ -420,11 +420,29 @@ void PlaylistEdits::set_library(std::shared_ptr<const Snapshot> s, std::vector<s
     PathRec rec;
     area_in_ = area() || (*board::kUserArea && snap_ && snap_->tracks() && snap_->path(snap_->tracks() - 1, rec) &&
                           area_rel(rec.path));
+    if (!edits_.empty())
+        rev_++;
+    leave_taken(nullptr);
     for (auto& e : edits_)
         if (!e.second.gone)
             e.second.d.resolve(snap_.get(), data_, not_read_, keys_.get());
-    if (!edits_.empty())
-        rev_++;
+}
+
+void PlaylistEdits::leave_taken(const PlaylistSet* scanned)
+{
+    for (auto it = edits_.begin(); it != edits_.end();) {
+        Edit& e = it->second;
+        const Playlist& l = e.d.list;
+        bool out = false;
+        if (e.taken && !e.gone && !saving(l.source))
+            out = scanned ? std::any_of(scanned->lists.begin(), scanned->lists.end(),
+                                        [&l](const Playlist& p) {
+                                            return p.source == l.source && p.tracks == l.tracks &&
+                                                   p.skipped == l.skipped;
+                                        })
+                          : e.taken++ > 1;
+        it = out ? edits_.erase(it) : std::next(it);
+    }
 }
 
 void PlaylistEdits::reread()
@@ -439,8 +457,10 @@ void PlaylistEdits::reread()
     rev_++;
 }
 
-std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<const PlaylistSet>& scanned) const
+std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<const PlaylistSet>& scanned)
 {
+    if (scanned && scanned->scanned && snap_ && scanned->stamp == snap_->head().paths_stamp)
+        leave_taken(scanned.get());
     if (edits_.empty() && !ordered_)
         return scanned;
     auto out = std::make_shared<PlaylistSet>();
@@ -576,6 +596,8 @@ uint64_t PlaylistEdits::save(Edit& e, LogBy by, const std::shared_ptr<ListIn>& i
 {
     rev_++;
     e.by = by;
+    if (!in)
+        e.taken = 0;
     if (e.moving)
         e.dirty = true;
     if (!persist_ || e.moving)
@@ -742,6 +764,21 @@ bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
     return true;
 }
 
+bool PlaylistEdits::saving(const std::string& source) const
+{
+    const std::string key = m3u_fold(source);
+    auto it = edits_.find(key);
+    if (renaming(source) || waits_.waiting(key))
+        return true;
+    if (it == edits_.end())
+        return false;
+    const Edit& e = it->second;
+    std::lock_guard<std::mutex> l(e.logged->mu);
+    return e.dirty || e.moving || e.logged->queued;
+}
+
+bool PlaylistEdits::there(const std::string& source) const { return taken(file_of(source)); }
+
 ListTook PlaylistEdits::take_rows(const std::shared_ptr<ListIn>& in, std::string& why)
 {
     std::string source = (in->area ? kAreaPrefix : "") + in->list, key = m3u_fold(source);
@@ -778,8 +815,12 @@ ListTook PlaylistEdits::take_rows(const std::shared_ptr<ListIn>& in, std::string
     if (b.why)
         return no(b.why);
     bool same = e && b.same;
-    if (!e)
+    if (!e) {
+        made.taken = 1;
         e = &(edits_[key] = std::move(made));
+    }
+    if (!held || e->taken)
+        e->taken = 1;
     e->d.doc = std::move(b.doc);
     e->d.resolve(snap_.get(), data_, not_read_, keys_.get());
     in->through = std::move(b.through);

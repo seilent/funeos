@@ -27,7 +27,7 @@ public:
     static std::string card_name(uint64_t card);
     std::string dir() const { return data_ + "/sync/old"; }
     At keep(uint64_t under, const std::vector<From>& from);
-    At keep_list(const std::string& file, uint64_t under, uint32_t run);
+    At keep_list(const std::string& file, uint64_t card, uint64_t under, uint32_t run);
     void look(const std::vector<std::string>& lists, bool brought);
     bool any() const { return *any_; }
 

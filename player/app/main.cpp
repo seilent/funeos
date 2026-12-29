@@ -22507,6 +22507,28 @@ bool card_tree_pass(const std::string& root, const std::atomic<bool>* cancel, Tr
     return fat_tree_mounted(root, m.src, m.opts, cancel, out, o);
 }
 
+int card_tree_look(const std::string& root, const std::atomic<bool>* cancel, const std::vector<std::string>& dirs,
+                   const TreeListFn& on_list)
+{
+    MountLine m;
+    if (!find_mount(read_small("/proc/mounts"), root, &m))
+        return -1;
+    if (m.type != "vfat" && m.type != "exfat")
+        return 0;
+    FatTreeOpts o;
+    TreePass out;
+    o.fs = m.type;
+    o.only = dirs;
+    o.on_list = on_list;
+    o.utf8 = ("," + m.opts + ",").find(",utf8,") != std::string::npos;
+    if (fat_tree_mounted(root, m.src, m.opts, cancel, out, o))
+        return 1;
+    if (!cancel->load())
+        fprintf(stderr, "funeos: chglog: %s not read past the driver: %s, nothing is entered as removed\n", root.c_str(),
+                out.why.c_str());
+    return -1;
+}
+
 bool card_flush(const std::string& root, ArtFlush& out)
 {
     MountLine m;
@@ -23389,6 +23411,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         art.tag_moved(card, std::move(snap), std::move(m));
     };
     ident.log().log_ready = [&art] { art.wake_finds(); };
+    if (sys_on)
+        ident.log().raw_list = [&card_up, &rd, card = dirs.root](
+                                   const std::string& root, const std::atomic<bool>* cancel,
+                                   const std::vector<std::string>& ways, const TreeListFn& on_list) {
+            if (root != card)
+                return 0;
+            return card_up.load() && rd.raw_ok_.load() ? card_tree_look(root, cancel, ways, on_list) : -1;
+        };
 #if FD_NET
     std::mutex song_mu;
     uint64_t song_now = 0;
@@ -26614,9 +26644,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sl.landed = [&rd](const std::vector<std::string>& paths) {
                 rd.web_paths(paths, false, std::vector<LogBy>(paths.size(), LogBy::Unit));
             };
+            sl.snap = [&app] { return app.link_library(); };
+            sl.queue = [&app] { return app.web_queue(); };
+            sl.list_busy = [&app](const std::string& source) { return app.sync_list_busy(source); };
+            sl.list_gone = [&app](const std::string& source) { app.sync_list_gone(source); };
+            sl.lost = [&app](const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths) {
+                (void)app.web_drop(tracks, paths);
+            };
             sl.own = [&app](const SyncPass& p, std::string& why, bool& held) {
-                return app.sync_kept(p.under, why) ? app.sync_own(p.entry, p.data, now_ns() / 1000000, why, held)
-                                                   : nullptr;
+                return app.sync_kept(p.under, why) ? app.sync_own(p, now_ns() / 1000000, why, held) : nullptr;
             };
             sl.take = [&app](const SyncPass& p, std::string& why, bool& held) { return app.sync_take(p, why, held); };
             sl.art = [&app, arts = std::make_shared<SyncArts>(art, sl.store)](const SyncPass& p, std::string& why, bool&) {
@@ -26634,6 +26670,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sync_door.engine) {
             std::shared_ptr<const Snapshot> snap = app.link_library();
             sync_songs = snap ? snap->tracks() : 0;
+            sync_door.library(snap);
             if (sync_want.open != sync_door.sent.open)
                 net->hold(kNetHoldSync, sync_want.open);
             sync_want.board = board::kName;

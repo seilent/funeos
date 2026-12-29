@@ -154,6 +154,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Rescan:
     case K::WebTrash:
     case K::SyncNow:
+    case K::SyncDiffer:
     case K::SyncMode:
     case K::SyncRemoves:
     case K::SyncCard:

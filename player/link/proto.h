@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "80"},
+    {"minor", "81"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -1422,13 +1422,16 @@ inline constexpr Tag kTags[] = {
     {"SYNC_STATE", 11, "waits", "str", Kind::Str, false},
     {"SYNC_STATE", 12, "sums", "bytes", Kind::Bytes, false},
     {"SYNC_STATE", 13, "takes", "bool", Kind::Bool, false},
+    {"SYNC_STATE", 14, "can", "u16", Kind::U16, false},
     {"SYNC_GROUP", 1, "record", "bytes", Kind::Bytes, false},
     {"SYNC_LIST", 1, "run", "u32", Kind::U32, false},
     {"SYNC_LIST", 2, "groups", "bytes", Kind::Bytes, false},
     {"SYNC_LIST", 3, "after", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST", 4, "names", "bytes", Kind::Bytes, false},
     {"SYNC_LIST.reply", 1, "run", "u32", Kind::U32, false},
     {"SYNC_LIST.reply", 2, "entries", "bytes", Kind::Bytes, false},
     {"SYNC_LIST.reply", 3, "after", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST.reply", 4, "absent", "bytes", Kind::Bytes, false},
     {"SYNC_GET", 1, "what", "u8", Kind::U8, false},
     {"SYNC_GET", 2, "kind", "u8", Kind::U8, false},
     {"SYNC_GET", 3, "key", "u64", Kind::U64, false},
@@ -1661,12 +1664,12 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 1068;
+inline constexpr int kTagCount = 1071;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 80;
+inline constexpr int64_t minor = 81;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -3472,6 +3475,7 @@ inline constexpr uint8_t full = 10;
 inline constexpr uint8_t waits = 11;
 inline constexpr uint8_t sums = 12;
 inline constexpr uint8_t takes = 13;
+inline constexpr uint8_t can = 14;
 }
 namespace SYNC_GROUP {
 inline constexpr uint8_t record = 1;
@@ -3480,11 +3484,13 @@ namespace SYNC_LIST {
 inline constexpr uint8_t run = 1;
 inline constexpr uint8_t groups = 2;
 inline constexpr uint8_t after = 3;
+inline constexpr uint8_t names = 4;
 }
 namespace SYNC_LIST_reply {
 inline constexpr uint8_t run = 1;
 inline constexpr uint8_t entries = 2;
 inline constexpr uint8_t after = 3;
+inline constexpr uint8_t absent = 4;
 }
 namespace SYNC_GET {
 inline constexpr uint8_t what = 1;

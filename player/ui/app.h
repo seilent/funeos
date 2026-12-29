@@ -2537,7 +2537,9 @@ public:
     void set_home_record(std::string path) { home_record_ = std::move(path); }
     void set_log(ChgLog* l) { log_ = l; }
     void set_settings_owed(std::shared_ptr<SettingsOwed> o) { set_owed_ = std::move(o); }
-    std::shared_ptr<Took> sync_own(const LogEntry& e, const std::string& data, int64_t now, std::string& why, bool& held);
+    std::shared_ptr<Took> sync_own(const SyncPass& p, int64_t now, std::string& why, bool& held);
+    bool sync_list_busy(const std::string& source) const { return pled_.saving(source); }
+    void sync_list_gone(const std::string& source);
     void sync_own_end();
     bool sync_kept(uint64_t under, std::string& why);
     std::shared_ptr<Took> sync_take(const SyncPass& p, std::string& why, bool& held);
@@ -3947,6 +3949,16 @@ private:
     bool sync_pairs() const;
     void sync_rows();
     std::vector<RowItem> sync_info() const;
+    const SyncMemberView* sync_offers(bool differ) const;
+    std::vector<RowItem> sync_changes() const;
+    std::vector<RowItem> sync_differ() const;
+    void sync_pick(SyncAct act, const RowItem& it);
+    std::string sync_offer_word() const;
+    std::string sync_busy() const;
+    bool sync_named() const
+    {
+        return sheet_.sync == SyncSheet::Member || sheet_.sync == SyncSheet::Changes || sheet_.sync == SyncSheet::Differ;
+    }
     std::vector<RowItem> sync_cards() const;
     std::vector<RowItem> sync_items() const;
     int sync_mark() const;
@@ -3964,7 +3976,7 @@ private:
     void sync_typed(const std::string& ip, int64_t now);
     void sync_ask(SyncDialog d, int64_t now);
     bool sync_ask_live() const;
-    void sync_reply(bool yes);
+    void sync_reply(bool yes, bool busy = false);
     void sync_answer(bool yes);
     std::string sync_pair_name() const;
     bool sync_pair_same() const;
@@ -9464,6 +9476,8 @@ private:
     SyncSend* sync_send_ = nullptr;
     SyncView sync_v_;
     WebKey sync_key_{};
+    WebKey sync_later_{}, sync_differ_{};
+    std::string sync_busy_;
     SyncOld sync_old_;
     bool sync_back_shown_ = false;
     std::shared_ptr<SettingsOwed> set_owed_;

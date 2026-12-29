@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cstdio>
+#include <cstdlib>
 #include <iterator>
 #include <utility>
 
@@ -17,7 +18,9 @@ namespace {
 
 constexpr const char* kDeviceSync = "device sync";
 constexpr const char *kGoStart = "\nstart", *kGoType = "\ntype", *kGoForget = "\nforget", *kGoUse = "\nuse",
-                     *kGoInside = "\ninside", *kGoOthers = "\nothers", *kGoOn = "\non", *kGoOff = "\noff", *kGoCancel = "\ncancel";
+                     *kGoInside = "\ninside", *kGoOthers = "\nothers", *kGoOn = "\non", *kGoOff = "\noff", *kGoCancel = "\ncancel",
+                     *kGoApply = "\napply", *kGoKeep = "\nkeep", *kGoLater = "\nlater", *kGoTheirs = "\ntheirs",
+                     *kGoMine = "\nmine";
 constexpr const char* kSyncModes[] = {"add only", "same on all", "match this player"};
 constexpr const char* kSyncPaths[] = {"\nadd", "\nsame", "\ncopy"};
 constexpr size_t kAddressMost = 15;
@@ -65,30 +68,38 @@ struct Sum {
     }
 };
 
-std::string words_of(const Sum& mine, const Sum& theirs)
+std::string words_of(const Sum& mine, const Sum& theirs, const char* there)
 {
-    std::string s;
-    auto part = [&s](uint32_t n, const char* what) {
+    std::vector<std::string> v;
+    auto part = [&v](uint32_t n, const char* what) {
         if (n)
-            s += (s.empty() ? "" : ", ") + std::to_string(n) + what;
+            v.push_back(std::to_string(n) + what);
     };
     part(mine.add, " to add");
     part(mine.replace, " to replace");
     part(mine.remove, " to remove");
-    if (s.empty())
+    if (v.empty()) {
         part(theirs.add + theirs.replace, " to send");
-    if (s.empty())
-        part(theirs.remove, " to remove");
-    return s.empty() ? "up to date" : s;
+        if (v.empty())
+            part(theirs.remove, there);
+        return v.empty() ? std::string() : v[0];
+    }
+    std::string s = v[0];
+    for (size_t i = 1; i < v.size(); i++)
+        s += ", " + v[i];
+    return v.size() == 1 ? s + " here" : "here: " + s;
 }
 
 std::string wait_word(const std::string& why)
 {
     for (const char* w : {"playing", "scanning", "editing tags", "formatting card", "uploading", "usb file transfer",
-                          "battery low", "no card", "failed"})
+                          "battery low", "no card"})
         if (why == w)
             return why;
-    return why == "read only" ? "card read only" : why == "no room" ? "card full" : "not ready";
+    return why == "failed"      ? kSyncNoCheck
+           : why == "read only" ? "card read only"
+           : why == "no room"   ? "card full"
+                                : "library not ready";
 }
 
 std::string copy_word(const SyncMemberView& m)
@@ -103,22 +114,24 @@ std::string pair_word(SyncPairEnd e, const std::string& who)
         return "";
     case SyncPairEnd::Cancelled:
     case SyncPairEnd::Refused:
-        return who + " said no";
+        return who + " declined";
     case SyncPairEnd::Lost:
     case SyncPairEnd::Late:
         return "no answer";
     case SyncPairEnd::Failed:
-        return "not reachable";
+        return "could not pair";
     case SyncPairEnd::OtherGroup:
-        return who + " is in another group";
+        return who + " is paired with others";
     case SyncPairEnd::Full:
-        return "group is full";
+        return "too many players";
     case SyncPairEnd::Clocks:
-        return "set the same date";
+        return "dates differ";
     case SyncPairEnd::Busy:
         return "busy, try again";
     case SyncPairEnd::Newer:
-        return "update needed";
+        return "update this player";
+    case SyncPairEnd::Older:
+        return "update " + who;
     }
     return "";
 }
@@ -129,11 +142,11 @@ const char* no_word(SyncNo n)
     case SyncNo::None:
         return "";
     case SyncNo::GroupFull:
-        return "group is full";
+        return "too many players";
     case SyncNo::OutsFull:
-        return "too many turned off";
+        return "too many items turned off";
     case SyncNo::CardsFull:
-        return "card list full";
+        return "too many cards";
     case SyncNo::NoStamp:
         return "no date set";
     }
@@ -158,6 +171,8 @@ SyncSheet sheet_of(SettingsPage::Key k)
         return SyncSheet::Card;
     case K::SyncWhat:
         return SyncSheet::What;
+    case K::SyncDiffer:
+        return SyncSheet::Differ;
     default:
         return SyncSheet::None;
     }
@@ -234,7 +249,9 @@ SyncStat App::sync_stat() const
             return m.linked && !m.waits.empty() && m.waits != "failed";
         })))
         return SyncStat::Waits;
-    if (any([](const SyncMemberView& m) { return m.phase == SyncPhase::Failed || (m.linked && m.waits == "failed"); }))
+    if (any([](const SyncMemberView& m) {
+            return m.phase == SyncPhase::Failed || (m.linked && m.waits == "failed") || (*m.fault && compares(m));
+        }))
         return SyncStat::Failed;
     if (any([](const SyncMemberView& m) { return m.phase == SyncPhase::Taking; }))
         return SyncStat::Copies;
@@ -245,30 +262,71 @@ SyncStat App::sync_stat() const
     return linked ? SyncStat::Counts : SyncStat::Away;
 }
 
+const SyncMemberView* App::sync_offers(bool differ) const
+{
+    const SyncMemberView* first = nullptr;
+    bool past = false;
+    for (const SyncMemberView& m : sync_v_.members) {
+        if (differ ? m.differ.gen : m.offer.gen) {
+            if (past)
+                return &m;
+            first = first ? first : &m;
+        }
+        past = past || m.key == (differ ? sync_differ_ : sync_later_);
+    }
+    return first;
+}
+
+std::string App::sync_offer_word() const
+{
+    uint32_t gone = 0, all = 0;
+    bool first = false;
+    for (const SyncMemberView& m : sync_v_.members) {
+        gone += m.offer.removes();
+        all += m.offer.all();
+        first = first || (m.offer.gen && m.offer.first);
+    }
+    return first || gone != all ? std::to_string(all) + " to review" : std::to_string(gone) + " to remove here";
+}
+
+std::string App::sync_busy() const
+{
+    if (sync_v_.waits.empty())
+        for (const SyncMemberView& m : sync_v_.members)
+            if (!m.me && m.linked && !m.waits.empty() && m.waits != "failed")
+                return m.name;
+    return "";
+}
+
 std::string App::sync_now_word() const
 {
     switch (sync_stat()) {
     case SyncStat::Starting:
         return "starting";
     case SyncStat::Unread:
-        return "list damaged";
+        return "pair again";
     case SyncStat::Newer:
-        return "update needed";
+        return "update this player";
     case SyncStat::NoNetwork:
-        return "no network";
+        return "no wi-fi";
     case SyncStat::Alone:
         return "not paired";
     case SyncStat::Clash:
-        return "wrong date";
-    case SyncStat::Waits:
-        return sync_v_.waits == "no card" ? "no card" : "busy";
+        for (const SyncMemberView& m : sync_v_.members)
+            if (!m.me && m.linked && (m.clash == SyncClash::Mine || m.clash == SyncClash::Theirs))
+                return "wrong date";
+        return sync_v_.ahead ? "wrong date" : "dates differ";
+    case SyncStat::Waits: {
+        const std::string who = sync_busy();
+        return sync_v_.waits == "no card" ? "no card" : (who.empty() ? "this player" : who) + " is busy";
+    }
     case SyncStat::Runs:
-        return "comparing";
+        return "checking";
     case SyncStat::Copies:
         for (const SyncMemberView& m : sync_v_.members)
             if (m.phase == SyncPhase::Taking)
                 return copy_word(m);
-        return "comparing";
+        return "checking";
     case SyncStat::Sends:
         return "sending";
     case SyncStat::Failed:
@@ -278,30 +336,36 @@ std::string App::sync_now_word() const
     case SyncStat::Counts:
         break;
     }
+    if (sync_offers(false))
+        return sync_offer_word();
     Sum mine, theirs;
+    bool left = false;
     for (const SyncMemberView& m : sync_v_.members)
         if (!m.me && m.linked) {
             mine.take(m.mine);
             theirs.take(m.theirs);
+            left = left || !sync_left_words(m).empty();
         }
-    uint32_t n = mine.add + mine.replace + mine.remove;
-    return n ? count_label(n, "change", "changes") : words_of(mine, theirs);
+    if (const uint32_t n = mine.add + mine.replace + mine.remove)
+        return std::to_string(n) + " to sync";
+    const std::string s = words_of(mine, theirs, " to remove on others");
+    return !s.empty() ? s : left ? "not all copied" : "up to date";
 }
 
 std::string App::sync_member_word(const SyncMemberView& m) const
 {
     if (m.stranger)
-        return "not paired any more";
+        return "no longer paired";
     if (m.newer)
-        return "update needed";
+        return m.older ? "update needed" : "update this player";
     if (m.phase == SyncPhase::Failed)
-        return "failed";
+        return sync_fault_words(m);
     if (!m.linked)
         return "not nearby";
     if (m.clash == SyncClash::Theirs)
         return "wrong date " + sync_date((int64_t)(m.time.highest >> 16));
     if (m.clash != SyncClash::None && m.time.wall >= 0)
-        return "date is " + sync_date(m.time.wall);
+        return "dates differ, " + sync_date(m.time.wall);
     if (!m.waits.empty())
         return wait_word(m.waits);
     if (m.clash != SyncClash::None)
@@ -311,16 +375,12 @@ std::string App::sync_member_word(const SyncMemberView& m) const
     if (m.phase == SyncPhase::Giving)
         return "sending";
     if (compares(m))
-        return "comparing";
+        return *m.fault ? sync_fault_words(m) : "checking";
     Sum mine, theirs;
     mine.take(m.mine);
     theirs.take(m.theirs);
-    std::string s = words_of(mine, theirs);
-    if (m.missed)
-        s += ", " + std::to_string(m.missed) + " not copied";
-    if (m.lacks)
-        s += ", card full";
-    return s;
+    const std::string s = words_of(mine, theirs, " to remove there"), left = sync_left_words(m);
+    return s.empty() ? (left.empty() ? "up to date" : left) : left.empty() ? s : s + ", " + left;
 }
 
 std::string App::sync_card_word() const
@@ -328,7 +388,7 @@ std::string App::sync_card_word() const
     uint64_t in = sync_v_.card_in, own = sync_v_.own.card;
     if (!in)
         return "no card";
-    return in == own ? "synced" : !own && *board::kUserArea ? "not synced" : "another card";
+    return in == own ? "in use" : !own && *board::kUserArea ? "not used" : "new card";
 }
 
 bool App::sync_pairs() const
@@ -359,30 +419,38 @@ void App::sync_rows()
     };
     std::string most = std::to_string(kFitCount);
     SyncStat s = sync_stat();
-    row(K::SyncNow, "sync now", sync_now_word(),
-        {"starting", "list damaged", "update needed", "no network", "not paired", "wrong date", "busy", "no card", "comparing",
-         "sending", most + " of " + most, "failed", "none nearby", "up to date", most + " to send", most + " to remove", most + " changes"});
+    sync_busy_ = s == SyncStat::Waits ? sync_busy() : "";
+    row(K::SyncNow, "sync now", sync_busy_.empty() ? sync_now_word() : sync_busy_ + row_upper(" is busy"),
+        {"starting", "pair again", "update this player", "no wi-fi", "not paired", "wrong date", "dates differ",
+         "this player is busy", "no card", "checking", "sending", most + " of " + most, "failed", "none nearby",
+         "not all copied", "up to date", most + " to send", most + " to remove here", most + " to remove on others",
+         most + " to review", most + " to sync"},
+        !sync_busy_.empty());
+    uint32_t differ = 0;
+    for (const SyncMemberView& m : v.members)
+        differ += m.differ.count;
+    if (differ)
+        row(K::SyncDiffer, "different versions", std::to_string(differ), {most});
     size_t near = sync_near();
     if (s != SyncStat::Unread && s != SyncStat::Newer)
         row(K::SyncAdd, "add a player",
             s == SyncStat::Starting    ? "starting"
-            : s == SyncStat::NoNetwork ? "no network"
+            : s == SyncStat::NoNetwork ? "no wi-fi"
             : !v.serving               ? "failed"
-            : sync_pairs()             ? "asking"
+            : sync_pairs()             ? "waiting"
             : near                     ? std::to_string(near) + " nearby"
                                        : "searching",
-            {"starting", "no network", "failed", "asking", "searching", "16 nearby"});
+            {"starting", "no wi-fi", "failed", "waiting", "searching", "16 nearby"});
     if (v.grouped) {
         size_t n = sync_others();
-        row(K::SyncPlayers, "players", n ? count_label((uint32_t)n, "player", "players") : "none",
-            {"none", "1 player", std::to_string(kSyncMembers - 1) + " players"});
+        row(K::SyncPlayers, "players", n ? std::to_string(n) : "none", {"none", std::to_string(kSyncMembers - 1)});
         std::string from = sync_source();
         std::vector<std::string> modes(std::begin(kSyncModes), std::end(kSyncModes));
         int at = sync_mode_at();
         row(K::SyncMode, "mode", at >= 0 ? kSyncModes[at] : row_upper("match ") + from, modes, at < 0);
         if (v.mode != SyncMode::Fill)
             row(K::SyncRemoves, "also remove here", v.own.removes ? "on" : "off", {"on", "off"});
-        row(K::SyncCard, "card", sync_card_word(), {"synced", "another card", "no card", "not synced"});
+        row(K::SyncCard, "card", sync_card_word(), {"in use", "new card", "no card", "not used"});
         size_t out = (size_t)std::count_if(v.own.outs.begin(), v.own.outs.end(),
                                            [](const SyncOut& o) { return !o.lifted; });
         row(K::SyncWhat, "what to sync", out ? std::to_string(out) + " off" : "all",
@@ -390,11 +458,11 @@ void App::sync_rows()
     }
     sync_back_shown_ = sync_back();
     if (sync_back_shown_)
-        row(K::SyncBack, "restore favorites and pins", "", {});
+        row(K::SyncBack, "restore removed favorites and pins", "", {});
     if (v.ahead)
-        row(K::SyncDate, "date was wrong", "fix", {"fix"});
+        row(K::SyncDate, "fix sync dates", "", {});
     if (v.grouped)
-        row(K::SyncLeave, "leave group", "", {});
+        row(K::SyncLeave, "unpair this player", "", {});
     sync_page_.set_rows(r, now_);
 }
 
@@ -411,16 +479,19 @@ std::vector<App::RowItem> App::sync_info() const
         apart = apart || (m.linked && m.clash == SyncClash::Apart);
     }
     if (!v.stuck.empty())
-        out.push_back({SettingsPage::Key::None, EqField::Type, base_of(v.stuck), "not restored", "stuck", true, true});
+        out.push_back({SettingsPage::Key::None, EqField::Type, base_of(v.stuck), "could not be restored", "stuck", true,
+                       true});
     for (const SyncMemberView& m : v.members) {
         if (!m.me)
             continue;
         if (v.ahead || mine)
             line(m, "wrong date " + sync_date((int64_t)(v.time.highest >> 16)));
         else if (apart && v.time.wall >= 0)
-            line(m, "date is " + sync_date(v.time.wall));
+            line(m, "dates differ, " + sync_date(v.time.wall));
         else if (!v.waits.empty())
             line(m, wait_word(v.waits));
+        else if (!v.net.empty())
+            line(m, "could not start");
     }
     for (const SyncMemberView& m : v.members)
         if (!m.me)
@@ -447,6 +518,70 @@ std::vector<App::RowItem> App::sync_cards() const
     return out;
 }
 
+std::vector<App::RowItem> App::sync_changes() const
+{
+    std::vector<RowItem> out;
+    const SyncMemberView* m = sync_member(sync_key_);
+    if (!m || !m->offer.gen)
+        return out;
+    const SyncOffer& o = m->offer;
+    const std::string gen = std::to_string(o.gen);
+    auto line = [&out](const char* title, uint32_t n) {
+        if (n)
+            out.push_back({SettingsPage::Key::None, EqField::Type, title, std::to_string(n), "", true});
+    };
+    auto item = [&](const char* title, const char* path) {
+        out.push_back({SettingsPage::Key::None, EqField::Type, title, "", path, false, false, gen});
+    };
+    if (o.songs || o.replace)
+        out.push_back({SettingsPage::Key::None, EqField::Type, "removed songs go to the trash", "", "", true});
+    line("songs to remove", o.songs);
+    line("songs to replace", o.replace);
+    line("playlists to remove", o.lists);
+    line("playlist entries to remove", o.rows);
+    line("favorites to remove", o.hearts);
+    line("dislikes to remove", o.dislikes);
+    line("quickplay pins to remove", o.pins);
+    line("lyrics offset to remove", o.offsets);
+    line("book progress to remove", o.places);
+    line("play history to remove", o.history);
+    line("lyrics to remove", o.lyrics);
+    line("artist photos to remove", o.photos);
+    line("own lyrics and photos to remove", o.chosen);
+    line("own lyrics and photos to replace", o.chosen_new);
+    line("lyrics to replace", o.lyrics_new);
+    line("album covers to replace", o.covers_new);
+    line("artist photos to replace", o.photos_new);
+    line("song order to change", o.order_new);
+    line("lyrics offset to change", o.offsets_new);
+    line("book progress to change", o.places_new);
+    line("eq presets to change", o.presets);
+    line("eq to change", o.eq);
+    line("settings to change", o.settings);
+    if (o.more)
+        out.push_back({SettingsPage::Key::None, EqField::Type, "more changes follow", "", "", true});
+    item("apply", kGoApply);
+    if (sync_v_.mode != SyncMode::Primary)
+        item("keep mine", kGoKeep);
+    item("later", kGoLater);
+    return out;
+}
+
+std::vector<App::RowItem> App::sync_differ() const
+{
+    std::vector<RowItem> out;
+    const SyncMemberView* m = sync_member(sync_key_);
+    if (!m || !m->differ.gen)
+        return out;
+    const std::string gen = std::to_string(m->differ.gen);
+    for (const std::string& name : m->differ.names)
+        out.push_back({SettingsPage::Key::None, EqField::Type, base_of(name), "", name, true, true});
+    out.push_back({SettingsPage::Key::None, EqField::Type, "replace on this player", "", kGoTheirs, false, false, gen});
+    out.push_back({SettingsPage::Key::None, EqField::Type, row_upper("replace on ") + m->name, "", kGoMine, false, true,
+                   gen});
+    return out;
+}
+
 std::vector<App::RowItem> App::sync_items() const
 {
     std::vector<RowItem> out;
@@ -465,7 +600,7 @@ std::vector<App::RowItem> App::sync_items() const
         return v.grouped ? sync_info() : out;
     case SyncSheet::Remake:
         if (sync_stat() == SyncStat::Unread) {
-            line("player list is damaged");
+            line("paired players can't be read");
             item("pair again", "", kGoStart);
         }
         break;
@@ -513,6 +648,10 @@ std::vector<App::RowItem> App::sync_items() const
         break;
     case SyncSheet::Card:
         return sync_cards();
+    case SyncSheet::Changes:
+        return sync_changes();
+    case SyncSheet::Differ:
+        return sync_differ();
     case SyncSheet::What:
         for (size_t i = 0; v.grouped && i < std::size(kSyncKinds); i++) {
             std::string what = std::string("kind:") + kSyncKinds[i].word;
@@ -547,6 +686,8 @@ bool App::sync_row_acts(SettingsPage::Key k) const
     switch (k) {
     case K::SyncNow:
         return sync_stat() == SyncStat::Unread || (v.grouped && (sync_goes() || !sync_info().empty()));
+    case K::SyncDiffer:
+        return sync_offers(true) != nullptr;
     case K::SyncAdd:
         return v.serving;
     case K::SyncPlayers:
@@ -588,7 +729,9 @@ void App::sync_act(LedPage::Act a, int64_t now)
     K k = sync_page_.focus_key();
     if (a != LedPage::Act::Pick || !page_settled() || over_ != Over::None || !sync_row_acts(k))
         return;
-    if (k == K::SyncNow && sync_goes())
+    if (k == K::SyncNow && sync_offers(false))
+        open_sync_sheet(SyncSheet::Changes, now);
+    else if (k == K::SyncNow && sync_goes())
         sync_order(SyncAct::Now);
     else if (k == K::SyncRemoves && style_on())
         sync_order(SyncAct::Removes, "", !sync_v_.own.removes);
@@ -623,7 +766,7 @@ bool App::sync_hold(int64_t now)
 void App::sync_titled(SyncSheet s)
 {
     sheet_.sync = s;
-    const SyncMemberView* m = s == SyncSheet::Member ? sync_member(sync_key_) : nullptr;
+    const SyncMemberView* m = sync_named() ? sync_member(sync_key_) : nullptr;
     sheet_.title = m ? m->name : sync_page_.focus_title();
 }
 
@@ -631,6 +774,11 @@ void App::open_sync_sheet(SyncSheet s, int64_t now)
 {
     sheet_ = SheetTarget{};
     sheet_.row_key = sync_page_.focus_key();
+    if (s == SyncSheet::Changes || s == SyncSheet::Differ)
+        if (const SyncMemberView* m = sync_offers(s == SyncSheet::Differ))
+            sync_key_ = m->key;
+    if (s == SyncSheet::Differ)
+        sync_differ_ = sync_key_;
     sync_titled(s);
     std::vector<RowItem> items = sync_items();
     if (items.empty()) {
@@ -638,7 +786,7 @@ void App::open_sync_sheet(SyncSheet s, int64_t now)
         return;
     }
     int m = sync_mark();
-    begin_rows(m >= 0 ? items[(size_t)m] : RowItem{}, now);
+    begin_rows(m >= 0 ? items[(size_t)m] : s == SyncSheet::Changes ? items.back() : RowItem{}, now);
 }
 
 void App::sync_turn(SyncSheet s, int64_t now)
@@ -652,9 +800,31 @@ void App::sync_turn(SyncSheet s, int64_t now)
     motion_begin(now);
 }
 
+void App::sync_pick(SyncAct act, const RowItem& it)
+{
+    SyncOrder c;
+    c.act = act;
+    c.key = sync_key_;
+    c.pair = strtoul(it.sub.c_str(), nullptr, 10);
+    sync_send_->order(std::move(c));
+}
+
 void App::sync_accept(const RowItem& it, int64_t now)
 {
     SyncSheet s = sheet_.sync;
+    if (s == SyncSheet::Changes || s == SyncSheet::Differ) {
+        const RowItem picked = it;
+        close_row_sheet(false, now);
+        if (picked.path == kGoLater)
+            sync_later_ = sync_key_;
+        else
+            sync_pick(picked.path == kGoApply    ? SyncAct::Take
+                      : picked.path == kGoKeep   ? SyncAct::Keep
+                      : picked.path == kGoTheirs ? SyncAct::UseTheirs
+                                                 : SyncAct::SendMine,
+                      picked);
+        return;
+    }
     if (s == SyncSheet::What) {
         sync_order(it.value == "on" ? SyncAct::Exclude : SyncAct::Lift, it.path);
         return;
@@ -676,7 +846,7 @@ void App::sync_accept(const RowItem& it, int64_t now)
     bool asks = s == SyncSheet::Remake || s == SyncSheet::Member || (s == SyncSheet::Mode && it.path == kSyncPaths[2]);
     bool same = menu_.mark() >= 0 && menu_.focus() == menu_.mark();
     close_row_sheet(asks && !same, now);
-    if (same)
+    if (same && !(s == SyncSheet::Mode && it.path == kSyncPaths[1]))
         return;
     if (s == SyncSheet::Near && it.path == kGoCancel) {
         SyncOrder c;
@@ -707,6 +877,10 @@ void App::sync_accept(const RowItem& it, int64_t now)
         sync_ask(SyncDialog::Copy, now);
     } else {
         sync_mode(it.path == kSyncPaths[0] ? SyncMode::Fill : SyncMode::Sync);
+        if (it.path == kSyncPaths[1] && sync_v_.own.removes)
+            toast_.show(now, kSyncModes[1], "removed on one, removed on all");
+        else if (it.path == kSyncPaths[1])
+            sync_say(std::string("mode: ") + kSyncModes[1], now);
     }
 }
 
@@ -737,7 +911,7 @@ void App::sync_typed(const std::string& ip, int64_t now)
     if (!sync_send_)
         return;
     if (!sync_v_.serving || sync_pairs()) {
-        sync_say(sync_v_.serving ? "busy, try again" : "no network", now);
+        sync_say(sync_v_.serving ? "busy, try again" : "no wi-fi", now);
         return;
     }
     sync_no_ = false;
@@ -746,30 +920,29 @@ void App::sync_typed(const std::string& ip, int64_t now)
 
 void App::sync_ask(SyncDialog d, int64_t now)
 {
-    std::string title, lead, sub;
+    std::string title, who, lead, sub;
     bool named = false;
     switch (d) {
     case SyncDialog::Pair: {
         char b[16];
         snprintf(b, sizeof b, "%03u %03u", sync_digits_ / 1000 % 1000, sync_digits_ % 1000);
-        title = std::string("pair with code ") + b + "?";
-        lead = sync_pair_name();
+        title = "pair with ";
+        who = sync_pair_name();
+        lead = b;
         sub = "only if the codes match";
-        named = true;
         break;
     }
     case SyncDialog::Forget: {
         const SyncMemberView* m = sync_member(sync_key_);
         if (!m)
             return;
-        title = "forget player?";
-        lead = m->name;
-        named = true;
+        title = "forget ";
+        who = m->name;
         break;
     }
     case SyncDialog::Leave: {
         size_t n = sync_others();
-        title = "leave group?";
+        title = "unpair this player?";
         if (n)
             lead = "songs stay on all players";
         break;
@@ -779,7 +952,7 @@ void App::sync_ask(SyncDialog d, int64_t now)
         for (const SyncMemberView& m : sync_v_.members)
             if (!m.me)
                 lead += (lead.empty() ? "" : ", ") + m.name;
-        sub = lead.empty() ? "" : "their other songs will go to the trash";
+        sub = lead.empty() ? "" : "what is not on this player is removed on the others";
         named = true;
         break;
     case SyncDialog::Date:
@@ -791,13 +964,19 @@ void App::sync_ask(SyncDialog d, int64_t now)
         break;
     }
     sync_ask_ = d;
-    if (lead.empty()) {
-        open_dialog(DialogKind::SyncAsk, title.c_str(), {kYes, kNo}, 1, now);
-        return;
-    }
-    open_dialog(DialogKind::SyncAsk, title.c_str(), {lead, kYes, kNo}, 2, now, 1,
-                sub.empty() ? std::vector<std::string>{} : std::vector<std::string>{sub});
+    const std::string all = who.empty() ? title : title + who + "?";
+    const bool leads = !lead.empty();
+    std::vector<std::string> items = {kYes, kNo}, subs;
+    if (leads)
+        items.insert(items.begin(), lead);
+    if (!sub.empty())
+        subs.push_back(sub);
+    open_dialog(DialogKind::SyncAsk, all.c_str(), std::move(items), leads ? 2 : 1, now, leads, std::move(subs),
+                !who.empty());
     ask_.named = named;
+    if constexpr (board::kStyleUi)
+        if (!who.empty())
+            ask_.title = style::cased(title) + who + "?";
 }
 
 bool App::sync_ask_live() const
@@ -820,7 +999,7 @@ bool App::sync_ask_live() const
     return false;
 }
 
-void App::sync_reply(bool yes)
+void App::sync_reply(bool yes, bool busy)
 {
     sync_no_ = !yes;
     SyncOrder c;
@@ -828,6 +1007,7 @@ void App::sync_reply(bool yes)
     c.pair = sync_pair_id_;
     c.digits = sync_digits_;
     c.on = yes;
+    c.busy = busy;
     sync_send_->order(std::move(c));
 }
 
@@ -951,9 +1131,9 @@ void App::set_sync_view(SyncView v, int64_t now)
     if (s.joined != was.joined)
         sync_say(s.joined_here ? "paired with " + s.joined_name : s.joined_name + " joined", now);
     if (s.unsaved && !was.unsaved)
-        sync_say("group not saved", now);
+        sync_say("changes not saved", now);
     if (s.lost && !was.lost)
-        sync_say("no longer in the group", now);
+        sync_say("no longer paired", now);
     sync_marks_on();
 }
 
@@ -1009,8 +1189,8 @@ void App::sync_tick(int64_t now)
         sync_no_ = false;
         bool other = over_ == Over::Dialog && !over_closing_ && dialog_ != DialogKind::Power && !sync_pair_up();
         if (storage_ || other) {
-            sync_reply(false);
-            sync_say("pairing refused", now);
+            sync_reply(false, true);
+            sync_say("could not pair", now);
         } else {
             sync_ask_wait_ = true;
             if (sync_typing())
@@ -1041,7 +1221,9 @@ void App::style_sync_rows(style::SetModel& m) const
         for (const LedPage::LRow& l : sync_page_.rows()) {
             style::SetRow r;
             r.title = l.title;
-            r.value = l.mixed ? style::cased("match ") + sync_source() : l.value;
+            r.value = !l.mixed               ? l.value
+                      : l.key == K::SyncNow ? sync_busy_ + " is busy"
+                                            : style::cased("match ") + sync_source();
             r.key = (int)l.key;
             r.acts = sync_row_acts(l.key);
             r.value_given = l.mixed;

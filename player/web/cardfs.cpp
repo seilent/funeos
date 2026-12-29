@@ -1688,7 +1688,9 @@ struct OpRun {
     bool wrote = false;
     std::vector<WebMove> folders = {};
     uint32_t crc = 0;
-    bool every = false;
+    bool every = false, apart = false;
+    std::function<std::string(const std::vector<WebTrashEntry>& all, size_t first)> given = {};
+    std::function<bool(size_t plan)> stays = {};
 
     uint8_t refuse(uint8_t code, const std::string& t)
     {
@@ -2073,6 +2075,9 @@ uint8_t OpRun::trash(Trash& t)
                 add({q.paths[i]},
                     lib_track(map.get(), q.snap.get(), q.paths[i]) != kNone ? WebOrigin::Tracks : WebOrigin::File);
         }
+    } else if (apart) {
+        for (const std::string& path : q.paths)
+            add({path}, q.origin);
     } else {
         add(q.paths, q.origin);
     }
@@ -2093,6 +2098,10 @@ uint8_t OpRun::trash(Trash& t)
         st.counter -= (uint32_t)plans.size();
         return 0;
     }
+    if (const std::string no = given ? given(st.trash, first) : std::string(); !no.empty()) {
+        st.trash.resize(first);
+        return refuse(no == "card full" ? proto::err::noSpace : proto::err::unknown, no);
+    }
     if (int e = write_index(st, o, t.web, t.gone)) {
         st.trash.resize(first);
         return refuse(io_code(e), io_text(e));
@@ -2101,6 +2110,10 @@ uint8_t OpRun::trash(Trash& t)
     for (size_t i = 0; i < plans.size(); i++) {
         Plan& p = plans[i];
         std::string seq = std::to_string(p.e.seq);
+        if (stays && stays(i)) {
+            miss(p.path, f::io);
+            continue;
+        }
         int err = absent(o, t.dir, seq) ? 0 : EEXIST;
         bool kept = false;
         if (!err && p.m.size() == 1) {
@@ -3254,6 +3267,7 @@ uint8_t trash_put(WebCards::State& st, WebCardOps& o, const WebCard& c, const We
         return 0;
     WebTrashEntry e;
     e.seq = st.counter++;
+    e.origin = q.origin;
     e.card = c.key;
     e.files = 1;
     e.bytes = q.text.size();
@@ -3318,14 +3332,19 @@ std::shared_ptr<WebCardJob> WebCards::put_trash(WebTrashPut q)
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, q = std::move(q)] {
+    queue(c, job, [st, job, c, q = std::move(q)]() mutable {
         WebCardOps& o = *st->ops;
         if (fw_held(*st, c))
             return job->fail(proto::err::busy, "cardfw");
         if (!settle_swap(*st, o, c))
             return job->fail(proto::err::busy, "moves");
+        if (std::vector<uint8_t> now; q.once && read_file(q.from, now, kListReadMax)) {
+            q.size = now.size();
+            q.crc = crc32(now.data(), now.size());
+        }
         std::vector<std::string> parts;
-        if (c.foreign(q.path) || !c.split(q.path, parts) || parts.empty() || web_locked(parts) || !c.inside(q.path))
+        if (c.foreign(q.path) || !c.split(q.path, parts) || parts.empty() ||
+            (q.origin != WebOrigin::List && web_locked(parts)) || !c.inside(q.path))
             return job->fail(proto::err::badValue, "refused");
         int root = open_root(o, c, *job);
         if (root < 0)
@@ -3989,7 +4008,12 @@ int settle_song(SwapRun& r, Trash& t, SwapItem& i, bool gone)
         return old || i.there ? r.synced(d, parts.back(), t.dir) : 0;
     }
     if (gone) {
+        for (int fd : {d, t.dir})
+            if (kept && fd >= 0 && r.o.fsync(fd) != 0)
+                return errno;
         i.there = kept;
+        if (kept && i.pair.entry.kind == LogKind::File)
+            r.tidy(name);
         return 0;
     }
     e = !kept || e == ENOTDIR || e == EINVAL ? 0 : take_back(r, t, i.seq, name);
@@ -4231,7 +4255,8 @@ std::shared_ptr<WebCardJob> WebCards::shift(SwapRecord rec, WebOpReq q,
                     return (int)f::io;
                 if (at->dir != i.pair.dir || below(i.pair.from) || below(i.pair.to))
                     return (int)f::exists;
-                if (!c.split(r.rel(i.pair.to), b) || web_locked(a) || web_locked(b) || !web_name_ok(b.back(), vfat))
+                if (!c.split(r.rel(i.pair.to), b) || web_locked(a) || web_locked(b) ||
+                    !std::all_of(b.begin(), b.end(), [vfat](const std::string& n) { return web_name_ok(n, vfat); }))
                     return (int)f::badName;
                 if (in_use(q.busy, r.rel(i.pair.from)) || in_use(q.busy, r.rel(i.pair.to)))
                     return (int)f::busy;
@@ -4303,6 +4328,132 @@ std::shared_ptr<WebCardJob> WebCards::shift(SwapRecord rec, WebOpReq q,
         }
         s->moved(job->changed);
         s->placed(std::move(rec), true);
+        job->finish();
+    }, true, true, SongUse::Change);
+    return job;
+}
+
+std::shared_ptr<WebCardJob> WebCards::remove(SwapRecord rec, WebOpReq q,
+                                             std::function<std::string(SwapItem&)> before)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, rec = std::move(rec), q = std::move(q), before = std::move(before)]() mutable {
+        namespace f = proto::val::CARD_OP_FAIL;
+        WebCardOps& o = *st->ops;
+        CardSwap* s = st->swap;
+        q.busy = st->busy(std::move(q.busy));
+        if (!s || !card_ok(*st, c, *job))
+            return job->fail(proto::err::busy, "moves");
+        if (st->computer_moved() || st->follows || st->owed || !settle_swap(*st, o, c) || s->open())
+            return job->fail(proto::err::busy, "moves");
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        struct statfs fs {};
+        std::string why;
+        Trash t;
+        int e = o.fstatfs(root, &fs) != 0 ? errno : !st->open_fat(c, why) ? EIO : open_trash(*st, o, c, t, true);
+        if (e) {
+            o.close(root);
+            return job->fail(io_code(e), io_text(e));
+        }
+        const bool vfat = web_fs((long)fs.f_type) == WebFs::Vfat;
+        uint8_t code = 0;
+        unsynced = 0;
+        {
+            WebWalk w(o, root);
+            SwapRun r{*st, o, c, w, vfat};
+            OpRun op{*st, o, c, q, *job, w, vfat, std::string(), false};
+            op.every = op.apart = true;
+            std::vector<std::pair<std::string, uint8_t>> out;
+            auto left = [&](const SwapItem& i, uint8_t x) {
+                op.miss(i.pair.from, x);
+                if (i.with.empty())
+                    out.push_back({i.pair.from, x});
+            };
+            std::vector<SwapItem> can;
+            for (SwapItem& i : rec.items) {
+                std::vector<std::string> parts;
+                r.rest();
+                int n = 0, d = r.parent(i.pair.from, parts, n);
+                const WebEntry* at = d < 0 ? nullptr : w.has(d, parts.back());
+                const std::string rel = r.rel(i.pair.from), no = before(i);
+                if (no == "page closed" || no == "hold") {
+                    o.close(root);
+                    return job->fail(proto::err::busy, no);
+                }
+                if (!at || at->dir || !c.inside(rel))
+                    left(i, !at && d < 0 && !r.gone(n) ? f::io : f::notFound);
+                else if (no == "in use" || in_use(q.busy, rel))
+                    left(i, f::busy);
+                else if (!no.empty())
+                    left(i, f::notFound);
+                else
+                    can.push_back(std::move(i));
+            }
+            rec.items.clear();
+            for (SwapItem& i : can) {
+                auto x = std::find_if(out.begin(), out.end(), [&](const auto& p) {
+                    return !i.with.empty() && (p.first == i.with || dir_of(p.first) + "/" == i.with);
+                });
+                if (x != out.end()) {
+                    left(i, x->second);
+                    continue;
+                }
+                q.paths.push_back(r.rel(i.pair.from));
+                rec.items.push_back(std::move(i));
+            }
+            op.given = [&](const std::vector<WebTrashEntry>& all, size_t first) {
+                std::vector<SwapItem> go;
+                for (size_t k = 0; k < rec.items.size() && first < all.size(); k++) {
+                    if (all[first].paths != std::vector<std::string>{q.paths[k]})
+                        continue;
+                    go.push_back(rec.items[k]);
+                    go.back().seq = all[first++].seq;
+                }
+                rec.items = std::move(go);
+                return s->write(c.dir, rec);
+            };
+            op.stays = [&](size_t k) {
+                const std::string& with = rec.items[k].with;
+                const std::vector<std::string>& no = job->failed_paths;
+                return !with.empty() && std::any_of(no.begin(), no.end(), [&](const std::string& p) {
+                    const std::string name = log_rel(p);
+                    return name == with || (rec.items[k].pair.from != name && dir_of(name) + "/" == with);
+                });
+            };
+            if (!rec.items.empty())
+                code = op.trash(t);
+            why = op.text;
+            for (SwapItem& i : rec.items) {
+                const std::string rel = r.rel(i.pair.from);
+                i.there = std::find(job->trashed.begin(), job->trashed.end(), rel) != job->trashed.end();
+                r.rest();
+                if (i.there && i.pair.entry.kind == LogKind::File)
+                    r.tidy(i.pair.from);
+            }
+            op.drops();
+        }
+        o.close(root);
+        if (s->state() != SwapState::Running)
+            return code ? job->fail(code, why) : job->finish();
+        st->wrote(q.peer);
+        if (code || unsynced) {
+            const bool synced = !unsynced;
+            s->set(SwapState::Open);
+            if (synced)
+                (void)settle_swap(*st, o, c);
+            return job->fail(code ? code : (uint8_t)proto::err::unknown, code ? why : "io");
+        }
+        if (std::none_of(rec.items.begin(), rec.items.end(), [](const SwapItem& i) { return i.there; })) {
+            (void)s->clear(c.dir, false);
+            return job->finish();
+        }
+        s->placed(std::move(rec), false);
+        if (s->entries() == 0)
+            (void)s->clear(c.dir, false);
         job->finish();
     }, true, true, SongUse::Change);
     return job;

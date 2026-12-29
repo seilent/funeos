@@ -95,7 +95,7 @@ public:
     void forget(const std::string& source);
     std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }
-    std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
+    std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned);
     bool open(const std::string& source) { return load(source) != nullptr; }
     const Playlist* list(const std::string& source);
     size_t bytes(const std::string& source);
@@ -108,6 +108,8 @@ public:
     long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
     long move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by);
     bool drop(const std::string& source, LogBy by, bool unlink_file = true);
+    bool saving(const std::string& source) const;
+    bool there(const std::string& source) const;
     ListTook take_rows(const std::shared_ptr<ListIn>& in, std::string& why);
     bool shift(const PlaylistSet& shown, const std::string& source, int d);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
@@ -132,6 +134,7 @@ private:
         uint64_t moving = 0;
         uint32_t crc = 0;
         LogBy by = LogBy::Unknown;
+        uint8_t taken = 0;
         std::shared_ptr<ListLog> logged = std::make_shared<ListLog>();
     };
     struct Move {
@@ -151,6 +154,7 @@ private:
     uint64_t save(Edit& e, LogBy by, const std::shared_ptr<ListIn>& in = nullptr, bool same = false);
     void unlink(const Edit& e);
     void settle(Edit& e);
+    void leave_taken(const PlaylistSet* scanned);
     void own_order(const PlaylistSet& shown);
     void order_name(const std::string& from, const std::string& to);
     void save_order();

@@ -5,7 +5,6 @@
 #include <tuple>
 #include <unordered_map>
 
-
 #include "../lib/playlists.h"
 #include "../lib/taken.h"
 #include "../lib/util.h"
@@ -79,6 +78,8 @@ std::unordered_set<uint64_t> twins_only_here(const SyncTable& mine, const SyncTa
 void count(SyncCounts& n, const SyncItem& mine, const SyncItem& theirs, SyncStep s)
 {
     LogKind k = theirs.kind;
+    if (k == LogKind::ArtBlock)
+        return;
     bool loss = s == SyncStep::Remove || s == SyncStep::Replace;
     if (loss && sync_fetched_kind(k) && mine.live() && !mine.fetched())
         n.chosen++;
@@ -102,6 +103,12 @@ void count(SyncCounts& n, const SyncItem& mine, const SyncItem& theirs, SyncStep
     }
 }
 
+}
+
+bool sync_fixed_list(uint64_t list)
+{
+    static const uint64_t fixed[] = {hash64(kFavoritesFile), hash64(kDislikedFile)};
+    return list == fixed[0] || list == fixed[1];
 }
 
 std::vector<bool> sync_differ(const SyncSums& a, const SyncSums& b)
@@ -221,6 +228,9 @@ private:
     void renames();
     void lists();
     bool row_stays_out(const SyncItem& t) const;
+    bool row_said(const SyncItem& m, const SyncItem& t) const;
+    bool full_stays(const SyncItem& m, const SyncItem& t) const;
+    void sides();
     bool kept_mark(const SyncItem& m, const SyncItem& t) const;
     void one(const SyncItem& m, const SyncItem& t);
     void put(const SyncItem& m, const SyncItem& t, SyncStep s, bool own, uint64_t from = 0);
@@ -231,7 +241,8 @@ private:
     const SyncAnswers& answers_;
     std::vector<std::pair<uint64_t, uint32_t>> file_at_, list_at_;
     std::unordered_map<uint64_t, uint64_t> dir_here_, new_of_;
-    std::unordered_set<uint64_t> only_here_, lists_here_, kept_, renamed_, stay_, lists_gone_, lists_kept_, files_gone_;
+    std::unordered_set<uint64_t> only_here_, lists_here_, kept_, renamed_, stay_, lists_gone_, lists_kept_, files_gone_,
+        lost_;
     std::vector<SyncWork> gain_, loss_;
     bool short_ = false;
     SyncPlan p_;
@@ -245,8 +256,13 @@ SyncVerdict Planner::verdict(const SyncItem& m, const SyncItem& t) const
         s = a == answers_.same.end() ? SyncSum::Unknown : a->second ? SyncSum::Same : SyncSum::Other;
     }
     SyncVerdict v = sync_judge(r_, m, t, s);
-    if (v.what == SyncDo::Confirm && answers_.gone.count(SyncAnswers::id(m.kind, m.key)))
+    const bool asked = m.kind == LogKind::File || m.kind == LogKind::Playlist;
+    if (v.what == SyncDo::Confirm && (!asked || answers_.gone.count(SyncAnswers::id(m.kind, m.key))))
         v.what = SyncDo::Remove;
+    if (v.what == SyncDo::Differ &&
+        std::binary_search(answers_.use.begin(), answers_.use.end(),
+                           SyncLoss{t.kind, SyncStep::Replace, t.key, t.stamp, t.origin, m.stamp, m.origin}))
+        v = {SyncDo::Replace, true};
     return v;
 }
 
@@ -315,7 +331,7 @@ void Planner::lists()
 {
     for (const SyncItem& m : mine_.items())
         if (m.kind == LogKind::Playlist && m.live() && open_group(m.kind, m.key) && !lists_here_.count(m.key) &&
-            verdict(m, at(theirs_, m.kind, m.key)).what == SyncDo::Remove)
+            !sync_fixed_list(m.key) && verdict(m, at(theirs_, m.kind, m.key)).what == SyncDo::Remove)
             lists_gone_.insert(m.key);
     if (r_.take != SyncTake::Sync || lists_gone_.empty())
         return;
@@ -339,9 +355,28 @@ bool Planner::row_stays_out(const SyncItem& t) const
         return false;
     uint64_t list = theirs_.list_of(t.key);
     SyncItem l = at(mine_, LogKind::Playlist, list);
-    if (l.live())
+    if (l.live() || sync_fixed_list(list))
         return false;
     return in_way(LogKind::Playlist, list) || verdict(l, at(theirs_, LogKind::Playlist, list)).what != SyncDo::Add;
+}
+
+bool Planner::row_said(const SyncItem& m, const SyncItem& t) const
+{
+    uint64_t list = mine_.list_of(m.key);
+    if (lists_here_.count(list) || lists_gone_.count(list))
+        return false;
+    return t.state != SyncState::None || theirs_.find(LogKind::Playlist, list) ||
+           answers_.gone.count(SyncAnswers::id(LogKind::Playlist, list));
+}
+
+bool Planner::full_stays(const SyncItem& m, const SyncItem& t) const
+{
+    const SyncItem* full = m.kind == LogKind::Artist ? mine_.find(LogKind::Source, m.key) : nullptr;
+    if (!full || !full->live())
+        return false;
+    SyncItem gone = t;
+    gone.kind = LogKind::Source;
+    return at(theirs_, LogKind::Source, m.key).live() || sync_judge(r_, *full, gone).what != SyncDo::Remove;
 }
 
 bool Planner::kept_mark(const SyncItem& m, const SyncItem& t) const
@@ -362,7 +397,8 @@ bool Planner::kept_mark(const SyncItem& m, const SyncItem& t) const
 void Planner::put(const SyncItem& m, const SyncItem& t, SyncStep s, bool own, uint64_t from)
 {
     bool loss = s == SyncStep::Remove || s == SyncStep::Replace;
-    count(p_.n, m, t, s);
+    if (!loss || t.kind != LogKind::File || lost_.insert(t.key).second)
+        count(p_.n, m, t, s);
     std::vector<SyncWork>& to = loss ? loss_ : gain_;
     if (to.size() >= kSyncWorkMax) {
         p_.more = true;
@@ -377,7 +413,7 @@ void Planner::put(const SyncItem& m, const SyncItem& t, SyncStep s, bool own, ui
         p_.need[at == SyncAt::Area] += t.size;
         p_.files[at == SyncAt::Area]++;
     }
-    to.push_back({t.key, t.stamp, t.origin, from, t.kind, s, at, own});
+    to.push_back({t.key, t.stamp, t.origin, from, t.kind, s, at, own, SyncWith::None, false, false});
 }
 
 void Planner::one(const SyncItem& m, const SyncItem& t)
@@ -418,16 +454,17 @@ void Planner::one(const SyncItem& m, const SyncItem& t)
         return put(m, t, SyncStep::Replace, v.own);
     case SyncDo::Remove:
     case SyncDo::Confirm: {
+        if (m.kind == LogKind::ArtBlock)
+            return;
         if (file && (only_here_.count(m.key) || (v.what == SyncDo::Remove && stay_.count(m.key))))
             return;
         if (m.kind == LogKind::Playlist && (lists_here_.count(m.key) || lists_kept_.count(m.key)))
             return;
-        if (m.kind == LogKind::PlRow) {
-            uint64_t list = mine_.list_of(m.key);
-            if (lists_here_.count(list) || lists_gone_.count(list))
-                return;
-        }
-        if (kept_mark(m, t))
+        if (m.kind == LogKind::PlRow && !row_said(m, t))
+            return;
+        if (m.kind == LogKind::Playlist && sync_fixed_list(m.key) && v.what == SyncDo::Remove)
+            return;
+        if (kept_mark(m, t) || full_stays(m, t))
             return;
         if (v.what == SyncDo::Confirm) {
             p_.n.confirm++;
@@ -451,6 +488,92 @@ void Planner::one(const SyncItem& m, const SyncItem& t)
         p_.n.differ++;
         p_.differ.push_back(t.key);
         return;
+    }
+}
+
+void Planner::sides()
+{
+    struct Dir {
+        uint32_t songs = 0, go = 0, left = 0;
+    };
+    struct Place {
+        uint32_t dir = 0;
+        uint64_t stem = 0;
+        bool side = false;
+    };
+    std::unordered_set<uint64_t> in;
+    for (const SyncWork& w : loss_)
+        if (w.kind == LogKind::File)
+            in.insert(w.key);
+    if (in.empty())
+        return;
+    std::unordered_map<uint32_t, Dir> dirs;
+    std::unordered_map<uint64_t, std::vector<uint64_t>> stems;
+    std::unordered_map<uint64_t, Place> places;
+    const std::vector<SyncItem>& items = mine_.items();
+    for (const SyncTwin& t : mine_.twins())
+        if (in.count(items[t.item].key))
+            dirs[t.dir];
+    for (const SyncTwin& t : mine_.twins()) {
+        const SyncItem& i = items[t.item];
+        auto d = dirs.find(t.dir);
+        if (d == dirs.end())
+            continue;
+        const bool side = i.flags & kSyncSide;
+        const uint64_t stem = (uint64_t)t.dir << 32 | t.stem;
+        if (in.count(i.key))
+            places[i.key] = {t.dir, stem, side};
+        if (side)
+            continue;
+        d->second.songs++;
+        d->second.go += lost_.count(i.key) != 0;
+        d->second.left += lost_.count(i.key) && !in.count(i.key);
+        stems[stem].push_back(i.key);
+    }
+    std::unordered_set<uint64_t> once;
+    auto waits = [&](SyncWork& w) {
+        auto p = w.kind == LogKind::File ? places.find(w.key) : places.end();
+        if (p == places.end())
+            return false;
+        const Place& at = p->second;
+        const Dir& d = dirs[at.dir];
+        w.from = mine_.dirs()[at.dir].exact;
+        if (!at.side)
+            return false;
+        auto of = stems.find(at.stem);
+        const bool own = of != stems.end();
+        const bool song = own && std::all_of(of->second.begin(), of->second.end(),
+                                             [this](uint64_t k) { return lost_.count(k) != 0; });
+        const bool folder = !own && d.go && d.go == d.songs;
+        w.with = song ? SyncWith::Song : folder ? SyncWith::Folder : SyncWith::None;
+        if (w.with != SyncWith::None && once.insert(w.key).second)
+            (w.step == SyncStep::Remove ? p_.n.remove : p_.n.replace)--;
+        if (!song)
+            return folder && d.left;
+        for (uint64_t k : of->second)
+            p_.sides.push_back({w.key, k});
+        return std::any_of(of->second.begin(), of->second.end(), [&](uint64_t k) { return !in.count(k); });
+    };
+    std::vector<SyncWork> go;
+    for (SyncWork& w : loss_)
+        if (!waits(w))
+            go.push_back(w);
+    loss_ = std::move(go);
+    std::sort(p_.sides.begin(), p_.sides.end());
+    auto first = std::stable_partition(loss_.begin(), loss_.end(), [](const SyncWork& w) {
+        return w.kind != LogKind::File || w.step != SyncStep::Remove;
+    });
+    auto rank = [&](const SyncWork& w) {
+        const Place& at = places[w.key];
+        const int part = w.with == SyncWith::Folder ? 2 : at.side && w.with == SyncWith::None ? 0 : 1;
+        return std::make_tuple(w.at, w.from, part, at.stem, at.side, w.key);
+    };
+    std::sort(first, loss_.end(), [&](const SyncWork& a, const SyncWork& b) { return rank(a) < rank(b); });
+    for (auto a = first; a != loss_.end(); ++a) {
+        auto next = a + 1;
+        a->tie = next != loss_.end() && next->at == a->at && next->from == a->from &&
+                 (next->with == SyncWith::Folder ||
+                  (next->with == SyncWith::Song && places[next->key].stem == places[a->key].stem));
     }
 }
 
@@ -487,6 +610,7 @@ SyncPlan Planner::run()
             continue;
         one(m, none(m.kind, m.key));
     }
+    sides();
     auto by_step = [](const SyncWork& a, const SyncWork& b) {
         auto rank = [](const SyncWork& w) {
             bool song = w.step == SyncStep::Add && w.kind == LogKind::File;
@@ -497,6 +621,7 @@ SyncPlan Planner::run()
     std::stable_sort(gain_.begin(), gain_.end(), by_step);
     std::stable_sort(loss_.begin(), loss_.end(), by_step);
     p_.work = std::move(gain_);
+    p_.cut = short_;
     if (!short_)
         std::move(loss_.begin(), loss_.end(), std::back_inserter(p_.work));
     return std::move(p_);

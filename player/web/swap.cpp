@@ -284,7 +284,7 @@ void CardSwap::bad(const std::string& top)
         fprintf(stderr, "funeos: %s not readable, kept as swap.bad\n", path.c_str());
 }
 
-bool CardSwap::enter(const SwapItem& i, int64_t mtime)
+bool CardSwap::stored(const SwapItem& i, int64_t mtime)
 {
     const LogEntry& e = i.pair.entry;
     const uint64_t card = storage();
@@ -294,7 +294,9 @@ bool CardSwap::enter(const SwapItem& i, int64_t mtime)
         return false;
     bool have = log_.find(card, e.kind, e.key, r) && !r.tomb && log_parse(r.entry, mine);
     if (have && (r.hlc != i.hlc || r.origin != i.origin))
-        return log_.put_now(card);
+        return true;
+    if (e.kind == LogKind::Playlist && (e.item.flags & kLogGone))
+        return log_.list_gone(card, e, i.own);
     if (mtime >= 0 && !(e.item.flags & kLogGone))
         now.item.mtime = mtime;
     if (i.own)
@@ -302,11 +304,15 @@ bool CardSwap::enter(const SwapItem& i, int64_t mtime)
     LogPut p = LogPut::Bad;
     for (int k = 0; k < 2 && p == LogPut::Bad; k++)
         p = i.own ? log_.change(card, now.kind, now.key, now.item, now.prov) : log_.apply(card, log_bytes(now));
+    if (p == LogPut::Bad && !i.own) {
+        now.item.flags &= kLogGone;
+        p = log_.change(card, now.kind, now.key, now.item, now.prov);
+    }
     if (p != LogPut::Stored && p != LogPut::Older) {
         fprintf(stderr, "funeos: sync entry of %s not stored: %d\n", e.item.name.c_str(), (int)p);
         return false;
     }
-    return log_.put_now(card);
+    return true;
 }
 
 void CardSwap::placed(SwapRecord r, bool relist)
@@ -332,8 +338,10 @@ int CardSwap::entries()
         return -1;
     rec_storage_ = card;
     if (rec_.kind != SwapKind::Names)
-        return std::all_of(rec_.items.begin(), rec_.items.end(), [&](const SwapItem& i) { return enter(i, -1); }) ? 0
-                                                                                                                  : -1;
+        return std::all_of(rec_.items.begin(), rec_.items.end(), [&](const SwapItem& i) { return stored(i, -1); }) &&
+                       log_.put_now(card)
+                   ? 0
+                   : -1;
     std::vector<LogPair> pairs;
     for (const SwapItem& i : rec_.items)
         pairs.push_back(i.pair);

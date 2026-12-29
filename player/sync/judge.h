@@ -12,7 +12,8 @@ enum class SyncTake : uint8_t { Fill, Sync, Primary };
 enum class SyncSum : uint8_t { Unknown, Same, Other };
 enum class SyncDo : uint8_t { Nothing, Stamp, Add, Replace, Remove, Ask, Confirm, Differ, Note };
 
-constexpr uint8_t kSyncActs = 1, kSyncService = 2, kSyncHand = 4, kSyncWhole = 8, kSyncSecond = 16, kSyncMoved = 32;
+constexpr uint8_t kSyncActs = 1, kSyncService = 2, kSyncHand = 4, kSyncWhole = 8, kSyncSecond = 16, kSyncMoved = 32,
+                  kSyncSide = 64, kSyncBare = 128;
 
 struct SyncItem {
     uint64_t key = 0, stamp = 0, origin = 0, size = 0;
@@ -26,6 +27,7 @@ struct SyncItem {
     bool acts() const { return flags & kSyncActs; }
     bool fetched() const { return (flags & (kSyncService | kSyncHand)) == kSyncService; }
     bool live() const { return state == SyncState::Live; }
+    bool bare() const { return flags & kSyncBare; }
 };
 static_assert(sizeof(SyncItem) == 48);
 

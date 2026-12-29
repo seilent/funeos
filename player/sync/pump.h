@@ -99,7 +99,7 @@ public:
     [[nodiscard]] bool send(uint64_t link, const std::vector<uint8_t>& frame);
     void close(uint64_t link, SyncBye why);
     void pair(const std::string& ip);
-    void pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox& mine);
+    void pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox& mine, bool busy = false);
     size_t queued(uint64_t link) const;
     void take(std::vector<SyncEvent>& out);
     void nudge() { poke(); }
@@ -133,7 +133,7 @@ private:
         uint64_t link = 0;
         SyncBye why = SyncBye::End;
         std::string data;
-        bool ok = false;
+        bool ok = false, busy = false;
         uint32_t digits = 0;
         SyncBox box;
     };

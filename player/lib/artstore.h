@@ -156,6 +156,7 @@ public:
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc, int64_t made = 0);
     bool remove(const std::string& name, PushCode* code = nullptr, bool block = true);
+    void remove_source(uint64_t key) { drop_source(key); }
     PushCode ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added = nullptr,
                  std::vector<ArtBan>* dropped = nullptr);
     void note_bans(const std::vector<ArtBan>& in);

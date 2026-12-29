@@ -270,7 +270,8 @@ public:
     std::string import_name(const std::string& base, bool graphic = false) const;
     std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqStageBands],
                       const std::string& back, int64_t now);
-    std::shared_ptr<Took> take(const LogEntry& e, const std::string& text, int64_t now, std::string& why, bool& held);
+    std::shared_ptr<Took> take(const LogEntry& e, const std::string& text, int64_t now, bool own, uint64_t seen,
+                               std::string& why, bool& held);
     std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
     int preset_room(bool graphic) const;
     bool snap_profile(const EqSnap& s, EqProfileI& out) const;
@@ -379,8 +380,11 @@ private:
     bool keep_old(bool graphic, std::string name, const EqProfileI& p, const int gains[fa::kEqStageBands], int64_t now,
                   Old& old);
     void renewed(const std::string& path, int64_t now);
-    std::shared_ptr<Took> put_taken(const std::string& path, const std::string& text, const LogEntry& e, const Old& old,
-                                    uint64_t& seq);
+    std::shared_ptr<Took> put_taken(const std::string& path, const std::string& text, const LogEntry& e, bool own,
+                                    uint64_t seen, const Old& old, uint64_t& seq);
+    std::shared_ptr<Took> drop_taken(const std::string& path, const LogEntry& e, int64_t now, bool own, uint64_t seen,
+                                     std::string& why);
+    void turn_off(const std::string& path, bool graphic, int64_t now);
     void curve_back(int out, bool graphic, const Curve& was);
     void merge();
     void migrate();

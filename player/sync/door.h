@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <sys/eventfd.h>
 #include <sys/stat.h>
@@ -25,6 +26,8 @@ struct SyncDoor : SyncSend {
     SyncDesk desk;
     SyncConsent consent;
     std::unique_ptr<SyncLand> land;
+    std::mutex library_mu;
+    std::shared_ptr<const Snapshot> songs;
     std::unique_ptr<SyncEngine> engine;
 
     ~SyncDoor() override
@@ -54,6 +57,10 @@ struct SyncDoor : SyncSend {
         desk.wake_pump = [this] {
             if (engine)
                 engine->nudge();
+        };
+        o.library = [this] {
+            std::lock_guard<std::mutex> l(library_mu);
+            return songs;
         };
         o.desk = &desk;
         o.consent = l.consent = &consent;
@@ -103,6 +110,11 @@ struct SyncDoor : SyncSend {
         SyncOrder c;
         c.serve = s;
         engine->order(std::move(c));
+    }
+    void library(std::shared_ptr<const Snapshot> s)
+    {
+        std::lock_guard<std::mutex> l(library_mu);
+        songs.swap(s);
     }
     void wait(const std::string& why)
     {

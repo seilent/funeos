@@ -1715,8 +1715,10 @@ void Marks::catch_up(const MarkSet& set, LogKind kind)
     std::vector<BookSpot> books = kind == LogKind::Book ? set.books : std::vector<BookSpot>();
     std::vector<uint64_t> history = kind == LogKind::History ? set.history : std::vector<uint64_t>();
     std::vector<TextSpot> reads = kind == LogKind::Book ? set.reads : std::vector<TextSpot>();
-    persist_->call([log, s, card, books, history, reads, root = root_at(set.unit)] {
+    const bool whole = kind == LogKind::Book && !set.books_unread && !set.books_ro && !set.reads_ro;
+    persist_->call([log, s, card, books, history, reads, whole, root = root_at(set.unit)] {
         LogProv pv;
+        bool clean = log->findable(card);
         pv.by_kind = LogBy::Unit;
         auto catch_up = [&](uint64_t scope, LogKind k, uint64_t key, LogItem it) {
             LogRec cur;
@@ -1726,7 +1728,8 @@ void Marks::catch_up(const MarkSet& set, LogKind kind)
                 e.item.value == it.value)
                 return;
             it.flags = got ? 0 : kLogSeed;
-            log->change(scope, k, key, it, pv);
+            LogPut p = log->change(scope, k, key, it, pv);
+            clean = clean && p != LogPut::Full && p != LogPut::NotReady;
         };
         std::unordered_map<uint64_t, uint32_t> albums;
         for (uint32_t a = 0; !books.empty() && a < s->albums(); a++)
@@ -1756,6 +1759,8 @@ void Marks::catch_up(const MarkSet& set, LogKind kind)
             it.value = text_value(t);
             catch_up(card, LogKind::Book, hash64(it.name), it);
         }
+        if (whole && clean)
+            log->walked(card, LogKind::Book);
         std::string ref = le_text(card);
         for (const std::string& path : path_of(*s, std::vector<uint64_t>(history.rbegin(), history.rend()))) {
             std::string name = log_rel(path);

@@ -167,7 +167,7 @@ bool ArtService::take_judged(ArtIn& in, uint64_t scope, TakeMine& m)
 
 LogPut ArtService::take_put(uint64_t scope, LogEntry e, bool own)
 {
-    e.item.flags = own ? 0 : (uint8_t)(e.item.flags & ~kLogMoved);
+    e.item.flags = (uint8_t)(e.item.flags & (own ? kLogGone : (uint8_t)~kLogMoved));
     e.item.moved = 0;
     return own ? log_->change(scope, e.kind, e.key, e.item, e.prov) : log_->apply(scope, log_bytes(e));
 }
@@ -199,7 +199,9 @@ void ArtService::take_again()
             continue;
         }
         bool same = false;
-        if (o.entry.kind == LogKind::Cover) {
+        if (i.flags & kLogGone) {
+            same = src ? !store_.source(o.entry.key) : !art_entry(o.entry.key);
+        } else if (o.entry.kind == LogKind::Cover) {
             const uint64_t keys[] = {hash64(i.name), hash64(log_view_album(i.name))};
             for (uint64_t k : keys) {
                 uint32_t size = 0, mtime = 0;
@@ -246,6 +248,68 @@ void ArtService::take_mine(ArtIn& in, uint64_t scope, const LogEntry& mine)
         in.took.took = 1;
     else
         no(in, put_why(r));
+}
+
+void ArtService::take_gone(ArtIn& in, uint64_t scope, bool own)
+{
+    LogPut r = take_put(scope, in.entry, own);
+    if (in.entry.kind != LogKind::Lyric)
+        take_owe(scope, in.entry, own, r);
+    if (r == LogPut::Stored)
+        in.took.took = 1;
+    else
+        no(in, put_why(r));
+}
+
+void ArtService::drop_lyric(ArtIn& in)
+{
+    const LogItem& i = in.entry.item;
+    const std::string rel = in.area ? log_view(i.name) : i.name;
+    const std::string dir = store_dir(in.area), path = lrc_store_path(dir, rel);
+    const uint64_t scope = take_scope(in, in.area), key = lrc_store_key(rel);
+    if (!scope)
+        return;
+    if (fetch_stopped(in.area))
+        return no(in, "read only");
+    if (!plays_snap_ || !tabs().on || !stores_ready(in.area) || tag_due(key)) {
+        in.took.in_use = true;
+        return;
+    }
+    TakeMine m;
+    if (!take_judged(in, scope, m))
+        return;
+    std::vector<uint8_t> old;
+    FetchSrc from = FetchSrc::None;
+    bool had = read_file(path, old, kLrcCap), ro = false;
+    if (!had && errno != ENOENT)
+        return no(in, "not readable");
+    bool named = had && lrc_prov(old.data(), old.size(), from, ro);
+    if (had && m.live && !m.fetched && (!named || from == FetchSrc::Hand) &&
+        !copied(in, crc32(old.data(), old.size()))) {
+        in.copy_text.assign(old.begin(), old.end());
+        lrc_prov_strip(in.copy_text);
+        in.copy_to = lyric_copy_name(rel);
+        return;
+    }
+    uint64_t was = 0;
+    if (had && lrc_store_del(dir, rel, &was) != LrcCode::Ok)
+        return no(in, "not written");
+    take_gone(in, scope, m.own);
+    if (!in.took.took) {
+        if (had && !write_atomic(path, old.data(), old.size(), path + ".part"))
+            fprintf(stderr, "funeos: sync: lyric of %s not put back: %s\n", i.name.c_str(), strerror(errno));
+        return;
+    }
+    if (!had)
+        return;
+    phone_del(key, was, in.area);
+    note_fill();
+    uint32_t t = take_track(rel);
+    LrcDone d;
+    d.kind = LrcJob::Take;
+    d.asked.push_back(t < plays_snap_->tracks() ? plays_snap_->track(t).id : key);
+    std::lock_guard<std::mutex> l(mu_);
+    lrc_done_.push_back(std::move(d));
 }
 
 void ArtService::take_lyric(ArtIn& in)
@@ -554,6 +618,71 @@ void ArtService::take_photo(ArtIn& in)
     stat_card();
 }
 
+void ArtService::drop_photo(ArtIn& in)
+{
+    const bool src = in.entry.kind == LogKind::Source;
+    if (!artists_)
+        return never(in, "not on this player");
+    const uint64_t scope = take_scope(in, false), key = in.entry.key;
+    if (!scope)
+        return;
+    PushCode g = walk_gate();
+    if (g != PushCode::Ok && g != PushCode::Busy)
+        return no(in, push_why(g));
+    if (g == PushCode::Busy || active_push_ || store_.pushing() || store_.svc_block(key) < 0 ||
+        store_.unit_block(key) < 0 || full_gate() != PushCode::Ok) {
+        in.took.in_use = true;
+        return;
+    }
+    TakeMine m;
+    if (!take_judged(in, scope, m))
+        return;
+    const ArtistEntry *cut = art_entry(key), *full = store_.source(key), *had = src ? full : cut;
+    if (!had)
+        return take_gone(in, scope, m.own);
+    LogRec o;
+    LogEntry other;
+    const bool both = !src && full && log_->find(scope, LogKind::Source, key, o) && !o.tomb &&
+                      log_parse(o.entry, other) && !(other.item.flags & kLogGone);
+    const bool later = both && std::tie(o.hlc, o.origin) > std::tie(in.entry.hlc, in.entry.origin);
+    if (later && !in.under && !fetched(other))
+        return no(in, "changed");
+    const ArtistEntry* keep = full ? full : had;
+    if (((m.live && !m.fetched) || (both && !fetched(other))) && !copied(in, keep->crc)) {
+        in.copy_from = full ? store_.source_path(key) : store_.image_path(key);
+        if (access(in.copy_from.c_str(), F_OK) != 0)
+            in.copy_from += ".old";
+        in.copy_size = keep->size;
+        in.copy_to = photo_copy_name(keep->name);
+        return;
+    }
+    PushCode c = PushCode::Ok;
+    if (src) {
+        store_.remove_source(key);
+    } else {
+        bool twin = area_leave(key, unit_source(had->source));
+        if (area_art_ && !twin && unit_source(had->source))
+            area_gone_.push_back({key, had->name, false, true, {}});
+        (void)store_.remove(std::string(had->name), &c);
+    }
+    if (src ? store_.source(key) != nullptr : art_entry(key) != nullptr)
+        return no(in, "not written");
+    if (c != PushCode::Ok)
+        fprintf(stderr, "funeos: sync: block of %s not written\n", in.entry.item.name.c_str());
+    take_gone(in, scope, m.own);
+    if (both) {
+        LogEntry e = in.entry;
+        e.kind = LogKind::Source;
+        e.key = o.key;
+        e.item.name = other.item.name;
+        e.item.value = other.item.value;
+        take_owe(scope, e, later, take_put(scope, e, later));
+    }
+    publish_blocks();
+    art_moved();
+    stat_card();
+}
+
 PushCode ArtService::photo_write(const ImgHead& h, const uint8_t* p, int64_t made)
 {
     uint32_t at = 0, prefix = 0;
@@ -633,11 +762,14 @@ void ArtService::take_in(ArtIn& in)
     if (!cut)
         take_again();
     LogKind k = in.entry.kind;
+    const bool gone = in.entry.item.flags & kLogGone;
     bool photo = k == LogKind::Artist || k == LogKind::Source || k == LogKind::ArtBlock;
     if (!log_)
         no(in, "not written");
     else if (cut || (apart_ && photo))
         in.took.held = true;
+    else if (gone)
+        k == LogKind::Lyric ? drop_lyric(in) : photo && k != LogKind::ArtBlock ? drop_photo(in) : never(in, "not allowed");
     else if (k == LogKind::Lyric)
         take_lyric(in);
     else if (k == LogKind::Cover)

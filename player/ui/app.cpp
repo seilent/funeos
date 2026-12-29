@@ -1273,15 +1273,15 @@ constexpr NoticeRow kNoticeRows[] = {
     {"web ui", "account set up over usb", "Web UI account set up over USB"},
     {"web ui", "* set up the account over usb", "{b} set up the Web UI account"},
     {"web ui", "*", "Web UI: {b}"},
-    {"device sync", "no longer in the group", "No longer in the device sync group"},
-    {"device sync", "pairing refused", "Device sync pairing refused"},
     {"device sync", "paired with *", "Paired with {b}"},
+    {"device sync", "update *", "Update {b}"},
     {"device sync", "mode: match *", "Device sync mode: match {b}"},
     {"device sync", "mode: *", "Device sync mode: {b}"},
     {"device sync", "* joined", "{b} joined"},
-    {"device sync", "* said no", "{b} said no"},
-    {"device sync", "* is in another group", "{b} is in another group"},
+    {"device sync", "* declined", "{b} declined"},
+    {"device sync", "* is paired with others", "{b} is paired with others"},
     {"device sync", "*", "Device sync: {b}"},
+    {"same on all", "removed on one, removed on all", "Removed on one, removed on all"},
     {"address", "wrong address", "Wrong address"},
     {"wi-fi", "* network saved", "{b} network saved"},
     {"wi-fi", "* networks saved", "{b} networks saved"},
@@ -25056,7 +25056,7 @@ void App::row_menu(const RowItem& focus, int64_t now)
     }
     bool ro = lines == (int)row_items_.size();
     sheet_.lead = ro ? 0 : lines;
-    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, sheet_.sync == SyncSheet::Member, sheet_.lead);
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, ro, -1, sync_named(), sheet_.lead);
     menu_.cells(std::move(values), std::move(mixed), row_edit(row_items_));
     menu_.path_rows(std::move(paths));
     menu_.split_rows(std::move(splits));
@@ -29324,7 +29324,7 @@ void App::style_view_feed()
             v.aim = sheet_.zone || (rail && !v.rail) ? menu_.focus() : -1;
             v.level = sheet_.zone ? sheet_.zone
                       : sheet_.info || sheet_.led || sheet_.svc_value || sheet_.type || card_pictures() ||
-                              sheet_.sync == SyncSheet::Info || sheet_.sync == SyncSheet::Member
+                              sheet_.sync == SyncSheet::Info || sync_named()
                           ? 1
                           : 0;
         }
@@ -29792,8 +29792,8 @@ void App::style_ask_feed(style::View& v) const
             snprintf(b, sizeof b, "%06u", sync_digits_ % 1000000);
             code = b;
         }
-        std::string title = ask_words(sync || ask_.kind == DialogKind::WebPair ||
-                                      (ask_.kind == DialogKind::PairCode && !code.empty()));
+        std::string title =
+            ask_words(ask_.kind == DialogKind::WebPair || (ask_.kind == DialogKind::PairCode && !code.empty()));
         std::vector<bool> given(dialog_items_.size());
         bool names = ask_.kind == DialogKind::DeleteSong || ask_.kind == DialogKind::DeleteAlbum ||
                      ask_.kind == DialogKind::Delete || ask_.kind == DialogKind::PairCode;
@@ -29808,14 +29808,19 @@ void App::style_ask_feed(style::View& v) const
         v.form = false;
         v.changed.clear();
         v.off.clear();
-        if (v.words != dialog_items_)
-            v.words = dialog_items_;
+        std::vector<std::string> words = dialog_items_, subs = ask_.subs;
+        if (sync && !words.empty() && !subs.empty()) {
+            words[0] = subs[0];
+            subs.clear();
+        }
+        if (v.words != words)
+            v.words = std::move(words);
         if (v.title != title)
             v.title = std::move(title);
         if (v.given != given)
             v.given = std::move(given);
-        if (v.subs != ask_.subs)
-            v.subs = ask_.subs;
+        if (v.subs != subs)
+            v.subs = std::move(subs);
         if (v.notes != notes)
             v.notes = std::move(notes);
         if (v.note_gaps != menu_.note_gaps())
@@ -34844,7 +34849,7 @@ int App::secrets(Rect out[kSecrets]) const
     }
     if ((pair_code_open() && pair_code_) || (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) ||
         sync_pair_up()) {
-        Rect t = menu_.title_rect();
+        Rect t = sync_pair_up() ? menu_.row_rect(0) : menu_.title_rect();
         out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
     }
     if constexpr (board::kStyleUi)

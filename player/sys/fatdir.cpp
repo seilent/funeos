@@ -101,6 +101,13 @@ bool sub_list(const std::vector<std::string>& subs)
     return true;
 }
 
+bool on_way(const std::vector<std::string>& only, const std::string& rel)
+{
+    return only.empty() || std::any_of(only.begin(), only.end(), [&rel](const std::string& d) {
+               return d.compare(0, rel.size(), rel) == 0 && (d.size() == rel.size() || d[rel.size()] == '/');
+           });
+}
+
 struct Way {
     std::string part;
     std::vector<std::string> rest;
@@ -223,14 +230,21 @@ public:
             d.key = tree_path_key(p.rel);
             if (!way && !keys_.insert(d.key).second)
                 return fail("duplicate");
-            if (!read_dir(p.cluster, p.root && g_.bits != 32))
-                return false;
             std::vector<Pending> subs;
             d.parent = p.parent;
             d.name = p.name;
             uint32_t self = (uint32_t)out_.dirs.size();
-            if (!parse(p, self, d, subs))
-                return false;
+            if (!read_dir(p.cluster, p.root && g_.bits != 32) || !parse(p, self, d, subs)) {
+                if (o_.only.empty() || !out_.failed)
+                    return false;
+                std::vector<TreeEnt> none;
+                out_.failed = false;
+                out_.why.clear();
+                out_.faults++;
+                if (o_.on_list)
+                    o_.on_list(p.rel, EIO, none);
+                continue;
+            }
             if (!way)
                 out_.dirs.push_back(std::move(d));
             for (auto it = subs.rbegin(); it != subs.rend(); ++it)
@@ -269,6 +283,7 @@ private:
             uint64_t end_fat = g_.fat_off(1);
             size_t len = (size_t)std::min<uint64_t>(g_.bits == 12 ? g_.fat_bytes() : 4096, end_fat - block);
             fat_.resize(len);
+            fat_at_ = ~0ull;
             int e = r_.read(block, fat_.data(), len);
             if (e)
                 return fail_io(e);
@@ -304,7 +319,7 @@ private:
                 return fail_io(e);
             out_.clusters++;
             if (part < g_.csize()) {
-                if (dir_done(buf_))
+                if (o_.only.empty() && dir_done(buf_))
                     return cap();
                 buf_.resize(at + g_.csize());
                 e = r_.read(g_.cluster_off(c) + part, buf_.data() + at + part, g_.csize() - part);
@@ -384,12 +399,15 @@ private:
         std::string sum;
         std::vector<std::string> names;
         std::vector<Cand> cands;
+        std::vector<TreeEnt> ents;
         bool way = !p.want.empty();
         std::vector<const uint8_t*> slots;
         uint16_t name16[260];
         int expect = 0, total = 0;
         uint8_t csum = 0;
-        bool zero = false;
+        bool zero = false, look = !o_.only.empty();
+        if (look && !p.root && (buf_[0] != '.' || buf_[1] != ' '))
+            return fail("head");
         auto reset = [&] {
             slots.clear();
             expect = total = 0;
@@ -401,6 +419,8 @@ private:
                 reset();
                 continue;
             }
+            if (look && zero)
+                return fail("zeros");
             uint8_t attr = e[11];
             if (attr == 0x0F) {
                 int ord = e[0] & ~0x40;
@@ -446,13 +466,18 @@ private:
             } else {
                 name = short_name(e);
             }
+            auto wide = [](uint8_t c) { return c >= 0x80; };
+            auto half = [](uint16_t c) { return c >= 0xD800 && c < 0xE000; };
+            if (look && (lfn ? !o_.utf8 && std::any_of(name16, name16 + total * 13, half)
+                             : e[0] == 0x05 || std::any_of(e, e + 11, wide)))
+                return fail("name");
             bool dir = attr & 0x10;
             if (way) {
                 cands.push_back({lfn ? name : std::string(), short_name(e), dir, first(e)});
                 reset();
                 continue;
             }
-            if (name.empty() || name[0] == '.') {
+            if (name.empty() || (name[0] == '.' && (o_.only.empty() || name == "." || name == ".."))) {
                 reset();
                 continue;
             }
@@ -488,7 +513,9 @@ private:
             if (o_.on_entry)
                 o_.on_entry(rel, dir, le32(e + 28), (uint32_t)le16(e + 24) << 16 | le16(e + 22));
             names.push_back(name);
-            if (enter)
+            if (o_.on_list)
+                ents.push_back({name, dir ? kEntDir : kEntFile, 0, (int64_t)le32(e + 28), {TreeErr::Ok, 0}});
+            if (enter && on_way(o_.only, rel))
                 subs.push_back({first(e), self, p.depth + 1, rel, name});
             reset();
         }
@@ -496,6 +523,8 @@ private:
             return find(p, cands, subs);
         d.digest = hash64(sum);
         d.names = tree_names_hash(std::move(names));
+        if (o_.on_list)
+            o_.on_list(p.rel, 0, ents);
         return true;
     }
 
@@ -713,6 +742,14 @@ private:
 
     bool cap() { return r_.bytes <= o_.read_cap || bound("read cap"); }
 
+    int dir_cap()
+    {
+        if (!o_.only.empty())
+            return fault();
+        bound("dir cap");
+        return -1;
+    }
+
     int next(uint32_t c, uint32_t& n)
     {
         uint64_t off = ((uint64_t)g_.fat_off << 9) + (uint64_t)c * 4;
@@ -753,15 +790,13 @@ private:
         count_ = 0;
         ceil_ = ~0ull;
         tail_bad_ = false;
-        uint64_t cs = g_.csize(), most = kTreeDirBytes / cs + 1;
+        uint64_t cs = g_.csize(), most = (o_.only.empty() ? kTreeDirBytes : kTreeLookBytes) / cs + 1;
         if (!p.root && p.flags == 0x03) {
             uint64_t floor = p.size / cs, n = floor + (p.size % cs != 0);
             if (!g_.in_heap(p.cluster) || (floor && !g_.in_heap(p.cluster + floor - 1)))
                 return fault();
-            if (n > most) {
-                bound("dir cap");
-                return -1;
-            }
+            if (n > most)
+                return dir_cap();
             if (floor && n > floor && !g_.in_heap(p.cluster + floor))
                 n = floor;
             for (uint64_t i = 0; i < n; i++)
@@ -775,10 +810,8 @@ private:
                     return fault();
                 if (!seen.insert(c).second)
                     return fault();
-                if (run_.size() >= most) {
-                    bound("dir cap");
-                    return -1;
-                }
+                if (run_.size() >= most)
+                    return dir_cap();
                 run_.push_back(c);
                 uint32_t n = 0;
                 int e = next(c, n);
@@ -900,10 +933,8 @@ private:
             uint64_t at = buf_.size();
             if (at >= count_ * cs)
                 return 0;
-            if (at + step > kTreeDirBytes) {
-                bound("dir cap");
-                return -1;
-            }
+            if (at + step > (o_.only.empty() ? kTreeDirBytes : kTreeLookBytes))
+                return dir_cap() < 0 ? -1 : -2;
             buf_.resize((size_t)(at + step));
             if ((rerr_ = r_.read(g_.cluster_off(cluster(at / cs)) + at % cs, buf_.data() + at, (size_t)step))) {
                 buf_.resize((size_t)at);
@@ -1284,6 +1315,15 @@ private:
         }
         if (tail_bad_ && end == buf_.size())
             return fault();
+        for (uint64_t at = end; !o_.only.empty() && (p.root || at < p.size); at += 32) {
+            int h = have(at + 32);
+            if (h == -1)
+                return -1;
+            if (h == -2 || (h && buf_[(size_t)at] & 0x80))
+                return fault();
+            if (!h)
+                break;
+        }
         uint64_t cs = g_.csize(), size = p.root ? count_ * cs : p.size, own = std::min<uint64_t>(run_.size(), ceil_);
         uint64_t cur = 0, stop = end;
         for (uint64_t at = 0; at < end; at += 32) {
@@ -1334,6 +1374,21 @@ private:
             if (way) {
                 if (named)
                     cands.push_back({u, name, dir, le32(e + 52), e[33], le64(e + 40), le64(e + 56), le16(e + 36)});
+                continue;
+            }
+            if (!o_.only.empty()) {
+                if (!named)
+                    return fault();
+                for (bool utf8 : {true, false}) {
+                    exfat_name(u, utf8, name, want);
+                    if (!utf8 && !ents.empty() && name == ents.back().name)
+                        break;
+                    std::string rel = p.rel.empty() ? name : p.rel + "/" + name;
+                    ents.push_back({name, dir ? kEntDir : kEntFile, 0, 0, {TreeErr::Ok, 0}});
+                    if (dir && p.depth < kTreeDepth && on_way(o_.only, rel))
+                        subs.push_back({le32(e + 52), self, p.depth + 1, e[33], le64(e + 40), le64(e + 56), rel, name,
+                                        false, {}, p.base});
+                }
                 continue;
             }
             if (named && name[0] == '.')

@@ -4,10 +4,12 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
+#include "../lib/playlists.h"
 #include "../lib/util.h"
 #include "bytes.h"
 
@@ -344,6 +346,9 @@ SyncGet::SyncGet(SyncGetOptions o, std::vector<SyncWork> work) : o_(std::move(o)
     songs_ = (size_t)std::count_if(work_.begin(), work_.end(), [](const SyncWork& w) {
         return (w.step == SyncStep::Add || w.step == SyncStep::Replace) && w.kind == LogKind::File;
     });
+    for (const SyncWork& w : work_)
+        if (w.step == SyncStep::Remove && w.kind == LogKind::File && w.with == SyncWith::None)
+            folders_[folder(w)].songs++;
 }
 
 bool SyncGet::ask(const SyncAskOf& a, uint16_t seq)
@@ -362,7 +367,7 @@ void SyncGet::miss(const std::string& name, uint8_t code, const std::string& tex
 SyncGet::Head& SyncGet::group(const SyncWork& w)
 {
     for (Head& h : ready_)
-        if (h.many() && together(h.work, w) && (h.list || h.marks->marks.size() < sync_marks_max(w.kind)))
+        if (h.many() && together(h.work, w) && (h.list || h.fits()))
             return h;
     ready_.emplace_back();
     Head& h = ready_.back();
@@ -384,12 +389,15 @@ void SyncGet::put(const SyncWork& w, LogEntry e)
         Head& h = group(w);
         MarksIn& m = *h.marks;
         h.works.push_back(w);
+        h.weight += log_bytes(e).size();
         m.losses = m.losses || gone || o_.under;
         m.marks.push_back({std::move(e), w.own, area, here});
         return;
     }
     Head& h = group(w);
     ListIn& l = *h.list;
+    if (h.big)
+        return;
     h.works.push_back(w);
     l.list = e.item.name;
     if (w.kind == LogKind::Playlist) {
@@ -401,6 +409,14 @@ void SyncGet::put(const SyncWork& w, LogEntry e)
     ListRowIn r;
     if (!row_split(e.item.value, r.row, r.n, r.before)) {
         miss(e.item.name, 0, "refused");
+        return;
+    }
+    h.weight += gone ? 0 : r.row.size() + 1;
+    if (h.weight > kListReadMax) {
+        h.big = true;
+        lists_.push_back(h.work);
+        std::vector<SyncWork>().swap(h.works);
+        std::vector<ListRowIn>().swap(l.rows);
         return;
     }
     r.key = e.key;
@@ -424,6 +440,11 @@ void SyncGet::put_name(const SyncWork& w, LogEntry e)
     SwapItem i;
     if (!o_.old(w, i)) {
         miss(e.item.name, 0, "changed");
+        return;
+    }
+    if (!log_same_type(i.pair.from, e.item.name)) {
+        unfit_.push_back(w);
+        miss(e.item.name, proto::err::badValue, "refused");
         return;
     }
     i.pair.to = e.item.name;
@@ -458,7 +479,7 @@ void SyncGet::left_out(const SyncWork& w, const std::string& name, const std::st
 bool SyncGet::whole(const Head& h) const
 {
     if (!h.many() || h.names.size() >= kSwapPairs || (!h.names.empty() && h.room < kSyncNameMost) ||
-        (h.marks && h.marks->marks.size() >= sync_marks_max(h.marks->kind)))
+        (h.marks && !h.fits()))
         return true;
     return (next_ == work_.size() || !together(work_[next_], h.work)) &&
            std::none_of(heads_.begin(), heads_.end(), [&](const auto& x) { return together(work_[x.second], h.work); });
@@ -695,6 +716,8 @@ void SyncGet::told(const SyncBack& b)
         miss(b.name.empty() ? cur_.entry.item.name : b.name, b.code, b.text);
         break;
     case SyncTell::Named: {
+        if (!cur_.gone.empty())
+            return went_away(b);
         Head busy;
         taken_ += (size_t)b.size;
         alone_ = b.size ? 0 : alone_;
@@ -756,9 +779,13 @@ void SyncGet::told(const SyncBack& b)
             again();
             break;
         }
+        if (!cur_.gone.empty())
+            return fail_gone(b.code, b.text);
         if (b.code == proto::err::noSpace && cur_.work.kind == LogKind::File)
             full_[cur_.work.at == SyncAt::Area] = true;
-        if (b.code == proto::err::refused && cur_.many())
+        if (b.code == proto::err::refused && cur_.list)
+            lists_.push_back(cur_.work);
+        else if (b.code == proto::err::refused && cur_.many())
             unfit_.insert(unfit_.end(), cur_.works.begin(), cur_.works.end());
         else if (b.code == proto::err::refused && sync_own_kind(cur_.work.kind))
             unfit_.push_back(cur_.work);
@@ -820,13 +847,21 @@ void SyncGet::step(bool go, int64_t now)
         const SyncWork& w = work_[i];
         if (!ahead(w))
             break;
+        if (w.step == SyncStep::Remove && (w.kind == LogKind::File || w.kind == LogKind::Playlist)) {
+            drop_files();
+            continue;
+        }
         if (w.step == SyncStep::Remove) {
             LogEntry e;
             went(i);
-            if (o_.lost(w, e))
-                put(w, std::move(e));
-            else
+            if (!o_.lost(w, e))
                 left_out(w, "", "changed");
+            else if (sync_store_kind(w.kind))
+                drop_store(w, std::move(e), i);
+            else if (sync_own_kind(w.kind))
+                drop_own(w, std::move(e));
+            else
+                put(w, std::move(e));
             continue;
         }
         if (full_[w.at == SyncAt::Area] && w.step == SyncStep::Add && w.kind == LogKind::File) {
@@ -864,6 +899,201 @@ size_t SyncGet::store() const
         return store_next_;
     auto it = back_.upper_bound(asked_no_);
     return it == back_.end() ? *back_.begin() : *it;
+}
+
+void SyncGet::drop_store(const SyncWork& w, LogEntry e, size_t i)
+{
+    Head h;
+    bool here = true;
+    h.work = w;
+    h.works = {w};
+    h.no = i;
+    h.art = std::make_shared<ArtIn>();
+    h.art->area = o_.area(w, e, here);
+    h.entry = std::move(e);
+    ready_.push_back(std::move(h));
+}
+
+void SyncGet::drop_own(const SyncWork& w, LogEntry e)
+{
+    Head h;
+    h.work = w;
+    h.works = {w};
+    h.entry = std::move(e);
+    ready_.push_back(std::move(h));
+}
+
+void SyncGet::drop_files()
+{
+    Head h;
+    std::vector<bool> out;
+    h.work = work_[next_];
+    auto same = [&](size_t i) {
+        return i < work_.size() && work_[i].step == SyncStep::Remove && work_[i].kind == h.work.kind &&
+               work_[i].at == h.work.at;
+    };
+    while (same(next_)) {
+        size_t n = 1;
+        while (n < kSyncGoneMost && work_[next_ + n - 1].tie && same(next_ + n))
+            n++;
+        if (!h.gone.empty() && (h.work.kind == LogKind::Playlist || h.gone.size() + n > kSyncGoneMost))
+            break;
+        for (; n; n--) {
+            const SyncWork w = work_[next_];
+            SwapItem i;
+            went(next_);
+            out.push_back(!o_.drop(w, i));
+            h.works.push_back(w);
+            h.gone.push_back(std::move(i));
+        }
+    }
+    std::string song;
+    for (size_t k = 0; k < h.gone.size(); k++) {
+        const SyncWork& w = h.works[k];
+        const std::string& name = h.gone[k].pair.from;
+        song = w.with == SyncWith::None ? name : song;
+        h.gone[k].with = w.with == SyncWith::Folder                              ? dir_of(name) + "/"
+                         : w.with == SyncWith::Song && k && h.works[k - 1].tie ? song
+                                                                               : std::string();
+    }
+    leave(h, std::move(out), "changed");
+    if (!h.gone.empty())
+        ready_.push_back(std::move(h));
+}
+
+void SyncGet::leave(Head& h, std::vector<bool> out, const char* text)
+{
+    std::set<std::string> songs;
+    for (size_t k = 0; k < h.works.size(); k++)
+        if (out[k] && h.works[k].with == SyncWith::None)
+            songs.insert({h.gone[k].pair.from, dir_of(h.gone[k].pair.from) + "/"});
+    Head go;
+    for (size_t k = 0; k < h.works.size(); k++) {
+        const SyncWork& w = h.works[k];
+        if (!out[k] && (h.gone[k].with.empty() || !songs.count(h.gone[k].with))) {
+            go.works.push_back(w);
+            go.gone.push_back(std::move(h.gone[k]));
+            continue;
+        }
+        miss(h.gone[k].pair.from, 0, text);
+        if (w.with == SyncWith::None)
+            folders_[folder(w)].left = true;
+    }
+    h.works = std::move(go.works);
+    h.gone = std::move(go.gone);
+}
+
+void SyncGet::sides(Head& h, int64_t now)
+{
+    std::map<uint64_t, size_t> in;
+    for (const SyncWork& w : h.works)
+        in[folder(w)] += w.with == SyncWith::None;
+    std::vector<bool> out;
+    for (const SyncWork& w : h.works)
+        out.push_back(w.with == SyncWith::Folder && folders_[folder(w)].left);
+    leave(h, std::move(out), "changed");
+    Head go, later;
+    for (size_t k = 0; k < h.works.size(); k++) {
+        const SyncWork& w = h.works[k];
+        Head& to = w.with == SyncWith::Folder && folders_[folder(w)].songs > in[folder(w)] ? later : go;
+        to.works.push_back(w);
+        to.gone.push_back(std::move(h.gone[k]));
+    }
+    h.works = std::move(go.works);
+    h.gone = std::move(go.gone);
+    if (later.works.empty())
+        return;
+    later.work = h.work;
+    later.at = now + kSyncHeldMs;
+    in_use_.push_back(std::move(later));
+}
+
+void SyncGet::went_away(const SyncBack& b)
+{
+    Head h = std::move(cur_), busy;
+    finish();
+    taken_ += (size_t)b.size;
+    alone_ = b.size ? 0 : alone_;
+    auto in = [](const std::vector<uint64_t>& v, uint64_t k) { return std::find(v.begin(), v.end(), k) != v.end(); };
+    Head left;
+    for (size_t k = 0; k < h.works.size(); k++) {
+        const SyncWork& w = h.works[k];
+        const uint64_t name = hash64(h.gone[k].pair.from);
+        Head* to = in(b.busy, name) ? &busy : in(b.unfit, name) ? &left : nullptr;
+        if (to) {
+            to->works.push_back(w);
+            to->gone.push_back(std::move(h.gone[k]));
+        } else if (w.with == SyncWith::None && w.kind == LogKind::File) {
+            folders_[folder(w)].songs--;
+        }
+    }
+    leave(left, std::vector<bool>(left.works.size(), true), "changed");
+    if (busy.works.empty())
+        return;
+    busy.work = h.work;
+    behind_ = true;
+    in_use_.push_back(std::move(busy));
+}
+
+void SyncGet::fail_gone(uint8_t code, const std::string& text)
+{
+    Head h = std::move(cur_);
+    finish();
+    probe_ = false;
+    for (size_t k = 0; k < h.works.size(); k++) {
+        miss(h.gone[k].pair.from, code, text);
+        folders_[folder(h.works[k])].left = true;
+    }
+}
+
+void SyncGet::confirmed(const std::vector<bool>& absent)
+{
+    if (st_ != St::Asking)
+        return;
+    Head h = std::move(cur_);
+    std::vector<bool> out;
+    size_t at = 0;
+    finish();
+    moved_ = true;
+    for (const SyncWork& w : h.works) {
+        const bool asked = w.own && !w.stamp;
+        out.push_back(asked && (at >= absent.size() || !absent[at]));
+        at += asked;
+    }
+    leave(h, std::move(out), "changed");
+    if (h.gone.empty())
+        return;
+    cur_ = std::move(h);
+    cur_.sure = true;
+    hand();
+}
+
+bool SyncGet::let(SyncPass& p)
+{
+    std::vector<SyncWork> gone;
+    std::copy_if(cur_.works.begin(), cur_.works.end(), std::back_inserter(gone),
+                 [](const SyncWork& w) { return w.step == SyncStep::Remove; });
+    const char* no = gone.empty() ? nullptr : o_.let(gone);
+    if (!no) {
+        p.page = gone.empty() ? 0 : o_.page;
+        return true;
+    }
+    miss(cur_.list ? cur_.list->list : cur_.entry.item.name, proto::err::busy, no);
+    failed_ += gone.size() - 1;
+    cur_.works.erase(std::remove_if(cur_.works.begin(), cur_.works.end(),
+                                    [](const SyncWork& w) { return w.step == SyncStep::Remove; }),
+                     cur_.works.end());
+    if (cur_.list) {
+        std::vector<ListRowIn>& r = cur_.list->rows;
+        r.erase(std::remove_if(r.begin(), r.end(), [](const ListRowIn& x) { return x.gone(); }), r.end());
+        cur_.list->losses = false;
+    } else if (cur_.marks) {
+        std::vector<MarkIn>& m = cur_.marks->marks;
+        m.erase(std::remove_if(m.begin(), m.end(), [](const MarkIn& x) { return x.entry.item.flags & kLogGone; }),
+                m.end());
+        cur_.marks->losses = o_.under != 0;
+    }
+    return !cur_.works.empty();
 }
 
 bool SyncGet::pick(size_t& i, int64_t now)
@@ -908,8 +1138,15 @@ void SyncGet::park(size_t i) { back_.insert(i); }
 void SyncGet::give_up()
 {
     size_t left = back_.size() + (store_end_ - store_next_) + (full() ? work_.size() - next_ : 0);
-    for (Head& h : std::exchange(in_use_, {}))
-        miss(h.list ? h.list->list : h.names.empty() ? h.entry.item.name : h.names[0].pair.to, proto::err::busy, "in use");
+    for (Head& h : std::exchange(in_use_, {})) {
+        for (const SwapItem& i : h.gone)
+            miss(i.pair.from, proto::err::busy, "in use");
+        if (h.gone.empty())
+            miss(h.list            ? h.list->list
+                 : h.names.empty() ? h.entry.item.name
+                                   : h.names[0].pair.to,
+                 proto::err::busy, "in use");
+    }
     if (left)
         miss("", proto::err::busy, "in use");
     failed_ += left ? left - 1 : 0;
@@ -931,12 +1168,14 @@ bool SyncGet::full() const
     for (const auto& x : heads_)
         asked += together(work_[x.second], w);
     for (const Head& h : ready_)
-        room += h.marks && together(h.work, w) ? most - std::min(most, h.marks->marks.size()) : 0;
+        room += h.marks && h.fits() && together(h.work, w) ? most - std::min(most, h.marks->marks.size()) : 0;
     return asked >= (room || !asked ? room : most);
 }
 
 bool SyncGet::ahead(const SyncWork& w) const
 {
+    if (w.step == SyncStep::Remove && (w.kind == LogKind::File || w.kind == LogKind::Playlist))
+        return heads_.empty() && ready_.empty();
     if (w.step == SyncStep::Rename || sync_mark_kind(w.kind))
         return heads_.size() < kSyncMarksAhead && ready_.size() < kSyncGroupsAhead;
     return heads_.size() + ready_.size() < kSyncEntriesAhead;
@@ -945,6 +1184,11 @@ bool SyncGet::ahead(const SyncWork& w) const
 void SyncGet::start(Head h, int64_t now)
 {
     bool pick = h.work.kind == LogKind::Setting && h.entry.item.name.compare(0, 2, "eq") == 0;
+    if (h.big) {
+        fprintf(stderr, "funeos: sync: playlist %s not taken: %s\n", h.list->list.c_str(), strerror(EFBIG));
+        miss(h.list->list, proto::err::tooBig, "playlist full");
+        return;
+    }
     if (h.cut || (sync_own_kind(h.work.kind) && o_.newer(h.work, h.entry))) {
         miss(h.list ? h.list->list : h.entry.item.name, 0, "changed");
         return;
@@ -953,6 +1197,12 @@ void SyncGet::start(Head h, int64_t now)
         h.at = now + kSyncHeldMs;
         in_use_.push_back(std::move(h));
         return;
+    }
+    if (!h.gone.empty()) {
+        sides(h, now);
+        h.sure = false;
+        if (h.gone.empty())
+            return;
     }
     cur_ = std::move(h);
     hand();
@@ -966,9 +1216,17 @@ void SyncGet::hand()
     p.area = cur_.work.at == SyncAt::Area;
     p.storage = o_.storage(cur_.work.at);
     p.under = o_.under;
+    p.seen = o_.seen;
     p.run = o_.run;
+    if (cur_.gone.empty() && cur_.work.kind != LogKind::File && !let(p)) {
+        finish();
+        return;
+    }
     if (cur_.art) {
         hand_store(p);
+    } else if (!cur_.gone.empty()) {
+        if (!hand_gone(p))
+            return;
     } else if (!cur_.names.empty()) {
         st_ = St::Sealed;
         p.what = SyncHand::Names;
@@ -988,6 +1246,7 @@ void SyncGet::hand()
         p.what = own ? SyncHand::Own : SyncHand::Offer;
         p.data = cur_.data;
         p.entry = cur_.entry;
+        p.own = cur_.work.own;
         if (!own && cur_.work.step != SyncStep::Add && !hand_file(p)) {
             finish();
             return;
@@ -1004,8 +1263,8 @@ bool SyncGet::hand_file(SyncPass& p)
         miss(cur_.entry.item.name, 0, "changed");
         return false;
     }
-    if (replace && !o_.counts(w)) {
-        miss(cur_.entry.item.name, 0, "page closed");
+    if (const char* no = replace ? o_.let({w}) : nullptr) {
+        miss(cur_.entry.item.name, 0, no);
         return false;
     }
     p.replace = replace;
@@ -1018,10 +1277,32 @@ bool SyncGet::hand_file(SyncPass& p)
     return true;
 }
 
+bool SyncGet::hand_gone(SyncPass& p)
+{
+    if (const char* no = o_.let(cur_.works)) {
+        fail_gone(proto::err::busy, no);
+        return false;
+    }
+    SyncNames ask;
+    for (size_t k = 0; k < cur_.works.size() && !cur_.sure; k++)
+        if (cur_.works[k].own && !cur_.works[k].stamp)
+            ask.push_back({cur_.works[k].kind, cur_.gone[k].pair.from});
+    if (!ask.empty()) {
+        st_ = St::Asking;
+        o_.confirm(std::move(ask));
+        return false;
+    }
+    st_ = St::Sealed;
+    p.what = SyncHand::Gone;
+    p.names = cur_.gone;
+    p.page = o_.page;
+    return true;
+}
+
 void SyncGet::hand_store(SyncPass& p)
 {
     ArtIn& in = *cur_.art;
-    bool want = cur_.work.kind != LogKind::ArtBlock && !cur_.bytes;
+    bool want = cur_.work.kind != LogKind::ArtBlock && !cur_.bytes && !(cur_.entry.item.flags & kLogGone);
     in.took.again();
     in.took.want = in.want = want;
     in.entry = cur_.entry;
@@ -1041,7 +1322,7 @@ void SyncGet::stop()
     if (done_)
         return;
     done_ = true;
-    if (st_ != St::None && st_ != St::Sealed)
+    if (st_ != St::None && st_ != St::Sealed && st_ != St::Asking)
         drop(false);
     o_.desk->pass(SyncHand::Rest, 0);
     finish();

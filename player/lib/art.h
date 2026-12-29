@@ -1064,6 +1064,9 @@ private:
     void take_cover(ArtIn& in);
     void take_photo(ArtIn& in);
     void take_block(ArtIn& in);
+    void drop_lyric(ArtIn& in);
+    void drop_photo(ArtIn& in);
+    void take_gone(ArtIn& in, uint64_t scope, bool own);
     bool take_room(ArtIn& in, bool area);
     uint64_t take_scope(ArtIn& in, bool area) const;
     bool take_judged(ArtIn& in, uint64_t scope, TakeMine& m);

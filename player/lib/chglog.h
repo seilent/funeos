@@ -12,6 +12,7 @@
 #include "cards.h"
 #include "index.h"
 #include "logseam.h"
+#include "treepass.h"
 
 namespace fd {
 
@@ -52,6 +53,12 @@ struct LogInfo {
     std::vector<std::pair<uint64_t, uint64_t>> drops;
 };
 
+struct LogKeep {
+    uint64_t card = 0;
+    LogKind kind = LogKind::File;
+    uint64_t key = 0;
+};
+
 struct LogRest {
     bool settled = false, full = false, swap = false;
     const char* why = "";
@@ -88,6 +95,8 @@ std::string book_join(const std::string& head, const std::string& file);
 bool book_split(const std::string& value, std::string& head, std::string& file);
 std::string album_name(const Snapshot& s, uint32_t album);
 bool log_file_ok(const std::string& rel);
+bool log_side(const std::string& rel);
+bool log_same_type(const std::string& a, const std::string& b);
 std::string log_rel(const std::string& name);
 std::string log_view(const std::string& name);
 std::string log_view_album(const std::string& name);
@@ -116,6 +125,7 @@ public:
     bool find(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
     bool rekey(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool seeding(uint64_t card, LogKind kind);
+    bool unread(uint64_t card, LogKind kind);
     void walked(uint64_t card, LogKind kind);
     void skipped(uint64_t card, LogKind kind);
     bool wants_marks(uint64_t card);
@@ -142,12 +152,18 @@ public:
     bool swapped(uint64_t card, bool relist);
     int moved_here(uint64_t card, const std::vector<LogPair>& pairs, LogWalk& at);
     bool put_now(uint64_t card);
+    bool list_gone(uint64_t card, const LogEntry& entry, bool own);
+    bool list_later(uint64_t card, const std::string& list, uint64_t seen);
+    std::shared_ptr<const std::atomic<int>> keep(std::vector<LogKeep> items);
+    std::vector<bool> absent(uint64_t card, const std::vector<std::string>& rels,
+                             const std::function<std::string(const std::string&)>& twin);
     bool start_over(uint64_t limit, const std::function<bool(uint64_t)>& lower);
 
     std::function<void(uint64_t, const std::vector<std::pair<std::string, std::string>>&)> lrc_moved;
     std::function<void()> log_ready;
     std::function<void()> unit_ready;
     std::function<bool(uint64_t)> swap_open;
+    TreeLookFn raw_list;
 
 private:
     using ScopeRef = std::shared_ptr<ChgScope>;
@@ -197,10 +213,16 @@ private:
     bool recon_ran(Recon& r);
     bool mounted(const ChgScope& s) const;
     int gone(Recon& r, const std::string& rel, uint64_t to = 0);
+    int raw_gone(Recon& r, const std::string& rel);
+    void raw_look(Recon& r);
+    void raw_absent(const std::string& root, const std::atomic<bool>& stop, const std::vector<std::string>& rels,
+                    const std::function<std::string(const std::string&)>& twin, std::vector<bool>& out);
     int rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool move_entry(uint64_t scope, const LogEntry& e, LogItem to, uint64_t key, const LogPair* theirs);
     bool move_gone(uint64_t scope, const LogEntry& e, const LogPair* theirs);
     int move_list(uint64_t card, const LogEntry& e, const std::string& to);
+    bool list_rows(uint64_t card, const std::string& list, std::vector<LogEntry>& rows);
+    bool restamp(uint64_t card, LogKind kind, uint64_t key, size_t& put);
     bool recon_lists(Recon& r);
     void recon_end(Recon& r);
     bool inherits(uint64_t card, LogKind kind);
@@ -215,7 +237,7 @@ private:
     std::atomic<bool> hold_{false}, audible_{false};
     std::atomic<pid_t> tid_{0};
     std::atomic<uint32_t> opened_{0}, swaps_{0}, holds_{0};
-    std::shared_ptr<Recon> recon_[2], recon_next_[2];
+    std::shared_ptr<Recon> recon_[2], recon_next_[2], recon_late_[2];
     std::atomic<bool> recon_queued_[2] = {};
     bool wired_ = false;
     int refused_[2] = {};

@@ -35,6 +35,11 @@ struct SyncLandOptions {
     std::function<void(const std::vector<std::string>& paths)> landed;
     std::function<std::shared_ptr<Took>(const SyncPass& p, std::string& why, bool& held)> own, take, art;
     std::function<void()> rested;
+    std::function<bool(const std::string& source)> list_busy;
+    std::function<void(const std::string& source)> list_gone;
+    std::function<std::shared_ptr<const Snapshot>()> snap;
+    std::function<std::vector<uint32_t>()> queue;
+    std::function<void(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths)> lost;
 };
 
 class SyncLand {
@@ -69,7 +74,7 @@ private:
     };
     struct Naming {
         uint32_t id = 0;
-        bool area = false;
+        bool area = false, gone = false, told = false;
         std::vector<SwapItem> items;
         std::shared_ptr<WebCardJob> job;
     };
@@ -96,6 +101,7 @@ private:
     void look(const SyncPass& p);
     void look(uint32_t id, bool area, std::vector<std::string> rels);
     bool give(const SyncPass& p);
+    bool copied(const SyncPass& p, std::string& why);
     void owned();
     void shut(uint32_t id);
     Job& add(Step s, uint32_t id, bool area, std::shared_ptr<WebCardJob> job);
@@ -111,7 +117,10 @@ private:
     void end(const std::string& sha);
     WebKeep keep(const LogEntry& e, bool area, bool replace, bool own, const RowHad& mine, uint32_t page) const;
     void names(SyncPass p);
+    void gone(SyncPass p);
     void named();
+    void told(const WebCardJob& job);
+    void lists();
     void time(const SyncPass& p);
     void drop(bool discard = false);
     void clean();
@@ -126,6 +135,9 @@ private:
     std::map<uint32_t, Seen> seen_;
     std::vector<std::string> paths_;
     int64_t landed_at_ = 0;
+    std::vector<std::pair<bool, std::string>> lists_;
+    std::map<std::string, std::shared_ptr<WebCardJob>> copies_;
+    uint32_t copy_run_ = 0;
     struct Own {
         SyncPass pass;
         std::shared_ptr<Took> took;

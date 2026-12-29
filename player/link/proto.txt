@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 80
+const minor 81
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1356,15 +1356,18 @@ tag SYNC_STATE 10 full bool one
 tag SYNC_STATE 11 waits str one
 tag SYNC_STATE 12 sums bytes one
 tag SYNC_STATE 13 takes bool one
+tag SYNC_STATE 14 can u16 one
 msg SYNC_GROUP 0x93 both push
 tag SYNC_GROUP 1 record bytes one
 msg SYNC_LIST 0x94 both req
 tag SYNC_LIST 1 run u32 one
 tag SYNC_LIST 2 groups bytes one
 tag SYNC_LIST 3 after bytes one
+tag SYNC_LIST 4 names bytes one
 tag SYNC_LIST.reply 1 run u32 one
 tag SYNC_LIST.reply 2 entries bytes one
 tag SYNC_LIST.reply 3 after bytes one
+tag SYNC_LIST.reply 4 absent bytes one
 msg SYNC_GET 0x95 both req
 tag SYNC_GET 1 what u8 one
 tag SYNC_GET 2 kind u8 one

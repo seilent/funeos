@@ -1,9 +1,11 @@
 #include "syncold.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <iterator>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -19,7 +21,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kOldFileMax = 1u << 20;
-constexpr const char* kFrom = "from";
+constexpr const char *kFrom = "from", *kNew = ".new";
 
 std::string hex(uint64_t v)
 {
@@ -84,35 +86,44 @@ bool is_from(const std::string& dir, uint64_t under)
     return read_file(dir + "/" + kFrom, b, 64) && std::string(b.begin(), b.end()) == hex(under) + "\n";
 }
 
+bool copy_marks(const std::string& from, const std::string& to)
+{
+    return (mkdirs(to, 0700) || failed(to)) &&
+           std::all_of(std::begin(kMarkOldFiles), std::end(kMarkOldFiles), [&](const char* n) {
+               return copy_file(from + "/" + n, to + "/" + n, board::kDataMode);
+           });
+}
+
+bool swap_in(const std::string& made, const std::string& dir)
+{
+    errno = 0;
+    return (rename(made.c_str(), dir.c_str()) == 0 || failed(dir)) && (fsync_dir(dir_of(dir)) || failed(dir));
+}
+
 bool write_set(const std::string& data, const std::string& dir, uint64_t under, const std::vector<SyncOld::From>& from)
 {
     if (is_from(dir, under))
-        return true;
-    std::string made = dir + ".new", id = hex(under) + "\n";
+        return std::all_of(from.begin(), from.end(), [&dir](const SyncOld::From& f) {
+            std::string to = dir + "/" + f.name, made = to + kNew;
+            return access(to.c_str(), F_OK) == 0 || (clear_dir(made) && copy_marks(f.dir, made) && swap_in(made, to));
+        });
+    std::string made = dir + kNew, id = hex(under) + "\n";
     if (!clear_dir(made) || (!mkdirs(made, 0700) && !failed(made)) ||
         !copy_file(data + "/settings.ini", made + "/settings.ini", board::kDataMode))
         return false;
-    for (const SyncOld::From& f : from) {
-        std::string to = made + "/" + f.name;
-        if (!mkdirs(to, 0700))
-            return failed(to);
-        for (const char* n : kMarkOldFiles)
-            if (!copy_file(f.dir + "/" + n, to + "/" + n, board::kDataMode))
-                return false;
-    }
+    for (const SyncOld::From& f : from)
+        if (!copy_marks(f.dir, made + "/" + f.name))
+            return false;
     if (!put_file(made + "/" + kFrom, id.data(), id.size()) || !clear_dir(dir))
         return false;
-    errno = 0;
-    if (rename(made.c_str(), dir.c_str()) != 0)
-        return failed(dir);
-    return fsync_dir(dir_of(dir)) || failed(dir);
+    return swap_in(made, dir);
 }
 
 bool has_marks(const std::string& dir)
 {
     for (const std::string& n : names_in(dir))
         for (const char* f : kMarkOldFiles)
-            if (access((dir + "/" + n + "/" + f).c_str(), F_OK) == 0)
+            if (n.find('.') == std::string::npos && access((dir + "/" + n + "/" + f).c_str(), F_OK) == 0)
                 return true;
     return false;
 }
@@ -141,17 +152,20 @@ SyncOld::At SyncOld::run(Job& j, uint64_t of, std::function<bool()> work, const 
 
 SyncOld::At SyncOld::keep(uint64_t under, const std::vector<From>& from)
 {
-    return run(set_, under, [data = data_, dir = dir(), under, from, any = any_] {
+    uint64_t of = under;
+    for (const From& f : from)
+        of = hash64(f.name, of);
+    return run(set_, of, [data = data_, dir = dir(), under, from, any = any_] {
         bool ok = write_set(data, dir, under, from);
         *any = *any || has_marks(dir);
         return ok;
     });
 }
 
-SyncOld::At SyncOld::keep_list(const std::string& file, uint64_t under, uint32_t run_id)
+SyncOld::At SyncOld::keep_list(const std::string& file, uint64_t card, uint64_t under, uint32_t run_id)
 {
-    std::string mark = under ? dir() + "/list." + hex(hash64(file)) : "";
-    return run(lists_[file], under ? under : run_id, [file, mark, any = any_] {
+    std::string mark = under ? dir() + "/list." + hex(hash64(file, card)) : "";
+    return run(lists_[file], hash64(card_name(card), under ? under : run_id), [file, mark, any = any_] {
         if (!mark.empty() && access(mark.c_str(), F_OK) == 0)
             return true;
         bool ok = copy_file(file, file + kListBefore, 0644) && (mark.empty() || put_file(mark, "", 0));

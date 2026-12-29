@@ -731,7 +731,7 @@ void ArtistStore::unblock(uint64_t key)
         blocks_ = std::move(was);
 }
 
-bool ArtistStore::block(uint64_t key, PushCode& code)
+bool ArtistStore::block(uint64_t key, PushCode& code, bool as_unit)
 {
     auto it = find_key(entries_, key);
     bool unit = it != entries_.end() && unit_source(it->source);
@@ -743,7 +743,7 @@ bool ArtistStore::block(uint64_t key, PushCode& code)
         remove_file(jpg.substr(0, jpg.size() - 4) + ".inf");
         drop(key);
     }
-    code = add_block(key, unit) ? PushCode::Ok : PushCode::WriteError;
+    code = add_block(key, unit || as_unit) ? PushCode::Ok : PushCode::WriteError;
     return gone;
 }
 
@@ -778,6 +778,44 @@ bool ArtistStore::banned(uint64_t key, uint32_t crc, uint32_t size)
                        [&](const Ban& b) { return b.key == key && b.crc == crc && b.size == size; });
 }
 
+bool ArtistStore::save_bans()
+{
+    std::string path = art_ + "/phoneblock.bin";
+    std::vector<uint8_t> b(kArtPhoneBlockMagic, kArtPhoneBlockMagic + 6);
+    b.resize(6 + bans_.size() * sizeof(Ban));
+    memcpy(b.data() + 6, bans_.data(), bans_.size() * sizeof(Ban));
+    changes_.wrote(b.size());
+    bool landed = false;
+    bool ok = fs_->write_atomic(path, b.data(), b.size(), 0644, WriteForm::Replace, &landed);
+    if (!ok && !landed) {
+        int err = errno;
+        fprintf(stderr, "funeos: art %s not written\n", path.c_str());
+        errno = err;
+        return false;
+    }
+    if (!ok)
+        fprintf(stderr, "funeos: fsync %s: %s\n", art_.c_str(), strerror(errno));
+    return true;
+}
+
+void ArtistStore::note_bans(const std::vector<ArtBan>& in)
+{
+    load_bans();
+    if (bans_bad_)
+        return;
+    std::vector<Ban> was = bans_;
+    for (const ArtBan& b : in)
+        if (!banned(b.key, b.crc, b.size))
+            bans_.push_back({b.key, b.crc, b.size});
+    if (bans_.size() == was.size())
+        return;
+    while (bans_.size() > kPhoneBlocks)
+        bans_.erase(bans_.begin());
+    fs_->mkdirs(art_);
+    if (!save_bans())
+        bans_ = std::move(was);
+}
+
 PushCode ArtistStore::ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added,
                          std::vector<ArtBan>* dropped)
 {
@@ -806,9 +844,6 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc, std::vector<Art
         bans_.erase(bans_.begin());
     }
     std::string path = art_ + "/phoneblock.bin";
-    std::vector<uint8_t> b(kArtPhoneBlockMagic, kArtPhoneBlockMagic + 6);
-    b.resize(6 + bans_.size() * sizeof(Ban));
-    memcpy(b.data() + 6, bans_.data(), bans_.size() * sizeof(Ban));
     if (bans_bad_ && !fs_->replace(path, path + ".bad") && errno != ENOENT) {
         int err = errno;
         bans_ = std::move(was);
@@ -817,18 +852,12 @@ PushCode ArtistStore::ban(const std::string& name, uint32_t crc, std::vector<Art
         return PushCode::WriteError;
     }
     bans_bad_ = false;
-    changes_.wrote(b.size());
-    bool landed = false;
-    bool ok = fs_->write_atomic(path, b.data(), b.size(), 0644, WriteForm::Replace, &landed);
-    if (!ok && !landed) {
+    if (!save_bans()) {
         int err = errno;
         bans_ = std::move(was);
-        fprintf(stderr, "funeos: art %s not written\n", path.c_str());
         errno = err;
         return PushCode::WriteError;
     }
-    if (!ok)
-        fprintf(stderr, "funeos: fsync %s: %s\n", art_.c_str(), strerror(errno));
     remove(name);
     if (added)
         *added = std::move(in);

@@ -965,6 +965,10 @@ private:
     void area_index();
     bool photos_due() const;
     void area_photos();
+    void area_load();
+    void area_keys(std::vector<std::pair<uint64_t, uint32_t>>& keys, std::vector<ArtPhoto>& photos);
+    bool area_leave(uint64_t key, bool block);
+    void area_drop();
     void photo_prune();
     void area_mark();
     void area_flush();
@@ -972,6 +976,10 @@ private:
     FetchTabs& tabs() { return tabs_[apart_]; }
     ArtistStore& art() { return apart_ ? *area_art_ : store_; }
     const ArtistStore& art() const { return apart_ ? *area_art_ : store_; }
+    ArtistStore& art_of(uint64_t key)
+    {
+        return !apart_ && area_art_ && !store_.drawn(key).key ? *area_art_ : art();
+    }
     void stores_start(int i);
     bool lrc_listed();
     void read_job(Read& rd);
@@ -1180,7 +1188,14 @@ private:
     std::unique_ptr<ArtistStore> area_art_;
     std::shared_ptr<const Snapshot> photo_lib_;
     uint64_t art_said_ = 0;
-    bool art_due_ = true, away_ = false;
+    bool art_due_ = true, art_read_ = false, away_ = false;
+    struct AreaGone {
+        uint64_t key = 0;
+        std::string name;
+        bool leave = false, block = false;
+        ArtBan ban;
+    };
+    std::vector<AreaGone> area_gone_;
     ChgLog* log_ = nullptr;
     LogProv push_prov_;
     std::string push_name_;

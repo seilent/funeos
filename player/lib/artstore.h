@@ -156,6 +156,7 @@ public:
     bool remove(const std::string& name, PushCode* code = nullptr, bool block = true);
     PushCode ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added = nullptr,
                  std::vector<ArtBan>* dropped = nullptr);
+    void note_bans(const std::vector<ArtBan>& in);
     std::vector<ArtBan> bans();
     bool tag(const std::string& name, uint8_t bits);
     uint8_t origin(uint64_t key) const;
@@ -217,7 +218,7 @@ public:
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
     uint64_t svc_bytes() const;
-    bool block(uint64_t key, PushCode& code);
+    bool block(uint64_t key, PushCode& code, bool as_unit = false);
     int svc_block(uint64_t key);
     bool svc_read() const { return blocks_loaded_; }
     int unit_block(uint64_t key);
@@ -258,6 +259,7 @@ private:
     bool add_block(uint64_t key, bool unit);
     void unblock(uint64_t key);
     void load_bans();
+    bool save_bans();
     bool banned(uint64_t key, uint32_t crc, uint32_t size);
     bool cut(Part& p, uint32_t len);
     bool write_info(const ArtistEntry& e, bool* landed = nullptr);

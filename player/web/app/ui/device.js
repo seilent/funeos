@@ -29,6 +29,7 @@ const TYPES = {
   wv: 'WavPack audio', cue: 'Cue sheet', jpg: 'Image', jpeg: 'Image', png: 'Image', lrc: 'Lyrics', m3u8: 'Playlist',
   m3u: 'Playlist', m4b: 'Audiobook', txt: 'Text',
 };
+const DOWN = ['error', 'unfinished'];
 const STATES = { queued: 'queued', active: 'uploading', done: 'done', failed: 'failed', cancelled: 'cancelled' };
 const WHY = {
   overCap: 'more than ' + L.C.fileOpMax + ' files: move its folders one at a time',
@@ -249,7 +250,7 @@ export class Device {
       return internal(args.dir);
     if (args.internal !== undefined)
       return args.internal;
-    return this.pick === undefined ? ['out', 'error', 'unfinished'].includes((this.app.state || {}).card) : this.pick;
+    return this.pick === undefined ? ['out', ...DOWN].includes((this.app.state || {}).card) : this.pick;
   }
 
   dir(args) {
@@ -853,6 +854,8 @@ export class Device {
         this.refresh('card');
       return card.why(e, internal(body.path[0]));
     }
+    if (kind === 'rename')
+      this.waits(internal(body.path[0]));
     this.drawWork();
     return '';
   }
@@ -1110,6 +1113,11 @@ export class Device {
     this.noteT = setTimeout(() => this.app.shell.say('upload', ''), 10000);
   }
 
+  waits(area) {
+    if (area && DOWN.includes((this.app.state || {}).card))
+      this.note('card playlists will update when the card is back');
+  }
+
   ask(head, value, fn) {
     this.app.shell.dialog((box, close) => {
       const input = el('input', 'edit');
@@ -1245,9 +1253,13 @@ export class Device {
     try {
       const r = await card.ops(this.app, kind, base, 'path', paths, rev);
       this.opDone(what, r, area, base.to);
+      if (kind === 'move' && r.done)
+        this.waits(area);
     } catch (e) {
       if (e.all)
         this.opDone(what, e.all, area, base.to);
+      if (kind === 'move' && e.all && e.all.done)
+        this.waits(area);
       const playing = e.code === L.E.busy && e.why === 'playing';
       if (playing && this.on())
         this.held = { what, kind, base, paths: e.rest.list, rev: e.rest.rev };

@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 00:20:00 +0900
+Subject: [PATCH] Input: gpio_keys: report the press that wakes the system
+
+A key with wakeup-debounce was read for the first time 40 ms after its
+last edge, so a tap released before that read was lost when it was the
+one that woke the system. The press is reported from the interrupt when
+the key is still down there. The debounced read still reports the
+release, and an edge with the key already up is not taken as a press.
+
+Local change, no upstream commit.
+---
+ drivers/input/keyboard/gpio_keys.c |    3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/input/keyboard/gpio_keys.c b/drivers/input/keyboard/gpio_keys.c
+--- a/drivers/input/keyboard/gpio_keys.c
++++ b/drivers/input/keyboard/gpio_keys.c
+@@ -431,7 +431,8 @@
+ 			 * already released by the time we got interrupt
+ 			 * handler to run.
+ 			 */
+-			if (!bdata->button->wakeup_debounce)
++			if (!button->wakeup_debounce ||
++			    gpiod_get_value(bdata->gpiod) > 0)
+ 				input_report_key(bdata->input, button->code, 1);
+ 		}
+ 	}

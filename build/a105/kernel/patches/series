@@ -142,3 +142,4 @@
 0143-tcp-enforce-tcp_min_snd_mss-in-tcp_mtu_probing.patch
 0144-bq25898-charge-voltage-and-current-limits.patch
 0145-drm-imx-boot-logo-until-the-first-frame.patch
+0153-Input-gpio_keys-report-the-press-that-wakes-the-system.patch

@@ -10892,13 +10892,31 @@ void App::words_ops(Frame& f, Rect in, int alpha) const
         np_.strip_op(f, op_ids(OpFamily::Np).first, in, alpha);
 }
 
-void App::words_moved()
+void App::words_moved(Rect r)
 {
     words_dirty_ = true;
-    if (over_ == Over::Volume || over_ == Over::Adjust)
+    words_area_ = words_area_.unite(r);
+    if (over_ == Over::Volume)
         over_dirty_ = true;
+    else if (over_card(over_) || over_ == Over::Adjust)
+        over_page_ = true;
     else if (over_ != Over::PullDown)
         over_show_ = true;
+}
+
+Rect App::words_take()
+{
+    Rect r = std::exchange(words_area_, Rect{});
+    return std::exchange(words_dirty_, false) ? r : Rect{};
+}
+
+Rect App::over_page_part()
+{
+    uint32_t pv = page_quad_ver();
+    Rect r;
+    if (pv != over_page_ver_ && !page_log_.span(over_page_ver_, pv, r))
+        r = kScreen;
+    return r.unite(words_take());
 }
 
 bool App::over_moves() const
@@ -10913,7 +10931,7 @@ void App::page_np(int64_t now)
     if (np_.strip_apart()) {
         np_.status_step(now);
         if (np_.status_ver() != strip_shown_ver_ || np_.status_alpha() != strip_shown_a_)
-            words_moved();
+            words_moved(np_.status_box());
         strip_seen();
     }
     if (!np_behind() || page_gen_ != page_screen()) {
@@ -10932,13 +10950,13 @@ void App::page_np(int64_t now)
         page_log_.add(page_ver_, page_ver_ + 1, r, n);
         page_ver_++;
         page_np_take(k);
-        if (over_card(over_))
-            over_show_ = true;
+        if (over_card(over_) || over_ == Over::Adjust)
+            over_page_ = true;
         else if (over_ != Over::PullDown)
             over_dirty_ = true;
     }
     if (page_version() >= words_new_ && lyrics_.track == k.track && np_.lines_step(now))
-        words_moved();
+        words_moved(np_.lyric_band());
     page_np_at_ = np_.page_due(pos_seen_, pos_seen_at_, now);
     page_line_ = np_.page_line();
     page_sung_ = np_.page_sung();
@@ -43827,7 +43845,7 @@ const char* App::animating_term(bool pan) const
                    ? "over_ == Over::PullDown: over_dirty_ || over_owed_ || !pull_.visibl..."
                    : nullptr;
     if (over_ == Over::Adjust)
-        return (over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
+        return (over_dirty_ || adj_moved_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
                toast_drawn_ != toast_.visible(now_))
                    ? "over_ == Over::Adjust: over_dirty_ || adj_hud_.moving(now_) || !adj..."
                    : nullptr;
@@ -43849,6 +43867,7 @@ const char* App::animating_term(bool pan) const
         return t;
     if (over_ != Over::None && !waits)
         return (over_moving_ || over_dirty_ || over_show_ || over_press_ || over_slid_ ||
+                (over_page_ && over_card(over_)) ||
                 (over_card(over_) && over_owed_) ||
                 (sheet_on() && ((sheet_due_ && menu_.pulls()) || menu_.turning() ||
                                 (!sheet_ready_ && backend_.layer_whole(kRestPage, rest_ver_)))) ||
@@ -63306,6 +63325,11 @@ bool App::over_show(Presenter& p, int64_t now, Rect clip)
     else if (backend_.due())
         over_show_ = true;
     bool held = shown == fd::Shown::Held;
+    if (!held && same_rect(clip, kScreen)) {
+        over_page_ver_ = page_named_;
+        over_page_ = false;
+        words_take();
+    }
     over_note(now, held && (over_moving_ || (over_ == Over::PullDown && pull_.moving(now))));
     return held;
 }
@@ -64903,21 +64927,30 @@ void App::adjust_ops(int64_t now, Presenter& p)
         return;
     }
     bool toast = toast_.moving(now) || toast_drawn_ != toast_.visible(now);
-    if (over_dirty_ || toast || adj_hud_.moving(now)) {
+    bool moving = adj_hud_.moving(now), whole = over_dirty_ || toast || moving || adj_moved_;
+    if (whole || over_page_) {
+        Rect part = over_page_part();
+        over_page_ = false;
+        if (!whole && part.empty())
+            return;
         fonts_.begin_frame(-1);
         adjust_frame(over_fr_, now);
         bool drawn = toast_.visible(now);
         toast_step(now);
         toast_ops(over_fr_, kOverToast, kOverToastQuad, kOverToastGlow);
-        over_fr_.flags |= kFrameFull;
-        over_fr_.damage = kScreen;
+        whole = whole || same_rect(part, kScreen);
+        over_fr_.flags = whole ? over_fr_.flags | kFrameFull : over_fr_.flags & ~kFrameFull;
+        over_fr_.damage = whole ? kScreen : part;
         HudHooks h(*this, true);
         ShowOpts o;
         fd::Shown shown = show(over_fr_, hud_src(true), p, now, h, o);
-        if (shown != fd::Shown::Held)
+        if (shown != fd::Shown::Held) {
             toast_drawn_ = drawn;
+            over_page_ver_ = page_named_;
+            adj_moved_ = moving;
+        }
         if (shown == fd::Shown::Cpu)
-            p.present(kScreen);
+            p.present(over_fr_.damage);
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = shown != fd::Shown::Cpu && backend_.due();
     }
@@ -64960,7 +64993,7 @@ void App::vol_ops(int64_t now, Presenter& p)
     ShowOpts o;
     o.commit = true;
     constexpr int mx = kPortraitW / 2, my = kPortraitH / 2;
-    Rect mark = std::exchange(words_dirty_, false) ? Rect{mx, my, mx + 1, my + 1} : Rect{};
+    Rect mark = words_take().empty() ? Rect{} : Rect{mx, my, mx + 1, my + 1};
     o.extra = page_full_ ? kScreen : mark;
     page_full_ = false;
     Frame& f = (drew && mv_behind()) || (saver_behind() && mv_wake()) ? mv_sheet(over_fr_, now) : over_fr_;
@@ -65032,8 +65065,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         uint32_t pv = page_quad_ver();
         if (pv != pull_page_ && !page_log_.span(pull_page_, pv, pg))
             pg = kScreen;
-        if (std::exchange(words_dirty_, false))
-            pg = kScreen;
+        pg = pg.unite(words_take());
         Rect pn = pull_panel_moved();
         PanelLook l = pull_.look(now);
         bool slid = over_dirty_ || over_show_ || over_owed_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
@@ -65179,7 +65211,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         return;
     }
     if ((over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) && !over_dirty_ && !over_press_ &&
-        !toast && !over_slid_ && !over_show_ && !menu_moving(now) && menu_.thumb_stale(now)) {
+        !toast && !over_slid_ && !over_show_ && !over_page_ && !menu_moving(now) && menu_.thumb_stale(now)) {
         Rect d = menu_.thumb_rect();
         overlay_ops(over_fr_, now, kSettled, toast_.visible(now), done);
         d = d.unite(menu_.thumb_rect());
@@ -65197,8 +65229,26 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 toast_drawn_ = up;
         }
         bool part = !over_dirty_ && !over_show_ && !toast;
+        bool behind = part && std::exchange(over_page_, false);
+        Rect r = behind ? over_page_part() : Rect{};
         overlay_ops(over_fr_, now, kSettled, toasted && up, done);
-        over_show(p, now, part && over_banded_ ? over_band_ : kScreen);
+        if (!over_show(p, now, part && over_banded_ ? over_band_.unite(r) : kScreen) && behind)
+            over_page_ver_ = page_named_;
+    } else if (std::exchange(over_page_, false)) {
+        bool faded = menu_.thumb_stale(now);
+        Rect r = over_page_part();
+        if (faded)
+            r = r.unite(menu_.thumb_rect());
+        if (r.empty())
+            return;
+        uint32_t ver = over_ver_;
+        overlay_ops(over_fr_, now, kSettled, toasted && up, done);
+        if (faded)
+            r = r.unite(menu_.thumb_rect());
+        if (over_ver_ != ver || over_banded_)
+            r = kScreen;
+        if (!over_show(p, now, r))
+            over_page_ver_ = page_named_;
     } else if (bar_over() && look_due(now)) {
         overlay_ops(over_fr_, now, kSettled, toasted && up, done);
         over_show(p, now, NavBar::band());
@@ -66099,9 +66149,12 @@ void App::frame_at(int64_t now, Presenter& p)
         page_home();
         page_model();
         over_show_ = over_show_ || row_fades();
-        if ((under_due() && under_drop("the new copy is whole", true)) || page_handover()) {
+        bool stood = under_due() && under_drop("the new copy is whole", true);
+        if (stood || page_handover()) {
             page_late_ = false;
-            if (over_card(over_))
+            if (!stood && (over_card(over_) || over_ == Over::Adjust))
+                over_page_ = true;
+            else if (over_card(over_))
                 over_show_ = true;
             else if (over_ != Over::PullDown)
                 over_dirty_ = true;

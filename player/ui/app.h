@@ -4357,7 +4357,9 @@ private:
     void page_np_take(const NowPlaying::PageKey& k);
     bool words_due() const;
     void words_ops(Frame& f, Rect in = kScreen, int alpha = 256) const;
-    void words_moved();
+    void words_moved(Rect r);
+    Rect words_take();
+    Rect over_page_part();
     bool np_strip_apart_due() const;
     bool strip_apart_due() const;
     void strip_seen();
@@ -6444,7 +6446,9 @@ private:
     uint32_t words_ver_ = 0, words_new_ = 0, words_track_ = kNone;
     uint32_t strip_ver_ = 0, strip_shown_ver_ = 0;
     int strip_shown_a_ = 0;
-    bool words_dirty_ = false, strip_warm_on_ = false;
+    bool words_dirty_ = false, over_page_ = false, adj_moved_ = false, strip_warm_on_ = false;
+    Rect words_area_;
+    uint32_t over_page_ver_ = 0;
     int64_t page_t_ = -1, page_np_at_ = -1;
     uint64_t page_sung_ = 0;
     uint32_t page_bd_ = 0;

@@ -96,6 +96,8 @@ void count(SyncCounts& n, const SyncItem& mine, const SyncItem& theirs, SyncStep
         (k == LogKind::Playlist    ? n.lists_remove
          : sync_fetched_kind(k)    ? n.fetched_remove
                                    : n.marks_remove)++;
+    } else {
+        n.other_add += s == SyncStep::Add || s == SyncStep::Replace;
     }
 }
 

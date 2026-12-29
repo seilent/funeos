@@ -151,16 +151,18 @@ bool SyncBeacons::match(const std::string& from, const SyncBeacon& b, WebKey& ou
     return found;
 }
 
-bool SyncTries::take(const std::string& ip, bool member, int64_t t)
+bool SyncTries::take(const std::string& ip, bool member, int64_t t, bool pairs)
 {
     Ip* at = nullptr;
     for (Ip& x : ips_)
         if (x.ip == ip)
             at = &x;
     if (at && t - at->at < kSyncTryIpMs) {
-        if (!member || at->twice)
+        if ((!member && !pairs) || at->twice || (!member && cap_.until(t)))
             return false;
         at->twice = true;
+        if (!member)
+            cap_.guess(t);
         return true;
     }
     if (!at) {

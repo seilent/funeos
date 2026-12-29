@@ -33,7 +33,8 @@ enum class KbTarget : uint8_t {
     MoveTo,
     NothingText,
     NothingSubtext,
-    TagText
+    TagText,
+    SyncAddress
 };
 
 struct KbRequest {

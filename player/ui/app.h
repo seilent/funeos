@@ -91,6 +91,7 @@
 #include "scrobview.h"
 #include "svclogin.h"
 #include "svcpage.h"
+#include "syncmodel.h"
 #include "syslink.h"
 #include "tiles.h"
 #include "usbdacpage.h"
@@ -698,6 +699,7 @@ public:
     }
     bool above(PageId to, PageId mode) const;
     bool web_open() const { return held(PageId::Web); }
+    bool sync_open() const { return held(PageId::Sync); }
     bool paged() const
     {
         if constexpr (board::kStyleUi)
@@ -800,6 +802,7 @@ public:
     UsbDacPage& usb_dac_page() { return usb_dac_page_; }
     LedPage& led_page() { return led_page_; }
     LedPage& web_page() { return web_page_; }
+    LedPage& sync_page() { return sync_page_; }
     LedPage& first_page() { return first_page_; }
     void set_web(WebSend* s)
     {
@@ -819,6 +822,10 @@ public:
     void web_press_back(int64_t now);
     void web_press_trash(bool empty, int64_t now);
     void web_hooks(const std::string& text, int64_t now);
+    void set_sync(SyncSend* s) { sync_send_ = s; }
+    SyncServe sync_want() const;
+    void set_sync_view(SyncView v, int64_t now);
+    void sync_open_page(int64_t now);
     void set_usb_dac(const UsbDacState& s) { usb_dac_ = s; }
     bool bridge_go();
     bool usb_dac_scope() const;
@@ -2941,7 +2948,7 @@ private:
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave,
+        ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -2968,6 +2975,7 @@ private:
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
              format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
              np_row = false, security = false, more = false, tags = false;
+        SyncSheet sync = SyncSheet::None;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
@@ -3404,6 +3412,7 @@ private:
     void style_pages_feed(int64_t now);
     void style_wifi_rows(style::SetModel& m) const;
     void style_web_rows(style::SetModel& m) const;
+    void style_sync_rows(style::SetModel& m) const;
     void style_pair_rows(style::SetModel& m) const;
     void style_sheet_rows();
     bool style_rows_kind() const
@@ -3414,7 +3423,7 @@ private:
     bool style_list_top() const
     {
         return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
-               at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats);
+               at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats) || at_top(PageId::Sync);
     }
     void style_system(int64_t now, bool cut);
     void style_system_rows(style::SetModel& m) const;
@@ -3727,7 +3736,8 @@ private:
             return true;
 #endif
         return sheet_.row || sheet_.band || sheet_.import || sheet_.choice || sheet_.backups || sheet_.lyrics ||
-               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find || sheet_.tags;
+               sheet_.pictures || sheet_.playlists || sheet_.firmware || sheet_.format || sheet_.find || sheet_.tags ||
+               sheet_.sync != SyncSheet::None;
     }
     bool sheet_rows() const
     {
@@ -3904,6 +3914,51 @@ private:
     void web_trash_tick(int64_t now);
     void open_web_pair(int64_t now);
     std::string web_card_value(std::string& head) const;
+    bool page_out(PageId id, const char* why, int64_t now);
+    void ask_clear(const char* by, int64_t now);
+    bool page_low() const;
+    const SyncMemberView* sync_member(const WebKey& key) const;
+    size_t sync_others() const;
+    size_t sync_near() const;
+    std::string sync_date(int64_t ms) const;
+    std::string sync_source() const;
+    int sync_mode_at() const;
+    bool sync_kind_out(const std::string& what) const;
+    SyncStat sync_stat() const;
+    std::string sync_now_word() const;
+    std::string sync_member_word(const SyncMemberView& m) const;
+    std::string sync_card_word() const;
+    bool sync_pairs() const;
+    void sync_rows();
+    std::vector<RowItem> sync_info() const;
+    std::vector<RowItem> sync_cards() const;
+    std::vector<RowItem> sync_items() const;
+    int sync_mark() const;
+    bool sync_goes() const;
+    bool sync_row_acts(SettingsPage::Key k) const;
+    void sync_order(SyncAct act, const std::string& text = "", bool on = false, const WebKey& key = {});
+    void sync_mode(SyncMode m);
+    void sync_act(LedPage::Act a, int64_t now);
+    bool sync_hold(int64_t now);
+    void sync_titled(SyncSheet s);
+    void open_sync_sheet(SyncSheet s, int64_t now);
+    void sync_turn(SyncSheet s, int64_t now);
+    void sync_accept(const RowItem& it, int64_t now);
+    KbRequest sync_address() const;
+    void sync_typed(const std::string& ip, int64_t now);
+    void sync_ask(SyncDialog d, int64_t now);
+    bool sync_ask_live() const;
+    void sync_reply(bool yes);
+    void sync_answer(bool yes);
+    std::string sync_pair_name() const;
+    bool sync_pair_same() const;
+    bool sync_pair_up() const;
+    bool sync_typing() const;
+    bool sync_over() const;
+    bool sync_shut(int64_t now);
+    void sync_say(const std::string& text, int64_t now);
+    bool sync_leave(int64_t now);
+    void sync_tick(int64_t now);
     void play_edge();
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Crossfeed, Search, Wifi, UsbDac, UsbAnswer
@@ -5042,6 +5097,9 @@ private:
             return true;
         case PageId::Stats:
             f(stats_page_);
+            return true;
+        case PageId::Sync:
+            f(sync_page_);
             return true;
         case PageId::FirstStart:
             f(first_page_);
@@ -8409,6 +8467,8 @@ private:
             return go(web_page_);
         case PageId::Stats:
             return go(stats_page_);
+        case PageId::Sync:
+            return go(sync_page_);
         case PageId::FirstStart:
             return go(first_page_);
         case PageId::Wifi:
@@ -9348,6 +9408,7 @@ private:
     int64_t stats_put_ = -1;
     uint32_t stats_rev_ = 0, stats_seen_ = 0;
     LedPage first_page_;
+    LedPage sync_page_;
     std::vector<FirstStep> first_path_;
     bool first_due_ = false, first_open_ = false, first_net_ = false, first_zoned_ = false;
     uint64_t first_key_ = 0;
@@ -9377,6 +9438,14 @@ private:
     WebModel web_changes_shown_;
     uint32_t audible_gen_ = 0;
     int64_t web_opened_at_ = -1, web_pair_at_ = -1;
+    SyncSend* sync_send_ = nullptr;
+    SyncView sync_v_;
+    WebKey sync_key_{};
+    SyncDialog sync_ask_ = SyncDialog::Pair;
+    uint32_t sync_asked_ = 0, sync_digits_ = 0;
+    uint64_t sync_pair_id_ = 0;
+    bool sync_stale_ = false, sync_net_ = false, sync_ask_wait_ = false, sync_no_ = false;
+    int64_t sync_opened_at_ = -1, sync_pair_at_ = -1;
     PairPage pair_page_;
     WifiPage wifi_page_;
     StreamPage stream_page_;

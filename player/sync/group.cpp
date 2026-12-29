@@ -1,6 +1,8 @@
 #include "group.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <functional>
 #include <tuple>
 
 #include "../core/ifaces.h"
@@ -412,6 +414,7 @@ bool SyncRecord::merge(const SyncGroup& theirs, uint64_t limit, size_t& refused)
     if (g_.id != theirs.id)
         return false;
     SyncGroup g = g_;
+    uint64_t seen = own_seen_;
     if (theirs.stamp > limit)
         refused++;
     else if (std::tie(theirs.stamp, theirs.mode, theirs.primary) > std::tie(g.stamp, g.mode, g.primary)) {
@@ -436,8 +439,11 @@ bool SyncRecord::merge(const SyncGroup& theirs, uint64_t limit, size_t& refused)
             m->name = t.name;
             m->board = t.board;
         }
-        if (t.key == me_)
+        if (t.key == me_) {
+            if (top_of(t.set) <= limit)
+                seen = std::max(seen, t.set.stamp);
             continue;
+        }
         if (top_of(t.set) > limit)
             refused++;
         else if (t.set.stamp > m->set.stamp ||
@@ -470,13 +476,57 @@ bool SyncRecord::merge(const SyncGroup& theirs, uint64_t limit, size_t& refused)
     if (!sync_group_bytes(g, b))
         return false;
     g_ = std::move(g);
+    own_seen_ = seen;
+    return true;
+}
+
+bool SyncRecord::start_over(uint64_t limit, const std::function<bool(uint64_t&)>& stamp)
+{
+    std::vector<uint64_t*> at;
+    auto set = [&at](SyncSet& s) {
+        at.push_back(&s.stamp);
+        for (SyncSince& x : s.since)
+            at.push_back(&x.stamp);
+        for (SyncLine& x : s.lines)
+            at.push_back(&x.from);
+        for (SyncOut& x : s.outs)
+            at.push_back(&x.lifted);
+    };
+    SyncGroup g = g_;
+    SyncSet own = own_;
+    at.push_back(&g.stamp);
+    for (SyncMember& m : g.members) {
+        at.insert(at.end(), {&m.admitted, &m.named});
+        set(m.set);
+    }
+    for (SyncGone& x : g.left)
+        at.push_back(&x.removed);
+    set(own);
+    at.erase(std::remove_if(at.begin(), at.end(), [limit](const uint64_t* p) { return *p <= limit; }), at.end());
+    std::sort(at.begin(), at.end(), [](const uint64_t* a, const uint64_t* b) { return *a < *b; });
+    uint64_t was = 0, now = 0;
+    for (uint64_t* p : at) {
+        if (*p != was && !stamp(now))
+            return false;
+        was = *p;
+        *p = now;
+    }
+    if (!stamp(now))
+        return false;
+    for (SyncSince& x : own.since)
+        x.stamp = now;
+    own.stamp = now;
+    g_ = std::move(g);
+    own_ = std::move(own);
+    own_seen_ = 0;
+    settle(g_);
     return true;
 }
 
 bool SyncRecord::stale() const
 {
     const SyncMember* m = self();
-    return m && (own_.stamp < m->admitted || own_.knew(~0ull) != g_.knows(me_));
+    return m && (own_.stamp < m->admitted || own_.stamp < own_seen_ || own_.knew(~0ull) != g_.knows(me_));
 }
 
 SyncGot SyncRecord::load(const std::string& path, std::string& why)
@@ -504,8 +554,11 @@ bool SyncRecord::save(const std::string& path) const
 {
     SyncPack o;
     std::string b;
-    if (!sync_group_bytes(g_, b))
+    SyncGroup back;
+    if (!sync_group_bytes(g_, b) || !sync_group_parse(b, back)) {
+        errno = EINVAL;
         return false;
+    }
     o.str(b);
     o.u8(own_.stamp != 0);
     if (own_.stamp)

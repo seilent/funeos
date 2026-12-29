@@ -770,8 +770,9 @@ static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <=
               "a Settings section's name keeps its slot inside its head");
 constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
-                                        PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats};
-constexpr int kListPageCount = 8;
+                                        PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats,
+                                        PageId::Sync};
+constexpr int kListPageCount = 9;
 
 constexpr int page_slot(PageId id)
 {
@@ -2341,7 +2342,7 @@ private:
     static uint32_t first_item(PageId id)
     {
         return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan ||
-                       id == PageId::System || id == PageId::Stats
+                       id == PageId::System || id == PageId::Stats || id == PageId::Sync
                    ? 0
                    : kNone;
     }

@@ -20,6 +20,7 @@
 #include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../link/webauth.h"
+#include "group.h"
 
 namespace fd {
 
@@ -242,6 +243,32 @@ void SyncPump::close(uint64_t link, SyncBye why)
     post(std::move(c));
 }
 
+void SyncPump::pair(const std::string& ip)
+{
+    Cmd c;
+    c.type = Cmd::Pair;
+    c.data = ip;
+    post(std::move(c));
+}
+
+void SyncPump::remake()
+{
+    Cmd c;
+    c.type = Cmd::Remake;
+    post(std::move(c));
+}
+
+void SyncPump::pair_answer(bool ok, uint64_t id, uint32_t digits, const SyncBox& mine)
+{
+    Cmd c;
+    c.type = Cmd::Answer;
+    c.ok = ok;
+    c.link = id;
+    c.digits = digits;
+    c.box = mine;
+    post(std::move(c));
+}
+
 size_t SyncPump::queued(uint64_t link) const
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -359,9 +386,15 @@ void SyncPump::loop()
             end = quit_;
         }
         commands(now);
-        if (end)
+        if (end) {
+            if (o_.work)
+                o_.work(now);
+            commands(now);
             break;
+        }
         timers(now);
+        if (o_.work)
+            o_.work(now);
         for (auto& c : conns_)
             if (!c->dead)
                 arm(*c);
@@ -447,6 +480,17 @@ void SyncPump::commands(int64_t now)
                 if (x->st == St::Up)
                     bye(*x, c.why, now);
             break;
+        case Cmd::Pair:
+            pair_now(c.data, now);
+            break;
+        case Cmd::Answer:
+            pair_said(c, now);
+            break;
+        case Cmd::Remake:
+            if (!keys_.remake())
+                fprintf(stderr, "funeos: sync store: %s\n", keys_.why().c_str());
+            members();
+            break;
         }
     }
 }
@@ -464,8 +508,13 @@ void SyncPump::members()
     std::vector<WebKey> v;
     for (const SyncPeer& p : keys_.peers())
         v.push_back(p.key);
-    if (keys_.ready() && !beacons_.members(v))
-        fprintf(stderr, "funeos: sync discovery keys not made\n");
+    if (keys_.ready() && v != member_keys_) {
+        member_keys_ = v;
+        if (!beacons_.members(v)) {
+            fprintf(stderr, "funeos: sync discovery keys not made\n");
+            member_keys_.clear();
+        }
+    }
     for (SyncNear& n : near_)
         n.member = n.member && keys_.peer(n.key);
     SyncEvent e;
@@ -493,12 +542,12 @@ void SyncPump::serve_now(const SyncServe& s, int64_t now)
         since_ = now;
         in_ = SyncTries();
         out_ = SyncTries();
-        if (s.on && (!loaded_ || (!keys_.ready() && keys_.why() != kSyncNewer)))
-            load();
         if (s.on)
             bind_at_ = now;
         show();
     }
+    if ((s.on || s.open) && (!loaded_ || (moved && !keys_.ready() && keys_.why() != kSyncNewer)))
+        load();
     if (moved || seen)
         beacon_at_ = now;
 }
@@ -544,6 +593,8 @@ void SyncPump::close_sockets()
 
 void SyncPump::close_all(SyncBye why, int64_t now)
 {
+    if (pair_)
+        pair_over(SyncPairEnd::Lost, !pair_->pressed(), now);
     for (auto& c : conns_) {
         if (c->dead)
             continue;
@@ -643,7 +694,7 @@ void SyncPump::accept_all(int64_t now)
             known = known || p.addr == ip;
         if (!sync_near_ip(ip, serve_.ip, socks_.mask) || guests >= (known ? kSyncGuests : kSyncGuests - 2) ||
             same >= kSyncGuestsPerIp ||
-            !in_.take(ip, known, now) || !tcp_form(s)) {
+            !in_.take(ip, known, now, serve_.visible) || !tcp_form(s)) {
             ::close(s);
             continue;
         }
@@ -660,10 +711,8 @@ void SyncPump::accept_all(int64_t now)
     arm(socks_.tcp, kTagTcp, 0, tcp_ev_);
 }
 
-bool SyncPump::dial(const SyncPeer& p, const std::string& ip, uint16_t port, bool second, int64_t now)
+SyncPump::Conn* SyncPump::call(const std::string& ip, uint16_t port, int64_t now)
 {
-    if (!sync_near_ip(ip, serve_.ip, socks_.mask) || (!second && !out_.take(ip, true, now)))
-        return false;
     int s = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
     sockaddr_in a{};
     a.sin_family = AF_INET;
@@ -674,20 +723,30 @@ bool SyncPump::dial(const SyncPeer& p, const std::string& ip, uint16_t port, boo
         fprintf(stderr, "funeos: sync connect to %s: %s\n", ip.c_str(), strerror(errno));
         if (s >= 0)
             ::close(s);
-        return false;
+        return nullptr;
     }
     auto c = std::make_unique<Conn>();
     c->id = next_++;
     c->fd = s;
     c->st = St::Dial;
     c->out = true;
-    c->again = second;
     c->ip = ip;
     c->port = port;
-    c->key = p.key;
     c->born = now;
     c->end_at = now + kSyncDialMs;
     conns_.push_back(std::move(c));
+    return conns_.back().get();
+}
+
+bool SyncPump::dial(const SyncPeer& p, const std::string& ip, uint16_t port, bool second, int64_t now)
+{
+    if (!sync_near_ip(ip, serve_.ip, socks_.mask) || (!second && !out_.take(ip, true, now)))
+        return false;
+    Conn* c = call(ip, port, now);
+    if (!c)
+        return false;
+    c->again = second;
+    c->key = p.key;
     return true;
 }
 
@@ -750,6 +809,34 @@ void SyncPump::greet(Conn& c, int64_t now)
         return;
     }
     bool box = c.again || pd;
+    if (c.in[4] == (char)SyncHi::Pair) {
+        WebKey commit{};
+        if (len != commit.size()) {
+            refuse(SyncSaid::Stranger);
+            return;
+        }
+        if (!fill(c, kSyncHelloHead + len, now))
+            return;
+        if (!serve_.visible || pair_ || now < pair_shut_ || keys_.peers().size() + 1 >= kSyncMembers ||
+            cool_.until(c.ip, now) || cool_.full(c.ip, now)) {
+            refuse(SyncSaid::Busy);
+            return;
+        }
+        std::string side, in = c.in.substr(kSyncHelloHead);
+        c.in.clear();
+        pair_ = std::make_unique<SyncPairing>(keys_);
+        if (!pair_->called(me(), in, side)) {
+            pair_.reset();
+            refuse(SyncSaid::Busy);
+            return;
+        }
+        pair_begin(c, true);
+        c.st = St::Pair;
+        c.end_at = std::min(c.end_at, now + kSyncShowMs);
+        say(c, SyncSaid::Ok, side);
+        flush(c, now);
+        return;
+    }
     if (c.in[4] != (char)SyncHi::Session || len < kSyncMsg1Bytes || len > (box ? kSyncMsg1Max : kSyncMsg1Bytes)) {
         refuse(SyncSaid::Stranger);
         return;
@@ -760,13 +847,34 @@ void SyncPump::greet(Conn& c, int64_t now)
     c.in.clear();
     WebKey rs{}, e{};
     c.hs = serve_.grouped ? keys_.handshake(false, serve_.group) : nullptr;
-    if (!c.hs || !c.hs->read1(msg, rs, payload) || !keys_.peer(rs)) {
-        refuse(SyncSaid::Stranger);
-        return;
-    }
-    if (keys_.admit(rs, payload, wall, nullptr) != SyncAdmit::member) {
-        refuse(SyncSaid::Again);
-        return;
+    if (c.hs && c.hs->read1(msg, rs, payload) && keys_.peer(rs)) {
+        if (keys_.admit(rs, payload, wall, nullptr) != SyncAdmit::member) {
+            refuse(SyncSaid::Again);
+            return;
+        }
+    } else {
+        SyncBox got;
+        SyncGroupId group{};
+        if (pd)
+            group = pd->group;
+        c.hs = pd && !owed_ && !pair_ ? keys_.handshake(false, group) : nullptr;
+        auto good = [&](const SyncBox& b) {
+            got = b;
+            return box_good(b) == SyncPairEnd::None;
+        };
+        if (!c.hs || !c.hs->read1(msg, rs, payload) || keys_.peer(rs) ||
+            keys_.admit(rs, payload, wall, good) != SyncAdmit::paired) {
+            refuse(SyncSaid::Stranger);
+            return;
+        }
+        SyncEvent e;
+        e.what = SyncNote::Paired;
+        e.key = rs;
+        e.ip = c.ip;
+        e.box = got;
+        e.group = group;
+        members();
+        tell(e);
     }
     std::string back;
     bool ok = keys_.random(e.data(), e.size()) && c.hs->write2(e, "", back) && c.hs->split(c.seal, c.open);
@@ -1007,6 +1115,18 @@ void SyncPump::on_conn(Conn& c, uint32_t ev, int64_t now)
             err = errno;
         if (!err && !(ev & EPOLLOUT))
             return;
+        if (c.pair) {
+            std::string commit;
+            if (err || !pair_ || !pair_->call(me(), commit)) {
+                pair_over(SyncPairEnd::Lost, false, now);
+                return;
+            }
+            c.tx = hello_head((uint8_t)SyncHi::Pair, commit.size()) + commit;
+            c.st = St::Pair;
+            c.end_at = now + kSyncProveMs;
+            flush(c, now);
+            return;
+        }
         if (err || !hello(c)) {
             rest(c.key, c.ip, now + kSyncRestMs);
             drop(c, "");
@@ -1027,12 +1147,272 @@ void SyncPump::on_conn(Conn& c, uint32_t ev, int64_t now)
         answered(c, now);
     else if (c.st == St::Up)
         records(c, now);
+    else if (c.st == St::Pair)
+        pair_read(c, now);
     else {
         char b[512];
         ssize_t n = recv(c.fd, b, sizeof b, 0);
         if (n == 0 || (n < 0 && !again() && errno != EINTR))
             drop(c, "");
     }
+}
+
+SyncPairMe SyncPump::me() const
+{
+    SyncPairMe m;
+    m.name = serve_.name;
+    m.board = serve_.board;
+    m.grouped = serve_.grouped;
+    m.group = serve_.group;
+    return m;
+}
+
+SyncPairEnd SyncPump::box_good(const SyncBox& b) const
+{
+    SyncTime t;
+    SyncGroup g;
+    t.wall = b.wall;
+    t.highest = b.highest;
+    if (!sync_time_ok(t) || !b.unit || b.unit == serve_.unit || owed_ ||
+        (!b.record.empty() && !sync_group_parse(b.record, g)))
+        return SyncPairEnd::Failed;
+    if (g.members.size() >= kSyncMembers && !g.live(keys_.key()))
+        return SyncPairEnd::Full;
+    return sync_clash(o_.time(), t) == SyncClash::None ? SyncPairEnd::None : SyncPairEnd::Clocks;
+}
+
+void SyncPump::pair_now(const std::string& ip, int64_t now)
+{
+    SyncPairEnd bad = SyncPairEnd::None;
+    uint16_t port = (uint16_t)o_.port;
+    if (pair_ && pair_in_ && pair_->step() == SyncPairStep::Answered)
+        pair_over(SyncPairEnd::Busy, true, now);
+    if (pair_)
+        bad = SyncPairEnd::Busy;
+    else if (keys_.peers().size() + 1 >= kSyncMembers)
+        bad = SyncPairEnd::Full;
+    else if (socks_.tcp < 0 || !keys_.ready() || owed_ || !sync_near_ip(ip, serve_.ip, socks_.mask))
+        bad = SyncPairEnd::Failed;
+    for (const SyncNear& n : near_)
+        if (n.ip == ip)
+            port = n.port;
+    Conn* c = bad == SyncPairEnd::None ? call(ip, port, now) : nullptr;
+    if (!c) {
+        SyncEvent e;
+        e.what = SyncNote::PairEnd;
+        e.ip = ip;
+        e.end = bad == SyncPairEnd::None ? SyncPairEnd::Lost : bad;
+        tell(e);
+        return;
+    }
+    pair_ = std::make_unique<SyncPairing>(keys_);
+    pair_begin(*c, false);
+}
+
+void SyncPump::pair_begin(Conn& c, bool in)
+{
+    c.pair = true;
+    pair_conn_ = c.id;
+    pair_ip_ = c.ip;
+    pair_in_ = in;
+    pair_shown_ = false;
+    pair_box_.clear();
+}
+
+void SyncPump::pair_over(SyncPairEnd why, bool say, int64_t now)
+{
+    if (!pair_)
+        return;
+    std::unique_ptr<SyncPairing> p = std::move(pair_);
+    bool pressed = p->pressed(), early = pair_in_ && !pair_shown_;
+    pair_box_.clear();
+    p->end(why);
+    owed_ = owed_ || p->owed();
+    SyncEvent e;
+    e.what = SyncNote::PairEnd;
+    e.end = p->why() == SyncPairEnd::None ? why : p->why();
+    e.text = p->them().name;
+    if (e.end == SyncPairEnd::Clocks) {
+        e.box.wall = their_time_.wall;
+        e.box.highest = their_time_.highest;
+    }
+    e.ip = pair_ip_;
+    if (pair_in_ && e.end != SyncPairEnd::OtherGroup && e.end != SyncPairEnd::Clocks &&
+        e.end != SyncPairEnd::Busy && !(pressed && e.end == SyncPairEnd::Lost))
+        cool_.fail(pair_ip_, now);
+    if (early && e.end != SyncPairEnd::Busy && e.end != SyncPairEnd::OtherGroup) {
+        pair_early_.erase(std::remove_if(pair_early_.begin(), pair_early_.end(),
+                                         [now](int64_t t) { return now - t >= kSyncEarlyMs; }),
+                          pair_early_.end());
+        pair_early_.push_back(now);
+        if (pair_early_.size() >= kSyncEarlyMax) {
+            pair_early_.clear();
+            pair_shut_ = now + kSyncCoolMs;
+        }
+    }
+    if (Conn* c = find(pair_conn_)) {
+        if (say && c->st == St::Pair) {
+            c->tx += hello_head((uint8_t)SyncHi::No, 1) + std::string(1, (char)e.end);
+            c->st = St::Closing;
+            c->end_at = now + kSyncByeMs;
+            flush(*c, now);
+        } else {
+            drop(*c, "");
+        }
+    }
+    log_event("funeos: sync pairing with %s ended, reason %d\n", e.ip.c_str(), (int)e.end);
+    if (!early || e.end == SyncPairEnd::OtherGroup)
+        tell(e);
+}
+
+void SyncPump::pair_show(Conn& c, int64_t now)
+{
+    c.end_at = now + kSyncDigitsMs;
+    pair_shown_ = true;
+    SyncEvent e;
+    e.what = SyncNote::Digits;
+    e.ip = c.ip;
+    e.text = pair_->them().name;
+    e.digits = pair_->digits();
+    e.link = c.id;
+    e.told = c.out;
+    tell(e);
+}
+
+void SyncPump::pair_settle(Conn& c, int64_t now)
+{
+    int64_t wall = o_.time().wall;
+    if (!pair_->pressed() || !pair_->has_box())
+        return;
+    if (!pair_->settle(wall)) {
+        pair_over(SyncPairEnd::Failed, true, now);
+        return;
+    }
+    owed_ = owed_ || pair_->owed();
+    SyncEvent e;
+    e.what = SyncNote::Paired;
+    e.key = pair_->theirs().key;
+    e.ip = c.ip;
+    e.text = pair_->them().name;
+    e.box = pair_->theirs();
+    e.group = pair_->group();
+    pair_.reset();
+    cool_.clear(c.ip);
+    c.st = St::Closing;
+    c.end_at = now + kSyncByeMs;
+    log_event("funeos: sync paired with %s at %s\n", SyncKeys::ctr_name(e.key).c_str(), c.ip.c_str());
+    members();
+    tell(e);
+}
+
+bool SyncPump::pair_box(int64_t now)
+{
+    if (pair_box_.empty() || !pair_->pressed())
+        return true;
+    std::string in = std::move(pair_box_);
+    pair_box_.clear();
+    if (pair_->box(in, [this](const SyncBox& b) {
+            their_time_.wall = b.wall;
+            their_time_.highest = b.highest;
+            return box_good(b);
+        }))
+        return true;
+    pair_over(SyncPairEnd::Failed, true, now);
+    return false;
+}
+
+void SyncPump::pair_said(const Cmd& a, int64_t now)
+{
+    if (!a.ok && !a.link && pair_ && !pair_in_ && !pair_shown_) {
+        pair_over(SyncPairEnd::Cancelled, true, now);
+        return;
+    }
+    Conn* c = pair_ && a.link == pair_conn_ ? find(pair_conn_) : nullptr;
+    if (!c || (a.ok && a.digits != pair_->digits()))
+        return;
+    if (!a.ok) {
+        pair_over(SyncPairEnd::Cancelled, true, now);
+        return;
+    }
+    std::string box;
+    if (pair_->step() != SyncPairStep::Digits || pair_->pressed())
+        return;
+    if (!pair_->ok(a.box, c->ip, o_.time().wall, box)) {
+        pair_over(SyncPairEnd::Failed, true, now);
+        return;
+    }
+    c->tx += hello_head((uint8_t)SyncHi::Box, box.size()) + box;
+    flush(*c, now);
+    if (pair_ && !c->dead && pair_box(now))
+        pair_settle(*c, now);
+}
+
+void SyncPump::pair_read(Conn& c, int64_t now)
+{
+    while (!c.dead && c.st == St::Pair && pair_ && fill(c, kSyncHelloHead, now)) {
+        size_t len = (uint8_t)c.in[5] | (size_t)(uint8_t)c.in[6] << 8;
+        uint8_t kind = (uint8_t)c.in[4];
+        SyncPairStep step = pair_->step();
+        size_t most = step == SyncPairStep::Digits && kind == (uint8_t)SyncHi::Box ? kSyncBoxMax
+                      : step == SyncPairStep::Called && kind != (uint8_t)SyncSaid::Ok ? 0
+                                                                                      : kSyncSideBytes;
+        if (memcmp(c.in.data(), kSyncHello, 3) || len > most) {
+            pair_over(SyncPairEnd::Failed, false, now);
+            return;
+        }
+        if (c.in[3] != kSyncHello[3]) {
+            pair_over(SyncPairEnd::Newer, false, now);
+            return;
+        }
+        if (!fill(c, kSyncHelloHead + len, now))
+            break;
+        std::string in = c.in.substr(kSyncHelloHead), show;
+        c.in.clear();
+        if (step == SyncPairStep::Called) {
+            if (kind != (uint8_t)SyncSaid::Ok) {
+                pair_over(kind == (uint8_t)SyncSaid::Newer ? SyncPairEnd::Newer : SyncPairEnd::Busy, false, now);
+                return;
+            }
+            bool ok = pair_->answered(in, show);
+            if (!show.empty())
+                c.tx += hello_head((uint8_t)SyncHi::Show, show.size()) + show;
+            if (!ok) {
+                pair_over(SyncPairEnd::Failed, true, now);
+                return;
+            }
+            pair_show(c, now);
+            flush(c, now);
+        } else if (kind == (uint8_t)SyncHi::No && len == 1) {
+            uint8_t why = (uint8_t)in[0];
+            pair_over(why == (uint8_t)SyncPairEnd::Lost || why == (uint8_t)SyncPairEnd::OtherGroup ||
+                              why == (uint8_t)SyncPairEnd::Clocks ||
+                              why == (uint8_t)SyncPairEnd::Full || (why == (uint8_t)SyncPairEnd::Busy && !pair_in_)
+                          ? (SyncPairEnd)why
+                          : SyncPairEnd::Refused,
+                      false, now);
+            return;
+        } else if (step == SyncPairStep::Answered && kind == (uint8_t)SyncHi::Show) {
+            if (!pair_->shown(in)) {
+                pair_over(SyncPairEnd::Failed, true, now);
+                return;
+            }
+            pair_show(c, now);
+        } else if (step == SyncPairStep::Digits && kind == (uint8_t)SyncHi::Box) {
+            if (in.empty() || !pair_box_.empty() || pair_->has_box()) {
+                pair_over(SyncPairEnd::Failed, true, now);
+                return;
+            }
+            pair_box_ = std::move(in);
+            if (!pair_box(now))
+                return;
+            pair_settle(c, now);
+        } else {
+            pair_over(SyncPairEnd::Failed, false, now);
+            return;
+        }
+    }
+    if (c.dead && pair_ && pair_conn_ == c.id)
+        pair_over(SyncPairEnd::Lost, false, now);
 }
 
 void SyncPump::packets(int64_t now)
@@ -1167,7 +1547,7 @@ void SyncPump::look(int64_t now)
         const std::string ip = n ? n->ip : p.addr;
         bool busy = resting(p.key, ip, now);
         for (const auto& c : conns_)
-            busy = busy || (!c->dead && c->st != St::Closing && same_key(c->key, p.key));
+            busy = busy || (!c->dead && !c->pair && c->st != St::Closing && same_key(c->key, p.key));
         if (busy)
             continue;
         bool lower = memcmp(keys_.key().data(), p.key.data(), p.key.size()) < 0;
@@ -1215,11 +1595,21 @@ void SyncPump::timers(int64_t now)
         show();
         tell(e);
     }
+    if (owed_)
+        owed_ = !keys_.unkeep();
+    if (pair_ && !find(pair_conn_))
+        pair_over(SyncPairEnd::Lost, false, now);
     bool stuck = full();
     for (auto& p : conns_) {
         Conn& c = *p;
         if (c.dead)
             continue;
+        if (c.st == St::Pair || (c.pair && c.st == St::Dial)) {
+            if (now >= c.end_at)
+                pair_over(pair_->step() == SyncPairStep::Digits && !pair_->pressed() ? SyncPairEnd::Late
+                                                                                    : SyncPairEnd::Lost, true, now);
+            continue;
+        }
         if (stuck && c.st == St::Up && c.proven)
             c.rx_at = now;
         if (c.st == St::Up && c.proven ? now - c.rx_at >= kSyncGoneMs : now >= c.end_at) {
@@ -1240,6 +1630,8 @@ int SyncPump::wait_ms(int64_t pass, int64_t now) const
     auto at = [&t](int64_t v) { t = std::min(t, v); };
     if (serve_.on && socks_.tcp < 0 && !bad_net_ && keys_.ready() && !serve_.ip.empty())
         at(bind_at_);
+    if (o_.work && (socks_.tcp >= 0 || serve_.open))
+        at(now + kSyncWorkMs);
     if (socks_.tcp >= 0) {
         at(beacon_at_);
         at(expire_at_);

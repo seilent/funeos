@@ -109,6 +109,11 @@ bool link_comp_op(uint8_t type)
     case m::TAG_STATE:
     case m::TAG_FIND:
     case m::TAG_SONGS:
+    case m::SYNC_STATE:
+    case m::SYNC_GROUP:
+    case m::SYNC_LIST:
+    case m::SYNC_GET:
+    case m::SYNC_DONE:
         return false;
     default:
         return true;

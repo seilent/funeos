@@ -1,6 +1,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -96,6 +97,7 @@ public:
     [[nodiscard]] bool admit(WebKey key, const std::string& name, const std::string& board, uint64_t at);
     [[nodiscard]] bool remove(WebKey key, uint64_t at);
     [[nodiscard]] bool merge(const SyncGroup& theirs, uint64_t limit, size_t& refused);
+    [[nodiscard]] bool start_over(uint64_t limit, const std::function<bool(uint64_t&)>& stamp);
     bool stale() const;
     SyncGot load(const std::string& path, std::string& why);
     [[nodiscard]] bool save(const std::string& path) const;
@@ -106,6 +108,7 @@ private:
     WebKey me_{};
     SyncGroup g_;
     SyncSet own_;
+    uint64_t own_seen_ = 0;
 };
 
 }

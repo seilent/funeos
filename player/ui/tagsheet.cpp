@@ -491,7 +491,8 @@ bool App::tag_waits() const
     if (!tag_edit_.p || !tag_edit_.p->back)
         return false;
     std::array<int64_t, 4> at = tag_place();
-    return (at == tag_edit_.p->place || at[0] != tag_edit_.p->place[0]) && !off_ && !storage_ && !lock_shown_ && !pair_wait_ && !web_ask_wait_;
+    return (at == tag_edit_.p->place || at[0] != tag_edit_.p->place[0]) && !off_ && !storage_ && !lock_shown_ && !pair_wait_ && !web_ask_wait_ &&
+           !sync_ask_wait_;
 }
 
 bool App::tag_jump(int slot, int64_t now)

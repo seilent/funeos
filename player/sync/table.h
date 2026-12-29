@@ -44,7 +44,7 @@ struct SyncEntry {
     bool whole = true;
 };
 
-constexpr size_t kSyncItemsMax = 131072, kSyncDirsMax = 32768, kSyncDeep = 32;
+constexpr size_t kSyncItemsMax = 131072, kSyncDirsMax = 32768, kSyncDeep = 32, kSyncTextMax = 4194304;
 
 std::string sync_twin(const std::string& path);
 bool sync_name_ok(LogKind kind, const std::string& name);
@@ -78,6 +78,8 @@ public:
     const std::string& why() const { return why_; }
     size_t refused() const { return refused_; }
     int load(const std::vector<SyncSource>& from);
+    bool entry(SyncAt at, LogKind kind, const LogRec& r, SyncEntry& x) const;
+    bool sends(const SyncEntry& x) const;
     bool add(const SyncEntry& e);
     void seal();
     void sums(SyncSums& out) const;
@@ -119,7 +121,7 @@ private:
     uint64_t limit_;
     SyncOuts outs_[2];
     std::string why_;
-    size_t refused_ = 0;
+    size_t refused_ = 0, text_ = 0;
     std::vector<SyncItem> items_;
     std::vector<Lift> lifts_;
     Anchors anchors_;

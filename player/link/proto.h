@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "79"},
+    {"minor", "80"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -583,8 +583,13 @@ inline constexpr Msg kMsgs[] = {
     {"TAG_STATE", 0x8b, "dev", "push"},
     {"TAG_FIND", 0x8c, "app", "req"},
     {"TAG_SONGS", 0x8d, "app", "req"},
+    {"SYNC_STATE", 0x92, "both", "push"},
+    {"SYNC_GROUP", 0x93, "both", "push"},
+    {"SYNC_LIST", 0x94, "both", "req"},
+    {"SYNC_GET", 0x95, "both", "req"},
+    {"SYNC_DONE", 0x96, "both", "push"},
 };
-inline constexpr int kMsgCount = 115;
+inline constexpr int kMsgCount = 120;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1404,6 +1409,40 @@ inline constexpr Tag kTags[] = {
     {"TAG_SONGS.reply", 1, "total", "u32", Kind::U32, false},
     {"TAG_SONGS.reply", 2, "offset", "u32", Kind::U32, false},
     {"TAG_SONGS.reply", 3, "row", "TagSong", Kind::Rec, true},
+    {"SYNC_STATE", 1, "version", "u8", Kind::U8, false},
+    {"SYNC_STATE", 2, "wallMs", "i64", Kind::I64, false},
+    {"SYNC_STATE", 3, "highest", "u64", Kind::U64, false},
+    {"SYNC_STATE", 4, "unit", "u64", Kind::U64, false},
+    {"SYNC_STATE", 5, "groupCrc", "u32", Kind::U32, false},
+    {"SYNC_STATE", 6, "songs", "u32", Kind::U32, false},
+    {"SYNC_STATE", 7, "run", "u32", Kind::U32, false},
+    {"SYNC_STATE", 8, "kinds", "u16", Kind::U16, false},
+    {"SYNC_STATE", 9, "whole", "bool", Kind::Bool, false},
+    {"SYNC_STATE", 10, "full", "bool", Kind::Bool, false},
+    {"SYNC_STATE", 11, "waits", "str", Kind::Str, false},
+    {"SYNC_STATE", 12, "sums", "bytes", Kind::Bytes, false},
+    {"SYNC_STATE", 13, "takes", "bool", Kind::Bool, false},
+    {"SYNC_GROUP", 1, "record", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST", 1, "run", "u32", Kind::U32, false},
+    {"SYNC_LIST", 2, "groups", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST", 3, "after", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST.reply", 1, "run", "u32", Kind::U32, false},
+    {"SYNC_LIST.reply", 2, "entries", "bytes", Kind::Bytes, false},
+    {"SYNC_LIST.reply", 3, "after", "bytes", Kind::Bytes, false},
+    {"SYNC_GET", 1, "what", "u8", Kind::U8, false},
+    {"SYNC_GET", 2, "kind", "u8", Kind::U8, false},
+    {"SYNC_GET", 3, "key", "u64", Kind::U64, false},
+    {"SYNC_GET", 4, "stamp", "u64", Kind::U64, false},
+    {"SYNC_GET", 5, "offset", "u64", Kind::U64, false},
+    {"SYNC_GET.reply", 1, "no", "u8", Kind::U8, false},
+    {"SYNC_GET.reply", 2, "entry", "bytes", Kind::Bytes, false},
+    {"SYNC_GET.reply", 3, "offset", "u64", Kind::U64, false},
+    {"SYNC_GET.reply", 4, "size", "u64", Kind::U64, false},
+    {"SYNC_GET.reply", 5, "data", "bytes", Kind::Bytes, false},
+    {"SYNC_GET.reply", 6, "end", "bool", Kind::Bool, false},
+    {"SYNC_GET.reply", 7, "sha", "bytes", Kind::Bytes, false},
+    {"SYNC_DONE", 1, "counts", "bytes", Kind::Bytes, false},
+    {"SYNC_DONE", 2, "run", "u32", Kind::U32, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1622,12 +1661,12 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 1034;
+inline constexpr int kTagCount = 1068;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 79;
+inline constexpr int64_t minor = 80;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1917,6 +1956,11 @@ inline constexpr uint8_t TAG_SET = 0x8a;
 inline constexpr uint8_t TAG_STATE = 0x8b;
 inline constexpr uint8_t TAG_FIND = 0x8c;
 inline constexpr uint8_t TAG_SONGS = 0x8d;
+inline constexpr uint8_t SYNC_STATE = 0x92;
+inline constexpr uint8_t SYNC_GROUP = 0x93;
+inline constexpr uint8_t SYNC_LIST = 0x94;
+inline constexpr uint8_t SYNC_GET = 0x95;
+inline constexpr uint8_t SYNC_DONE = 0x96;
 }
 
 namespace val {
@@ -3413,6 +3457,54 @@ namespace TAG_SONGS_reply {
 inline constexpr uint8_t total = 1;
 inline constexpr uint8_t offset = 2;
 inline constexpr uint8_t row = 3;
+}
+namespace SYNC_STATE {
+inline constexpr uint8_t version = 1;
+inline constexpr uint8_t wallMs = 2;
+inline constexpr uint8_t highest = 3;
+inline constexpr uint8_t unit = 4;
+inline constexpr uint8_t groupCrc = 5;
+inline constexpr uint8_t songs = 6;
+inline constexpr uint8_t run = 7;
+inline constexpr uint8_t kinds = 8;
+inline constexpr uint8_t whole = 9;
+inline constexpr uint8_t full = 10;
+inline constexpr uint8_t waits = 11;
+inline constexpr uint8_t sums = 12;
+inline constexpr uint8_t takes = 13;
+}
+namespace SYNC_GROUP {
+inline constexpr uint8_t record = 1;
+}
+namespace SYNC_LIST {
+inline constexpr uint8_t run = 1;
+inline constexpr uint8_t groups = 2;
+inline constexpr uint8_t after = 3;
+}
+namespace SYNC_LIST_reply {
+inline constexpr uint8_t run = 1;
+inline constexpr uint8_t entries = 2;
+inline constexpr uint8_t after = 3;
+}
+namespace SYNC_GET {
+inline constexpr uint8_t what = 1;
+inline constexpr uint8_t kind = 2;
+inline constexpr uint8_t key = 3;
+inline constexpr uint8_t stamp = 4;
+inline constexpr uint8_t offset = 5;
+}
+namespace SYNC_GET_reply {
+inline constexpr uint8_t no = 1;
+inline constexpr uint8_t entry = 2;
+inline constexpr uint8_t offset = 3;
+inline constexpr uint8_t size = 4;
+inline constexpr uint8_t data = 5;
+inline constexpr uint8_t end = 6;
+inline constexpr uint8_t sha = 7;
+}
+namespace SYNC_DONE {
+inline constexpr uint8_t counts = 1;
+inline constexpr uint8_t run = 2;
 }
 namespace error {
 inline constexpr uint8_t code = 1;

@@ -19,6 +19,7 @@
 #include "roles.h"
 #include "rowdesc.h"
 #include "size.h"
+#include "syncmodel.h"
 #include "webmodel.h"
 
 namespace fd {
@@ -660,6 +661,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (kWebUi && info_.web && (prefs_.wifi_radio || info_.usb_web))
         row(Key::WebUi, "web ui", "", true);
+    if (kSyncUi && info_.sync && prefs_.wifi_radio)
+        row(Key::DeviceSync, "device sync", "", true);
     if (board::kHasWifi && board::kSvcBoard != 0)
         row(Key::Apps, "apps", prefs_.apps ? "on" : "off", false);
     bool apps = editing_ && edit_key_ == Key::Apps ? original_.apps : prefs_.apps;
@@ -2541,6 +2544,8 @@ SettingsPage::Act SettingsPage::act_of(const SRow& r, bool& step) const
         return Act::Wb;
     if (r.key == Key::WebUi)
         return Act::WebUi;
+    if (r.key == Key::DeviceSync)
+        return Act::DeviceSync;
     if (r.key == Key::Service)
         return Act::Service;
     if (r.key == Key::LastFm || r.key == Key::ListenBrainz)

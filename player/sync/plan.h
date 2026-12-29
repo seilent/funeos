@@ -9,6 +9,7 @@
 
 #include "judge.h"
 #include "table.h"
+#include "view.h"
 
 namespace fd {
 
@@ -28,15 +29,6 @@ static_assert(sizeof(SyncWork) == 40);
 struct SyncRename {
     std::string from, to;
     bool dir = false;
-};
-
-struct SyncCounts {
-    uint32_t add = 0, replace = 0, remove = 0, rename = 0;
-    uint32_t lists_remove = 0, marks_remove = 0, marks_replace = 0, fetched_remove = 0, chosen = 0, eq = 0, settings = 0;
-    uint32_t differ = 0, ask = 0, confirm = 0, clash = 0, held = 0, no_room = 0;
-    uint64_t bytes = 0;
-
-    uint32_t songs_lost() const { return replace + ask + remove + lists_remove; }
 };
 
 struct SyncAsk {

@@ -250,6 +250,36 @@ int SyncTable::rows(const SyncSource& s)
     });
 }
 
+bool SyncTable::entry(SyncAt at, LogKind kind, const LogRec& r, SyncEntry& x) const
+{
+    x.at = at;
+    x.e.kind = kind;
+    x.e.key = r.key;
+    x.e.hlc = r.hlc;
+    x.e.origin = r.origin;
+    x.whole = !r.tomb;
+    if (r.tomb) {
+        auto it = kind == LogKind::PlRow && at == SyncAt::Card ? anchors_.find(r.key) : anchors_.end();
+        if (it != anchors_.end())
+            x.e.key = it->second;
+        x.state = SyncState::Gone;
+        return true;
+    }
+    if (!log_parse(r.entry, x.e) || !shared(at, x.e))
+        return false;
+    bool store = sync_fetched_kind(kind) || kind == LogKind::ArtBlock;
+    if (!(x.e.item.flags & kLogGone) && !r.here && !store)
+        return false;
+    x.state = x.e.item.flags & kLogGone ? SyncState::Gone : r.here ? SyncState::Live : SyncState::Off;
+    return true;
+}
+
+bool SyncTable::sends(const SyncEntry& x) const
+{
+    const SyncItem* i = find(x.e.kind, x.e.key);
+    return i && i->at == x.at && i->stamp == x.e.hlc && i->origin == x.e.origin && i->state == x.state;
+}
+
 int SyncTable::load(const std::vector<SyncSource>& from)
 {
     for (const SyncSource& s : from) {
@@ -261,25 +291,8 @@ int SyncTable::load(const std::vector<SyncSource>& from)
                 continue;
             int rc = s.walk(kind, 0, true, [&](const LogRec& r) {
                 SyncEntry x;
-                x.at = s.at;
-                x.e.kind = kind;
-                x.e.key = r.key;
-                x.e.hlc = r.hlc;
-                x.e.origin = r.origin;
-                x.whole = !r.tomb;
-                if (r.tomb) {
-                    auto it = kind == LogKind::PlRow && s.at == SyncAt::Card ? anchors_.find(r.key) : anchors_.end();
-                    if (it != anchors_.end())
-                        x.e.key = it->second;
-                    x.state = SyncState::Gone;
-                } else {
-                    if (!log_parse(r.entry, x.e) || !shared(s.at, x.e))
-                        return true;
-                    bool store = sync_fetched_kind(kind) || kind == LogKind::ArtBlock;
-                    if (!(x.e.item.flags & kLogGone) && !r.here && !store)
-                        return true;
-                    x.state = x.e.item.flags & kLogGone ? SyncState::Gone : r.here ? SyncState::Live : SyncState::Off;
-                }
+                if (!entry(s.at, kind, r, x))
+                    return true;
                 if (add(x) && x.e.key != r.key)
                     local_[(size_t)s.at][x.e.key] = r.key;
                 return true;
@@ -308,7 +321,7 @@ bool SyncTable::add(const SyncEntry& x)
     if (x.whole && (!sync_name_ok(e.kind, e.item.name) || outs_[0].out(e.kind, e.item.name, fold, lifted) ||
                     outs_[1].out(e.kind, e.item.name, fold, lifted)))
         return false;
-    if (items_.size() >= kSyncItemsMax) {
+    if (items_.size() >= kSyncItemsMax || text_ > kSyncTextMax) {
         why_ = "too many items";
         return false;
     }
@@ -350,8 +363,10 @@ bool SyncTable::add(const SyncEntry& x)
                 (file ? twins_ : lists_).push_back({hash64(fold), (uint32_t)items_.size(), dir});
                 if (file && e.item.flags & kLogMoved)
                     moved_[e.key] = e.item.moved;
-                if (file && against_ && against_->has_twin(hash64(fold), e.key))
+                if (file && against_ && against_->has_twin(hash64(fold), e.key)) {
+                    text_ += e.item.name.size();
                     names_[e.key] = e.item.name;
+                }
                 for (uint32_t d = dir; d && !dirs_[d].live; d = dirs_[d].up)
                     dirs_[d].live = true;
             } else {
@@ -387,7 +402,8 @@ uint32_t SyncTable::dir_of_file(const std::string& name)
         uint64_t exact = hash64(path);
         auto it = dir_at_.find(exact);
         if (it == dir_at_.end()) {
-            if (dirs_.size() >= kSyncDirsMax) {
+            text_ += b - a;
+            if (dirs_.size() >= kSyncDirsMax || text_ > kSyncTextMax) {
                 why_ = "too many folders";
                 return 0;
             }
@@ -453,6 +469,8 @@ bool SyncTable::has_twin(uint64_t fold, uint64_t key) const
 
 void SyncTable::mark_shared(const std::vector<bool>& differ)
 {
+    for (SyncDir& d : dirs_)
+        d.shared = false;
     for (const SyncTwin& t : twins_)
         if (!differ[sync_group_of(LogKind::File, items_[t.item].key)])
             for (uint32_t d = t.dir; d && !dirs_[d].shared; d = dirs_[d].up)

@@ -197,6 +197,7 @@ lib ui/linkset.cpp
 lib ui/rowdesc.cpp
 lib ui/backup.cpp
 lib ui/findsheet.cpp
+lib ui/syncpage.cpp
 lib ui/tagsheet.cpp
 lib ui/datatable.cpp
 lib ui/bootlogo.cpp
@@ -292,9 +293,12 @@ lib web/upload.cpp web
 lib svc/spawn.cpp net|gl|reader|fsck
 lib sync/bytes.cpp net
 lib sync/clocks.cpp net
+lib sync/engine.cpp net
 lib sync/group.cpp net
 lib sync/judge.cpp net
 lib sync/keys.cpp net
+lib sync/link.cpp net
+lib sync/pairing.cpp net
 lib sync/plan.cpp net
 lib sync/pump.cpp net
 lib sync/table.cpp net

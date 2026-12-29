@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 79
+const minor 80
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1342,6 +1342,45 @@ tag TAG_SONGS 2 offset u32 one
 tag TAG_SONGS.reply 1 total u32 one
 tag TAG_SONGS.reply 2 offset u32 one
 tag TAG_SONGS.reply 3 row TagSong list
+msg SYNC_STATE 0x92 both push
+tag SYNC_STATE 1 version u8 one
+tag SYNC_STATE 2 wallMs i64 one
+tag SYNC_STATE 3 highest u64 one
+tag SYNC_STATE 4 unit u64 one
+tag SYNC_STATE 5 groupCrc u32 one
+tag SYNC_STATE 6 songs u32 one
+tag SYNC_STATE 7 run u32 one
+tag SYNC_STATE 8 kinds u16 one
+tag SYNC_STATE 9 whole bool one
+tag SYNC_STATE 10 full bool one
+tag SYNC_STATE 11 waits str one
+tag SYNC_STATE 12 sums bytes one
+tag SYNC_STATE 13 takes bool one
+msg SYNC_GROUP 0x93 both push
+tag SYNC_GROUP 1 record bytes one
+msg SYNC_LIST 0x94 both req
+tag SYNC_LIST 1 run u32 one
+tag SYNC_LIST 2 groups bytes one
+tag SYNC_LIST 3 after bytes one
+tag SYNC_LIST.reply 1 run u32 one
+tag SYNC_LIST.reply 2 entries bytes one
+tag SYNC_LIST.reply 3 after bytes one
+msg SYNC_GET 0x95 both req
+tag SYNC_GET 1 what u8 one
+tag SYNC_GET 2 kind u8 one
+tag SYNC_GET 3 key u64 one
+tag SYNC_GET 4 stamp u64 one
+tag SYNC_GET 5 offset u64 one
+tag SYNC_GET.reply 1 no u8 one
+tag SYNC_GET.reply 2 entry bytes one
+tag SYNC_GET.reply 3 offset u64 one
+tag SYNC_GET.reply 4 size u64 one
+tag SYNC_GET.reply 5 data bytes one
+tag SYNC_GET.reply 6 end bool one
+tag SYNC_GET.reply 7 sha bytes one
+msg SYNC_DONE 0x96 both push
+tag SYNC_DONE 1 counts bytes one
+tag SYNC_DONE 2 run u32 one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list

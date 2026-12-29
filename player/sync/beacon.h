@@ -67,7 +67,7 @@ private:
 
 class SyncTries {
 public:
-    bool take(const std::string& ip, bool member, int64_t t);
+    bool take(const std::string& ip, bool member, int64_t t, bool pairs = false);
 
 private:
     struct Ip {

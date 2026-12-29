@@ -83,6 +83,7 @@ connect|usbStorage|-|action|USB STORAGE||||||
 connect|usbDebug|usbDebug|toggle|USB DEBUGGING|off,on|OFF,ON||||readOnly,boardOnly
 connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
 connect|webui|-|action|WEB UI||||||readOnly
+connect|devicesync|-|action|DEVICE SYNC||||||readOnly
 connect|apps|apps|toggle|APPS|off,on|OFF,ON||||boardOnly
 connect|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||

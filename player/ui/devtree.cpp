@@ -1034,6 +1034,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.webempty";
     case K::WebLeave:
         return "dialog.webleave";
+    case K::SyncAsk:
+        return "dialog.syncask";
     case K::SvcSignOut:
         return "dialog.svcsignout";
     case K::ScrobSignOut:
@@ -1230,6 +1232,8 @@ SettingsPage::Key DevTree::Surf::row_opener(App& a)
         return K::PowerReboot;
 #endif
     if (a.sheet_.row)
+        return a.sheet_.row_key;
+    if (a.sheet_.sync != SyncSheet::None)
         return a.sheet_.row_key;
     if (a.sheet_.format)
         return K::Format;
@@ -2766,7 +2770,7 @@ uint16_t DevTree::key_cls(App& app, int ev_kind)
     return c | (select ? Surf::focus_cls(app) : 0);
 }
 
-bool DevTree::secret(App& app) { return app.kbd_.secret_text() || app.pair_code_open(); }
+bool DevTree::secret(App& app) { return app.kbd_.secret_text() || app.pair_code_open() || app.sync_pair_up(); }
 
 void DevTree::touch_cut(App& app, int64_t since)
 {

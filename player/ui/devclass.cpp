@@ -153,6 +153,13 @@ uint16_t DevTree::cls_setting(int key)
     case K::Folder:
     case K::Rescan:
     case K::WebTrash:
+    case K::SyncNow:
+    case K::SyncMode:
+    case K::SyncRemoves:
+    case K::SyncCard:
+    case K::SyncWhat:
+    case K::SyncDate:
+    case K::SyncLeave:
     case K::SetupSkip:
     case K::SetupDone:
         return kClsData;
@@ -166,6 +173,9 @@ uint16_t DevTree::cls_setting(int key)
     case K::WebPair:
     case K::WebAccount:
     case K::WebBrowsers:
+    case K::DeviceSync:
+    case K::SyncAdd:
+    case K::SyncPlayers:
     case K::OnlineLyrics:
     case K::OnlinePhotos:
         return kClsNet;
@@ -389,6 +399,8 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::SvcKeys:
     case K::WebPair:
         return kClsNet | kClsAsk;
+    case K::SyncAsk:
+        return kClsData | kClsNet | kClsAsk;
     case K::AppAsk:
         return kClsData | kClsSys | kClsAsk;
     case K::AppInstall:
@@ -616,6 +628,7 @@ uint16_t DevTree::cls_page(int page, int act)
         }
         return kClsUnclassed;
     case PageId::Web:
+    case PageId::Sync:
         switch ((L)act) {
         case L::None:
         case L::Back:
@@ -684,6 +697,7 @@ uint16_t DevTree::cls_kbd(int target)
     case KbTarget::WifiPassword:
     case KbTarget::WifiSsid:
     case KbTarget::SvcSearch:
+    case KbTarget::SyncAddress:
         return kClsNet;
     case KbTarget::EqRename:
     case KbTarget::PlRename:

@@ -48,7 +48,7 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
-                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read, PageId::Stats};
+                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read, PageId::Stats, PageId::Sync};
 constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
 constexpr int kCellRoom = 208 * 624;

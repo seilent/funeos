@@ -227,6 +227,8 @@ RowDesc desc(K k, BtRole role)
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::WebUi:
         return fixed("webui", kind::action, {flag::readOnly});
+    case K::DeviceSync:
+        return fixed("devicesync", kind::action, {flag::readOnly});
     case K::Wifi:
         return fixed("wifi", kind::info, {flag::readOnly, flag::boardOnly});
     case K::Apps: {

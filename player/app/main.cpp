@@ -88,6 +88,7 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#include "../sync/door.h"
 #endif
 #if FD_WEB
 #include "../web/cardfs.h"
@@ -1393,6 +1394,19 @@ const std::vector<MotionCase>& motion_cases()
           {27600, {}, kEdge}}},
         {"setweb", 27200, {S::Home, 0},
          {set_open, {7600, {}, kEdge}, {11600, {}, kEdge}, {18200, {}, kEdge}, {23000, {}, kEdge}}},
+        {"setsyncb", 17600, {S::Home, 0},
+         {set_open,
+          {6000, {}, kEdge},
+          {8800, {}, kEdge},
+          {11600, {}, kEdge},
+          {16400, {}, kEdge}}},
+        {"setsync", 26400, {S::Home, 0},
+         {set_open,
+          {7600, {}, kEdge},
+          {9000, {}, kEdge},
+          {11800, {}, kEdge},
+          {16200, {}, kEdge},
+          {25000, {}, kEdge}}},
         {"setpair", 13800, {S::Home, 0},
          {set_open, {7400, {}, kEdge}, {9400, {H::Row, 0}}, {12200, {}, kEdge}}},
         {"setbt", 13600, {S::Home, 0},
@@ -2426,6 +2440,105 @@ struct ShotWeb : WebSend {
     WebTrash trash;
     std::vector<uint64_t> ids;
 };
+
+struct ShotSync : SyncSend {
+    void order(SyncOrder) override {}
+};
+
+WebKey shot_sync_key(uint8_t n)
+{
+    WebKey k{};
+    k[0] = n;
+    return k;
+}
+
+SyncView shot_sync(const std::string& how)
+{
+    constexpr int64_t wall = kShotWall * 1000, day = 86400000;
+    SyncView v;
+    v.ready = v.serving = true;
+    v.me = shot_sync_key(1);
+    v.time.wall = wall;
+    v.card_in = 7;
+    auto near = [&v](const char* name, const char* ip) {
+        SyncNear n;
+        n.name = name;
+        n.ip = ip;
+        n.visible = true;
+        v.near.push_back(std::move(n));
+    };
+    if (how == "none" || how == "near" || how == "add" || how == "pair") {
+        if (how != "none") {
+            near("Kitchen R1", "192.0.2.41");
+            near(how == "add" ? "Kitchen R1" : "Travel V1", "192.0.2.42");
+        }
+        return v;
+    }
+    if (how == "broken") {
+        v.ready = v.serving = false;
+        v.keys = "peers size";
+        return v;
+    }
+    bool three = how == "three";
+    v.grouped = true;
+    v.mode = how == "removals" ? SyncMode::Sync : three ? SyncMode::Primary : SyncMode::Fill;
+    v.primary = three ? shot_sync_key(2) : WebKey{};
+    v.own.card = v.card_in;
+    v.own.since.push_back({v.own.card, 1});
+    v.own.outs.push_back({"kind:history", 0});
+    if (how == "card") {
+        v.own.card = 9;
+        v.own.since.push_back({v.own.card, 1});
+    }
+    auto member = [&v](uint8_t n, const char* name) {
+        SyncMemberView m;
+        m.key = shot_sync_key(n);
+        m.name = name;
+        m.me = n == 1;
+        m.linked = !m.me;
+        m.seen = wall;
+        m.time.wall = wall;
+        m.phase = SyncPhase::Same;
+        v.members.push_back(std::move(m));
+    };
+    member(1, three ? "The Player In The Living Room 01" : "Desk Player");
+    member(2, three ? "Kitchen Player With A Long Name1" : "Kitchen R1");
+    if (three) {
+        member(3, "Travel Player With A Long Name 2");
+        member(4, "Bedroom Player With A Long Name3");
+        v.members[2].linked = false;
+        v.members[2].phase = SyncPhase::Away;
+        v.members[2].seen = wall - 3 * day;
+        v.members[3].waits = "scanning";
+        v.members[3].phase = SyncPhase::Waiting;
+    }
+    SyncMemberView& m = v.members[1];
+    if (how == "counts") {
+        m.phase = SyncPhase::Counted;
+        m.counted = m.told = true;
+        m.mine.add = 128;
+        m.mine.replace = 4;
+        m.mine.remove = 12;
+    }
+    if (how == "clash" || how == "date") {
+        m.clash = how == "clash" ? SyncClash::Apart : SyncClash::Mine;
+        m.phase = SyncPhase::Waiting;
+        m.time.wall = how == "clash" ? wall - 400 * day : wall;
+        v.ahead = how == "date";
+        v.time.highest = (uint64_t)(wall + 400 * day) << 16;
+    }
+    return v;
+}
+
+SyncView shot_sync_ask(SyncView v)
+{
+    v.pair.open = true;
+    v.pair.digits = 305218;
+    v.pair.id = v.pair.gen = 1;
+    v.pair.name = "Kitchen R1";
+    v.pair.ip = "192.0.2.41";
+    return v;
+}
 
 WebModel shot_web(bool row, uint32_t gone, bool named = true)
 {
@@ -6785,6 +6898,7 @@ std::string fonts_dir();
     ShotBt shot_bt_send;
     ShotWifi shot_wifi_send;
     ShotWeb shot_web_send;
+    ShotSync shot_sync_send;
     PlayLog shot_log;
     app.set_player(&player);
     app.set_marks(&marks);
@@ -17842,6 +17956,72 @@ std::string fonts_dir();
                                 }});
         }
         end = at + num(1, 0);
+    } else if (kind == "sync") {
+        using SK = SettingsPage::Key;
+        struct SyncWord {
+            const char *word, *pick, *then;
+            SK row;
+        };
+        static constexpr SyncWord words[] = {{"none", nullptr, nullptr, SK::None},
+                                             {"near", nullptr, nullptr, SK::None},
+                                             {"two", nullptr, nullptr, SK::None},
+                                             {"counts", nullptr, nullptr, SK::None},
+                                             {"clash", nullptr, nullptr, SK::None},
+                                             {"three", nullptr, nullptr, SK::None},
+                                             {"broken", nullptr, nullptr, SK::None},
+                                             {"removals", nullptr, nullptr, SK::SyncRemoves},
+                                             {"add", nullptr, nullptr, SK::SyncAdd},
+                                             {"info", nullptr, nullptr, SK::SyncNow},
+                                             {"players", nullptr, nullptr, SK::SyncPlayers},
+                                             {"member", "Kitchen R1", nullptr, SK::SyncPlayers},
+                                             {"what", nullptr, nullptr, SK::SyncWhat},
+                                             {"mode", nullptr, nullptr, SK::SyncMode},
+                                             {"card", nullptr, nullptr, SK::SyncCard},
+                                             {"unread", nullptr, nullptr, SK::SyncNow},
+                                             {"pair", nullptr, nullptr, SK::None},
+                                             {"forget", "Kitchen R1", "forget", SK::SyncPlayers},
+                                             {"leave", nullptr, nullptr, SK::SyncLeave},
+                                             {"copy", "match this player", nullptr, SK::SyncMode},
+                                             {"date", nullptr, nullptr, SK::SyncDate},
+                                             {"alone", nullptr, nullptr, SK::SyncAdd},
+                                             {"asking", nullptr, nullptr, SK::SyncAdd},
+                                             {"infolong", nullptr, nullptr, SK::SyncNow},
+                                             {"playerslong", nullptr, nullptr, SK::SyncPlayers},
+                                             {"matchlong", "match this player", nullptr, SK::SyncMode}};
+        std::string how = f.size() > 2 ? f[2] : "two";
+        auto w = std::find_if(std::begin(words), std::end(words), [&how](const SyncWord& x) { return how == x.word; });
+        broken = broken || w == std::end(words);
+        SyncView sv = shot_sync(how == "info"                                                         ? "clash"
+                                : how == "unread"                                                     ? "broken"
+                                : how == "alone"                                                      ? "none"
+                                : how == "asking"                                                     ? "near"
+                                : how == "infolong" || how == "playerslong" || how == "matchlong" ? "three"
+                                                                                                      : how);
+        if (how == "asking")
+            sv.pair.out = true;
+        app.set_sync(&shot_sync_send);
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
+        acts.push_back({500, [&app, sv](int t) { app.set_sync_view(sv, t); }});
+        acts.push_back({600, [&app](int t) { app.sync_open_page(t); }});
+        int at = 2400;
+        if (how == "pair") {
+            acts.push_back({at, [&app, sv](int t) { app.set_sync_view(shot_sync_ask(sv), t); }});
+            at += 800;
+        }
+        if (!broken && w->row != SK::None) {
+            acts.push_back({at, [&app, k = w->row](int t) {
+                                app.sync_page().focus_on(k, t);
+                                app.event({Ev::KnobSelect, t}, t);
+                            }});
+            at += 800;
+            for (const char* verb : {w->pick, w->then})
+                if (verb) {
+                    acts.push_back({at, [pick_verb, verb](int t) { pick_verb(verb, t); }});
+                    at += 800;
+                }
+        }
+        end = at + num(1, 0);
     } else if (kind == "lastfm") {
         std::string how = f.size() > 2 ? f[2] : "pending";
         bool rows = how == "settings" || how == "users" || how == "phone" || how == "held" || how == "paused" ||
@@ -20154,7 +20334,8 @@ std::string fonts_dir();
                             },
                             "wi-fi switch");
                 }
-                if (name == "setwifi" || name == "setweb" || name == "setpair" || name == "setsignin") {
+                if (name == "setwifi" || name == "setweb" || name == "setsync" || name == "setsyncb" || name == "setpair" ||
+                    name == "setsignin") {
                     app.set_wifi(&shot_wifi_send);
                     app.set_web(&shot_web_send);
                     acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -20215,6 +20396,46 @@ std::string fonts_dir();
                     acts.push_back({end + 19400, [&app, pm](int t) { app.set_web_model(pm, t); }});
                     ask_tap(end + 21400, kNo);
                     ask_tap(end + 24600, kNo);
+                }
+                if (name == "setsyncb") {
+                    SyncView sv = shot_sync("three"), far = shot_sync("card");
+                    app.set_sync(&shot_sync_send);
+                    acts.push_back({500, [&app, sv](int t) { app.set_sync_view(sv, t); }});
+                    set_tap(end + 2000, SK::DeviceSync, true);
+                    set_tap(end + 3400, SK::DeviceSync, false);
+                    set_tap(end + 4800, SK::SyncNow, false);
+                    set_tap(end + 7600, SK::SyncAdd, false);
+                    acts.push_back({end + 9600, [&app, far](int t) { app.set_sync_view(far, t); }});
+                    set_tap(end + 10400, SK::SyncCard, false);
+                    set_tap(end + 13000, SK::SyncMode, false);
+                    pick_tap(end + 14200, "match this player");
+                    ask_tap(end + 15600, kNo);
+                }
+                if (name == "setsync") {
+                    SyncView sv = shot_sync("removals"), out = sv, off;
+                    out.own.outs.push_back({"kind:songs", 0});
+                    off = out;
+                    off.own.removes = false;
+                    app.set_sync(&shot_sync_send);
+                    auto view_at = [&app, &acts](int at, const SyncView& v) {
+                        acts.push_back({at, [&app, v](int t) { app.set_sync_view(v, t); }});
+                    };
+                    view_at(500, sv);
+                    set_tap(end + 2000, SK::DeviceSync, true);
+                    set_tap(end + 3400, SK::DeviceSync, false);
+                    set_tap(end + 4800, SK::SyncPlayers, false);
+                    pick_tap(end + 6200, "Kitchen R1");
+                    set_tap(end + 10400, SK::SyncMode, false);
+                    set_tap(end + 13200, SK::SyncWhat, false);
+                    pick_tap(end + 14600, "songs");
+                    view_at(end + 14750, out);
+                    set_tap(end + 17600, SK::SyncRemoves, false);
+                    view_at(end + 17750, off);
+                    view_at(end + 19000, shot_sync_ask(off));
+                    ask_tap(end + 21000, kNo);
+                    view_at(end + 21200, off);
+                    set_tap(end + 22400, SK::SyncLeave, false);
+                    ask_tap(end + 23800, kNo);
                 }
                 if (name == "setpair") {
                     Prefs pr = shot_prefs.get();
@@ -21375,7 +21596,7 @@ std::string fonts_dir();
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
+                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, asksync, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -21391,7 +21612,8 @@ std::string fonts_dir();
     }
     static const char* const asks[] = {"askusb", "askusbplay", "askusbvol", "asknotice", "askplayer", "askupdate",
                                        "askgoback", "askbuiltin", "askimport", "askpin", "askpinshow", "askpair",
-                                       "askweb", "askapp", "askapperror", "askkeys", "askvol", "asklock", "asklockpin",
+                                       "askweb", "asksync", "askapp", "askapperror", "askkeys", "askvol", "asklock",
+                                       "asklockpin",
                                        "askdiscard", "asklockclock", "asklockvol", "askhold", "askstorage", "askclose",
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
                                        "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
@@ -21649,6 +21871,16 @@ std::string fonts_dir();
                                 app.web_back();
                             }});
             acts.push_back({at + 400, [&app, pm](int t) { app.set_web_model(pm, t); }});
+            at += 400;
+            pick = kNo;
+        } else if (ask == "asksync") {
+            SyncView sv = shot_sync("near");
+            app.set_sync(&shot_sync_send);
+            acts.push_back({at, [&app, sv](int t) {
+                                app.set_sync_view(sv, t);
+                                app.sync_open_page(t);
+                            }});
+            acts.push_back({at + 400, [&app, sv](int t) { app.set_sync_view(shot_sync_ask(sv), t); }});
             at += 400;
             pick = kNo;
         } else if (ask == "askapp") {
@@ -24421,6 +24653,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
 #if FD_NET
+    std::atomic<uint32_t> sync_songs{0};
+    SyncDoor sync_door;
+    if (net && kSyncUi && (kSyncShown || FD_DEV_FLAG(dev_dir, "sync")))
+        app.set_sync(&sync_door);
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
@@ -24819,6 +25055,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sys->logs_stop();
         if (batrec)
             batrec->mark("off", battery_sample());
+#if FD_NET
+        if (sync_door.engine)
+            sync_door.engine->stop();
+#endif
         persist.stop();
         ident.log().hold(true);
         rd.pause_at(SdStep::Poweroff);
@@ -25853,6 +26093,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (web && fd == web->ctl_fd()) {
                 web->ctl_read(nms);
 #endif
+#if FD_NET
+            } else if (sync_door.engine && fd == sync_door.fd) {
+                sync_door.drain();
+#endif
             } else if (sleep_run && fd == sleep_run->event_fd()) {
 #ifdef FD_SCREEN_OFF_IDLE
             } else if (low && fd == low->event_fd()) {
@@ -26279,6 +26523,43 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     web_mark_said = true;
                     fprintf(stderr, "funeos: %s not %s\n", f.c_str(), web_mark ? "removed" : "written");
                 }
+            }
+        }
+#endif
+#if FD_NET
+        SyncServe sync_want = app.sync_want();
+        sync_door.failed = sync_door.failed && sync_want.open;
+        if (sync_want.open && !sync_door.engine && !sync_door.failed) {
+            SyncEngineOptions so;
+            so.dir = dirs.data + "/sync";
+            so.ident = &ident;
+            so.log = &ident.log();
+            so.songs = [&sync_songs] { return sync_songs.load(); };
+            SyncView failed;
+            if (sync_door.start(std::move(so), failed.net)) {
+                watch(sync_door.fd);
+            } else {
+                failed.ready = true;
+                app.set_sync_view(std::move(failed), nms);
+            }
+        }
+        if (sync_door.engine) {
+            std::shared_ptr<const Snapshot> snap = app.link_library();
+            sync_songs = snap ? snap->tracks() : 0;
+            if (sync_want.open != sync_door.sent.open)
+                net->hold(kNetHoldSync, sync_want.open);
+            sync_want.board = board::kName;
+            sync_want.unit = ident.unit();
+            sync_door.serve(sync_want);
+            sync_door.wait(library.scanning()         ? "scanning"
+                           : app.tags_on()            ? "editing tags"
+                           : sys && sys->formatting() ? "formatting card"
+                                                      : "");
+            SyncView v;
+            if (sync_door.take(v)) {
+                if (v.scans != std::exchange(sync_door.scans, v.scans))
+                    library.rescan(false, true);
+                app.set_sync_view(std::move(v), nms);
             }
         }
 #endif
@@ -27166,6 +27447,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_WEB
     if (web)
         web->shutdown(now_ns() / 1000000);
+#endif
+#if FD_NET
+    if (sync_door.engine)
+        sync_door.engine->stop();
 #endif
     companion.bye(installing ? proto::val::BYE_REASON::install : proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {

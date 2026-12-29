@@ -1243,6 +1243,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"low battery", "*", nullptr},
     {"no vendor partition", "*", nullptr},
     {"vendor does not mount", "*", nullptr},
+    {"clock not set", "set from internet time", "Clock set from internet time"},
     {"clock not set", "*", nullptr},
     {"phone busy", "*", nullptr},
     {"phone app not connected", "*", nullptr},
@@ -24552,7 +24553,7 @@ bool App::apply_clock(int64_t now)
         bool ok = true, refused = false;
         if (held && (date || (!q && s != t))) {
             refused = true;
-            toast_.show(now, "clock not set", "");
+            toast_.show(now, "clock not set", "set from internet time");
         } else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS)) {
             refused = true;
             toast_.show(now, "clock not set",

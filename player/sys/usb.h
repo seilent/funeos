@@ -71,6 +71,10 @@ public:
     {
         if (enable_failed_ && online_ == 0 && v == 1)
             tries_ = 0;
+        if (!board::kGadgetLinkBound && v >= 0 && v != online_) {
+            tries_ = 0;
+            mtp_blocked_ = false;
+        }
         online_ = v;
     }
     bool at_rest(int online) const;
@@ -173,6 +177,8 @@ private:
     bool kick_now() const;
     int put_ids(const std::vector<std::pair<const char*, const char*>>& ids);
     int unbind_first(bool& up);
+    int link_set(UsbMode to, bool kick, int e);
+    void bind_old(UsbMode was, const char* fn, const std::string& udc);
     int cut(UsbMode to, bool up);
     int own_bind(const std::string& udc, bool kick, const char*& by);
     int logged(UsbMode to, int e, int b, const char* by);

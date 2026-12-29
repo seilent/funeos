@@ -32,6 +32,7 @@ constexpr TextStyle kSmall{Weight::StyleRegular, 26};
 constexpr TextStyle kWord{Weight::StyleSemiBold, px_of(tok::rail_artTitle)};
 constexpr int kHeldBase = 74, kHeldGap = 16;
 constexpr double kDim = 0.4;
+constexpr const char* kLooks = "Looking for lyrics";
 constexpr LrcRoleKind kRoles[] = {LrcRoleKind::Translit, LrcRoleKind::Translation, LrcRoleKind::Background};
 
 double eased(Curve c, double t, int ms)
@@ -560,7 +561,7 @@ void Style::lyric_look(int64_t now)
     t.look = true;
     t.lines.resize(1);
     LyrLine& l = t.lines[0];
-    for (GlyphRun& g : wrap_runs(fonts_, kLine, "Looking for lyrics", Dir::Auto, (kX1 - kX0) * 64, 1)) {
+    for (GlyphRun& g : wrap_runs(fonts_, kLine, kLooks, Dir::Auto, (kX1 - kX0) * 64, 1)) {
         LyrRow r;
         r.w = (std::max(g.width64, g.ink_right64) + 63) / 64;
         r.x = kX0;
@@ -1185,6 +1186,7 @@ void Style::lyric_press(int64_t now)
 void Style::lyric_open(int64_t now)
 {
     lyr_look_ = lyr_ask_ = -1;
+    lyr_sure_ = false;
     if (!lyf_.can)
         return;
     if (!lyric_have()) {
@@ -1193,7 +1195,9 @@ void Style::lyric_open(int64_t now)
             return;
         }
         lyr_look_ = lyf_.looks ? now : -1;
-        notice(lyf_.looks ? "Looking for lyrics" : "No lyrics", now);
+        lyr_find_ = !lyf_.looks && lyf_.finds;
+        if (!lyr_find_)
+            notice(lyf_.looks ? kLooks : "No lyrics", now);
         return;
     }
     if (!lyr_.on)
@@ -1202,6 +1206,7 @@ void Style::lyric_open(int64_t now)
         lyr_ask_ = now;
         return;
     }
+    notice_out(kLooks, now);
     push_move(Screen::Lyrics, kNone, now, np_art(), false);
     move_.cell = kCellNp;
     lyr_.pressed = false;
@@ -1211,13 +1216,13 @@ void Style::lyric_open(int64_t now)
 void Style::lyric_wait(int64_t now)
 {
     bool np = np_side(sides_[front_]) && stack_.back().screen == Screen::Np && drawn_;
-    if (!np || !lyf_.can)
+    if ((!np && !busy() && !viewing()) || !lyf_.can)
         lyr_ask_ = lyr_look_ = -1;
     if (viewing() && lyr_look_ >= 0 && now - lyr_look_ > kLookMs)
         lyr_look_ = -1;
     if (Screen top = stack_.back().screen; top != Screen::Np && top != Screen::Lyrics && !busy())
         lyr_wish_ = kNone;
-    if (!np || !lyf_.can || busy() || (lyr_ask_ < 0 && lyr_look_ < 0 && lyr_wish_ == kNone))
+    if (!np || !lyf_.can || busy() || viewing() || (lyr_ask_ < 0 && lyr_look_ < 0 && lyr_wish_ == kNone))
         return;
     if (lyr_ask_ >= 0) {
         if (lyf_.read || now - lyr_ask_ > kMoveWaitMs) {
@@ -1232,8 +1237,10 @@ void Style::lyric_wait(int64_t now)
         lyr_wish_ = lyf_.text->track;
     if (lyric_have() && calm && (wish || lyr_look_ >= 0)) {
         lyric_open(now);
-    } else if (lyr_look_ >= 0 && (now - lyr_look_ > kLookMs || (lyf_.read && !lyf_.looks && !lyric_have()))) {
+    } else if (bool none = lyf_.read && !lyf_.looks && !lyr_sure_ && !lyric_have();
+               lyr_look_ >= 0 && (none || now - lyr_look_ > kLookMs)) {
         lyr_look_ = -1;
+        lyr_sure_ = false;
         notice("No lyrics", now);
     }
 }

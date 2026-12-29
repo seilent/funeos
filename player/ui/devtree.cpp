@@ -1054,6 +1054,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
     case K::ImageNotice:
         return "dialog.imagenotice";
 #endif
+    case K::LyricsNone:
+        return "dialog.lyricsnone";
     case K::LineOut:
         return "dialog.lineout";
     case K::ClearHistory:

@@ -15492,6 +15492,10 @@ void App::dialog_act(const std::string& item, int64_t now)
         }
         return;
     }
+    if (dialog_ == DialogKind::LyricsNone) {
+        find_due_ = find_can();
+        return;
+    }
     if (dialog_ == DialogKind::ClearQueue) {
         if (item == kYes && link_songs_off())
             toast_.show(now, kCardUnavailable, "");
@@ -27354,6 +27358,7 @@ void App::style_feed(int64_t now)
         lf.playing = cur.playing;
         lf.holds = lf.read && marks_ && lyrics_id();
         lf.offset = lyrics_.offset_ms;
+        lf.finds = find_can();
         if (style_offset_held() && (!lf.holds || lyrics_id() != lyr_field_.id() ||
                                     style_.page() != style::Screen::Lyrics))
             style_offset_end(now);
@@ -29328,7 +29333,7 @@ bool App::style_kind(Over k) const
         return sheet_.value || sheet_.row || sheet_.firmware || sheet_.playlists || sheet_.backups || sheet_.format ||
                sheet_.svc || sheet_.scrob || sheet_.wifi || sheet_.web || reboot_sheet_ || sheet_.band ||
                sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more || sheet_.tags ||
-               sheet_.sync != SyncSheet::None || sheet_.facts;
+               sheet_.sync != SyncSheet::None || sheet_.find || sheet_.facts;
     } else {
         return false;
     }
@@ -29475,6 +29480,8 @@ void App::style_value_live(int64_t now)
 void App::style_value_step(int64_t now)
 {
     if constexpr (board::kStyleUi) {
+        if (style_.take_find() && over_ == Over::None && !kbd_.active() && !storage_ && find_can())
+            open_dialog(DialogKind::LyricsNone, "no lyrics", {"find lyrics"}, 0, now);
         style_more_step(now);
         if (settings_.editing() && settings_.edit_key() == SettingsPage::Key::Balance && over_ == Over::None &&
             !kbd_.active() && !style_bar_page()) {
@@ -30213,7 +30220,7 @@ void App::style_view_feed()
                                       row_items_[i].key == K::NothingText || row_items_[i].key == K::NothingSubtext ||
                                       (row_items_[i].key == K::NothingPicture && !prefs().nothing_picture.empty()) ||
                                       (row_items_[i].key == K::Zone && place_ >= 0) ||
-                                      (sheet_.tags && !row_items_[i].word));
+                                      (sheet_.tags && !row_items_[i].word) || (sheet_.find && !sheet_.results));
                 lines.push_back(row_items_[i].line);
                 if (row_items_[i].clock >= 0)
                     fields++;
@@ -30242,6 +30249,8 @@ void App::style_view_feed()
                 words[i] = style_more_word(words[i]);
                 v.given[i] = sheet_.pick && i > 0 && !(favs_ && pick_sources_[i] == favs_->list().source);
             }
+            for (size_t i = 0; sheet_.results && i < words.size() && i < row_items_.size(); i++)
+                words[i] = find_word(row_items_[i]);
             if (v.words != words)
                 v.words = std::move(words);
             std::string title = sheet_.band && !sheet_.type ? "band " + sheet_.title : sheet_.title;
@@ -30259,7 +30268,8 @@ void App::style_view_feed()
             for (size_t i = 0; i < sets.size(); i++) {
                 const RowItem& it = row_items_[i];
                 style::SetRow& r = sets[i];
-                r.title = it.title;
+                r.title = sheet_.results ? find_word(it) : it.title;
+                r.title_given = sheet_.results && it.mixed;
                 r.value = it.value;
                 r.value_given = i < v.value_given.size() && v.value_given[i];
                 r.key = it.head ? style::kRowHead : style::kViewKey + (int)i;
@@ -30456,6 +30466,8 @@ bool App::style_kb(KbTarget t)
     case KbTarget::TagText:
     case KbTarget::SyncAddress:
     case KbTarget::Search:
+    case KbTarget::FindTitle:
+    case KbTarget::FindArtist:
         return true;
     default:
         return false;
@@ -30640,7 +30652,10 @@ bool App::sheet_answer(uint32_t seq, int i, const std::string& text, int64_t now
         row = &row_items_[(size_t)i].title;
     else if (!rows && i >= 0 && i < (int)sheet_verbs_.size())
         row = &sheet_verbs_[(size_t)i];
-    if (!sheet_live(seq) || i < sheet_.lead || !row || (sheet_.more ? style_more_word(*row) : *row) != text) {
+    std::string word = !row ? std::string() : sheet_.more ? style_more_word(*row) : *row;
+    if (rows && row && sheet_.results)
+        word = find_word(row_items_[(size_t)i]);
+    if (!sheet_live(seq) || i < sheet_.lead || !row || word != text) {
         log_info("funeos: style answer refused sheet %u\n", (unsigned)seq);
         return false;
     }
@@ -30741,6 +30756,7 @@ bool App::style_ask(DialogKind k)
     case DialogKind::ClearFavs:
     case DialogKind::ClearQueue:
     case DialogKind::ClearHistory:
+    case DialogKind::LyricsNone:
     case DialogKind::Usb:
     case DialogKind::PairCode:
     case DialogKind::AutoNotice:
@@ -30850,7 +30866,7 @@ void App::style_ask_feed(style::View& v) const
 bool App::style_ask_key(const Event& e, int64_t now)
 {
     if (!style_draws() || over_locked() || over_ != Over::Dialog || e.src != Src::Board || ask_touch() ||
-        (int)dialog_items_.size() - ask_.lead != 1)
+        dialog_ == DialogKind::LyricsNone || (int)dialog_items_.size() - ask_.lead != 1)
         return false;
     if (ask_.shown < 0 || e.pressed() < ask_.shown + kSvcGuardMs) {
         log_info("funeos: style ask key early %u at %lld\n", (unsigned)ask_.gen, (long long)now);

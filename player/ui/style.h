@@ -618,7 +618,7 @@ struct LyrFeed {
     const Lyrics* text = nullptr;
     uint32_t rev = 0;
     Dir dir = Dir::Ltr;
-    bool can = false, read = false, hidden = false, looks = false, playing = false, holds = false;
+    bool can = false, read = false, hidden = false, looks = false, playing = false, holds = false, finds = false;
     int32_t offset = 0;
     int64_t sung = 0;
 };
@@ -1361,6 +1361,12 @@ public:
         }
     }
     bool take_sheet_due() { return std::exchange(sheet_late_, false); }
+    bool take_find() { return std::exchange(lyr_find_, false); }
+    void lyrics_come(int64_t now)
+    {
+        lyr_look_ = now;
+        lyr_sure_ = true;
+    }
     void set_view(const View& v);
     void set_bar(const Bar& b) { bar_ = b; }
     void set_found(std::shared_ptr<const Found> f)
@@ -4451,6 +4457,7 @@ private:
     LyrRun lyr_;
     int64_t lyr_ask_ = -1, lyr_look_ = -1;
     uint32_t lyr_wish_ = kNone;
+    bool lyr_find_ = false, lyr_sure_ = false;
     Side sides_[2];
     int front_ = 0;
     pos64 home_pos_ = -1;
@@ -4764,6 +4771,8 @@ struct NoStyle {
     void keep_press(bool on, int64_t now);
     void lift_press(int64_t now);
     bool take_sheet_due();
+    bool take_find();
+    void lyrics_come(int64_t now);
     void set_view(const View& v);
     void set_bar(const Bar& b);
     void set_found(std::shared_ptr<const Found> f);

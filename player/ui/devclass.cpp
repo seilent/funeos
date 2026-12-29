@@ -399,6 +399,8 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::Discard:
     case K::TagLeave:
         return yes_no(item, 0);
+    case K::LyricsNone:
+        return 0;
     case K::PairCode:
         return kClsBt | kClsAsk;
     case K::SvcKeys:

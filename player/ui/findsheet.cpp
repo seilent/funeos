@@ -27,9 +27,19 @@ std::string find_cut(std::string s)
 
 }
 
+bool App::np_front() const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return own_np();
+    return phase_ == Phase::Np;
+}
+
+std::string App::find_word(const RowItem& it) { return it.sub.empty() ? it.title : it.title + ", " + it.sub; }
+
 bool App::find_can() const
 {
-    if (!board::kHasWifi || !find_view_.can || phase_ != Phase::Np || np_.variant() || phone_.active || web_track() ||
+    if (!board::kHasWifi || !find_view_.can || !np_front() || np_.variant() || phone_.active || web_track() ||
         mini_ || storage_ || saver_behind() || !lyrics_read() || lyrics_.unread || lyrics_.timed ||
         !lyrics_.plain.empty() || player_->book())
         return false;
@@ -47,6 +57,9 @@ void App::set_find_view(const FindView& v, int64_t now)
     if (!sheet_.find || over_ != Over::Sheet || over_closing_)
         return;
     if (v.state == FindState::Saved || (v.state == FindState::Off && sheet_.results)) {
+        if constexpr (board::kStyleUi)
+            if (v.state == FindState::Saved && style_on())
+                style_.lyrics_come(now);
         close_row_sheet(false, now);
         return;
     }
@@ -62,9 +75,11 @@ void App::find_tick(int64_t now)
 {
     if (over_ == Over::Volume && vol_.set_find(find_can()))
         over_dirty_ = true;
+    if (over_ == Over::Dialog && dialog_ == DialogKind::LyricsNone && !over_closing_ && !find_can())
+        dialog_dismiss(now);
     if (!find_due_ || over_ == Over::Volume)
         return;
-    if (over_ == Over::None && !page_settled() && phase_ == Phase::Np)
+    if (over_ == Over::None && !page_settled() && np_front())
         return;
     find_due_ = false;
     if (over_ != Over::None || !find_can())
@@ -80,7 +95,7 @@ void App::find_tick(int64_t now)
 
 void App::open_find_sheet(int64_t now)
 {
-    if (phase_ != Phase::Np || over_ != Over::None || storage_ || off_)
+    if (!np_front() || over_ != Over::None || storage_ || off_)
         return;
     if (var_at_ >= 0)
         land_np_fade();
@@ -213,7 +228,7 @@ void App::find_accept(const RowItem& it, int64_t now)
 
 bool App::find_stays() const
 {
-    return phase_ == Phase::Np && !phone_.active && player_ && player_->track() != kNone &&
+    return np_front() && !phone_.active && player_ && player_->track() != kNone &&
            offset_id(player_->track()) == find_id_;
 }
 

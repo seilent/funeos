@@ -3039,7 +3039,7 @@ private:
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
+        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut, LyricsNone,
         ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk, DacLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
@@ -4865,6 +4865,8 @@ private:
     int32_t lyric_live(uint64_t id) const;
     uint64_t lyrics_id() const;
     void open_lyrics_sheet(int64_t now);
+    bool np_front() const;
+    static std::string find_word(const RowItem& it);
     bool find_can() const;
     bool find_stays() const;
     void find_tick(int64_t now);

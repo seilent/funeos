@@ -5940,6 +5940,7 @@ private:
     void menu_scratch();
     void album_ring_up(int64_t& budget);
 #else
+    void gpu_ahead_owe() {}
     void arrive_put_drop() { arrive_put_.clear(); }
     static constexpr void album_ring_up(int64_t&) {}
     static constexpr bool np_touch_due() { return false; }

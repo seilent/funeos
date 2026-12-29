@@ -42326,6 +42326,7 @@ void App::tick_at(int64_t now, bool frame_only)
             play_state_ = st;
             np_.invalidate("tick_at");
             album_.invalidate();
+            gpu_ahead_owe();
         }
         uint32_t speed = player_ && player_->book() ? player_->applied_speed() : 0;
         if (speed != np_speed_) {

@@ -1,0 +1,105 @@
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 15:49:14 +0900
+Subject: [PATCH] Bluetooth: L2CAP: Answer a connection request pending until
+ the encryption key size is read
+
+After the first Encryption Change of an ACL link the key size stays 0
+until the controller answers Read Encryption Key Size. l2cap_connect took
+that 0 for a key below the minimum and refused a connection request that
+arrived in between with a security block. Such a request now gets a
+pending response.
+
+l2cap_security_cfm accepts a waiting channel once the size is read, and
+refuses it when the size is below the minimum. On an encrypted link with
+no size yet, l2cap_connect and l2cap_conn_start accept no channel but
+SDP, and a confirm with status 0, as after an Authentication Complete,
+leaves the channel waiting. When no size comes, the channel is refused
+by its own timer, by default 40 s, or ends with the link. A controller
+that answers with an error status counts as a size of 16, as before.
+
+A request waits only when its channel needs BT_SECURITY_MEDIUM or less
+and the link has that level. Any other but SDP is refused before the
+size is read, as it was: the confirm accepts a waiting channel with no
+new authentication.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix; 0043 added the check that reads the unread size as
+ too short
+Needs: 0041 to 0044, 0077, 0078, 0082
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1393,6 +1393,28 @@ static bool l2cap_check_enc_key_size(str
+ 		hcon->enc_key_size >= min_key_size);
+ }
+ 
++static bool l2cap_key_size_unread(struct hci_conn *hcon)
++{
++	return test_bit(HCI_CONN_ENCRYPT, &hcon->flags) && !hcon->enc_key_size;
++}
++
++static bool l2cap_can_wait_key_size(struct hci_conn *hcon,
++				    struct l2cap_chan *pchan)
++{
++	return l2cap_key_size_unread(hcon) &&
++	       pchan->sec_level <= BT_SECURITY_MEDIUM &&
++	       hcon->sec_level >= pchan->sec_level;
++}
++
++static bool l2cap_accept_secure(struct hci_conn *hcon, struct l2cap_chan *chan)
++{
++	if (chan->psm != cpu_to_le16(L2CAP_PSM_SDP) &&
++	    !l2cap_check_enc_key_size(hcon, chan))
++		return false;
++
++	return l2cap_chan_check_security(chan, false);
++}
++
+ static void l2cap_do_start(struct l2cap_chan *chan)
+ {
+ 	struct l2cap_conn *conn = chan->conn;
+@@ -1507,7 +1529,7 @@ static void l2cap_conn_start(struct l2ca
+ 			rsp.scid = cpu_to_le16(chan->dcid);
+ 			rsp.dcid = cpu_to_le16(chan->scid);
+ 
+-			if (l2cap_chan_check_security(chan, false)) {
++			if (l2cap_accept_secure(conn->hcon, chan)) {
+ 				if (test_bit(FLAG_DEFER_SETUP, &chan->flags)) {
+ 					rsp.result = cpu_to_le16(L2CAP_CR_PEND);
+ 					rsp.status = cpu_to_le16(L2CAP_CS_AUTHOR_PEND);
+@@ -3899,7 +3921,8 @@ static struct l2cap_chan *l2cap_connect(
+ 	/* Check if the ACL is secure enough (if not SDP) */
+ 	if (psm != cpu_to_le16(L2CAP_PSM_SDP) &&
+ 	    (!hci_conn_check_link_mode(conn->hcon) ||
+-	    !l2cap_check_enc_key_size(conn->hcon, pchan))) {
++	     (!l2cap_check_enc_key_size(conn->hcon, pchan) &&
++	      !l2cap_can_wait_key_size(conn->hcon, pchan)))) {
+ 		conn->disc_reason = HCI_ERROR_AUTH_FAILURE;
+ 		result = L2CAP_CR_SEC_BLOCK;
+ 		goto response;
+@@ -3939,7 +3962,7 @@ static struct l2cap_chan *l2cap_connect(
+ 	chan->ident = cmd->ident;
+ 
+ 	if (conn->info_state & L2CAP_INFO_FEAT_MASK_REQ_DONE) {
+-		if (l2cap_chan_check_security(chan, false)) {
++		if (l2cap_accept_secure(conn->hcon, chan)) {
+ 			if (test_bit(FLAG_DEFER_SETUP, &chan->flags)) {
+ 				l2cap_state_change(chan, BT_CONNECT2);
+ 				result = L2CAP_CR_PEND;
+@@ -7625,6 +7648,12 @@ static void l2cap_security_cfm(struct hc
+ 		    (chan->state == BT_CONNECT || chan->state == BT_CONNECT2)) {
+ 			l2cap_chan_unlock(chan);
+ 			continue;
++		}
++
++		if (!status && encrypt && l2cap_key_size_unread(hcon) &&
++		    (chan->state == BT_CONNECT || chan->state == BT_CONNECT2)) {
++			l2cap_chan_unlock(chan);
++			continue;
+ 		}
+ 
+ 		if (chan->state == BT_CONNECT) {

@@ -4631,6 +4631,7 @@ void BtCore::switch_done(int64_t now)
 
 void BtCore::run_boot(int64_t now)
 {
+    Kind kind = std::exchange(rested_, false) ? Kind::Once : Kind::Boot;
     run_clear();
     if (m_.role != BtRole::Headphones || !m_.output_bt)
         return;
@@ -4660,9 +4661,9 @@ void BtCore::run_boot(int64_t now)
         (known_[0].way == BtWay::From || (known_[0].way == BtWay::None && known_[0].kind == BtWay::From)))
         return;
     if (searching())
-        resume_later(d->path, Kind::Boot);
+        resume_later(d->path, kind);
     else
-        run_start(Kind::Boot, d->path, now, now);
+        run_start(kind, d->path, now, now);
 }
 
 void BtCore::run_start(Kind k, const std::string& target, int64_t at, int64_t now)
@@ -7885,10 +7886,11 @@ bool BtCore::blocks_suspend() const
     return false;
 }
 
-bool BtCore::suspend(int64_t now)
+bool BtCore::suspend(int64_t now, bool rest)
 {
     if (m_.stopped || exiting_ || suspending())
         return true;
+    rested_ = rest;
     if (blocks_suspend() && m_.role != BtRole::Headphones)
         return false;
     if (blocks_suspend()) {

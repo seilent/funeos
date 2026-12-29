@@ -100,6 +100,14 @@ const char* key_sub(SettingsPage::Key k)
     case K::OffKeys: return "keys that work while the screen is off";
     case K::Hold: return "pick what to lock or turn on";
     case K::UsbMode: return "what to do when you plug in USB";
+    case K::BtAudio: {
+        if (board::kRadioRestMs < 0)
+            return nullptr;
+        static const std::string note =
+            (board::kRadioRestMs ? "off after " + std::to_string(board::kRadioRestMs / 60000) + " min " : "off ") +
+            std::string("with the screen off and music on the jack");
+        return note.c_str();
+    }
     case K::BtHybrid: return board::kLpaLong ? "shorter battery life with a phone connected" : nullptr;
     case K::UsbDebug:
         return board::kAdbAtStart ? "adb shell over USB, from the next start" : "adb shell over the USB cable";

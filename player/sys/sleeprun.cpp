@@ -66,14 +66,14 @@ void SleepRun::stop()
         p_.woke();
         finish();
     }
-    bt_release();
+    bt_held_ = rest_ = rest_out_ = false;
     wifi_release();
 }
 
 void SleepRun::bt_release()
 {
     if (bt_held_)
-        p_.bt_post(false);
+        p_.bt_post(false, false);
     bt_held_ = rest_ = rest_out_ = false;
 }
 
@@ -112,7 +112,7 @@ void SleepRun::rest(bool down, bool keep)
     rest_ = down ? bt_held_ : rest_ && keep;
     if (!down || bt_held_ || rest_no_ || !p_.bt())
         return;
-    p_.bt_post(true);
+    p_.bt_post(true, true);
     bt_held_ = rest_ = rest_out_ = true;
     log_event("funeos: bluetooth rests, music plays from the jack\n");
 }
@@ -166,7 +166,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
         play_primed_ = true;
     posted_ = !ride && !bt_held_ && p_.bt();
     if (posted_)
-        p_.bt_post(true);
+        p_.bt_post(true, false);
     if (board::kSleepParksWifi && mode_ == SleepMode::Idle && !wifi_held_) {
         wifi_held_ = true;
         p_.wifi_park(true);
@@ -193,7 +193,7 @@ void SleepRun::finish()
     if (posted_ && (mode_ == SleepMode::Play || again_) && reply_ == 1)
         bt_held_ = true;
     else if (posted_)
-        p_.bt_post(false);
+        p_.bt_post(false, false);
     if (mode_ == SleepMode::Idle && !again_) {
         bt_release();
         wifi_release();

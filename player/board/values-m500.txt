@@ -176,6 +176,7 @@ trait kWebPeers 4
 trait kSleep 1
 trait kIdleSleep 1
 trait kScreenOffIdle 0
+trait kRadioRestMs -1
 trait kIdleNodes {dpidle="",cpulimit=""}
 trait kLateStage 0
 trait kLdacSink 0

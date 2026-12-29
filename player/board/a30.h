@@ -194,6 +194,7 @@ constexpr const char* kUsbRoleRead = "/sys/class/switch/otg_state/state";
 constexpr const char* kUsbRoleSet = "/sys/devices/platform/mt_usb/mode";
 #define FD_SCREEN_OFF_IDLE 1
 constexpr bool kScreenOffIdle = true;
+constexpr int64_t kRadioRestMs = 0;
 constexpr IdleNodes kIdleNodes{"/sys/power/dpidle_state", "/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"};
 constexpr bool kLateStage = false;
 constexpr bool kLdacSink = true;

@@ -1289,9 +1289,13 @@ int BtPage::settings_hit(fx x, fx y) const
     return -1;
 }
 
+static_assert(board::kRadioRestMs < 0 || !board::kStyleUi, "the rail page does not say that bluetooth rests");
+
 const char* BtPage::row_sub(int i) const
 {
-    return hybrid_row() && i == 0 ? SettingsPage::sub_of(SettingsPage::Key::BtHybrid) : nullptr;
+    if (i || settings_rows() < 2)
+        return nullptr;
+    return SettingsPage::sub_of(hybrid_row() ? SettingsPage::Key::BtHybrid : SettingsPage::Key::BtAudio);
 }
 
 void BtPage::lay() const

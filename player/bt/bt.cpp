@@ -429,7 +429,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.pair_pin((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.pin, now);
         break;
     case BtCommand::Suspend: {
-        bool ok = core_.suspend(now);
+        bool ok = core_.suspend(now, c.n != 0);
         if (core_.suspending())
             break;
         BtEvent e;

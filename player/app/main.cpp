@@ -22548,10 +22548,11 @@ struct RunPorts : SleepPorts {
         return r == fa::OutRest::Up || r == fa::OutRest::Going;
     }
     bool bt() override { return bt_ && bt_->up(); }
-    void bt_post(bool suspend) override
+    void bt_post(bool suspend, bool rest) override
     {
         BtCommand c;
         c.type = suspend ? BtCommand::Suspend : BtCommand::Resume;
+        c.n = rest;
         bt_->post(c);
     }
     void heartbeat() override { mk->heartbeat(); }
@@ -24979,7 +24980,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     [[maybe_unused]] bool rest_asked = false, rest_still = false;
     int64_t bt_works_at = -1;
     bool start_said = false;
-    if (board::kSleep && sys) {
+    if ((board::kSleep || board::kRadioRestMs >= 0) && sys) {
         ports.player = &player;
         ports.prefs = &prefs;
         ports.eq = &app.eq_store();
@@ -27161,7 +27162,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 sf.started = mk.scan_over() || ((library.booted() || (!*board::kUserArea && !library.card_gen())) &&
                                                 sys->sd_state() != SdState::Mounted && !sys->card_changing() &&
                                                 !sys->card_run());
-            if (!sf.started && !start_said && nms - start_ms >= kStartSaidMs) {
+            if (board::kSleep && !sf.started && !start_said && nms - start_ms >= kStartSaidMs) {
                 start_said = true;
                 log_event("funeos: no sleep yet, the start is not over: home %d, late %d, scan %d, library %d, card %d\n",
                           home_done, late.over(), mk.scan_over(), library.booted(), (int)sys->sd_state());

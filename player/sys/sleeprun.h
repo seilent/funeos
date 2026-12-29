@@ -19,7 +19,7 @@ public:
     virtual bool sink_open() = 0;
     virtual bool rest_going() { return false; }
     virtual bool bt() = 0;
-    virtual void bt_post(bool suspend) = 0;
+    virtual void bt_post(bool suspend, bool rest) = 0;
     virtual void heartbeat() = 0;
     virtual void rest() {}
     virtual void resumed() {}

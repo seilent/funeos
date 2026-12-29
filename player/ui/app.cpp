@@ -37655,8 +37655,8 @@ bool App::jack_plays_dark() const { return off_ && sleep_facts_.jack_in && playe
 bool App::radio_rests(int64_t now) const
 {
     const SleepFacts& f = sleep_facts_;
-    if (!bt_.up || !jack_plays_dark() || black_owed() || black_held_ || !f.lpa_on || f.cable || f.link_hold ||
-        con_active_ || phone_.active)
+    if (!bt_.up || !jack_plays_dark() || now - off_at_ < board::kRadioRestMs || black_owed() || black_held_ ||
+        (board::kScreenOffIdle && !f.lpa_on) || f.cable || f.link_hold || con_active_ || phone_.active)
         return false;
     if (link_ && (link_->connected() || link_->phone_lately(now) || link_->latched()))
         return false;

@@ -304,7 +304,7 @@ public:
     void client_delay(const std::string& path, uint32_t tenth_ms);
     void track(const BtTrack& t);
     void on_remote(const std::string& method);
-    bool suspend(int64_t now);
+    bool suspend(int64_t now, bool rest);
     void resume(int64_t now);
     void scope(int n);
     void want(int64_t now);
@@ -788,7 +788,7 @@ private:
     std::deque<int64_t> restarts_;
     BtRow row_ = BtRow::Init;
     int fails_ = 0, daemon_pct_ = -1;
-    bool suspended_ = false, ldac_sink_ = false, report_ready_ = false;
+    bool suspended_ = false, rested_ = false, ldac_sink_ = false, report_ready_ = false;
     int64_t redo_at_ = -1, adapter_deadline_ = -1, poll_at_ = -1, companion_gone_at_ = -1;
     Run run_;
     Again again_;

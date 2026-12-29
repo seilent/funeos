@@ -175,6 +175,7 @@ trait kWebPeers 2
 trait kSleep 1
 trait kIdleSleep 1
 trait kScreenOffIdle 1
+trait kRadioRestMs 0
 trait kIdleNodes {dpidle="/sys/power/dpidle_state",cpulimit="/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"}
 trait kLateStage 0
 trait kLdacSink 1

@@ -156,7 +156,7 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
     } else if (pending_ && !menu_wait_ && !run_.active() && !app_.screen_on() && !keyed) {
         menu_entry(now, playing);
     } else if (!run_.active() && !app_.screen_on()) {
-        if constexpr (board::kScreenOffIdle)
+        if constexpr (board::kRadioRestMs >= 0)
             run_.rest(app_.radio_rests(now), app_.jack_plays_dark());
         SleepBlock b = app_.sleep_ready(now, false);
         if (b == SleepBlock::None)

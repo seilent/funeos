@@ -150,6 +150,7 @@ constexpr int kWebPeers = 2;
 constexpr bool kSleep = true;
 constexpr bool kIdleSleep = false;
 constexpr bool kScreenOffIdle = false;
+constexpr int64_t kRadioRestMs = 900000;
 constexpr IdleNodes kIdleNodes{"", ""};
 constexpr bool kLateStage = true;
 constexpr bool kLdacSink = true;

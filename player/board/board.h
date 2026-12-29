@@ -271,6 +271,9 @@ static_assert(fd::board::kLpaStartBytes <= fd::board::kLpaShallowBytes, "the lea
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
 static_assert(!fd::board::kScreenOffIdle || (fd::board::kLpaLong && fd::board::kLpaIdleWake),
               "the screen off idle plays the long buffer with its idle wake");
+static_assert(fd::board::kRadioRestMs < 0 || fd::board::kBtCleared, "a radio that rests in the dark is bluetooth");
+static_assert(!fd::board::kScreenOffIdle || fd::board::kRadioRestMs == 0,
+              "the screen off idle rests bluetooth at once");
 static_assert(!fd::board::kScreenOffIdle || fd::board::kLpaRingBytes > 0,
               "the screen off idle bounds a ring its byte cap sizes");
 static_assert(!fd::board::kScreenOffIdle || (*fd::board::kIdleNodes.dpidle && *fd::board::kIdleNodes.cpulimit),

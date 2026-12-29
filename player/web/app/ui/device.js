@@ -249,7 +249,7 @@ export class Device {
       return internal(args.dir);
     if (args.internal !== undefined)
       return args.internal;
-    return this.pick === undefined ? (this.app.state || {}).card === 'out' : this.pick;
+    return this.pick === undefined ? ['out', 'error', 'unfinished'].includes((this.app.state || {}).card) : this.pick;
   }
 
   dir(args) {

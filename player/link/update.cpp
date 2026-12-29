@@ -734,7 +734,7 @@ void LinkServer::book_cmd(Peer& p, LinkCommand& c, int64_t now)
     uint64_t size = c.body.u("size");
     uint8_t code = 0;
     std::string why;
-    j.area = begin ? book_area_ && app_.link_card_none() : p.book_area;
+    j.area = begin ? book_area_ && app_.link_card_away() : p.book_area;
     if (p.refused) {
         code = proto::err::refused;
     } else if (!art_) {

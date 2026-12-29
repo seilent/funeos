@@ -22196,11 +22196,9 @@ bool App::web_card() const { return web_m_.trash.area || (!link_card_none() && !
 std::string App::web_trash_value() const
 {
     const WebTrash& t = web_m_.trash;
-    if (!t.area || (!link_card_none() && !t.entries && !t.gone)) {
-        if (link_card_none())
-            return "no card";
-        if (sys_ && sys_->card_unfinished())
-            return "format not finished";
+    if (!t.area || (!link_card_away() && !t.entries && !t.gone)) {
+        if (link_card_away())
+            return card_status();
         if (sys_ && sys_->formatting())
             return "formatting";
         if (link_card_busy())

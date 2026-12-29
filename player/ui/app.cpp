@@ -26122,7 +26122,7 @@ void App::style_feed(int64_t now)
             style_seek_key_ = -1;
         cur.valid = s.track != kNone;
         cur.due = !cur.valid && !web && !phone && player_ &&
-                  ((player_->restore_open() && !(sys_ && sys_->card_out())) || (!snap && !player_->queue().empty()));
+                  ((player_->restore_open() && !link_card_away()) || (!snap && !player_->queue().empty()));
         put(cur.title, s.title);
         put(cur.artist, s.artist);
         put(cur.album_title, s.album_title);

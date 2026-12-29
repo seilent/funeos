@@ -19,6 +19,7 @@ constexpr bool kHasFullScale = false;
 constexpr uint32_t kHistFrames = 32768;
 constexpr bool kHosted = true;
 constexpr bool kHybrid = true;
+constexpr uint32_t kReceiverPeriod = 0, kReceiverPeriods = 0, kReceiverStart = 0;
 constexpr bool kCpuBoost = false, kBoostMotionOnly = false;
 constexpr int kJackDetectMs = 0;
 constexpr JackKind kJackKind = JackKind::None;

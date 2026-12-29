@@ -41,6 +41,10 @@ static_assert(!fd::board::kLpaLong || fd::board::kPcmRateMax < 352800,
 constexpr uint32_t kLevelDues = 8;
 static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp || fd::board::kVolumeWalk,
               "two levels move N at once: a board that mixes needs a codec that ramps its volume writes, or the walk");
+constexpr bool kMixOwnRing = fd::board::kHybrid && fd::board::kReceiverStart > 0;
+constexpr SinkRequest kMixRing{fd::board::kReceiverPeriod, fd::board::kReceiverPeriods,
+                               std::max(fd::board::kReceiverStart, fd::board::kLpaStartBytes / kLpaFrameBytes)};
+static_assert(!kMixOwnRing || kMixRing.start < kMixRing.period * kMixRing.count);
 constexpr std::array<int32_t, kMaxVolume + 1> kUsbGain = [] {
     std::array<int32_t, kMaxVolume + 1> t{};
     double g = double(kUnityGain);
@@ -649,8 +653,12 @@ void Engine::output_loop()
         dl_drop0 = sink_->dropped();
         first_based = false;
     };
+    bool mix_ring = false, mr_new = true;
+    uint64_t mr_hw = 0, mr_top = 0;
+    int64_t mr_ns = 0;
     auto unheard = [&]() { return uint64_t(dl_skip) + uint32_t(sink_->dropped() - dl_drop0); };
     auto flush_sink = [&]() {
+        mr_new = true;
         arm_cost();
         prep_flush++;
         stage_rs_.reset();
@@ -669,6 +677,7 @@ void Engine::output_loop()
         return ok || !sink_->own_dac();
     };
     auto stop_sink = [&]() {
+        mr_new = true;
         arm_cost();
         stage_rs_.reset();
         sink_->stop();
@@ -833,7 +842,7 @@ void Engine::output_loop()
 
     bool lng = false, rb_hold = false, lp_woke = false, lp_end = false, dsp_moved = false, lp_started = false;
     bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false,
-         lp_first = false, lp_xf = false;
+         lp_first = false, lp_xf = false, mix_short = false;
     int64_t vol_t = 0, lp_slept = 0, lp_start_boot = 0;
     uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, lp_shallow = 0;
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
@@ -911,6 +920,7 @@ void Engine::output_loop()
             settle_watch_.store(false, std::memory_order_relaxed);
     };
     auto rs_recover = [&](uint32_t lost) {
+        mr_new = true;
         rs_xr = sink_->xruns();
         rs_begin(false);
         rs_mark();
@@ -1266,13 +1276,30 @@ void Engine::output_loop()
         return vol_cur != vol_target;
     };
 
+    auto mix_at = [&](uint64_t hw) -> uint64_t {
+        if (!kMixOwnRing || !mix_ring || stuck)
+            return hw;
+        if (mr_new || hw + block < mr_hw) {
+            mr_new = false;
+            mr_hw = hw;
+            mr_top = 0;
+            mr_ns = 0;
+        } else if (hw > mr_hw) {
+            mr_hw = hw;
+            mr_ns = mono_ns();
+        }
+        uint64_t run = mr_ns ? uint64_t(mono_ns() - mr_ns) * orate / 1000000000 : 0;
+        mr_top = std::max(mr_top, std::min(hw + run, std::max(hw, written)));
+        return mr_top;
+    };
+
     auto hw_frames = [&]() -> uint64_t {
         uint32_t delay = 0;
         timespec ts{};
         if (!open || !sink_->position(delay, ts))
             return written;
         uint64_t q = uint64_t(delay) + owed;
-        return written > q ? written - q : 0;
+        return mix_at(written > q ? written - q : 0);
     };
 
     auto lv_played = [&](uint64_t& hw) {
@@ -1605,7 +1632,9 @@ void Engine::output_loop()
         if (started)
             if (void (*fn)() = bound_fn_.load(std::memory_order_relaxed))
                 fn();
-        if (have_playing && hw >= playing.pos && lng && open && lp_steps) {
+        bool runs = lng ? lp_steps > 0
+                        : kMixOwnRing && mix_ring && mr_ns && !mx_.l_paused && !mx_.l_silent && !mx_.nspan;
+        if (have_playing && hw >= playing.pos && open && runs) {
             uint64_t lim = std::min(written, nb ? bounds[0].pos : written);
             uint64_t cap = (lim > hw ? lim - hw : 0) * playing.speed / kStretchUnity;
             publish_pos(source_at(playing, hw), Engine::clock_ns(CLOCK_BOOTTIME),
@@ -1916,10 +1945,10 @@ void Engine::output_loop()
         uint64_t hw = written > q ? written - q : 0;
         if (lng)
             lp_track(hw);
-        uint64_t at = lng ? lp_est() : hw;
+        uint64_t at = lng ? lp_est() : mix_at(hw);
         advance_to(at);
         uint64_t skip = unheard();
-        uint64_t heard = lng ? at : hw > skip ? hw - skip : 0;
+        uint64_t heard = lng ? at : at > skip ? at - skip : 0;
         if (first_due && first_based && heard > first_base) {
             first_due = false;
             first_word_.store(next_seq(), std::memory_order_release);
@@ -2178,6 +2207,7 @@ void Engine::output_loop()
         int64_t c0 = 0, w0 = 0;
         if (cost_prep || ph_on)
             StartCost::now(c0, w0);
+        mr_new = true;
         bool ok = sink_->prepare();
         if (cost_prep)
             cost.set(StartCost::Prepare, c0, w0);
@@ -2774,6 +2804,8 @@ void Engine::output_loop()
                 ph_from = pw;
         }
         refused = mix_refused = node_held = false;
+        mix_ring = false;
+        mr_new = true;
         rs_begin(true);
         if (fd::board::kOutputRest && rest_want_.exchange(false))
             note_event();
@@ -2946,10 +2978,13 @@ void Engine::output_loop()
     };
 
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool lw) {
+        bool scoped = mix_scope();
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
         if constexpr (fd::board::kFilterStage)
-            sink_->set_filter(filt_cur && !mix_scope() ? &filt_rows_[filt_cur - 1] : nullptr);
+            sink_->set_filter(filt_cur && !scoped ? &filt_rows_[filt_cur - 1] : nullptr);
+        if (kMixOwnRing && !lw && scoped && !(f.pad & kDopFlag))
+            plain = kMixRing;
         uint32_t card_rate = lw ? sink_->out_rate(f) : f.rate;
         SinkRequest deep = lpa_geometry(card_rate);
         if (lw)
@@ -2973,6 +3008,9 @@ void Engine::output_loop()
             tr_cold = tr_opens == 1 || fam != tr_fam;
             tr_fam = fam;
         }
+        if (ok)
+            mix_short = fd::board::kHybrid && fd::board::kLpaLong && !lw && (scoped || mix_scope());
+        mix_ring = ok && kMixOwnRing && plain.period == kMixRing.period && plain.count == kMixRing.count && !lw;
         if (ok)
             lp_shallow = lw ? lpa_shallow(f.rate, card_rate, si.period, si.buffer, plain) : si.buffer;
         return ok;
@@ -3514,6 +3552,9 @@ void Engine::output_loop()
             update_position();
             delay = uint32_t(written - lp_from());
             tr_cut = UINT64_MAX;
+        } else if (mix_ring) {
+            uint64_t q = written - std::min(written, hw_frames());
+            delay = uint32_t(q > owed ? q - owed : 0);
         } else if (!sink_->position(delay, ts)) {
             delay = 0;
         }
@@ -4661,7 +4702,7 @@ void Engine::output_loop()
         PcmFormat f = h->fmt;
         f.pad = kLiveFlag;
         SinkInfo si;
-        bool ok = dac_open(f, si, SinkRequest{m.lp.period, m.lp.periods});
+        bool ok = dac_open(f, si, SinkRequest{m.lp.period, m.lp.periods, kMixOwnRing ? kMixRing.start : m.lp.start});
         if (ok && si.channels != 2) {
             mix_sync(MixMute, 1);
             sink_->close();
@@ -4690,6 +4731,8 @@ void Engine::output_loop()
         end_keep();
         info = si;
         fmt = f;
+        mix_short = fd::board::kLpaLong;
+        mix_ring = kMixOwnRing;
         memset(m.eqb, -1, sizeof m.eqb);
         for (int i = 0; i < kEqRates; i++)
             if (kEqRateList[i] == fmt.rate)
@@ -5406,6 +5449,15 @@ void Engine::output_loop()
             rebuffer();
             continue;
         }
+        bool filt_off = fd::board::kFilterStage && mix_short && filt_cur && !dop && sink_->dac() && filter_fits(fmt);
+        if (fd::board::kHybrid && mix_short && open && !live && !quiet && !mx_.on && !mix_scope() &&
+            (filt_off || want_long()) && r && r->kind == REC_DATA) {
+            mix_short = false;
+            if (!lng && (filt_off || can_long(fmt))) {
+                rebuffer();
+                continue;
+            }
+        }
         if (open && lng && lp_gate())
             continue;
         if (quiet && !open)
@@ -5669,6 +5721,8 @@ void Engine::output_loop()
         if (open) {
             fmt.bytes = r->fmt.bytes;
             fmt.bits = *fd::board::kPcmName ? std::max(fmt.bits, r->fmt.bits) : r->fmt.bits;
+            if (fd::board::kHybrid && !live)
+                fmt.pad = r->fmt.pad;
         }
         if constexpr (fd::board::kHybrid) {
             if (mx_.pcm_live && open && !want_live) {

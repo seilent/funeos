@@ -18836,7 +18836,7 @@ std::string fonts_dir();
                     touch_at(
                         end + 14000,
                         [&app](fx& x, fx& y) {
-                            int r = app.shot_sheet_row("RAIL");
+                            int r = app.shot_sheet_row("RAIL (WIP)");
                             return r >= 0 && app.shot_page_point("sheet", std::to_string(r), x, y);
                         },
                         "fune style word");

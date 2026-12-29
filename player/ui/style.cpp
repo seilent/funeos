@@ -155,7 +155,7 @@ constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"
                            {"jan", "Jan"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
                            {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"pcm", "PCM"},
                            {"replaygain", "ReplayGain"}, {"sbc", "SBC"}, {"ui", "UI"}, {"usb", "USB"},
-                           {"wi-fi", "Wi-Fi"}, {"ip", "IP"}};
+                           {"wi-fi", "Wi-Fi"}, {"wip", "WIP"}, {"ip", "IP"}};
 constexpr Term kUnits[] = {{"db", "dB"}, {"dbm", "dBm"}, {"gb", "GB"}, {"ghz", "GHz"}, {"hz", "Hz"}, {"kb", "KB"},
                            {"khz", "kHz"}, {"ma", "mA"}, {"mb", "MB"}, {"mhz", "MHz"}, {"v", "V"},
                            {"am", "AM"}, {"pm", "PM"}};

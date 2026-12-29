@@ -27,6 +27,11 @@ struct TextBlock {
     bool complete = true;
 };
 
+struct LetterSpan {
+    uint32_t byte = 0;
+    int x0 = 0, x1 = 0, left = 0, right = 0;
+};
+
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
                                                    const std::function<size_t(size_t, size_t)>& step,
@@ -55,6 +60,7 @@ const std::vector<std::pair<size_t, size_t>>& kept_lines(Fonts& f, const TextSty
                                                          size_t max_lines);
 std::string one_line(Fonts& f, const TextStyle& st, const std::string& s, int width64);
 void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, size_t b, size_t e);
+void row_letters(Fonts& f, const GlyphRun& r, std::vector<LetterBox>& boxes, std::vector<LetterSpan>& out);
 void block_room(TextBlock& b, size_t n);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
                 int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256);

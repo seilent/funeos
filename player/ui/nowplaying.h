@@ -859,6 +859,7 @@ public:
     bool line_due() const { return line_moved() && !lines_still(); }
     bool line_sliding(int64_t now) const { return slide_at_ >= 0 && now - slide_at_ < slide_d_; }
     int page_line() const { return lyrics_shown() ? lyric_index() : kNoLyrics; }
+    int64_t sung_ms() const;
     uint64_t page_sung() const { return words_seen(sung_ms_).key; }
     uint32_t page_backdrop() const { return bd_gen_; }
     bool page_strip_stale(int64_t now) const { return strip_stale(now); }
@@ -1507,7 +1508,6 @@ private:
     void draw_words(Canvas& c, const Form& f, size_t row, const GlyphRun& r, int x64, int base, Rect clip, int cap,
                     int y0, int y1);
     int64_t seen_ahead() const;
-    int64_t sung_ms() const;
     int lyric_index() const;
     int64_t line_due(int64_t pos, int64_t seen_at, int64_t now) const;
     int64_t lyric_due(int64_t pos, int64_t seen_at, int64_t now) const;
@@ -1579,7 +1579,7 @@ private:
     static constexpr int kLyrRoles = 3, kWraps = 2 + kLyrRoles;
     static constexpr int kRowTurns = 1, kRoleClearDu = 4;
     static constexpr size_t kRoleRows = 2, kTellRows = 3, kCreditRows = 2;
-    static constexpr int64_t kWordLeadMs = 80, kWordLeastMs = 120, kWordSpreadMs = 1600, kLastWordMs = 500;
+    static constexpr int64_t kWordLeadMs = 80, kWordLeastMs = 120, kWordSpreadMs = 1600;
     static constexpr int64_t kLetterLeastMs = 260, kLetterMostMs = 600, kLetterStepMs = 50, kSmallStepMs = 100;
     static constexpr int64_t kHeldFromMs = 700, kHeldFullMs = 900, kGlowLeadMs = 200, kGlowOutMs = 700;
     static constexpr int64_t kBackOutMs = 300;

@@ -607,6 +607,14 @@ int lrc_at(const std::vector<LrcLine>& lines, int64_t ms)
     return (int)(it - lines.begin()) - 1;
 }
 
+int64_t lrc_word_end(const LrcLine& l, const std::vector<LrcWord>& words, size_t i, int64_t next, bool role)
+{
+    int64_t ms = words[i].ms, end = words[i].end;
+    if (i + 1 == words.size() && end >= next && (role || l.end_ms < 0))
+        end = std::min(end, ms + kLrcLastWordMs);
+    return end;
+}
+
 int64_t lrc_due(const std::vector<LrcLine>& lines, int64_t pos, int64_t seen_at, int64_t now)
 {
     int i = lrc_at(lines, pos);

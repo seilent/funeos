@@ -19,7 +19,7 @@ constexpr size_t kLrcRoleCost = 96;
 constexpr size_t kLrcRecMax = 12000;
 constexpr size_t kLrcTlvBytes = 3;
 constexpr size_t kLrcSylBytes = 10;
-constexpr int64_t kLrcWakeSlackMs = 25;
+constexpr int64_t kLrcWakeSlackMs = 25, kLrcLastWordMs = 500;
 constexpr double kLrclibMatchS = 2.0;
 
 enum class LrcHave : uint8_t { None, Synced, Plain };
@@ -105,6 +105,7 @@ std::vector<LrcLine> lrc_parse(const uint8_t* p, size_t n, std::vector<std::stri
                                bool* cut = nullptr);
 uint8_t lrc_level(const std::vector<LrcLine>& lines);
 int lrc_at(const std::vector<LrcLine>& lines, int64_t ms);
+int64_t lrc_word_end(const LrcLine& l, const std::vector<LrcWord>& words, size_t i, int64_t next, bool role);
 int64_t lrc_due(const std::vector<LrcLine>& lines, int64_t pos, int64_t seen_at, int64_t now);
 LrcHave lrc_have(const std::vector<LrcLine>& lines, const std::vector<std::string>& plain);
 std::string_view lrc_cut(std::string_view text);

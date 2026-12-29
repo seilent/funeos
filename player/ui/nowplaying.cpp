@@ -1291,9 +1291,7 @@ NowPlaying::WordTime NowPlaying::word_time(int line, int form, size_t i, int let
     const LrcLine& l = lyrics_->lines[(size_t)line];
     bool back = form == wrap_form(false, role_of(LrcRoleKind::Background));
     int64_t next = (size_t)line + 1 < lyrics_->lines.size() ? lyrics_->lines[(size_t)line + 1].ms - l.ms : INT32_MAX;
-    int64_t ms = w[i].ms, end = w[i].end, n = std::max(1, letters);
-    if (i + 1 == w.size() && end >= next && (form > 1 || l.end_ms < 0))
-        end = std::min(end, ms + kLastWordMs);
+    int64_t ms = w[i].ms, end = lrc_word_end(l, w, i, next, form > 1), n = std::max(1, letters);
     int64_t limit = i + 2 < w.size() ? w[i + 2].ms - ms : back ? INT32_MAX : next - ms;
     limit = std::max<int64_t>(1, limit);
     int64_t len = std::max(kWordLeastMs, end - ms);
@@ -1742,9 +1740,8 @@ void NowPlaying::words_lay(int64_t now)
 
 void NowPlaying::word_segs(int line, int form, const std::string& text, WordPlan& out)
 {
-    struct Part {
-        uint32_t byte;
-        int x0, x1, left, right, i;
+    struct Part : LetterSpan {
+        int i;
         uint16_t word;
     };
     out.segs.clear();
@@ -1762,34 +1759,14 @@ void NowPlaying::word_segs(int line, int form, const std::string& text, WordPlan
     std::vector<std::vector<Part>> rows(runs.size());
     std::vector<std::vector<uint32_t>> bytes(words.size());
     std::vector<uint8_t> joined(words.size());
+    std::vector<LetterSpan> spans;
     for (size_t i = 0; i < runs.size(); i++) {
         const GlyphRun& r = runs[i];
         std::vector<Part>& v = rows[i];
-        auto add = [&](uint32_t b, int x, int left, int right, bool same) {
-            if (same && !v.empty()) {
-                v.back().left = std::min(v.back().left, left);
-                v.back().right = std::max(v.back().right, right);
-                return;
-            }
-            v.push_back({b, x, x, left, right, 0, word(b)});
-        };
-        if (r.is_plain) {
-            fonts_.letters(r.st, r.plain.c_str(), letters_);
-            size_t end = 0;
-            for (const LetterBox& g : letters_) {
-                add(r.at + g.byte, g.x64, g.left64, g.right64, g.byte < end);
-                if (g.byte >= end)
-                    end = letter_next(r.plain, g.byte, r.plain.size());
-            }
-        } else {
-            for (const GlyphRun::G& g : r.g) {
-                int left = 0, right = 0, x = g.x64 + g.dx64;
-                fonts_.glyph_hbox(g.face, r.st.px, (int)g.gid, left, right);
-                add(r.at + g.byte, g.x64, x + left, x + right, !v.empty() && v.back().byte == r.at + g.byte);
-            }
-        }
+        row_letters(fonts_, r, letters_, spans);
+        for (const LetterSpan& s : spans)
+            v.push_back({s, 0, word(s.byte)});
         for (size_t k = 0; k < v.size(); k++) {
-            v[k].x1 = k + 1 < v.size() ? v[k + 1].x0 : r.width64;
             if (v[k].right <= v[k].left)
                 continue;
             bytes[v[k].word].push_back(v[k].byte);

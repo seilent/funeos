@@ -646,6 +646,36 @@ void line_run(GlyphRun& out, Fonts& f, const TextStyle& st, std::string_view s, 
     f.run_into(out, st, s, b - at, e - at, Dir::Auto);
 }
 
+void row_letters(Fonts& f, const GlyphRun& r, std::vector<LetterBox>& boxes, std::vector<LetterSpan>& out)
+{
+    out.clear();
+    auto add = [&](uint32_t b, int x, int left, int right, bool same) {
+        if (same && !out.empty()) {
+            out.back().left = std::min(out.back().left, left);
+            out.back().right = std::max(out.back().right, right);
+            return;
+        }
+        out.push_back({b, x, x, left, right});
+    };
+    if (r.is_plain) {
+        f.letters(r.st, r.plain.c_str(), boxes);
+        size_t end = 0;
+        for (const LetterBox& g : boxes) {
+            add(r.at + g.byte, g.x64, g.left64, g.right64, g.byte < end);
+            if (g.byte >= end)
+                end = letter_next(r.plain, g.byte, r.plain.size());
+        }
+    } else {
+        for (const GlyphRun::G& g : r.g) {
+            int left = 0, right = 0, x = g.x64 + g.dx64;
+            f.glyph_hbox(g.face, r.st.px, (int)g.gid, left, right);
+            add(r.at + g.byte, g.x64, x + left, x + right, !out.empty() && out.back().byte == r.at + g.byte);
+        }
+    }
+    for (size_t k = 0; k < out.size(); k++)
+        out[k].x1 = k + 1 < out.size() ? out[k + 1].x0 : r.width64;
+}
+
 size_t wrap_text(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
                  size_t max_lines)
 {

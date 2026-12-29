@@ -43,7 +43,7 @@ struct SettingsInfo {
     uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
-    bool zone_known = false;
+    bool zone_known = false, zone_first = false;
     int32_t zone_s = 0;
     std::string zone_place;
     BtRole bt_role = BtRole::Receiver;
@@ -91,7 +91,8 @@ struct SettingsInfo {
                scan_failed == o.scan_failed && scan_room == o.scan_room &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
-               zone_known == o.zone_known && zone_s == o.zone_s && zone_place == o.zone_place &&
+               zone_known == o.zone_known && zone_first == o.zone_first && zone_s == o.zone_s &&
+               zone_place == o.zone_place &&
                bt_role == o.bt_role && headset == o.headset &&
                nos == o.nos && bass_quiet == o.bass_quiet && fx == o.fx && fx_failed == o.fx_failed && fx_jack == o.fx_jack &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
@@ -368,6 +369,7 @@ public:
     void open(const Prefs& p, const SettingsInfo& info, int64_t now);
     bool fit_ahead(const Prefs& p, const std::function<SettingsInfo()>& info, const std::function<bool()>& room);
     void set_info(const SettingsInfo& info, int64_t now);
+    const SettingsInfo& info() const { return info_; }
     void set_prefs(const Prefs& p, int64_t now);
     void rebase(const Prefs& p, const Overlay& keys);
     void set_scratch(Surface s, Surface leave = {})

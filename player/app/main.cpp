@@ -1284,6 +1284,8 @@ const std::vector<MotionCase>& motion_cases()
         {"setclock", 10600, {S::Home, 0},
          join({{set_open, {4800, {H::Field, 1}}}, vol_up(5600), {{6400, {H::Field, 3}}}, vol_up(7200),
                {motion_path(8000, 360, 1100, 360, 1100, 0), {9000, {}, kEdge}}})},
+        {"setjoined", 8400, {S::Home, 0},
+         join({{set_open, {4800, {H::Field, 1}}}, vol_up(5600), {{6400, {H::Row, 0}}}})},
         {"setzone", 13600, {S::Home, 0},
          {set_open, {4800, {H::Row, 1}}, {7800, {}, kEdge}, {12200, {}, kEdge}}},
         {"sethold", 7600, {S::Home, 0}, {set_open, {6200, {}, kEdge}}},
@@ -10507,7 +10509,9 @@ std::string fonts_dir();
                                 }});
                 at += 600;
             }
-            if (how == "clock") {
+            if (how == "clock" && m == "joined") {
+                acts.push_back({at - 200, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+            } else if (how == "clock") {
                 key(at + 600, Ev::KnobSelect);
                 key(at + 1100, Ev::KnobCw);
                 at += 1100;
@@ -17661,8 +17665,18 @@ std::string fonts_dir();
             if (how != "nonet")
                 acts.push_back({at - 200, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
         }
-        if (how == "zone")
-            app.set_net_time([] { return (int64_t)-1; }, [] { return true; });
+        if (how == "late") {
+            app.set_play_log(&shot_log);
+            shot_log.zone(true, 9 * 3600);
+            shot_wall = kShotY2000Wall;
+            shot_log.set_meta(tz::place_meta({"Asia/Tokyo", shot_wall - 9 * 3600}));
+            app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall](int64_t s) {
+                shot_wall = s;
+                return true;
+            });
+            app.zone_boot();
+            app.shot_untimed();
+        }
         acts.push_back({at, [&app](int) { app.set_first_start(true); }});
         for (int i = num(2, 0); i > 0; i--) {
             at += 1000;
@@ -17679,7 +17693,19 @@ std::string fonts_dir();
         } else if (how == "back" || how == "end") {
             at += 1000;
             acts.push_back({at, [&app, how](int t) { how == "back" ? app.back(t) : app.shot_first_end(t); }});
-        } else if (!how.empty() && how != "zone" && how != "nonet") {
+        } else if (how == "late") {
+            acts.push_back({at + 400, [&app, &shot_wall, &broken](int) {
+                                broken = broken || shot_wall != kShotY2000Wall;
+                                app.set_net_time(nullptr, nullptr, [] { return kShotWall - 9 * 3600; });
+                            }});
+            at += 1600;
+            acts.push_back({at, [&shot_wall, &broken](int) {
+                                if (shot_wall != kShotWall)
+                                    fprintf(stderr, "funeos: shot firststart: the clock reads %lld\n",
+                                            (long long)shot_wall);
+                                broken = broken || shot_wall != kShotWall;
+                            }});
+        } else if (!how.empty() && how != "nonet") {
             broken = true;
         }
         end = at + num(1, 0);
@@ -19694,6 +19720,7 @@ std::string fonts_dir();
                     {"setaboutclose", SK::About},      {"setnarrow", SK::Resume},           {"setbalance", SK::Balance},
                     {"setbalancehdr", SK::Balance},    {"setbalancepush", SK::Balance},    {"setclock", SK::DateTime},
                     {"setswitch", SK::UiStyle},        {"setzone", SK::DateTime},          {"sethold", SK::Hold},
+                    {"setjoined", SK::DateTime},
                     {"setbedtap", SK::Sleep},          {"setmaxvol", SK::MaxVolume},       {"viewleft", SK::Hold},
                     {"setpoweron", SK::PowerOnVolume}, {"viewright", SK::Folders},          {"viewup", SK::Hold},
                     {"viewcancel", SK::About},          {"setbattery", SK::Battery},
@@ -19791,6 +19818,8 @@ std::string fonts_dir();
                         shot_wall = s;
                         return true;
                     });
+                if (name == "setjoined")
+                    acts.push_back({end + 400, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
                 if (name == "setzone" || name == "viewnest") {
                     int c = 0;
                     while (c + 1 < (int)std::size(tzdata::kCountries) && strcmp(tzdata::kCountries[c].code, "NZ") != 0)
@@ -21066,7 +21095,9 @@ std::string fonts_dir();
                         "5000, 6400 ms; setbalancepush: the same, VOL+ at 4400 and the Bluetooth page pushed by the "
                         "app at 5000, 7000 ms; setclock: the same to the DATE AND TIME row, field 1 at 4800, VOL+ at "
                         "5600, field 3 at 6400, VOL+ at 7200, a tap at x 360, y 1100 at 8000 and an edge swipe at "
-                        "9000, 10600 ms; setzone, with the zone at Auckland: the same to the DATE AND TIME row, the "
+                        "9000, 10600 ms; setjoined, with wi-fi connected: the same to the DATE AND TIME row, field 1 at "
+                        "4800, VOL+ at 5600 and the zone row at 6400, 8400 ms; "
+                        "setzone, with the zone at Auckland: the same to the DATE AND TIME row, the "
                         "zone row at 4800, New Zealand at 6400, an edge swipe at 7800, New Zealand at 9200, its other "
                         "city at 10600 and an edge swipe at 12200, 13600 ms; sethold: the same to the HOLD row, its "
                         "volume keys row at 4800 and an edge swipe at 6200, 7600 ms; "

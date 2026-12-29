@@ -666,6 +666,8 @@ rtl_list=(lymode:1000:he lymode:1000:hepoint lymode:1000:ar lymode:1000:armix ly
 shot_list+=(lymode:1000:th vol:300:lines:th history:500:th saver:4000:th)
 shot_list+=(lymode:1000:hi lymode:1000:lo saver:4000:hi saver:4000:lo)
 [[ $board == a105 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(jackout:1200 jackout:3000)
+[[ $board != ap80 && $board != pb ]] && shot_list+=(settings:500:clock:joined firststart:900:2 firststart:900:2:nonet
+    firststart:900:2:pick:0 firststart:900:2:pick:1 firststart:900:2:late)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
@@ -1105,6 +1107,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setbalancehdr=style:home:1000:0:moves:setbalancehdr:still:accentoff:black:$hold_scheme
     setbalancepush=style:home:1000:0:moves:setbalancepush:still:accentoff:black:$hold_scheme
     setclock=style:home:1000:0:moves:setclock:still:accentoff:$hold_scheme
+    setjoined=style:home:1000:0:moves:setjoined:still:accentoff:$hold_scheme
     setzone=style:home:1000:0:moves:setzone:still:accentoff:$hold_scheme
     sethold=style:home:1000:0:moves:sethold:still:accentoff:$hold_scheme
     viewleft=style:home:1000:0:moves:viewleft:still:accentoff:teal

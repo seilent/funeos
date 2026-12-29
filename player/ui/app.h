@@ -1757,6 +1757,7 @@ public:
     void shot_play_tile(int64_t now) { play_tile(now, false); }
     void shot_play_open(int64_t now);
     void shot_first_next(int64_t now) { first_next(now); }
+    void shot_untimed() { wall_timed_ = false; }
     void shot_first_end(int64_t now) { first_end(now); }
     void shot_bt_press(int key, int64_t now) { style_bt_press({key, {}}, now); }
     void shot_open_page(PageId id, int64_t now)
@@ -3737,7 +3738,9 @@ private:
     void pl_note(bool held, const std::string& title, const std::string& sub, int64_t now);
     void auto_notice(int64_t now);
     bool first_waits() const;
-    bool first_zone() const;
+    bool zone_first() const;
+    bool first_clock_due() const;
+    void first_clock(int64_t now);
     int64_t net_now() const;
     bool apps_installed() const;
     uint64_t first_state() const;

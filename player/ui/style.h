@@ -839,7 +839,7 @@ struct View {
     std::vector<std::string> words, values, parts, subs, notes;
     std::vector<bool> lines, given, value_given, note_gaps, changed, off;
     std::vector<int> part_item;
-    int lead = 0, mark = -1, key = 0, fields = 0, edit = -1, level = 0, ask = -1, pin = 0, aim = -1, bar = -1;
+    int lead = 0, mark = -1, key = 0, fields = 0, field_row = 0, edit = -1, level = 0, ask = -1, pin = 0, aim = -1, bar = -1;
     bool kb = false, fold = false, pick = false, rail = false, steps = false, scale = false, typed = false,
          acts = false, choice = false, page_name = false, form = false;
     std::vector<SetRow> sets;

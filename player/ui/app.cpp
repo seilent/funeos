@@ -21515,10 +21515,26 @@ int64_t App::net_now() const
     return u < 0 && first_open_ && !wall_timed_ && net_alone_ ? net_alone_() : u;
 }
 
-bool App::first_zone() const
+bool App::zone_first() const
 {
-    return first_zoned_ ||
-           (wifi_page_.model().connected && ((net_agreed_ && net_agreed_()) || net_now() >= 0));
+    return clock_busy() ? settings_.info().zone_first : wifi_page_.model().connected;
+}
+
+bool App::first_clock_due() const
+{
+    return !first_zoned_ && !wall_timed_ && !off_ && wifi_page_.model().connected && playlog_ && playlog_->has_zone() &&
+           !wall_year_ok(wall_ ? wall_() : (int64_t)time(nullptr));
+}
+
+void App::first_clock(int64_t now)
+{
+    if (!first_clock_due() || clock_busy() || net_now() < 0)
+        return;
+    first_zoned_ = true;
+    if (place_ >= 0)
+        apply_place(place_, now);
+    else
+        apply_zone(playlog_->zone_s(), now);
 }
 
 uint64_t App::first_state() const
@@ -21527,7 +21543,7 @@ uint64_t App::first_state() const
     int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
     int32_t zone = playlog_ && playlog_->has_zone() ? playlog_->zone_s() : INT32_MAX;
     return stamp_mix({(uint64_t)first_path_.back(), prefs_rev_, (uint64_t)m.connected, hash64(m.ssid),
-                      (uint64_t)hub_.scanning(), (uint64_t)first_zone(), (uint64_t)apps_installed(),
+                      (uint64_t)hub_.scanning(), (uint64_t)zone_first(), (uint64_t)apps_installed(),
                       (uint64_t)(wall / 60), (uint64_t)(int64_t)place_, (uint64_t)(int64_t)zone});
 }
 
@@ -21597,14 +21613,11 @@ void App::first_rows(int64_t now)
         break;
     }
     case FirstStep::Date:
-        if (first_zone()) {
-            lead = "pick your time zone";
-            settings_.set_info(settings_info(), now);
-            row(K::DateTime, "time zone", settings_.clock_value(K::Zone));
-        } else {
-            lead = "set the date and time";
-            listed({K::DateTime});
-        }
+        lead = zone_first() ? "pick your time zone" : "set the date and time";
+        settings_.set_info(settings_info(), now);
+        if (zone_first())
+            row(K::Zone, "time zone", settings_.clock_value(K::Zone));
+        listed({K::DateTime});
         break;
     case FirstStep::Updates:
         lead = "install player updates from the phone app when idle";
@@ -21663,8 +21676,8 @@ void App::first_pick(SettingsPage::Key k, int64_t now)
         wifi_page_.open(now);
         first_net_ = true;
         push_page(PageId::Wifi, now);
-    } else if (k == K::DateTime) {
-        open_row_sheet(k, first_zone() ? K::Zone : K::SelectDate, now);
+    } else if (k == K::DateTime || k == K::Zone) {
+        open_row_sheet(K::DateTime, k == K::Zone ? k : K::SelectDate, now);
     } else {
         open_key_sheet(k, first_page_.focus_title().c_str(), now);
     }
@@ -23360,6 +23373,7 @@ SettingsInfo App::settings_info() const
     i.speed = speed_ok_;
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    i.zone_first = zone_first();
     i.zone_known = playlog_ && playlog_->has_zone();
     i.zone_s = i.zone_known ? playlog_->zone_s() : 0;
     if (place_ >= 0) {
@@ -24339,6 +24353,8 @@ void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int6
 {
     if (!page_settled() || over_ != Over::None)
         return;
+    if (opener == SettingsPage::Key::DateTime)
+        settings_.set_info(settings_info(), now);
     sheet_ = SheetTarget{};
     sheet_.row = true;
     sheet_.row_key = opener;
@@ -28746,6 +28762,7 @@ void App::style_view_feed()
                                    sheet_.zone == 2);
             v.edit = rows ? menu_.edit() : -1;
             v.fields = fields;
+            v.field_row = fields && settings_.info().zone_first;
             v.key = sheet_.value      ? (int)settings_.edit_key()
                     : sheet_.row      ? (int)sheet_.row_key
                     : sheet_.firmware || sheet_.band || sheet_.import || sheet_.choice ? 0
@@ -28938,7 +28955,7 @@ void App::style_kb_feed(style::View& v) const
             words.push_back(r.hint);
         v.ask = v.mark = v.edit = -1;
         v.lead = (int)words.size();
-        v.fields = v.level = 0;
+        v.fields = v.field_row = v.level = 0;
         v.bar = -1;
         v.sub_given = v.rail = v.scale = v.typed = v.choice = v.form = false;
         v.key = style_kb_key_;
@@ -29257,7 +29274,7 @@ void App::style_ask_feed(style::View& v) const
         v.rail = v.scale = v.typed = v.choice = false;
         v.lead = ask_.lead;
         v.mark = v.edit = -1;
-        v.fields = v.level = 0;
+        v.fields = v.field_row = v.level = 0;
         v.key = ask_.key;
         if (ask_.key)
             style_row_of(v);
@@ -42093,8 +42110,11 @@ void App::tick_at(int64_t now, bool frame_only)
             settings_.set_info(settings_info(), now);
     }
     web_tick(now);
-    if (first_open_ && shown(PageId::FirstStart) && first_state() != first_key_)
-        first_rows(now);
+    if (first_open_ && shown(PageId::FirstStart)) {
+        first_clock(now);
+        if (first_state() != first_key_)
+            first_rows(now);
+    }
     if (held(PageId::UsbDac)) {
         usb_dac_rows(now);
         if (std::exchange(usb_dac_up_, usb_dac_.up) && !usb_dac_.up && !usb_dac_.failed && usb_dac_rise_ >= 0)
@@ -43119,8 +43139,7 @@ int64_t App::wake_step() const
         take(hub_at(top()).scan_wake());
     if ((shown(PageId::Settings) || shown(PageId::FirstStart)) && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
-    if (shown(PageId::FirstStart) && first_path_.back() == FirstStep::Date && wifi_page_.model().connected &&
-        !wall_timed_ && !first_zone())
+    if (shown(PageId::FirstStart) && first_clock_due())
         take(now_ + 1000);
     if (style_on() && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);

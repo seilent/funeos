@@ -8559,7 +8559,7 @@ Rect Style::field_box(const Side& sd, int i) const
     auto w = [&](int k) { return ((int)v->values[(size_t)k].size() * d64 + 63) / 64 + 2 * pad; };
     for (int k = 0; k < i; k++)
         x += w(k) + gap;
-    int top = top_of(sd, 0);
+    int top = top_of(sd, v->field_row);
     return {x, top, x + w(i), top + px_of(tok::rail_menuTile)};
 }
 
@@ -12411,14 +12411,14 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
             s->part_item.push_back(item);
         }
     };
-    if (v.fields || v.kb) {
+    auto space = [&] {
         s->parts.emplace_back();
         s->part_item.push_back(-1);
-    }
-    for (int k = 0; !v.code.empty() && k < kCodeRows; k++) {
-        s->parts.emplace_back();
-        s->part_item.push_back(-1);
-    }
+    };
+    if ((v.fields && !v.field_row) || v.kb)
+        space();
+    for (int k = 0; !v.code.empty() && k < kCodeRows; k++)
+        space();
     bool noted = v.notes.empty();
     auto notes = [&] {
         if (std::exchange(noted, true))
@@ -12444,6 +12444,8 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
         } else {
             put(std::move(t), room64, i, false);
         }
+        if (v.field_row && i == v.fields)
+            space();
         for (size_t at = 0; i < v.lead && u < v.subs.size() && at < v.subs[u].size();) {
             size_t e = std::min(v.subs[u].find('\n', at), v.subs[u].size());
             std::string line = v.subs[u].substr(at, e - at);

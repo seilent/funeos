@@ -1977,6 +1977,7 @@ void Style::set_view(const View& v)
 {
     bool rows = v.words != view_.words || v.title != view_.title || v.lead != view_.lead || v.mark != view_.mark ||
                 v.values != view_.values || v.lines != view_.lines || v.fields != view_.fields ||
+                v.field_row != view_.field_row ||
                 v.edit != view_.edit || v.given != view_.given || v.value_given != view_.value_given ||
                 v.title_given != view_.title_given || v.ask != view_.ask || v.subs != view_.subs ||
                 v.notes != view_.notes || v.note_gaps != view_.note_gaps || v.code != view_.code ||

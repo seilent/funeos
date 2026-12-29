@@ -23766,7 +23766,7 @@ void App::format_confirm(int64_t now)
                         : sys_->card_unfinished() ? "format card again?"
                                                   : "format unreadable card?";
     if (sys_->format_whole())
-        open_dialog(DialogKind::Format, title, {"every partition on the card is erased", kYes, kNo}, 2, now, 1);
+        open_dialog(DialogKind::Format, title, {"everything on the card will be erased", kYes, kNo}, 2, now, 1);
     else
         open_dialog(DialogKind::Format, title, {kYes, kNo}, 1, now);
 }

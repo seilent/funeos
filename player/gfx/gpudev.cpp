@@ -142,10 +142,10 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
             gpu_win_close();
         return;
     }
-    mail_.reserve(kGlInFlight);
+    mail_.v.reserve(kGlInFlight);
     names_.reserve(kGlInFlight);
     names_out_.reserve(kGlInFlight);
-    mail_out_.reserve(kGlInFlight);
+    mail_out_.v.reserve(kGlInFlight);
     if constexpr (board::kGlUpSpans > 0)
         gpu_spans_open();
     dropped_.reserve(kGlInFlight * kGlMaxDraws * kGlSrcs);
@@ -268,7 +268,7 @@ void GpuDevice::gpu_service()
     Presenter& s = static_cast<Presenter&>(*this);
     GlClient& g = *gl_;
     g.service();
-    std::vector<std::pair<uint32_t, GlFrameCmd>>& mail = mail_out_;
+    GpuMail& mail = mail_out_;
     mail.clear();
     names_out_.clear();
     bool imports = false;
@@ -305,13 +305,13 @@ void GpuDevice::gpu_service()
     std::vector<Lost> lost;
     bool given_up = false;
     flat_bad_.clear();
-    for (size_t i = 0; i < mail.size(); i++) {
-        const GlFrameCmd& c = mail[i].second;
+    for (size_t i = 0; i < mail.n; i++) {
+        const GlFrameCmd& c = mail.v[i].second;
         bool bad = false;
         for (uint32_t d = 0; d < c.count && !bad; d++)
             for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                 bad = bad || std::find(flat_bad_.begin(), flat_bad_.end(), c.draws[d].src[k]) != flat_bad_.end();
-        bool flat = std::find(flat_out_.begin(), flat_out_.end(), mail[i].first) != flat_out_.end();
+        bool flat = std::find(flat_out_.begin(), flat_out_.end(), mail.v[i].first) != flat_out_.end();
         bool up = !bad && g.state() == GlState::Up;
         GlRefuse why = GlRefuse::NotUp;
 #if FD_DEVCTL
@@ -325,18 +325,18 @@ void GpuDevice::gpu_service()
         if constexpr (board::kGlUpSpans > 0) {
             gpu_spans_next(g, i);
             if (up)
-                why = c.target ? g.frame(mail[i].first, c) : g.spans(mail[i].first);
+                why = c.target ? g.frame(mail.v[i].first, c) : g.spans(mail.v[i].first);
         } else if (up) {
-            why = g.frame(mail[i].first, c);
+            why = g.frame(mail.v[i].first, c);
         }
         bool again = !(bad && given_up);
         if (why == GlRefuse::Full || why == GlRefuse::Again) {
             static int said = 0;
             if (said < 64 && ++said)
                 fprintf(stderr, "funeos: gl frame %u not sent, %s, %zu in flight, drawn again\n",
-                        (unsigned)mail[i].first, gl_refuse_name(why), g.queued_frames());
+                        (unsigned)mail.v[i].first, gl_refuse_name(why), g.queued_frames());
         } else if (why != GlRefuse::None && why != GlRefuse::NotUp && why != GlRefuse::Send) {
-            again = gpu_refused(g, mail[i].first, c.target, c.count, flat, gl_refuse_name(why));
+            again = gpu_refused(g, mail.v[i].first, c.target, c.count, flat, gl_refuse_name(why));
             given_up = given_up || (flat && !again);
         }
         if (why != GlRefuse::None) {
@@ -369,13 +369,13 @@ void GpuDevice::gpu_service()
         }
         bool screen = false;
         for (auto [li, again, spans] : lost) {
-            uint32_t seq = mail[li].first;
+            uint32_t seq = mail.v[li].first;
             for (int i = 0; i < ntgt(); i++)
                 if (gst_[i] == GState::Gpu && gseq_[i] == seq) {
                     gst_[i] = GState::Free;
                     screen = screen || again;
                 }
-            const GlFrameCmd& c = mail[li].second;
+            const GlFrameCmd& c = mail.v[li].second;
             for (uint32_t d = 0; d < c.count; d++)
                 for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
                     dropped_.push_back(c.draws[d].src[k]);
@@ -706,7 +706,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
         gstats_.skips++;
         return GpuPost::Skip;
     }
-    GlFrameCmd c = cmd;
+    GlFrameCmd& c = gcmd_;
+    gl_copy(c, cmd);
     c.target = gbuf_[i].id;
     if constexpr (Presenter::kScanCopy)
         if (!gpu_part_mask(&c))
@@ -810,7 +811,8 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
         gstats_.skips++;
         return GpuPost::Skip;
     }
-    GlFrameCmd c = cmd;
+    GlFrameCmd& c = gcmd_;
+    gl_copy(c, cmd);
     c.target = id;
     if (!table_->resolve(c))
         return GpuPost::Unready;
@@ -889,7 +891,8 @@ GpuPost GpuDevice::gpu_spans_only(uint32_t& seq)
         seq = next;
         flat_.push_back(seq);
         gpu_done_store();
-        gpu_mail(seq, GlFrameCmd{}, "rows");
+        static const GlFrameCmd none{};
+        gpu_mail(seq, none, "rows");
         gpu_spans_post();
         s.scan_wake();
         return GpuPost::Posted;

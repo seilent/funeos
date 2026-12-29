@@ -117,6 +117,25 @@ template <bool> struct GpuWin {
 template <> struct GpuWin<false> {
 };
 
+struct GpuMail {
+    std::vector<std::pair<uint32_t, GlFrameCmd>> v;
+    size_t n = 0;
+
+    void clear() { n = 0; }
+    void swap(GpuMail& o)
+    {
+        v.swap(o.v);
+        std::swap(n, o.n);
+    }
+    void push(uint32_t seq, const GlFrameCmd& c)
+    {
+        if (n == v.size())
+            v.emplace_back();
+        v[n].first = seq;
+        gl_copy(v[n++].second, c);
+    }
+};
+
 class GpuDevice : GpuTails<board::kGlUpSpans>, GpuWin<board::kDisplay == board::Display::Fbdev> {
 public:
     void gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& classes, bool nogpu, bool depth2 = false);
@@ -286,7 +305,7 @@ private:
         int n = 0;
     };
     GpuHist thist_[8];
-    GlFrameCmd gsplit_;
+    GlFrameCmd gsplit_, gcmd_;
     void gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int un);
     int64_t gpost_[3] = {}, gready_[3] = {}, gdone_at_[3] = {}, gsent_at_[3] = {}, flip_gpu_ns_ = -1;
     int64_t flip_ready_ns_ = -1, flip_post_ns_ = -1, flip_done_ns_ = -1, flip_sent_ns_ = -1;
@@ -303,11 +322,11 @@ private:
     std::atomic<uint32_t> gdone_{0};
     std::unique_ptr<GlClient> gl_;
     std::atomic<GlClient*> glp_{nullptr};
-    std::vector<std::pair<uint32_t, GlFrameCmd>> mail_, mail_out_;
+    GpuMail mail_, mail_out_;
     std::vector<const char*> names_, names_out_;
     void gpu_mail(uint32_t seq, const GlFrameCmd& c, const char* name)
     {
-        mail_.push_back({seq, c});
+        mail_.push(seq, c);
         names_.push_back(name);
     }
     std::vector<uint32_t> flat_, flat_out_, flat_bad_, flat_lost_;

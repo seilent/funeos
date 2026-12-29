@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -120,6 +121,23 @@ inline uint32_t gl_cells_end(const GlFrameCmd& c)
         if (uint32_t n = gl_cells(c.draws[i]); n && gl_cell_at(c.draws[i]) + n > end)
             end = gl_cell_at(c.draws[i]) + n;
     return end;
+}
+
+inline void gl_clear(GlFrameCmd& c)
+{
+    c.target = c.ground = c.count = c.flags = 0;
+    c.damage = GlRect{};
+}
+
+inline void gl_copy(GlFrameCmd& to, const GlFrameCmd& c)
+{
+    to.target = c.target;
+    to.ground = c.ground;
+    to.count = c.count;
+    to.flags = c.flags;
+    to.damage = c.damage;
+    std::copy(c.draws, c.draws + std::min<uint32_t>(c.count, kGlMaxDraws), to.draws);
+    std::copy(c.cells, c.cells + std::min<uint32_t>(gl_cells_end(c), kGlCells), to.cells);
 }
 
 struct GlPostParts {

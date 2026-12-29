@@ -525,7 +525,7 @@ struct Lower {
             flat->used = true;
             flat->key = gg.key;
             flat->buf = gg.buf;
-            flat->cmd = GlFrameCmd{};
+            gl_clear(flat->cmd);
             flat->cmd.ground = gg.clear & 0xFFFFFF;
             Rect dm = gg.damage.intersect({0, 0, w, h});
             flat->cmd.damage = gl_of(dm.empty() ? Rect{0, 0, w, h} : dm);
@@ -1372,7 +1372,7 @@ template <class P> void part_pass(P& p, Lower& l, int cut)
     p.buf = -1;
     p.part_emit = true;
     GlRect dm = l.c.damage;
-    l.c = GlFrameCmd();
+    gl_clear(l.c);
     l.c.ground = l.f.ground & 0xFFFFFF;
     l.c.damage = dm;
     Lower e{l.f, l.fs, l.s, l.c};
@@ -1437,7 +1437,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
             flat->key = 0;
             flat->buf = -1;
         }
-        out = GlFrameCmd{};
+        gl_clear(out);
         out.ground = f.ground & 0xFFFFFF;
         Rect d = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage.intersect(kScreen);
         out.damage = gl_of(d);
@@ -1490,7 +1490,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
 GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources& s, GlFrameCmd& out, int w, int h,
                         Rect damage, GlStale* stale, GlMiss* miss)
 {
-    out = GlFrameCmd{};
+    gl_clear(out);
     out.ground = f.ground & 0xFFFFFF;
     Rect inner{1, 1, w - 1, h - 1};
     Rect d = damage.empty() ? inner : Rect{damage.x0, damage.y0, damage.x1 + 2, damage.y1 + 2}.intersect(inner);

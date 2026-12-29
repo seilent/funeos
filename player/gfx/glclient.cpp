@@ -1341,7 +1341,7 @@ GlRefuse GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     };
     gp::Frame& f = out_;
     f.seq = seq;
-    f.cmd = cmd;
+    gl_copy(f.cmd, cmd);
     uint32_t cells = gl_cells_end(cmd);
     size_t n = gp::frame_bytes(cmd.count, cells);
     if (cmd.count > kGlMaxDraws || cells > kGlCells || !gp::frame_ok(f, n, info_of, cmd.cells))

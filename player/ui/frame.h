@@ -110,8 +110,8 @@ struct Frame {
         if (this == &o)
             return *this;
         ground = o.ground;
-        std::copy(o.ops, o.ops + kOps, ops);
-        std::copy(o.homs, o.homs + kHoms, homs);
+        std::copy(o.ops, o.ops + o.n, ops);
+        std::copy(o.homs, o.homs + o.nh, homs);
         n = o.n;
         nh = o.nh;
         over_cap = o.over_cap;
@@ -124,10 +124,10 @@ struct Frame {
         over = o.over;
         flags = o.flags;
         run = o.run;
-        for (Op& op : ops)
-            for (int k = 0; op.xf.hom && k < kHoms; k++)
-                if (op.xf.hom == o.homs + k)
-                    op.xf.hom = homs + k;
+        for (Op* op = ops; op < ops + n; op++)
+            for (int k = 0; op->xf.hom && k < nh; k++)
+                if (op->xf.hom == o.homs + k)
+                    op->xf.hom = homs + k;
         return *this;
     }
     void reset(uint32_t g, const char* l, int ph, int ov, uint32_t fl)

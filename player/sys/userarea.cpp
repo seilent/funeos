@@ -15,6 +15,7 @@
 #include "../board/board.h"
 #include "../core/logevent.h"
 #include "../lib/cards.h"
+#include "../lib/index.h"
 #include "../lib/lrcstore.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
@@ -35,7 +36,6 @@ constexpr uint64_t image_room()
     return std::max(std::min(n, kUptBoard.total), kUpdReserve);
 }
 
-constexpr const char* kRecoveredDir = "recovered";
 constexpr int kLostDepth = 16, kLostNames = 1000, kId3Tags = 4;
 constexpr size_t kLostHead = 16, kLostLyric = 256u << 10, kStoreStem = 16;
 

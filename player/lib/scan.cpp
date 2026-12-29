@@ -379,6 +379,15 @@ std::string stem(const std::string& name)
     return dot == std::string::npos || dot == 0 ? name : name.substr(0, dot);
 }
 
+bool recovered_name(const std::string& path)
+{
+    size_t n = sizeof kRecoveredDir;
+    if (path.size() <= n || path[n - 1] != '/' || path.compare(0, n - 1, kRecoveredDir) != 0)
+        return false;
+    std::string s = stem(path.substr(n));
+    return s[0] >= '0' && s[0] <= '9' && s.find_first_not_of("0123456789-") == s.npos;
+}
+
 int sheet_target(const std::vector<const TreeEnt*>& files, const Sheet& sh)
 {
     std::string want = sh.cue.file;
@@ -2227,21 +2236,39 @@ void Scan::move_rule(const Snapshot& next, std::vector<uint32_t>& new_of)
     if (added_t.empty())
         return;
     std::vector<File> gone = group(*old_, gone_t), added = group(next, added_t);
-    auto key = [](const File& f, bool base) {
-        std::string p = m3u_lost(f.path);
-        return std::to_string(f.size) + ":" + std::to_string(f.mtime) + ":" + (base ? base_of(p) : dir_of(p));
+    enum { kBase, kDir, kRecovered };
+    auto key = [](const File& f, int by) {
+        std::string p = by == kRecovered ? "" : m3u_lost(f.path);
+        return std::to_string(f.size) + ":" + std::to_string(f.mtime) + ":" +
+               (by == kBase ? base_of(p) : by == kDir ? dir_of(p) : p);
     };
-    for (bool base : {true, false}) {
+    auto same_song = [&](const File& g, const File& a) {
+        if (g.tracks.size() != a.tracks.size())
+            return false;
+        for (size_t k = 0; k < g.tracks.size(); k++) {
+            const LibTrack &o = old_->track(g.tracks[k]), &n = next.track(a.tracks[k]);
+            std::string was = old_->str(o.title), now = next.str(n.title);
+            bool title = was == now || (was == stem(base_of(g.path)) && now == stem(base_of(a.path)));
+            if (!title || track_sub(o) != track_sub(n) || o.kind != n.kind || o.dur_ms != n.dur_ms ||
+                o.codec != n.codec || o.rate != n.rate || o.channels != n.channels ||
+                strcmp(old_->str(o.artist), next.str(n.artist)) != 0)
+                return false;
+        }
+        const LibTrack &o = old_->track(g.tracks[0]), &n = next.track(a.tracks[0]);
+        return !n.kind || (o.album < old_->albums() && old_->album(o.album).count == g.tracks.size() &&
+                           n.album < next.albums() && next.album(n.album).count == a.tracks.size());
+    };
+    for (int by = kBase; by <= (o_.rel_prefix.empty() ? kDir : kRecovered); by++) {
         std::unordered_map<std::string, std::pair<int, size_t>> from, to;
         for (size_t g = 0; g < gone.size(); g++)
             if (!gone[g].paired) {
-                auto& c = from[key(gone[g], base)];
+                auto& c = from[key(gone[g], by)];
                 c.first++;
                 c.second = g;
             }
         for (size_t a = 0; a < added.size(); a++)
             if (!added[a].paired) {
-                auto& c = to[key(added[a], base)];
+                auto& c = to[key(added[a], by)];
                 c.first++;
                 c.second = a;
             }
@@ -2251,6 +2278,8 @@ void Scan::move_rule(const Snapshot& next, std::vector<uint32_t>& new_of)
                 continue;
             File& g = gone[f.second.second];
             File& a = added[t->second.second];
+            if (by == kRecovered && (!recovered_name(a.path) || !same_song(g, a)))
+                continue;
             g.paired = a.paired = true;
             for (uint32_t j : g.tracks)
                 for (uint32_t i : a.tracks)

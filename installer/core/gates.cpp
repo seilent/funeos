@@ -664,6 +664,16 @@ const char* const kM500TooBig = "This release does not fit the player. Keep the 
 const char* const kM500Writing = "Writing funeOS to the player: step {0} of {1}. Keep the cable in.";
 const char* const kM500Erasing = "Erasing the player's internal storage. Keep the cable in.";
 const char* const kM500Preparing = "The player is restarting and preparing its storage. Keep the cable in.";
+const char* const kM500Restarts =
+    "The player will restart 4 times during the install and show other screens in between. Keep the cable in until the "
+    "install is done.";
+const char* const kM500Restart1 = "The player is restarting (1 of 4). The screen may stay dark.";
+const char* const kM500Restart2 =
+    "The player is restarting (2 of 4) and preparing its storage. This takes about a minute. Keep the cable in.";
+const char* const kM500Restart3 =
+    "The player is restarting (3 of 4) and installing funeOS. This takes about 40 seconds. Keep the cable in.";
+const char* const kM500Restart4 =
+    "funeOS {0} is installed on the player. The player is restarting (4 of 4), then funeOS starts.";
 const char* const kM500NotReady = "The player did not finish preparing its storage in 5 minutes.";
 const char* const kM500Copying = "Copying funeOS to the player: {0} of {1} MB. Keep the cable in.";
 const char* const kM500Checking = "Checking the copy of funeOS on the player: {0} of {1} MB. Keep the cable in.";

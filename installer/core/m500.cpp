@@ -164,6 +164,11 @@ Stage stage_of(Adb& a)
     return st;
 }
 
+bool first_install(const Journal& j, const std::string& kind)
+{
+    return kind == "m500-install" && j.get("rootfs_inode").empty();
+}
+
 bool window_off(Adb& a, Log& log)
 {
     std::string out;
@@ -218,7 +223,7 @@ Flow::Step Flow::m500_step(const Seen& s)
             return told(Outcome::Failed, "to_fastboot", flow_wrote() ? kM500NotFastbootCut : kM500NotFastboot,
                         state_name());
         }
-        wait_line(kToLoader);
+        wait_line(first_install(j_, kind_) ? kM500Restart1 : kToLoader);
         return again(kPollMs);
     }
     if (fb)
@@ -259,7 +264,7 @@ Flow::Step Flow::m5_none(const Seen& s)
     }
     if (m5_.left_at) {
         if (io_.clock.now_ms() + 1 - m5_.left_at < kWindowMs) {
-            wait_line(kToLoader);
+            wait_line(first_install(j_, kind_) ? kM500Restart1 : kToLoader);
             return again(kPollMs);
         }
         m5_.left_at = 0;
@@ -789,13 +794,17 @@ Flow::Step Flow::m5_enter(Adb& a, const Seen& s)
     int rc = -1;
     if (!m5_.init.empty() && !sh(a, "true", out, rc))
         return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
-    if (!j_.has("to_fastboot") && !j_.add("to_fastboot"))
-        return journal_failed();
+    if (!j_.has("to_fastboot")) {
+        if (!j_.add("to_fastboot"))
+            return journal_failed();
+        if (first_install(j_, kind_))
+            note(kM500Restarts);
+    }
     lock_owner_.clear();
     a.reboot_bootloader();
     m5_.left_at = io_.clock.now_ms() + 1;
     gate_ = Gate::None;
-    wait_line(kToLoader);
+    wait_line(first_install(j_, kind_) ? kM500Restart1 : kToLoader);
     return again();
 }
 
@@ -1160,7 +1169,9 @@ Flow::Step Flow::m5_leave(Fastboot& fb, int slot)
         return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
-    m5_.wait = kind_ == "m500-restore" ? fill(kDX160Restarting, {"Android"}) : std::string(kM500Preparing);
+    m5_.wait = kind_ == "m500-restore"      ? fill(kDX160Restarting, {"Android"})
+               : first_install(j_, kind_) ? kM500Restart2
+                                          : kM500Preparing;
     wait_line(m5_.wait);
     return again();
 }
@@ -1201,7 +1212,8 @@ Flow::Step Flow::m5_init(const Seen& s)
     if (!sh(a, kM500Ready, out, rc))
         return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
     if (trimmed(out) != "ready")
-        return bounded_wait("m500_ready", kReadyMs, kM500Preparing, kM500NotReady);
+        return bounded_wait("m500_ready", kReadyMs, first_install(j_, kind_) ? kM500Restart2 : kM500Preparing,
+                            kM500NotReady);
     wait_done("m500_ready");
     if (!m5_battery(nullptr, false, w))
         return w;
@@ -1250,7 +1262,10 @@ Flow::Step Flow::m5_funeos(const Seen& s)
             io_.log.line("m500 the player did not restart after the install window closed");
         if (!j_.add("seen", "funeos") || !j_.add("done", unix_text()))
             return journal_failed();
-        return done("done", fill(restarts ? kM500StartedRestart : kA30StartedVersion, {m5_.rel.version}));
+        return done("done", fill(!restarts                  ? kA30StartedVersion
+                                 : first_install(j_, kind_) ? kM500Restart4
+                                                            : kM500StartedRestart,
+                                 {m5_.rel.version}));
     }
     if (!restore && !have)
         return bounded_wait("m500_seq", kSeqMs, "funeOS is starting.",
@@ -1409,7 +1424,7 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
         return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
-    m5_.wait = std::string(kInstalling) + " " + kA30CableIn;
+    m5_.wait = first_install(j_, kind_) ? std::string(kM500Restart3) : std::string(kInstalling) + " " + kA30CableIn;
     wait_line(m5_.wait);
     return again();
 }
@@ -1488,7 +1503,10 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
         m5_.boot_at = 0;
         if (!j_.add("seen", word) || !j_.add("done", unix_text()))
             return journal_failed();
-        return done("done", fill(restarts ? kM500StartedRestart : kA30StartedVersion, {m5_.rel.version}));
+        return done("done", fill(!restarts                  ? kA30StartedVersion
+                                 : first_install(j_, kind_) ? kM500Restart4
+                                                            : kM500StartedRestart,
+                                 {m5_.rel.version}));
     }
     std::string failed =
         head_word(result) == "fail" ? head_word(result.substr(std::min<size_t>(result.size(), 5))) : "";

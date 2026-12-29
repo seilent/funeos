@@ -7233,8 +7233,10 @@ Act Style::event(const Event& e, int64_t now)
         return fold_event(e, now);
     if (pr_.on && !pull_given_) {
         Act a = pull_event(e, now);
-        if (!pull_given_)
+        if (!pull_given_) {
+            down_ = down_ && e.kind != Ev::TouchUp;
             return a;
+        }
     }
     if (mp_.on && e.kind == Ev::TouchMove) {
         map_move(e);

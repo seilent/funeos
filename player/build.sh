@@ -187,12 +187,9 @@ render_rules=@renderrules
 spng_ver=0.7.4
 spng_url=https://github.com/randy408/libspng/archive/refs/tags/v${spng_ver}.tar.gz
 spng_sha=47ec02be6c0a6323044600a9221b049f63e1953faf816903e7383d4dc4234487
-zlib_ver=1.3.1
 read_rules=@readrules
 ((lsmode)) || read_rules=$({ cat "$here"/read/* "$here"/gfx/flow.* "$here"/lib/{art.cpp,jmemarena.c,jpegio.h}
     echo "$jpeg_ver $spng_ver $zlib_ver"; } | md5sum | cut -c1-16)
-zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
-zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23
 qr_rev=720f62bddb7226106071d4728c292cb1df519ceb
 qr_url=https://raw.githubusercontent.com/nayuki/QR-Code-generator/$qr_rev/c
 qr_c_sha=300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403
@@ -1401,7 +1398,7 @@ compile() {
         "$ob"/sys_{bootscreen,bootscreen_a105,ext4}.cpp.o "$ob"/zlib_*.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     local wrk=()
-    [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o") || wrk=("$ob"/sys_{bootscreen,bootscreen_a345}.cpp.o "$ob"/zlib_*.o)
+    [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o") || wrk=("$ob"/lib_{inflate,uptdata}.cpp.o "$ob"/sys_{bootscreen,bootscreen_a345}.cpp.o "$ob"/zlib_*.o)
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt,upttext}.cpp.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${wrk[@]}" "${sobj0[@]}" "${mobj0[@]}" \

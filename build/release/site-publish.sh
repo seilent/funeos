@@ -1003,6 +1003,8 @@ stage() {
             [[ -f $f && ! -L $f ]] || die "no $f"
         done
         kind_devroot "$r/$name"
+        [[ $name != *.upg || $(od -An -tu4 -j8 -N4 "$r/$name" | tr -d ' ') == 2 ]] ||
+            die "$r/$name is packed: v0.6.2 refuses it, and the lists here would offer it to players on v0.6.2"
         fs=$(sha "$r/$name")
         ss=$(sha "$r/$name.sig")
         read -r h f < "$sumf" && [[ $(wc -l < "$sumf") == 1 && $h == "$fs" && ${f##*/} == "$name" ]] ||

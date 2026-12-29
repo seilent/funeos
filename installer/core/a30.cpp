@@ -4,6 +4,7 @@
 #include <sstream>
 
 #include "../../player/lib/nwa.h"
+#include "../../player/lib/uptdata.h"
 #include "../../player/sig/sig.h"
 #include "../../player/sys/ext4.h"
 #include "a30rule.h"
@@ -723,6 +724,20 @@ bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::stri
     return file_bytes(path, at, n, out) && mem_sha(out) == sha;
 }
 
+bool entry_part(const std::string& path, const UptEntry& e, uint64_t at, uint64_t n, const std::string& sha,
+                std::vector<uint8_t>& out)
+{
+    out.assign((size_t)n, 0);
+    FILE* f = open_file(path, "rb");
+    UptData data;
+    bool ok = f && data.open(e, [f](uint64_t off, uint8_t* p, size_t m) {
+        return seek_file(f, off) && fread(p, 1, m, f) == m;
+    }) && data.get(at, out.data(), out.size());
+    if (f)
+        fclose(f);
+    return ok && mem_sha(out) == sha;
+}
+
 struct StockLogo {
     const char* head;
     const char* sha;
@@ -855,12 +870,12 @@ std::string release_parts(const A30Release& r, const ModelSet& s, A30Stage& st)
     std::vector<uint8_t> b;
     if (!we || !ae || !file_part(r.upt, we->off, we->size, hex(we->sha, sizeof we->sha), b))
         return "the windows entry";
-    std::string why = windows_parse(std::string(b.begin(), b.end()), ae->size, st.windows);
+    std::string why = windows_parse(std::string(b.begin(), b.end()), ae->full, st.windows);
     if (!why.empty())
         return "windows: " + why;
     for (const auto& t : s.targets) {
         const UptEntry* e = r.entry(t.second);
-        if (!e || !e->size || e->size > s.row(t.first)->size)
+        if (!e || !e->full || e->full > s.row(t.first)->size)
             return "the " + t.second + " entry does not fit the player's " + t.first;
         if (t.second == kWindowed || std::any_of(st.entries.begin(), st.entries.end(),
                                                  [&](const auto& x) { return x.first == t.second; }))
@@ -1071,16 +1086,16 @@ A30Source release_source(const ModelSet& s, const A30Stage& st, const std::strin
     A30Source src;
     std::string entry = entry_of(s, part);
     const UptEntry* e = st.r->entry(entry);
-    src.sha = hex(e->sha, sizeof e->sha);
-    src.size = e->size;
+    src.sha = hex(e->full_sha, sizeof e->full_sha);
+    src.size = e->full;
     src.path = st.r->upt;
     if (entry == kWindowed) {
         src.windows = st.windows;
         std::string path = st.r->upt;
-        uint64_t off = e->off;
+        UptEntry item = *e;
         std::vector<Window> wins = st.windows;
-        src.load = [path, off, wins](size_t k, std::vector<uint8_t>& out) {
-            return file_part(path, off + wins[k].off, wins[k].len, wins[k].sha, out);
+        src.load = [path, item, wins](size_t k, std::vector<uint8_t>& out) {
+            return entry_part(path, item, wins[k].off, wins[k].len, wins[k].sha, out);
         };
         return src;
     }
@@ -3228,7 +3243,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
     st.done = st.said = 0;
     st.total = blank ? 2 * kBlank : 0;
     for (const std::string& p : todo)
-        st.total += 2 * st.r->entry(entry_of(set, p))->size;
+        st.total += 2 * st.r->entry(entry_of(set, p))->full;
     for (const std::string& p : todo) {
         A30Put r = a30_put(m, st, "write", p, release_source(set, st, p), why);
         if (r == A30Put::Ok)
@@ -3389,7 +3404,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
     for (const char* p : kWriteOrder) {
         if (io_.ui.cancelled())
             return cancelled();
-        std::vector<uint64_t> at = {set.row(p)->size, st.r->entry(entry_of(set, p))->size};
+        std::vector<uint64_t> at = {set.row(p)->size, st.r->entry(entry_of(set, p))->full};
         for (const HeadRow& h : set.heads)
             if (h.kind == "sony" && h.part == p)
                 at.push_back(h.length);
@@ -3404,7 +3419,8 @@ Flow::Step Flow::a30_resume(Mtk& m)
     std::vector<PartState> states = j_.part_states();
     for (const char* p : kWriteOrder) {
         const UptEntry* e = st.r->entry(entry_of(set, p));
-        bool rel = sum_of(reads, std::string(p) + " " + std::to_string(e->size)) == hex(e->sha, sizeof e->sha);
+        bool rel = sum_of(reads, std::string(p) + " " + std::to_string(e->full)) ==
+                   hex(e->full_sha, sizeof e->full_sha);
         bool sav = sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) == sum_of(st.saved, p);
         auto s = std::find_if(states.begin(), states.end(), [&](const PartState& x) { return x.part == p; });
         bool wrote = s != states.end() && s->step == "write" && s->word == "ok";

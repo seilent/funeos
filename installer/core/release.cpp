@@ -118,7 +118,8 @@ std::string head_why(const uint8_t* raw, uint64_t file_size, const UptBoard& b, 
     case UptFault::Magic:
         return std::string("not an ") + b.label + " container";
     case UptFault::Version:
-        return "container version " + std::to_string(out.version) + ", want " + std::to_string(kUptVersion);
+        return "container version " + std::to_string(out.version) + ", want " + std::to_string(kUptVersion) +
+               (b.packed ? " or " + std::to_string(kUptPacked) : "");
     case UptFault::Crc:
         return "bad header crc";
     case UptFault::Count:

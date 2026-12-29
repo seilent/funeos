@@ -136,8 +136,9 @@ std::string rk_slice(const std::string& path, UptHeader& h, const UptEntry& boot
     UptEntry boot;
     boot.name = "boot " + row.fw;
     boot.off = boots.off + row.off;
-    boot.size = row.len;
+    boot.size = boot.full = row.len;
     memcpy(boot.sha, sha, sizeof sha);
+    memcpy(boot.full_sha, sha, sizeof sha);
     h.e.push_back(boot);
     return "";
 }

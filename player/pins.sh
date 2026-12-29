@@ -6,3 +6,6 @@ musl_src_sha=d585fd3b613c66151fc3249e8ed44f77020cb5e6c1e635a616d3f9f82460512a
 mbt_ver=3.6.7
 mbt_url=https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-${mbt_ver}/mbedtls-${mbt_ver}.tar.bz2
 mbt_sha=a7e8bcbec0e6f761b4af24f25677626b35f762f68eef79c08677a363212d11f6
+zlib_ver=1.3.1
+zlib_url=https://github.com/madler/zlib/releases/download/v${zlib_ver}/zlib-${zlib_ver}.tar.gz
+zlib_sha=9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23

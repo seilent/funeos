@@ -28,8 +28,8 @@ mingw=x86_64-w64-mingw32
 usage() {
     cat >&2 <<EOF
 usage: installer/build.sh TARGET...
-  deps     fetch libusb, libwdi, Mbed TLS and the MediaTek DA into \$FUNEOS_CACHE (default ~/.cache/funeos), build
-           the Alpine image
+  deps     fetch libusb, libwdi, Mbed TLS, zlib and the MediaTek DA into \$FUNEOS_CACHE (default ~/.cache/funeos),
+           build the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
   linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>,
@@ -52,6 +52,11 @@ mbt_url=$(pin mbt_url)
 mbt_url=${mbt_url//'${mbt_ver}'/$mbt_ver}
 mbt_sha=$(pin mbt_sha)
 mbt_dir=$cache/src/mbedtls-$mbt_ver
+zlib_ver=$(pin zlib_ver)
+zlib_url=$(pin zlib_url)
+zlib_url=${zlib_url//'${zlib_ver}'/$zlib_ver}
+zlib_sha=$(pin zlib_sha)
+zlib_dir=$cache/src/zlib-$zlib_ver
 read -r usb_ver usb_url usb_sha < <(awk '$1 == "libusb" {print $2, $3, $4}' "$here/deps.txt")
 usb_dir=$cache/src/libusb-$usb_ver
 read -r wdi_ver wdi_url wdi_sha < <(awk '$1 == "libwdi" {print $2, $3, $4}' "$here/deps.txt")
@@ -117,6 +122,8 @@ unpack() {
 sources() {
     [[ $mbt_ver =~ ^[0-9]+(\.[0-9]+)+$ && $mbt_sha =~ ^[0-9a-f]{64}$ && $mbt_url == https://* ]] ||
         { echo "installer: no Mbed TLS pin in player/pins.sh" >&2; return 1; }
+    [[ $zlib_ver =~ ^[0-9]+(\.[0-9]+)+$ && $zlib_sha =~ ^[0-9a-f]{64}$ && $zlib_url == https://* ]] ||
+        { echo "installer: no zlib pin in player/pins.sh" >&2; return 1; }
     [[ $usb_ver =~ ^[0-9]+(\.[0-9]+)+$ && $usb_sha =~ ^[0-9a-f]{64}$ && $usb_url == https://* ]] ||
         { echo "installer: no libusb row in installer/deps.txt" >&2; return 1; }
     [[ $wdi_ver =~ ^[0-9]+(\.[0-9]+)+$ && $wdi_sha =~ ^[0-9a-f]{64}$ && $wdi_url == https://* ]] ||
@@ -126,6 +133,8 @@ sources() {
     mkdir -p "$cache/src"
     fetch "$mbt_url" "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_sha"
     unpack "$cache/mbedtls-$mbt_ver.tar.bz2" "$mbt_dir"
+    fetch "$zlib_url" "$cache/zlib-$zlib_ver.tar.gz" "$zlib_sha"
+    unpack "$cache/zlib-$zlib_ver.tar.gz" "$zlib_dir"
     fetch "$usb_url" "$cache/libusb-$usb_ver.tar.bz2" "$usb_sha"
     unpack "$cache/libusb-$usb_ver.tar.bz2" "$usb_dir"
     fetch "$wdi_url" "$cache/libwdi-$wdi_ver.tar.gz" "$wdi_sha"
@@ -387,7 +396,7 @@ objects() {
     shift 3
     local mflags=(-I"$mbt_dir/include" -iquote "$here/core" "-DMBEDTLS_CONFIG_FILE=\"installer_mbedtls.h\"")
     local flags=(-std=c++17 -Os -Wall -Wextra -Wno-missing-field-initializers -ffunction-sections -fdata-sections
-        -ffile-prefix-map="$repo"=. -I"$dir/gen" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
+        -ffile-prefix-map="$repo"=. -I"$dir/gen" -I"$zlib_dir" -DFUNEOS_SEQ=0 "${trust[@]}" "${mflags[@]}" "$@")
     local c s o
     if ((lsmode == 0)); then
         ver="$("$cxx" --version | sed -n 1p) $("$cc" --version | sed -n 1p)"
@@ -399,6 +408,10 @@ objects() {
         pool object "$o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "${mflags[@]}" -I"$mbt_dir/library" "$@" \
             -c "$c"
         objs+=("$o")
+    done
+    for c in adler32 crc32 inffast inflate inftrees zutil; do
+        pool object "$dir/obj/zlib_$c.o" "$cc" -std=gnu23 -O2 -w -ffunction-sections -fdata-sections "$@" -c "$zlib_dir/$c.c"
+        objs+=("$dir/obj/zlib_$c.o")
     done
     for s in "${core[@]}"; do
         pool object "$dir/obj/core_$s.o" "$cxx" "${flags[@]}" -c "$here/core/$s.cpp"
@@ -435,7 +448,7 @@ linkto() {
 }
 
 linux_in() {
-    local dir=${1:-/out} play=(core/json net/http net/url sys/cardlayout sys/ext4 sys/fatid)
+    local dir=${1:-/out} play=(core/json lib/inflate lib/uptdata net/http net/url sys/cardlayout sys/ext4 sys/fatid)
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
@@ -493,7 +506,7 @@ win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
     local dir=$out/win64$kind winflags winsrc=(route drivers wizard)
-    local play=(core/json net/http sys/cardlayout sys/ext4 sys/fatid)
+    local play=(core/json lib/inflate lib/uptdata net/http sys/cardlayout sys/ext4 sys/fatid)
     if ((lsmode == 0)); then
         sources
         gen "$dir"
@@ -602,6 +615,7 @@ if [[ ${1:-} == linux-in ]]; then
     [[ ${FUNEOS_INSTALLER_INNER:-} == 1 ]] || { echo "installer: linux-in runs inside the build container" >&2; exit 2; }
     cache=${FUNEOS_CACHE:?}
     mbt_dir=$cache/src/mbedtls-$mbt_ver
+    zlib_dir=$cache/src/zlib-$zlib_ver
     usb_dir=$cache/src/libusb-$usb_ver
     [[ ${FUNEOS_INSTALLER_KIND:-} != -release ]] || trust=()
     . "$repo/player/objects.sh"

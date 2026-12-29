@@ -23,6 +23,7 @@
 #include "../lib/nwa.h"
 #include "../lib/nwaset.h"
 #include "../lib/instwords.h"
+#include "../lib/uptdata.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
@@ -35,6 +36,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kChunk = 1u << 20;
+static_assert(kChunk == kUptPiece);
 constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
 constexpr int64_t kRemoveMs = 30000, kOffMs = 30000;
@@ -522,7 +524,7 @@ std::string nwa_own(const UptHeader& h, const std::string& text, bool texted)
         const UptEntry& e = h.e[r.part == kHeadParts[0]   ? upt_index("bootimg")
                                 : r.part == kHeadParts[3] ? upt_index("android")
                                                           : upt_index("tee")];
-        if (r.length != e.size || r.sha != hex_str(e.sha, sizeof e.sha))
+        if (r.length != e.full || r.sha != hex_str(e.full_sha, sizeof e.full_sha))
             w = "the file's " + r.part + " is not the one its heads name";
         seen++;
     }
@@ -946,11 +948,11 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         std::string dev = slot_part(env, board::kRecNames[i], fs);
         if (dev.empty())
             return std::string("no ") + board::kRecNames[i] + " partition";
-        if (c.size > part_bytes(env, dev))
+        if (c.full > part_bytes(env, dev))
             return std::string(board::kRecNames[i]) + " above its partition";
         r.e[i].name = board::kRecNames[i];
-        r.e[i].size = c.size;
-        memcpy(r.e[i].sha, c.sha, 32);
+        r.e[i].size = c.full;
+        memcpy(r.e[i].sha, c.full_sha, 32);
     }
     if (kAb && !part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
         return "boot not read";
@@ -1821,8 +1823,8 @@ bool Engine::source(std::string& why)
     dtbo_ = kAb && d4.size == r_.e[1].size && memcmp(d4.sha, r_.e[1].sha, 32) == 0 ? kUptDtbo004 : kUptDtbo;
     for (size_t i = 0; i < kRecEntries; i++) {
         const UptEntry& c = head_.e[entry(i)];
-        if (c.size != r_.e[i].size || memcmp(c.sha, r_.e[i].sha, 32) != 0 ||
-            c.size > part_bytes(env_, slot_part(env_, board::kRecNames[i], fs_))) {
+        if (c.full != r_.e[i].size || memcmp(c.full_sha, r_.e[i].sha, 32) != 0 ||
+            c.full > part_bytes(env_, slot_part(env_, board::kRecNames[i], fs_))) {
             log("entry " + c.name + " differs from the record or its partition");
             why = "size";
             return false;
@@ -1870,7 +1872,7 @@ bool Engine::write_system(size_t i)
 {
     std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
     const UptEntry& e = head_.e[entry(i)];
-    size_t head = (size_t)std::min<uint64_t>(kChunk, e.size), lead = std::min<size_t>(kAb ? kMiscSector : 4096, head);
+    size_t head = (size_t)std::min<uint64_t>(kChunk, e.full), lead = std::min<size_t>(kAb ? kMiscSector : 4096, head);
     if constexpr (kRk) {
         if (i == kRecBoot)
             lead = std::min<size_t>(kMiscSector, head);
@@ -1885,30 +1887,40 @@ bool Engine::write_system(size_t i)
             feed();
             return n == 0 || (env_.io.write(out, p, n, (off_t)at) == (ssize_t)n && env_.io.sync(out) == 0);
         };
-        auto get = [&](uint64_t at, size_t n) { return pread(in, buf.data(), n, (off_t)(e.off + at)) == (ssize_t)n; };
+        auto from = [&](uint64_t at, uint8_t* p, size_t n) { return pread(in, p, n, (off_t)at) == (ssize_t)n; };
+        UptData data;
+        auto get = [&](uint64_t at, size_t n) {
+            if constexpr (kNw)
+                return data.get(at, buf.data(), n);
+            else
+                return from(e.off + at, buf.data(), n);
+        };
         sig::Sha256 body;
-        bool ok = in >= 0 && out >= 0 && put_at(zero.data(), lead, 0) && put_at(zero.data(), head - lead, lead);
-        for (uint64_t at = head; ok && at < e.size;) {
-            size_t n = (size_t)std::min<uint64_t>(kChunk, e.size - at);
+        bool ok = in >= 0 && out >= 0;
+        if constexpr (kNw)
+            ok = ok && data.open(e, from);
+        ok = ok && put_at(zero.data(), lead, 0) && put_at(zero.data(), head - lead, lead);
+        for (uint64_t at = head; ok && at < e.full;) {
+            size_t n = (size_t)std::min<uint64_t>(kChunk, e.full - at);
             ok = get(at, n) && put_at(buf.data(), n, at);
             body.add(buf.data(), n);
             at += n;
         }
         uint8_t want[32], got[32];
         body.end(want);
-        ok = ok && (e.size == head ||
-                    (range_sha(dev, head, e.size - head, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0));
+        ok = ok && (e.full == head ||
+                    (range_sha(dev, head, e.full - head, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0));
         bool headed = ok;
         if constexpr (kRk) {
             ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead);
             if (ok)
                 sig::sha256(buf.data() + lead, head - lead, want);
             ok = ok && range_sha(dev, lead, head - lead, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0 &&
-                 put_at(buf.data(), lead, 0) && part_sha(dev, e.size, got, h_.feed, env_.io) &&
-                 memcmp(got, e.sha, 32) == 0;
+                 put_at(buf.data(), lead, 0) && part_sha(dev, e.full, got, h_.feed, env_.io) &&
+                 memcmp(got, e.full_sha, 32) == 0;
         } else {
             ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead) && put_at(buf.data(), lead, 0) &&
-                 part_sha(dev, e.size, got, h_.feed, env_.io) && memcmp(got, e.sha, 32) == 0;
+                 part_sha(dev, e.full, got, h_.feed, env_.io) && memcmp(got, e.full_sha, 32) == 0;
         }
         if (!ok && headed && !put_at(zero.data(), lead, 0))
             log("system head not zeroed again");

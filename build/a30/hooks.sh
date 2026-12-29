@@ -465,7 +465,8 @@ hook_pack() {
             fi
             upt_facts
             rm -f "$upg"
-            python3 -I "$here/upg.py" pack "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$ver" "${prev:--}" ||
+            python3 -I "$here/upg.py" pack "$magic" "$seq" "$out" "$upg" "$here/heads-$b.txt" "$ver" "${prev:--}" \
+                $([[ $packed == 0 ]] || echo packed) ||
                 die "${upg##*/} not written"
             (cd "$out" && sha256sum boot.img tz.img system.img heads.txt windows.txt) > "$out/sums.txt"
             sed -i '/^upg /d' "$out/build.txt" 2> /dev/null || true

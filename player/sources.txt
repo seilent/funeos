@@ -67,6 +67,7 @@ lib lib/cue.cpp
 lib lib/index.cpp
 lib lib/library.cpp
 lib lib/inflate.cpp
+lib lib/uptdata.cpp
 lib lib/lrc.cpp
 lib lib/lrcstore.cpp
 lib lib/fetchtab.cpp

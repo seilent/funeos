@@ -14,8 +14,11 @@ namespace fd {
 
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
 constexpr size_t kUptMagic = 8, kUptEntriesAt = 24, kUptCrcAt = kUptHead - 4, kUptChangeAt = kUptMagic + 4;
-constexpr uint32_t kUptVersion = 2, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA40 = 0, kMinSeqA50 = 0,
-                   kMinSeqDX160 = 0, kMinSeqM500 = 0;
+constexpr size_t kUptPackAt = kUptMagic + 8 + 32 + 4;
+constexpr char kUptPack[] = "FNPACK01";
+constexpr uint64_t kUptPiece = 1ull << 20;
+constexpr uint32_t kUptVersion = 2, kUptPacked = 3, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA40 = 0,
+                   kMinSeqA50 = 0, kMinSeqDX160 = 0, kMinSeqM500 = 0;
 
 struct UptBoard {
     const char* board;
@@ -29,6 +32,7 @@ struct UptBoard {
     const uint64_t* caps;
     uint64_t total;
     uint32_t min_seq;
+    const char* packed = nullptr;
 };
 
 inline constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
@@ -38,22 +42,23 @@ inline constexpr UptBoard kA105Board = {"a105", "A105", "a105.upt", "a105.upt.si
 inline constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee", "android"};
 inline constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
-                           std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
+                           std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30, "android"};
 inline constexpr const char* kA40Names[] = {"heads", "windows", "bootimg", "tee", "android"};
 inline constexpr uint64_t kA40Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA40Board = {"a40", "NW-A40", "a40.upg", "a40.upg.sig", "FNA040U1", nullptr,
-                           std::size(kA40Names), kA40Names, kA40Caps, UINT64_MAX, kMinSeqA40};
+                           std::size(kA40Names), kA40Names, kA40Caps, UINT64_MAX, kMinSeqA40, "android"};
 inline constexpr const char* kA50Names[] = {"heads", "windows", "bootimg", "tee", "android"};
 inline constexpr uint64_t kA50Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
-                           std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50};
+                           std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50, "android"};
 inline constexpr const char* kA345Names[] = {"heads-a30",   "heads-a40",   "heads-a50", "windows",
                                              "bootimg-a30", "bootimg-a40", "bootimg-a50", "tee-a30",
                                              "tee-a40",     "tee-a50",     "android"};
 inline constexpr uint64_t kA345Caps[] = {65536,     65536,    65536,    4096,     0x1000000, 0x1000000,
                                          0x1000000, 0x500000, 0x500000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA345Board = {"a345", "NW-A30, NW-A40 and NW-A50", "a30-a40-a50.upg", "a30-a40-a50.upg.sig",
-                            "FNA345U1", nullptr, std::size(kA345Names), kA345Names, kA345Caps, UINT64_MAX, 0};
+                            "FNA345U1", nullptr, std::size(kA345Names), kA345Names, kA345Caps, UINT64_MAX, 0,
+                            "android"};
 inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"};
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
@@ -70,14 +75,15 @@ static_assert(upt_changes_at(kA105Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA30Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA40Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA50Board) + kUptChangeAt <= kUptCrcAt &&
-              upt_changes_at(kA345Board) + kUptChangeAt <= kUptCrcAt &&
+              upt_changes_at(kA345Board) + kUptPackAt <= kUptCrcAt &&
               upt_changes_at(kDX160Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kM500Board) + kUptChangeAt <= kUptCrcAt);
 
 struct UptEntry {
     std::string name;
-    uint64_t off = 0, size = 0;
-    uint8_t sha[32] = {};
+    uint64_t off = 0, size = 0, full = 0;
+    uint8_t sha[32] = {}, full_sha[32] = {};
+    uint32_t pieces = 0;
 };
 
 struct UptHeader {
@@ -119,7 +125,8 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
     if (memcmp(raw, b.magic, kUptMagic) != 0)
         return UptFault::Magic;
     out.version = le32(raw + 8);
-    if (out.version != kUptVersion)
+    const bool pack = b.packed && out.version == kUptPacked;
+    if (out.version != kUptVersion && !pack)
         return UptFault::Version;
     if (le32(raw + kUptCrcAt) != crc)
         return UptFault::Crc;
@@ -130,7 +137,10 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
         return UptFault::Release;
     const uint8_t* c = raw + upt_changes_at(b);
     size_t room = kUptCrcAt - upt_changes_at(b);
-    if (!zero(c, room)) {
+    if (pack) {
+        if (memcmp(c, kUptPack, kUptMagic) != 0 || !zero(c + kUptPackAt, room - kUptPackAt))
+            return UptFault::Changes;
+    } else if (!zero(c, room)) {
         uint32_t n = le32(c + kUptMagic);
         if (!b.changes || memcmp(c, b.changes, kUptMagic) != 0 || n == 0 || n > room - kUptChangeAt ||
             !zero(c + kUptChangeAt + n, room - kUptChangeAt - n) ||
@@ -154,6 +164,17 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
             return UptFault::Offset;
         if (e.size == 0 || e.size > b.caps[at] || e.size > b.total)
             return UptFault::Size;
+        e.full = e.size;
+        memcpy(e.full_sha, e.sha, sizeof e.full_sha);
+        if (pack && e.name == b.packed) {
+            e.full = le64(c + kUptMagic);
+            memcpy(e.full_sha, c + kUptMagic + 8, sizeof e.full_sha);
+            if (e.full == 0 || e.full > b.caps[at] || e.full % kUptHead || le32(c + kUptMagic + 40) != kUptPiece)
+                return UptFault::Size;
+            e.pieces = (uint32_t)((e.full + kUptPiece - 1) / kUptPiece);
+            if ((uint64_t)e.pieces * 4 >= e.size)
+                return UptFault::Size;
+        }
         end = (e.off + e.size + kUptHead - 1) / kUptHead * kUptHead;
     }
     return end == file_size ? UptFault::Ok : UptFault::End;

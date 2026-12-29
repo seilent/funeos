@@ -27,7 +27,8 @@ out=(
     playlog.h
     remote.cpp remote.h render.cpp render.h rkboot.h rksha1.h rules.cpp rules.txt seal.cpp seal.h search.cpp search.h
     shelf.cpp shelf.h sizeword.h svcplay.cpp svcplay.h tagfind.h tagjob.cpp tagjob.h
-    arttake.cpp arttake.h taken.cpp taken.h took.h tagsave.cpp tagsave.h tagwrite.cpp tagwrite.h thumbs.h tz.cpp tz.h tzdata.h updrec.h upt.h watch.cpp watch.h
+    arttake.cpp arttake.h taken.cpp taken.h took.h tagsave.cpp tagsave.h tagwrite.cpp tagwrite.h thumbs.h tz.cpp tz.h tzdata.h updrec.h upt.h
+    uptdata.cpp uptdata.h watch.cpp watch.h
 )
 declare -A on
 for f in "${in[@]}"; do on[$f]=in; done

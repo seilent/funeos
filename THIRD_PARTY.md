@@ -177,6 +177,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `funeos-install`, `funeos-install.exe` | libusb | 1.0.30 | LGPL-2.1-or-later | https://github.com/libusb/libusb | `libusb-1.0.30.tar.bz2` |
 | `funeos-install.exe` | libwdi, patched (`installer/patches/`) | 1.5.1 | LGPL-3.0-or-later | https://github.com/pbatard/libwdi | `libwdi-1.5.1.tar.gz` |
 | `funeos-install`, `funeos-install.exe` | Mbed TLS, custom config (`installer/core/installer_mbedtls.h`) | 3.6.7 | Apache-2.0 or GPL-2.0-or-later, used under Apache-2.0 | https://github.com/Mbed-TLS/mbedtls | `mbedtls-3.6.7.tar.bz2` |
+| `funeos-install`, `funeos-install.exe` | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |
 | `funeos-install` | musl | 1.2.6 | MIT | https://musl.libc.org/ | not attached |
 | `funeos-install` | libstdc++, libgcc, libgcc_eh | GCC 15.2.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached (the exception covers the linked runtime) |
 | `funeos-install.exe` | mingw-w64 runtime (UCRT) | 14.0.0 | ZPL-2.1, parts public domain or BSD style | https://www.mingw-w64.org/ | not attached |

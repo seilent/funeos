@@ -44,6 +44,8 @@ esac
 kconfig=$km/stock/config
 prev=${FUNEOS_A30_PREV:-}
 first=${FUNEOS_A30_FIRST:-}
+packed=${FUNEOS_A30_PACKED:-0}
+[[ $packed == 0 || $packed == 1 ]] || die "FUNEOS_A30_PACKED $packed, want 0 or 1"
 boot_max=$(conf boot_max)
 . "$here/hooks.sh"
 
@@ -78,7 +80,8 @@ system partition as the root, the rootfs carries the dev root mark etc/funeos/de
 and which the release tools refuse, and the output goes beside the others with -devroot, with no .upg: upt refuses
 the flag, all skips it, and info prints the build's build.txt and verified.txt. Output: \$FUNEOS_WORK/out/<board>/
 and \$FUNEOS_WORK/out/<board>.upg. \$FUNEOS_A30_PREV names the previous release's <board>.upg, whose heads the new
-heads extend; a build of a seq above 0 needs it, or \$FUNEOS_A30_FIRST set to its version for the first release. all
+heads extend; a build of a seq above 0 needs it, or \$FUNEOS_A30_FIRST set to its version for the first release.
+With FUNEOS_A30_PACKED=1 the .upg holds system.img packed, which v0.6.2 and older refuse: site-publish.sh takes none. all
 runs unpack, kmod, rootfs, pack, upt and verify. imglist prints the path of each file an image compare reads,
 relative to \$FUNEOS_WORK. inputs runs unpack and kmod and checks the files rootfs reads, with no image. writer
 builds recovery.img alone and puts it into the built player, for a player package or a dev player, never for an

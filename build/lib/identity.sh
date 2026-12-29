@@ -102,6 +102,14 @@ sidecar_system() {
     read -r off size sr_sha <<< "$e"
     [[ $off =~ ^[0-9]+$ && $size =~ ^[0-9]+$ && $sr_sha =~ ^[0-9a-f]{64}$ ]] || die "$sr_tool info names no $sr_part entry of $2"
     [[ ! -e $3 && ! -L $3 ]] || die "$3 exists: read it, then remove it"
+    e=$(sed -n "s/^full $sr_part size \([0-9]*\) sha256 \([0-9a-f]*\)\$/\1 \2/p" <<< "$sr_info")
+    if [[ -n $e ]]; then
+        read -r size sr_sha <<< "$e"
+        python3 -I "$1/$sr_tool" system "$2" "$3" || die "the $sr_part entry of $2 does not unpack"
+        [[ $(stat -c %s "$3") == "$size" && $(sha256sum < "$3" | cut -c1-64) == "$sr_sha" ]] ||
+            die "the $sr_part entry of $2 does not unpack to the $size bytes of sha256 $sr_sha its header names"
+        return 0
+    fi
     dd if="$2" of="$3" bs=1M iflag=skip_bytes,count_bytes skip="$off" count="$size" status=none ||
         die "the $sr_part entry of $2 does not copy out"
     [[ $(stat -c %s "$3") == "$size" && $(sha256sum < "$3" | cut -c1-64) == "$sr_sha" ]] ||

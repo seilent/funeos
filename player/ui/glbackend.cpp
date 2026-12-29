@@ -470,13 +470,14 @@ bool GlBackend::open()
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
         constexpr int64_t kOwedLight = 1 << 20;
-        std::vector<uint32_t> owed, light;
+        std::vector<uint32_t> owed;
+        std::vector<GpuLight> light;
         for (size_t i = 0; i < pool_.size(); i++) {
             int c = pool_cls_[i];
             if (c >= 0 && c < (int)classes_.size() && (!classes_[(size_t)c].group || c == kClsNpSnap))
                 owed.push_back(pool_[i].id);
-            if ((int64_t)pool_[i].w * pool_[i].h <= kOwedLight)
-                light.push_back(pool_[i].id);
+            if (int64_t px = (int64_t)pool_[i].w * pool_[i].h; px <= kOwedLight)
+                light.push_back({pool_[i].id, px});
         }
         table_.own_owe(std::move(owed), std::move(light));
     }

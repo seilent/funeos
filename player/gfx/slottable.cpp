@@ -1550,9 +1550,13 @@ int SlotTable::owed_near(uint32_t seq) const
                     return true;
         return false;
     };
+    const int64_t room = spare_ < INT64_MAX ? spare_ - kOwedNs : 0;
+    auto fits = [&](uint32_t id) {
+        return std::any_of(light_.begin(), light_.end(),
+                           [&](const GpuLight& l) { return l.id == id && l.px * kTexelPs / 1000 <= room; });
+    };
     for (size_t i = 0; owed_go_ && i < owed_.size(); i++)
-        if (uint32_t id = owed_[i];
-            std::find(light_.begin(), light_.end(), id) != light_.end() && own_ready(id) && !drawn(id))
+        if (uint32_t id = owed_[i]; fits(id) && own_ready(id) && !drawn(id))
             return (int)i;
     return -1;
 }

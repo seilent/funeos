@@ -108,6 +108,11 @@ struct GpuOwnRect {
     Rect r;
 };
 
+struct GpuLight {
+    uint32_t id = 0;
+    int64_t px = 0;
+};
+
 struct GpuHand {
     int64_t ns = -1;
     uint32_t seq = 0;
@@ -131,7 +136,7 @@ public:
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
         wipe_clear();
     }
-    void own_owe(std::vector<uint32_t> ids, std::vector<uint32_t> light)
+    void own_owe(std::vector<uint32_t> ids, std::vector<GpuLight> light)
     {
         owed_ = std::move(ids);
         light_ = std::move(light);
@@ -420,7 +425,8 @@ private:
     bool rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int used, bool busy);
 
     std::vector<Slot> slots_;
-    std::vector<uint32_t> last_, owed_, light_;
+    std::vector<uint32_t> last_, owed_;
+    std::vector<GpuLight> light_;
     std::vector<std::pair<int, int>> stale_;
     std::vector<GpuOwnRect> rects_;
     int rect_waits_ = 0;

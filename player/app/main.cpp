@@ -21764,7 +21764,7 @@ std::string fonts_dir();
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, asksync, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
+                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a dacwait, dacplay, dacask or dacoff field the USB AUDIO page with a computer connected, playing, asked to leave by its last row or the screen off and on over that question, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, asksync, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -21786,7 +21786,8 @@ std::string fonts_dir();
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
                                        "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
                                        "sysupdateloop", "syscard", "syscheck", "sysscan", "sysformat", "sysusb",
-                                       "sysusbpower", "headup", "headdown", "headlockup", "headlockdown"};
+                                       "sysusbpower", "headup", "headdown", "headlockup", "headlockdown", "dacwait",
+                                       "dacplay", "dacask", "dacoff"};
     auto ask_at = std::find_first_of(f.begin() + 1, f.end(), std::begin(asks), std::end(asks));
     bool switch_rx = std::find(f.begin() + 1, f.end(), "moves") == f.end() &&
                      std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
@@ -21800,7 +21801,7 @@ std::string fonts_dir();
                     ask == "headlockup" || ask == "headlockdown";
         bool store = ask == "askstoretap" || ask == "askstoredouble";
         bool sys_ask = ask == "asknotice" || ask == "askplayer" || ask == "askupdate" || ask == "askgoback" ||
-                       ask == "askstorage" || store || ask.compare(0, 3, "sys") == 0;
+                       ask == "askstorage" || store || ask.compare(0, 3, "sys") == 0 || ask.compare(0, 3, "dac") == 0;
         int at = std::max(end, 1600), up = 1000;
         int hud = (tok::motion_volumeOpenEnd >> kFxBits) + (tok::motion_volumeRestHold >> kFxBits) +
                   (tok::motion_volumeRestSlow >> kFxBits) + (tok::motion_volumeScrimOut >> kFxBits) + 500;
@@ -21938,6 +21939,48 @@ std::string fonts_dir();
             acts.push_back({at, [&shot_sys](int) { shot_sys.exp = true; }});
             if (ask == "sysusbpower")
                 key(at + up, Ev::PowerHold);
+        } else if (ask.compare(0, 3, "dac") == 0) {
+            UsbDacState s;
+            s.up = s.configured = true;
+            s.live = ask != "dacwait";
+            s.rate = 44100;
+            pick = "yes";
+            acts.push_back({at, [&app, s](int t) {
+                                app.set_usb_dac(s);
+                                app.shot_open_page(PageId::UsbDac, t);
+                            }});
+            at += up;
+#ifndef FD_ALSA
+            bool asks = ask == "dacask" || ask == "dacoff";
+            for (int k = asks ? 0 : 2; k < 2; k++)
+                acts.push_back({at + 50 * k, [&app, &broken, k](int t) {
+                                    int n = app.shot_style_row(style::kDacLeaveKey);
+                                    Rect b = n < 0 ? Rect{} : app.shot_style_rect({style::Hit::Row, n});
+                                    if (b.empty()) {
+                                        fprintf(stderr, "funeos: shot dac no row to leave by\n");
+                                        broken = true;
+                                        return;
+                                    }
+                                    app.event(std_event({k ? Ev::TouchUp : Ev::TouchDown, t,
+                                                         fx_div(fx_int((b.x0 + b.x1) / 2), tok::u),
+                                                         fx_div(fx_int((b.y0 + b.y1) / 2), tok::u)}),
+                                              t);
+                                }});
+            if (asks) {
+                at += 2 * up;
+                acts.push_back({at - 50, [&app, &broken](int) {
+                                    if (app.shot_ask_drawn())
+                                        return;
+                                    fprintf(stderr, "funeos: shot dac no question after the row\n");
+                                    broken = true;
+                                }});
+            }
+#endif
+            if (ask == "dacoff") {
+                acts.push_back({at, [&app](int t) { app.screen_off(t); }});
+                acts.push_back({at + 500, [&app](int t) { app.wake(t); }});
+                at += up;
+            }
         } else if (ask == "syspower" || ask == "sysupdate") {
             bool update = ask == "sysupdate";
             acts.push_back({at, [&shot_sys, update](int) {
@@ -22223,6 +22266,15 @@ std::string fonts_dir();
         } else if (answer && !pick.empty()) {
             item(at, pick, 50);
             at += up;
+            if (ask == "dacask") {
+                at += 2 * up;
+                acts.push_back({at - 50, [&app, &broken](int) {
+                                    if (!app.held(PageId::UsbDac))
+                                        return;
+                                    fprintf(stderr, "funeos: shot dac still on its page after yes\n");
+                                    broken = true;
+                                }});
+            }
         }
         end = at;
     }

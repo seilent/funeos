@@ -3030,7 +3030,7 @@ private:
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk,
+        ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk, DacLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -3498,6 +3498,8 @@ private:
     void style_web_rows(style::SetModel& m) const;
     void style_sync_rows(style::SetModel& m) const;
     void style_pair_rows(style::SetModel& m) const;
+    void style_dac_rows(style::SetModel& m) const;
+    void style_dac_press(int key, int64_t now);
     void style_sheet_rows();
     bool style_rows_kind() const
     {
@@ -3507,7 +3509,8 @@ private:
     bool style_list_top() const
     {
         return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
-               at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats) || at_top(PageId::Sync);
+               at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats) || at_top(PageId::Sync) ||
+               at_top(PageId::UsbDac);
     }
     void style_system(int64_t now, bool cut);
     void style_system_rows(style::SetModel& m) const;
@@ -4093,6 +4096,9 @@ private:
     bool bt_asks() const;
     bool bt_ask_due() const;
     void bt_ask_tick(int64_t now);
+    bool dac_asks() const { return over_ == Over::Dialog && !over_closing_ && dialog_ == DialogKind::DacLeave; }
+    void dac_ask_tick(int64_t now);
+    void dac_ask_close(int64_t now);
     void bt_ask_close(int64_t now);
     bool phone_linked() const;
     bool phone_kept() const;
@@ -9611,6 +9617,8 @@ private:
     uint64_t web_empty_key_ = 0;
     uint32_t web_empty_gen_ = 0, web_sheet_gone_ = 0;
     bool web_pop_ = false, web_back_ = false, mode_pop_ = false;
+    bool dac_go_ = false;
+    int64_t dac_ask_at_ = -1;
     int web_reopen_ = 0;
     int64_t web_back_in_ = 0;
     int64_t web_trash_at_ = -1;

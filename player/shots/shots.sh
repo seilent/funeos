@@ -918,6 +918,9 @@ done
 for head_case in headup headdown headlockup headlockdown; do
     ask_list+=("style:home:1000:0:$head_case:restlog:teal" "style:np:1000:1:$head_case:restlog:teal")
 done
+[[ $board != a105 ]] || for dac_case in dacwait dacplay dacask dacoff dacask:answer; do
+    ask_list+=("style:home:1000:0:$dac_case:restlog:teal")
+done
 for sys_case in syspower sysupdate sysupdateloop syscard syscheck sysscan sysformat sysusb sysusbpower; do
     ask_list+=("style:home:1000:0:$sys_case:restlog:teal")
 done

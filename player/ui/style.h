@@ -755,6 +755,7 @@ struct SetModel {
 };
 
 constexpr int kRowVerb = -2, kRowLine = -3, kRowHead = -4, kViewKey = 1 << 20, kWifiKey = 1 << 19;
+constexpr int kDacLeaveKey = 3;
 constexpr int kSetBlock = 88, kSetReach = 264, kSetStub = px_of(tok::rail_eqGap), kSetWide = 16,
               kSetHeadH = px_of(tok::rail_recentDrop);
 constexpr int kTwoLine = 42, kTwoLead = 70, kTwoTail = px_of(tok::rail_textPitch) + kTwoLine - kTwoLead,
@@ -771,8 +772,9 @@ static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <=
 constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
                                         PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats,
-                                        PageId::Sync};
-constexpr int kListPageCount = 9;
+                                        PageId::Sync, PageId::UsbDac};
+constexpr int kListPageCount = 10;
+static_assert(std::size(kListPages) == kListPageCount, "each list page has its own model");
 
 constexpr int page_slot(PageId id)
 {
@@ -1598,6 +1600,7 @@ public:
     }
     bool page_moving(int64_t now) const { return busy() && (move_.at < 0 || now < move_.end); }
     bool settled(int64_t now) const { return !page_moving(now); }
+    bool swiping() const { return sw_.on; }
     bool take_landed() { return std::exchange(landed_, false); }
     const char* motion_term(int64_t now, bool shown, bool* idle = nullptr) const;
 #if FD_DEVCTL || !defined(FD_ALSA)
@@ -2342,7 +2345,7 @@ private:
     static uint32_t first_item(PageId id)
     {
         return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan ||
-                       id == PageId::System || id == PageId::Stats || id == PageId::Sync
+                       id == PageId::System || id == PageId::Stats || id == PageId::Sync || id == PageId::UsbDac
                    ? 0
                    : kNone;
     }
@@ -4381,6 +4384,7 @@ struct NoStyle {
     void posted();
     bool page_moving(int64_t now) const;
     bool settled(int64_t now) const;
+    bool swiping() const;
     bool take_landed();
     const char* motion_term(int64_t now, bool shown, bool* idle = nullptr) const;
 #if FD_DEVCTL || !defined(FD_ALSA)

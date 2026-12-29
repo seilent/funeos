@@ -15199,6 +15199,7 @@ bool App::dialog_leads() const
     switch (dialog_) {
     case DialogKind::BtLeave:
     case DialogKind::BtPlay:
+    case DialogKind::DacLeave:
     case DialogKind::Rebuild:
     case DialogKind::Check:
     case DialogKind::Format:
@@ -15264,6 +15265,10 @@ void App::dialog_act(const std::string& item, int64_t now)
             player_->line_keep();
         else
             line_refuse();
+        return;
+    }
+    if (dialog_ == DialogKind::DacLeave) {
+        dac_go_ = item == kYes;
         return;
     }
     if (dialog_ == DialogKind::BtLeave) {
@@ -29272,6 +29277,8 @@ void App::style_pages_feed(int64_t now)
                 style_rescan_rows(m);
             } else if (id == PageId::System) {
                 style_system_rows(m);
+            } else if (id == PageId::UsbDac) {
+                style_dac_rows(m);
             } else if (id == PageId::Eq) {
                 style_eq_rows(m);
             } else if (id == PageId::Bt) {
@@ -29462,6 +29469,54 @@ void App::style_pair_rows(style::SetModel& m) const
         m.rows[0].push_back(std::move(hint));
 }
 
+namespace {
+
+constexpr int kDacState = 1, kDacEq = 2, kDacLeave = style::kDacLeaveKey, kDacAct = 10;
+constexpr int64_t kDacAskMs = 2000;
+
+}
+
+void App::style_dac_rows(style::SetModel& m) const
+{
+    m.words = {"usb audio"};
+    m.rows.resize(1);
+    std::vector<style::SetRow>& rows = m.rows[0];
+    style::SetRow state, eq;
+    state.title = usb_dac_page_.state();
+    if (usb_dac_page_.name() != m.words[0])
+        state.value = usb_dac_page_.name();
+    state.key = kDacState;
+    rows.push_back(std::move(state));
+    for (const UsbDacPage::SRow& s : usb_dac_page_.rows()) {
+        style::SetRow r;
+        r.title = s.title;
+        r.value = s.value;
+        r.key = kDacAct + (int)s.act;
+        r.acts = true;
+        rows.push_back(std::move(r));
+    }
+    int out = eq_output();
+    eq.title = "eq";
+    eq.value = eqs_.on(out) ? eqs_.profile_text(out) : "off";
+    eq.value_given = eq.value != "off" && eq.value != "custom" && eq.value != "flat";
+    eq.key = kDacEq;
+    eq.acts = eq.opens = true;
+    rows.push_back(std::move(eq));
+    rows.push_back({"leave usb audio", "", "", kDacLeave, true});
+}
+
+void App::style_dac_press(int key, int64_t now)
+{
+    if (key == kDacEq)
+        settings_act(SettingsPage::Act::Eq, now);
+    else if (key == kDacLeave && exit_gated(PageId::UsbDac))
+        guard_leave(PageId::UsbDac, GuardGo::Leave, now);
+    else if (key == kDacLeave)
+        mode_leave(now);
+    else if (key >= kDacAct)
+        usb_dac_act((UsbDacPage::Act)(key - kDacAct), now);
+}
+
 void App::style_page_press(const style::SetPress& p, int64_t now)
 {
     if constexpr (board::kStyleUi) {
@@ -29482,6 +29537,8 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
             style_eq_press(p.key, now);
         else if (at_top(PageId::Bt))
             style_bt_press(p, now);
+        else if (at_top(PageId::UsbDac))
+            style_dac_press(p.key, now);
         else if (at_top(PageId::System) && !po_ && storage_form_ == StoreForm::Usb)
             open_leave(UsbLeave::Manual, now);
         style_pressing_ = false;
@@ -29630,7 +29687,8 @@ bool App::style_few()
     if (n < 2)
         return false;
     EqPane* q = sheet_.choice ? band_pane() : nullptr;
-    return sheet_.type || sheet_.led || sheet_.format || (sheet_.value && at_top(PageId::Bt)) || (q && q->pick_short());
+    bool own = at_top(PageId::Bt) || at_top(PageId::UsbDac);
+    return sheet_.type || sheet_.led || sheet_.format || (sheet_.value && own) || (q && q->pick_short());
 }
 
 void App::style_row_of(style::View& v) const
@@ -30204,6 +30262,7 @@ bool App::style_ask(DialogKind k)
 #endif
     case DialogKind::BtLeave:
     case DialogKind::BtPlay:
+    case DialogKind::DacLeave:
     case DialogKind::SvcClear:
     case DialogKind::SvcReset:
     case DialogKind::SvcRemove:
@@ -38975,6 +39034,12 @@ void App::guard_leave(PageId mode, GuardGo go, int64_t now)
         bt_ask_tick(now);
         return;
     }
+    if (style_on()) {
+        guard_go_ = go;
+        dac_ask_at_ = now;
+        dac_ask_tick(now);
+        return;
+    }
     bool shown = phase_ == Phase::Page || phase_ == Phase::Np;
     if (shown && over_ == Over::None && !storage_ && (top() != mode || page_idle(mode, now))) {
         open_guard(go, now);
@@ -38983,6 +39048,34 @@ void App::guard_leave(PageId mode, GuardGo go, int64_t now)
     guard_toast(now);
     guard_note_go_ = go;
     guard_note_shows_ = toast_.shows();
+}
+
+void App::dac_ask_close(int64_t now)
+{
+    dac_ask_at_ = -1;
+    if (!dac_asks())
+        return;
+    dialog_cancel(now);
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw("dac_ask_close");
+}
+
+void App::dac_ask_tick(int64_t now)
+{
+    bool open = dac_asks();
+    if (!open && dac_ask_at_ < 0)
+        return;
+    bool stands = style_on() && held(PageId::UsbDac) && exit_gated(PageId::UsbDac);
+    if (open && !stands)
+        dialog_dismiss(now);
+    if (open || !stands || now - dac_ask_at_ > kDacAskMs)
+        dac_ask_at_ = -1;
+    bool free = page_settled() && !(style_on() && style_.swiping());
+    if (dac_ask_at_ < 0 || over_ != Over::None || storage_ || lock_shown_ || off_ || po_ || !free)
+        return;
+    dac_ask_at_ = -1;
+    open_dialog(DialogKind::DacLeave, "leave usb audio?", {kYes, kNo}, 1, now);
 }
 
 bool App::bt_leave_usb() const { return bt_leave_go_ == GuardGo::UsbDac || bt_leave_go_ == GuardGo::UsbAnswer; }
@@ -43806,6 +43899,7 @@ void App::tick_at(int64_t now, bool frame_only)
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
     bt_ask_tick(now);
+    dac_ask_tick(now);
     if (!link_logs_owed_.empty() && !off_ && !po_ && !storage_ && over_ == Over::None && page_settled() &&
         !toast_.visible(now))
         toast_.show(now, "logs downloaded", std::exchange(link_logs_owed_, std::string()));
@@ -43825,7 +43919,14 @@ void App::tick_at(int64_t now, bool frame_only)
             style_next(now);
     if (mode_pop_ && !style_view_up() && !at_top(PageId::System)) {
         mode_pop_ = false;
-        if (at_top(PageId::Bt))
+        if (at_top(PageId::Bt) || at_top(PageId::UsbDac))
+            mode_leave(now);
+    }
+    if (dac_go_ && !style_view_up() && page_settled()) {
+        dac_go_ = false;
+        if (style_on() && held(PageId::UsbDac) && guard_go_ != GuardGo::Leave)
+            guard_go(PageId::UsbDac, guard_go_, now);
+        else if (style_on() && at_top(PageId::UsbDac))
             mode_leave(now);
     }
     if (note_down_at_ >= 0 && now - note_down_at_ >= ms(tok::input_modeExitHoldMs)) {
@@ -44271,7 +44372,7 @@ int64_t App::wake_step() const
                        menu_pair_.wait.empty() ? -1 : menu_pair_.link_end})
         if (at >= 0)
             take(at);
-    if (in_stack(PageId::UsbDac))
+    if (in_stack(PageId::UsbDac) || (style_on() && held(PageId::UsbDac)))
         take(usb_dac_page_.wake_at(now_));
     if (phone_.active)
         take(phone_active_at_ + kBtArtGateMs);
@@ -44431,7 +44532,7 @@ int64_t App::wake_step() const
     if ((over_ == Over::PullDown || (pull_rests() && over_ == Over::None && !off_ && !style_on() && page_settled())) &&
         wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
-    if (power_new_)
+    if (power_new_ || (dac_go_ && !style_view_up()))
         take(now_ + 1);
     if (plug_at_ >= 0)
         take(std::max(plug_at_, now_ + 100));
@@ -47464,6 +47565,7 @@ void App::screen_off(int64_t now)
     vol_due_ = false;
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = vol_guard_[0] = vol_guard_[1] = false;
     close_guard(now, false);
+    dac_ask_close(now);
     adjust_close(false, now);
     picker_close();
     close_value_sheet(false, true, now);

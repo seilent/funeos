@@ -1068,6 +1068,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.btleave";
     case K::BtPlay:
         return "dialog.btplay";
+    case K::DacLeave:
+        return "dialog.dacleave";
 #ifdef FD_BOARD_A105
     case K::Restore:
         return "dialog.restore";

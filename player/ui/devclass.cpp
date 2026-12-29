@@ -364,6 +364,8 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return dismiss(item, "cancel");
     case K::Leave:
         return yes_no(item, kClsPower | kClsUsb);
+    case K::DacLeave:
+        return yes_no(item, kClsUsb);
     case K::Update:
         return yes_no(item, kClsFw | kClsAsk);
     case K::Format:

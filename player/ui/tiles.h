@@ -187,10 +187,11 @@ public:
         ArtSource song, album;
         return track_sources(track, song, album) && album.kind != ArtKind::None;
     }
-    void show_photos(bool on)
+    void show_photos(bool on, bool away)
     {
-        photo_rev_ += on != photos_on_;
+        photo_rev_ += on != photos_on_ || away != photos_away_;
         photos_on_ = on;
+        photos_away_ = away;
     }
     uint32_t photo_rev() const { return photo_rev_; }
     uint64_t photo_id(uint64_t artist) const;
@@ -531,10 +532,11 @@ private:
     std::unordered_map<uint32_t, TrackArt> tracks_;
     uint64_t tracks_use_ = 0, tracks_lost_ = 0;
     std::vector<CoverNote> covers_;
-    std::vector<ArtPhoto> photos_;
+    std::vector<ArtPhoto> photos_[2];
+    const ArtPhoto* photo_at(uint64_t id) const;
     std::unordered_map<uint64_t, int> sides_;
     uint32_t photo_rev_ = 0;
-    bool photos_on_ = false;
+    bool photos_on_ = false, photos_away_ = false;
     std::unordered_multimap<uint64_t, uint32_t> cover_albums_;
     std::string card_dir_;
     std::unordered_map<uint64_t, Entry> map_;

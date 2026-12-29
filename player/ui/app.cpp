@@ -26233,7 +26233,7 @@ void App::style_feed(int64_t now)
         put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);
         h.lists = prefs().playlists;
         h.books = prefs().books;
-        tiles_.show_photos(prefs().artist_photo && !area_only());
+        tiles_.show_photos(prefs().artist_photo, area_only());
         if (!snap || style_pins_photos_ != tiles_.photo_rev()) {
             h.pins = style::Songs{};
             style_pins_ok_ = false;
@@ -41864,6 +41864,8 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     np_.follow_song(now);
     want_lyrics();
+    if (bool away = area_only(); bd_src_ && std::exchange(away_told_, away) != away)
+        bd_src_->set_away(away);
     if (!style_on()) {
         backdrop_tick(now);
     }
@@ -43129,6 +43131,13 @@ std::shared_ptr<BdImage> bd_image(BackdropDone& d)
 
 }
 
+static const char* area_note(int err)
+{
+    return err == ENOSPC  ? "internal storage full"
+           : err == EROFS ? "internal storage read only"
+                          : "internal storage error";
+}
+
 void App::backdrop_tick(int64_t now)
 {
     np_.trim_backdrop(now);
@@ -43145,8 +43154,10 @@ void App::backdrop_tick(int64_t now)
         toast_.show(now,
                     ban.code == PushCode::Ok         ? "photo blocked"
                     : ban.code == PushCode::NotFound ? "photo changed"
-                    : ban.err == ENOSPC              ? "card full"
-                                                     : eq_card_note(ban.err, sys_ && sys_->card_unfinished()).first,
+                    : bd_away_ && ban.code != PushCode::Busy
+                        ? area_note(ban.err)
+                    : ban.err == ENOSPC ? "card full"
+                                        : eq_card_note(ban.err, sys_ && sys_->card_unfinished()).first,
                     ban.name);
     if (uint32_t g = bd_src_->blocks_gen(); g != bd_blocks_gen_) {
         bd_blocks_gen_ = g;
@@ -43371,12 +43382,11 @@ bool App::bd_copy_wait()
 
 void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
 {
-    if (bd_away_)
-        return;
+    const auto& keys = bd_keys_[bd_away_];
     for (const std::string& a : artists) {
         uint64_t k = artist_key(a);
-        auto it = std::lower_bound(bd_keys_.begin(), bd_keys_.end(), std::make_pair(k, 0u));
-        if (it != bd_keys_.end() && it->first == k) {
+        auto it = std::lower_bound(keys.begin(), keys.end(), std::make_pair(k, 0u));
+        if (it != keys.end() && it->first == k) {
             want = it->first;
             crc = it->second;
             return;

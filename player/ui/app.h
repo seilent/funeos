@@ -9424,11 +9424,11 @@ private:
     bool a1_ = false, wait_wake_ = false, loan_shown_ = false, a1_shown_ = false;
     int64_t gone_at_ = -1;
     RoomWait photo_room_, copy_room_;
-    std::vector<std::pair<uint64_t, uint32_t>> bd_keys_;
+    std::vector<std::pair<uint64_t, uint32_t>> bd_keys_[2];
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false, bd_hold_ = false,
-         bd_away_ = false;
+         bd_away_ = false, away_told_ = false;
     struct BdAhead {
         uint64_t key = 0;
         uint32_t crc = 0;

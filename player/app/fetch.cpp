@@ -208,7 +208,7 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
     f.phone_lyrics = link.window_linked(proto::feature::lyrics);
     f.photos = app.prefs().fetch_art;
     f.artist_photo = app.prefs().artist_photo;
-    f.phone_image = link.window_linked(proto::feature::image);
+    f.phone_image = link.window_linked(proto::feature::image) && f.s.key != kFetchArea;
     return f;
 }
 
@@ -442,8 +442,7 @@ int64_t Fetch::pause_end(int64_t now) const
 
 bool Fetch::kind_set(FetchKind k, const FetchFacts& f) const
 {
-    return k == FetchKind::Lyrics ? f.lyrics
-                                  : f.photos && (k == FetchKind::Cover || (f.artist_photo && card_ != kFetchArea));
+    return k == FetchKind::Lyrics ? f.lyrics : f.photos && (k == FetchKind::Cover || f.artist_photo);
 }
 
 bool Fetch::kind_on(FetchKind k, const FetchFacts& f) const

@@ -918,17 +918,24 @@ bool TileCache::lost(uint32_t id, bool track, int px)
 
 uint64_t TileCache::photo_id(uint64_t artist) const
 {
-    auto p = std::lower_bound(photos_.begin(), photos_.end(), artist,
-                              [](const ArtPhoto& a, uint64_t k) { return a.artist < k; });
-    return photos_on_ && p != photos_.end() && p->artist == artist ? p->id : 0;
+    const std::vector<ArtPhoto>& v = photos_[photos_away_];
+    auto p = std::lower_bound(v.begin(), v.end(), artist, [](const ArtPhoto& a, uint64_t k) { return a.artist < k; });
+    return photos_on_ && p != v.end() && p->artist == artist ? p->id : 0;
+}
+
+const ArtPhoto* TileCache::photo_at(uint64_t id) const
+{
+    const std::vector<ArtPhoto>& v = photos_[photos_away_];
+    auto p = std::find_if(v.begin(), v.end(), [id](const ArtPhoto& a) { return a.id == id; });
+    return p == v.end() ? nullptr : &*p;
 }
 
 const Image* TileCache::photo(uint64_t id, int px, CoverTile* cover)
 {
     if (cover)
         *cover = CoverTile::None;
-    auto p = std::find_if(photos_.begin(), photos_.end(), [id](const ArtPhoto& a) { return a.id == id; });
-    if (p == photos_.end())
+    const ArtPhoto* p = photo_at(id);
+    if (!p)
         return nullptr;
     ArtSource s;
     s.id = id;
@@ -1613,8 +1620,8 @@ bool TileCache::photo_ask(uint64_t id, int px)
 {
     if (cover_slot_.want && id == cover_photo_)
         return true;
-    auto p = std::find_if(photos_.begin(), photos_.end(), [id](const ArtPhoto& a) { return a.id == id; });
-    if (!svc_ || !id || p == photos_.end())
+    const ArtPhoto* p = photo_at(id);
+    if (!svc_ || !id || !p)
         return false;
     cover_drop();
     ArtSource s;

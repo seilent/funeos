@@ -76,7 +76,7 @@ constexpr size_t kSrcBuf = 16 * 1024;
 
 bool area_file(const std::string& path) { return *board::kUserArea && in_dir(board::kUserArea, path); }
 
-template <class T> bool area_job(const T& j) { return area_file(j.src.path); }
+bool area_push(const PushJob& j) { return j.area; }
 
 template <class T> bool area_read(const T& r) { return area_file(r.path); }
 
@@ -125,6 +125,7 @@ std::string block_value(uint32_t crc, uint32_t size, uint8_t tier)
 constexpr uint32_t kTileBg = tok::color_tile;
 constexpr size_t kFillMax = 64;
 constexpr size_t kThumbWriteMax = 2;
+constexpr size_t kPhotoPrune = 16;
 constexpr size_t kParkFills = 8, kParkTold = 32;
 constexpr int64_t kParkNs = 1000000000, kRestNs = 2000000000;
 constexpr long kArenaAskKb = 256;
@@ -2079,6 +2080,10 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     persist_ = persist;
     if (artists_)
         store_.open(root_, bd_w_, bd_h_, chunk_, max_bytes_);
+    if (artists_ && *board::kUserArea) {
+        area_art_ = std::make_unique<ArtistStore>();
+        area_art_->open(area_dir_ + "/art", bd_w_, bd_h_, chunk_, max_bytes_);
+    }
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || !arena_.init(kArtArena)) {
         fprintf(stderr, "funeos: art service not started, no %s: %s\n", efd_ < 0 ? "event fd" : "memory",
@@ -2594,6 +2599,15 @@ void ArtService::set_screen(bool on)
         parked_at_ = on ? 0 : parked_at_;
         if (!on || (fills_.empty() && parked_.empty()))
             return;
+    }
+    cv_.notify_all();
+}
+
+void ArtService::set_away(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        away_ = on;
     }
     cv_.notify_all();
 }
@@ -5300,7 +5314,7 @@ void ArtService::fetch_recs(uint8_t lk, uint64_t key, uint32_t at, LrcDone& d)
 
 bool ArtService::unit_unsure(uint64_t key)
 {
-    const ArtistEntry *art = art_entry(key), *src = store_.source(key);
+    const ArtistEntry *src = art().source(key), *art = art_entry(key);
     FetchRec m;
     std::string deezer = std::string("unit:") + fetch_src_name(FetchSrc::Deezer);
     auto loose = [&](const ArtistEntry* e) {
@@ -5342,13 +5356,13 @@ void ArtService::ask_state(const FetchRec& a, uint32_t at, LrcDone& d)
         h = !covers_ready() ? -1 : has ? 1 : 0;
     } else {
         PushCode g = artists_ ? walk_gate() : PushCode::Failed;
-        int ub = g == PushCode::Ok ? store_.unit_block(a.key) : 0;
-        int sb = g == PushCode::Ok ? store_.svc_block(a.key) : 0;
+        int ub = g == PushCode::Ok ? art().unit_block(a.key) : 0;
+        int sb = g == PushCode::Ok ? art().svc_block(a.key) : 0;
         if (g == PushCode::Ok)
             publish_read();
         if (g != PushCode::Ok)
             h = g == PushCode::Busy ? -1 : 1;
-        else if (store_.drawn(a.key).key || store_.source(a.key) || sb > 0 || ub > 0)
+        else if (art().drawn(a.key).key || art().source(a.key) || sb > 0 || ub > 0)
             h = !sb && !ub && unit_unsure(a.key) ? 2 : 1;
         else
             h = ub < 0 || sb < 0 ? -1 : 0;
@@ -5836,6 +5850,10 @@ void ArtService::area_index()
 {
     Stores& ss = st_[1];
     bool cover = ss.due || ss.cover.walking();
+    if (!cover && !ss.lrc.walking()) {
+        area_photos();
+        return;
+    }
     if (ss.due)
         stores_start(1);
     else if (cover)
@@ -5850,6 +5868,69 @@ void ArtService::area_index()
     }
 }
 
+bool ArtService::photos_due() const
+{
+    return away_ && area_art_ &&
+           (art_due_ || area_art_->walking() || (photo_lib_ && !area_art_->walk_failed()));
+}
+
+void ArtService::area_photos()
+{
+    ArtistStore& s = *area_art_;
+    if (art_due_) {
+        art_due_ = false;
+        s.clear();
+        if (s.load_index()) {
+            publish_keys();
+            wake();
+        }
+        s.start_walk(nullptr);
+        return;
+    }
+    if (!s.walking()) {
+        photo_prune();
+        return;
+    }
+    if (s.walk_step(nullptr, nullptr))
+        return;
+    if (s.walk_end(nullptr) == Rebuild::Complete)
+        log_event("funeos: art internal walk done: %zu images\n", s.entries().size());
+    else
+        fprintf(stderr, "funeos: art internal walk failed: %s\n", s.error().c_str());
+    publish_keys();
+    area_flush();
+    wake();
+}
+
+void ArtService::photo_prune()
+{
+    ArtistStore& s = *area_art_;
+    std::vector<uint64_t> keep, left;
+    for (uint32_t i = 0; i < photo_lib_->artists(); i++)
+        keep.push_back(artist_key(photo_lib_->str(photo_lib_->artist(i).name)));
+    std::sort(keep.begin(), keep.end());
+    for (const ArtistEntry& e : s.entries())
+        if (left.size() < kPhotoPrune && unit_source(e.source) && !(s.origin(e.key) & kOriginPhone) &&
+            !std::binary_search(keep.begin(), keep.end(), e.key))
+            left.push_back(e.key);
+    uint64_t bytes = 0;
+    uint32_t n = keep.empty() || left.empty() ? 0 : s.prune(std::move(keep), left, left, bytes);
+    if (!n) {
+        photo_lib_.reset();
+        return;
+    }
+    log_event("funeos: art internal prune %u images, %llu kB\n", n, (unsigned long long)(bytes / 1024));
+    publish_keys();
+    area_mark();
+    wake();
+}
+
+void ArtService::area_mark()
+{
+    bool due = tabs_[1].dirty() || (area_art_ && (area_art_->origins_due() || area_art_->index_due()));
+    area_tabs_at_ = !due ? -1 : area_tabs_at_ < 0 ? mono_ns() : area_tabs_at_;
+}
+
 void ArtService::area_flush()
 {
     stat_area();
@@ -5857,17 +5938,29 @@ void ArtService::area_flush()
     if (room) {
         tabs_[1].flush(today_);
         tabs_[1].squeeze(today_);
+        if (area_art_) {
+            area_art_->flush_origins();
+            area_art_->flush_index();
+        }
     }
-    area_tabs_at_ = room && tabs_[1].dirty() ? mono_ns() : -1;
+    area_tabs_at_ = -1;
+    if (room)
+        area_mark();
     note_fill();
 }
 
 void ArtService::area_close()
 {
     fetch_st_[1].ro = false;
-    if (!tabs_[1].on)
+    photo_lib_.reset();
+    if (area_art_) {
+        art_due_ = art_due_ || area_art_->walking() || area_art_->walk_failed();
+        area_art_->walk_stop();
+    }
+    if (tabs_[1].on)
+        seen_.save(false, today_, mono_ns());
+    else if (!area_art_ || (!area_art_->origins_due() && !area_art_->index_due()))
         return;
-    seen_.save(false, today_, mono_ns());
     area_flush();
     tabs_[1].close();
     area_tabs_at_ = -1;
@@ -6155,16 +6248,16 @@ void ArtService::set_artists(int w, int h, uint32_t chunk, uint32_t max_bytes)
 
 void ArtService::publish_keys()
 {
-    std::vector<std::pair<uint64_t, uint32_t>> k = store_.keys();
+    std::vector<std::pair<uint64_t, uint32_t>> k = art().keys();
     std::vector<ArtPhoto> p;
     if constexpr (board::kStyleUi)
-        p = store_.photos();
+        p = art().photos();
     {
         std::lock_guard<std::mutex> l(mu_);
-        keys_ = std::move(k);
+        keys_[apart_] = std::move(k);
         keys_new_ = true;
-        photos_ = std::move(p);
-        photos_new_ = board::kStyleUi;
+        photos_[apart_] = std::move(p);
+        photos_new_[apart_] = board::kStyleUi;
     }
     if constexpr (board::kStyleUi)
         wake();
@@ -6172,12 +6265,19 @@ void ArtService::publish_keys()
     publish_entry(bd_key_);
 }
 
+void ArtService::art_moved()
+{
+    if (!apart_)
+        art_rev_++;
+    publish_keys();
+}
+
 void ArtService::publish_entry(uint64_t key)
 {
     bd_key_ = key;
     ArtistEntry e;
     if (key)
-        e = store_.drawn(key);
+        e = art().drawn(key);
     std::lock_guard<std::mutex> l(mu_);
     bd_entry_ = std::move(e);
 }
@@ -6256,7 +6356,10 @@ void ArtService::push(PushJob j)
     {
         std::lock_guard<std::mutex> l(mu_);
         bool kept = artists_ && (j.kind == PushJob::Block || j.kind == PushJob::SvcClear);
-        if ((held_ || !artists_) && !kept) {
+        j.area = held_ && away_ && area_art_ &&
+                 (j.kind == PushJob::Block || j.kind == PushJob::Ban ||
+                  (j.kind == PushJob::UnitImport && j.card == kFetchArea));
+        if ((held_ || !artists_) && !kept && !j.area) {
             push_busy(j);
         } else {
             if (j.kind == PushJob::Begin) {
@@ -6374,6 +6477,8 @@ void ArtService::clear_svc(const std::string& id)
 
 void ArtService::publish_blocks()
 {
+    if (apart_)
+        return;
     std::vector<uint64_t> b = store_.blocks();
     bool read = store_.svc_read();
     std::sort(b.begin(), b.end());
@@ -6388,6 +6493,8 @@ void ArtService::publish_blocks()
 
 void ArtService::publish_read()
 {
+    if (apart_)
+        return;
     bool was;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -6430,6 +6537,11 @@ PushCode ArtService::import_job(PushJob& j)
     bool unit = j.kind == PushJob::UnitImport;
     if (unit && !card_is(j.card))
         return PushCode::Busy;
+    if (apart_) {
+        stat_area();
+        if (fetch_stopped(true) || fetch_room(true) != FetchRoom::Room)
+            return PushCode::Busy;
+    }
     if (unit && j.bytes.size() > kSrcMaxBytes)
         return PushCode::TooBig;
     auto clean = [](const std::string& s) { return cap_meta(text_plain(s)); };
@@ -6450,18 +6562,19 @@ PushCode ArtService::import_job(PushJob& j)
             return PushCode::BadValue;
     }
     uint64_t key = artist_key(j.head.name);
-    const ArtistEntry* src = store_.source(key);
-    auto art = std::find_if(store_.entries().begin(), store_.entries().end(),
+    ArtistStore& st = art();
+    const ArtistEntry* src = st.source(key);
+    auto art = std::find_if(st.entries().begin(), st.entries().end(),
                             [&](const ArtistEntry& e) { return e.key == key; });
     auto holds = [&](const std::string& s) { return s != j.head.source && ((unit && !j.over) || !unit_source(s)); };
-    int ub = unit ? store_.unit_block(key) : 0;
-    int sb = store_.svc_block(key);
+    int ub = unit ? st.unit_block(key) : 0;
+    int sb = st.svc_block(key);
     publish_read();
-    if ((src && holds(src->source)) || (art != store_.entries().end() && holds(art->source)) || sb > 0 || ub > 0)
+    if ((src && holds(src->source)) || (art != st.entries().end() && holds(art->source)) || sb > 0 || ub > 0)
         return PushCode::Refused;
     if (sb < 0 && !unit)
         return PushCode::Failed;
-    if (ub < 0 || sb < 0 || active_push_ || store_.pushing())
+    if (ub < 0 || sb < 0 || active_push_ || st.pushing())
         return PushCode::Busy;
     if (!arena_ready())
         return PushCode::Busy;
@@ -6488,22 +6601,21 @@ PushCode ArtService::import_job(PushJob& j)
     head.w = bd_w_;
     head.h = bd_h_;
     uint32_t offset = 0, prefix = 0;
-    PushCode c = store_.begin(head, offset, prefix);
-    if (c != PushCode::Ok || offset >= head.total) {
-        store_.close();
-        return c;
+    PushCode c = st.begin(head, offset, prefix);
+    if (c == PushCode::Ok && offset < head.total) {
+        c = st.data(0, out.data(), out.size());
+        if (c == PushCode::Ok)
+            c = st.end(head.crc);
     }
-    c = store_.data(0, out.data(), out.size());
-    if (c == PushCode::Ok)
-        c = store_.end(head.crc);
-    else
-        store_.close();
+    st.close();
+    if (apart_ && (c == PushCode::WriteError || c == PushCode::Busy) && !fetch_st_[1].ro.exchange(true))
+        fprintf(stderr, "funeos: art internal photo %016llx not written, fetching stopped\n", (unsigned long long)key);
     return c;
 }
 
 const ArtistEntry* ArtService::art_entry(uint64_t key) const
 {
-    const std::vector<ArtistEntry>& v = store_.entries();
+    const std::vector<ArtistEntry>& v = art().entries();
     auto it = std::lower_bound(v.begin(), v.end(), key, [](const ArtistEntry& e, uint64_t k) { return e.key < k; });
     return it != v.end() && it->key == key ? &*it : nullptr;
 }
@@ -6533,7 +6645,7 @@ LogItem ArtService::photo_item(const ArtistEntry& e, bool src)
 
 void ArtService::log_photo(uint64_t key, const LogProv& prov)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !apart_ ? log_->card() : 0;
     if (!card)
         return;
     for (bool src : {false, true}) {
@@ -6564,7 +6676,7 @@ void ArtService::log_photo(uint64_t key, const LogProv& prov)
 
 void ArtService::log_away(const std::vector<uint64_t>& keys)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !apart_ ? log_->card() : 0;
     for (uint64_t key : keys) {
         if (card && !art_entry(key))
             log_->here(card, LogKind::Artist, key, false);
@@ -6576,7 +6688,7 @@ void ArtService::log_away(const std::vector<uint64_t>& keys)
 void ArtService::log_bans(const std::string& name, const std::vector<ArtBan>& added,
                           const std::vector<ArtBan>& dropped)
 {
-    uint64_t card = log_ ? log_->card() : 0;
+    uint64_t card = log_ && !apart_ ? log_->card() : 0;
     if (!card)
         return;
     LogProv pv;
@@ -7110,6 +7222,11 @@ void ArtService::wake_finds()
 
 void ArtService::push_job(PushJob& j)
 {
+    if (j.area && !apart_) {
+        std::lock_guard<std::mutex> l(mu_);
+        push_busy(j);
+        return;
+    }
     PushDone d;
     d.kind = j.kind;
     d.id = j.id;
@@ -7251,7 +7368,7 @@ void ArtService::push_job(PushJob& j)
         post = false;
         uint64_t key = artist_key(j.name);
         PushCode c = PushCode::Ok;
-        keys = store_.block(key, c);
+        keys = art().block(key, c);
         ban = {j.name, c, c == PushCode::WriteError ? errno : 0};
         if (keys)
             log_photo(key, here);
@@ -7271,7 +7388,7 @@ void ArtService::push_job(PushJob& j)
     case PushJob::Ban: {
         post = false;
         std::vector<ArtBan> added, dropped;
-        PushCode c = store_.ban(j.name, j.crc, &added, &dropped);
+        PushCode c = art().ban(j.name, j.crc, &added, &dropped);
         int err = c == PushCode::WriteError ? errno : 0;
         ban = {j.name, c, err};
         keys = c == PushCode::Ok;
@@ -7293,9 +7410,11 @@ void ArtService::push_job(PushJob& j)
     if (sk && store_.shows_source(sk))
         queue_render(sk);
     if (keys) {
-        art_rev_++;
-        publish_keys();
-        stat_card();
+        art_moved();
+        if (apart_)
+            stat_area();
+        else
+            stat_card();
     }
     std::lock_guard<std::mutex> l(mu_);
     if (post)
@@ -7307,11 +7426,12 @@ void ArtService::push_job(PushJob& j)
 PushCode ArtService::walk_gate()
 {
     std::lock_guard<std::mutex> l(mu_);
-    if (store_.walk_failed()) {
-        int e = store_.fail_err();
+    const ArtistStore& st = art();
+    if (st.walk_failed()) {
+        int e = st.fail_err();
         return e == ENOSPC ? PushCode::NoSpace : e == EROFS ? PushCode::ReadOnly : PushCode::Failed;
     }
-    return !unsettled_ && store_.settled() ? PushCode::Ok : PushCode::Busy;
+    return (apart_ || !unsettled_) && st.settled() ? PushCode::Ok : PushCode::Busy;
 }
 
 int64_t ArtService::art_free()
@@ -7374,7 +7494,7 @@ bool ArtService::render_cut(void* p)
     ArtService& s = *c.svc;
     if (s.opts_.on_render)
         s.opts_.on_render();
-    if (s.holding_.load()) {
+    if (s.apart_ ? s.quit_.load() || !s.holding_.load() || s.ack_.load() != s.gen_.load() : s.holding_.load()) {
         c.why = CutWhy::Hold;
         return true;
     }
@@ -7387,7 +7507,7 @@ bool ArtService::render_cut(void* p)
     std::unique_lock<std::mutex> l(s.mu_, std::try_to_lock);
     if (!l.owns_lock())
         return false;
-    if (s.held_) {
+    if (s.held_ && !s.apart_) {
         c.why = CutWhy::Hold;
         return true;
     }
@@ -7395,6 +7515,8 @@ bool ArtService::render_cut(void* p)
         c.why = CutWhy::Want;
         return true;
     }
+    if (s.apart_)
+        return false;
     if (!s.jobs_.empty() || (s.first_on_ && !s.turned()) || !s.reads_.empty() || !s.gets_.empty() ||
         (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_ ||
                       s.decode_any() || !s.bt_gets_.empty()))) {
@@ -7433,13 +7555,15 @@ bool ArtService::render_cut(void* p)
 bool ArtService::source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path,
                                const char* what, const std::string& why, bool data)
 {
+    uint64_t id = photo_id(dr);
+    if (apart_ && std::exchange(art_said_, id) == id)
+        return false;
     bool mine = data && dr.full, drop = mine && !holding_.load() && access(dir_of(path).c_str(), F_OK) == 0;
     fprintf(stderr, "funeos: %s %016llx %s: %s%s\n", kind, (unsigned long long)key, what, why.c_str(),
             drop ? ", source dropped" : mine ? ", card going" : "");
     if (drop) {
-        store_.drop_full(key);
-        art_rev_++;
-        publish_keys();
+        art().drop_full(key);
+        art_moved();
     }
     return drop;
 }
@@ -7499,7 +7623,7 @@ void ArtService::photo_side(const ArtSource& s)
             return;
     }
     std::string path;
-    ArtistEntry dr = store_.drawn(s.photo, &path);
+    ArtistEntry dr = art().drawn(s.photo, &path);
     if (!dr.key || photo_id(dr) != s.id)
         return;
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC), w = 0, h = 0;
@@ -7527,7 +7651,7 @@ ArtStatus ArtService::photo_jpeg(const ArtSource& s, int side, std::vector<uint8
                                  size_t& need, std::atomic<bool>* stop)
 {
     std::string path;
-    ArtistEntry dr = store_.drawn(s.photo, &path);
+    ArtistEntry dr = art().drawn(s.photo, &path);
     if (!dr.key || photo_id(dr) != s.id)
         return ArtStatus::Stopped;
     crash::PathScope at(path.c_str());
@@ -7537,9 +7661,8 @@ ArtStatus ArtService::photo_jpeg(const ArtSource& s, int side, std::vector<uint8
         *why = strerror(errno);
         if (!gone || dr.full) {
             source_failed("photo tile", s.photo, dr, path, "not read", *why, gone);
-        } else if (store_.drop(s.photo)) {
-            art_rev_++;
-            publish_keys();
+        } else if (art().drop(s.photo)) {
+            art_moved();
         }
         return ArtStatus::Io;
     }
@@ -7583,7 +7706,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
     }
     for (int round = 0; round < 2; round++) {
         std::string path, why;
-        ArtistEntry dr = store_.drawn(key, &path);
+        ArtistEntry dr = art().drawn(key, &path);
         if (!dr.key)
             return Draw::None;
         auto failed = [&](const char* what, bool data) {
@@ -7602,10 +7725,8 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                     continue;
                 return Draw::None;
             }
-            if (store_.drop(key)) {
-                art_rev_++;
-                publish_keys();
-            }
+            if (art().drop(key))
+                art_moved();
             return Draw::None;
         }
         struct stat st {};
@@ -7631,7 +7752,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                 continue;
             return Draw::None;
         }
-        std::string rp = store_.render_path(dr);
+        std::string rp = art().render_path(dr);
         auto same = [&](const ArtistEntry& m) {
             return m.key == dr.key && m.crc == dr.crc && m.fx == dr.fx && m.fy == dr.fy;
         };
@@ -7671,8 +7792,8 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::None;
         }
         rendered_ = true;
-        bool kept = writable_ && store_.write_render(dr, out);
-        if (writable_ && !kept)
+        bool keep = writable_ && !apart_, kept = keep && store_.write_render(dr, out);
+        if (keep && !kept)
             fprintf(stderr, "funeos: backdrop %016llx render not written: %s\n", (unsigned long long)key,
                     strerror(errno ? errno : EIO));
         if (!kept) {
@@ -7840,7 +7961,7 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
             d.img = Backdrop{};
         }
     }
-    if (d.ok)
+    if (d.ok && !apart_)
         store_.touch(key, (int64_t)time(nullptr));
     if (key && !ahead)
         publish_entry(key);
@@ -8005,7 +8126,7 @@ size_t ArtService::gate_left()
 
 bool ArtService::parked_may(const Parked& p) const
 {
-    return (!held_ || area_job(p.job)) && (!p.fill || (writable_ && (!board::kArtAskedFirst || screen_)));
+    return (!held_ || area_src(p.job.src)) && (!p.fill || (writable_ && (!board::kArtAskedFirst || screen_)));
 }
 
 bool ArtService::parked_any() const
@@ -8287,7 +8408,7 @@ int ArtService::decode_pick(bool urgent, bool area) const
         {DecodeFor::Mv, DecodeFor::Book, DecodeFor::Saver, DecodeFor::Cover}};
     for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
-        if (d.pending && (!urgent || d.ask.urgent) && (!area || area_ask(d.ask)))
+        if (d.pending && (!urgent || d.ask.urgent) && (!area || area_ask(d.ask) || area_src(d.ask.src)))
             return (int)k;
     }
     return -1;
@@ -9164,24 +9285,26 @@ void ArtService::stat_area()
     }
 }
 
-bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out)
+bool ArtService::take_keys(std::vector<std::pair<uint64_t, uint32_t>> (&out)[2])
 {
     std::lock_guard<std::mutex> l(mu_);
     if (!keys_new_)
         return false;
-    out = keys_;
+    std::copy(std::begin(keys_), std::end(keys_), out);
     keys_new_ = false;
     return true;
 }
 
-bool ArtService::take_photos(std::vector<ArtPhoto>& out)
+bool ArtService::take_photos(std::vector<ArtPhoto> (&out)[2])
 {
     std::lock_guard<std::mutex> l(mu_);
-    if (!photos_new_)
-        return false;
-    out = std::move(photos_);
-    photos_new_ = false;
-    return true;
+    bool any = false;
+    for (int i = 0; i < 2; i++)
+        if (std::exchange(photos_new_[i], false)) {
+            out[i] = std::move(photos_[i]);
+            any = true;
+        }
+    return any;
 }
 
 ArtStatus ArtService::bad_status(const ArtSource& s) const
@@ -9331,7 +9454,7 @@ bool ArtService::derive_row(const ArtSource& s, const Job& j, bool show, bool ah
     th.want = 1u << 4;
     th.px[4] = to;
     rotate(small.data(), to, th.mem[4]);
-    bool area = area_file(s.path), writable = area && area_room();
+    bool area = in_area(s), writable = area && area_room();
     if (!area) {
         std::lock_guard<std::mutex> l(mu_);
         writable = writable_;
@@ -9465,7 +9588,7 @@ bool ArtService::try_hit(const ArtSource& s, const Job& j, int64_t t0, bool show
     Image kept;
     if (old && rewrites(s))
         kept = res.img;
-    if (area_file(s.path))
+    if (in_area(s))
         thumb_used(thumb_path(root, j.px, s.id));
     if (show) {
         if (t0)
@@ -9524,7 +9647,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         if (j.src.photo)
             photo_side(j.src);
     auto probe = [&](const ArtSource& s) {
-        bool page = timed && thumbs && s.kind != ArtKind::None && (!apart_ || area_file(s.path)) &&
+        bool page = timed && thumbs && s.kind != ArtKind::None && (!apart_ || in_area(s)) &&
                     paged(thumb_held(thumb_root(s), j.px, s.id));
         return page ? ArtPath::Page : ArtPath::Card;
     };
@@ -9631,7 +9754,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         failed();
         return;
     }
-    bool area = area_file(src.path), began = area && area_room();
+    bool area = in_area(src), began = area && area_room();
     uint32_t gen;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -9904,7 +10027,7 @@ bool ArtService::rewrites(const ArtSource& src)
 {
     if (persist_ && persist_->queued() >= kRewriteQueue)
         return false;
-    if (area_file(src.path))
+    if (in_area(src))
         return true;
     std::lock_guard<std::mutex> l(mu_);
     return writable_;
@@ -9913,7 +10036,7 @@ bool ArtService::rewrites(const ArtSource& src)
 void ArtService::rewrite_thumb(const ArtSource& src, const Image& img)
 {
     const std::string& root = thumb_root(src);
-    bool area = area_file(src.path);
+    bool area = in_area(src);
     if ((area && !area_room()) || !mkdirs(root + "/tmp"))
         return;
     put_thumb(root, img.w, src.id, thumb_encode16(src, img), area);
@@ -9956,7 +10079,7 @@ void ArtService::put_thumb(const std::string& root, int px, uint64_t id, std::ve
 int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, const std::atomic<bool>* stop)
 {
     const std::string& root = thumb_root(src);
-    bool area = area_file(src.path);
+    bool area = in_area(src);
     if (!mkdirs(root + "/tmp"))
         return -1;
     if (opts_.on_write)
@@ -9979,9 +10102,13 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
     return -1;
 }
 
+bool ArtService::in_area(const ArtSource& s) const { return area_file(s.path) || (s.photo && apart_); }
+
+bool ArtService::area_src(const ArtSource& s) const { return area_file(s.path) || (s.photo && away_); }
+
 const std::string& ArtService::thumb_root(const ArtSource& s) const
 {
-    return area_file(s.path) ? area_thumbs_ : root_;
+    return in_area(s) ? area_thumbs_ : root_;
 }
 
 bool ArtService::area_room(uint64_t* cap)
@@ -10037,6 +10164,10 @@ void ArtService::area_sweep_step()
                 w.books.push_back(shelf->books[i].art);
         std::sort(w.books.begin(), w.books.end());
         w.from = (int64_t)time(nullptr);
+        if (apart_ && area_art_ && lib) {
+            photo_lib_ = lib;
+            art_due_ = art_due_ || area_art_->walk_failed();
+        }
         w.lib = std::move(lib);
         w.named = w.lib != nullptr;
         area_over_ = false;
@@ -10064,6 +10195,8 @@ void ArtService::area_sweep_step()
         const StoreIndex& ix = st_[1].cover;
         for (size_t i = 0; i < ix.files(); i++)
             w.live.push_back(store_art_id(ix.path(ix.key(i)), ix.mtime(i), ix.size(i)));
+        for (const ArtPhoto& p : area_art_ ? area_art_->photos() : std::vector<ArtPhoto>())
+            w.live.push_back(p.id);
         std::sort(w.live.begin(), w.live.end());
         w.live.erase(std::unique(w.live.begin(), w.live.end()), w.live.end());
         return;
@@ -10295,11 +10428,14 @@ ArtService::AreaTask ArtService::area_pick() const
     if (std::any_of(lrcs_.begin(), lrcs_.end(), area_lyrics))
         return AreaTask::Lyrics;
     bool dec = !decode_hold_.load();
+    auto mine = [this](const Job& j) { return area_src(j.src); };
     if (dec && decode_pick(true, true) >= 0)
         return AreaTask::Decode;
-    if (dec && first_on_ && area_job(first_))
+    if (dec && away_ && area_art_ && bd_pending_ && !bd_want_ahead_ && turned())
+        return AreaTask::Backdrop;
+    if (dec && first_on_ && mine(first_))
         return AreaTask::First;
-    if (dec && std::any_of(jobs_.begin(), jobs_.end(), area_job<Job>))
+    if (dec && std::any_of(jobs_.begin(), jobs_.end(), mine))
         return AreaTask::Job;
     if (dec && held_ && parked_due())
         return AreaTask::Parked;
@@ -10309,16 +10445,21 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Ground;
     if (dec && fold_pending_ && (fold_ask_.src || !fold_ask_.tile.mem.empty()))
         return AreaTask::Fold;
+    if (dec && away_ && area_art_ && (bd_pending_ || bd_keep_))
+        return AreaTask::Backdrop;
     if (dec && decode_pick(false, true) >= 0)
         return AreaTask::Decode;
     if (dec && (std::any_of(gets_.begin(), gets_.end(), area_get) ||
                 std::any_of(bt_gets_.begin(), bt_gets_.end(), area_get)))
         return AreaTask::Get;
+    if (dec && area_art_ && !art_due_ && !area_art_->walking() &&
+        std::any_of(pushes_.begin(), pushes_.end(), area_push))
+        return AreaTask::Push;
     if (stat_due_)
         return AreaTask::Stat;
-    if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking())
+    if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking() || photos_due())
         return AreaTask::Index;
-    if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), area_job<Job>))
+    if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), mine))
         return AreaTask::Ahead;
     if (area_sweep_due())
         return AreaTask::Sweep;
@@ -10340,6 +10481,11 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     FoldAsk fa;
     GetJob gj;
     LrcJob lj;
+    PushJob pj;
+    uint64_t bk = 0;
+    uint32_t bc = 0;
+    bool ba = false, bd = false;
+    auto mine = [this](const Job& x) { return area_src(x.src); };
     bool fill = false, first = t == AreaTask::First;
     size_t waited = 0;
     fly_stop_ = false;
@@ -10352,10 +10498,10 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         da = decode_take(k >= 0 ? k : decode_pick(false, true));
     } else if (t == AreaTask::First) {
         j = std::move(first_);
-        first_on_ = false;
+        first_on_ = photo_first_ = false;
         work_mark(j);
     } else if (t == AreaTask::Job) {
-        auto it = std::find_if(jobs_.rbegin(), jobs_.rend(), area_job<Job>);
+        auto it = std::find_if(jobs_.rbegin(), jobs_.rend(), mine);
         j = std::move(*it);
         jobs_.erase(std::next(it).base());
         fly_id_ = j.src.id;
@@ -10383,6 +10529,19 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     } else if (t == AreaTask::Fold) {
         fa = std::exchange(fold_ask_, FoldAsk{});
         fold_pending_ = false;
+    } else if (t == AreaTask::Backdrop) {
+        bd = bd_pending_;
+        bk = bd ? bd_want_ : bd_keep_;
+        bc = bd_want_crc_;
+        ba = bd_want_ahead_;
+        if (bd)
+            bd_pending_ = bd_yield_ = photo_due_ = false;
+        else
+            bd_keep_ = 0;
+    } else if (t == AreaTask::Push) {
+        auto it = std::find_if(pushes_.begin(), pushes_.end(), area_push);
+        pj = std::move(*it);
+        pushes_.erase(it);
     } else if (t == AreaTask::Get) {
         auto it = std::find_if(gets_.begin(), gets_.end(), area_get);
         bool link = it != gets_.end();
@@ -10399,7 +10558,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     } else if (t == AreaTask::Stat) {
         stat_due_ = false;
     } else if (t == AreaTask::Ahead) {
-        auto it = std::find_if(ahead_.begin(), ahead_.end(), area_job<Job>);
+        auto it = std::find_if(ahead_.begin(), ahead_.end(), mine);
         j = std::move(*it);
         ahead_.erase(it);
         run_id_ = j.src.id;
@@ -10421,8 +10580,14 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         ground_job(ga);
     else if (t == AreaTask::Fold)
         fold_job(fa);
+    else if (t == AreaTask::Backdrop && bd)
+        decode_backdrop_job(bk, bc, ba);
+    else if (t == AreaTask::Backdrop)
+        publish_entry(bk);
     else if (t == AreaTask::Get)
         get_job(gj);
+    else if (t == AreaTask::Push)
+        push_job(pj);
     else if (t == AreaTask::Lyrics)
         lrc_job(lj);
     else if (t == AreaTask::Stat)
@@ -10437,8 +10602,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         park(std::move(j), fill, first, waited);
     else
         work(j, fill, first, t == AreaTask::Ahead);
-    if (t == AreaTask::Lyrics)
-        area_tabs_at_ = !tabs_[1].dirty() ? -1 : area_tabs_at_ < 0 ? mono_ns() : area_tabs_at_;
+    if (t == AreaTask::Lyrics || t == AreaTask::Push)
+        area_mark();
     apart_ = false;
     settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Parked || t == AreaTask::Ahead ||
                  t == AreaTask::Index || t == AreaTask::Sweep || t == AreaTask::Flush);

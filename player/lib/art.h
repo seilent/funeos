@@ -173,7 +173,7 @@ struct PushJob {
     int64_t at = 0;
     bool hide = false;
     std::vector<std::string> deny;
-    bool over = false;
+    bool over = false, area = false;
     LogBy by = LogBy::Phone;
     uint64_t install = 0;
 };
@@ -710,8 +710,9 @@ public:
         cover_mem_ = std::move(f);
         cover_gate_kb_ = gate_kb;
     }
-    bool take_keys(std::vector<std::pair<uint64_t, uint32_t>>& out);
-    bool take_photos(std::vector<ArtPhoto>& out);
+    bool take_keys(std::vector<std::pair<uint64_t, uint32_t>> (&out)[2]);
+    bool take_photos(std::vector<ArtPhoto> (&out)[2]);
+    void set_away(bool on);
     bool take_sides(std::unordered_map<uint64_t, int>& out);
     ArtistEntry backdrop_entry()
     {
@@ -865,6 +866,7 @@ private:
     void push_busy(const PushJob& j);
     void publish_blocks();
     void publish_read();
+    void art_moved();
     void decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead = false);
     void art_nice(int n);
     void enter_wait(std::unique_lock<std::mutex>& l);
@@ -931,6 +933,8 @@ private:
         std::shared_ptr<const Snapshot> lib;
         int64_t from = 0;
     };
+    bool in_area(const ArtSource& s) const;
+    bool area_src(const ArtSource& s) const;
     const std::string& thumb_root(const ArtSource& s) const;
     bool area_room(uint64_t* cap = nullptr);
     bool area_sweep_due() const;
@@ -946,7 +950,9 @@ private:
         Cover,
         Ground,
         Fold,
+        Backdrop,
         Get,
+        Push,
         Stat,
         Index,
         Ahead,
@@ -956,9 +962,15 @@ private:
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
     void area_index();
+    bool photos_due() const;
+    void area_photos();
+    void photo_prune();
+    void area_mark();
     void area_flush();
     void area_close();
     FetchTabs& tabs() { return tabs_[apart_]; }
+    ArtistStore& art() { return apart_ ? *area_art_ : store_; }
+    const ArtistStore& art() const { return apart_ ? *area_art_ : store_; }
     void stores_start(int i);
     bool lrc_listed();
     void read_job(Read& rd);
@@ -1161,6 +1173,10 @@ private:
     std::unordered_map<uint64_t, Same> same_;
     bool same_dirty_ = false;
     ArtistStore store_;
+    std::unique_ptr<ArtistStore> area_art_;
+    std::shared_ptr<const Snapshot> photo_lib_;
+    uint64_t art_said_ = 0;
+    bool art_due_ = true, away_ = false;
     ChgLog* log_ = nullptr;
     LogProv push_prov_;
     std::string push_name_;
@@ -1365,9 +1381,9 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<AppendKind> append_{board::kSdManaged ? AppendKind::Restart : AppendKind::Proven};
     std::atomic<uint32_t> encoded_{0};
-    std::vector<std::pair<uint64_t, uint32_t>> keys_;
-    std::vector<ArtPhoto> photos_;
-    bool photos_new_ = false;
+    std::vector<std::pair<uint64_t, uint32_t>> keys_[2];
+    std::vector<ArtPhoto> photos_[2];
+    bool photos_new_[2] = {};
     std::unordered_map<uint64_t, int> sides_, sides_new_;
     ArtistEntry bd_entry_;
     uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0;

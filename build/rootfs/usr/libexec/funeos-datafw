@@ -733,7 +733,7 @@ mask_gate() {
             n = split("ssid|\002:\002|\002_\002|xx:xx|xx_xx|phone:|eq-ear|AVRCP: |nvalid |failed to parse|" \
                 "Name=|Key=|psk=|devName|web |serialno=|boot_serial=|SerialNumber|hitelist: |" \
                 "network was found: |PNO |Incorrect cmd |Probe req on freq |Connect scan for |\" freq |" \
-                "Connecting to ", w, "|")
+                "Connecting to |connecton to |BSS network | size =| size=", w, "|")
         }
         {
             p = $0

@@ -9,6 +9,11 @@ s/\(Received [A-Za-z ]*: [0-9A-Fa-fx:]* "\).*\(" freq [0-9]\)/\1xx\2/
 s/\(: Connecting to \).*\( [0-9A-Fa-fx:]* rssi: \)/\1xx\2/
 s/\(Send Probe req on freq [0-9]* \).*/\1xx/
 s/\(cm_id 0x[0-9a-f]*: Connect scan for \).*/\1xx/
+s/\(Ignore Previous connecton to \).*\( ([0-9A-Fa-fx:]*)\)/\1xx\2/
+s/\(joined in BSS network "\).*"/\1xx"/
+s/\(: scan  for  \).*\( size =\)/\1xx\2/
+s/\(: scan for \).*\( size=\)/\1xx\2/
+s/\([^Bb_m]SSID (\).*/\1xx/
 s/\(specific SSID scan \).*/\1xx/
 s/\(SSID number [0-9]*: \).*/\1xx/
 s/\(PNO [a-z ]*not valid \).*/\1xx/
@@ -53,6 +58,7 @@ s/\(vdev_id [0-9]* ssid \).*/\1xx/
 s/\(:  SSID \).*/\1xx/
 s/\([^Bb_]with ssid \).*\( Ch freq\)/\1xx\2/
 s/\([^Bb_]SSID [0-9][0-9]*: \).*/\1xx/
+s/\([^0-9A-Za-z_:.,-] SSID \).*/\1xx/
 s/^\(Name=\).*/\1xx/
 s/^\(Key=\).*/\1xx/
 s/\(psk=\).*/\1xx/

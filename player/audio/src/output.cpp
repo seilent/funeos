@@ -1380,7 +1380,7 @@ void Engine::output_loop()
 
     auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
 
-    int64_t ra_t = 0, ra_over = 0, ra_off = 0;
+    int64_t ra_t = 0, ra_over = 0, ra_late = 0, ra_off = 0;
     uint64_t ra_hw = 0;
     bool ra_win = false;
     uint64_t ra_wake_hw = 0;
@@ -1399,8 +1399,14 @@ void Engine::output_loop()
         int64_t t = Engine::clock_ns(CLOCK_BOOTTIME), mono = Engine::clock_ns(CLOCK_MONOTONIC);
         int64_t moved = 0;
         if (ra_t && hw >= ra_hw) {
-            int64_t us = std::min<int64_t>(t - ra_t, 1000000000000) / 1000;
-            moved = int64_t(hw - ra_hw) - us * orate * 101 / 100000000;
+            int64_t span = std::min<int64_t>(t - ra_t, 1000000000000) * orate;
+            int64_t step = (span + 500000000) / 1000000000, slack = (span + 50000000000) / 100000000000;
+            int64_t gain = int64_t(hw - ra_hw) - step;
+            ra_late = std::max<int64_t>(0, ra_late - slack / 4);
+            int64_t caught = std::min(ra_late, std::max<int64_t>(gain, 0));
+            ra_late = std::min(ra_late - caught + std::max<int64_t>(-gain, 0),
+                               int64_t(orate) * fd::board::kLpaNoStepMs / 1000);
+            moved = std::max<int64_t>(gain, 0) - caught - slack;
         }
         bool rebase = ra_t && t - mono - ra_off > kLpaWakeJumpNs;
         if (ra_win) {
@@ -1428,6 +1434,8 @@ void Engine::output_loop()
             }
         }
         ra_over = rebase ? 0 : std::max<int64_t>(0, ra_over + moved);
+        if (rebase)
+            ra_late = 0;
         ra_t = t;
         ra_hw = hw;
         ra_off = t - mono;
@@ -3102,7 +3110,7 @@ void Engine::output_loop()
         fill = 0;
         blk_tube = r->tube;
         written = 0;
-        ra_t = ra_over = 0;
+        ra_t = ra_over = ra_late = 0;
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
@@ -3481,7 +3489,7 @@ void Engine::output_loop()
         first_due = first_due || !live;
         first_based = !lng;
         first_base = written;
-        ra_t = ra_over = 0;
+        ra_t = ra_over = ra_late = 0;
         begin_stat();
         select_row();
         bool redo = std::exchange(eq_moved, false);
@@ -4466,7 +4474,7 @@ void Engine::output_loop()
         blk_tube = kTubeUntagged;
         blk_bypass = false;
         written = 0;
-        ra_t = ra_over = 0;
+        ra_t = ra_over = ra_late = 0;
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
@@ -5319,7 +5327,7 @@ void Engine::output_loop()
                 sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
                 anchored = false;
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
-                ra_t = ra_over = 0;
+                ra_t = ra_over = ra_late = 0;
                 hist_head = hist_count = 0;
                 eq_restart();
                 pre_cur = -1;

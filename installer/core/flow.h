@@ -461,6 +461,7 @@ private:
     bool a30_guard(Mtk& m, Step& w, bool check = false);
     bool a30_ext4(Mtk& m, uint64_t at, bool& ext, Step& w);
     bool a30_kind(Mtk& m, Step& w);
+    bool a30_version(Mtk& m, Step& w);
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
     bool a30_logs(Mtk& m, bool out, std::string& done, Step& w);
     bool a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, std::string& skipped,
@@ -604,7 +605,7 @@ private:
     bool m5_blank(Fastboot& fb, Step& w);
     std::string m5_state() const;
 
-    void own_unread();
+    void own_unread(const char* text);
     enum class Own { Yes, No, Unread, Starting };
     Own own_ready(Adb& a, const Seen& s, const Release& r, const UptBoard& b);
     Step own_ask(Adb& a, const Seen& s, Own own);

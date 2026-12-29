@@ -1,8 +1,25 @@
 #include "ops.h"
 
+#include <algorithm>
+
+#include "../../player/sys/ext4.h"
 #include "slots.h"
 
 namespace fd::inst {
+
+bool ext_path(Ext4& x, const std::string& path, uint64_t max, std::string& out)
+{
+    uint32_t ino = 2;
+    for (size_t at = 1; ino && at <= path.size();) {
+        size_t end = std::min(path.find('/', at), path.size());
+        if (!ext_find(x, ino, path.substr(at, end - at), ino))
+            return false;
+        at = end + 1;
+    }
+    std::vector<uint8_t> node;
+    return ino && ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a path that is no regular file") &&
+           ext_file(x, node, max, out);
+}
 
 std::string run_file(const std::string& name) { return std::string(kRunDir) + "/" + name; }
 

@@ -6,6 +6,10 @@
 #include "adb.h"
 #include "fastboot.h"
 
+namespace fd {
+struct Ext4;
+}
+
 namespace fd::inst {
 
 constexpr const char* kRunDir = "/tmp/funeos";
@@ -21,6 +25,7 @@ std::string trimmed(std::string s);
 std::string upper_first(std::string s);
 std::string head_word(const std::string& s);
 std::vector<std::string> lines_of(const std::string& text);
+bool ext_path(Ext4& x, const std::string& path, uint64_t max, std::string& out);
 std::string quoted(const std::string& s);
 int battery_level(const std::string& v);
 bool dx160_props(Adb& a, std::vector<std::string>& props);

@@ -87,12 +87,12 @@ std::string seq_words(uint64_t seq)
     return v;
 }
 
-void Flow::own_unread()
+void Flow::own_unread(const char* text)
 {
     if (own_read_ || own_told_)
         return;
     own_told_ = true;
-    note(kUpNoDebug);
+    note(text);
     gate_ = Gate::None;
 }
 

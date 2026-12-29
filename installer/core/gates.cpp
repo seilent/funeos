@@ -174,8 +174,13 @@ const char* const kUpNewest = "funeOS {0} is already on the player.";
 const char* const kUpAgain = "funeOS {0} is already on the player.{1} Settings, logins and music stay.";
 const char* const kUpNeedsCard = " A microSD card is needed to install it again.";
 const char* const kUpNeedsDownload = " The player has to start in download mode to install it again.";
+const char* const kUpAgainDark = " If the player does not start, install it again.";
+const char* const kA30NewerAgain =
+    "If the player does not start, install funeOS {0} again with the newest installer.";
 const char* const kUpNoDebug =
     "The funeOS version on the player cannot be checked with USB DEBUGGING off.";
+const char* const kA30NoDebug =
+    "With USB DEBUGGING off, the funeOS version on the player is checked in download mode.";
 const char* const kOwnChecks = "The player is checking funeOS. Keep the cable in.";
 const char* const kOwnTakingBack = "Canceling the update. Keep the cable in.";
 const char* const kOwnTurnOn =

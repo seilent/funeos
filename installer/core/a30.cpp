@@ -61,6 +61,7 @@ const char* const kA30Capacity = "/sys/class/power_supply/battery/capacity";
 const char* const kA30EmmcCid = "/sys/block/mmcblk0/device/cid";
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
 constexpr const char* kWindowed = "android";
+constexpr uint64_t kVersionMax = 4096;
 constexpr const char* kWindows = "android.windows";
 constexpr const char* kWindowsEntry = "windows";
 constexpr const char* kContents = "contents";
@@ -1568,7 +1569,7 @@ bool Flow::a30_own(const Seen& s, Step& w)
     if (kind_ != "a30-install" || a30_tie_.cut || own_read_ || unit_kind_name(s.kind) != series + "-funeos")
         return true;
     if (!s.dev.iface(0xff, 0x42, 0x01)) {
-        own_unread();
+        own_unread(kA30NoDebug);
         return true;
     }
     if (own_dev_ == s.dev.id && own_tries_ >= 3)
@@ -2477,7 +2478,47 @@ bool Flow::a30_kind(Mtk& m, Step& w)
               j_.add("run", run_id_ + " " + unix_text()) && j_.add("chip", a30_chip_);
     if (!ok)
         w = journal_failed();
-    return ok;
+    return ok && a30_version(m, w);
+}
+
+bool Flow::a30_version(Mtk& m, Step& w)
+{
+    if (a30_start_) {
+        io_.log.line("a30 the funeOS version in android is not used: an update on the player did not end");
+        return true;
+    }
+    std::string why, seq, version;
+    const LayoutRow& at = *model_table(why).set(a30_set_)->row(kWindowed);
+    const A30Release& r = *a30_release(a30_set_);
+    A30Disk disk{m, at.start, MtkError()};
+    Ext4 x{a30_disk, &disk, at.size};
+    x.piece = kMtkReadPacket;
+    uint64_t n = 0;
+    bool read = ext_open(x, false) && ext_path(x, "/etc/funeos/seq", kVersionMax, seq) &&
+                ext_path(x, "/etc/funeos/version", kVersionMax, version) && table_num(trimmed(seq), n, 10) && n &&
+                n <= UINT32_MAX;
+    if (!disk.err.ok()) {
+        w = a30_read_failed(disk.err, kWindowed, "firmware");
+        return false;
+    }
+    if (!read) {
+        io_.log.line(std::string("a30 the funeOS version in android did not read (") +
+                     (x.why ? x.why : "no version in /etc/funeos/seq") + ")");
+        return true;
+    }
+    FuneosRead f;
+    f.seq = (uint32_t)n;
+    f.version = journal_shown(head_word(trimmed(version)));
+    f.read = true;
+    if (funeos_against(f, r.seq) == Against::Newer)
+        own_read_ = false;
+    if (own_version(f, r, kUpAgainDark, false, w))
+        return true;
+    if (w.res.code == "older")
+        w.res.text += " " + fill(kA30NewerAgain, {f.version.empty() ? seq_words(f.seq) : f.version});
+    if (!io_.ui.cancelled() && !lost() && !j_.add("stop", w.res.code))
+        w = journal_failed();
+    return false;
 }
 
 bool Flow::a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w)

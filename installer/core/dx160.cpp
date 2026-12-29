@@ -380,20 +380,6 @@ bool mem_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
     return true;
 }
 
-bool ext_path(Ext4& x, const std::string& path, uint64_t max, std::string& out)
-{
-    uint32_t ino = 2;
-    for (size_t at = 1; ino && at <= path.size();) {
-        size_t end = std::min(path.find('/', at), path.size());
-        if (!ext_find(x, ino, path.substr(at, end - at), ino))
-            return false;
-        at = end + 1;
-    }
-    std::vector<uint8_t> node;
-    return ino && ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a writer file that is no regular file") &&
-           ext_file(x, node, max, out);
-}
-
 struct AdbDisk {
     Adb& a;
     std::string dev;
@@ -534,7 +520,7 @@ Flow::Step Flow::dx160_step(const Seen& s)
     if (loader)
         return dx_loader(s);
     if (want_ == "install" && s.kind == UnitKind::DX160Funeos)
-        own_unread();
+        own_unread(kUpNoDebug);
     show(Gate::DX160Loader, {kDX160PlayHold, s.kind == UnitKind::DX160Mtp ? kDX160AndroidAdb : kNoAdbNote});
     return again();
 }

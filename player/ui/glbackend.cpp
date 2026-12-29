@@ -6700,10 +6700,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             run.post_stale = stale.any() || left_.any() || miss_.cut >= 0;
             run.land = o.land;
             run.end_posted = (f.flags & kFrameEnd) != 0;
-            bool late = old_land(f, stale);
+            bool late = old_land(f, stale), gone = stale.any() && !late && !old_same(f, src, stale);
             gl_mark_stale(f, stale);
             paths_.stale += stale.any();
             due_ = left_land(f) || late;
+            left_owed_ = left_owed_ || gone;
             owed_ = due_ ? owe() : Rect{};
             cmd_at_ = now;
             return Shown::Gpu;
@@ -6754,7 +6755,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         else
             say_cpu(f, t, &stale);
     }
-    due_ = false;
+    due_ = left_owed_ = false;
     owed_ = {};
     if (full || p.gpu_after()) {
         f.flags |= kFrameFull;

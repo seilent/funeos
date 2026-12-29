@@ -98,6 +98,8 @@
 .lrow .t.side { flex: none; width: 230px; }
 .lrow .tn { position: relative; top: -3px; flex: none; width: 30px; }
 .lrow.num .t.side { width: 200px; }
+.lrow .len { flex: none; text-align: right; }
+.lrow.past { color: var(--played); }
 .vlist.side .lrow:dir(rtl) { flex-direction: row-reverse; }
 .vlist.side .lrow:dir(rtl) .t.side { order: -1; }
 .lrow .fav { position: relative; flex: none; margin-left: 10px; }

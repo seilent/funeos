@@ -3,7 +3,7 @@ import * as codec from './codec.js';
 import * as store from './store.js';
 import { fold } from './auth.js';
 import { hex } from './bytes.js';
-import { Pages } from './lib.js';
+import { Pages, SKIP_MS, revs } from './lib.js';
 import { biquad } from './eq.js';
 import { Stage, bass, crossfeed, makeup, rung, tube, volumeGain, width } from './sound.js';
 import { INNER_MAX, BUSY } from './card.js';
@@ -14,7 +14,7 @@ export const MAX = L.C.playMaxTracks;
 const KEEP = 5000;
 const FULL = 'the browser queue is full';
 const SAVED = 1;
-const SAVED_KEYS = ['name', 'artist', 'album', 'durationMs', 'codec', 'n', 'origin', 'lib', 'pick'];
+const SAVED_KEYS = ['name', 'artist', 'album', 'durationMs', 'codec', 'n', 'origin', 'lib', 'pick', 'book', 'tome'];
 export const PLAYS = 'the device is playing';
 const RESTART_MS = 3000;
 const MOVED = ['track', 'slot', 'queueRev', 'positionMs', 'playing'];
@@ -29,6 +29,7 @@ const BLEND_S = 0.05;
 const VOL_STEP = 5;
 const ART = 144;
 const LIBRARY = ':library';
+const BOOK = ':book:';
 const PICK = ':through';
 const FAVORITES = 'Playlists/favorites.m3u8';
 const ROW_MAX = 3 * L.C.tlvHeaderBytes + 8 + 2 + 2;
@@ -36,7 +37,7 @@ export const SLEEPS = [15, 30, 45, 60, 90];
 
 export function swap(o, out) {
   if (out)
-    return o === 'favorites' ? FAVORITES : o === PICK ? '' : o || '';
+    return o === 'favorites' ? FAVORITES : !o || o === PICK || o.startsWith(BOOK) ? '' : o;
   return o === FAVORITES ? 'favorites' : o || '';
 }
 
@@ -411,6 +412,12 @@ export class Player {
     const r = this.app.browser() ? this.row() : null;
     if (r !== this.metaRow) {
       this.metaRow = r;
+      const jumps = r && r.tome ? { seekbackward: -1, seekforward: 1 } : { seekbackward: 0, seekforward: 0 };
+      for (const [name, dir] of Object.entries(jumps))
+        ms.setActionHandler(name, dir ? (d) => {
+          if (this.app.browser())
+            this.app.transport.send('skip', { skipMs: dir * (d.seekOffset ? d.seekOffset * 1000 : SKIP_MS) });
+        } : null);
       const tags = r ? { title: r.name || '', artist: r.artist || '', album: r.album || '' } : null;
       ms.metadata = tags ? new MediaMetadata(tags) : null;
       if (!r && ms.setPositionState)
@@ -433,6 +440,11 @@ export class Player {
 
   row() {
     return this.queue[this.at] || null;
+  }
+
+  tome() {
+    const r = this.row();
+    return (r && r.tome) || '';
   }
 
   blocked(r) {
@@ -467,6 +479,11 @@ export class Player {
       this.landed();
       return;
     }
+    if (view === 'albumTracks' && list[0].book) {
+      p.drop();
+      await this.playBook(parent);
+      return;
+    }
     this.fits(p.total);
     const from = windowFrom(at, p.total, KEEP);
     const to = Math.min(p.total, from + KEEP);
@@ -491,6 +508,39 @@ export class Player {
     if (p.error || p.stale)
       this.app.fail('play in browser', p.error || { why: 'the library changed' });
     this.landed();
+  }
+
+  async playBook(key, from, how = {}) {
+    this.wake();
+    this.dropLoad();
+    const p = new Pages(this.app, 'albumTracks', key).pin();
+    this.load = p;
+    await p.all();
+    if (this.load !== p)
+      return false;
+    this.load = null;
+    p.drop();
+    if ((this.holding && !how.own) || (!how.own && !this.app.browser()))
+      return false;
+    if (p.error || p.stale || !p.rows.length)
+      throw p.error || { why: p.stale ? 'the library changed' : 'nothing to play' };
+    this.dropThru();
+    this.taken = null;
+    const spot = p.rows.findIndex((r) => r.spotMs !== undefined);
+    const whole = !!p.rows[0].book;
+    const book = this.fresh(this.numbered(p.rows, 0, p.rows.length), '').map((r) => Object.assign(r, whole ? { tome: key } : {}));
+    this.queue = [...book, ...(how.rest || []).map((r) => Object.assign(r, { n: this.made++ }))];
+    this.fails = 0;
+    const at = whole ? Math.max(0, spot) : how.plain || 0;
+    return this.go(from === undefined ? at : from, Object.assign({}, how, { handoff: whole && from === undefined }));
+  }
+
+  resume() {
+    const r = this.row() || this.queue[0];
+    if (!r || !r.tome)
+      return this.go(Math.max(0, this.at));
+    return this.playBook(r.tome, undefined, { plain: r.lib, rest: this.queue.filter((x) => x.tome !== r.tome) })
+      .catch((e) => this.app.fail('play in browser', e));
   }
 
   dropLoad() {
@@ -597,7 +647,9 @@ export class Player {
       this.app.fail('add to now playing', p.error || { why: 'the library changed' });
       return;
     }
-    this.add(this.numbered(rows, 0, p.total), origin(view, parent), p.total);
+    const list = this.numbered(rows, 0, p.total);
+    const book = view === 'albumTracks' && !this.queue.length && list.length && list[0].book;
+    this.add(book ? list.map((r) => Object.assign(r, { tome: parent })) : list, origin(view, parent), p.total);
   }
 
   add(rows, from, total = rows.length) {
@@ -606,7 +658,7 @@ export class Player {
       this.app.fail('add to now playing', { why: FULL });
     const list = this.fresh(rows.slice(0, room), from);
     this.taken = null;
-    if (!this.shuffle)
+    if (!this.shuffle || this.tome() || (list[0] && list[0].tome))
       this.queue.push(...list);
     else if (!this.queue.length)
       this.queue = mix(list, 0);
@@ -708,7 +760,7 @@ export class Player {
       const rev = (this.app.state || {}).snapRev;
       try {
         return await this.app.request('WEB_PLAY', { track: r.first, snapRev: rev, handoff: handoff || undefined,
-          unasked: auto || undefined, after });
+          unasked: auto || undefined, after, book: !!r.tome || undefined });
       } catch (e) {
         if (e.code !== L.E.staleRev || (this.app.state || {}).snapRev === rev)
           throw e;
@@ -751,7 +803,7 @@ export class Player {
     for (let k = 1; k <= n; k++) {
       let j = i + d * k;
       if (j < 0 || j >= n) {
-        if (this.repeat !== 'all' || (d > 0 && this.more))
+        if (this.repeat !== 'all' || this.tome() || (d > 0 && this.more))
           return -1;
         j = (j % n + n) % n;
       }
@@ -933,8 +985,12 @@ export class Player {
       this.pre = null;
     else
       this.dropPre();
+    if (!r.tome)
+      for (const x of this.queue)
+        delete x.tome;
     let rep;
     this.asking = r;
+    this.askHow = how;
     this.changed();
     try {
       rep = pre ? pre.rep : await this.ask(r, how.auto, how.handoff);
@@ -971,6 +1027,21 @@ export class Player {
       return false;
     }
     this.asking = null;
+    if (how.handoff && r.tome && rep.handoffMs === undefined) {
+      this.app.push('WEB_PLAY_END', { playId: rep.playId });
+      if (pre && !pre.joined)
+        this.blank(this.spare);
+      if (how.again) {
+        this.changed();
+        const e = { why: 'book position can\'t be read', back: true };
+        if (how.own)
+          throw e;
+        this.app.fail('play in browser', e);
+        return false;
+      }
+      return this.playBook(r.tome, undefined, Object.assign({}, how,
+        { again: true, rest: this.queue.filter((x) => x.tome !== r.tome) }));
+    }
     const back = this.kept && this.kept.row === r ? this.kept.ms : 0;
     this.kept = null;
     if (this.audio.canPlayType(rep.mime || '') === '' && !codec.fed(rep.mime, this.audio)) {
@@ -985,7 +1056,7 @@ export class Player {
       this.advance();
       return false;
     }
-    const at = rep.handoffMs || back;
+    const at = how.at || rep.handoffMs || back;
     const begin = from + (rep.beginMs || 0);
     const end = rep.endMs ? from + rep.endMs : 0;
     const loaded = !!pre && (!pre.joined || !!how.join);
@@ -1043,7 +1114,7 @@ export class Player {
       return;
     this.sentAt = Date.now();
     this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: this.position(), playing: !this.audio.paused,
-      seek: !!seek, shuffle: !!this.shuffle, repeat: this.repeat === 'all' ? 'all' : 'off',
+      seek: !!seek, shuffle: this.shuffle && !this.tome(), repeat: this.repeat === 'all' && !this.tome() ? 'all' : 'off',
       volumePct: Math.round(this.vol * 100) });
     this.meta();
   }
@@ -1384,6 +1455,9 @@ export class Player {
         this.jump(this.play.begin + extra.seekMs);
       }
       return;
+    } else if (name === 'skip') {
+      this.skip(extra.skipMs);
+      return;
     } else if (name === 'shuffle') {
       this.setShuffle(!!extra.on);
       return;
@@ -1394,8 +1468,31 @@ export class Player {
     this.changed();
   }
 
+  skip(ms) {
+    if (!this.play)
+      return;
+    let i = this.at;
+    let to = this.position() + ms;
+    let d = this.duration();
+    const key = this.tome();
+    const ours = (j) => !!key && !!this.queue[j] && this.queue[j].tome === key;
+    while (to < 0 && ours(i - 1) && this.queue[i - 1].durationMs) {
+      d = this.queue[--i].durationMs;
+      to += d;
+    }
+    while (d && to >= d && ours(i + 1)) {
+      to -= d;
+      d = this.queue[++i].durationMs || 0;
+    }
+    to = Math.max(0, d ? Math.min(to, d) : to);
+    if (i === this.at)
+      this.cmd('seek', { seekMs: to });
+    else
+      this.go(i, { at: to, paused: this.audio.paused });
+  }
+
   setShuffle(on) {
-    if (on === this.shuffle)
+    if (on === this.shuffle || this.tome())
       return;
     this.shuffle = on;
     this.taken = null;
@@ -1413,6 +1510,8 @@ export class Player {
   }
 
   setRepeat(v) {
+    if (this.tome())
+      return;
     this.repeat = v === 'all' ? 'all' : 'off';
     this.prefetch();
     this.changed();
@@ -1519,7 +1618,7 @@ export class Player {
     const r = this.row();
     const want = Math.min(MAX, KEEP - (this.queue.length - this.at));
     if (this.holding || !this.play || this.audio.paused || this.thru || this.more || this.repeat !== 'off' ||
-      this.sleep === 'track' || this.mode === 'off' || !r || this.thruKey === r || want <= 0 ||
+      this.sleep === 'track' || this.mode === 'off' || !r || r.tome || this.thruKey === r || want <= 0 ||
       this.step(this.at, 1) >= 0)
       return;
     const last = this.last();
@@ -1681,7 +1780,8 @@ export class Player {
   }
 
   state(s) {
-    if (this.kept && this.kept.s && MOVED.some((f) => s[f] !== this.kept.s[f]))
+    const moved = this.kept && this.kept.row && this.kept.row.tome ? ['queueRev', 'playing'] : MOVED;
+    if (this.kept && this.kept.s && moved.some((f) => s[f] !== this.kept.s[f]))
       this.kept = null;
     this.seen = Object.fromEntries(MOVED.map((f) => [f, s[f]]));
     if (this.kept && !this.kept.s)
@@ -1770,8 +1870,6 @@ export class Player {
     const s0 = this.app.state || {};
     if (s0.receiver || s0.service || s0.phoneFile !== undefined)
       throw { why: 'plays only on the device' };
-    if (s0.book)
-      throw { why: 'books play on the device' };
     if (!s0.track || !s0.slots)
       return false;
     const kept = { queue: this.queue, at: this.at, shuffle: this.shuffle, repeat: this.repeat, made: this.made,
@@ -1800,8 +1898,6 @@ export class Player {
             continue;
           throw e;
         }
-        if (items.some((it) => it.book))
-          throw { why: 'books play on the device' };
         if (again && moved())
           continue;
         const rows = [];
@@ -1812,11 +1908,18 @@ export class Player {
           if (it.slot === s.slot)
             at = rows.length;
           rows.push({ first: it.track, name: it.title || '', artist: (it.artists || []).join(', '),
-            album: it.album || '', durationMs: it.durationMs, n: it.row || 0, origin: swap(it.origin, false),
+            album: it.album || '', durationMs: it.durationMs, book: it.book, n: it.row || 0, origin: swap(it.origin, false),
             slot: it.slot });
         }
         if (at < 0)
           throw { why: 'plays only on the device' };
+        if (rows[at].book && rows[at].origin.startsWith(BOOK)) {
+          const rest = rows.filter((x) => !x.origin.startsWith(BOOK));
+          if (!await this.playBook(String(s.track), undefined, { own: true, paused: !playing, rest }))
+            throw { why: 'the song changed' };
+          this.takeSleep();
+          return true;
+        }
         this.queue = rows;
         this.at = at;
         this.shuffle = !!s.shuffle;
@@ -1830,15 +1933,11 @@ export class Player {
           this.end();
           continue;
         }
-        const n = this.app.state || {};
-        if (n.sleepEnd || n.sleepLeftS) {
-          this.setSleep(n.sleepEnd ? 'track' : Math.ceil(n.sleepLeftS / 60));
-          this.app.request('DRAFT', { kind: 'sleep', minutes: 0 }).catch((e) => this.app.fail('bedtime timer', e));
-        }
+        this.takeSleep();
         return true;
       }
     } catch (e) {
-      if (e.mime && playing)
+      if ((e.mime || e.back) && playing)
         this.app.request('TRANSPORT', { cmd: 'play' }).catch((x) => this.app.fail('play', x));
       this.end();
       Object.assign(this, kept);
@@ -1849,7 +1948,19 @@ export class Player {
     }
   }
 
+  takeSleep() {
+    const n = this.app.state || {};
+    if (!n.sleepEnd && !n.sleepLeftS)
+      return;
+    this.setSleep(n.sleepEnd ? 'track' : Math.ceil(n.sleepLeftS / 60));
+    this.app.request('DRAFT', { kind: 'sleep', minutes: 0 }).catch((e) => this.app.fail('bedtime timer', e));
+  }
+
   queueBody(r, ms, paused, id) {
+    if (r.tome && (ms === null || this.queue.every((x) => x.tome === r.tome)))
+      return Object.assign({ view: 'albumTracks', parent: r.tome },
+        ms === null ? {} : { start: r.lib, fromStart: true, startMs: ms },
+        paused ? { paused: true } : {}, id ? { fromPlay: id } : {}, revs(this.app, 'albumTracks'));
     const plain = this.queue.slice().sort((a, b) => a.n - b.n);
     const c = plain.indexOf(r);
     let lo = windowFrom(Math.max(0, c - (MAX >> 1)), plain.length);
@@ -1887,7 +1998,7 @@ export class Player {
     const s = this.app.state || {};
     try {
       let done = false;
-      if (this.taken && r.slot !== undefined && s.queueRev === this.taken.rev) {
+      if (this.taken && !r.book && r.slot !== undefined && s.queueRev === this.taken.rev) {
         try {
           await this.app.request('QUEUE_OP', { cmd: 'playAt', rev: this.taken.rev, slot: r.slot, startMs: ms,
             paused: !playing || undefined, fromPlay: id || undefined });
@@ -1903,7 +2014,7 @@ export class Player {
       const late = e.code === 0 || (e.code === L.E.busy && e.why === 'busy');
       if (!late || !this.app.main)
         throw e;
-      const near = (n) => Math.abs((n.positionMs || 0) - ms) <= L.C.pushGateMs;
+      const near = (n) => ms === null || Math.abs((n.positionMs || 0) - ms) <= L.C.pushGateMs;
       const landed = (n) => n.queueRev !== s.queueRev ||
         (n.track === r.first && (playing ? !!n.playing : !n.playing && near(n)));
       const n = landed(this.app.state || {}) ? this.app.state : await this.next();
@@ -1911,7 +2022,7 @@ export class Player {
         throw e;
     }
     const n = this.app.state || {};
-    if ((n.repeat || 'off') !== this.repeat)
+    if (!r.tome && !this.queue.every((x) => x.book) && (n.repeat || 'off') !== this.repeat)
       this.app.request('TRANSPORT', { cmd: 'repeat', repeat: this.repeat }).catch((e) => this.app.fail('repeat', e));
     if (this.sleep === 'track')
       this.app.request('DRAFT', { kind: 'sleep', sleepEnd: true }).catch((e) => this.app.fail('bedtime timer', e));
@@ -1970,6 +2081,7 @@ export class Player {
       this.app.push('WEB_PLAYED', { playId: this.play.id, positionMs: ms, playing: false, seek });
     } else if (this.asking) {
       r = this.asking;
+      ms = this.askHow.at || (this.kept && this.kept.row === r ? this.kept.ms : this.askHow.handoff && r.tome ? null : 0);
     } else if (this.skipT) {
       const j = this.step(this.at, 1);
       r = j < 0 ? null : this.queue[j];
@@ -1983,8 +2095,10 @@ export class Player {
     return this.hand(r, ms, playing || later, () => {
       if (playing && this.play)
         this.audio.play().catch((e) => this.refused(e));
+      else if (later && ms === null)
+        this.resume();
       else if (later)
-        this.go(Math.max(0, this.queue.indexOf(r)));
+        this.go(Math.max(0, this.queue.indexOf(r)), { at: ms });
     });
   }
 
@@ -2003,8 +2117,9 @@ export class Player {
         shuffle: this.shuffle, repeat: this.repeat };
     return {
       track: r.first, title: r.name, artist: r.artist || '', album: r.album || '', durationMs: this.duration(),
-      positionMs: this.position(), playing: !!this.play && !this.audio.paused, browser: true,
-      volumePct: Math.round(this.vol * 100), maxVolumePct: 100, shuffle: this.shuffle, repeat: this.repeat,
+      positionMs: this.position(), playing: !!this.play && !this.audio.paused, browser: true, book: !!r.book || undefined,
+      volumePct: Math.round(this.vol * 100), maxVolumePct: 100, shuffle: this.shuffle && !r.tome,
+      repeat: r.tome ? 'off' : this.repeat,
     };
   }
 }

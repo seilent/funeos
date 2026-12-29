@@ -26,6 +26,7 @@ role sbar-arrow dark #ffffffb3 light transparent
 role sbar-arrow-hover dark #ffffff light transparent
 role sbar-arrow-press dark #ffffffa6 light transparent
 role playing dark #f10da2 light #f10da2
+role played dark #9d9a95 light #9d9a95
 role link dark #f37024 light #f37024
 role link-hover dark #e9580a light #e9580a
 role link-focus dark #d33822 light #d33822

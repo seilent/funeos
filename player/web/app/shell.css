@@ -138,6 +138,7 @@ input, textarea { -webkit-user-select: text; }
 }
 #mini:hover .t { color: var(--mini-title-hover); }
 #mini .fav { position: absolute; right: -3px; top: 2px; opacity: 1; }
+#mini .fav[hidden] { display: none; }
 #mini .fav:not(.on) .ring { fill: var(--mini-fav-ring); }
 #mini .fav:not(.on):hover .ring { fill: var(--fav-off-ring-hover); }
 #mini .sk { position: absolute; left: 58px; top: 23px; width: calc(100% - 58px); height: 3px; background: var(--mini-track); cursor: pointer; }
@@ -191,6 +192,7 @@ input, textarea { -webkit-user-select: text; }
 .tg.on:hover { --c: var(--tg-on-hover); }
 .tg.on:active { --c: var(--tg-on-press); }
 #transport .tg:disabled { --c: var(--tp-off); }
+#transport .tg.f-caps8 { color: var(--c); text-align: center; }
 .tg .line { fill: none; stroke: var(--c); }
 .tg .mark { fill: var(--c); }
 

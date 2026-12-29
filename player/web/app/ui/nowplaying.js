@@ -333,7 +333,7 @@ export class NowPlaying {
     if (this.artFrame.hidden)
       return;
     add(this.text, this.line('f-caps21 a', s.artist), this.line('f-uc18 b', s.album), this.line('f-sb18 c', s.title),
-      s.track !== undefined ? this.fav : null, this.sleepLine);
+      s.track !== undefined && !s.book ? this.fav : null, this.sleepLine);
     this.paintFav();
     this.drawSleep();
     noart(this.artBox);
@@ -609,7 +609,7 @@ export class NowPlaying {
     const song = el('div', 'song');
     song.dir = 'auto';
     add(song, el('div', 'tt f-sb14', r.name || ''), el('div', 'ta f-caps8', off ? r.why || 'not playable here' : r.artist || ''));
-    add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(r.first, playing)));
+    add(row, this.status(playing), song, add(el('div', 'rt'), r.book ? null : this.rate(r.first, playing)));
     if (!off)
       row.onclick = () => p.go(i);
     return this.keys(row);
@@ -666,7 +666,7 @@ export class NowPlaying {
     const song = el('div', 'song');
     song.dir = 'auto';
     add(song, el('div', 'tt f-sb14', it.title || ''), el('div', 'ta f-caps8', (it.artists || []).join(', ')));
-    add(row, this.status(playing), song, add(el('div', 'rt'), this.rate(it.track, playing)));
+    add(row, this.status(playing), song, add(el('div', 'rt'), it.book ? null : this.rate(it.track, playing)));
     const op = (cmd) => () => {
       if (!this.app.flipping)
         this.app.request('QUEUE_OP', { cmd, slot: i, rev: q.rev }).catch((e) => this.app.fail('now playing', e));
@@ -680,7 +680,7 @@ export class NowPlaying {
       ['Move down', i + 1 < q.total ? () => this.move(i, i + 1) : null],
       ['Remove from Now Playing', op('remove')],
       it.track !== undefined ? ['Properties', () => this.music.props(it.track)] : null,
-      it.track !== undefined ? ['Edit tags', () => this.music.tags.song(it.track, it.durationMs)] : null,
+      it.track !== undefined && !it.book ? ['Edit tags', () => this.music.tags.song(it.track, it.durationMs)] : null,
     ]);
     return this.keys(row);
   }

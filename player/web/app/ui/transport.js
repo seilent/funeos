@@ -1,6 +1,7 @@
 import { el, clear, icon, setIcon, noart } from './dom.js';
 import { HEARTS } from '../music.js';
 import { itemKey, artOf } from '../art.js';
+import { SKIP_MS } from '../lib.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
@@ -60,8 +61,16 @@ export class Transport {
     this.look = look;
     setIcon(this.b.back, 'prev', look);
     setIcon(this.b.fwd, 'next', look);
-    setIcon(this.b.rep, 'repeat', look);
-    setIcon(this.b.shuf, 'shuffle', look);
+    const book = !!this.st.book;
+    for (const [b, name, text, say, turn] of [[this.b.rep, 'repeat', '-30', 'Back 30 seconds', 'Repeat'],
+      [this.b.shuf, 'shuffle', '+30', 'Forward 30 seconds', 'Shuffle']]) {
+      if (book)
+        b.textContent = text;
+      else
+        setIcon(b, name, look);
+      b.classList.toggle('f-caps8', book);
+      b.setAttribute('aria-label', book ? say : turn);
+    }
     setIcon(this.b.list, 'list', look);
     setIcon(this.b.np, 'nowplaying', look);
     const full = !!document.fullscreenElement;
@@ -76,9 +85,9 @@ export class Transport {
     const p = this.app.player;
     if (this.app.flipping)
       return Promise.resolve();
-    if (this.app.browser() && ['toggle', 'next', 'prev', 'seek', 'shuffle', 'repeat'].includes(cmd)) {
+    if (this.app.browser() && ['toggle', 'next', 'prev', 'seek', 'skip', 'shuffle', 'repeat'].includes(cmd)) {
       if (cmd === 'toggle' && !p.active())
-        p.go(Math.max(0, p.at));
+        p.resume();
       else
         p.cmd(cmd, extra);
       this.times();
@@ -127,8 +136,10 @@ export class Transport {
     this.b.play.onclick = () => this.send('toggle');
     this.hold(this.b.back, 'prev', -1);
     this.hold(this.b.fwd, 'next', 1);
-    this.b.rep.onclick = () => this.send('repeat', { repeat: this.st.repeat && this.st.repeat !== 'off' ? 'off' : 'all' });
-    this.b.shuf.onclick = () => this.send('shuffle', { on: !this.st.shuffle });
+    this.b.rep.onclick = () => (this.st.book ? this.send('skip', { skipMs: -SKIP_MS })
+      : this.send('repeat', { repeat: this.st.repeat && this.st.repeat !== 'off' ? 'off' : 'all' }));
+    this.b.shuf.onclick = () => (this.st.book ? this.send('skip', { skipMs: SKIP_MS })
+      : this.send('shuffle', { on: !this.st.shuffle }));
     this.b.np.onclick = () => this.app.nowPlaying();
     this.b.full.onclick = () => {
       const p = document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
@@ -279,8 +290,8 @@ export class Transport {
       this.b[k].disabled = !!this.app.flipping;
     this.frame.classList.toggle('stopped', !has);
     this.frame.classList.toggle('playing', !!st.playing);
-    this.b.rep.classList.toggle('on', !!st.repeat && st.repeat !== 'off');
-    this.b.shuf.classList.toggle('on', !!st.shuffle);
+    this.b.rep.classList.toggle('on', !st.book && !!st.repeat && st.repeat !== 'off');
+    this.b.shuf.classList.toggle('on', !st.book && !!st.shuffle);
     this.b.play.setAttribute('aria-label', st.playing ? 'Pause' : 'Play');
     if (this.look)
       this.draw(this.look);
@@ -310,6 +321,7 @@ export class Transport {
     if (m && !this.favEar)
       this.favEar = m.on('favs', () => this.favView());
     const h = m ? m.shownHeart(this.st) : 'none';
+    this.heart.hidden = !!this.st.book;
     const name = h === 'disliked' ? 'heart-broken' : 'heart';
     if (this.heart.dataset.icon !== name) {
       this.heart.dataset.icon = name;

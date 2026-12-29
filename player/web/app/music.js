@@ -162,6 +162,15 @@ export class Music {
       Object.assign({ view, start: start || 0 }, parent ? { parent } : {}, revs(this.app, view)));
   }
 
+  playChapter(key, start) {
+    if (this.held('play'))
+      return Promise.resolve();
+    if (this.app.browser())
+      return this.app.player.playBook(key, start).catch(this.fail('play in browser'));
+    return this.device('play on the device', 'PLAY',
+      Object.assign({ view: 'albumTracks', parent: key, start, fromStart: true }, revs(this.app, 'albumTracks')));
+  }
+
   playTracks(ids, start, rows) {
     if (this.held('play'))
       return Promise.resolve();

@@ -238,7 +238,7 @@ class View {
   heart() {
     const s = this.app.transport.st;
     const h = this.app.music.shownHeart(s);
-    this.fav.hidden = s.track === undefined || s.source === 'phone';
+    this.fav.hidden = s.track === undefined || s.source === 'phone' || !!s.book;
     if (this.loved === h)
       return;
     this.loved = h;

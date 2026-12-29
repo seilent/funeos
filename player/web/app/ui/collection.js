@@ -28,6 +28,9 @@ const RING = 9;
 const FAV_LIST = ':favorites';
 const LIST_GAP = 9;
 const CAPTION = 40;
+const TIME_W = 56;
+const SPOT_MS = 700;
+const ABOVE = 3;
 const GRID_GAP = 6;
 const LAST = { genre: 'genre', length: 'length', albumArtist: 'album artist' };
 const LETTERS = ['#', ...'abcdefghijklmnopqrstuvwxyz', '\u3042', '\u304b', '\u3055', '\u305f', '\u306a', '\u306f', '\u307e',
@@ -252,7 +255,10 @@ export class Collection {
         this.repaint();
     });
     this.music.on('track', () => this.repaint());
+    app.on('STATE', () => this.spotMoved());
+    setInterval(() => this.tick(), 1000);
     app.player.on(() => {
+      this.spotMoved();
       const t = app.view().track;
       const web = app.browser();
       if (t !== this.marked || web !== this.markedWeb) {
@@ -267,6 +273,7 @@ export class Collection {
       this.noGenreAlbums = false;
       this.noAdded = false;
       this.addedBusy = false;
+      this.probed = undefined;
     });
   }
 
@@ -284,14 +291,45 @@ export class Collection {
   }
 
   subs() {
-    return [['music', 'music', () => this.app.shell.go('collection', { view: this.args().view || 'artists' })]];
+    const to = (view) => () => this.app.shell.go('collection', { view });
+    const v = this.args().view;
+    const music = ['music', 'music', to(v && v !== 'books' ? v : 'artists')];
+    return this.shelved ? [music, ['books', 'books', to('books')]] : [music];
   }
 
-  sub() {
-    return 'music';
+  sub(args) {
+    return this.view(args) === 'books' ? 'books' : 'music';
+  }
+
+  async probe() {
+    const snap = this.music.snap;
+    if (snap === undefined || this.probed === snap)
+      return;
+    this.probed = snap;
+    const p = new Pages(this.app, 'books', '', 1);
+    await p.range(0, 1);
+    p.drop();
+    if (this.probed !== snap)
+      return;
+    if (p.stale) {
+      this.probed = undefined;
+      return;
+    }
+    const has = !p.error && p.total > 0;
+    if (has === this.shelved)
+      return;
+    this.shelved = has;
+    if (!this.on())
+      return;
+    if (this.args().view === 'books')
+      this.reload();
+    else
+      this.app.shell.drawPivots();
   }
 
   views() {
+    if (this.view(this.args()) === 'books')
+      return [];
     if (this.bare && ['artists', 'genres', 'albums', 'songs', 'folders'].includes(this.view(this.args())))
       return [];
     const lists = (b) => this.app.drag.target(b, {
@@ -308,7 +346,7 @@ export class Collection {
   }
 
   view(args) {
-    if (args.view === 'playlists' && !this.lists())
+    if ((args.view === 'playlists' && !this.lists()) || (args.view === 'books' && this.shelved === false))
       return 'artists';
     return args.view || 'artists';
   }
@@ -339,6 +377,11 @@ export class Collection {
     if (!this.on())
       return;
     const a = this.args();
+    if (f.book && f.snap === this.music.snap) {
+      this.lastBook = null;
+      this.app.shell.replace({ album: null });
+      return;
+    }
     if (f.parent && f.snap === this.music.snap && (a.artist || a.genre || a.album || a.pl || a.folder))
       this.app.shell.replace(ROOT);
   }
@@ -438,7 +481,8 @@ export class Collection {
 
   render(host, args, entering) {
     const v = this.view(args);
-    this.fit(host, v);
+    this.probe();
+    this.fit(host, v === 'books' ? 'albums' : v);
     this.entering = !!entering;
     this.app.drag.target(host, { area: true, accept: (c) => c.ext, drop: (c) => this.app.device.dropMusic(c.e.dataTransfer) });
     this.old = new Map(this.feeds.map((f) => [f.key, f]));
@@ -447,6 +491,7 @@ export class Collection {
     this.emptied = null;
     this.jumper = null;
     this.plSongs = null;
+    this.live = null;
     for (const [k, kept] of this.stack)
       if (kept.view !== v) {
         kept.f.drop();
@@ -468,6 +513,8 @@ export class Collection {
       this.playlists(host, args);
     else if (v === 'folders')
       this.folders(host, args);
+    else if (v === 'books')
+      this.books(host, args);
     else if (v === 'search')
       this.search(host, args);
     for (const f of this.old.values())
@@ -509,6 +556,10 @@ export class Collection {
       this.playlists(host, args);
     else if (v === 'folders')
       this.folders(host, args);
+    else if (v === 'books' && args.album)
+      this.chapters(host, args.album);
+    else if (v === 'books')
+      this.shelf(host, args, this.mid());
     else if (v === 'search')
       this.found(host, args);
   }
@@ -693,10 +744,153 @@ export class Collection {
   }
 
   albums(host, args) {
-    this.albumGrid(host, args, 57, { x: 47, w: 567 + S2, bar: 614 + S2, ix: 10, top: 0, cols: gridCols('albums', W), art: 157, gap: 26,
-      pitch: 215, sub: albumLine });
+    this.albumGrid(host, args, 57, this.wide(albumLine));
     divider(host, 624 + S2, Y0, Y1);
     this.side(host, ...this.tracks(args, 'songs', '', 'A-Z'));
+  }
+
+  wide(sub) {
+    return { x: 47, w: 567 + S2, bar: 614 + S2, ix: 10, top: 0, cols: gridCols('albums', W), art: 157, gap: 26, pitch: 215, sub };
+  }
+
+  books(host, args) {
+    if (args.album === undefined && this.lastBook)
+      args = { ...args, album: this.lastBook };
+    this.lastBook = args.album || null;
+    this.shelf(host, args, this.wide((r) => r.artist || ''));
+    divider(host, 624 + S2, Y0, Y1);
+    if (args.album) {
+      this.chapters(host, args.album);
+      return;
+    }
+    const box = place(el('div', 'vlist side'), 632 + S2, Y0, 309 + D - S2, H);
+    box.appendChild(el('div', 'empty f-z10', 'Pick a book.'));
+    host.appendChild(box);
+  }
+
+  shelf(host, args, o) {
+    const f = this.feed('books', '');
+    f.quiet = L.E.badValue;
+    this.count(f, 57, 'books', 'A-Z');
+    this.grid(host, f, args, { ...o, book: true });
+  }
+
+  chapters(host, book) {
+    const x = P[P.length - 1];
+    const f = this.feed('albumTracks', book.key, (rows) => {
+      const at = rows.findIndex((r) => r && r.spotMs !== undefined);
+      return [{ h: book.name || '' }, ...flat(rows).map((it) => ({ ...it, past: it.i < at }))];
+    });
+    f.book = book.key;
+    const h = head(host, x, 165, f.total(), 'chapters', '');
+    f.ears.push(() => {
+      const n = f.total();
+      if (n !== null && n !== undefined)
+        h.firstChild.textContent = n + (n === 1 ? ' chapter' : ' chapters');
+      if (f.placed || !f.items.length)
+        return;
+      f.placed = true;
+      const k = f.items.findIndex((it) => it.r && (it.r.spotMs !== undefined || this.music.playing(it.r)));
+      if (!f.top && k > ABOVE)
+        f.want = HEAD_ROW + (k - 1 - ABOVE) * pitch;
+    });
+    const pitch = PHONE ? TALL : ROW;
+    const list = this.attach(f, vlist(host, {
+      ...this.pane({ x: 632 + S2, y: Y0, w: 309 + D - S2, h: H, bar: 947 + D, line: true }),
+      cls: 'side', size: (k) => (f.items[k] && f.items[k].h !== undefined ? HEAD_ROW : pitch),
+      row: (k) => {
+        const it = f.item(k);
+        if (it && it.h !== undefined) {
+          const g = el('div', 'lrow ghead f-z14');
+          g.appendChild(PHONE ? bidi('span', 't', it.h) : place(bidi('span', 't side', it.h), null, null, NAME_W + SIDE));
+          return g;
+        }
+        return this.chapter(f, it ? it.r : undefined, it ? it.i : k, it && it.past);
+      },
+    }));
+    if (!f.fresh)
+      f.make();
+    f.update();
+    return list;
+  }
+
+  chapter(f, r, i, past) {
+    const row = el('div', PHONE ? 'lrow' : 'lrow num f-sb10');
+    if (!r)
+      return row;
+    const now = this.music.playing(r);
+    if (now)
+      row.classList.add('playing');
+    else if (past)
+      row.classList.add('past');
+    if (f.sel === i)
+      row.classList.add('sel');
+    this.grey(row, r);
+    row.dir = 'auto';
+    const d = r.durationMs || 0;
+    const left = () => {
+      const at = now ? this.app.transport.position() : r.spotMs;
+      return at === undefined ? clock(d) : '-' + clock(Math.max(0, d - at));
+    };
+    let time;
+    if (PHONE) {
+      const p = pair(r.name, left());
+      time = p.lastChild;
+      row.appendChild(p);
+    } else {
+      time = place(el('span', 'len', left()), null, null, TIME_W);
+      add(row, el('span', 'tn f-z14', String(i + 1).padStart(2, '0')),
+        place(el('span', 't side', r.name), null, null, NAME_W - TIME_W + SIDE), time);
+    }
+    if (now)
+      this.live = { time, left };
+    row.onclick = () => {
+      f.sel = i;
+      f.list.repaint();
+    };
+    const play = () => this.music.playChapter(f.book, i);
+    row.ondblclick = play;
+    row.oncontextmenu = (e) => {
+      f.sel = i;
+      f.list.repaint();
+      this.app.menu.open(e, [
+        ['Play', play],
+        ['Add to Now Playing', () => this.music.queue({ track: [r.first] }, [r])],
+        ['Play next', () => this.music.playNext([r])],
+        ['Properties', () => this.music.props(r.first)],
+      ]);
+    };
+    return keyed(row);
+  }
+
+  tick() {
+    const l = this.live;
+    if (l && l.time.isConnected)
+      l.time.textContent = l.left();
+  }
+
+  spotMoved() {
+    const s = this.app.view();
+    const mark = String(s.track) + !!s.playing + !!s.browser;
+    if (mark === this.spotMark)
+      return;
+    this.spotMark = mark;
+    clearTimeout(this.spotT);
+    this.spotT = setTimeout(() => {
+      for (const f of this.on() ? this.feeds : [])
+        if (f.book)
+          f.make();
+    }, SPOT_MS);
+  }
+
+  bookItems(r, off) {
+    const key = r.key;
+    return [
+      ['Play', off ? null : () => this.music.play('albumTracks', key, 0)],
+      ['Start over', off ? null : () => this.music.playChapter(key, 0)],
+      ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
+      ['Pin to Quickplay', () => this.music.pin('album', key, true)],
+    ];
   }
 
   search(host, args) {
@@ -910,8 +1104,9 @@ export class Collection {
     add(t, el('div', 't f-sb8', r.name), el('div', 'a f-z8', o.sub(r)), add(place(el('div', 'ov'), null, null, o.art, o.art), play));
     t.onclick = () => this.pick({ album: args.album && args.album.key === key ? null : { key, name: r.name } });
     t.ondblclick = off ? null : () => this.music.play('albumTracks', key, 0);
-    t.oncontextmenu = (e) => this.app.menu.open(e, this.albumItems(r, args, off));
-    this.draggable(t, { view: 'albumTracks', parent: key }, r.name);
+    t.oncontextmenu = (e) => this.app.menu.open(e, o.book ? this.bookItems(r, off) : this.albumItems(r, args, off));
+    if (!o.book)
+      this.draggable(t, { view: 'albumTracks', parent: key }, r.name);
     t.dataset.fk = 'album\n' + key;
     return keyed(t, go ? (keyName) => go(k, keyName) : null);
   }
@@ -1023,10 +1218,10 @@ export class Collection {
       ['Add to Now Playing', () => this.music.queue({ track: [id] }, [r])],
       ['Play next', () => this.music.playNext([r])],
       this.lists() ? ['Add to playlist', () => this.music.addTo({ track: [id] })] : null,
-      [HEARTS[this.music.heart(id)].act, () => this.music.toggle(id)],
+      r.book ? null : [HEARTS[this.music.heart(id)].act, () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],
       ['Properties', () => this.music.props(id)],
-      r.noDelete ? null : ['Edit tags', () => this.music.tags.song(id, r.durationMs)],
+      r.noDelete || r.book ? null : ['Edit tags', () => this.music.tags.song(id, r.durationMs)],
       r.albumKey ? ['Go to album', () => this.goAlbum(r)] : null,
       r.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete ? null : ['Move to trash', () => this.music.trash(r, false)],
@@ -1089,6 +1284,8 @@ export class Collection {
   }
 
   heart(r) {
+    if (r.book)
+      return el('i');
     const h = this.music.heart(r.first);
     const b = el('button', 'fav' + (h !== 'none' ? ' on' : ''));
     b.tabIndex = -1;

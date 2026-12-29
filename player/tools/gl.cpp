@@ -552,7 +552,7 @@ struct Pend {
     fd::GlRect rect;
     double recv = 0, issued = 0, end = 0;
     double at = 0;
-    uint32_t draws = 0;
+    int work = 0;
 };
 
 constexpr int kTook = 8;
@@ -574,10 +574,9 @@ struct Win {
     std::vector<uint32_t> pack;
     std::vector<uint32_t> drawn;
     double took[kTook] = {};
+    int took_work[kTook] = {};
     int took_n = 0;
-    uint32_t took_draws = 0;
-    int took_area = 0;
-    double done_at = 0;
+    double done_at = 0, shown_at = 0;
     bool slept = false;
 };
 
@@ -2401,20 +2400,24 @@ void show(Gpu& g, const Pend& p)
 
 void took(Win& w, const Pend& p, double now)
 {
-    if (std::exchange(w.slept, false))
+    if (std::exchange(w.slept, false)) {
         w.took_n = 0;
-    else if (p.draws == w.took_draws)
-        w.took[w.took_n++ % kTook] = now - p.at;
+    } else if (p.show) {
+        int i = w.took_n++ % kTook;
+        w.took[i] = now - std::max(p.at, w.done_at);
+        w.took_work[i] = p.work;
+    }
     w.done_at = now;
+    w.shown_at = p.show ? now : w.shown_at;
 }
 
 int look_ms(const Win& w)
 {
     const Pend& p = w.pend.front();
-    if (w.took_n < kTook || p.draws != w.took_draws)
+    if (!p.show || w.took_n < kTook || p.work < *std::min_element(w.took_work, w.took_work + kTook) / 4 * 3)
         return 1;
     double least = *std::min_element(w.took, w.took + kTook);
-    return std::max(1, (int)((p.at + least - kTookLeadUs - mono_us()) / 1000));
+    return std::max(1, (int)((std::max(p.at, w.done_at) + least - kTookLeadUs - mono_us()) / 1000));
 }
 
 void finish(Gpu& g, size_t wait, size_t keep)
@@ -2486,21 +2489,18 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
     p.issued = issued;
     p.at = mono_us();
     p.end = g.frame_time ? p.at : 0;
-    p.draws = c.count;
-    int area = (c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0);
-    if (Win& w = win(); p.draws && (p.draws != w.took_draws || area < w.took_area / 4 * 3 ||
-                                    p.at - w.done_at > kTookRestUs)) {
-        w.took_draws = p.draws;
-        w.took_area = area;
-        w.took_n = 0;
-    }
+    p.work = kBack ? 0 : kW * kH;
     p.back = c.flags & fd::kGlCmdReadback;
     p.slot = c.flags & fd::kGlCmdSlotRead;
     p.rect = c.damage;
     auto it = g.bufs.find(c.target);
     p.show = it != g.bufs.end() && it->second.role == gp::Role::Target;
+    if (p.show && p.at - win().shown_at > kTookRestUs)
+        win().took_n = 0;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
+        p.work += std::max(0, std::min(d.clip.x1, c.damage.x1) - std::max(d.clip.x0, c.damage.x0)) *
+                  std::max(0, std::min(d.clip.y1, c.damage.y1) - std::max(d.clip.y0, c.damage.y0));
         int n = fd::gl_srcs(d.op), lane = n == 1 ? fd::gl_lane(d.fmt) : -1, e = d.filter == GlFilter::Linear;
         for (int k = 0; k < n; k++) {
             const fd::GlRect& r = fd::gl_tap(d, k);

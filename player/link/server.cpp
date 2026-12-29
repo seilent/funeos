@@ -156,9 +156,9 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     hello_.phone_mime = phone_mime();
     hello_.phone_max_rate = kPhoneMaxRate;
     hello_.phone_max_bits = kPhoneMaxBits;
-    if constexpr (board::kBtRidesSleep)
-        hello_.idle_ms = kLinkRideIdleMs;
     LinkHello h = hello_;
+    if (p->cls != LinkClass::web)
+        h.idle_ms = kLinkIdleMs;
     uint64_t web = 1ull << proto::feature::web | 1ull << proto::feature::cardFiles;
     h.features = p->cls == LinkClass::web ? h.features & link_web_features() : h.features & ~web;
     p->s = std::make_unique<LinkSession>(fd, h, this, now);
@@ -460,8 +460,11 @@ void LinkServer::rx_reply(Peer& p, const LinkCommand& c, const LinkResult& r, in
 int64_t LinkServer::hold_until(int64_t now)
 {
     int64_t t = -1;
-    for (auto& p : peers_)
-        t = std::max(t, p->s->hold_until(now));
+    for (auto& p : peers_) {
+        t = std::max(t, p->s->hold_until(now, quiet(*p) ? kLinkDarkHoldMs : proto::keepaliveBusyMs));
+        if (p->wait_at >= 0 && p->s->open())
+            t = std::max(t, std::max(p->wait_at + kLinkBundleMs, now + 1));
+    }
     if (!art_ || art_->push_backlog() == 0) {
         art_from_ = -1;
         return t;
@@ -716,12 +719,32 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     bool owed = p.state_owed && !app_.web_card_playing(), own = log_owner(p);
     if (!own)
         sig.play_log = 0;
-    bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
-               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev) || p.copy_owed || own != p.sent_log_owner;
-    if (!due && sig.playing)
-        due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
-    if (!due && !sig.playing && p.sent.position != sig.position)
-        due = true;
+    bool rest = quiet(p) && p.sent_at >= 0;
+    bool must = p.sent_at < 0 || owed || p.copy_owed || own != p.sent_log_owner;
+    bool more = rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
+                (made_bit(p) && sig.art_rev != p.sent.art_rev);
+    bool due = must || more || !sig.same(p.sent), asked = p.asked_at >= 0 && now - p.asked_at < kLinkAskedMs;
+    bool slow = rest && !must && !more && sig.slow(p.sent, p.asked_at < 0 || now - p.asked_at >= kLinkAfterMs);
+    if (!due || (rest && !must && sig.track == p.sent.track && sig.slot == p.sent.slot)) {
+        if (sig.playing)
+            must = (!rest && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
+        else
+            must = p.sent.position != sig.position;
+        due |= must;
+    }
+    if (due && rest && !must && !asked && !sig.urgent(p.sent) && !cut(p, sig, now)) {
+        if (slow)
+            p.wait_at = -1;
+        else if (p.wait_at < 0)
+            p.wait_at = now;
+        int64_t at = slow ? now + kLinkSlowMs - since(p, now) : p.wait_at + kLinkBundleMs;
+        if (now < at) {
+            if (next_at_ < 0 || at < next_at_)
+                next_at_ = at;
+            return false;
+        }
+    }
+    p.wait_at = -1;
     if (!due)
         return false;
     bool phone = phone_bit(p), img = sig.img_hold && phone;
@@ -855,7 +878,29 @@ bool LinkServer::drifted(Peer& p, int64_t position, int64_t now)
     return std::llabs(position - expect) > 2000;
 }
 
-bool LinkServer::quiet() const { return board::kBtRidesSleep && !app_.screen_on(); }
+bool LinkServer::quiet(const Peer& p) const
+{
+    return p.cls != LinkClass::web && !p.sent.phone_file && p.sent.source != proto::val::SOURCE::phone &&
+           (board::kBtRidesSleep || p.sent.speed == 100) && !app_.screen_on();
+}
+
+int64_t LinkServer::since(const Peer& p, int64_t now) const
+{
+    int64_t ms = now - p.sent_at;
+    if constexpr (board::kLpaSleep) {
+        LinkTime t = clock_();
+        ms += t.boot - t.mono - p.sent_off;
+    }
+    return ms;
+}
+
+bool LinkServer::cut(const Peer& p, const LinkSig& sig, int64_t now) const
+{
+    if (sig.track == p.sent.track && sig.slot == p.sent.slot)
+        return false;
+    int64_t ran = p.sent.playing && !p.sent.held ? since(p, now) * (int64_t)p.sent.speed / 100 : 0;
+    return p.sent.position + ran + kLinkCutMs < p.sent.length;
+}
 
 void LinkServer::poll(int64_t now)
 {
@@ -868,7 +913,8 @@ void LinkServer::poll(int64_t now)
     } else if (connected()) {
         refresh(now, false, false);
     }
-    if (art_ && connected() && (card_at_ < 0 || now - card_at_ >= kLinkCardMs)) {
+    int64_t card_ms = app_.screen_on() || web_peer() ? kLinkCardMs : kLinkSlowMs;
+    if (art_ && connected() && (card_at_ < 0 || now - card_at_ >= card_ms)) {
         card_at_ = now;
         art_->card_stat();
     }
@@ -1028,7 +1074,7 @@ void LinkServer::poll(int64_t now)
     if (svc_)
         svc_poll(now);
     for (const auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open() && p->sent.playing && p->sent_at >= 0 && !quiet()) {
+        if (p->hello && !p->refused && p->s->open() && p->sent.playing && p->sent_at >= 0 && !quiet(*p)) {
             int64_t t = p->sent_at + proto::stateIntervalMs;
             if (next_at_ < 0 || t < next_at_)
                 next_at_ = t;
@@ -1038,21 +1084,21 @@ void LinkServer::poll(int64_t now)
         if (woke_at_ >= 0 && t > now && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
     }
-    if (art_ && connected() && (next_at_ < 0 || card_at_ + kLinkCardMs < next_at_))
-        next_at_ = card_at_ + kLinkCardMs;
+    if (art_ && connected() && (next_at_ < 0 || card_at_ + card_ms < next_at_))
+        next_at_ = card_at_ + card_ms;
     for (const auto& p : peers_) {
         int64_t t = p->stage.until();
         if (t >= 0 && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
     }
     for (const auto& p : peers_)
-        if (p->hello && !p->refused && p->s->open() && live_rows(*p) && !quiet()) {
+        if (p->hello && !p->refused && p->s->open() && live_rows(*p) && !quiet(*p)) {
             int64_t t = now + (60 - app_.link_wall() % 60) * 1000 + 50;
             if (next_at_ < 0 || t < next_at_)
                 next_at_ = t;
             break;
         }
-    if (board::kBtRidesSleep && quiet()) {
+    if (board::kBtRidesSleep && !app_.screen_on()) {
         int64_t t = hold_until(now);
         if (t > now && (next_at_ < 0 || t < next_at_))
             next_at_ = t;
@@ -1255,6 +1301,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     if (!p)
         return;
     ran_ = true;
+    p->asked_at = now;
     once_ = {};
     namespace m = proto::msg;
     if (const char* why = link_gate(p->cls == LinkClass::web, c.type, !p->s->web_pending(), c.sealed)) {
@@ -1343,6 +1390,7 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     p.hello = true;
     p.hello_at = now;
     p.sent_at = -1;
+    card_at_ = -1;
     log_event("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
     bool dev = p.cls == LinkClass::dev;
     if (!p.refused && comp(p) && (dev ? app_.prefs().companion : !app_.link_hello_ok(p.device))) {
@@ -2012,7 +2060,9 @@ bool LinkServer::settings_push(Peer& p, int64_t now)
         bool live = live_rows(p);
         if (!live && !r.legacy_on)
             refresh(now, false, false);
-        if (live && p.live_rev != r.live_rev && (p.live_rev == 0 || !quiet())) {
+        bool with = p.live_rev == 0 || p.sent_at == now || p.settings != r.settings_rev || !quiet(p) ||
+                    (p.asked_at >= 0 && now - p.asked_at < kLinkAskedMs);
+        if (live && p.live_rev != r.live_rev && with) {
             LinkWriter w;
             w.u32(proto::tag::LIVE::rev, r.live_rev).str(proto::tag::LIVE::text, r.live);
             p.s->push(proto::msg::LIVE, w, now);

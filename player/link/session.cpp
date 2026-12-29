@@ -327,7 +327,7 @@ int64_t LinkSession::dead_at(int64_t now, int64_t iv) const
     return std::max(std::max(last_rx_, anchor_) + proto::deadIntervals * iv, ask + (proto::deadIntervals - 1) * iv);
 }
 
-int64_t LinkSession::hold_until(int64_t now) const
+int64_t LinkSession::hold_until(int64_t now, int64_t work_ms) const
 {
     int64_t t = -1;
     auto upto = [&](int64_t end) {
@@ -343,7 +343,7 @@ int64_t LinkSession::hold_until(int64_t now) const
     for (const Read& r : reads_)
         upto(r.issued + proto::requestTimeoutMs);
     if (work_at_ >= 0)
-        upto(work_at_ + proto::keepaliveBusyMs);
+        upto(work_at_ + work_ms);
     if (wrote_at_ >= 0)
         upto(wrote_at_ + kLinkWriteHoldMs);
     return t;

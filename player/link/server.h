@@ -65,7 +65,13 @@ constexpr int64_t kLinkSvcMarginMs = 2000;
 constexpr uint32_t kLinkAppHoldRoom = (uint32_t)(kLinkReadBytes + 2 * proto::updChunk);
 constexpr size_t kLinkAppResultsMax = 16;
 constexpr int64_t kLinkWakeJumpMs = 10;
-constexpr uint32_t kLinkRideIdleMs = 120000;
+constexpr uint32_t kLinkIdleMs = 120000;
+constexpr int64_t kLinkBundleMs = 1500;
+constexpr int64_t kLinkSlowMs = 300000;
+constexpr int64_t kLinkAskedMs = 2000;
+constexpr int64_t kLinkAfterMs = 60000;
+constexpr int64_t kLinkCutMs = 3000;
+constexpr int64_t kLinkDarkHoldMs = 1500;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kLinkLatelyMs = 120000;
 constexpr int64_t kLinkLatchMs = 75000;
@@ -150,7 +156,7 @@ struct LinkSig {
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
     uint32_t queue_rev = 0, slot = 0, slots = 0;
-    int64_t position = 0, sleep_at = -1;
+    int64_t position = 0, length = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, heart = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0,
         card = -1;
     uint32_t lyrics_crc = 0, lyrics_crc_full = 0, play_log = 0, card_log = 0, scrob_rev = 0, art_rev = 0;
@@ -194,6 +200,30 @@ struct LinkSig {
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
                apps == o.apps && scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode &&
                about_free == o.about_free && about_total == o.about_total && card_queue == o.card_queue;
+    }
+
+    bool urgent(const LinkSig& o) const
+    {
+        return playing != o.playing || (held != o.held && track == o.track) || source != o.source ||
+               output != o.output || shuffle != o.shuffle || repeat != o.repeat || volume != o.volume ||
+               max_volume != o.max_volume || volume_pct != o.volume_pct || step_pct != o.step_pct ||
+               max_pct != o.max_pct || queue_rev != o.queue_rev || slots != o.slots || sleep_at != o.sleep_at ||
+               sleep_end != o.sleep_end || speed != o.speed || card != o.card || receiver != o.receiver ||
+               img_hold != o.img_hold || upd_hold != o.upd_hold || buffering != o.buffering ||
+               phone_file != o.phone_file || phone_address != o.phone_address;
+    }
+
+    bool slow(const LinkSig& o, bool card) const
+    {
+        LinkSig s = *this;
+        s.battery = o.battery;
+        if (card) {
+            s.card_free = o.card_free;
+            s.card_total = o.card_total;
+            s.about_free = o.about_free;
+            s.about_total = o.about_total;
+        }
+        return s.same(o);
     }
 };
 
@@ -509,6 +539,7 @@ private:
         LinkSig sent;
         uint32_t sent_rev = 0, sent_qp = 0;
         int64_t sent_at = -1, seen = -1, sent_scan = -1, sent_scan_at = -1, sent_off = 0, seen_off = 0;
+        int64_t wait_at = -1, asked_at = -1;
         std::unique_ptr<WebPeer> web;
         std::unique_ptr<IndexReq> idx;
     };
@@ -626,7 +657,9 @@ private:
     void state(Peer& p, int64_t now);
     bool state_push(Peer& p, int64_t now);
     bool drifted(Peer& p, int64_t position, int64_t now);
-    bool quiet() const;
+    bool quiet(const Peer& p) const;
+    int64_t since(const Peer& p, int64_t now) const;
+    bool cut(const Peer& p, const LinkSig& sig, int64_t now) const;
     int64_t hold_until(int64_t now);
     bool card_cause();
     bool songs_cause();

@@ -79143,6 +79143,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     }
     s.playing = player_->playing();
     s.held = player_->position_held();
+    s.length = player_->duration_ms();
     s.shuffle = player_->shuffle();
     s.repeat = (int)player_->repeat();
     s.position = player_->position_ms();

@@ -131,7 +131,7 @@ public:
     int fd() const { return fd_; }
     size_t queued() const { return queued_; }
     uint32_t interval(int64_t now) const;
-    int64_t hold_until(int64_t now) const;
+    int64_t hold_until(int64_t now, int64_t work_ms) const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
     void keep_last(uint8_t type);

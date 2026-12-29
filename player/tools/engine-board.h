@@ -51,6 +51,7 @@ constexpr bool kFilterStage = false;
 constexpr double kFilterCost = 0;
 constexpr const char* kFilters[] = {"fast"};
 constexpr bool kPcmNeedsJack = false;
+constexpr int kRunAheadMs = 0;
 constexpr uint32_t kPcmRateMax = 0;
 constexpr uint32_t kMixRateMax = 96000;
 constexpr bool kBalanceSamples = false;

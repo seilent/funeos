@@ -30,6 +30,7 @@ constexpr int kUsbGoneMs = 500;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr uint32_t kDrainLeft = 32768;
+constexpr int64_t kFillRunNs = 20000000, kFillRestNs = 1000000;
 constexpr int kVolTickMs = 20;
 constexpr int64_t kLpQuietNs = 1000000000;
 static_assert(!fd::board::kLpaLong || kLpQuietNs < int64_t(fd::board::kLpaNoStepMs) * 1000000);
@@ -1883,6 +1884,16 @@ void Engine::output_loop()
                (fd::board::kBalanceSamples && gain_on && balance_want_.load(std::memory_order_relaxed) != bl_seen);
     };
 
+    int64_t lp_run_from = 0;
+    auto lp_rest = [&]() {
+        if (fd::board::kRunAheadMs <= 0 || !lp_deep || written < lp_est() + orate)
+            return;
+        int64_t now = mono_ns();
+        if (now - lp_run_from >= kFillRunNs) {
+            out_w_.wait_deadline(WakeCmd, now + kFillRestNs, cmd_ready);
+            lp_run_from = mono_ns();
+        }
+    };
     auto lp_wait = [&](bool on_fd, bool on_change, bool full = false) {
         sink_open_ = open;
         if constexpr (fd::board::kLpaLong)
@@ -1930,6 +1941,7 @@ void Engine::output_loop()
             poll_trace(0);
             lp_err = true;
         }
+        lp_run_from = mono_ns();
         int64_t over = lp_overslept(until);
         update_position();
         if (over && open && lng && debug_.load(std::memory_order_relaxed)) {
@@ -5649,7 +5661,8 @@ void Engine::output_loop()
             write_part(b);
             if (lng)
                 lp_publish();
-            check_lost();
+            if (!check_lost() && lng)
+                lp_rest();
         }
     }
 

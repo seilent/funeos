@@ -20960,6 +20960,8 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
         player_->through_changed();
     if (p.books != books) {
         if (!p.books && player_) {
+            if (web_spots_)
+                web_spots_();
             bool book = player_->book() || player_->book_queue();
             player_->save_spot();
             if (book && player_->will_play())
@@ -39888,6 +39890,11 @@ void App::set_player(Player* p)
 {
     player_ = p;
     np_.set_player(p);
+    if (p)
+        p->set_book_ahead([this] {
+            if (web_spots_)
+                web_spots_();
+        });
     hub_.set_player(p);
     search_hub_.set_player(p);
     hits_hub_.set_player(p);

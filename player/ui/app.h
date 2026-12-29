@@ -1034,6 +1034,9 @@ public:
     }
     int32_t web_tube_ref(const LibTrack& t) const { return player_ ? player_->tube_ref(t) : kTubeQuietRef; }
     void web_play_resume(const char* why);
+    bool web_book_at(uint64_t track, bool live, uint32_t& ms) const;
+    void set_web_spots(std::function<void()> f) { web_spots_ = std::move(f); }
+    void web_spot(uint64_t track, int64_t ms, bool end, bool whole);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<std::string> open_songs(bool area, int64_t ahead_ms) const;
@@ -9144,6 +9147,7 @@ private:
     std::function<void(const std::vector<std::string>&)> rescan_paths_;
     std::function<void(const std::vector<std::string>&, LogBy, bool, bool)> retagged_;
     std::function<std::vector<std::string>(bool)> streamed_;
+    std::function<void()> web_spots_;
     int64_t tags_ahead_ms_ = 0;
     TagJob tags_;
     TagEditPtr tag_edit_;

@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 64
+const minor 69
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -646,6 +646,7 @@ tag PLAY 15 origins str list
 tag PLAY 16 entryOrigin u16 list
 tag PLAY 17 dropMissing bool one
 tag PLAY 18 whole bool one
+tag PLAY 19 fromStart bool one
 msg QUEUE_OP 0x26 app req
 tag QUEUE_OP 1 cmd QUEUE_CMD one
 tag QUEUE_OP 2 rev u32 one
@@ -1080,6 +1081,7 @@ tag WEB_PLAY 2 snapRev u32 one
 tag WEB_PLAY 3 handoff bool one
 tag WEB_PLAY 4 unasked bool one
 tag WEB_PLAY 5 after u64 one
+tag WEB_PLAY 6 book bool one
 tag WEB_PLAY.reply 1 stream bytes one
 tag WEB_PLAY.reply 2 mime str one
 tag WEB_PLAY.reply 3 size u64 one
@@ -1377,6 +1379,7 @@ tag LibRow 18 spotMs u32 one
 tag LibRow 19 trackNo u16 one
 tag LibRow 20 genre str one
 tag LibRow 21 added i64 one
+tag LibRow 22 book bool one
 tag ImgEntry 1 name str one
 tag ImgEntry 2 mbid str one
 tag ImgEntry 3 origin IMG_ORIGIN list

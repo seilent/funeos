@@ -74,8 +74,11 @@ uint32_t link_album_from(const Snapshot& s, const KeyTable* keys, const std::str
 {
     size_t colon = key.find(':');
     uint64_t k = 0, first = 0;
-    if (colon == std::string::npos)
-        return link_parse_id(key, first) ? link_album_of(s, first) : kNone;
+    if (colon == std::string::npos) {
+        uint32_t a = link_parse_id(key, first) ? link_album_of(s, first) : kNone;
+        uint32_t t = a == kNone && first ? link_tracks(s, {first})[0] : kNone;
+        return t != kNone && s.track(t).kind ? s.track(t).album : a;
+    }
     if (!keyed || !keys || !link_parse_id(key.substr(0, colon), k) || !link_parse_id(key.substr(colon + 1), first))
         return kNone;
     uint32_t t = keys->track(first);
@@ -271,6 +274,8 @@ uint8_t LinkView::open(const LinkLib& lib, uint8_t view, const std::string& pare
         for (uint32_t k = 0; k < s.album(item_).count; k++)
             tracks_.push_back(s.album_track(s.album(item_).first + k));
         total_ = (uint32_t)tracks_.size();
+        if (!s.book_album(item_) || !lib.book_spot || !lib.book_spot(item_, spot_, spot_ms_))
+            spot_ = kNone;
         return 0;
     }
     case v::playlists:
@@ -900,11 +905,16 @@ void LinkView::row(uint32_t i, LinkRow& out) const
     case v::books: {
         uint32_t a = albums_[i];
         link_album_row(s, a, out, k);
-        uint64_t ms = 0;
-        for (uint32_t j = 0; j < s.album(a).count; j++)
-            ms += s.track(s.album_track(s.album(a).first + j)).dur_ms;
+        uint32_t chapter = 0, at = 0;
+        out.has_spot = lib_->book_spot && lib_->book_spot(a, chapter, at);
+        uint64_t ms = 0, spot = at;
+        for (uint32_t j = 0; j < s.album(a).count; j++) {
+            uint32_t d = s.track(s.album_track(s.album(a).first + j)).dur_ms;
+            ms += d;
+            spot += j < chapter ? d : 0;
+        }
         out.dur_ms = (uint32_t)std::min<uint64_t>(ms, UINT32_MAX);
-        out.has_spot = lib_->book_spot && lib_->book_spot(a, out.spot_ms);
+        out.spot_ms = (uint32_t)std::min<uint64_t>(spot, UINT32_MAX);
         return;
     }
     case v::folderTracks:
@@ -949,6 +959,8 @@ void LinkView::row(uint32_t i, LinkRow& out) const
     }
     default:
         link_track_row(s, tracks_[i], out, k);
+        out.has_spot = view_ == v::albumTracks && i == spot_;
+        out.spot_ms = out.has_spot ? spot_ms_ : 0;
         return;
     }
 }

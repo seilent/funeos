@@ -2202,7 +2202,7 @@ bool paged_view(uint8_t view)
 bool web_view(bool web, uint8_t view)
 {
     namespace v = proto::val::VIEW;
-    return web && (view == v::genreAlbums || view == v::folderTracks);
+    return web && paged_view(view);
 }
 
 bool whole_view(uint8_t view, const std::string& parent)
@@ -2594,7 +2594,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
     bool del = lib_delete_bit(p) && lib.album_span && lib.album_deletable;
     bool years = (keyed || web) && (view == vw::albums || view == vw::artistAlbums || view == vw::searchAlbums ||
                                     view == vw::genreAlbums || view == vw::albumsAdded);
-    bool times = keyed && (view == vw::albumTracks || view == vw::books);
+    bool times = (keyed && view == vw::albumTracks) || view == vw::books;
     std::shared_ptr<const std::vector<int64_t>> added;
 #if FD_NET
     if (web)
@@ -2631,7 +2631,7 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
             w.flag(r::writable, true);
         if (row.dur_ms && (times || (web && row.track != kNone)))
             w.u32(r::durationMs, row.dur_ms);
-        if (row.has_spot)
+        if (row.has_spot && (web || view == vw::books))
             w.u32(r::spotMs, row.spot_ms);
         if (keyed && !web && view == vw::albumTracks && row.track != kNone) {
             const LibTrack& tr = lib.snap->track(row.track);
@@ -2641,7 +2641,9 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         if (web && row.track != kNone) {
             const LibTrack& tr = lib.snap->track(row.track);
             w.u8(r::codec, tr.codec);
-            if (tr.track_no)
+            if (tr.kind)
+                w.flag(r::book, true);
+            else if (tr.track_no)
                 w.u16(r::trackNo, tr.track_no);
             if (tr.genre)
                 w.str(r::genre, play_text(lib.snap->str(tr.genre)));
@@ -3262,15 +3264,22 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     r.whole = whole;
     LinkLib lib = app_.link_lib();
     bool book = is_book_origin(r.origin);
+    r.from_start = c.body.u("fromStart") != 0;
+    if (r.from_start && !book)
+        return LinkResult(proto::err::badValue);
+    r.from_start = r.from_start || (web && book && c.body.has("startMs"));
     if (!book)
         if (uint8_t e = play_tags(c, r, lib))
+            return LinkResult(e);
+    if (r.from_start)
+        if (uint8_t e = play_from(c, r, lib))
             return LinkResult(e);
     if (drop)
         keep_rows(r, kept);
     app_.link_play_rows(r);
     if (r.tracks.empty())
         return LinkResult(proto::err::badValue);
-    if (book)
+    if (book && !r.from_start)
         r.start = 0;
     r.intent = !book && c.body.u("shuffle") != 0 ? PlayIntent::Shuffle : PlayIntent::InOrder;
     r.keep_shuffle = p.s->app_minor() < kLinkPlayOrderMinor && !c.body.has("startMs");
@@ -3332,6 +3341,11 @@ uint8_t LinkServer::play_tags(const LinkCommand& c, PlayReq& r, const LinkLib& l
             r.entry_origin.push_back(at[f->u]);
         }
     }
+    return play_from(c, r, lib);
+}
+
+uint8_t LinkServer::play_from(const LinkCommand& c, PlayReq& r, const LinkLib& lib)
+{
     if (c.body.has("startMs")) {
         uint64_t ms = c.body.u("startMs");
         uint32_t dur = lib.snap->track(r.tracks[r.start]).dur_ms;

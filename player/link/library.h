@@ -31,7 +31,7 @@ struct LinkLib {
     std::shared_ptr<const KeyTable> keys;
     std::function<bool(uint32_t)> favorite;
     std::function<uint8_t(uint32_t, const std::string&, bool, std::vector<uint32_t>&)> through;
-    std::function<bool(uint32_t, uint32_t&)> book_spot;
+    std::function<bool(uint32_t, uint32_t&, uint32_t&)> book_spot;
 };
 
 struct LinkRow {
@@ -68,7 +68,7 @@ private:
     const Snapshot* s_ = nullptr;
     bool keyed_ = false;
     uint8_t view_ = 0;
-    uint32_t total_ = 0, item_ = kNone;
+    uint32_t total_ = 0, item_ = kNone, spot_ = kNone, spot_ms_ = 0;
     const Playlist* list_ = nullptr;
     std::vector<uint32_t> albums_, tracks_;
     std::shared_ptr<const SearchHits> hits_;

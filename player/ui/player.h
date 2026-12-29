@@ -436,6 +436,9 @@ public:
     bool book_queue() const;
     bool stretches() const;
     bool book_spot(uint32_t album, uint32_t& chapter, uint32_t& ms) const;
+    bool book_from(uint32_t t, bool live, uint32_t& ms) const;
+    void set_book_ahead(std::function<void()> f) { ahead_ = std::move(f); }
+    void web_spot(uint32_t t, int64_t ms, bool end, bool whole);
     bool book_resume(uint32_t album, uint32_t& chapter) const;
     uint32_t book_speed() const;
     uint32_t applied_speed() const;
@@ -762,6 +765,7 @@ private:
     bool restore_book(uint32_t saved);
     void keep_music(fa::Repeat r);
     fa::Repeat music() const;
+    bool end_spot(uint32_t t, uint32_t& to, BookSpot& b) const;
     void book_end(int row);
     bool spot_stays(uint64_t key, uint32_t t, uint32_t file_ms) const;
     bool idle_restore() const { return idle_key_ && idle_key_ == current_key(); }
@@ -1007,6 +1011,7 @@ private:
     std::vector<uint32_t> fail_keys_;
     bool fail_edge_ = true;
     std::function<int64_t()> boot_;
+    std::function<void()> ahead_;
     int64_t edge_at_ = 0;
     std::function<void()> eq_hook_, eq_scan_hook_, lost_hook_;
     std::string eq_owner_[fa::kEqOuts];

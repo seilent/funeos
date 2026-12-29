@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "64"},
+    {"minor", "69"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -807,6 +807,7 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 16, "entryOrigin", "u16", Kind::U16, true},
     {"PLAY", 17, "dropMissing", "bool", Kind::Bool, false},
     {"PLAY", 18, "whole", "bool", Kind::Bool, false},
+    {"PLAY", 19, "fromStart", "bool", Kind::Bool, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -1174,6 +1175,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY", 3, "handoff", "bool", Kind::Bool, false},
     {"WEB_PLAY", 4, "unasked", "bool", Kind::Bool, false},
     {"WEB_PLAY", 5, "after", "u64", Kind::U64, false},
+    {"WEB_PLAY", 6, "book", "bool", Kind::Bool, false},
     {"WEB_PLAY.reply", 1, "stream", "bytes", Kind::Bytes, false},
     {"WEB_PLAY.reply", 2, "mime", "str", Kind::Str, false},
     {"WEB_PLAY.reply", 3, "size", "u64", Kind::U64, false},
@@ -1439,6 +1441,7 @@ inline constexpr Tag kTags[] = {
     {"LibRow", 19, "trackNo", "u16", Kind::U16, false},
     {"LibRow", 20, "genre", "str", Kind::Str, false},
     {"LibRow", 21, "added", "i64", Kind::I64, false},
+    {"LibRow", 22, "book", "bool", Kind::Bool, false},
     {"ImgEntry", 1, "name", "str", Kind::Str, false},
     {"ImgEntry", 2, "mbid", "str", Kind::Str, false},
     {"ImgEntry", 3, "origin", "IMG_ORIGIN", Kind::Enum, true},
@@ -1581,12 +1584,12 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 999;
+inline constexpr int kTagCount = 1002;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 64;
+inline constexpr int64_t minor = 69;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2463,6 +2466,7 @@ inline constexpr uint8_t origins = 15;
 inline constexpr uint8_t entryOrigin = 16;
 inline constexpr uint8_t dropMissing = 17;
 inline constexpr uint8_t whole = 18;
+inline constexpr uint8_t fromStart = 19;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -3040,6 +3044,7 @@ inline constexpr uint8_t snapRev = 2;
 inline constexpr uint8_t handoff = 3;
 inline constexpr uint8_t unasked = 4;
 inline constexpr uint8_t after = 5;
+inline constexpr uint8_t book = 6;
 }
 namespace WEB_PLAY_reply {
 inline constexpr uint8_t stream = 1;
@@ -3417,6 +3422,7 @@ inline constexpr uint8_t spotMs = 18;
 inline constexpr uint8_t trackNo = 19;
 inline constexpr uint8_t genre = 20;
 inline constexpr uint8_t added = 21;
+inline constexpr uint8_t book = 22;
 }
 namespace ImgEntry {
 inline constexpr uint8_t name = 1;

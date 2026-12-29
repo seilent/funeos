@@ -2302,6 +2302,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, PlayInten
     missing_.clear();
     paths_of(list, paths, spans, rows_);
     q_.set(paths, (int)start, !book && intent == PlayIntent::Shuffle, spans, origin);
+    restores_seen_ = restores_;
     std::vector<std::string>().swap(paths);
     end_clear();
     if (book) {
@@ -2787,6 +2788,7 @@ Commit Player::finish()
     drop_paths();
     retire(0);
     q_ = std::move(b->q);
+    restores_seen_ = restores_;
     q_.set_rev(rev);
     rows_ = std::move(b->rows);
     if (b->paths_in) {
@@ -3988,6 +3990,8 @@ bool Player::book_start(std::vector<uint32_t>& tracks, uint32_t& start, uint32_t
     ms = 0;
     if (tracks.empty() || start >= tracks.size() || !chapter_of(tracks[start], album))
         return true;
+    if (ahead_)
+        ahead_();
     const LibAlbum& al = snap_->album(album);
     std::vector<uint32_t> all(al.count);
     for (uint32_t j = 0; j < al.count; j++)
@@ -4121,31 +4125,89 @@ bool Player::restore_book(uint32_t saved)
     return true;
 }
 
+bool Player::end_spot(uint32_t t, uint32_t& to, BookSpot& b) const
+{
+    uint32_t album, j = 0;
+    if (!chapter_of(t, album))
+        return false;
+    const LibAlbum& al = snap_->album(album);
+    while (j < al.count && snap_->album_track(al.first + j) != t)
+        j++;
+    bool last = j + 1 >= al.count, open = last && book_open(album);
+    to = open ? t : snap_->album_track(al.first + (last ? 0 : j + 1));
+    if (!spot_of(to, open ? snap_->track(t).dur_ms : 0, b))
+        return false;
+    if (last && !open)
+        b.flags |= kBookFinished;
+    return true;
+}
+
 void Player::book_end(int row)
 {
     if (!books_on() || row < 0)
         return;
-    uint32_t album, t = track_at(q_.slot_of((uint32_t)row));
-    if (!chapter_of(t, album))
-        return;
-    const LibAlbum& al = snap_->album(album);
-    uint32_t j = 0;
-    while (j < al.count && snap_->album_track(al.first + j) != t)
-        j++;
-    bool last = j + 1 >= al.count, open = last && book_open(album);
+    uint32_t to, t = track_at(q_.slot_of((uint32_t)row));
     BookSpot b;
-    uint32_t to = open ? t : snap_->album_track(al.first + (last ? 0 : j + 1));
-    if (!spot_of(to, open ? snap_->track(t).dur_ms : 0, b))
+    if (!end_spot(t, to, b))
         return;
     if (!is_book_origin(q_.origin((uint32_t)row)) &&
         spot_stays(b.key, t, snap_->track(t).begin_ms + snap_->track(t).dur_ms))
         return;
-    if (last && !open)
-        b.flags |= kBookFinished;
     int64_t w = wall();
     b.paused = wall_year_ok(w) ? w : 0;
     paused_at_[b.key] = boot_ms();
     marks_->set_book(b, ++save_);
+}
+
+bool Player::book_from(uint32_t t, bool live, uint32_t& ms) const
+{
+    uint32_t album, chapter = 0, at = 0;
+    if (!books_on() || !chapter_of(t, album) ||
+        (!book_live(album) && marks_ && marks_->books_unread(album_key(*snap_, album))))
+        return false;
+    if (live && book_live(album)) {
+        ms = (uint32_t)std::max<int64_t>(0, position_ms());
+        return track() == t;
+    }
+    const LibAlbum& al = snap_->album(album);
+    std::vector<uint32_t> all(al.count);
+    for (uint32_t j = 0; j < al.count; j++)
+        all[j] = snap_->album_track(al.first + j);
+    if (!book_pick(all, album, false, chapter, at) || all[chapter] != t)
+        return false;
+    ms = at;
+    return true;
+}
+
+void Player::web_spot(uint32_t t, int64_t ms, bool end, bool whole)
+{
+    uint32_t album, cur = kNone, to = t;
+    if (!books_on() || !marks_ || !chapter_of(t, album) || marks_->books_unread(album_key(*snap_, album)))
+        return;
+    bool here = book_queue() && chapter_of(track(), cur) && cur == album;
+    if (here && playing())
+        return;
+    BookSpot b;
+    if (end ? !end_spot(t, to, b) : !spot_of(t, ms, b))
+        return;
+    const LibTrack& tr = snap_->track(t);
+    if (!whole && spot_stays(b.key, t, tr.begin_ms + (end ? tr.dur_ms : (uint32_t)std::max<int64_t>(0, ms))))
+        return;
+    int64_t w = wall();
+    b.paused = wall_year_ok(w) ? w : 0;
+    paused_at_[b.key] = boot_ms();
+    marks_->set_book(b, ++save_);
+    if (!here || !eng_)
+        return;
+    uint32_t slot = kNone, at = b.file_ms - snap_->track(to).begin_ms;
+    for (uint32_t s = 0; s < q_.count() && slot == kNone; s++)
+        if (track_at(s) == to)
+            slot = s;
+    if (slot == kNone)
+        return;
+    session_.play_slot(slot, at, true, 1000);
+    last_key_ = idle_key_ = current_key();
+    restores_++;
 }
 
 void Player::skip_to(uint32_t slot, int64_t ms)

@@ -80,6 +80,8 @@ constexpr uint16_t kLinkBookMinor = 61;
 static_assert(kLinkBookMinor <= proto::minor);
 constexpr size_t kLinkBookWaits = 16;
 constexpr long kLinkWebArtGets = 4;
+constexpr int64_t kWebSpotMs = 300000;
+constexpr int64_t kWebEndMs = 1000;
 constexpr int64_t kScrobPhoneGraceMs = 120000;
 constexpr int64_t kLinkPageWaitMs = 5000;
 constexpr size_t kQpPinMax = 4096;
@@ -283,14 +285,14 @@ struct WebPlay {
     std::optional<int32_t> ref_track, ref_album;
     uint8_t channels = 0;
     uint64_t track = 0, size = 0, served = 0, file_ms = 0, cover = 0;
-    int64_t seen = 0, pos_ms = 0, seek_to = -1, seek_at = 0;
+    int64_t seen = 0, pos_ms = 0, seek_to = -1, seek_at = 0, spot_at = 0, spot_ms = -1;
     int seek_left = 0;
     std::string stream, rel, mime;
     PlayEntry text;
     PlayTracker tracker{true};
     std::vector<PlayEntry> owed;
     bool playing = false, handoff = false, frozen = false, heard = false, shuffle = false, repeat = false,
-         untagged = false, continues = false;
+         untagged = false, continues = false, book = false, whole = false;
 };
 
 class LinkServer : public LinkHandler {
@@ -878,6 +880,7 @@ private:
     void file_end(WebFile& f, const char* why, bool tell = true);
     void web_played(Peer& p, const LinkCommand& c);
     void web_owed(WebPlay& w);
+    void web_spot(WebPlay& w, int64_t ms, bool end);
     void web_play_end(Peer& p, const LinkCommand& c);
     void web_waits(int64_t now);
     bool logs_offered() const;
@@ -904,6 +907,7 @@ private:
     LinkResult play_at(const Peer& p, const LinkCommand& c, int64_t now);
     void play_poll(int64_t now);
     uint8_t play_tags(const LinkCommand& c, PlayReq& r, const LinkLib& lib);
+    uint8_t play_from(const LinkCommand& c, PlayReq& r, const LinkLib& lib);
     uint32_t carry_from(const Peer& p, const LinkCommand& c, uint64_t track, PlayCarry& out);
     static bool web_carry(WebPlay& w, PlayCarry& out);
     uint8_t source(const LinkCommand& c, std::vector<uint32_t>& tracks, std::string& origin, bool songs,
@@ -1302,7 +1306,7 @@ private:
     bool tag_told_on_ = false;
     bool tag_area_ = false;
     std::vector<WebSwept> web_swept_;
-    uint32_t play_ids_ = 0, now_play_ = 0, now_snap_ = 0, now_index_ = 0xFFFFFFFFu;
+    uint32_t play_ids_ = 0, heard_play_ = 0, now_play_ = 0, now_snap_ = 0, now_index_ = 0xFFFFFFFFu;
     std::shared_ptr<WebNow> now_last_;
     int64_t now_last_at_ = 0;
     WebStreams* streams_ = nullptr;

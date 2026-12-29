@@ -126,6 +126,11 @@ void LinkServer::set_cards(WebCards* c)
                 out.push_back(w.play.rel);
         return out;
     });
+    app_.set_web_spots([this] {
+        int64_t boot = clock_().boot;
+        for (WebPlay& w : plays_)
+            web_spot(w, w.pos_ms + (w.playing ? std::min<int64_t>(boot - w.seen, proto::webSampleMs) : 0), false);
+    });
     store_[0].drain_due = false;
     uint64_t bit = 1ull << proto::feature::cardFiles;
     hello_.features = c ? hello_.features | bit : hello_.features & ~bit;
@@ -347,7 +352,8 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     if (g.code)
         return fail(g.code, g.text);
     w.handoff = c.body.u("handoff") != 0;
-    w.at = w.handoff && app_.web_handoff(tr.id, w.handoff_ms);
+    pl.book = tr.kind != 0;
+    pl.whole = pl.book && c.body.u("book") != 0;
     for (const WebPlay& x : plays_)
         if (Peer* q = other(x) ? peer(x.gen) : nullptr; q && q->s->open() && !q->s->ending()) {
             LinkWriter e;
@@ -355,6 +361,7 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
             q->s->push(proto::msg::WEB_PLAY_END, e, now);
         }
     end_plays(other, "another session plays");
+    w.at = w.handoff && (pl.whole ? app_.web_book_at(tr.id, w.paused, w.handoff_ms) : app_.web_handoff(tr.id, w.handoff_ms));
     auto own = [&](const auto& x) { return x.gen == p.gen; };
     int64_t held = std::count_if(plays_.begin(), plays_.end(), own);
     int64_t mine = std::count_if(web_waits_.begin(), web_waits_.end(), own);
@@ -413,7 +420,7 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
             if (s->track(i).path == tr.path)
                 pl.file_ms = std::max<uint64_t>(pl.file_ms, (uint64_t)s->track(i).begin_ms + s->track(i).dur_ms);
     }
-    if (tr.kind || !link_play_entry(*s, t, pl.text))
+    if (pl.book || !link_play_entry(*s, t, pl.text))
         pl.text.track = 0;
     w.gen = p.gen;
     w.holds = cards_->holds();
@@ -547,6 +554,7 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
     s.dur_ms = w.dur_ms;
     s.playing = c.body.u("playing") != 0;
     s.seek = c.body.u("seek") != 0;
+    bool turned = s.playing != w.playing;
     w.playing = s.playing;
     w.seen = s.boot_ms;
     w.pos_ms = s.pos_ms;
@@ -562,6 +570,14 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
     if (w.frozen)
         return;
     w.heard = w.heard || s.playing;
+    if (s.playing && heard_play_ != w.id) {
+        for (WebPlay& o : plays_)
+            if (o.gen == w.gen && o.playing)
+                web_spot(o, o.dur_ms, true);
+        heard_play_ = w.id;
+    }
+    if (turned || s.seek || s.boot_ms - w.spot_at >= kWebSpotMs)
+        web_spot(w, w.pos_ms, false);
     for (WebPlay& o : plays_)
         if (s.playing && &o != &w && o.gen == w.gen && o.playing && !o.frozen) {
             PlaySample q;
@@ -589,6 +605,16 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
         w.owed.push_back(e);
     }
     web_owed(w);
+}
+
+void LinkServer::web_spot(WebPlay& w, int64_t ms, bool end)
+{
+    bool over = end && w.dur_ms && ms + kWebEndMs >= w.dur_ms;
+    if (!w.book || w.frozen || w.id != heard_play_ || (!over && w.spot_ms == ms))
+        return;
+    w.spot_at = clock_().boot;
+    w.spot_ms = ms;
+    app_.web_spot(w.track, ms, over, w.whole);
 }
 
 void LinkServer::web_owed(WebPlay& w)
@@ -626,6 +652,7 @@ void LinkServer::end_plays(const std::function<bool(const WebPlay&)>& which, con
             log_info("funeos: web play %u hands its play log back to the card player\n", w.id);
             app_.play_carry_in(0, 0, 0, std::move(back), true);
         }
+        web_spot(w, w.pos_ms, true);
         for (const PlayEntry& e : w.owed)
             log_info("funeos: browser play past the rule with %llu of %llu bytes served, not logged\n",
                      (unsigned long long)w.served, (unsigned long long)web_want(w, e));

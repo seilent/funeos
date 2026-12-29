@@ -142,6 +142,19 @@ void Library::set_area(const ScanOptions& a)
     area_want_ = area_full_ = tags_area_ = area_on_;
 }
 
+void Library::area_logged(uint64_t id)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!area_on_ || !id || !area_known_ || area_want_ || area_scanning_ || area_log_ == id)
+            return;
+        area_log_ = id;
+        area_want_ = area_full_ = true;
+        area_touched_.clear();
+    }
+    cv_.notify_all();
+}
+
 void Library::stop()
 {
     {
@@ -247,7 +260,8 @@ uint32_t Library::rescan_sourceless()
     {
         std::lock_guard<std::mutex> l(mu_);
         touched_by_.clear();
-        sourceless_ = true;
+        area_by_.clear();
+        sourceless_ = area_sourceless_ = true;
         want(false);
         full_ = true;
         touched_.clear();
@@ -348,18 +362,27 @@ void Library::rescan_paths(const std::vector<std::string>& paths, const std::vec
         }
         bool keep = !sourceless_, area = false;
         const std::string& ar = area_o_.root;
-        for (const std::string& p : paths) {
+        for (size_t i = 0; i < paths.size(); i++) {
+            const std::string& p = paths[i];
             if (!area_on_ || p.size() <= ar.size() || p.compare(0, ar.size(), ar) != 0 || p[ar.size()] != '/')
                 continue;
             std::string rel = p.substr(ar.size() + 1);
             if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos)
                 continue;
             area = true;
+            if (i < by.size())
+                area_by_[rel] = by[i];
+            else
+                area_sourceless_ = true;
             if (!area_full_)
                 area_touched_.push_back(rel);
         }
         if (area) {
             area_want_ = true;
+            if (area_by_.size() > kTouchedMax) {
+                area_by_.clear();
+                area_sourceless_ = true;
+            }
             if (area_touched_.size() > kTouchedMax) {
                 area_full_ = true;
                 area_touched_.clear();
@@ -1463,7 +1486,8 @@ void Library::tags_job(bool area, uint32_t gen)
         rescan_paths(songs, std::vector<LogBy>(songs.size(), LogBy::Unit));
 }
 
-void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so)
+void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so,
+                        std::shared_ptr<const LogHint> hint)
 {
     found_ = 0;
     ScanStats st;
@@ -1476,6 +1500,9 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
              st.parsed, st.reused, st.removed, not_read_count(st.not_read, st.not_read_held), (long long)st.ms,
              st.peak_anon_kb, st.error.empty() ? "" : ", ", st.error.c_str());
     bool done = next && st.status == ScanStatus::Done;
+    LogDiff diff = scan_diff(so, st, shelf_[true].rows);
+    diff.before = area_;
+    diff.card = done && st.error != "cancelled" && log_seam.area ? log_seam.area() : 0;
     std::shared_ptr<const Snapshot> was = view_of(card);
     bool fresh = next && next != area_;
     if (fresh) {
@@ -1494,6 +1521,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
     {
         std::lock_guard<std::mutex> l(mu_);
         area_scanning_ = false;
+        if (diff.card)
+            area_log_ = diff.card;
         if (done) {
             std::vector<std::string> unread;
             for (const std::string& e : st.not_read)
@@ -1523,6 +1552,7 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         if (st.error == "cancelled") {
             area_want_ = true;
             area_reparse_ = area_reparse_ || so.reparse;
+            area_sourceless_ = true;
             if (so.partial && !area_full_)
                 area_touched_.insert(area_touched_.end(), so.touched.begin(), so.touched.end());
             else if (!so.partial)
@@ -1536,6 +1566,13 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
     if (!area_tags_.empty() && !join_due_)
         tell_tags(gen, area_, std::exchange(area_tags_, {}), true);
+    if (!diff.card || !log_seam.reconcile)
+        return;
+    diff.now = next;
+    diff.tracks = next->tracks();
+    if (hint && !hint->empty())
+        diff.hint = std::move(hint);
+    log_seam.reconcile(diff);
 }
 
 void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
@@ -1703,6 +1740,10 @@ void Library::run()
                     so.touched.erase(std::unique(so.touched.begin(), so.touched.end()), so.touched.end());
                 }
                 area_touched_.clear();
+                sources.swap(area_by_);
+                area_by_.clear();
+                sourceless = area_sourceless_;
+                area_sourceless_ = false;
                 area_full_ = false;
             } else {
                 job = Job::Scan;
@@ -1786,7 +1827,7 @@ void Library::run()
             continue;
         }
         if (job == Job::Area) {
-            area_scan(cur, gen, std::move(so));
+            area_scan(cur, gen, std::move(so), sourceless ? nullptr : std::make_shared<const LogHint>(std::move(sources)));
             continue;
         }
         if (job == Job::Join) {

@@ -71,6 +71,9 @@ constexpr size_t kBookHead = 51;
 std::string book_join(const std::string& head, const std::string& file);
 bool book_split(const std::string& value, std::string& head, std::string& file);
 std::string album_name(const Snapshot& s, uint32_t album);
+std::string log_rel(const std::string& name);
+std::string log_view(const std::string& name);
+std::string log_view_album(const std::string& name);
 std::string row_value(const std::string& row, uint32_t n, uint64_t anchor);
 uint64_t row_key(const std::string& list, const std::string& row, uint32_t n);
 
@@ -80,6 +83,7 @@ public:
     bool hooks_before_wire(LogHooks h);
     void wire(Persist& p, const std::string& unit_files);
     void mount(const std::string& root, const std::string& dir, const CardPin& pin);
+    void mount_area(const std::string& root, const std::string& dir, uint64_t id);
     void hold(bool gone);
     bool held();
     void resume();
@@ -93,8 +97,8 @@ public:
     void here(uint64_t card, LogKind kind, uint64_t key, bool on);
     bool find(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
     bool rekey(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
-    bool seeding(LogKind kind);
-    void walked(LogKind kind);
+    bool seeding(uint64_t card, LogKind kind);
+    void walked(uint64_t card, LogKind kind);
     void skipped(uint64_t card, LogKind kind);
     bool wants_marks(uint64_t card);
     bool shut(uint64_t card);
@@ -104,6 +108,7 @@ public:
     bool page_pend(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out, bool& more);
     bool ahead(uint64_t origin);
     uint64_t card() const;
+    uint64_t area() const;
     bool findable(uint64_t card);
     uint32_t opened() const { return opened_.load(); }
     bool playing() const { return audible_.load(); }
@@ -164,6 +169,8 @@ private:
     uint64_t top(const ChgScope& s) const;
     int lookup(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
     void kick();
+    bool parked(const ChgScope& s) const;
+    const std::atomic<bool>& stop_of(const ChgScope& s) const;
     void recon_job(const std::shared_ptr<Recon>& r);
     bool recon_step(Recon& r);
     void recon_moves(Recon& r);
@@ -172,23 +179,23 @@ private:
     int rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool recon_lists(Recon& r);
     void recon_end(Recon& r);
-    bool inherits(LogKind kind);
+    bool inherits(uint64_t card, LogKind kind);
 
     Ident& ident_;
     Persist* persist_ = nullptr;
     mutable std::mutex mu_;
-    ScopeRef card_, unit_;
+    ScopeRef card_, area_, unit_;
     LogHooks hooks_;
     std::vector<uint64_t> ahead_;
     std::vector<pid_t> in_;
     std::atomic<bool> hold_{false}, audible_{false};
     std::atomic<pid_t> tid_{0};
     std::atomic<uint32_t> opened_{0}, swaps_{0}, holds_{0};
-    std::shared_ptr<Recon> recon_, recon_next_;
-    std::atomic<bool> recon_queued_{false};
+    std::shared_ptr<Recon> recon_[2], recon_next_[2];
+    std::atomic<bool> recon_queued_[2] = {};
     bool wired_ = false;
-    int refused_ = 0;
-    uint64_t refused_card_ = 0;
+    int refused_[2] = {};
+    uint64_t refused_id_[2] = {};
 };
 
 }

@@ -181,10 +181,13 @@ private:
     void merge_card();
     void merge_apply(const CardRead& r);
     void maybe_finds();
-    void marks_finds();
-    void log_pin(Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
-    void log_offset(uint64_t id, int32_t ms, LogBy by = LogBy::Unit);
-    void log_book(const BookSpot& b, LogBy by = LogBy::Unit);
+    void maybe_finds(bool unit);
+    void marks_finds(bool unit);
+    uint64_t log_of(bool unit) const;
+    void catch_up(const MarkSet& set, LogKind kind);
+    void log_pin(bool unit, Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
+    void log_offset(bool unit, uint64_t id, int32_t ms, LogBy by = LogBy::Unit);
+    void log_book(bool unit, const BookSpot& b, LogBy by = LogBy::Unit);
     void log_played(uint64_t id);
 
     Persist* persist_ = nullptr;
@@ -193,12 +196,18 @@ private:
     std::string root_;
     bool card_keep_[3] = {true, true, true};
     uint64_t card_ = 0;
-    uint32_t card_gen_ = 0, finds_at_ = 0;
-    bool unit_only_ = false, finds_due_ = false, finds_wait_ = false;
-    bool unit_ok_[3] = {}, reading_ = false, replaying_ = false;
+    uint32_t card_gen_ = 0;
+    bool unit_only_ = false;
+    bool unit_ok_[3] = {}, unit_bad_[2] = {}, reading_ = false, replaying_ = false;
     std::vector<std::function<void()>> verbs_;
     std::shared_ptr<CardBox> box_ = std::make_shared<CardBox>();
-    std::shared_ptr<std::atomic<int>> finds_ran_;
+    struct Finds {
+        bool due = false, wait = false;
+        uint64_t id = 0;
+        uint32_t at = 0;
+        std::shared_ptr<std::atomic<int>> ran;
+    };
+    Finds finds_[2];
     bool sync_books_ = false, sync_history_ = false;
     std::string dir_;
     std::string unit_dir_;
@@ -210,7 +219,12 @@ private:
     uint32_t rev_ = 1, off_rev_ = 1, seq_ = 0;
     mutable const Snapshot* area_of_ = nullptr;
     mutable uint32_t area_at_ = 0;
-    std::vector<std::pair<uint64_t, LogBy>> off_owed_;
+    struct OffsetOwed {
+        uint64_t id;
+        LogBy by;
+        int in;
+    };
+    std::vector<OffsetOwed> off_owed_;
 };
 
 }

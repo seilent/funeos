@@ -1599,7 +1599,8 @@ tar_rows() {
         die "usr/libexec/funeos-cardfw has no line lk=\$t/funeos-cardfw.lock, so later card writers keep taking the old lock path on this image"
     for p in 'path secret wifi*' 'path secret bt/companion.token*' 'path secret scrob/auth*' 'path secret web/' \
         'path secret sync/' 'path secret svc/*.store*' 'path secret svc/*.format*' 'path secret svc/*.floor' \
-        'path secret svc/apps/' 'path secret ident/' 'path secret cards/*/chglog.*' 'never *.tmp'; do
+        'path secret svc/apps/' 'path secret ident/' 'path secret cards/*/chglog.*' \
+        'path secret internal/media/chglog.*' 'never *.tmp'; do
         "$@" grep -qxF -- "$p" "$r/etc/funeos/datatable" 2> /dev/null ||
             die "etc/funeos/datatable has no tar row $p, so funeos-cardfw tars it"
     done

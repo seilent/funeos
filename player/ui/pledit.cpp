@@ -64,7 +64,8 @@ void list_logged(ListLog& st, std::vector<std::string> rows)
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
               std::vector<std::string> now, bool gone, LogBy by, const std::string& from, uint32_t crc, uint64_t size)
 {
-    uint64_t card = log && !area_rel(list) ? log->card() : 0;
+    bool area = area_rel(list);
+    uint64_t card = !log ? 0 : area ? log->area() : log->card();
     if (!card || !p || !st)
         return;
     {
@@ -73,7 +74,8 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
     }
     p->call(
         path,
-        [log, card, path, list, st, now = std::move(now), gone, by, from, crc, size]() mutable {
+        [log, card, area, path, list = log_rel(list), st, now = std::move(now), gone, by, from = log_rel(from), crc,
+         size]() mutable {
             auto done = [&st](const std::vector<std::string>* took) {
                 std::lock_guard<std::mutex> l(st->mu);
                 st->queued--;
@@ -112,7 +114,12 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
                 LogPut r = log->change(card, LogKind::Playlist, key, it, pv);
                 ok = r == LogPut::Stored || r == LogPut::Older;
             }
-            ok = log->rows(card, list, was, now, pv) && ok;
+            auto shared = [area](std::vector<std::string> v) {
+                for (std::string& r : v)
+                    r = area ? log_rel(r) : std::move(r);
+                return v;
+            };
+            ok = log->rows(card, list, shared(was), shared(now), pv) && ok;
             done(ok && from.empty() ? &now : nullptr);
         },
         [st] {

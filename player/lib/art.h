@@ -860,6 +860,10 @@ private:
     void log_bans(const std::string& name, const std::vector<ArtBan>& added, const std::vector<ArtBan>& dropped);
     void photo_finds();
     void lrc_finds();
+    bool lrc_finds(bool area);
+    bool songs_in(bool area) const;
+    bool finds_late() const;
+    uint64_t log_card(bool area) const;
     void lrc_put(const std::string& rel, const std::string& text, const LogProv& prov);
     PushCode import_job(PushJob& j);
     void prune_job(ArtistKeys k);
@@ -1199,7 +1203,7 @@ private:
     ChgLog* log_ = nullptr;
     LogProv push_prov_;
     std::string push_name_;
-    uint32_t finds_at_ = 0, lfinds_at_ = 0;
+    uint32_t finds_at_ = 0, lfinds_at_[2] = {};
     bool finds_due_ = false, store_old_ = false;
     std::atomic<bool> finds_owed_{false};
     std::atomic<uint32_t> woke_open_{0};

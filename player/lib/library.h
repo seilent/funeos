@@ -159,6 +159,7 @@ public:
     ~Library();
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void set_area(const ScanOptions& a);
+    void area_logged(uint64_t id);
     void stop();
     uint32_t rescan(bool confirm = false, bool retry = false);
     void moves_applied(const std::string& dir, uint64_t stamp);
@@ -232,7 +233,8 @@ private:
     bool ahead_ = false;
     std::shared_ptr<const Snapshot> view_of(const std::shared_ptr<const Snapshot>& card);
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
-    void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);
+    void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so,
+                   std::shared_ptr<const LogHint> hint);
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     bool tags_ready() const;
     void tags_job(bool area, uint32_t gen);
@@ -306,8 +308,9 @@ private:
     BadFiles bad_;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;
-    LogHint touched_by_;
-    bool sourceless_ = false;
+    LogHint touched_by_, area_by_;
+    uint64_t area_log_ = 0;
+    bool sourceless_ = false, area_sourceless_ = false;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     bool tags_want_ = false, tags_area_ = false, tagging_ = false;
     CardReq req_;

@@ -22779,6 +22779,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ao.books = so.books;
         ao.rel_prefix = kAreaPrefix;
         library.set_area(ao);
+        ident.area(board::kUserArea, dirs.data + "/" + kAreaDir);
     }
 #ifdef FD_READER
     shelf_reader.keep = [&art](const ArtSource& s, const uint32_t* px) { return art.keep(s, px); };
@@ -24730,6 +24731,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             playing_mark.set(player.playing());
         if constexpr (std::string_view(board::kName) == "v1" || std::string_view(board::kName) == "r1")
             ident.log().audible(player.playing());
+        if (area_on)
+            library.area_logged(ident.log().area());
         fonts.set_copy_hold(app.copy_hold());
         in.set_power_immediate(!app.screen_on());
         in.set_power_short(app.power_tier());

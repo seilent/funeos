@@ -66,6 +66,8 @@ constexpr uint16_t kUnitKinds = bit(LogKind::Preset) | bit(LogKind::EqFile) | bi
 constexpr uint16_t kCardKinds = (uint16_t)(((1u << kLogKinds) - 1) & ~(unsigned)kUnitKinds);
 constexpr uint16_t kStoreKinds = bit(LogKind::Lyric) | bit(LogKind::Artist) | bit(LogKind::Source) |
                                  bit(LogKind::ArtBlock);
+constexpr uint16_t kAreaKinds = (uint16_t)(kCardKinds & ~(bit(LogKind::Artist) | bit(LogKind::Source) |
+                                                           bit(LogKind::ArtBlock)));
 constexpr uint16_t kPathKinds = bit(LogKind::File) | bit(LogKind::Playlist) | bit(LogKind::PlRow) |
                                 bit(LogKind::Preset) | bit(LogKind::EqFile);
 
@@ -1295,11 +1297,12 @@ struct ChgScope {
     dev_t dev = 0;
     uint32_t drops = 0, turn = 0;
     std::vector<uint64_t> lost;
-    bool unit = false, usable = false, ro = false, gone = false, said = false, closed = false;
+    bool unit = false, area = false, usable = false, ro = false, gone = false, said = false, closed = false;
     bool compact_due = false, lists_said = false, over = false;
     int adding = 0;
     bool compared = false, full = false, dropped = false, lost_due = false;
     uint16_t owes = 0;
+    bool looked = false;
     std::vector<MoveRow> moves;
     bool moves_in = false, moves_out = false, own_doubt = false;
     std::atomic<bool> want{false}, queued{false}, reopen{false}, head_due{false};
@@ -1308,6 +1311,8 @@ struct ChgScope {
     std::shared_ptr<ChgRewrite> run;
     Pend pend, unfit;
 
+    bool fixed() const { return unit || area; }
+    uint16_t kinds() const { return unit ? kUnitKinds : area ? kAreaKinds : kCardKinds; }
     mode_t mode() const { return unit ? 0600 : 0644; }
     std::string pend_path() const { return dir + "/" + kLogPend; }
     void lose();
@@ -1336,7 +1341,7 @@ void ChgScope::lose()
 
 void ChgScope::renew()
 {
-    over = closed = compared = full = dropped = lost_due = lists_said = false;
+    over = closed = looked = compared = full = dropped = lost_due = lists_said = false;
     owes = 0;
     lost.clear();
     pend = Pend{};
@@ -1357,7 +1362,7 @@ bool log_create(const ChgScope& s, Log& lg, uint64_t epoch)
     lg.h.card = s.id;
     lg.h.epoch = epoch;
     lg.h.floor = 0;
-    lg.h.seeds = s.unit ? kUnitKinds : kCardKinds;
+    lg.h.seeds = s.kinds();
     lg.h.inherit = 0;
     lg.h.inherit_pos = 0;
     lg.h.rfrom = lg.h.rto = lg.h.rlow = 0;
@@ -2035,12 +2040,19 @@ ChgLog::ScopeRef ChgLog::scope(uint64_t card, uint8_t kind) const
     bool unit = kind < kLogKinds ? has_kind(kUnitKinds, kind) : !card;
     if (unit)
         return card ? ScopeRef() : unit_;
-    return card && card_ && card_->id == card ? card_ : ScopeRef();
+    if (card && card_ && card_->id == card)
+        return card_;
+    bool in = kind >= kLogKinds || has_kind(kAreaKinds, kind);
+    return card && in && area_ && area_->id == card ? area_ : ScopeRef();
 }
+
+bool ChgLog::parked(const ChgScope& s) const { return !s.fixed() && hold_; }
+
+const std::atomic<bool>& ChgLog::stop_of(const ChgScope& s) const { return s.fixed() ? kNever : hold_; }
 
 void ChgLog::enter(const ChgScope& s)
 {
-    if (s.unit)
+    if (s.fixed())
         return;
     in_.push_back(self_tid());
     tid_ = in_.front();
@@ -2048,7 +2060,7 @@ void ChgLog::enter(const ChgScope& s)
 
 void ChgLog::leave(const ChgScope& s)
 {
-    if (s.unit)
+    if (s.fixed())
         return;
     auto it = std::find(in_.begin(), in_.end(), self_tid());
     if (it != in_.end())
@@ -2086,10 +2098,29 @@ void ChgLog::mount(const std::string& root, const std::string& dir, const CardPi
         card_->gone = true;
     }
     card_ = s;
-    if (recon_next_ && recon_next_->d.card != s->id)
-        recon_next_.reset();
-    if (recon_next_)
-        recon_next_->d.hint.reset();
+    if (recon_next_[0] && recon_next_[0]->d.card != s->id)
+        recon_next_[0].reset();
+    if (recon_next_[0])
+        recon_next_[0]->d.hint.reset();
+    s->want = s->usable;
+    open(s);
+}
+
+void ChgLog::mount_area(const std::string& root, const std::string& dir, uint64_t id)
+{
+    auto s = std::make_shared<ChgScope>();
+    s->root = root;
+    s->dir = dir;
+    s->id = id;
+    s->files = root + "/" + kCardDir + "/" + kLogDir + "/";
+    s->area = true;
+    s->usable = id && !root.empty() && !dir.empty();
+    std::lock_guard<std::mutex> l(mu_);
+    if (area_) {
+        part(area_);
+        area_->gone = true;
+    }
+    area_ = s;
     s->want = s->usable;
     open(s);
 }
@@ -2118,12 +2149,14 @@ void ChgLog::hold(bool gone)
     std::lock_guard<std::mutex> l(mu_);
     hold_ = true;
     holds_++;
-    if (!card_)
+    if (!card_) {
+        kick();
         return;
+    }
     if (gone) {
         if (card_->refused_at && clock_ms(CLOCK_MONOTONIC) - card_->refused_at <= kPullMs &&
-            refused_card_ == card_->id && refused_ > 0)
-            refused_--;
+            refused_id_[0] == card_->id && refused_[0] > 0)
+            refused_[0]--;
         part(card_);
         card_->gone = true;
         card_->refused_at = 0;
@@ -2135,6 +2168,7 @@ void ChgLog::hold(bool gone)
         card_->log->tfd.reset();
         card_->closed = true;
     }
+    kick();
 }
 
 bool ChgLog::held()
@@ -2176,9 +2210,10 @@ void ChgLog::audible(bool on)
         return;
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (card_ && !card_->gone && !card_->ro && card_->log &&
-            (card_->log->bytes >= kLogTailMax || card_->state == LogState::Full || card_->compact_due))
-            schedule(card_);
+        for (const ScopeRef& s : {card_, area_})
+            if (s && !s->gone && !s->ro && s->log &&
+                (s->log->bytes >= kLogTailMax || s->state == LogState::Full || s->compact_due))
+                schedule(s);
         kick();
     }
     if (log_ready)
@@ -2188,15 +2223,14 @@ void ChgLog::audible(bool on)
 void ChgLog::ready()
 {
     std::lock_guard<std::mutex> l(mu_);
-    if (card_)
-        open(card_);
-    if (unit_)
-        open(unit_);
+    for (const ScopeRef& s : {card_, area_, unit_})
+        if (s)
+            open(s);
 }
 
 void ChgLog::open(const ScopeRef& s)
 {
-    if (s->gone || !persist_ || (!s->unit && hold_))
+    if (s->gone || !persist_ || parked(*s))
         return;
     if (s->reopen.exchange(false)) {
         job(s, s->files + "head", [this, s] { reopen_job(s); }, [s] { s->reopen = true; });
@@ -2218,8 +2252,8 @@ void ChgLog::refuse(const ScopeRef& s, const std::string& what, int err, bool he
     std::lock_guard<std::mutex> l(mu_);
     s->state = LogState::NotReady;
     if (head && !s->unit && !s->gone) {
-        refused_ = refused_card_ == s->id ? refused_ + 1 : 1;
-        refused_card_ = s->id;
+        refused_[s->area] = refused_id_[s->area] == s->id ? refused_[s->area] + 1 : 1;
+        refused_id_[s->area] = s->id;
         s->refused_at = clock_ms(CLOCK_MONOTONIC);
     }
     if (!s->gone)
@@ -2233,7 +2267,7 @@ void ChgLog::open_job(const ScopeRef& s)
         std::lock_guard<std::mutex> l(mu_);
         if (s->gone)
             return;
-        if (!s->unit && hold_) {
+        if (parked(*s)) {
             s->want = true;
             return;
         }
@@ -2246,7 +2280,7 @@ void ChgLog::open_job(const ScopeRef& s)
 
 void ChgLog::open_io(const ScopeRef& s)
 {
-    const std::atomic<bool>& stop = s->unit ? kNever : hold_;
+    const std::atomic<bool>& stop = stop_of(*s);
     struct statvfs v;
     bool ro = !s->unit && statvfs(s->root.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
     auto lg = std::make_unique<Log>();
@@ -2257,7 +2291,7 @@ void ChgLog::open_io(const ScopeRef& s)
     {
         std::lock_guard<std::mutex> l(mu_);
         over = s->over;
-        forced = !s->unit && refused_card_ == s->id && refused_ >= kHeadTries;
+        forced = !s->unit && refused_id_[s->area] == s->id && refused_[s->area] >= kHeadTries;
     }
     Got h = forced ? Got::Bad : head_read(s->files + "head", lg->h, err), b = Got::None, t = Got::None;
     if (over && h == Got::Ok) {
@@ -2356,7 +2390,7 @@ void ChgLog::open_io(const ScopeRef& s)
                 return;
             if (over)
                 s->renew();
-            if (lg && hold_) {
+            if (lg && parked(*s)) {
                 lg->bfd.reset();
                 lg->ifd.reset();
                 lg->tfd.reset();
@@ -2369,8 +2403,8 @@ void ChgLog::open_io(const ScopeRef& s)
             s->pend = std::move(pd);
             s->seed_epoch = ep;
             s->state = LogState::Pending;
-            if (refused_card_ == s->id)
-                refused_ = 0;
+            if (refused_id_[s->area] == s->id)
+                refused_[s->area] = 0;
         }
         if (clashed)
             ident_.clash();
@@ -2411,7 +2445,7 @@ void ChgLog::open_io(const ScopeRef& s)
             log_event("funeos: chglog: %s named card %016llx, now %016llx, a new epoch\n", s->files.c_str(),
                       (unsigned long long)lg->h.card, (unsigned long long)s->id);
             lg->h.card = s->id;
-            lg->h.inherit = kCardKinds;
+            lg->h.inherit = s->kinds();
             lg->h.inherit_pos = lg->h.pos;
         } else if (roll) {
             log_event("funeos: chglog: %s is behind this unit's last read, a new epoch\n", s->files.c_str());
@@ -2494,7 +2528,7 @@ void ChgLog::open_io(const ScopeRef& s)
             return;
         if (over)
             s->renew();
-        if (hold_) {
+        if (parked(*s)) {
             lg->bfd.reset();
             lg->ifd.reset();
             lg->tfd.reset();
@@ -2509,8 +2543,8 @@ void ChgLog::open_io(const ScopeRef& s)
         s->seen_pos = seen_at;
         if (!s->unit && (roll || renew || cut || (met && !known)))
             s->doubt();
-        if (refused_card_ == s->id)
-            refused_ = 0;
+        if (refused_id_[s->area] == s->id)
+            refused_[s->area] = 0;
     }
     lost_put(s);
     if (clashed)
@@ -2636,7 +2670,7 @@ bool ChgLog::flush(const ScopeRef& s)
             pb = pend_bytes(s->pend);
             s->pend.dirty = false;
         } else {
-            if (!s->log || s->state == LogState::NotReady || !s->log->tfd || (!s->unit && hold_))
+            if (!s->log || s->state == LogState::NotReady || !s->log->tfd || parked(*s))
                 return false;
             from = s->log->written;
             batch.assign(s->log->tail.begin() + (ptrdiff_t)from, s->log->tail.end());
@@ -2779,7 +2813,7 @@ void ChgLog::compact(const ScopeRef& s)
         std::lock_guard<std::mutex> l(mu_);
         if (s->run && s->run->lost)
             s->run.reset();
-        if (s->gone || s->ro || !s->log || !s->log->base || !s->log->bfd || (!s->unit && hold_) ||
+        if (s->gone || s->ro || !s->log || !s->log->base || !s->log->bfd || parked(*s) ||
             (s->log->capped && s->log->written <= s->log->capped_n))
             return;
         if (!s->unit && audible_)
@@ -2808,7 +2842,7 @@ void ChgLog::next(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& run)
 
 void ChgLog::compact_job(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& run)
 {
-    const std::atomic<bool>& stop = s->unit ? kNever : hold_;
+    const std::atomic<bool>& stop = stop_of(*s);
     bool quit = persist_->ending(), files = run->phase == ChgRewrite::Phase::Files, gone;
     const char* why = nullptr;
     FdRef bfd, tfd;
@@ -2927,7 +2961,7 @@ void ChgLog::compacted(const ScopeRef& s, ChgRewrite& run, ChgBuilt& nb, size_t 
 {
     Log& lg = *s->log;
     lg.base = nb.base;
-    if (!s->unit && hold_) {
+    if (parked(*s)) {
         lg.bfd.reset();
         lg.ifd.reset();
         lg.tfd.reset();
@@ -2976,7 +3010,7 @@ void ChgLog::head_job(const ScopeRef& s)
         std::lock_guard<std::mutex> l(mu_);
         if (s->gone || s->ro || !s->log)
             return;
-        if (!s->unit && (hold_ || s->closed)) {
+        if (parked(*s) || s->closed) {
             s->head_due = true;
             return;
         }
@@ -3251,10 +3285,10 @@ bool ChgLog::find(uint64_t card, LogKind kind, uint64_t key, LogRec& out)
     return s && fetch(l, s, (uint8_t)kind, key, out) > 0;
 }
 
-bool ChgLog::seeding(LogKind kind)
+bool ChgLog::seeding(uint64_t card, LogKind kind)
 {
     std::lock_guard<std::mutex> l(mu_);
-    ScopeRef s = has_kind(kUnitKinds, (uint8_t)kind) ? unit_ : card_;
+    ScopeRef s = scope(card, (uint8_t)kind);
     return s && !s->gone && !s->ro && s->log && has_kind(s->log->h.seeds, (uint8_t)kind);
 }
 
@@ -3280,12 +3314,14 @@ bool ChgLog::wants_marks(uint64_t card)
     return s && !s->gone && !s->ro && s->log && ((s->log->h.seeds | s->log->h.inherit | s->owes) & kMarks);
 }
 
-void ChgLog::walked(LogKind kind)
+void ChgLog::walked(uint64_t card, LogKind kind)
 {
     uint8_t k = (uint8_t)kind;
     std::lock_guard<std::mutex> l(mu_);
-    ScopeRef s = k < kLogKinds ? (has_kind(kUnitKinds, k) ? unit_ : card_) : ScopeRef();
+    ScopeRef s = k < kLogKinds ? scope(card, k) : ScopeRef();
     if (!s || s->gone || s->ro || !s->log || s->state == LogState::NotReady || !persist_)
+        return;
+    if (!s->unit && !s->looked && !has_kind(kWalkKinds, k))
         return;
     Head& h = s->log->h;
     uint16_t b = (uint16_t)(1u << k);
@@ -3302,8 +3338,8 @@ void ChgLog::walked(LogKind kind)
 bool ChgLog::info(uint64_t card, LogInfo& out)
 {
     std::lock_guard<std::mutex> l(mu_);
-    const ScopeRef& s = card ? card_ : unit_;
-    if (!s || s->gone || s->id != card)
+    ScopeRef s = scope(card, kLogKinds);
+    if (!s || s->gone)
         return false;
     out = LogInfo{};
     out.card = s->id;
@@ -3331,8 +3367,8 @@ bool ChgLog::page(uint64_t card, uint64_t epoch, uint64_t after, size_t count, s
     last = after;
     std::unique_lock<std::mutex> l(mu_);
     for (int tries = 0; tries < kTries; tries++) {
-        const ScopeRef& s = card ? card_ : unit_;
-        if (!s || s->gone || s->id != card || !s->log || s->log->h.epoch != epoch || !s->log->base)
+        ScopeRef s = scope(card, kLogKinds);
+        if (!s || s->gone || !s->log || s->log->h.epoch != epoch || !s->log->base)
             return false;
         Log* lg = s->log.get();
         std::shared_ptr<Base> b = lg->base;
@@ -3425,7 +3461,7 @@ void ChgLog::renewed(uint64_t old_id, uint64_t new_id)
     if (!hooks_.cursor || !hooks_.cursor(old_id, low))
         return;
     std::lock_guard<std::mutex> l(mu_);
-    for (const ScopeRef& s : {card_, unit_})
+    for (const ScopeRef& s : {card_, area_, unit_})
         if (s && !s->gone && persist_)
             job(s, s->ro ? s->pend_path() : s->files + "tail",
                 [this, s, old_id, new_id, low] { reorigin(s, old_id, new_id, low); }, {});
@@ -3443,7 +3479,7 @@ void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint6
     };
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (s->gone || (!s->unit && hold_))
+        if (s->gone || parked(*s))
             return;
         for (const auto& r : s->pend.recs)
             pick(r.data());
@@ -3650,6 +3686,24 @@ uint8_t file_type(const std::string& name)
 
 }
 
+std::string log_rel(const std::string& name)
+{
+    if (area_rel(name))
+        return name.substr(kAreaPrefixLen);
+    size_t at = name.find(std::string("\n/") + kAreaPrefix);
+    return at == std::string::npos ? name : name.substr(0, at + 2) + name.substr(at + 2 + kAreaPrefixLen);
+}
+
+std::string log_view(const std::string& name) { return kAreaPrefix + name; }
+
+std::string log_view_album(const std::string& name)
+{
+    size_t at = name.find("\n/");
+    return at == std::string::npos ? name : name.substr(0, at + 2) + kAreaPrefix + name.substr(at + 2);
+}
+
+uint64_t album_log_key(const Snapshot& s, uint32_t album) { return hash64(log_rel(album_name(s, album))); }
+
 std::string album_name(const Snapshot& s, uint32_t album)
 {
     const LibAlbum& a = s.album(album);
@@ -3679,11 +3733,17 @@ uint64_t ChgLog::card() const
     return card_ && !card_->gone && card_->usable ? card_->id : 0;
 }
 
+uint64_t ChgLog::area() const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return area_ && !area_->gone && area_->usable ? area_->id : 0;
+}
+
 bool ChgLog::findable(uint64_t card)
 {
     std::lock_guard<std::mutex> l(mu_);
-    return card && card_ && card_->id == card && !card_->gone && !card_->ro && card_->log &&
-           card_->state != LogState::NotReady && !hold_;
+    ScopeRef s = card ? scope(card, kLogKinds) : ScopeRef();
+    return s && !s->gone && !s->ro && s->log && s->state != LogState::NotReady && !parked(*s);
 }
 
 int ChgLog::lookup(uint64_t card, LogKind kind, uint64_t key, LogRec& out)
@@ -3705,7 +3765,7 @@ int ChgLog::scan_from(uint64_t card, LogKind kind, uint64_t after, bool first,
         std::lock_guard<std::mutex> l(mu_);
         s = scope(card, k);
         if (!s || s->gone || s->ro || !s->log || !s->log->base || !s->log->bfd ||
-            s->state == LogState::NotReady || (!s->unit && hold_))
+            s->state == LogState::NotReady || parked(*s))
             return -1;
         const Log& lg = *s->log;
         if (!lg.tfd)
@@ -3718,7 +3778,7 @@ int ChgLog::scan_from(uint64_t card, LogKind kind, uint64_t after, bool first,
         tfd = lg.tfd;
         enter(*s);
     }
-    int rc = each_kind(*b, fd->fd, tail, tfd, k, after, first, s->unit ? kNever : hold_, fn);
+    int rc = each_kind(*b, fd->fd, tail, tfd, k, after, first, stop_of(*s), fn);
     fd.reset();
     tfd.reset();
     std::lock_guard<std::mutex> l(mu_);
@@ -3747,7 +3807,7 @@ LogPut ChgLog::found(uint64_t card, LogKind kind, uint64_t key, const LogItem& i
     if (!got) {
         if (!present)
             return LogPut::Older;
-        it.flags = seeding(kind) ? kLogSeed : kLogFound;
+        it.flags = seeding(card, kind) ? kLogSeed : kLogFound;
         if (it.flags == kLogFound)
             return change(card, kind, key, it, prov);
         LogProv seed = prov;
@@ -3862,10 +3922,10 @@ void ChgLog::reconcile(const LogDiff& d)
         std::vector<uint32_t> ot = link_tracks(*d.before, olds), nt = link_tracks(*d.now, news);
         std::unordered_set<uint64_t> albums;
         for (uint32_t a = 0; a < d.now->albums(); a++)
-            albums.insert(album_key(*d.now, a));
+            albums.insert(album_log_key(*d.now, a));
         PathRec op, np;
         for (size_t i = 0; i < ot.size(); i++) {
-            if (ot[i] == kNone || nt[i] == kNone || !d.before->path(ot[i], op) || !d.now->path(nt[i], np) ||
+            if (ot[i] == kNone || nt[i] == kNone || !d.before->rel(ot[i], op) || !d.now->rel(nt[i], np) ||
                 op.path == np.path)
                 continue;
             Recon::Move m;
@@ -3877,23 +3937,24 @@ void ChgLog::reconcile(const LogDiff& d)
             m.mtime = np.mtime;
             uint32_t oa = d.before->track(ot[i]).album, na = d.now->track(nt[i]).album;
             if (oa < d.before->albums() && na < d.now->albums()) {
-                m.from_album = album_key(*d.before, oa);
-                m.to_album = albums.count(m.from_album) ? m.from_album : album_key(*d.now, na);
-                m.album = album_name(*d.now, na);
+                m.from_album = album_log_key(*d.before, oa);
+                m.to_album = albums.count(m.from_album) ? m.from_album : album_log_key(*d.now, na);
+                m.album = log_rel(album_name(*d.now, na));
             }
             moves.push_back(std::move(m));
         }
     }
     std::lock_guard<std::mutex> l(mu_);
-    ScopeRef s = card_;
-    if (!s || s->gone || s->id != d.card)
+    ScopeRef s = scope(d.card, kLogKinds);
+    if (!s || s->gone || s->unit)
         return;
-    if (!recon_next_) {
-        recon_next_ = std::make_shared<Recon>();
-        recon_next_->d = d;
-        recon_next_->d.moves.clear();
+    std::shared_ptr<Recon>& next = recon_next_[s->area];
+    if (!next) {
+        next = std::make_shared<Recon>();
+        next->d = d;
+        next->d.moves.clear();
     } else {
-        LogDiff& m = recon_next_->d;
+        LogDiff& m = next->d;
         m.now = d.now;
         if (!d.walked.empty()) {
             m.side = d.side;
@@ -3922,7 +3983,7 @@ void ChgLog::reconcile(const LogDiff& d)
         m.tracks = d.tracks;
         m.hint = m.hint && d.hint ? d.hint : nullptr;
     }
-    std::vector<Recon::Move>& all = recon_next_->moves;
+    std::vector<Recon::Move>& all = next->moves;
     if (all.empty())
         all = std::move(moves);
     else
@@ -3965,7 +4026,7 @@ void ChgLog::moves_put(const ScopeRef& s)
     std::vector<MoveRow> all = s->moves;
     {
         std::lock_guard<std::mutex> l(mu_);
-        for (const std::shared_ptr<Recon>& r : {recon_, recon_next_})
+        for (const std::shared_ptr<Recon>& r : {recon_[s->area], recon_next_[s->area]})
             if (r && r->d.card == s->id)
                 join_moves(all, r->moves);
     }
@@ -3987,28 +4048,34 @@ bool ChgLog::rewriting(const ChgScope& s) const { return s.run && !s.run->lost; 
 
 void ChgLog::kick()
 {
-    if (!persist_ || recon_queued_)
+    if (!persist_ || persist_->ending())
         return;
-    if (recon_ && (recon_->s != card_ || recon_->s->gone || recon_->s->ro))
-        recon_.reset();
-    if (recon_next_ && (!card_ || card_->gone || card_->ro || recon_next_->d.card != card_->id))
-        recon_next_.reset();
-    if (!recon_ && recon_next_) {
-        recon_ = std::move(recon_next_);
-        recon_->s = card_;
+    for (const ScopeRef& s : {card_, area_}) {
+        if (!s || recon_queued_[s->area])
+            continue;
+        std::shared_ptr<Recon>& r = recon_[s->area];
+        std::shared_ptr<Recon>& next = recon_next_[s->area];
+        if (r && (r->s != s || s->gone || s->ro))
+            r.reset();
+        if (next && (s->gone || s->ro || next->d.card != s->id))
+            next.reset();
+        if (!r && next) {
+            r = std::move(next);
+            r->s = s;
+        }
+        if (!r || parked(*s) || audible_ || !s->log || s->state == LogState::NotReady || rewriting(*s) || r->waits ||
+            (r->again && s->state != LogState::Ok && !s->log->capped))
+            continue;
+        std::atomic<bool>& queued = recon_queued_[s->area];
+        queued = true;
+        job(s, s->files + "tail", [this, r = r] { recon_job(r); }, [&queued] { queued = false; });
     }
-    if (!recon_ || hold_ || audible_ || !recon_->s->log || recon_->s->state == LogState::NotReady ||
-        rewriting(*recon_->s) || recon_->waits || (recon_->again && recon_->s->state != LogState::Ok && !recon_->s->log->capped))
-        return;
-    recon_queued_ = true;
-    std::shared_ptr<Recon> r = recon_;
-    job(r->s, r->s->files + "tail", [this, r] { recon_job(r); }, [this] { recon_queued_ = false; });
 }
 
-bool ChgLog::inherits(LogKind kind)
+bool ChgLog::inherits(uint64_t card, LogKind kind)
 {
     std::lock_guard<std::mutex> l(mu_);
-    ScopeRef s = has_kind(kUnitKinds, (uint8_t)kind) ? unit_ : card_;
+    ScopeRef s = scope(card, (uint8_t)kind);
     return s && !s->gone && !s->ro && s->log && has_kind(s->log->h.inherit, (uint8_t)kind);
 }
 
@@ -4018,13 +4085,14 @@ void ChgLog::recon_job(const std::shared_ptr<Recon>& r)
     bool swap = swap_open && !r->phase && swap_open(r->d.card);
     {
         std::lock_guard<std::mutex> l(mu_);
-        recon_queued_ = false;
+        recon_queued_[r->s->area] = false;
         r->waits = swap && swaps_ == swaps;
         if (swap) {
             kick();
             return;
         }
-        if (recon_ != r || r->s->gone || r->s->ro || hold_ || audible_ || !r->s->log ||
+        std::shared_ptr<Recon>& cur = recon_[r->s->area];
+        if (cur != r || r->s->gone || r->s->ro || parked(*r->s) || audible_ || !r->s->log ||
             r->s->state == LogState::NotReady || rewriting(*r->s)) {
             kick();
             return;
@@ -4034,7 +4102,7 @@ void ChgLog::recon_job(const std::shared_ptr<Recon>& r)
             n->d = std::move(r->d);
             n->moves = std::move(r->moves);
             n->s = r->s;
-            recon_ = n;
+            cur = n;
             kick();
             return;
         }
@@ -4051,8 +4119,8 @@ void ChgLog::recon_job(const std::shared_ptr<Recon>& r)
     bool done = recon_step(*r);
     std::lock_guard<std::mutex> l(mu_);
     leave(*r->s);
-    if (done && recon_ == r)
-        recon_.reset();
+    if (done && recon_[r->s->area] == r)
+        recon_[r->s->area].reset();
     kick();
 }
 
@@ -4079,7 +4147,7 @@ bool ChgLog::mounted(const ChgScope& s) const
     if (stat(s.root.c_str(), &st) != 0)
         return false;
     std::lock_guard<std::mutex> l(mu_);
-    return !s.gone && !hold_ && s.dev && st.st_dev == s.dev;
+    return !s.gone && !parked(s) && s.dev && st.st_dev == s.dev;
 }
 
 bool ChgLog::Recon::named(const std::string& root, const std::string& rel)
@@ -4132,7 +4200,7 @@ int ChgLog::gone(Recon& r, const std::string& rel)
     }
     if (mounted(*r.s))
         return 1;
-    if (hold_.load())
+    if (stop_of(*r.s).load())
         return -1;
     r.clean = r.lists_clean = false;
     return 0;
@@ -4143,7 +4211,7 @@ bool ChgLog::recon_step(Recon& r)
     const LogDiff& d = r.d;
     uint64_t card = d.card;
     r.levels.clear();
-    auto stop = [this] { return hold_.load() || audible_.load(); };
+    auto stop = [this, &r] { return stop_of(*r.s).load() || audible_.load(); };
     auto note = [&r](LogPut p) {
         if (p == LogPut::Full || p == LogPut::NotReady)
             r.clean = false;
@@ -4152,8 +4220,8 @@ bool ChgLog::recon_step(Recon& r)
     std::string owed_path = r.s->dir + "/" + kLogOwed;
     if (r.phase == kReStart) {
         r.me = ident_.unit();
-        r.seed = seeding(LogKind::File);
-        r.inherit = inherits(LogKind::File);
+        r.seed = seeding(card, LogKind::File);
+        r.inherit = inherits(card, LogKind::File);
         r.owed = Owed::get(owed_path, card);
         r.stale = !d.before || r.owed.stamp != d.before->head().paths_stamp;
         moves_read(r.s);
@@ -4232,7 +4300,7 @@ bool ChgLog::recon_step(Recon& r)
         uint32_t end = std::min<uint32_t>(s.tracks(), r.track + kSlice);
         PathRec pr;
         for (; r.track < end; r.track++)
-            if (r.offs.insert(s.track(r.track).path).second && s.path(r.track, pr))
+            if (r.offs.insert(s.track(r.track).path).second && s.rel(r.track, pr))
                 out.push_back({hash64(pr.path), pr.size, pr.mtime, true, pr.cue_mtime != 0 || pr.cue_size > 0,
                                paths ? pr.path : std::string()});
         return r.track >= s.tracks();
@@ -4502,7 +4570,7 @@ bool ChgLog::recon_step(Recon& r)
         for (; r.track < end; r.track++) {
             const LibAlbum& al = s.album(r.track);
             if (al.art_name == kNone || al.art_track == kNone || al.art_track >= s.tracks() ||
-                !s.path(al.art_track, pr))
+                !s.rel(al.art_track, pr))
                 continue;
             std::string path = clean_rel(rel_dir(pr.path) + "/" + s.str(al.art_name));
             uint64_t key = hash64(path);
@@ -4592,7 +4660,7 @@ void ChgLog::recon_moves(Recon& r)
     uint64_t card = r.d.card;
     auto rekey = [&](uint64_t scope, LogKind k, uint64_t from, uint64_t to, const std::string& name) {
         int put = rekey_at(scope, k, from, to, name);
-        if (put < 0 && hold_.load())
+        if (put < 0 && stop_of(*r.s).load())
             return false;
         r.clean = r.clean && put > 0;
         return true;
@@ -4601,7 +4669,7 @@ void ChgLog::recon_moves(Recon& r)
         LogRec cur;
         LogEntry e;
         int got = !key || to.size() > 0xFFFF ? 0 : lookup(card, LogKind::Book, key, cur);
-        if (got < 0 && hold_.load())
+        if (got < 0 && stop_of(*r.s).load())
             return false;
         r.clean = r.clean && got >= 0;
         if (got <= 0 || cur.tomb || !log_parse(cur.entry, e) || (e.item.flags & kLogGone))
@@ -4623,7 +4691,7 @@ void ChgLog::recon_moves(Recon& r)
         const Recon::Move& m = r.moves[r.at];
         uint64_t ok = hash64(m.from), nk = hash64(m.to);
         bool met = r.met == m.from && r.met_to == m.to;
-        int left = hold_.load() || audible_.load() ? -1 : met ? 1 : gone(r, m.from);
+        int left = stop_of(*r.s).load() || audible_.load() ? -1 : met ? 1 : gone(r, m.from);
         if (left < 0)
             return;
         if (!left)
@@ -4651,7 +4719,7 @@ void ChgLog::recon_moves(Recon& r)
             add.size = (uint64_t)m.size;
             add.mtime = m.mtime;
             LogPut b = change(card, LogKind::File, nk, add, pv);
-            if ((a == LogPut::NotReady || b == LogPut::NotReady) && hold_.load())
+            if ((a == LogPut::NotReady || b == LogPut::NotReady) && stop_of(*r.s).load())
                 return;
             if (a == LogPut::Full || a == LogPut::NotReady || b == LogPut::Full || b == LogPut::NotReady)
                 r.clean = false;
@@ -4699,7 +4767,7 @@ bool ChgLog::recon_lists(Recon& r)
                                return ++n < kSlice && bytes < kReadSlice;
                            });
         if (rc < 0) {
-            if (hold_.load() || audible_.load())
+            if (stop_of(*r.s).load() || audible_.load())
                 return false;
             r.lists_clean = false;
             r.phase = kReEnd;
@@ -4787,7 +4855,7 @@ bool ChgLog::recon_lists(Recon& r)
                 continue;
             }
             if (have == r.lists.end()) {
-                li.flags = seeding(LogKind::Playlist) ? kLogSeed : kLogFound;
+                li.flags = seeding(card, LogKind::Playlist) ? kLogSeed : kLogFound;
                 note(change(card, LogKind::Playlist, lk, li, li.flags == kLogFound ? pv : LogProv()));
             } else {
                 note(found(card, LogKind::Playlist, lk, li, pv, &have->second));
@@ -4809,7 +4877,7 @@ bool ChgLog::recon_lists(Recon& r)
                 ri.value = row_value(row, c, prev);
                 prev = k;
                 if (!logged.count(k)) {
-                    ri.flags = seeding(LogKind::PlRow) ? kLogSeed : kLogFound;
+                    ri.flags = seeding(card, LogKind::PlRow) ? kLogSeed : kLogFound;
                     note(change(card, LogKind::PlRow, k, ri, ri.flags == kLogFound ? pv : LogProv()));
                 } else {
                     note(found(card, LogKind::PlRow, k, ri, pv));
@@ -4853,8 +4921,8 @@ bool ChgLog::recon_lists(Recon& r)
             r.left.erase(std::find(r.left.begin(), r.left.end(), x.first));
     }
     if (r.removals() && r.lists_clean && r.lists_read && r.full() && !d.partial) {
-        walked(LogKind::Playlist);
-        walked(LogKind::PlRow);
+        walked(card, LogKind::Playlist);
+        walked(card, LogKind::PlRow);
     }
     r.phase = kReEnd;
     return false;
@@ -4879,14 +4947,21 @@ void ChgLog::recon_end(Recon& r)
         if (r.clean && r.filed)
             s.dropped = false;
         s.compared = r.clean && r.lists_clean && !s.dropped;
+        if (!s.looked && ((s.log ? s.log->h.seeds | s.log->h.inherit : 0) | s.owes) & kCardKinds & ~kWalkKinds) {
+            opened_++;
+            if (log_ready)
+                persist_->call(log_ready);
+        }
+        s.looked = true;
         s.full = r.full() && r.lists_read;
-        more = recon_next_ != nullptr;
+        std::shared_ptr<Recon>& next = recon_next_[s.area];
+        more = next != nullptr;
         bool room = s.state == LogState::Full && !(s.log && s.log->capped);
-        if (!s.compared && !s.gone && !s.ro && (room || holds_ != r.holds) && !recon_next_) {
-            recon_next_ = std::make_shared<Recon>();
-            recon_next_->d = r.d;
-            recon_next_->moves = r.moves;
-            recon_next_->again = true;
+        if (!s.compared && !s.gone && !s.ro && (room || (!s.fixed() && holds_ != r.holds)) && !next) {
+            next = std::make_shared<Recon>();
+            next->d = r.d;
+            next->moves = r.moves;
+            next->again = true;
         } else if (!r.clean) {
             s.moves = r.moves;
         }
@@ -4906,7 +4981,7 @@ void ChgLog::recon_end(Recon& r)
     r.owe.put(r.s->dir + "/" + kLogOwed, r.d.card);
     moves_put(r.s);
     if (r.clean && r.covered && r.lrc_listed && r.full() && r.removals())
-        walked(LogKind::File);
+        walked(r.d.card, LogKind::File);
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!r.clean || r.s->gone || !r.s->log)
@@ -4927,13 +5002,13 @@ LogRest ChgLog::rest(uint64_t card)
         return r;
     }
     r.full = s->unit || s->full;
-    r.why = !s->unit && (hold_ || s->closed)                      ? "held"
+    r.why = parked(*s) || s->closed                               ? "held"
             : s->ro                                               ? "read only"
             : s->state == LogState::NotReady || !s->log           ? "not ready"
             : s->state != LogState::Ok                            ? "no room"
             : swap                                                ? "a song is being replaced"
             : s->adding                                           ? "a list is being added"
-            : !s->unit && (recon_ || recon_next_)                 ? "being compared"
+            : !s->unit && (recon_[s->area] || recon_next_[s->area]) ? "being compared"
             : s->dropped || s->owes || !s->unfit.recs.empty()     ? "entries were lost"
             : !s->unit && !s->compared                            ? "not compared"
                                                                   : "";
@@ -4945,8 +5020,9 @@ void ChgLog::swapped()
 {
     std::lock_guard<std::mutex> l(mu_);
     swaps_++;
-    if (recon_)
-        recon_->waits = false;
+    for (const std::shared_ptr<Recon>& r : recon_)
+        if (r)
+            r->waits = false;
     kick();
 }
 
@@ -4955,7 +5031,7 @@ bool ChgLog::start_over(uint64_t limit, const std::function<bool(uint64_t)>& low
     std::lock_guard<std::mutex> l(mu_);
     std::vector<ScopeRef> ahead;
     uint64_t low = 0;
-    for (const ScopeRef& s : {card_, unit_}) {
+    for (const ScopeRef& s : {card_, area_, unit_}) {
         uint64_t hwm = s && !s->gone ? std::max(top(*s), s->unfit.hwm) : 0;
         if (hwm > limit)
             ahead.push_back(s);

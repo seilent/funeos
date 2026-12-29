@@ -70,6 +70,7 @@ struct LogSeam {
     std::function<void(uint64_t, LogKind, uint64_t, bool)> here;
     std::function<LogPut(uint64_t, const std::vector<uint8_t>&)> apply;
     std::function<void(const LogDiff&)> reconcile;
+    std::function<uint64_t()> area;
 };
 
 }

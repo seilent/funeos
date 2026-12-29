@@ -22100,7 +22100,7 @@ DelWhy App::tag_start(std::vector<TagAsk> songs, bool area, LogBy by)
     if (!area && cid)
         plan.card = [id, cid] { return cid() == id; };
     plan.shut = fa::gone_stream;
-    uint64_t card = log_ && !area ? log_->card() : 0;
+    uint64_t card = !log_ ? 0 : area ? log_->area() : log_->card();
     if (card)
         plan.saved = [log = log_, card, by, root = plan.root](const std::string& rel, uint32_t crc) {
             struct stat st;

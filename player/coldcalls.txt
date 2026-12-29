@@ -5,6 +5,7 @@ fd::ChargeCare::set
 fd::ChargeRegs::back_due
 fd::ChargeRegs::full
 fd::ChargeSpeed::set
+fd::ChgLog::area
 fd::ChgLog::audible
 fd::ChgLog::card
 fd::ChgLog::change
@@ -14,7 +15,9 @@ fd::ChgLog::found
 fd::ChgLog::hold
 fd::ChgLog::rows
 fd::ChgLog::scan
+fd::ChgLog::skipped
 fd::ChgLog::walked
+fd::ChgLog::wants_marks
 fd::Fetch::Fetch
 fd::Fetch::add
 fd::Fetch::drain
@@ -88,6 +91,9 @@ fd::fetch_art
 fd::fetch_facts
 fd::find_mount
 fd::log_parse
+fd::log_rel
+fd::log_view
+fd::log_view_album
 fd::logs_area
 fd::logs_card_full
 fd::logs_card_ro

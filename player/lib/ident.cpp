@@ -194,6 +194,7 @@ void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const Ne
     lib.log_seam.here = [this](uint64_t card, LogKind k, uint64_t key, bool on) { log_.here(card, k, key, on); };
     lib.log_seam.apply = [this](uint64_t card, const std::vector<uint8_t>& e) { return log_.apply(card, e); };
     lib.log_seam.reconcile = [this](const LogDiff& d) { log_.reconcile(d); };
+    lib.log_seam.area = [this] { return log_.area(); };
     std::function<StampIn()> in;
     if (clock)
         in = [clock] {
@@ -214,10 +215,44 @@ void Ident::wire(Library& lib, Persist& p, const std::string& data_dir, const Ne
     pthread_setname_np(th_.native_handle(), "fd-ident");
 }
 
+void Ident::area(const std::string& root, const std::string& dir)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        area_root_ = root;
+        area_dir_ = dir;
+    }
+    area_open();
+}
+
+uint64_t Ident::area_id() const
+{
+    uint64_t id = unit();
+    if (!id)
+        return 0;
+    char hex[20];
+    snprintf(hex, sizeof hex, "%016llx", (unsigned long long)id);
+    return sha64(std::string("funeos internal 1\n") + hex);
+}
+
+void Ident::area_open()
+{
+    std::string root, dir;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        root = area_root_;
+        dir = area_dir_;
+    }
+    uint64_t id = root.empty() ? 0 : area_id();
+    if (id && id != log_.area())
+        log_.mount_area(root, dir, id);
+}
+
 void Ident::run(bool had)
 {
     if (!had && !make())
         return;
+    area_open();
     for (;;) {
         bool renew;
         {
@@ -252,8 +287,10 @@ void Ident::run(bool had)
                 epochs_.push_back(v);
             }
         }
-        if (renew)
+        if (renew) {
+            area_open();
             log_.renewed(old, v);
+        }
         log_.ready();
     }
 }

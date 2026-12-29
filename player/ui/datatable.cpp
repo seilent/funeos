@@ -228,6 +228,7 @@ const std::vector<DataPath>& data_paths()
         {"sync/", S},
         {"ident/", S},
         {"cards/*/chglog.*", S},
+        {"internal/media/chglog.*", S},
         {"cards/*/order.bin", S},
         {"svc/*.store*", S},
         {"svc/*.format*", S},

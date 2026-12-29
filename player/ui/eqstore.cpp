@@ -766,7 +766,7 @@ void eq_finds(ChgLog& log, const std::string& data_dir)
                 compared[at(kind)] = false;
         }
         if (ok && compared[at(kind)])
-            log.walked(kind);
+            log.walked(0, kind);
     }
 }
 

@@ -5186,16 +5186,16 @@ void ArtService::lrc_job(LrcJob& j)
             d.code = lrc_store_del(dir, rel, &was);
             if (d.code == LrcCode::Ok)
                 phone_del(key, was, area);
-            uint64_t card = log_ && !area ? log_->card() : 0;
+            uint64_t card = log_card(area), lk = lrc_store_key(log_rel(rel));
             LogRec cur;
             LogEntry le;
             if (d.code == LrcCode::Ok && card &&
-                (was || (log_->find(card, LogKind::Lyric, key, cur) && !cur.tomb && log_parse(cur.entry, le) &&
+                (was || (log_->find(card, LogKind::Lyric, lk, cur) && !cur.tomb && log_parse(cur.entry, le) &&
                          !(le.item.flags & kLogGone)))) {
                 LogItem it;
                 it.flags = kLogGone;
-                it.name = rel;
-                log_->change(card, LogKind::Lyric, key, it, lprov);
+                it.name = log_rel(rel);
+                log_->change(card, LogKind::Lyric, lk, it, lprov);
             }
         } else if (j.kind == LrcJob::PutIfAbsent) {
             d.code = unit_put(j, *s, t, pr);
@@ -5661,7 +5661,6 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
     }
     if (!evicted)
         fsync_dir(dir_of(path));
-    ix.remove(key, was);
     bool area = &ix == &st_[1].lrc || &ix == &st_[1].cover;
     if (kind == FetchKind::Cover) {
         uint64_t id = store_art_id(path, mtime, size);
@@ -5670,8 +5669,23 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
                 fsync_dir(dir_of(thumb_path(at, px, id)));
         cover_note(key, 0, 0, area);
     }
-    if (uint64_t card = kind == FetchKind::Lyrics && log_ && !area ? log_->card() : 0)
-        log_->here(card, LogKind::Lyric, key, false);
+    if (uint64_t card = kind == FetchKind::Lyrics ? log_card(area) : 0) {
+        PathRec pr;
+        uint64_t lk = area ? 0 : key;
+        for (size_t i = 0; area && !lk && plays_snap_ && i < ix.files(); i++)
+            if (uint32_t t = ix.key(i) == key ? ix.track(i) : kNone; t < plays_snap_->tracks() && plays_snap_->path(t, pr))
+                lk = lrc_store_key(log_rel(track_key(pr.path, track_sub(plays_snap_->track(t)))));
+        if (!lk)
+            log_->scan(card, LogKind::Lyric, [&](const LogRec& x) {
+                LogEntry e;
+                if (!x.tomb && log_parse(x.entry, e) && lrc_store_key(log_view(e.item.name)) == key)
+                    lk = x.key;
+                return !lk;
+            });
+        if (lk)
+            log_->here(card, LogKind::Lyric, lk, false);
+    }
+    ix.remove(key, was);
     uint8_t k = (uint8_t)kind;
     FetchRec row, m;
     if (!tabs().kept.get(k, key, 0, row))
@@ -6044,10 +6058,10 @@ void ArtService::ix_step()
         std::lock_guard<std::mutex> l(mu_);
         moves.swap(lrc_moves_);
     }
-    uint64_t card = log_ ? log_->card() : 0;
     bool moved = false;
     for (const LrcMove& m : moves) {
         bool area = area_rel(m.from);
+        uint64_t card = log_card(area);
         std::string dir = store_dir(area);
         uint64_t ok = lrc_store_key(m.from), nk = lrc_store_key(m.to);
         std::string from = lrc_store_path(dir, m.from), to = lrc_store_path(dir, m.to);
@@ -6072,8 +6086,8 @@ void ArtService::ix_step()
             row.key = nk;
             tabs().kept.put(row, today_);
         }
-        if (!area)
-            log_->rekey(card, LogKind::Lyric, ok, nk, m.to);
+        const std::string shared = log_rel(m.to);
+        log_->rekey(card, LogKind::Lyric, lrc_store_key(log_rel(m.from)), lrc_store_key(shared), shared);
         moved = true;
     }
     if (moved && plays_snap_ && all_ready()) {
@@ -6847,7 +6861,7 @@ void ArtService::photo_finds()
             if (std::binary_search(logged.begin(), logged.end(), e.key))
                 continue;
             LogItem item = photo_item(e, src);
-            item.flags = log_->seeding(kind) ? kLogSeed : kLogFound;
+            item.flags = log_->seeding(card, kind) ? kLogSeed : kLogFound;
             LogProv pv;
             pv.source = e.source;
             pv.credit = e.credit;
@@ -6855,7 +6869,7 @@ void ArtService::photo_finds()
             note(log_->change(card, kind, e.key, item, pv));
         }
         if (clean)
-            log_->walked(kind);
+            log_->walked(card, kind);
         clean = true;
     }
     std::vector<ArtBan> bans = store_.bans();
@@ -6873,7 +6887,7 @@ void ArtService::photo_finds()
         it.size = b.size;
         it.crc = b.crc;
         it.value = block_value(b.crc, b.size, tier);
-        it.flags = log_->seeding(LogKind::ArtBlock) ? kLogSeed : kLogFound;
+        it.flags = log_->seeding(card, LogKind::ArtBlock) ? kLogSeed : kLogFound;
         note(log_->change(card, LogKind::ArtBlock, k, it, LogProv{}));
     };
     std::vector<uint64_t> logged;
@@ -6913,35 +6927,62 @@ void ArtService::photo_finds()
             put_ban(k.first, b, name, tier);
     }
     if (clean)
-        log_->walked(LogKind::ArtBlock);
+        log_->walked(card, LogKind::ArtBlock);
 }
 
 void ArtService::lrc_put(const std::string& rel, const std::string& text, const LogProv& prov)
 {
-    uint64_t card = log_ && !area_rel(rel) ? log_->card() : 0;
+    bool area = area_rel(rel);
+    uint64_t card = log_card(area);
     if (!card)
         return;
     LogItem it;
-    it.name = rel;
+    it.name = log_rel(rel);
     it.size = text.size();
     it.crc = crc32(text.data(), text.size());
     struct stat st;
-    if (stat(lrc_store_path(card_dir_, rel).c_str(), &st) == 0)
+    if (stat(lrc_store_path(store_dir(area), rel).c_str(), &st) == 0)
         it.mtime = st.st_mtime;
-    log_->change(card, LogKind::Lyric, lrc_store_key(rel), it, prov);
+    log_->change(card, LogKind::Lyric, lrc_store_key(it.name), it, prov);
 }
+
+uint64_t ArtService::log_card(bool area) const { return !log_ ? 0 : area ? log_->area() : log_->card(); }
 
 void ArtService::lrc_finds()
 {
-    uint64_t card = log_ ? log_->card() : 0;
-    StoreIndex& ix = st_[0].lrc;
+    if (!log_)
+        return;
+    uint32_t open = log_->opened();
+    for (int i = 0; i < sets(); i++)
+        if (lrc_finds(i == 1))
+            lfinds_at_[i] = open;
+}
+
+bool ArtService::finds_late() const
+{
+    uint32_t open = log_ ? log_->opened() : 0;
+    return log_ && (lfinds_at_[0] != open || (sets() > 1 && lfinds_at_[1] != open));
+}
+
+bool ArtService::songs_in(bool area) const
+{
+    const Snapshot& s = *plays_snap_;
+    PathRec pr;
+    return s.tracks() && s.path(area ? s.tracks() - 1 : 0, pr) && area_rel(pr.path) == area;
+}
+
+bool ArtService::lrc_finds(bool area)
+{
+    uint64_t card = log_card(area);
+    StoreIndex& ix = st_[area].lrc;
     if (card && plays_snap_ && ix.ready() && log_->playing()) {
         finds_owed_ = true;
-        return;
+        return false;
     }
-    if (!card || !plays_snap_ || !ix.ready() || !log_->findable(card))
-        return;
-    lfinds_at_ = log_->opened();
+    if (!card || log_->shut(card))
+        return true;
+    if (!plays_snap_ || !ix.ready() || !log_->findable(card))
+        return false;
     const Snapshot& s = *plays_snap_;
     bool clean = true;
     auto put = [&](uint64_t k, const std::string& rel, const LogItem* was, bool logged) {
@@ -6961,10 +7002,10 @@ void ArtService::lrc_finds()
         it.size = b.size();
         it.crc = crc32(b.data(), b.size());
         it.mtime = st.st_mtime;
-        it.flags = !logged && log_->seeding(LogKind::Lyric) ? kLogSeed : kLogFound;
+        it.flags = !logged && log_->seeding(card, LogKind::Lyric) ? kLogSeed : kLogFound;
         LogProv pv;
         pv.at = (int64_t)st.st_mtime * 1000;
-        LogPut r = log_->change(card, LogKind::Lyric, k, it, pv);
+        LogPut r = log_->change(card, LogKind::Lyric, lrc_store_key(rel), it, pv);
         if (r == LogPut::Full || r == LogPut::NotReady)
             clean = false;
     };
@@ -6973,36 +7014,44 @@ void ArtService::lrc_finds()
         if (!x.tomb)
             logged.push_back(x.key);
         LogEntry e;
-        bool live = !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone), has = ix.has(x.key);
+        bool live = !x.tomb && log_parse(x.entry, e) && !(e.item.flags & kLogGone);
+        uint64_t k = area && !x.tomb ? lrc_store_key(log_view(e.item.name)) : x.key;
+        bool has = ix.has(k);
         if (live && x.here != has)
             log_->here(card, LogKind::Lyric, x.key, has);
-        if (live && has && ix.size_of(x.key) != e.item.size)
-            put(x.key, e.item.name, &e.item, true);
+        if (live && has && ix.size_of(k) != e.item.size)
+            put(k, e.item.name, &e.item, true);
         else if (!live && has && !x.tomb)
-            put(x.key, e.item.name, nullptr, true);
+            put(k, e.item.name, nullptr, true);
         return true;
     });
     if (!ok)
-        return;
+        return log_->findable(card);
     std::sort(logged.begin(), logged.end());
     PathRec pr;
     for (size_t i = 0; i < ix.files(); i++) {
         uint64_t k = ix.key(i);
         uint32_t t = ix.track(i);
-        if (std::binary_search(logged.begin(), logged.end(), k) || t >= s.tracks() || !s.path(t, pr))
+        if ((!area && std::binary_search(logged.begin(), logged.end(), k)) || t >= s.tracks() || !s.path(t, pr))
             continue;
-        put(k, track_key(pr.path, track_sub(s.track(t))), nullptr, false);
+        std::string name = log_rel(track_key(pr.path, track_sub(s.track(t))));
+        if (!area || !std::binary_search(logged.begin(), logged.end(), lrc_store_key(name)))
+            put(k, name, nullptr, false);
     }
-    if (clean)
-        log_->walked(LogKind::Lyric);
+    if (clean && songs_in(area))
+        log_->walked(card, LogKind::Lyric);
+    else if (clean)
+        log_->skipped(card, LogKind::Lyric);
+    return true;
 }
 
 void ArtService::lrc_moved(uint64_t card, const std::vector<std::pair<std::string, std::string>>& moves)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
+        bool area = log_ && card == log_->area();
         for (const auto& m : moves)
-            lrc_moves_.push_back({card, m.first, m.second});
+            lrc_moves_.push_back({card, area ? log_view(m.first) : m.first, area ? log_view(m.second) : m.second});
     }
     cv_.notify_one();
 }
@@ -11396,7 +11445,7 @@ void ArtService::run()
         }
         if (task && log_ && log_->opened() != finds_at_)
             photo_finds();
-        if (task && log_ && log_->opened() != lfinds_at_ && named_ok_ && !naming_)
+        if (task && finds_late() && named_ok_ && !naming_)
             lrc_finds();
         if (task) {
             settled_wake();

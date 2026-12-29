@@ -771,7 +771,7 @@ void settings_finds(ChgLog& log, const std::string& path)
         it.value = sync_value(kv.first, kv.second, data);
         log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
     }
-    log.walked(LogKind::Setting);
+    log.walked(0, LogKind::Setting);
 }
 
 bool fit_audio(Prefs& p, const PrefsRead& read)

@@ -121,7 +121,7 @@ public:
         fmt_.rate = info_.rate;
         fmt_.channels = uint8_t(info_.channels);
         fmt_.bits = uint8_t(info_.bits);
-        fmt_.bytes = info_.bits == 16 ? 2 : 4;
+        fmt_.bytes = ape_bytes(info_.bits);
         length_ = uint64_t(info_.frames - 1) * info_.blocks_per_frame + info_.final_blocks;
         if (!core_.setup(info_)) {
             err = "ape memory";

@@ -64,6 +64,29 @@ std::string pivot_sig(const std::vector<LinkPivot>& pivots)
     return sig;
 }
 
+bool acts(const LinkCommand& c)
+{
+    namespace m = proto::msg;
+    switch (c.type) {
+    case m::TRANSPORT:
+    case m::VOLUME:
+    case m::SET:
+    case m::DRAFT:
+    case m::EQ_SET:
+    case m::EQ_PRESET:
+    case m::PLAY:
+    case m::ACTION:
+    case m::LIB_DELETE:
+    case m::QP_PIN:
+    case m::PL_EDIT:
+        return true;
+    case m::QUEUE_OP:
+        return c.body.u("cmd", 255) != proto::val::QUEUE_CMD::page;
+    default:
+        return false;
+    }
+}
+
 }
 
 LinkServer::LinkServer(App& app, const LinkHello& hello, LinkClock clock)
@@ -157,12 +180,18 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     hello_.phone_max_rate = kPhoneMaxRate;
     hello_.phone_max_bits = kPhoneMaxBits;
     LinkHello h = hello_;
-    if (p->cls != LinkClass::web)
+    if (p->cls != LinkClass::web) {
         h.idle_ms = kLinkIdleMs;
+        h.features2 = 1ull << proto::val::FEATURE2::lowPower;
+    }
     uint64_t web = 1ull << proto::feature::web | 1ull << proto::feature::cardFiles;
     h.features = p->cls == LinkClass::web ? h.features & link_web_features() : h.features & ~web;
     p->s = std::make_unique<LinkSession>(fd, h, this, now);
     p->s->on_close([this](int f) { unwatch(f); });
+    if (p->cls != LinkClass::web)
+        p->s->on_answer([this, gen = p->gen](const LinkCommand& c, bool error, const std::vector<uint8_t>& body) {
+            cmd_done(gen, c, error, body);
+        });
     p->s->hold_tx(late_);
     if (p->cls == LinkClass::web) {
         p->s->web();
@@ -719,11 +748,26 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     bool owed = p.state_owed && !app_.web_card_playing(), own = log_owner(p);
     if (!own)
         sig.play_log = 0;
+    if (p.cls != LinkClass::web && !sig.service.empty()) {
+        sig.lyrics = -1;
+        sig.lyrics_crc = 0;
+    }
+    bool low = p.low.on;
+    low_step(p, sig, now);
     bool rest = quiet(p) && p.sent_at >= 0;
-    bool must = p.sent_at < 0 || owed || p.copy_owed || own != p.sent_log_owner;
+    bool must = p.sent_at < 0 || owed || p.copy_owed || own != p.sent_log_owner || low != p.low.on;
     bool more = rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
                 (made_bit(p) && sig.art_rev != p.sent.art_rev);
     bool due = must || more || !sig.same(p.sent), asked = p.asked_at >= 0 && now - p.asked_at < kLinkAskedMs;
+    if (p.low.on && !must) {
+        int64_t at = low_at(p, sig, moved, due, now);
+        if (now < at) {
+            if (at != INT64_MAX && (next_at_ < 0 || at < next_at_))
+                next_at_ = at;
+            return false;
+        }
+        due = must = true;
+    }
     bool slow = rest && !must && !more && sig.slow(p.sent, p.asked_at < 0 || now - p.asked_at >= kLinkAfterMs);
     if (!due || (rest && !must && sig.track == p.sent.track && sig.slot == p.sent.slot)) {
         if (sig.playing)
@@ -831,11 +875,26 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         }
     }
     LinkWriter w = b->w;
+    std::vector<Ahead> ahead;
+    int64_t plays = 0;
+    if (p.low.on) {
+        w.u8(proto::tag::STATE::lowPower, proto::val::LOW_POWER::linked)
+            .u32(proto::tag::STATE::waitMs, kLinkLowWaitMs);
+        plays = low_plays(sig);
+        if (plays != sig.length)
+            w.u32(proto::tag::STATE::playMs, (uint32_t)plays);
+        ahead = low_ahead(p, &w);
+    }
     int64_t sent = clock_().boot;
     w.u64(proto::tag::STATE::sentMs, (uint64_t)sent);
     p.copy_owed = false;
-    if (!p.s->push(proto::msg::STATE, w, now))
+    if (!p.s->push(proto::msg::STATE, w, now)) {
+        if (p.low.on)
+            log_event("funeos: companion session %u low power off, state not sent, %zu bytes\n", p.gen, w.size());
+        p.low.on = false;
+        p.low.from = -1;
         return false;
+    }
     if (log_info_on()) {
         timespec real{};
         clock_gettime(CLOCK_REALTIME, &real);
@@ -844,6 +903,10 @@ bool LinkServer::state_push(Peer& p, int64_t now)
                  (long long)b->s.position, (int)b->s.held, (int)b->s.playing, w.data().size());
     }
     p.sent = sig;
+    p.low.ahead = std::move(ahead);
+    p.low.ms = plays;
+    p.low.at = 0;
+    p.low.renew = false;
     p.sent_rev = rev;
     p.sent_log_owner = own;
     if (qp)
@@ -860,9 +923,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     return true;
 }
 
-bool LinkServer::drifted(Peer& p, int64_t position, int64_t now)
+bool LinkServer::stale(Peer& p, int64_t now)
 {
-    int64_t ran = now - p.sent_at;
     if constexpr (board::kLpaSleep) {
         LinkTime t = clock_();
         int64_t off = t.boot - t.mono;
@@ -870,18 +932,29 @@ bool LinkServer::drifted(Peer& p, int64_t position, int64_t now)
             woke_at_ = now;
         p.seen_off = off;
         if (woke_at_ >= 0 && now - woke_at_ < (int64_t)board::kLpaNoStepMs && lpa_fresh_ && !lpa_fresh_())
-            return false;
+            return true;
         woke_at_ = -1;
-        ran += off - p.sent_off;
     }
-    int64_t expect = p.sent.position + (p.sent.playing ? ran * (int64_t)p.sent.speed / 100 : 0);
-    return std::llabs(position - expect) > 2000;
+    return false;
+}
+
+bool LinkServer::drifted(Peer& p, int64_t position, int64_t now, int64_t loop)
+{
+    if (stale(p, now))
+        return false;
+    int64_t expect = p.sent.position + (p.sent.playing ? since(p, now) * (int64_t)p.sent.speed / 100 : 0);
+    int64_t off = std::llabs(position - expect);
+    if (loop > 0) {
+        off %= loop;
+        off = std::min(off, loop - off);
+    }
+    return off > 2000;
 }
 
 bool LinkServer::quiet(const Peer& p) const
 {
     return p.cls != LinkClass::web && !p.sent.phone_file && p.sent.source != proto::val::SOURCE::phone &&
-           (board::kBtRidesSleep || p.sent.speed == 100) && !app_.screen_on();
+           (board::kBtRidesSleep || low_bit(p) || p.sent.speed == 100) && !app_.screen_on();
 }
 
 int64_t LinkServer::since(const Peer& p, int64_t now) const
@@ -900,6 +973,246 @@ bool LinkServer::cut(const Peer& p, const LinkSig& sig, int64_t now) const
         return false;
     int64_t ran = p.sent.playing && !p.sent.held ? since(p, now) * (int64_t)p.sent.speed / 100 : 0;
     return p.sent.position + ran + kLinkCutMs < p.sent.length;
+}
+
+bool LinkServer::low_fit(const Peer& p, const LinkSig& sig) const
+{
+    return p.sent_at >= 0 && quiet(p) && sig.playing && sig.track && sig.source == proto::val::SOURCE::local &&
+           !app_.phone_plays() && p.s->idle() && !p.upd && !p.pkg && !p.book &&
+           !(app_gen_ && p.gen == app_gen_) && latch_.empty() && !(art_ && art_->push_backlog()) && !web_peer() &&
+           !web_active() && !app_.link_downloads();
+}
+
+void LinkServer::low_step(Peer& p, const LinkSig& sig, int64_t now)
+{
+    if (!low_bit(p))
+        return;
+    Low& l = p.low;
+    int64_t boot = clock_().boot;
+    bool fit = low_fit(p, sig);
+    if (l.on) {
+        if (fit && boot >= l.floor)
+            return;
+        l.on = false;
+        log_event("funeos: companion session %u low power off, %s\n", p.gen,
+                  app_.screen_on() ? "screen on"
+                  : !sig.playing   ? "not playing"
+                  : boot < l.floor ? "a request"
+                  : p.s->idle()    ? "other work"
+                                   : "a transfer");
+    }
+    if (p.s->worked() != l.worked) {
+        l.worked = p.s->worked();
+        l.quiet = boot - (now - l.worked);
+    }
+    if (!fit) {
+        l.from = -1;
+        return;
+    }
+    if (l.from < 0)
+        l.from = boot;
+    int64_t at = std::max(std::max(l.from, l.quiet) + kLinkLowMs, l.floor);
+    if (boot < at) {
+        if (next_at_ < 0 || now + at - boot < next_at_)
+            next_at_ = now + at - boot;
+        return;
+    }
+    if (sig.held || stale(p, now))
+        return;
+    l.on = true;
+    log_event("funeos: companion session %u low power on\n", p.gen);
+}
+
+int64_t LinkServer::low_at(Peer& p, const LinkSig& sig, bool moved, bool changed, int64_t now)
+{
+    Low& l = p.low;
+    size_t n = 0;
+    int64_t line = sig.position;
+    if (sig.key != p.sent.key) {
+        line += l.ms;
+        while (n < l.ahead.size() && l.ahead[n].key != sig.key)
+            line += l.ahead[n++].ms;
+        n++;
+    }
+    bool one = sig.repeat == proto::val::REPEAT::one;
+    if (n > l.ahead.size() || (one && n) || sig.urgent(p.sent) || (moved && drifted(p, line, now, one ? l.ms : 0)))
+        return now;
+    if (n != l.at) {
+        size_t left = l.ahead.size() - n;
+        l.at = n;
+        l.renew = l.renew || (left <= 1 && low_ahead(p).size() > left);
+    }
+    if (l.renew) {
+        if (p.wait_at < 0)
+            p.wait_at = now;
+        return p.wait_at + kLinkBundleMs;
+    }
+    return changed ? now + kLinkAheadMs - since(p, now) : INT64_MAX;
+}
+
+int64_t LinkServer::low_plays(const LinkSig& sig) const
+{
+    std::vector<uint32_t> up = app_.link_upcoming(1);
+    int64_t end = sig.length - (up.empty() ? 0 : (int64_t)app_.link_fade_ms(sig.slot, up[0]));
+    return sig.position > end ? sig.length : end;
+}
+
+std::vector<LinkServer::Ahead> LinkServer::low_ahead(const Peer& p, LinkWriter* w) const
+{
+    namespace q = proto::tag::QueueItem;
+    std::vector<Ahead> out;
+    std::shared_ptr<const Snapshot> snap = app_.link_library();
+    std::shared_ptr<const KeyTable> keys = w && pages_bit(p) ? app_.link_keys() : nullptr;
+    std::function<void(const LinkQueueItem&, LinkWriter&)> rec;
+    if (w)
+        rec = queue_rec(p, snap_rev_);
+    int64_t ms = 0;
+    LinkQueueItem it;
+    std::vector<uint32_t> up = app_.link_upcoming(kLinkAheadSongs + 1);
+    for (size_t i = 0; i < up.size() && i < kLinkAheadSongs; i++) {
+        uint32_t slot = up[i];
+        if (ms >= kLinkAheadMs || !app_.link_queue_item(slot, it) || !it.id || !it.dur_ms)
+            break;
+        uint32_t fade = i + 1 < up.size() ? app_.link_fade_ms(slot, up[i + 1]) : 0, entry = app_.link_key_at(slot);
+        if (w) {
+            LinkWriter r;
+            rec(it, r);
+            uint32_t t = app_.link_track_at(slot), album = t < snap->tracks() ? snap->track(t).album : kNone;
+            std::string key = keys && album < snap->albums() ? link_album_key(*snap, *keys, album) : std::string();
+            if (!key.empty())
+                r.str(q::albumKey, key);
+            auto lf = lyr_rev_ == snap_rev_ && !it.book ? lyr_.find(it.id) : lyr_.end();
+            if (lf != lyr_.end() && lf->second.have != LrcHave::None && lf->second.crc && !app_.lyric_offset(it.id)) {
+                r.u32(q::lyricsCrc, lf->second.crc);
+                if (syl_bit(p))
+                    r.u32(q::lyricsCrcFull, lf->second.crc_full);
+            }
+            if (fade)
+                r.u32(q::playMs, it.dur_ms - fade);
+            if (int heart = app_.link_heart(slot); heart >= 0)
+                r.u8(q::heart, (uint8_t)heart);
+            r.u32(q::key, entry);
+            if (w->size() + proto::tlvHeaderBytes + r.size() + kLinkStateTail > (size_t)proto::maxPayload)
+                break;
+            w->rec(proto::tag::STATE::ahead, r);
+        }
+        ms += it.dur_ms - fade;
+        out.push_back({entry, (int64_t)it.dur_ms - fade});
+    }
+    return out;
+}
+
+void LinkServer::forget(const std::string& device)
+{
+    cmds_.erase(std::remove_if(cmds_.begin(), cmds_.end(), [&](const CmdPhone& d) { return d.device == device; }),
+                cmds_.end());
+}
+
+bool LinkServer::cmd_again(Peer& p, LinkCommand& c, int64_t now)
+{
+    if (!comp(p) || p.refused || !c.body.has("cmdId") || !acts(c))
+        return false;
+    uint64_t id = c.body.u("cmdId");
+    auto at = std::find_if(cmds_.begin(), cmds_.end(), [&](const CmdPhone& d) { return d.device == p.device; });
+    if (at != cmds_.end()) {
+        std::rotate(at, at + 1, cmds_.end());
+    } else {
+        if (cmds_.size() >= kLinkCmdPhones) {
+            auto rest = std::find_if(cmds_.begin(), cmds_.end(), [](const CmdPhone& d) {
+                return std::all_of(d.seen.begin(), d.seen.end(), [](const CmdSeen& s) { return s.done; });
+            });
+            if (rest == cmds_.end())
+                return cmd_full(p, c, now);
+            cmds_.erase(rest);
+        }
+        cmds_.push_back({p.device, {}});
+    }
+    std::deque<CmdSeen>& seen = cmds_.back().seen;
+    LinkCommand head;
+    head.type = c.type;
+    head.flags = c.flags;
+    head.seq = c.seq;
+    for (CmdSeen& s : seen) {
+        if (s.id != id || s.type != c.type)
+            continue;
+        log_info("funeos: companion %s seq %u, sent again, %s\n", link_msg(c.type)->name, c.seq,
+                 s.done ? "answered before" : "still being done");
+        if (s.done) {
+            p.s->again(c, s.error, s.body, now);
+        } else {
+            LinkCommand old;
+            s.again.erase(std::remove_if(s.again.begin(), s.again.end(),
+                                         [&](const std::pair<uint32_t, LinkCommand>& a) {
+                                             if (a.first == p.gen)
+                                                 old = a.second;
+                                             return a.first == p.gen || !peer(a.first);
+                                         }),
+                          s.again.end());
+            s.again.push_back({p.gen, std::move(head)});
+            c.deferred = true;
+            if (old.type)
+                p.s->fail(old, proto::err::busy, link_err_text(proto::err::busy), now);
+        }
+        return true;
+    }
+    if (seen.size() >= kLinkCmdsKept) {
+        auto rest = std::find_if(seen.begin(), seen.end(), [](const CmdSeen& s) { return s.done; });
+        if (rest == seen.end())
+            return cmd_full(p, c, now);
+        seen.erase(rest);
+    }
+    CmdSeen s;
+    s.id = id;
+    s.gen = p.gen;
+    s.seq = c.seq;
+    s.type = c.type;
+    seen.push_back(std::move(s));
+    return false;
+}
+
+bool LinkServer::cmd_full(Peer& p, const LinkCommand& c, int64_t now)
+{
+    log_info("funeos: companion %s seq %u refused, too many open\n", link_msg(c.type)->name, c.seq);
+    p.s->fail(c, proto::err::busy, link_err_text(proto::err::busy), now);
+    return true;
+}
+
+LinkServer::CmdSeen* LinkServer::cmd_open(uint32_t gen, const LinkCommand& c)
+{
+    for (CmdPhone& d : cmds_)
+        for (CmdSeen& s : d.seen)
+            if (!s.done && s.gen == gen && s.seq == c.seq && s.type == c.type)
+                return &s;
+    return nullptr;
+}
+
+void LinkServer::cmd_done(uint32_t gen, const LinkCommand& c, bool error, const std::vector<uint8_t>& body)
+{
+    CmdSeen* s = cmd_open(gen, c);
+    if (!s)
+        return;
+    size_t keep = body.size() <= kLinkCmdBytes ? body.size() : error ? (size_t)proto::tlvHeaderBytes + 1 : 0;
+    s->done = true;
+    s->error = error;
+    s->body.assign(body.begin(), body.begin() + (long)keep);
+    for (const auto& a : std::exchange(s->again, {}))
+        if (Peer* p = peer(a.first)) {
+            p->s->again(a.second, error, body, clock_().mono);
+            wake();
+        }
+}
+
+void LinkServer::cmd_drop(uint32_t gen, const LinkCommand& c)
+{
+    CmdSeen* s = cmd_open(gen, c);
+    if (!s)
+        return;
+    uint64_t id = s->id;
+    cmd_done(gen, c, true, link_error_body(proto::err::busy, link_err_text(proto::err::busy)));
+    for (CmdPhone& d : cmds_)
+        d.seen.erase(std::remove_if(d.seen.begin(), d.seen.end(),
+                                    [&](const CmdSeen& x) { return x.id == id && x.gen == gen && x.type == c.type; }),
+                     d.seen.end());
 }
 
 void LinkServer::poll(int64_t now)
@@ -1310,8 +1623,12 @@ void LinkServer::command(LinkCommand& c, int64_t now)
             p->s->fail(c, proto::err::refused, "refused", now);
         return;
     }
+    if (low_bit(*p))
+        p->low.floor = std::max(p->low.floor, clock_().boot + (acts(c) ? kLinkAfterMs : kLinkLowMs));
     if (c.type == m::HELLO)
         return hello_peer(*p, c, now);
+    if (cmd_again(*p, c, now))
+        return;
 #if FD_NET
     if (p->web)
         web_use(*p, c, now);
@@ -2199,12 +2516,17 @@ void LinkServer::eq_exported(const PersistMade& m, int64_t now)
     EqExportWait w = std::move(*it);
     eq_exports_.erase(it);
     Peer* p = peer(w.gen);
-    if (!p)
+    LinkWriter r;
+    r.str(proto::tag::EQ_PRESET_reply::file, "EQ/" + m.name);
+    if (!p) {
+        uint8_t code = m.err == EROFS    ? proto::err::readOnly
+                       : m.err == ENOSPC ? proto::err::noSpace
+                                         : proto::err::noCard;
+        cmd_done(w.gen, w.c, m.err != 0, m.err ? link_error_body(code, link_err_text(code)) : r.data());
         return;
+    }
     log_info("funeos: companion EQ_PRESET seq %u, export %s, err %d\n", w.c.seq, m.name.c_str(), m.err);
     if (!m.err) {
-        LinkWriter r;
-        r.str(proto::tag::EQ_PRESET_reply::file, "EQ/" + m.name);
         p->s->reply(w.c, r, now);
     } else if (m.err == EROFS) {
         p->s->fail(w.c, proto::err::readOnly, "card read only", now, {}, "check it on a computer");
@@ -2981,11 +3303,12 @@ void LinkServer::del_poll(int64_t now)
     Peer* p = peer(del_.gen);
     log_info("funeos: companion LIB_DELETE seq %u, %u deleted, %u failed%s\n", del_.c.seq, done, failed,
              p && p->s->open() ? "" : ", session gone");
-    if (p && p->s->open()) {
-        LinkWriter w;
-        w.u32(proto::tag::LIB_DELETE_reply::deleted, done).u32(proto::tag::LIB_DELETE_reply::failed, failed);
+    LinkWriter w;
+    w.u32(proto::tag::LIB_DELETE_reply::deleted, done).u32(proto::tag::LIB_DELETE_reply::failed, failed);
+    if (p && p->s->open())
         p->s->reply(del_.c, w, now);
-    }
+    else
+        cmd_done(del_.gen, del_.c, false, w.data());
     del_ = DelWait();
     del_wait_ = false;
 }
@@ -3052,6 +3375,7 @@ void LinkServer::pl_poll(int64_t now)
     Peer* p = peer(pl_.gen);
     if (!p || !p->s->open() || p->refused) {
         log_info("funeos: companion PL_EDIT seq %u, %s\n", pl_.c.seq, p && p->refused ? "refused" : "session gone");
+        cmd_drop(pl_.gen, pl_.c);
         pl_ = PlEditReq();
         pl_wait_ = false;
         return;
@@ -3091,21 +3415,22 @@ void LinkServer::ren_poll(int64_t now)
     if (!ren_wait_)
         return;
     Peer* p = peer(ren_.gen);
-    bool ok = false;
-    if (p && p->s->open() && !app_.link_renamed(ren_.to, ok))
+    bool ok = false, open = p && p->s->open();
+    if ((open || cmd_open(ren_.gen, ren_.c)) && !app_.link_renamed(ren_.to, ok))
         return;
     log_info("funeos: companion PL_EDIT seq %u, rename %s%s\n", ren_.c.seq, ok ? "moved" : "not moved",
-             p && p->s->open() ? "" : ", session gone");
-    if (p && p->s->open()) {
-        if (ok) {
-            LinkWriter w;
-            w.str(proto::tag::PL_EDIT_reply::source, ren_.to)
-                .u32(proto::tag::PL_EDIT_reply::libRev, lib_rev(p->cls == LinkClass::web));
-            p->s->reply(ren_.c, w, now);
-        } else {
-            p->s->fail(ren_.c, proto::err::busy, "playlist not renamed", now);
-        }
-    }
+             open ? "" : ", session gone");
+    LinkWriter w;
+    if (ok)
+        w.str(proto::tag::PL_EDIT_reply::source, ren_.to)
+            .u32(proto::tag::PL_EDIT_reply::libRev, lib_rev(p && p->cls == LinkClass::web));
+    const char* text = "playlist not renamed";
+    if (!open)
+        cmd_done(ren_.gen, ren_.c, !ok, ok ? w.data() : link_error_body(proto::err::busy, text));
+    else if (ok)
+        p->s->reply(ren_.c, w, now);
+    else
+        p->s->fail(ren_.c, proto::err::busy, text, now);
     ren_ = RenWait();
     ren_wait_ = false;
 }
@@ -3490,9 +3815,9 @@ void LinkServer::play_poll(int64_t now)
 {
     for (size_t i = 0; i < play_waits_.size();) {
         Peer* p = peer(play_waits_[i].gen);
-        bool open = p && p->s->open();
+        bool open = p && p->s->open(), kept = open || cmd_open(play_waits_[i].gen, play_waits_[i].c);
         LinkResult r;
-        if (open && !app_.link_play_done(play_waits_[i].build, play_waits_[i].token, r)) {
+        if (kept && !app_.link_play_done(play_waits_[i].build, play_waits_[i].token, r)) {
             i++;
             continue;
         }
@@ -3501,12 +3826,16 @@ void LinkServer::play_poll(int64_t now)
         PlayCarry back;
         if (open && r.code && w.from && app_.play_carry_out(w.build, 0, back))
             carry_back(w.gen, w.from, std::move(back));
+        const char* text = r.text ? r.text : err_text(r.code);
         if (!open) {
-            app_.link_play_drop(w.build, w.token);
+            uint8_t code = r.text == kCardUnavailable ? (uint8_t)proto::err::noCard : r.code;
+            if (kept)
+                cmd_done(w.gen, w.c, code != 0, code ? link_error_body(code, text) : std::vector<uint8_t>());
+            else
+                app_.link_play_drop(w.build, w.token);
             log_info("funeos: companion PLAY seq %u, session gone\n", w.c.seq);
             continue;
         }
-        const char* text = r.text ? r.text : err_text(r.code);
         if (r.text == kLinkUsbDac)
             printf("funeos: companion PLAY refused, %s\n", r.text);
         else
@@ -3521,28 +3850,13 @@ void LinkServer::play_poll(int64_t now)
     }
 }
 
-uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
+std::function<void(const LinkQueueItem&, LinkWriter&)> LinkServer::queue_rec(const Peer& p, uint32_t snap) const
 {
-    namespace t = proto::tag::QUEUE;
-    namespace q = proto::tag::QueueItem;
-    LinkSig sig = app_.link_sig(now, card_cause());
-    if (c.body.has("rev") && c.body.u("rev") != sig.queue_rev)
-        return proto::err::staleRev;
-    uint64_t offset = c.body.u("offset");
-    if (offset > sig.slots)
-        return proto::err::badValue;
-    uint64_t count = c.body.has("count") ? c.body.u("count") : sig.slots;
-    uint32_t end = (uint32_t)std::min<uint64_t>(sig.slots, offset + count);
-    LinkWriter head;
-    head.u32(t::rev, sig.queue_rev);
-    const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
-    LinkQueueItem it;
-    bool fresh = lyr_rev_ == snap_rev(), books = books_bit(p), web = p.cls == LinkClass::web, syl = syl_bit(p),
+    bool fresh = lyr_rev_ == snap, books = books_bit(p), web = p.cls == LinkClass::web, syl = syl_bit(p),
          fetch = fetch_bit(p);
     std::string self = phone_bit(p) ? phone_address(p.device) : std::string();
-    uint32_t at = (uint32_t)offset;
-    bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
-        app_.link_queue_item(i, it);
+    return [this, fresh, books, web, syl, fetch, self = std::move(self)](const LinkQueueItem& it, LinkWriter& w) {
+        namespace q = proto::tag::QueueItem;
         if (it.service.empty() && !it.phone_file)
             w.u64(q::track, it.id);
         w.str(q::title, it.title);
@@ -3575,6 +3889,29 @@ uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
             w.u32(q::row, it.row);
         if (web && !it.origin.empty())
             w.str(q::origin, it.origin);
+    };
+}
+
+uint8_t LinkServer::queue_page(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::QUEUE;
+    LinkSig sig = app_.link_sig(now, card_cause());
+    if (c.body.has("rev") && c.body.u("rev") != sig.queue_rev)
+        return proto::err::staleRev;
+    uint64_t offset = c.body.u("offset");
+    if (offset > sig.slots)
+        return proto::err::badValue;
+    uint64_t count = c.body.has("count") ? c.body.u("count") : sig.slots;
+    uint32_t end = (uint32_t)std::min<uint64_t>(sig.slots, offset + count);
+    LinkWriter head;
+    head.u32(t::rev, sig.queue_rev);
+    const uint8_t tags[4] = {t::offset, t::total, t::more, t::item};
+    LinkQueueItem it;
+    auto rec = queue_rec(p, snap_rev());
+    uint32_t at = (uint32_t)offset;
+    bool ok = pages(p, proto::msg::QUEUE, head, tags, at, end, sig.slots, [&](uint32_t i, LinkWriter& w) {
+        app_.link_queue_item(i, it);
+        rec(it, w);
     }, now);
     if (at > (uint32_t)offset)
         app_.link_queue_served((uint32_t)offset, at);
@@ -3943,6 +4280,8 @@ bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t 
         companion.end(e.path, e.value);
         return true;
     }
+    if (e.type == BtEvent::Removed)
+        companion.forget(e.path);
     return false;
 }
 

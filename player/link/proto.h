@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "74"},
+    {"minor", "75"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -149,8 +149,9 @@ inline constexpr Code kErrs[] = {
     {"off", 16},
     {"ownLyrics", 17},
     {"offline", 18},
+    {"expired", 19},
 };
-inline constexpr int kErrCount = 18;
+inline constexpr int kErrCount = 19;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -246,6 +247,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BYE_REASON", 6, "bluetoothOff"},
     {"BYE_REASON", 7, "install"},
     {"BYE_REASON", 8, "features"},
+    {"BYE_REASON", 9, "resting"},
     {"ROW_KIND", 0, "choice"},
     {"ROW_KIND", 1, "steps"},
     {"ROW_KIND", 2, "range"},
@@ -458,8 +460,12 @@ inline constexpr EnumValue kEnums[] = {
     {"WEB_SCROB_SIGN", 6, "cancelled"},
     {"BOOK_RESULT", 0, "shelved"},
     {"BOOK_RESULT", 1, "refused"},
+    {"LOW_POWER", 0, "off"},
+    {"LOW_POWER", 1, "linked"},
+    {"LOW_POWER", 2, "resting"},
+    {"FEATURE2", 0, "lowPower"},
 };
-inline constexpr int kEnumCount = 237;
+inline constexpr int kEnumCount = 242;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -586,6 +592,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO", 3, "minor", "u16", Kind::U16, false},
     {"HELLO", 4, "appVersion", "str", Kind::Str, false},
     {"HELLO", 5, "features", "u64", Kind::U64, false},
+    {"HELLO", 6, "features2", "u64", Kind::U64, false},
     {"HELLO.reply", 1, "magic", "u32", Kind::U32, false},
     {"HELLO.reply", 2, "major", "u16", Kind::U16, false},
     {"HELLO.reply", 3, "minor", "u16", Kind::U16, false},
@@ -626,12 +633,15 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 38, "webUsbSetup", "bool", Kind::Bool, false},
     {"HELLO.reply", 39, "internal", "bool", Kind::Bool, false},
     {"HELLO.reply", 40, "logs", "bool", Kind::Bool, false},
+    {"HELLO.reply", 41, "features2", "u64", Kind::U64, false},
     {"HELLO.reply", 42, "updateInside", "bool", Kind::Bool, false},
     {"HELLO.reply", 43, "bookMax", "u32", Kind::U32, false},
     {"HELLO.reply", 46, "noNet", "bool", Kind::Bool, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
+    {"BYE", 4, "backMs", "u32", Kind::U32, false},
+    {"BYE", 5, "taken", "bool", Kind::Bool, false},
     {"STATE", 1, "source", "SOURCE", Kind::Enum, false},
     {"STATE", 2, "output", "OUTPUT", Kind::Enum, false},
     {"STATE", 3, "track", "u64", Kind::U64, false},
@@ -709,6 +719,10 @@ inline constexpr Tag kTags[] = {
     {"STATE", 76, "artRev", "u32", Kind::U32, false},
     {"STATE", 77, "cardQueue", "bool", Kind::Bool, false},
     {"STATE", 78, "heart", "HEART", Kind::Enum, false},
+    {"STATE", 79, "lowPower", "LOW_POWER", Kind::Enum, false},
+    {"STATE", 80, "waitMs", "u32", Kind::U32, false},
+    {"STATE", 81, "ahead", "QueueItem", Kind::Rec, true},
+    {"STATE", 82, "playMs", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -765,10 +779,15 @@ inline constexpr Tag kTags[] = {
     {"TRANSPORT", 4, "repeat", "REPEAT", Kind::Enum, false},
     {"TRANSPORT", 5, "skipMs", "i32", Kind::I32, false},
     {"TRANSPORT", 6, "speedPct", "u16", Kind::U16, false},
+    {"TRANSPORT", 7, "track", "u64", Kind::U64, false},
+    {"TRANSPORT", 8, "key", "u32", Kind::U32, false},
+    {"TRANSPORT", 9, "cmdId", "u64", Kind::U64, false},
     {"VOLUME", 1, "set", "u16", Kind::U16, false},
     {"VOLUME", 2, "step", "i32", Kind::I32, false},
     {"VOLUME", 3, "percent", "u8", Kind::U8, false},
+    {"VOLUME", 4, "cmdId", "u64", Kind::U64, false},
     {"SET", 1, "text", "str", Kind::Str, false},
+    {"SET", 2, "cmdId", "u64", Kind::U64, false},
     {"SET.reply", 1, "rev", "u32", Kind::U32, false},
     {"SET.reply", 2, "kept", "str", Kind::Str, true},
     {"SET.reply", 3, "refused", "str", Kind::Str, true},
@@ -780,6 +799,7 @@ inline constexpr Tag kTags[] = {
     {"DRAFT", 6, "zoneS", "i32", Kind::I32, false},
     {"DRAFT", 7, "automatic", "bool", Kind::Bool, false},
     {"DRAFT", 8, "sleepEnd", "bool", Kind::Bool, false},
+    {"DRAFT", 9, "cmdId", "u64", Kind::U64, false},
     {"DRAFT.reply", 1, "status", "DRAFT_STATUS", Kind::Enum, false},
     {"EQ_SET", 1, "output", "EQ_OUTPUT", Kind::Enum, false},
     {"EQ_SET", 2, "key", "str", Kind::Str, false},
@@ -790,6 +810,7 @@ inline constexpr Tag kTags[] = {
     {"EQ_SET", 7, "gains", "Graphic", Kind::Rec, false},
     {"EQ_SET", 8, "on", "bool", Kind::Bool, false},
     {"EQ_SET", 9, "target", "u32", Kind::U32, false},
+    {"EQ_SET", 10, "cmdId", "u64", Kind::U64, false},
     {"PLAY", 1, "view", "VIEW", Kind::Enum, false},
     {"PLAY", 2, "parent", "str", Kind::Str, false},
     {"PLAY", 3, "libRev", "u32", Kind::U32, false},
@@ -809,6 +830,7 @@ inline constexpr Tag kTags[] = {
     {"PLAY", 17, "dropMissing", "bool", Kind::Bool, false},
     {"PLAY", 18, "whole", "bool", Kind::Bool, false},
     {"PLAY", 19, "fromStart", "bool", Kind::Bool, false},
+    {"PLAY", 20, "cmdId", "u64", Kind::U64, false},
     {"QUEUE_OP", 1, "cmd", "QUEUE_CMD", Kind::Enum, false},
     {"QUEUE_OP", 2, "rev", "u32", Kind::U32, false},
     {"QUEUE_OP", 3, "offset", "u32", Kind::U32, false},
@@ -824,6 +846,7 @@ inline constexpr Tag kTags[] = {
     {"QUEUE_OP", 13, "startMs", "u32", Kind::U32, false},
     {"QUEUE_OP", 14, "paused", "bool", Kind::Bool, false},
     {"QUEUE_OP", 15, "fromPlay", "u32", Kind::U32, false},
+    {"QUEUE_OP", 16, "cmdId", "u64", Kind::U64, false},
     {"QUEUE_OP.reply", 1, "added", "u32", Kind::U32, false},
     {"QUEUE_OP.reply", 2, "rev", "u32", Kind::U32, false},
     {"LIB_GET", 1, "view", "VIEW", Kind::Enum, false},
@@ -838,6 +861,7 @@ inline constexpr Tag kTags[] = {
     {"ACTION", 3, "service", "str", Kind::Str, false},
     {"ACTION", 4, "serviceKey", "u64", Kind::U64, false},
     {"ACTION", 5, "heart", "HEART", Kind::Enum, false},
+    {"ACTION", 6, "cmdId", "u64", Kind::U64, false},
     {"ART_GET", 1, "track", "u64", Kind::U64, false},
     {"ART_GET", 2, "px", "u16", Kind::U16, false},
     {"ART_GET", 3, "offset", "u32", Kind::U32, false},
@@ -919,6 +943,7 @@ inline constexpr Tag kTags[] = {
     {"EQ_PRESET", 8, "mode", "EQ_MODE", Kind::Enum, false},
     {"EQ_PRESET", 9, "gains", "Graphic", Kind::Rec, false},
     {"EQ_PRESET", 10, "target", "u32", Kind::U32, false},
+    {"EQ_PRESET", 11, "cmdId", "u64", Kind::U64, false},
     {"EQ_PRESET.reply", 1, "key", "str", Kind::Str, false},
     {"EQ_PRESET.reply", 2, "file", "str", Kind::Str, false},
     {"ART_BLOCK", 1, "cmd", "BLOCK_CMD", Kind::Enum, false},
@@ -1035,6 +1060,7 @@ inline constexpr Tag kTags[] = {
     {"LIB_DELETE", 4, "snapRev", "u32", Kind::U32, false},
     {"LIB_DELETE", 5, "bindToken", "bytes", Kind::Bytes, false},
     {"LIB_DELETE", 6, "bootId", "u64", Kind::U64, false},
+    {"LIB_DELETE", 7, "cmdId", "u64", Kind::U64, false},
     {"LIB_DELETE.reply", 1, "deleted", "u32", Kind::U32, false},
     {"LIB_DELETE.reply", 2, "failed", "u32", Kind::U32, false},
     {"BIND_ASK.reply", 1, "bindToken", "bytes", Kind::Bytes, false},
@@ -1058,6 +1084,7 @@ inline constexpr Tag kTags[] = {
     {"QP_PIN", 2, "key", "str", Kind::Str, false},
     {"QP_PIN", 3, "on", "bool", Kind::Bool, false},
     {"QP_PIN", 4, "snapRev", "u32", Kind::U32, false},
+    {"QP_PIN", 5, "cmdId", "u64", Kind::U64, false},
     {"QP_PIN.reply", 1, "rev", "u32", Kind::U32, false},
     {"PL_EDIT", 1, "op", "PL_OP", Kind::Enum, false},
     {"PL_EDIT", 2, "source", "str", Kind::Str, false},
@@ -1073,6 +1100,7 @@ inline constexpr Tag kTags[] = {
     {"PL_EDIT", 12, "bootId", "u64", Kind::U64, false},
     {"PL_EDIT", 14, "to", "u32", Kind::U32, false},
     {"PL_EDIT", 15, "name", "str", Kind::Str, false},
+    {"PL_EDIT", 16, "cmdId", "u64", Kind::U64, false},
     {"PL_EDIT.reply", 1, "added", "u32", Kind::U32, false},
     {"PL_EDIT.reply", 2, "name", "str", Kind::Str, false},
     {"PL_EDIT.reply", 3, "source", "str", Kind::Str, false},
@@ -1422,6 +1450,12 @@ inline constexpr Tag kTags[] = {
     {"QueueItem", 16, "isrc", "str", Kind::Str, false},
     {"QueueItem", 17, "lyricsFrom", "FETCH_SRC", Kind::Enum, false},
     {"QueueItem", 18, "lyricsWant", "bool", Kind::Bool, false},
+    {"QueueItem", 19, "albumKey", "str", Kind::Str, false},
+    {"QueueItem", 20, "lyricsCrc", "u32", Kind::U32, false},
+    {"QueueItem", 21, "playMs", "u32", Kind::U32, false},
+    {"QueueItem", 22, "heart", "HEART", Kind::Enum, false},
+    {"QueueItem", 23, "key", "u32", Kind::U32, false},
+    {"QueueItem", 24, "lyricsCrcFull", "u32", Kind::U32, false},
     {"LibRow", 1, "name", "str", Kind::Str, false},
     {"LibRow", 2, "count", "u32", Kind::U32, false},
     {"LibRow", 3, "first", "u64", Kind::U64, false},
@@ -1585,12 +1619,12 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 1003;
+inline constexpr int kTagCount = 1031;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 74;
+inline constexpr int64_t minor = 75;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1694,6 +1728,7 @@ inline constexpr uint8_t badSignature = 15;
 inline constexpr uint8_t off = 16;
 inline constexpr uint8_t ownLyrics = 17;
 inline constexpr uint8_t offline = 18;
+inline constexpr uint8_t expired = 19;
 }
 
 namespace feature {
@@ -1916,6 +1951,7 @@ inline constexpr uint8_t streaming = 5;
 inline constexpr uint8_t bluetoothOff = 6;
 inline constexpr uint8_t install = 7;
 inline constexpr uint8_t features = 8;
+inline constexpr uint8_t resting = 9;
 }
 namespace ROW_KIND {
 inline constexpr uint8_t choice = 0;
@@ -2203,6 +2239,14 @@ namespace BOOK_RESULT {
 inline constexpr uint8_t shelved = 0;
 inline constexpr uint8_t refused = 1;
 }
+namespace LOW_POWER {
+inline constexpr uint8_t off = 0;
+inline constexpr uint8_t linked = 1;
+inline constexpr uint8_t resting = 2;
+}
+namespace FEATURE2 {
+inline constexpr uint8_t lowPower = 0;
+}
 }
 
 namespace tag {
@@ -2212,6 +2256,7 @@ inline constexpr uint8_t major = 2;
 inline constexpr uint8_t minor = 3;
 inline constexpr uint8_t appVersion = 4;
 inline constexpr uint8_t features = 5;
+inline constexpr uint8_t features2 = 6;
 }
 namespace HELLO_reply {
 inline constexpr uint8_t magic = 1;
@@ -2254,6 +2299,7 @@ inline constexpr uint8_t playlistsOff = 37;
 inline constexpr uint8_t webUsbSetup = 38;
 inline constexpr uint8_t internal = 39;
 inline constexpr uint8_t logs = 40;
+inline constexpr uint8_t features2 = 41;
 inline constexpr uint8_t updateInside = 42;
 inline constexpr uint8_t bookMax = 43;
 inline constexpr uint8_t noNet = 46;
@@ -2262,6 +2308,8 @@ namespace BYE {
 inline constexpr uint8_t reason = 1;
 inline constexpr uint8_t major = 2;
 inline constexpr uint8_t minor = 3;
+inline constexpr uint8_t backMs = 4;
+inline constexpr uint8_t taken = 5;
 }
 namespace STATE {
 inline constexpr uint8_t source = 1;
@@ -2341,6 +2389,10 @@ inline constexpr uint8_t lyricsWant = 75;
 inline constexpr uint8_t artRev = 76;
 inline constexpr uint8_t cardQueue = 77;
 inline constexpr uint8_t heart = 78;
+inline constexpr uint8_t lowPower = 79;
+inline constexpr uint8_t waitMs = 80;
+inline constexpr uint8_t ahead = 81;
+inline constexpr uint8_t playMs = 82;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -2411,14 +2463,19 @@ inline constexpr uint8_t on = 3;
 inline constexpr uint8_t repeat = 4;
 inline constexpr uint8_t skipMs = 5;
 inline constexpr uint8_t speedPct = 6;
+inline constexpr uint8_t track = 7;
+inline constexpr uint8_t key = 8;
+inline constexpr uint8_t cmdId = 9;
 }
 namespace VOLUME {
 inline constexpr uint8_t set = 1;
 inline constexpr uint8_t step = 2;
 inline constexpr uint8_t percent = 3;
+inline constexpr uint8_t cmdId = 4;
 }
 namespace SET {
 inline constexpr uint8_t text = 1;
+inline constexpr uint8_t cmdId = 2;
 }
 namespace SET_reply {
 inline constexpr uint8_t rev = 1;
@@ -2434,6 +2491,7 @@ inline constexpr uint8_t unixS = 5;
 inline constexpr uint8_t zoneS = 6;
 inline constexpr uint8_t automatic = 7;
 inline constexpr uint8_t sleepEnd = 8;
+inline constexpr uint8_t cmdId = 9;
 }
 namespace DRAFT_reply {
 inline constexpr uint8_t status = 1;
@@ -2448,6 +2506,7 @@ inline constexpr uint8_t graphicKey = 6;
 inline constexpr uint8_t gains = 7;
 inline constexpr uint8_t on = 8;
 inline constexpr uint8_t target = 9;
+inline constexpr uint8_t cmdId = 10;
 }
 namespace PLAY {
 inline constexpr uint8_t view = 1;
@@ -2469,6 +2528,7 @@ inline constexpr uint8_t entryOrigin = 16;
 inline constexpr uint8_t dropMissing = 17;
 inline constexpr uint8_t whole = 18;
 inline constexpr uint8_t fromStart = 19;
+inline constexpr uint8_t cmdId = 20;
 }
 namespace QUEUE_OP {
 inline constexpr uint8_t cmd = 1;
@@ -2486,6 +2546,7 @@ inline constexpr uint8_t phoneList = 12;
 inline constexpr uint8_t startMs = 13;
 inline constexpr uint8_t paused = 14;
 inline constexpr uint8_t fromPlay = 15;
+inline constexpr uint8_t cmdId = 16;
 }
 namespace QUEUE_OP_reply {
 inline constexpr uint8_t added = 1;
@@ -2508,6 +2569,7 @@ inline constexpr uint8_t track = 2;
 inline constexpr uint8_t service = 3;
 inline constexpr uint8_t serviceKey = 4;
 inline constexpr uint8_t heart = 5;
+inline constexpr uint8_t cmdId = 6;
 }
 namespace ART_GET {
 inline constexpr uint8_t track = 1;
@@ -2629,6 +2691,7 @@ inline constexpr uint8_t slot = 7;
 inline constexpr uint8_t mode = 8;
 inline constexpr uint8_t gains = 9;
 inline constexpr uint8_t target = 10;
+inline constexpr uint8_t cmdId = 11;
 }
 namespace EQ_PRESET_reply {
 inline constexpr uint8_t key = 1;
@@ -2815,6 +2878,7 @@ inline constexpr uint8_t count = 3;
 inline constexpr uint8_t snapRev = 4;
 inline constexpr uint8_t bindToken = 5;
 inline constexpr uint8_t bootId = 6;
+inline constexpr uint8_t cmdId = 7;
 }
 namespace LIB_DELETE_reply {
 inline constexpr uint8_t deleted = 1;
@@ -2850,6 +2914,7 @@ inline constexpr uint8_t kind = 1;
 inline constexpr uint8_t key = 2;
 inline constexpr uint8_t on = 3;
 inline constexpr uint8_t snapRev = 4;
+inline constexpr uint8_t cmdId = 5;
 }
 namespace QP_PIN_reply {
 inline constexpr uint8_t rev = 1;
@@ -2869,6 +2934,7 @@ inline constexpr uint8_t bindToken = 11;
 inline constexpr uint8_t bootId = 12;
 inline constexpr uint8_t to = 14;
 inline constexpr uint8_t name = 15;
+inline constexpr uint8_t cmdId = 16;
 }
 namespace PL_EDIT_reply {
 inline constexpr uint8_t added = 1;
@@ -3402,6 +3468,12 @@ inline constexpr uint8_t lyricsSyl = 15;
 inline constexpr uint8_t isrc = 16;
 inline constexpr uint8_t lyricsFrom = 17;
 inline constexpr uint8_t lyricsWant = 18;
+inline constexpr uint8_t albumKey = 19;
+inline constexpr uint8_t lyricsCrc = 20;
+inline constexpr uint8_t playMs = 21;
+inline constexpr uint8_t heart = 22;
+inline constexpr uint8_t key = 23;
+inline constexpr uint8_t lyricsCrcFull = 24;
 }
 namespace LibRow {
 inline constexpr uint8_t name = 1;

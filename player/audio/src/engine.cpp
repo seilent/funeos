@@ -2977,7 +2977,7 @@ void Engine::decode_loop()
             }
             uint64_t lo = uint64_t(e.begin_ms) * pf.rate / 1000;
             uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * pf.rate / 1000 : plen;
-            if (pdsd || !joinable(pf, dec->format()) || hi <= lo || hi - lo < 2 * len)
+            if (pdsd || !joinable(pf, dec->format()) || hi <= lo || !fade_fits(hi - lo, len))
                 return false;
             o = ra == &ra_ ? &xra_ : &ra_;
             x_used = true;
@@ -3018,7 +3018,7 @@ void Engine::decode_loop()
             if (d && e.begin_ms && !d->seek(uint64_t(e.begin_ms) * d->format().rate / 1000))
                 d.reset();
         }
-        if (!d || d->dsd() || !joinable(d->format(), dec->format()) || range_len(*d, e) < 2 * len) {
+        if (!d || d->dsd() || !joinable(d->format(), dec->format()) || !fade_fits(range_len(*d, e), len)) {
             d.reset();
             dec->fade_back();
             o->close_all();
@@ -3792,7 +3792,7 @@ void Engine::decode_loop()
             uint64_t len = range_len(*dec, queue[cur]);
             uint64_t xl = uint64_t(xfade_ms_.load()) * f.rate / 1000;
             if (xl && !dec->dsd() && cur + 1 < queue.size() && !joins(cur) && !queue[cur + 1].gapless && !st &&
-                !Stretch::fits(f, queue[cur + 1].speed) && len >= 2 * xl && frame <= len - xl) {
+                !Stretch::fits(f, queue[cur + 1].speed) && fade_fits(len, xl) && frame <= len - xl) {
                 if (frame < len - xl) {
                     frames = uint32_t(std::min<uint64_t>(frames, len - xl - frame));
                 } else {

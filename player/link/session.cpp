@@ -241,6 +241,8 @@ LinkWriter link_about_rec(const LinkAboutLine& a)
     return r;
 }
 
+std::vector<uint8_t> link_error_body(uint8_t code, const std::string& text) { return error_body(code, text, {}); }
+
 LinkSession::LinkSession(int fd, const LinkHello& hello, LinkHandler* handler, int64_t now)
     : fd_(fd), hello_(hello), handler_(handler), start_(now), last_rx_(now), last_tx_(now), anchor_(now)
 {
@@ -549,10 +551,14 @@ int LinkSession::tick(int64_t now)
     return (int)std::min<int64_t>(INT_MAX, std::max<int64_t>(0, t - now));
 }
 
+bool LinkSession::idle() const
+{
+    return open() && !busy_ && !held() && !staged_ && opens_.empty() && !img_.active && !ask_.type && reads_.empty();
+}
+
 int64_t LinkSession::quiet_until(int64_t now) const
 {
-    if (!open() || busy_ || busy_since_ >= 0 || held() || staged_ || !out_.empty() || !opens_.empty() ||
-        img_.active || ask_.type || !reads_.empty())
+    if (!idle() || busy_since_ >= 0 || !out_.empty())
         return -1;
     int64_t iv = interval(now);
     int64_t t = std::min(std::max(last_rx_, last_ping_) + iv, dead_at(now, iv));
@@ -842,6 +848,7 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     if (handler_)
         handler_->hello(hello_, app_features_);
     app_features_ &= hello_.features;
+    app_features2_ = c.body.u("features2") & hello_.features2;
     namespace t = proto::tag::HELLO_reply;
     LinkWriter w;
     w.u32(t::magic, (uint32_t)proto::magic)
@@ -940,6 +947,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
         w.flag(t::playlistsOff, true);
     if (hello_.book_max)
         w.u32(t::bookMax, hello_.book_max);
+    if (hello_.features2 && c.body.has("features2"))
+        w.u64(t::features2, hello_.features2);
     send(c.type, proto::flagReply, c.seq, w.data(), now);
     open_ = true;
     gate_at_ = now;
@@ -1124,6 +1133,8 @@ void LinkSession::started(const LinkCommand& c, int64_t now)
 
 bool LinkSession::answer(const LinkCommand& c, uint8_t flags, const std::vector<uint8_t>& body, int64_t now)
 {
+    if (answered_)
+        answered_(c, (flags & proto::flagError) != 0, body);
     if (!c.want() || fd_ < 0 || closing_)
         return false;
     auto it =
@@ -1161,6 +1172,11 @@ bool LinkSession::fail(const LinkCommand& c, uint8_t code, const std::string& te
                        const std::string& held)
 {
     return answer(c, proto::flagReply | proto::flagError, error_body(code, text, refused, detail, copy, held), now);
+}
+
+bool LinkSession::again(const LinkCommand& c, bool error, const std::vector<uint8_t>& body, int64_t now)
+{
+    return answer(c, (uint8_t)(proto::flagReply | (error ? proto::flagError : 0)), body, now);
 }
 
 void LinkSession::bye(uint8_t reason, int64_t now)

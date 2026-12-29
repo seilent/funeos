@@ -362,6 +362,32 @@ int tube_offset(const TrackView& t, ReplayGain mode)
     return g == kNoViewGain ? fa::kTubeUntagged : tube_steps(g, replay_gain(t, mode));
 }
 
+namespace {
+
+fa::PcmFormat output_format(const LibTrack& t)
+{
+    fa::PcmFormat f;
+    f.rate = t.rate;
+    f.channels = t.codec == (uint8_t)Codec::Opus ? 2 : t.channels;
+    switch ((Codec)t.codec) {
+    case Codec::Mp3:
+        f.bytes = fa::kMp3Bytes;
+        break;
+    case Codec::Aac:
+    case Codec::Vorbis:
+    case Codec::Opus:
+        f.bytes = fa::kLossyBytes;
+        break;
+    default:
+        if (t.depth > 1)
+            f.bytes = t.codec == (uint8_t)Codec::Ape ? fa::ape_bytes(t.depth) : fa::pcm_bytes(t.depth);
+        break;
+    }
+    return f;
+}
+
+}
+
 bool album_continues(const LibTrack& a, const LibTrack& b, const char* title)
 {
     return a.album == b.album && title && *title && strcmp(title, kUnknownAlbum) && a.disc_no == b.disc_no &&
@@ -1416,6 +1442,25 @@ bool Player::follows(const Snapshot& s, uint32_t a, uint32_t b) const
     if (books_on() && x.kind && x.album == y.album)
         return true;
     return x.album < s.albums() && album_continues(x, y, s.str(s.album(x.album).title));
+}
+
+uint32_t Player::fade_ms(uint32_t slot, uint32_t next) const
+{
+    uint32_t ms = (uint32_t)xfade_s_ * 1000, a = track_at(slot), b = track_at(next);
+    if (!eng_ || !ms || repeat() == fa::Repeat::One || !snap_ || a >= snap_->tracks() || b >= snap_->tracks() ||
+        continues(row_at(slot), row_at(next)))
+        return 0;
+    const LibTrack& x = snap_->track(a);
+    const LibTrack& y = snap_->track(b);
+    fa::PcmFormat f = output_format(x), g = output_format(y);
+    bool known = f.rate && f.channels && f.bytes;
+    bool range = x.end_ms && x.path == y.path && x.end_ms == y.begin_ms;
+    bool ape = x.codec == (uint8_t)Codec::Ape && y.codec == (uint8_t)Codec::Ape;
+    bool stretched = fa::Stretch::fits(f, speed_of(row_at(slot))) || fa::Stretch::fits(g, speed_of(row_at(next)));
+    return known && !range && !ape && !stretched && fa::joinable(f, g) && fa::fade_fits(x.dur_ms, ms) &&
+                   fa::fade_fits(y.dur_ms, ms)
+               ? ms
+               : 0;
 }
 
 bool Player::restore(Resume mode)
@@ -3780,7 +3825,7 @@ uint32_t Player::book_speed() const
     return b ? b->speed : fa::kStretchUnity;
 }
 
-uint32_t Player::speed_of(uint32_t row)
+uint32_t Player::speed_of(uint32_t row) const
 {
     uint32_t a;
     bool chapter = books_on() && chapter_of(track_of_row(row), a);

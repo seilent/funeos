@@ -48,7 +48,7 @@ public:
         }
         packet_.resize(maxsz);
         fmt_.bits = uint8_t(cfg_.bit_depth);
-        fmt_.bytes = cfg_.bit_depth <= 16 ? 2 : 4;
+        fmt_.bytes = pcm_bytes(cfg_.bit_depth);
         length_ = info_.valid_frames;
         if (!seek(0) || !decode_packet()) {
             err = "alac first frame failed";

@@ -252,6 +252,8 @@ const char* link_err_text(uint8_t code)
         return "song's own lyrics";
     case e::offline:
         return "offline";
+    case e::expired:
+        return "too late";
     default:
         return "error";
     }

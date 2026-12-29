@@ -117,7 +117,7 @@ public:
         fmt_.rate = f_->sampleRate;
         fmt_.channels = uint8_t(f_->channels);
         fmt_.bits = f_->bitsPerSample;
-        fmt_.bytes = f_->bitsPerSample <= 16 ? 2 : 4;
+        fmt_.bytes = pcm_bytes(f_->bitsPerSample);
         length_ = f_->totalPCMFrameCount;
         return true;
     }
@@ -175,7 +175,7 @@ public:
         fmt_.rate = w_.sampleRate;
         fmt_.channels = uint8_t(w_.channels);
         fmt_.bits = uint8_t(w_.bitsPerSample);
-        fmt_.bytes = w_.bitsPerSample <= 16 ? 2 : 4;
+        fmt_.bytes = pcm_bytes(w_.bitsPerSample);
         length_ = w_.totalPCMFrameCount;
         return true;
     }

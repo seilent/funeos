@@ -411,6 +411,7 @@ public:
     bool dop() const { return dop_; }
     bool continues(uint32_t prev, uint32_t row) const;
     bool follows(const Snapshot& s, uint32_t a, uint32_t b) const;
+    uint32_t fade_ms(uint32_t slot, uint32_t next) const;
     void set_eq(int out, const EqProfileI* p, const EqProfileI* correction = nullptr, bool peaks = false);
     bool eq_peaks(int out, uint32_t& gen, fa::EqPeaks& set, fa::EqPeaks& alone);
     void wait_dac_eq(bool on);
@@ -752,7 +753,7 @@ private:
     uint32_t file_rate() const;
     uint32_t rate_of(uint32_t t) const;
     int64_t wall() const { return wall_ ? wall_() : (int64_t)time(nullptr); }
-    uint32_t speed_of(uint32_t row);
+    uint32_t speed_of(uint32_t row) const;
     bool chapter_of(uint32_t t, uint32_t& album) const;
     bool book_open(uint32_t album) const;
     bool spot_of(uint32_t t, int64_t pos_ms, BookSpot& out) const;

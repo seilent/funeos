@@ -254,6 +254,7 @@ struct LrcFlag {
     std::string isrc;
     FetchSrc from = FetchSrc::None;
     bool want = false, again = false;
+    uint32_t crc = 0, crc_full = 0;
 };
 
 struct LrcDone {

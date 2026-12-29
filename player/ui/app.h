@@ -919,6 +919,10 @@ public:
     LinkResult link_queue(const LinkCommand& c, const std::vector<uint32_t>* tracks, uint32_t& added, int64_t now,
                           const std::string& origin = {});
     bool link_queue_item(uint32_t slot, LinkQueueItem& out) const;
+    void link_jump(uint32_t slot, uint32_t ms, bool paused, int64_t now);
+    std::vector<uint32_t> link_upcoming(uint32_t n) const;
+    uint32_t link_place(uint64_t id, uint32_t key, uint32_t& slot) const;
+    int link_heart(uint32_t slot) const;
     void link_queue_served(uint32_t from, uint32_t to);
     LinkResult link_action(const LinkCommand& c, int64_t now, LogBy by);
     bool link_at_rest() const;
@@ -1939,6 +1943,8 @@ public:
     bool link_phone() const { return phone_track(); }
     const PhoneArt* link_phone_art() const;
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
+    uint32_t link_key_at(uint32_t slot) const { return player_ ? player_->key_at(slot) : 0; }
+    uint32_t link_fade_ms(uint32_t slot, uint32_t next) const { return player_ ? player_->fade_ms(slot, next) : 0; }
     uint32_t link_queue_slot() const { return player_ ? player_->slot() : kNone; }
     const std::vector<uint64_t>* link_history() const { return marks_ ? &marks_->history() : nullptr; }
     uint32_t link_history_rev() const { return marks_ ? marks_->rev() : 0; }
@@ -2772,6 +2778,7 @@ public:
     bool builtin_wanted() const { return builtin_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     void set_download_hold(bool on) { download_hold_ = on; }
+    bool link_downloads() const { return download_hold_; }
     int64_t idle_start() const { return std::max(idle_from_, last_input_); }
     int64_t screen_off_from() const { return std::max(last_input_, unplug_at_); }
     int64_t saver_from() const { return std::max(last_input_, np_return_at_); }

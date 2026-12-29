@@ -73,7 +73,7 @@ public:
         fmt_.rate = uint32_t(vi->rate);
         fmt_.channels = uint8_t(vi->channels);
         fmt_.bits = 16;
-        fmt_.bytes = 2;
+        fmt_.bytes = kLossyBytes;
         ogg_int64_t total = ov_pcm_total(&vf_, -1);
         length_ = total > 0 ? uint64_t(total) : 0;
         return true;
@@ -135,7 +135,7 @@ public:
         fmt_.rate = 48000;
         fmt_.channels = 2;
         fmt_.bits = 16;
-        fmt_.bytes = 2;
+        fmt_.bytes = kLossyBytes;
         ogg_int64_t total = op_pcm_total(of_, -1);
         length_ = total > 0 ? uint64_t(total) : 0;
         return true;

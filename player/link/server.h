@@ -72,6 +72,14 @@ constexpr int64_t kLinkAskedMs = 2000;
 constexpr int64_t kLinkAfterMs = 60000;
 constexpr int64_t kLinkCutMs = 3000;
 constexpr int64_t kLinkDarkHoldMs = 1500;
+constexpr int64_t kLinkLowMs = 30000;
+constexpr uint32_t kLinkLowWaitMs = 2000;
+constexpr uint32_t kLinkAheadSongs = 8;
+constexpr int64_t kLinkAheadMs = 900000;
+constexpr size_t kLinkStateTail = proto::tlvHeaderBytes + 8;
+constexpr size_t kLinkCmdsKept = 32;
+constexpr size_t kLinkCmdPhones = 4;
+constexpr size_t kLinkCmdBytes = 256;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kLinkLatelyMs = 120000;
 constexpr int64_t kLinkLatchMs = 75000;
@@ -155,7 +163,7 @@ struct LinkSig {
     uint32_t duration = 0, art_crc = 0, track_no = 0, tracks = 0;
     int source = 0, output = 0, repeat = 0, volume = 0, max_volume = 0;
     bool playing = false, held = false, shuffle = false;
-    uint32_t queue_rev = 0, slot = 0, slots = 0;
+    uint32_t queue_rev = 0, slot = 0, slots = 0, key = 0;
     int64_t position = 0, length = 0, sleep_at = -1;
     int battery = -1, lyrics = -1, favorite = -1, heart = -1, volume_pct = 0, step_pct = 0, max_pct = 0, eq_out = 0,
         card = -1;
@@ -424,6 +432,7 @@ public:
     int64_t web_used() const;
     bool web_slowed(size_t& tries, int64_t& wait, std::vector<std::string>& ips);
     void end(const std::string& device, const std::string& why);
+    void forget(const std::string& device);
     void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
     void set_books(bool on);
@@ -516,6 +525,17 @@ private:
         uint32_t rev = 0, snap = 0;
         LinkIndex walk;
     };
+    struct Ahead {
+        uint32_t key = 0;
+        int64_t ms = 0;
+    };
+    struct Low {
+        bool on = false, renew = false;
+        int64_t from = -1, floor = 0, worked = -1, quiet = 0;
+        size_t at = 0;
+        int64_t ms = 0;
+        std::vector<Ahead> ahead;
+    };
     struct Peer {
         std::unique_ptr<LinkSession> s;
         std::string device;
@@ -540,6 +560,7 @@ private:
         uint32_t sent_rev = 0, sent_qp = 0;
         int64_t sent_at = -1, seen = -1, sent_scan = -1, sent_scan_at = -1, sent_off = 0, seen_off = 0;
         int64_t wait_at = -1, asked_at = -1;
+        Low low;
         std::unique_ptr<WebPeer> web;
         std::unique_ptr<IndexReq> idx;
     };
@@ -656,10 +677,17 @@ private:
     void unwatch(int fd);
     void state(Peer& p, int64_t now);
     bool state_push(Peer& p, int64_t now);
-    bool drifted(Peer& p, int64_t position, int64_t now);
+    bool stale(Peer& p, int64_t now);
+    bool drifted(Peer& p, int64_t position, int64_t now, int64_t loop = 0);
     bool quiet(const Peer& p) const;
     int64_t since(const Peer& p, int64_t now) const;
     bool cut(const Peer& p, const LinkSig& sig, int64_t now) const;
+    bool low_bit(const Peer& p) const { return p.s->app_bit2(proto::val::FEATURE2::lowPower); }
+    bool low_fit(const Peer& p, const LinkSig& sig) const;
+    void low_step(Peer& p, const LinkSig& sig, int64_t now);
+    int64_t low_at(Peer& p, const LinkSig& sig, bool moved, bool changed, int64_t now);
+    std::vector<Ahead> low_ahead(const Peer& p, LinkWriter* w = nullptr) const;
+    int64_t low_plays(const LinkSig& sig) const;
     int64_t hold_until(int64_t now);
     bool card_cause();
     bool songs_cause();
@@ -949,10 +977,29 @@ private:
     std::vector<uint32_t> seen_;
     LinkResult queue_add(Peer& p, const LinkCommand& c, int64_t now);
     uint8_t queue_page(Peer& p, const LinkCommand& c, int64_t now);
+    std::function<void(const LinkQueueItem&, LinkWriter&)> queue_rec(const Peer& p, uint32_t snap) const;
     bool pages(Peer& p, uint8_t type, const LinkWriter& head, const uint8_t tags[4], uint32_t& at, uint32_t end,
                uint32_t total, const std::function<void(uint32_t, LinkWriter&)>& rec, int64_t now,
                uint8_t first_tag = 0, const std::vector<LinkWriter>* first = nullptr);
 
+    struct CmdSeen {
+        uint64_t id = 0;
+        uint32_t gen = 0;
+        uint16_t seq = 0;
+        uint8_t type = 0;
+        bool done = false, error = false;
+        std::vector<uint8_t> body;
+        std::vector<std::pair<uint32_t, LinkCommand>> again;
+    };
+    struct CmdPhone {
+        std::string device;
+        std::deque<CmdSeen> seen;
+    };
+    bool cmd_again(Peer& p, LinkCommand& c, int64_t now);
+    bool cmd_full(Peer& p, const LinkCommand& c, int64_t now);
+    CmdSeen* cmd_open(uint32_t gen, const LinkCommand& c);
+    void cmd_done(uint32_t gen, const LinkCommand& c, bool error, const std::vector<uint8_t>& body);
+    void cmd_drop(uint32_t gen, const LinkCommand& c);
     struct DelWait {
         uint32_t gen = 0;
         uint64_t token = 0;
@@ -1091,6 +1138,7 @@ private:
     };
     std::map<std::string, Latch> latch_;
     std::map<std::string, int64_t> latch_gap_;
+    std::vector<CmdPhone> cmds_;
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;

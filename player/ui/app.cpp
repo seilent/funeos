@@ -79092,6 +79092,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
         s.queue_rev = player_->link_queue_rev();
         s.slot = player_->slot();
         s.slots = player_->slots();
+        s.key = player_->key();
     }
     if (phone) {
         s.title = ph.title;
@@ -79391,8 +79392,22 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     if (c.type != m::TRANSPORT || !c.body.has("cmd"))
         return LinkResult(proto::err::badValue);
     uint64_t cmd = c.body.u("cmd");
-    bool to_phone = phone_on() && !(hybrid_on() && player_->playing());
-    bool rx = style_on() ? phone_front() : receiver_link();
+    bool step = cmd == v::TRANSPORT_CMD::next || cmd == v::TRANSPORT_CMD::prev;
+    bool jump = step && c.body.has("track") && c.body.has("key");
+    uint32_t slot = 0, place = 0;
+    if ((step || cmd == v::TRANSPORT_CMD::seek) && c.body.has("track")) {
+        std::shared_ptr<const Snapshot> lib = player_->library();
+        uint64_t id = c.body.u("track");
+        uint32_t t = player_->track();
+        if (jump)
+            place = link_place(id, (uint32_t)c.body.u("key"), slot);
+        if (phone_track() || (jump ? !place : !lib || t >= lib->tracks() || lib->track(t).id != id))
+            return LinkResult(proto::err::expired, link_err_text(proto::err::expired));
+        if (jump && receiver_sole())
+            return LinkResult(proto::err::refused, kLinkReceiver);
+    }
+    bool to_phone = !jump && phone_on() && !(hybrid_on() && player_->playing());
+    bool rx = !jump && (style_on() ? phone_front() : receiver_link());
     if (rx && (hybrid_on() || !phone_on()) && !player_->playing()) {
         namespace tc = v::TRANSPORT_CMD;
         bool player = false, sink = false;
@@ -79423,7 +79438,9 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
     case v::TRANSPORT_CMD::toggle:
     case v::TRANSPORT_CMD::next:
     case v::TRANSPORT_CMD::prev:
-        e.kind = cmd == v::TRANSPORT_CMD::toggle ? Ev::Play : cmd == v::TRANSPORT_CMD::next ? Ev::Next : Ev::Prev;
+        e.kind = cmd == v::TRANSPORT_CMD::toggle            ? Ev::Play
+                 : jump || cmd == v::TRANSPORT_CMD::next ? Ev::Next
+                                                         : Ev::Prev;
         e.ms = now;
         if (to_phone) {
             if (const char* pm = phone_method(e.kind, phone_.playing()))
@@ -79437,6 +79454,12 @@ LinkResult App::link_command(const LinkCommand& c, int64_t now)
             return LinkResult(proto::err::busy, kCardUnavailable);
         if (phone_starts(e.kind))
             return LinkResult(proto::err::refused, kLinkReceiver);
+        if (place > 1) {
+            if (!player_->card_ready())
+                return LinkResult(proto::err::busy, kCardUnavailable);
+            link_jump(slot, 0, !player_->playing() && !player_->stopped(), now);
+            return LinkResult();
+        }
         transport(e, now);
         return LinkResult();
     case v::TRANSPORT_CMD::play:

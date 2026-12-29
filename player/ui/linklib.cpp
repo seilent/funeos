@@ -455,23 +455,7 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
             return LinkResult(proto::err::badValue);
         if (!player_->card_ready())
             return LinkResult(proto::err::busy, kCardUnavailable);
-        play_flush(now);
-        uint32_t key = player_->key_at((uint32_t)slot), ms = (uint32_t)c.body.u("startMs");
-        bool paused = c.body.u("paused") != 0;
-        if (carry_gen_ == kPlayAtCarry)
-            tracker_.arm_key(key);
-        play_drop(kLinkQueueJump);
-        player_->supersede();
-        local_play([this, key, ms, paused, rev = player_->queue_rev()](int64_t at) {
-            if (!player_->play_entry(player_->queue_rev() == rev ? key : kNone, ms, paused)) {
-                log_info("funeos: companion play at dropped, the queue changed\n");
-                PlayCarry back;
-                if (carry_gen_ == kPlayAtCarry && carry_peer_ && link_ && tracker_.disarm(back))
-                    link_->carry_back(carry_peer_, carry_play_, std::move(back));
-            }
-            poll_player(at);
-            queue_.sync(at);
-        }, now);
+        link_jump((uint32_t)slot, (uint32_t)c.body.u("startMs"), c.body.u("paused") != 0, now);
         return LinkResult();
     }
     case q::remove:
@@ -513,6 +497,57 @@ LinkResult App::link_queue(const LinkCommand& c, const std::vector<uint32_t>* tr
     queue_.sync(now);
     np_.invalidate("link_queue");
     return LinkResult();
+}
+
+void App::link_jump(uint32_t slot, uint32_t ms, bool paused, int64_t now)
+{
+    play_flush(now);
+    uint32_t key = player_->key_at(slot);
+    if (carry_gen_ == kPlayAtCarry)
+        tracker_.arm_key(key);
+    play_drop(kLinkQueueJump);
+    player_->supersede();
+    local_play([this, key, ms, paused, rev = player_->queue_rev()](int64_t at) {
+        if (!player_->play_entry(player_->queue_rev() == rev ? key : kNone, ms, paused)) {
+            log_info("funeos: companion play at dropped, the queue changed\n");
+            PlayCarry back;
+            if (carry_gen_ == kPlayAtCarry && carry_peer_ && link_ && tracker_.disarm(back))
+                link_->carry_back(carry_peer_, carry_play_, std::move(back));
+        }
+        poll_player(at);
+        queue_.sync(at);
+    }, now);
+}
+
+std::vector<uint32_t> App::link_upcoming(uint32_t n) const
+{
+    uint32_t end = player_ ? player_->end_key() : 0;
+    if (!player_ || (end && end == player_->key()))
+        return {};
+    std::vector<uint32_t> up = player_->queue().upcoming(n);
+    for (size_t i = 0; end && i < up.size(); i++)
+        if (player_->key_at(up[i]) == end)
+            up.resize(i + 1);
+    return up;
+}
+
+uint32_t App::link_place(uint64_t id, uint32_t key, uint32_t& slot) const
+{
+    std::shared_ptr<const Snapshot> lib = player_->library();
+    std::vector<uint32_t> up = player_->queue().upcoming(kLinkAheadSongs);
+    auto at = std::find_if(up.begin(), up.end(), [&](uint32_t s) { return player_->key_at(s) == key; });
+    uint32_t t = at == up.end() ? kNone : player_->track_at(*at);
+    if (!lib || t >= lib->tracks() || lib->track(t).id != id)
+        return 0;
+    slot = *at;
+    return (uint32_t)(at - up.begin()) + 1;
+}
+
+int App::link_heart(uint32_t slot) const
+{
+    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
+    uint32_t t = player_ ? player_->track_at(slot) : kNone;
+    return lib && t < lib->tracks() && hearts_.ready() && link_card_mounted() ? (int)hearts_.of(t) : -1;
 }
 
 bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const

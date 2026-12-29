@@ -47,7 +47,7 @@ public:
         fmt_.rate = ai.rate;
         fmt_.channels = uint8_t(ai.channels);
         fmt_.bits = 16;
-        fmt_.bytes = 2;
+        fmt_.bytes = kLossyBytes;
         if (delay >= length_ || delay > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
             err = "adts delay out of range";
             return false;

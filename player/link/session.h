@@ -26,6 +26,7 @@ struct LinkAboutLine {
 };
 
 LinkWriter link_about_rec(const LinkAboutLine& a);
+std::vector<uint8_t> link_error_body(uint8_t code, const std::string& text);
 
 struct LinkPkgWent {
     std::string version;
@@ -39,7 +40,7 @@ struct LinkHello {
     uint32_t pkg_min_seq = 0, pkg_go_min = 0;
     uint16_t screen_w = 0, screen_h = 0, backdrop_w = 0, backdrop_h = 0;
     uint32_t idle_ms = (uint32_t)proto::keepaliveIdleMs, busy_ms = (uint32_t)proto::keepaliveBusyMs;
-    uint64_t features = 0;
+    uint64_t features = 0, features2 = 0;
     uint32_t lib_rev = 0, settings_rev = 0, snap_rev = 0;
     std::vector<LinkEqSlot> eq_slots;
     std::vector<uint8_t> band_types;
@@ -132,6 +133,8 @@ public:
     size_t queued() const { return queued_; }
     uint32_t interval(int64_t now) const;
     int64_t hold_until(int64_t now, int64_t work_ms) const;
+    int64_t worked() const { return work_at_; }
+    bool idle() const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);
     void keep_last(uint8_t type);
@@ -140,6 +143,7 @@ public:
     void drop_ask() { ask_ = {0, 0, 0}; }
     bool app_has(uint8_t type) const;
     bool app_bit(int bit) const;
+    bool app_bit2(int bit) const { return (app_features2_ >> bit) & 1; }
     bool app_offer(int bit) const { return (app_offer_ >> bit) & 1; }
     bool offered(int bit) const;
     uint16_t app_minor() const { return app_minor_; }
@@ -158,12 +162,17 @@ public:
     bool fail(const LinkCommand& c, uint8_t code, const std::string& text, int64_t now,
               const std::vector<std::string>& refused = {}, const char* detail = nullptr, bool copy = false,
               const std::string& held = "");
+    bool again(const LinkCommand& c, bool error, const std::vector<uint8_t>& body, int64_t now);
     void bye(uint8_t reason, int64_t now);
     void abort_image(uint8_t code, int64_t now);
     void set_busy(bool busy, int64_t now);
     void close(const std::string& why);
     void on_close(std::function<void(int)> f) { closer_ = std::move(f); }
     void on_frame(std::function<void(const LinkFrame&)> f) { framed_ = std::move(f); }
+    void on_answer(std::function<void(const LinkCommand&, bool, const std::vector<uint8_t>&)> f)
+    {
+        answered_ = std::move(f);
+    }
     void web();
     void web_left(int64_t ms, int64_t now);
     void web_seal(std::unique_ptr<LinkSeal> seal) { seal_ = std::move(seal); }
@@ -237,7 +246,7 @@ private:
     std::deque<LinkRead> reads_done_;
     std::vector<uint8_t> stage_;
     size_t staged_ = 0;
-    uint64_t app_features_ = 0, app_offer_ = 0, landed_ = 0;
+    uint64_t app_features_ = 0, app_features2_ = 0, app_offer_ = 0, landed_ = 0;
     uint16_t app_minor_ = 0;
     Image img_;
     size_t queued_ = 0;
@@ -249,6 +258,7 @@ private:
     std::string why_;
     std::function<void(int)> closer_;
     std::function<void(const LinkFrame&)> framed_;
+    std::function<void(const LinkCommand&, bool, const std::vector<uint8_t>&)> answered_;
     std::unique_ptr<LinkSeal> seal_;
     LinkCommand sealed_;
     uint32_t ctr_ = 0;

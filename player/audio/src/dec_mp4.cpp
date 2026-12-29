@@ -57,7 +57,7 @@ public:
             fmt_.rate = ai.rate;
             fmt_.channels = uint8_t(ai.channels);
             fmt_.bits = 16;
-            fmt_.bytes = 2;
+            fmt_.bytes = kLossyBytes;
         } else if (info_.codec == fourcc("alac")) {
             alac_ = alac_new(info_.config.data(), uint32_t(info_.config.size()), alac_cfg_);
             if (!alac_) {
@@ -69,7 +69,7 @@ public:
             fmt_.rate = c.sample_rate;
             fmt_.channels = uint8_t(c.channels);
             fmt_.bits = uint8_t(c.bit_depth);
-            fmt_.bytes = c.bit_depth <= 16 ? 2 : 4;
+            fmt_.bytes = pcm_bytes(c.bit_depth);
             if (!decode_packet()) {
                 err = "alac first frame failed";
                 return false;

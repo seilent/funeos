@@ -67,7 +67,7 @@ public:
         fmt_.rate = hd.samplerate;
         fmt_.channels = uint8_t(MAD_NCHANNELS(&hd));
         fmt_.bits = 24;
-        fmt_.bytes = 4;
+        fmt_.bytes = kMp3Bytes;
         spf_ = (hd.flags & MAD_FLAG_LSF_EXT) ? 576 : 1152;
         xing_ = parse_xing();
         if (!xing_ && parse_vbri())

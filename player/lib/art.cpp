@@ -5211,8 +5211,10 @@ void ArtService::lrc_job(LrcJob& j)
             seen_.put(seen, lrc_wanted(have, f.from, again)  ? LrcSeenAs::Open
                             : f.source == LrcSource::Beside ? LrcSeenAs::Beside
                                                              : LrcSeenAs::Own);
+        bool sums = !j.fetch && have != LrcHave::None;
         d.flags.push_back({id, have, f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1, f.isrc, f.from,
-                           f.want, again});
+                           f.want, again, sums ? lyrics_crc(base, f.plain) : 0,
+                           sums ? lyrics_crc_full(base, f.plain) : 0});
         if (j.fetch && j.kind == LrcJob::Probe && (!walk || lrc_wanted(have, f.from, again)))
             fetch_recs((uint8_t)FetchKind::Lyrics, key, (uint32_t)d.flags.size() - 1, d);
         if (j.fetch && j.kind == LrcJob::Probe && j.namer)

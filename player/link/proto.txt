@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 74
+const minor 75
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -103,6 +103,7 @@ err badSignature 15
 err off 16
 err ownLyrics 17
 err offline 18
+err expired 19
 feature settings 0
 feature eq 1
 feature library 2
@@ -192,6 +193,7 @@ enum BYE_REASON 5 streaming
 enum BYE_REASON 6 bluetoothOff
 enum BYE_REASON 7 install
 enum BYE_REASON 8 features
+enum BYE_REASON 9 resting
 enum ROW_KIND 0 choice
 enum ROW_KIND 1 steps
 enum ROW_KIND 2 range
@@ -404,12 +406,17 @@ enum WEB_SCROB_SIGN 5 offline
 enum WEB_SCROB_SIGN 6 cancelled
 enum BOOK_RESULT 0 shelved
 enum BOOK_RESULT 1 refused
+enum LOW_POWER 0 off
+enum LOW_POWER 1 linked
+enum LOW_POWER 2 resting
+enum FEATURE2 0 lowPower
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
 tag HELLO 3 minor u16 one
 tag HELLO 4 appVersion str one
 tag HELLO 5 features u64 one
+tag HELLO 6 features2 u64 one
 tag HELLO.reply 1 magic u32 one
 tag HELLO.reply 2 major u16 one
 tag HELLO.reply 3 minor u16 one
@@ -450,6 +457,7 @@ tag HELLO.reply 37 playlistsOff bool one
 tag HELLO.reply 38 webUsbSetup bool one
 tag HELLO.reply 39 internal bool one
 tag HELLO.reply 40 logs bool one
+tag HELLO.reply 41 features2 u64 one
 tag HELLO.reply 42 updateInside bool one
 tag HELLO.reply 43 bookMax u32 one
 tag HELLO.reply 46 noNet bool one
@@ -458,6 +466,8 @@ msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
 tag BYE 2 major u16 one
 tag BYE 3 minor u16 one
+tag BYE 4 backMs u32 one
+tag BYE 5 taken bool one
 msg STATE 0x10 dev push
 tag STATE 1 source SOURCE one
 tag STATE 2 output OUTPUT one
@@ -536,6 +546,10 @@ tag STATE 75 lyricsWant bool one
 tag STATE 76 artRev u32 one
 tag STATE 77 cardQueue bool one
 tag STATE 78 heart HEART one
+tag STATE 79 lowPower LOW_POWER one
+tag STATE 80 waitMs u32 one
+tag STATE 81 ahead QueueItem list
+tag STATE 82 playMs u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -599,12 +613,17 @@ tag TRANSPORT 3 on bool one
 tag TRANSPORT 4 repeat REPEAT one
 tag TRANSPORT 5 skipMs i32 one
 tag TRANSPORT 6 speedPct u16 one
+tag TRANSPORT 7 track u64 one
+tag TRANSPORT 8 key u32 one
+tag TRANSPORT 9 cmdId u64 one
 msg VOLUME 0x21 app req
 tag VOLUME 1 set u16 one
 tag VOLUME 2 step i32 one
 tag VOLUME 3 percent u8 one
+tag VOLUME 4 cmdId u64 one
 msg SET 0x22 app req
 tag SET 1 text str one
+tag SET 2 cmdId u64 one
 tag SET.reply 1 rev u32 one
 tag SET.reply 2 kept str list
 tag SET.reply 3 refused str list
@@ -617,6 +636,7 @@ tag DRAFT 5 unixS i64 one
 tag DRAFT 6 zoneS i32 one
 tag DRAFT 7 automatic bool one
 tag DRAFT 8 sleepEnd bool one
+tag DRAFT 9 cmdId u64 one
 tag DRAFT.reply 1 status DRAFT_STATUS one
 msg EQ_SET 0x24 app req
 tag EQ_SET 1 output EQ_OUTPUT one
@@ -628,6 +648,7 @@ tag EQ_SET 6 graphicKey str one
 tag EQ_SET 7 gains Graphic one
 tag EQ_SET 8 on bool one
 tag EQ_SET 9 target u32 one
+tag EQ_SET 10 cmdId u64 one
 msg PLAY 0x25 app req
 tag PLAY 1 view VIEW one
 tag PLAY 2 parent str one
@@ -648,6 +669,7 @@ tag PLAY 16 entryOrigin u16 list
 tag PLAY 17 dropMissing bool one
 tag PLAY 18 whole bool one
 tag PLAY 19 fromStart bool one
+tag PLAY 20 cmdId u64 one
 msg QUEUE_OP 0x26 app req
 tag QUEUE_OP 1 cmd QUEUE_CMD one
 tag QUEUE_OP 2 rev u32 one
@@ -664,6 +686,7 @@ tag QUEUE_OP 12 phoneList u32 one
 tag QUEUE_OP 13 startMs u32 one
 tag QUEUE_OP 14 paused bool one
 tag QUEUE_OP 15 fromPlay u32 one
+tag QUEUE_OP 16 cmdId u64 one
 tag QUEUE_OP.reply 1 added u32 one
 tag QUEUE_OP.reply 2 rev u32 one
 msg LIB_GET 0x27 app req
@@ -680,6 +703,7 @@ tag ACTION 2 track u64 one
 tag ACTION 3 service str one
 tag ACTION 4 serviceKey u64 one
 tag ACTION 5 heart HEART one
+tag ACTION 6 cmdId u64 one
 msg ART_GET 0x29 app req
 tag ART_GET 1 track u64 one
 tag ART_GET 2 px u16 one
@@ -775,6 +799,7 @@ tag EQ_PRESET 7 slot str one
 tag EQ_PRESET 8 mode EQ_MODE one
 tag EQ_PRESET 9 gains Graphic one
 tag EQ_PRESET 10 target u32 one
+tag EQ_PRESET 11 cmdId u64 one
 tag EQ_PRESET.reply 1 key str one
 tag EQ_PRESET.reply 2 file str one
 msg ART_BLOCK 0x38 dev req
@@ -916,6 +941,7 @@ tag LIB_DELETE 3 count u32 one
 tag LIB_DELETE 4 snapRev u32 one
 tag LIB_DELETE 5 bindToken bytes one
 tag LIB_DELETE 6 bootId u64 one
+tag LIB_DELETE 7 cmdId u64 one
 tag LIB_DELETE.reply 1 deleted u32 one
 tag LIB_DELETE.reply 2 failed u32 one
 msg BIND_ASK 0x51 app req
@@ -943,6 +969,7 @@ tag QP_PIN 1 kind QP_KIND one
 tag QP_PIN 2 key str one
 tag QP_PIN 3 on bool one
 tag QP_PIN 4 snapRev u32 one
+tag QP_PIN 5 cmdId u64 one
 tag QP_PIN.reply 1 rev u32 one
 msg PL_EDIT 0x55 app req
 tag PL_EDIT 1 op PL_OP one
@@ -959,6 +986,7 @@ tag PL_EDIT 11 bindToken bytes one
 tag PL_EDIT 12 bootId u64 one
 tag PL_EDIT 14 to u32 one
 tag PL_EDIT 15 name str one
+tag PL_EDIT 16 cmdId u64 one
 tag PL_EDIT.reply 1 added u32 one
 tag PL_EDIT.reply 2 name str one
 tag PL_EDIT.reply 3 source str one
@@ -1360,6 +1388,12 @@ tag QueueItem 15 lyricsSyl u8 one
 tag QueueItem 16 isrc str one
 tag QueueItem 17 lyricsFrom FETCH_SRC one
 tag QueueItem 18 lyricsWant bool one
+tag QueueItem 19 albumKey str one
+tag QueueItem 20 lyricsCrc u32 one
+tag QueueItem 21 playMs u32 one
+tag QueueItem 22 heart HEART one
+tag QueueItem 23 key u32 one
+tag QueueItem 24 lyricsCrcFull u32 one
 tag LibRow 1 name str one
 tag LibRow 2 count u32 one
 tag LibRow 3 first u64 one

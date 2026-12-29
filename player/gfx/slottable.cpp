@@ -1314,6 +1314,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         constexpr int kFixed = (int)(board::kGlOpenCopyNs / std::max<int64_t>(board::kGlOpenRowNs, 1));
         constexpr int64_t kPaneSpareNs = 1400000, kPaneRowNs = 5000;
         const uint32_t draws = c.count;
+        open_rows_ = (int)std::clamp<int64_t>(spare_ / std::max<int64_t>(board::kGlOpenRowNs, 1), 0, open_rows_);
         int left = open_rows_;
         if (own) {
             emit(*own, y0, y1, own->cols);

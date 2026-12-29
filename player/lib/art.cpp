@@ -3180,6 +3180,58 @@ bool same_file(const struct stat& a, const struct stat& b)
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino && a.st_size == b.st_size && a.st_mtime == b.st_mtime;
 }
 
+bool name_taken(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0 || lstat((p + ".sig").c_str(), &st) == 0 ||
+           lstat((p + ".sig.bad").c_str(), &st) == 0;
+}
+
+bool firmware_dir(const std::string& root, const std::string& dir, const std::string& name)
+{
+    struct stat st;
+    if (lstat(dir.c_str(), &st) != 0)
+        return (mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST) && fsync_dir(root);
+    if (S_ISDIR(st.st_mode))
+        return true;
+    fprintf(stderr, "funeos: %s is not a folder, %s not stored\n", dir.c_str(), name.c_str());
+    errno = ENOTDIR;
+    return false;
+}
+
+bool sig_over(const std::string& path, const uint8_t* sha, off_t size)
+{
+    std::vector<uint8_t> held;
+    sig::FwStatement s;
+    return read_file(path, held, sig::kFwStatementMax, O_NOFOLLOW | O_NONBLOCK) &&
+           sig::parse_fw(held.data(), held.size(), s) &&
+           sig::check_fw(s, board::kName, (uint64_t)size) == sig::FwCheck::Ok &&
+           memcmp(s.sha, sha, sig::kShaLen) == 0 && sig::verify_fw(s) == sig::FwCheck::Ok;
+}
+
+bool root_moved(const std::string& root, const std::string& from, const std::string& to, const uint8_t* sha,
+                const struct stat& was)
+{
+    struct stat st;
+    std::string dir = dir_of(to), sigf = from + ".sig";
+    if (!firmware_dir(root, dir, base_of(to)))
+        return false;
+    bool signed_to = lstat(sigf.c_str(), &st) == 0;
+    if (lstat(from.c_str(), &st) != 0 || !same_file(was, st) ||
+        (signed_to ? name_taken(to) : lstat(to.c_str(), &st) == 0)) {
+        fprintf(stderr, "funeos: %s changed or %s taken, not moved\n", from.c_str(), to.c_str());
+        errno = EEXIST;
+        return false;
+    }
+    std::string sigd = to + (signed_to && !sig_over(sigf, sha, was.st_size) ? ".sig.bad" : ".sig");
+    if (signed_to && (rename_sync(sigf.c_str(), sigd.c_str()) != 0 || !fsync_dir(dir) || !fsync_dir(root)))
+        return false;
+    if (rename_sync(from.c_str(), to.c_str()) != 0 || !fsync_dir(dir) || !fsync_dir(root))
+        return false;
+    log_event("funeos: %s moved to funeos-firmware/%s\n", base_of(from).c_str(), base_of(to).c_str());
+    return true;
+}
+
 }
 
 bool ArtService::upd_other() const
@@ -3690,6 +3742,43 @@ UpdCode ArtService::upd_sums(const std::string& path, std::string& md5, uint8_t*
     return code;
 }
 
+UpdCode ArtService::root_keep(const std::string& from, const std::string& md5, std::string& to, uint8_t* sha)
+{
+    struct stat st, ks;
+    std::string sum, got;
+    uint8_t other[sig::kShaLen];
+    to.clear();
+    if (!board::kRescue || lstat(from.c_str(), &st) != 0 || !S_ISREG(st.st_mode))
+        return UpdCode::Ok;
+    UpdCode r = upd_sums(from, sum, sha);
+    if (r == UpdCode::Busy || (r == UpdCode::Ok && sum == md5))
+        return r;
+    if (r != UpdCode::Ok) {
+        fprintf(stderr, "funeos: %s not read, not moved aside\n", from.c_str());
+        return UpdCode::Ok;
+    }
+    FwImage m = fw_identify(from, board::kName, 0);
+    std::string stem = card_root_ + "/funeos-firmware/" + board::kName + "-" + fw_name(m.version, m.build, sum);
+    for (int n = 1; n < 100; n++) {
+        std::string p = stem + (n == 1 ? "" : "-" + std::to_string(n)) + ".upt";
+        bool there = lstat(p.c_str(), &ks) == 0;
+        if (!name_taken(p) ||
+            (!there && lstat((from + ".sig").c_str(), &ks) != 0 && sig_over(p + ".sig", sha, st.st_size))) {
+            to = p;
+            return UpdCode::Ok;
+        }
+        if (!there || !S_ISREG(ks.st_mode) || ks.st_size != st.st_size)
+            continue;
+        r = upd_sums(p, got, other);
+        if (r == UpdCode::Busy)
+            return r;
+        if (r == UpdCode::Ok && got == sum)
+            return UpdCode::Ok;
+    }
+    fprintf(stderr, "funeos: no free name for %s in funeos-firmware\n", base_of(from).c_str());
+    return UpdCode::WriteError;
+}
+
 UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, std::string& dst)
 {
     if (dst.empty())
@@ -3747,7 +3836,14 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     }
     std::string dir = dir_of(dst), was, sum, old;
     bool slot = dir != card_root_;
-    struct stat os, ds;
+    struct stat os, ds, ks = {};
+    std::string keep;
+    uint8_t ksha[sig::kShaLen] = {};
+    if (!slot && lstat(dst.c_str(), &ks) == 0) {
+        UpdCode r = root_keep(dst, md5, keep, ksha);
+        if (r != UpdCode::Ok)
+            return r;
+    }
     if (slot && sent_read(card_root_, was, sum) && lstat((dir + "/" + was).c_str(), &os) == 0 &&
         S_ISREG(os.st_mode)) {
         std::string got;
@@ -3768,22 +3864,15 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     }
     if (board::kRescue)
         cardfw_hold(true);
-    if (slot && lstat(dir.c_str(), &ds) != 0) {
-        ok = (mkdir(dir.c_str(), 0755) == 0 || errno == EEXIST) && fsync_dir(card_root_);
-    } else if (slot && !S_ISDIR(ds.st_mode)) {
-        fprintf(stderr, "funeos: %s is not a folder, %s not stored\n", dir.c_str(), base_of(dst).c_str());
-        errno = ENOTDIR;
-        ok = false;
-    }
+    if (slot)
+        ok = firmware_dir(card_root_, dir, base_of(dst));
+    else if (!keep.empty())
+        ok = root_moved(card_root_, dst, keep, ksha, ks);
     if (ok && !old.empty() && lstat(old.c_str(), &ds) == 0 && same_file(os, ds))
         ok = (unlink((old + ".sig").c_str()) == 0 || errno == ENOENT) && fsync_dir(dir) && unlink(old.c_str()) == 0 &&
              fsync_dir(dir);
-    auto taken = [&ds](const std::string& p) {
-        return lstat(p.c_str(), &ds) == 0 || lstat((p + ".sig").c_str(), &ds) == 0 ||
-               lstat((p + ".sig.bad").c_str(), &ds) == 0;
-    };
     std::string stem = dst.substr(0, dst.size() - 4);
-    for (int n = 2; ok && slot && taken(dst); n++) {
+    for (int n = 2; ok && slot && name_taken(dst); n++) {
         if (n == 100) {
             fprintf(stderr, "funeos: no free name for %s in funeos-firmware\n", base_of(stem).c_str());
             ok = false;
@@ -3797,6 +3886,11 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     if (ok && !fsync_dir(dir))
         fprintf(stderr, "funeos: %s not synced\n", dir.c_str());
     ok = ok && write_atomic(sigd, sig.data(), sig.size());
+    int err = errno;
+    if (!ok && !keep.empty() && lstat(dst.c_str(), &ds) != 0 && lstat(keep.c_str(), &ds) == 0 &&
+        rename_sync(keep.c_str(), dst.c_str()) == 0)
+        log_event("funeos: %s put back from funeos-firmware\n", base_of(dst).c_str());
+    errno = err;
     UpdCode code = ok ? UpdCode::Ok : errno == EROFS ? UpdCode::ReadOnly : UpdCode::WriteError;
     if (board::kRescue)
         cardfw_hold(false);

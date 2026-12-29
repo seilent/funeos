@@ -1079,6 +1079,7 @@ private:
     UpdCode upd_begin(const UpdJob& j, UpdDone& d);
     UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
     UpdCode upd_store(const std::string& sig, const std::string& md5, std::string& dst);
+    UpdCode root_keep(const std::string& from, const std::string& md5, std::string& to, uint8_t* sha);
     bool upd_other() const;
     bool upd_kept() const;
     std::string upd_dst(const std::string& version, const std::string& sig) const;

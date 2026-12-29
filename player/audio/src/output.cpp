@@ -1352,6 +1352,7 @@ void Engine::output_loop()
         rested = false;
         rested_.store(false);
         rest_want_.store(false);
+        rest_end_.store(false);
         if (fd::board::kOutputRest && was)
             note_event();
     };
@@ -1367,6 +1368,10 @@ void Engine::output_loop()
                (paused || (!on_live && !lane().has_data()));
     };
 
+    auto rest_ends = [&]() {
+        return fd::board::kOutputRest && rested && rest_end_.load() && !open && !kept && mixer_ && sink_->next_dac();
+    };
+
     auto jack_waiting = [&]() { return jack_wait_until && mono_ns() < jack_wait_until; };
 
     auto filt_due = [&]() { return fd::board::kFilterStage && filt_want_.load() != filt_cur; };
@@ -1378,7 +1383,7 @@ void Engine::output_loop()
                (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
                ((retire_pending || (past_set && !past_on)) && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due() ||
-               rest_due();
+               rest_due() || rest_ends();
     };
 
     auto jack_ready = [&]() { return cmd_ready() || !jack_gone(); };
@@ -2589,9 +2594,12 @@ void Engine::output_loop()
         mix_sync(MixFade, FadeHold);
         bool ok = mix_long(MixRest, 0, "output rest") && mix_rest_ok_.load(std::memory_order_relaxed);
         rested = true;
+        if constexpr (fd::board::kPortLevelMs > 0)
+            port_held = -1;
         rest_bad_.store(!ok);
         port_on = false;
         port_up_.store(false, std::memory_order_relaxed);
+        rest_end_.store(false);
         rested_.store(true);
         if (!ok || debug_.load(std::memory_order_relaxed))
             fprintf(stderr, "funeos: output at rest%s, %lld ms\n", ok ? "" : ", its write failed",
@@ -5121,6 +5129,8 @@ void Engine::output_loop()
             if (mx_step())
                 continue;
         }
+        if (rest_ends())
+            rest_wake();
         rest_step();
         if (paused) {
             stop_keep_clock();

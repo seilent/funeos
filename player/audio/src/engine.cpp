@@ -973,6 +973,15 @@ void Engine::rest_output(bool on)
     }
 }
 
+void Engine::rest_end(bool on)
+{
+    if constexpr (fd::board::kOutputRest) {
+        bool end = on && rested_.load();
+        if (rest_end_.load() != end && rest_end_.exchange(end) != end && end)
+            out_w_.wake(WakeCmd);
+    }
+}
+
 OutRest Engine::out_rest() const
 {
     if (!fd::board::kOutputRest || !mixer_ || mixer_->route_kept())

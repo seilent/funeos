@@ -632,6 +632,7 @@ public:
     bool dac_route() const { return dac_route_.load(); }
     bool port_up() const { return port_up_.load(std::memory_order_relaxed); }
     void rest_output(bool on);
+    void rest_end(bool on);
     OutRest out_rest() const;
     bool route_kept() const { return mixer_ && mixer_->route_kept(); }
     uint32_t rerenders() const { return rerenders_.load(); }
@@ -838,6 +839,7 @@ private:
     std::atomic<bool> screen_off_{false};
     std::atomic<bool> dac_route_{false};
     std::atomic<bool> port_up_{false}, rest_want_{false}, rested_{false}, rest_bad_{false}, mix_rest_ok_{false};
+    std::atomic<bool> rest_end_{false};
     std::atomic<uint32_t> rerenders_{0}, rerendered_{0}, flushes_{0}, prep_waits_{0};
     std::atomic<bool> dac_gate_{false};
     std::atomic<int> dac_cap_{kMaxVolume};

@@ -24941,7 +24941,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sys)
             app.set_pass_facts(sys->charging() && sys->cable() && sys->external_power(), uac.live() || sys->usb_audio());
         if constexpr (board::kOutputRest) {
-            bool still = engine && running && !app.screen_on() && !player.playing() && !engine->live_active();
+            bool heard = jack.state() == JackState::In;
+            bool still = engine && running && !heard && !app.screen_on() && !player.playing() &&
+                         !engine->live_active();
+            if (engine)
+                engine->rest_end(heard);
             if (!still) {
                 if (engine && rest_still)
                     engine->rest_output(false);

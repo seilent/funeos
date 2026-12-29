@@ -225,6 +225,7 @@ const std::vector<DataPath>& data_paths()
         {"hiby.tree", K},
         {"scrob/auth*", S},
         {"web/", S},
+        {"sync/", S},
         {"ident/", S},
         {"cards/*/chglog.*", S},
         {"cards/*/order.bin", S},

@@ -2772,6 +2772,8 @@ public:
 
     void set_player(Player* p);
     void tick(int64_t now, bool frame_only = false);
+    bool lean_ahead(int64_t now) const { return saver_lean(now + step_skew_); }
+    bool leaned() const { return sv_lean_; }
     int64_t wake_at() const;
     int64_t last_input() const { return last_input_; }
     bool screen_on() const { return !off_; }

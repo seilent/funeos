@@ -25219,7 +25219,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (board::kFbTe && st.rest_count_owed(p.pans()) && p.rest_at() > now_ns())
             limit(p.rest_at() / 1000000 + 1);
 #endif
-        if (sys)
+        if (sys && !app.leaned())
             limit(sys->next_at());
 #if FD_NET
         if (svc)
@@ -25237,7 +25237,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
 #endif
-        if (companion.next_at() >= 0)
+        if (companion.next_at() >= 0 && !app.leaned())
             limit(companion.next_at());
         if (bt && bt->up() && bt_link.next_at(nms) >= 0)
             limit(bt_link.next_at(nms));
@@ -25813,7 +25813,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
             }
         }
-        if (sys) {
+        auto frame_alone = [&] { return n == 1 && evs.empty() && (frame || ev[0].data.fd == p.event_fd()); };
+        bool lean = !first && !lost && frame_alone() && app.lean_ahead(nms);
+        auto rests = [&](int64_t at) { return lean && (at < 0 || at > nms); };
+        if (sys && !lean) {
             UsbDacState us;
             us.configured = sys->usb_configured();
             us.up = sys->usb_audio() || sys->usb_audio_due();
@@ -25824,7 +25827,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             us.rate = uac.rate();
             app.set_usb_dac(us);
         }
-        if (bt && bt->up()) {
+        if (bt && bt->up() && !(rests(bt_link.next_at(nms)) && (!bt_cover || rests(bt_cover->next_at(nms))))) {
             bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
@@ -25923,7 +25926,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_DEVCTL
         devctl.expire(nms);
 #endif
-        if (lib_watch.on()) {
+        if (lib_watch.on() && !rests(lib_watch.next_at())) {
             std::vector<std::string> changed;
             bool all = false;
             if (lib_watch.take(changed, all, nms)) {
@@ -25933,20 +25936,22 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         mount_poll();
             }
         }
-        app.set_idle_hold(uac.live() ||
-                          (sys && (sys->external_power() || (sys->usb_audio() && sys->usb_configured()))));
+        if (!lean) {
+            app.set_idle_hold(uac.live() ||
+                              (sys && (sys->external_power() || (sys->usb_audio() && sys->usb_configured()))));
 #if FD_NET
-        app.set_download_hold(svc && svc->download_hold(nms));
+            app.set_download_hold(svc && svc->download_hold(nms));
 #endif
-        app.set_quiet_hold(uac.live());
-        if (sys && sys->mtp_seen() != mtp_seen) {
-            mtp_seen = sys->mtp_seen();
-            app.quiet_input(nms);
+            app.set_quiet_hold(uac.live());
+            if (sys && sys->mtp_seen() != mtp_seen) {
+                mtp_seen = sys->mtp_seen();
+                app.quiet_input(nms);
+            }
+            if (bt)
+                app.set_con_active(bt->con_working(), bt->con_busy());
         }
-        if (host_power && host_power->poll(nms))
+        if (host_power && !rests(host_power->due()) && host_power->poll(nms))
             app.set_powered(host_power->powered());
-        if (bt)
-            app.set_con_active(bt->con_working(), bt->con_busy());
         in.set_remote(app.prefs().remote);
         remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);
@@ -26069,7 +26074,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
-        bool frame_only = n == 1 && evs.empty() && (frame || ev[0].data.fd == p.event_fd());
+        bool frame_only = frame_alone();
         if constexpr (board::kBoostMovesOnly) {
             int64_t ahead = app.lyric_boost_at(), start = app.saver_boost_at();
             if ((ahead >= 0 && nms >= ahead) || (start >= 0 && nms >= start))
@@ -26141,6 +26146,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             want_frame = true;
         }
         app.tick(nms, frame_only);
+        lean = app.leaned();
         if constexpr (board::kReader)
             if (std::vector<uint64_t> lost = app.take_lost_covers(); !lost.empty())
                 library.shelf_again(lost);
@@ -26166,7 +26172,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         prof::src_end(ps);
         ps = prof::src_begin(prof::Link);
-        if (phone_hub) {
+        if (phone_hub && !lean) {
             phone_hub->set_paused(!player.playing() && !player.buffering(), nms);
             phone_hub->set_screen_off(!app.screen_on());
         }
@@ -26182,7 +26188,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
 #if FD_NET
-        if (web) {
+        if (web && !rests(web->next_at(nms))) {
             web->tick(app.web_want(), nms);
             web->model(web_model);
             app.set_web_model(web_model, nms);
@@ -26198,7 +26204,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
 #endif
-        companion.poll(nms);
+        if (!rests(companion.next_at()))
+            companion.poll(nms);
+        bool svc_rests = true;
 #if FD_NET
         if (fetch_woke || find_woke || tags_woke)
             net_time_set(nms);
@@ -26215,7 +26223,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);
             scrob_viewed = false;
         }
-        if (sign) {
+        if (sign && !rests(sign_next)) {
             ScrobSignFacts sgf = scrob_sign_facts(app, net.get());
             if (sign_woke || sign->kicked() || nms >= sign_next || sgf != sign_facts) {
                 sign_woke = false;
@@ -26257,6 +26265,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             int64_t d = tag_find->due(nms);
             tags_next = d >= 0 ? d : nms + kFetchPollMs;
         }
+        svc_rests = !svc || rests(svc->next_at(nms));
 #endif
         prof::src_end(ps);
         if (nms >= log_at) {
@@ -26268,7 +26277,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bt_art->want(app.art_target());
             prof::src_end(ps);
         }
-        if (sys && engine) {
+        if (sys && engine && !(lean && !uac.live() && !relay.running())) {
             uac.tick(sys->usb_audio() && (board::kDacBridge || uac_dev->exists()), sys->usb_configured(), nms);
             if (!relay_watched && relay.event_fd() >= 0) {
                 watch(relay.event_fd());
@@ -26286,7 +26295,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 relay_log = nms + 10000;
             }
         }
-        if (sys) {
+        if (sys && !(svc_rests && rests(sys->next_at()))) {
             if (!first && library.booted())
                 sys->sd().settle();
             sys->set_screen(app.screen_on(), app.animating());
@@ -26406,17 +26415,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
 #if FD_NET
         StreamModel sm;
-        if (svc && svc_stream_send.sync(app.prefs().services_on(), app.prefs().apps, sm, nms))
+        if (svc && !lean && svc_stream_send.sync(app.prefs().services_on(), app.prefs().apps, sm, nms))
             app.stream_model(sm, nms);
-        if (svc && (svc_stream_send.rev != svc_views_rev || svc_stream_send.prefs_rev != svc_prefs_rev)) {
+        if (svc && !lean && (svc_stream_send.rev != svc_views_rev || svc_stream_send.prefs_rev != svc_prefs_rev)) {
             svc_views_rev = svc_stream_send.rev;
             svc_prefs_rev = svc_stream_send.prefs_rev;
             app.svc_model(svc_views(*svc, svc_stream_send), nms);
         }
-        if (svc)
+        if (svc && !lean)
             for (const AppsDone& d : svc_apps_done(*svc))
                 app.apps_done(d, nms);
-        if (svc && svc->rev() != svc_apps_rev) {
+        if (svc && !lean && svc->rev() != svc_apps_rev) {
             svc_apps_rev = svc->rev();
             app.apps_model(svc_apps_model(*svc, apps_icons), nms);
         }
@@ -26454,7 +26463,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             rest_still = still;
         }
-        if (sleep_run && running && !powered_off && !app.power_shown()) {
+        if (sleep_run && !(lean && !sleep_loop->busy()) && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
                 bool dev = access(sleep_flag.c_str(), F_OK) == 0;
                 sf.flag = board::kIdleSleep || dev;

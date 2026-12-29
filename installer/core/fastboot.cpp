@@ -289,6 +289,7 @@ FbReply Fastboot::reply(uint64_t timeout_ms)
             return r;
         }
         std::string head((const char*)buf, 4), rest((const char*)buf + 4, got - 4);
+        rest.erase(rest.find_last_not_of('\0') + 1);
         if (head == "INFO") {
             log_.line("fastboot < INFO " + rest);
             r.info.push_back(rest);
@@ -299,7 +300,7 @@ FbReply Fastboot::reply(uint64_t timeout_ms)
             r.status = FbStatus::Okay;
         } else if (head == "FAIL") {
             r.status = FbStatus::Fail;
-        } else if (head == "DATA" && hex8(rest, r.data)) {
+        } else if (head == "DATA" && hex8(rest.substr(0, 8), r.data)) {
             r.status = FbStatus::Data;
         } else {
             r.status = FbStatus::Bad;

@@ -2405,6 +2405,7 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         if (d && flag(p, "Connected", c) && c && !d->avrcp) {
             d->avrcp = true;
             d->avrcp_at = now;
+            louder_clear(d->path);
         }
         if (d)
             readdress(*d, p, now);
@@ -2464,7 +2465,9 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
             return;
         }
         if (fresh) {
-            set(kBluealsa, path, "org.bluealsa.PCM1", "SoftVolume", BtArg::var(false));
+            uint32_t soft = set(kBluealsa, path, "org.bluealsa.PCM1", "SoftVolume", BtArg::var(false));
+            if (c->transport == "A2DP-source")
+                writes_[path].id = soft;
             auto it = p.find("Volume");
             BtDevice* o = c->transport == "A2DP-sink" ? dev(c->device) : nullptr;
             if (o && o->rx.readd) {
@@ -2640,8 +2643,10 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
         if (d)
             readdress(*d, p, now);
         if (d && flag(p, "Connected", c)) {
-            if (c && !d->avrcp)
+            if (c && !d->avrcp) {
                 d->avrcp_at = now;
+                louder_clear(d->path);
+            }
             d->avrcp = c;
             if (!c)
                 d->player.clear();
@@ -5135,7 +5140,7 @@ int64_t BtCore::window_end(const BtPcm& c) const
 {
     int64_t end = c.appeared_at + kBtConnectWindowMs + kBtAvctpWaitMs;
     for (auto& d : m_.devices)
-        if (d.path == c.device && d.avrcp && d.avrcp_at <= end)
+        if (d.path == c.device && d.avrcp && (d.avrcp_at <= end || c.transport == "A2DP-source"))
             end = std::max(d.avrcp_at, c.appeared_at) + kBtConnectWindowMs;
     return end;
 }
@@ -5214,7 +5219,6 @@ bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t
     w.picked = w.met = false;
     w.held = w.stored = -1;
     w.holds = 0;
-    w.heard = false;
     if (want == pcm_v(c, pcm_level(c)) || (c.transport == "A2DP-sink" && sink_gated())) {
         w.at = now;
         return true;
@@ -5267,8 +5271,6 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     if (removing_.count(c.device))
         return;
     Write& w = writes_[c.path];
-    bool first = !w.heard;
-    w.heard = true;
     auto level = [](const std::vector<uint8_t>& bytes) {
         int peak = 0;
         for (uint8_t b : bytes)
@@ -5312,8 +5314,18 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     int n = source ? to_n(peak) : board::kVolumeCurve ? to_num(peak) : to_n(peak, m_.volume_cap);
     bool settled = near;
     w.settle = false;
-    if (source && !settled && first && now < window_end(c) && n > m_.volume)
+    int own = pcm_v(c, pcm_level(c));
+    if (source && !settled && n > m_.volume &&
+        (now < window_end(c) || (now - w.at < kBtEchoMs && peak - own > kBtPickupV))) {
+        if (w.louder < kBtLouderWrites) {
+            if (!w.louder++)
+                printf("funeos: bluetooth headphones report level %d of 127, not taken, %d written again\n", peak, own);
+            w.pending = pcm_level(c);
+            w.retry = false;
+            write_volume(now);
+        }
         return;
+    }
     w.last = v;
     bool fresh = !source && w.stored < 0;
     if (fresh)
@@ -5355,6 +5367,15 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     ev_.back().sink = !source;
 }
 
+void BtCore::louder_clear(const std::string& device)
+{
+    for (auto& c : m_.pcms) {
+        auto it = writes_.find(c.path);
+        if (c.device == device && it != writes_.end())
+            it->second.louder = 0;
+    }
+}
+
 void BtCore::set_volume(int n, int64_t now, int cap, int num)
 {
     m_.volume = std::clamp(n, 0, 255);
@@ -5367,6 +5388,7 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num)
         writes_[c.path].pending = pcm_level(c);
         writes_[c.path].retry = false;
         writes_[c.path].knob = true;
+        writes_[c.path].louder = 0;
     }
     write_volume(now);
 }
@@ -5400,7 +5422,6 @@ void BtCore::write_volume(int64_t now)
         w.at = now;
         w.settle = true;
         w.picked = false;
-        w.heard = false;
         w.arm = w.armed = !c.volume_ready;
         w.written = w.last.empty() ? -1 : (w.last[0] & 0x80) ? 0 : (int)(w.last[0] & 0x7f);
         if (turn)

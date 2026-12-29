@@ -39,6 +39,7 @@ constexpr int kBtSettleV = 8;
 constexpr int kBtPickupV = 13;
 constexpr int kBtTakenV = 4;
 constexpr int kBtHeldWrites = 2;
+constexpr int kBtLouderWrites = 3;
 constexpr int64_t kBtPositionMs = 1000;
 constexpr int64_t kBtDisconnectMs = 2500;
 constexpr int64_t kBtArtGateMs = 1000;
@@ -407,10 +408,10 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000, gap = kBtVolumeGapMs;
-        int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0;
+        int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0, louder = 0;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false,
              met = false;
-        bool knob = false, knob_sent = false, heard = false;
+        bool knob = false, knob_sent = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
         std::string failed;
@@ -582,6 +583,7 @@ private:
     void check_device(BtDevice& d, int64_t now);
     void peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     void write_volume(int64_t now);
+    void louder_clear(const std::string& device);
     std::vector<uint8_t> volume_bytes(const BtPcm& c, int n) const;
     int pcm_level(const BtPcm& c) const;
     bool initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now);

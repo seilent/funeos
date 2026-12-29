@@ -6494,7 +6494,7 @@ bool Style::head_pair() const
 {
     const Side &a = sides_[move_.from], &b = sides_[move_.to];
     auto np = [](const Side& sd) { return sd.screen == (int)Screen::Np; };
-    return move_.pic && shown_.now.valid && ((np(a) && queue_side(b)) || (queue_side(a) && np(b)));
+    return move_.pic && shown_.now.valid && ((np(a) && head_side(b)) || (head_side(a) && np(b)));
 }
 
 void Style::head_find()
@@ -6520,9 +6520,14 @@ void Style::head_find()
 void Style::head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const
 {
     auto part = [](double v) { return std::clamp(v, 0.0, 1.0); };
-    auto mid = [](double a, double b, double q) { return (fx)std::lround((a + (b - a) * q) * kOne); };
     double way = part(u) * (kRunTop - kRunLow);
-    double q1 = part(way / (kRunTop - kRunTurn)), q2 = part((way - kRunTop + kRunTurn) / (kRunTurn - kRunLow));
+    head_fly(f, first, part(way / (kRunTop - kRunTurn)), part((way - kRunTop + kRunTurn) / (kRunTurn - kRunLow)),
+             words, view, now);
+}
+
+void Style::head_fly(Frame& f, uint16_t first, double q1, double q2, int words, Rect view, int64_t now) const
+{
+    auto mid = [](double a, double b, double q) { return (fx)std::lround((a + (b - a) * q) * kOne); };
     bool goes = sides_[grow_from()].screen == (int)Screen::Np;
     fx q = (fx)std::lround(q1 * kOne), p = goes ? q : kOne - q;
     int ms = ms_of(tok::rail_pageMs);
@@ -6599,7 +6604,7 @@ void Style::up_find()
                 word_add(a, b, !wa.bold || wa.line != wb.line);
         return;
     }
-    if (queue_side(sd)) {
+    if (head_side(sd)) {
         move_.pic = true;
         move_.src = move_.rest = move_.dst = hero_art();
         move_.cell = (uint32_t)hero_cell_[0];
@@ -11745,7 +11750,6 @@ void Style::wait_word(bool on, int64_t now)
     wt_.shown = on;
     wt_.w = (tab_w64(kNpTimes, kWaitWord) + 63) / 64;
     int x1 = px_of(tok::rail_contentX1), top = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH);
-    Pl& np = pl_[pl_of(kStyT)];
     Rect line = line_box(kScreen.x0, x1, px_of(tok::rail_npAlbumBaseline), px_of(tok::rail_npAlbum), 0);
     for (int i = 0; i < kNpSlots; i++) {
         if (!slots_[i].now.valid)
@@ -11754,13 +11758,13 @@ void Style::wait_word(bool on, int64_t now)
         hero.y0 += top - px_of(tok::rail_homeCoverY);
         hero_mark(hero);
         int dy = np_slot(i).y0 - kNpLinesTop;
-        bump(np, {std::min(np_times_x(slots_[i]), x1 - wt_.w), line.y0 + dy, x1, line.y1 + dy});
+        t_bump(i, {std::min(np_times_x(slots_[i]), x1 - wt_.w), line.y0 + dy, x1, line.y1 + dy});
     }
     narrow_bump();
     for (uint16_t id : {kStyT, kStyText2})
         if (Pl& pl = pl_[pl_of(id)]; !posted_)
             pl.keyed = pl.ver;
-    wt_.np = np.ver;
+    wt_.np = pl_[pl_of(kStyT)].ver;
     wt_.text = pl_[kPlText2].ver;
     seq_++;
     log_info("funeos: style wait word %d at %lld, %d boxed\n", (int)on, (long long)now, (int)(wt_.box >= 0));
@@ -12634,7 +12638,7 @@ void Style::paint_hot(Canvas& c) const
     int side[2] = {dev_at(), dev_thin()};
     for (const DevRun& r : devs_)
         for (int k = 0; k < 2 && r.hot >= 0; k++)
-            if (side[k] >= 0) {
+            if (side[k] >= 0 && t_owns(kTHot + r.hot, dev_hot_rows(r.hot))) {
                 int y = dev_hot_rect(r.hot, k == 1).y0;
                 dev_line(c, sides_[side[k]], kHomeLabel, r.dev.name, y, roles_.on_key);
                 dev_line(c, sides_[side[k]], kTextValue, r.state, y + kTextSlotH, roles_.on_key);
@@ -15222,7 +15226,7 @@ void Style::paint_np(Canvas& c) const
         Rect s = np_slot(i);
         const Slot& sl = slots_[i];
         const Now& n = sl.now;
-        if (c.clip().intersect(s).empty())
+        if (c.clip().intersect(np_words(i)).empty() || !t_owns(i, np_words(i)))
             continue;
         int oy = s.y0 - kNpLinesTop;
         auto one = [&](const TextStyle& st, const std::string& text, fx base, uint32_t rgb, int to) {

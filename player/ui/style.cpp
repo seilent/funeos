@@ -153,6 +153,16 @@ bool same_card(const Card& a, const Card& b)
     return a.picture == b.picture && a.text == b.text && a.subtext == b.subtext;
 }
 
+void late_done(Rect& late, Rect box)
+{
+    if (box.x0 > late.x0 || box.x1 < late.x1)
+        return;
+    if (box.y0 <= late.y0)
+        late.y0 = std::max(late.y0, std::min(box.y1, late.y1));
+    else if (box.y1 >= late.y1)
+        late.y1 = std::min(late.y1, std::max(box.y0, late.y0));
+}
+
 Rect extent_rect(uint16_t id)
 {
     return id == kStyText2 ? Rect{0, 0, kText2W, kText2H}
@@ -309,6 +319,8 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     move_ = PageMove{};
     for (Pl& p : pl_)
         p.owed = p.late = {};
+    std::fill(std::begin(t_area_), std::end(t_area_), TArea{});
+    t_own_ = t_rows();
     pl_owed_ = 0;
     landed_ = prov_on_ = primed_ = prov_cut_ = false;
     turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = level_at_ = line_rise_ = -1;
@@ -633,13 +645,18 @@ void Style::prepare(int64_t now)
         uint32_t owed = std::exchange(pl_owed_, 0u), again = 0;
         for (uint16_t id = kStyP0; id <= kStyD; id++) {
             int i = pl_of(id);
-            if (i < 0 || !(owed & (1u << i)) || pl_[i].late.empty())
+            bool rows = id == kStyT && std::any_of(std::begin(t_area_), std::end(t_area_),
+                                                   [](const TArea& a) { return !a.late.empty(); });
+            if (i < 0 || !(owed & (1u << i)) || (pl_[i].late.empty() && !rows))
                 continue;
             if (id != kStyD && !whole_(id, pl_[i].ver)) {
                 pl_owed_ |= 1u << i;
                 continue;
             }
-            bump(pl_[i], std::exchange(pl_[i].late, Rect{}));
+            if (rows)
+                t_flush(&TArea::late);
+            else
+                bump(pl_[i], std::exchange(pl_[i].late, Rect{}));
             again |= 1u << i;
         }
         if (again)
@@ -921,7 +938,7 @@ void Style::prepare(int64_t now)
             bump(rows, text_slot(0));
         }
         if (!told)
-            bump(np, np_slot(newest()));
+            t_bump(newest(), np_words(newest()));
         if (!told && sets && !held)
             bump_set(newest());
         narrow_bump();
@@ -930,7 +947,7 @@ void Style::prepare(int64_t now)
     if (bool none = nothing(slots_[newest()]); none != nothing_) {
         nothing_ = none;
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
-        bump(np, np_slot(newest()));
+        t_bump(newest(), np_words(newest()));
         seq_++;
     }
     if (!same_card(shown_.card, card_)) {
@@ -945,7 +962,7 @@ void Style::prepare(int64_t now)
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
         if (!nw.valid) {
             hero_mark(hero_slot(newest()));
-            bump(np, np_slot(newest()));
+            t_bump(newest(), np_words(newest()));
         }
     }
     if (rd_.on && nw.seek)
@@ -2510,6 +2527,63 @@ void Style::bump(Pl& p, Rect r)
     p.ink = p.ink.unite(r);
     p.ver++;
     seq_++;
+}
+
+void Style::bump_parts(Pl& p, const Rect* parts, int n)
+{
+    if (n <= 0)
+        return;
+    p.log.add(p.ver, p.ver + 1, parts, n);
+    for (int i = 0; i < n; i++)
+        p.ink = p.ink.unite(parts[i]);
+    p.ver++;
+    seq_++;
+}
+
+bool Style::t_owns(int area, Rect r) const
+{
+    for (int k = std::max(0, r.y0 / kTRowH); k < kTRows && k * kTRowH < r.y1; k++)
+        if (t_own_[(size_t)k] != area)
+            return false;
+    return true;
+}
+
+void Style::t_bump(int area, Rect r)
+{
+    TArea& a = t_area_[area];
+    if (!t_owns(area, r))
+        a.owed = a.owed.unite(r);
+    else if (running() && (!sw_.on || sw_.seen))
+        a.held = a.held.unite(r);
+    else
+        bump(pl_[pl_of(kStyT)], r);
+}
+
+void Style::t_flush(Rect TArea::*from)
+{
+    Rect parts[kTAreas];
+    int n = 0;
+    for (int i = 0; i < kTAreas; i++)
+        if (Rect r = std::exchange(t_area_[i].*from, Rect{}); !r.empty()) {
+            if (t_owns(i, r))
+                parts[n++] = r;
+            else
+                t_area_[i].owed = t_area_[i].owed.unite(r);
+        }
+    bump_parts(pl_[pl_of(kStyT)], parts, n);
+}
+
+void Style::t_late(Rect box, bool owed)
+{
+    for (int i = 0; i < kTAreas; i++) {
+        Rect in = box.intersect(i < kTHot ? np_words(i) : dev_hot_rows(i - kTHot));
+        if (in.empty())
+            continue;
+        if (owed)
+            t_area_[i].late = t_area_[i].late.unite(in);
+        else
+            late_done(t_area_[i].late, in);
+    }
 }
 
 void Style::rows_bump(Pl& p, Rect* slots, int n, bool art)
@@ -4123,9 +4197,8 @@ void Style::dev_step(int64_t now)
         std::string text = r.dev.name + "\n" + r.state + "\n" + std::to_string(thin < 0 ? 0 : edge_of(sides_[thin]));
         if (r.hot >= 0 && dev_hot_[r.hot] != text) {
             dev_hot_[r.hot] = text;
-            Pl& p = pl_[pl_of(kStyT)];
-            bump(p, dev_hot_rect(r.hot, false).unite(dev_hot_rect(r.hot, true)));
-            dev_ver_ = p.ver;
+            t_bump(kTHot + r.hot, dev_hot_rows(r.hot));
+            dev_ver_ = pl_[pl_of(kStyT)].ver;
         }
     }
     if (ran || moved)
@@ -5295,6 +5368,7 @@ void Style::thaw()
             p.owed = {};
             bump(p, r);
         }
+    t_flush(&TArea::held);
 }
 
 void Style::land(int64_t now)
@@ -5405,7 +5479,7 @@ Rect Style::playing_cover(int side, bool& ring) const
     }
     if (sd.screen == (int)Screen::Album)
         return sd.item == shown_.album ? hero_art() : Rect{};
-    if (queue_side(sd))
+    if (head_side(sd))
         return hero_art();
     if (!art_list(sd) || !sd.rings)
         return {};
@@ -5475,7 +5549,7 @@ void Style::shrink()
         land = row_cell((int)b.item);
         row = (int)b.item;
     } else if (s == Screen::Np && shown_.now.valid &&
-               (queue_side(b) || (b.screen == (int)Screen::Album && b.item == shown_.album))) {
+               (head_side(b) || (b.screen == (int)Screen::Album && b.item == shown_.album))) {
         to = np_art();
         land = np_cell_[0];
     } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
@@ -8862,7 +8936,7 @@ bool Style::slot_live(int i) const
 bool Style::hero_shown() const
 {
     auto home = [&](int s) {
-        return s >= 0 && (sides_[s].screen == (int)Screen::Home || queue_side(sides_[s]));
+        return s >= 0 && (sides_[s].screen == (int)Screen::Home || head_side(sides_[s]));
     };
     return lk_.on || home(front_) || home(narrow_) || pr_.on || pr_.arm || stack_.back().screen == Screen::Home ||
            (busy() && (wipes() || home(move_.from) || home(move_.to)));
@@ -8879,7 +8953,7 @@ void Style::hero_mark(Rect r)
 void Style::slot_mark(int slot, int bits)
 {
     if (bits & kSlotNp)
-        bump(pl_[pl_of(kStyT)], np_slot(slot));
+        t_bump(slot, np_words(slot));
     if (bits & kSlotRows)
         bump_set(slot);
     if (bits & kSlotHero)
@@ -9096,7 +9170,7 @@ void Style::bump_times(int slot)
     const Slot& sl = slots_[slot];
     int x1 = px_of(tok::rail_contentX1), dy = np_slot(slot).y0 - kNpLinesTop, tw = 0, tx = np_times_x(sl);
     Rect a = line_box(kScreen.x0, x1, px_of(tok::rail_npAlbumBaseline), px_of(tok::rail_npAlbum), 0);
-    bump(pl_[pl_of(kStyT)], {tx, a.y0 + dy, x1, a.y1 + dy});
+    t_bump(slot, {tx, a.y0 + dy, x1, a.y1 + dy});
     for (int k = 0, n = set_rows(sl.now); k < n; k++)
         tw = std::max(tw, next_time_w(sl, k));
     Rect r = next_slot(slot, 0).unite(next_slot(slot, kNextRows - 1));
@@ -10203,15 +10277,14 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
     bool owed = f.owed_epoch() != epoch || f.fallback_misses() != misses || f.deferrals() != deferred;
     Rect& late = st->pl_[pl_of(id)].late;
     Rect box = o.clip().intersect(extent_rect(id));
-    if (owed) {
+    if (owed)
         st->pl_owed_ |= 1u << pl_of(id);
+    if (id == kStyT)
+        st->t_late(box, owed);
+    else if (owed)
         late = late.unite(box);
-    } else if (box.x0 <= late.x0 && box.x1 >= late.x1) {
-        if (box.y0 <= late.y0)
-            late.y0 = std::max(late.y0, std::min(box.y1, late.y1));
-        else if (box.y1 >= late.y1)
-            late.y1 = std::min(late.y1, std::max(box.y0, late.y0));
-    }
+    else
+        late_done(late, box);
 #if FD_DEVCTL
     if (log_frames_on())
         log_info("funeos: style paint %u v %u %lld us%s\n", (unsigned)id, (unsigned)v,

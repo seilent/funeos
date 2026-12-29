@@ -389,6 +389,17 @@ constexpr int kIdleBands = 4;
 
 constexpr Rect np_slot(int i) { return {0, i * kNpSlotH, kPortraitW, (i + 1) * kNpSlotH}; }
 
+constexpr int kTRowH = 52, kTRowsSlot = kNpSlotH / kTRowH, kTRows = kNpSlots * kTRowsSlot, kTRowsWords = 4;
+constexpr Rect np_words(int i)
+{
+    int y = np_slot(i).y0;
+    return {0, y, kPortraitW, y + kTRowsWords * kTRowH};
+}
+static_assert(kNpSlotH % kTRowH == 0, "a StyT slot is a whole number of rows");
+static_assert(!board::kStyleUi || kNpLinesTop + kTRowsWords * kTRowH >=
+                                      px_of(tok::rail_npAlbumBaseline) + px_of(tok::rail_npAlbum) / 3,
+              "a track's lines stand in the first rows of their StyT slot");
+
 constexpr int kBands = kPortraitH / px_of(tok::rail_bandH);
 constexpr int bands_ms()
 {
@@ -801,6 +812,11 @@ constexpr Rect dev_hot_rect(int i, bool thin)
     int y = np_slot(i).y1 - (thin ? 2 : 4) * kTextSlotH;
     return {0, y, kPortraitW, y + 2 * kTextSlotH};
 }
+constexpr Rect dev_hot_rows(int i) { return {0, dev_hot_rect(i, false).y0, kPortraitW, np_slot(i).y1}; }
+constexpr int kTAreas = kNpSlots + kDevHot, kTHot = kNpSlots;
+static_assert(kTAreas <= DamageLog::kParts, "every owner of StyT rows has its own part of a change");
+static_assert(!board::kStyleUi || dev_hot_rows(0).y0 >= np_words(0).y1,
+              "a filled device tile's words stand past the StyT rows of a track's lines");
 static_assert(!board::kStyleUi || (kDevHot <= kNpSlots && kNpLinesTop + kNpSlotH - 4 * kTextSlotH >= kNextTop),
               "a filled device tile's words stand under a track's lines in StyT, once per page width");
 
@@ -3122,6 +3138,7 @@ private:
     bool painted(uint16_t id) const { return on() && pl_of(id) >= 0; }
     bool art_list(const Side& sd) const;
     static bool queue_side(const Side& sd) { return sd.screen == (int)Screen::Queue; }
+    static bool head_side(const Side& sd) { return queue_side(sd); }
     static bool queue_list(const Side& sd) { return sd.screen == (int)Screen::Playlist || queue_side(sd); }
     static bool hero_side(const Side& sd) { return sd.screen == (int)Screen::Album || queue_list(sd); }
     int hero_end(const Side& sd) const { return list_top(sd) - (queue_side(sd) ? kCtlH : 0); }
@@ -3151,6 +3168,7 @@ private:
     bool head_pair() const;
     void head_find();
     void head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const;
+    void head_fly(Frame& f, uint16_t first, double q1, double q2, int words, Rect view, int64_t now) const;
     static int art_x(const Side& sd) { return px_of(queue_list(sd) ? tok::rail_nextTextX : tok::rail_artTextX); }
     static int art_dy(const Side& sd) { return queue_list(sd) ? kNextDy : kArtSlotDy; }
     static int art_side_x(const Side& sd) { return queue_list(sd) ? art_x(sd) : side_x(sd, art_x(sd)); }
@@ -3653,6 +3671,23 @@ private:
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit = Hit::None,
                    bool carry = false);
     void bump(Pl& p, Rect r);
+    void bump_parts(Pl& p, const Rect* parts, int n);
+    struct TArea {
+        Rect owed, held, late;
+    };
+    static constexpr std::array<uint8_t, kTRows> t_rows()
+    {
+        std::array<uint8_t, kTRows> out{};
+        for (int k = 0; k < kTRows; k++) {
+            int slot = k / kTRowsSlot, hot = slot < kDevHot ? kTHot + slot : kTAreas;
+            out[(size_t)k] = (uint8_t)(k % kTRowsSlot < kTRowsWords ? slot : hot);
+        }
+        return out;
+    }
+    bool t_owns(int area, Rect r) const;
+    void t_bump(int area, Rect r);
+    void t_flush(Rect TArea::*from);
+    void t_late(Rect box, bool owed);
     void rows_bump(Pl& p, Rect* slots, int n, bool art);
     bool row_old(const Pl& p, Rect slot, bool art) const;
     void bump_ink(Pl& p, Rect ink, Rect more = {});
@@ -4217,6 +4252,8 @@ private:
     std::vector<PageId> left_;
     PlayAsk play_ask_;
     Pl pl_[kPls];
+    std::array<uint8_t, kTRows> t_own_ = t_rows();
+    TArea t_area_[kTAreas];
     Side sides_[2];
     int front_ = 0;
     pos64 home_pos_ = -1;

@@ -37,7 +37,7 @@ ratchet|direct|ui/app.cpp|App::draw_np_variant|1
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::page_direct|2
-ratchet|gl|ui/app.cpp|*|430
+ratchet|gl|ui/app.cpp|*|429
 ratchet|gl|ui/app.h|*|34
 ratchet|gl|ui/devclass.cpp|*|1
 ratchet|gl|ui/glroles.h|*|49

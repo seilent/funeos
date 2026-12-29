@@ -50954,8 +50954,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (a.move_.kind() == MoveKind::T7) {
         int64_t slack = slack_of();
         uint64_t sent = a.backend_.stats().upload;
-        if (!kOpenAfterPost || !std::exchange(a.mv_.sent_late, false) || !a.window_open())
-            a.np_pane_up(n, budget);
+        if ((!kOpenAfterPost || !std::exchange(a.mv_.sent_late, false) || !a.window_open()) && n.band)
+            a.np_pane_up(kMvNpArrive, budget);
         a.np_band_put(n, budget, slack);
         if (kNpAfterPost && !a.backend_.cpu_run() &&
             (kOpenAfterPost || !(a.backend_.holding() || a.mv_.np_missed)))
@@ -51033,7 +51033,7 @@ bool App::MoveHooks::fills() const
 {
     if (kNpAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
-    return a.mv_.np_later || a.opens_late() || a.hub_copy_late();
+    return a.mv_.np_later || a.np_home_late() || a.opens_late() || a.hub_copy_late();
 }
 
 bool App::MoveHooks::holds(WarmBy by) const
@@ -51046,18 +51046,24 @@ void App::MoveHooks::fill(int64_t& budget)
 {
     int64_t was = budget;
     a.np_slice_after();
-    if (a.move_.kind() == MoveKind::T8)
-        return;
-    if (a.move_.kind() == MoveKind::T7) {
-        if (a.np_pend_ || !a.np_.by_ops())
-            return;
-        GpuLayer& pane = a.gpu_mv_[gl::Np - gl::MvB0];
-        for (bool more = a.mv_.np_bound; more;) {
+    auto rows = [&](uint16_t layer) {
+        for (bool more = true; more;) {
             int64_t part = std::min(a.backend_.window_bytes(budget), kMoveTickBytes / 6), left = part;
-            a.np_pane_up(pane, left);
+            a.np_pane_up(layer, left);
             budget -= part - left;
             more = left < part;
         }
+    };
+    if (a.move_.kind() == MoveKind::T8) {
+        if (a.np_home_late())
+            rows(a.pane_id(true));
+        return;
+    }
+    if (a.move_.kind() == MoveKind::T7) {
+        if (a.np_pend_ || !a.np_.by_ops())
+            return;
+        if (a.mv_.np_bound && a.twins_.twin(kMvNpArrive)->band)
+            rows(kMvNpArrive);
         a.mv_.sent_late = true;
         uint64_t sent = a.backend_.stats().upload;
         a.np_fill(budget, was);
@@ -51077,10 +51083,18 @@ void App::MoveHooks::fill(int64_t& budget)
     a.mv_.sent_skip = false;
 }
 
-void App::np_pane_up(GpuLayer& n, int64_t& budget)
+void App::np_pane_up(uint16_t layer, int64_t& budget)
 {
-    if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
-        backend_.upload(gl::Np, n, budget);
+    if (GpuLayer* l = twins_.twin(layer); l && l->painted && l->rows < std::min(l->t.h, l->avail))
+        backend_.upload(move_role(layer), *l, budget);
+}
+
+bool App::np_home_late()
+{
+    if (!kNpAfterPost || kOpenAfterPost || move_.kind() != MoveKind::T8 || !mv_.to_home || backend_.cpu_run())
+        return false;
+    const GpuLayer* l = twins_.twin(pane_id(true));
+    return l && l->painted && !l->over && l->rows < std::min(l->t.h, l->avail);
 }
 
 void App::np_slice_after()
@@ -52243,7 +52257,8 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
         {
             GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
             int64_t budget = a.backend_.tick_budget();
-            a.np_pane_up(n, budget);
+            if (n.band)
+                a.np_pane_up(kMvNpArrive, budget);
             a.np_owed_put(n);
             a.np_band_put(n, budget, budget);
             return 1;

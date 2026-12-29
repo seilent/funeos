@@ -211,7 +211,7 @@ constexpr int kVolumeIndexDb2[] = {
     -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0};
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
-constexpr EqCost kEqCost{0.009, 0.0185, {10.7, 15.7, 30.5, 60.3}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
+constexpr EqCost kEqCost{0.009, 0.0185, {10.7, 15.7, 30.5, 60.3}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.3, 3.9, 5.4, 7.7, 8.3},
                           {10.4, 10.4, 10.4, 10.4, 10.4}, 80, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr uint32_t kApeExtraMax = 384000;

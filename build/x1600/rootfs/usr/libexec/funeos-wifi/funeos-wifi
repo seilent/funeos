@@ -611,7 +611,7 @@ cmd_up() {
     fi
     seed
     if ! pid_of wpa_supplicant > /dev/null; then
-        rm -f "$run/ctrl/wlan0"
+        rm -f "$run/ctrl/wlan0" "$conf.tmp" "$conf".tmp-*
         case $board in
             a30 | a40 | a50) sleep 0.3 ;;
         esac

@@ -22,6 +22,8 @@ typedef struct {
   uint32_t *idx;
   uint32_t groups;
   uint32_t id;
+  long row_bytes;
+  uint64_t keep;
 } fd_store;
 
 static __thread struct {
@@ -30,6 +32,11 @@ static __thread struct {
   fd_store *stores[MAX_COMPONENTS];
   int count, open;
 } pool;
+
+static __thread struct {
+  int on;
+  unsigned from, to;
+} band;
 
 static __thread unsigned compactions;
 static __thread size_t live_peak;
@@ -41,7 +48,7 @@ static fd_store *store_of(backing_store_ptr info)
   return s;
 }
 
-size_t fd_jstore_put(const JCOEF *c, unsigned char *o)
+static size_t put_values(const JCOEF *c, unsigned char *o, uint64_t keep)
 {
   unsigned char *p = o;
   int any = 0;
@@ -54,6 +61,8 @@ size_t fd_jstore_put(const JCOEF *c, unsigned char *o)
       if (!v)
         continue;
       m |= (uint64_t)1 << k;
+      if (!(keep >> k & 1))
+        continue;
       if (v >= -127 && v <= 127) {
         *p++ = (unsigned char)(signed char)v;
       } else {
@@ -68,7 +77,7 @@ size_t fd_jstore_put(const JCOEF *c, unsigned char *o)
   return any ? (size_t)(p - o) : 0;
 }
 
-void fd_jstore_get(const unsigned char *p, JCOEF *c)
+static void get_values(const unsigned char *p, JCOEF *c, uint64_t keep)
 {
   memset(c, 0, FD_GROUP_BYTES);
   for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
@@ -78,7 +87,9 @@ void fd_jstore_get(const unsigned char *p, JCOEF *c)
     while (m) {
       int k = __builtin_ctzll(m);
       m &= m - 1;
-      if (*p == 0x80) {
+      if (!(keep >> k & 1)) {
+        c[k] = 1;
+      } else if (*p == 0x80) {
         c[k] = (JCOEF)(p[1] | p[2] << 8);
         p += 3;
       } else {
@@ -88,12 +99,80 @@ void fd_jstore_get(const unsigned char *p, JCOEF *c)
   }
 }
 
+size_t fd_jstore_put(const JCOEF *c, unsigned char *o)
+{
+  return put_values(c, o, ~(uint64_t)0);
+}
+
+void fd_jstore_get(const unsigned char *p, JCOEF *c)
+{
+  get_values(p, c, ~(uint64_t)0);
+}
+
+static uint64_t used_coefs(int size)
+{
+  unsigned line = size == 1 ? 0x01 : size == 2 ? 0xAB : size == 4 ? 0xEF : size < DCTSIZE ? (1u << size) - 1 : 0xFF;
+  uint64_t m = 0x0F0F0F0F;
+  for (int y = 0; y < DCTSIZE; y++)
+    if (line >> y & 1)
+      m |= (uint64_t)line << (y * DCTSIZE);
+  return m;
+}
+
+static uint64_t kept_coefs(j_common_ptr cinfo, long bytes)
+{
+  j_decompress_ptr d = (j_decompress_ptr)cinfo;
+  uint64_t m = 0;
+  if (!cinfo->is_decompressor || !d->comp_info)
+    return ~(uint64_t)0;
+  for (int i = 0; i < d->num_components; i++) {
+    const jpeg_component_info *p = &d->comp_info[i];
+    long w = jround_up((long)p->width_in_blocks, (long)p->h_samp_factor),
+         h = jround_up((long)p->height_in_blocks, (long)p->v_samp_factor);
+    if (w * h * (long)sizeof(JBLOCK) == bytes)
+      m |= used_coefs(p->DCT_scaled_size);
+  }
+  return m ? m : ~(uint64_t)0;
+}
+
+static int whole_group(const fd_store *s, uint32_t g)
+{
+  long at = (long)g * FD_GROUP_BYTES;
+  return !band.on || (at / s->row_bytes < (long)band.to && (at + FD_GROUP_BYTES - 1) / s->row_bytes >= (long)band.from);
+}
+
+static size_t put_marks(const JCOEF *c, unsigned char *o)
+{
+  int any = 0;
+  for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
+    uint64_t m = 0;
+    for (int k = 0; k < DCTSIZE2; k++)
+      m |= (uint64_t)(c[k] != 0) << k;
+    memcpy(o + b * 8, &m, 8);
+    any |= m != 0;
+  }
+  return any ? FD_GROUP * 8 : 0;
+}
+
+static void get_marks(const unsigned char *p, JCOEF *c)
+{
+  memset(c, 0, FD_GROUP_BYTES);
+  for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
+    uint64_t m;
+    memcpy(&m, p + b * 8, 8);
+    for (; m; m &= m - 1)
+      c[__builtin_ctzll(m)] = 1;
+  }
+}
+
 static void get_group(const fd_store *s, uint32_t g, JCOEF *c)
 {
-  if (s->idx[g])
-    fd_jstore_get(pool.base + s->idx[g] - 1 + FD_HEAD, c);
-  else
+  if (!s->idx[g])
     memset(c, 0, FD_GROUP_BYTES);
+  else if (whole_group(s, g))
+    get_values(pool.base + s->idx[g] - 1 + FD_HEAD, c, s->keep);
+  else
+    get_marks(pool.base + s->idx[g] - 1 + FD_HEAD, c);
 }
 
 static void compact(void)
@@ -119,7 +198,7 @@ static void compact(void)
 static void put_record(j_common_ptr cinfo, fd_store *s, uint32_t g, const JCOEF *c)
 {
   unsigned char rec[FD_RECORD];
-  size_t body = fd_jstore_put(c, rec + FD_HEAD);
+  size_t body = whole_group(s, g) ? put_values(c, rec + FD_HEAD, s->keep) : put_marks(c, rec + FD_HEAD);
   if (s->idx[g]) {
     uint32_t dead = FD_DEAD;
     memcpy(pool.base + s->idx[g] - 1 + 2, &dead, 4);
@@ -259,6 +338,10 @@ jpeg_open_backing_store(j_common_ptr cinfo, backing_store_ptr info,
   s->idx = idx;
   s->groups = (uint32_t)groups;
   s->id = (uint32_t)pool.count;
+  s->keep = kept_coefs(cinfo, total_bytes_needed);
+  s->row_bytes = total_bytes_needed;
+  if (cinfo->is_decompressor && ((j_decompress_ptr)cinfo)->total_iMCU_rows)
+    s->row_bytes = total_bytes_needed / (long)((j_decompress_ptr)cinfo)->total_iMCU_rows;
   pool.stores[pool.count++] = s;
   pool.open++;
   memcpy(info->temp_name, &s, sizeof s);
@@ -270,6 +353,42 @@ jpeg_open_backing_store(j_common_ptr cinfo, backing_store_ptr info,
 int fd_jstore_open(void)
 {
   return pool.open > 0;
+}
+
+void fd_jstore_band(int on, unsigned from, unsigned to)
+{
+  band.on = on;
+  band.from = from;
+  band.to = to;
+}
+
+size_t fd_jstore_room(void)
+{
+  return pool.cap;
+}
+
+size_t fd_jstore_load(unsigned *rows, unsigned n)
+{
+  size_t fixed = 0;
+  for (int i = 0; i < pool.count; i++) {
+    const fd_store *s = pool.stores[i];
+    for (uint32_t g = 0; g < s->groups; g++) {
+      const unsigned char *p;
+      unsigned v = 0;
+      if (!s->idx[g])
+        continue;
+      p = pool.base + s->idx[g] - 1 + FD_HEAD;
+      for (int b = 0; b < FD_GROUP; b++) {
+        uint64_t m;
+        memcpy(&m, p + b * 8, 8);
+        v += (unsigned)__builtin_popcountll(m & s->keep) + (m & 1) * 2;
+      }
+      long r = (long)g * FD_GROUP_BYTES / s->row_bytes;
+      rows[r < (long)n ? r : (long)n - 1] += v;
+      fixed += FD_HEAD + FD_GROUP * 8;
+    }
+  }
+  return fixed;
 }
 
 unsigned fd_jstore_compactions(void)

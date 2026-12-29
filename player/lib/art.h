@@ -97,7 +97,8 @@ struct Thumbs {
     size_t arena_peak = 0, need = 0;
     int64_t read_ns = 0, scale_ns = 0;
     int err = 0;
-    const std::atomic<bool>*stop = nullptr, *turn = nullptr;
+    bool slow = false, halted = false;
+    const std::atomic<bool>*stop = nullptr, *turn = nullptr, *halt = nullptr;
     bool read_anon = true;
     std::function<void()> on_size, on_read, on_row;
 };
@@ -107,6 +108,10 @@ struct PixSink {
     void* ctx = nullptr;
     bool (*start)(void* ctx, int w, int h) = nullptr;
     void (*source)(void* ctx, int w, int h) = nullptr;
+    void (*again)(void* ctx) = nullptr;
+    bool* slow = nullptr;
+    size_t each = sizeof(Pix);
+    bool parts = true;
 };
 
 ArtStatus decode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, Arena& arena, Thumbs& out, std::string* why,
@@ -578,6 +583,7 @@ public:
     pid_t tid() const { return tid_.load(); }
     void set_options(const ArtOptions& o) { opts_ = o; }
     void set_append(AppendKind a) { append_ = a; }
+    void set_build(uint64_t b) { build_ = b; }
     void set_writable(bool on);
     void set_screen(bool on);
     void set_lit(bool on) { lit_ = on; }
@@ -862,7 +868,10 @@ private:
     void mark_bad(const ArtSource& s);
     std::vector<uint8_t> bad_bytes() const;
     void write_list(const char* name, std::vector<uint8_t> b);
-    void mark_capped(const ArtSource& s);
+    enum class CapFor { List, Mv };
+    uint64_t cap_key(CapFor use, int starts) const;
+    bool capped(const ArtSource& s, CapFor use) const;
+    void mark_capped(const ArtSource& s, CapFor use = CapFor::List, bool slow = false);
     void mark_same(const ArtSource& track, const ArtSource& album);
     void flush_same();
     bool arena_ready();
@@ -942,9 +951,10 @@ private:
     struct MvLift {
         ArtService* svc = nullptr;
         size_t k = 0;
-        bool urgent = false, raised = false;
+        bool urgent = false, raised = false, calm = false;
     };
     static void mv_lift(void* p);
+    static void mv_calm(void* p);
     void mv_rows(DecodeAsk& a, DecodeDone& d);
     void book_rows(DecodeAsk& a, DecodeDone& d);
     int decode_pick(bool urgent, bool area = false) const;
@@ -1234,6 +1244,7 @@ private:
         uint64_t key;
     };
     std::vector<Capped> capped_;
+    std::vector<Bad> slow_[2];
     struct Same {
         Bad track, album;
     };
@@ -1493,6 +1504,7 @@ private:
     bool bd_raised_ = false;
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;
+    uint64_t build_ = 0;
     std::atomic<bool> quit_{false};
     bool sync_ = false, held_ = false, busy_ = false, enter_hold_ = false, apart_ = false;
     int efd_ = -1;

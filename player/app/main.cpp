@@ -23560,6 +23560,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     };
     ident.wire(library, persist, dirs.data, &net_clock);
     art.set_log(&ident.log());
+    art.set_build(hash64(FUNEOS_VERSION));
     ident.log().lrc_moved = [&art](uint64_t card, const std::vector<std::pair<std::string, std::string>>& m) {
         art.lrc_moved(card, m);
     };

@@ -55,11 +55,16 @@ namespace {
 
 constexpr uint32_t kJpegSpaces = 1u << JCS_GRAYSCALE | 1u << JCS_YCbCr | 1u << JCS_RGB;
 constexpr uint32_t kArtMaxHeight = 1u << 16;
+constexpr int kBandMost = 8;
+constexpr int64_t kBandMs = 20000;
+constexpr unsigned kBandRim = 3;
 constexpr uint64_t cap_mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull; }
 constexpr uint64_t kDecoders = (uint64_t)LIBJPEG_TURBO_VERSION_NUMBER << 24 | SPNG_VERSION_MAJOR << 16 |
                                SPNG_VERSION_MINOR << 8 | SPNG_VERSION_PATCH;
 constexpr uint64_t kCapKey = cap_mix(
-    cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight), kJpegSpaces),
+    cap_mix(cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight),
+                    kJpegSpaces),
+            (uint64_t)kBandMost),
     kDecoders);
 constexpr size_t kSameMax = 16384;
 
@@ -562,11 +567,20 @@ bool over_cap(const JErr& err)
 
 constexpr int kArtScans = 100;
 
+int64_t thread_ms()
+{
+    timespec t{};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
 struct JStop {
     jpeg_progress_mgr pub;
     const std::atomic<bool>* stop = nullptr;
+    const std::atomic<bool>* halt = nullptr;
     const std::function<void()>* on_row = nullptr;
-    volatile bool hit = false;
+    int64_t until = 0;
+    volatile bool hit = false, halted = false, late = false;
 };
 
 void j_progress(j_common_ptr c)
@@ -574,10 +588,14 @@ void j_progress(j_common_ptr c)
     JStop* p = (JStop*)c->progress;
     if (p->on_row && *p->on_row)
         (*p->on_row)();
-    if (p->stop->load()) {
+    if (p->stop && p->stop->load())
         p->hit = true;
+    else if (p->halt && p->halt->load())
+        p->halted = true;
+    else if (p->until && thread_ms() >= p->until)
+        p->late = true;
+    if (p->hit || p->halted || p->late)
         ERREXIT(c, JERR_OUT_OF_MEMORY);
-    }
     if (((j_decompress_ptr)c)->input_scan_number > kArtScans)
         ERREXIT(c, JERR_NOTIMPL);
 }
@@ -611,7 +629,178 @@ size_t coef_bytes(jpeg_decompress_struct& c)
     return (size_t)std::min<uint64_t>(n, SIZE_MAX);
 }
 
-ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
+struct BandJob {
+    bool over = false, fancy = true, slow = false;
+    unsigned num = 0;
+    int64_t t0 = 0;
+    int w = 0, h = 0, W = 0, H = 0;
+    J_DCT_METHOD dct = JDCT_ISLOW;
+    JStop* prog = nullptr;
+};
+
+struct BandPass {
+    unsigned from = 0, to = 0, total = 0;
+    size_t fixed = 0, room = 0;
+};
+
+template <class F>
+ArtStatus band_pass(Stream& s, const BandJob& j, BandPass& p, std::vector<unsigned>& load, uint32_t* px, F&& row,
+                    std::string* why)
+{
+    jpeg_decompress_struct c;
+    JErr err;
+    memset(&c, 0, sizeof c);
+    c.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = j_exit;
+    err.pub.emit_message = j_emit;
+    err.pub.output_message = j_output;
+    volatile bool created = false;
+    s.pos = 0;
+    if (setjmp(err.jump)) {
+        const bool cut = j.prog->hit || j.prog->halted, capped = !cut && !j.prog->late && over_cap(err);
+        if (created)
+            jpeg_destroy_decompress(&c);
+        fd_jstore_band(0, 0, 0);
+        if (why)
+            *why = cut ? "stopped" : capped ? "progressive coefficients over the cap" : err.msg;
+        return j.prog->hit         ? ArtStatus::Stopped
+               : j.prog->halted    ? ArtStatus::Failed
+               : j.prog->late      ? ArtStatus::Ok
+               : capped            ? ArtStatus::Capped
+               : memory_error(err) ? ArtStatus::Memory
+                                   : ArtStatus::Failed;
+    }
+    jpeg_create_decompress(&c);
+    created = true;
+    c.progress = &j.prog->pub;
+    j_source(c, s);
+    jpeg_read_header(&c, TRUE);
+    c.out_color_space = JCS_EXT_BGRX;
+    c.dct_method = j.dct;
+    c.do_fancy_upsampling = j.fancy;
+    c.scale_denom = 8;
+    c.scale_num = j.num;
+    jpeg_calc_output_dimensions(&c);
+    p.total = c.total_iMCU_rows;
+    const unsigned high = (unsigned)(c.max_v_samp_factor * c.min_DCT_scaled_size);
+    const bool count = !p.to;
+    fd_jstore_band(1, p.from > kBandRim ? p.from - kBandRim : 0, count ? 0 : p.to + kBandRim);
+    jpeg_start_decompress(&c);
+    const unsigned y0 = count ? 1 : p.from * high,
+                   y1 = count ? 1 : p.to >= p.total ? c.output_height : std::min(p.to * high, c.output_height);
+    while (c.output_scanline < y1) {
+        const unsigned y = c.output_scanline;
+        JSAMPROW rows[1] = {(JSAMPROW)px};
+        jpeg_read_scanlines(&c, rows, 1);
+        if (y >= y0)
+            row((int)y, px);
+    }
+    if (count) {
+        load.assign(p.total, 0);
+        p.fixed = fd_jstore_load(load.data(), p.total);
+        p.room = fd_jstore_room();
+    } else if (y1 == c.output_height) {
+        jpeg_finish_decompress(&c);
+    }
+    jpeg_destroy_decompress(&c);
+    created = false;
+    fd_jstore_band(0, 0, 0);
+    if (err.truncated) {
+        if (why)
+            *why = "truncated";
+        return ArtStatus::Failed;
+    }
+    return ArtStatus::Ok;
+}
+
+template <class I, class F>
+ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, std::string* why)
+{
+    arena.rewind(0);
+    uint32_t* px = (uint32_t*)arena.alloc((size_t)j.w * 4);
+    if (!px || !init()) {
+        if (why)
+            *why = "no memory for the rows";
+        return ArtStatus::Memory;
+    }
+    const size_t mark = arena.used();
+    std::vector<unsigned> load;
+    BandPass p;
+    auto held = [&] {
+        if (why)
+            *why = "no memory room";
+        return ArtStatus::Held;
+    };
+    auto slow = [&](const std::string& what) {
+        j.slow = true;
+        if (why)
+            *why = "progressive coefficients over the cap, " + what + " over " + std::to_string(kBandMs) + " ms";
+        return ArtStatus::Capped;
+    };
+    if (!arena.admitted())
+        return held();
+    const int64_t t0 = thread_ms();
+    j.prog->until = j.t0 + kBandMs / 2;
+    ArtStatus st = band_pass(s, j, p, load, px, row, why);
+    arena.rewind(mark);
+    if (j.prog->late)
+        return slow("the first pass");
+    if (st != ArtStatus::Ok)
+        return st;
+    j.prog->until = j.t0 + kBandMs;
+    const int64_t pass = thread_ms() - t0;
+    size_t room = p.room / 4 * 3;
+    auto next = [&](unsigned from) {
+        unsigned to = from, at = from > kBandRim ? from - kBandRim : 0;
+        size_t sum = p.fixed;
+        while (to < p.total) {
+            for (; at < std::min(to + 1 + kBandRim, p.total); at++)
+                sum += load[at];
+            if (sum > room)
+                break;
+            to++;
+        }
+        return to;
+    };
+    auto bands = [&](unsigned from) {
+        int n = 0;
+        for (unsigned to; from < p.total && n <= kBandMost; from = to, n++)
+            if (to = next(from); to == from)
+                return kBandMost + 1;
+        return n;
+    };
+    int n = bands(0), ran = 0;
+    for (p.from = 0; p.from < p.total;) {
+        if (n > kBandMost) {
+            if (why)
+                *why = "progressive coefficients over the cap, more than " + std::to_string(kBandMost) + " bands";
+            return ArtStatus::Capped;
+        }
+        if (thread_ms() + (n - ran) * pass > j.prog->until)
+            return slow(std::to_string(n) + " bands of " + std::to_string(pass) + " ms");
+        if (!arena.admitted())
+            return held();
+        p.to = next(p.from);
+        st = band_pass(s, j, p, load, px, row, why);
+        arena.rewind(mark);
+        ran++;
+        if (j.prog->late)
+            return slow("band " + std::to_string(ran) + " of " + std::to_string(n));
+        if (st == ArtStatus::Capped) {
+            room = room / 4 * 3;
+            n = ran + bands(p.from);
+            continue;
+        }
+        if (st != ArtStatus::Ok)
+            return st;
+        p.from = p.to;
+    }
+    log_info("funeos: art progressive cover in %d bands, a pass %lld ms, all %lld ms, %zu KiB of marks, room %zu KiB\n",
+             ran, (long long)pass, (long long)(thread_ms() - j.t0), p.fixed >> 10, p.room >> 10);
+    return ArtStatus::Ok;
+}
+
+ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why, BandJob& job)
 {
     jpeg_decompress_struct c;
     JErr err;
@@ -625,11 +814,15 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     prog.pub.progress_monitor = j_progress;
     prog.stop = out.stop;
     prog.on_row = &out.on_row;
+    prog.halt = out.halt;
     if (setjmp(err.jump)) {
-        bool capped = !prog.hit && over_cap(err), ours = !prog.hit && !capped && memory_error(err);
+        const bool cut = prog.hit || prog.halted;
+        bool capped = !cut && over_cap(err), ours = !cut && !capped && memory_error(err);
         bool pressed = arena.pressed() && (capped || ours);
+        job.over = capped && !pressed && job.num;
+        out.halted = prog.halted;
         if (why)
-            *why = prog.hit ? "stopped" : pressed ? "no memory room"
+            *why = cut ? "stopped" : pressed ? "no memory room"
                    : capped ? "progressive coefficients over the cap" : err.msg;
         if (created)
             jpeg_destroy_decompress(&c);
@@ -641,7 +834,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     }
     jpeg_create_decompress(&c);
     created = true;
-    if (out.stop)
+    if (out.stop || out.halt)
         c.progress = &prog.pub;
     j_source(c, s);
     jpeg_read_header(&c, TRUE);
@@ -665,6 +858,9 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
     int w = (int)c.output_width, h = (int)c.output_height;
     if (!arena.admit((size_t)w * 4 + thumb_work(target), coef_bytes(c)))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
+    job.num = c.scale_num;
+    job.w = w;
+    job.h = h;
     Accum acc;
     Sizes z;
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
@@ -686,6 +882,27 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why)
         return ArtStatus::Failed;
     }
     return build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
+}
+
+ArtStatus jpeg_wide(Stream& s, Arena& arena, Thumbs& out, std::string* why, BandJob& job)
+{
+    Accum acc;
+    Sizes z;
+    JStop prog{};
+    prog.pub.progress_monitor = j_progress;
+    prog.stop = out.stop;
+    prog.halt = out.halt;
+    prog.on_row = &out.on_row;
+    job.prog = &prog;
+    job.dct = JDCT_IFAST;
+    job.fancy = false;
+    ArtStatus st = jpeg_bands(
+        s, arena, job,
+        [&] { return acc.init(arena, job.w, job.h, thumb_top(out.want)) && z.init(arena, acc, out.want); },
+        [&](int y, const uint32_t* px) { acc.row(y, px); }, why);
+    out.slow = job.slow;
+    out.halted = prog.halted;
+    return st != ArtStatus::Ok ? st : build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
 }
 
 template <class L> ArtStatus jpeg_full(Stream& s, int w, int h, ImageT<X888, L>& out, std::string* why)
@@ -913,9 +1130,13 @@ ArtStatus decode(Stream& s, ArtKind kind, Arena& arena, Thumbs& out, std::string
         k = kind;
     arena.bind();
     ArtStatus st = ArtStatus::Failed;
-    if (k == ArtKind::Jpeg)
-        st = jpeg(s, arena, out, why);
-    else if (k == ArtKind::Png)
+    BandJob job;
+    job.t0 = thread_ms();
+    if (k == ArtKind::Jpeg) {
+        st = jpeg(s, arena, out, why, job);
+        if (job.over)
+            st = jpeg_wide(s, arena, out, why, job);
+    } else if (k == ArtKind::Png)
         st = png(s, arena, out, why);
     else if (why)
         *why = "unknown image type";
@@ -952,6 +1173,7 @@ struct SinkOut {
     int w = 0, h = 0, adam7 = 0;
     const PixSink* sink = nullptr;
     ArtStatus status = ArtStatus::Ok;
+    BandJob job;
 };
 
 bool crop_fits(int w, int h, int W, int H)
@@ -1292,7 +1514,15 @@ struct MvSink {
     RowScale up;
     bool scaled = false;
     void (*poll)(void* ctx) = nullptr;
+    void (*calm)(void* ctx) = nullptr;
     void* ctx = nullptr;
+
+    static void again(void* p)
+    {
+        MvSink& s = *(MvSink*)p;
+        if (s.calm)
+            s.calm(s.ctx);
+    }
 
     static void source(void* p, int w, int h)
     {
@@ -1415,6 +1645,8 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         bool halted = stopped || prog.hit;
         bool pressed = !halted && arena.pressed() && (over_cap(err) || memory_error(err)), held = halted || pressed;
         bool capped = !held && over_cap(err);
+        if (to)
+            to->job.over = capped && to->job.num;
         if (why)
             *why = pressed ? "no memory room" : capped ? "progressive coefficients over the cap" : err.msg;
         if (cover)
@@ -1490,6 +1722,13 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
     int w = (int)c.output_width, h = (int)c.output_height;
     if (!arena.admit((size_t)w * 4 + (size_t)W * 17, coef_bytes(c)))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
+    if (to) {
+        to->job.num = c.scale_num;
+        to->job.w = w;
+        to->job.h = h;
+        to->job.W = W;
+        to->job.H = H;
+    }
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
     if (!to) {
         encoding = true;
@@ -1670,6 +1909,31 @@ Try png_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& s
     return Try::Ok;
 }
 
+ArtStatus sink_bands(Stream& s, Arena& arena, SinkOut& to, const std::atomic<bool>* stop, std::string* why)
+{
+    RowOut ro;
+    JStop prog{};
+    prog.pub.progress_monitor = j_progress;
+    prog.stop = stop;
+    BandJob& j = to.job;
+    j.prog = &prog;
+    if (to.sink->again)
+        to.sink->again(to.sink->ctx);
+    arena.made((size_t)j.W * j.H * to.sink->each);
+    ArtStatus st = jpeg_bands(
+        s, arena, j,
+        [&] {
+            return ro.init(arena, j.w, j.h, j.W, j.H, nullptr, to.sink) &&
+                   (!to.sink->start || to.sink->start(to.sink->ctx, j.W, j.H));
+        },
+        [&](int y, const uint32_t* px) { ro.row(y, px); }, why);
+    if (to.sink->slow)
+        *to.sink->slow = j.slow;
+    if (st == ArtStatus::Ok)
+        ro.finish();
+    return st;
+}
+
 ArtStatus sink_rows(Stream& s, ArtKind kind, int w, int h, int adam7, Arena& arena, const PixSink& sink,
                     const std::atomic<bool>* stop, std::string* why)
 {
@@ -1692,7 +1956,10 @@ ArtStatus sink_rows(Stream& s, ArtKind kind, int w, int h, int adam7, Arena& are
             *why = "no output size";
         to.status = ArtStatus::Failed;
     } else if (k == ArtKind::Jpeg) {
+        to.job.t0 = thread_ms();
         jpeg_get(s, 0, arena, none, side, stop, why, nullptr, &to);
+        if (to.job.over && sink.parts)
+            to.status = sink_bands(s, arena, to, stop, why);
     } else if (k == ArtKind::Png) {
         png_get(s, 0, arena, none, side, stop, why, nullptr, &to);
     } else {
@@ -2181,6 +2448,7 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     }
     arena_span_ = {arena_.base(), arena_.mapped()};
     arena_.set_room([this] { return gate_left(); });
+    arena_.set_made([this](size_t n) { pledge_ -= std::min(pledge_, n); });
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-art");
     return true;
@@ -4882,6 +5150,12 @@ void ArtService::get_busy(const GetJob& j)
     if (j.snap && j.track < j.snap->tracks())
         d.track = j.snap->track(j.track).id;
     get_done_.push_back(std::move(d));
+}
+
+static ArtSource keyed(ArtSource s)
+{
+    s.id = s.id ? s.id : hash64(s.path + " " + std::to_string(s.off) + " " + std::to_string(s.len));
+    return s;
 }
 
 std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t track, uint64_t* id)
@@ -9192,10 +9466,19 @@ void ArtService::mv_lift(void* p)
 {
     MvLift& m = *(MvLift*)p;
     ArtService& s = *m.svc;
-    if (m.raised || s.sync_ || !board::kUiRt || !s.ui_fifo() || !(m.urgent || s.decode_rushed_[m.k].load()))
+    if (m.raised || m.calm || s.sync_ || !board::kUiRt || !s.ui_fifo() || !(m.urgent || s.decode_rushed_[m.k].load()))
         return;
     s.art_nice(0);
     m.raised = true;
+}
+
+void ArtService::mv_calm(void* p)
+{
+    MvLift& m = *(MvLift*)p;
+    if (m.raised)
+        m.svc->art_nice(10);
+    m.raised = false;
+    m.calm = true;
 }
 
 void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
@@ -9252,10 +9535,12 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         sink.ask_vh = a.vh;
         sink.arena = &arena_;
         sink.poll = mv_lift;
+        sink.calm = mv_calm;
         sink.ctx = &lift;
         for (const ArtSource& s : track_sources(a.snap.get(), a.track, nullptr)) {
             if (apart_ && !area_file(s.path))
                 continue;
+            lift.calm = false;
             int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
             if (fd < 0 && errno == ENOENT) {
                 gone = s.path + ": " + strerror(ENOENT);
@@ -9271,6 +9556,12 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
                 gone = s.path + ": changed since the scan";
                 continue;
             }
+            if (capped(keyed(s), CapFor::Mv)) {
+                ::close(fd);
+                tried = true;
+                d.why = s.path + ": on the refused list";
+                continue;
+            }
             uint64_t len = s.len;
             if (!len) {
                 struct stat st;
@@ -9281,7 +9572,8 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             std::string why;
             mv_lift(&lift);
             int64_t p0 = t0 ? mono_ns() : 0;
-            PixSink to{MvSink::put, &sink, MvSink::start, MvSink::source};
+            bool slow = false;
+            PixSink to{MvSink::put, &sink, MvSink::start, MvSink::source, MvSink::again, &slow};
             pledge_ = (size_t)std::max(a.need - kArenaAskKb, 0L) << 10;
             d.status = decode_rows(fd, s.off, len, s.kind, a.w, a.h, arena_, to, &decode_stop_[k], &why, kMvAdam7);
             pledge_ = 0;
@@ -9302,6 +9594,8 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             }
             if (d.ok || d.held || d.room)
                 break;
+            if (d.status == ArtStatus::Capped)
+                mark_capped(keyed(s), CapFor::Mv, slow);
             d.io = d.io || d.status == ArtStatus::Io;
             tried = tried || !why.empty();
             d.why = why.empty() ? d.why : why;
@@ -9344,6 +9638,7 @@ void ArtService::book_rows(DecodeAsk& a, DecodeDone& d)
     }
     auto img = std::make_shared<Image>();
     PixSink to{SaverSink::put, img.get(), SaverSink::start};
+    to.parts = false;
     pledge_ = (size_t)std::max(a.need - kArenaAskKb, 0L) << 10;
     if (!a.bytes.empty()) {
         d.status = decode_rows_mem(a.bytes.data(), a.bytes.size(), a.w, a.h, arena_, to, &decode_stop_[k], &d.why);
@@ -9984,10 +10279,23 @@ ArtStatus ArtService::bad_status(const ArtSource& s) const
     auto at = [&](const Bad& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
     if (std::any_of(bad_.begin(), bad_.end(), at))
         return ArtStatus::Failed;
-    for (const Capped& b : capped_)
-        if (b.id == s.id && b.mtime == s.mtime && b.size == s.size && b.key == kCapKey)
-            return ArtStatus::Capped;
-    return ArtStatus::Ok;
+    return capped(s, CapFor::List) ? ArtStatus::Capped : ArtStatus::Ok;
+}
+
+uint64_t ArtService::cap_key(CapFor use, int starts) const
+{
+    const uint64_t key = use == CapFor::List ? kCapKey : cap_mix(kCapKey, (uint64_t)use);
+    return starts ? cap_mix(cap_mix(key, build_), (uint64_t)starts) : key;
+}
+
+bool ArtService::capped(const ArtSource& s, CapFor use) const
+{
+    auto at = [&](const auto& b) { return b.id == s.id && b.mtime == s.mtime && b.size == s.size; };
+    const std::vector<Bad>& slow = slow_[(int)use];
+    return std::any_of(slow.begin(), slow.end(), at) ||
+           std::any_of(capped_.begin(), capped_.end(), [&](const Capped& b) {
+               return at(b) && (b.key == cap_key(use, 0) || b.key == cap_key(use, 2));
+           });
 }
 
 std::vector<uint8_t> ArtService::bad_bytes() const
@@ -10009,14 +10317,30 @@ void ArtService::write_list(const char* name, std::vector<uint8_t> b)
         write_atomic(path, b.data(), b.size(), "", board::kDataMode);
 }
 
-void ArtService::mark_capped(const ArtSource& s)
+void ArtService::mark_capped(const ArtSource& s, CapFor use, bool slow)
 {
-    if (bad_status(s) != ArtStatus::Ok)
+    if (capped(s, use))
         return;
+    if (slow || apart_)
+        slow_[(int)use].push_back({s.id, s.mtime, s.size});
+    if (apart_)
+        return;
+    auto of = [&](const Capped& b, CapFor u) {
+        return b.key == cap_key(u, 0) || b.key == cap_key(u, 1) || b.key == cap_key(u, 2);
+    };
+    auto ours = [&](const Capped& b) { return of(b, CapFor::List) || of(b, CapFor::Mv); };
+    const bool twice = slow && std::any_of(capped_.begin(), capped_.end(), [&](const Capped& b) {
+        return b.id == s.id && b.mtime == s.mtime && b.size == s.size && b.key == cap_key(use, 1);
+    });
+    if (slow)
+        log_event("funeos: art %s: over the time in %s\n", s.path.c_str(),
+                  twice ? "two starts, not tried again by this build" : "this start");
     capped_.erase(std::remove_if(capped_.begin(), capped_.end(),
-                                 [&](const Capped& b) { return b.id == s.id || b.key != kCapKey; }),
+                                 [&](const Capped& b) {
+                                     return !ours(b) || (b.id == s.id && of(b, use));
+                                 }),
                   capped_.end());
-    capped_.push_back({s.id, s.mtime, s.size, kCapKey});
+    capped_.push_back({s.id, s.mtime, s.size, cap_key(use, slow ? 1 + twice : 0)});
     std::vector<uint8_t> b(capped_.size() * sizeof(Capped));
     memcpy(b.data(), capped_.data(), b.size());
     write_list("art.capped", std::move(b));
@@ -10472,6 +10796,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
             th.want &= ~(1u << i);
     th.stop = ahead ? &ahead_stop_ : j.list && !fill ? &fly_stop_ : nullptr;
     th.turn = first && !ahead && j.src.id != turned_ ? &photo_due_ : nullptr;
+    th.halt = apart_ ? &quit_ : &holding_;
     th.on_size = opts_.on_size;
     for (int i = 0; i < kThumbCount; i++)
         if (kThumbSizes[i] == j.px)
@@ -10546,15 +10871,15 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         return;
     }
     if (st != ArtStatus::Ok) {
-        bool cut = st == ArtStatus::Io || st == ArtStatus::Memory || (holding_.load() && !apart_) ||
+        bool cut = st == ArtStatus::Io || st == ArtStatus::Memory || th.halted || (holding_.load() && !apart_) ||
                    access(src.path.c_str(), F_OK) != 0;
         fprintf(stderr, "funeos: art %s: %s%s\n", src.path.c_str(), why.c_str(),
                 st == ArtStatus::Io       ? ", read error"
                 : st == ArtStatus::Memory ? ", our arena"
                 : cut                     ? ", card going"
                                           : "");
-        if (!cut && thumbs && !apart_ && st == ArtStatus::Capped)
-            mark_capped(src);
+        if (!cut && thumbs && st == ArtStatus::Capped && (!apart_ || th.slow))
+            mark_capped(src, CapFor::List, th.slow);
         else if (!cut && thumbs && !apart_)
             mark_bad(src);
         res.bad = !cut;

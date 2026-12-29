@@ -16,6 +16,9 @@ unsigned fd_jstore_compactions(void);
 size_t fd_jstore_peak(void);
 size_t fd_jstore_put(const short* c, unsigned char* o);
 void fd_jstore_get(const unsigned char* p, short* c);
+void fd_jstore_band(int on, unsigned from, unsigned to);
+size_t fd_jstore_load(unsigned* rows, unsigned n);
+size_t fd_jstore_room(void);
 
 #ifdef __cplusplus
 }
@@ -43,6 +46,13 @@ public:
     size_t mapped() const { return map_; }
     void set_room(std::function<size_t()> f) { room_ = std::move(f); }
     bool admit(size_t base, size_t more);
+    void set_made(std::function<void(size_t)> f) { made_ = std::move(f); }
+    void made(size_t n) const
+    {
+        if (made_)
+            made_(n);
+    }
+    bool admitted() const { return !room_ || want_ <= used_ || room_() >= want_ - used_; }
     bool pressed() const { return limit_ != kNoLimit; }
     size_t want() const { return want_; }
     void want_more(size_t n) { want_ += want_ ? n : 0; }
@@ -58,6 +68,7 @@ private:
     unsigned char* base_ = nullptr;
     size_t cap_ = 0, used_ = 0, peak_ = 0, map_ = 0, want_ = 0, limit_ = kNoLimit;
     std::function<size_t()> room_;
+    std::function<void(size_t)> made_;
 };
 
 }

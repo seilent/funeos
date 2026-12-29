@@ -135,8 +135,36 @@ int show(int fb, int lines, char** text)
     return fb < 0 ? 0 : ioctl(fb, FBIOPAN_DISPLAY, &var);
 }
 
+#ifdef FD_DRM
+void dots(int lines, int lit)
+{
+    int px = screen_h / 18, step = px * 3 / 2, top = (screen_h - lines * step) / 2;
+    int adv, lsb, asc, desc, gap, w, h, ox, oy;
+    float scale = stbtt_ScaleForPixelHeight(&font, (float)px);
+    stbtt_GetCodepointHMetrics(&font, '.', &adv, &lsb);
+    stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
+    fd::RasterScope scope;
+    unsigned char* g = stbtt_GetCodepointBitmap(&font, scale, scale, '.', &w, &h, &ox, &oy);
+    if (!g)
+        return;
+    float pitch = adv * scale * 2, x = ((float)screen_w - pitch * 3) / 2 + pitch / 4;
+    int base = top + (lines - 1) * step + (int)(asc * scale);
+    for (int n = 0; n < 3; n++)
+        for (int y = 0; y < h; y++)
+            for (int i = 0; i < w; i++)
+                put(0, (int)(x + n * pitch) + ox + i, base + oy + y, n < lit ? g[y * w + i] : 0);
+    stbtt_FreeBitmap(g, nullptr);
+#ifdef __aarch64__
+    const uint8_t* line = mem + (size_t)(base + oy) * fix.line_length;
+    for (const uint8_t* end = line + (size_t)h * fix.line_length; line < end; line += 64)
+        asm volatile("dc cvac, %0" ::"r"(line) : "memory");
+    asm volatile("dsb sy" ::: "memory");
+#endif
+}
+#endif
+
 #ifndef FD_ALSA
-int shoot(const char* path, int lines, char** text)
+int shoot(const char* path, int lines, char** text, int lit)
 {
     namespace b = fd::board;
     fd::Buffer buf;
@@ -156,6 +184,12 @@ int shoot(const char* path, int lines, char** text)
     screen_h = b::kScreenH;
     rotated = false;
     show(-1, lines, text);
+#ifdef FD_DRM
+    if (lit)
+        dots(lines, lit);
+#else
+    (void)lit;
+#endif
     if (!fd::write_png(path, buf.surface())) {
         fprintf(stderr, "fbmsg: %s: %s\n", path, strerror(errno));
         return 1;
@@ -268,7 +302,7 @@ bool drm_commit(const DrmOut& o)
     return true;
 }
 
-int drm_hold(const DrmOut& o)
+int drm_hold(const DrmOut& o, int lines)
 {
     int ready[2];
     if (pipe2(ready, O_CLOEXEC)) {
@@ -316,6 +350,10 @@ int drm_hold(const DrmOut& o)
     if (write(ready[1], "1", 1) != 1)
         _exit(1);
     close(ready[1]);
+    for (int lit = 1; lines; lit = lit % 3 + 1) {
+        dots(lines, lit);
+        usleep(500000);
+    }
     for (;;)
         pause();
 }
@@ -455,6 +493,15 @@ int main(int argc, char** argv)
         argc -= 2;
     }
 #endif
+    bool moves = false;
+#ifdef FD_DRM
+    moves = argc > 2 && !strcmp(argv[1], "--dots");
+    if (moves) {
+        argv[1] = argv[0];
+        argv++;
+        argc--;
+    }
+#endif
     int at = 1, chord = 0;
     if (argc > 2 && !strcmp(argv[1], "--chord")) {
         char* e = nullptr;
@@ -487,9 +534,13 @@ int main(int argc, char** argv)
         fprintf(stderr, "fbmsg: %s: not a font\n", argv[at]);
         return 1;
     }
+    std::vector<char*> text(argv + at + 1, argv + argc);
+    char none[] = "";
+    if (moves)
+        text.push_back(none);
 #ifndef FD_ALSA
     if (shot)
-        return shoot(shot, argc - at - 1, argv + at + 1);
+        return shoot(shot, (int)text.size(), text.data(), moves ? 3 : 0);
 #endif
 #ifdef FD_DRM
     if constexpr (fd::board::kMsgDrm) {
@@ -500,10 +551,10 @@ int main(int argc, char** argv)
         DrmOut o;
         if (!drm_prepare(o))
             return 1;
-        show(-1, argc - at - 1, argv + at + 1);
+        show(-1, (int)text.size(), text.data());
         if (!drm_commit(o))
             return 1;
-        return drm_hold(o);
+        return drm_hold(o, moves ? (int)text.size() : 0);
     }
 #else
     static_assert(!fd::board::kMsgDrm, "a drm message board builds with FD_DRM");

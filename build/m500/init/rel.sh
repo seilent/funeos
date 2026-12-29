@@ -402,6 +402,48 @@ mods() {
 msg() {
   bounded_run 5 log /tmp/funeos/fbmsg.log true /usr/bin/funeos-fbmsg /usr/share/funeos/fonts/selawk.ttf "$@"
 }
+installing() {
+  [ -e $UD/funeos/install-window ]
+}
+inst() {
+  if [ -n "$IP" ] && read -r HP 2> /dev/null < /tmp/funeos-fbmsg.pid && [ "$HP" = "$IP" ]; then
+    return
+  fi
+  bounded_run 5 log /tmp/funeos/fbmsg.log true /usr/bin/funeos-fbmsg --dots /usr/share/funeos/fonts/selawk.ttf \
+    "installing fune" "the player restarts a few times" "keep the cable in"
+  IP=
+  read -r IP 2> /dev/null < /tmp/funeos-fbmsg.pid
+}
+notdone() {
+  msg "install not finished" "connect to the computer" "and run the installer"
+}
+installwait() {
+  LS=$($B ls -ln $UD/funeos/update 2> /dev/null)
+  WI=0
+  UN=0
+  while installing; do
+    NS=$($B ls -ln $UD/funeos/update 2> /dev/null)
+    US=
+    [ -n "$UDC" ] && read -r US 2> /dev/null < /sys/class/udc/$UDC/state
+    if [ "$US" = "not attached" ]; then
+      UN=$((UN + 5))
+    else
+      UN=0
+    fi
+    if [ "$NS" != "$LS" ]; then
+      LS=$NS
+      WI=0
+      TX=1
+      inst
+    elif [ $TX = 1 ] && { [ $WI -ge 300 ] || [ $UN -ge 60 ]; }; then
+      log "no installer at work for $WI s, usb ${US:-unread}"
+      TX=0
+      notdone
+    fi
+    $B sleep 5
+    WI=$((WI + 5))
+  done
+}
 blank() {
   Z=$($B dd if=$UDN bs=4096 count=256 2> /dev/null | $B sha256sum)
   [ "${Z%% *}" = 30e14955ebf1352266dc2ff8067e68104607e750abb9d3b36582b8af909fcb58 ]
@@ -592,6 +634,8 @@ TREE=0
 AP=
 UDC=
 HL=
+IP=
+RES=
 REQ= WHY=
 UDN=/dev/block/by-name/userdata
 MARK=funeos-userdata-format-1
@@ -611,7 +655,7 @@ if [ -e $UDN ]; then
       ;;
     *)
       [ "$M" = $MARK ] || ! blank || M=$MARK
-      [ "$M" = $MARK ] && msg "installing fune" "keep the cable in"
+      [ "$M" = $MARK ] && inst
       if [ "$M" != $MARK ]; then
         log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
       elif MKE2FS_CONFIG=/usr/share/funeos/mke2fs.conf /usr/bin/mke2fs -q -F -t ext4 -b 4096 -L funedata -i 65536 \
@@ -671,7 +715,11 @@ if [ $UM = 1 ]; then
   fi
   hibyslot
   if [ -z "$REQ" ] && [ -n "$SUF" ] && [ "$HS" != "$SUF" ] && [ ! -e $UD/funeos/hiby.tree ]; then
-    msg "installing fune" "keep the player on"
+    if installing; then
+      inst
+    else
+      msg "installing fune" "keep the player on"
+    fi
     case "$(marked $SUF)" in
       0) OUT= ;;
       1) OUT=$($SLOT clear $SUF 2>&1) && OUT= || OUT="slot $SUF stays marked, nothing copied: $OUT" ;;
@@ -687,7 +735,7 @@ if [ $UM = 1 ]; then
         ;;
       *"nothing copied"*) ;;
       *copied)
-        msg "installing fune" "the player is restarting"
+        installing || msg "installing fune" "the player is restarting"
         startwait $SR
         down
         ;;
@@ -700,7 +748,11 @@ if [ $UM = 1 ]; then
     esac
   fi
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
-    msg "installing fune" "keep the player on"
+    if installing; then
+      inst
+    else
+      msg "installing fune" "keep the player on"
+    fi
     while true; do
       $B rm -f $UD/funeos/update/result $UD/funeos/update/result.seen
       T0=
@@ -764,12 +816,16 @@ usbdebug && UDBG=1 && ADB=1
 log "adb=$ADB rootfs=$RS"
 gadget
 [ $ADB = 0 ] || adbon
-if [ $RS = 0 ] && [ $FRESH = 0 ] && [ -e $UD/funeos/install-window ]; then
-  if [ $TREE = 1 ]; then
-    msg "installing fune" "keep the cable in"
-  else
-    msg "install not finished" "connect to the computer" "and run the installer"
-  fi
+if [ $RS = 0 ] && installing; then
+  TX=1
+  case "$RES" in
+    fail*)
+      TX=0
+      notdone
+      ;;
+    *) inst ;;
+  esac
+  installwait < /dev/null &
 fi
 while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   log "no rootfs start and no install window, recovery menu"
@@ -803,7 +859,7 @@ else
   log "adsp loader missing"
 fi
 if [ $HOLD = 1 ]; then
-  msg "starting fune" "keep the cable in"
+  inst
   windowhold
 fi
 if [ $RS = 1 ]; then

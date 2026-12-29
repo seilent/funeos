@@ -2435,6 +2435,7 @@ public:
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
     void set_rebuild(std::function<uint32_t()> f) { rebuild_ = std::move(f); }
+    void set_lyric_looks(std::function<bool(uint32_t)> f) { lyr_looks_ = std::move(f); }
     void gpu_lost();
 #ifdef FD_GL
     using GpuLayer = fd::GpuLayer;
@@ -7510,6 +7511,7 @@ private:
     Favorites* dislikes_ = nullptr;
     Hearts hearts_;
     ArtService* lyrics_src_ = nullptr;
+    std::function<bool(uint32_t)> lyr_looks_;
     std::shared_ptr<const Snapshot> plays_lib_;
     uint32_t plays_rev_ = 0;
     uint64_t plays_id_ = 0, plays_lrc_ = 0;

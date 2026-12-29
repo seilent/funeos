@@ -174,6 +174,7 @@ public:
     void import_done(const ImportDone& d);
     void save_now(int64_t now) { save(now, true); }
     void forget_seen() { forget_ = true; }
+    bool looks(uint32_t track) const { return track != kNone && track == look_; }
 
 private:
     struct Inbox {
@@ -255,6 +256,7 @@ private:
     bool kind_on(FetchKind k, const FetchFacts& f) const;
     bool lib_on(FetchKind k, const FetchFacts& f) const;
     bool wanted(const Want& w) const;
+    void look_step(int64_t now, const FetchFacts& f);
     bool unprobed(const Want& w, const FetchFacts& f) const;
     bool able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) const;
     bool any(uint8_t bit, const FetchFacts& f, int64_t now) const;
@@ -327,6 +329,7 @@ private:
     std::vector<uint64_t> slice_, probe_a_;
     uint32_t probe_job_ = 0, job_ = 0, want_gen_ = 0, hist_rev_ = 0, sweep_i_ = 0, probe_rev_ = 0;
     uint64_t cur_id_ = 0, hand_ = 0;
+    uint32_t look_ = kNone;
     int64_t probe_at_ = -1, walk_at_ = -1;
     bool walk_whole_ = false, walk_wait_ = false, walk_hist_ = false, forget_ = false, forget_sent_ = false, power_ = false;
     size_t sweep_h_ = 0, art_h_[2] = {}, walk_looked_ = 0, walk_known_ = 0;

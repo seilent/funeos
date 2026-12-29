@@ -2930,7 +2930,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         return Painted::Done;
     }
     bool composed =
-        !px_translate(q.xf) || (e.overlap ? q.a < 256 : window_kind(e) && q.blend == Blend::Over && !e.opaque);
+        q.cut || !px_translate(q.xf) || (e.overlap ? q.a < 256 : window_kind(e) && q.blend == Blend::Over && !e.opaque);
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {

@@ -503,6 +503,8 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
             squeeze_ops(f, first, n1, front_, k, 0);
         menu_times(f, first, now);
         wait_box(f, first, now);
+    } else if (lyric_pair()) {
+        lyric_run_ops(f, first, now);
     } else if (list_runs()) {
         side_ops(f, first, move_.to, kScreen, now, live);
         list_gone(f, first, now);
@@ -667,6 +669,10 @@ void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now,
                      int a, fx k) const
 {
     const Side& sd = sides_[side];
+    if (lyric_side(sd)) {
+        lyric_ops(f, first, side, now);
+        return;
+    }
     PullPose pose = pull_pose(side, now);
     int ps = (a >= 256 && narrow_ >= 0) || pose.fit ? narrow_ : side;
     int n1 = f.n;
@@ -6442,7 +6448,7 @@ bool Style::list_word(int side, const std::string& text, WordEnd& e, WordLine& w
 bool Style::home_word(int part, WordEnd& e, WordLine& w) const
 {
     HeroSrc hs = hero_src();
-    const Now& n = *hs.now;
+    const Now& n = slots_[hs.slot].now;
     const std::string& text = part == 0 ? n.title : part == 1 ? n.artist : n.album_title;
     if (!n.valid || text.empty())
         return false;
@@ -6505,10 +6511,13 @@ void Style::head_find()
     Rect r[kNpBoxes];
     int ends[kNpBoxes] = {};
     std::string title, artist, third;
+    bool lines = lyric_side(page);
     move_.words = 0;
-    for (int k = 0; k < 2; k++)
+    for (int k = 0; k < (lines ? 3 : 2); k++)
         if (np_word(k, a, wa) && home_word(k, b, wb))
             word_add(a, b, k > 0 || wa.line != wb.line);
+    if (lines)
+        return;
     bool count = album_text(page, title, artist, third) && hero_boxes("", "", third, r, ends);
     a = b = WordEnd{};
     if (!count || !np_word(2, a, wa))
@@ -7234,6 +7243,8 @@ void Style::swipe_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     if (sw_.side == SwipeSide::Bottom)
         up_ops(f, first, now, live);
+    else if (sw_.goal >= 0 && lyric_pair())
+        lyric_run_ops(f, first, now);
     else if (sw_.head)
         queue_run_ops(f, first, now);
     else
@@ -8354,6 +8365,8 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
     if (int d = menu_d(frame_now_)) {
         hp.x = sq_x(hp.x, squeeze_k(frame_now_));
         hp.w = px_of(tok::rail_contentX1) - d - hp.x;
+    } else if (lyric_side(sides_[front_]) && !running() && narrow_ >= 0 && menu_g(frame_now_) > 0) {
+        hp.x = sq_x(hp.x, squeeze_k(frame_now_));
     }
     int base = hp.bar - px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeTimeBaseline) + dy;
     if (wt_.shown) {
@@ -10791,6 +10804,8 @@ int64_t Style::wake_at(int64_t now) const
         w = w < 0 ? next_wake_ : std::min(w, next_wake_);
     if (scrub_on_ && scrub_to_ >= 0 && scrub_to_ != scrub_at_)
         w = w < 0 ? now + 1 : std::min(w, now + 1);
+    if (int64_t lw = lyric_wake(now); lw >= 0)
+        w = w < 0 ? lw : std::min(w, lw);
     if (int64_t nw = song_wake(now); nw >= 0)
         w = w < 0 ? nw : std::min(w, nw);
     if (!busy() && !held_still_ && bar_rests(now)) {
@@ -15082,6 +15097,8 @@ void Style::paint_narrow(Canvas& c, const Side& sd) const
             return;
         }
         hero_text(c, x, 0, hs.now->title, hs.now->artist, hs.now->album_title, x1 - x);
+        if (lyric_side(sd))
+            return;
         int base = px_of(tok::rail_homeTimeBaseline);
         draw_tabular(c, kHeroTimes, elapsed(sl), x, base, r.text2, false);
         draw_tabular(c, kHeroTimes, format_time(hs.now->dur_ms), x1, base, r.text2, true);
@@ -15222,6 +15239,7 @@ void Style::paint_np(Canvas& c) const
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
     std::string fitted;
     paint_hot(c);
+    paint_lyric(c);
     for (int i = 0; i < kNpSlots; i++) {
         Rect s = np_slot(i);
         const Slot& sl = slots_[i];
@@ -15307,6 +15325,10 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
     Screen s = (Screen)sd.screen;
     switch (t.hit) {
     case Hit::Hero:
+        if (np_side(sd))
+            return cut(np_art(), kScreen);
+        if (lyric_side(sd))
+            return cut({kScreen.x0, px_of(tok::rail_statusH), rail, px_of(tok::rail_homeItemsTop)}, kScreen);
         return home_drawn(sd, {kScreen.x0, px_of(tok::rail_homeCoverY), rail, px_of(tok::rail_homeItemsTop)}, whole);
     case Hit::Item: {
         int top = px_of(tok::rail_homeItemsTop) + t.n * px_of(tok::rail_homeItemH);
@@ -15323,6 +15345,8 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
                    ? cut(heard_at(sd, t.n), {kScreen.x0, list_top(sd), rail, kScreen.y1})
                    : Rect{};
     case Hit::Row: {
+        if (lyric_side(sd))
+            return cut(lyric_rect(t.n), kScreen);
         int fy = fold_dy((int)(&sd - sides_), t.n, frame_now_);
         int y1 = pins(sd) && !pinned(sd, t.n) ? notes_y1(sd) : find_foot(sd);
         return cut({kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, row_next(sd, t.n)) + fy},
@@ -15421,11 +15445,22 @@ void Style::targets(const Side& sd, F&& f) const
     }
     if (np_side(sd)) {
         const Now& n = slots_[next_set()].now;
+        if (lyf_.can && now_.valid && see({Hit::Hero, 0}))
+            return;
         for (int i = 0; i < kRecentCells && tm_.to < 0; i++)
             if (see({Hit::Nine, i, kNone, shown_.home.songs[(size_t)i]}))
                 return;
         for (int k = 0; k < kNextRows; k++)
             if (row_song(n, k) && see({Hit::Next, k, n.ahead[k].track}))
+                return;
+        return;
+    }
+    if (lyric_side(sd)) {
+        if (see({Hit::Hero, 0}) || !lyr_.on || !lyr_.text[lyr_.cur].timed)
+            return;
+        LyrAt row[kLyrSeen];
+        for (int i = 0, n = lyric_seen(frame_now_, row, kLyrSeen); i < n; i++)
+            if ((!i || row[i].line != row[i - 1].line) && see({Hit::Row, row[i].line}))
                 return;
         return;
     }

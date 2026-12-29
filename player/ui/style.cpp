@@ -321,6 +321,9 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
         p.owed = p.late = {};
     std::fill(std::begin(t_area_), std::end(t_area_), TArea{});
     t_own_ = t_rows();
+    lyr_ = LyrRun{};
+    lyr_ask_ = lyr_look_ = -1;
+    t_pair_ = false;
     pl_owed_ = 0;
     landed_ = prov_on_ = primed_ = prov_cut_ = false;
     turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = level_at_ = line_rise_ = -1;
@@ -645,18 +648,20 @@ void Style::prepare(int64_t now)
         uint32_t owed = std::exchange(pl_owed_, 0u), again = 0;
         for (uint16_t id = kStyP0; id <= kStyD; id++) {
             int i = pl_of(id);
-            bool rows = id == kStyT && std::any_of(std::begin(t_area_), std::end(t_area_),
-                                                   [](const TArea& a) { return !a.late.empty(); });
+            bool rows = id == kStyT && (lyric_lates() || std::any_of(std::begin(t_area_), std::end(t_area_),
+                                                                     [](const TArea& a) { return !a.late.empty(); }));
             if (i < 0 || !(owed & (1u << i)) || (pl_[i].late.empty() && !rows))
                 continue;
             if (id != kStyD && !whole_(id, pl_[i].ver)) {
                 pl_owed_ |= 1u << i;
                 continue;
             }
-            if (rows)
+            if (rows) {
                 t_flush(&TArea::late);
-            else
+                lyric_again();
+            } else {
                 bump(pl_[i], std::exchange(pl_[i].late, Rect{}));
+            }
             again |= 1u << i;
         }
         if (again)
@@ -719,6 +724,7 @@ void Style::prepare(int64_t now)
     const Side& f = sides_[front_];
     bool keep = !f.waits && f.screen == (int)dest().screen && f.key == dest().key;
     pos64 place = f.scroll;
+    lyric_wait(now);
     queue_step(now);
     int ks = busy() ? move_.to : front_;
     bool listed = !lib_waits && key(ks, dest());
@@ -754,7 +760,7 @@ void Style::prepare(int64_t now)
         return nw.dur_ms > 0 ? std::min(at, nw.dur_ms) : at;
     };
     bool told = false, turned = std::exchange(ring_from_, ctl_feed_.row) != ctl_feed_.row || track != shown_.track;
-    if (!hero_due_.empty() && hero_shown()) {
+    if (!hero_due_.empty() && hero_shown() && !lyric_rests()) {
         bump(hero, std::exchange(hero_due_, Rect{}));
         wt_.text = hero.ver;
     }
@@ -781,6 +787,7 @@ void Style::prepare(int64_t now)
             if (next_.slot == to)
                 next_ = NextSlot{};
             log_info("funeos: style next slot %d fits %d, to paint %d\n", to, (int)fits, todo);
+            lyric_yield();
             slot_ask(to, todo, now);
             told = true;
             if (tm_.at >= 0) {
@@ -853,6 +860,8 @@ void Style::prepare(int64_t now)
         shown_.status = status_;
         shared_gen_++;
         bump(page, {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
+        if (int k = lyric_kept(); k >= 0)
+            bump(pl_[k], {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
     }
     bool homes = busy() && (move_.kind != Kind::In || running()) &&
                  (sides_[move_.from].screen == (int)Screen::Home || sides_[move_.to].screen == (int)Screen::Home);
@@ -944,6 +953,8 @@ void Style::prepare(int64_t now)
         narrow_bump();
     }
     sides_[front_].shared = shared_gen_;
+    if (int k = lyric_kept(); k >= 0)
+        sides_[k].shared = shared_gen_;
     if (bool none = nothing(slots_[newest()]); none != nothing_) {
         nothing_ = none;
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
@@ -979,7 +990,9 @@ void Style::prepare(int64_t now)
         shown_.second = second;
         if (std::exchange(slots_[newest()].second, second) != second && late_.slot != newest()) {
             Rect times{s.x0, s.y0 + kTimesTop, s.x1, s.y1};
-            if (calm_at_ >= 0 && !busy() && tm_.to < 0 && rv_.to < 0)
+            if (lyric_rests())
+                hero_due_ = hero_due_.empty() ? times : hero_due_.unite(times);
+            else if (calm_at_ >= 0 && !busy() && tm_.to < 0 && rv_.to < 0)
                 bump(hero, times);
             else
                 hero_mark(times);
@@ -1029,6 +1042,7 @@ void Style::prepare(int64_t now)
     wait_step(nw, now);
     for (uint16_t id = kStyP0; id <= kStyD; id++)
         whole_read(id);
+    lyric_whole(now);
     if (lit_at_ >= 0 && posted_) {
         auto fresh = [&](uint16_t id) { return pl_[pl_of(id)].whole == pl_[pl_of(id)].ver; };
         if (fresh((uint16_t)(kStyP0 + front_)) && fresh((uint16_t)(kStyL0 + front_)) && fresh(kStyT) &&
@@ -1061,6 +1075,10 @@ void Style::prepare(int64_t now)
     if (std::exchange(text_left_, false) && !busy() && fr.scroll == scroll_.pos() && !scroll_.moving()) {
         text_left_ = rows.whole < rows.ver || (scrub_on_ && hero.whole < scrub_ver_);
         seq_ += !text_left_;
+    }
+    if (!busy() && lyric_side(fr) && fr.scroll != scroll_.pos()) {
+        fr.scroll = scroll_.pos();
+        seq_++;
     }
     if (!busy() && fr.scroll != scroll_.pos()) {
         int dy = px64(fr.scroll) - px64(scroll_.pos());
@@ -1257,6 +1275,7 @@ void Style::prepare(int64_t now)
     if (!art_lags_ && std::exchange(art_left_, false))
         seq_++;
     write_cells();
+    lyric_step(now);
     swipe_step(nw, now);
     if (busy() && !sw_.on && move_.at < 0 && (move_.cut || sg_.phase == Veil::None)) {
         if (move_.asked < 0)
@@ -1271,14 +1290,18 @@ void Style::prepare(int64_t now)
         bool whole = side_whole(move_.to, id, v);
         if (move_.face && move_.pic)
             move_.dst = face_box(sides_[move_.to]);
-        if (whole && move_.kind == Kind::Push)
+        if (whole && move_.kind == Kind::Push && lyric_pair())
+            queue_head();
+        else if (whole && move_.kind == Kind::Push)
             word_find();
         if (!quest_wants())
             pull_close(now);
         bool clear = !pr_.on || (move_.cut && pr_.ask && !pr_.bye);
         const bool hasty = haste_ && move_.cut;
         const bool copied = hasty || art_copied(move_.asked);
-        bool go = clear && (hasty || (whole && grow_ready(nw, cell) && copied));
+        bool lines = hasty || !whole || !lyric_side(sides_[move_.to]) || lyric_ready();
+        seq_ += !lines;
+        bool go = clear && lines && (hasty || (whole && grow_ready(nw, cell) && copied));
         if (move_.kind == Kind::In && !go)
             in_by_ = whole ? "cover " + std::to_string(cell) : "layer " + std::to_string(id);
         if (go) {
@@ -1306,7 +1329,7 @@ void Style::prepare(int64_t now)
                 if (move_.kind == Kind::Push)
                     press_back(now);
                 line_hold(now);
-                move_.end = now + length(move_.kind);
+                move_.end = now + (lyric_pair() && move_.kind == Kind::Push ? lyric_in_ms(now) : length(move_.kind));
                 seq_++;
                 log_info("funeos: style move %s %d to %d asked %lld at %lld end %lld\n", kKindName[(int)move_.kind],
                          sides_[move_.from].screen, sides_[move_.to].screen, (long long)move_.asked,
@@ -2575,6 +2598,7 @@ void Style::t_flush(Rect TArea::*from)
 
 void Style::t_late(Rect box, bool owed)
 {
+    lyric_late(box, owed);
     for (int i = 0; i < kTAreas; i++) {
         Rect in = box.intersect(i < kTHot ? np_words(i) : dev_hot_rows(i - kTHot));
         if (in.empty())
@@ -2657,6 +2681,8 @@ int Style::page_foot(const Side& sd) const
 
 int Style::rows_foot(const Side& sd) const
 {
+    if (lyric_side(sd))
+        return kScreen.y0;
     bool art = art_list(sd), narrow = sd.narrow && (sd.screen == (int)Screen::Home || sd.screen == (int)Screen::Np);
     if (narrow || dev_page(sd) || artist_side(sd))
         return kScreen.y1;
@@ -4618,9 +4644,9 @@ int Style::copies(uint16_t* out, int cap) const
     uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};
     if (sw_.head)
         std::swap(ids[0], ids[1]);
-    int most = sd.screen == (int)Screen::Np || dev_page(sd) ? 3 : 2;
+    int most = sd.screen == (int)Screen::Np || lyric_side(sd) || dev_page(sd) ? 3 : 2;
     for (int i = 0; moves && i < most && n < cap; i++)
-        if (whole_(ids[i], pl_[pl_of(ids[i])].ver))
+        if (!(lyric_side(sd) && ids[i] == kStyL0 + to) && whole_(ids[i], pl_[pl_of(ids[i])].ver))
             out[n++] = ids[i];
     uint16_t rows = (uint16_t)(kStyL0 + front_);
     if (fm_.at == -2 && !moves && n < cap && whole_(rows, pl_[pl_of(rows)].ver))
@@ -4667,6 +4693,10 @@ void Style::side_cells(const Side& sd, std::bitset<kCells>& out) const
     }
     if (hero_side(sd))
         add(hero_cell(sd));
+    if (lyric_side(sd)) {
+        add(hero_cell_[0]);
+        add(tm_.to >= 0 ? tm_.hero_from : -1);
+    }
     if (face_own(sd))
         add(face_cell_);
     for (int k = art_list(sd) ? first_row(sd) : 0, n = art_list(sd) ? rows_shown(sd) : 0; k < n; k++)
@@ -4735,9 +4765,10 @@ bool Style::art_copied(int64_t asked) const
 bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
 {
     const uint16_t ids[] = {(uint16_t)(kStyP0 + side), (uint16_t)(kStyL0 + side), kStyT};
-    int n = sides_[side].screen == (int)Screen::Np || dev_page(sides_[side]) ? 3 : 2;
+    bool lines = lyric_side(sides_[side]);
+    int n = sides_[side].screen == (int)Screen::Np || lines || dev_page(sides_[side]) ? 3 : 2;
     for (int i = 0; i < n; i++) {
-        id = ids[i];
+        id = lines && i == 1 ? kStyText2 : ids[i];
         v = pl_[pl_of(id)].ver;
         if (!whole_(id, v))
             return false;
@@ -4762,7 +4793,7 @@ bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
 bool Style::head_up() const
 {
     const Side& q = queue_side(sides_[move_.from]) ? sides_[move_.from] : sides_[move_.to];
-    for (int c : {np_cell_[0], hero_cell(q)})
+    for (int c : {np_cell_[0], queue_side(q) ? hero_cell(q) : hero_cell_[0]})
         if (c >= 0 && cell_shows(c) && cells_[c].ver > art_whole_)
             return false;
     const Now& n = slots_[line_slot_].now;
@@ -5061,6 +5092,8 @@ int Style::come_lat(int64_t now) const
 
 void Style::ask(Kind k, int64_t now)
 {
+    if (lyr_.on && lyric_side(sides_[front_]))
+        lyric_pay();
     sk_.at = -1;
     hold_clear();
     if (scrub_on_)
@@ -5174,7 +5207,8 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
                               runs(sw_.moved, now, kSwipeStill));
     follows = follows || (lk_.on && (lk_.at >= 0 || lk_.due || runs(lk_.moved, now, kSwipeStill)));
     if ((running() && !sw_.on && now < move_.end) || follows || (tm_.at >= 0 && now < tm_.end) ||
-        (rv_.at >= 0 && now < rv_.end) || cover_runs(now) || form || recent_moving(now) || pins_moving(now))
+        (rv_.at >= 0 && now < rv_.end) || lyric_moves(now) || cover_runs(now) || form ||
+        recent_moving(now) || pins_moving(now))
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
         runs(mark_at_, now, ms_of(tok::rail_pageMs)) || answering(now) || scroll_.moving() || press_moving(now) ||
@@ -5198,7 +5232,7 @@ std::string Style::state_line(int64_t now) const
     static const char* const kScreenName[] = {"home",     "music",      "albums", "artists",      "songs",
                                               "genres",   "folders",    "playlists", "audiobooks", "album",
                                               "np",       "shared",     "artistalbums", "genrealbums", "playlist",
-                                              "queue",    "search",     "view"};
+                                              "queue",    "search",     "lyrics", "view"};
     static_assert(std::size(kScreenName) == (size_t)Screen::View + 1, "every screen has a name");
     static_assert(std::size(kKindName) == (size_t)Kind::Rows + 1, "every move kind has a name");
     std::string s = "style";
@@ -5395,7 +5429,8 @@ void Style::land(int64_t now)
     press_drop();
     if (!stays)
         scroll_to_front(false);
-    sides_[1 - front_] = Side{};
+    if (!lyric_keeps())
+        sides_[1 - front_] = Side{};
     move_ = PageMove{};
     thaw();
     Side& sd = sides_[front_];
@@ -5452,7 +5487,8 @@ void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring
 
 void Style::open(Screen s, uint32_t item, int64_t now)
 {
-    if (s == Screen::Np && stack_.back().screen == Screen::Queue && !viewing()) {
+    Screen top = stack_.back().screen;
+    if (s == Screen::Np && (top == Screen::Queue || top == Screen::Lyrics) && !viewing()) {
         leave(now);
         return;
     }
@@ -5889,6 +5925,8 @@ int Style::rest_ids(uint16_t* out) const
     int n = 4;
     if (pr_.laid || lk_.on)
         out[n++] = kStyD;
+    if (lyric_side(sides_[front_]))
+        std::rotate(out + 1, out + 2, out + n);
     return n;
 }
 
@@ -5899,7 +5937,11 @@ int Style::move_ids(uint16_t* out) const
     int n = 0;
     if (busy()) {
         out[n++] = (uint16_t)(kStyP0 + move_.to);
-        out[n++] = (uint16_t)(kStyL0 + move_.to);
+        if (!lyric_side(sides_[move_.to]))
+            out[n++] = (uint16_t)(kStyL0 + move_.to);
+    } else if (int k = lyric_kept(); k >= 0) {
+        out[n++] = (uint16_t)(kStyP0 + k);
+        out[n++] = (uint16_t)(kStyL0 + k);
     } else if (narrow_ >= 0) {
         out[n++] = (uint16_t)(kStyP0 + narrow_);
         out[n++] = (uint16_t)(kStyL0 + narrow_);
@@ -5934,8 +5976,10 @@ int Style::drag_ids(uint16_t* out) const
         add((uint16_t)(kStyP0 + s));
     }
     add(kStyText2);
-    if (np_side(sides_[to]) || np_side(sides_[front_]))
+    if (np_side(sides_[to]) || np_side(sides_[front_]) || lyric_side(sides_[to]) || lyric_side(sides_[front_]))
         add(kStyT);
+    if (int k = lyric_kept(); k >= 0)
+        add((uint16_t)(kStyL0 + k));
     add(kStyArt);
     return n;
 }
@@ -7219,6 +7263,8 @@ bool Style::queue_heads() const
     const Side &a = sides_[move_.from], &b = sides_[move_.to];
     const Side& q = queue_side(a) ? a : b;
     bool np = a.screen == (int)Screen::Np || b.screen == (int)Screen::Np;
+    if (lyric_pair())
+        return shown_.now.valid && !shown_.now.phone;
     return np && queue_side(q) && list_size(q) > 0 && shown_.now.valid && !shown_.now.phone;
 }
 
@@ -7279,6 +7325,8 @@ double Style::swipe_d(int64_t now) const
         return sw_.d;
     if (sw_.at < 0)
         return std::max(0.0, sw_.d - run_gap(sw_.gap, now - sw_.born));
+    if (sw_.goal >= 0 && lyric_pair())
+        return sw_.d + (sw_.to - sw_.d) * std::clamp((double)(now - sw_.at) / (double)(sw_.end - sw_.at), 0.0, 1.0);
     if (sw_.side == SwipeSide::Bottom && sw_.goal >= 0) {
         int t = (int)std::clamp<int64_t>(now - sw_.at, 0, sw_.end - sw_.at);
         double q = (double)curve(Curve::Level, fx_div(fx_int(t), fx_int((int)(sw_.end - sw_.at)))) / kOne;
@@ -7338,6 +7386,9 @@ void Style::swipe_run(bool on, int64_t now)
         sw_.v = 0;
     } else if (sw_.side == SwipeSide::Bottom) {
         ms = on ? ms_of(tok::rail_pageMs) : ms_of(tok::rail_panelMs);
+    } else if (lyric_pair()) {
+        ms = kLyrOutMs * left / span;
+        sw_.v = 0;
     }
     sw_.to = on ? span : 0;
     sw_.at = now;
@@ -7676,6 +7727,8 @@ Act Style::event(const Event& e, int64_t now)
             Event p = std_event(e);
             Target t = queue_aimed(hit(p.px_x >> kFxBits, p.px_y >> kFxBits));
             down_note(sd, t);
+            if (lyric_side(sd) && (t.hit == Hit::Hero || edge_.state() != Gesture::State::Idle))
+                lyric_pay();
             if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_ && curve_.on) {
                 int x = p.px_x >> kFxBits, px = x, py = 0;
                 bool point = t.n < (int)curve_.bands.size();
@@ -7711,6 +7764,8 @@ Act Style::event(const Event& e, int64_t now)
                         edge_band(e.x) == Gesture::Edge::Right;
             rd_.y = p.px_y >> kFxBits;
             down_note(sides_[front_], t);
+            if (t.hit == Hit::Hero && edge_.state() == Gesture::State::Idle)
+                lyric_press(now);
             queue_arm_ = queue_.n > 0 && now_.valid && !now_.phone && tm_.to < 0 && rv_.to < 0 && !low_band(e.y) &&
                          edge_band(e.x) != Gesture::Edge::Right && (p.px_x >> kFxBits) < px_of(tok::rail_x0) &&
                          rd_.y >= kNextTop && rd_.y < kNextFoot;
@@ -7847,6 +7902,8 @@ Act Style::event(const Event& e, int64_t now)
             dev_did(DevDid::Drag, DevZone::Scroll, now);
             bool lets = !was && eq_held();
             find_shut_ = find_shut_ || (kb_find_ && search_side(sides_[front_]));
+            if (!was && lyric_side(sides_[front_]))
+                lyric_drag(now);
             if (!was)
                 scroll_.begin(drag_.start_y(), drag_.start_ms());
             tap_ok_ = false;
@@ -8014,6 +8071,8 @@ Act Style::event(const Event& e, int64_t now)
             tab_out(now);
         return Act::None;
     }
+    if (lyric_side(sd))
+        return lyric_tap(down_hit_ ? down_t_ : t, now);
     switch (t.hit) {
     case Hit::Field:
         if (search_side(sd)) {
@@ -8060,6 +8119,10 @@ Act Style::event(const Event& e, int64_t now)
         answer_ = {(uint32_t)vent_.key, t.n, sd.view->words[(size_t)t.n]};
         return Act::Answer;
     case Hit::Hero:
+        if (np_side(sd)) {
+            lyric_open(now);
+            return Act::None;
+        }
         open(Screen::Np, kNone, now);
         return Act::None;
     case Hit::Item: {
@@ -8992,7 +9055,7 @@ void Style::next_step(int64_t now)
     bool calm = drawn_ && primed_ && !busy() && tm_.to < 0 && rv_.to < 0 && late_.slot < 0;
     calm_at_ = !calm ? -1 : calm_at_ < 0 ? now : calm_at_;
     next_wake_ = -1;
-    if (!calm)
+    if (!calm || lyric_rests())
         return;
     if (!hero_due_.empty()) {
         if (now > calm_at_) {
@@ -9167,6 +9230,11 @@ void Style::bump_set(int slot)
 
 void Style::bump_times(int slot)
 {
+    if (lyric_rests()) {
+        lyr_.times = true;
+        seq_++;
+        return;
+    }
     const Slot& sl = slots_[slot];
     int x1 = px_of(tok::rail_contentX1), dy = np_slot(slot).y0 - kNpLinesTop, tw = 0, tx = np_times_x(sl);
     Rect a = line_box(kScreen.x0, x1, px_of(tok::rail_npAlbumBaseline), px_of(tok::rail_npAlbum), 0);
@@ -9197,6 +9265,7 @@ void Style::bump_times(int slot)
 
 void Style::rows_ask(const Now& nw, int64_t now)
 {
+    lyric_yield();
     int spare = (line_slot_ + 1) % kNpSlots;
     slots_[spare] = slots_[line_slot_];
     slots_[spare].now = nw;
@@ -9830,11 +9899,12 @@ void Style::rows_land(int64_t now)
 
 int Style::fill_a(int64_t now) const
 {
+    auto song = [](const Side& sd) { return sd.screen == (int)Screen::Np || lyric_side(sd); };
     if (lk_.on)
-        return sides_[front_].screen == (int)Screen::Np ? fx_round(fx_mul(fx_int(256), lock_part(0, 1))) : 0;
+        return song(sides_[front_]) ? fx_round(fx_mul(fx_int(256), lock_part(0, 1))) : 0;
     if (!running())
-        return sides_[front_].screen == (int)Screen::Np ? 256 : 0;
-    bool to = sides_[move_.to].screen == (int)Screen::Np, from = sides_[move_.from].screen == (int)Screen::Np;
+        return song(sides_[front_]) ? 256 : 0;
+    bool to = song(sides_[move_.to]), from = song(sides_[move_.from]);
     if (to == from)
         return to ? 256 : 0;
     int a = sw_.on ? fx_round(fx_mul(fx_int(256), curve(Curve::Soft, swipe_u()))) : fade_a(now - move_.at);
@@ -9961,6 +10031,8 @@ bool Style::cell_first(int i) const
                 return true;
         return i == np_cell_[0];
     }
+    if (lyric_side(sd))
+        return i == hero_cell_[0];
     if (sd.screen == (int)Screen::Home)
         return i == hero_cell_[0] || (i >= kCellRecent && i < kCellPool);
     return (i >= kCellAlbum && i < kCellNext) || (queue_side(sd) && i == hero_cell(sd));

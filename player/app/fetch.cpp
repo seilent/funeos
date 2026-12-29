@@ -464,6 +464,17 @@ bool Fetch::wanted(const Want& w) const
     return w.kind != FetchKind::Lyrics || lrc_wanted(w.p.have, w.p.from, w.p.again);
 }
 
+void Fetch::look_step(int64_t now, const FetchFacts& f)
+{
+    look_ = kNone;
+    if (!f.s.up && !(mask_ & kTakePlay))
+        return;
+    for (const Want& w : win_)
+        if (w.kind == FetchKind::Lyrics && w.queue && w.track == f.track && !w.failed &&
+            (unprobed(w, f) || able(w, kTakePlay, f, now) || (w.id && !w.done && w.id == req_.want)))
+            look_ = f.track;
+}
+
 bool Fetch::unprobed(const Want& w, const FetchFacts& f) const
 {
     return !w.done && !w.probed && kind_on(w.kind, f) &&
@@ -1322,6 +1333,7 @@ void Fetch::tick(int64_t now, const FetchFacts& f)
                lib_.end());
     takes(now, f);
     step(now, f);
+    look_step(now, f);
     save(now);
 }
 

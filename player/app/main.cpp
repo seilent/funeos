@@ -25342,6 +25342,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             w->forget_seen();
             return library.rebuild();
         });
+        app.set_lyric_looks([&fetch](uint32_t t) { return fetch && fetch->looks(t); });
         FindOptions fio;
         fio.version = FUNEOS_VERSION;
         fio.net = net.get();

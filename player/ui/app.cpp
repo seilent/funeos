@@ -11773,8 +11773,10 @@ void App::lyrics_offset_changed()
     };
     if (std::equal(was.begin(), was.end(), lyrics_.lines.begin(), lyrics_.lines.end(), line))
         np_.lyrics_retimed();
-    else
+    else {
+        lyr_texts_++;
         np_.lyrics_changed();
+    }
     page_np_wake();
 }
 
@@ -11845,6 +11847,9 @@ bool App::lyrics_any() const
 
 bool App::lyrics_hold() const
 {
+    if constexpr (board::kStyleUi)
+        if (style_on() && style_.lyrics_front())
+            return player_ && player_->playing();
     return phase_ == Phase::Np && (np_.lyrics_shown() || mv_session_) && player_ && player_->playing();
 }
 
@@ -27337,6 +27342,17 @@ void App::style_feed(int64_t now)
         style_.set_loading(waits && shows && !player_->postponed() && !player_->no_output());
         style_.set_now(cur);
         style_.set_after(style_after_);
+        style::LyrFeed lf;
+        lf.can = cur.valid && !web && !phone && player_;
+        lf.text = &lyrics_;
+        lf.rev = lyr_texts_;
+        lf.dir = lyr_dir_;
+        lf.read = lyrics_read();
+        lf.hidden = lyr_hidden_ || lyrics_.unread;
+        lf.looks = lyr_looks_ && lyr_looks_(cur.track);
+        lf.playing = cur.playing;
+        lf.sung = seek ? key_seek_.pos : np_.sung_ms();
+        style_.set_lyrics(lf);
         style::Home& h = style_home_;
         h.songs = style::Songs{};
         put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);

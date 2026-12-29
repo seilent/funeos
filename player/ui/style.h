@@ -18,6 +18,7 @@
 #include "../core/scroll.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
+#include "../gfx/shape.h"
 #include "../lib/index.h"
 #include "../lib/search.h"
 #include "../lib/section.h"
@@ -30,6 +31,8 @@
 #include "stylesize.h"
 
 namespace fd {
+
+struct Lyrics;
 
 class TileCache;
 class Folders;
@@ -513,6 +516,7 @@ enum class Screen : uint8_t {
     Playlist,
     Queue,
     Search,
+    Lyrics,
     View
 };
 
@@ -608,6 +612,14 @@ struct NextRow {
     {
         return track == o.track && title == o.title && artist == o.artist && offset == o.offset && timed == o.timed;
     }
+};
+
+struct LyrFeed {
+    const Lyrics* text = nullptr;
+    uint32_t rev = 0;
+    Dir dir = Dir::Ltr;
+    bool can = false, read = false, hidden = false, looks = false, playing = false;
+    int64_t sung = 0;
 };
 
 struct Now {
@@ -813,7 +825,7 @@ constexpr Rect dev_hot_rect(int i, bool thin)
     return {0, y, kPortraitW, y + 2 * kTextSlotH};
 }
 constexpr Rect dev_hot_rows(int i) { return {0, dev_hot_rect(i, false).y0, kPortraitW, np_slot(i).y1}; }
-constexpr int kTAreas = kNpSlots + kDevHot, kTHot = kNpSlots;
+constexpr int kTAreas = kNpSlots + kDevHot, kTHot = kNpSlots, kTLyr = kTAreas + 1;
 static_assert(kTAreas <= DamageLog::kParts, "every owner of StyT rows has its own part of a change");
 static_assert(!board::kStyleUi || dev_hot_rows(0).y0 >= np_words(0).y1,
               "a filled device tile's words stand past the StyT rows of a track's lines");
@@ -1684,6 +1696,8 @@ public:
     int64_t form_wake(int64_t now) const;
     bool form_at(const Event& e, int64_t now) const;
     void set_loading(bool on) { loads_ = on; }
+    void set_lyrics(const LyrFeed& l) { lyf_ = l; }
+    bool lyrics_front() const { return page() == Screen::Lyrics && !dark_ && !lk_.on; }
     void set_swap(bool on)
     {
         seq_ += swap_ != on;
@@ -3139,7 +3153,8 @@ private:
     bool painted(uint16_t id) const { return on() && pl_of(id) >= 0; }
     bool art_list(const Side& sd) const;
     static bool queue_side(const Side& sd) { return sd.screen == (int)Screen::Queue; }
-    static bool head_side(const Side& sd) { return queue_side(sd); }
+    static bool lyric_side(const Side& sd) { return sd.screen == (int)Screen::Lyrics; }
+    static bool head_side(const Side& sd) { return queue_side(sd) || lyric_side(sd); }
     static bool queue_list(const Side& sd) { return sd.screen == (int)Screen::Playlist || queue_side(sd); }
     static bool hero_side(const Side& sd) { return sd.screen == (int)Screen::Album || queue_list(sd); }
     int hero_end(const Side& sd) const { return list_top(sd) - (queue_side(sd) ? kCtlH : 0); }
@@ -3175,7 +3190,10 @@ private:
     static int art_side_x(const Side& sd) { return queue_list(sd) ? art_x(sd) : side_x(sd, art_x(sd)); }
     int queue_w64(const Item& it) const;
     bool text_list(const Side& sd) const;
-    bool scrolls(const Side& sd) const { return sd.screen == (int)Screen::Home || art_list(sd) || text_list(sd); }
+    bool scrolls(const Side& sd) const
+    {
+        return sd.screen == (int)Screen::Home || lyric_side(sd) || art_list(sd) || text_list(sd);
+    }
     int row_top(const Side& sd, int row) const;
     const std::vector<int>* tops_of(const Side& sd) const;
     uint32_t ctl_mask(const Side& sd) const;
@@ -3685,6 +3703,114 @@ private:
         }
         return out;
     }
+    static constexpr int kLyrSeen = 32, kLyrOutMs = 800, kGoalMs = 3000, kTapInMs = 80, kTapMs = 600;
+    struct LyrRow {
+        GlyphRun run;
+        int x = 0, w = 0, y = 0;
+        bool small = false;
+        double edge = 1;
+        int tick = 0;
+    };
+    struct LyrLine {
+        int64_t ms = 0;
+        int h = kTRowH, main = 0;
+        bool laid = false, whole = false, gap = false;
+        std::vector<LyrRow> rows;
+    };
+    struct LyrText {
+        uint32_t track = kNone, rev = 0;
+        int32_t offset = 0;
+        bool timed = false;
+        std::vector<LyrLine> lines;
+    };
+    struct LyrCell {
+        int text = -1, line = 0, row = 0;
+        uint32_t ver = 0;
+        int64_t in = -1;
+        bool miss = false, late = false;
+    };
+    struct LyrLight {
+        int line = -1;
+        double from = 0;
+        int64_t at = 0;
+        bool on = false;
+    };
+    struct LyrAt {
+        int text = 0, line = 0, row = 0, y = 0;
+        double a = 0;
+        int rank = 0;
+    };
+    struct LyrRun {
+        bool on = false, pressed = false, hand = false, far = false, done = false, pays = false, times = false,
+             paid = false, away = false, pair = false;
+        int cur = 0, last = -1, ref = 0, was_ref = 0, ms = 1, lit = -1, goal = -1, tap = -1;
+        double y = 0, from = 0, was_y = 0;
+        int64_t at = -1, still = 0, goal_at = -1, tap_at = -1, pair_at = -1, edge_at = -1;
+        int tick = 0;
+        bool edges = false;
+        LyrText text[2];
+        LyrCell cell[kTRows];
+        LyrLight light[4];
+    };
+    bool lyric_have() const;
+    bool lyric_own_text() const;
+    bool lyric_pair() const;
+    bool lyric_rests() const;
+    bool lyric_keeps() const;
+    int lyric_kept() const;
+    void lyric_claim();
+    void lyric_give();
+    void lyric_yield();
+    void lyric_pay();
+    void lyric_load(int64_t now);
+    void lyric_times();
+    void lyric_line(int k);
+    static int lyric_step_of(const LyrLine& l);
+    void lyric_lay(int ref, double at);
+    double lyric_way(int from, int to) const;
+    double lyric_place(int64_t now) const;
+    void lyric_go(int ref, double y, int ms, int64_t now);
+    int lyric_next(int64_t sung) const;
+    int lyric_after(int k) const;
+    double lyric_lit(int line, int64_t now) const;
+    void lyric_light(int line, int64_t now);
+    int lyric_set(int text, int ref, double at, LyrAt* out, int n, int most, bool rests = false) const;
+    void lyric_edges(int64_t now);
+    int lyric_seen(int64_t now, LyrAt* out, int most) const;
+    int lyric_cell(int text, int line, int row) const;
+    int lyric_spare(const std::bitset<kTRows>& used) const;
+    void lyric_paint(int64_t now, bool all);
+    void lyric_whole(int64_t now);
+    bool lyric_ready() const;
+    bool lyric_presses() const { return lyr_.on && lyr_.pressed && down_ && !busy(); }
+    void lyric_late(Rect box, bool owed);
+    bool lyric_lates() const;
+    void lyric_again();
+    void lyric_bump(const std::bitset<kTRows>& cells);
+    void lyric_press(int64_t now);
+    void lyric_open(int64_t now);
+    void lyric_wait(int64_t now);
+    bool lyric_even(int64_t now);
+    void lyric_step(int64_t now);
+    void lyric_rest();
+    void lyric_follow(int64_t now);
+    void lyric_grab(int64_t now);
+    void lyric_drag(int64_t now);
+    void lyric_scroll(int64_t now);
+    Act lyric_tap(const Target& t, int64_t now);
+    double lyric_tapped(int64_t now) const;
+    Rect lyric_rect(int line) const;
+    bool lyric_moves(int64_t now) const;
+    bool lyric_runs(int64_t now) const;
+    int64_t lyric_wake(int64_t now) const;
+    std::string lyric_time() const;
+    void lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, double part, int64_t now) const;
+    void lyric_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    double lyric_clock(int64_t now) const;
+    int lyric_ranks(LyrAt* row, int n) const;
+    int lyric_in_ms(int64_t now) const;
+    void lyric_run_ops(Frame& f, uint16_t first, int64_t now) const;
+    void paint_lyric(Canvas& c) const;
     bool t_owns(int area, Rect r) const;
     void t_bump(int area, Rect r);
     void t_flush(Rect TArea::*from);
@@ -4256,6 +4382,9 @@ private:
     std::array<uint8_t, kTRows> t_own_ = t_rows();
     TArea t_area_[kTAreas];
     bool t_pair_ = false;
+    LyrFeed lyf_;
+    LyrRun lyr_;
+    int64_t lyr_ask_ = -1, lyr_look_ = -1;
     Side sides_[2];
     int front_ = 0;
     pos64 home_pos_ = -1;
@@ -4786,6 +4915,8 @@ struct NoStyle {
     int64_t form_wake(int64_t now) const;
     bool form_at(const Event& e, int64_t now) const;
     void set_loading(bool on);
+    void set_lyrics(const LyrFeed& l);
+    bool lyrics_front() const;
     void set_swap(bool on);
     std::vector<PageId> leave(int64_t now);
     std::vector<PageId> leave_all(int64_t now);

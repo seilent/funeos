@@ -1,0 +1,566 @@
+Subject: input: ap80: the button of wired headphones as earpods_adc, keys 163, 164, 165, 168 and 208
+
+The button pulls the microphone contact below 200 mV, read by the AXP192. One press is play, two are next, three are
+previous, and a held second or third press is fast forward or rewind. Reads run only while the switch
+earpods_adc_sw is on and a plug is in.
+
+diff --git a/drivers/power/ap80_axp.c b/drivers/power/ap80_axp.c
+--- a/drivers/power/ap80_axp.c
++++ b/drivers/power/ap80_axp.c
+@@ -56,11 +56,20 @@
+ #define AXP_AC_CURRENT		0x58
+ #define AXP_USB_VOLTAGE		0x5a
+ #define AXP_USB_CURRENT		0x5c
++#define AXP_GPIO3_VOLTAGE	0x6a
++#define AXP_GPIO3_MV		8
+ #define AXP_BATTERY_VOLTAGE	0x78
+ #define AXP_BATTERY_IN		0x7a
+ #define AXP_BATTERY_OUT		0x7c
+ #define AXP_ADC			0x82
+ #define AXP_ADC_MASK		0xfc
++#define AXP_ADC2		0x83
++#define AXP_ADC2_GPIO3		BIT(0)
++#define AXP_ADC_RATE		0x84
++#define AXP_ADC_RATE_MASK	0xc0
++#define AXP_ADC_RATE_100HZ	0x80
++#define AXP_ADC_RANGE		0x85
++#define AXP_ADC_RANGE_GPIO3	BIT(3)
+ #define AXP_WAKE		0x8f
+ #define AXP_WAKE_IRQ		BIT(7)
+ #define AXP_GPIO0		0x90
+@@ -73,6 +82,9 @@
+ #define AXP_GPIO34		0x95
+ #define AXP_GPIO4_MASK		0x8c
+ #define AXP_GPIO4_INPUT		0x88
++#define AXP_GPIO3_MASK		0x03
++#define AXP_GPIO3_INPUT		0x02
++#define AXP_GPIO3_ADC		0x03
+ #define AXP_GPIO34_LEVEL	0x96
+ #define AXP_GPIO4_LEVEL		BIT(5)
+ 
+@@ -83,6 +95,7 @@
+ #define AXP_CHARGER_TRIES	5
+ #define AXP_CHARGER_LATER_MS	5000
+ #define AXP_OFF_TRIES		5
++#define AXP_REMOTE_ROWS		4
+ 
+ #define AXP_RULE_ANY		BIT(0)
+ #define AXP_RULE_POWER_OFF	BIT(1)
+@@ -98,6 +111,8 @@ struct ap80_axp {
+ 	struct delayed_work irq_work;
+ 	struct delayed_work charger_work;
+ 	unsigned int select;
++	u8 remote_back[AXP_REMOTE_ROWS];
++	int remote_rows;
+ 	bool host;
+ 	bool charged;
+ 	bool power_off;
+@@ -140,6 +155,10 @@ static const struct ap80_axp_rule ap80_a
+ 	{ AXP_GPIO0, AXP_GPIO0_MASK, 2, { AXP_GPIO0_LDO, AXP_GPIO0_LOW }, AXP_RULE_QUIET },
+ 	{ AXP_LDOIO0, AXP_LDOIO0_MASK, 1, { AXP_LDOIO0_3V3 }, AXP_RULE_QUIET },
+ 	{ AXP_GPIO34, AXP_GPIO4_MASK, 1, { AXP_GPIO4_INPUT } },
++	{ AXP_GPIO34, AXP_GPIO3_MASK, 3, { AXP_GPIO3_ADC, AXP_GPIO3_INPUT, 0x00 } },
++	{ AXP_ADC2, AXP_ADC2_GPIO3, 2, { AXP_ADC2_GPIO3, 0x00 } },
++	{ AXP_ADC_RATE, AXP_ADC_RATE_MASK, 4, { AXP_ADC_RATE_100HZ, 0x00, 0x40, 0xc0 } },
++	{ AXP_ADC_RANGE, AXP_ADC_RANGE_GPIO3, 2, { 0x00, AXP_ADC_RANGE_GPIO3 } },
+ };
+ 
+ static const struct ap80_axp_write ap80_axp_card[] = {
+@@ -169,6 +188,13 @@ static const struct ap80_axp_write ap80_
+ 	{ AXP_IRQ_ON + 3, 0xff, 0x00 },
+ };
+ 
++static const struct ap80_axp_write ap80_axp_remote_on[AXP_REMOTE_ROWS] = {
++	{ AXP_ADC_RATE, AXP_ADC_RATE_MASK, AXP_ADC_RATE_100HZ },
++	{ AXP_ADC_RANGE, AXP_ADC_RANGE_GPIO3, 0x00 },
++	{ AXP_GPIO34, AXP_GPIO3_MASK, AXP_GPIO3_ADC },
++	{ AXP_ADC2, AXP_ADC2_GPIO3, AXP_ADC2_GPIO3 },
++};
++
+ static const u8 ap80_axp_shown[] = {
+ 	0x00, 0x01, 0x10, 0x12, 0x23, 0x26, 0x27, 0x28, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39,
+ 	0x3c, 0x3d, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x8f, 0x90, 0x91, 0x95, 0x96,
+@@ -416,6 +442,62 @@ int ap80_axp_jack(void)
+ 	return ret < 0 ? ret : !!(ret & AXP_GPIO4_LEVEL);
+ }
+ 
++static int ap80_axp_remote_start(struct ap80_axp *axp)
++{
++	const struct ap80_axp_write *w = ap80_axp_remote_on;
++	int i, ret = 0;
++
++	for (i = 0; i < AXP_REMOTE_ROWS && ret >= 0; i++) {
++		ret = ap80_axp_read_same(axp, w[i].reg);
++		if (ret < 0)
++			break;
++		axp->remote_back[i] = w[i].reg == AXP_ADC2 ? 0 : ret & w[i].mask;
++		axp->remote_rows = i + 1;
++		ret = ap80_axp_update(axp, w[i].reg, w[i].mask, w[i].val);
++	}
++	return ret;
++}
++
++static int ap80_axp_remote_stop(struct ap80_axp *axp)
++{
++	const struct ap80_axp_write *w = ap80_axp_remote_on;
++	int i, back, ret = 0;
++
++	for (i = axp->remote_rows - 1; i >= 0; i--) {
++		back = ap80_axp_update(axp, w[i].reg, w[i].mask, axp->remote_back[i]);
++		if (back < 0)
++			ret = back;
++	}
++	axp->remote_rows = 0;
++	return ret;
++}
++
++int ap80_axp_remote(bool on)
++{
++	int ret;
++
++	if (!ap80_axp)
++		return -ENODEV;
++	mutex_lock(&ap80_axp->lock);
++	ret = on ? ap80_axp_remote_start(ap80_axp) : ap80_axp_remote_stop(ap80_axp);
++	if (on && ret < 0)
++		ap80_axp_remote_stop(ap80_axp);
++	mutex_unlock(&ap80_axp->lock);
++	return ret < 0 ? ret : 0;
++}
++
++int ap80_axp_remote_mv(void)
++{
++	int ret;
++
++	if (!ap80_axp)
++		return -ENODEV;
++	mutex_lock(&ap80_axp->lock);
++	ret = ap80_axp_read(ap80_axp, AXP_GPIO3_VOLTAGE);
++	mutex_unlock(&ap80_axp->lock);
++	return ret < 0 ? ret : ret * AXP_GPIO3_MV;
++}
++
+ int ap80_axp_cable(void)
+ {
+ 	int ret;
+diff --git a/include/linux/power/ap80-axp.h b/include/linux/power/ap80-axp.h
+--- a/include/linux/power/ap80-axp.h
++++ b/include/linux/power/ap80-axp.h
+@@ -8,10 +8,16 @@
+ 
+ #include <linux/types.h>
+ 
++struct notifier_block;
++
+ int ap80_axp_touch(bool on);
+ int ap80_axp_jack(void);
+ int ap80_axp_cable(void);
+ int ap80_axp_host(bool on);
+ int ap80_axp_input_mv(void);
++int ap80_axp_remote(bool on);
++int ap80_axp_remote_mv(void);
++int ap80_jack_state(void);
++int ap80_jack_notify(struct notifier_block *nb);
+ 
+ #endif
+diff --git a/drivers/switch/ap80_jack.c b/drivers/switch/ap80_jack.c
+--- a/drivers/switch/ap80_jack.c
++++ b/drivers/switch/ap80_jack.c
+@@ -5,6 +5,7 @@
+ 
+ #include <linux/kernel.h>
+ #include <linux/module.h>
++#include <linux/notifier.h>
+ #include <linux/platform_device.h>
+ #include <linux/power/ap80-axp.h>
+ #include <linux/switch.h>
+@@ -21,6 +22,26 @@ struct ap80_jack {
+ 	bool fault;
+ };
+ 
++static BLOCKING_NOTIFIER_HEAD(ap80_jack_chain);
++static int ap80_jack_in;
++
++int ap80_jack_state(void)
++{
++	return READ_ONCE(ap80_jack_in);
++}
++
++int ap80_jack_notify(struct notifier_block *nb)
++{
++	return blocking_notifier_chain_register(&ap80_jack_chain, nb);
++}
++
++static void ap80_jack_set(struct ap80_jack *jack, int state)
++{
++	WRITE_ONCE(ap80_jack_in, state);
++	switch_set_state(&jack->sdev, state);
++	blocking_notifier_call_chain(&ap80_jack_chain, state, NULL);
++}
++
+ static void ap80_jack_work(struct work_struct *work)
+ {
+ 	struct ap80_jack *jack = container_of(to_delayed_work(work), struct ap80_jack, work);
+@@ -34,7 +55,7 @@ static void ap80_jack_work(struct work_s
+ 		jack->reads = 0;
+ 	} else if (++jack->reads == AP80_JACK_READS) {
+ 		jack->reads = 0;
+-		switch_set_state(&jack->sdev, state);
++		ap80_jack_set(jack, state);
+ 	}
+ 	jack->fault = state < 0;
+ 	schedule_delayed_work(&jack->work, msecs_to_jiffies(AP80_JACK_POLL_MS));
+@@ -60,7 +81,7 @@ static int ap80_jack_probe(struct platfo
+ 	ret = switch_dev_register(&jack->sdev);
+ 	if (ret)
+ 		return ret;
+-	switch_set_state(&jack->sdev, state);
++	ap80_jack_set(jack, state);
+ 	dev_info(&pdev->dev, "headset %d\n", state);
+ 	schedule_delayed_work(&jack->work, msecs_to_jiffies(AP80_JACK_POLL_MS));
+ 	return 0;
+diff --git a/drivers/input/keyboard/Kconfig b/drivers/input/keyboard/Kconfig
+--- a/drivers/input/keyboard/Kconfig
++++ b/drivers/input/keyboard/Kconfig
+@@ -55,6 +55,10 @@ config KEYBOARD_AMIGA
+ config ATARI_KBD_CORE
+ 	bool
+ 
++config KEYBOARD_AP80_REMOTE
++	bool "Hidizs AP80 headphone remote"
++	depends on AP80_AXP && SWITCH_AP80_JACK
++
+ config KEYBOARD_AP80_RING
+ 	bool "Hidizs AP80 knob ring"
+ 	depends on SOC_X1000 && OF && GPIOLIB
+diff --git a/drivers/input/keyboard/Makefile b/drivers/input/keyboard/Makefile
+--- a/drivers/input/keyboard/Makefile
++++ b/drivers/input/keyboard/Makefile
+@@ -8,6 +8,7 @@ obj-$(CONFIG_KEYBOARD_ADP5520)		+= adp55
+ obj-$(CONFIG_KEYBOARD_ADP5588)		+= adp5588-keys.o
+ obj-$(CONFIG_KEYBOARD_ADP5589)		+= adp5589-keys.o
+ obj-$(CONFIG_KEYBOARD_AMIGA)		+= amikbd.o
++obj-$(CONFIG_KEYBOARD_AP80_REMOTE)	+= ap80_remote.o
+ obj-$(CONFIG_KEYBOARD_AP80_RING)	+= ap80_ring.o
+ obj-$(CONFIG_KEYBOARD_ATARI)		+= atakbd.o
+ obj-$(CONFIG_KEYBOARD_ATKBD)		+= atkbd.o
+diff --git a/drivers/input/keyboard/ap80_remote.c b/drivers/input/keyboard/ap80_remote.c
+new file mode 100644
+--- /dev/null
++++ b/drivers/input/keyboard/ap80_remote.c
+@@ -0,0 +1,315 @@
++// SPDX-License-Identifier: GPL-2.0
++/*
++ * Copyright (C) 2026 seilent
++ */
++
++#include <linux/input.h>
++#include <linux/kernel.h>
++#include <linux/ktime.h>
++#include <linux/module.h>
++#include <linux/mutex.h>
++#include <linux/notifier.h>
++#include <linux/platform_device.h>
++#include <linux/power/ap80-axp.h>
++#include <linux/sysfs.h>
++#include <linux/workqueue.h>
++
++#define AP80_REMOTE_LOW_MV	200
++#define AP80_REMOTE_PRESS_MS	500
++#define AP80_REMOTE_HOLD_MAX_MS	30000
++#define AP80_REMOTE_FAST_MS	10
++#define AP80_REMOTE_IDLE_MS	40
++#define AP80_REMOTE_SLOW_MS	200
++
++struct ap80_remote {
++	struct device *dev;
++	struct input_dev *input;
++	struct mutex lock;
++	struct delayed_work work;
++	struct notifier_block jack;
++	ktime_t since;
++	unsigned int presses;
++	unsigned int held;
++	bool on;
++	bool asleep;
++	bool running;
++	bool wait_open;
++	bool low;
++	bool fault;
++};
++
++static void ap80_remote_key(struct ap80_remote *r, unsigned int code, int value)
++{
++	input_report_key(r->input, code, value);
++	input_sync(r->input);
++}
++
++static void ap80_remote_end(struct ap80_remote *r)
++{
++	if (r->held)
++		ap80_remote_key(r, r->held, 0);
++	r->held = 0;
++	r->presses = 0;
++}
++
++static void ap80_remote_clear(struct ap80_remote *r)
++{
++	ap80_remote_end(r);
++	r->low = false;
++	r->wait_open = true;
++}
++
++static unsigned int ap80_remote_hold_code(unsigned int presses)
++{
++	switch (presses) {
++	case 2:
++		return KEY_FASTFORWARD;
++	case 3:
++		return KEY_REWIND;
++	default:
++		return 0;
++	}
++}
++
++static unsigned int ap80_remote_press_code(unsigned int presses)
++{
++	switch (presses) {
++	case 1:
++		return KEY_PLAYPAUSE;
++	case 2:
++		return KEY_NEXTSONG;
++	case 3:
++		return KEY_PREVIOUSSONG;
++	default:
++		return 0;
++	}
++}
++
++static int ap80_remote_step(struct ap80_remote *r)
++{
++	int mv = ap80_axp_remote_mv();
++	ktime_t now = ktime_get();
++	unsigned int code;
++	bool low;
++
++	if (mv < 0) {
++		if (!r->fault)
++			dev_err(r->dev, "read: %d\n", mv);
++		r->fault = true;
++		ap80_remote_clear(r);
++		return AP80_REMOTE_SLOW_MS;
++	}
++	r->fault = false;
++	low = mv < AP80_REMOTE_LOW_MV;
++	if (r->wait_open) {
++		r->wait_open = low;
++		return low ? AP80_REMOTE_SLOW_MS : AP80_REMOTE_IDLE_MS;
++	}
++
++	if (low != r->low) {
++		if (!r->held && ap80_axp_jack() != 1) {
++			ap80_remote_clear(r);
++			return AP80_REMOTE_IDLE_MS;
++		}
++		r->low = low;
++		r->since = now;
++		if (low)
++			r->presses++;
++		else if (r->held)
++			ap80_remote_end(r);
++	} else if (r->held && ktime_ms_delta(now, r->since) >= AP80_REMOTE_HOLD_MAX_MS) {
++		ap80_remote_clear(r);
++		return AP80_REMOTE_SLOW_MS;
++	} else if (r->presses && !r->held && ktime_ms_delta(now, r->since) >= AP80_REMOTE_PRESS_MS) {
++		if (low) {
++			code = ap80_remote_hold_code(r->presses);
++			if (!code || ap80_axp_jack() != 1) {
++				ap80_remote_clear(r);
++				return AP80_REMOTE_SLOW_MS;
++			}
++			r->held = code;
++			ap80_remote_key(r, code, 1);
++		} else {
++			code = ap80_remote_press_code(r->presses);
++			ap80_remote_end(r);
++			if (code && ap80_axp_jack() == 1) {
++				ap80_remote_key(r, code, 1);
++				ap80_remote_key(r, code, 0);
++			}
++		}
++	}
++	return r->presses && r->presses <= 3 && !r->held ? AP80_REMOTE_FAST_MS : AP80_REMOTE_IDLE_MS;
++}
++
++static void ap80_remote_work(struct work_struct *work)
++{
++	struct ap80_remote *r = container_of(to_delayed_work(work), struct ap80_remote, work);
++
++	mutex_lock(&r->lock);
++	if (r->running)
++		schedule_delayed_work(&r->work, msecs_to_jiffies(ap80_remote_step(r)));
++	mutex_unlock(&r->lock);
++}
++
++static void ap80_remote_check(struct ap80_remote *r)
++{
++	bool run = r->on && !r->asleep && ap80_jack_state();
++
++	if (run == r->running)
++		return;
++	r->running = run;
++	ap80_remote_clear(r);
++	if (run)
++		mod_delayed_work(system_wq, &r->work, 0);
++	else
++		cancel_delayed_work(&r->work);
++}
++
++static int ap80_remote_jack(struct notifier_block *nb, unsigned long state, void *data)
++{
++	struct ap80_remote *r = container_of(nb, struct ap80_remote, jack);
++
++	mutex_lock(&r->lock);
++	ap80_remote_check(r);
++	mutex_unlock(&r->lock);
++	return NOTIFY_OK;
++}
++
++static int ap80_remote_set(struct ap80_remote *r, bool on)
++{
++	int ret = 0;
++
++	mutex_lock(&r->lock);
++	if (on != r->on) {
++		if (on)
++			ret = ap80_axp_remote(true);
++		r->on = on && !ret;
++		ap80_remote_check(r);
++		if (!on)
++			ret = ap80_axp_remote(false);
++	}
++	mutex_unlock(&r->lock);
++	return ret;
++}
++
++static ssize_t earpods_adc_sw_show(struct device *dev, struct device_attribute *attr, char *buf)
++{
++	struct ap80_remote *r = dev_get_drvdata(dev);
++
++	return sprintf(buf, "%d\n", r->on);
++}
++
++static ssize_t earpods_adc_sw_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
++{
++	struct ap80_remote *r = dev_get_drvdata(dev);
++	bool on = sysfs_streq(buf, "on");
++	int ret;
++
++	if (!on && !sysfs_streq(buf, "off"))
++		return -EINVAL;
++	ret = ap80_remote_set(r, on);
++	return ret ? ret : count;
++}
++static DEVICE_ATTR_RW(earpods_adc_sw);
++
++static struct attribute *ap80_remote_attrs[] = {
++	&dev_attr_earpods_adc_sw.attr,
++	NULL
++};
++
++static const struct attribute_group ap80_remote_group = {
++	.name = "earpods_adc",
++	.attrs = ap80_remote_attrs,
++};
++
++static int ap80_remote_probe(struct platform_device *pdev)
++{
++	static const unsigned int codes[] = {
++		KEY_NEXTSONG, KEY_PLAYPAUSE, KEY_PREVIOUSSONG, KEY_REWIND, KEY_FASTFORWARD,
++	};
++	struct ap80_remote *r;
++	int i, ret;
++
++	r = devm_kzalloc(&pdev->dev, sizeof(*r), GFP_KERNEL);
++	if (!r)
++		return -ENOMEM;
++	r->dev = &pdev->dev;
++	mutex_init(&r->lock);
++	INIT_DELAYED_WORK(&r->work, ap80_remote_work);
++	r->jack.notifier_call = ap80_remote_jack;
++	platform_set_drvdata(pdev, r);
++	r->input = devm_input_allocate_device(&pdev->dev);
++	if (!r->input)
++		return -ENOMEM;
++	r->input->name = "earpods_adc";
++	r->input->phys = "earpods-adc/input0";
++	r->input->id.bustype = BUS_HOST;
++	r->input->id.vendor = 0x0001;
++	r->input->id.product = 0x0002;
++	r->input->id.version = 0x0100;
++	for (i = 0; i < ARRAY_SIZE(codes); i++)
++		input_set_capability(r->input, EV_KEY, codes[i]);
++	ret = input_register_device(r->input);
++	if (ret)
++		return ret;
++	ret = sysfs_create_group(&pdev->dev.kobj, &ap80_remote_group);
++	if (ret)
++		return ret;
++	return ap80_jack_notify(&r->jack);
++}
++
++static void ap80_remote_shutdown(struct platform_device *pdev)
++{
++	struct ap80_remote *r = platform_get_drvdata(pdev);
++
++	ap80_remote_set(r, false);
++	cancel_delayed_work_sync(&r->work);
++}
++
++#ifdef CONFIG_PM_SLEEP
++static int ap80_remote_prepare(struct device *dev)
++{
++	struct ap80_remote *r = dev_get_drvdata(dev);
++
++	mutex_lock(&r->lock);
++	r->asleep = true;
++	ap80_remote_check(r);
++	mutex_unlock(&r->lock);
++	cancel_delayed_work_sync(&r->work);
++	return 0;
++}
++
++static void ap80_remote_complete(struct device *dev)
++{
++	struct ap80_remote *r = dev_get_drvdata(dev);
++
++	mutex_lock(&r->lock);
++	r->asleep = false;
++	ap80_remote_check(r);
++	mutex_unlock(&r->lock);
++}
++
++static const struct dev_pm_ops ap80_remote_pm_ops = {
++	.prepare = ap80_remote_prepare,
++	.complete = ap80_remote_complete,
++};
++#endif
++
++static const struct of_device_id ap80_remote_of_match[] = {
++	{ .compatible = "hidizs,ap80-remote" },
++	{ }
++};
++
++static struct platform_driver ap80_remote_driver = {
++	.probe = ap80_remote_probe,
++	.shutdown = ap80_remote_shutdown,
++	.driver = {
++		.name = "earpods_adc",
++		.of_match_table = ap80_remote_of_match,
++#ifdef CONFIG_PM_SLEEP
++		.pm = &ap80_remote_pm_ops,
++#endif
++		.suppress_bind_attrs = true,
++	},
++};
++builtin_platform_driver(ap80_remote_driver);

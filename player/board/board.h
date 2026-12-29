@@ -96,6 +96,7 @@ constexpr bool uac_feedback() { return kUacFeedback; }
 constexpr bool usb_bt_output() { return kUsbBtOutput; }
 constexpr bool usb_web() { return kUsbWeb; }
 constexpr bool mtp() { return kMtp; }
+constexpr bool inline_remote() { return *kInputRemote; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};

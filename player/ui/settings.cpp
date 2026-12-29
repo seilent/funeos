@@ -459,7 +459,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
     if (board::kFourthKey)
         row(Key::FourthKey, "fourth key", kFourthKeyNames[(int)prefs_.fourth_key], false);
-    if (*board::kInputRemote)
+    if (board::inline_remote())
         row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     pv = Pivot::Output;
     if (!host)

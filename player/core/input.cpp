@@ -258,7 +258,7 @@ void Input::open_all(bool log_touch)
             kind = DevKeys;
         else if (*board::kInputRing && !strcmp(name, board::kInputRing))
             kind = DevRing;
-        else if (*board::kInputRemote && !strcmp(name, board::kInputRemote))
+        else if (board::inline_remote() && !strcmp(name, board::kInputRemote))
             kind = DevRemote;
         if (kind == DevOther) {
             ::close(fd);

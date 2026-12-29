@@ -123,6 +123,10 @@
 		compatible = "hidizs,ap80-jack";
 	};
 
+	earpods_adc.0 {
+		compatible = "hidizs,ap80-remote";
+	};
+
 	bluetooth-power {
 		compatible = "hidizs,ap80-bt";
 		pinctrl-names = "default", "clock";

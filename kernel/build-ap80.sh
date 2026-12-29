@@ -142,6 +142,7 @@ patches=(
     ap80-fb.patch
     ap80-pwm.patch
     ap80-ring.patch
+    ap80-remote.patch
     ap80-touch.patch
     ap80-i2sclk.patch
     ap80-aic.patch

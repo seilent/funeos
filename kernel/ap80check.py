@@ -121,6 +121,7 @@ def config(path, level, pm):
         "CONFIG_WATCHDOG_NOWAYOUT": "y", "CONFIG_INGENIC_WDT": "y", "CONFIG_MTD_INGENIC_SFC_AP80_CLAMP": "y",
         "CONFIG_AP80_RESET": "y", "CONFIG_AP80_USBPHY": "y", "CONFIG_BUILTIN_DTB": "y", "CONFIG_DT_AP80": "y",
         "CONFIG_AP80_AXP": "y", "CONFIG_BATTERY_AP80": "y", "CONFIG_SWITCH_AP80_JACK": "y",
+        "CONFIG_KEYBOARD_AP80_REMOTE": "y",
         "CONFIG_RTC_DRV_AP80": "y", "CONFIG_RTC_HCTOSYS": "y", "CONFIG_NLS_CODEPAGE_936": "y",
         "CONFIG_USB_DWC2_NEW_DUAL_ROLE": "y", "CONFIG_USB_DWC2_NEW_EXT_VBUS_DETECT": "y", "CONFIG_AP80_USB_HOST": "y",
         "CONFIG_USB_CONFIGFS_F_FS": "y", "CONFIG_USB_CONFIGFS_MASS_STORAGE": "y", "CONFIG_USB_CONFIGFS_F_UAC_SA": "y",
@@ -230,7 +231,7 @@ def dtb(path):
         fail("efuse@0x13540000 not disabled")
     for n, want in (("rtc@0x10003000", "hidizs,ap80-rtc"), ("pmic@34", "hidizs,ap80-axp192"),
                     ("gauge@62", "hidizs,ap80-cw2015"), ("headset-jack", "hidizs,ap80-jack"),
-                    ("bluetooth-power", "hidizs,ap80-bt")):
+                    ("earpods_adc.0", "hidizs,ap80-remote"), ("bluetooth-power", "hidizs,ap80-bt")):
         if 'compatible = "%s";' % want not in node(n) or 'status = "disabled";' in node(n):
             fail("%s is not %s or is disabled" % (n, want))
     if len(re.findall(r"\n\t*pmic@", s)) != 1 or len(re.findall(r"\breg = <0x34>;", s)) != 1:
@@ -301,8 +302,9 @@ def main():
         print("check: sleep on, PM_DEBUG " + ("on" if debug else "off"))
     print("check: uImage %d bytes of %d, none at 0x%x, %s, CRCs ok" % (len(image), UIMAGE_MAX, LOAD, name))
     print("check: head WDT arm %d s at head 0x%x to 0x%x, 24 MHz / 512 / 1024" % (secs, start, end))
-    print("check: dtb efuse disabled, our rtc, pmic, gauge, jack and Bluetooth power, tcu clocks, watchdog node, otg gate_otg clock, "
-          "otg by PA17, PD2 and PB25, uart0 on, msc0 card detect by PB6, crash records at 0x13f0000, wake by the four keys and 5 V in")
+    print("check: dtb efuse disabled, our rtc, pmic, gauge, jack, remote and Bluetooth power, tcu clocks, "
+          "watchdog node, otg gate_otg clock, otg by PA17, PD2 and PB25, uart0 on, "
+          "msc0 card detect by PB6, crash records at 0x13f0000, wake by the four keys and 5 V in")
 
 
 main()

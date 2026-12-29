@@ -38,7 +38,7 @@ constexpr const char* kInputAdcKeys = "";
 constexpr const char* kInputRing = "sa-ring-keys";
 constexpr const char* kInputRemote = "";
 constexpr const char* kJackSwitch = "/sys/class/switch/headset/state";
-constexpr const char* kRemoteSw = "";
+constexpr const char* kRemoteSw = "/sys/devices/platform/earpods_adc.0/earpods_adc/earpods_adc_sw";
 constexpr const char* kInputPad = "";
 constexpr uint16_t kPadBus = 0, kPadVendor = 0, kPadProduct = 0;
 constexpr const char* kPadPhys = "";
@@ -274,6 +274,7 @@ inline const Kernel& kernel()
 
 inline bool on_configfs() { return kernel().gadget == Gadget::Configfs; }
 inline bool uac_feedback() { return on_configfs(); }
+inline bool inline_remote() { return *kInputRemote && on_configfs(); }
 
 constexpr const char* kCardHost = "";
 constexpr bool kCardNodesMdev = true;

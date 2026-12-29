@@ -28,7 +28,7 @@ trait kInputRing "sa-ring-keys"
 trait kInputRemote ""
 trait kJackSwitch "/sys/class/switch/headset/state"
 trait kJackSwitch2 ""
-trait kRemoteSw ""
+trait kRemoteSw "/sys/devices/platform/earpods_adc.0/earpods_adc/earpods_adc_sw"
 trait kInputPad ""
 trait kPadBus 0
 trait kPadVendor 0

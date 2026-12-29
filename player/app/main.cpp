@@ -23722,7 +23722,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         led_open();
     RemoteSw remote_sw;
     if constexpr (!board::kHosted)
-        remote_sw.open(FD_DEV_ENV("FUNEOS_REMOTE_SW", board::kRemoteSw));
+        remote_sw.open(FD_DEV_ENV("FUNEOS_REMOTE_SW", board::inline_remote() ? board::kRemoteSw : ""));
     light.percent(boot_prefs.brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     bool dark = sys && sys->pl_dark();

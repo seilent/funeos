@@ -66,6 +66,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Artists: return "who shows on the artists page";
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "pick up where you left off";
+    case K::StatusVolume: return "show the volume next to the clock";
     case K::Saver: return "CHARGE: only while plugged in";
     case K::SaverLyricsScene: return "show lyrics on the saver";
     case K::SaverBlur: return "blur the photo behind the saver";

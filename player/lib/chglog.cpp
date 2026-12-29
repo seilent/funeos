@@ -65,7 +65,9 @@ constexpr uint16_t kUnitKinds = bit(LogKind::Preset) | bit(LogKind::EqFile) | bi
                                 bit(LogKind::History);
 constexpr uint16_t kCardKinds = (uint16_t)(((1u << kLogKinds) - 1) & ~(unsigned)kUnitKinds);
 constexpr uint16_t kStoreKinds = bit(LogKind::Lyric) | bit(LogKind::Artist) | bit(LogKind::Source) |
-                                 bit(LogKind::ArtBlock);
+                                 bit(LogKind::ArtBlock) | bit(LogKind::Cover);
+constexpr uint16_t kKnowsCovers = 1u << 15;
+static_assert(kLogKinds == 15, "the head's seed marks have no bit left for another kind");
 constexpr uint16_t kAreaKinds = (uint16_t)(kCardKinds & ~(bit(LogKind::Artist) | bit(LogKind::Source) |
                                                            bit(LogKind::ArtBlock)));
 constexpr uint16_t kPathKinds = bit(LogKind::File) | bit(LogKind::Playlist) | bit(LogKind::PlRow) |
@@ -1362,7 +1364,7 @@ bool log_create(const ChgScope& s, Log& lg, uint64_t epoch)
     lg.h.card = s.id;
     lg.h.epoch = epoch;
     lg.h.floor = 0;
-    lg.h.seeds = s.kinds();
+    lg.h.seeds = (uint16_t)(s.kinds() | (s.unit ? 0 : kKnowsCovers));
     lg.h.inherit = 0;
     lg.h.inherit_pos = 0;
     lg.h.rfrom = lg.h.rto = lg.h.rlow = 0;
@@ -1929,6 +1931,7 @@ bool log_key(LogKind kind, const std::string& name, const std::string& value, ui
     case LogKind::Setting:
     case LogKind::Pin:
     case LogKind::Book:
+    case LogKind::Cover:
         key = hash64(name);
         return true;
     case LogKind::Artist:
@@ -2418,6 +2421,9 @@ void ChgLog::open_io(const ScopeRef& s)
     bool roll = known && (lg->h.pos < sn.pos || lg->h.hwm < sn.hwm);
     bool rehead = had && !s->unit && lg->h.card != s->id;
     bool renew = had && t != Got::Ok;
+    bool older = had && !s->unit && !(lg->h.seeds & kKnowsCovers);
+    if (older)
+        lg->h.seeds = (uint16_t)(lg->h.seeds | kKnowsCovers | bit(LogKind::Cover));
     uint64_t seen_at = known && !roll && !rehead && !renew ? sn.rpos : 0;
     if ((!had || roll || rehead || renew) && !ident_.epoch(ep)) {
         retry(s);
@@ -2458,6 +2464,8 @@ void ChgLog::open_io(const ScopeRef& s)
         if (rehead || roll || renew) {
             lg->h.epoch = ep;
             rewrite = true;
+        }
+        if (rehead || roll || renew || older) {
             std::vector<uint8_t> hb = head_bytes(lg->h);
             if (!write_atomic(s->files + "head", hb.data(), hb.size(), "", m)) {
                 int e = errno;

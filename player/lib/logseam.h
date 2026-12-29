@@ -26,7 +26,8 @@ enum class LogKind : uint8_t {
     History,
     Source,
     ArtBlock,
-    PlRow
+    PlRow,
+    Cover
 };
 
 enum class LogBy : uint8_t { Unknown, Phone, Unit, Service, Dev, Web };

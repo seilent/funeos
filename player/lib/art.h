@@ -861,6 +861,9 @@ private:
     void photo_finds();
     void lrc_finds();
     bool lrc_finds(bool area);
+    bool cover_finds(bool area);
+    uint64_t store_log_key(const StoreIndex& ix, FetchKind kind, uint64_t key, uint64_t card, bool area) const;
+    void log_cover(uint64_t card, const std::string& name, uint64_t size, int64_t mtime, uint32_t crc, const char* source);
     bool songs_in(bool area) const;
     bool finds_late() const;
     uint64_t log_card(bool area) const;

@@ -5576,6 +5576,8 @@ LrcCode ArtService::cover_put(LrcJob& j)
         fetch_st_[apart_].ro = true;
     if (!apart_ && plays_snap_ && j.snap != plays_snap_)
         rename_all();
+    if (uint64_t card = log_card(area))
+        log_cover(card, log_rel(album_name(*s, j.album)), size, mtime, crc, fetch_src_name(j.src));
     cover_note(key, (uint32_t)size, mtime, area);
     return LrcCode::Ok;
 }
@@ -5669,22 +5671,9 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
                 fsync_dir(dir_of(thumb_path(at, px, id)));
         cover_note(key, 0, 0, area);
     }
-    if (uint64_t card = kind == FetchKind::Lyrics ? log_card(area) : 0) {
-        PathRec pr;
-        uint64_t lk = area ? 0 : key;
-        for (size_t i = 0; area && !lk && plays_snap_ && i < ix.files(); i++)
-            if (uint32_t t = ix.key(i) == key ? ix.track(i) : kNone; t < plays_snap_->tracks() && plays_snap_->path(t, pr))
-                lk = lrc_store_key(log_rel(track_key(pr.path, track_sub(plays_snap_->track(t)))));
-        if (!lk)
-            log_->scan(card, LogKind::Lyric, [&](const LogRec& x) {
-                LogEntry e;
-                if (!x.tomb && log_parse(x.entry, e) && lrc_store_key(log_view(e.item.name)) == key)
-                    lk = x.key;
-                return !lk;
-            });
-        if (lk)
-            log_->here(card, LogKind::Lyric, lk, false);
-    }
+    if (uint64_t card = log_card(area))
+        if (uint64_t lk = store_log_key(ix, kind, key, card, area))
+            log_->here(card, kind == FetchKind::Lyrics ? LogKind::Lyric : LogKind::Cover, lk, false);
     ix.remove(key, was);
     uint8_t k = (uint8_t)kind;
     FetchRec row, m;
@@ -6954,7 +6943,7 @@ void ArtService::lrc_finds()
         return;
     uint32_t open = log_->opened();
     for (int i = 0; i < sets(); i++)
-        if (lrc_finds(i == 1))
+        if (bool lyrics = lrc_finds(i == 1), covers = cover_finds(i == 1); lyrics && covers)
             lfinds_at_[i] = open;
 }
 
@@ -7042,6 +7031,127 @@ bool ArtService::lrc_finds(bool area)
         log_->walked(card, LogKind::Lyric);
     else if (clean)
         log_->skipped(card, LogKind::Lyric);
+    return true;
+}
+
+uint64_t ArtService::store_log_key(const StoreIndex& ix, FetchKind kind, uint64_t key, uint64_t card, bool area) const
+{
+    if (!area)
+        return key;
+    const Snapshot* s = plays_snap_.get();
+    PathRec pr;
+    for (size_t i = 0; s && i < ix.files(); i++) {
+        uint32_t t = ix.track(i);
+        if (ix.key(i) != key)
+            continue;
+        if (kind == FetchKind::Cover && t < s->albums())
+            return hash64(log_rel(album_name(*s, t)));
+        if (kind == FetchKind::Lyrics && t < s->tracks() && s->path(t, pr))
+            return lrc_store_key(log_rel(track_key(pr.path, track_sub(s->track(t)))));
+        break;
+    }
+    uint64_t lk = 0;
+    log_->scan(card, kind == FetchKind::Lyrics ? LogKind::Lyric : LogKind::Cover, [&](const LogRec& x) {
+        LogEntry e;
+        if (x.tomb || !log_parse(x.entry, e))
+            return true;
+        const std::string& name = e.item.name;
+        if (kind == FetchKind::Lyrics ? lrc_store_key(log_view(name)) == key
+                                      : hash64(name) == key || hash64(log_view_album(name)) == key)
+            lk = x.key;
+        return !lk;
+    });
+    return lk;
+}
+
+void ArtService::log_cover(uint64_t card, const std::string& name, uint64_t size, int64_t mtime, uint32_t crc,
+                           const char* source)
+{
+    LogItem it;
+    it.name = name;
+    it.size = size;
+    it.mtime = mtime;
+    it.crc = crc;
+    LogProv pv;
+    pv.by_kind = LogBy::Service;
+    pv.source = source;
+    log_->change(card, LogKind::Cover, hash64(name), it, pv);
+}
+
+bool ArtService::cover_finds(bool area)
+{
+    uint64_t card = log_card(area);
+    StoreIndex& ix = st_[area].cover;
+    if (card && plays_snap_ && ix.ready() && log_->playing()) {
+        finds_owed_ = true;
+        return false;
+    }
+    if (!card || log_->shut(card))
+        return true;
+    if (!plays_snap_ || !ix.ready() || !log_->findable(card))
+        return false;
+    const Snapshot& s = *plays_snap_;
+    bool clean = true;
+    auto put = [&](uint64_t k, const std::string& name, bool logged) {
+        uint32_t size = 0, mtime = 0;
+        struct stat st;
+        if (!ix.meta_of(k, size, mtime)) {
+            if (stat(ix.path(k).c_str(), &st) != 0) {
+                clean = false;
+                return;
+            }
+            size = (uint32_t)st.st_size;
+            mtime = (uint32_t)st.st_mtime;
+        }
+        LogItem it;
+        it.name = name;
+        it.size = size;
+        it.mtime = mtime;
+        it.flags = !logged && log_->seeding(card, LogKind::Cover) ? kLogSeed : kLogFound;
+        LogProv pv;
+        pv.at = (int64_t)mtime * 1000;
+        FetchRec row;
+        for (FetchTabs* t : {&tabs_[area], &tabs_[!area]})
+            if (t->on && t->kept.get((uint8_t)FetchKind::Cover, k, 0, row)) {
+                pv.source = fetch_src_name((FetchSrc)row.src);
+                break;
+            }
+        LogPut r = log_->change(card, LogKind::Cover, hash64(name), it, pv);
+        if (r == LogPut::Full || r == LogPut::NotReady)
+            clean = false;
+    };
+    std::vector<uint64_t> logged;
+    bool ok = log_->scan(card, LogKind::Cover, [&](const LogRec& x) {
+        LogEntry e;
+        if (x.tomb || !log_parse(x.entry, e))
+            return true;
+        logged.push_back(x.key);
+        bool live = !(e.item.flags & kLogGone);
+        uint64_t k = x.key;
+        if (area && !ix.has(k))
+            k = hash64(log_view_album(e.item.name));
+        bool has = ix.has(k);
+        if (live && x.here != has)
+            log_->here(card, LogKind::Cover, x.key, has);
+        if (has && (!live || ix.size_of(k) != e.item.size))
+            put(k, e.item.name, true);
+        return true;
+    });
+    if (!ok)
+        return log_->findable(card);
+    std::sort(logged.begin(), logged.end());
+    for (size_t i = 0; i < ix.files(); i++) {
+        uint32_t a = ix.track(i);
+        if (a >= s.albums())
+            continue;
+        std::string name = log_rel(album_name(s, a));
+        if (!std::binary_search(logged.begin(), logged.end(), hash64(name)))
+            put(ix.key(i), name, false);
+    }
+    if (clean && songs_in(area))
+        log_->walked(card, LogKind::Cover);
+    else if (clean)
+        log_->skipped(card, LogKind::Cover);
     return true;
 }
 

@@ -27,7 +27,7 @@ constexpr const char* kLogPend = "chglog.pend";
 constexpr const char* kLogSeen = "chglog.seen";
 constexpr const char* kLogOwed = "chglog.owed";
 constexpr const char* kLogMoves = "chglog.moves";
-constexpr uint8_t kLogKinds = 14;
+constexpr uint8_t kLogKinds = 15;
 constexpr size_t kLogEntryMax = 6144, kLogNameMax = 1024, kLogMetaMax = 256, kLogValueMax = 4096;
 
 struct LogEntry {

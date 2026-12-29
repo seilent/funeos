@@ -901,6 +901,9 @@ private:
     bool source_failed(const char* kind, uint64_t key, const ArtistEntry& dr, const std::string& path, const char* what,
                        const std::string& why, bool data);
     ArtStatus decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why);
+    void bd_start(Backdrop* img, Image* rows);
+    void bd_row(Backdrop* img, Image* rows, int y, const uint32_t* px);
+    void bd_late_write();
     void photo_side(const ArtSource& s);
     ArtStatus photo_jpeg(const ArtSource& s, int side, std::vector<uint8_t>& jpg, std::string* why, size_t& need,
                          std::atomic<bool>* stop = nullptr);
@@ -1180,7 +1183,9 @@ private:
     CutWhy cut_why_ = CutWhy::None;
     bool rendered_ = false;
     ArtistEntry bd_mem_e_;
-    std::vector<uint8_t> bd_mem_;
+    std::vector<uint8_t> bd_mem_, bd_late_;
+    ArtistEntry bd_late_e_;
+    bool bd_late_card_ = false;
     std::deque<ArtResult> done_;
     std::deque<Read> reads_;
     std::deque<FileRead> read_done_;

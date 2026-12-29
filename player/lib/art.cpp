@@ -1847,36 +1847,54 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
 
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rows>&, std::string*);
 
+void ArtService::bd_start(Backdrop* img, Image* rows)
+{
+    const size_t n = (size_t)bd_w_ * bd_h_;
+    auto size = [&](auto& i) {
+        i.w = bd_w_;
+        i.h = bd_h_;
+        i.mem.assign(n, 0);
+    };
+    if (!rows) {
+        size(*img);
+        return;
+    }
+    size(*rows);
+    if (row_fold_ && row_folded_)
+        size(*row_folded_);
+}
+
+void ArtService::bd_row(Backdrop* img, Image* rows, int y, const uint32_t* px)
+{
+    const int w = bd_w_;
+    if (!rows) {
+        for (int x = 0; x < w; x++)
+            img->mem[img->index(x, y)] = px[x];
+        return;
+    }
+    const int a = row_shade_[y];
+    for (int x = 0; x < w; x++)
+        rows->mem[rows->index(x, y)] = shade_px<LiveF>(px[x], row_bg_, a, x, y);
+    if (row_fold_ && row_folded_)
+        for (int x = 0; x < w; x++)
+            row_folded_->mem[row_folded_->index(x, y)] = shade_px<LiveF>(px[x], row_bg_, row_fold_[y], x, y);
+}
+
 ArtStatus ArtService::decode_bd(const std::vector<uint8_t>& b, Backdrop* img, Image* rows, std::string* why)
 {
     if (!rows)
         return decode_backdrop(b.data(), b.size(), bd_w_, bd_h_, arena_, *img, why);
-    const int* shade = row_shade_;
-    uint32_t bg = row_bg_;
-    if (!shade)
+    if (!row_shade_)
         return ArtStatus::Failed;
     Stream s{-1, 0, b.size(), 0, b.data()};
     int w = bd_w_;
-    rows->w = w;
-    rows->h = bd_h_;
-    rows->mem.assign((size_t)w * bd_h_, 0);
+    bd_start(img, rows);
     Image* folded = row_fold_ ? row_folded_ : nullptr;
-    const int* fold = row_fold_;
-    if (folded) {
-        folded->w = w;
-        folded->h = bd_h_;
-        folded->mem.assign((size_t)w * bd_h_, 0);
-    }
     arena_.bind();
     JRows r = jpeg_rows(
         s, w, bd_h_,
         [&](int y, const uint32_t* px) {
-            int a = shade[y];
-            for (int x = 0; x < w; x++)
-                rows->mem[rows->index(x, y)] = shade_px<LiveF>(px[x], bg, a, x, y);
-            if (folded)
-                for (int x = 0; x < w; x++)
-                    folded->mem[folded->index(x, y)] = shade_px<LiveF>(px[x], bg, fold[y], x, y);
+            bd_row(img, rows, y, px);
             return true;
         },
         why);
@@ -8190,7 +8208,27 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         RenderCtx ctx{this, key, want, dr.crc, dr.fx, dr.fy, first, ahead, 0, CutWhy::None};
         RenderPoll poll{render_cut, &ctx};
         std::vector<uint8_t> out;
-        Render r = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, nullptr, &why);
+        std::vector<uint8_t>().swap(b);
+        struct Shown {
+            ArtService* s;
+            Backdrop* img;
+            Image* rows;
+            std::vector<uint32_t> px;
+        } shown{this, img, rows, std::vector<uint32_t>(img || rows ? (size_t)bd_w_ : 0)};
+        RenderRows also;
+        if (img || (rows && row_shade_)) {
+            bd_start(img, rows);
+            also.ctx = &shown;
+            also.put = [](void* p, int y, const unsigned char* rgb) {
+                Shown& d = *(Shown*)p;
+                for (uint32_t& v : d.px) {
+                    v = (uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2];
+                    rgb += 3;
+                }
+                d.s->bd_row(d.img, d.rows, y, d.px.data());
+            };
+        }
+        Render r = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, nullptr, &why, also);
         ::close(fd);
         if (r == Render::Cut) {
             cut_why_ = ctx.why == CutWhy::None ? CutWhy::Hold : ctx.why;
@@ -8202,23 +8240,31 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::None;
         }
         rendered_ = true;
-        bool keep = writable_ && &from == &store_, kept = keep && store_.write_render(dr, out);
-        if (keep && !kept)
-            fprintf(stderr, "funeos: backdrop %016llx render not written: %s\n", (unsigned long long)key,
-                    strerror(errno ? errno : EIO));
-        if (!kept) {
-            bd_mem_e_ = dr;
-            bd_mem_ = out;
-        }
-        if (!img && !rows)
-            return Draw::Ok;
-        bd_decoded_++;
-        if (decode_bd(out, img, rows, &why) == ArtStatus::Ok)
-            return Draw::Ok;
-        failed("render not decoded", false);
-        return Draw::None;
+        bd_late_e_ = dr;
+        bd_late_card_ = &from == &store_;
+        bd_late_ = std::move(out);
+        if (!also.put)
+            bd_late_write();
+        else
+            bd_decoded_++;
+        return Draw::Ok;
     }
     return Draw::None;
+}
+
+void ArtService::bd_late_write()
+{
+    if (bd_late_.empty())
+        return;
+    std::vector<uint8_t> b = std::exchange(bd_late_, {});
+    bool keep = writable_ && bd_late_card_, kept = keep && store_.write_render(bd_late_e_, b);
+    if (keep && !kept)
+        fprintf(stderr, "funeos: backdrop %016llx render not written: %s\n", (unsigned long long)bd_late_e_.key,
+                strerror(errno ? errno : EIO));
+    if (!kept) {
+        bd_mem_e_ = bd_late_e_;
+        bd_mem_ = std::move(b);
+    }
 }
 
 void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead, long fold_kb)
@@ -8376,10 +8422,17 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
     if (key && !ahead)
         publish_entry(key);
     if (t0)
-        log_info("funeos: backdrop %016llx %s in %.1f ms%s%s\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
-                 ms(mono_ns() - t0), ahead ? ", ahead" : "", d.folded ? ", folded" : "");
-    std::lock_guard<std::mutex> l(mu_);
-    bd_done_.push_back(std::move(d));
+        log_info("funeos: backdrop %016llx %s in %.1f ms%s%s%s\n", (unsigned long long)key,
+                 d.ok ? "decoded" : "failed", ms(mono_ns() - t0), ahead ? ", ahead" : "", d.folded ? ", folded" : "",
+                 bd_late_.empty() ? "" : ", made");
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        bd_done_.push_back(std::move(d));
+    }
+    if (!bd_late_.empty()) {
+        wake();
+        bd_late_write();
+    }
 }
 
 void ArtService::done_parts(std::vector<std::pair<const void*, size_t>>& out)

@@ -220,6 +220,7 @@ struct Scaler {
     int64_t enc_ns = 0;
     void (*put)(void* ctx, int y, const JSAMPLE* rgb) = nullptr;
     void* ctx = nullptr;
+    RenderRows also;
 
     bool init(Arena& a, int w, int h, int cols, double x, double xw, double y, double yh, int rfirst, int rend,
               jpeg_compress_struct* e)
@@ -336,6 +337,8 @@ struct Scaler {
         JSAMPROW r[1] = {outl};
         jpeg_write_scanlines(enc, r, 1);
         enc_ns += now_ns() - t;
+        if (also.put)
+            also.put(also.ctx, j, outl);
         j++;
     }
 
@@ -559,6 +562,7 @@ struct RenderIn {
     const uint8_t* p = nullptr;
     size_t n = 0;
     int progressive_max = 0;
+    RenderRows rows;
 };
 
 Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena,
@@ -664,6 +668,7 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
             jpeg_set_quality(&e, kBackdropQuality, TRUE);
             if (!row || !sc.init(arena, w, h, (int)width, X0 - xoff, XW, Y0, YH, ry0, ry1, &e))
                 ERREXIT(&c, JERR_OUT_OF_MEMORY);
+            sc.also = in.rows;
             jpeg_start_compress(&e, TRUE);
             int64_t t = now_ns();
             if (ry0 > 0)
@@ -726,10 +731,11 @@ Render render_in(const RenderIn& in, int w, int h, uint16_t focus_x, uint16_t fo
 }
 
 Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena, const RenderPoll& poll,
-                       std::vector<uint8_t>& out, RenderStats* stats, std::string* why)
+                       std::vector<uint8_t>& out, RenderStats* stats, std::string* why, const RenderRows& rows)
 {
     RenderIn in;
     in.fd = fd;
+    in.rows = rows;
     return render_in(in, w, h, focus_x, focus_y, arena, poll, out, stats, why);
 }
 

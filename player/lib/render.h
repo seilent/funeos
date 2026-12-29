@@ -34,6 +34,11 @@ struct RenderPoll {
     void* ctx = nullptr;
 };
 
+struct RenderRows {
+    void (*put)(void* ctx, int y, const unsigned char* rgb) = nullptr;
+    void* ctx = nullptr;
+};
+
 struct RenderStats {
     int64_t decode_ns = 0, scale_ns = 0, encode_ns = 0, total_ns = 0;
     size_t peak = 0, want = 0;
@@ -41,7 +46,8 @@ struct RenderStats {
 };
 
 Render render_backdrop(int fd, int w, int h, uint16_t focus_x, uint16_t focus_y, Arena& arena, const RenderPoll& poll,
-                       std::vector<uint8_t>& out, RenderStats* stats = nullptr, std::string* why = nullptr);
+                       std::vector<uint8_t>& out, RenderStats* stats = nullptr, std::string* why = nullptr,
+                       const RenderRows& rows = {});
 Render render_backdrop_mem(const uint8_t* p, size_t n, int w, int h, int progressive_max, Arena& arena,
                            const RenderPoll& poll, std::vector<uint8_t>& out, RenderStats* stats = nullptr,
                            std::string* why = nullptr);

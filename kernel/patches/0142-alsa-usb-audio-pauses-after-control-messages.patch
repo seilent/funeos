@@ -1,0 +1,92 @@
+From: seilent <github@seilent.net>
+Subject: [PATCH] ALSA: usb-audio: pauses after control messages for more
+ devices
+
+The devices and the times are those of Linux 5.15.223
+(sound/usb/quirks.c, QUIRK_FLAG_CTL_MSG_DELAY, _1M and _5M). Without its
+pause such a device can fail or answer late while it is set up.
+---
+--- a/sound/usb/quirks.c
++++ b/sound/usb/quirks.c
+@@ -14,6 +14,7 @@
+  *   Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307 USA
+  */
+ 
++#include <linux/delay.h>
+ #include <linux/init.h>
+ #include <linux/slab.h>
+ #include <linux/usb.h>
+@@ -1240,37 +1241,45 @@
+ 			   __u8 request, __u8 requesttype, __u16 value,
+ 			   __u16 index, void *data, __u16 size)
+ {
+-	/*
+-	 * "Playback Design" products need a 20ms delay after each
+-	 * class compliant request
+-	 */
+-	if ((le16_to_cpu(dev->descriptor.idVendor) == 0x23ba) &&
+-	    (requesttype & USB_TYPE_MASK) == USB_TYPE_CLASS)
+-		mdelay(20);
++	unsigned int vendor = le16_to_cpu(dev->descriptor.idVendor);
+ 
+-	/*
+-	 * "TEAC Corp." products need a 20ms delay after each
+-	 * class compliant request
+-	 */
+-	if ((le16_to_cpu(dev->descriptor.idVendor) == 0x0644) &&
+-	    (requesttype & USB_TYPE_MASK) == USB_TYPE_CLASS)
+-		mdelay(20);
++	if ((requesttype & USB_TYPE_MASK) != USB_TYPE_CLASS)
++		return;
+ 
+-	/* Marantz/Denon devices with USB DAC functionality need a delay
+-	 * after each class compliant request
+-	 */
+-	if (is_marantz_denon_dac(USB_ID(le16_to_cpu(dev->descriptor.idVendor),
+-					le16_to_cpu(dev->descriptor.idProduct)))
+-	    && (requesttype & USB_TYPE_MASK) == USB_TYPE_CLASS)
+-		mdelay(20);
++	switch (USB_ID(vendor, le16_to_cpu(dev->descriptor.idProduct))) {
++	case USB_ID(0x154e, 0x1002): /* Denon DCD-1500RE */
++	case USB_ID(0x154e, 0x1003): /* Denon DA-300USB */
++	case USB_ID(0x154e, 0x3005): /* Marantz HD-DAC1 */
++	case USB_ID(0x154e, 0x3006): /* Marantz SA-14S1 */
++	case USB_ID(0x1852, 0x5062): /* Luxman D-08u */
++	case USB_ID(0x1852, 0x5065): /* Luxman DA-06 */
++		msleep(20);
++		return;
++	case USB_ID(0x04e8, 0xa051): /* Samsung USBC Headset (AKG) */
++		usleep_range(5000, 6000);
++		return;
++	case USB_ID(0x07fd, 0x000b): /* MOTU M Series 2nd hardware revision */
++	case USB_ID(0x0951, 0x16ad): /* Kingston HyperX */
++	case USB_ID(0x0b0e, 0x0349): /* Jabra 550a */
++	case USB_ID(0x0d8c, 0x0014): /* USB Audio Device */
++	case USB_ID(0x1686, 0x00dd): /* Zoom R16/24 */
++	case USB_ID(0x2d95, 0x8011): /* VIVO USB-C HEADSET */
++	case USB_ID(0x2d95, 0x8021): /* VIVO USB-C-XE710 HEADSET */
++	case USB_ID(0x2fc6, 0xf0b7): /* iBasso DC07 Pro */
++		usleep_range(1000, 2000);
++		return;
++	}
+ 
+-	/* Zoom R16/24 needs a tiny delay here, otherwise requests like
+-	 * get/set frequency return as failed despite actually succeeding.
+-	 */
+-	if ((le16_to_cpu(dev->descriptor.idVendor) == 0x1686) &&
+-	    (le16_to_cpu(dev->descriptor.idProduct) == 0x00dd) &&
+-	    (requesttype & USB_TYPE_MASK) == USB_TYPE_CLASS)
+-		mdelay(1);
++	switch (vendor) {
++	case 0x047f: /* Plantronics */
++	case 0x0644: /* TEAC Corp. */
++	case 0x23ba: /* Playback Design */
++		msleep(20);
++		break;
++	case 0x046d: /* Logitech */
++		usleep_range(1000, 2000);
++		break;
++	}
+ }
+ 
+ /*

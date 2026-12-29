@@ -121,6 +121,7 @@ patches=(
     0127-tcp-free-batches-of-packets-in-tcp_prune_ofo_queue.patch
     0129-dma-ingenic-drop-the-cyclic-descriptor-from-the-tasklet-when-it-is-freed.patch
     0130-exfat-files-whose-stored-name-hash-is-wrong-open.patch
+    0142-alsa-usb-audio-pauses-after-control-messages.patch
     v1-kbuild-gzip-n.patch
     ap80-dts.patch
     ap80-gpio-pull.patch

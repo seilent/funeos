@@ -869,6 +869,7 @@ void SvcManager::start_next(int64_t now)
             continue;
         }
         s.waiting = true;
+        memory_asked(s);
         if (quitting())
             return;
         if (Run* v = victim(w.first)) {
@@ -1348,6 +1349,7 @@ bool SvcManager::start(int64_t now)
     if (!own_dir(o_.paths.dir, 0700)) {
         fprintf(stderr, "funeos: svc: %s not usable\n", o_.paths.dir.c_str());
         down_ = true;
+        drop_early(true);
         return false;
     }
     uids_.load(o_.paths.dir + "/uids.bin", o_.uid_base, o_.uid_count, o_.uid_base2, o_.uid_count2);
@@ -1409,6 +1411,7 @@ bool SvcManager::start(int64_t now)
     io_fd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (wake_ < 0 || io_fd_ < 0) {
         down_ = true;
+        drop_early(true);
         return false;
     }
     epoll_set(ep_, EPOLL_CTL_ADD, io_fd_);
@@ -1431,8 +1434,10 @@ bool SvcManager::start(int64_t now)
 
 void SvcManager::shutdown(int bound_ms)
 {
-    if (!started_ || down_)
+    if (!started_ || down_) {
+        drop_early(false);
         return;
+    }
     int64_t t0 = now_;
     auto wait_reap = [&](int ms) {
         for (int waited = 0; waited < ms; waited += 20) {
@@ -1467,12 +1472,9 @@ void SvcManager::shutdown(int bound_ms)
             finish(*runs_[i], t0);
         else
             i++;
-    for (auto& e : hubs_) {
-        fa::unregister_stream(e.second->prefix());
-        e.second->detach();
-        e.second->set_notify(nullptr);
-        e.second->set_wake(nullptr);
-        e.second->set_report(nullptr);
+    while (!hubs_.empty()) {
+        std::string id = hubs_.begin()->first;
+        drop_hub(id);
     }
     {
         std::lock_guard<std::mutex> l(jmu_);
@@ -1534,6 +1536,12 @@ void SvcManager::card_io()
     io_card_ = ok;
 }
 
+void SvcManager::memory_asked(Slot& s)
+{
+    if (s.why == "memory")
+        s.why.clear();
+}
+
 void SvcManager::need(const std::string& id, uint32_t why, bool on, int64_t now)
 {
     if (!svc_id_ok(id))
@@ -1543,6 +1551,10 @@ void SvcManager::need(const std::string& id, uint32_t why, bool on, int64_t now)
         return;
     uint32_t old = s.needs;
     s.needs = on ? s.needs | why : s.needs & ~why;
+    if (s.waiting && (s.needs & ~old & kNeedItem)) {
+        memory_asked(s);
+        s.retry_at = now;
+    }
     if (old && !s.needs) {
         s.need_end = now;
     } else if (!old && s.needs) {
@@ -1867,15 +1879,8 @@ bool SvcManager::forget(const std::string& id)
     s.forgotten = false;
     if (verify_id_ == id)
         verify_gen_++;
-    auto h = hubs_.find(id);
-    if (h != hubs_.end()) {
-        fa::unregister_stream(h->second->prefix());
-        h->second->detach();
-        h->second->set_notify(nullptr);
-        h->second->set_wake(nullptr);
-        h->second->set_report(nullptr);
-        hubs_.erase(h);
-    }
+    if (std::shared_ptr<RemoteHub> hub = drop_hub(id))
+        hub->set_failed(true);
     Job j;
     j.kind = Job::Forget;
     j.uid = uids_.get(id);
@@ -2259,10 +2264,12 @@ bool SvcManager::ready(const std::string& id, Slot& s, const SvcManifest& m, int
         return true;
     int cls = need_class(s.needs);
     if (quitting()) {
+        memory_asked(s);
         s.retry_at = now + kSlotWaitMs;
         return false;
     }
     if (Run* v = victim(cls)) {
+        memory_asked(s);
         slot_for_ = id;
         evict(*v, now);
         s.retry_at = now + kSlotWaitMs;
@@ -3172,16 +3179,8 @@ void SvcManager::wake_main()
     }
 }
 
-std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
+std::shared_ptr<RemoteHub> SvcManager::make_hub(const std::string& id)
 {
-    if (!svc_id_ok(id) || !started_ || down_ || removing_.count(id))
-        return nullptr;
-    auto it = hubs_.find(id);
-    if (it != hubs_.end())
-        return it->second;
-    const SvcManifest* m = manifest(id);
-    if (!m || !m->can(sp::val::CAP::stream))
-        return nullptr;
     auto hub = std::make_shared<RemoteHub>(id);
     hub->set_notify([this] { wake_main(); });
     hub->set_wake([this] { wake_writer(); });
@@ -3198,12 +3197,89 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
                             return h ? h->open(path, replaces) : nullptr;
                         });
     hub->set_off(!enabled_);
+    hub->rest(resting_);
+    hubs_[id] = hub;
+    gone_.erase(id);
+    return hub;
+}
+
+std::shared_ptr<RemoteHub> SvcManager::drop_hub(const std::string& id)
+{
+    auto h = hubs_.find(id);
+    if (h == hubs_.end())
+        return nullptr;
+    std::shared_ptr<RemoteHub> hub = h->second;
+    fa::unregister_stream(hub->prefix());
+    hub->detach();
+    hub->set_notify(nullptr);
+    hub->set_wake(nullptr);
+    hub->set_report(nullptr);
+    hubs_.erase(h);
+    early_.erase(id);
+    return hub;
+}
+
+void SvcManager::drop_early(bool failed)
+{
+    std::vector<std::shared_ptr<RemoteHub>> gone;
+    while (!early_.empty()) {
+        std::string id = *early_.begin();
+        gone.push_back(drop_hub(id));
+        if (failed)
+            fprintf(stderr, "funeos: svc: %s has songs in the queue and does not stream here\n", id.c_str());
+    }
+    for (const auto& hub : gone)
+        if (failed)
+            hub->set_failed(true);
+}
+
+void SvcManager::stream_want(std::string_view path)
+{
+    if (settled_ || down_ || !o_.verifier)
+        return;
+    std::string id;
+    uint64_t key = 0;
+    if (!svc_track_key(std::string(path), id, key) || hubs_.count(id))
+        return;
+    early_.insert(id);
+    make_hub(id);
+}
+
+bool SvcManager::memory_waits(const std::string& path) const
+{
+    std::string id;
+    uint64_t key = 0;
+    if (!svc_track_key(path, id, key) || run_of(id))
+        return false;
+    auto it = slots_.find(id);
+    return it != slots_.end() && it->second.waiting && it->second.why == "memory";
+}
+
+void SvcManager::stream_rest(bool on)
+{
+    if (on == resting_)
+        return;
+    resting_ = on;
+    for (auto& e : hubs_)
+        e.second->rest(on);
+}
+
+std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
+{
+    if (!svc_id_ok(id) || !started_ || down_ || removing_.count(id))
+        return nullptr;
+    auto it = hubs_.find(id);
+    if (it != hubs_.end() && !early_.count(id))
+        return it->second;
+    const SvcManifest* m = manifest(id);
+    if (!m || !m->can(sp::val::CAP::stream))
+        return nullptr;
+    std::shared_ptr<RemoteHub> hub = it != hubs_.end() ? it->second : make_hub(id);
+    early_.erase(id);
     hub->set_timed(m->can(sp::val::CAP::streamTimed));
     auto pd = pends_.find(id);
     if (pd != pends_.end() && pd->second.due)
         hub->hold(true);
-    hubs_[id] = hub;
-    gone_.erase(id);
     rev_++;
     if (Run* r = run_of(id); r && r->phase == SvcPhase::Ready)
         attach_streams(*r);
@@ -3213,7 +3289,7 @@ std::shared_ptr<RemoteHub> SvcManager::streams(const std::string& id)
 void SvcManager::attach_streams(Run& r)
 {
     auto it = hubs_.find(r.id);
-    if (it == hubs_.end())
+    if (it == hubs_.end() || early_.count(r.id))
         return;
     std::shared_ptr<Pipes> pipes = r.pipes;
     {
@@ -3683,7 +3759,8 @@ void SvcManager::poll(int64_t now)
         else
             i++;
     for (const auto& e : hubs_)
-        need(e.first, kNeedItem, e.second->wanting() > 0, now);
+        if (!early_.count(e.first))
+            need(e.first, kNeedItem, e.second->wanting() > 0, now);
     for (auto& e : slots_)
         if (dl_on(e.first) || (e.second.needs & kNeedDownload))
             need(e.first, kNeedDownload, dl_want(e.first, e.second), now);
@@ -4068,6 +4145,8 @@ void SvcManager::take_done(int64_t now)
             for (auto& e : by)
                 if (o_.on_tracks)
                     o_.on_tracks(e.first, e.second);
+            if (!by.empty())
+                wake_main();
             std::map<std::string, std::vector<uint64_t>> ask;
             for (const std::string& p : d.paths) {
                 std::string id;
@@ -4154,6 +4233,20 @@ void SvcManager::take_done(int64_t now)
                 s.art_use = std::max(s.art_use, f.second.use);
             s.art_loaded = true;
             art_trim(d.id, s, "");
+            std::vector<std::string> here;
+            for (auto w = s.art_wants.begin(); w != s.art_wants.end();) {
+                if (w->picture || !s.art_files.count(svc_art_name(w->ref, art_px(*w)))) {
+                    ++w;
+                    continue;
+                }
+                here.push_back(w->key());
+                w = s.art_wants.erase(w);
+            }
+            for (const std::string& ref : here)
+                if (o_.on_art)
+                    o_.on_art(d.id, ref);
+            if (!here.empty())
+                wake_main();
             if (o_.on_art_end)
                 o_.on_art_end();
             if (Run* ar = run_of(d.id))
@@ -4309,6 +4402,10 @@ void SvcManager::take_done(int64_t now)
                 s.refused = s.list_refused = true;
                 s.why = why;
                 fprintf(stderr, "funeos: svc: %s not started, %s\n", l.id.c_str(), why.c_str());
+            }
+            if (cleaned_ || !o_.installs) {
+                settled_ = true;
+                drop_early(true);
             }
             break;
         case Job::Verify:
@@ -7379,15 +7476,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
         removing_.erase(d.id);
         slot(d.id).retry_at = now;
         slot(d.id).seen_on = false;
-        auto h = hubs_.find(d.id);
-        if (h != hubs_.end()) {
-            fa::unregister_stream(h->second->prefix());
-            h->second->detach();
-            h->second->set_notify(nullptr);
-            h->second->set_wake(nullptr);
-            h->second->set_report(nullptr);
-            hubs_.erase(h);
-        }
+        if (std::shared_ptr<RemoteHub> hub = drop_hub(d.id))
+            hub->set_failed(true);
         windows_.erase(d.id);
         if (copies_.erase(d.id) || path_exists(o_.paths.dir + "/" + d.id + ".store.prev")) {
             Job x;
@@ -7549,7 +7639,7 @@ void SvcManager::apps_done(Done& d, int64_t now)
 
 void SvcManager::gone_mark(const std::string& id, const Slot& s)
 {
-    bool g = hubs_.count(id) && (s.stopped || s.refused) && !pends_.count(id);
+    bool g = hubs_.count(id) && !early_.count(id) && (s.stopped || s.refused) && !pends_.count(id);
     bool was = gone_.count(id) != 0;
     if (g == was)
         return;
@@ -7558,6 +7648,7 @@ void SvcManager::gone_mark(const std::string& id, const Slot& s)
         gone_.insert(id);
     else
         gone_.erase(id);
+    hub_failed(id, g);
 }
 
 void SvcManager::hub_failed(const std::string& id, bool on)

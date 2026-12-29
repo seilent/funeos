@@ -144,6 +144,7 @@ public:
     void attach(Send send, const void* owner, uint64_t feats);
     void detach();
     void hold(bool on);
+    void rest(bool on);
     bool holding() const;
     void set_off(bool on);
     void set_failed(bool on);
@@ -196,7 +197,8 @@ private:
     bool told_ = false;
     uint32_t next_ = 0;
     Send send_;
-    bool attached_ = false, off_ = false, timed_ok_ = false, holding_ = false, failed_ = false;
+    bool attached_ = false, off_ = false, timed_ok_ = false, holding_ = false, failed_ = false,
+         resting_ = false;
     uint64_t feats_ = 0;
     const void* owner_ = nullptr;
     std::mutex fn_mu_;

@@ -7047,6 +7047,8 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
     if (np_.shown_service() == id && np_.shown_art() == ref)
         np_.invalidate("svc_art_ready");
     np_.cover_ready(id, ref);
+    if constexpr (board::kStyleUi)
+        style_.art_ready();
     if (qp_.shows_art(id, ref)) {
         for (int p = 0; p < qp_pages(); p++)
             if (qp_.page_shows_art(p * kPortraitH, qp_page_rows(p), id, ref))

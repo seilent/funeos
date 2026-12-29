@@ -429,7 +429,7 @@ bool RemoteHub::send_locked(uint8_t type, const LinkWriter& w)
 
 void RemoteHub::open_locked(RemoteRing& r)
 {
-    if (r.held)
+    if (r.held || (resting_ && !r.ever))
         return;
     namespace t = sp::tag::OPEN;
     r.resume = r.ever && !r.seeking && !r.seeked && r.hi > 0;
@@ -677,6 +677,23 @@ void RemoteHub::hold(bool on)
     call(notify_);
 }
 
+void RemoteHub::rest(bool on)
+{
+    {
+        std::lock_guard<std::mutex> g(mu_);
+        if (resting_ == on)
+            return;
+        resting_ = on;
+        for (auto& e : rings_) {
+            std::lock_guard<std::mutex> rg(e.second->mu);
+            const RemoteRing& r = *e.second;
+            if (!on && attached_ && !r.ever && !r.asked && !r.failed)
+                open_locked(*e.second);
+        }
+    }
+    call(notify_);
+}
+
 bool RemoteHub::holding() const
 {
     std::lock_guard<std::mutex> g(mu_);
@@ -689,7 +706,8 @@ size_t RemoteHub::wanting() const
     size_t n = 0;
     for (const auto& e : rings_) {
         std::lock_guard<std::mutex> rg(e.second->mu);
-        n += !e.second->held && (!e.second->ended || e.second->seeking) && !e.second->failed && !e.second->changed;
+        const RemoteRing& r = *e.second;
+        n += !r.held && (r.ever || !resting_) && (!r.ended || r.seeking) && !r.failed && !r.changed;
     }
     return n;
 }

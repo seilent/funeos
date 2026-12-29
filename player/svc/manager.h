@@ -359,6 +359,9 @@ public:
     }
 
     std::shared_ptr<RemoteHub> streams(const std::string& id);
+    void stream_want(std::string_view path);
+    void stream_rest(bool on);
+    bool memory_waits(const std::string& path) const;
     void track_info(const std::string& id, const std::vector<uint64_t>& keys);
     void lyrics_get(const std::string& id, uint64_t key);
     SvcArtState art_cover(const std::string& id, const std::string& ref, SvcArtPrio prio, uint64_t frame,
@@ -674,6 +677,7 @@ private:
     void start_next(int64_t now);
     void evict(Run& r, int64_t now);
     void refuse_user(const std::string& id, Slot& s, SvcAppEventKind k, int64_t now);
+    static void memory_asked(Slot& s);
     void drop_user(const std::string& id, Slot& s, const char* why, int64_t now);
     void app_event(const Run& r, SvcAppEventKind k);
     void app_refused(const std::string& id, const std::string& why);
@@ -699,6 +703,9 @@ private:
     void push_envs();
     void push_wants(Run& r);
     void push_plays(Run& r);
+    std::shared_ptr<RemoteHub> make_hub(const std::string& id);
+    std::shared_ptr<RemoteHub> drop_hub(const std::string& id);
+    void drop_early(bool failed);
     void attach_streams(Run& r);
     void detach_streams(Run& r);
     void wake_main();
@@ -855,7 +862,7 @@ private:
     std::mutex wmu_;
     std::vector<std::shared_ptr<Pipes>> live_;
     std::thread writer_;
-    int wake_ = -1;
+    std::atomic<int> wake_{-1};
     std::atomic<bool> quit_{false};
 
     mutable std::mutex jmu_;
@@ -864,7 +871,7 @@ private:
     std::deque<Done> done_;
     std::condition_variable hcv_, scv_;
     std::thread io_, hash_, stage_thread_;
-    int io_fd_ = -1;
+    std::atomic<int> io_fd_{-1};
     std::atomic<bool> io_card_{false};
     std::atomic<uint32_t> holds_{0};
     mutable std::mutex key_mu_;
@@ -878,6 +885,8 @@ private:
     std::atomic<pid_t> live_pid_[kSvcRunsMax] = {};
 
     std::map<std::string, std::shared_ptr<RemoteHub>> hubs_;
+    std::set<std::string> early_;
+    bool settled_ = false, resting_ = false;
     SvcEvents events_;
     uint64_t boot_hash_ = 0;
     std::mutex report_mu_;

@@ -23258,6 +23258,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 svc->track_want(path);
             return false;
         });
+        player.set_feed_ask([&svc, &player](std::string_view path) {
+            if (!svc)
+                return;
+            if (player.start_waits())
+                svc->stream_rest(true);
+            svc->stream_want(path);
+        });
     }
 #endif
     std::unique_ptr<BtArt> bt_art;
@@ -25931,7 +25938,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 bool starved = svc->starved(svc->bulk());
                 if (starved != svc->bulk())
                     svc->set_bulk(starved);
+                svc->stream_rest(player.start_waits());
                 svc->poll(nms);
+                if (player.playing() && (player.buffering() || player.start_busy()) &&
+                    svc->memory_waits(player.path()))
+                    player.stream_stop("has no memory for its app");
                 for (const SvcPageReply& r : svc->take_pages())
                     app.svc_page_reply(r, nms);
                 for (const SvcFavReply& r : svc->take_favs())

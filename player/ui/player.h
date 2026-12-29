@@ -240,6 +240,8 @@ public:
     int start_up_sample() const { return start_up_[1]; }
     int start_held() const { return start_up_[2]; }
     bool starting() const { return session_.starting() && !start_failed_; }
+    bool start_waits() const { return start_wait_ && !playing(); }
+    void stream_stop(const char* why);
     bool start_busy() const
     {
         return !start_lost_ && (starting() || (playing() && !start_failed_ && !session_.postponed() &&
@@ -566,6 +568,7 @@ public:
     {
         phone_lookup_ = std::move(fn);
     }
+    void set_feed_ask(std::function<void(std::string_view path)> fn) { feed_ask_ = std::move(fn); }
     void set_tag_ask(std::function<void(const std::string& path, bool current)> fn) { tag_ask_ = std::move(fn); }
     void set_queue_hook(std::function<void(const std::string& card, const std::vector<std::string>& phone)> fn)
     {
@@ -843,6 +846,7 @@ private:
     std::shared_ptr<const Folders> folders_;
     mutable RemoteRows remote_;
     std::function<bool(const std::string&, TrackView&)> lookup_, phone_lookup_;
+    std::function<void(std::string_view)> feed_ask_;
     std::function<void(const std::string&, bool)> tag_ask_;
     std::function<void(const std::string&, const std::vector<std::string>&)> queue_hook_;
     std::function<void()> save_hook_;
@@ -988,7 +992,7 @@ private:
     int start_ms_[8] = {}, start_n_ = 0;
     uint32_t start_key_ = 0;
     int start_allow_ = 0;
-    bool start_opened_ = false, start_failed_ = false, start_lost_ = false;
+    bool start_opened_ = false, start_failed_ = false, start_lost_ = false, start_wait_ = false;
     int start_lines_ = 0;
     int start_up_[3] = {-1, -1, -1};
     std::function<bool()> start_hold_;

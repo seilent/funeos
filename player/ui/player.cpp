@@ -374,7 +374,11 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
     session_.set_tube([this](uint32_t row) { return tube_of(row); });
     session_.set_gapless([this](uint32_t prev, uint32_t row) { return continues(prev, row); });
     session_.set_speed([this](uint32_t row) { return speed_of(row); });
-    session_.set_resolve([this](uint32_t row) { resolve_owed(row); });
+    session_.set_resolve([this](uint32_t row) {
+        resolve_owed(row);
+        if (feed_ask_)
+            feed_ask_(q_.path(row));
+    });
     session_.set_index([this](uint32_t row) { return seek_index(row); });
     session_.set_exact([this](uint32_t row) {
         uint32_t a;
@@ -1465,6 +1469,7 @@ bool Player::restore(Resume mode)
         st.repeat = fa::Repeat::Off;
     }
     start_drop("new");
+    start_wait_ = true;
     session_.restore(std::move(st), true);
     queue_gone_ = false;
     if (mode == Resume::Position && !restore_book(saved)) {
@@ -1652,6 +1657,7 @@ void Player::restore_spot(fa::PlayState st)
     uint32_t saved = st.save;
     save_ = std::max({save_, saved, marks_ ? marks_->books_save() : 0u});
     start_drop("new");
+    start_wait_ = true;
     session_.restore(std::move(st), true);
     queue_gone_ = false;
     home_rev_ = ~0u;
@@ -2247,6 +2253,7 @@ void Player::insert(const Held& a)
             follow_late(q_.key(0), q_.count());
         if (eng_) {
             start_drop("new");
+            start_wait_ = false;
             session_.play_slot(q_.current_slot(), 0, true);
         } else {
             shown_ = fa::Session::Status::Paused;
@@ -3106,8 +3113,10 @@ Skip Player::next()
     if (eng_) {
         press_word_ = eng_->loss_word();
         fail_reset();
-        if (q_.next_slot() >= 0)
+        if (q_.next_slot() >= 0) {
             start_drop("new");
+            start_wait_ = false;
+        }
         if (line_stopped(true))
             return Skip::Moved;
         touched_ = now_;
@@ -3127,6 +3136,7 @@ Skip Player::next()
 
 void Player::edge(PlayEdge::Kind k, uint32_t key, int64_t pos, uint32_t stream, bool fresh, int64_t back)
 {
+    start_wait_ = false;
     if (edges_.size() >= kEdgesKept)
         edges_.erase(edges_.begin());
     edge_at_ = std::max((boot_ ? boot_() : clock_ms(CLOCK_BOOTTIME)) - back, edge_at_);
@@ -3139,6 +3149,18 @@ void Player::fail_reset()
 {
     fail_edge_ = true;
     fail_keys_.clear();
+}
+
+void Player::stream_stop(const char* why)
+{
+    fprintf(stderr, "funeos: stream %s, paused at %lld ms\n", why, (long long)position_ms());
+    if (!playing())
+        return;
+    paused_by_ = "stream stall";
+    session_.pause();
+    save_state();
+    if (int row = q_.current_row(); row >= 0 && !is_phone((uint32_t)row))
+        count_fail((uint32_t)row);
 }
 
 void Player::count_fail(uint32_t row)
@@ -4503,12 +4525,7 @@ void Player::drain()
                 fprintf(stderr, "funeos: stream stalled inside a start postpone, the start released\n");
                 post_due_ = true;
             } else {
-                fprintf(stderr, "funeos: stream stalled, paused at %lld ms\n", (long long)position_ms());
-                if (playing()) {
-                    paused_by_ = "stream stall";
-                    session_.pause();
-                    save_state();
-                }
+                stream_stop("stalled");
             }
         } else if (ev.type == fa::EngineEvent::Parked) {
             buffering_ = false;
@@ -4757,6 +4774,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
     int64_t us = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     start_asked_ = key_at(slot);
     lost_key_ = 0;
+    start_wait_ = false;
     asking_ = true;
     cut_end_ = false;
     held_fails_.clear();

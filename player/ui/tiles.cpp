@@ -853,7 +853,8 @@ bool TileCache::lands_service(const LandedList& l, const std::string& id, const 
     return l.match(key(s, px));
 }
 
-CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost)
+CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost,
+                           uint64_t* apart)
 {
     if (lost)
         *lost = false;
@@ -869,9 +870,17 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
     } else if (!track_sources(track, src, album)) {
         return CoverTile::None;
     }
-    for (uint64_t v : {src.id, (uint64_t)src.mtime, (uint64_t)src.size, album.id, (uint64_t)album.mtime,
-                       (uint64_t)album.size})
-        key = (key ^ v) * 0x100000001b3ull;
+    auto mix = [](const ArtSource& a, const ArtSource& b) {
+        uint64_t h = 0;
+        for (uint64_t v : {a.id, (uint64_t)a.mtime, (uint64_t)a.size, b.id, (uint64_t)b.mtime, (uint64_t)b.size})
+            h = (h ^ v) * 0x100000001b3ull;
+        return h;
+    };
+    const bool one = album.kind != ArtKind::None && album.kind == src.kind && album.len == src.len && svc_ &&
+                     svc_->same_as(src, album);
+    key = one ? mix(album, ArtSource()) : mix(src, album);
+    if (apart)
+        *apart = one ? mix(src, album) : key;
     if (ask) {
         tile = this->track(track, px);
     } else {
@@ -898,6 +907,14 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
         *lost = remote_track(track) ? own != map_.end() && !own->second.ok : this->lost(track, true, px);
     }
     return CoverTile::None;
+}
+
+bool TileCache::cover_stored(uint32_t track, int px, CoverAsk& a)
+{
+    if (!svc_ || remote_track(track) || !resolve(track, a.src, a.alt) || !a.src.thumbs)
+        return false;
+    a.px = px;
+    return true;
 }
 
 bool TileCache::lost(uint32_t id, bool track, int px)

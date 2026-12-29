@@ -3657,11 +3657,11 @@ NowPlaying::Backdrop NowPlaying::backdrop(int64_t at) const
     int64_t now = bd_now(at);
     Backdrop b;
     int fade = ms(tok::motion_backdropFade);
-    int64_t e = bd_fade_at_ >= 0 ? now - bd_fade_at_ : fade;
-    fx f = progress(e, fade);
+    int64_t e = bd_fade_at_ >= 0 ? now - bd_fade_at_ : bd_ms_;
+    fx f = progress(e, bd_ms_);
     if (bd_)
         b.a = alpha256(f);
-    if ((mix_ || bd_prev_ || (handed_ && bd_)) && e < fade)
+    if ((mix_ || bd_prev_ || (handed_ && bd_)) && e < bd_ms_)
         b.old_a = alpha256(kOne - f);
     int out = handed_out_ >= 0 ? alpha256(kOne - progress(now - handed_out_, fade)) : 256;
     if (handed_ && (!bd_ || handed_from_ >= 0 || handed_out_ >= 0))
@@ -3911,7 +3911,7 @@ void NowPlaying::draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip)
     bd_drawn_ = b;
 }
 
-void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at)
+void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at, bool late)
 {
     ops_gen_++;
     Scope scope(Fit::Kept, "np");
@@ -3937,6 +3937,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         handed_.reset();
         next_.reset();
         bd_fade_at_ = bd_ ? from : -1;
+        bd_ms_ = ms(tok::motion_backdropFade);
         bd_deferred_ = false;
         bd_seen_ = true;
         mark(kSiteBackdropSet);
@@ -3998,6 +3999,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
     }
     bd_ = std::move(img);
     bd_gen_++;
+    bd_ms_ = ms(late && bd_ && !mix_ && !bd_prev_ ? tok::motion_saverFade : tok::motion_backdropFade);
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (at >= 0 ? at : now) : -1;
     bd_deferred_ = at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
@@ -4063,6 +4065,7 @@ void NowPlaying::mix_take(int64_t now)
     int64_t pause = bd_hold_ >= 0 ? 0 : now - b.t1;
     bd_ = std::move(b.img);
     bd_gen_++;
+    bd_ms_ = ms(tok::motion_backdropFade);
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (b.at >= 0 ? b.at + pause : now) : -1;
     bd_deferred_ = b.at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
@@ -5683,7 +5686,7 @@ int64_t NowPlaying::motion_end(int64_t now) const
     if (title_glow_.moving(now))
         e = std::max(e, title_glow_.at() + ms(tok::motion_pressGlow));
     if (backdrop_runs(now))
-        e = std::max(e, bd_fade_at_ + ms(tok::motion_backdropFade));
+        e = std::max(e, bd_fade_at_ + bd_ms_);
     if (slide_at_ >= 0)
         e = std::max(e, slide_at_ + slide_d_);
     return std::max(e, press_due(now));

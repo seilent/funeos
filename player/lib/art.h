@@ -397,15 +397,16 @@ struct BackdropDone {
 
 struct CoverAsk {
     uint64_t id = 0;
-    int w = 0, h = 0;
+    int w = 0, h = 0, px = 0;
     Image tile;
+    ArtSource src, alt;
     long need = 0;
     bool fold = false;
 };
 
 struct CoverDone {
     uint64_t id = 0;
-    bool ok = false, held = false;
+    bool ok = false, held = false, none = false;
     Backdrop img;
     std::shared_ptr<Image> plain, folded;
 };
@@ -678,6 +679,7 @@ public:
     uint32_t art_rev() const { return art_rev_.load(); }
     void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0, bool ahead = false, long fold_kb = -1);
     bool take_backdrop(BackdropDone& out);
+    void photo_make(uint64_t key);
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
     uint32_t covers_built() const { return covers_built_.load(); }
@@ -920,6 +922,8 @@ private:
     void cover_job(CoverAsk& a);
     void decode_job(DecodeAsk& a);
     void saver_rows(DecodeAsk& a, DecodeDone& d);
+    int stored_rows(const ArtSource& src, const ArtSource& alt, int w, bool other, const std::atomic<bool>* stop,
+                    Image& from);
     void stand_rows(DecodeAsk& a, DecodeDone& d);
     struct MvLift {
         ArtService* svc = nullptr;
@@ -1423,7 +1427,7 @@ private:
     bool photos_new_[2] = {};
     std::unordered_map<uint64_t, int> sides_, sides_new_;
     ArtistEntry bd_entry_;
-    uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0;
+    uint64_t bd_want_ = 0, bd_key_ = 0, bd_keep_ = 0, soft_id_ = 0, made_for_ = 0;
     int bd_w_ = 0, bd_h_ = 0;
     uint32_t chunk_ = 0, max_bytes_ = 0, bd_want_crc_ = 0;
     uint32_t active_push_ = 0, failed_push_ = 0;

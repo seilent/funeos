@@ -551,7 +551,7 @@ public:
               const std::vector<std::string>& next, std::vector<WarmText>& out) const;
     void warm_shown(std::vector<WarmText>& out) const;
     static void warm_lyrics(const Lyrics& l, Dir d, int line, bool shown, std::vector<WarmText>& out);
-    void set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut = false, int64_t at = -1);
+    void set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cut = false, int64_t at = -1, bool late = false);
     void set_folded(const BdImage* of, std::shared_ptr<const Image> f)
     {
         if (!bd_ || bd_.get() != of || bd_->folded == f || !bd_->plain ||
@@ -577,6 +577,12 @@ public:
             bd_fade_at_ = at;
         bd_deferred_ = false;
         mark(kSiteBackdropFrom);
+    }
+    void backdrop_done(int64_t at)
+    {
+        backdrop_from(at);
+        if (handed_from_ >= 0)
+            handed_from_ = at;
     }
     bool backdrop_seen() const { return bd_seen_; }
     void backdrop_unseen(int64_t now)
@@ -790,6 +796,7 @@ public:
     void draw_backdrop(Canvas& c, int64_t now, Rect r, Rect skip = {});
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
+    int backdrop_ms() const { return bd_ms_; }
     bool backdrop_runs(int64_t now) const { return bd_hold_ < 0 && backdrop_fading(now); }
     bool backdrop_held() const { return bd_hold_ >= 0; }
     void hold_backdrop(int64_t now)
@@ -817,7 +824,7 @@ public:
     {
         now = bd_now(now);
         int64_t fade = tok::motion_backdropFade >> kFxBits;
-        return ((bd_ || mix_ || bd_prev_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < fade) ||
+        return ((bd_ || mix_ || bd_prev_) && bd_fade_at_ >= 0 && now - bd_fade_at_ < bd_ms_) ||
                (handed_ && !bd_ && handed_from_ >= 0 && now - handed_from_ < fade) ||
                (handed_ && handed_out_ >= 0 && now - handed_out_ < fade) ||
                (next_ && handed_ && !bd_ && now - next_at_ < fade);
@@ -2007,6 +2014,7 @@ private:
     void paint_band(int y1);
     const char* bd_form_ = nullptr;
     int64_t bd_fade_at_ = -1, bd_hold_ = -1;
+    int bd_ms_ = tok::motion_backdropFade >> kFxBits;
     bool bd_deferred_ = false, land_next_ = false, bd_seen_ = true;
     Tween dim_;
     int64_t dim_back_ = -1;

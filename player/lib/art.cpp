@@ -2250,6 +2250,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
             jobs_.insert(jobs_.begin(), std::move(first_));
         first_ = std::move(job);
         first_on_ = true;
+        soft_id_ = soft_id_ == first_.src.id ? soft_id_ : 0;
     } else {
         jobs_.push_back(std::move(job));
     }
@@ -7837,8 +7838,13 @@ void ArtService::push_job(PushJob& j)
     if (sync_ && artists_ && store_.origins_due())
         store_.flush_origins();
     uint64_t sk = store_.take_stored();
-    if (sk && store_.shows_source(sk))
+    if (sk && store_.shows_source(sk)) {
+        {
+            std::lock_guard<std::mutex> l(mu_);
+            made_for_ = made_for_ == sk ? 0 : made_for_;
+        }
         queue_render(sk);
+    }
     area_drop();
     if (keys || twin) {
         art_moved();
@@ -7948,7 +7954,10 @@ bool ArtService::render_cut(void* p)
     }
     if (s.apart_)
         return false;
-    if (!s.jobs_.empty() || (s.first_on_ && !s.turned()) || !s.reads_.empty() || !s.gets_.empty() ||
+    const uint64_t soft = c.first ? s.soft_id_ : 0;
+    auto waits = [&](const Job& j) { return !soft || j.src.id != soft; };
+    if (std::any_of(s.jobs_.begin(), s.jobs_.end(), waits) || (s.first_on_ && !s.turned() && waits(s.first_)) ||
+        !s.reads_.empty() || !s.gets_.empty() ||
         (!c.first && (s.bd_pending_ || s.cover_pending_ || s.ground_pending_ || s.lay_pending_ || s.fold_pending_ ||
                       s.decode_any() || !s.bt_gets_.empty()))) {
         c.why = CutWhy::Arena;
@@ -8143,6 +8152,16 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
         ArtistEntry dr = from.drawn(key, &path);
         if (!dr.key)
             return Draw::None;
+        ArtSource photo;
+        photo.id = photo_id(dr);
+        std::string rp = from.render_path(dr);
+        if (bad_status(photo) != ArtStatus::Ok)
+            return img || rows ? Draw::None : Draw::Ok;
+        auto same = [&](const ArtistEntry& m) {
+            return m.key == dr.key && m.crc == dr.crc && m.fx == dr.fx && m.fy == dr.fy;
+        };
+        if (!img && !rows && (access(rp.c_str(), F_OK) == 0 || (same(bd_mem_e_) && !bd_mem_.empty())))
+            return Draw::Ok;
         auto failed = [&](const char* what, bool data) {
             return source_failed("backdrop", key, dr, path, what, why, data);
         };
@@ -8188,14 +8207,6 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                 continue;
             return Draw::None;
         }
-        std::string rp = from.render_path(dr);
-        auto same = [&](const ArtistEntry& m) {
-            return m.key == dr.key && m.crc == dr.crc && m.fx == dr.fx && m.fy == dr.fy;
-        };
-        if (!img && !rows && access(rp.c_str(), F_OK) == 0) {
-            ::close(fd);
-            return Draw::Ok;
-        }
         if (img || rows) {
             std::vector<uint8_t> rb;
             bool have = read_file(rp, rb, kArtArena);
@@ -8240,8 +8251,11 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             return Draw::Cut;
         }
         if (r != Render::Ok) {
-            if (failed("not rendered", r == Render::Refused || r == Render::Failed))
+            bool data = r == Render::Refused || r == Render::Failed;
+            if (failed("not rendered", data))
                 continue;
+            if (data && !dr.full && !holding_.load())
+                mark_bad(photo);
             return Draw::None;
         }
         rendered_ = true;
@@ -8270,6 +8284,18 @@ void ArtService::bd_late_write()
         bd_mem_e_ = bd_late_e_;
         bd_mem_ = std::move(b);
     }
+}
+
+void ArtService::photo_make(uint64_t key)
+{
+    if (!sync_) {
+        std::lock_guard<std::mutex> l(mu_);
+        renders_.erase(std::remove(renders_.begin(), renders_.end(), std::exchange(made_for_, 0)), renders_.end());
+        made_for_ = std::find(renders_.begin(), renders_.end(), key) == renders_.end() ? key : 0;
+    }
+    if (key)
+        queue_render(key);
+    cv_.notify_one();
 }
 
 void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead, long fold_kb)
@@ -8765,7 +8791,8 @@ void ArtService::cover_job(CoverAsk& a)
     size_t peak = 0;
     CoverDone d;
     d.id = a.id;
-    d.held = !cover_room("cover", a.id, a.need);
+    d.none = a.px > 0 && !stored_rows(a.src, a.alt, a.px, false, nullptr, a.tile);
+    d.held = !d.none && !cover_room("cover", a.id, a.need);
     bool shaded, fold;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -8775,13 +8802,13 @@ void ArtService::cover_job(CoverAsk& a)
     bool keep = !board::kBackdropRows || !shaded;
     std::shared_ptr<Image> plain = shaded ? std::make_shared<Image>() : nullptr;
     std::shared_ptr<Image> folded = fold ? std::make_shared<Image>() : nullptr;
-    d.ok = !d.held && tile_cover(a.tile, a.w, a.h, keep ? &d.img : nullptr, plain.get(), folded.get(), peak);
+    d.ok = !d.none && !d.held && tile_cover(a.tile, a.w, a.h, keep ? &d.img : nullptr, plain.get(), folded.get(), peak);
     if (d.ok) {
         d.plain = std::move(plain);
         d.folded = std::move(folded);
     } else {
         d.img = Backdrop{};
-        if (!d.held)
+        if (!d.held && !d.none)
             not_built("cover", a.id, peak);
     }
     if (t0 && d.ok)
@@ -8902,6 +8929,8 @@ void ArtService::decode_job(DecodeAsk& a)
         std::lock_guard<std::mutex> l(mu_);
         DecodeSlot& s = decodes_[k];
         s.fly = 0;
+        if (a.kind >= DecodeFor::Stand && (d.ok || soft_id_ == a.src.id))
+            soft_id_ = d.ok ? a.src.id : 0;
         if (s.want != a.id)
             return;
         if (s.pending && s.ask.id == a.id) {
@@ -9004,27 +9033,35 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
                  d.img->w, d.img->h, ms(mono_ns() - t0), d.arena_peak >> 10);
 }
 
+int ArtService::stored_rows(const ArtSource& src, const ArtSource& alt, int w, bool other,
+                            const std::atomic<bool>* stop, Image& from)
+{
+    std::array<int, kThumbCount> order = kThumbSizes;
+    std::sort(order.begin(), order.end(), [&](int x, int y) {
+        bool up = x >= w, over = y >= w;
+        return up != over ? up : up ? x < y : x > y;
+    });
+    for (const ArtSource* s : {&src, &alt}) {
+        if (s->kind == ArtKind::None || (apart_ && !area_file(s->path)) ||
+            (s == &alt && !same_picture(src, alt, stop)))
+            continue;
+        if (s == &alt)
+            mark_same(src, alt);
+        const std::string& root = thumb_root(*s);
+        if (other && thumb_kept(root, w, *s))
+            return 0;
+        for (int p : order)
+            if (thumb_read(root, p, *s, from))
+                return p;
+    }
+    return 0;
+}
+
 void ArtService::stand_rows(DecodeAsk& a, DecodeDone& d)
 {
     int64_t t0 = timing_ns();
-    std::array<int, kThumbCount> order = kThumbSizes;
-    std::sort(order.begin(), order.end(), [&](int x, int y) {
-        bool up = x > a.w, other = y > a.w;
-        return up != other ? up : up ? x < y : x > y;
-    });
     Image from;
-    int px = 0;
-    for (const ArtSource* s : {&a.src, &a.alt}) {
-        if (px || s->kind == ArtKind::None || (apart_ && !area_file(s->path)) ||
-            (s == &a.alt && !same_picture(a.src, a.alt, &decode_stop_[(size_t)a.kind])))
-            continue;
-        const std::string& root = thumb_root(*s);
-        if (thumb_kept(root, a.w, *s))
-            break;
-        for (int p : order)
-            if (!px && thumb_read(root, p, *s, from))
-                px = p;
-    }
+    int px = stored_rows(a.src, a.alt, a.w, true, &decode_stop_[(size_t)a.kind], from);
     d.none = !px;
     if (!px || !arena_ready())
         return;
@@ -10972,6 +11009,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Decode;
     if (dec && away_ && area_art_ && bd_pending_ && !bd_want_ahead_ && turned())
         return AreaTask::Backdrop;
+    if (dec && cover_pending_ && soft_id_ && cover_ask_.src.id == soft_id_)
+        return AreaTask::Cover;
     if (dec && first_on_ && mine(first_))
         return AreaTask::First;
     if (dec && std::any_of(jobs_.begin(), jobs_.end(), mine))
@@ -11038,6 +11077,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         int k = decode_pick(true, true);
         da = decode_take(k >= 0 ? k : decode_pick(false, true));
     } else if (t == AreaTask::First) {
+        if (first_.src.id == soft_id_)
+            soft_id_ = 0;
         j = std::move(first_);
         first_on_ = photo_first_ = false;
         work_mark(j);
@@ -11257,7 +11298,7 @@ void ArtService::run()
         FoldAsk fa;
         DecodeAsk da;
         bool sweep = false;
-        uint64_t bk = 0, rk = 0;
+        uint64_t bk = 0, rk = 0, rf = 0;
         uint32_t bc = 0;
         bool ba = false;
         size_t waited = 0;
@@ -11452,6 +11493,8 @@ void ArtService::run()
             bool bd_up = dec && bd_pending_ && !tiles && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()));
             const bool photo_up = turned() && !bd_want_ahead_ &&
                                   (bd_up || (dec && bd_pending_ && !tiles && jobs_.empty()));
+            bool soft = first_on_ && soft_id_ && first_.src.id == soft_id_ && !bd_yield_ &&
+                        ((bd_up && !bd_want_ahead_) || (dec && cover_pending_ && !tiles && reads_.empty()));
             auto take_backdrop_ask = [&] {
                 bk = bd_want_;
                 bc = bd_want_crc_;
@@ -11521,7 +11564,9 @@ void ArtService::run()
                 gets_.pop_front();
                 gets_started_.push_back(gj.id);
                 task = 6;
-            } else if (dec && first_on_ && !photo_up) {
+            } else if (dec && first_on_ && !photo_up && !soft) {
+                if (first_.src.id == soft_id_)
+                    soft_id_ = 0;
                 j = std::move(first_);
                 first_on_ = photo_first_ = false;
                 first = true;
@@ -11621,6 +11666,7 @@ void ArtService::run()
                     task = 18;
                 } else if (dec && writable_ && !renders_.empty()) {
                     rk = renders_.front();
+                    rf = made_for_;
                     renders_.pop_front();
                     low = 1;
                 } else if (writable_ && sweep_due_) {
@@ -11814,7 +11860,7 @@ void ArtService::run()
             {
                 std::lock_guard<std::mutex> l(mu_);
                 if (r == Draw::Cut) {
-                    if (cut_why_ != CutWhy::Key)
+                    if (cut_why_ != CutWhy::Key && (rk != rf || rk == made_for_))
                         renders_.push_back(rk);
                 } else {
                     renders_done_++;

@@ -2853,6 +2853,8 @@ public:
     const PullDown& pulldown() const { return pull_; }
     void screen_off(int64_t now);
     void wake(int64_t now);
+    void wake_look(int64_t now);
+    void light_due(int64_t first, int64_t light, int64_t last);
     void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
     void set_battery_uses(const BatteryUses* u) { battery_uses_ = u; }
     uint8_t saver_scene() const;
@@ -4296,6 +4298,12 @@ private:
     bool lock_ground_take(bool cut = false, bool now = false);
     bool lock_ground_whole() const;
     int lock_ground_a(int64_t now) const;
+    bool wake_unseen(int64_t now) const { return wg_.press >= 0 && (wg_.light < 0 || now < wg_.last); }
+    bool wake_back(int64_t now) const
+    {
+        return !wg_.back && wg_.last >= 0 && now >= std::max(wg_.last, wg_.light - 5 * period_ns_ / 2000000);
+    }
+    void wake_ground(const char* how, uint64_t key, int64_t at);
     bool lock_whole(uint16_t id, uint32_t version) const;
     void lock_hide();
     void lock_end();
@@ -4689,6 +4697,14 @@ private:
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
+    bool ground_cuts(int64_t now) const { return off_ || lock_shown_ || saver_.shown() || wake_unseen(now); }
+    bool ground_right(bool cover) const;
+    void ground_awaited();
+    bool ground_late(int64_t now) const;
+    void ground_back(int64_t now);
+    void ground_none();
+    void ground_dark(int64_t now);
+    void ground_set(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at);
     bool np_ahead_up() const;
     bool np_gpu_ahead() const;
     bool np_enter_ahead() const;
@@ -6881,6 +6897,14 @@ private:
              lock_ground_ver_ = 0;
     LockGround lock_ground_[kLockGrounds];
     int lock_gi_ = 0;
+    int64_t lock_ground_at_ = -1;
+    bool lock_wakes_ = false;
+    struct WakeGround {
+        int64_t press = -1, first = -1, light = -1, last = -1, at = -1;
+        uint64_t key = 0;
+        const char* how = nullptr;
+        bool on = false, said = false, back = false, seen = false;
+    } wg_;
     Rect lock_owe_, lock_ink_[LockPage::kInks];
     int lock_inks_ = 0;
     DamageLog lock_log_;
@@ -9558,7 +9582,7 @@ private:
     RoomWait bd_room_, lay_room_;
     bool bd_view_ = false, bd_exit_view_ = false, cover_wait_ = false;
     uint64_t cover_want_ = 0, cover_asked_ = 0, cover_shown_ = 0, cover_fail_ = 0, cover_held_ = 0;
-    uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_key_ = 0, cover_ask_key_ = 0;
+    uint64_t cover_key_ = 0, cover_pic_ = 0, cover_img_id_ = 0, cover_img_pic_ = 0, cover_none_ = 0;
     const Image* cover_tile_ = nullptr;
     std::shared_ptr<BdImage> cover_img_;
     int64_t cover_read_at_ = -1000000, low_at_ = -1;

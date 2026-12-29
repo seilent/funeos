@@ -26903,11 +26903,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             return b;
         };
+        auto tell_light = [&] {
+            int64_t frame_ms = std::max(1, p.period_ms()), send_ms = frame_ms;
+#ifdef FD_GL
+            send_ms = (int64_t)kPortraitW * kPortraitH * (int64_t)sizeof(uint32_t) / board::kGpuSendRate + 1;
+#endif
+            app.light_due(light_at - kLightDelayMs, light_at, light_at - send_ms - 2 * frame_ms);
+        };
         if (wake) {
             want_frame = false;
             p.sleep(false);
+            app.wake_look(now_ns() / 1000000);
             drew = true;
             light_at = draw_frame(-1, true) / 1000000 + kLightDelayMs;
+            tell_light();
             lit = true;
         } else if (still) {
             want_frame = false;
@@ -26943,6 +26952,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             dark = true;
         } else if (app.screen_on() && lit && dark) {
             light_at = now_ns() / 1000000 + kLightDelayMs;
+            tell_light();
             dark = false;
         }
 #ifdef FD_BOARD_DX160

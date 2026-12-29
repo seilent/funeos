@@ -181,7 +181,9 @@ public:
     void log_panes() const;
     std::string sizes() const;
     const Image* track(uint32_t track, int px, SvcArtPrio prio = SvcArtPrio::Now, SvcArtState* svc = nullptr);
-    CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost = nullptr);
+    CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key, bool* lost = nullptr,
+                    uint64_t* apart = nullptr);
+    bool cover_stored(uint32_t track, int px, CoverAsk& a);
     bool lost(uint32_t id, bool track, int px);
     bool own_art(uint32_t track)
     {

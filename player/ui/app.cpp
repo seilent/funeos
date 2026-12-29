@@ -10929,7 +10929,7 @@ void App::card_back()
         bd_src_->cover(CoverAsk{});
     cover_img_.reset();
     cover_tile_ = nullptr;
-    cover_img_id_ = cover_img_key_ = cover_key_ = cover_asked_ = cover_fail_ = cover_held_ = 0;
+    cover_img_id_ = cover_img_pic_ = cover_key_ = cover_asked_ = cover_fail_ = cover_held_ = 0;
     cover_room_ = RoomWait{};
     if (ground_asked_ && bd_src_)
         bd_src_->ground(GroundAsk{});
@@ -19344,6 +19344,8 @@ uint64_t App::shown_photo() const
 
 bool App::loan_consumer() const
 {
+    if (off_)
+        return false;
     if (saver_.shown() || exit_live())
         return true;
     if (phase_ != Phase::Np && phase_ != Phase::NpEnter)
@@ -20327,6 +20329,12 @@ bool App::lock_ground_take(bool cut, bool now)
         lock_gi_ ^= g ? 1 : 0;
         lock_owe_ = kScreen;
         moved = true;
+        const bool late = g && !held && !cut && wg_.on && over_ == Over::None;
+        if (!g || cut || late)
+            lock_ground_at_ = late ? std::max(now_, wg_.light) : -1;
+        if (g && wg_.on && !off_)
+            wake_ground(late ? "faded" : cut ? "cut in" : "set under an overlay", b->key,
+                        std::max(now_, lock_ground_at_));
     }
     lock_.set_ground(lock_ground_[lock_gi_].img);
     return moved;
@@ -20338,7 +20346,11 @@ bool App::lock_ground_whole() const
     return lock_ground_[i].img && lock_whole((uint16_t)(kLockGround0 + i), lock_ground_[i].ver);
 }
 
-int App::lock_ground_a(int64_t) const { return lock_ground_[lock_gi_].img ? 256 : 0; }
+int App::lock_ground_a(int64_t now) const
+{
+    const int64_t e = lock_ground_at_ < 0 ? ms(tok::motion_saverFade) : std::max<int64_t>(now - lock_ground_at_, 0);
+    return lock_ground_[lock_gi_].img ? (int)std::min<int64_t>(e * 256 / ms(tok::motion_saverFade), 256) : 0;
+}
 
 void App::lock_warm(int64_t now)
 {
@@ -20416,6 +20428,7 @@ void App::lock_show(int64_t now, bool keep, bool same)
 void App::lock_hide()
 {
     lock_shown_ = false;
+    lock_ground_at_ = -1;
     lock_armed_ = true;
     lock_name_current();
     lock_.rest();
@@ -20426,6 +20439,9 @@ void App::lock_hide()
 void App::lock_end()
 {
     lock_shown_ = lock_armed_ = false;
+    lock_ground_at_ = -1;
+    if (std::shared_ptr<const BdImage> b = np_.backdrop_ref(); b && wg_.on)
+        wake_ground("under the lock at its end", b->key, now_);
     lock_name_current();
     lock_.rest();
     lock_warm_set();
@@ -20771,7 +20787,7 @@ void App::style_lock_event(const Event& e, int64_t now)
 bool App::lock_due() const
 {
     if (lock_under_ || lock_lost() || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_ ||
-        !lock_owe_.empty() || lock_switch() || (lock_ground_whole() && lock_newest()))
+        lock_ground_at_ >= 0 || !lock_owe_.empty() || lock_switch() || (lock_ground_whole() && lock_newest()))
         return true;
     if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
         lock_.offset(now_) != lock_.drawn_offset() || lock_.sheet_alpha(now_) != lock_.drawn_alpha() ||
@@ -20877,7 +20893,9 @@ bool App::lock_lyric_due(int64_t now) const
 void App::lock_ops(int64_t now, int off, int a)
 {
     Frame& f = lock_fr_;
-    f.reset(palette(dark_scheme()).bg, "lock", (int)phase_, (int)over_, lock_rest_ ? kFrameRest : 0u);
+    const int g = lock_ground_a(now), ga = g * a / 256;
+    f.reset(palette(dark_scheme()).bg, "lock", (int)phase_, (int)over_,
+            (lock_rest_ ? kFrameRest : 0u) | (board::kGround5 && g > 0 && g < 256 ? kFrameFive : 0u));
     lock_want_[0] = lock_version(0);
     lock_want_[1] = lock_version(1);
     if (off > 0 || a < 256)
@@ -20889,7 +20907,6 @@ void App::lock_ops(int64_t now, int off, int a)
             if (a >= 256)
                 o->clip = Rect{0, kPortraitH - off, kPortraitW, kPortraitH};
         }
-    const int g = lock_ground_a(now), ga = g * a / 256;
     if (g < 256)
         if (Op* o = f.add(OpKind::Fill, kLockOpFill)) {
             o->rgb = palette(dark_scheme()).bg;
@@ -20963,6 +20980,8 @@ bool App::lock_post(Presenter& p, int64_t now)
     lock_lyric_slot_ = s;
     lock_lyric_ver_ = lock_.lyric_ver(s);
     lock_lyric_a_ = lock_.lyric_a(now);
+    if (lock_ground_at_ >= 0 && lock_ground_a(now) >= 256)
+        lock_ground_at_ = -1;
     return true;
 }
 
@@ -21005,7 +21024,7 @@ void App::draw_lock(int64_t now, Presenter& p)
             lock_.rest();
         return;
     }
-    if (toast_.moving(now) || toast_drawn_ != toast_.visible(now))
+    if (toast_.moving(now) || toast_drawn_ != toast_.visible(now) || lock_ground_at_ >= 0)
         r = kScreen;
     if (r.empty()) {
         if (lock_under_)
@@ -41548,9 +41567,9 @@ void App::wake_art(bool lock)
 {
     uint32_t t = phone_track_ ? kNone : seen_track();
     tiles_.dark_end();
-    if (lock)
+    if (lock && !style_on())
         tiles_.wake_ask(t, std_px(tok::lockArt));
-    if (lock || (!style_on() && np_phase(phase_)))
+    if (!style_on() && (lock || np_phase(phase_)))
         tiles_.wake_ask(t, np_art_px());
     if constexpr (board::kStyleUi) {
         const Image* img = nullptr;
@@ -41667,6 +41686,8 @@ void App::poll_player(int64_t now)
         saver_start(now);
     if (keyed)
         tiles_.stand_drop(key);
+    if (keyed && !off_ && wake_unseen(now))
+        wake_art(lock_shown_);
     if (fire && off_)
         dark_art();
     if (!changed)
@@ -42938,7 +42959,20 @@ void App::tick_at(int64_t now, bool frame_only)
         lock_text();
         lock_check();
     }
-    if ((lock_shown_ || lock_warm_) && !style_on() && (off_ ? lock_ground_open() : lock_ground_take()))
+    if (over_ != Over::None)
+        lock_ground_at_ = -1;
+    if (const LockGround& g = lock_ground_[lock_gi_];
+        !style_on() && lock_shown_ && lock_held_ && over_ == Over::None && g.img && wake_back(now) &&
+        !lock_whole((uint16_t)(kLockGround0 + lock_gi_), g.ver)) {
+        lock_gi_ ^= 1;
+        lock_ground_[lock_gi_] = {};
+        lock_owe_ = kScreen;
+        lock_ground_at_ = -1;
+        wg_.back = true;
+        ground_awaited();
+    }
+    if ((lock_shown_ || lock_warm_) && !style_on() &&
+        (off_ ? lock_ground_open() : lock_ground_take(wake_unseen(now), wake_unseen(now))))
         lock_warm_set();
     if (status_shown() || style_on())
         status_refresh(now);
@@ -43849,9 +43883,11 @@ void App::backdrop_tick(int64_t now)
                 wait_wake_ = wait_wake_ || start_waits_wake(now);
                 gone_at_ = want ? -1 : now;
             }
-            if (board::kSaverGroundCut && !want)
+            if (off_)
+                bd_src_->photo_make(want);
+            if (board::kSaverGroundCut && !want && !off_)
                 np_.fade_handed(now);
-            else if (!board::kSaverGroundCut || !a1_)
+            else if (!board::kSaverGroundCut || !a1_ || off_)
                 np_.drop_handed();
             if (saver_.shown() && saver_.start_at() >= 0)
                 saver_.drop_ground();
@@ -43859,9 +43895,24 @@ void App::backdrop_tick(int64_t now)
     }
     if constexpr (board::kSaverGroundCut)
         lay_tick(now);
+    if (off_) {
+        ground_dark(now);
+        return;
+    }
     cover_tick(now);
     bool cover = !(saver_.shown() && bd_want_) &&
                  (cover_want_ ? cover_want_ != cover_fail_ && cover_want_ != cover_held_ : cover_wait_);
+    const bool ground = np_.has_backdrop() || np_.handed(), right = ground && ground_right(cover);
+    if (right && wg_.on && now == wg_.press) {
+        wake_ground("held", cover ? cover_shown_ : want_photo(), now);
+    } else if (ground && !right && (wake_unseen(now) || now < wg_.light || (wg_.on && lock_shown_))) {
+        ground_none();
+        ground_awaited();
+    } else if (right && ground_late(now)) {
+        ground_back(now);
+    }
+    if (wg_.on && wg_.light >= 0 && !wake_unseen(now) && !cover && !cover_held_ && !bd_want_ && !bd_hold_)
+        wake_ground("none", 0, now);
     bool held = board::kSaverGroundCut && (saver_ask_held(now) || (lay_wanted() && saver_.shown())), wait = false;
     if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
         (np_.handed() || (waking && saver_.laid_ground())) &&
@@ -43887,7 +43938,7 @@ void App::backdrop_tick(int64_t now)
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
-            np_.set_backdrop(nullptr, now, saver_.shown() || (board::kSaverGroundCut && lock_shown_));
+            np_.set_backdrop(nullptr, now, ground_cuts(now));
             room_freed();
             bd_shown_ = 0;
             cover_shown_ = 0;
@@ -44026,7 +44077,7 @@ void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uin
 void App::bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, const char* how)
 {
     bd_stage_ = BdAhead{};
-    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    bool cut = ground_cuts(now);
     uint64_t id = key ^ (uint64_t)crc << 32;
     int64_t at = !cut && wake_.t0 >= 0 ? wake_end() : -1;
     if (board::kSaverGroundCut && np_.handed() && ok && np_.next_key() == id) {
@@ -44068,7 +44119,7 @@ void App::bd_set(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool 
     bd_shown_crc_ = crc;
     cover_shown_ = 0;
     bool next = at >= 0 && wake_.t0 < 0;
-    np_.set_backdrop(std::move(img), now, cut, cut ? -1 : at);
+    ground_set(std::move(img), now, cut, cut ? -1 : at);
     np_.stage(0, nullptr);
     if (next && !cut)
         np_.backdrop_from(at);
@@ -44094,10 +44145,8 @@ void App::bd_stage_tick(int64_t now)
         bd_copy_ticks_ = 0;
         return;
     }
-    if (off_)
-        gpu_ahead_owe();
     bool whole = bd_stage_whole();
-    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    bool cut = ground_cuts(now);
     if (!whole && !cut && bd_stage_on()) {
         if (!bd_stage_said_ && over_ == Over::None && now - bd_stage_at_ >= kBdStageSayMs) {
             bd_stage_said_ = true;
@@ -44130,8 +44179,6 @@ void App::bd_stage_tick(int64_t now)
 
 void App::bd_ahead_tick(int64_t now)
 {
-    if (off_)
-        return;
     bool on = np_gpu_ahead() && bd_on_ && !phone_track_ && player_ && !player_->empty();
     std::shared_ptr<const Snapshot> lib = on ? player_->library() : nullptr;
     uint64_t want[2] = {};
@@ -44200,8 +44247,7 @@ bool App::cover_view() const
         return false;
     if (saver_.shown() && !bd_want_)
         return !saver_dropped_ && !saver_.mv();
-    bool lock = lock_shown_ || (off_ && lock_armed_ && cover_shown_ && !storage_ && !board::kSaverGroundCut);
-    if (lock && !bd_want_ && !style_on())
+    if ((lock_shown_ || lock_wakes_) && !bd_want_ && !style_on())
         return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();
@@ -44329,7 +44375,7 @@ void App::cover_drop()
 {
     if (cover_img_ && cover_shown_ != cover_img_id_ && !(bd_stage_.cover && bd_stage_.key == cover_img_id_)) {
         cover_img_.reset();
-        cover_img_id_ = cover_img_key_ = 0;
+        cover_img_id_ = cover_img_pic_ = 0;
         room_freed();
     }
 }
@@ -44342,9 +44388,86 @@ void App::cover_stage_drop()
     np_.stage(0, nullptr);
 }
 
+bool App::ground_right(bool cover) const
+{
+    if (cover)
+        return cover_want_ && cover_shown_ == cover_want_;
+    return bd_want_ && (np_.handed_key() == want_photo() || (bd_shown_ == bd_want_ && bd_shown_crc_ == bd_crc_));
+}
+
+void App::ground_none()
+{
+    np_.drop_backdrop();
+    bd_shown_ = cover_shown_ = 0;
+    bd_ask_ = true;
+    cover_drop();
+    room_freed();
+}
+
+void App::ground_awaited()
+{
+    wg_.on = true;
+    wg_.how = nullptr;
+    wg_.said = false;
+}
+
+bool App::ground_late(int64_t now) const
+{
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    return wake_back(now) && !wg_.seen && phase_ == Phase::Np && over_ == Over::None && !ground_cuts(now) &&
+           bd_stage_on() && np_.rest_key(layer, ver) && !backend_.master_whole(np_rest_src_, layer, ver);
+}
+
+void App::ground_back(int64_t now)
+{
+    std::shared_ptr<BdImage> img = np_.backdrop_shared();
+    np_.stage(0, img->plain);
+    np_.stage(2, nullptr);
+    bd_ahead_[1] = BdAhead{};
+    np_.drop_backdrop();
+    const bool cover = cover_shown_ != 0;
+    bd_stage_ = {cover ? cover_shown_ : bd_shown_, bd_shown_crc_, std::move(img), cover};
+    bd_stage_at_ = now;
+    bd_stage_how_ = ", late";
+    bd_stage_said_ = false;
+    bd_shown_ = cover_shown_ = 0;
+    wg_.back = true;
+    ground_awaited();
+}
+
+void App::ground_dark(int64_t now)
+{
+    BackdropDone late;
+    bd_src_->take_backdrop(late);
+    const Image* tile = nullptr;
+    uint64_t key = 0, apart = 0;
+    const bool asks = (cover_shown_ || cover_img_) && seen_track() != kNone && !phone_track() &&
+                      tiles_.cover(seen_track(), np_art_px(), false, tile, key, nullptr, &apart) == CoverTile::Wait;
+    if (apart == cover_img_id_)
+        key = apart;
+    if (bd_stage_.key != key && !asks)
+        cover_stage_drop();
+    bd_stage_tick(now);
+    if ((np_.has_backdrop() || np_.handed()) && !(cover_shown_ ? cover_shown_ == key || asks : ground_right(false)))
+        ground_none();
+    if (cover_img_id_ != key && !asks)
+        cover_drop();
+}
+
+void App::ground_set(std::shared_ptr<BdImage> img, int64_t now, bool cut, int64_t at)
+{
+    const bool late = wg_.on && !cut;
+    if (late && at < 0 && now < wg_.light)
+        at = wg_.light;
+    if (wg_.on && !off_ && !(img && (lock_shown_ || lock_wakes_)))
+        wake_ground(!img ? "none" : cut ? "cut in" : "faded", img ? img->key : 0, std::max(now, at));
+    np_.set_backdrop(std::move(img), now, cut, at, late);
+}
+
 void App::show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now)
 {
-    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    bool cut = ground_cuts(now);
     if (!cut && bd_stage_.cover && bd_stage_.key == id)
         return;
     bd_stage_ = BdAhead{};
@@ -44379,7 +44502,7 @@ void App::cover_set(std::shared_ptr<BdImage> img, uint64_t id, int64_t now, bool
         np_.shot_land_next();
     }
 #endif
-    np_.set_backdrop(std::move(img), now, cut, at);
+    ground_set(std::move(img), now, cut, at);
     np_.stage(0, nullptr);
 }
 
@@ -44388,23 +44511,41 @@ void App::cover_tick(int64_t now)
     bd_view_ = cover_view();
     uint32_t t = seen_track();
     const Image* tile = nullptr;
-    uint64_t key = 0, want = 0;
+    uint64_t key = 0, want = 0, apart = 0;
     bool phone = phone_track();
-    CoverTile st = t == kNone || phone ? CoverTile::None : tiles_.cover(t, np_art_px(), bd_view_, tile, key);
+    CoverTile st = t == kNone || phone ? CoverTile::None
+                                       : tiles_.cover(t, np_art_px(), bd_view_, tile, key, nullptr, &apart);
     if (st == CoverTile::Ready && (tile != cover_tile_ || key != cover_key_)) {
         cover_tile_ = tile;
         cover_key_ = key;
         uint64_t c = crc32(tile->mem.data(), tile->mem.size() * sizeof(Pix));
         cover_pic_ = c << 32 | (uint32_t)tile->w << 16 | (uint32_t)tile->h;
     }
-    if (!phone && (st == CoverTile::Ready ? cover_pic_ != cover_img_id_ : key != cover_img_key_)) {
-        if (st != CoverTile::Ready || bd_stage_.key != cover_pic_)
+    if (cover_asked_ && cover_asked_ == apart && key != cover_img_id_)
+        key = apart;
+    if (st == CoverTile::Ready && key == cover_img_id_) {
+        cover_img_pic_ = cover_pic_;
+    } else if (cover_img_ && key != cover_img_id_ &&
+               (cover_img_id_ == apart || (st == CoverTile::Ready && cover_img_pic_ == cover_pic_))) {
+        for (uint64_t* id : {&cover_shown_, &cover_want_, &bd_stage_.key})
+            *id = *id == cover_img_id_ ? key : *id;
+        cover_img_id_ = cover_img_->key = key;
+    }
+    if (!phone && key != cover_img_id_) {
+        if (bd_stage_.key != key)
             cover_stage_drop();
         cover_drop();
     }
-    if (bd_view_ && st == CoverTile::Ready)
-        want = cover_pic_;
-    bool wait = bd_view_ && st == CoverTile::Wait, held = board::kSaverGroundCut && saver_ask_held(now);
+    CoverAsk a;
+    std::shared_ptr<const Image> soft;
+    if (bd_view_ && st == CoverTile::Wait)
+        soft = tiles_.stand(t, np_art_px());
+    const Image* from = tile ? tile : soft.get();
+    if (bd_view_ && st != CoverTile::None &&
+        (from || key == cover_shown_ || key == cover_img_id_ || key == cover_asked_ ||
+         (wg_.on && key != cover_none_ && tiles_.cover_stored(t, np_art_px(), a))))
+        want = key;
+    bool wait = bd_view_ && st == CoverTile::Wait && !want, held = board::kSaverGroundCut && saver_ask_held(now);
     bool keep = saver_.shown() && bd_want_;
     if (want != cover_want_) {
         cover_stage_drop();
@@ -44418,7 +44559,7 @@ void App::cover_tick(int64_t now)
     }
     cover_wait_ = wait;
     if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_) {
-        long need = cover_ask_kb();
+        long need = cover_ask_kb() + (from ? 0 : (long)(thumb_cost(np_art_px()) >> 10));
         if (cover_room_.id == want && cover_room_.held && cover_room_.need != need) {
             cover_room_.need = need;
             cover_room_.unread = true;
@@ -44426,8 +44567,8 @@ void App::cover_tick(int64_t now)
         if (cover_img_ && cover_img_id_ == want) {
             if (!keep)
                 show_cover(cover_img_, want, now);
-        } else if (!room_wait(now, cover_room_, "cover", want, need, true, saver_.shown() || room_still(),
-                              cover_tile_)) {
+        } else if (!room_wait(now, cover_room_, "cover", want, need, true,
+                              saver_.shown() || wake_unseen(now) || room_still(), from)) {
             if (cover_room_.held && cover_held_ != want) {
                 cover_held_ = want;
                 cover_drop();
@@ -44435,15 +44576,14 @@ void App::cover_tick(int64_t now)
         } else {
             cover_held_ = 0;
             cover_room_ = RoomWait{};
-            CoverAsk a;
             a.id = want;
             a.w = kPortraitW;
             a.h = kPortraitH;
-            a.tile = *tile;
-            a.need = need;
+            if (from)
+                a.tile = *from;
+            a.need = cover_ask_kb();
             a.fold = board::kBackdropRows && np_.lyrics_shown() && !np_.by_ops();
             cover_asked_ = want;
-            cover_ask_key_ = key;
             bd_src_->cover(std::move(a));
         }
     }
@@ -44451,6 +44591,12 @@ void App::cover_tick(int64_t now)
     if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
         return;
     cover_asked_ = 0;
+    if (d.none) {
+        cover_none_ = d.id;
+        cover_want_ = 0;
+        cover_wait_ = true;
+        return;
+    }
     d.ok = d.ok && screen_sized(d.id, d.plain.get(), d.folded.get(), d.img);
     if (d.ok && d.plain) {
         cover_img_ = std::make_shared<BdImage>();
@@ -44460,7 +44606,7 @@ void App::cover_tick(int64_t now)
         if (!d.img.mem.empty())
             cover_img_->x888 = std::make_shared<const Backdrop>(std::move(d.img));
         cover_img_id_ = d.id;
-        cover_img_key_ = cover_ask_key_;
+        cover_img_pic_ = 0;
         if (!keep)
             show_cover(cover_img_, d.id, now);
     } else if (d.held) {
@@ -44486,7 +44632,7 @@ void App::fold_tick(int64_t now)
     if (want && !b->folded && board::kBackdropRows && cover && player_) {
         uint64_t key = 0;
         CoverTile st = tiles_.cover(player_->track(), np_art_px(), false, tile, key);
-        if (st != CoverTile::Ready || tile != cover_tile_ || key != cover_key_ || cover_pic_ != b->key)
+        if (st != CoverTile::Ready || tile != cover_tile_ || key != cover_key_ || key != b->key)
             tile = nullptr;
     }
     bool from = !board::kBackdropRows ? b && b->x888 : cover ? tile != nullptr : photo;
@@ -46648,6 +46794,20 @@ void App::screen_off(int64_t now)
     if (!menu_sleep_ && !(player_ && player_->playing()))
         stay_awake("screen off", now);
     sleep_again_ = 0;
+    if (wg_.on)
+        wake_ground("left", 0, now);
+    wg_ = WakeGround{};
+    lock_ground_at_ = -1;
+    if (np_.backdrop_fading(now))
+        np_.backdrop_done(now - ms(tok::motion_backdropFade));
+    if (bd_src_) {
+        bd_src_->backdrop(0, 0, bd_shown_);
+        bd_src_->cover(CoverAsk{});
+        bd_src_->photo_make(!style_on() && (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_) ? bd_want_ : 0);
+        cover_asked_ = 0;
+        bd_ahead_side_ = -1;
+        bd_ask_ = true;
+    }
     sleep_logged_ = false;
     sleep_why_ = SleepBlock::None;
     black_pending_ = true;
@@ -46671,7 +46831,7 @@ void App::wake(int64_t now)
     if (!off_)
         return;
     off_ = false;
-    black_pending_ = false;
+    const bool lit = std::exchange(black_pending_, false);
     exit_hold_ = false;
     finger_ = false;
     if (player_)
@@ -46691,6 +46851,19 @@ void App::wake(int64_t now)
     bd_dirty_ = true;
     bool lock = lock_armed_ && lock_on() && !storage_;
     wake_art(lock);
+    if (!style_on()) {
+        now_ = wg_.press = now;
+        wg_.on = true;
+        cover_none_ = 0;
+        if (lit)
+            light_due(now, now, now);
+#ifndef FD_ALSA
+        light_due(now, now + 100, now + 50);
+#endif
+        lock_wakes_ = lock;
+        backdrop_tick(now);
+        lock_wakes_ = false;
+    }
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
@@ -46714,6 +46887,50 @@ void App::wake(int64_t now)
             page_count(now, false, false);
     }
     log_event("funeos: screen on at %lld\n", (long long)now);
+}
+
+void App::wake_look(int64_t now)
+{
+    System sys(*this);
+    now_ = now;
+    if (tiles_.pump())
+        art_ready();
+    if (style_on())
+        return;
+    backdrop_tick(now);
+    if (lock_shown_ && lock_ground_take(true, true))
+        lock_warm_set();
+}
+
+void App::light_due(int64_t first, int64_t light, int64_t last)
+{
+    if (wg_.press < 0)
+        return;
+    wg_.first = first;
+    wg_.light = light;
+    wg_.last = last;
+    wg_.back = false;
+    if (lock_ground_at_ >= 0)
+        lock_ground_at_ = std::max(lock_ground_at_, light);
+    const int64_t from = np_.backdrop_at(), fade = np_.backdrop_ms();
+    if (fade == ms(tok::motion_saverFade) && from >= 0 && from < light && now_ - from < fade)
+        np_.backdrop_from(light);
+    if (wg_.how)
+        wake_ground(wg_.how, wg_.key, wg_.at);
+}
+
+void App::wake_ground(const char* how, uint64_t key, int64_t at)
+{
+    wg_.on = false;
+    wg_.how = how;
+    wg_.key = key;
+    wg_.at = at;
+    if (wg_.light < 0 || std::exchange(wg_.said, true))
+        return;
+    log_info("funeos: wake ground %016llx %s %lld ms after the press, first attempt %lld ms, light %lld ms, last start "
+             "%lld ms\n",
+             (unsigned long long)key, how, (long long)(at - wg_.press), (long long)(wg_.first - wg_.press),
+             (long long)(wg_.light - wg_.press), (long long)(wg_.last - wg_.press));
 }
 
 bool App::link_at_rest() const
@@ -47071,7 +47288,7 @@ const char* App::motion_term(bool* idle) const
                                                                                : kTermDrift;
     if (lock_shown_ && !style_on())
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
-                lock_.sheet_alpha(now_) != lock_.drawn_alpha())
+                lock_.sheet_alpha(now_) != lock_.drawn_alpha() || lock_ground_at_ >= 0)
                    ? "lock"
                : lock_.lyric_fading(now_) ? kTermWords
                                           : nullptr;
@@ -49068,6 +49285,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     lend_planes();
     page_keep_seed(f, ops, p);
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
+    wg_.seen = wg_.seen || (wg_.press >= 0 && (s == fd::Shown::Gpu || s == fd::Shown::Cpu));
     tick_nones_ += s == fd::Shown::None;
     tick_shown_ += s != fd::Shown::None;
     lend_back();
@@ -52306,6 +52524,8 @@ void App::np_open_ahead(bool on)
 
 void App::np_fill(int64_t& budget, int64_t allow, bool sheets, int64_t* room)
 {
+    if (off_)
+        return;
     auto put = [&](const uint16_t* ids, int n) {
         if (n > 0 && !room)
             backend_.paint_ahead(np_rest_src_, ids, n, budget, allow);
@@ -52327,15 +52547,6 @@ void App::np_fill(int64_t& budget, int64_t allow, bool sheets, int64_t* room)
     uint16_t lyr[NowPlaying::kLyrSheets];
     uint32_t lv[NowPlaying::kLyrSheets];
     int nl = np_.lyric_keys(lyr, lv, NowPlaying::kLyrSheets);
-    if (off_) {
-        uint16_t layer = 0;
-        uint32_t ver = 0;
-        master(kTailNpBdRest, np_.rest_bd_ver());
-        for (int i : {0, 2})
-            if (np_.stage_layer(i, layer, ver))
-                master(layer, ver);
-        return;
-    }
     if (np_nav()) {
         static constexpr uint16_t kShownKeys[] = {kNpGlow, kTailNpTicks, kTailNpStatus};
         backend_.masters_ahead(np_rest_src_, budget);
@@ -52468,7 +52679,7 @@ bool App::np_rest_lag() const
     if (over_ != Over::None)
         return np_pose_ && phase_ == Phase::Np;
     if (off_)
-        return phase_ == Phase::Np && bd_stage_.img;
+        return false;
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
                (np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) && !np_stage_hold() &&
@@ -68814,7 +69025,7 @@ App::Motion App::motion(MotionId id) const
     case MotionId::NpExit:
         return {"t8", "", move_.t0(), move_.live() && phase_ == Phase::NpExit, mv};
     case MotionId::Backdrop:
-        return {"t10", "", np_.backdrop_at(), np && np_.backdrop_runs(now_), ms(tok::motion_backdropFade)};
+        return {"t10", "", np_.backdrop_at(), np && np_.backdrop_runs(now_), np_.backdrop_ms()};
     case MotionId::Saver:
         return {"t16", "", saver_.shown_at(), saver_.shown() && saver_.moving(now_), ms(tok::motion_saverFade)};
     case MotionId::Lyric:

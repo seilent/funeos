@@ -54,8 +54,8 @@ style|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT
 style|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
 style|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
 screens|saverMode|saverMode|choice|SAVER|off,on,charge|OFF,ON,CHARGE||||
-screens|screenLock|screenLock|toggle|LOCKSCREEN|off,on|OFF,ON||||
-screens|saverLyricsScene|saverLyricsScene|toggle|LYRICS SCENE|off,on|OFF,ON||||
+screens|screenLock|screenLock|toggle|LOCK SCREEN|off,on|OFF,ON||||
+screens|saverLyricsScene|saverLyricsScene|toggle|SAVER LYRICS|off,on|OFF,ON||||
 screens|saverBlur|saverBlur|toggle|SAVER BLUR|off,on|OFF,ON||||
 screens|saverFps|saverFps|choice|SAVER FPS|30,60|30 FPS,60 FPS||||
 screens|nowPlayingWhenIdle|nowPlayingWhenIdle|toggle|NOW PLAYING WHEN IDLE|off,on|OFF,ON||||
@@ -73,7 +73,7 @@ power|hold|hold|choice|HOLD|screen,keys,both|SCREEN ONLY,KEYS ONLY,BOTH||||board
 power|powerMenu|powerMenu|toggle|POWER MENU|off,on|OFF,ON||||
 connect|usbMode|usbMode|draft|USB MODE|prompt,storage,charge,audio,mtp,web|ASK,STORAGE,CHARGE,AUDIO,MTP,WEB UI||||
 connect|usbFeedback|usbFeedback|toggle|USB DAC FEEDBACK|off,on|OFF,ON||||boardOnly
-connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT PRESENT)||||boardOnly
+connect|usbOutput|usbOutput|choice|USB DAC OUTPUT|headphones,bluetooth|JACK,BLUETOOTH (NOT CONNECTED)||||boardOnly
 connect|usbStorage|-|action|USB STORAGE||||||
 connect|usbDebug|usbDebug|toggle|USB DEBUGGING|off,on|OFF,ON||||readOnly,boardOnly
 connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly

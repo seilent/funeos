@@ -3466,6 +3466,7 @@ int SdMachine::format(FormatFs fs)
     held_ = false;
     fmt_hcid_ = !cid.empty() && ident_cid_ == cid ? cid : "";
     fmt_hash_ = fmt_hcid_.empty() || ident_.hash.empty() ? "-" : ident_.hash;
+    fmt_ident_ = ident_on_ && ident_cid_ == cid && (!cid.empty() || state_ == SdState::Mounted);
     char serial[12] = "-";
     if (state_ == SdState::Mounted && ident_on_ && !fmt_hcid_.empty() && ident_.has_serial)
         snprintf(serial, sizeof serial, "%08x", ident_.serial);
@@ -3671,7 +3672,7 @@ void SdMachine::formatted(int code)
     log_event("funeos: sd format ended, %s %d\n", mkfs_ > 0 ? "exit" : "orphan", code);
     bool own = mkfs_ > 0;
     if (own && code == 0)
-        hooks_.card_formatted(ident_, ident_cid_);
+        hooks_.card_formatted(fmt_ident_ && ident_cid_ == fmt_cid_ ? ident_ : FatVolume(), fmt_cid_);
     if (own && code == 0 && have_vol_) {
         record("");
         std::vector<uint64_t> runs;

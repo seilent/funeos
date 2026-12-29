@@ -15245,8 +15245,6 @@ void App::sys_event(const SysEvent& e, int64_t now)
                 play_drop(kLinkQueueCleared);
                 player_->clear(false);
             }
-            if (marks_)
-                marks_->clear();
             lyrics_offset_changed();
         }
         show_note(e.note, now);

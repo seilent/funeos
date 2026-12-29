@@ -555,7 +555,7 @@ private:
     int part_tries_ = 0;
     int fmt_note_ = -1;
     bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false, fmt_table_ = false;
-    bool fmt_disk_ = false, fmt_whole_ = false;
+    bool fmt_disk_ = false, fmt_whole_ = false, fmt_ident_ = false;
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;

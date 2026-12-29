@@ -50,6 +50,8 @@ constexpr bool kNative = fd::board::kGlNeed & gp::kCapFence;
 constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
 constexpr bool kBack = fd::board::kGlReadOut;
+constexpr bool kBare = fd::board::kGlFragHigh;
+constexpr int kRimPx = 60000;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
 static_assert(kUp == (kWin || kBack) && !(kWin && kBack),
               "an upload span board shows its frames in a window or reads them back into the scanout buffers");
@@ -186,6 +188,28 @@ const char* kFsCover = FRAG("uniform sampler2D s0;\n"
                             "uniform vec4 sel;\n"
                             "void main() { float c = dot(texture2D(s0, clamp(v0, c0.xy, c0.zw)), sel) * a;\n"
                             "  gl_FragColor = vec4(col.rgb * c, c * k); }\n");
+
+const char* kFsTexBare = FRAG("uniform sampler2D s0;\n"
+                              "uniform vec4 cp;\n"
+                              "varying highp vec2 v0;\n"
+                              "void main() { gl_FragColor = texture2D(s0, v0) * cp; }\n");
+
+const char* kFsCoverBare[4] = {FRAG("uniform sampler2D s0;\n"
+                                    "uniform vec4 cp;\n"
+                                    "varying highp vec2 v0;\n"
+                                    "void main() { gl_FragColor = texture2D(s0, v0).r * cp; }\n"),
+                               FRAG("uniform sampler2D s0;\n"
+                                    "uniform vec4 cp;\n"
+                                    "varying highp vec2 v0;\n"
+                                    "void main() { gl_FragColor = texture2D(s0, v0).g * cp; }\n"),
+                               FRAG("uniform sampler2D s0;\n"
+                                    "uniform vec4 cp;\n"
+                                    "varying highp vec2 v0;\n"
+                                    "void main() { gl_FragColor = texture2D(s0, v0).b * cp; }\n"),
+                               FRAG("uniform sampler2D s0;\n"
+                                    "uniform vec4 cp;\n"
+                                    "varying highp vec2 v0;\n"
+                                    "void main() { gl_FragColor = texture2D(s0, v0).a * cp; }\n")};
 
 const char* kFsGround = FRAG("uniform sampler2D s0;\n"
                              "uniform vec4 col;\n"
@@ -530,7 +554,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
-    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin;
+    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4];
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
@@ -926,6 +950,15 @@ const Prog& lean_of(const Gpu& g, const GlDraw& d, const Prog& p)
     return fits || (&p == &g.expo && d.alpha == fd::kGlAlphaOne) ? g.expol : g.tonel;
 }
 
+const Prog* bare_of(const Gpu& g, const GlDraw& d, const Prog& p)
+{
+    if (!g.lean_on || (d.op == GlOp::Strip && !g.strip_on))
+        return nullptr;
+    if (&p == &g.cover)
+        return &g.coverb[fd::gl_lane(d.fmt)];
+    return &p == &g.tex || &p == &g.strip ? &g.texb : nullptr;
+}
+
 bool blend_of(const GlDraw& d)
 {
     if (d.blend == fd::GlBlend::Copy)
@@ -1047,6 +1080,13 @@ Buf& pic_at(Buf& b, int y)
 
 fd::GlRect lift(fd::GlRect r, uint32_t top) { return {r.x0, r.y0 - (int32_t)top, r.x1, r.y1 - (int32_t)top}; }
 
+bool tap_whole(Gpu& g, const GlDraw& d)
+{
+    const Buf& b = pic_at(g.bufs[d.src[0]], d.sub[0].y0);
+    const fd::GlRect t = lift(fd::gl_tap(d, 0), b.top);
+    return t.x0 <= 0 && t.y0 <= 0 && t.x1 >= (int32_t)b.w && t.y1 >= (int32_t)b.h;
+}
+
 bool whole_px(const Gpu& g, const GlDraw& d, float* from, float* to)
 {
     const fd::GlRect& s = d.sub[0];
@@ -1054,6 +1094,8 @@ bool whole_px(const Gpu& g, const GlDraw& d, float* from, float* to)
         float size = ax ? g.vh : g.vw, at = (d.m[ax ? 13 : 12] + 1) * size / 2, len = d.m[ax ? 5 : 0] * size / 2;
         float texels = (float)(ax ? s.y1 - s.y0 : s.x1 - s.x0), times = std::round(len / texels);
         if (times < 1 || std::fabs(len - times * texels) > 1.0f / 256)
+            return false;
+        if (kBare && std::ceil(grid(at) - 0.5f) != std::ceil(at - 0.5f - 1.0f / 256))
             return false;
         from[ax] = std::ceil(grid(at) - 0.5f);
         to[ax] = from[ax] + times * texels;
@@ -1082,9 +1124,10 @@ fd::GlRect inside(const Gpu& g, const GlDraw& d, const float* m, const fd::GlRec
     auto side = [&](int ax, int32_t lo, int32_t hi, int32_t& from, int32_t& to) {
         const fd::GlRect& s = d.sub[0];
         float size = ax ? g.vh : g.vw, a = (m[ax ? 13 : 12] + 1) * size / 2, b = a + m[ax ? 5 : 0] * size / 2;
-        float in = d.filter == GlFilter::Linear
-                       ? std::fabs(b - a) / (float)(ax ? s.y1 - s.y0 : s.x1 - s.x0) / 2 - 0.5f - 1.0f / 64
-                       : -0.375f;
+        float half = std::fabs(b - a) / (float)(ax ? s.y1 - s.y0 : s.x1 - s.x0) / 2;
+        float in = d.filter != GlFilter::Linear ? -0.375f
+                   : kBare                      ? half * (1 + 1.0f / 32) - 0.5f + 1.0f / 32
+                                                : half - 0.5f - 1.0f / 64;
         from = std::max(lo, (int32_t)std::ceil(std::min(a, b) + in));
         to = std::max(from, std::min(hi, (int32_t)std::floor(std::max(a, b) - in)));
     };
@@ -1104,7 +1147,9 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
     float lo[2] = {0, 0}, span[2] = {1, 1};
     bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && fd::gl_upright(d.m) && g.vw > 0 && g.vh > 0;
     float from[2] = {}, to[2] = {};
-    const Prog* straight = !fd::board::kGlFragHigh && snap && !fd::gl_cells(d) ? straight_of(g, d, p) : nullptr;
+    const Prog* bare = kBare ? bare_of(g, d, p) : nullptr;
+    const bool all = bare && (&p == &g.strip || tap_whole(g, d));
+    const Prog* straight = all || !snap || fd::gl_cells(d) ? nullptr : kBare ? bare : straight_of(g, d, p);
     const bool whole = straight && d.filter == GlFilter::Nearest && whole_px(g, d, from, to);
     if (snap) {
         for (int ax = 0; ax < 2; ax++) {
@@ -1163,7 +1208,11 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
                            (float)(d.scrim & 255));
         if (q.lum >= 0)
             g.gl.Uniform1f(q.lum, d.scrim & fd::kGlLuma ? 1 : 0);
-        if (q.cp >= 0) {
+        if (q.cp >= 0 && q.up < 0) {
+            const bool tint = &p == &g.cover;
+            g.gl.Uniform4f(q.cp, tint ? r * a : a, tint ? gr * a : a, tint ? bl * a : a,
+                           on || g.group == 1 ? a : 0);
+        } else if (q.cp >= 0) {
             const float one = (float)fd::kGlAlphaOne, by = (1 - d.scrim_k / one) * a, gain = d.gain / one * by,
                         low = (d.scrim & 255) / 255.0f * (a - by),
                         off = ((float)d.lift + 1.0f / 512) / 255.0f * by + low;
@@ -1183,8 +1232,8 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
             }
     };
     blend(g, on);
-    if (straight) {
-        const fd::GlRect in = whole ? r : inside(g, d, m, r);
+    const fd::GlRect in = straight && !whole ? inside(g, d, m, r) : r;
+    if (straight && (!kBare || whole || (in.x1 - in.x0) * (in.y1 - in.y0) >= kRimPx)) {
         if (whole || in.y0 < in.y1) {
             use(g, *straight);
             setup(*straight);
@@ -1204,12 +1253,13 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
         corners(g, p, at, n);
         return;
     }
-    use(g, p);
-    setup(p);
+    const Prog& q = all ? *bare : p;
+    use(g, q);
+    setup(q);
     if (fd::gl_cells(d) && d.filter == GlFilter::Linear)
         draw_zoomed(g, d, m, cells, r);
     else if (fd::gl_cells(d))
-        draw_cells(g, p, d, cells);
+        draw_cells(g, q, d, cells);
     else
         g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
@@ -1481,6 +1531,13 @@ void warm(Gpu& g)
         d.fmt = fmt;
         draw(g, d, d.clip);
     }
+    d.sub[0] = fd::GlRect{1, 1, n - 1, n - 1};
+    d.sub[1] = fd::GlRect{};
+    for (fd::GlFmt fmt : {fd::GlFmt::Premul, fd::GlFmt::Cover}) {
+        d.fmt = fmt;
+        draw(g, d, d.clip);
+    }
+    d.sub[0] = fd::GlRect{0, 0, n, n};
     d.filter = GlFilter::Nearest;
     d.blend = fd::GlBlend::Copy;
     d.alpha = fd::kGlAlphaOne;
@@ -1704,6 +1761,11 @@ void up(Gpu& g)
         g.expolin = make_prog(g, unclamped(kFsExpoLean).c_str(), kVs, true);
         g.tonelin = make_prog(g, unclamped(kFsToneLean).c_str(), kVs, true);
     }
+    if constexpr (kBare) {
+        g.texb = make_prog(g, kFsTexBare);
+        for (int k = 0; k < 4; k++)
+            g.coverb[k] = make_prog(g, kFsCoverBare[k]);
+    }
     g.expol = make_prog(g, kFsExpoLean);
     g.tonel = make_prog(g, kFsToneLean);
     g.ground = make_prog(g, kFsGround);
@@ -1737,7 +1799,7 @@ void up(Gpu& g)
         say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
     if (getenv("FUNEOS_GL_LEAN") && !strcmp(getenv("FUNEOS_GL_LEAN"), "0")) {
         g.lean_on = false;
-        say("FUNEOS_GL_LEAN=0 set, exposures and tones draw through the rounding programs");
+        say("FUNEOS_GL_LEAN=0 set, every quad draws through the rounding and clamped programs");
     }
     g.slot_read = gp::kReadback && getenv("FUNEOS_GL_SLOTREAD") != nullptr;
     if (g.slot_read)
@@ -1789,6 +1851,10 @@ void up(Gpu& g)
             if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || (p == &g.tonelin && p->lim < 0))
                 init_fail(gp::kErrGl, "program locations");
     }
+    if constexpr (kBare)
+        for (const Prog* p : {&g.texb, &g.coverb[0], &g.coverb[1], &g.coverb[2], &g.coverb[3]})
+            if (p->cp < 0 || p->s0 < 0 || p->st0 < 0)
+                init_fail(gp::kErrGl, "program locations");
     for (const Prog* p : {&g.expol, &g.tonel})
         if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || p->c0 < 0 || (p == &g.tonel && p->lim < 0))
             init_fail(gp::kErrGl, "program locations");

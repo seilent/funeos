@@ -316,11 +316,18 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     using K = App::DialogKind;
     switch ((K)kind) {
     case K::Power:
-        if (is(item, "suspend") || is(item, "power off") || is(item, "recovery") || is(item, "reboot"))
-            return kClsPower;
-        if (is(item, "usb"))
+        switch ((style::PowerRow)style::power_row(item)) {
+        case style::PowerRow::ScreenOff:
+            return 0;
+        case style::PowerRow::Usb:
             return kClsUsb;
-        return dismiss(item, "screen off");
+        case style::PowerRow::Suspend:
+        case style::PowerRow::PowerOff:
+        case style::PowerRow::Recovery:
+        case style::PowerRow::Restart:
+            return kClsPower;
+        }
+        return kClsUnclassed;
     case K::Usb:
         if (is(item, "usb storage") || is(item, "mtp") || is(item, "usb audio"))
             return kClsUsb | kClsAsk;

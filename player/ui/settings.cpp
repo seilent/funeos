@@ -606,7 +606,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::PowerMenu, "power menu", prefs_.power_menu ? "on" : "off", false);
     if (!host && !(editing_ && edit_key_ == Key::PowerMenu ? original_.power_menu : prefs_.power_menu)) {
         if (info_.suspend)
-            row(Key::PowerSuspend, "suspend", "", true);
+            row(Key::PowerSuspend, "sleep", "", true);
         if (info_.rescue)
             row(Key::PowerRecovery, "recovery", "", true);
 #ifdef FD_BOARD_A105

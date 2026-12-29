@@ -13629,16 +13629,18 @@ void App::open_power_menu(int64_t now)
 
 std::vector<std::string> App::power_items() const
 {
-    std::vector<std::string> items = {"screen off", "suspend", "power off"};
+    using R = style::PowerRow;
+    std::vector<std::string> items = {style::power_item(R::ScreenOff), style::power_item(R::Suspend),
+                                      style::power_item(R::PowerOff)};
     if (!suspend_offered())
         items.erase(items.begin() + 1);
     if (sys_ && sys_->usb_listed())
-        items.push_back("usb");
+        items.push_back(style::power_item(R::Usb));
     if (rescue_offered())
-        items.push_back("recovery");
+        items.push_back(style::power_item(R::Recovery));
 #ifdef FD_BOARD_A105
     if (reboot_offered())
-        items.push_back("reboot");
+        items.push_back(style::power_item(R::Restart));
 #endif
     return items;
 }
@@ -13657,9 +13659,8 @@ void App::style_power_feed()
     if constexpr (board::kStyleUi) {
         style_pull_.powers = 0;
         for (const std::string& s : power_items())
-            for (int i = 0; i < style::kPowerRows; i++)
-                if (s == style::kPowerItem[i])
-                    style_pull_.power[style_pull_.powers++] = (style::PowerRow)i;
+            if (int i = style::power_row(s); i >= 0)
+                style_pull_.power[style_pull_.powers++] = (style::PowerRow)i;
         style_.set_pull(style_pull_);
     }
 }
@@ -14687,24 +14688,36 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
 #endif
+    if (dialog_ == DialogKind::Power) {
+        switch ((style::PowerRow)style::power_row(item)) {
+        case style::PowerRow::ScreenOff:
+            screen_off(now);
+            return;
+        case style::PowerRow::Suspend:
+            power_suspend(now);
+            return;
+        case style::PowerRow::PowerOff:
+            power_off_item(now);
+            return;
+        case style::PowerRow::Usb:
+            if (sys_ && sys_->usb_listed())
+                usb_pending_ = true;
+            return;
+        case style::PowerRow::Recovery:
+            if (board::kRescueMenu)
+                power_recovery();
+            return;
+        case style::PowerRow::Restart:
+#ifdef FD_BOARD_A105
+            open_reboot_sheet(now);
+#endif
+            return;
+        }
+        return;
+    }
     if (dialog_ == DialogKind::Usb && item != "usb audio" && item != "cancel" && bt_leave_usb())
         bt_leave_wait_ = false;
-    if (item == "screen off") {
-        screen_off(now);
-    } else if (item == "suspend") {
-        power_suspend(now);
-    } else if (item == "power off") {
-        power_off_item(now);
-    } else if (item == "recovery" && dialog_ == DialogKind::Power && board::kRescueMenu) {
-        power_recovery();
-#ifdef FD_BOARD_A105
-    } else if (item == "reboot" && dialog_ == DialogKind::Power) {
-        open_reboot_sheet(now);
-#endif
-    } else if (item == "usb" && dialog_ == DialogKind::Power) {
-        if (sys_ && sys_->usb_listed())
-            usb_pending_ = true;
-    } else if (item == "usb storage") {
+    if (item == "usb storage") {
         kbd_.close();
         if (sys_)
             sys_->usb_storage(true);
@@ -26546,7 +26559,7 @@ void App::style_power_act(style::PowerRow r, int64_t now)
         DialogKind was = dialog_;
         bool asks = over_ == Over::Dialog;
         dialog_ = DialogKind::Power;
-        dialog_act(style::kPowerItem[(int)r], now);
+        dialog_act(style::power_item(r), now);
         if (asks && over_ == Over::Dialog && dialog_ == DialogKind::Power)
             dialog_ = was;
         bool asked = r == style::PowerRow::PowerOff || r == style::PowerRow::Usb || r == style::PowerRow::Restart;

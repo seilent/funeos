@@ -296,6 +296,7 @@ struct DevTree::Surf {
     static uint16_t chrome_cls(PageId pg, int part);
     static const char* dialog_scope(App::DialogKind k);
     static const char* over_scope(App& a);
+    static std::string_view menu_word(App& a, int i);
     static void menu_id(App& a, const char* sc, int i, Id& id);
     static uint16_t sheet_cls(App& a, int i);
     static SettingsPage::Key row_opener(App& a);
@@ -1196,13 +1197,22 @@ void DevTree::Surf::overlay()
     }
 }
 
+std::string_view DevTree::Surf::menu_word(App& a, int i)
+{
+    const std::string& s = a.menu_.items()[(size_t)i];
+    if (a.over_ == Over::Dialog && a.dialog_ == App::DialogKind::Power &&
+        style::power_row(s) == (int)style::PowerRow::Suspend)
+        return "suspend";
+    return s;
+}
+
 void DevTree::Surf::menu_id(App& a, const char* sc, int i, Id& id)
 {
     const Menu& m = a.menu_;
     const std::vector<std::string>& items = m.items();
-    auto base = [&m, &items](int j, Id& o) {
+    auto base = [&a, &m](int j, Id& o) {
         o.part(j < m.lead() ? "lead" : "row");
-        o.key(items[(size_t)j]);
+        o.key(menu_word(a, j));
     };
     base(i, id);
     ordinal(id, i, (int)items.size(), sc, base);
@@ -1700,9 +1710,10 @@ void DevTree::Surf::settings_id(App& a, const char* sc, int i, Id& id)
 {
     const SettingsPage& s = a.settings_;
     auto base = [&s](int j, Id& o) {
-        bool svc = s.key_at(j) == SettingsPage::Key::Service;
+        SettingsPage::Key k = s.key_at(j);
+        bool svc = k == SettingsPage::Key::Service;
         o.part(svc ? "svc" : "row");
-        o.key(svc ? s.row_svc(j) : s.row_title(j));
+        o.key(svc ? s.row_svc(j) : k == SettingsPage::Key::PowerSuspend ? "suspend" : s.row_title(j));
     };
     base(i, id);
     ordinal(id, i, s.row_count(), sc, base);
@@ -2403,7 +2414,7 @@ bool DevTree::Surf::offscreen(App& a, const char* id, DevOff& off)
                 continue;
             Id o(sc);
             o.part(i < m.lead() ? "lead" : "row");
-            o.key(m.items()[(size_t)i]);
+            o.key(menu_word(a, i));
             if (at >= 0 || strncmp(o.s, id, o.n) || (id[o.n] && id[o.n] != '~'))
                 continue;
             Id full(sc);

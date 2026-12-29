@@ -236,9 +236,17 @@ constexpr Rect power_cell(bool plug)
 enum class PullRow : uint8_t { Bluetooth, Shuffle, Bedtime };
 constexpr int kPullRows = 3, kPullWords = kPullRows + 1, kPullBright = kPullRows;
 enum class PowerRow : uint8_t { ScreenOff, Suspend, PowerOff, Usb, Recovery, Restart };
-constexpr const char* kPowerItem[] = {"screen off", "suspend", "power off", "usb", "recovery", "reboot"};
+constexpr const char* kPowerItem[] = {"screen off", "sleep", "power off", "usb", "recovery", "reboot"};
 constexpr int kPowerRows = sizeof kPowerItem / sizeof kPowerItem[0], kPowerWords = kPowerRows + 1;
 static_assert(kPowerRows == (int)PowerRow::Restart + 1, "each of the power menu's items has its row");
+constexpr const char* power_item(PowerRow r) { return kPowerItem[(int)r]; }
+constexpr int power_row(std::string_view item)
+{
+    for (int i = 0; i < kPowerRows; i++)
+        if (item == kPowerItem[i])
+            return i;
+    return -1;
+}
 constexpr int kPullOn = 0, kPullOff = 1, kPullEnd = 2, kPullMin = 3, kPullStates = 4, kPullPcts = 19,
               kPullTens = 3;
 constexpr int kPullWordH = 40, kPullStateH = 32, kPullPctH = 32, kPullY = kIconY + kOnSide;

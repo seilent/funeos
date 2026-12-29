@@ -335,6 +335,7 @@ constexpr fx kTiltRest = kOne * 82 / 100;
 constexpr double kTiltTone = 0.34, kPushBeside = 0.7;
 constexpr int kPushGap = 120, kPushSpan = px_of(tok::rail_x0) + kPushGap, kPushNear = 80, kPushWait = 160,
               kPushInk = 4, kPushCut = 12, kPushLast = 100, kPushStep = 8;
+constexpr double kFlyWait = 0.3;
 constexpr int kUpTop = 1420, kUpLow = 216, kUpFoot = 1250, kUpOut = 170, kUpLag = 40, kUpDrop = 280;
 constexpr int kRunTop = 1030, kRunTurn = 654, kRunLow = 460;
 constexpr int kUpFace = 560, kUpWords = 480, kUpPart = 230, kUpBar = 400, kUpRing = 444;
@@ -1426,7 +1427,7 @@ void card_seen(Frame& f, int from)
 constexpr TextStyle kPullName{Weight::StyleSemiBold, px_of(tok::rail_textTitle)};
 constexpr TextStyle kQuestTitle{Weight::StyleBold, px_of(tok::rail_header)};
 constexpr int kQuestOut = 200, kQuestIn = ms_of(tok::rail_panelMs);
-constexpr int kQuestTop = 228, kQuestLine = 40, kQuestInfo = 34, kQuestGap = 24, kQuestDrop = 44, kQuestDy = 160;
+constexpr int kQuestTop = 228, kQuestLine = kFactLine, kQuestInfo = 34, kQuestGap = 24, kQuestDrop = 44, kQuestDy = 160;
 constexpr int kAskBar = 17, kAskTrackId = kRailTiles, kAskTileId = kAskTrackId + 2;
 constexpr int kInkH = px_of(tok::rail_textPitch) / 2, kInkDy = (px_of(tok::rail_menuTile) - kInkH) / 2;
 constexpr int kLevelFoot = kQuestTop + kQuestDrop + (kRailTiles - 1) * px_of(tok::rail_textPitch) +
@@ -5506,7 +5507,7 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
     for (int k = first_row(sd); k < rows_shown(sd); k++) {
         art = cover_row(sd, k);
         int base = px_of(art ? tok::rail_artTitleBaseline : tok::rail_textBaseline) + shift;
-        int top = top_of(sd, k);
+        int top = top_of(sd, k) + (tight_row(sd, k) ? kFactDy - kTextSlotDy : 0);
         if (top >= band.y1 || top_of(sd, k + 1) <= band.y0 || !list_item(sd, k, it))
             continue;
         top += part_of(sd, k) == SetRow::Tail ? kTwoDy - kTextSlotDy : 0;
@@ -5795,7 +5796,8 @@ int Style::lay_rows(int side, PushRow* out) const
                 continue;
             int y = top_of(sd, k) + fold_dy(side, k, frame_now_), next = top_of(sd, row_next(sd, k));
             next += row_next(sd, k) < end ? fold_dy(side, row_next(sd, k), frame_now_) : 0;
-            Rect r = line_box(0, 1, y + px_of(tok::rail_textBaseline), px_of(tok::rail_textTitle), 0);
+            int in = tight_row(sd, k) ? kFactDy - kTextSlotDy : 0;
+            Rect r = line_box(0, 1, y + in + px_of(tok::rail_textBaseline), px_of(tok::rail_textTitle), 0);
             if (find_head(sd, k))
                 r = line_box(0, 1, y + px_of(tok::rail_recentLabelDrop), px_of(tok::rail_textValue), 0);
             if (pick_side(sd))
@@ -6876,13 +6878,22 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             t += kPushStep;
         return std::min(t, wait - kPushLast);
     };
+    auto facts = [&](int side) { return sides_[side].view && sides_[side].view->facts; };
+    bool lone = both && !move_.pic && move_.words;
+    bool rises = lone && !swipes && facts(to), falls = lone && swipes && facts(from) && near.y1 > far.y1;
+    auto before = [&](int y) {
+        double left = std::cbrt((double)(near.y1 - y) / (near.y1 - far.y1));
+        return kPushSpan * std::clamp(v / (kFlyWait + (1 - kFlyWait) * (1 - left)), 0.0, 1.0);
+    };
     auto after = [&](int gone) {
         int64_t t = std::clamp<int64_t>(now - move_.at - kPushWait - gone, 0, wait - gone);
         return kPushSpan * (double)soft(t, wait - gone) / kOne;
     };
     auto way = [&](const PushRow& w, bool in) {
-        if (in && !swipes && flies && w.y0 >= rest && w.y0 < low)
+        if (in && !swipes && (flies || rises) && w.y0 >= rest && w.y0 < low)
             return after(passed(low, rest, w.y0));
+        if (!in && falls && w.y0 >= far.y1 && w.y0 < near.y1)
+            return before(w.y0);
         bool last = in && !swipes && beside && far.y0 < w.y1 && far.y1 > w.y0;
         bool met = last || (cross && w.y0 < c1 && w.y1 > c0);
         bool waits = in && swipes && !flies && sides_[to].screen == (int)Screen::Home && w.y0 < far.y1 && w.y1 > far.y0;
@@ -6890,10 +6901,15 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         double d = kPushSpan * std::pow(std::clamp(u, 0.0, 1.0), w.pow);
         return last ? std::min(d, after(passed(near.y1, far.y1, far.y1 + kPushCut))) : d;
     };
+    auto entry = [&](int side, const PushRow* row, int i) {
+        while (i > 0 && row[i].item > 0 && tight_row(sides_[side], row[i].item) && row[i - 1].item == row[i].item - 1)
+            i--;
+        return row[i];
+    };
     for (int i = 0; i < no; i++)
-        old[i].d = way(old[i], false);
+        old[i].d = way(entry(from, old, i), false);
     for (int i = 0; i < ni; i++) {
-        is[i].d = way(is[i], true);
+        is[i].d = way(entry(to, is, i), true);
         for (int j = 0; j < no; j++)
             if (old[j].y0 < is[i].y1 + kPushNear && old[j].y1 > is[i].y0 - kPushNear)
                 is[i].d = std::min(is[i].d, old[j].d + kPushGap);
@@ -6952,7 +6968,7 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         return Fly{fx_lerp(fx_int(s.x0), fx_int(d.x0), p), fx_lerp(fx_int(s.y0), fx_int(d.y0), p), 0, p};
     };
     if (pic) {
-        fx p = fly(np ? v : (v - 0.3) / 0.7);
+        fx p = fly(np ? v : (v - kFlyWait) / (1 - kFlyWait));
         int64_t at = swipes ? std::min<int64_t>(page - 1, std::lround(page * (1 - v))) : now - move_.at;
         Rect view = move_.hit == Hit::Hero ? hero_view(grow_from(), now) : push_view(list, move_.src, p);
         if (view.y1 < kScreen.y1)
@@ -6971,7 +6987,7 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     }
     if (word) {
         bool down = flies && near.x0 >= move_.src.x1 && near.y0 < move_.src.y1 && far.y0 >= move_.dst.y1;
-        double u = np ? v : (v - 0.3) / 0.7;
+        double u = np ? v : (v - kFlyWait) / (1 - kFlyWait);
         fx p = fly(u), leg = kOne;
         if (down && swipes)
             leg = (fx)std::lround((1 - std::clamp((u - kPushBeside) / (1 - kPushBeside), 0.0, 1.0)) * kOne);
@@ -13133,10 +13149,10 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
     }
     int room64 = (px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0)) * 64;
     int gap64 = px_of(tok::rail_trackTitleGap) * 64;
-    auto put = [&](std::string t, int w64, int item, bool wrap) {
+    auto put = [&](std::string t, int w64, int item, bool wrap, size_t most = SIZE_MAX) {
         std::vector<std::string> parts;
         if (wrap)
-            parts = wrap_lines(fonts_, kTextValue, t, w64, SIZE_MAX);
+            parts = wrap_lines(fonts_, kTextValue, t, w64, most);
         if (parts.empty())
             parts.push_back(std::move(t));
         for (std::string& p : parts) {
@@ -13173,6 +13189,16 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
         bool fact = u < v.sets.size() && v.sets[u].fact;
         if (i < v.lead || (u < v.lines.size() && v.lines[u] && !fact)) {
             std::string val = view_value(v, i);
+            int w64 = val.empty() ? 0 : fonts_.width64(kTextValue, val.c_str());
+            TextStyle st{Weight::StyleSemiBold, px_of(tok::rail_textTitle)};
+            if (v.facts && w64 > room64 - fonts_.width64(st, t.c_str()) - gap64) {
+                s->values[u].clear();
+                put(std::move(t), room64, i, true);
+                s->tight.resize(s->parts.size());
+                put(std::move(val), room64, -1, true, kFactLines);
+                s->tight.resize(s->parts.size(), true);
+                continue;
+            }
             put(std::move(t), room64 - (val.empty() ? 0 : fonts_.width64(kTextValue, val.c_str()) + gap64), i, true);
         } else {
             put(std::move(t), room64, i, false);
@@ -13191,9 +13217,14 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
     if (v.ask >= 0 && !v.notes.empty())
         s->pin = std::max(0, (int)v.words.size() - std::max(v.lead, 0));
     bool heads = std::any_of(v.sets.begin(), v.sets.end(), [](const SetRow& r) { return r.key == kRowHead; });
+    auto tight = [&](size_t r) { return r < s->tight.size() && s->tight[r]; };
     s->tops.clear();
-    for (size_t r = 0, y = 0; heads && r <= s->parts.size(); r++) {
+    for (size_t r = 0, y = 0; (heads || !s->tight.empty()) && r <= s->parts.size(); r++) {
         s->tops.push_back((int)y);
+        if (tight(r) || tight(r + 1)) {
+            y += (size_t)(tight(r) && tight(r + 1) ? kFactLine : kFactRowH);
+            continue;
+        }
         int i = r < s->parts.size() ? s->part_item[r] : -1;
         bool first = i >= 0 && (!r || s->part_item[r - 1] != i);
         bool head = first && (size_t)i < v.sets.size() && v.sets[(size_t)i].key == kRowHead;
@@ -14633,9 +14664,15 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
     }
     int off = fx_round(fx_mul(fx_int(100), tok::rail_menuFade));
     auto tone = [&](uint32_t rgb) { return it.dim ? mix(rgb, off, r.dark) : rgb; };
-    uint32_t value = it.ink == 2 ? r.on_accent : it.ink == 1 ? r.on_key : it.edit ? r.key : tone(r.text2);
+    uint32_t value = it.ink == 2   ? r.on_accent
+                     : it.ink == 1 ? r.on_key
+                     : it.edit     ? r.key
+                                   : tone(it.bright ? r.light : r.text2);
     RowFit rf = row_fit(sd, it, draw_line(c, kTextValue, it.value, x1, base, ink(value), true));
-    uint32_t title = it.line || it.head ? r.text2 : it.marked ? r.key : tone(r.light);
+    uint32_t title = it.bright && it.value.empty() ? r.light
+                     : it.line || it.head          ? r.text2
+                     : it.marked                   ? r.key
+                                                   : tone(r.light);
     draw_line(c, rf.title, rf.line, rf.x + dx, base, ink(title), false);
     if (!it.pair.empty())
         draw_line(c, rf.title, it.pair, kMenuNoX + dx, base, ink(title), false);

@@ -1259,6 +1259,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     heartbook=style:np:1000:1:play:moves:heartbook:still:accentoff:black:$hold_scheme
     heartmove=style:songs:1000:0:moves:heartmove:still:accentoff:black:$hold_scheme
     heartalbum=style:albums:1000:0:moves:heartalbum:still:accentoff:black:$hold_scheme
+    songinfo=style:songs:1000:0:moves:songinfo:still:accentoff:black:$hold_scheme
+    songinfolow=style:songs:1000:0:moves:songinfolow:still:accentoff:black:$hold_scheme
     bookspeed=style:np:1000:1:play:moves:bookspeed:still:accentoff:black:$hold_scheme
     rowfoldartist=style:songs:1000:0:moves:rowfoldartist:still:accentoff:black:$hold_scheme
     rowfoldadd=style:songs:1000:0:moves:rowfoldadd:still:accentoff:black:$hold_scheme

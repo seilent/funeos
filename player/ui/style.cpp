@@ -2262,7 +2262,7 @@ void Style::view_step(int64_t now)
     vent_ = {Screen::View, kNone, view_.seq, PageId::Hub, false, Move::Entering};
     ask(Kind::Push, now);
     if (row < 0)
-        row = key_row(sides_[front_], view_.key, view_.svc);
+        row = view_.facts ? view_.from : key_row(sides_[front_], view_.key, view_.svc);
     if (row >= 0)
         rise(front_, row);
     log_info("funeos: style view in %u row %d at %lld\n", (unsigned)view_.seq, row, (long long)now);
@@ -6316,6 +6316,13 @@ pos64 Style::limit_of(const Side& sd) const
     } else if (art_list(sd) || text_list(sd)) {
         over = std::max(0, row_top(sd, list_size(sd)) - kScreen.y1);
     }
+    bool facts = over > 0 && (Screen)sd.screen == Screen::View && sd.view && !pins(sd);
+    for (int r = 0, cut = (int)over + list_top(sd); facts && r < (int)sd.view->tight.size(); r++) {
+        int base = row_top(sd, r) + (tight_row(sd, r) ? kFactDy - kTextSlotDy : 0) + px_of(tok::rail_textBaseline);
+        int left = line_box(0, 1, base, px_of(tok::rail_textTitle), 0).y1 - cut;
+        if (left > 0 && left <= kFactLine / 2)
+            over += left;
+    }
     return (over << kFxBits) * kOne / ppu();
 }
 
@@ -6380,6 +6387,8 @@ void Style::rows_ahead(const Side& sd, int first, int& lo, int& hi) const
 void Style::rows_span(const Side& sd, int first, int& lo, int& hi) const
 {
     int n = list_size(sd), span = art_list(sd) ? kArtSlots : kTextSlots, back = art_list(sd) ? kArtAbove : kTextAbove;
+    if ((Screen)sd.screen == Screen::View && sd.view && !sd.view->tight.empty())
+        back = kFactAbove;
     lo = std::max(0, first - back);
     hi = std::min(n, first + span - back);
     if (!artist_side(sd))
@@ -6573,11 +6582,13 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
             if (i < 0) {
                 out.title = v.parts[(size_t)row];
                 out.line = !out.title.empty();
+                out.bright = tight_row(sd, row);
                 return true;
             }
             out.title = v.parts[(size_t)row];
             out.value = view_row(sd, i) == row ? view_value(v, i) : std::string();
             out.line = i < v.lead || (i < (int)v.lines.size() && v.lines[(size_t)i]);
+            out.bright = v.facts && !out.value.empty();
             out.marked = v.mark >= 0 && i == v.mark;
             out.edit = !v.fields && v.edit >= 0 && i == v.edit;
             if (!out.value.empty() && (size_t)i < v.value_given.size() && v.value_given[(size_t)i])

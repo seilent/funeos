@@ -1619,6 +1619,11 @@ const std::vector<MotionCase>& motion_cases()
                turn(5000, true),
                turn(5800, false),
                turn(6600, false)})},
+        {"songinfo", 9600, {S::Songs, 0},
+         {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3), {7600, {}, kEdge}}},
+        {"songinfolow", 9600, {S::Songs, 0},
+         {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3), {5400, {}, MotionAct::Drag, Ev::Play, -700},
+          {7600, {}, kEdge}}},
         {"bookspeed", 10400, {S::Np, 1, true},
          {motion_path(3000, 712, 240, 456, 240, 16), motion_path(4400, 560, play_y + 96, 560, play_y + 96, 0),
           motion_path(5200, 560, play_y, 560, play_y, 0), motion_path(6000, 560, play_y, 560, play_y, 0),
@@ -21468,6 +21473,8 @@ std::string fonts_dir();
                                         player.play(chapters, 1, PlayIntent::InOrder, o);
                                     }});
                 }
+                if (name == "songinfo" || name == "songinfolow")
+                    pick_tap(end + 3600, "info");
                 if (name == "bookplace") {
                     uint32_t save = 0;
                     const struct {

@@ -29149,7 +29149,7 @@ bool App::style_kind(Over k) const
         return sheet_.value || sheet_.row || sheet_.firmware || sheet_.playlists || sheet_.backups || sheet_.format ||
                sheet_.svc || sheet_.scrob || sheet_.wifi || sheet_.web || reboot_sheet_ || sheet_.band ||
                sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more || sheet_.tags ||
-               sheet_.sync != SyncSheet::None;
+               sheet_.sync != SyncSheet::None || sheet_.facts;
     } else {
         return false;
     }
@@ -30015,10 +30015,12 @@ void App::style_view_feed()
             v.sub_given = false;
             bool rows = sheet_rows();
             std::vector<std::string> values;
-            if (sheet_.svc)
-                values = svc_values_;
+            if (sheet_.svc || sheet_.facts)
+                values = sheet_.svc ? svc_values_ : fact_values_;
             std::vector<bool> lines(sheet_.info ? sheet_verbs_.size() : 0, true), given(sheet_verbs_.size());
-            std::vector<bool> value_given(values.size());
+            std::vector<bool> value_given(values.size(), sheet_.facts);
+            v.facts = sheet_.facts;
+            v.from = sheet_.facts ? fact_row_ : -1;
             int fields = 0;
             for (size_t i = 0; rows && i < row_items_.size(); i++) {
                 values.push_back(row_items_[i].value);
@@ -32072,6 +32074,7 @@ std::string App::style_more_word(const std::string& verb)
                                                                  {"add to now playing", "add to queue"},
                                                                  {"unpin from quickplay", "unpin"},
                                                                  {"rename playlist", "rename"},
+                                                                 {"info", "song info"},
                                                                  {"delete playlist", "delete"}};
     for (const auto& s : kShort)
         if (verb == s.first)
@@ -32144,6 +32147,8 @@ bool App::style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a)
     }
     if (favs)
         a.verbs.push_back("clear favorites");
+    if (song)
+        a.verbs.push_back("info");
     if (!book && (song || album) && tags_can(song ? std::vector<uint32_t>{t.index} : tracks))
         a.verbs.push_back("edit tags");
     if (song || (album && album_deletable(lib, v.id, tracks)))
@@ -32167,6 +32172,7 @@ bool App::style_more(const style::Verbs& at, bool own, int64_t now, bool row)
         more_own_ = own;
         more_leave_ = false;
         more_go_ = VerbK::More;
+        more_facts_ = false;
         sheet_ = std::move(a.t);
         sheet_.more = true;
         sheet_verbs_ = more_verbs_ = std::move(a.verbs);
@@ -32234,6 +32240,11 @@ bool App::style_more_act(const std::string& verb, int64_t now)
         close_overlay(now);
         return true;
     }
+    if (verb == "info") {
+        more_facts_ = true;
+        close_overlay(now);
+        return true;
+    }
     return false;
 }
 
@@ -32243,8 +32254,16 @@ void App::style_more_step(int64_t now)
         if (over_ != Over::None || kbd_.active() || more_.thing == style::Thing::None)
             return;
         bool goes = more_go_ != VerbK::More;
-        if ((more_leave_ || goes) && (style_.pull_up() || !style_.settled(now)))
+        if ((more_leave_ || goes || more_facts_) && (style_.pull_up() || !style_.settled(now)))
             return;
+        if (std::exchange(more_facts_, false)) {
+            bool live = style_verbs_live(more_);
+            sheet_.more = false;
+            if (live)
+                open_facts(now);
+            more_ = style::Verbs{};
+            return;
+        }
         if (goes && style_verbs_live(more_)) {
             uint32_t to = more_go_ == VerbK::Album ? style_go_album(more_) : style_go_artist(more_);
             log_info("funeos: style more goes %d to %u at %lld\n", (int)more_go_, (unsigned)to, (long long)now);
@@ -37336,6 +37355,64 @@ std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int
 std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, int& path_row)
 {
     return info_text(lib, track, path_row);
+}
+
+void App::open_facts(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        uint32_t track = more_.id;
+        if (!lib || track >= lib->tracks())
+            return;
+        const LibTrack& t = lib->track(track);
+        int path = -1;
+        std::vector<std::string> keys, lines = info_text(*lib, track, path, nullptr, &keys);
+        sheet_ = SheetTarget{};
+        sheet_.info = sheet_.facts = sheet_.named = true;
+        sheet_.index = track;
+        sheet_.title = lib->str(t.title);
+        sheet_verbs_.clear();
+        fact_values_.clear();
+        auto put = [&](const char* name, std::string value) {
+            sheet_verbs_.push_back(name);
+            fact_values_.push_back(std::move(value));
+        };
+        auto caps = [](std::string w) {
+            std::transform(w.begin(), w.end(), w.begin(), [](unsigned char c) { return (char)std::toupper(c); });
+            return w;
+        };
+        put("title", sheet_.title);
+        if (*lib->str(t.artist))
+            put("artist", std::string(style::name_shown(lib->str(t.artist))));
+        for (size_t i = 0; i < keys.size() && i < lines.size(); i++) {
+            const std::string& k = keys[i];
+            std::string& s = lines[i];
+            if (k == "rate") {
+                char w[24];
+                uint32_t hz = t.rate, mega = hz >= 1000000;
+                snprintf(w, sizeof w, "%.*f %s", mega ? 1 : hz % 1000 ? hz % 100 ? 2 : 1 : 0,
+                         mega ? hz / 1e6 : hz / 1e3, mega ? "MHz" : "kHz");
+                put("sample rate", w);
+            } else if (k == "dsd") {
+                fact_values_[fact_values_.size() - 2] += ", " + caps(s);
+            } else if (k == "format") {
+                put("format", s == "vorbis" ? "Vorbis" : s == "opus" ? "Opus" : s == "wavpack" ? "WavPack" : caps(s));
+            } else if (k == "bits") {
+                put("bit depth", std::to_string(t.depth) + "-bit");
+            } else if (k == "channels") {
+                put("channels", t.channels == 2 ? "Stereo" : t.channels == 1 ? "Mono" : std::to_string(t.channels));
+            } else if (k == "size") {
+                put("size", caps(s));
+            } else {
+                put(k == "duration" ? "length" : k == "path" ? "file" : k.c_str(), std::string(style::name_shown(s)));
+            }
+        }
+        fact_row_ = more_.held.hit == style::Hit::Row ? more_.held.n : -1;
+        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, true, -1, true);
+        begin_overlay(Over::Sheet, now);
+        log_info("funeos: style song info %u, %zu lines, from row %d at %lld\n", (unsigned)track, fact_values_.size(),
+                 fact_row_, (long long)now);
+    }
 }
 
 void App::open_info(int64_t now)

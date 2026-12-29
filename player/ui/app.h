@@ -3057,7 +3057,7 @@ private:
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
              format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
-             np_row = false, security = false, more = false, tags = false;
+             np_row = false, security = false, more = false, tags = false, facts = false;
         SyncSheet sync = SyncSheet::None;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
@@ -9270,8 +9270,10 @@ private:
     std::vector<std::string> more_verbs_;
     bool more_own_ = false, more_leave_ = false;
     style::Verb more_go_ = style::Verb::More;
+    bool more_facts_ = false;
     void style_heart(uint32_t track, bool says, int64_t now);
     void style_unlist(const style::Verbs& v, int64_t now);
+    void open_facts(int64_t now);
     bool hearts(uint32_t track) const;
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
@@ -9799,7 +9801,8 @@ private:
         SvcRow from = {};
     };
     SvcFetch svc_fetch_;
-    std::vector<std::string> svc_values_;
+    std::vector<std::string> svc_values_, fact_values_;
+    int fact_row_ = -1;
     std::vector<std::string> svc_keys_;
     std::string svc_key_;
     bool replacing_ = false;

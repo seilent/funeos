@@ -828,6 +828,11 @@ constexpr Rect turn_cell(int i)
 constexpr int kSetHeadDy = kTextSlotDy - px_of(tok::rail_textBaseline) + px_of(tok::rail_recentLabelDrop);
 static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <= kSetHeadH),
               "a Settings section's name keeps its slot inside its head");
+constexpr int kFactLine = 40, kFactRowH = px_of(tok::rail_textBaseline) + 8,
+              kFactDy = kTextSlotDy + kFactLine - kFactRowH, kFactLines = 5, kFactAbove = 2;
+static_assert(!board::kStyleUi || (kScreen.y1 - px_of(tok::rail_textTop)) * (kFactLines + 1) <
+                                      (kTextSlots - kFactAbove) * (2 * kFactRowH + (kFactLines - 1) * kFactLine),
+              "a page of wrapped facts shows no more rows than the row ring holds");
 constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
                                         PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats,
@@ -910,7 +915,10 @@ struct View {
          acts = false, choice = false, page_name = false, form = false;
     std::vector<SetRow> sets;
     std::vector<int> tops;
+    std::vector<bool> tight;
     uint32_t under = 0, after = 0;
+    int from = -1;
+    bool facts = false;
 };
 
 struct KeysFeed {
@@ -2465,7 +2473,7 @@ private:
         uint32_t album = kNone, track = kNone, artist = kNone;
         uint64_t photo = 0;
         bool tracked = false, marked = false, line = false, edit = false, head = false, dim = false,
-             under = false;
+             under = false, bright = false;
         int ink = 0;
     };
     struct RowFit {
@@ -2824,6 +2832,11 @@ private:
     {
         return p == SetRow::Lead ? kTwoLead : p == SetRow::Tail ? kTwoTail : px_of(tok::rail_textPitch);
     }
+    bool tight_row(const Side& sd, int row) const
+    {
+        return (Screen)sd.screen == Screen::View && sd.view && (size_t)row < sd.view->tight.size() &&
+               sd.view->tight[(size_t)row];
+    }
     static bool dev_page(const Side& sd) { return page_side(sd, PageId::Bt) && sd.item == kNone; }
     bool dev_side(const Side& sd) const { return dev_page(sd) && !devs_.empty(); }
     fx dev_g(const DevRun& r, int64_t now) const;
@@ -2974,10 +2987,11 @@ private:
     void paint_artist_row(Canvas& c, const Side& sd, int row) const;
     int row_dy(const Side& sd, int row) const
     {
-        return cover_row(sd, row)                    ? art_dy(sd)
-               : head_row(sd, row)                   ? kSetHeadDy
+        return cover_row(sd, row)                 ? art_dy(sd)
+               : head_row(sd, row)                ? kSetHeadDy
                : part_of(sd, row) == SetRow::Tail ? kTwoDy
-                                                     : kTextSlotDy;
+               : tight_row(sd, row)               ? kFactDy
+                                                  : kTextSlotDy;
     }
     int row_h(const Side& sd, int row) const { return row_top(sd, row + 1) - row_top(sd, row); }
     void set_lay();

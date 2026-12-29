@@ -772,6 +772,54 @@ void taps(int n, int r0, int r1, int src, std::vector<Tap>& out)
 template <class F, class L> std::vector<Tap> bil_cols;
 template <class F, class L> std::vector<Tap> bil_rows;
 template <class F, class L> std::vector<uint32_t> bil_lines;
+template <class F, class L> std::vector<typename F::T> bil_px;
+template <class F, class L> std::vector<uint8_t> bil_cov;
+
+template <class F, class L> constexpr bool kBilWide = false;
+#if defined(__aarch64__)
+template <> constexpr bool kBilWide<X888, Rows> = true;
+
+inline void bil_across(uint32_t* h, const uint32_t* src, const Tap* tx, int n)
+{
+    uint16_t* d = reinterpret_cast<uint16_t*>(h);
+    int i = 0;
+    for (; i + 2 <= n; i += 2) {
+        const Tap &a = tx[i], &b = tx[i + 1];
+        uint32x2_t p = vld1_lane_u32(src + b.i0, vld1_dup_u32(src + a.i0), 1);
+        uint32x2_t q = vld1_lane_u32(src + b.i1, vld1_dup_u32(src + a.i1), 1);
+        uint16x8_t w = vcombine_u16(vdup_n_u16((uint16_t)a.w), vdup_n_u16((uint16_t)b.w));
+        uint8x8_t pb = vreinterpret_u8_u32(p);
+        vst1q_u16(d + 4 * i, vmlaq_u16(vshlq_n_u16(vmovl_u8(pb), 8), vsubl_u8(vreinterpret_u8_u32(q), pb), w));
+    }
+    for (; i < n; i++) {
+        uint8x8_t pb = vreinterpret_u8_u32(vld1_dup_u32(src + tx[i].i0)),
+                  qb = vreinterpret_u8_u32(vld1_dup_u32(src + tx[i].i1));
+        vst1_u16(d + 4 * i,
+                 vget_low_u16(vmlaq_n_u16(vshlq_n_u16(vmovl_u8(pb), 8), vsubl_u8(qb, pb), (uint16_t)tx[i].w)));
+    }
+}
+
+inline void bil_down(uint32_t* o, const uint32_t* top, const uint32_t* bot, int wy, int n)
+{
+    const uint16_t *t = reinterpret_cast<const uint16_t*>(top), *b = reinterpret_cast<const uint16_t*>(bot);
+    const uint16_t w0 = (uint16_t)(256 - wy), w1 = (uint16_t)wy;
+    auto two = [&](int i) {
+        uint16x8_t x = vld1q_u16(t + 4 * i), y = vld1q_u16(b + 4 * i);
+        uint32x4_t lo = vmlal_n_u16(vmull_n_u16(vget_low_u16(x), w0), vget_low_u16(y), w1);
+        uint32x4_t hi = vmlal_high_n_u16(vmull_high_n_u16(x, w0), y, w1);
+        return vrshrn_high_n_u32(vrshrn_n_u32(lo, 16), hi, 16);
+    };
+    const uint32x4_t rgb = vdupq_n_u32(0xFFFFFF);
+    int i = 0;
+    for (; i + 4 <= n; i += 4)
+        vst1q_u32(o + i, vandq_u32(vreinterpretq_u32_u8(vmovn_high_u16(vmovn_u16(two(i)), two(i + 2))), rgb));
+    for (; i < n; i++) {
+        uint32x4_t v = vmlal_n_u16(vmull_n_u16(vld1_u16(t + 4 * i), w0), vld1_u16(b + 4 * i), w1);
+        uint8x8_t c = vmovn_u16(vcombine_u16(vrshrn_n_u32(v, 16), vdup_n_u16(0)));
+        o[i] = vget_lane_u32(vreinterpret_u32_u8(c), 0) & 0xFFFFFF;
+    }
+}
+#endif
 
 template <class F, class L, class Put>
 void bilinear_each(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, Put&& put)
@@ -779,22 +827,38 @@ void bilinear_each(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, Put&&
     std::vector<Tap>& cols = bil_cols<F, L>;
     std::vector<Tap>& rows = bil_rows<F, L>;
     std::vector<uint32_t>& lines = bil_lines<F, L>;
+    std::vector<typename F::T>& px = bil_px<F, L>;
+    std::vector<uint8_t>& cov = bil_cov<F, L>;
     int ow = out.x1 - out.x0, oh = out.y1 - out.y0, pw = part.x1 - part.x0;
     taps(ow, r.x0, r.x1, img.w, cols);
     taps(oh, r.y0, r.y1, img.h, rows);
     lines.resize((size_t)pw * 4);
-    int held[2] = {-1, -1};
+    px.resize((size_t)pw);
+    cov.resize((size_t)pw);
+    const Tap* across = cols.data() + part.x0;
+    int f0 = 0, f1 = pw;
+    while (f0 < f1 && across[f0].cov != 64)
+        f0++;
+    while (f1 > f0 && across[f1 - 1].cov != 64)
+        f1--;
+    int held[2] = {-1, -1}, was = -1;
     auto line = [&](int sy, int other) {
         int s = held[0] == sy ? 0 : held[1] == sy ? 1 : held[0] == other ? 1 : 0;
         uint32_t* h = lines.data() + (size_t)s * pw * 2;
         if (held[s] != sy) {
             held[s] = sy;
-            for (int i = 0; i < pw; i++) {
-                const Tap& tx = cols[(size_t)(part.x0 + i)];
-                uint32_t p = F::unpack(img.at(tx.i0, sy)), q = F::unpack(img.at(tx.i1, sy));
-                uint32_t w0 = 256 - tx.w, w1 = tx.w;
-                h[2 * i] = (p & 0xFF00FF) * w0 + (q & 0xFF00FF) * w1;
-                h[2 * i + 1] = (p & 0xFF00) * w0 + (q & 0xFF00) * w1;
+            if constexpr (kBilWide<F, L>) {
+#if defined(__aarch64__)
+                bil_across(h, img.mem.data() + img.index(0, sy), across, pw);
+#endif
+            } else {
+                for (int i = 0; i < pw; i++) {
+                    const Tap& tx = across[i];
+                    uint32_t p = F::unpack(img.at(tx.i0, sy)), q = F::unpack(img.at(tx.i1, sy));
+                    uint32_t w0 = 256 - tx.w, w1 = tx.w;
+                    h[2 * i] = (p & 0xFF00FF) * w0 + (q & 0xFF00FF) * w1;
+                    h[2 * i + 1] = (p & 0xFF00) * w0 + (q & 0xFF00) * w1;
+                }
             }
         }
         return (const uint32_t*)h;
@@ -806,16 +870,24 @@ void bilinear_each(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, Put&&
         int wy = ty.w;
         const uint32_t* t = line(ty.i0, ty.i1);
         const uint32_t* b = wy ? line(ty.i1, ty.i0) : t;
-        auto mix = [wy](int top, int bot) { return (uint32_t)((top * 256 + (bot - top) * wy + 32768) >> 16); };
-        for (int i = part.x0; i < part.x1; i++) {
-            const Tap& tx = cols[(size_t)i];
-            if (!tx.cov)
-                continue;
-            size_t n = (size_t)(i - part.x0) * 2;
-            uint32_t rbt = t[n], rbb = b[n], gt = t[n + 1] >> 8, gb = b[n + 1] >> 8;
-            uint32_t o = mix(rbt >> 16, rbb >> 16) << 16 | mix(gt, gb) << 8 | mix(rbt & 0xFFFF, rbb & 0xFFFF);
-            put(i, j, F::pack(o), std::min(255, tx.cov * ty.cov * 255 / 4096));
+        if constexpr (kBilWide<F, L>) {
+#if defined(__aarch64__)
+            bil_down(px.data(), t, b, wy, pw);
+#endif
+        } else {
+            auto mix = [wy](int top, int bot) { return (uint32_t)((top * 256 + (bot - top) * wy + 32768) >> 16); };
+            for (int i = 0; i < pw; i++) {
+                uint32_t rbt = t[2 * i], rbb = b[2 * i], gt = t[2 * i + 1] >> 8, gb = b[2 * i + 1] >> 8;
+                px[(size_t)i] = F::pack(mix(rbt >> 16, rbb >> 16) << 16 | mix(gt, gb) << 8 |
+                                        mix(rbt & 0xFFFF, rbb & 0xFFFF));
+            }
         }
+        if (was != ty.cov) {
+            was = ty.cov;
+            for (int i = 0; i < pw; i++)
+                cov[(size_t)i] = (uint8_t)std::min(255, across[i].cov * ty.cov * 255 / 4096);
+        }
+        put(j, px.data(), cov.data(), ty.cov == 64 ? f0 : pw, ty.cov == 64 ? f1 : pw);
     }
 }
 
@@ -826,10 +898,10 @@ void bilinear(const ImageT<F, L>& img, Rect64 r, Rect out, Rect part, std::vecto
     int pw = part.x1 - part.x0;
     rgb.assign((size_t)pw * (part.y1 - part.y0), 0);
     cov.assign((size_t)pw * (part.y1 - part.y0), 0);
-    bilinear_each(img, r, out, part, [&](int i, int j, typename F::T v, int c) {
-        size_t k = (size_t)(j - part.y0) * pw + (i - part.x0);
-        rgb[k] = v;
-        cov[k] = (uint8_t)c;
+    bilinear_each(img, r, out, part, [&](int j, const typename F::T* v, const uint8_t* c, int, int) {
+        size_t k = (size_t)(j - part.y0) * pw;
+        std::copy_n(v, pw, rgb.begin() + k);
+        std::copy_n(c, pw, cov.begin() + k);
     });
 }
 
@@ -936,20 +1008,31 @@ void CanvasT<F, L>::blit_bilinear(const ImageT<F, L>& img, Rect64 r, int a, ArtK
     Rect lo{0, 0, out.x1 - ox, out.y1 - oy};
     if (!keep || !key) {
         Rect in{part.x0 - ox, part.y0 - oy, part.x1 - ox, part.y1 - oy};
-        int rj = -1;
-        size_t rb = 0;
-        bilinear_each(img, local, lo, in, [&](int i, int j, T v, int c) {
-            if (!c)
-                return;
-            if (j != rj) {
-                rj = j;
-                rb = s_.row_at(oy + j);
+        bilinear_each(img, local, lo, in, [&](int j, const T* v, const uint8_t* cv, int f0, int f1) {
+            size_t rb = s_.row_at(oy + j);
+            auto one = [&](int i) {
+                int c = cv[i];
+                if (!c)
+                    return;
+                size_t si = rb + s_.col_at(part.x0 + i);
+                T& o = s_.px[si];
+                int aa = (c + 1) * a >> 8;
+                o = aa >= 256 ? v[i] : F::blend(o, v[i], aa);
+                cover(si, aa);
+            };
+            if (a < 256)
+                f0 = f1 = part.x1 - part.x0;
+            for (int i = 0; i < f0; i++)
+                one(i);
+            if (f0 < f1) {
+                static_assert(std::is_same_v<L, Rows>);
+                size_t si = rb + s_.col_at(part.x0 + f0);
+                std::copy(v + f0, v + f1, s_.px + si);
+                if (mask_)
+                    std::fill_n(mask_ + si, f1 - f0, 255);
             }
-            size_t si = rb + s_.col_at(ox + i);
-            T& o = s_.px[si];
-            int aa = (c + 1) * a >> 8;
-            o = aa >= 256 ? v : F::blend(o, v, aa);
-            cover(si, aa);
+            for (int i = f1; i < part.x1 - part.x0; i++)
+                one(i);
         });
         return;
     }

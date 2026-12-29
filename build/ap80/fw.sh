@@ -17,7 +17,6 @@ ovl=$work/overlay
 bbstock=$work/tempotec-v1/rootfs/bin/busybox
 sources=(player:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.delete)
-unused=(usr/libexec/funeos-startkeep)
 tools=(funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
 fs=ubifs
 
@@ -53,9 +52,6 @@ stage() {
                 [[ ! -e $ovl/$v/$f && ! -L $ovl/$v/$f ]] || { echo "fw: $v/$f is in more than one source of ${sources[*]}" >&2; exit 1; }
             done < <(cd "$repo/${s#*:}" && find . ! -type d)
             cp -a "$repo/${s#*:}/." "$ovl/$v/"
-        done
-        for f in "${unused[@]}"; do
-            rm "${ovl:?}/$v/$f"
         done
     done
     for f in "${lists[@]}"; do

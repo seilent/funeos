@@ -6,6 +6,14 @@ case "$1" in
     start)
         mkdir -p "$r/tmp"
         echo > "$r/tmp/start.ok"
+        (
+            i=0
+            while [ ! -e "$r/tmp/funeos/funeos.home" ] && [ $i -lt 20 ]; do
+                sleep 1
+                i=$((i + 1))
+            done
+            exec nice -n 19 "$r/usr/libexec/funeos-startkeep" start
+        ) < /dev/null > /dev/null 2>&1 &
         ;;
     stop)
         rm -f "$r/tmp/start.ok"

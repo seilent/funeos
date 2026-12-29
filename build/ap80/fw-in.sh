@@ -386,7 +386,7 @@ cmd_verify() {
         python3 "$src/build/ap80/static.py" "$tmp/rootfs" || die "static.py failed, see its lines above"
         python3 "$src/build/lib/shcmds.py" "$tmp/rootfs" "$tmp/rootfs/bin/busybox" "$b" ||
             die "shcmds.py failed, see its lines above"
-        for n in usr/libexec/funeos-datafw usr/libexec/funeos-bounded.sh usr/libexec/funeos-logmask.sed; do
+        for n in usr/libexec/funeos-datafw usr/libexec/funeos-bounded.sh usr/libexec/funeos-logmask.sed usr/libexec/funeos-startkeep; do
             cmp -s "$tmp/rootfs/$n" "$src/build/rootfs/$n" ||
                 die "$n of the packed rootfs is not the build/rootfs one"
         done

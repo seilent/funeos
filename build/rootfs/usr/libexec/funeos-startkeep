@@ -231,7 +231,7 @@ start() {
             androidboot.bootreason=*) [ "$why" = none ] || why="$why ${x#*=}" ;;
         esac
     done
-    if [ -f "$r/etc/init.d/S10z_funeos_pstore" ]; then
+    if [ -f "$r/etc/init.d/S10z_funeos_pstore" ] || [ -f "$r/etc/init.d/S31_funeos_pstore" ]; then
         given
     elif [ -e "$r/proc/last_kmsg" ]; then
         last

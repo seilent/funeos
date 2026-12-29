@@ -301,7 +301,7 @@ down_sync() {
 
 down_mark() {
     local b
-    [ $fam = a105 ] || [ $fam = x1600 ] || return 0
+    [ $fam = a105 ] || [ $fam = x1600 ] || [ $fam = ap80 ] || return 0
     read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
     new600 "$d/shutdown.id.$$.tmp" "$b" && down_sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && down_sync && return 0
     rm -f "$d/shutdown.id.$$.tmp"
@@ -2085,7 +2085,7 @@ EOF
     rfix_term
     rm -rf "$lock"
     if [ $rc = 1 ]; then
-        [ $fam != x1600 ] || bounded down_mark
+        { [ $fam != x1600 ] && [ $fam != ap80 ]; } || bounded down_mark
         bounded "$r/usr/bin/funeos-syncfs" "$r/data"
         "$r/sbin/reboot" -n -f
     else
@@ -5927,7 +5927,7 @@ launch() {
             line_test_back poweroff
             [ -z "${gloff:-}" ] || gl_off
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
-                [ $fam != x1600 ] || bounded down_mark
+                { [ $fam != x1600 ] && [ $fam != ap80 ]; } || bounded down_mark
                 bounded "$r/usr/bin/funeos-syncfs" "$r/data"
                 "$r/sbin/poweroff" -n -f
             else
@@ -6069,7 +6069,7 @@ cmd_stop() {
 
 cmd_shutdown() {
     local q i
-    live_launcher || { [ $fam != x1600 ] || down_mark; menu_stop; exit 0; }
+    live_launcher || { { [ $fam != x1600 ] && [ $fam != ap80 ]; } || down_mark; menu_stop; exit 0; }
     put_n 0
     [ $fam = a105 ] && true > "$lock/down"
     q=$(cat "$lock/child" 2>/dev/null)

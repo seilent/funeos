@@ -683,6 +683,7 @@ struct BookPlace {
 };
 
 struct SetRow {
+    enum Part : uint8_t { Whole, Lead, Tail };
     std::string title, value, svc;
     int key = 0;
     bool acts = false, title_given = false, value_given = false, value_cut = false, line = false, opens = false;
@@ -690,28 +691,37 @@ struct SetRow {
     bool toggle = false;
     int pos = -1, n = 0, zero = 0, base = 0;
     bool picks = false, fact = false;
+    std::string room, pair;
+    Part part = Whole;
+    bool under = false;
     bool operator==(const SetRow& o) const
     {
         return title == o.title && value == o.value && svc == o.svc && key == o.key && acts == o.acts &&
                title_given == o.title_given && value_given == o.value_given && value_cut == o.value_cut &&
                line == o.line && opens == o.opens && verb == o.verb && toggle == o.toggle && pos == o.pos &&
-               n == o.n && zero == o.zero && picks == o.picks && fact == o.fact;
+               n == o.n && zero == o.zero && picks == o.picks && fact == o.fact && part == o.part &&
+               pair == o.pair && under == o.under;
     }
 };
 
 uint64_t row_id(const SetRow& r);
 
 struct DevTile {
-    std::string path, name, state;
-    bool on = false;
+    std::string path, name, state, song, artist;
+    bool on = false, played = false;
+    std::vector<std::string> verbs;
     bool operator==(const DevTile& o) const
     {
-        return path == o.path && name == o.name && state == o.state && on == o.on;
+        return path == o.path && name == o.name && state == o.state && on == o.on && played == o.played &&
+               song == o.song && artist == o.artist && verbs == o.verbs;
     }
 };
+constexpr int kMenuNoX = 352, kMenuHalf = kMenuNoX - px_of(tok::rail_contentX0) + px_of(tok::rail_focusX);
+constexpr int kDevSubs = 3, kDevSongSlot = 3, kDevVerbSlot = 4;
 constexpr int kDevTiles = 10, kDevSlot = kTextSlots - 2 * kDevTiles, kDevHot = 2, kDevKey = -20;
 constexpr int kDevLow = px_of(tok::rail_textPitch), kDevHigh = 168, kDevGap = 16, kDevIn = 24;
 constexpr const char* kDevIdle = "Not connected";
+static_assert(!board::kStyleUi || kDevVerbSlot < kDevSlot, "a device tile's song and verbs keep lines of their own");
 constexpr Rect dev_hot_rect(int i, bool thin)
 {
     int y = np_slot(i).y1 - (thin ? 2 : 4) * kTextSlotH;
@@ -728,7 +738,7 @@ struct SetModel {
     uint32_t gen = 0;
     std::string title, count, svc, name;
     int key = 0, counted = -1, fill = -1;
-    bool busy = false;
+    bool busy = false, count_given = false;
     uint32_t sheet = 0;
     int64_t start = 0;
     bool same(const SetModel& o) const
@@ -736,13 +746,15 @@ struct SetModel {
         return pivots == o.pivots && words == o.words && states == o.states && rows == o.rows &&
                title == o.title && count == o.count && tiles == o.tiles && svc == o.svc &&
                name == o.name && key == o.key && counted == o.counted && fill == o.fill && busy == o.busy &&
-               sheet == o.sheet && start == o.start;
+               count_given == o.count_given && sheet == o.sheet && start == o.start;
     }
 };
 
 constexpr int kRowVerb = -2, kRowLine = -3, kRowHead = -4, kViewKey = 1 << 20, kWifiKey = 1 << 19;
 constexpr int kSetBlock = 88, kSetReach = 264, kSetStub = px_of(tok::rail_eqGap), kSetWide = 16,
               kSetHeadH = px_of(tok::rail_recentDrop);
+constexpr int kTwoLine = 42, kTwoLead = 70, kTwoTail = px_of(tok::rail_textPitch) + kTwoLine - kTwoLead,
+              kTwoDy = kTextSlotDy + kTwoLine - kTwoLead, kTwoPress = 8;
 constexpr int kTurnWords = 3;
 constexpr Rect turn_cell(int i)
 {
@@ -752,8 +764,8 @@ constexpr Rect turn_cell(int i)
 constexpr int kSetHeadDy = kTextSlotDy - px_of(tok::rail_textBaseline) + px_of(tok::rail_recentLabelDrop);
 static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <= kSetHeadH),
               "a Settings section's name keeps its slot inside its head");
-constexpr uint32_t kRxPivot = 0, kRxEqPivot = 3;
-constexpr int kRxTrack = 3, kRxTop = kNextTop;
+constexpr uint32_t kRxPivot = 0, kRxEqPivot = 1, kRxFindPivot = 3;
+constexpr int kRxTrack = 2, kRxTop = kNextTop;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
                                         PageId::Eq,   PageId::Bt,  PageId::System};
 constexpr int kListPageCount = 7;
@@ -884,6 +896,7 @@ struct Answer {
 struct SetPress {
     int key = 0;
     std::string svc;
+    int line = 0;
 };
 
 constexpr int kKeyFadeMs = ms_of(tok::rail_keyFade);
@@ -2219,6 +2232,9 @@ private:
         std::string state;
         int64_t turn = -1, tap = -1;
         int wide = 0;
+        DevTile subs;
+        int sub0 = 0;
+        int64_t sub_at = -1;
     };
     struct ArtistRow {
         uint32_t id = kNone;
@@ -2256,10 +2272,11 @@ private:
         mutable int right_w[kTextSlots] = {}, name_x[kTextSlots] = {};
     };
     struct Item {
-        std::string title, sub, value, number, time;
+        std::string title, sub, value, number, time, pair;
         uint32_t album = kNone, track = kNone, artist = kNone;
         uint64_t photo = 0;
-        bool tracked = false, marked = false, line = false, edit = false, head = false, dim = false;
+        bool tracked = false, marked = false, line = false, edit = false, head = false, dim = false,
+             under = false;
         int ink = 0;
     };
     struct RowFit {
@@ -2596,16 +2613,35 @@ private:
         return q && q->pos >= 0;
     }
     bool head_row(const Side& sd, int row) const;
+    static bool find_side(const Side& sd) { return page_side(sd, PageId::Bt) && sd.item == kRxFindPivot; }
+    SetRow::Part part_of(const Side& sd, int row) const
+    {
+        const std::vector<SetRow>* rows = find_side(sd) ? rows_at(sd) : nullptr;
+        return rows && row >= 0 && row < (int)rows->size() ? (*rows)[(size_t)row].part : SetRow::Whole;
+    }
+    int row_next(const Side& sd, int row) const { return row + (part_of(sd, row) == SetRow::Lead ? 2 : 1); }
+    static int part_h(SetRow::Part p)
+    {
+        return p == SetRow::Lead ? kTwoLead : p == SetRow::Tail ? kTwoTail : px_of(tok::rail_textPitch);
+    }
     static bool dev_page(const Side& sd) { return page_side(sd, PageId::Bt) && sd.item == kNone; }
     bool dev_side(const Side& sd) const { return dev_page(sd) && !devs_.empty(); }
     fx dev_g(const DevRun& r, int64_t now) const;
     fx dev_q(int i, int64_t now) const;
     int dev_h(int i, int64_t now) const;
     int devs_h(int64_t now) const;
+    static int dev_lines(const DevTile& t) { return (int)t.played + (int)t.verbs.size(); }
+    static int dev_sub_h(const DevRun& r, bool last, int64_t now);
+    std::string count_fit(const Side& sd, const std::string& word, const std::string& count) const;
+    int dev_sub_h(int i, int64_t now) const { return dev_sub_h(devs_[(size_t)i], i + 1 == (int)devs_.size(), now); }
+    int dev_of_sub(int k) const;
+    int dev_at_hit(int n) const { return n < kDevTiles ? n : dev_of_sub(n - kDevTiles); }
+    Rect dev_sub_box(const Side& sd, int k, int64_t now) const;
     Rect dev_box(const Side& sd, int i, int64_t now) const;
     bool devs_move(int64_t now) const;
     void dev_lay(const Side& sd);
     void dev_step(int64_t now);
+    void dev_sub_ops(Frame& f, uint16_t first, const Side& sd, int from, int x1, Rect view, int64_t now) const;
     void dev_line(Canvas& c, const Side& sd, const TextStyle& st, const std::string& text, int y, uint32_t rgb) const;
     int dev_base(const TextStyle& st) const;
     void paint_devs(Canvas& c, const Side& sd) const;
@@ -2670,7 +2706,10 @@ private:
     void paint_artist_row(Canvas& c, const Side& sd, int row) const;
     int row_dy(const Side& sd, int row) const
     {
-        return cover_row(sd, row) ? art_dy(sd) : head_row(sd, row) ? kSetHeadDy : kTextSlotDy;
+        return cover_row(sd, row)                    ? art_dy(sd)
+               : head_row(sd, row)                   ? kSetHeadDy
+               : part_of(sd, row) == SetRow::Tail ? kTwoDy
+                                                     : kTextSlotDy;
     }
     int row_h(const Side& sd, int row) const { return row_top(sd, row + 1) - row_top(sd, row); }
     void set_lay();

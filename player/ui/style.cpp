@@ -157,6 +157,7 @@ constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"
                            {"ext4", "ext4"}, {"fat32", "FAT32"}, {"gpu", "GPU"}, {"hfs", "HFS"},
                            {"jan", "Jan"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
                            {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"ntfs", "NTFS"}, {"pcm", "PCM"},
+                           {"pin", "PIN"},
                            {"replaygain", "ReplayGain"}, {"sbc", "SBC"}, {"ui", "UI"}, {"usb", "USB"},
                            {"wi-fi", "Wi-Fi"}, {"wip", "WIP"}, {"ip", "IP"}};
 constexpr Term kUnits[] = {{"db", "dB"}, {"dbm", "dBm"}, {"gb", "GB"}, {"ghz", "GHz"}, {"hz", "Hz"}, {"kb", "KB"},
@@ -1607,8 +1608,9 @@ void Style::sheet_step(int64_t now)
         sheet_.seq = view_.seq;
         sheet_.start = view_.start;
     }
-    uint32_t shown = rows ? model(sides_[front_]).sheet : 0;
-    bool still = set_fold_.at == -1 && !busy();
+    bool list = dev_side(sides_[front_]);
+    uint32_t shown = rows || list ? model(sides_[front_]).sheet : 0;
+    bool still = set_fold_.at == -1 && !busy() && !(list && devs_move(now));
     if (view_.closing) {
         if (still && !shown && !std::exchange(sheet_.out, true))
             view_out_ = view_.seq;
@@ -1617,7 +1619,8 @@ void Style::sheet_step(int64_t now)
     if (still && !sheet_.in && shown == view_.seq && model(sides_[front_]).start == view_.start) {
         sheet_.in = true;
         view_in_ = view_.seq;
-        sheet_.timed = std::any_of(rows->begin(), rows->end(), [](const SetRow& r) { return r.key == kRowVerb; });
+        sheet_.timed =
+            list || std::any_of(rows->begin(), rows->end(), [](const SetRow& r) { return r.key == kRowVerb; });
         sheet_.due = sheet_.timed && !down_ ? now + ms_of(tok::rail_menuHold) : -1;
         log_info("funeos: style sheet in %u at %lld\n", (unsigned)view_.seq, (long long)now);
     }
@@ -1656,7 +1659,7 @@ void Style::down_note(const Side& sd, const Target& t)
     down_t_ = t;
     down_hit_ = true;
     down_id_ = t.hit == Hit::Row ? row_mark(sd, t.n) : 0;
-    down_dev_ = t.hit == Hit::Device ? devs_[(size_t)t.n].dev.path : std::string();
+    down_dev_ = t.hit == Hit::Device ? devs_[(size_t)dev_at_hit(t.n)].dev.path : std::string();
 }
 
 bool Style::down_moved(const Side& sd, const Target& t) const
@@ -1664,7 +1667,9 @@ bool Style::down_moved(const Side& sd, const Target& t) const
     if (!down_hit_)
         return false;
     if (t.hit == Hit::Device)
-        return down_t_.hit != Hit::Device || devs_[(size_t)t.n].dev.path != down_dev_;
+        return down_t_.hit != Hit::Device || down_t_.n / kDevTiles != t.n / kDevTiles ||
+               (t.n >= kDevTiles && down_t_.n != t.n) ||
+               devs_[(size_t)dev_at_hit(t.n)].dev.path != down_dev_;
     if (t.hit == Hit::Nine)
         return down_t_.hit != Hit::Nine || !(t.art == down_t_.art);
     if (t.hit == Hit::Next)
@@ -2362,7 +2367,7 @@ void Style::row_in(int row, int64_t now)
     const Side& sd = sides_[front_];
     if (row < 0 || !drawn_ || busy())
         return;
-    int up = top_of(sd, row) - list_top(sd), over = top_of(sd, row + 1) - kScreen.y1;
+    int up = top_of(sd, row) - list_top(sd), over = top_of(sd, row_next(sd, row)) - kScreen.y1;
     int by = up < 0 ? up : std::min(std::max(over, 0), up);
     if (by)
         scroll_.animate(now, std::clamp<pos64>(sd.scroll + ((pos64)by << kFxBits) * kOne / ppu(), 0, limit_of(sd)),
@@ -3781,22 +3786,52 @@ int Style::devs_h(int64_t now) const
 {
     int h = 0;
     for (int i = 0; i < (int)devs_.size(); i++)
-        h += dev_h(i, now) + kDevGap;
+        h += dev_h(i, now) + kDevGap + dev_sub_h(i, now);
     return h;
+}
+
+int Style::dev_sub_h(const DevRun& r, bool last, int64_t now)
+{
+    int n = dev_lines(r.dev), ms = ms_of(tok::rail_panelMs);
+    int to = n * px_of(tok::rail_textPitch) + (n && !last ? kDevGap : 0);
+    int64_t t = r.sub_at < 0 ? ms : std::clamp<int64_t>(now - r.sub_at, 0, ms);
+    return fx_round(fx_lerp(fx_int(r.sub0), fx_int(to), curve(Curve::Arrive, fx_div(fx_int((int)t), fx_int(ms)))));
+}
+
+int Style::dev_of_sub(int k) const
+{
+    for (DevTile DevRun::*of : {&DevRun::dev, &DevRun::subs})
+        for (int i = 0; i < (int)devs_.size(); i++) {
+            const DevTile& t = devs_[(size_t)i].*of;
+            if (k == 0 ? t.played : k <= (int)t.verbs.size())
+                return i;
+        }
+    return -1;
+}
+
+Rect Style::dev_sub_box(const Side& sd, int k, int64_t now) const
+{
+    int i = dev_of_sub(k), pitch = px_of(tok::rail_textPitch);
+    if (i < 0)
+        return {};
+    Rect t = dev_box(sd, i, now);
+    int row = k ? k - 1 + (int)devs_[(size_t)i].subs.played : 0, y = t.y1 + kDevGap + row * pitch;
+    return {t.x0, y, t.x1, std::min(y + pitch, t.y1 + kDevGap + dev_sub_h(i, now))};
 }
 
 Rect Style::dev_box(const Side& sd, int i, int64_t now) const
 {
     int y = px_of(tok::rail_textTop) - px64(sd.scroll);
     for (int k = 0; k < i; k++)
-        y += dev_h(k, now) + kDevGap;
+        y += dev_h(k, now) + kDevGap + dev_sub_h(k, now);
     return {px_of(tok::rail_contentX0), y, px_of(tok::rail_x0), y + dev_h(i, now)};
 }
 
 bool Style::devs_move(int64_t now) const
 {
     return std::any_of(devs_.begin(), devs_.end(), [&](const DevRun& r) {
-        return runs(r.at, now, ms_of(tok::rail_panelMs)) || r.turn >= 0 || r.tap >= 0;
+        return runs(r.at, now, ms_of(tok::rail_panelMs)) || runs(r.sub_at, now, ms_of(tok::rail_panelMs)) ||
+               r.turn >= 0 || r.tap >= 0;
     });
 }
 
@@ -3807,7 +3842,7 @@ void Style::dev_lay(const Side& sd)
     devs_.clear();
     for (const DevTile& t : src)
         if ((int)devs_.size() < kDevTiles)
-            devs_.push_back({t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state});
+            devs_.push_back({t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state, -1, -1, 0, t});
 }
 
 void Style::dev_step(int64_t now)
@@ -3837,7 +3872,7 @@ void Style::dev_step(int64_t now)
         auto at = find(next, t.path, run_path);
         if (at == next.end()) {
             auto last = std::find_if(next.rbegin(), next.rend(), [](const DevRun& r) { return !r.dev.on; });
-            DevRun r{t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state};
+            DevRun r{t, t.on ? kOne : 0, t.on ? kOne : 0, -1, -1, t.state, -1, -1, 0, t};
             if ((int)next.size() < kDevTiles)
                 next.push_back(std::move(r));
             else if (t.on && last != next.rend())
@@ -3849,7 +3884,13 @@ void Style::dev_step(int64_t now)
             at->q0 = at->dev.on ? kOne : 0;
             at->at = now;
         }
+        if (dev_lines(at->dev) != dev_lines(t)) {
+            at->sub0 = dev_sub_h(*at, false, now);
+            at->sub_at = now;
+        }
         at->dev = t;
+        if (dev_lines(t) >= dev_lines(at->subs) || at->sub_at < 0)
+            at->subs = t;
     }
     int half = ms_of(tok::rail_wipeMs) / 2;
     auto wide = [&](const std::string& s) {
@@ -3868,6 +3909,27 @@ void Style::dev_step(int64_t now)
         }
     }
     int thin = dev_thin();
+    for (DevRun& r : next)
+        if (r.sub_at >= 0 && now - r.sub_at >= ms_of(tok::rail_panelMs)) {
+            r.sub_at = -1;
+            r.subs = r.dev;
+            moved = true;
+        }
+    auto subs = [](const std::vector<DevRun>& v) {
+        std::string s;
+        for (const DevRun& r : v) {
+            s += r.subs.played ? r.subs.song + "\n" + r.subs.artist + "\n" : std::string();
+            for (const std::string& w : r.subs.verbs)
+                s += w + "\t";
+        }
+        return s;
+    };
+    if (subs(next) != subs(devs_)) {
+        moved = true;
+        for (int s : {side, thin})
+            for (int k = kDevSongSlot; s >= 0 && k <= kDevVerbSlot; k++)
+                bump(pl_[pl_of((uint16_t)(kStyL0 + s))], text_slot(k));
+    }
     for (size_t i = 0; i < std::max(next.size(), devs_.size()); i++) {
         bool in = i < next.size(), was = i < devs_.size();
         if (in && was && next[i].dev.name == devs_[i].dev.name && next[i].state == devs_[i].state)
@@ -5196,10 +5258,16 @@ bool Style::hold_take(bool live, int64_t now, Verbs& out)
         out.item = (uint32_t)t.n;
         return true;
     }
+    if (t.hit == Hit::Device && t.n < (int)devs_.size()) {
+        held_set_ = {kDevKey, devs_[(size_t)t.n].dev.path};
+        held_set_on_ = true;
+        tap_ok_ = false;
+        return false;
+    }
     Item it;
     if (t.hit != Hit::Row || !list_item(sd, t.n, it) || (down_id_ && row_mark(sd, t.n) != down_id_))
         return false;
-    out.drawn = {kScreen.x0, top_of(sd, t.n), rx0, top_of(sd, t.n + 1)};
+    out.drawn = {kScreen.x0, top_of(sd, t.n), rx0, top_of(sd, row_next(sd, t.n))};
     switch (out.screen) {
     case Screen::Albums:
     case Screen::Audiobooks:
@@ -5851,7 +5919,10 @@ int Style::row_top(const Side& sd, int row) const
     const std::vector<int>* tops = tops_of(sd);
     if (int n = tops ? (int)tops->size() - 1 : -1; n >= 0)
         return top + (*tops)[(size_t)std::clamp(row, 0, n)] + std::max(row - n, 0) * px_of(tok::rail_textPitch);
-    return top + row * px_of(tok::rail_textPitch);
+    top += row * px_of(tok::rail_textPitch);
+    for (int k = 0, n = find_side(sd) ? std::min(row, list_size(sd)) : 0; k < n; k++)
+        top += part_h(part_of(sd, k)) - px_of(tok::rail_textPitch);
+    return top;
 }
 
 const std::vector<int>* Style::tops_of(const Side& sd) const
@@ -5874,6 +5945,12 @@ int Style::rows_shown(const Side& sd) const
         return std::min(n, list_size(sd));
     }
     int p = pins(sd), y1 = p ? notes_y1(sd) : kScreen.y1;
+    if (find_side(sd)) {
+        int k = first_row(sd), n = list_size(sd);
+        while (k < n && top_of(sd, k) < kScreen.y1)
+            k++;
+        return k;
+    }
     int top = row_top(sd, 0), pitch = row_top(sd, 1) - top, span = y1 + px64(sd.scroll) - top;
     return std::min(list_size(sd) - p, span > 0 ? (span + pitch - 1) / pitch : 0);
 }
@@ -6030,6 +6107,12 @@ int Style::first_row(const Side& sd) const
         int n = (int)(std::upper_bound(sd.artist_tops.begin(), sd.artist_tops.end(), at) - sd.artist_tops.begin());
         return std::clamp(n - 1, 0, list_size(sd));
     }
+    if (find_side(sd)) {
+        int k = 0, n = list_size(sd);
+        while (k < n && top_of(sd, k + 1) <= list_top(sd))
+            k++;
+        return k;
+    }
     int pitch = row_top(sd, 1) - row_top(sd, 0);
     return std::clamp((px64(sd.scroll) - row_top(sd, 0) + list_top(sd)) / pitch, 0, list_size(sd));
 }
@@ -6068,6 +6151,8 @@ void Style::set_item(const Side& sd, const SetRow& r, Item& out) const
     out = Item{};
     out.line = r.line;
     out.title = r.title_given ? r.title : cased(r.title);
+    out.pair = r.pair;
+    out.under = r.under;
     set_value(r, out);
     if (set_side(sd)) {
         out.head = r.key == kRowHead;
@@ -6285,7 +6370,7 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
             return false;
         word = cased(sd.item != kNone ? model(sd).words[sd.item] : model(sd).title);
         if (int only = model(sd).counted; only < 0 || sd.item == (uint32_t)only)
-            count = cased(model(sd).count);
+            count = model(sd).count_given ? count_fit(sd, word, model(sd).count) : cased(model(sd).count);
         return true;
     case Screen::Albums:
         word = kWordAlbums;
@@ -6962,7 +7047,7 @@ Act Style::event(const Event& e, int64_t now)
                 ctl_start(t.n, now + kPressRest);
             if (free &&
                 ((t.hit == Hit::Row && pressable(sd, t.n) && !sign_page(sd) && !sheet_on()) || t.hit == Hit::Item ||
-                 (home_cover(t.hit) && covers_calm())))
+                 (t.hit == Hit::Device && t.n < kDevTiles && !sheet_on()) || (home_cover(t.hit) && covers_calm())))
                 hold_arm(t, now);
         }
         if (mp_.arm && (std_event(e).px_x >> kFxBits) >= px_of(tok::rail_x0))
@@ -7232,7 +7317,8 @@ Act Style::event(const Event& e, int64_t now)
     const Side& sd = sides_[front_];
     Screen s = (Screen)sd.screen;
     bool outside = t.hit != Hit::Header && t.hit != Hit::Row && t.hit != Hit::Field;
-    if (sheet_on() && t.hit != Hit::Header && !(t.hit == Hit::Row && pressable(sd, t.n))) {
+    if (sheet_on() && t.hit != Hit::Header && !(t.hit == Hit::Row && pressable(sd, t.n)) &&
+        !(t.hit == Hit::Device && t.n > kDevTiles)) {
         form_down_ = Form::None;
         back_head_ = false;
         return Act::Back;
@@ -7265,6 +7351,17 @@ Act Style::event(const Event& e, int64_t now)
         answer_ = {(uint32_t)vent_.key, t.n, sd.view->words[(size_t)t.n]};
         return Act::Answer;
     case Hit::Device:
+        if (int k = t.n - kDevTiles; k >= 0) {
+            const DevTile& d = devs_[(size_t)dev_at_hit(t.n)].dev;
+            if (k > 0 && sheet_on() && k <= (int)d.verbs.size()) {
+                answer_ = {view_.seq, k - 1, d.verbs[(size_t)k - 1]};
+                return Act::Answer;
+            }
+            if (k > 0 ? k > (int)d.verbs.size() : !d.played)
+                return Act::None;
+            set_press_ = {kDevKey, k ? d.path : std::string(), k};
+            return Act::Press;
+        }
         devs_[(size_t)t.n].tap = devs_[(size_t)t.n].dev.on ? -1 : now;
         set_press_ = {kDevKey, devs_[(size_t)t.n].dev.path};
         seq_++;
@@ -7424,7 +7521,7 @@ Act Style::event(const Event& e, int64_t now)
             answer_ = {view_.seq, r.verb, r.title};
             return Act::Answer;
         } else {
-            set_press_ = {r.key, r.svc};
+            set_press_ = {r.key, r.svc, !r.pair.empty() && (p.px_x >> kFxBits) >= kMenuHalf};
         }
         return Act::Press;
     case Screen::View: {

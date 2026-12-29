@@ -39,7 +39,7 @@ struct StripLabel {
 
 class Chrome {
 public:
-    void measure(Fonts& f, const char* word, std::vector<const char*> pivots);
+    void measure(Fonts& f, const char* word, std::vector<const char*> pivots, bool deep = false);
     int pivots() const { return (int)names_.size(); }
     const char* name(int i) const { return names_[i]; }
     int active() const { return active_; }
@@ -52,6 +52,7 @@ public:
     void switch_to(int i, int64_t now, int dir = 0);
     int from_slot_for(int i, int dir) const;
     int step(int d) const;
+    bool shown(int i) const { return deep(i) == deep(active_); }
     bool moving(int64_t now) const;
     void set_apart(bool on) { apart_ = on; }
     bool repaints(int64_t now) const { return !apart_ && moving(now); }
@@ -82,7 +83,7 @@ public:
             int hx = header_x64();
             return {(hx + 63) >> 6, 0, (hx + header_w64() + 63) >> 6, -fx_floor(-to_px(kept_u(tok::headerBand)))};
         }
-        if (part < 0 || part >= pivots())
+        if (part < 0 || part >= pivots() || !shown(part))
             return {};
         int x0 = pivot_x64(part), x1 = x0 + w64_[part == active_][(size_t)part];
         return {(x0 + 63) >> 6, -fx_floor(-to_px(tok::pivotTop)), (x1 + 63) >> 6, -fx_floor(-to_px(tok::pivotBottom))};
@@ -163,12 +164,16 @@ private:
     Case case_ = role::pageHeader.tcase;
     Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;
+    bool deep(int i) const { return deep_ && i == pivots() - 1; }
+    int loop(int act) const { return !deep_ ? pivots() : deep(act) ? 2 : pivots() - 1; }
+    int last_slot(int act) const { return deep(act) ? 0 : loop(act) - 1; }
+    int slot_label(int slot, int act) const;
     int slot_gap64(int slot, int act) const;
     int slot_pos64(int slot, int act) const;
     int active_ = 0, from_active_ = 0, from_slot_ = 0;
     int64_t at_ = -1000000, press_at_ = -1000000;
     int press_ = kNoPress;
-    bool up_ = false, apart_ = false;
+    bool up_ = false, apart_ = false, deep_ = false;
 };
 
 uint64_t stamp_mix(std::initializer_list<uint64_t> parts);

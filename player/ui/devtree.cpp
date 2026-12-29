@@ -222,7 +222,7 @@ struct DevTree::Surf {
         SStyle
     };
     enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek, NpLine };
-    enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField, PRow, PPhone, PBlock, PMiddle, PPrev, PNext };
+    enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField, PRow, PMiddle, PPrev, PNext };
     enum PanKind { PanBand, PanContent, PanScreen, PanMenu, PanStyle };
     enum class Route { Off, Lock, Guard, Saver, Over, Storage, Home, Qp, Np, Page, None };
     struct Hit {
@@ -692,9 +692,7 @@ DevTree::Surf::Hit DevTree::Surf::page_hit(App& a, const Event& in)
     if (own.surf != SNone)
         return own;
     ListView* v = page_list(a, pg);
-    int bp = a.bt_page_.pivot();
-    bool gate = App::hub_page(pg) || (pg == PageId::Bt && (bp == BtPage::Headphones || bp == BtPage::Eq)) ||
-                pg == PageId::UsbDac;
+    bool gate = App::hub_page(pg) || pg == PageId::Bt || pg == PageId::UsbDac;
     if (!v || (gate && e.y < tok::page_contentTop))
         return {};
     int col = 0, sp[3];
@@ -744,15 +742,8 @@ DevTree::Surf::Hit DevTree::Surf::own_hit(App& a, PageId pg, const Event& in)
     }
     case PageId::Bt: {
         const BtPage& p = a.bt_page_;
-        if (p.pivot() == BtPage::Settings) {
-            int r = p.settings_hit(x, y);
-            return r >= 0 ? Hit{SPart, PRow, r} : Hit{};
-        }
-        if (p.pivot() != BtPage::Phone)
-            return {};
-        if (p.phone_hit(y))
-            return {SPart, PPhone};
-        return p.block_hit(x, y) ? Hit{SPart, PBlock} : Hit{};
+        int r = p.pivot() == BtPage::Settings ? p.settings_hit(x, y) : -1;
+        return r >= 0 ? Hit{SPart, PRow, r} : Hit{};
     }
     case PageId::UsbDac: {
         const UsbDacPage& p = a.usb_dac_page_;
@@ -960,8 +951,6 @@ const PairingDraw* DevTree::Surf::pair_draw(App& a, PageId pg)
 {
     if (pg == PageId::CompanionPair)
         return &a.pair_page_.pairing();
-    if (pg == PageId::Bt && a.bt_page_.pivot() == BtPage::Pairing)
-        return &a.bt_page_.pairing();
     return nullptr;
 }
 
@@ -1569,8 +1558,7 @@ void DevTree::Surf::ring(const char* sc)
     fx half = tok::backRing / 2, cx = canvas_w() / 2, cy = kPairRingY + fx_div(fx_int(d->ring_dy()), ppu());
     Id id(sc);
     id.part("ring");
-    uint16_t cls = pg == PageId::Bt ? cls_page((int)pg, (int)BtPage::Act::None)
-                                    : cls_page((int)pg, (int)PairPage::Act::Open);
+    uint16_t cls = cls_page((int)pg, (int)PairPage::Act::Open);
     emit(id, unit_rect(cx - half, cy - half, cx + half, cy + half), cls, 0, {SPair});
 }
 
@@ -1636,19 +1624,6 @@ void DevTree::Surf::own(const char* sc)
                 if (DevEl* e = emit(id, unit_rect(0, y0, x1, y1), bt, fl, {SPart, PRow, i}))
                     set_text(*e, p.settings_name(i));
             }
-        } else if (p.pivot() == BtPage::Phone) {
-            if (p.phone_box(y0, y1)) {
-                Id id(sc);
-                id.part("phone");
-                id.part("track");
-                emit(id, unit_rect(0, y0, canvas_w(), y1), bt, 0, {SPart, PPhone});
-            }
-            p.block_box(x1, y0, y1);
-            Id id(sc);
-            id.part("phone");
-            id.part("name");
-            if (DevEl* e = emit(id, unit_rect(0, y0, x1, y1), bt, 0, {SPart, PBlock}))
-                set_text(*e, p.phone_name());
         }
     } else if (pg == PageId::UsbDac && a.usb_dac_page_.pivot() == UsbDacPage::Settings) {
         const UsbDacPage& p = a.usb_dac_page_;
@@ -1776,7 +1751,8 @@ void DevTree::Surf::list(const char* sc)
     for (int r = std::max(0, v->first_visible()); r <= last && ne < (int)kDevEls; r++) {
         int nc = m->cells(r);
         const Row& row = v->slot(r);
-        bool ring = row.kind == Row::Item && (spot != nullptr || (row.collection && row.ring));
+        bool ring = row.kind == Row::Item && ((spot != nullptr && (row.ring || !v->ring_rows)) ||
+                                              (row.collection && row.ring));
         for (int c = 0; c <= nc && ne < (int)kDevEls; c++) {
             bool rg = c == nc;
             if (rg && !ring)
@@ -1807,7 +1783,7 @@ void DevTree::Surf::list(const char* sc)
         if (!v->cell_x.empty() && row.kind == Row::Grid && t.c < row.ncells)
             set_text(*e, row.cells[t.c].title);
         else
-            set_text(*e, row.primary);
+            set_text(*e, row.primary.empty() ? row.secondary : row.primary);
     }
 }
 
@@ -2109,7 +2085,7 @@ bool DevTree::Surf::page_press(App& a, Id& id)
         return true;
     }
     if (pair_draw(a, pg)) {
-        if (!(pg == PageId::Bt ? a.bt_page_.press() : a.pair_page_.press()).held())
+        if (!a.pair_page_.press().held())
             return false;
         id.add(sc.s);
         id.part("ring");
@@ -2166,14 +2142,12 @@ bool DevTree::Surf::own_press(App& a, PageId pg, const char* sc, Id& id)
         if (page_blocked(a, pg))
             return false;
         int r = p.settings_pressed();
-        if (r >= 0) {
-            id.add(sc);
-            id.part("row");
-            id.key(p.settings_name(r));
-            return true;
-        }
-        part = p.phone_pressed() ? "phone.track" : p.block_pressed() ? "phone.name" : nullptr;
-        break;
+        if (r < 0)
+            return false;
+        id.add(sc);
+        id.part("row");
+        id.key(p.settings_name(r));
+        return true;
     }
     case PageId::UsbDac: {
         const UsbDacPage& p = a.usb_dac_page_;

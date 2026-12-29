@@ -53,7 +53,7 @@ int bt_mgmt_status(const uint8_t* p, size_t n)
     return p[8];
 }
 
-bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored)
+bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored, int& type)
 {
     if (n < size_t(6 + kNewLinkKeyLen))
         return false;
@@ -64,6 +64,7 @@ bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored)
     snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", p[12], p[11], p[10], p[9], p[8], p[7]);
     address = a;
     stored = p[6] != 0;
+    type = p[14];
     return true;
 }
 
@@ -168,7 +169,7 @@ void BtMgmt::read(int64_t now, std::vector<BtMgmtKey>& keys)
         if (n <= 0)
             break;
         BtMgmtKey k;
-        if (bt_mgmt_key(b, (size_t)n, k.address, k.stored)) {
+        if (bt_mgmt_key(b, (size_t)n, k.address, k.stored, k.type)) {
             keys.push_back(k);
             continue;
         }

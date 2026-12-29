@@ -54,7 +54,7 @@ struct Row {
     bool count_line = false, accent = false, bold = false, ring = false;
     bool ring_toggle = false, ring_on = false, ring_bare = false, hide = false;
     bool collection = false, lib_sub = false;
-    bool song = false;
+    bool song = false, inset = false;
     std::string album;
     RowLines lines;
     mutable int album_x64 = 0, album_px = 0;
@@ -294,6 +294,7 @@ public:
     fx box_l = 0, box_r = 0, box_h = 0;
     bool box_row = false;
     int ring_x = 0, ring_y = 0, ring_r = 0;
+    bool ring_rows = false;
     fx press_draw(int row, int col, int64_t now)
     {
         fx l = rest_ ? 0 : press_.look(item(row, col), now);

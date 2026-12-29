@@ -17,6 +17,8 @@ namespace fd {
 enum class BtRole { Receiver, Headphones };
 enum class BtCodec { Auto, Ldac, Aptx, Aac, Sbc };
 enum class BtWindow { None, Receiver, Source, Companion, Both };
+enum class BtWay { None, To, From };
+enum class BtHold { None, Soon, Busy, Jack };
 enum class BtAsk { Code, Pin, Show };
 enum class BtRow { Bluealsad, Bluetoothd, Bus, Hci, Init, Policy };
 
@@ -66,6 +68,12 @@ constexpr int64_t kBtSearchMs = 10500;
 constexpr int64_t kBtJoinMs = 30000;
 constexpr int64_t kBtDropMs = 25000;
 constexpr int64_t kBtDownMs = 2000;
+constexpr int64_t kBtLaterMs = 5000;
+constexpr int64_t kBtTieMs = 3000;
+constexpr int64_t kBtCallMs = 60000;
+constexpr int64_t kBtAwakeMs = 600000;
+constexpr size_t kBtTurns = 3;
+constexpr int64_t kBtTurnsMs = 300000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -91,6 +99,11 @@ struct BtDevice {
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, source_paired = false, checked = false;
     bool absolute = false, by_run = false, by_call = false, own_connect = false, shut = false;
+    bool both = false, out = false;
+    BtWay runs = BtWay::None;
+    bool ask = false;
+    BtHold held = BtHold::None;
+    int rank = -1;
     std::vector<BtSep> seps;
     BtRx rx;
 };
@@ -100,6 +113,8 @@ bool bt_sink(const BtDevice& d);
 bool bt_sink_only(const BtDevice& d);
 bool bt_role_peer(BtRole r, const BtDevice& d);
 bool bt_pin_guessed(const BtDevice& d);
+BtWay bt_kind(const BtDevice& d);
+bool bt_both(const BtDevice& d);
 
 struct BtConDevice {
     std::string path, address;
@@ -131,11 +146,12 @@ struct BtModel {
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
     bool powered = false, discoverable = false, pairable = false, discovering = false;
-    bool searching = false, searched = false;
+    bool searching = false, searched = false, code_late = false, holds_sleep = false;
     std::vector<std::string> uuids;
     BtWindow window = BtWindow::None, pending = BtWindow::None;
     int64_t window_end = 0;
-    std::string pair_target, pair_failed, bonding, approved, connect_target, connect_failed, handoff_hold;
+    std::string pair_target, pair_failed, pair_timed_out, bonding, approved, connect_target, connect_failed;
+    std::string handoff_hold;
     std::vector<BtDevice> devices;
     std::vector<BtPcm> pcms;
     std::vector<BtPlayer> players;
@@ -152,9 +168,9 @@ struct BtModel {
 
 struct BtEvent {
     enum Type {
-        Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote, WrongRole,
+        Volume, Paired, Unsupported, Lost, Suspended, Resumed, Ready, Opened, OpenFailed, Closed, Remote,
         Companion, CompanionEnd, Confirm, ConfirmEnd, Rebind, PhoneWaits, PickAgain, Removed, PairFailed, KeyMissing,
-        CodeNeeded, CodecRefused, AudioFailed
+        CodeNeeded, CodecRefused, AudioFailed, Turn, AskWay
     };
     Type type = Volume;
     int volume = 0;
@@ -163,6 +179,7 @@ struct BtEvent {
     int pcm_fd = -1, ctl_fd = -1;
     uint32_t format = 0, rate = 0, channels = 0;
     bool sink = false, code = false, headset = false, user = false, keyless = false, replaces = false;
+    bool waits = false;
     BtWindow window = BtWindow::None;
     BtAsk ask = BtAsk::Code;
 };
@@ -229,7 +246,7 @@ public:
     void on_gone(const std::string& path, const std::string& reason, int64_t now);
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
                   uint32_t passkey, int64_t now);
-    void on_key(const std::string& address, bool stored, int64_t now);
+    void on_key(const std::string& address, bool stored, int type, int64_t now);
     void on_auth_failed(const std::string& address);
     void on_link_down(const std::string& address);
     bool key_idle() const;
@@ -240,6 +257,8 @@ public:
     void menu_pairing(bool open, bool search, int64_t now);
     void pair_confirm(uint32_t token, bool yes, int64_t now, bool hand = true);
     void pair_pin(uint32_t token, const std::string& pin, int64_t now);
+    void turn(const std::string& path, bool out);
+    void turn_no(const std::string& path, int64_t now);
     void show_cancel(const std::string& path);
     void tick(int64_t now);
     int64_t next_at() const;
@@ -266,7 +285,7 @@ public:
     bool con_listed(const std::string& addr) const;
 
     void set_role(BtRole r, const std::string& target, int64_t now);
-    void connect(const std::string& dev, int64_t now);
+    void connect(const std::string& dev, int64_t now, bool turn = false);
     void disconnect(const std::string& dev);
     void forget(const std::string& dev, const char* why = "sheet");
     void open_pairing(int64_t now);
@@ -290,7 +309,7 @@ public:
     void want(int64_t now);
     void set_output(bool on, int64_t now);
     void set_radio(bool on);
-    void phone_select(const std::string& path, int64_t now);
+    void phone_select(const std::string& path, int64_t now, bool turn = false);
     void phone_wake(int64_t now);
     void converge(int64_t now);
     bool stop_due() const { return stop_due_; }
@@ -301,9 +320,10 @@ public:
         if (hosted_)
             return !m_.safe && m_.radio && m_.live;
         bool source = m_.role == BtRole::Headphones && m_.output_bt && paired_headset();
-        return !m_.safe && m_.radio && (source || m_.live || m_.companion || con_arm_.armed());
+        return !m_.safe && m_.radio && (source || m_.live || m_.companion || con_arm_.armed() || any_saved());
     }
     bool paired_headset() const;
+    bool any_saved() const;
     bool candidate(const BtDevice& d) const;
     bool role_peer(const BtDevice& d) const;
     std::string headset_on() const;
@@ -369,12 +389,17 @@ private:
     };
     struct Ending {
         int64_t by = -1;
-        bool down = false;
+        bool down = false, page = false;
     };
     struct Repair {
         std::string dev;
         uint32_t token = 0, call = 0, passkey = 0;
         bool own = false, app = false;
+    };
+    struct Tap {
+        std::string path;
+        uint32_t id = 0;
+        bool code = false, pin = false, zero = false, typed = false;
     };
     struct Watch {
         std::string dev, transport;
@@ -567,7 +592,49 @@ private:
     std::string key_why(BondKey key, int err) const;
     bool refuse_held(const char* why);
     void drop_held();
-    void held_end();
+    void held_end(const char* value = "");
+    bool held_radio() const;
+    void ask_late(int64_t now);
+    void pair_say(const std::string& path, const char* say);
+    void pin_request(uint32_t token, const std::string& device);
+    void pin_bond(const std::string& path, int64_t now);
+    void bond_fail(bool wrong);
+    void pair_send(const std::string& path, bool code, int64_t now);
+    bool pair_again(const Tap& tap, const std::string& error, int64_t now);
+    int known_at(const std::string& path) const;
+    void known_save();
+    void known_load();
+    void known_fill();
+    void known_top(const BtDevice& d);
+    void known_drop(const std::string& path);
+    void way_set(const std::string& path, bool out);
+    bool plays_to(const BtDevice& d) const;
+    bool keeps(const BtDevice& d, int64_t now) const;
+    bool saved(const BtDevice& d) const;
+    BtHold held_as(const std::string& path) const;
+    void hold(const std::string& device, BtHold why);
+    void unhold(const std::string& path);
+    void hold_mute(const std::string& path);
+    bool others_up(const std::string& but = "") const;
+    bool sends(const std::string& path) const;
+    bool calling(const std::string& but) const;
+    std::string heard() const;
+    bool by_hand(const std::string& path) const;
+    bool link_busy() const;
+    int64_t turn_from(const BtDevice& d) const;
+    void arrive(const BtDevice& d, bool to, int64_t now);
+    void call_last(int64_t now);
+    bool way_known(const BtDevice& d) const;
+    bool wrong_role(const BtDevice& d) const;
+    bool may_turn(const BtDevice& d, int64_t now) const;
+    void later_tick(int64_t now);
+    void turn_with(const BtDevice& d, bool plays_here, int64_t now, bool keep = true);
+    bool turn_late(const std::string& path, bool turn, int64_t now);
+    bool app_phone(const BtDevice& d) const;
+    bool plays_else(const std::string& path) const;
+    bool pin_refused(BtDevice& d);
+    void sleep_tick(int64_t now);
+    bool sleep_held() const;
     void held_reset();
     bool source_held() const;
     bool pair_held() const;
@@ -764,19 +831,38 @@ private:
     std::set<std::string> left_;
     int64_t held_by_ = -1, pair_by_ = -1;
     std::string shown_;
-    std::set<uint32_t> zero_ids_;
+    Tap tap_;
+    std::string pin_typed_;
+    int pin_key_ = -1;
+    struct Known {
+        std::string address;
+        BtWay kind = BtWay::None, way = BtWay::None;
+        bool both = false;
+    };
+    std::vector<Known> known_;
+    bool known_file_ = false, known_owed_ = false, call_due_ = false, ran_ = false;
+    std::string tie_dev_, hears_dev_, ran_dev_, no_dev_;
+    int64_t tie_at_ = -1, ran_at_ = -1;
+    std::deque<int64_t> turns_;
+    std::vector<std::pair<std::string, BtHold>> holds_;
+    std::string act_dev_, turned_dev_;
+    int64_t act_at_ = -1;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     std::string early_;
     bool early_own_ = false, early_was_ = false, early_key_ = false;
     std::set<std::string> early_no_;
     std::map<std::string, Ending> ends_;
     std::map<uint32_t, std::string> dials_;
+    std::string wait_dev_;
+    int64_t later_at_ = -1;
+    std::map<std::string, bool> way_next_;
+    int64_t turned_at_ = -1, turned_was_ = -1;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1, bond_link_ = -1;
     std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_, remove_owed_;
     std::map<uint32_t, std::string> removes_;
     std::map<std::string, int> remove_tries_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
-    bool headsets_ = false, headset_gone_ = false, listed_ = false;
+    bool saved_ = false, headsets_ = false, headset_gone_ = false, listed_ = false;
     Kept kept_ = Kept::None;
     std::string kept_path_;
     bool kept_menu_ = false;

@@ -142,10 +142,10 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     bt:500:phone:nooutput bt:500:phone:active:nooutput bt:500:phone:long:active:nooutput
     bt:500:phone:active:codec:nooutput bt:500:phone:active:codec:ldac:nooutput
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
-    bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:pairing:none:companion
-    bt:500:pairing:open:longown bt:500:pairing:none:longown bt:500:pairing:open:longown:navon
-    bt:400:pairing:pulse:longown:navon btpair:500:open:longown
-    bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones
+    bt:500:pairing:open bt:500:pairing:off
+    bt:500:pairing:open:longown bt:500:pairing:open:longown:navon
+    btpair:500:open:longown
+    bt:500:headphones:headphones
     bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
     bt:500:headphones:headphones:empty bt:500:headphones:headphones:row bt:500:headphones:headphones:open:found
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
@@ -155,15 +155,20 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
     btvar:600:out bttoast:150
-    bttoast:2000 linktoast:2000:up linktoast:2000:down btwrong:1000 btguard:500 btguard:500:headphones btguard:500:long btguard:500:ask btguard:500:ask:long btguard:1500:kept btguard:500:settings btguard:500:np
+    bttoast:2000 linktoast:2000:up linktoast:2000:down btguard:500 btguard:500:headphones btguard:500:long btguard:500:ask btguard:500:ask:long btguard:1500:kept btguard:500:settings btguard:500:np
     bteq:500 bteq:500:custom bteq:500:file bteq:500:band
     bteq:500:edit bteq:500:goff bteq:500:graphic bteq:150:t5 bteq:500:headphones bteq:500:headphones:edit
     bteq:500:headphones:band bteq:500:headphones:graphic bteq:500:saved bteq:500:delete bteq:500:rename bteq:500:type
-    bthome:500 bthome:500:open bthome:500:headphones:open:idle bthome:500:off bthome:500:long btvol:300
+    bthome:500 bthome:500:off bthome:500:long btvol:300
     bt:500:settings bt:500:settings:edit bt:500:settings:headphones bt:500:settings:headphones:edit
     bt:500:settings:bluetooth:off bt:500:settings:bluetooth:edit
     bt:500:settings:headphones:ldac seek:500 seek:500:200
-    btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off
+    btpair:500:idle btpair:500:open btpair:500:code btpair:500:paired btpair:500:connected btpair:500:off btpair:500:late
+    bt:500:page:empty bt:500:page:saved bt:500:page:phone bt:500:page:search-playing bt:500:page:search bt:500:page:found
+    bt:500:page:ended bt:500:page:failed bt:500:page:ask bt:500:page:pin bt:500:page:late-pin bt:500:page:both
+    bt:500:page:off bt:500:page:long bt:500:page:two-a bt:500:page:two-b bt:500:page:two-hold-a
+    bt:500:page:two-hold-b bt:500:page:two-question bt:500:page:two-saved bt:500:page:two-ask bt:500:page:silent
+    bt:500:page:nosong bt:500:page:jack bt:500:page:off-set btcar:1000
     btpair:500:refused btpair:500:ask btpair:500:ringask btpair:17:ringclose btpair:317:ringclose btpair:500:yes
     bt:500:phone:none:tap
     bt:500:phone:last:tap bt:500:phone:two bt:500:phone:two:active bt:500:phone:two:other bt:500:phone:two:row
@@ -668,7 +673,7 @@ lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000
     lyind:120:press lyind:1000:tap lyind:1000:wrap lyind:1000:wrappast)
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
-for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
+for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairapp; do
     [[ ($board == v1 || $board == ap80) && $r == lymode1 ]] && continue
     for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
 done
@@ -1135,6 +1140,33 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setbtleave=style:home:1000:0:moves:setbtleave:still:accentoff:$hold_scheme
     setbtpair=style:home:1000:0:moves:setbtpair:still:accentoff:$hold_scheme
     setbteq=style:home:1000:0:moves:setbteq:still:accentoff:$hold_scheme
+    btc-empty=style:home:1000:0:moves:btc-empty:still:accentoff:black:$hold_scheme
+    btc-saved=style:home:1000:0:moves:btc-saved:still:accentoff:black:$hold_scheme
+    btc-phone=style:home:1000:0:moves:btc-phone:still:accentoff:black:$hold_scheme
+    btc-search-playing=style:home:1000:0:moves:btc-search-playing:still:accentoff:black:$hold_scheme
+    btc-search=style:home:1000:0:moves:btc-search:still:accentoff:black:$hold_scheme
+    btc-found=style:home:1000:0:moves:btc-found:still:accentoff:black:$hold_scheme
+    btc-ended=style:home:1000:0:moves:btc-ended:still:accentoff:black:$hold_scheme
+    btc-failed=style:home:1000:0:moves:btc-failed:still:accentoff:black:$hold_scheme
+    btc-ask=style:home:1000:0:moves:btc-ask:still:accentoff:black:$hold_scheme
+    btc-pin=style:home:1000:0:moves:btc-pin:still:accentoff:black:$hold_scheme
+    btc-late-pin=style:home:1000:0:moves:btc-late-pin:still:accentoff:black:$hold_scheme
+    btc-late-code=style:home:1000:0:moves:btc-late-code:still:accentoff:black:$hold_scheme
+    btc-both=style:home:1000:0:moves:btc-both:still:accentoff:black:$hold_scheme
+    btc-off=style:home:1000:0:moves:btc-off:still:accentoff:black:$hold_scheme
+    btc-two-a=style:home:1000:0:moves:btc-two-a:still:accentoff:black:$hold_scheme
+    btc-two-b=style:home:1000:0:moves:btc-two-b:still:accentoff:black:$hold_scheme
+    btc-two-hold-a=style:home:1000:0:moves:btc-two-hold-a:still:accentoff:black:$hold_scheme
+    btc-two-hold-b=style:home:1000:0:moves:btc-two-hold-b:still:accentoff:black:$hold_scheme
+    btc-two-question=style:home:1000:0:moves:btc-two-question:still:accentoff:black:$hold_scheme
+    btc-two-saved=style:home:1000:0:moves:btc-two-saved:still:accentoff:black:$hold_scheme
+    btc-two-ask=style:home:1000:0:moves:btc-two-ask:still:accentoff:black:$hold_scheme
+    btc-silent=style:home:1000:0:moves:btc-silent:still:accentoff:black:$hold_scheme
+    btc-nosong=style:home:1000:0:moves:btc-nosong:still:accentoff:black:$hold_scheme
+    btc-jack=style:home:1000:0:moves:btc-jack:still:accentoff:black:$hold_scheme
+    btc-off-set=style:home:1000:0:moves:btc-off-set:still:accentoff:black:$hold_scheme
+    btc-car=style:home:1000:0:moves:btc-car:still:accentoff:black:$hold_scheme
+    btc-long=style:home:1000:0:moves:btc-long:still:accentoff:black:$hold_scheme
     setnothing=style:home:1000:0:none:pic:moves:setnothing:still:accentoff:$hold_scheme
     setnothingnone=style:home:1000:0:none:moves:setnothingnone:still:accentoff:$hold_scheme
     setholdnone=style:home:1000:0:moves:setholdnone:still:accentoff:$hold_scheme
@@ -1648,8 +1680,8 @@ if [[ -n ${FUNEOS_SHOT_SERIES:-} ]]; then
         { echo "build.sh: FUNEOS_SHOT_SERIES $FUNEOS_SHOT_SERIES has no rows in shots/series.txt" >&2; exit 2; }
 fi
 bt_shot() {
-    [[ $1 == bt* || $1 == navbar:*:pairing* || $1 == navbar:*:pairpress* || $1 == navbar:*:bt || $1 == navbar:*:bt:* ||
-        $1 == ringpress:*:npbt* || $1 == ringpress:*:pairbt* || $1 == rowpress:*:bt* || $1 == pulldown:*:bt ||
+    [[ $1 == bt* || $1 == navbar:*:pairing* || $1 == navbar:*:bt || $1 == navbar:*:bt:* ||
+        $1 == ringpress:*:npbt* || $1 == rowpress:*:bt* || $1 == pulldown:*:bt ||
         $1 == pulldown:*:bt:* || $1 == pulldown:*:press:bt || $1 == pulldown:*:cancel:bt || $1 == *:navbt ||
         $1 == *:navbt:* ||
         $1 == settings:*:autobt || $1 == saver:*:phone* || $1 == lyind:*:bt ||

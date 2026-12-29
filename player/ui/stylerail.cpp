@@ -101,6 +101,8 @@ static_assert(kOpCtl < kOpLabelIn && kOpCtl >= kOpFaceCover + kFaceCovers && kOp
 constexpr uint16_t kOpNine = 36;
 static_assert(kOpNine > kOpVerbs && kOpNine + kRecentCells <= kOpHomeFace,
               "the nine covers of Now Playing's empty square take ids between the actions' and Home's fades'");
+constexpr uint16_t kOpDevSub[kDevSubs] = {kOpRows + kDevSongSlot, kOpRows + kDevVerbSlot,
+                                              kOpRows + kTextRowsFit + 1 + kDevSongSlot};
 constexpr uint16_t kOpDev = 21, kOpHot = 6, kOpDevWipe[] = {12, 13, 19, 20};
 static_assert(!board::kStyleUi || (kOpHot >= kOpRows + kDevSlot && kOpDev + 3 * kDevTiles <= kOpHomeWord &&
                                    kOpHot + 3 * kDevHot <= kOpDevWipe[0] &&
@@ -716,7 +718,7 @@ Rect Style::dip_box() const
     switch (t.hit) {
     case Hit::Row: {
         int fy = fold_dy(dip_.side, t.n, frame_now_);
-        return {kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, t.n + 1) + fy};
+        return {kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, row_next(sd, t.n)) + fy};
     }
     case Hit::Next: {
         Rect r = next_drawn(t.n, frame_now_);
@@ -954,6 +956,7 @@ void Style::squeeze_ops(Frame& f, uint16_t first, int n0, int side, fx k, int a)
         }
         if (dev_side(sd) && ((id >= kOpDev && id < kOpDev + 3 * kDevTiles) ||
                              (id >= kOpHot && id < kOpHot + 3 * kDevHot) ||
+                             std::find(std::begin(kOpDevSub), std::end(kOpDevSub), id) != std::end(kOpDevSub) ||
                              std::find(std::begin(kOpDevWipe), std::end(kOpDevWipe), id) != std::end(kOpDevWipe))) {
             f.ops[w++] = o;
             continue;
@@ -1372,7 +1375,6 @@ constexpr double kPullNeed = 0.36, kInkSpan = 0.16, kMarkFrom = 0.5, kMarkSpan =
 constexpr int kMenuBase = px_of(tok::rail_textBaseline) - kTextSlotDy;
 constexpr int kMenuRow = px_of(tok::rail_textTop) + kTextSlotDy;
 constexpr int kMenuHeadY = px_of(tok::rail_headerBaseline) - kMenuBase, kMenuFootY = kCardY - 2 * kMenuBase;
-constexpr int kMenuNoX = 352, kMenuHalf = kMenuNoX - px_of(tok::rail_contentX0) + px_of(tok::rail_focusX);
 constexpr int kMenuClear = 310, kMenuLag = 30, kMenuSwipeClear = 260, kMenuSwipeMs = 300, kMenuAfter = 600;
 constexpr int kMenuFar = 5, kMenuNear = 5;
 constexpr double kMenuSlack = 0.06;
@@ -5429,6 +5431,7 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
         int top = top_of(sd, k);
         if (top >= band.y1 || top_of(sd, k + 1) <= band.y0 || !list_item(sd, k, it))
             continue;
+        top += part_of(sd, k) == SetRow::Tail ? kTwoDy - kTextSlotDy : 0;
         const std::string& value = it.tracked || queue ? it.time : it.value;
         int vw = queue ? (queue_w64(it) + 63) / 64 : art || value.empty() ? 0 : wide(kTextValue, value);
         RowFit rf = row_fit(sd, it, vw * 64);
@@ -5443,6 +5446,8 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
         if (art)
             add(line_box(rf.x, rf.x + wide(rf.sub, rf.sub_line), top + shift + px_of(tok::rail_artSubBaseline),
                          px_of(tok::rail_artSub), 0));
+        if (!it.pair.empty())
+            add(line_box(kMenuNoX, kMenuNoX + wide(rf.title, it.pair), top + base, px_of(tok::rail_textTitle), 0));
         if (vw)
             add(line_box(x1 - vw, end, top + base, px_of(tok::rail_textValue), 0));
     }
@@ -5695,6 +5700,9 @@ int Style::lay_rows(int side, PushRow* out) const
             Rect r = dev_box(sd, i, frame_now_);
             row(r.y1 + kDevGap / 2, r, true);
         }
+        for (int k = 0; dev_side(sd) && k < kDevSubs; k++)
+            if (Rect r = dev_sub_box(sd, k, frame_now_); r.y1 > r.y0)
+                row(r.y1, r, true);
         for (size_t i = 0; sign_page(sd) && sd.sign && i < sign_steps(sd).size(); i++) {
             Rect r = line_box(0, 1, sign_base((int)i), kSignStep.px, px_of(tok::rail_homeSubLine));
             row(r.y1, r);
@@ -5703,8 +5711,10 @@ int Style::lay_rows(int side, PushRow* out) const
             row(ctl_top(sd) + kCtlH, square(0, ctl_top(sd) + (kCtlH - kCtlSide) / 2, kCtlSide));
         int end = art_list(sd) || text_list(sd) ? rows_shown(sd) : 0, foot = pins(sd) ? notes_y1(sd) : kScreen.y1;
         for (int k = first_row(sd); k < end; k++) {
-            int y = top_of(sd, k) + fold_dy(side, k, frame_now_), next = top_of(sd, k + 1);
-            next += k + 1 < end ? fold_dy(side, k + 1, frame_now_) : 0;
+            if (part_of(sd, k) == SetRow::Tail)
+                continue;
+            int y = top_of(sd, k) + fold_dy(side, k, frame_now_), next = top_of(sd, row_next(sd, k));
+            next += row_next(sd, k) < end ? fold_dy(side, row_next(sd, k), frame_now_) : 0;
             Rect r = line_box(0, 1, y + px_of(tok::rail_textBaseline), px_of(tok::rail_textTitle), 0);
             if (pick_side(sd))
                 r = pick_rect(sd, k * kPickAcross);
@@ -8183,7 +8193,7 @@ Rect Style::press_rows(const Side& sd, int row, int dy) const
             {kScreen.x0, over, rx0, kNextFoot});
     }
     int top = top_of(sd, row) + fold_dy((int)(&sd - sides_), row, frame_now_) + set_dy(sd, row, frame_now_) + dy,
-        h = row_top(sd, row + 1) - row_top(sd, row);
+        h = row_top(sd, row_next(sd, row)) - row_top(sd, row);
     return Rect{kScreen.x0, top + inset, rx0, top + h - inset}.intersect({kScreen.x0, list_top(sd), rx0, kScreen.y1});
 }
 
@@ -8305,6 +8315,7 @@ void Style::press_copy(Frame& f, uint16_t id, Rect clip, int a, int64_t now, int
     Rect s = kPressSlot;
     bool home = sd.screen == (int)Screen::Home, np = sd.screen == (int)Screen::Np;
     int dy = np ? kNextDy : row_dy(sd, row), x = px_of(tok::rail_contentX0) - s.x0;
+    dy += part_of(sd, row) == SetRow::Lead ? kTwoPress : 0;
     int top = home ? home_item(row, home_edge(sd))
               : np ? next_drawn(row, now).y0 + fold_dy(press_.side, row, now)
                    : top_of(sd, row) + fold_dy(press_.side, row, now) + set_dy(sd, row, now);
@@ -9896,11 +9907,32 @@ void Style::wrap_rows(SetModel& m) const
 {
     int room64 = (px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0)) * 64;
     for (std::vector<SetRow>& rows : m.rows) {
-        if (std::none_of(rows.begin(), rows.end(), [](const SetRow& r) { return r.line; }))
+        if (std::none_of(rows.begin(), rows.end(), [](const SetRow& r) { return r.line || !r.room.empty(); }))
             continue;
         std::vector<SetRow> out;
         for (SetRow& r : rows) {
             std::vector<std::string> parts;
+            if (!r.room.empty()) {
+                TextStyle st{Weight::StyleSemiBold, px_of(tok::rail_textTitle)};
+                int beside = fonts_.width64(kTextValue, r.room.c_str()) + px_of(tok::rail_trackTitleGap) * 64;
+                parts = wrap_lines(fonts_, st, r.title, room64 - beside, SIZE_MAX);
+                size_t at = parts.size() < 2 ? std::string::npos : r.title.find(parts[0]);
+                if (at != std::string::npos)
+                    at = r.title.find_first_not_of(' ', at + parts[0].size());
+                if (at != std::string::npos) {
+                    SetRow tail = r;
+                    tail.title = r.title.substr(at);
+                    tail.value.clear();
+                    tail.svc += "/1";
+                    tail.part = SetRow::Tail;
+                    r.title = std::move(parts[0]);
+                    r.part = SetRow::Lead;
+                    out.push_back(std::move(r));
+                    out.push_back(std::move(tail));
+                    continue;
+                }
+                parts.clear();
+            }
             if (r.line)
                 parts = wrap_lines(fonts_, kTextValue, r.title_given ? r.title : cased(r.title), room64, SIZE_MAX);
             if (parts.size() < 2) {
@@ -9921,17 +9953,18 @@ void Style::wrap_rows(SetModel& m) const
 
 int Style::fold_draw(const Side& sd, int64_t now, FoldDraw* out, int cap) const
 {
-    int ms = ms_of(tok::rail_panelMs), pitch = px_of(tok::rail_textPitch), n = 0;
+    int ms = ms_of(tok::rail_panelMs), n = 0;
     int y = top_of(sd, 0) + fold_shift(sd, now);
     fx q = curve(Curve::Arrive, fx_div(fx_int((int)std::min<int64_t>(now - set_fold_.at, ms)), fx_int(ms))), acc = 0;
     for (const FoldRow& r : set_fold_.rows) {
         fx k = r.kind == FoldRow::Stay ? kOne : r.kind == FoldRow::Gone ? kOne - q : q;
         bool head = r.to >= 0 ? head_row(sd, r.to) : r.row.key == kRowHead;
-        int h = head ? kSetHeadH : pitch, top = y + fx_round(acc), slot = slot_by_id(sd, r.id);
+        SetRow::Part part = r.to >= 0 ? part_of(sd, r.to) : r.row.part;
+        int h = head ? kSetHeadH : part_h(part), top = y + fx_round(acc), slot = slot_by_id(sd, r.id);
         acc += fx_mul(fx_int(h), k);
         if (slot < 0 || k <= 0 || n == cap || top + h <= list_top(sd) || top >= kScreen.y1)
             continue;
-        out[n++] = {slot, top, k, r.to, h, head ? kSetHeadDy : kTextSlotDy};
+        out[n++] = {slot, top, k, r.to, h, head ? kSetHeadDy : part == SetRow::Tail ? kTwoDy : kTextSlotDy};
     }
     return n;
 }
@@ -11632,6 +11665,22 @@ void Style::paint_devs(Canvas& c, const Side& sd) const
         dev_line(c, sd, kDevName, devs_[i].dev.name, text_slot(k).y0, roles_.light);
         dev_line(c, sd, kTextValue, devs_[i].state, text_slot(k + 1).y0, roles_.toast_sub);
     }
+    if (int i = dev_of_sub(0); i >= 0) {
+        const DevTile& t = devs_[(size_t)i].subs;
+        int x0 = px_of(tok::rail_contentX0) + kDevIn, x1 = edge_of(sd), y = text_slot(kDevSongSlot).y0;
+        std::string by = fit(kTextValue, t.artist, (x1 - x0) * 32);
+        int w = t.artist.empty() ? 0 : (fonts_.width64(kTextValue, by.c_str()) + 63) / 64 + kDevGap;
+        if (x1 > x0 && !c.clip().intersect(text_slot(kDevSongSlot)).empty()) {
+            draw_line(c, kTextValue, by, x1, y + dev_base(kTextValue), roles_.text2, true);
+            draw_line(c, kDevName, fit(kDevName, t.song, (x1 - x0 - w) * 64), x0, y + dev_base(kTextValue),
+                      roles_.light, false);
+        }
+    }
+    for (int k = 1; k < kDevSubs; k++)
+        if (int i = dev_of_sub(k); i >= 0 && !c.clip().intersect(text_slot(kDevVerbSlot)).empty())
+            draw_line(c, kDevName, cased(devs_[(size_t)i].subs.verbs[(size_t)k - 1]),
+                      k == 1 ? px_of(tok::rail_contentX0) + kDevIn : kMenuNoX,
+                      text_slot(kDevVerbSlot).y0 + dev_base(kDevName), roles_.light, false);
 }
 
 void Style::paint_hot(Canvas& c) const
@@ -11683,6 +11732,7 @@ void Style::dev_ops(Frame& f, uint16_t first, const Side& sd, Rect band, Rect vi
     fx small = fx_div(tok::rail_textTitle, tok::rail_homeLabel), big = fx_div(tok::rail_homeLabel, tok::rail_textTitle);
     auto to = [](int a, int b, fx g) { return fx_round(fx_lerp(fx_int(a), fx_int(b), g)); };
     uint32_t lit = mix(roles_.fill, (roles_.fill_a * 100 + 128) / 256, roles_.toast);
+    dev_sub_ops(f, first, sd, from, x1, view, now);
     for (int i = 0; i < (int)devs_.size(); i++) {
         const DevRun& r = devs_[(size_t)i];
         Rect t = dev_box(sd, i, now);
@@ -11715,6 +11765,30 @@ void Style::dev_ops(Frame& f, uint16_t first, const Side& sd, Rect band, Rect vi
                                           curve(Curve::Wipe, fx_div(fx_int((int)(u % half)), fx_int(half)))));
         (u < half ? box.x1 : box.x0) = at;
         fill(kOpDevWipe[wipes++], box, hot && left <= t.x0 ? roles_.on_key : roles_.key);
+    }
+}
+
+void Style::dev_sub_ops(Frame& f, uint16_t first, const Side& sd, int from, int x1, Rect view, int64_t now) const
+{
+    int x0 = px_of(tok::rail_contentX0) + kDevIn;
+    for (int k = 0; k < kDevSubs; k++) {
+        Rect r = dev_sub_box(sd, k, now), clip = r.intersect(view);
+        bool second = k == 2;
+        int half = k ? second ? x1 : kMenuNoX : x1, s0 = second ? kMenuNoX : x0;
+        if (r.y1 <= r.y0 || clip.empty() || half <= s0)
+            continue;
+        Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpDevSub[k]));
+        if (!o)
+            continue;
+        const Pl& p = pl_[pl_of((uint16_t)(kStyL0 + from))];
+        const TextStyle& st = k ? kDevName : kTextValue;
+        int y = text_slot(k ? kDevVerbSlot : kDevSongSlot).y0;
+        o->layer = (uint16_t)(kStyL0 + from);
+        o->version = p.ver;
+        o->stand = p.stand();
+        o->src = {s0, y, half, y + kTextSlotH};
+        o->xf = Xform::at(fx_int(x0 - s0), fx_int(r.y0 + px_of(tok::rail_textBaseline) - y - dev_base(st)));
+        o->clip = clip;
     }
 }
 
@@ -12288,7 +12362,7 @@ Style::RowFit Style::row_fit(const Side& sd, const Item& it, int right64) const
     if (!art && (it.line || it.head))
         rf.title = kTextValue;
     rf.sub = {Weight::StyleRegular, px_of(tok::rail_artSub)};
-    rf.x = art ? art_side_x(sd) : tracked ? sd.track_x : px_of(tok::rail_contentX0);
+    rf.x = art ? art_side_x(sd) : tracked ? sd.track_x : px_of(tok::rail_contentX0) + (it.under ? kDevIn : 0);
     int w64 = (x1 - rf.x) * 64 - (right64 ? right64 + gap * 64 : 0);
     rf.line = fit(rf.title, it.title, w64);
     if (art)
@@ -12433,6 +12507,8 @@ int Style::row_ink(const Side& sd, int row, bool band) const
             int w64 =
                 std::max(fonts_.width64(rf.title, rf.line.c_str()), fonts_.width64(rf.sub, rf.sub_line.c_str()));
             x = rf.x + (w64 + 63) / 64;
+            if (!it.pair.empty())
+                x = kMenuNoX + (fonts_.width64(rf.title, it.pair.c_str()) + 63) / 64;
         }
     }
     return right && !band ? edge_of(sd) : x;
@@ -12588,6 +12664,10 @@ int Style::line_set(int side, bool band, Rect* b, int* ink, bool* arts, int n, i
         }
         for (int i = 0; dev_side(sd) && i < (int)devs_.size(); i++)
             if (Rect c = dev_box(sd, i, frame_now_).intersect({kScreen.x0, list_top(sd), kScreen.x1, kScreen.y1});
+                !c.empty())
+                art(c);
+        for (int k = 0; dev_side(sd) && k < kDevSubs; k++)
+            if (Rect c = dev_sub_box(sd, k, frame_now_).intersect({kScreen.x0, list_top(sd), kScreen.x1, kScreen.y1});
                 !c.empty())
                 art(c);
         if (heard_side(sd)) {
@@ -13594,6 +13674,12 @@ void Style::paint_face(Canvas& c, const Side& sd) const
     draw_line(c, kTextValue, line, x0, px_of(tok::rail_npArtistBaseline), roles_.text2, false);
 }
 
+std::string Style::count_fit(const Side& sd, const std::string& word, const std::string& count) const
+{
+    int room = (edge_of(sd) - px_of(tok::rail_contentX0) - kDevIn) * 64 - fonts_.width64(kHeaderWord, word.c_str());
+    return count.empty() ? count : fit(kHeaderCount, count, std::max(room, 0));
+}
+
 void Style::paint_header(Canvas& c, const Side& sd) const
 {
     std::string word, count;
@@ -13765,6 +13851,8 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
     RowFit rf = row_fit(sd, it, draw_line(c, kTextValue, it.value, x1, base, ink(value), true));
     uint32_t title = it.line || it.head ? r.text2 : it.marked ? r.key : tone(r.light);
     draw_line(c, rf.title, rf.line, rf.x + dx, base, ink(title), false);
+    if (!it.pair.empty())
+        draw_line(c, rf.title, it.pair, kMenuNoX + dx, base, ink(title), false);
 }
 
 void Style::paint_press(Canvas& c) const
@@ -13799,8 +13887,14 @@ void Style::paint_press(Canvas& c) const
     }
     if (sd.screen != (int)Screen::Home) {
         Item it;
-        if (list_item(sd, press_.painted, it))
-            row_lines(c, sd, it, kPressSlot.y0 - (art_list(sd) && !it.tracked ? kArtSlotDy : kTextSlotDy), dx, true);
+        int row = press_.painted, y = kPressSlot.y0;
+        if (part_of(sd, row) == SetRow::Lead) {
+            y -= kTwoPress;
+            if (list_item(sd, row + 1, it))
+                row_lines(c, sd, it, y - kTextSlotDy + kTwoLine, dx, true);
+        }
+        if (list_item(sd, row, it))
+            row_lines(c, sd, it, y - (art_list(sd) && !it.tracked ? kArtSlotDy : kTextSlotDy), dx, true);
         return;
     }
     HomeLine ls[kHomeLines];
@@ -14168,7 +14262,7 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
     case Hit::Row: {
         int fy = fold_dy((int)(&sd - sides_), t.n, frame_now_);
         int y1 = pins(sd) && !pinned(sd, t.n) ? notes_y1(sd) : kScreen.y1;
-        return cut({kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, t.n + 1) + fy},
+        return cut({kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, row_next(sd, t.n)) + fy},
                    {kScreen.x0, list_top(sd), rail, y1});
     }
     case Hit::Tile: {
@@ -14215,6 +14309,8 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
                    ? nine_rect(np_art(), t.n)
                    : Rect{};
     case Hit::Device:
+        if (dev_side(sd) && t.n >= kDevTiles)
+            return cut(dev_sub_box(sd, t.n - kDevTiles, frame_now_), {kScreen.x0, list_top(sd), rail, kScreen.y1});
         return dev_side(sd) && t.n >= 0 && t.n < (int)devs_.size()
                    ? cut(dev_box(sd, t.n, frame_now_), {kScreen.x0, list_top(sd), rail, kScreen.y1})
                    : Rect{};
@@ -14302,10 +14398,14 @@ void Style::targets(const Side& sd, F&& f) const
     for (int i = 0; dev_side(sd) && i < (int)devs_.size(); i++)
         if (see({Hit::Device, i}))
             return;
+    for (int k = 0; dev_side(sd) && k < kDevSubs; k++)
+        if (see({Hit::Device, kDevTiles + k}))
+            return;
     for (int r = list_size(sd) - pins(sd); pins(sd) && r < list_size(sd); r++)
         if (see({Hit::Row, r}))
             return;
-    for (int r = first_row(sd), n = rows_shown(sd); r < n; r++)
+    int from = first_row(sd);
+    for (int r = from - (part_of(sd, from) == SetRow::Tail), n = rows_shown(sd); r < n; r = row_next(sd, r))
         if (see({Hit::Row, r}))
             return;
     for (int i = 0, n = heard_side(sd) ? heard_count(heard_) : 0; i < n; i++)
@@ -14412,6 +14512,10 @@ uint16_t Style::dev_cls(const Side& sd, const Target& t, int& sheet) const
     case Hit::Row:
         return dev_row_cls(sd, t.n, sheet);
     case Hit::Device:
+        if (sheet_on() && t.n > kDevTiles) {
+            sheet = t.n - kDevTiles - 1;
+            return kClsUnclassed;
+        }
         return kClsBt;
     case Hit::Column:
         return (uint16_t)(kClsVol | (page_side(sd, PageId::Bt) ? kClsBt : 0));
@@ -14512,7 +14616,7 @@ uint64_t Style::dev_key(const Side& sd, const Target& t) const
     case Hit::Row:
         return row_mark(sd, t.n);
     case Hit::Device:
-        return text(devs_[(size_t)t.n].dev.path);
+        return text(devs_[(size_t)dev_at_hit(t.n)].dev.path) + (uint64_t)(t.n < kDevTiles ? 0 : t.n - kDevTiles + 1);
     case Hit::Menu:
         return (pr_.on ? pr_.power ? 0x20 + (uint64_t)pshow_.power[t.n] : 0x10 + (uint64_t)pshow_.row[t.n]
                        : (uint64_t)wh_.rows.row[t.n]) + 1;
@@ -14733,15 +14837,15 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
     });
     bool lists = sd.screen != (int)Screen::Home && !np_side(sd) && !pick_side(sd) && (art_list(sd) || text_list(sd));
     int first = lists ? first_row(sd) : 0, last = lists ? rows_shown(sd) : 0;
-    for (int r = 0, n = lists && off ? list_size(sd) - pins(sd) : 0; r < n && !done; r++) {
-        if (r >= first && r < last)
+    for (int r = 0, n = lists && off ? list_size(sd) - pins(sd) : 0; r < n && !done; r = row_next(sd, r)) {
+        if (row_next(sd, r) > first && r < last)
             continue;
         DevSpot s;
         s.zone = DevZone::Page;
         s.hit = Hit::Row;
         s.n = r;
         s.key = row_mark(sd, r);
-        s.rect = s.whole = {kScreen.x0, top_of(sd, r), rail, top_of(sd, r + 1)};
+        s.rect = s.whole = {kScreen.x0, top_of(sd, r), rail, top_of(sd, row_next(sd, r))};
         s.cls = dev_row_cls(sd, r, s.sheet);
         s.press = pressable(sd, r);
         s.off = true;

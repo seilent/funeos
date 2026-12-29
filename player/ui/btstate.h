@@ -39,6 +39,10 @@ struct PhoneArt {
     bool matches(const BtPhone& p) const { return matches(p.address, p.img); }
 };
 
+constexpr int64_t kBtFreshMs = 5000, kBtTurnMs = 25000;
+inline constexpr const char* kPlayTo = "play to it";
+inline constexpr const char* kPlayFrom = "play from it";
+
 enum class BtApp { Named, Skipped, Unnamed };
 
 const BtDevice* bt_device(const BtModel& m, const std::string& path);
@@ -48,6 +52,7 @@ bool bt_audio_sink(const BtDevice& d);
 BtPhone bt_phone(const BtModel& m, bool scope = true);
 bool bt_down(const BtModel& m, bool present, bool lost);
 int bt_seconds(const BtModel& m, int64_t now);
+std::string bt_link_word(const BtDevice& d, bool playing);
 std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope = true);
 std::string bt_address(const std::string& path);
 std::string bt_path(const std::string& address);

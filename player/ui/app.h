@@ -412,7 +412,7 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
-constexpr int kCardPart = kPressRingHalo - kPressHalo, kPulsePart = kPressOver - kPressHalo;
+constexpr int kPulsePart = kPressOver - kPressHalo;
 static_assert(RingRow::kRings <= kPressRings, "a ring row's rings lit at once fit the ring layers");
 static_assert(2 * (int64_t)tok::vol_glowRing * std::max(tok::detailRing, tok::detailBlockRing) / tok::vol_ring <
                   tok::detailRingGap,
@@ -1442,15 +1442,17 @@ public:
     bool bt_scope() const;
     bool receiver_hold() const;
     bool hybrid_on() const { return board::kHybrid && prefs().bt_hybrid; }
-    bool link_scope() const { return bt_scope() || rx_standing() || link_held_; }
+    bool link_scope() const { return bt_scope() || rx_standing() || link_held_ || !rx_stay_.empty(); }
+    bool rx_shared() const { return style_on() || (!rx_stay_.empty() && !bt_scope() && !hybrid_on()); }
     bool receiver_link() const { return bt_present_ && bt_.role == BtRole::Receiver && link_scope(); }
-    bool receiver_sole() const { return !hybrid_on() && (style_on() ? phone_plays() : receiver_link()); }
+    bool receiver_sole() const { return !hybrid_on() && phone_plays(); }
     bool rx_kept() const { return style_on() && prefs().bt_receiver; }
     bool rx_switched() const { return rx_kept() && prefs().bt_radio; }
     bool rx_standing() const
     {
         return bt_present_ && rx_switched() && !dac_held() && (rx_want_ || bt_.role == BtRole::Receiver);
     }
+    bool rx_on() const { return rx_standing() || !rx_stay_.empty(); }
     void rx_switch(bool on, int64_t now);
     bool phone_plays() const;
     bool phone_front() const;
@@ -1462,6 +1464,7 @@ public:
     bool web_known() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
     void pair_menu(bool on, int64_t now, bool search = false);
+    void pair_menu_set(bool on, int64_t now);
 #if FD_DEVCTL
     void pair_menu_tap(const std::string& address);
     std::string pair_menu_note() const;
@@ -1755,6 +1758,7 @@ public:
     void shot_play_open(int64_t now);
     void shot_first_next(int64_t now) { first_next(now); }
     void shot_first_end(int64_t now) { first_end(now); }
+    void shot_bt_press(int key, int64_t now) { style_bt_press({key, {}}, now); }
     void shot_open_page(PageId id, int64_t now)
     {
         if (id == PageId::Settings)
@@ -2839,7 +2843,7 @@ public:
     int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
     bool bt_holds_sleep() const;
     bool bt_link_holds() const;
-    bool bt_audio_connected() const { return bt_connected(bt_, link_scope()) != nullptr; }
+    bool bt_audio_holds() const { return bt_.holds_sleep && (bt_.role != BtRole::Receiver || link_scope()); }
     bool route_holds_sleep() const;
     bool jack_plays_dark() const;
     bool radio_rests(int64_t now) const;
@@ -3401,10 +3405,13 @@ private:
     bool style_flip_pick(SettingsPage::Act& a, int64_t now);
     void style_toggle(style::SetRow& r, SettingsPage::Key k) const;
     static void style_band_level(style::SetRow& r, const EqPane& q, int band, EqField f);
-    void style_bt_rows(style::SetModel& m, int64_t now) const;
+    void style_bt_rows(style::SetModel& m) const;
     bool style_bt_follows() const;
     void style_bt_press(const style::SetPress& p, int64_t now);
     void style_bt_known(BtPage::Act a);
+    void bt_turn(const BtEvent& e, int64_t now);
+    void bt_ask_way(const std::string& path, int64_t now);
+    bool page_question(const BtEvent& e, int64_t now);
     void style_bt_place(int p, int64_t now);
     bool bt_sheet(SheetAsk& a) const;
     void bt_act(BtPage::Act a, int64_t now, bool by_key);
@@ -6414,8 +6421,7 @@ private:
     void rx_role_take(int64_t now);
     void rx_keep(bool on, int64_t now);
     void rx_edges(int64_t now);
-    void rx_started();
-    void rx_picked();
+    void rx_picked(const std::string& path, bool turn);
     bool rx_awake() const;
     bool bt_entering() const;
     void post_output();
@@ -9539,12 +9545,13 @@ private:
     std::string link_name_;
     bool pair_menu_ = false;
     int64_t pair_tail_ = -1;
-    bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, np_played_ = false, output_sent_ = true;
+    bool force_scope_ = false, was_playing_ = false, np_played_ = false, output_sent_ = true;
     enum class RxDrop : uint8_t { None, Now, Left };
     RxDrop rx_drop_ = RxDrop::None;
     bool rx_front_ = false, rx_out_ = false, rx_want_ = false, rx_took_ = false, rx_heard_ = false;
+    bool rx_want_turn_ = false;
     int64_t rx_ring_by_ = -1;
-    bool link_held_ = false, page_seen_ = false, awake_told_ = false, rx_left_ = false,
+    bool link_held_ = false, page_seen_ = false, rx_left_ = false,
          vol_of_phone_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
@@ -9552,6 +9559,9 @@ private:
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
     int64_t flip_at_ = -1, phone_out_at_ = -1;
     bool rx_leave_ = false;
+    std::string rx_stay_;
+    int64_t rx_stay_by_ = -1;
+    uint32_t rx_stay_fails_ = 0;
     BtPhone rx_view_;
     struct RxAsk {
         uint32_t gen = 0;

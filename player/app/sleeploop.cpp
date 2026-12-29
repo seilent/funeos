@@ -20,7 +20,7 @@ bool SleepLoop::busy() const { return run_.active() || menu_wait_; }
 
 bool SleepLoop::ride(int64_t now)
 {
-    if (!board::kBtRidesSleep || !link_ || !link_->has_session() || app_.bt_audio_connected())
+    if (!board::kBtRidesSleep || !link_ || !link_->has_session() || app_.bt_audio_holds())
         return false;
     bool due = app_.screen_on() ? tty_at_ < 0 || now - tty_at_ >= kSleepTtyReadMs : !run_.active();
     if (due) {

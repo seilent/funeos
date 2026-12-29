@@ -12,11 +12,12 @@ constexpr int64_t kBtMgmtWaitMs = 2000;
 struct BtMgmtKey {
     std::string address;
     bool stored = false, failed = false, down = false;
+    int type = -1;
 };
 
 std::vector<uint8_t> bt_mgmt_fast(bool on);
 int bt_mgmt_status(const uint8_t* p, size_t n);
-bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored);
+bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored, int& type);
 bool bt_mgmt_failed(const uint8_t* p, size_t n, std::string& address);
 bool bt_mgmt_down(const uint8_t* p, size_t n, std::string& address);
 

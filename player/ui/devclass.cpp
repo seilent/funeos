@@ -63,7 +63,9 @@ const VerbCls kVerbs[] = {
     {"pick photo", kClsNet},
     {"pin to quickplay", 0},
     {"play", 0},
+    {"play from it", kClsBt},
     {"play next", 0},
+    {"play to it", kClsBt},
     {"queue", 0},
     {"remove", kClsData},
     {"remove app", kClsData},
@@ -411,7 +413,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::ClearFavs:
         return yes_no(item, kClsData);
     case K::BtLeave:
-        return is(item, "keep connected") || is(item, "disconnect") ? kClsBt | kClsAsk : dismiss(item, "cancel");
+        return is(item, "disconnect") ? kClsBt | kClsAsk : dismiss(item, "cancel");
     case K::BtPlay:
         return is(item, "disconnect and play") ? kClsBt | kClsAsk : dismiss(item, "cancel");
 #ifdef FD_BOARD_A105
@@ -527,8 +529,8 @@ uint16_t DevTree::cls_page(int page, int act)
         case B::Back:
         case B::None:
         case B::NowPlaying:
-        case B::NoPhone:
         case B::Played:
+        case B::Radio:
         case B::Codec:
         case B::Bluetooth:
         case B::Hybrid:

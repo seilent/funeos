@@ -24,24 +24,29 @@ inline constexpr const char* kHybridTitle = "mix phone audio";
 class BtPage {
 public:
     enum class Act {
-        None, Back, NowPlaying, NoPhone, Played, EqChanged, EqDelete, EqRename, Codec, Bluetooth, Hybrid, EqBand,
+        None, Back, NowPlaying, Played, Radio, EqChanged, EqDelete, EqRename, Codec, Bluetooth, Hybrid, EqBand,
         EqBandAdded, EqImport, EqPick, EqExport, EqUpdate, EqReset
     };
-    enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
+    enum Pivot { Devices, Eq, Settings, Search };
     static constexpr bool kRestFrame = true;
-    fx phones_top() const;
     struct HRow {
+        enum Kind { Device, Choice, Song, Add, Find, Wait, Radio };
+        Kind kind = Device;
         std::string path, name, state;
-        bool connected = false, search = false, found = false, audio = false, connecting = false;
+        bool connected = false, found = false, audio = false, connecting = false, playing = false, out = false,
+             both = false, ask = false, idle = false, source = false, sink = false;
+        int rank = -1;
         bool operator==(const HRow& o) const
         {
-            return path == o.path && name == o.name && state == o.state && connected == o.connected && search == o.search &&
-                   found == o.found && audio == o.audio && connecting == o.connecting;
+            return kind == o.kind && path == o.path && name == o.name && state == o.state && connected == o.connected &&
+                   found == o.found && audio == o.audio && connecting == o.connecting && playing == o.playing &&
+                   out == o.out && both == o.both && ask == o.ask && idle == o.idle && source == o.source &&
+                   sink == o.sink;
         }
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };
 
-    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, 1); }
+    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) {}
     void start();
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
@@ -60,9 +65,7 @@ public:
     void unpress_focus(int64_t now);
     void drop_unpress()
     {
-        was_phone_ = -1;
         list_.drop_unpress();
-        phones_list_.drop_unpress();
         eq_.list().drop_unpress();
     }
     uint64_t pane_stamp() const;
@@ -76,60 +79,37 @@ public:
     {
         rest_ = on;
         list_.set_rest(on);
-        phones_list_.set_rest(on);
         eq_.set_rest(on);
     }
     void set_lift(bool on) { eq_.set_lift(on); }
     ListView* rest_list()
     {
-        return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : pivot_ == Eq ? &eq_.list() : nullptr;
+        return pivot_ == Settings ? nullptr : pivot_ == Eq ? &eq_.list() : &list_;
     }
     void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false); }
     Rect list_clip() const
     {
         Rect r = content_rect();
-        if (pivot_ == Phone)
-            r.y0 = px(phones_top());
+        if (pivot_ == Search)
+            r.y0 = px(list_.top());
         return r;
     }
     PivotMotion& pivot_motion() { return motion_; }
     Rect pane_area() const { return content_rect(); }
     void set_visible(bool v) { visible_ = v; }
+    void tick(int64_t now);
     void set_jack_first(bool on, bool usb, int64_t now);
     void set_no_output(bool on, int64_t now);
     Act event(const Event& e, int64_t now);
     bool play_key();
-    Act back_key() { return header_action(); }
+    Act back_key(int64_t now) { return header_action(now); }
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus);
     Rect update(Canvas& c, int64_t now);
     bool step(int64_t now);
     bool animating(int64_t now) const;
     bool stale(int64_t now) const { return animating(now) || animating(drawn_at_); }
     bool rest_busy(int64_t now);
-    int press_ring(int64_t now, RingAt& at, fx& lit) const;
-    fx ring_scale(int64_t now) const { return pulse_scale(ring_pulse_, now); }
-    bool ring_pulses(int64_t now) const;
-    int ring_sweep(int64_t now) const { return pairing_sweep(now); }
-    PairingDraw& pairing_draw() { return pairing_; }
-    void hide_ring(bool on) { ring_hidden_ = on; }
-    bool ring_hidden() const { return ring_hidden_; }
-    void ring_shown(int64_t now)
-    {
-        if (pivot_ == Pairing)
-            press_.look(now);
-    }
-    bool ring_stale(int64_t now) const { return pivot_ == Pairing && press_.stale(now); }
-    bool phone_stale(int64_t now) const { return pivot_ == Phone && phone_.active && phone_press_.stale(now); }
-    bool phone_lit(int64_t now) const { return pivot_ == Phone && (!phone_press_.rest(now) || phone_glow_.live(now)); }
-    PressGlow* phone_glow(int64_t now, size_t& n, Rect& clip, int& a);
-    const std::vector<GlowText>& phone_text() const { return phone_text_; }
-    PressGlow& phone_glow_at() { return phone_glow_; }
-    void phone_shown(int64_t now)
-    {
-        if (pivot_ == Phone && phone_.active)
-            phone_press_.look(now);
-    }
-    ListView* press_list() { return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : nullptr; }
+    ListView* press_list() { return pivot_ == Devices || pivot_ == Search ? &list_ : nullptr; }
     Rect body() const { return content_rect(); }
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out);
@@ -167,58 +147,39 @@ public:
     }
     bool content_due(int64_t now) const
     {
-        return dirty_ || retry_ || (pivot_ == Eq && eq_.content_dirty()) ||
-               (pivot_ != Eq && m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_);
+        return dirty_ || retry_ || rides(now) || (pivot_ == Eq && eq_.content_dirty());
     }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
     bool still(int64_t now) const;
     bool held(int64_t now, HeldRows* out) const;
-    int64_t wake_at(int64_t now) const;
+    int64_t wake_at() const;
     bool pressed_item() const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
-    bool headset_target(std::string& path, std::string& name) const;
-    bool phone_target(std::string& path, std::string& name) const;
+    bool device_target(std::string& path, std::string& name, bool& both, bool& out) const;
     void cancel_touch();
     void hold_presses(int64_t now)
     {
-        press_.hold(now);
-        phone_press_.hold(now);
         list_.hold_presses(now);
-        phones_list_.hold_presses(now);
     }
-    bool presses_rest(int64_t now) const
-    {
-        return press_.rest(now) && phone_press_.rest(now) && list_.presses().rest(now) &&
-               phones_list_.presses().rest(now);
-    }
+    bool presses_rest(int64_t now) const { return list_.presses().rest(now); }
     int64_t press_due(int64_t now) const;
-    const Press& press() const { return press_; }
-    const Press& phone_press() const { return phone_press_; }
-    Rect phone_rect() const;
     ListView& list() { return list_; }
-    const PairingDraw& pairing() const { return pairing_; }
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     void key_down(int64_t now);
     void key_up(int64_t now)
     {
-        press_.key_up(now);
-        phone_press_.key_up(now);
         list_.key_up(now);
-        phones_list_.key_up(now);
         eq_.key_up();
         key_glow_ = false;
         dirty_ = glow_.off() || dirty_;
     }
     void reset_presses()
     {
-        press_.reset();
-        phone_press_.reset();
         list_.reset_presses();
-        phones_list_.reset_presses();
     }
     void invalidate() { dirty_ = true; }
     void set_codec(const std::string& v)
@@ -230,14 +191,7 @@ public:
         }
     }
     const std::string& codec() const { return codec_; }
-    void set_audio(bool on)
-    {
-        if (on != audio_) {
-            audio_ = on;
-            rev_++;
-            dirty_ = true;
-        }
-    }
+    void set_audio(bool on, int64_t now);
     void set_hybrid(bool on)
     {
         if (on != hybrid_) {
@@ -249,70 +203,69 @@ public:
     int settings_focus() const { return std::min(settings_focus_, settings_rows() - 1); }
     void land(bool kept = false);
     int pivot() const { return pivot_; }
-    int pivots() const { return chrome_.pivots(); }
-    bool header_closes() const;
+    static constexpr int pivots() { return board::kHosted ? Devices + 1 : Settings + 1; }
+    int tab_of(int label) const { return label == chrome_.pivots() - 1 ? (int)Search : label; }
+    bool header_closes() const { return pivot_ == Search || !choice_.empty(); }
+    bool searching() const { return pivot_ == Search; }
+    bool phone_up() const { return phone_.active; }
     bool switching() const { return m_.switching; }
     BtWindow window() const { return m_.window; }
-    bool phone_up() const { return phone_.active; }
-    bool starting() const { return !m_.up && !m_.switching && !down_; }
+    bool starting() const { return !m_.up && !m_.switching && !down_ && m_.radio; }
     bool off() const { return board::kHosted && !down_ && m_.up && !m_.adapter.empty() && !m_.powered; }
     void switch_pivot(int p, int64_t now, int dir = 0);
     void land_pivot(int p, int64_t now);
     void focus_device(const std::string& path, int64_t now);
+    void leave_search(const std::string& path, int64_t now);
+    void refused(int64_t now);
+    void ask_gone(const std::string& path, int64_t now);
+    bool question(const BtEvent& e, const std::string& name, int64_t now);
+    void answer(bool yes, int64_t now);
+    bool asks() const { return ask_.token != 0; }
+    void turn(const std::string& path, bool out, int64_t now);
+    void choose(const std::string& path, bool out, int64_t now);
+    void open_choice(const std::string& path, int64_t now);
+    const std::string& choice() const { return choice_; }
+    int opens_at(fx x, fx y);
     void to_top(int64_t now);
-    const std::vector<HRow>& headsets() const { return rows_.v; }
-    const std::vector<HRow>& phones() const { return phones_.v; }
+    const std::vector<HRow>& home() const { return home_; }
+    HRow::Kind kind(int row) const { return rows_.v[(size_t)row].kind; }
     std::vector<HRow> known() const;
     std::string headset_codec(const std::string& path) const { return codec_of(path, "A2DP-source"); }
     Act known_act(const std::string& path);
-    Act tile_act(const std::string& path);
-    ListView& phones_list() { return phones_list_; }
-    int phone_focus() const { return phone_focus_; }
-    bool block_focusable() const { return !name_.empty(); }
-    const std::string& phone_name() const { return name_; }
-    const std::string& phone_state() const { return state_; }
-    enum class RailKey { Block = 1, Known, Track, Search, Device, OwnName, Codec, Audio, Hybrid, Hint };
+    enum class RailKey { Device = 1, Song, Find, Wait, Codec, Audio, Hybrid, To, From, Answer, Ask };
     struct RailRow {
         std::string title, value, path;
         int key = 0;
         bool acts = false, named = false, line = false;
+        std::string pair;
     };
-    std::vector<RailRow> rail_rows(int pivot, bool track) const;
-    std::string rail_name() const { return name_.empty() ? empty_words() : name_; }
-    std::string rail_count(int64_t now) const;
+    std::vector<RailRow> rail_rows(int pivot) const;
+    bool named() const { return named_; }
+    bool visible() const { return m_.window == BtWindow::Both; }
+    std::string own_name() const { return bt_own_name(m_); }
     void show_pivot(int p, int64_t now);
-    bool aim(int key, const std::string& path, int64_t now);
-    Act pick(int key, const std::string& path, int64_t now);
-    std::string hint() const;
-    std::string pairing_state(int64_t now) const;
+    bool aim(const std::string& path, int64_t now);
+    Act pick(int key, const std::string& path, bool second, int64_t now);
+    Act tile_act(const std::string& path, int64_t now);
+    Act song_act(bool ring);
+    void open_search(int64_t now, bool moves = true);
     bool bond_pending() const;
     int focus_row() const { return pivot_ == Settings ? settings_focus() : list_.focus_row(); }
     int focus_part() const;
     Rect focus_part_rect(int part, int pad) const;
-    int seconds_left(int64_t now) const
-    {
-        return pivot_ != Eq && m_.window != BtWindow::None ? bt_seconds(m_, now) : -1;
-    }
-    Rect seconds_rect() const;
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
     bool settings_box(int i, fx& x1, fx& y0, fx& y1) const;
     int settings_hit(fx x, fx y) const;
-    bool phone_box(fx& y0, fx& y1) const;
-    bool phone_hit(fx y) const;
-    void block_box(fx& x1, fx& y0, fx& y1) const;
-    bool block_hit(fx x, fx y) const;
 #if FD_DEVCTL
     int settings_count() const { return settings_rows(); }
     std::string settings_name(int i) const { return settings_title(i); }
     int settings_pressed() const { return touch_down_ && pivot_ == Settings ? settings_hit(touch_x_, touch_y_) : -1; }
-    bool phone_pressed() const { return touch_down_ && pivot_ == Phone && !touch_phones_ && phone_hit(touch_y_); }
-    bool block_pressed() const { return touch_down_ && touch_block_; }
 #endif
     DrawMark draw_mark() const
     {
         bool dirty = dirty_ || (pivot_ == Eq && eq_.content_dirty());
-        return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty, retry_};
+        return {thumb_, fade_, drawn_at_, 0, drawn_off_, 0, dirty, retry_};
     }
     void set_draw_mark(const DrawMark& m)
     {
@@ -320,7 +273,6 @@ public:
         fade_ = m.fade;
         drawn_at_ = m.at;
         drawn_off_ = m.off;
-        drawn_secs_ = m.found;
         dirty_ = m.dirty;
         retry_ = m.retry;
     }
@@ -334,35 +286,55 @@ private:
         bool find(uint64_t key, int& row, int& col) const override;
     };
 
-    void build(int64_t now);
-    void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
-    std::string empty_words() const { return down_ ? "bluetooth unavailable" : "no devices"; }
-    const char* app_words() const
+    static bool newer(const HRow& a, const HRow& b)
     {
-        return m_.companion ? "pair the phone app in settings > system"
-                            : "for the phone app, turn on settings > system > phone app";
+        return a.connected != b.connected ? a.connected : (unsigned)a.rank < (unsigned)b.rank;
     }
-    Act block_action();
-    void ring_action();
-    void headset_action(int row);
-    void phone_action(int row);
+    void build(int64_t now);
+    void put(std::vector<HRow> v, int64_t now);
+    std::vector<HRow> device_rows() const;
+    std::vector<HRow> home_rows();
+    std::vector<HRow> search_rows() const;
+    const char* radio_word(bool none) const;
+    const char* held_word() const;
+    std::string next_ask(const std::string& but) const;
+    std::string link_state(const BtDevice& d, bool playing, const char* codec) const;
+    void add_choice(std::vector<HRow>& v) const;
+    bool turning(const BtDevice& d) const;
+    void ride_start(int64_t now);
+    int ride_px(int64_t now) const;
+    bool ride_band(int64_t now) const;
+    bool press_list_rest(int64_t now) const;
+    bool rides(int64_t now) const { return now - ride_at_ < (tok::motion_pivotRows >> kFxBits) && ride_at_ >= 0; }
+    const std::string& main_phone() const { return phone_.connected ? phone_.path : m_.last_phone; }
+    int label_of(int p) const { return p == Search ? chrome_.pivots() - 1 : p; }
+    void enter(int was, int64_t now);
+    void ring_spot();
+    std::string source_state(const BtDevice& d) const;
+    std::string sink_state(const BtDevice& d, bool audio) const;
+    void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "", int n = 0);
+    Act row_action(const HRow& h, bool ring, int64_t now);
+    Act row_action(int row, bool ring, int64_t now);
+    void device_action(const HRow& h, int64_t now);
+    void link(const std::string& path, bool out);
+    void find_action(const HRow& h, int64_t now);
+    void ask_search(bool again, int64_t now);
+    void close_search(int64_t now);
+    bool search_up() const { return m_.window == BtWindow::Both || m_.pending == BtWindow::Both; }
     std::string codec_of(const std::string& path, const char* transport) const;
-    Act header_action();
+    Act header_action(int64_t now);
     Act eq_event(const Event& e, int64_t now);
     int eq_output() const { return m_.role == BtRole::Receiver ? 0 : 1; }
     pos64 list_offset() const
     {
-        return pivot_ == Eq ? eq_.list().offset() : pivot_ == Phone ? phones_list_.offset() : list_.offset();
+        return pivot_ == Eq ? eq_.list().offset() : list_.offset();
     }
     bool retry();
-    void move_phone(int to, int64_t now);
     void apply_focus(int64_t now);
     void move_setting(int to, int64_t now);
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
-    void draw_phone(Canvas& c, int64_t now, bool hide_focus);
-    void draw_pairing(Canvas& c, int64_t now);
-    int pairing_sweep(int64_t now) const;
-    void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
+    bool draw_name(Canvas& c);
+    void draw_list(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, int64_t now);
     bool hybrid_row() const { return board::kHybrid && m_.role == BtRole::Receiver; }
     int settings_rows() const { return m_.role == BtRole::Headphones || hybrid_row() ? 2 : 1; }
@@ -376,10 +348,8 @@ private:
     }
     const char* row_sub(int i) const;
     void lay() const;
-    const Row& phone_laid() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
-    void phone_touch(HeldRows& out, int64_t now) const;
     void mark(int64_t now);
     Act settings_act(int row) const;
     void draw_motion(Canvas& c, int64_t now);
@@ -397,36 +367,43 @@ private:
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;
-    int pivot_ = Phone, from_pivot_ = Phone;
+    int pivot_ = Devices, from_pivot_ = Devices;
     uint32_t rev_ = 0;
-    std::string name_, state_, path_, codec_, focus_path_;
+    std::string codec_, focus_path_, tap_, aim_;
+    struct Question {
+        uint32_t token = 0;
+        bool again = false;
+        std::string path, name;
+        int64_t end = -1;
+    } ask_;
+    std::string choice_, turn_;
+    bool turn_out_ = false, ask_due_ = false;
+    int64_t turn_end_ = -1;
+    std::vector<std::pair<uint64_t, pos64>> places_;
+    int ride_from_ = 0, ride_row_ = 0, ride_dy_ = 0;
+    int64_t ride_at_ = -1;
+    std::vector<std::string> order_, found_order_;
+    std::vector<HRow> home_;
     BtPhone phone_;
-    int64_t ring_pulse_ = -1000000;
-    bool ring_hidden_ = false;
-    int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
-    int was_phone_ = -1;
+    bool named_ = false, fresh_ = false, held_rows_ = false;
+    int64_t fresh_end_ = -1, tap_end_ = -1;
+    int settings_focus_ = 0, settings_prev_ = -1;
     bool audio_ = true, hybrid_ = false;
     mutable std::vector<fx> tops_ = {0};
     mutable std::vector<int> heights_, pads_, bands_, sub_ys_;
     mutable std::vector<SettingsLines> row_lines_;
     mutable std::vector<std::vector<std::string>> sub_lines_;
-    mutable uint64_t laid_key_ = 0, phone_key_ = 0;
+    mutable uint64_t laid_key_ = 0;
     mutable bool laid_ = false;
-    mutable Row phone_row_;
     Tween settings_mix_;
-    Rows rows_, phones_;
-    ListView list_, phones_list_;
-    PairingDraw pairing_;
-    Press press_, phone_press_;
-    PressGlow glow_, back_glow_, phone_glow_;
-    std::vector<GlowText> phone_text_;
+    Rows rows_;
+    ListView list_;
+    PressGlow glow_, back_glow_;
     bool key_glow_ = false;
     EqPane eq_;
     EqStore* eqs_ = nullptr;
-    int drawn_secs_ = -1;
-    BtWindow shown_window_ = BtWindow::None;
-    bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
-    std::string shown_name_, shown_alias_;
+    bool shown_visible_ = false, visible_ = false;
+    std::string shown_alias_;
     bool dirty_ = true, retry_ = false, jack_first_ = false, usb_first_ = false, no_output_ = false, twin_ = false,
          quiet_ = false, rest_ = false;
     int64_t drawn_at_ = -1;
@@ -436,7 +413,7 @@ private:
     bool step_up_ = false, press_dirty_ = false;
     Thumb thumb_, from_thumb_;
     ThumbFade fade_;
-    bool touch_down_ = false, touch_list_ = false, touch_phones_ = false, touch_block_ = false;
+    bool touch_down_ = false, touch_list_ = false;
     fx touch_x_ = 0, touch_y_ = 0;
 };
 

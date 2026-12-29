@@ -1879,7 +1879,7 @@ export class Player {
 
   async toBrowser() {
     const s0 = this.app.state || {};
-    if (s0.receiver || s0.service || s0.phoneFile !== undefined)
+    if (s0.source === 'phone' || s0.service || s0.phoneFile !== undefined)
       throw { why: 'plays only on the device' };
     if (!s0.track || !s0.slots)
       return false;

@@ -138,6 +138,13 @@ int bt_seconds(const BtModel& m, int64_t now)
     return (int)std::max<int64_t>(0, (m.window_end - now + 999) / 1000);
 }
 
+std::string bt_link_word(const BtDevice& d, bool playing)
+{
+    if (d.both && d.runs != BtWay::None)
+        return d.runs == BtWay::To ? "sending" : "receiving";
+    return playing ? "playing" : "connected";
+}
+
 std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope)
 {
     if (!present || (!scope && m.role == BtRole::Receiver))

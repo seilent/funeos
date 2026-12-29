@@ -19,14 +19,14 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, Ready, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio, WifiScan, PairMenu
+        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio, WifiScan, PairMenu, Way, TurnNo
     } type = Page;
     static constexpr int kPanelNo = 2;
     BtRole role = BtRole::Receiver;
     BtCodec codec = BtCodec::Auto;
     std::string path, value, pin, target;
     int n = 0, cap = 0, num = 0;
-    bool reopen = false, spent = false;
+    bool reopen = false, spent = false, turn = false;
     BtTrack track;
 };
 

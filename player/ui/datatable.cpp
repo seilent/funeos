@@ -239,6 +239,7 @@ const std::vector<DataPath>& data_paths()
         {"bt/funecon.bonds", S},
         {"bt/pairing.pending", S},
         {"bt/pairing.ask", S},
+        {"bt/devices", S},
         {"player/", S},
         {"player.new/", S},
         {"player.gone/", S},

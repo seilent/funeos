@@ -87,6 +87,7 @@ trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "headset_state"
 trait kPortLevelMs 0
+trait kBtAskMs 25000
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "codec_filt"

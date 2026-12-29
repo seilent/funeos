@@ -30,7 +30,7 @@ void reset_row(Row& r)
 {
     r.ncells = 0;
     r.count_line = r.accent = r.bold = r.ring = false;
-    r.collection = r.lib_sub = r.song = false;
+    r.collection = r.lib_sub = r.song = r.inset = false;
     r.ring_lit = 0;
     r.thumbs = nullptr;
     r.primary.clear();
@@ -48,7 +48,7 @@ uint32_t row_key(const Row& r)
 {
     uint64_t h = (uint64_t)r.kind | (uint64_t)r.accent << 4 | (uint64_t)r.bold << 5 | (uint64_t)r.song << 6 |
                  (uint64_t)r.collection << 7 | (uint64_t)r.lib_sub << 8 | (uint64_t)r.count_line << 9 |
-                 (uint64_t)r.ring << 10 | (uint64_t)(r.accent && accent_off()) << 11;
+                 (uint64_t)r.ring << 10 | (uint64_t)(r.accent && accent_off()) << 11 | (uint64_t)r.inset << 12;
     for (const std::string* s : {&r.primary, &r.secondary, &r.album, &r.number, &r.trailing})
         h = hash64(*s, h);
     return (uint32_t)(h ^ h >> 32) | 1u;
@@ -906,7 +906,7 @@ int ListView::hit(fx x, fx y, int& col, bool& ring)
         return -1;
     const Row& at = slot(r);
     ring = at.collection && at.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
-    if (ring_r > 0)
+    if (ring_r > 0 && (at.ring || !ring_rows))
         ring = ring || ring_in(r, x, y, ring_x, ring_y, ring_r);
     return r;
 }

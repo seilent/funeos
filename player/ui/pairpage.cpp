@@ -261,7 +261,7 @@ std::string PairPage::count() const
         return "connected";
     if (paired_)
         return "paired";
-    return "";
+    return m_.code_late ? "timed out" : "";
 }
 
 std::string PairPage::hint(bool ring) const

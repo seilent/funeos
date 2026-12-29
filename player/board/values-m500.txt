@@ -90,6 +90,7 @@ trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "Output Select"
 trait kPortLevelMs 600
+trait kBtAskMs 25000
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""

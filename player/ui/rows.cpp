@@ -144,7 +144,7 @@ int row_title_x64(Fonts& f, const Row& r, bool ring)
 {
     if (r.collection && ring)
         return to64(tok::rowCollectionTextX);
-    if (ring)
+    if (ring || r.inset)
         return to64(tok::hubEdge + sz().songIndent);
     if (!r.number.empty())
         return to64(tok::hubEdge) + number_column64(f, r.number.size());
@@ -176,9 +176,10 @@ int loop_dir(int from, int to, int n)
     return fwd <= n - fwd ? 1 : -1;
 }
 
-void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots)
+void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots, bool deep)
 {
     word_ = word;
+    deep_ = deep && pivots.size() > 1;
     names_ = std::move(pivots);
     clear_parts();
     clear();
@@ -232,12 +233,19 @@ fx Chrome::gap(int k, int act) const
     return k == act - 1 ? tok::pivotLeadGap : k == act ? tok::pivotActiveGap : tok::pivotGap;
 }
 
+int Chrome::slot_label(int slot, int act) const
+{
+    if (deep(act))
+        return slot ? 0 : act;
+    int n = loop(act);
+    return ((act + slot) % n + n) % n;
+}
+
 int Chrome::slot_gap64(int slot, int act) const
 {
-    int n = pivots();
-    if (n <= 1)
+    if (loop(act) <= 1)
         return 0;
-    auto label = [&](int s) { return (size_t)(((act + s) % n + n) % n); };
+    auto label = [&](int s) { return (size_t)slot_label(s, act); };
     if (slot == -1)
         return w64_[0][label(-1)] + to64(tok::pivotLeadGap);
     int on = slot == 0 ? 1 : 0;
@@ -257,16 +265,16 @@ int Chrome::slot_pos64(int slot, int act) const
 
 int Chrome::step(int d) const
 {
-    int n = pivots();
-    if (n <= 1)
+    int n = loop(active_);
+    if (n <= 1 || deep(active_))
         return active_;
     return ((active_ + d) % n + n) % n;
 }
 
 int Chrome::pivot_x64(int i) const
 {
-    int n = pivots();
-    int slot = n > 1 ? ((i - active_) % n + n) % n : 0;
+    int n = loop(active_);
+    int slot = n > 1 && !deep(i) && !deep(active_) ? ((i - active_) % n + n) % n : 0;
     return to64(tok::hubEdge) + slot_pos64(slot, active_);
 }
 
@@ -321,7 +329,11 @@ void Chrome::switch_to(int i, int64_t now, int dir)
 
 int Chrome::from_slot_for(int i, int dir) const
 {
-    int n = pivots();
+    if (deep(i))
+        return -1;
+    if (deep(active_))
+        return loop(i) > 1 ? 1 : 0;
+    int n = loop(active_);
     if (n <= 1 || dir == 0)
         return active_ - i;
     int k = (((dir > 0 ? i - active_ : active_ - i) % n) + n) % n;
@@ -345,9 +357,10 @@ bool Chrome::draw(Canvas& c, Fonts& f, int64_t now) const
         c.set_clip(keep);
     }
     PageInk labels(c, InkRole::Plane, kPgChrome, 1);
-    int np = pivots(), row = to64(tok::hubEdge) + shift64(now);
-    for (int s = -(np - 1), sx = row + slot_pos64(s, active_); s < np; sx += slot_gap64(s, active_), s++) {
-        int i = ((active_ + s) % np + np) % np;
+    int row = to64(tok::hubEdge) + shift64(now);
+    for (int s = 1 - loop(active_), sx = row + slot_pos64(s, active_); s <= last_slot(active_);
+         sx += slot_gap64(s, active_), s++) {
+        int i = slot_label(s, active_);
         const ChromePart& part = pivot_parts_[(size_t)i];
         if (part.hidden)
             continue;
@@ -383,15 +396,14 @@ fx Chrome::label_alpha(int i, int64_t now) const
 
 int Chrome::travel_at(int layout, int fslot) const
 {
-    if (pivots() <= 1 || fslot == 0)
+    if (loop(layout) <= 1 || fslot == 0)
         return 0;
     return (std::abs(slot_pos64(fslot, layout)) + 63) >> 6;
 }
 
 int Chrome::strip_travel_at(int layout, int fslot) const
 {
-    int n = pivots();
-    if (n <= 1)
+    if (loop(layout) <= 1)
         return 0;
     int t1 = (std::abs(slot_pos64(-1, layout)) + 63) >> 6;
     int t2 = (std::abs(slot_pos64(1, layout)) + 63) >> 6;
@@ -411,11 +423,11 @@ int Chrome::strip_labels(int layout, int travel, StripLabel* out, int cap) const
 {
     static_assert(tok::motion_pivotLabel == 0 && tok::motion_pivotHeaderParallax == 0,
                   "a strip holds one style a label and the header holds its pen through a switch");
-    int np = pivots(), count = 0, x = 0, row = 0, base = px(tok::page_pivotBaseline);
+    int count = 0, x = 0, row = 0, base = px(tok::page_pivotBaseline);
     int edge = to64(tok::hubEdge);
-    for (int s = -(np - 1), x64 = edge + slot_pos64(s, layout); s < np && count < cap;
+    for (int s = 1 - loop(layout), x64 = edge + slot_pos64(s, layout); s <= last_slot(layout) && count < cap;
          x64 += slot_gap64(s, layout), s++) {
-        int i = ((layout + s) % np + np) % np;
+        int i = slot_label(s, layout);
         int k = s == 0 ? 1 : 0;
         Rect sc{((x64 + ink_[k][(size_t)i].first) >> 6) - 1, base - band_[k][0],
                 ((x64 + ink_[k][(size_t)i].second + 63) >> 6) + 1, base + band_[k][1]};
@@ -550,7 +562,7 @@ int Chrome::pivot_hit(fx x, fx y) const
     int64_t x64 = (int64_t)to_px(x) >> 10;
     for (int i = 0; i < pivots(); i++) {
         int x0 = pivot_x64(i), x1 = x0 + w64_[i == active_][i];
-        if (x64 >= x0 && x64 < x1)
+        if (shown(i) && x64 >= x0 && x64 < x1)
             return i;
     }
     return -1;
@@ -1377,8 +1389,10 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         return ok;
     }
     if (!r.secondary.empty()) {
+        int nb = top + (h - f.ascent(ps.px) - f.descent(ps.px)) / 2 + f.ascent(ps.px);
         int sb = (r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
-                               : top + h - px(sz().rowTextInset) - f.descent(ss.px)) +
+                  : r.bold && r.primary.empty() ? nb - fx_round(fx_mul(tok::capHeight, fx_int(ps.px - ss.px)) / 2)
+                                                : top + h - px(sz().rowTextInset) - f.descent(ss.px)) +
                  l.add[0];
         fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
         for (int k = 0; k < l.n[1]; k++)

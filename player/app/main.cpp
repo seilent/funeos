@@ -1391,35 +1391,61 @@ const std::vector<MotionCase>& motion_cases()
         {"setpair", 13800, {S::Home, 0},
          {set_open, {7400, {}, kEdge}, {9400, {H::Row, 0}}, {12200, {}, kEdge}}},
         {"setbt", 13600, {S::Home, 0},
-         {{2000, {H::Row, 2}},
-          {3400, {H::Row, 0}},
+         {{2000, {H::Row, 0}},
           {5200, {}, kEdge},
           {10000, {H::Header, 0}},
-          {11200, {H::Row, 4}},
+          {11200, {H::Row, 2}},
           {12400, {}, kEdge}}},
         {"setbtphone", 14000, {S::Home, 0},
-         {{2000, {H::Row, 0}},
+         {{2000, {H::Device, style::kDevTiles}},
+          {3400, {}, kEdge},
           {8200, {}, kEdge},
-          {9200, {H::Hero, 0}},
+          {9200, {H::Device, style::kDevTiles}},
           {10400, {}, kEdge},
           {11600, {}, kEdge},
           {12800, {}, kEdge}}},
         {"setbtleave", 9000, {S::Home, 0},
          {{2000, {}, kEdge},
-          {2500, {H::Row, 0}},
+          {2500, {H::Device, style::kDevTiles}},
           {3300, {}, kRaw, Ev::PlayDown},
           {3700, {}, kRaw, Ev::PlayHold},
           {5300, {}, kRaw, Ev::PlayHoldLong}}},
         {"setbtpair", 13600, {S::Home, 0},
-         {{2000, {H::Row, 1}},
-          {3400, {H::Row, 0}},
+         {{2000, {H::Row, 0}},
           {6000, {}, kEdge},
           {7600, {H::Row, 0}},
           {12200, {}, kEdge}}},
         {"setbteq", 13800, {S::Home, 0},
-         join({{{2000, {H::Row, 3}}, {3600, {H::Column, 2}}},
+         join({{{2000, {H::Row, 1}}, {3600, {H::Column, 2}}},
                vol_up(4400),
-               {{5400, {}, kEdge}, {6600, {}, kEdge}, {8000, {H::Row, 4}}, {9400, {H::Row, 1}}, {12400, {}, kEdge}}})},
+               {{5400, {}, kEdge}, {6600, {}, kEdge}, {8000, {H::Row, 2}}, {9400, {H::Row, 1}}, {12400, {}, kEdge}}})},
+        {"btc-empty", 4200, {S::Home, 0}, {}},
+        {"btc-saved", 4200, {S::Home, 0}, {}},
+        {"btc-phone", 4200, {S::Home, 0}, {}},
+        {"btc-search-playing", 4200, {S::Home, 0}, {}},
+        {"btc-search", 4200, {S::Home, 0}, {}},
+        {"btc-found", 4200, {S::Home, 0}, {}},
+        {"btc-ended", 4200, {S::Home, 0}, {}},
+        {"btc-failed", 4200, {S::Home, 0}, {}},
+        {"btc-ask", 4200, {S::Home, 0}, {}},
+        {"btc-pin", 4200, {S::Home, 0}, {}},
+        {"btc-late-pin", 4200, {S::Home, 0}, {}},
+        {"btc-late-code", 4200, {S::Home, 0}, {}},
+        {"btc-both", 4200, {S::Home, 0}, {}},
+        {"btc-off", 4200, {S::Home, 0}, {}},
+        {"btc-two-a", 4200, {S::Home, 0}, {}},
+        {"btc-two-b", 4200, {S::Home, 0}, {}},
+        {"btc-two-hold-a", 4200, {S::Home, 0}, {}},
+        {"btc-two-hold-b", 4200, {S::Home, 0}, {}},
+        {"btc-two-question", 4200, {S::Home, 0}, {}},
+        {"btc-two-saved", 4200, {S::Home, 0}, {}},
+        {"btc-two-ask", 4200, {S::Home, 0}, {}},
+        {"btc-silent", 4200, {S::Home, 0}, {}},
+        {"btc-nosong", 4200, {S::Home, 0}, {}},
+        {"btc-jack", 4200, {S::Home, 0}, {}},
+        {"btc-off-set", 4200, {S::Home, 0}, {}},
+        {"btc-car", 4200, {S::Home, 0}, {}},
+        {"btc-long", 4200, {S::Home, 0}, {}},
         {"setsignin", 12600, {S::Home, 0}, {set_open, {9600, {H::Row, 0}}, {11200, {}, kEdge}}},
         {"scrobrows", 11600, {S::Home, 0}, {set_open, {10000, {}, kEdge}}},
         {"scrobout", 17000, {S::Home, 0}, {set_open, {6600, {}, kEdge}}},
@@ -3397,7 +3423,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
     if (has("companion"))
         m.companion = true;
     if (has("open")) {
-        m.window = m.role == BtRole::Receiver ? BtWindow::Receiver : BtWindow::Source;
+        m.window = BtWindow::Both;
+        m.discoverable = m.searching = true;
         m.window_end = t + 87000;
         if (m.role == BtRole::Receiver)
             for (BtDevice& d : m.devices)
@@ -3844,6 +3871,155 @@ Lyrics scene_lyric(const std::string& how)
     return l;
 }
 #endif
+
+BtModel shot_bt_page(const std::string& what, int t)
+{
+    BtModel m;
+    m.up = m.powered = true;
+    m.adapter = "/org/bluez/hci0";
+    auto is = [&](const char* w) { return what == w; };
+    bool two = what.compare(0, 4, "two-") == 0, ours_b = is("two-b") || is("two-hold-b") || is("two-ask");
+    m.alias = !two ? board::kDeviceName : ours_b ? "fune b" : "fune a";
+    bool search = is("two-question") || is("two-ask") || is("search") || is("found") ||
+                  is("failed") || is("late-pin") || is("ask") || is("pin") || is("long");
+    bool plays = is("phone"), ours = is("search-playing");
+    bool sends = is("saved") || is("jack") || is("off-set") || is("car") || ours || (two && !ours_b);
+    m.role = sends ? BtRole::Headphones : BtRole::Receiver;
+    int n = 0;
+    auto dev = [&](const char* name, bool source, bool sink, bool paired, bool on) {
+        BtDevice d;
+        char a[32];
+        snprintf(a, sizeof a, "AA:BB:CC:00:00:%02d", ++n);
+        d.address = a;
+        d.path = bt_path(a);
+        d.alias = name;
+        d.paired = d.trusted = paired;
+        d.connected = on;
+        d.cls = source ? 0x5a020c : 0x240404;
+        if (source)
+            d.uuids.push_back(kBtSourceUuid);
+        if (sink)
+            d.uuids.push_back(kBtSinkUuid);
+        d.both = source && sink;
+        d.out = !source || (sink && m.role == BtRole::Headphones);
+        d.runs = !d.both || !on ? BtWay::None : m.role == BtRole::Headphones ? BtWay::To : BtWay::From;
+        m.devices.push_back(d);
+        return d.path;
+    };
+    auto pcm = [&](const std::string& path, bool sink, bool running) {
+        BtPcm c;
+        c.path = path + (sink ? "/a2dpsrc/sink" : "/a2dpsnk/source");
+        c.device = path;
+        c.transport = sink ? "A2DP-source" : "A2DP-sink";
+        c.codec = "AAC";
+        c.running = running;
+        c.opened = running;
+        m.pcms.push_back(c);
+    };
+    auto song = [&](const std::string& ph) {
+        BtPlayer pl;
+        pl.path = m.devices.back().player = ph + "/player0";
+        pl.device = ph;
+        pl.title = "Quiet Rooms";
+        pl.artist = "Ida Marsh";
+        pl.status = "playing";
+        pl.duration = 243000;
+        pl.position = 65000;
+        pl.position_at = t;
+        m.players.push_back(pl);
+    };
+    if (is("two-question") || is("two-saved")) {
+        dev("fune b", true, true, is("two-saved"), is("two-saved"));
+        m.devices.back().ask = true;
+        m.devices.back().runs = BtWay::None;
+    } else if (is("two-ask")) {
+        m.devices.clear();
+    } else if (two) {
+        std::string path = dev(ours_b ? "fune a" : "fune b", true, true, true, true);
+        (ours_b ? m.last_phone : m.last_headset) = path;
+        m.devices.back().avrcp = ours_b;
+        pcm(path, !ours_b, false);
+        m.pcms.back().codec = "LDAC";
+        dev("living room speaker", false, true, true, false);
+    } else if (is("silent")) {
+        std::string ph = m.last_phone = dev("pixel", true, false, true, true);
+        song(ph);
+        pcm(ph, false, true);
+        dev("car", false, true, true, true);
+        m.devices.back().held = BtHold::Busy;
+    } else if (is("nosong")) {
+        std::string ph = m.last_phone = dev("pixel", true, false, true, true);
+        song(ph);
+        m.players.back().title.clear();
+        m.players.back().artist.clear();
+        pcm(ph, false, true);
+    } else if (is("jack") || is("off-set")) {
+        m.last_headset = dev("car", false, true, true, true);
+        m.devices.back().held = BtHold::Jack;
+        dev("pixel", true, false, true, false);
+    } else if (is("car-off") || is("car")) {
+        m.last_headset = dev("car", false, true, true, is("car"));
+        if (is("car"))
+            pcm(m.last_headset, true, true);
+    } else if (is("saved") || ours) {
+        pcm(m.last_headset = dev("living room speaker", false, true, true, true), true, ours);
+        dev("pixel", true, false, true, false);
+    } else if (plays) {
+        std::string ph = m.last_phone = dev("pixel", true, false, true, true);
+        song(ph);
+        pcm(ph, false, true);
+        dev("living room speaker", false, true, true, false);
+        dev("headphones", false, true, true, false);
+    } else if (is("both")) {
+        std::string pc = m.last_phone = dev("laptop", true, true, true, true);
+        m.devices.back().avrcp = true;
+        pcm(pc, false, false);
+        dev("living room speaker", false, true, true, false);
+    } else if (search && !is("search")) {
+        std::string head = dev(is("long") ? "headphones from the second drawer upstairs" : "headphones", false, true,
+                               false, false),
+                    car = dev("car", false, true, false, false);
+        if (is("failed")) {
+            m.pair_failed = head;
+            m.pin_needed.insert(car);
+        }
+        if (is("late-pin"))
+            m.pair_timed_out = car;
+        if (is("long"))
+            m.pair_target = head;
+    }
+    if (search || ours) {
+        m.window = BtWindow::Both;
+        m.window_end = t + 87000;
+        m.discoverable = true;
+        m.searching = search;
+    }
+    m.searched = is("ended");
+    if (is("off")) {
+        m.up = m.powered = m.radio = false;
+        m.stopped = true;
+    }
+    return m;
+}
+
+bool shot_bt_deep(const std::string& what)
+{
+    static const char* const kList[] = {"empty", "saved", "phone",  "both", "off",  "two-a",  "two-b", "two-hold-a",
+                                        "two-hold-b", "two-saved", "silent", "nosong", "jack", "off-set"};
+    return std::find(std::begin(kList), std::end(kList), what) == std::end(kList);
+}
+
+BtEvent shot_bt_ask(const std::string& what)
+{
+    BtEvent e;
+    e.type = BtEvent::Confirm;
+    e.window = BtWindow::Both;
+    e.token = 7;
+    e.path = bt_path(what == "pin" ? "AA:BB:CC:00:00:02" : "AA:BB:CC:00:00:09");
+    e.value = what == "pin" ? "car" : what == "two-ask" ? "fune a" : "pixel";
+    e.ask = what == "pin" ? BtAsk::Pin : BtAsk::Code;
+    return e;
+}
 
 void shot_model(App& app, const std::vector<std::string>& fl, int t)
 {
@@ -12633,17 +12809,15 @@ std::string fonts_dir();
         } else if (what == "home") {
             at = detail(kAlbumPivot, "1") + 1000;
             slot(at, NavBar::Home, true);
-        } else if (what == "pairing" || what == "pairpress") {
+        } else if (what == "pairing") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
             bt_row();
-            acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
+            acts.push_back({2400, [&app](int t) {
+                                app.bt_page().open(BtPage::Devices, t);
+                                app.bt_page().open_search(t);
+                            }});
             at = 3400;
-            if (what == "pairpress")
-                acts.push_back({at, [&app](int t) {
-                                    fx y = kPairRingY + fx_div(fx_int(app.bt_page().pairing().ring_dy()), ppu());
-                                    app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
-                                }});
         } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "mark" ||
                    what == "bt" || what == "playing") {
             bool lyr = what == "lyrics" || what == "mark";
@@ -15874,14 +16048,6 @@ std::string fonts_dir();
             at = detail(kArtistPivot, f.size() > 5 && !f[5].empty() && f[5][0] == '@' ? f[5] : "1") + 1000;
             x = detail_x[ring.back() - '0'] + tok::detailBlockRing / 2;
             y = tok::detailRingTop + tok::detailBlockRing / 2;
-        } else if (ring == "pairbt") {
-            app.set_bt(&shot_bt_send);
-            acts.push_back({0, [&app](int t) { shot_model(app, {"none"}, t); }});
-            bt_row();
-            acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Pairing, t); }});
-            at = 3400;
-            x = canvas_w() / 2;
-            y = kPairRingY;
         } else if (ring == "pairapp") {
             app.set_bt(&shot_bt_send);
             Prefs pr = shot_prefs.get();
@@ -15910,9 +16076,9 @@ std::string fonts_dir();
         if (!series)
             at += num(1, 0);
         int up = phase == "tap" ? 50 : phase == "up" ? 150 : -1;
-        bool kept = ring != "pairbt" && ring != "pairapp", app_ring = ring == "pairapp";
+        bool kept = ring != "pairapp";
         auto pt = std::make_shared<std::pair<int, int>>(0, 0);
-        auto touch = [&app, x, y, kept, app_ring, album, pt](Ev k, int t) {
+        auto touch = [&app, x, y, kept, album, pt](Ev k, int t) {
             if (album >= 0) {
                 Event e{k, t};
                 e.px_x = fx_int(pt->first);
@@ -15920,7 +16086,7 @@ std::string fonts_dir();
                 app.event(e, t);
                 return;
             }
-            int dy = app_ring ? app.pair_page().pairing().ring_dy() : app.bt_page().pairing().ring_dy();
+            int dy = kept ? 0 : app.pair_page().pairing().ring_dy();
             Event e{k, t, x, kept ? y : y + fx_div(fx_int(dy), ppu())};
             app.event(kept ? std_event(e) : e, t);
         };
@@ -16122,17 +16288,19 @@ std::string fonts_dir();
             at += 1800;
             list_row([&app]() -> ListView& { return app.history_page().pane(); }, 1, false);
         } else if (item == "btphone") {
-            at = bt_open({"active"}, BtPage::Phone);
-            where = [](fx& x, fx& y) {
-                x = canvas_w() / 2;
-                y = tok::page_contentTop + sz().btRowDrop + sz().rowHeight / 2;
-            };
+            at = bt_open({"active"}, BtPage::Devices);
+            list_row(bt_list, 1, false);
         } else if (item == "bthead" || item == "btarc") {
-            at = bt_open(item == "btarc" ? std::vector<std::string>{"headphones", "open"} : std::vector<std::string>{"headphones"},
-                         BtPage::Headphones);
-            list_row(bt_list, item == "btarc" ? 0 : 1, false);
+            at = bt_open({item == "btarc" ? "active" : "headphones"}, BtPage::Devices);
+            if (item == "btarc")
+                where = [](fx& x, fx& y) {
+                    x = tok::hubEdge + sz().rowRing / 2;
+                    y = tok::page_contentTop + sz().rowHeight * 3 / 2;
+                };
+            else
+                list_row(bt_list, 1, false);
         } else if (item == "btpulse") {
-            at = bt_open({"headphones", "idle"}, BtPage::Headphones);
+            at = bt_open({"headphones", "idle"}, BtPage::Devices);
             acts.push_back({at - 100, [&app](int t) { shot_model(app, {"headphones"}, t); }});
             list_row(bt_list, 2, false);
         } else if (item == "wifi") {
@@ -16476,14 +16644,62 @@ std::string fonts_dir();
         };
         auto rest = [&](size_t from) { return std::vector<std::string>(f.size() > from ? f.begin() + (long)from : f.end(), f.end()); };
         auto has = [&](const std::vector<std::string>& v, const char* x) { return std::find(v.begin(), v.end(), x) != v.end(); };
-        if (kind == "bt" || kind == "btsheet") {
-            std::string pv = f.size() > 2 ? f[2] : "phone";
-            int pivot = pv == "pairing" ? 1 : pv == "headphones" ? 2 : pv == "settings" ? 4 : 0;
-            std::vector<std::string> fl = rest(3);
-            if (kind == "btsheet") {
-                pivot = 2;
-                fl = {"headphones"};
+        if (kind == "bt" && f.size() > 3 && f[2] == "page") {
+            std::string what = f[3];
+            static const char* const kWhat[] = {
+                "empty", "saved", "phone", "search-playing", "search",     "found",        "ended",
+                "failed", "ask",  "pin",   "late-pin",       "both",       "off",          "long",
+                "two-a", "two-b", "two-hold-a", "two-hold-b", "two-question", "two-saved", "two-ask",
+                "silent", "nosong", "jack", "off-set"};
+            if (std::find(std::begin(kWhat), std::end(kWhat), what) == std::end(kWhat)) {
+                fprintf(stderr, "funeos: bluetooth page shot %s unknown\n", what.c_str());
+                return 2;
             }
+            bool deep = shot_bt_deep(what);
+            if (what == "off-set") {
+                Prefs pr = shot_prefs.get();
+                pr.bt_audio = false;
+                shot_prefs.set(pr, 0);
+                app.set_prefs(&shot_prefs);
+            }
+            app.force_bt_scope(true);
+            auto show = [&](int at, std::string w) {
+                acts.push_back({at, [&app, w](int t) { app.bt_model(shot_bt_page(w, t), t); }});
+            };
+            show(0, "empty");
+            bt_row();
+            if (!deep)
+                show(2300, what);
+            acts.push_back({2400, [&app, deep](int t) {
+                                app.bt_page().open(BtPage::Devices, t);
+                                if (deep)
+                                    app.bt_page().open_search(t);
+                            }});
+            if (deep) {
+                show(2420, "search");
+                show(2800, what);
+            }
+            end = 2800 + ms;
+            if (what == "off")
+                acts.push_back({2300, [&shot_prefs](int t) {
+                                    Prefs pr = shot_prefs.get();
+                                    pr.bt_radio = false;
+                                    shot_prefs.set(pr, t);
+                                }});
+            if (what == "both" || what == "two-hold-a" || what == "two-hold-b")
+                acts.push_back({2800, [&app](int t) { app.open_sheet(t); }});
+            if (what == "two-question")
+                acts.push_back({2810, [&app](int t) { app.bt_page().open_choice(bt_path("AA:BB:CC:00:00:01"), t); }});
+            if (what == "ask" || what == "pin" || what == "two-ask")
+                acts.push_back({2820, [&app, what](int t) { app.bt_event(shot_bt_ask(what), t); }});
+        } else if (kind == "bt" || kind == "btsheet") {
+            std::string pv = f.size() > 2 ? f[2] : "phone";
+            int pivot = pv == "settings" ? BtPage::Settings : BtPage::Devices;
+            std::vector<std::string> fl = rest(3);
+            if (kind == "btsheet")
+                fl = {"headphones"};
+            bool deep = kind == "bt" && (pv == "pairing" || has(fl, "found") || has(fl, "foundmany") ||
+                                          has(fl, "open"));
             if (has(fl, "bluetooth")) {
                 fl.push_back("headphones");
                 Prefs pr = shot_prefs.get();
@@ -16507,11 +16723,20 @@ std::string fonts_dir();
             }
             bt_row();
             if (has(fl, "t5")) {
-                acts.push_back({2400, [&app](int t) { app.bt_page().open(0, t); }});
-                acts.push_back({2600, [&app, pivot](int t) { app.bt_page().switch_pivot(pivot, t); }});
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Devices, t); }});
+                acts.push_back({2600, [&app, deep](int t) {
+                                    if (deep)
+                                        app.bt_page().open_search(t);
+                                    else
+                                        app.bt_page().switch_pivot(BtPage::Eq, t);
+                                }});
                 end = 2600 + ms;
             } else {
-                acts.push_back({2400, [&app, pivot](int t) { app.bt_page().open(pivot, t); }});
+                acts.push_back({2400, [&app, pivot, deep](int t) {
+                                    app.bt_page().open(pivot, t);
+                                    if (deep)
+                                        app.bt_page().open_search(t);
+                                }});
                 end = 2400 + ms;
             }
             if (has(fl, "pulse")) {
@@ -16520,7 +16745,7 @@ std::string fonts_dir();
                 model(2600, on);
                 end = 2600 + ms;
             }
-            if (pivot == 4 && has(fl, "edit")) {
+            if (pivot == BtPage::Settings && has(fl, "edit")) {
                 if (has(fl, "headphones") && !has(fl, "bluetooth"))
                     key(2560, Ev::KnobCw);
                 key(2600, Ev::KnobSelect);
@@ -16589,7 +16814,7 @@ std::string fonts_dir();
             if (has(fl, "rowsheet")) {
                 fx hx = fx_int(120);
                 acts.push_back({2600, [&app, hx](int t) {
-                                    fx hy = app.bt_page().phones_top() + sz().rowHeight / 2;
+                                    fx hy = app.bt_page().list().top() + sz().rowHeight * 3 / 2;
                                     app.event({Ev::TouchDown, t, hx, hy}, t);
                                 }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
@@ -16597,7 +16822,7 @@ std::string fonts_dir();
             if (has(fl, "unkept") || has(fl, "nowatch")) {
                 BtEvent nf;
                 nf.type = BtEvent::PairFailed;
-                nf.window = BtWindow::Receiver;
+                nf.window = BtWindow::Both;
                 if (has(fl, "unkept"))
                     nf.path = bt_path("AA:BB:CC:00:00:02");
                 nf.value = has(fl, "unkept") ? "pairing blocked" : "pairing unavailable";
@@ -16610,7 +16835,7 @@ std::string fonts_dir();
                 cf.token = 7;
                 cf.passkey = has(fl, "nocode") ? 0 : 42719;
                 cf.code = !has(fl, "nocode");
-                cf.window = BtWindow::Receiver;
+                cf.window = BtWindow::Both;
                 cf.replaces = has(fl, "replaces");
                 cf.path = bt_path("AA:BB:CC:00:00:02");
                 cf.value = has(fl, "story") ? story_peer("fune r1", "fune v1")
@@ -16719,7 +16944,7 @@ std::string fonts_dir();
                 }
             }
             if (kind == "btsheet") {
-                fx hx = fx_int(120), hy = tok::page_contentTop + fx_int(40 + 20);
+                fx hx = fx_int(120), hy = tok::page_contentTop + sz().rowHeight / 2;
                 acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
             }
@@ -16780,15 +17005,11 @@ std::string fonts_dir();
             model(500, {"last"});
             model(1000, {"active"});
             end = 1000 + ms;
-        } else if (kind == "btwrong") {
-            model(500, {"headphones"});
-            acts.push_back({1000, [&app](int t) {
-                                BtEvent e;
-                                e.type = BtEvent::WrongRole;
-                                e.path = bt_path("AA:BB:CC:00:00:01");
-                                app.bt_event(e, t);
-                            }});
-            end = 1000 + ms;
+        } else if (kind == "btcar") {
+            acts.push_back({0, [&app](int t) { app.bt_model(shot_bt_page("car-off", t), t); }});
+            int at = now_playing(kAlbumPivot, 1) + 1000;
+            acts.push_back({at, [&app](int t) { app.bt_model(shot_bt_page("car", t), t); }});
+            end = at + ms;
         } else if (kind == "btguard") {
             std::string how = f.size() > 2 ? f[2] : "";
             bool hp = how == "headphones";
@@ -16817,10 +17038,9 @@ std::string fonts_dir();
                      : f.back() == "long"    ? std::vector<std::string>{"long"}
                                              : std::vector<std::string>{});
             bt_row();
-            acts.push_back({2400, [&app, hp](int t) { app.bt_page().open(hp ? BtPage::Headphones : BtPage::Phone, t); }});
+            acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Devices, t); }});
             if (how == "ask" || how == "kept") {
                 tap(2600, fx_int(40), fx_int(20));
-                key(3400, Ev::KnobSelect);
                 end = 3400 + ms;
                 if (how == "ask") {
                     int at = 4800;
@@ -16899,7 +17119,7 @@ std::string fonts_dir();
                 }
                 at += 600;
             } else if (has(fl, "t5")) {
-                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Headphones, t); }});
+                acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Devices, t); }});
                 acts.push_back({at, [&app](int t) { app.bt_page().switch_pivot(BtPage::Eq, t); }});
             } else {
                 acts.push_back({2400, [&app](int t) { app.bt_page().open(BtPage::Eq, t); }});
@@ -16931,14 +17151,16 @@ std::string fonts_dir();
             app.set_sys(&shot_sys);
             bool ask = how == "ask" || how == "ringask" || how == "ringclose";
             bool own_long = std::find(f.begin(), f.end(), "longown") != f.end();
+            bool late = how == "late";
             auto pair_model = [&](int at, bool open, bool off, bool bound) {
-                acts.push_back({at, [&app, open, off, bound, ask, own_long](int t) {
+                acts.push_back({at, [&app, open, off, bound, ask, own_long, late](int t) {
                                     BtModel m = ask ? shot_bt({"headphones", "active", "running"}, t)
                                                     : shot_bt({"none"}, t);
                                     if (own_long)
                                         m.alias = "An Extremely Long Player Name That Clips";
                                     m.companion = true;
                                     m.off = off;
+                                    m.code_late = late;
                                     if (open) {
                                         m.window = BtWindow::Companion;
                                         m.window_end = t + 87000;
@@ -19688,7 +19910,6 @@ std::string fonts_dir();
                         {longest, "pin needed"},
                         {longest, "ldac refused"},
                         {longest, longest + " still playing"},
-                        {longest, "keeping the player on, shorter battery life"},
                         {"card has errors", "check " + longest + ".flac on a computer"},
                         {"update failed", "remove " + longest + ".upt"},
                         {"added to " + longest, "A song"},
@@ -19926,6 +20147,58 @@ std::string fonts_dir();
                     window_at(end + 8000, false);
                     ask_tap(end + 10800, kNo);
                 }
+                if (name.compare(0, 4, "btc-") == 0) {
+                    std::string what = name.substr(4);
+                    bool code = what == "late-code", car = what == "car", deep = !code && !car && shot_bt_deep(what);
+                    Prefs pr = shot_prefs.get();
+                    pr.bt_radio = pr.companion = true;
+                    pr.bt_audio = what != "off-set";
+                    shot_prefs.set(pr, 0);
+                    app.set_prefs(&shot_prefs);
+                    app.set_bt(&shot_bt_send);
+                    auto show = [&app, &acts](int at, std::string w) {
+                        acts.push_back({at, [&app, w](int t) {
+                                            BtModel m = shot_bt_page(w, t);
+                                            m.companion = m.code_late = w == "late-code";
+                                            app.bt_model(m, t);
+                                        }});
+                    };
+                    show(0, "empty");
+                    if (car)
+                        show(end + 500, "car-off");
+                    if (!deep)
+                        show(end + (car ? 2000 : 500), what);
+                    if (what == "off")
+                        acts.push_back({end + 1200, [&app, &shot_prefs](int t) {
+                                            Prefs off = shot_prefs.get();
+                                            off.bt_radio = false;
+                                            app.shot_apply_prefs(off, t);
+                                        }});
+                    if (car)
+                        acts.push_back({end + 600, [&app](int) { app.shot_style(style::Screen::Np, kNone); }});
+                    else
+                        acts.push_back({end + 600, [&app, code](int t) {
+                                            app.shot_open_page(code ? PageId::CompanionPair : PageId::Bt, t);
+                                        }});
+                    if (deep) {
+                        acts.push_back({end + 1400, [&app](int t) { app.shot_bt_press(BtPage::Search, t); }});
+                        show(end + 1450, "search");
+                        show(end + 2200, what);
+                    }
+                    if (what == "two-question")
+                        acts.push_back({end + 2300, [&app](int t) {
+                                            app.bt_page().open_choice(bt_path("AA:BB:CC:00:00:01"), t);
+                                        }});
+                    if (what == "ask" || what == "pin" || what == "two-ask")
+                        acts.push_back({end + 2300, [&app, what](int t) { app.bt_event(shot_bt_ask(what), t); }});
+                    if (what == "both" || what == "two-hold-a" || what == "two-hold-b")
+                        touch_at(
+                            end + 2000,
+                            [&app, mid](fx& x, fx& y) {
+                                return mid(app.shot_style_rect({style::Hit::Device, 0}), x, y);
+                            },
+                            "bluetooth device held", 800);
+                }
                 if (name.compare(0, 5, "setbt") == 0) {
                     using Flags = std::vector<std::string>;
                     Prefs pr = shot_prefs.get();
@@ -19937,13 +20210,13 @@ std::string fonts_dir();
                     auto bt_at = [&app, &acts](int at, Flags fl) {
                         acts.push_back({at, [&app, fl](int t) { shot_model(app, fl, t); }});
                     };
-                    auto row_held = [&app, &touch_at, mid](int at, int row) {
+                    auto tile_at = [&app, &touch_at, mid](int at, int tile, int lift) {
                         touch_at(
                             at,
-                            [&app, row, mid](fx& x, fx& y) {
-                                return mid(app.shot_style_rect({style::Hit::Row, row}), x, y);
+                            [&app, tile, mid](fx& x, fx& y) {
+                                return mid(app.shot_style_rect({style::Hit::Device, tile}), x, y);
                             },
-                            "bluetooth row held", 800);
+                            "bluetooth device", lift);
                     };
                     bool eq = name == "setbteq", phone = name == "setbtphone" || name == "setbtleave";
                     if (phone)
@@ -19958,13 +20231,13 @@ std::string fonts_dir();
                     if (name == "setbt") {
                         bt_at(end + 3800, {"headphones", "active", "codec", "found", "open"});
                         bt_at(end + 5600, {"headphones", "active", "codec", "found"});
-                        row_held(end + 6800, 1);
-                        verb_tap(end + 8400, "forget");
+                        tile_at(end + 6800, 1, 800);
+                        tile_at(end + 8400, style::kDevTiles + 1, kTapLift);
                     } else if (name == "setbtphone") {
                         bt_at(end + 3400, {"active", "codec", "two", "art"});
                         bt_at(end + 4600, {"last", "two"});
                         bt_at(end + 5800, {"active", "codec", "two", "art"});
-                        row_held(end + 6800, 1);
+                        tile_at(end + 6800, 1, 800);
                     } else if (name == "setbtpair") {
                         bt_at(end + 3800, {"last", "open"});
                         bt_at(end + 6400, {"last"});
@@ -20628,7 +20901,7 @@ std::string fonts_dir();
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, npink:MS:cedilla|j|cyrillic|thai|viet|plain, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
+                        "nptitle:MS, npswap:MS, npline:MS:artist|album[hold|go|back|key|many], npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title|titlenext|titlenav:@TITLE, npink:MS:cedilla|j|cyrillic|thai|viet|plain, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE[:glyph]], seek:MS[:X], t2:MS[:history|bluetooth], t2n:MS, t4:MS[:settings|N][:againMS], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS[:againMS], t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM[:npback], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, thumbland:MS (an artist opened by a tap, its large cover lands in the move), cuttap:MS:songs|albums|albumsbottom|artists|settings[:back|:turn] (a tap on a row cut at the list's top, or bottom; back and turn want an MS that ends at rest), ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], plugin:MS[:home|PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread|menu (v1)|menupick (v1)|menuold (v1)], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
@@ -20767,7 +21040,7 @@ std::string fonts_dir();
                         "2600 ms; switchscan, the same with a library reload 200 ms after the rail's entrance starts, "
                         "2600 ms; switchback: FUNE at 600, RAIL at 900, the power key held at 950, a tap beside the menu "
                         "at 1800, FUNE at 2600, RAIL at 4200, FUNE at 4340, the power key held at 4380 and a tap beside it "
-                        "at 5200, 6400 ms; switchrx: the receiver page at 600, 1800 and 5200, 9000 ms; switchmid, from "
+                        "at 5200, 6400 ms; switchrx: the Bluetooth page at 600, 1800 and 5200, 9000 ms; switchmid, from "
                         "Albums: a tap on album row 1 at 600, 700 and 4400, 6800 ms; switchkeys: hold off at 0, VOL+ "
                         "at 200, 600, Next at 900, VOL+ at 1000, a tap at x 340, y 640 at 1100, 3000, Next at 3200, "
                         "VOL+ at 3950 and hold on at 4000, 5600 ms; switchland: 600, the power key held at 900, a "
@@ -20780,7 +21053,7 @@ std::string fonts_dir();
                         "3400, VOL+ at 4400, a tap at x 360, y 792 at 5000, the row at 6400, VOL+ at 7400, an edge "
                         "swipe at 8000, the row at 9400, Play pressed at 10400 and held at 10800 and that tap at "
                         "12000, 12600 ms; setbalancehdr: the same to the BALANCE row, VOL+ at 4400 and the header at "
-                        "5000, 6400 ms; setbalancepush: the same, VOL+ at 4400 and the receiver page pushed by the "
+                        "5000, 6400 ms; setbalancepush: the same, VOL+ at 4400 and the Bluetooth page pushed by the "
                         "app at 5000, 7000 ms; setclock: the same to the DATE AND TIME row, field 1 at 4800, VOL+ at "
                         "5600, field 3 at 6400, VOL+ at 7200, a tap at x 360, y 1100 at 8000 and an edge swipe at "
                         "9000, 10600 ms; setzone, with the zone at Auckland: the same to the DATE AND TIME row, the "
@@ -20792,7 +21065,7 @@ std::string fonts_dir();
                         "4800, Play "
                         "pressed at 6600 and held at 7000, streaming off at 7800 and an edge swipe at 9000, 10400 ms; "
                         "setguard, with rxstay in the shot word: a phone with audio at 300, an edge swipe at 600, the "
-                        "header at 2400, a touch at x 340, y 96 held from 2800 to 4900, the receiver page pushed by "
+                        "header at 2400, a touch at x 340, y 96 held from 2800 to 4900, the Bluetooth page pushed by "
                         "the app at 7000, an edge "
                         "swipe at 8400 and Play pressed at 9000, held at 9400, held long at 11000 and lifted at 11100, "
                         "12000 ms; setdrops: Settings at 600, a bottom edge swipe at 3400, Settings at 5000 and an "
@@ -20837,16 +21110,16 @@ std::string fonts_dir();
                         "4800, the window open at 5400, an edge back at 7400, the window shut at 8000, the device's "
                         "row at 9400, NO at 10800 and an edge back at 12200, 13800 ms; the setbt cases open the "
                         "Bluetooth page at 600 and log its pivot, the guard's note and the count and kind of the "
-                        "commands sent; setbt: two headphones and three found, their list at 2000, the search row at "
-                        "3400, searching at 3800, an edge back at 5200, the search over at 5600, the first headphones "
+                        "commands sent; setbt: two headphones and three found, the search at 2000, "
+                        "searching at 3800, an edge back at 5200, the search over at 5600, the second headphones "
                         "held from 6800 to 7600, forget at 8400, the header at 10000, the settings at 11200 and an "
-                        "edge back at 12400, 13600 ms; setbtphone: a phone playing, its page at 2000, its art at "
-                        "3400, not connected at 4600, back at 5800, the second phone held from 6800 to 7600, an edge "
-                        "back at 8200, the art at 9200 and edge backs at 10400, 11600 and 12800, the last over the "
-                        "guard, 14000 ms; setbtleave: an edge back at 2000, the phone's page at 2500, Play pressed at "
-                        "3300, held at 3700, held long at 5300 and lifted at 5400, 9000 ms; setbtpair: the pairing "
-                        "page at 2000, the player's name at 3400, the window open at 3800, an edge back at 6000, the "
-                        "window shut at 6400, the name at 7600, open at 8000, a phone connected at 10000 and an edge "
+                        "edge back at 12400, 13600 ms; setbtphone: a phone playing, its song at 2000, an edge back "
+                        "at 3400, not connected at 4600, back at 5800, the second phone held from 6800 to 7600, an "
+                        "edge back at 8200, the song at 9200 and edge backs at 10400, 11600 and 12800, the last over "
+                        "the guard, 14000 ms; setbtleave: an edge back at 2000, the phone's song at 2500, Play pressed "
+                        "at 3300, held at 3700, held long at 5300 and lifted at 5400, 9000 ms; setbtpair: the search "
+                        "at 2000, the window open at 3800, an edge back at 6000, the "
+                        "window shut at 6400, the search at 7600, open at 8000, a phone connected at 10000 and an edge "
                         "back at 12200, 13600 ms; setbteq: the EQ at 2000, its third column at 3600, VOL+ at 4400, "
                         "edge backs at 5400 and 6600, the settings at 8000, the codec at 9400, AAC at 10600 and an "
                         "edge back at 12400, 13800 ms; setsignin: the service's sign "
@@ -21005,7 +21278,7 @@ std::string fonts_dir();
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the receiver page taken first, "
+                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -23112,8 +23385,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             fonts.text_ahead(s, true);
         };
         const Prefs& pp = boot_prefs;
-        bool rx_kept = board::kStyleUi && pp.ui_style != style::UiStyle::Base && pp.bt_receiver;
-        bo.settings.role = rx_kept ? BtRole::Receiver : pp.bt_role;
+        bool rx_kept = board::kStyleUi && pp.ui_style != style::UiStyle::Base && pp.bt_receiver &&
+                       pp.bt_role == BtRole::Receiver;
+        bo.settings.role = pp.bt_role;
         bo.settings.receiver_codec = pp.bt_codec;
         bo.settings.headphones_codec = pp.bt_codec_headphones;
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
@@ -25457,7 +25731,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool ps = prof::src_begin(prof::Bt);
             bt_link.set_wired(app.bt_wired(), nms);
             bt_link.set_transport_blocked(app.dac_held());
-            bt_link.set_own_first(app.style_on());
+            bt_link.set_own_first(true);
             if (bt_cover) {
                 bt_cover->set_sink(bt_link.sink());
                 if (tiles.dropped() != bt_tile_drops) {

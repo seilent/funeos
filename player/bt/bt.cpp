@@ -215,7 +215,7 @@ void Bt::mgmt_in(int64_t now)
         else if (k.down)
             core_.on_link_down(k.address);
         else
-            core_.on_key(k.address, k.stored, now);
+            core_.on_key(k.address, k.stored, k.type, now);
     }
 }
 
@@ -326,7 +326,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.set_role(c.role, c.path, now);
         break;
     case BtCommand::Connect:
-        core_.connect(c.path, now);
+        core_.connect(c.path, now, c.turn);
         break;
     case BtCommand::Disconnect:
         core_.disconnect(c.path);
@@ -398,7 +398,7 @@ void Bt::command(const BtCommand& c, int64_t now)
             scan_close(c.value.empty() ? "wifi" : c.value.c_str(), now);
         break;
     case BtCommand::PhoneSelect:
-        core_.phone_select(c.path, now);
+        core_.phone_select(c.path, now, c.turn);
         break;
     case BtCommand::PhoneWake:
         core_.phone_wake(now);
@@ -418,6 +418,12 @@ void Bt::command(const BtCommand& c, int64_t now)
         else
             core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n == 1, now,
                                c.n != BtCommand::kPanelNo);
+        break;
+    case BtCommand::Way:
+        core_.turn(c.path, c.n == 1);
+        break;
+    case BtCommand::TurnNo:
+        core_.turn_no(c.path, now);
         break;
     case BtCommand::PairPin:
         core_.pair_pin((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.pin, now);

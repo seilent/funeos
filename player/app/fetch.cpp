@@ -178,6 +178,7 @@ FetchFacts fetch_facts(const App& app, const LinkServer& link, const NetService*
 {
     FetchFacts f;
     f.s = scrob_facts(app, link, net, sys, now, ring);
+    f.s.card = app.link_card_key(f.s.key) && !f.s.key.empty();
     int64_t wall = net ? net->clock().local_s(f.s.timed, f.guess) : -1;
     if (wall >= 0) {
         f.s.wall = wall;

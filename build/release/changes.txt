@@ -25,7 +25,10 @@ v0.6.1 WEB UI over USB, EJECT CARD, exFAT check
 v0.6.1 Normalization, internet clock, QR login
 v0.6.1 A30, A40, A50 internal storage and MTP
 v0.6.1.1 A30, A40, A50 crash and cover fixes
-v0.6.1.1 A30, A40, A50: screen saver off for now
+v0.6.1.1 A30, A40, A50: screen saver disabled
 v0.6.1.1 Crash, exFAT card and Bluetooth fixes
 v0.6.1.3 V1: install fix for stock firmware 1.4
 v0.6.1.3 Fixed a rare restart when a song stops
+v0.6.2 Bluetooth volume fix, playlist editing
+v0.6.2 A105, A30, A40, A50: automatic sleep
+v0.6.2 A30, A40, A50: updates from the card

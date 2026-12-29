@@ -23917,10 +23917,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     memres.set_on(log_info_on() && FD_DEV_FLAG(dev_dir, "memres"));
     FirstPages first_pages(paths().data + "/first.pages");
     unsigned first_pages_beats = 0;
-    app.set_openings([&first_pages](int k) { first_pages.begin(k); },
+    app.set_openings([&first_pages, &app](int k) { first_pages.begin(k, app.on_np()); },
                      [&first_pages](int k, bool opened) { first_pages.end(k, opened); });
     static_assert((int)App::kOpenPull == FirstPages::Pull && (int)App::kOpenSettings == FirstPages::Settings &&
-                  (int)App::kOpenMusic == FirstPages::Music && (int)App::kOpenings == FirstPages::kKinds);
+                  (int)App::kOpenMusic == FirstPages::Music && (int)App::kOpenVolume == FirstPages::Volume &&
+                  (int)App::kOpenings == FirstPages::kKinds);
     if constexpr (board::kStyleUi)
         app.set_key_down([&in](bool on) { in.want_key_down(on); });
     app.set_input_waiting([&in] {
@@ -26661,7 +26662,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (app.enter_waiting())
             enter_pages.begin();
         app.set_enter_reading(enter_pages.reading());
-        first_pages.still(app.openings_still(now_ns() / 1000000));
+        first_pages.still(app.openings_still(now_ns() / 1000000), app.on_np());
         app.set_openings_pending(first_pages.pending());
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());

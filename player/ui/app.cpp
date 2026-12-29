@@ -45567,6 +45567,8 @@ void App::open_volume(int64_t now)
     std::string artist, title;
     track_text(artist, title);
     if (over_ == Over::None) {
+        if (!po_)
+            opening(kOpenVolume);
         const char* term = page_term();
         land_np_fade();
         uint32_t was = 0;
@@ -45836,6 +45838,7 @@ void App::opening(int k)
 void App::openings_watch(bool rest)
 {
     int k = over_ == Over::PullDown                       ? (int)kOpenPull
+            : over_ == Over::Volume                       ? (int)kOpenVolume
             : phase_ == Phase::Page && !stack_.empty() ? opening_of(top())
                                                        : -1;
     if (k >= 0) {
@@ -45864,9 +45867,10 @@ void App::openings_watch(bool rest)
 
 bool App::openings_quiet() const
 {
-    return !style_on() && phase_ == Phase::Home && !off_ && !saver_shown() && !lock_shown_ && over_ == Over::None &&
-           press_from_ == PressFrom::None && !touch_down_ && !move_.live() && !pan_moving_ && hub_.library() &&
-           (!all_up_ || all_up_()) && !animating(false);
+    bool np = phase_ == Phase::Np && !(openings_seen_ >> kOpenVolume & 1) && page_settled() && !np_.lyrics_shown();
+    return !style_on() && (np || phase_ == Phase::Home) && !off_ && !saver_shown() && !lock_shown_ &&
+           over_ == Over::None && press_from_ == PressFrom::None && !touch_down_ && !move_.live() && !pan_moving_ &&
+           hub_.library() && (!all_up_ || all_up_()) && (np || !animating(false));
 }
 
 int64_t App::openings_at() const

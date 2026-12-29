@@ -2252,7 +2252,7 @@ public:
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
     bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on && !run_on(); }
     void set_enter_reading(bool on) { enter_reading_ = on; }
-    enum Opening { kOpenPull, kOpenSettings, kOpenMusic, kOpenings };
+    enum Opening { kOpenPull, kOpenSettings, kOpenMusic, kOpenVolume, kOpenings };
     void set_openings(std::function<void(int)> begin, std::function<void(int, bool)> end)
     {
         opening_begin_ = std::move(begin);
@@ -2260,6 +2260,7 @@ public:
     }
     void openings_watch(bool rest);
     bool openings_still(int64_t now);
+    bool on_np() const { return phase_ == Phase::Np; }
     void set_openings_pending(bool on) { openings_pending_ = on; }
     bool take_sliced()
     {

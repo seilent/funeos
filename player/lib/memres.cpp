@@ -11,6 +11,7 @@
 #include <fcntl.h>
 #include <link.h>
 #include <map>
+#include <set>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -615,7 +616,7 @@ void EnterPages::end()
 
 const char* FirstPages::name(int k)
 {
-    static const char* const n[] = {"pull", "settings", "music"};
+    static const char* const n[] = {"pull", "settings", "music", "volume"};
     static_assert(sizeof n / sizeof n[0] == kKinds);
     return n[k];
 }
@@ -694,8 +695,10 @@ void FirstPages::save()
         fprintf(stderr, "funeos: first pages: %s: %s\n", file_.c_str(), strerror(errno));
 }
 
-void FirstPages::still(bool on)
+void FirstPages::still(bool on, bool np)
 {
+    if (on)
+        np_.store(np);
     if (on && !started_) {
         started_ = true;
         th_ = std::thread([this] { work(); });
@@ -717,26 +720,25 @@ void FirstPages::still(bool on)
 
 std::vector<EnterPages::Fill> FirstPages::list(size_t& listed) const
 {
-    EnterPages::Offs all;
-    for (const Part& p : parts_)
-        for (const auto& [path, v] : p.offs)
-            all[path].insert(all[path].end(), v.begin(), v.end());
+    std::map<std::string, std::set<uint64_t>> had;
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     std::vector<EnterPages::Fill> out;
     listed = 0;
-    for (auto& [path, v] : all) {
-        std::sort(v.begin(), v.end());
-        v.erase(std::unique(v.begin(), v.end()), v.end());
-        for (uint64_t o : v) {
-            if (listed++ >= kMostPages)
-                continue;
-            if (!out.empty() && out.back().path == path && out.back().pages < kStepPages &&
-                out.back().off + out.back().pages * page == o)
-                out.back().pages++;
-            else
-                out.push_back({path, o, 1});
+    for (const Part& p : parts_)
+        for (const auto& [path, offs] : p.offs) {
+            std::vector<uint64_t> v = offs;
+            std::sort(v.begin(), v.end());
+            std::set<uint64_t>& seen = had[path];
+            for (uint64_t o : v) {
+                if (!seen.insert(o).second || listed++ >= kMostPages)
+                    continue;
+                if (!out.empty() && out.back().path == path && out.back().pages < kStepPages &&
+                    out.back().off + out.back().pages * page == o)
+                    out.back().pages++;
+                else
+                    out.push_back({path, o, 1});
+            }
         }
-    }
     return out;
 }
 
@@ -826,7 +828,8 @@ void FirstPages::give_back()
 
 void FirstPages::snap()
 {
-    std::shared_ptr<const Snap> m = std::make_shared<const Snap>(Snap{EnterPages::maps(), mono_us()});
+    const bool np = np_.load();
+    std::shared_ptr<const Snap> m = std::make_shared<const Snap>(Snap{EnterPages::maps(), mono_us(), np});
     std::lock_guard<std::mutex> lk(mu_);
     snap_.swap(m);
 }
@@ -911,14 +914,14 @@ bool FirstPages::ahead()
     return true;
 }
 
-void FirstPages::begin(int k)
+void FirstPages::begin(int k, bool np)
 {
     std::shared_ptr<const Snap>& from = from_[(size_t)k];
     if (!from) {
         std::lock_guard<std::mutex> lk(mu_);
         from = snap_;
     }
-    if (from && mono_us() - from->at_us > kSnapOldMs * 1000LL)
+    if (from && (mono_us() - from->at_us > kSnapOldMs * 1000LL || from->np != (np && k == Volume)))
         from.reset();
     reads_[(size_t)k] = prof::use_now().majflt;
 }

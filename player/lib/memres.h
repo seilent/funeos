@@ -113,15 +113,15 @@ private:
 
 class FirstPages {
 public:
-    enum Kind { Pull, Settings, Music, kKinds };
+    enum Kind { Pull, Settings, Music, Volume, kKinds };
     static constexpr long kRoomKb = 3072;
     explicit FirstPages(std::string file) : file_(std::move(file)) {}
     FirstPages(const FirstPages&) = delete;
     FirstPages& operator=(const FirstPages&) = delete;
     ~FirstPages();
-    void still(bool on);
+    void still(bool on, bool np);
     bool pending() const { return !started_ || (!still_.load() && (left_.load() || records_.load())); }
-    void begin(int k);
+    void begin(int k, bool np);
     void end(int k, bool opened);
     void give_back();
     bool holds() const { return holds_.load(); }
@@ -131,6 +131,7 @@ private:
     struct Snap {
         Maps maps;
         int64_t at_us;
+        bool np;
     };
     struct Part {
         EnterPages::Offs offs;
@@ -167,7 +168,7 @@ private:
     std::array<long, kKinds> reads_{};
     std::array<bool, kKinds> want_{};
     std::vector<std::pair<void*, size_t>> held_;
-    std::atomic<bool> left_{true}, still_{false}, records_{false}, back_{false}, holds_{false};
+    std::atomic<bool> left_{true}, still_{false}, np_{false}, records_{false}, back_{false}, holds_{false};
     bool started_ = false, stop_ = false, stilled_ = false, slept_ = false;
     std::vector<Done> done_;
     std::mutex mu_;

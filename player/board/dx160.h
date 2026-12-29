@@ -409,6 +409,7 @@ constexpr int64_t kGlReapNs = 1000000000;
 constexpr const char* kGlHelperNodes[] = {"/dev/dri/card1", "/dev/pvr_sync", "/dev/ion"};
 constexpr const char* kGlPlayerRefuse[] = {"/dev/dri/card1"};
 constexpr int64_t kGpuUpRate = 315 * 1024;
+constexpr int64_t kGpuSendRate = kGpuUpRate;
 constexpr int64_t kGpuFrameUs = 15150;
 constexpr int64_t kGpuDelta0KiB = 315;
 constexpr int64_t kGpuRestMs = 15;

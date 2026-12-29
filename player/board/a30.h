@@ -471,6 +471,7 @@ constexpr const char* kGlHelperNodes[] = {"/dev/mali", "/dev/graphics/fb0"};
 constexpr const char* kGlPlayerRefuse[] = {"/dev/mali"};
 constexpr const char* kGlBufDir = "/dev/funeos-gl";
 constexpr int64_t kGpuUpRate = 147 * 1024;
+constexpr int64_t kGpuSendRate = kGpuUpRate;
 constexpr int64_t kGpuFrameUs = 15150;
 constexpr int64_t kGpuDelta0KiB = 433;
 constexpr int64_t kGpuRestMs = 15;

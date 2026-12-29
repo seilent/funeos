@@ -50948,7 +50948,7 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
 void App::MoveHooks::after(Presenter&, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
-    auto slack_of = [&] { return std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000; };
+    auto slack_of = [&] { return std::max<int64_t>(0, budget) + kGpuSendRate * spare / 1000000; };
     GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
     if (a.move_.kind() == MoveKind::T7) {
         int64_t slack = slack_of();
@@ -51007,7 +51007,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         a.mv_.sent_late = true;
     bool window = a.mv_.sent_late && a.window_next();
     for (int i = 0; i < a.word_dues_ && slack > 0 && !window; i++)
-        a.backend_.warm_now(a.word_due_[i], slack);
+        a.backend_.warm_now(a.word_due_[i], slack, a.backend_.tick_over() ? 0 : spare);
     a.move_chrome_ahead(slack);
     int64_t was = slack;
     if (later && !std::exchange(a.mv_.sent_late, false))
@@ -56390,13 +56390,13 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 return;
             int64_t spare = ns - (prof::mono_ns() - at);
             if (a.gpu_p_ && spare > 0)
-                a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * spare / 1000000, a.press_late() ? at + ns : -1, first);
+                a.gpu_prep_up(*a.gpu_p_, kGpuSendRate * spare / 1000000, a.press_late() ? at + ns : -1, first);
         }
         ~PrepUp()
         {
             if (a.press_rows_ > 0) {
                 if (a.gpu_p_)
-                    a.gpu_prep_up(*a.gpu_p_, kGpuUpRate * a.period_ns_ / 1000000);
+                    a.gpu_prep_up(*a.gpu_p_, kGpuSendRate * a.period_ns_ / 1000000);
                 return;
             }
             send(false);

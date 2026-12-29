@@ -53,6 +53,7 @@ struct GpuUps {
 
 #ifdef FD_GL
 constexpr int64_t kGpuUpRate = board::kGpuUpRate;
+constexpr int64_t kGpuSendRate = board::kGpuSendRate;
 constexpr int64_t kGpuFrameUs = board::kGpuFrameUs;
 constexpr int64_t kGpuDelta0KiB = board::kGpuDelta0KiB;
 constexpr int64_t kGpuW1Us = kGpuFrameUs - kGpuDelta0KiB * 1000 * 1024 / kGpuUpRate;

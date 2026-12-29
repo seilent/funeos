@@ -144,6 +144,7 @@ constexpr int64_t kGlLateNs = 12000000;
 constexpr int64_t kGlHungNs = 60000000000;
 constexpr int64_t kGlReapNs = 61000000000;
 constexpr int64_t kGpuUpRate = 1215 * 1024;
+constexpr int64_t kGpuSendRate = kGpuUpRate;
 constexpr int64_t kGpuFrameUs = 15150;
 constexpr int64_t kGpuDelta0KiB = 1215;
 constexpr int64_t kGpuRestMs = 15;

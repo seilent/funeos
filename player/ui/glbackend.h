@@ -1025,7 +1025,7 @@ public:
         if (p_)
             p_->gpu_unqueue();
     }
-    void warm_now(uint16_t layer, int64_t& budget);
+    void warm_now(uint16_t layer, int64_t& budget, int64_t spare = 0, int64_t end = -1);
     bool warm_first(uint16_t layer, int64_t& budget);
     bool layer_near(uint16_t layer) const;
     bool warm_drag(int64_t end);
@@ -1069,7 +1069,7 @@ public:
     }
     void lyric_slow()
     {
-        lyr_room_ = std::min(lyr_room_, kGpuUpRate * kLyrPartUs / 1000);
+        lyr_room_ = std::min(lyr_room_, kGpuSendRate * kLyrPartUs / 1000);
         lyr_slow_ = true;
     }
     void lyric_wait()

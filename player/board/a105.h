@@ -407,6 +407,7 @@ constexpr int64_t kGlReapNs = 1000000000;
 constexpr const char* kGlHelperNodes[] = {"/dev/galcore"};
 constexpr const char* kGlPlayerRefuse[] = {"/dev/galcore"};
 constexpr int64_t kGpuUpRate = 433 * 1024;
+constexpr int64_t kGpuSendRate = 304 * 1024;
 constexpr int64_t kGpuFrameUs = 15150;
 constexpr int64_t kGpuDelta0KiB = 433;
 constexpr int64_t kGpuRestMs = 15;

@@ -441,6 +441,7 @@ trait kGlReapNs 61000000000
 trait kGlHelperNodes {"/dev/mali","/dev/graphics/fb0"}
 trait kGlPlayerRefuse {"/dev/mali"}
 trait kGpuUpRate 150528
+trait kGpuSendRate 150528
 trait kGpuFrameUs 15150
 trait kGpuDelta0KiB 433
 trait kGpuRestMs 15

@@ -25,8 +25,9 @@ constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{
     kGpuCountsPress{}, kHoldSpan{}, kHoldTravel{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kPowerSpan{},
     kRecBusybox{}, kSetupDisk{};
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
-    kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
-    kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
+    kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuSendRate{}, kGpuFrameUs{},
+    kGpuDelta0KiB{}, kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{},
+    kGpuPoolKb{},
     kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlOwnCopy{}, kGlOwnCopyPermille{}, kGlBoard{},
     kGlLoader{}, kGlProcAddr{}, kGpuEdgeHolds{}, kGlOpenSpanNs{}, kGlOpenRowNs{}, kGlOpenCopyNs{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
@@ -644,8 +645,9 @@ int values()
     FD_TRAIT(kSetupForm)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
     FD_TRAIT(kGlAsFloorKb) FD_TRAIT(kGlNofile) FD_TRAIT(kGlLateNs) FD_TRAIT(kGlHungNs) FD_TRAIT(kGlReapNs)
-    FD_TRAIT(kGlHelperNodes) FD_TRAIT(kGlPlayerRefuse) FD_TRAIT(kGpuUpRate) FD_TRAIT(kGpuFrameUs)
-    FD_TRAIT(kGpuDelta0KiB) FD_TRAIT(kGpuRestMs) FD_TRAIT(kGpuUpTick) FD_TRAIT(kGpuPaintRate) FD_TRAIT(kGpuPaintTick)
+    FD_TRAIT(kGlHelperNodes) FD_TRAIT(kGlPlayerRefuse) FD_TRAIT(kGpuUpRate) FD_TRAIT(kGpuSendRate)
+    FD_TRAIT(kGpuFrameUs) FD_TRAIT(kGpuDelta0KiB) FD_TRAIT(kGpuRestMs) FD_TRAIT(kGpuUpTick)
+    FD_TRAIT(kGpuPaintRate) FD_TRAIT(kGpuPaintTick)
     FD_TRAIT(kGpuBeginMs) FD_TRAIT(kGpuHolds) FD_TRAIT(kGpuEdgeHolds) FD_TRAIT(kGlOpenSpanNs) FD_TRAIT(kGlOpenRowNs)
     FD_TRAIT(kGlOpenCopyNs) FD_TRAIT(kGpuPoolKb) FD_TRAIT(kGlRoutes)
     FD_TRAIT(kGlLoss)

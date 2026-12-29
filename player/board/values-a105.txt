@@ -442,6 +442,7 @@ trait kGlReapNs 1000000000
 trait kGlHelperNodes {"/dev/galcore"}
 trait kGlPlayerRefuse {"/dev/galcore"}
 trait kGpuUpRate 443392
+trait kGpuSendRate 311296
 trait kGpuFrameUs 15150
 trait kGpuDelta0KiB 433
 trait kGpuRestMs 15

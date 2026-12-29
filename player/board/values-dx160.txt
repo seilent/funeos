@@ -441,6 +441,7 @@ trait kGlReapNs 1000000000
 trait kGlHelperNodes {"/dev/dri/card1","/dev/pvr_sync","/dev/ion"}
 trait kGlPlayerRefuse {"/dev/dri/card1"}
 trait kGpuUpRate 322560
+trait kGpuSendRate 322560
 trait kGpuFrameUs 15150
 trait kGpuDelta0KiB 315
 trait kGpuRestMs 15

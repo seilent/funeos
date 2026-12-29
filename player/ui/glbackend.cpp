@@ -2039,7 +2039,7 @@ int64_t GlBackend::window_bytes(int64_t budget) const
 {
     if (warm_end_ < 0)
         return budget;
-    return std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - prof::mono_ns(), 0) / 1000000);
+    return std::min(budget, kGpuSendRate * std::max<int64_t>(warm_end_ - prof::mono_ns(), 0) / 1000000);
 }
 
 bool GlBackend::window_fits(int64_t ns) const { return warm_end_ >= 0 && warm_end_ - prof::mono_ns() > ns; }
@@ -2048,7 +2048,7 @@ int64_t GlBackend::window_part(int64_t most, int64_t row) const
 {
     const TickRate& r = copy_rate_[0];
     int64_t left = std::max<int64_t>(warm_end_ - prof::mono_ns(), 0),
-            rate = r.b && r.ns > 0 ? std::max(r.b * 1000000 / r.ns, kGpuUpRate / 4) : kGpuUpRate / 2;
+            rate = r.b && r.ns > 0 ? std::max(r.b * 1000000 / r.ns, kGpuSendRate / 4) : kGpuSendRate / 2;
     int64_t n = std::min(most, left * rate / 1000000) / row;
     return n < kWindowRows ? 0 : n * row;
 }
@@ -2058,7 +2058,7 @@ bool GlBackend::warm_late(int64_t& budget, int64_t paint, int64_t copy, bool one
     if (warm_end_ < 0)
         return false;
     int64_t now = prof::mono_ns();
-    budget = std::min(budget, kGpuUpRate * std::max<int64_t>(warm_end_ - now, 0) / 1000000);
+    budget = std::min(budget, kGpuSendRate * std::max<int64_t>(warm_end_ - now, 0) / 1000000);
     if (budget <= 0 || (warm_end_ == named_end_ && touched()))
         return true;
     if (((paint && !paint_rate_[one].b) || (copy && !copy_rate_[one].b)) &&
@@ -2071,7 +2071,7 @@ int64_t GlBackend::named_bytes() const
 {
     if (named_end_ < 0 || touched())
         return 0;
-    return kGpuUpRate * std::max<int64_t>(named_end_ - prof::mono_ns(), 0) / 1000000;
+    return kGpuSendRate * std::max<int64_t>(named_end_ - prof::mono_ns(), 0) / 1000000;
 }
 
 template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send, bool half)
@@ -2079,7 +2079,7 @@ template <class Fn> bool GlBackend::by_clock(int64_t row, Fn&& send, bool half)
     if (named_end_ < 0 || row <= 0)
         return false;
     int64_t end = std::exchange(warm_end_, named_end_);
-    if (copy_rate_[0].of(kGpuUpRate) > 4000000)
+    if (copy_rate_[0].of(kGpuSendRate) > 4000000)
         copy_rate_[0] = TickRate{};
     TickRate was = copy_rate_[0];
     bool done = false;
@@ -2276,11 +2276,13 @@ bool GlBackend::layer_near(uint16_t layer) const
     return near;
 }
 
-void GlBackend::warm_now(uint16_t layer, int64_t& budget)
+void GlBackend::warm_now(uint16_t layer, int64_t& budget, int64_t spare, int64_t end)
 {
     if (!open_ || budget <= 0)
         return;
-    warm_up(budget, budget, true, prof::mono_ns() + budget * 1000000 / kGpuUpRate, layer);
+    int64_t now = prof::mono_ns(), late = std::min(budget, kGpuSendRate * spare / 1000000);
+    int64_t by = now + (budget - late) * 1000000 / kGpuUpRate + late * 1000000 / kGpuSendRate;
+    warm_up(budget, budget, true, end < 0 ? by : std::min(end, now + budget * 1000000 / kGpuSendRate), layer);
 }
 
 bool GlBackend::warm_drag(int64_t end)
@@ -3534,10 +3536,12 @@ void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, con
         return;
     }
     const int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t), part = row * rows;
-    int64_t cost = part * 1000000 / kGpuUpRate;
+    int64_t cost = part * 1000000 / kGpuSendRate;
     while (l.rows < l.t.h && budget > 0) {
-        int64_t at = prof::mono_ns(), give = std::min({budget, part, row * (l.t.h - l.rows)}), was = give;
-        if (end - at < cost * give / part || (stop && stop()))
+        int64_t at = prof::mono_ns(), most = std::min({budget, part, row * (l.t.h - l.rows)});
+        int64_t fit = cost > 0 ? std::max<int64_t>(end - at, 0) * part / cost / row * row : most;
+        int64_t give = std::min(most, fit), was = give;
+        if (give < std::min(most, row * kWindowRows) || (stop && stop()))
             break;
         upload(key, l, give);
         if (give == was)
@@ -3545,7 +3549,7 @@ void GlBackend::page_up(GpuLayer& l, int64_t& budget, int64_t end, int rows, con
         budget -= was - give;
         cost = (prof::mono_ns() - at) * part / (was - give);
     }
-    budget = std::min(budget, kGpuUpRate * std::max<int64_t>(end - prof::mono_ns(), 0) / 1000000);
+    budget = std::min(budget, kGpuSendRate * std::max<int64_t>(end - prof::mono_ns(), 0) / 1000000);
 }
 
 void GlBackend::owe_rects(int key, uint32_t layer, uint32_t version, std::vector<Rect>& rects)
@@ -5230,7 +5234,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             draw(picks[j].key, false, picks[j].cost, picks[j].up);
     if (int64_t spare = room - (start - budget) - took; rest && spare > 0) {
         int64_t kept = std::max<int64_t>(budget - spare, 0);
-        int64_t end = std::exchange(warm_end_, prof::mono_ns() + spare * 1000000 / kGpuUpRate);
+        int64_t end = std::exchange(warm_end_, prof::mono_ns() + spare * 1000000 / kGpuSendRate);
         budget -= kept;
         for (bool view : {true, false})
             for (int j = 0; j < n; j++)
@@ -5544,7 +5548,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         uint16_t due[4];
         for (int i = 0, k = h.due(due, (int)std::size(due)); i < k; i++) {
             int64_t own = std::max(named_bytes(), tick_left());
-            warm_now(due[i], own);
+            warm_now(due[i], own, 0, named_end_);
         }
         budget = tick_left();
     }
@@ -5579,10 +5583,10 @@ int64_t GlBackend::on_time_room(const Presenter& p) const
     uint32_t seq = 0;
     int64_t gpu = p.gpu_last_ns(now, due, seq), window = std::min(due - now, p.scan_period_ns());
     if (none)
-        return kGpuUpRate * std::max<int64_t>(0, window) / 1000000;
+        return kGpuSendRate * std::max<int64_t>(0, window) / 1000000;
     if (gpu < 0 || (int32_t)(seq - run_.first) < 0)
         return 0;
-    return kGpuUpRate * std::max<int64_t>(0, window - gpu - run_.lower) / 1000000;
+    return kGpuSendRate * std::max<int64_t>(0, window - gpu - run_.lower) / 1000000;
 }
 
 GpuUps GlBackend::ups_of(uint32_t seq) const
@@ -5847,7 +5851,8 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
                      (o.lead >= 0 || o.newest || (run_.path == GpuPath::Gpu && run_.first));
     ups_.left_ns = end < 0 ? -1 : std::max<int64_t>(end - at, 0);
     constexpr int64_t kHoldLeastNs =
-        (kGpuUpTick + 2 * (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t)) * 1000000 / kGpuUpRate;
+        (kGpuUpTick + 2 * (int64_t)gl::kScreenSlotW * kGpuPageBand * (int64_t)sizeof(uint32_t)) * 1000000 /
+        kGpuSendRate;
     if (held && end >= 0 && end - at < kHoldLeastNs) {
         end = p.gpu_vblank(at) - kGpuPostSlackNs;
         end += end - at < kHoldLeastNs ? p.scan_period_ns() : 0;
@@ -5856,7 +5861,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
                      (long long)ups_.left_ns / 1000, (long long)(end - at) / 1000);
     }
     named_end_ = (held || opens || own) && end > at ? end : -1;
-    ahead_end_ = o.timed && o.lead < 0 ? at + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs : -1;
+    ahead_end_ = o.timed && o.lead < 0 ? at + ups_.room * 1000000 / kGpuSendRate - kGpuPostSlackNs : -1;
     if (ahead_end_ <= at)
         ahead_end_ = -1;
     strict_ = run_.path == GpuPath::None || o.lead >= 0;
@@ -6290,8 +6295,8 @@ int64_t GlBackend::frame_room(int64_t budget) const
 {
     if constexpr (board::kGlUpSpans > 0 || board::kGlOwnCopy)
         return budget;
-    const int64_t end = room_at_ + ups_.room * 1000000 / kGpuUpRate - kGpuPostSlackNs;
-    return std::max(budget, kGpuUpRate * ((end - prof::mono_ns()) / 2) / 1000000);
+    const int64_t end = room_at_ + ups_.room * 1000000 / kGpuSendRate - kGpuPostSlackNs;
+    return std::max(budget, kGpuSendRate * ((end - prof::mono_ns()) / 2) / 1000000);
 }
 
 bool GlBackend::joins(const Frame& f, uint64_t seq) const
@@ -6670,7 +6675,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 auto room = [&]() -> int64_t {
                     if (until < 0)
                         return 0;
-                    int64_t b = std::min(kGpuUpRate * std::max<int64_t>(until - prof::mono_ns(), 0) / 1000000,
+                    int64_t b = std::min(kGpuSendRate * std::max<int64_t>(until - prof::mono_ns(), 0) / 1000000,
                                          h.tick_cap() - ups_.ahead - (int64_t)(table_.upload() - ups_.from));
                     if constexpr (board::kGlUpSpans > 0)
                         b = std::min(b, kGpuUpTick - table_.ahead_bytes());

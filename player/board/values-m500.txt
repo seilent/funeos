@@ -443,6 +443,7 @@ trait kGlReapNs 61000000000
 trait kGlHelperNodes {"/dev/kgsl-3d0"}
 trait kGlPlayerRefuse {"/dev/kgsl-3d0"}
 trait kGpuUpRate 1244160
+trait kGpuSendRate 1244160
 trait kGpuFrameUs 15150
 trait kGpuDelta0KiB 1215
 trait kGpuRestMs 15

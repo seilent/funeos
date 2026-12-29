@@ -1777,7 +1777,7 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
     tab.resize((size_t)(xb - xa));
     uint8_t th[4];
     int e0 = sx[xa], e1 = sx[xb - 1] + 1, f0 = e0, f1 = e0, lo[kMaxDim + 1];
-    bool scan = std::is_same_v<F, X888> && mask && e1 - e0 <= kMaxDim;
+    bool scan = mask && e1 - e0 <= kMaxDim;
     if (scan)
         for (int e = e0, x = xa; e <= e1; e++) {
             while (x < xb && sx[x] < e)
@@ -1792,7 +1792,7 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
                 ink_span(mask + at, e0, e1, f0, f1);
             int x0 = lo[f0 - e0], x1 = lo[f1 - e0];
 #if !defined(__aarch64__)
-            if (fresh && (y + 1 >= yb || sy[y + 1] != sy[y])) {
+            if (std::is_same_v<F, X888> && fresh && (y + 1 >= yb || sy[y + 1] != sy[y])) {
                 T* d = dst.row(y) + xa;
                 const uint8_t* m = mask + at;
                 const int* t = &sx[xa];
@@ -1802,8 +1802,12 @@ void cover_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, Rect s, const 
                 continue;
             }
 #endif
-            if (x0 < x1)
-                cover_span(dst.row(y) + xa, nullptr, mask + at, &sx[xa], x0, x1, tab.data(), true, fresh, px);
+            if (x0 >= x1)
+                continue;
+            if (px.dithers())
+                dither_row(th, xa, y);
+            cover_span(dst.row(y) + xa, nullptr, mask + at, &sx[xa], x0, x1, tab.data(), true, fresh, px,
+                       px.dithers() ? th : nullptr);
             continue;
         }
         if (px.dithers())

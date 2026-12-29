@@ -657,7 +657,7 @@ private:
 }
 
 Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set, bool box)
-    : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box)
+    : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box), lit_(set != HubSet::Books)
 {
     line_.reserve(kRunReserve);
     for (ListView& p : panes_)

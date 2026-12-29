@@ -52488,6 +52488,8 @@ void App::np_touch()
         e.bind = PaintedBind::Twin;
         e.keyed = true;
         backend_.touch_vacant(rest_src_, kRestPage, e);
+        if constexpr (kPageTouch)
+            pivrow_touch();
         return;
     }
     for (uint16_t id : kNpRestLayers) {
@@ -52497,6 +52499,26 @@ void App::np_touch()
             e.r = id == kNpGlow ? np_.glow_box() : Rect{};
         backend_.touch(np_rest_src_, id, e);
     }
+}
+
+void App::pivrow_touch()
+{
+    Scope scope(page_fit(PageId::Hub), "move");
+    MoveEnds e;
+    e.px_u = ppu();
+    e.sw = fx_int(kPortraitW);
+    e.sh = fx_int(kPortraitH);
+    int left = 0, right = 0;
+    PageMove::pivrow_span(e, kPortraitW, left, right);
+    int w = right - left, h = px(tok::page_contentTop) - px(tok::pivotTop);
+    if (h <= 0 || !pivrow_kept_.buf.pix.empty())
+        return;
+    pivrow_kept_ = Layer(w, h);
+    pivrow_kept_ink_ = {};
+    pivrow_kept_ground_ = palette(ui_scheme()).bg;
+    Canvas c(pivrow_kept_);
+    c.set_keyed(true, pivrow_kept_ground_);
+    c.ground(Rect{0, 0, w, h}, pivrow_kept_ground_);
 }
 
 bool App::np_land_gate() const

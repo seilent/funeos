@@ -5849,6 +5849,7 @@ private:
     bool np_ops_gate() const;
     bool np_touch_due() const;
     void np_touch();
+    void pivrow_touch();
     bool nav_ready();
     void nav_land();
     int64_t ahead_left(uint64_t sent) const;

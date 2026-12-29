@@ -930,6 +930,13 @@ done
 for sys_case in syspower sysupdate sysupdateloop syscard syscheck sysscan sysformat sysusb sysusbpower; do
     ask_list+=("style:home:1000:0:$sys_case:restlog:teal")
 done
+for load_case in load300 load600 load2700 load3000 load21000 load23000:loaddark load2700:loadstop load3000:loadlock; do
+    ask_list+=("style:np:1000:1:play:upnext:$load_case:restlog:teal")
+done
+ask_list+=(style:home:1000:1:play:recent9:idle:load2700:restlog:teal style:home:1000:1:play:recent9:load3000:loadlock:restlog:teal)
+for load_case in load2700 load3000 load21000; do
+    ask_list+=("style:albums:1000:1:play:$load_case:restlog:teal")
+done
 hold_scheme=teal
 [[ $board == a105 ]] && hold_scheme=red
 flip_look=teal
@@ -1444,6 +1451,15 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     locksys=style:home:1000:1:play:moves:locksys:still:accentoff:black:$hold_scheme
     lockask=style:home:1000:1:play:moves:lockask:still:accentoff:black:$hold_scheme
     lockusb=style:home:1000:1:play:moves:lockusb:still:accentoff:black:$hold_scheme
+    waitplay=style:np:1000:1:upnext:moves:waitplay:still:accentoff:black:$hold_scheme
+    waitnext=style:np:1000:1:upnext:moves:waitnext:still:accentoff:black:$hold_scheme
+    waitsoon=style:np:1000:1:upnext:moves:waitsoon:still:accentoff:black:$hold_scheme
+    waitmenu=style:np:1000:1:upnext:moves:waitmenu:still:accentoff:black:$hold_scheme
+    waitnextmenu=style:np:1000:1:play:upnext:moves:waitnextmenu:still:accentoff:black:$hold_scheme
+    waitset=style:home:1000:1:moves:waitset:still:accentoff:black:$hold_scheme
+    waitidle=style:home:1000:1:moves:waitidle:accentoff:black:$hold_scheme
+    waitstall=style:home:1000:1:play:moves:waitstall:accentoff:black:$hold_scheme
+    waitfail=style:albums:1000:1:moves:waitfail:still:accentoff:black:$hold_scheme
     openplay=style:albums:1000:0:moves:openplay:still:accentoff:black:$hold_scheme
     asksheet=style:home:1000:0:moves:asksheet:still:accentoff:$hold_scheme
     kbtap=style:home:1000:0:moves:kbtap:still:accentoff:$hold_scheme

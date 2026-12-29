@@ -1182,6 +1182,8 @@ public:
             first_ = !on;
             art_owed_ = true;
         }
+        if (dark_ && !on && wt_.on)
+            wait_again(now);
         dark_ = on;
     }
     void set_status(const Status& s) { status_ = s; }
@@ -1519,6 +1521,7 @@ public:
     int64_t form_hold_end(int64_t now) const;
     int64_t form_wake(int64_t now) const;
     bool form_at(const Event& e, int64_t now) const;
+    void set_loading(bool on) { loads_ = on; }
     void set_swap(bool on)
     {
         seq_ += swap_ != on;
@@ -1627,6 +1630,7 @@ public:
         turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = level_at_ = -1;
         roll_ = VolRoll{};
         due_ = VolDue{};
+        wt_.step = -1;
         tab_w_ = tab_g_ = 0;
         key_at_.fill(-1);
         key_down_.fill(false);
@@ -1864,6 +1868,12 @@ private:
         uint32_t track = kNone;
         uint64_t phone_song = 0;
         bool playing = false;
+    };
+    struct WaitRun {
+        bool on = false, shown = false, turned = false, said = false, owed = false;
+        int64_t since = -1, song = -1, next = -1, step = -1, box = -1, back = -1, lit = -1;
+        uint32_t track = kNone, ver = 0, np = 0, text = 0;
+        int w = 0, wide = 0;
     };
     struct Count {
         int a = -1, b = -1;
@@ -3311,6 +3321,7 @@ private:
     void bump_ink(Pl& p, Rect ink, Rect more = {});
     void bump_page_ink(int side);
     void bump_rows_ink(int side);
+    void narrow_bump();
     int page_foot(const Side& sd) const;
     int rows_foot(const Side& sd) const;
     void bump_form(Form k);
@@ -3582,6 +3593,21 @@ private:
                     int64_t now) const;
     uint16_t line_times(Frame& f, uint16_t id, bool on_np, const Count& c, int dy, Rect clip, uint32_t rgb,
                         int alpha = 256) const;
+    void notice(const std::string& line, int64_t now, board::Span rows);
+    std::string elapsed(const Slot& sl) const;
+    std::string np_time(const Slot& sl) const;
+    void wait_step(const Now& nw, int64_t now);
+    void wait_again(int64_t now);
+    void wait_word(bool on, int64_t now);
+    bool wait_held(int64_t now) const;
+    bool wait_side() const;
+    bool wait_calm(int64_t now) const;
+    bool wait_free(int64_t now) const;
+    int64_t wait_wake(int64_t now) const;
+    Rect wait_block(int64_t now) const;
+    void wait_box(Frame& f, uint16_t first, int64_t now) const;
+    void idle_hold(bool on, int64_t now);
+    bool idle_left(int64_t now) const;
     void band_times(Frame& f, uint16_t& id, Rect clip, uint32_t rgb, int a, int64_t now) const;
     int menu_d(int64_t now) const;
     int times_d(int side, int64_t now) const;
@@ -3861,6 +3887,8 @@ private:
     uint32_t shared_gen_ = 0, lib_gen_ = 0, songs_gen_ = 0;
     PageMove move_;
     SwipeRun sw_;
+    WaitRun wt_;
+    bool loads_ = false;
     LockRun lk_;
     bool up_ = false, unlocked_ = false;
     bool soft_back_ = false, soft_home_ = false, haste_ = false;
@@ -3930,6 +3958,7 @@ private:
     };
     std::array<IdleBand, kIdleBands> idle_{};
     int64_t idle_next_ = -1;
+    bool idle_held_ = false, idle_out_ = false;
     uint32_t idle_rest_ = 0;
     std::mt19937 idle_rng_;
     Slot slots_[kNpSlots];
@@ -4334,6 +4363,7 @@ struct NoStyle {
     int64_t form_hold_end(int64_t now) const;
     int64_t form_wake(int64_t now) const;
     bool form_at(const Event& e, int64_t now) const;
+    void set_loading(bool on);
     void set_swap(bool on);
     std::vector<PageId> leave(int64_t now);
     std::vector<PageId> leave_all(int64_t now);

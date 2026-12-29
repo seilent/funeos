@@ -258,6 +258,9 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     mp_ = MapScrub{};
     levs_.fill(LevelRun{});
     value_keys_ = 0;
+    wt_ = WaitRun{};
+    loads_ = false;
+    idle_held_ = idle_out_ = false;
     sheet_ = SheetRun{};
     sheet_late_ = false;
     sgn_.reset();
@@ -681,10 +684,6 @@ void Style::prepare(int64_t now)
     Pl& rows = pl_[pl_of((uint16_t)(kStyL0 + front_))];
     Pl& hero = pl_[pl_of(kStyText2)];
     Pl& np = pl_[pl_of(kStyT)];
-    auto narrow_bump = [&] {
-        if (narrow_ >= 0)
-            bump_rows_ink(narrow_);
-    };
     bool tapped = prov_on_;
     if (prov_on_ && now_.valid && (now_.track == prov_.track || now_.track != prov_from_)) {
         prov_cut_ = prov_cut_ || now_.track != prov_.track;
@@ -700,8 +699,10 @@ void Style::prepare(int64_t now)
         return nw.dur_ms > 0 ? std::min(at, nw.dur_ms) : at;
     };
     bool told = false;
-    if (!hero_due_.empty() && hero_shown())
+    if (!hero_due_.empty() && hero_shown()) {
         bump(hero, std::exchange(hero_due_, Rect{}));
+        wt_.text = hero.ver;
+    }
     if (track != shown_.track || phone_song != shown_.phone_song) {
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
@@ -969,6 +970,7 @@ void Style::prepare(int64_t now)
         slots_[line_slot_].len = len;
     }
     shown_.playing = playing;
+    wait_step(nw, now);
     for (uint16_t id = kStyP0; id <= kStyD; id++)
         whole_read(id);
     if (lit_at_ >= 0 && posted_) {
@@ -2543,6 +2545,12 @@ void Style::bump_rows_ink(int side)
     sides_[side].got_win = -1;
     bump_ink(pl_[pl_of((uint16_t)(kStyL0 + side))],
              {kScreen.x0, kScreen.y0, kScreen.x1, rows_foot(sides_[side])}, art_slot(kArtSlots));
+}
+
+void Style::narrow_bump()
+{
+    if (narrow_ >= 0)
+        bump_rows_ink(narrow_);
 }
 
 void Style::bump_form(Form k)
@@ -4647,7 +4655,8 @@ bool Style::part_waits() const
     if (!drawn_ || scroll_.moving() || drag_.state() == Gesture::State::Vertical)
         return false;
     bool covers = (rv_.to >= 0 && rv_.at < 0) || covers_wait();
-    return form || pull || covers || tab || (kb_.on && kb_.at < 0) || text2_waits() ||
+    bool word = wt_.turned && wt_.back < 0;
+    return form || pull || covers || tab || word || (kb_.on && kb_.at < 0) || text2_waits() ||
            curve_waits() || text_left_ || art_left_ || rows_short(sides_[front_]);
 }
 
@@ -4668,12 +4677,15 @@ bool Style::wait_ids(uint16_t* out, int& n) const
     bool tab = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.wait >= 0; });
     bool rows = rv_.to >= 0 && rv_.at < 0;
     bool lent = pic_.on && !pic_.up;
-    if (text2_waits() || tab || form_.swap || lent || (sweeps() && pl_[kPlText2].whole < scrub_ver_))
+    bool word = wt_.turned && wt_.back < 0, np = sides_[front_].screen == (int)Screen::Np;
+    if (text2_waits() || tab || form_.swap || lent || (word && !np) || (sweeps() && pl_[kPlText2].whole < scrub_ver_))
         out[n++] = kStyText2;
     if (lent)
         out[n++] = (uint16_t)(kStyL0 + pic_.side);
     else if (curve_waits())
         out[n++] = (uint16_t)(kStyP0 + front_);
+    if (word && np && !rows)
+        out[n++] = kStyT;
     if (rows) {
         out[n++] = kStyT;
         out[n++] = (uint16_t)(kStyL0 + front_);
@@ -4927,7 +4939,7 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
         runs(mark_at_, now, ms_of(tok::rail_pageMs)) || answering(now) || scroll_.moving() || press_moving(now) ||
-        devs_move(now) || runs(dragged_, now, kSwipeStill) || finger_leads() ||
+        devs_move(now) || runs(dragged_, now, kSwipeStill) || finger_leads() || wt_.step >= 0 || wt_.box >= 0 ||
         key_leads())
         return "style answer";
     if (kb_.at >= 0 && kb_moving(now))
@@ -4990,7 +5002,7 @@ std::string Style::keys_line() const
 bool Style::idles() const
 {
     Screen top = stack_.back().screen;
-    return !held_still_ && (top == Screen::Home || (top == Screen::Np && !shown_.now.valid));
+    return !held_still_ && !idle_out_ && (top == Screen::Home || (top == Screen::Np && !shown_.now.valid));
 }
 
 void Style::idle_start(int64_t now)
@@ -5000,9 +5012,26 @@ void Style::idle_start(int64_t now)
     idle_next_ = now;
 }
 
+bool Style::idle_left(int64_t now) const
+{
+    bool shows = !held_still_ && rest_at_ >= 0 && stack_.back().screen == Screen::Home;
+    return shows && std::any_of(idle_.begin(), idle_.end(),
+                                [now](const IdleBand& b) { return b.at >= 0 && now < b.at + b.rise; });
+}
+
+void Style::idle_hold(bool on, int64_t now)
+{
+    if (!on && idle_held_)
+        idle_next_ = std::max(idle_next_, now);
+    bool out = on && !idle_left(now);
+    seq_ += out != idle_out_;
+    idle_held_ = on;
+    idle_out_ = out;
+}
+
 void Style::idle_step(int64_t now)
 {
-    if (rest_at_ < 0 || idle_next_ < 0)
+    if (rest_at_ < 0 || idle_next_ < 0 || idle_held_)
         return;
     const int hs[] = {px_of(tok::rail_idleBand0), px_of(tok::rail_idleBand1), px_of(tok::rail_idleBand2),
                       px_of(tok::rail_idleBand3)};
@@ -8368,10 +8397,12 @@ void Style::next_step(int64_t now)
     if (!calm)
         return;
     if (!hero_due_.empty()) {
-        if (now > calm_at_)
+        if (now > calm_at_) {
             bump(pl_[kPlText2], std::exchange(hero_due_, Rect{}));
-        else
+            wt_.text = pl_[kPlText2].ver;
+        } else {
             next_wake_ = now + 1;
+        }
         return;
     }
     const Side& sd = sides_[front_];

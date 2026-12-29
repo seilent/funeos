@@ -27279,6 +27279,10 @@ void App::style_feed(int64_t now)
         }
         cur.seekable = !phone && !seek && !ramp_.on() && cur.dur_ms > 0 && !hold_phone() && player_ &&
                        (web ? web_known() : !player_->empty() && !dac_held() && card_queue_ok());
+        bool waits = player_ && player_->playing() &&
+                     (player_->buffering() || (player_->position_held() && player_->start_busy()));
+        bool shows = cur.valid && !web && !phone && !seek;
+        style_.set_loading(waits && shows && !player_->postponed() && !player_->no_output());
         style_.set_now(cur);
         style_.set_after(style_after_);
         style::Home& h = style_home_;

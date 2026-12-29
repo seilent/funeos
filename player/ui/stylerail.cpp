@@ -33,9 +33,11 @@ constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, 
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 5, kRailTurn = 8, kRailFill = 9, kRailOnKey = 10,
                    kRailSpans = 13, kRailOnAccent = 16, kRailTicks = 19, kRailTurnOnKey = 21, kRailTurnOnAccent = 22,
                    kRailProgress = 23, kRailOnLight = 24, kRailTurnOnLight = 27, kRailTickOnLight = 28,
-                   kRailBlock = 37, kRailMap = 38;
+                   kRailWait = 30, kRailBlock = 37, kRailMap = 38;
 static_assert(kRailMap > kRailBlock, "Settings' map and its open choice take the rail's last two ids");
 static_assert(kRailBlock >= kRailTickOnLight + 2, "a pull's key block takes a rail id past the progress fill's");
+static_assert(kRailWait >= kRailTickOnLight + 2 && kRailWait + 6 <= kRailBlock,
+              "a loading song's step takes the rail ids between the ticks' light copies and the pull's block");
 static_assert(kRailOnLight == kRailProgress + 1 && kRailTurnOnLight == kRailOnLight + 3 &&
                   kRailTickOnLight == kRailTurnOnLight + 1,
               "the progress fill and its light copies take the rail ids past the key answers'");
@@ -70,6 +72,8 @@ static_assert(kOpSignWord < kOpKbRow && kOpKbRow < kOpKeys && kOpKeys < kOpLabel
 constexpr uint16_t kOpBusyTrack = 116, kOpBusyFill = 117, kOpColPick = 116, kOpColFrom = 121, kOpDip = 126;
 constexpr int kColParts = kOpColFrom - kOpColPick;
 constexpr uint16_t kOpColTrack = kOpFields;
+constexpr uint16_t kOpWait = kOpBusyFill + 1;
+static_assert(kOpWait < kOpColFrom, "the box over the times takes an id of the EQ page's chosen column");
 static_assert(kOpColTrack + 1 == kOpThumb && kOpStepMark < kOpColTrack,
               "the EQ page's chosen and leaving columns' tracks over their numbers take a view's field and thumb ids, "
               "past the step bar's");
@@ -141,6 +145,9 @@ static_assert(std::string_view(kHomeItems[kListsRow]) == "Playlists" &&
               "each switch hides its own home row");
 static_assert(std::size(kHomeScreens) + 1 == std::size(kHomeItems), "every home row but the last opens a screen");
 constexpr const char* kEndWord = "End of queue";
+constexpr const char* kWaitWord = "Loading";
+constexpr const char* kWaitLine = "Still loading";
+constexpr int kWaitBeat = 2400, kWaitSlow = 6000, kWaitTired = 10000, kWaitLong = 20000;
 constexpr TextStyle kTrackNumber{Weight::StyleRegular, px_of(tok::rail_trackNumber)};
 constexpr TextStyle kHeroTitle{Weight::StyleBold, px_of(tok::rail_homeTitle)};
 constexpr TextStyle kHeroSub{Weight::StyleRegular, px_of(tok::rail_homeSub)};
@@ -477,6 +484,7 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
         if (k != kOne)
             squeeze_ops(f, first, n1, front_, k, 0);
         menu_times(f, first, now);
+        wait_box(f, first, now);
     } else if (list_runs()) {
         side_ops(f, first, move_.to, kScreen, now, live);
         list_gone(f, first, now);
@@ -7747,12 +7755,38 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
     if (!both && !(c.half ? b : a).now.valid)
         return id;
     fx p = both ? c.p : c.half ? kOne : 0;
+    if (wt_.shown && rgb != roles_.text2)
+        return id;
+    auto word = [&](uint16_t layer, int x, int from, int base, int oy, Rect view) {
+        Rect s = line_box(from, from + wt_.w, base + oy, px_of(tok::rail_npTime), 0);
+        Rect to{x, s.y0 - oy + dy, x + wt_.w, s.y1 - oy + dy};
+        const Pl& pl = pl_[pl_of(layer)];
+        bool old = pl.whole < (layer == kStyT ? wt_.np : wt_.text);
+        if (Op* o = old || to.intersect(view).empty() || alpha <= 0 ? nullptr : f.add(OpKind::Quad, id++)) {
+            o->layer = layer;
+            o->version = pl.ver;
+            o->stand = pl.stand();
+            o->src = s;
+            o->xf = Xform::at(fx_int(to.x0 - s.x0), fx_int(to.y0 - s.y0));
+            o->clip = to.intersect(view);
+            o->a = alpha;
+            if (layer == kStyT)
+                o->rgb = rgb;
+        }
+    };
+    int from = a.now.valid ? c.a : c.b;
     std::string at = format_time(count_at(c.second, b.second, p) * 1000);
     std::string len = format_time(count_at(a.now.dur_ms / 1000, b.now.dur_ms / 1000, p) * 1000);
     PullPose pose = pull_pose(front_, frame_now_);
     if (on_np) {
         Rect view{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
         int base = px_of(tok::rail_npAlbumBaseline) + dy;
+        if (wt_.shown) {
+            int x1 = px_of(tok::rail_contentX1);
+            word(kStyT, x1 - times_d(front_, frame_now_) - wt_.w, x1 - wt_.w, px_of(tok::rail_npAlbumBaseline),
+                 np_slot(from).y0 - kNpLinesTop, view.intersect(clip));
+            return id;
+        }
         count_ops(f, id, at + " / " + len, px_of(tok::rail_contentX1) - times_d(front_, frame_now_), base, true,
                   view.intersect(clip), rgb, alpha);
         return id;
@@ -7763,7 +7797,13 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
         hp.w = px_of(tok::rail_contentX1) - d - hp.x;
     }
     int base = hp.bar - px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeTimeBaseline) + dy;
-    count_ops(f, id, at, hp.x, base, false, clip, rgb, alpha);
+    if (wt_.shown) {
+        Rect s = hero_slot(from);
+        dy = base - px_of(tok::rail_homeTimeBaseline);
+        word(kStyText2, hp.x, s.x0, px_of(tok::rail_homeTimeBaseline), s.y0 - px_of(tok::rail_homeCoverY), clip);
+    } else {
+        count_ops(f, id, at, hp.x, base, false, clip, rgb, alpha);
+    }
     count_ops(f, id, len, hp.x + hp.w, base, true, clip, rgb, alpha);
     return id;
 }
@@ -10028,7 +10068,7 @@ int64_t Style::song_wake(int64_t now) const
     const Now& n = shown_.now;
     bool home = sides_[front_].screen == (int)Screen::Home;
     if (!drawn_ || held_still_ || !shown_.playing || !n.valid || n.seek || shown_.len <= 0 || rd_.on ||
-        (!home && fill_a(now) <= 0))
+        loads_ || (!home && fill_a(now) <= 0))
         return -1;
     int span = home ? kHomeSpan : kPortraitH, px = fill_px(shown_.pos, shown_.len, span);
     int64_t next = px >= span ? -1 : ((2 * px + 1) * shown_.len + 2 * span - 1) / (2 * span);
@@ -10038,6 +10078,8 @@ int64_t Style::song_wake(int64_t now) const
 int64_t Style::wake_at(int64_t now) const
 {
     int64_t w = tab_wake(now);
+    if (int64_t at = wait_wake(now); at >= 0)
+        w = w < 0 ? at : std::min(w, at);
     if (recent_moving(now))
         w = w < 0 ? rm_.end : std::min(w, rm_.end);
     if (pins_moving(now))
@@ -10984,13 +11026,216 @@ bool Style::toast(const std::string& title, const std::string& artist, int key, 
 
 void Style::notice(const std::string& line, int64_t now)
 {
+    notice(line, now, {px_of(tok::rail_noticeY0), px_of(tok::rail_noticeY0) + kTabH});
+}
+
+void Style::notice(const std::string& line, int64_t now, board::Span rows)
+{
     if (quiet(now) || !up_)
         return;
     TabWords t;
     t.kind = Tab::Notice;
     t.a = line;
     t.w = std::min((fonts_.width64(kNoticeLine, line.c_str()) + 63) / 64, kNoticeRoom) + kTabPad;
-    tab_ask(std::move(t), {px_of(tok::rail_noticeY0), px_of(tok::rail_noticeY0) + kTabH}, now);
+    tab_ask(std::move(t), rows, now);
+}
+
+std::string Style::elapsed(const Slot& sl) const
+{
+    return wt_.shown ? std::string(kWaitWord) : format_time(sl.second * 1000);
+}
+
+std::string Style::np_time(const Slot& sl) const
+{
+    return wt_.shown ? elapsed(sl) : elapsed(sl) + " / " + format_time(sl.now.dur_ms);
+}
+
+void Style::wait_again(int64_t now)
+{
+    wt_.next = wt_.lit = now + ms_of(tok::rail_pageMs);
+}
+
+bool Style::wait_side() const
+{
+    int s = sides_[front_].screen;
+    return slots_[line_slot_].now.valid && !sides_[front_].narrow &&
+           (s == (int)Screen::Np || s == (int)Screen::Home);
+}
+
+void Style::wait_word(bool on, int64_t now)
+{
+    wt_.shown = on;
+    wt_.w = (tab_w64(kNpTimes, kWaitWord) + 63) / 64;
+    int x1 = px_of(tok::rail_contentX1), top = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH);
+    Pl& np = pl_[pl_of(kStyT)];
+    Rect line = line_box(kScreen.x0, x1, px_of(tok::rail_npAlbumBaseline), px_of(tok::rail_npAlbum), 0);
+    for (int i = 0; i < kNpSlots; i++) {
+        if (!slots_[i].now.valid)
+            continue;
+        Rect hero = hero_slot(i);
+        hero.y0 += top - px_of(tok::rail_homeCoverY);
+        hero_mark(hero);
+        int dy = np_slot(i).y0 - kNpLinesTop;
+        bump(np, {std::min(np_times_x(slots_[i]), x1 - wt_.w), line.y0 + dy, x1, line.y1 + dy});
+    }
+    narrow_bump();
+    for (uint16_t id : {kStyT, kStyText2})
+        if (Pl& pl = pl_[pl_of(id)]; !posted_)
+            pl.keyed = pl.ver;
+    wt_.np = np.ver;
+    wt_.text = pl_[kPlText2].ver;
+    seq_++;
+    log_info("funeos: style wait word %d at %lld, %d boxed\n", (int)on, (long long)now, (int)(wt_.box >= 0));
+}
+
+bool Style::wait_held(int64_t now) const
+{
+    auto moves = [&](const FormRun& r) {
+        bool in = r.in_at < 0 || now < form_land(r);
+        return r.kind == Form::Menu && r.drawn && (in || (now >= form_out_at(r) && now < form_end(r)));
+    };
+    return pr_.arm || (pr_.on && (!pr_.seen || !pull_rest(now))) || moves(form_) || moves(form_next_);
+}
+
+bool Style::wait_free(int64_t now) const
+{
+    bool tab = tab_shows(Tab::Volume) || tab_shows(Tab::Value) || tab_shows(Tab::Hold);
+    bool sheet = sheet_on() && !lk_.on;
+    return up_ && !tab && !sheet && !tab_blocked(now) && !lv_on_ && level_g(now) <= 0 && !scrub_on_ && !wipes();
+}
+
+bool Style::wait_calm(int64_t now) const
+{
+    int play = span_of(board::kKeyPlay), all = 2 * ms_of(tok::rail_answerMs) + ms_of(tok::rail_keyHold);
+    bool keys = keys_lit() || runs(key_at_[(size_t)play], now, all);
+    bool hand = down_ || sw_.on || mp_.on || lock_moves() || scroll_.moving();
+    return wait_free(now) && map_own(now) <= 0 && !busy() && !keys && !hand;
+}
+
+void Style::wait_step(const Now& nw, int64_t now)
+{
+    WaitRun& w = wt_;
+    int64_t in = ms_of(tok::rail_pageMs), half = ms_of(tok::rail_wipeMs) / 2;
+    bool fresh = std::exchange(w.track, nw.track) != nw.track;
+    if (loads_ != w.on) {
+        w.on = loads_;
+        w.since = w.song = now;
+        w.next = w.on ? now + in : -1;
+        w.said = false;
+        if (TabAsk& a = asks_[(size_t)Tab::Notice]; !w.on && a.at >= 0 && a.is.a == kWaitLine)
+            a = TabAsk{};
+    } else if (w.on && fresh) {
+        w.song = now;
+        w.said = false;
+        if (!w.shown && w.box < 0)
+            w.since = now;
+        if (w.next < 0 || w.since == now)
+            w.next = now + in;
+    }
+    bool want = w.on && now - w.since >= in && !rd_.on, np = sides_[front_].screen == (int)Screen::Np;
+    bool held = wait_held(now), open = drawn_ && posted_ && !held && !pr_.on && !menu_up(now) && wait_side();
+    held = held || key_down_[(size_t)span_of(board::kKeyPlay)];
+    if (w.box >= 0 && (busy() || !open)) {
+        w.box = w.back = -1;
+        w.turned = false;
+        seq_++;
+    }
+    w.owed = w.box < 0 && want != w.shown && !busy() && held;
+    if (w.box < 0 && want != w.shown && !busy() && !held) {
+        if (open) {
+            const Slot& sl = slots_[line_slot_];
+            int word = (tab_w64(kNpTimes, kWaitWord) + 63) / 64;
+            std::string time = format_time(sl.second * 1000);
+            w.wide = (tab_w64(kNpTimes, np ? time + " / " + format_time(sl.now.dur_ms) : time) + 63) / 64;
+            w.wide = std::max(w.wide, word);
+            w.box = now;
+            w.back = -1;
+            w.turned = false;
+        } else {
+            wait_word(want, now);
+        }
+    }
+    if (w.box >= 0) {
+        const Pl& pl = pl_[pl_of(np ? kStyT : kStyText2)];
+        if (!w.turned && now >= w.box + half) {
+            if (want != w.shown)
+                wait_word(want, now);
+            w.turned = true;
+            w.ver = pl.ver;
+        } else if (w.turned && w.back < 0 && (pl.whole >= w.ver || now > w.box + half + kMoveWaitMs)) {
+            w.back = now;
+        }
+        if (w.back >= 0 && now >= w.back + half) {
+            w.box = w.back = -1;
+            w.turned = false;
+        }
+        seq_++;
+    }
+    bool late = now - w.song >= kWaitLong;
+    if (late)
+        w.next = -1;
+    if (w.on && late && !w.said && !dark_ && now >= w.lit && drawn_ && !quiet(now) && wait_free(now)) {
+        w.said = true;
+        const board::KeySpan& s = board::kKeySpans[(size_t)span_of(board::kKeyPlay)];
+        notice(kWaitLine, now, {key_mid({s.top, s.bottom}) - kTabH / 2, key_mid({s.top, s.bottom}) + kTabH / 2});
+    }
+    if (w.step >= 0 && (now >= w.step + 2 * in || wipes())) {
+        w.step = -1;
+        seq_++;
+    }
+    if (w.next >= 0 && now >= w.next && w.step < 0 && wait_calm(now)) {
+        w.step = now;
+        log_info("funeos: style wait step at %lld, %lld in\n", (long long)now, (long long)(now - w.song));
+        w.next = now + (now - w.song >= kWaitTired ? kWaitSlow : kWaitBeat);
+    }
+    if (w.step >= 0)
+        seq_++;
+    idle_hold(w.on || w.step >= 0, now);
+}
+
+int64_t Style::wait_wake(int64_t now) const
+{
+    constexpr int kHeldMs = 16;
+    int64_t at = wt_.owed && !dark_ ? now + kHeldMs : -1;
+    int64_t show = wt_.shown ? -1 : wt_.since + ms_of(tok::rail_pageMs);
+    int64_t late = wt_.said ? -1 : std::max(wt_.song + kWaitLong, wt_.lit);
+    for (int64_t t : {show, late, wt_.next})
+        if (wt_.on && !dark_ && t > now && (at < 0 || t < at))
+            at = t;
+    return at;
+}
+
+Rect Style::wait_block(int64_t now) const
+{
+    int in = ms_of(tok::rail_pageMs);
+    int64_t t = now - wt_.step;
+    if (wt_.step < 0 || t < 0 || t >= 2 * in)
+        return {};
+    const board::KeySpan& s = board::kKeySpans[(size_t)span_of(board::kKeyPlay)];
+    fx q = curve(Curve::Sweep, fx_div(fx_int((int)(t < in ? t : t - in)), fx_int(in)));
+    int edge = s.bottom - fx_round(fx_mul(fx_int(s.bottom - s.top), q));
+    return {px_of(tok::rail_x0), t < in ? edge : s.top, px_of(tok::rail_x1), t < in ? s.bottom : edge};
+}
+
+void Style::wait_box(Frame& f, uint16_t first, int64_t now) const
+{
+    if (wt_.box < 0 || !wait_side() || pr_.on || menu_up(now))
+        return;
+    bool np = sides_[front_].screen == (int)Screen::Np, out = wt_.back >= 0;
+    int half = ms_of(tok::rail_wipeMs) / 2;
+    int64_t t = std::clamp<int64_t>(now - (out ? wt_.back : wt_.box), 0, half);
+    int edge = fx_round(fx_mul(fx_int(wt_.wide), curve(Curve::Wipe, fx_div(fx_int((int)t), fx_int(half)))));
+    int x0 = np ? px_of(tok::rail_contentX1) - wt_.wide : px_of(tok::rail_homeTextX);
+    int base = np ? px_of(tok::rail_npAlbumBaseline) + np_dy(front_, now)
+                  : px_of(tok::rail_homeTimeBaseline) + hero_dy(sides_[front_]);
+    Rect box = line_box(x0 + (out ? edge : 0), x0 + (out ? wt_.wide : edge), base, px_of(tok::rail_npTime), 0);
+    Rect view = np ? Rect{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1}
+                   : hero_view(front_, now);
+    box = box.intersect(view);
+    if (Op* o = box.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kOpWait))) {
+        o->src = box;
+        o->rgb = roles_.key;
+    }
 }
 
 void Style::notice_until(int64_t at)
@@ -13481,6 +13726,29 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         if (turn)
             glyph(kRailTurnOnKey, now_mark, ys[1], in, ink_a, fill_ink, fill);
     }
+    if (Rect step = wait_block(now); !step.empty()) {
+        step.x0 = lane.x0;
+        Rect sung = lit && !opens && !pre_on() ? from : prog;
+        Rect on = step, gap = sung.empty() ? Rect{} : step.intersect(sung);
+        on.y1 = gap.empty() ? on.y1 : gap.y0;
+        int wa = 256 - std::max(lfade, pfade), ga = wa * under / 256 * stays / 256;
+        for (int k = 0; k < 2; k++) {
+            Rect part = k ? gap : on;
+            uint32_t ink = k ? r.key : r.on_key;
+            if (part.empty() || ga <= 0)
+                continue;
+            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailWait + k))) {
+                o->src = part;
+                o->a = ga;
+                o->rgb = k ? r.rail : r.key;
+            }
+            if (!reach(part, ys[1]))
+                continue;
+            glyph((uint16_t)(kRailWait + 2 + k), marks[1], ys[1], dys[1], wa, ink, part);
+            if (turn)
+                glyph((uint16_t)(kRailWait + 4 + k), now_mark, ys[1], in, wa, ink, part);
+        }
+    }
     Rect block = pull ? pull_block(away, now) : Rect{};
     if (Op* o = block.empty() ? nullptr : f.add(OpKind::Fill, rail_id(kRailBlock, 1))) {
         o->src = block;
@@ -13981,7 +14249,7 @@ void Style::paint_narrow(Canvas& c, const Side& sd) const
         }
         hero_text(c, x, 0, hs.now->title, hs.now->artist, hs.now->album_title, x1 - x);
         int base = px_of(tok::rail_homeTimeBaseline);
-        draw_tabular(c, kHeroTimes, format_time(sl.second * 1000), x, base, r.text2, false);
+        draw_tabular(c, kHeroTimes, elapsed(sl), x, base, r.text2, false);
         draw_tabular(c, kHeroTimes, format_time(hs.now->dur_ms), x1, base, r.text2, true);
         return;
     }
@@ -14019,8 +14287,7 @@ void Style::paint_np_narrow(Canvas& c, const Slot& sl, int x1, int oy) const
     one(kNpArtist, n.artist, tok::rail_npArtistBaseline, r.key, x1);
     one(kNpAlbum, n.album_title, tok::rail_npAlbumBaseline, r.text2,
         x1 - (tab_w64(kNpTimes, run) + 63) / 64 - px_of(tok::rail_timesGap));
-    draw_tabular(c, kNpTimes, format_time(sl.second * 1000) + " / " + format_time(n.dur_ms), x1,
-                 px_of(tok::rail_npAlbumBaseline) + oy, r.text2, true);
+    draw_tabular(c, kNpTimes, np_time(sl), x1, px_of(tok::rail_npAlbumBaseline) + oy, r.text2, true);
 }
 
 void Style::paint_hero(Canvas& c) const
@@ -14039,7 +14306,7 @@ void Style::paint_hero(Canvas& c) const
         }
         hero_text(c, s.x0, oy, n.title, n.artist, n.album_title);
         int base = px_of(tok::rail_homeTimeBaseline) + oy;
-        draw_tabular(c, kHeroTimes, format_time(sl.second * 1000), s.x0, base, r.text2, false);
+        draw_tabular(c, kHeroTimes, elapsed(sl), s.x0, base, r.text2, false);
         draw_tabular(c, kHeroTimes, format_time(n.dur_ms), s.x1, base, r.text2, true);
     }
 }
@@ -14142,8 +14409,7 @@ void Style::paint_np(Canvas& c) const
         one(kNpTitle, n.title, tok::rail_npTitleBaseline, r.light, x1);
         one(kNpArtist, n.artist, tok::rail_npArtistBaseline, r.key, x1);
         one(kNpAlbum, n.album_title, tok::rail_npAlbumBaseline, r.text2, np_times_x(sl));
-        draw_tabular(c, kNpTimes, format_time(sl.second * 1000) + " / " + format_time(n.dur_ms), x1,
-                     px_of(tok::rail_npAlbumBaseline) + oy, r.text2, true);
+        draw_tabular(c, kNpTimes, np_time(sl), x1, px_of(tok::rail_npAlbumBaseline) + oy, r.text2, true);
     }
 }
 

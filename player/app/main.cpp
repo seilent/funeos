@@ -1977,6 +1977,24 @@ const std::vector<MotionCase>& motion_cases()
                {motion_path(5400, 360, 1100, 360, 640, 6)}})},
         {"lockusb", 7800, {S::Home, 1, true},
          join({{{2400, {}, kKey, Ev::PowerHold}}, turn(3600, true), turn(4000, true), play_tap(4800)})},
+        {"waitplay", 8600, {S::Np, 1, false, false, false, false, false, 0, 0, false, true},
+         {{600, {}, kKey, Ev::Play}}},
+        {"waitnext", 8000, {S::Np, 1, false, false, false, false, false, 0, 0, false, true},
+         {{600, {}, kKey, Ev::Play}, {3500, {}, kKey, Ev::Next}}},
+        {"waitsoon", 3600, {S::Np, 1, false, false, false, false, false, 0, 0, false, true},
+         {{600, {}, kKey, Ev::Play}}},
+        {"waitmenu", 27000, {S::Np, 1, false, false, false, false, false, 0, 0, false, true},
+         join({{{600, {}, kKey, Ev::Play}}, vol_up(6100),
+               {{19000, {}, kRaw, Ev::PlayDown}, {19400, {}, kRaw, Ev::PlayHold}, {23500, {}, kEdge}}})},
+        {"waitnextmenu", 7000, {S::Np, 1, true},
+         {{600, {}, kKey, Ev::Next},
+          {700, {}, kRaw, Ev::PlayDown},
+          {1100, {}, kRaw, Ev::PlayHold},
+          {3600, {}, kEdge}}},
+        {"waitset", 8600, {S::Home, 1}, {{600, {}, kKey, Ev::Play}, {2000, {H::Item, 3}}}},
+        {"waitidle", 17000, {S::Home, 1}, {{3000, {}, kKey, Ev::Play}}},
+        {"waitstall", 17000, {S::Home, 1, true}, {}},
+        {"waitfail", 7600, {S::Albums, 1}, {{600, {}, kKey, Ev::Play}, {2600, {}, kKey, Ev::Next}}},
         {"openplay", 6800, {S::Albums, 0}, {}},
         {"asksheet", 20600, {S::Home, 0},
          {set_open,
@@ -21220,6 +21238,21 @@ std::string fonts_dir();
                         ask_tap(end + 16800, kNo);
                     }
                 }
+                if (name.compare(0, 4, "wait") == 0) {
+                    bool fails = name == "waitfail";
+                    int stops = name == "waitstall" ? 2500 : name == "waitnextmenu" ? 620 : 100;
+                    acts.push_back({end + stops, [&player](int) { player.shot_buffering(true); }});
+                    int ends = fails ? 5000 : name == "waitsoon" ? 1100 : name == "waitmenu" ? 22000 : 6600;
+                    ends = name == "waitidle" ? 13600 : name == "waitstall" ? 14600 : ends;
+                    ends = name == "waitnextmenu" ? 5000 : ends;
+                    acts.push_back({end + ends, [&app, &player, fails](int t) {
+                                        player.shot_buffering(false);
+                                        if (!fails)
+                                            return;
+                                        player.pause();
+                                        app.shot_typed(t, "Can't play 1 song.");
+                                    }});
+                }
                 if (name.compare(0, 4, "lock") == 0) {
                     auto off_at = [&app, &acts](int at) {
                         acts.push_back({at, [&app](int t) { app.screen_off(t); }});
@@ -21693,6 +21726,18 @@ std::string fonts_dir();
                         "asked at 10000 and taken back at 11200, 12600 ms; lockask: the USB question at 2000, the "
                         "power key held at 2800, a tap beside at 4400 and a flick at 5400, 8000 ms; lockusb: the "
                         "power key held at 2400 and its USB row by the keys at 4800, 7800 ms; "
+                        "the wait cases, paused at first but waitstall and waitnextmenu: PLAY at 600 and no sound yet; "
+                        "waitplay (Now Playing): the "
+                        "sound at 6600, 8600 ms; waitnext (Now Playing): NEXT at 3500 and the sound at 6600, 8000 "
+                        "ms; waitsoon (Now Playing): the sound at 1100, 3600 ms; waitmenu (Now Playing): the volume at "
+                        "6100, the quick menu at 19400, the sound at 22000 and an edge back at 23500, 27000 ms; "
+                        "waitnextmenu (Now Playing, playing): NEXT at 600 with no sound from 620 to 5000, the play menu "
+                        "at 1100 and an edge back at 3600, 7000 ms; "
+                        "waitset (Home): Settings at 2000 and the sound at 6600, 8600 ms; "
+                        "waitidle (Home, no still word): PLAY at 3000 with the idle bands on their way and the sound "
+                        "at 13600, 17000 ms; waitstall (Home, playing, no still word): the song stalls at 2500 with a "
+                        "band on its way, the sound at 14600, 17000 ms; "
+                        "waitfail (Albums): NEXT at 2600, paused with a notice at 5000, 7600 ms; "
                         "openplay: the shared play of the first album at 1800 as a service row asks it, a "
                         "pairing code at 3600 and NO at 5400, 6800 ms; asksheet, with the shots' system: FORMAT at "
                         "3400, its other row at 4800, a tap beside the ask at 6400, an edge back at 7800, DATE AND "
@@ -21788,7 +21833,7 @@ std::string fonts_dir();
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a dacwait, dacplay, dacask or dacoff field the USB AUDIO page with a computer connected, playing, asked to leave by its last row or the screen off and on over that question, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, asksync, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
+                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a dacwait, dacplay, dacask or dacoff field the USB AUDIO page with a computer connected, playing, asked to leave by its last row or the screen off and on over that question, a load field with play and a number the song with no sound for that many ms before the shot, a loadlock field the screen off 1300 and on 700 ms before it with SCREEN LOCK on, a loaddark field the screen off 4000 and on 1500 ms before it, a loadstop field a pause then and the shot 1000 ms later, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, asksync, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the Bluetooth page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -21802,6 +21847,37 @@ std::string fonts_dir();
         key(end, Ev::KnobSelect);
         end += 1000;
     }
+#ifndef FD_ALSA
+    if (kind == "style") {
+        int load = -1;
+        for (const std::string& w : f)
+            if (w.size() > 4 && w.compare(0, 4, "load") == 0 && std::isdigit((unsigned char)w[4]))
+                load = std::atoi(w.c_str() + 4);
+        if (load >= 0) {
+            if (!player.playing() && std::find(f.begin() + 1, f.end(), "play") == f.end()) {
+                fprintf(stderr, "funeos: shot style: a load field needs the play field\n");
+                return 2;
+            }
+            acts.push_back({end, [&player](int) { player.shot_buffering(true); }});
+            if (std::find(f.begin() + 1, f.end(), "loadlock") != f.end()) {
+                Prefs pr = shot_prefs.get();
+                pr.screen_lock = true;
+                shot_prefs.set(pr, 0);
+                acts.push_back({end + load - 1300, [&app](int t) { app.screen_off(t); }});
+                acts.push_back({end + load - 700, [&app](int t) { app.wake(t); }});
+            }
+            if (std::find(f.begin() + 1, f.end(), "loaddark") != f.end()) {
+                acts.push_back({end + load - 4000, [&app](int t) { app.screen_off(t); }});
+                acts.push_back({end + load - 1500, [&app](int t) { app.wake(t); }});
+            }
+            end += load;
+            if (std::find(f.begin() + 1, f.end(), "loadstop") != f.end()) {
+                acts.push_back({end, [&player](int) { player.pause(); }});
+                end += 1000;
+            }
+        }
+    }
+#endif
     static const char* const asks[] = {"askusb", "askusbplay", "askusbvol", "asknotice", "askplayer", "askupdate",
                                        "askgoback", "askbuiltin", "askimport", "askpin", "askpinshow", "askpair",
                                        "askweb", "asksync", "askapp", "askapperror", "askkeys", "askvol", "asklock",

@@ -54206,8 +54206,12 @@ void App::gpu_prep_up(Presenter& p, int64_t budget, int64_t end, bool first)
         n += chrome_layers(prep_page_, ls, 4);
     if (press_from_ != PressFrom::Edge)
         n += chrome_layers(gprep_to_, ls + n, 4);
+    if (end >= 0)
+        n = (int)(std::remove_if(ls, ls + n,
+                                 [&](uint16_t id) { return piv_head(id) >= 0 && !backend_.painted_once(id); }) -
+                  ls);
     if (n && budget > 0)
-        backend_.paint_ahead(pivot_src_, ls, n, budget);
+        backend_.paint_ahead(pivot_src_, ls, n, budget, -1, end);
     if (press_from_ != PressFrom::Home || !owed())
         prep_words_up(budget, false);
     paid();

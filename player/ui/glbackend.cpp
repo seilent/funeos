@@ -3187,10 +3187,13 @@ void GlBackend::paint_share(const FrameSources& src, uint16_t layer, int64_t& bu
     room -= std::max(was - own, painted_ - drew);
 }
 
-void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance)
+void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance,
+                            int64_t end)
 {
     static const Frame none{};
+    int64_t was = std::exchange(warm_end_, end < 0 ? warm_end_ : end);
     paint(none, src, layers, n, budget, allowance, true);
+    warm_end_ = was;
 }
 
 int64_t GlBackend::paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still)

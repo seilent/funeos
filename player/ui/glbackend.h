@@ -910,7 +910,13 @@ public:
     void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     static constexpr bool rest_warm() { return true; }
-    void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
+    void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1,
+                     int64_t end = -1);
+    bool painted_once(uint16_t layer) const
+    {
+        int k = painted_key(layer);
+        return k > 0 && k < (int)paint_.size() && paint_[(size_t)k].calls > 0;
+    }
     bool strip_rest(const FrameSources& src, uint16_t layer, int64_t& budget);
     void paint_share(const FrameSources& src, uint16_t layer, int64_t& budget, int64_t allowance, int64_t& room);
     int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n, bool still);

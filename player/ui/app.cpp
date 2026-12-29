@@ -51415,7 +51415,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     bool window = a.mv_.sent_late && a.window_next();
     for (int i = 0; i < a.word_dues_ && slack > 0 && !window; i++)
         a.backend_.warm_now(a.word_due_[i], slack, a.backend_.tick_over() ? 0 : spare);
-    a.move_chrome_ahead(slack);
+    if (!window)
+        a.move_chrome_ahead(slack);
     int64_t was = slack;
     if (later && !std::exchange(a.mv_.sent_late, false))
         a.arrive_send(slack, !a.window_open());
@@ -51485,6 +51486,8 @@ void App::MoveHooks::fill(int64_t& budget)
     if (a.window_open())
         a.arrive_put(a.move_role(kMvArrive), *a.twins_.twin(kMvArrive), budget);
     a.arrive_send(budget, true);
+    if (a.window_open())
+        a.move_chrome_ahead(budget);
     a.mv_.sent_late = budget < was || a.window_open() || a.arrive_unbegun();
     a.mv_.sent_skip = false;
 }

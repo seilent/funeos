@@ -666,7 +666,6 @@ swap() {
     unlinked "$o" "$d/.carried"
     gone "$o" || return 1
     rm -f "$d/.complete" "$d/.carried" && sync
-    sweep
 }
 
 tree() {
@@ -1262,6 +1261,7 @@ cmd_restore() {
     keeploud "$n" "$w" "user device" "secret keep unknown loud" || return 1
     sync
     swap || return 1
+    sweep
     say "restored ${f##*/}"
 }
 

@@ -1686,7 +1686,7 @@ bool install_lock(const std::string& dir, int& fd)
     fd = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0 || flock(fd, LOCK_EX | LOCK_NB) == 0)
         return true;
-    ::close(fd);
+    ::close(std::exchange(fd, -1));
     return false;
 }
 
@@ -1711,8 +1711,8 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
         UpdEnv e = env ? *env : upd_env();
         e.image_seq = seq;
         e.version = version;
-        int d = -1;
-        if (!install_lock(e.data_dir, d)) {
+        int d = lock ? std::exchange(*lock, -1) : -1;
+        if (d < 0 && !install_lock(e.data_dir, d)) {
             fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), instwords::kBusy);
             return instwords::kBusy;
         }
@@ -1992,27 +1992,36 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
             return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
         };
         Clock::time_point began = Clock::now(), copied = began, kept_at = began, checked = began;
-        std::string sony;
+        std::string first;
+        if constexpr (board::card_stage(board::kUpdateKind)) {
+            const UpdEnv e = env ? *env : upd_env();
+            mkdirs(e.data_dir, 0700);
+            if (!install_lock(e.data_dir, lock_))
+                first = instwords::kBusy;
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-        sony = sony_keep(env ? *env : upd_env(), root);
+            if (first.empty())
+                first = sony_keep(e, root);
 #endif
+        }
         kept_at = Clock::now();
-        std::string kept = copy && sony.empty() ? copy() : "";
+        std::string kept = copy && first.empty() ? copy() : "";
         copied = checked = Clock::now();
         copying_ = false;
-        if (sony.empty() && kept.empty()) {
+        if (first.empty() && kept.empty()) {
             why_ = image_arm(root, file, image_seq, env, older, version, &lock_, [&checked](uint32_t) {
                 checked = Clock::now();
                 return std::string();
             });
         } else {
-            why_ = !sony.empty() ? sony : "copy " + kept;
+            why_ = !first.empty() ? first : "copy " + kept;
             if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
                 if (instwords::final_refusal(why_)) {
                     unlink(file.c_str());
                     unlink((file + ".sig").c_str());
                 }
             }
+            if (lock_ >= 0)
+                ::close(std::exchange(lock_, -1));
             fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why_.c_str());
         }
         if constexpr (kUptCounts)

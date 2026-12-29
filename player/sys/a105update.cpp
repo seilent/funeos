@@ -1597,6 +1597,10 @@ bool Engine::battery(UpdEnd& end)
             if constexpr (kRk) {
                 if (r_.count >= kUpdBoots)
                     r_.reserved[0] |= kRecWriterHeld;
+            } else if (kNw && r_.count > kUpdBoots) {
+                show(kUpdPlug);
+                end = UpdEnd::PowerOff;
+                return false;
             } else if (r_.count > 0) {
                 r_.count--;
             }
@@ -2045,13 +2049,14 @@ UpdEnd Engine::run()
     std::string counted = env_.run_dir + "/funeos.counted";
     if (!exists(counted)) {
         touch(counted);
-        if (kAb || r_.count < UINT8_MAX)
+        bool counts = !kNw || r_.state != RecState::Writing || r_.count <= kUpdBoots;
+        if (kAb || (counts && r_.count < UINT8_MAX))
             r_.count++;
         if constexpr (kRk) {
             uint8_t held = r_.reserved[0] & kRecWriterHeld ? kRecWriterTry : 0;
             r_.reserved[0] = (uint8_t)((r_.reserved[0] & ~(kRecWriterHeld | kRecWriterTry)) | held);
         }
-        if (!put(BcbCommand::Recovery))
+        if (counts && !put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         log(std::string(kind_name(r_.kind)) + " " + (r_.state == RecState::Armed ? "armed" : "writing") + " stage " +
             rec_stage_name(r_.stage) + ", boot " + std::to_string(r_.count) + " of " + std::to_string(kUpdBoots));

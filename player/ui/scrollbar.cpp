@@ -85,6 +85,13 @@ bool ThumbFade::fading(int64_t now) const
 
 int64_t ThumbFade::wake_at(int64_t now) const { return on_ && !held_ && now < hold_end() ? hold_end() : -1; }
 
+int64_t ThumbFade::due_at(int64_t now) const
+{
+    if (on_ && !held_ && in_.dur > 0 && now < in_.end())
+        return now;
+    return on_ && !held_ && now < hold_end() + kFade ? std::max(now, hold_end()) : -1;
+}
+
 fx JumpLetter::at(int64_t now) const
 {
     if (!text_)

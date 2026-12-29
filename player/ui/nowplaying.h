@@ -499,11 +499,13 @@ public:
         uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0, slide = 0;
         uint64_t words = 0;
         int64_t words_pos = 0;
+        size_t rows = 0;
+        int thumb = 0;
         bool operator==(const PageKey& o) const
         {
             return track == o.track && view == o.view && ticks == o.ticks && ring == o.ring && status == o.status &&
                    art == o.art && line == o.line && look == o.look && slide == o.slide && words == o.words &&
-                   strip_apart == o.strip_apart;
+                   rows == o.rows && thumb == o.thumb && strip_apart == o.strip_apart;
         }
     };
     struct PageMoving {
@@ -524,7 +526,9 @@ public:
             return now;
         if (words)
             return now + kWordsPageMs;
-        int64_t line = lyric_due(pos, seen_at, now), tick = ticks_due(now);
+        if (rows_left())
+            return now;
+        int64_t line = plain_cpu() ? plain_fade_.due_at(now) : lyric_due(pos, seen_at, now), tick = ticks_due(now);
         if (tick >= 0)
             tick = std::max(tick + 8, now + 16);
         int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;
@@ -534,6 +538,7 @@ public:
             hold = drag_.landed_at + drag_.cap;
         return hold <= now ? due : due < 0 ? hold : std::min(due, hold);
     }
+    void rows_ahead();
     void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
     void tick_now() { next_tick_ = -1; }
@@ -1515,6 +1520,8 @@ private:
     bool has_lyrics() const;
     bool plain_shown() const { return lyrics_shown() && line_shown_ == kNoLyrics && has_lyrics(); }
     bool plain_text() const { return has_lyrics() && lyrics_->lines.empty(); }
+    bool plain_cpu() const { return !kQuadDim && lyrics_shown() && lyric_index() == kNoLyrics && plain_text(); }
+    bool rows_left() const { return plain_cpu() && !plain_wrapped(); }
     bool plain_on() const
     {
         return !plain_lines_.empty() &&
@@ -1542,6 +1549,7 @@ private:
     fx plain_mid(size_t row) const;
     int plain_alpha(size_t row) const;
     pos64 plain_limit() const;
+    size_t plain_reach() const;
     void draw_lyrics(Canvas& c, int64_t now);
     LyrView lyric_layout(int64_t now);
     LyrView lyric_view(int64_t now);

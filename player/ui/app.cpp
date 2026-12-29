@@ -11452,6 +11452,8 @@ void App::page_np(int64_t now)
     np_.hold_backdrop(now);
     np_.slide_step(now);
     np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
+    if (!over_moves())
+        np_.rows_ahead();
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
         Rect r[3];

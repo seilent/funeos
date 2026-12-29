@@ -1125,6 +1125,13 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
         k.line = mix((uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0), lyrics_rev_);
         k.words_pos = at_key ? at_key->words_pos : lyr_live_ ? words_pos_ : sung_ms_;
         k.words = words_seen(k.words_pos).key;
+        if (at_key) {
+            k.rows = at_key->rows;
+            k.thumb = at_key->thumb;
+        } else if (plain_cpu()) {
+            k.rows = plain_reach();
+            k.thumb = alpha256(fx_mul(tok::scrollbar_alpha, plain_fade_.at(t)));
+        }
         return k;
     }
     if (at_key) {
@@ -1191,7 +1198,9 @@ int NowPlaying::page_band(const PageKey& a, const PageKey& b, Rect (&out)[3])
         int ax = px(tok::npArtX), ay = art_row_y(), side = art_row_side();
         r = r.unite(a.slide != b.slide ? Rect{0, ay, kPortraitW, ay + side} : Rect{ax, ay, ax + side, ay + side});
     }
-    if (a.line != b.line) {
+    if (a.thumb != b.thumb)
+        r = r.unite(plain_bar_.r).unite(plain_thumb_.r);
+    if (a.line != b.line || a.rows != b.rows) {
         r = r.unite(lyric_band());
     } else if (a.words != b.words) {
         Rect band = lyric_band();
@@ -3349,6 +3358,14 @@ pos64 NowPlaying::plain_limit() const
     return past <= 0 ? 0 : (past + pitch - 1) / pitch * pitch;
 }
 
+size_t NowPlaying::plain_reach() const
+{
+    Scope scope(Fit::Kept, "np");
+    fx pitch = sz().npAlbumPitch;
+    pos64 low = plain_scroll_.pos_in() + lyrics_bottom(pitch) - np_lay().lyric_top;
+    return plain_wrapped() ? plain_lines_.size() : std::min(plain_lines_.size(), (size_t)(low / pitch) + 2);
+}
+
 void NowPlaying::wrap_plain()
 {
     const SizeTable& s = sz();
@@ -3420,6 +3437,13 @@ void NowPlaying::wrap_plain()
     plain_scroll_.set_limit(plain_limit());
     if (fresh)
         plain_scroll_.set(0);
+}
+
+void NowPlaying::rows_ahead()
+{
+    Scope scope(Fit::Kept, "np");
+    if (rows_left())
+        wrap_plain();
 }
 
 void NowPlaying::lyrics_changed()

@@ -33,6 +33,7 @@ public:
     void restore(const ThumbFade& kept);
     bool fading(int64_t now) const;
     int64_t wake_at(int64_t now) const;
+    int64_t due_at(int64_t now) const;
 
 private:
     int64_t hold_end() const;

@@ -18,6 +18,7 @@ constexpr const char* kUpdModel = "/data/funeos/model";
 constexpr const char* kInstallState = "funeos.install";
 constexpr const char* kUpdComputer = "plug it into a computer";
 constexpr const char* kUpdDone = "done";
+constexpr const char* kUpdPlug = "powering off, plug in to go on";
 constexpr const char* kCardCheckLine = "boot funeos to check the card";
 
 struct UpdEnv {

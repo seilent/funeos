@@ -1400,7 +1400,7 @@ bool Engine::battery(UpdEnd& end)
             } else if (r_.count > 0) {
                 r_.count--;
             }
-            show("powering off, plug in to go on");
+            show(kUpdPlug);
             end = put(BcbCommand::Recovery) ? UpdEnd::PowerOff : UpdEnd::Stop;
             return false;
         }

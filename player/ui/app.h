@@ -1455,7 +1455,7 @@ public:
     bool web_track() const { return web_now_.play != 0 && !phone_on() && !dac_held(); }
     bool web_known() const;
     void force_bt_scope(bool on) { force_scope_ = on; }
-    void pair_menu(bool on, int64_t now);
+    void pair_menu(bool on, int64_t now, bool search = false);
 #if FD_DEVCTL
     void pair_menu_tap(const std::string& address);
     std::string pair_menu_note() const;

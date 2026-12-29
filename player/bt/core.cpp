@@ -833,8 +833,9 @@ void BtCore::close_companion(const std::string& keep, bool live)
         }
 }
 
-void BtCore::menu_pairing(bool open, int64_t now)
+void BtCore::menu_pairing(bool open, bool search, int64_t now)
 {
+    menu_search_ = open && search;
     if (m_.searched) {
         m_.searched = false;
         dirty_ = true;
@@ -899,7 +900,7 @@ void BtCore::menu_open(int64_t now)
     pairable_sync();
     adapter_set("Discoverable", true);
     log_event("funeos: bluetooth pairing menu open\n");
-    search_start(false, now);
+    search_start(menu_search_, now);
 }
 
 void BtCore::menu_close()
@@ -989,7 +990,8 @@ int64_t BtCore::join_end(const BtDevice& d) const
 
 void BtCore::search_start(bool again, int64_t now)
 {
-    search_ = again || kBtSearchPlaying || !playing();
+    search_asked_ = again;
+    search_ = again || !playing();
     search_end_ = -1;
     if (search_ && run_.active) {
         if (run_.kind == Kind::Phone && run_.origin != Origin::Loss)
@@ -1014,11 +1016,11 @@ void BtCore::search_sync(int64_t now)
     if (on && disc_ && !playing())
         search_end_ = -1;
     else if (on && disc_ && search_end_ < 0)
-        search_end_ = now + kBtSearchMs;
+        search_end_ = search_asked_ ? now + kBtSearchMs : now;
     if (on && disc_ && search_end_ >= 0 && now >= search_end_) {
         log_event("funeos: bluetooth search done, music plays over bluetooth\n");
         search_ = on = false;
-        m_.searched = true;
+        m_.searched = search_asked_;
         dirty_ = true;
     }
     if (!on && disc_) {

@@ -27521,7 +27521,7 @@ void App::menu_pair_tap(const style::PullDev& d, int64_t now)
     if (d.path.empty() || d.path == style::kPullSearch) {
         m.fresh = true;
         m.fresh_end = now + kMenuFreshMs;
-        pair_menu(true, now);
+        pair_menu(true, now, d.path == style::kPullSearch);
         return;
     }
     if (!bt_.pair_target.empty())
@@ -68959,7 +68959,7 @@ void App::link_hold(int64_t now)
     page_seen_ = page;
 }
 
-void App::pair_menu(bool on, int64_t now)
+void App::pair_menu(bool on, int64_t now, bool search)
 {
     if (!on && !pair_menu_)
         return;
@@ -68970,7 +68970,7 @@ void App::pair_menu(bool on, int64_t now)
         return;
     BtCommand c;
     c.type = BtCommand::PairMenu;
-    c.n = on ? 1 : 0;
+    c.n = !on ? 0 : search ? 2 : 1;
     tap_.post(c);
 }
 

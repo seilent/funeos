@@ -64,7 +64,6 @@ constexpr int64_t kBtAgentMs = 55000;
 constexpr int64_t kBtPairMs = 90000;
 constexpr int64_t kBtSearchMs = 10500;
 constexpr int64_t kBtJoinMs = 30000;
-constexpr bool kBtSearchPlaying = true;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -236,7 +235,7 @@ public:
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
-    void menu_pairing(bool open, int64_t now);
+    void menu_pairing(bool open, bool search, int64_t now);
     void pair_confirm(uint32_t token, bool yes, int64_t now, bool hand = true);
     void pair_pin(uint32_t token, const std::string& pin, int64_t now);
     void show_cancel(const std::string& path);
@@ -736,7 +735,7 @@ private:
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;
-    bool search_ = false, disc_ = false;
+    bool search_ = false, search_asked_ = false, menu_search_ = false, disc_ = false;
     int64_t search_end_ = -1, ticked_ = 0, menu_tail_ = -1;
     Kind search_kind_ = Kind::Once;
     std::map<std::string, bool> menu_devs_;

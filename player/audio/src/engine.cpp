@@ -37,6 +37,7 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kChunkBytes = 32 * 1024;
+constexpr uint32_t kFxStreamAhead = 256 * 1024;
 constexpr uint64_t kStartMarginMs = 130;
 constexpr int64_t kSettlePollNs = 5000000;
 constexpr long kFadeStepUs = 1000;
@@ -2092,6 +2093,7 @@ void Engine::decode_loop()
     bool refill = true;
     uint32_t turn_at = 0;
     uint32_t flush_at = 0;
+    uint32_t fx_old = 0;
     uint64_t turn_from = 0;
     std::vector<QueueEntry> queue;
     std::vector<uint32_t> keys;
@@ -2283,6 +2285,7 @@ void Engine::decode_loop()
     };
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
         fx_flows = false;
+        fx_old = ring_.head();
         fx_plain = nullptr;
         if (fx && flush)
             fx->flush();
@@ -2510,9 +2513,15 @@ void Engine::decode_loop()
     };
     const std::function<void(RecHeader*)> fx_commit = [&](RecHeader* r) { put(r, true); };
     auto fx_turn = [&](bool drain) {
+        bool passed = ring_.passed(fx_old);
+        if (passed)
+            fx_old = ring_.tail();
         if (!fx || !fx->active())
             return FxStep::Idle;
-        FxStep s = fx->step(ring_, drain, nice, fx_commit);
+        StreamSource* src = ra->current_stream();
+        bool fed = !src || src->full() || src->ahead() >= kFxStreamAhead;
+        bool deep = passed && fed && batch_on() && ring_rate && ring_.used_bytes() >= ring_rate;
+        FxStep s = fx->step(ring_, drain, deep, nice, fx_commit);
         if (s == FxStep::Answer)
             dec_w_.wait(WakeCmd, fx->until(), cmd_ready, fx->fd());
         else if (s == FxStep::Room)

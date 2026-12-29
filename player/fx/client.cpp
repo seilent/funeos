@@ -22,7 +22,7 @@
 
 namespace fd {
 
-static_assert(fa::kFxPortBlock == kFxBlock && fa::kFxPortFrames == kFxFrames, "the engine and the helper count alike");
+static_assert(fa::kFxPortBlock == kFxBlock && fa::kFxPortDeep == kFxFrames, "the engine and the helper count alike");
 
 namespace {
 
@@ -221,6 +221,8 @@ void FxClient::stop()
         }
     }
     pid_ = -1;
+    if (area_)
+        area_->cut = 0;
     seq_ = frames_ = vinyl_ = 0;
     ready_ = due_ = false;
 }
@@ -264,6 +266,12 @@ bool FxClient::run(uint32_t frames)
     a.op = FxOp::Run;
     a.frames = frames_ = frames;
     return ask(a);
+}
+
+void FxClient::cut()
+{
+    if (due_ && op_ == FxOp::Run)
+        __atomic_store_n(&area_->cut, seq_, __ATOMIC_RELAXED);
 }
 
 fa::FxAnswer FxClient::take()

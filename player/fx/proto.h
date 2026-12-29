@@ -7,7 +7,7 @@ namespace fd {
 constexpr const char* kFxName = "funeos-fx";
 constexpr uint32_t kFxMagic = 0x31786675;
 constexpr uint32_t kFxBlock = 512;
-constexpr uint32_t kFxBlocks = 8;
+constexpr uint32_t kFxBlocks = 32;
 constexpr uint32_t kFxFrames = kFxBlock * kFxBlocks;
 constexpr size_t kFxTable = 60000;
 constexpr size_t kFxWords = 5;
@@ -44,11 +44,14 @@ struct FxArea {
     uint8_t table[kFxTable];
     uint32_t words[kFxWords];
     uint32_t vinyl[kFxVinylWords];
+    uint32_t cut;
     alignas(64) float in[kFxFrames * 2];
     alignas(64) float out[kFxFrames * 2];
 };
 
 static_assert(sizeof(FxAsk) == 40 && sizeof(FxReply) == 24, "the two ends of the socket hold one form");
-static_assert(offsetof(FxArea, in) == 64192 && sizeof(FxArea) == 64192 + kFxFrames * 16, "the area holds one form");
+static_assert(offsetof(FxArea, cut) == 64188 && offsetof(FxArea, in) == 64192 &&
+                  sizeof(FxArea) == 64192 + kFxFrames * 16,
+              "the area holds one form");
 
 }

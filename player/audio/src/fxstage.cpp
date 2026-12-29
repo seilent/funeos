@@ -4,6 +4,10 @@
 #include <cmath>
 #include <cstring>
 
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
+
 namespace fa {
 
 namespace {
@@ -25,7 +29,12 @@ void to_float(const uint8_t* p, const PcmFormat& f, uint32_t n, float* out)
             w[i] = float(v) * (1.0f / 2147483648.0f);
         }
     } else {
-        for (uint32_t i = 0; i < k; i++) {
+        uint32_t i = 0;
+#ifdef __ARM_NEON
+        for (; i + 4 <= k; i += 4)
+            vst1q_f32(w + i, vcvtq_n_f32_s32(vreinterpretq_s32_u8(vld1q_u8(p + size_t(i) * 4)), 31));
+#endif
+        for (; i < k; i++) {
             int32_t v;
             memcpy(&v, p + size_t(i) * 4, 4);
             w[i] = float(v) * (1.0f / 2147483648.0f);
@@ -47,6 +56,31 @@ int32_t whole(float v)
     if (!(v > -1.0f))
         v = v <= -1.0f ? -1.0f : 0.0f;
     return v >= 1.0f ? INT32_MAX : int32_t(v * 2147483648.0f);
+}
+
+void put_whole(const float* in, uint32_t ch, uint32_t n, uint8_t* p)
+{
+    uint32_t i = 0;
+#ifdef __ARM_NEON
+    for (; i + 4 <= n; i += 4) {
+        float32x4x2_t v = vld2q_f32(in + size_t(i) * 2);
+        int32x4x2_t s{{vcvtq_n_s32_f32(v.val[0], 31), vcvtq_n_s32_f32(v.val[1], 31)}};
+        if (ch == 2)
+            vst2q_s32(reinterpret_cast<int32_t*>(p) + size_t(i) * 2, s);
+        else
+            vst1q_s32(reinterpret_cast<int32_t*>(p) + i, s.val[0]);
+    }
+#endif
+    for (; i < n; i++)
+        for (uint32_t c = 0; c < ch; c++) {
+            int32_t s = whole(in[size_t(i) * 2 + c]);
+            memcpy(p + (size_t(i) * ch + c) * 4, &s, 4);
+        }
+}
+
+uint32_t asks(uint32_t filled)
+{
+    return std::max(1u, (filled + kFxPortFrames - 1) / kFxPortFrames) * kFxPortFrames;
 }
 
 void put_sample(uint8_t* p, uint32_t bytes, float v)
@@ -118,19 +152,19 @@ void FxStage::put(const FxFacts& want, bool flows)
     own_at_ = 0;
 }
 
-void FxStage::feed()
+void FxStage::feed(uint32_t top)
 {
     auto* r = reinterpret_cast<const RecHeader*>(own_.get());
     if (!own_seg_) {
         segs_.push_back(Seg{*r, r->frames, false});
         own_seg_ = true;
     }
-    uint32_t n = std::min(r->frames - own_at_, kFxPortFrames - fill_);
+    uint32_t n = std::min(r->frames - own_at_, top - fill_), k = std::min(n, kFxPortFrames);
     const uint8_t* p = rec_payload(r) + size_t(own_at_) * frame_bytes(r->fmt);
     to_float(p, r->fmt, n, port_.in() + size_t(fill_) * 2);
-    memcpy(past(n), port_.in() + size_t(fill_) * 2, size_t(n) * 8);
     own_at_ += n;
     fill_ += n;
+    memcpy(past(k), port_.in() + size_t(fill_ - k) * 2, size_t(k) * 8);
     if (own_at_ == r->frames)
         own_ready_ = false;
 }
@@ -216,6 +250,10 @@ void FxStage::blend(const float* in, const PcmFormat& f, uint32_t frames, uint8_
 {
     for (uint32_t i = 0; i < frames; i++) {
         bool old = tail_at_ < tail_n_;
+        if (!old && f.bytes == 4) {
+            put_whole(in + size_t(i) * 2, f.channels, frames - i, p + size_t(i) * f.channels * 4);
+            return;
+        }
         float w = old ? weight(tail_at_, tail_n_) : 1.0f;
         for (uint32_t c = 0; c < f.channels; c++) {
             float v = in[i * 2 + c];
@@ -290,7 +328,7 @@ FxStep FxStage::opened(uint32_t delay)
     return send(kFxPortFrames);
 }
 
-FxStep FxStage::step(PcmRing& ring, bool drain, int nice, const std::function<void(RecHeader*)>& commit)
+FxStep FxStage::step(PcmRing& ring, bool drain, bool deep, int nice, const std::function<void(RecHeader*)>& commit)
 {
     port_.nice(nice);
     if (state_ == State::Setting || state_ == State::Running) {
@@ -328,27 +366,28 @@ FxStep FxStage::step(PcmRing& ring, bool drain, int nice, const std::function<vo
     if (own_ready_) {
         FxFacts w = want_ == passed_ ? FxFacts{} : want_;
         if (w == cur_ && w.on()) {
-            feed();
-            return fill_ == kFxPortFrames ? (fill_ = 0, send(kFxPortFrames)) : FxStep::Moved;
+            uint32_t top = deep ? kFxPortDeep : asks(fill_);
+            feed(top);
+            return fill_ == top ? (fill_ = 0, send(top)) : FxStep::Moved;
         }
         if (!own_seg_ && !holds() && !short_tail() && !leaving())
             return w.on() ? set(w, nice) : copy(ring, commit) ? (cur_ = FxFacts{}, FxStep::Moved) : FxStep::Room;
         drain = true;
     }
     if (drain && (holds() || short_tail() || leaving())) {
-        uint32_t n = 0;
+        uint32_t n = 0, top = asks(fill_);
         if (own_ready_ && flows_) {
             auto* o = reinterpret_cast<const RecHeader*>(own_.get());
-            n = std::min(o->frames - shown_, kFxPortFrames - fill_);
+            n = std::min(o->frames - shown_, top - fill_);
             to_float(rec_payload(o) + size_t(shown_) * frame_bytes(o->fmt), o->fmt, n, port_.in() + size_t(fill_) * 2);
             shown_ += n;
             if (!leaves_)
                 tail_got_ = 0;
             leaves_ = true;
         }
-        memset(port_.in() + size_t(fill_ + n) * 2, 0, size_t(kFxPortFrames - fill_ - n) * 8);
+        memset(port_.in() + size_t(fill_ + n) * 2, 0, size_t(top - fill_ - n) * 8);
         fill_ = 0;
-        FxStep s = send(kFxPortFrames);
+        FxStep s = send(top);
         cur_ = FxFacts{};
         return s;
     }
@@ -364,6 +403,8 @@ void FxStage::flush()
     if (state_ == State::Out)
         state_ = State::Idle;
     dead_ = state_ != State::Idle;
+    if (dead_)
+        port_.cut();
 }
 
 void FxStage::drop(uint32_t lo, uint32_t hi)

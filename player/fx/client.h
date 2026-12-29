@@ -33,6 +33,7 @@ public:
     bool set(const fa::FxFacts& f) override;
     bool run(uint32_t frames) override;
     fa::FxAnswer take() override;
+    void cut() override;
     float* in() override { return area_->in; }
     const float* out() const override { return area_->out; }
     void nice(int n) override;

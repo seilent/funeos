@@ -6,6 +6,7 @@ namespace fa {
 
 constexpr uint32_t kFxPortBlock = 512;
 constexpr uint32_t kFxPortFrames = 4096;
+constexpr uint32_t kFxPortDeep = 16384;
 
 struct FxWant {
     bool dsee = false;
@@ -46,6 +47,7 @@ public:
     virtual bool set(const FxFacts& f) = 0;
     virtual bool run(uint32_t frames) = 0;
     virtual FxAnswer take() = 0;
+    virtual void cut() = 0;
     virtual float* in() = 0;
     virtual const float* out() const = 0;
     virtual void nice(int n) = 0;

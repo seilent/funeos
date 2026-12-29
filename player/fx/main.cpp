@@ -100,8 +100,11 @@ int serve(FxArea& area)
             if (!r.status)
                 rate = a.rate;
         } else if (a.op == FxOp::Run && rate && a.frames && a.frames <= kFxFrames && a.frames % kFxBlock == 0) {
-            for (uint32_t at = 0; at < a.frames && !r.status; at += kFxBlock)
+            for (uint32_t at = 0; at < a.frames && !r.status; at += kFxBlock) {
+                if (__atomic_load_n(&area.cut, __ATOMIC_RELAXED) == a.seq)
+                    break;
                 r.status = fx_run(area.in + at * 2, area.out + at * 2, rate);
+            }
             r.frames = r.status ? 0 : a.frames;
         } else {
             return kAskForm;

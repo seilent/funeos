@@ -14,7 +14,7 @@ enum class FxStep : uint8_t { Idle, Moved, Answer, Room, Failed };
 
 class FxStage {
 public:
-    static constexpr uint32_t kRecBytes = kFxPortFrames * 8;
+    static constexpr uint32_t kRecBytes = kFxPortDeep * 8;
     static constexpr uint32_t kRoomRecs = 8;
     static constexpr uint32_t kRamp = 480;
 
@@ -34,7 +34,7 @@ public:
     bool owns(const RecHeader* r) const { return r && reinterpret_cast<const uint8_t*>(r) == own_.get(); }
     void prime(const RecHeader* before, const RecHeader* last);
     void put(const FxFacts& want, bool flows);
-    FxStep step(PcmRing& ring, bool drain, int nice, const std::function<void(RecHeader*)>& commit);
+    FxStep step(PcmRing& ring, bool drain, bool deep, int nice, const std::function<void(RecHeader*)>& commit);
     void flush();
     void drop(uint32_t lo, uint32_t hi);
     void off();
@@ -50,7 +50,7 @@ private:
     bool emit(PcmRing& ring, const std::function<void(RecHeader*)>& commit);
     FxStep send(uint32_t frames);
     FxStep set(const FxFacts& f, int nice);
-    void feed();
+    void feed(uint32_t top);
     bool copy(PcmRing& ring, const std::function<void(RecHeader*)>& commit);
     float* past(uint32_t n);
     void keep_plain(const RecHeader* r);

@@ -10065,7 +10065,7 @@ std::string fonts_dir();
                 key(at + 200, Ev::KnobSelect);
                 at += 700 + app.over_ms(Over::Sheet, false);
                 acts.push_back({at, [&app, ctry](int t) {
-                                    if (app.overlay() == Over::Sheet && app.menu().title() == "zone")
+                                    if (app.overlay() == Over::Sheet && app.sheet_zone() == 1)
                                         app.shot_sheet_focus(ctry > 0 ? ctry - 1 : 1, t);
                                 }});
                 key(at + 20, ctry > 0 ? Ev::KnobCw : Ev::KnobCcw);
@@ -10077,7 +10077,8 @@ std::string fonts_dir();
                 acts.push_back({at + 100, [&app, &broken, ctry, city](int) {
                                     const Menu& u = app.menu();
                                     const auto& k = tzdata::kCountries[ctry];
-                                    if (app.overlay() != Over::Sheet || u.title() != (city ? k.name : "zone") ||
+                                    if (app.overlay() != Over::Sheet || app.sheet_zone() != (city ? 2 : 1) ||
+                                        (city && u.title() != k.name) ||
                                         (!city && u.focus() != ctry)) {
                                         fprintf(stderr, "funeos: shot: the %s sheet did not open on %s\n",
                                                 city ? "city" : "zone", k.code);

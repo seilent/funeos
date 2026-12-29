@@ -1203,10 +1203,16 @@ std::string_view DevTree::Surf::menu_word(App& a, int i)
     if (a.over_ == Over::Dialog && a.dialog_ == App::DialogKind::Power &&
         style::power_row(s) == (int)style::PowerRow::Suspend)
         return "suspend";
-    if (a.over_ == Over::Sheet && a.sheet_rows() && i < (int)a.row_items_.size() &&
-        a.row_items_[(size_t)i].key == SettingsPage::Key::GoBack)
+    if (a.over_ != Over::Sheet || !a.sheet_rows() || i >= (int)a.row_items_.size())
+        return s;
+    switch (a.row_items_[(size_t)i].key) {
+    case SettingsPage::Key::GoBack:
         return "go back";
-    return s;
+    case SettingsPage::Key::Zone:
+        return "zone";
+    default:
+        return s;
+    }
 }
 
 void DevTree::Surf::menu_id(App& a, const char* sc, int i, Id& id)

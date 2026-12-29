@@ -2323,7 +2323,7 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
     case Key::DateTime:
         out.push_back({Key::SelectDate, "select date", clock_value(Key::SelectDate)});
         out.push_back({Key::SelectTime, "select time", clock_value(Key::SelectTime)});
-        out.push_back({Key::Zone, "zone", clock_value(Key::Zone)});
+        out.push_back({Key::Zone, "time zone", clock_value(Key::Zone)});
         break;
     case Key::Keyboard:
         out.push_back({Key::KanaKeys, "kana keys", prefs_.kana_keys ? "on" : "off"});

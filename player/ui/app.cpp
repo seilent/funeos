@@ -1294,7 +1294,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"*", "64 characters: *", "{S}"},
     {"*", "* characters", "{S}"},
     {"*", "* to *", "{S}"},
-    {"zone set to *", "", "Zone set to {a}"},
+    {"time zone set to *", "", "Time zone set to {a}"},
     {"* installed", "", "{a} installed"},
 };
 
@@ -21069,7 +21069,7 @@ void App::first_rows(int64_t now)
         if (first_zone()) {
             lead = "pick your time zone";
             settings_.set_info(settings_info(), now);
-            row(K::DateTime, "zone", settings_.clock_value(K::Zone));
+            row(K::DateTime, "time zone", settings_.clock_value(K::Zone));
         } else {
             lead = "set the date and time";
             listed({K::DateTime});
@@ -24419,7 +24419,7 @@ void App::zone_menu(int focus, int64_t now)
     sheet_verbs_.clear();
     int mark = -1;
     if (sheet_.zone == 1) {
-        sheet_.title = "zone";
+        sheet_.title = "time zone";
         for (const auto& k : tzdata::kCountries)
             sheet_verbs_.push_back(k.name);
         mark = place_ >= 0 ? tzdata::kZones[place_].country : -1;
@@ -24570,10 +24570,10 @@ bool App::apply_clock(int64_t now)
         } else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS)) {
             refused = true;
             toast_.show(now, "clock not set",
-                        "zone past " + zone_word(m < 0 ? SettingsPage::kZoneMinS : SettingsPage::kZoneMaxS));
+                        "time zone past " + zone_word(m < 0 ? SettingsPage::kZoneMinS : SettingsPage::kZoneMaxS));
         } else if (q && set_clock_ && clock_to(t + q, true, (int32_t)m, off ? t + q - w : 0)) {
             wall_timed_ = true;
-            toast_.show(now, "zone set to " + zone_word((int32_t)m), "");
+            toast_.show(now, "time zone set to " + zone_word((int32_t)m), "");
         } else if (q && set_clock_)
             ok = false;
         else if (!held && set_clock_ && place_ >= 0) {

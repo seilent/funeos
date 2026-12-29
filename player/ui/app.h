@@ -725,6 +725,7 @@ public:
         return f >= 0 && f < (int)row_items_.size() ? row_items_[(size_t)f].path : "";
     }
     const std::string& sheet_title() const { return sheet_.title; }
+    int sheet_zone() const { return sheet_.zone; }
     std::vector<std::string> sheet_values() const;
     std::vector<SettingsPage::Item> sheet_lines() const;
     int sheet_edit() const { return menu_.edit(); }

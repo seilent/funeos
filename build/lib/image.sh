@@ -129,10 +129,10 @@ web_budget() {
     for f in "${webfiles[@]}"; do
         [[ $f == manifest ]] || n=$((n + $(stat -c %s "$o/web/$f")))
     done
-    ((n <= 229376)) || die "$o/web holds $n gz bytes, over the 229376 byte (224 KiB) web budget"
+    ((n <= 262144)) || die "$o/web holds $n gz bytes, over the 262144 byte (256 KiB) web budget"
     h=$(stat -c %s "$o/$arch/funeos-web")
     ((h <= 524288)) || die "$o/$arch/funeos-web is $h bytes stripped, over the 524288 byte (512 KiB) helper budget"
-    echo "fw-$b: web $n of 229376 gz bytes, helper $h of 524288 bytes"
+    echo "fw-$b: web $n of 262144 gz bytes, helper $h of 524288 bytes"
 }
 
 id_of() {

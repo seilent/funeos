@@ -326,7 +326,11 @@ gl_fam() {
 
 gl_there() {
     local n v x
-    [ "$(pstart "$1")" = "$2" ] || return 1
+    [ "$(pstart "$1" z)" = "$2" ] || return 1
+    if [ -z "$(pstart "$1")" ]; then
+        set -- "$1" "$2" "$3" "/proc/$1/task"/*
+        [ $# -gt 4 ] || return 1
+    fi
     v=
     while read -r n v x; do
         [ "$n" = Uid: ] && break
@@ -466,13 +470,13 @@ alive() {
 }
 
 pstart() {
-    local s
+    local s z=${2:-}
     s=$(cat "/proc/$1/stat" 2> /dev/null) || return 0
     s=${s##*\)}
     set -f
     set -- $s
     set +f
-    [ "$1" = Z ] || echo "${20}"
+    [ "$1" = Z ] && [ -z "$z" ] || echo "${20}"
     return 0
 }
 

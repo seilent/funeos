@@ -954,12 +954,10 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             fill(out, kDevReserve, n, " %s\n", stats_word(app_, now));
             return answer(fd, n);
         }
-#ifdef FD_BOARD_A105
         if (!strcmp(w[1], "style")) {
             fill(out, kDevReserve, n, " %s\n", app_.style_state().c_str());
             return answer(fd, n);
         }
-#endif
         if (!strcmp(w[1], "playing"))
             return say(fd, playing && playing() ? "play" : "pause");
         if (!strcmp(w[1], "read")) {

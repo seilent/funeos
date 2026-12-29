@@ -9203,6 +9203,7 @@ private:
     const char* style_shut_said_ = nullptr;
     NowPlaying::Shown style_src_;
     style::Now style_now_, style_after_;
+    std::array<uint32_t, style::kNextFed> style_slots_{};
     style::Status style_status_;
     style::Home style_home_;
     uint32_t style_heard_lib_ = 0, style_heard_plays_ = 0;

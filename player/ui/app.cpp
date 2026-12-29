@@ -27225,6 +27225,7 @@ void App::style_feed(int64_t now)
                 const TrackView* v = remote_track(t) ? player_->remote().get(t) : nullptr;
                 if (!v && (!snap || t >= snap->tracks()))
                     continue;
+                style_slots_[(size_t)cur.next_n] = up[k];
                 style::NextRow& w = cur.ahead[cur.next_n++];
                 int64_t dur = v ? (int64_t)v->dur_ms : (int64_t)snap->track(t).dur_ms;
                 w.track = t;
@@ -31435,6 +31436,7 @@ static_assert(std::size(kSetVerbs) <= (size_t)style::kVerbRows && std::size(kBoo
                   std::size(kSongVerbs) <= (size_t)style::kVerbRows &&
                   std::size(kQueueVerbs) <= (size_t)style::kVerbRows,
               "a held row's icons fit its row");
+static_assert(kQueueVerbs[std::size(kQueueVerbs) - 1] == VerbK::More, "More is the last icon of a queue row");
 
 }
 
@@ -31558,6 +31560,12 @@ bool App::style_verbs(style::Verbs& v)
     if (v.thing == T::Song && v.id < lib->tracks() && lib->track(v.id).kind &&
         lib_book(lib.get(), lib->track(v.id).album))
         v.thing = T::Chapter;
+    bool queue = v.screen == style::Screen::Np && v.held.hit == style::Hit::Next;
+    if (queue && remote_track(v.id)) {
+        v.n = (int)std::size(kQueueVerbs) - 1;
+        std::copy(kQueueVerbs, kQueueVerbs + v.n, v.verb);
+        return true;
+    }
     std::string origin;
     std::vector<uint32_t> tracks = style_verb_tracks(v, origin);
     bool tested = v.thing == T::Song || v.thing == T::Chapter || v.thing == T::Album || v.thing == T::Book;
@@ -31570,7 +31578,7 @@ bool App::style_verbs(style::Verbs& v)
         set = t;
         count = std::size(t);
     };
-    if (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next)
+    if (queue)
         take(kQueueVerbs);
     else if (v.thing == T::Song || v.thing == T::Chapter)
         take(kSongVerbs);
@@ -31885,9 +31893,10 @@ void App::style_verb_act(int64_t now)
             return;
         }
         if (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next) {
-            std::vector<uint32_t> up = player_ ? player_->queue().upcoming(v.item + 1) : std::vector<uint32_t>{};
-            uint32_t slot = up.size() > v.item ? up[v.item] : kNone;
-            bool ok = slot != kNone && player_->track_at(slot) == v.id;
+            const style::Now& cur = style_now_;
+            bool shown = v.item < (uint32_t)cur.next_n && cur.ahead[v.item].track == v.id;
+            uint32_t slot = shown ? style_slots_[v.item] : kNone;
+            bool ok = slot != kNone && player_ && player_->track_at(slot) == v.id;
             if (ok && k == VerbK::Remove)
                 ok = player_->remove_at(slot);
             else if (ok && k == VerbK::Next)

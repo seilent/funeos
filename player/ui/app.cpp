@@ -589,6 +589,7 @@ App::App(Fonts& fonts, TileCache& tiles)
         });
         style_.set_near([this](uint16_t id, uint32_t v, bool ask) { return style_near(id, v, ask); });
         style_.set_keys_near([this] { return style_keys_near(); });
+        style_.set_even([this](uint16_t id, uint32_t v) { return backend_.pair_even(id, v); });
         style_.set_page_paint([this](Canvas& c, PageId id, int edge) { shared_paint(c, id, edge); });
         style_.set_queue_read([this](int lo, int n) { return style_queue_read(lo, n); });
         style_.set_keys_draw(&over_src_, [this](Frame& f, uint16_t id, Rect r, int dx, int a, bool keys) {

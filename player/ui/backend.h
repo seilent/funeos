@@ -254,6 +254,7 @@ public:
     static constexpr bool rest_warm() { return false; }
     static constexpr bool spans() { return false; }
     static constexpr int painted_key(uint16_t) { return 0; }
+    static constexpr bool pair_even(uint16_t, uint32_t) { return true; }
     static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}
     static constexpr void master_pieces(const FrameSources&, uint16_t, Rect, int64_t&) {}
     static constexpr bool pieces_rows(const FrameSources&, uint16_t, Rect) { return true; }

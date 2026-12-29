@@ -925,6 +925,10 @@ public:
     bool pair_held(int key, uint32_t version) const;
     bool pin_view(uint16_t layer, uint32_t version, const PaintedExt* at = nullptr);
     bool pair_owed(int key, uint32_t version) const;
+    bool pair_even(uint16_t layer, uint32_t version) const
+    {
+        return kCopyClasses == 0 || !pair_owed(painted_key(layer), version);
+    }
     void unpin_view();
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     static constexpr bool rest_warm() { return true; }

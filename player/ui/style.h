@@ -1511,6 +1511,7 @@ public:
     {
         return keys_.ready && ((busy() && !wipes() && kb_side(sides_[move_.to])) || (kb_.on && kb_.in && kb_.at < 0));
     }
+    void set_even(std::function<bool(uint16_t, uint32_t)> e) { even_ = std::move(e); }
     bool covers_left() const { return !left_box().empty(); }
     bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p) { page_paint_ = std::move(p); }
@@ -4254,6 +4255,7 @@ private:
     Pl pl_[kPls];
     std::array<uint8_t, kTRows> t_own_ = t_rows();
     TArea t_area_[kTAreas];
+    bool t_pair_ = false;
     Side sides_[2];
     int front_ = 0;
     pos64 home_pos_ = -1;
@@ -4503,6 +4505,7 @@ private:
     std::function<bool(uint16_t, uint32_t, Rect)> copy_ask_;
     std::function<bool(uint16_t, uint32_t, bool)> near_;
     std::function<bool()> keys_near_;
+    std::function<bool(uint16_t, uint32_t)> even_;
     std::function<void(Canvas&, PageId, int)> page_paint_;
     Keys shown_;
     Buffer art_{0, 0};
@@ -4650,6 +4653,7 @@ struct NoStyle {
     void set_near(std::function<bool(uint16_t, uint32_t, bool)> n);
     void set_keys_near(std::function<bool()> n);
     bool keys_come() const;
+    void set_even(std::function<bool(uint16_t, uint32_t)> e);
     bool covers_left() const;
     bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p);

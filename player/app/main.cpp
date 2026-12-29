@@ -19994,7 +19994,8 @@ std::string fonts_dir();
                                        "askgoback", "askbuiltin", "askimport", "askpin", "askpinshow", "askpair",
                                        "askweb", "askapp", "askapperror", "askkeys", "askvol", "asklock", "asklockpin",
                                        "askdiscard", "asklockclock", "asklockvol", "askhold", "askstorage", "askclose",
-                                       "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble"};
+                                       "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
+                                       "askhistory", "askpaircode", "asklongname"};
     auto ask_at = std::find_first_of(f.begin() + 1, f.end(), std::begin(asks), std::end(asks));
     bool switch_rx = std::find(f.begin() + 1, f.end(), "moves") == f.end() &&
                      std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
@@ -20106,8 +20107,8 @@ std::string fonts_dir();
                             }});
         };
         auto usb = [&](int t0) { acts.push_back({t0, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }}); };
-        auto pair_at = [&](int t0, BtAsk k) {
-            acts.push_back({t0, [&app, k](int t) {
+        auto pair_at = [&](int t0, BtAsk k, const char* who = "phone", bool code = false) {
+            acts.push_back({t0, [&app, k, who, code](int t) {
                                 BtEvent e;
                                 e.type = BtEvent::Confirm;
                                 e.ask = k;
@@ -20115,7 +20116,8 @@ std::string fonts_dir();
                                 e.passkey = 123456;
                                 e.path = "/org/bluez/hci0/dev_00_00_00_00_00_01";
                                 e.window = BtWindow::Receiver;
-                                e.value = "phone";
+                                e.value = who;
+                                e.code = code;
                                 app.bt_event(e, t);
                             }});
         };
@@ -20180,6 +20182,15 @@ std::string fonts_dir();
             pick = "cancel";
         } else if (ask == "askpair") {
             pair_at(at, BtAsk::Code);
+            pick = kNo;
+        } else if (ask == "askpaircode") {
+            pair_at(at, BtAsk::Code, "Phone 8", true);
+            pick = kNo;
+        } else if (ask == "asklongname") {
+            pair_at(at, BtAsk::Code, "The living room phone with the long name of a whole family", true);
+            pick = kNo;
+        } else if (ask == "askhistory") {
+            acts.push_back({at, [&app](int t) { app.shot_history_ask(t); }});
             pick = kNo;
         } else if (ask == "askweb") {
             app.set_web(&shot_web_send);

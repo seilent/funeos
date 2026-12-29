@@ -25440,7 +25440,7 @@ void App::style_feed(int64_t now)
         style_.set_home(h);
         style_value_live(now);
         style_value_step(now);
-        if (over_ == Over::Dialog && dialog_ != DialogKind::Discard && style_draws() && !over_closing_)
+        if (over_ == Over::Dialog && !kbd_.active() && style_draws() && !over_closing_)
             style_ask_rest(now);
         style_set_feed();
         style_pages_feed(now);
@@ -27603,6 +27603,7 @@ bool App::style_kb(KbTarget t)
     case KbTarget::NothingText:
     case KbTarget::NothingSubtext:
     case KbTarget::PlRename:
+    case KbTarget::BtPin:
         return true;
     default:
         return false;
@@ -27645,6 +27646,8 @@ void App::style_kb_feed(style::View& v) const
         std::string title = r.title;
         if (r.target == KbTarget::Balance)
             title.replace(title.size() - 2, 2, "dB");
+        if (r.target == KbTarget::BtPin)
+            title.replace(0, 3, "PIN");
         std::vector<std::string> words;
         if (!r.hint.empty())
             words.push_back(r.hint);
@@ -27653,7 +27656,7 @@ void App::style_kb_feed(style::View& v) const
         v.fields = v.level = 0;
         v.sub_given = v.rail = v.scale = v.typed = v.choice = false;
         v.key = style_kb_key_;
-        v.title_given = r.target == KbTarget::WifiPassword;
+        v.title_given = r.target == KbTarget::WifiPassword || r.target == KbTarget::BtPin;
         if (v.title != title)
             v.title = std::move(title);
         if (v.words != words)
@@ -27872,6 +27875,10 @@ bool App::style_ask(DialogKind k)
     case DialogKind::DeleteAlbum:
     case DialogKind::Delete:
     case DialogKind::ClearFavs:
+    case DialogKind::ClearHistory:
+    case DialogKind::Usb:
+    case DialogKind::PairCode:
+    case DialogKind::AutoNotice:
         return true;
     default:
         return false;
@@ -27896,6 +27903,21 @@ bool App::ask_touch() const
     }
 }
 
+namespace {
+
+[[maybe_unused]] std::string cased_path(const std::string& s)
+{
+    std::string out;
+    for (size_t at = 0; at < s.size();) {
+        size_t e = std::min(s.find(" > ", at), s.size());
+        out += (at ? " > " : "") + style::cased(s.substr(at, e - at));
+        at = std::min(e + 3, s.size());
+    }
+    return out;
+}
+
+}
+
 void App::style_ask_feed(style::View& v) const
 {
     if constexpr (board::kStyleUi) {
@@ -27904,12 +27926,22 @@ void App::style_ask_feed(style::View& v) const
         if (ask_.kind == DialogKind::WebPair && sas.size() == 6 &&
             std::all_of(sas.begin(), sas.end(), [](char c) { return c >= '0' && c <= '9'; }))
             code = sas;
+        if (ask_.kind == DialogKind::PairCode && (pair_code_ || pair_show_)) {
+            char t[16];
+            snprintf(t, sizeof t, "%06u", pair_passkey_);
+            code = t;
+        }
         std::string title = ask_.title;
-        if (size_t at = title.find_first_of("0123456789"); ask_.kind == DialogKind::WebPair && at != std::string::npos)
-            title = title.substr(0, title.find_last_not_of(' ', at - 1) + 1) + "?";
+        bool coded = ask_.kind == DialogKind::WebPair || (ask_.kind == DialogKind::PairCode && !code.empty());
+        if (size_t at = title.find_first_of("0123456789"); coded && at != std::string::npos)
+            title = title.substr(0, title.find_last_not_of(' ', at - 1) + 1) + (title.back() == '?' ? "?" : "");
         std::vector<bool> given(dialog_items_.size());
         bool names = ask_.kind == DialogKind::DeleteSong || ask_.kind == DialogKind::DeleteAlbum ||
-                     ask_.kind == DialogKind::Delete;
+                     ask_.kind == DialogKind::Delete || ask_.kind == DialogKind::PairCode;
+        std::vector<std::string> notes = menu_.note_lines();
+        for (std::string& l : notes)
+            if (ask_.kind == DialogKind::AutoNotice)
+                l = cased_path(l);
         for (size_t i = 0; i < given.size(); i++)
             given[i] = (int)i < ask_.lead && (ask_.named || (names && i == 0));
         v.ask = (int)ask_.kind;
@@ -27921,8 +27953,8 @@ void App::style_ask_feed(style::View& v) const
             v.given = std::move(given);
         if (v.subs != ask_.subs)
             v.subs = ask_.subs;
-        if (v.notes != menu_.note_lines())
-            v.notes = menu_.note_lines();
+        if (v.notes != notes)
+            v.notes = std::move(notes);
         if (v.note_gaps != menu_.note_gaps())
             v.note_gaps = menu_.note_gaps();
         if (v.code != code)
@@ -75872,6 +75904,11 @@ void App::open_pin_entry(int64_t now)
     r.min = 1;
     r.max = 16;
     if (lock_shown_) {
+        if (style_on()) {
+            style_kb_seq_ = ++over_seq_;
+            style_kb_start_ = now;
+            style_kb_key_ = 0;
+        }
         style_kb_dress(kbd_, r);
         kbd_.open(std::move(r));
         return;
@@ -75975,7 +76012,7 @@ void App::open_pair_code(int64_t now)
         TextStyle ts = role::dialogTitle.std_style();
         ts.tcase = Case::Mixed;
         pair_title_ = "pair " + pair_name_ + "?";
-        if (!pair_replaces_ && !pair_name_.empty() &&
+        if (!style_on() && !pair_replaces_ && !pair_name_.empty() &&
             fonts_.width64(ts, pair_title_.c_str()) <= to64(canvas_w() - tok::edge) - to64(tok::edge)) {
             open_dialog(DialogKind::PairCode, pair_title_.c_str(), {kYes, kNo}, 1, now, 0, {}, true);
             return;

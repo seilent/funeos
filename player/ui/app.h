@@ -1300,6 +1300,7 @@ public:
             style_.hold_still(on);
     }
     void shot_builtin_ask() { builtin_ask_ = true; }
+    void shot_history_ask(int64_t now) { settings_act(SettingsPage::Act::ClearHistory, now); }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const MipView& shot_pan_ring_view() const { return lr_.l0; }
     int shot_menu_renders() const { return menu_renders_; }

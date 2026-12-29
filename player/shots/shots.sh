@@ -820,7 +820,8 @@ done
 [[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal)
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
-    askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol askhold askstorage; do
+    askpaircode asklongname askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol \
+    askhold askstorage; do
     for ask_then in "" :answer; do
         ask_list+=("style:home:1000:0:$ask_case$ask_then:restlog:teal"
             "home:full:$ask_case$ask_then:trackfirst:restlog")
@@ -836,6 +837,9 @@ for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switc
     ask_list+=("style:home:1000:0:$switch_case:restlog:teal" "home:full:$switch_case:trackfirst:restlog")
 done
 ask_list+=(kb:500:text:switchui:restlog)
+for ask_then in "" :answer; do
+    ask_list+=("style:home:1000:0:recent9:askhistory$ask_then:restlog:teal")
+done
 hold_scheme=teal
 [[ $board == a105 ]] && hold_scheme=red
 flip_look=teal

@@ -87,7 +87,6 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
-#include "../sys/userarea.h"
 #include "../web/cardfs.h"
 #include "../web/host.h"
 #endif
@@ -124,6 +123,7 @@
 #include "../sys/uac.h"
 #include "../sys/uaclink.h"
 #include "../sys/uirt.h"
+#include "../sys/userarea.h"
 #ifdef FD_BOARD_A105
 #include <fcntl.h>
 #include <mutex>
@@ -22589,6 +22589,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_READER
     ShelfReader shelf_reader(read_base, paths().run);
 #endif
+    std::atomic<int> songs_back{0};
     Library library;
     ArtService art;
     TileCache tiles;
@@ -22793,6 +22794,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ao.rel_prefix = kAreaPrefix;
         library.set_area(ao);
         ident.area(board::kUserArea, dirs.data + "/" + kAreaDir);
+        library.before_area = [&songs_back, songs = 0](const std::function<bool()>& stop) mutable {
+            Recovered r = recover_lost(dir_of(board::kUserArea) + "/lost+found", board::kUserArea, stop);
+            songs += r.songs;
+            if (r.done)
+                songs_back = songs;
+            return r.done;
+        };
     }
 #ifdef FD_READER
     shelf_reader.keep = [&art](const ArtSource& s, const uint32_t* px) { return art.keep(s, px); };
@@ -25611,6 +25619,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_tagging(library.tagging());
         if constexpr (board::kPlayerPkg)
             app.set_unit_low(library.store().unit_low(), nms);
+        if (area_on)
+            app.set_songs_back(songs_back.load(), nms);
         if (sys) {
             player.set_card_ready(sys->sd_state() == SdState::Mounted);
             card_up = sys->sd_state() == SdState::Mounted;

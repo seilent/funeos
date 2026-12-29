@@ -2768,6 +2768,7 @@ public:
     }
     void set_package(bool on) { pkg_ = on; }
     void set_unit_low(bool low, int64_t now);
+    void set_songs_back(int songs, int64_t now);
     bool builtin_wanted() const { return builtin_; }
     void set_idle_hold(bool on) { idle_hold_ = on; }
     void set_download_hold(bool on) { download_hold_ = on; }
@@ -7106,7 +7107,7 @@ private:
     std::string fw_checking_, rescue_line_;
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;
-    bool pkg_ = false, unit_low_ = false, low_told_ = false, builtin_ask_ = false, builtin_ = false;
+    bool pkg_ = false, unit_low_ = false, low_told_ = false, back_told_ = false, builtin_ask_ = false, builtin_ = false;
     FwImage go_img_;
     int64_t go_bad_size_ = -1, go_bad_mtime_ = -1;
     std::string go_bad_word_;

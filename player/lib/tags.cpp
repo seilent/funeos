@@ -2643,7 +2643,7 @@ std::vector<std::string> read_lyrics(fa::Source& src, uint64_t size, Format fmt,
     return std::move(t.lyrics);
 }
 
-bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end)
+bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end, bool whole)
 {
     Reader r{fd, size};
     std::vector<uint8_t> buf;
@@ -2653,7 +2653,7 @@ bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end)
     MpegFrame h;
     for (size_t i = 0; i + 4 <= buf.size(); i++)
         if (mpeg_pair(buf.data() + i, buf.size() - i, h) &&
-            (i + h.len + 4 <= buf.size() || start + buf.size() >= end))
+            (i + h.len + 4 <= buf.size() || (!whole && start + buf.size() >= end)))
             return true;
     return false;
 }

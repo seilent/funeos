@@ -102,7 +102,7 @@ void set_mp3_walk_cap(uint32_t bytes);
 constexpr size_t kTagLyricCap = 64u << 10;
 std::vector<std::string> read_lyrics(int fd, uint64_t size, Format f, std::string* isrc = nullptr, int* err = nullptr);
 std::vector<std::string> read_lyrics(fa::Source& src, uint64_t size, Format f, std::string* isrc = nullptr);
-bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end);
+bool mpeg_sound(int fd, uint64_t size, uint64_t start, uint64_t end, bool whole = false);
 bool ogg_picture(int fd, uint64_t size, std::vector<uint8_t>& out, int* err = nullptr,
                  const std::atomic<bool>* stop = nullptr, bool* stopped = nullptr);
 int16_t parse_gain(const std::string& s);

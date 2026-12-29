@@ -1328,6 +1328,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"eject on the computer first", "*", nullptr},
     {"card checked", "*", nullptr},
     {"card repaired", "*", nullptr},
+    {"storage repaired", "*", "Storage repaired, {b}"},
     {"card ejected", "*", nullptr},
     {"card not available", "*", nullptr},
     {"card full", "*", nullptr},
@@ -24324,6 +24325,14 @@ void App::set_unit_low(bool low, int64_t now)
         toast_.show(now, "internal storage low", "to free space: about > built in player");
     }
     unit_low_ = low;
+}
+
+void App::set_songs_back(int songs, int64_t now)
+{
+    if (!songs || back_told_)
+        return;
+    back_told_ = true;
+    pl_toast("storage repaired", (songs == 1 ? "1 song" : std::to_string(songs) + " songs") + " recovered", now);
 }
 
 void App::open_row_sheet(SettingsPage::Key opener, SettingsPage::Key focus, int64_t now, int clock)

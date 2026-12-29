@@ -1827,6 +1827,17 @@ void Library::run()
             continue;
         }
         if (job == Job::Area) {
+            if (before_area && !before_area([this] {
+                    std::lock_guard<std::mutex> l(mu_);
+                    return quit_ || card_want_ || area_cancel_.load() || (mount_want_ && !held_) ||
+                           (want_ && !held_ && scan_ok_);
+                })) {
+                std::lock_guard<std::mutex> l(mu_);
+                area_scanning_ = false;
+                area_want_ = area_full_ = area_sourceless_ = true;
+                continue;
+            }
+            before_area = nullptr;
             area_scan(cur, gen, std::move(so), sourceless ? nullptr : std::make_shared<const LogHint>(std::move(sources)));
             continue;
         }

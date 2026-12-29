@@ -25,6 +25,7 @@ struct PlayState {
     int gain = -1;
     int number = -1;
     int headset_volume = -1;
+    bool headset_kept = false;
     uint32_t save = 0;
 };
 
@@ -40,7 +41,8 @@ bool decode_state(const std::string& text, PlayState& st, uint32_t& queue_rev);
 bool save_queue(const std::string& dir, const PlayState& st);
 bool save_state(const std::string& dir, const PlayState& st, const char* name = "state.json");
 bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
-bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr, int* headset = nullptr);
+bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr, int* headset = nullptr,
+                 bool* headset_kept = nullptr);
 std::string encode_phone(int n, int gain);
 bool load_phone(const std::string& dir, int& n, int& gain);
 bool file_key(const std::string& path, FileKey& key);

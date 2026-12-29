@@ -59,6 +59,7 @@ constexpr int64_t kStepAfterMs = 600000;
 constexpr int kGainCap = 1200;
 constexpr int64_t kLoudSaveMs = 60000;
 constexpr int64_t kJackWaitMs = 2000;
+constexpr int kSavedFullPercent = 30;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 bool book_state(const fa::PlayState& st)
@@ -638,7 +639,16 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         return;
     }
     int v = -1, at = -1, num = -1;
-    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_);
+    bool kept = false;
+    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_, &kept);
+    if (headset_vol_ >= fa::kMaxVolume && !kept) {
+        headset_vol_ = percent_volume(kSavedFullPercent);
+        if (v >= fa::kMaxVolume) {
+            v = headset_vol_;
+            num = -1;
+        }
+        log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n", kSavedFullPercent);
+    }
     bool fixed = power_on > 0;
     if (fixed) {
         v = scale_n(power_on, max_);

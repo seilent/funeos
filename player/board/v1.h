@@ -166,7 +166,7 @@ constexpr EqCost kEqCost{0.0074, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3
 constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
 constexpr uint32_t kApeExtraMax = 96000;
 constexpr uint32_t kApeInsaneMax = 0;
-constexpr uint32_t kRingBytes = 1048576;
+constexpr uint32_t kRingBytes = 2097152;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
 constexpr bool kAdbdKick = false;
@@ -251,10 +251,10 @@ constexpr const char* kUsbRole = "/sys/devices/platform/tcs1421/tcs1421_cfg";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
 constexpr bool kSdManaged = true;
-constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
+constexpr MemBudget kMem{GateMode::Total, 25600, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 56972};
 constexpr long kMemFloorKb = 2048;
-constexpr MemPlay kMemPlay{10784, 2800};
+constexpr MemPlay kMemPlay{11808, 2800};
 constexpr ArtPin kArtPin{4320512, 1174784};
 constexpr int kThumbPx[] = {116, 74, 118, 56, 13, 65, 92};
 constexpr bool kArtAhead = true;

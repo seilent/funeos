@@ -589,6 +589,7 @@ void Player::lower_volume_now(int v, int64_t now)
     vol_ = v;
     clamped_ = false;
     touched_ = now;
+    back_moved();
     if (!headset())
         keep_number();
     if (!eng_)
@@ -818,6 +819,10 @@ void Player::set_max_volume(int pct)
         set_volume(max_, now_);
     if (max_ != was && !headset())
         keep_number();
+    own_vol_ = std::min(own_vol_, volume_cap());
+    own_num_ = own_vol_ < 0 ? 0 : number_of(own_vol_, own_num_);
+    own_back_ = own_back_ < 0 ? -1 : std::min(own_back_, volume_cap());
+    phone_back_ = phone_back_ < 0 ? -1 : std::min(phone_back_, volume_cap());
     if (saved_phone_ > volume_cap())
         saved_phone_ = volume_cap();
     if (phone_vol_ > volume_cap()) {
@@ -866,6 +871,8 @@ void Player::set_full_scale(int value)
             saved_num_ = number_of(saved_vol_, saved_num_);
             clamped_ = true;
         }
+        own_vol_ = own_vol_ < 0 ? -1 : snap(std::max(0, own_vol_ - raise));
+        back_moved();
         if (phone_vol_ >= 0) {
             int kept = saved_phone_ >= 0 ? snap(std::max(0, saved_phone_ - raise)) : -1;
             set_phone_to(snap(std::max(0, phone_vol_ - raise)), phone_num_);
@@ -1170,12 +1177,48 @@ void Player::music_from_phone(int64_t now)
     bool held = clamped_;
     if (vol_ > phone_vol_)
         set_volume(phone_vol_, now);
+    back_moved();
     if (!held)
         return;
     saved_vol_ = std::min(saved_vol_, std::max(phone_vol_, saved_phone_));
     saved_num_ = number_of(saved_vol_, saved_num_);
     clamped_ = saved_vol_ > vol_;
     touched_ = now;
+}
+
+void Player::own_start(int64_t now)
+{
+    own_back_ = phone_back_ = -1;
+    if (own_vol_ < 0 || own_vol_ >= vol_ || volume_fixed())
+        return;
+    set_volume(own_vol_, now);
+    num_ = number_of(vol_, own_num_);
+}
+
+void Player::mix_left(bool music, int64_t now)
+{
+    if (!music && phone_vol_ >= 0 && phone_vol_ != vol_)
+        set_number(phone_number(), now);
+    (music ? phone_back_ : own_back_) = vol_;
+    touched_ = now;
+}
+
+void Player::own_edge(bool music, bool phone, int64_t now)
+{
+    if (own_back_ != vol_)
+        own_back_ = -1;
+    if (phone_back_ != vol_)
+        phone_back_ = -1;
+    if (own_back_ >= 0 && music)
+        own_start(now);
+    if (phone_back_ >= 0 && phone) {
+        phone_back_ = -1;
+        music_from_phone(now);
+    }
+    if (own_vol_ < 0 || playing()) {
+        own_vol_ = vol_;
+        own_num_ = num_;
+    }
 }
 
 void Player::lane_left()
@@ -1236,8 +1279,13 @@ void Player::set_usb_out(bool in, int64_t now)
 {
     if (board::kOutputPortUsb < 0 || usb_ == in)
         return;
-    if (in)
+    if (in) {
         wired_vol_ = headset() ? -1 : vol_;
+        wired_own_ = own_vol_;
+    } else {
+        own_vol_ = std::min(own_vol_, wired_own_);
+        own_num_ = own_vol_ < 0 ? 0 : number_of(own_vol_, own_num_);
+    }
     usb_ = in;
     if (in)
         apply_dop();
@@ -3417,14 +3465,18 @@ void Player::set_volume(int v, int64_t now, bool dac)
     if (over_limit(v, vol_))
         return;
     if (v == vol_) {
-        if (dac)
+        if (dac) {
             keep_number();
+            back_moved();
+        }
         return;
     }
     vol_ = v;
     clamped_ = false;
     if (!headset() || dac)
         keep_number();
+    if (dac)
+        back_moved();
     push_volume();
     touched_ = now;
 }
@@ -5453,6 +5505,11 @@ void Player::save_state(bool timed)
     st.headset_volume = headset_vol_;
     if (board::kVolumeCurve)
         st.number = clamped_ ? saved_num_ : num_;
+    if (own_back_ == vol_ && own_vol_ >= 0 && own_vol_ < vol_) {
+        st.volume = own_vol_;
+        if (board::kVolumeCurve)
+            st.number = own_num_;
+    }
 #if FD_DEVCTL
     if (hush_) {
         st.volume = 0;

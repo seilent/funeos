@@ -977,6 +977,12 @@ void BtLink::poll(int64_t now)
         engine_->live_end(live_token_);
         end_live(false, "mix phone audio on, reopen", now, true);
     }
+    if (board::kHybrid && own && own_first_ && live_lane_ && !live_path_.empty() && !player_->mix_scope()) {
+        refused_ = live_path_;
+        own_kept_ = true;
+        engine_->live_end(live_token_);
+        end_live(true, "own music plays, not mixed", now);
+    }
     if (jack_park_ >= 0 &&
         (live_path_.empty() || engine_->loss_word() != jack_word_ || engine_->live_owner() != live_token_))
         jack_park_ = -1;

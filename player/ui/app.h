@@ -1491,11 +1491,14 @@ public:
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
     bool receiver_hold() const;
-    bool hybrid_on() const { return board::kHybrid && prefs().bt_hybrid; }
-    bool link_scope() const { return bt_scope() || rx_standing() || link_held_ || !rx_stay_.empty(); }
-    bool rx_shared() const { return style_on() || (!rx_stay_.empty() && !bt_scope() && !hybrid_on()); }
+    bool mix_held() const { return board::kHybrid && board::kStyleUi && mix_held_; }
+    bool mix_waits() const { return board::kHybrid && board::kStyleUi && mix_start_; }
+    bool hybrid_on() const { return board::kHybrid && (prefs().bt_hybrid || mix_held()); }
+    bool mixed() const;
+    bool link_scope() const { return bt_scope() || rx_standing() || !rx_stay_.empty(); }
+    bool rx_shared() const { return style_on() || (!rx_stay_.empty() && !bt_scope()); }
     bool receiver_link() const { return bt_present_ && bt_.role == BtRole::Receiver && link_scope(); }
-    bool receiver_sole() const { return !hybrid_on() && phone_plays(); }
+    bool receiver_sole() const { return (!hybrid_on() || mix_waits()) && phone_plays(); }
     bool rx_kept() const { return style_on() && prefs().bt_receiver; }
     bool rx_switched() const { return rx_kept() && prefs().bt_radio; }
     bool rx_standing() const
@@ -4126,6 +4129,15 @@ private:
     void ask_room(int64_t now);
     bool phone_starts(Ev k) const;
     bool phone_ask(std::function<void(int64_t)> again, int64_t now);
+    bool bt_play_stands() const;
+    bool can_mix() const;
+    uint32_t mix_asked() const;
+    int64_t mix_asked_at() const { return bt_play_at_; }
+    void mix_drop();
+    bool mix_play(std::function<void(int64_t)> again, int64_t now);
+    const char* mix_ends(int64_t now) const;
+    void mix_end(const char* why, int64_t now);
+    void mix_edge(int64_t now);
     void leave_held(int64_t now);
     void note_held(int64_t now);
     void guard_go(PageId mode, GuardGo go, int64_t now);
@@ -9989,7 +10001,7 @@ private:
     bool rx_front_ = false, rx_out_ = false, rx_want_ = false, rx_took_ = false, rx_heard_ = false;
     bool rx_want_turn_ = false;
     int64_t rx_ring_by_ = -1;
-    bool link_held_ = false, page_seen_ = false, rx_left_ = false,
+    bool page_seen_ = false, rx_left_ = false,
          vol_of_phone_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
@@ -10103,10 +10115,14 @@ private:
     uint32_t guard_note_shows_ = 0;
     bool bt_leave_wait_ = false, bt_play_wait_ = false;
     static constexpr int64_t kBtAskWaitMs = 5000;
+    static constexpr int64_t kMixAskMs = 30000;
     bool bt_play_card_ = false;
     int64_t bt_play_at_ = 0;
     std::weak_ptr<const Snapshot> bt_play_lib_;
-    std::function<void(int64_t)> bt_play_again_;
+    std::function<void(int64_t)> bt_play_again_, mix_start_;
+    uint32_t mix_ask_ = 0, mix_asks_ = 0;
+    bool mix_held_ = false;
+    std::string mix_path_;
     PageId guard_pass_ = PageId::Hub;
     enum class SeekEdge : uint8_t { None, Landed, End };
     SeekRamp ramp_;

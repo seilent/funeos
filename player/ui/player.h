@@ -371,6 +371,7 @@ public:
     bool set_dop(bool on);
     bool set_mix_scope(bool on, bool stays);
     bool mix_scope() const { return board::kHybrid && mix_scope_; }
+    bool phone_sole() const { return board::kHybrid && eng_ && eng_->sole_owner() != 0; }
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
     void set_usb_out(bool in, int64_t now);
@@ -442,6 +443,9 @@ public:
     void lower_volume_now(int v, int64_t now);
     void phone_from_music(bool heard, int64_t now);
     void music_from_phone(int64_t now);
+    void own_start(int64_t now);
+    void mix_left(bool music, int64_t now);
+    void own_edge(bool music, bool phone, int64_t now);
     uint32_t eq_applied() const { return eq_applied_; }
     bool eq_busy() const { return eq_busy_.load(); }
     bool eq_pending(int out);
@@ -764,6 +768,11 @@ private:
     int snap(int n, bool dac = false) const;
     int number_of(int n, int num) const;
     void keep_number() { num_ = number_of(vol_, num_); }
+    void back_moved()
+    {
+        own_back_ = own_back_ < 0 ? -1 : vol_;
+        phone_back_ = phone_back_ < 0 ? -1 : vol_;
+    }
     uint32_t track_of_row(uint32_t row) const;
     bool in_root(std::string_view p) const;
     int32_t gain_of(uint32_t row) const;
@@ -913,6 +922,7 @@ private:
     std::vector<fa::HeadsetLevel> levels_;
     std::string levels_wrote_;
     int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1, phone_fs_ = -1, saved_phone_ = -1;
+    int own_vol_ = -1, own_num_ = 0, own_back_ = -1, phone_back_ = -1, wired_own_ = -1;
     bool lane_follows_ = false;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);

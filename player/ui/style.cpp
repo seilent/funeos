@@ -1161,6 +1161,7 @@ void Style::prepare(int64_t now)
     }
     rows_step(now);
     next_step(now);
+    queue_tiles();
     int to = busy() ? move_.to : front_;
     auto shows = [&](Screen s) { return sides_[front_].screen == (int)s || sides_[to].screen == (int)s; };
     const Now& cn = tm_.at >= 0 ? slots_[tm_.to].now : nw;
@@ -4443,7 +4444,9 @@ int Style::copies(uint16_t* out, int cap) const
     }
     int to = moves ? move_.to : front_;
     const Side& sd = sides_[to];
-    const uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};
+    uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};
+    if (sw_.head)
+        std::swap(ids[0], ids[1]);
     int most = sd.screen == (int)Screen::Np || dev_page(sd) ? 3 : 2;
     for (int i = 0; moves && i < most && n < cap; i++)
         if (whole_(ids[i], pl_[pl_of(ids[i])].ver))
@@ -4504,7 +4507,7 @@ void Style::side_cells(const Side& sd, std::bitset<kCells>& out) const
                 add(kCellPick + pick_slot(i));
 }
 
-Rect Style::left_box() const
+Rect Style::left_box(bool rows) const
 {
     Rect box{}, left[kCells];
     int n = 0, top = kArtH;
@@ -4516,8 +4519,10 @@ Rect Style::left_box() const
         if (lk_.on && c >= 0 && cell_shows(c))
             shown.set((size_t)c);
     for (int i = 0; pages && i < 2; i++)
-        if (i == front_ || (busy() && (i == move_.from || i == move_.to)))
+        if (rows && (i == front_ || (busy() && (i == move_.from || i == move_.to))))
             side_cells(sides_[i], shown);
+        else if (int c = !rows && queue_side(sides_[i]) ? hero_cell(sides_[i]) : -1; c >= 0 && cell_shows(c))
+            shown.set((size_t)c);
     if (pages && busy() && move_.pic)
         for (int c : {flight_cell(), move_.land, move_.near, move_.far})
             if (c >= 0 && cell_shows(c))
@@ -4547,7 +4552,7 @@ bool Style::covers_next() const
 
 bool Style::art_copied(int64_t asked) const
 {
-    Rect box = waited(asked) ? Rect{} : left_box();
+    Rect box = waited(asked) ? Rect{} : left_box(!sw_.head);
     if (!box.empty() && copy_ask_ && !copy_ask_(kStyArt, art_gen_, box) && art_whole_ != art_gen_)
         copy_ask_(kStyArt, art_whole_, box);
     return box.empty();
@@ -4567,7 +4572,7 @@ bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
         id = (uint16_t)(kStyP0 + side);
         return false;
     }
-    if (move_.kind == Kind::In) {
+    if (move_.kind == Kind::In || sw_.head) {
         id = kStyText2;
         v = pl_[kPlText2].ver;
         if (!whole_(id, v))
@@ -4577,7 +4582,21 @@ bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
     v = art_gen_;
     return (!move_.pic && move_.kind != Kind::In && sides_[side].screen != (int)Screen::Np &&
             !heard_side(sides_[side]) && !artist_side(sides_[side]) && !queue_side(sides_[side])) ||
-           whole_(id, v);
+           (sw_.head && head_up()) || whole_(id, v);
+}
+
+bool Style::head_up() const
+{
+    const Side& q = queue_side(sides_[move_.from]) ? sides_[move_.from] : sides_[move_.to];
+    for (int c : {np_cell_[0], hero_cell(q)})
+        if (c >= 0 && cell_shows(c) && cells_[c].ver > art_whole_)
+            return false;
+    const Now& n = slots_[line_slot_].now;
+    for (int k = 0; k < std::min(set_rows(n), kNextRest); k++)
+        if (int c = row_song(n, k) ? next_cell(n.ahead[k].track) : -1;
+            c >= 0 && cell_shows(c) && cells_[c].ver > art_whole_)
+            return false;
+    return true;
 }
 
 bool Style::rows_wait(int64_t now) const
@@ -4745,6 +4764,9 @@ bool Style::grow_ready(const Now& nw, int& cell) const
     const Side& sd = sides_[move_.to];
     if (waited(move_.asked))
         return true;
+    if (queue_side(sd) && sd.lib.queue &&
+        !cover_ready(kCellHero, kCellAlbum, sd.lib.queue->head.track, true, cell))
+        return false;
     if (move_.kind == Kind::In) {
         const Now& hn = slots_[line_slot_].now;
         const Cell& hc = cells_[hero_cell_[0]];
@@ -4773,8 +4795,6 @@ bool Style::grow_ready(const Now& nw, int& cell) const
         return cover_ready(move_.land, move_.land + 1, c.id, c.track, cell, c.photo);
     }
     bool np = move_.kind == Kind::Push && sd.screen == (int)Screen::Np;
-    if (move_.kind == Kind::Rows && queue_side(sd))
-        return !sd.lib.queue || cover_ready(kCellHero, kCellAlbum, sd.lib.queue->head.track, true, cell);
     if (!move_.pic && !np)
         return true;
     np = np || move_.cell == kCellNp;
@@ -5106,7 +5126,9 @@ void Style::settle()
     }
     vent_.move = Move::Rest;
     home_back(!sw_.taken);
-    if (sw_.taken)
+    if (sw_.side == SwipeSide::Rows && !sw_.taken && sw_.goal == depth() - 1)
+        stack_.pop_back();
+    else if (sw_.taken)
         stack_.erase(stack_.begin() + sw_.goal + 1, stack_.end());
     else if (stack_.size() > 1 && stack_.back().move == Move::Leaving)
         stack_.pop_back();
@@ -6675,12 +6697,12 @@ int Style::swipe_in(const Event& e) const
 int Style::swipe_across(const Event& e) const
 {
     Event p = std_event(e);
-    return (sw_.side == SwipeSide::Bottom ? p.px_x : p.px_y) >> kFxBits;
+    return (sw_.side == SwipeSide::Bottom || sw_.side == SwipeSide::Rows ? p.px_x : p.px_y) >> kFxBits;
 }
 
 bool Style::swipe_grabs(const Event& e) const
 {
-    if (sw_.goal < 0 || sw_.hold || sw_.at < 0 || viewing())
+    if (sw_.goal < 0 || sw_.hold || sw_.at < 0 || viewing() || sw_.side == SwipeSide::Rows)
         return false;
     if (sw_.side == SwipeSide::Bottom)
         return low_band(e.y);
@@ -6821,14 +6843,119 @@ void Style::swipe_move(const Event& e, int64_t now)
     sw_.raw = std::clamp(sw_.base + in - sw_.in0, 0.0, (double)swipe_span());
     sw_.d = sw_.goal < 0 ? kSwipeGive * sw_.raw / (sw_.raw + kSwipeHeld) : sw_.raw;
     sw_.lat = std::clamp(swipe_across(e) + sw_.off, 0,
-                         sw_.side == SwipeSide::Bottom ? kPortraitW - 1 : kPortraitH - 1);
+                         sw_.side == SwipeSide::Bottom || sw_.side == SwipeSide::Rows ? kPortraitW - 1
+                                                                                      : kPortraitH - 1);
     sw_.vel.add(e.ms, fx_int(in));
     sw_.moved = now;
     seq_++;
 }
 
+bool Style::queue_rises(const Event& e) const
+{
+    Event down = e;
+    down.x = down_x_;
+    down.y = down_y_;
+    Event a = std_event(down), b = std_event(e);
+    int dx = (b.px_x >> kFxBits) - (a.px_x >> kFxBits), rise = (a.px_y >> kFxBits) - (b.px_y >> kFxBits);
+    using St = Gesture::State;
+    St st = drag_.state();
+    return rise >= kSwipeStart && (st == St::Pending ? rise > std::abs(dx) : st == St::Vertical);
+}
+
+void Style::queue_early(const Event& e, int64_t now)
+{
+    swipe_move(e, now);
+    if (drag_.state() == Gesture::State::Pending)
+        return;
+    sw_.early = false;
+    if (drag_.state() == Gesture::State::Vertical) {
+        edge_.reset();
+        return;
+    }
+    sw_.hold = false;
+    swipe_run(false, now);
+    log_info("funeos: style queue gives the touch back at %lld, %d in\n", (long long)now, (int)sw_.d);
+}
+
+void Style::queue_pull(const Event& e, int64_t now)
+{
+    Event down = e;
+    down.x = down_x_;
+    down.y = down_y_;
+    pos64 at = queue_open(queue_);
+    queue_arm_ = tap_ok_ = false;
+    rush_at_ = -1;
+    press_cancel(now);
+    hold_clear();
+    cover(front_);
+    stack_.push_back({Screen::Queue, kQueueItem, kQueueKey, PageId::Hub, false, Move::Entering, at});
+    ask(Kind::Push, now);
+    dip_ = Dip{};
+    sw_ = SwipeRun{};
+    sw_.on = sw_.hold = sw_.early = true;
+    sw_.side = SwipeSide::Rows;
+    sw_.goal = depth() - 1;
+    sw_.in0 = swipe_in(down);
+    queue_early(e, now);
+    sw_.gap = sw_.d;
+    sw_.born = now;
+    dev_did(DevDid::Drag, DevZone::Page, now);
+    log_info("funeos: style queue pull at %lld, %d songs\n", (long long)now, queue_.n);
+}
+
+void Style::queue_home(const Event& e, int64_t now)
+{
+    if (!sw_.hold || !sw_.seen || !running() || sw_.raw < swipe_span())
+        return;
+    sw_.taken = true;
+    sw_.hold = false;
+    land(now);
+    vel_.clear();
+    vel_.add(e.ms, e.y);
+    scroll_.begin(e.y, e.ms);
+}
+
+Act Style::queue_lift(const Event& e, int64_t now)
+{
+    swipe_move(e, now);
+    sw_.v = (double)sw_.vel.per_s() / kOne;
+    double over = e.bare_lift ? sw_.v * (double)(e.ms - sw_.vel.moved_at()) / 1000 : 0;
+    bool on = 3 * (sw_.raw + over) >= swipe_span() && sw_.v > -kSwipeTurn;
+    sw_.hold = down_ = false;
+    sw_.taken = on;
+    drag_.reset();
+    edge_.reset();
+    log_info("funeos: style queue lift at %lld, %d in, %d px a s, on %d\n", (long long)now, (int)sw_.raw,
+             (int)sw_.v, (int)on);
+    swipe_run(on, now);
+    return Act::None;
+}
+
+bool Style::queue_heads() const
+{
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    const Side& q = queue_side(a) ? a : b;
+    bool np = a.screen == (int)Screen::Np || b.screen == (int)Screen::Np;
+    return np && queue_side(q) && list_size(q) > 0 && shown_.now.valid && !shown_.now.phone;
+}
+
+void Style::queue_head()
+{
+    bool back = move_.kind == Kind::Back;
+    move_.pic = true;
+    move_.src = np_art();
+    move_.dst = hero_art();
+    move_.hit = Hit::None;
+    move_.ring = false;
+    move_.land = back ? np_cell_[0] : -1;
+    move_.cell = cell_shows(np_cell_[0]) || !cell_shows(hero_cell_[0]) ? kCellNp : (uint32_t)hero_cell_[0];
+    head_find();
+}
+
 Act Style::swipe_lift(const Event& e, int64_t now)
 {
+    if (sw_.side == SwipeSide::Rows)
+        return queue_lift(e, now);
     swipe_move(e, now);
     sw_.v = (double)sw_.vel.per_s() / kOne;
     double over = e.bare_lift ? sw_.v * (double)(e.ms - sw_.vel.moved_at()) / 1000 : 0;
@@ -6913,7 +7040,7 @@ void Style::swipe_run(bool on, int64_t now)
     if (sw_.goal >= 0)
         move_.end = kSwipeOpen;
     seq_++;
-    if (sw_.due)
+    if (sw_.due && sw_.side != SwipeSide::Rows)
         return;
     bool soft = sw_.goal < 0;
     double span = swipe_span(), left = on ? span - sw_.d : sw_.d, toward = on ? sw_.v : -sw_.v;
@@ -6927,7 +7054,7 @@ void Style::swipe_run(bool on, int64_t now)
     sw_.to = on ? span : 0;
     sw_.at = now;
     sw_.end = now + std::max<int64_t>(1, std::lround(ms));
-    if (!soft)
+    if (!soft && !sw_.due)
         move_.end = sw_.end;
 }
 
@@ -7085,14 +7212,17 @@ void Style::swipe_step(const Now& nw, int64_t now)
             pull_close(now);
         if (sg_.phase != Veil::None || pr_.on || press_owes(now))
             return;
+        sw_.head = sw_.side != SwipeSide::Bottom && queue_heads();
         if (sw_.side == SwipeSide::Bottom)
             up_find();
+        else if (sw_.head)
+            queue_head();
         else
             shrink();
         move_.rest = move_.src;
         line_hold(now);
         move_.at = now;
-        move_.end = sw_.at >= 0 ? sw_.end : kSwipeOpen;
+        move_.end = sw_.at >= 0 && !sw_.due ? sw_.end : kSwipeOpen;
         seq_++;
         log_info("funeos: style move %s %d to %d asked %lld at %lld side %d\n", kKindName[(int)move_.kind],
                  sides_[move_.from].screen, sides_[move_.to].screen, (long long)move_.asked, (long long)move_.at,
@@ -7103,23 +7233,31 @@ void Style::swipe_step(const Now& nw, int64_t now)
     uint16_t id = 0;
     uint32_t v = 0;
     int cell = -1;
-    if (side_whole(move_.to, id, v) && grow_ready(nw, cell) && art_copied(move_.asked)) {
+    bool whole = side_whole(move_.to, id, v) && grow_ready(nw, cell) && art_copied(move_.asked);
+    if (whole && sw_.side == SwipeSide::Rows && copy_rows_ && !waited(move_.asked) &&
+        copy_rows_((uint16_t)(kStyL0 + move_.to)) > kQueueCopy) {
+        seq_++;
+        return;
+    }
+    if (whole) {
         sw_.seen = true;
         sw_.seen_at = now;
         sw_.late = swipe_d(now) > kPushFree;
-        if (!sw_.late && sw_.side != SwipeSide::Bottom)
+        if (!sw_.late && sw_.side != SwipeSide::Bottom && !sw_.head)
             word_find();
         if (sw_.side == SwipeSide::Bottom && !move_.pic) {
             up_find();
             move_.rest = move_.src;
         }
-        if (sw_.late)
+        if (sw_.late && !sw_.head)
             move_.words = 0;
         two_covers();
         seq_++;
         log_info("funeos: style swipe page whole at %lld, %lld after the ask\n", (long long)now,
                  (long long)(now - move_.asked));
-        if (sw_.due)
+        if (sw_.due && sw_.side == SwipeSide::Rows)
+            move_.end = std::max(sw_.end, now + (sw_.late ? ms_of(tok::rail_answerMs) : 0));
+        else if (sw_.due)
             swipe_run(true, now);
     } else if (!move_.said && now - move_.asked > kMoveWaitMs) {
         move_.said = 1;
@@ -7190,11 +7328,13 @@ Act Style::event(const Event& e, int64_t now)
             swipe_grab(e, now);
         else
             swipe_move(e, now);
+        if (sw_.side == SwipeSide::Rows)
+            queue_home(e, now);
         return Act::None;
     }
     if (e.kind == Ev::TouchDown) {
         down_ = true;
-        pull_given_ = false;
+        pull_given_ = queue_arm_ = false;
         down_hit_ = false;
         down_x_ = e.x;
         down_y_ = band_y_ = e.y;
@@ -7283,7 +7423,10 @@ Act Style::event(const Event& e, int64_t now)
                         edge_band(e.x) == Gesture::Edge::Right;
             rd_.y = p.px_y >> kFxBits;
             down_note(sides_[front_], t);
-            if (rd_.armed || t.hit == Hit::Next || t.hit == Hit::Nine || t.hit == Hit::Item)
+            queue_arm_ = queue_.n > 0 && now_.valid && !now_.phone && tm_.to < 0 && rv_.to < 0 && !low_band(e.y) &&
+                         edge_band(e.x) != Gesture::Edge::Right && (p.px_x >> kFxBits) < px_of(tok::rail_x0) &&
+                         rd_.y >= kNextTop && rd_.y < kNextFoot;
+            if (rd_.armed || queue_arm_ || t.hit == Hit::Next || t.hit == Hit::Nine)
                 drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
             if (t.hit == Hit::Nine)
                 dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
@@ -7341,7 +7484,8 @@ Act Style::event(const Event& e, int64_t now)
             press_cancel(now);
         if (edge_.state() == Gesture::State::Horizontal && !rd_.on)
             rd_.armed = false;
-        bool lets = !sw_.on && eq_held(), took = swipe_follow(e, now);
+        bool lets = !sw_.on && eq_held(), rows = sw_.hold && sw_.side == SwipeSide::Rows;
+        bool took = !rows && swipe_follow(e, now);
         if (lets && sw_.on)
             return Act::Accept;
         if (took)
@@ -7362,6 +7506,15 @@ Act Style::event(const Event& e, int64_t now)
         }
         Event p = std_event(e);
         int px = p.px_x >> kFxBits, py = p.px_y >> kFxBits;
+        if (sw_.hold && sw_.side == SwipeSide::Rows) {
+            queue_early(e, now);
+            return Act::None;
+        }
+        if (queue_arm_ && !busy() && queue_.n > 0 && now_.valid && !now_.phone && queue_rises(e)) {
+            queue_pull(e, now);
+            return Act::None;
+        }
+        queue_arm_ = queue_arm_ && st == Gesture::State::Pending;
         bool along = st != Gesture::State::Horizontal && !busy();
         if (st == Gesture::State::Vertical && rd_.armed && !rd_.on && !busy()) {
             rd_.pose = fill_top(now);
@@ -8994,6 +9147,18 @@ bool Style::queue_owed() const
            (queue_.n > 0 ? queue_seen_ != queue_.rev && !scroll_.moving() && !menu_up(frame_now_) : !viewing());
 }
 
+void Style::queue_tiles()
+{
+    if (sides_[front_].screen != (int)Screen::Np || !drawn_ || dark_ || lk_.on || pr_.on || !art_calm() ||
+        !queue_read_ || queue_.n <= 0 || now_.phone || queue_asked_ == queue_.rev)
+        return;
+    queue_asked_ = queue_.rev;
+    std::shared_ptr<const QueueSet> q = queue_read_(px64(queue_open(queue_)) / kNextRowH, kQueueTiles);
+    for (const QueueRow& w : q->rows)
+        if (w.track != kNone)
+            tiles_.track(w.track, std_px(kGridTile), SvcArtPrio::Tile);
+}
+
 bool Style::queue_keeps() const
 {
     int c = np_cell_[0];
@@ -9481,7 +9646,7 @@ void Style::write_cells()
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
     int n = 0, room = kCellRoom, rows = sweeps() ? 2 * kCellRoom : kCellRoom / 2;
-    bool rides = down_ || scroll_.moving();
+    bool rides = down_ || scroll_.moving() || sw_.head;
     auto step = [&] {
         art_log_.add(art_gen_, art_gen_ + 1, parts, n);
         art_gen_++;

@@ -398,6 +398,11 @@ static_assert(px_of(tok::rail_nextTextX) - kNextSide == px_of(tok::rail_artTextX
                   px_of(tok::rail_artCoverTop) + kNextSide + px_of(tok::rail_artCoverTop) == kNextRowH,
               "an up next row's text sits the art rows' gap past its thumbnail, the thumbnail inset in the row");
 
+constexpr int queue_sign(int i)
+{
+    return i == kQueueShuffle ? kCtlShuffle : -1 - (i == kQueueSave ? kSignSave : kSignClear);
+}
+
 void drop_covered(Frame& f, int n0, int x)
 {
     int w = n0;
@@ -6387,13 +6392,13 @@ void Style::push_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view)
         word_line(f, first, w, at, view);
         return;
     }
-    bool up = sw_.on && sw_.side == SwipeSide::Bottom;
+    bool up = sw_.on && sw_.side == SwipeSide::Bottom, near = sw_.head && !sw_.seen && move_.kind == Kind::Push;
     for (int n : {0, 1}) {
         int i = up ? 1 - n : n;
         const WordEnd& e = w.end[i];
-        if (e.src.empty())
+        if (e.src.empty() || (near && i))
             continue;
-        int a = !w.fades ? 256 * i : fx_round(fx_mul(fx_int(512), i ? at.p : kOne - at.p));
+        int a = near ? 256 : !w.fades ? 256 * i : fx_round(fx_mul(fx_int(512), i ? at.p : kOne - at.p));
         if (w.turns)
             a = i == (at.p * 2 >= kOne) ? 256 : 0;
         if (w.end[1 - i].src.empty())
@@ -6949,8 +6954,157 @@ void Style::swipe_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     if (sw_.side == SwipeSide::Bottom)
         up_ops(f, first, now, live);
+    else if (sw_.head)
+        queue_run_ops(f, first, now);
     else
         push_ops(f, first, now, live);
+}
+
+void Style::queue_run_ops(Frame& f, uint16_t first, int64_t now) const
+{
+    constexpr double kGone = 0.4, kSigns = 0.75, kTimes = 4;
+    bool goes = sides_[move_.from].screen == (int)Screen::Np, both = sw_.seen, list = !goes || both, np = goes || both;
+    int ns = goes ? move_.from : move_.to, qs = goes ? move_.to : move_.from;
+    int rail = px_of(tok::rail_x0), head = px_of(tok::rail_statusH), x1 = px_of(tok::rail_contentX1);
+    int ans = ms_of(tok::rail_answerMs), gap = px_of(tok::rail_timesGap);
+    const Side& q = sides_[qs];
+    const QueueSet& set = *q.lib.queue;
+    const Slot& sl = slots_[line_slot_];
+    auto part = [](double v) { return std::clamp(v, 0.0, 1.0); };
+    auto px = [](double v) { return (int)std::lround(v); };
+    double way = swipe_d(frame_now_) / swipe_span(), u = goes ? way : 1 - way, late = 1;
+    if (sw_.late)
+        late = (double)soft(std::clamp<int64_t>(now - sw_.seen_at, 0, ans), ans) / kOne;
+    int at = set.mark.next >= 0 ? set.mark.next : set.mark.at + 1, top = list_top(q);
+    bool same[kNextRest] = {}, pairs = false;
+    for (int k = 0; k < kNextRest; k++) {
+        const QueueRow* w = queue_at(q, at + k);
+        int y = top_of(q, at + k);
+        same[k] = w && k < sl.now.next_n && w->track == sl.now.ahead[k].track && y < kScreen.y1 &&
+                  y > top - kNextRest * kNextRowH;
+        pairs = pairs || same[k];
+    }
+    int dy = px((pairs ? kNextTop - top_of(q, at) : kQueueWay) * (1 - u)), up = px(kQueueWay * u);
+    Rect view{kScreen.x0, px(kNextTop + (top - kNextTop) * u), rail, std::min(kScreen.y1, kNextFoot + up)};
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHide))) {
+        o->src = kScreen;
+        o->rgb = roles_.dark;
+    }
+    auto quad = [&](uint16_t id, uint16_t layer, Rect src, int x, int y, Rect clip, int a) {
+        clip = clip.intersect({x, y, x + src.x1 - src.x0, y + src.y1 - src.y0});
+        if (Op* o = clip.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, id)) {
+            const Pl& p = pl_[pl_of(layer)];
+            o->layer = layer;
+            o->version = p.ver;
+            o->stand = p.stand();
+            o->src = src;
+            o->xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
+            o->clip = clip;
+            o->a = a;
+            if (layer == kStyT)
+                o->rgb = roles_.text2;
+        }
+    };
+    quad((uint16_t)(first + kOpPage), (uint16_t)(kStyP0 + move_.from), {kScreen.x0, kScreen.y0, kScreen.x1, head},
+         kScreen.x0, kScreen.y0, kScreen, 256);
+    if (!f.add(OpKind::Group, (uint16_t)(first + swipe_id(0))))
+        return;
+    uint16_t id = first;
+    auto cover = [&](uint32_t track, int y) {
+        Rect art = square(px_of(tok::rail_contentX0), y + px_of(tok::rail_artCoverTop), kNextSide);
+        int c = kCells;
+        for (int k = kCellRow; k < kCells && (c == kCells || !cell_up(c)); k++)
+            if (cells_[k].id == track && cells_[k].track && !cells_[k].card && (c == kCells || cell_up(k)))
+                c = k;
+        if (art.intersect(view).empty())
+            return;
+        if (c < kCells) {
+            cell_ops(f, id++, c, art, view, 256);
+        } else if (Op* o = f.add(OpKind::Fill, id++)) {
+            o->src = art;
+            o->rgb = roles_.card;
+            o->clip = view;
+        }
+    };
+    for (int k = 0, n = std::min(set_rows(sl.now), kNextRest); np && k < n; k++) {
+        int y = kNextTop + k * kNextRowH - up, n0 = f.n;
+        if (same[k] && list)
+            continue;
+        if (same[k])
+            y = top_of(q, at + k) + dy;
+        Rect row = Rect{kScreen.x0, y, rail, y + kNextRowH}.intersect(view);
+        next_row_ops(f, id, (uint16_t)(kStyL0 + ns), line_slot_, k, y, row, false);
+        next_row_ops(f, id, (uint16_t)(kStyL0 + ns), line_slot_, k, y, row, true);
+        if (!same[k])
+            lean_ops(f, n0, px(rail * part(u / kGone)), view);
+    }
+    int lo = std::max(first_row(q) - kNextRest, set.lo), hi = std::min(rows_shown(q), set.lo + (int)set.rows.size());
+    for (int r = lo; list && r < hi; r++) {
+        int y = top_of(q, r) + dy, k = r - at, n0 = f.n;
+        bool mate = k >= 0 && k < kNextRest && same[k];
+        if (y + kNextRowH <= view.y0 || y >= view.y1)
+            continue;
+        double lean = mate || (pairs && (k < 0 || k >= kNextRest)) ? 0 : 1 - part((u - kGone) / (1 - kGone));
+        if (goes && !mate)
+            lean = std::max(lean, 1 - late);
+        const QueueRow& w = *queue_at(q, r);
+        Rect row{kScreen.x0, y, rail, y + kNextRowH}, slot = row_slot(q, r);
+        int tw = row_right(q, r), nw = mate ? next_time_w(sl, k) : 0, right = x1 - std::max(tw, nw) - gap;
+        cover(w.track, y);
+        auto text = [&](int from, int to, int a) {
+            quad(id++, (uint16_t)(kStyL0 + qs), slot, kScreen.x0, y + kNextDy,
+                 row.intersect({from, y, to, y + kNextRowH}).intersect(view), a);
+        };
+        if (mate) {
+            text(kScreen.x0, right, 256);
+            if (tw > 0)
+                text(x1 - tw, rail, px(256 * part(2 * u - 1)));
+            if (np && nw > 0)
+                next_row_ops(f, id, (uint16_t)(kStyL0 + ns), line_slot_, k, y,
+                             row.intersect({x1 - nw, y, rail, y + kNextRowH}).intersect(view), true,
+                             px(256 * part(1 - 2 * u)));
+        } else {
+            text(kScreen.x0, rail, 256);
+        }
+        for (int i = 0; q.rings && q.ring_row == r && i < q.rings; i++)
+            if (Op* o = f.add(OpKind::Fill, id++)) {
+                o->src = {q.ring[i].x0, q.ring[i].y0 + dy, q.ring[i].x1, q.ring[i].y1 + dy};
+                o->rgb = roles_.accent;
+                o->clip = view;
+            }
+        lean_ops(f, n0, px(rail * lean), view);
+    }
+    f.add(OpKind::End, 0);
+    if (!f.add(OpKind::Group, (uint16_t)(first + swipe_id(1))))
+        return;
+    id = first;
+    Rect all{kScreen.x0, head, rail, kScreen.y1};
+    if (double in = part((u - kSigns) / (1 - kSigns)) * late; list && in > 0) {
+        Rect row{kScreen.x0, hero_end(q), rail, hero_end(q) + kCtlH};
+        int n0 = f.n, lit = ctl_lit(q);
+        for (int i = 0; i < kQueueCtls; i++) {
+            if (!(ctl_mask(q) >> i & 1))
+                continue;
+            ctl_sign(f, id, (uint16_t)(id + 1), square(ctl_x(qs, i, now), row.y0 + (kCtlH - kCtlSide) / 2, kCtlSide),
+                     queue_sign(i), lit == i ? roles_.key : roles_.light, 0, row, 0, 0);
+            id += 2;
+        }
+        lean_ops(f, n0, px(rail * (1 - in)), row);
+    }
+    double turn = part((u * (kRunTop - kRunLow) - kRunTop + kRunTurn) / (kRunTurn - kRunLow));
+    if (Rect b[kNpBoxes]; list && turn > 0) {
+        int ends[kNpBoxes] = {}, n = page_boxes(q, b, ends);
+        if (Rect r = n ? b[n - 1] : Rect{}; !r.empty()) {
+            r.x1 = ends[n - 1];
+            quad(id++, (uint16_t)(kStyP0 + qs), r, r.x0, r.y0 + px(kUpDrop * (1 - turn)), all,
+                 px(256 * turn * late));
+        }
+    }
+    int y0 = np_split(1), sy = np_slot(line_slot_).y0 - kNpLinesTop;
+    quad(id++, kStyT, {np_times_x(sl) + gap, y0 + sy, x1, y0 + sy + kTextSlotH}, np_times_x(sl) + gap, y0 - up, all,
+         px(256 * part(1 - kTimes * u)));
+    f.add(OpKind::End, 0);
+    head_run(f, first, u, move_.words, all, now);
 }
 
 Rect Style::line_box(int x0, int x1, int base, int px, int line) const
@@ -8636,8 +8790,7 @@ void Style::ctl_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
             continue;
         bool more = i == kCtlMore;
         int x = ctl_x(side, i, now), cell = i == kCtlPlay && lit == i && ctl_feed_.playing ? kCtlPause : i;
-        if (queue_side(sd))
-            cell = i == kQueueShuffle ? kCtlShuffle : -1 - (i == kQueueSave ? kSignSave : kSignClear);
+        cell = queue_side(sd) ? queue_sign(i) : cell;
         ctl_sign(f, first, (uint16_t)(first + 1 + i), square(x, y + pad + (more ? up : 0), kCtlSide), cell,
                  lit == i ? roles_.key : roles_.light, ctl_hot(side, i, now), more ? rest : row, more ? d : 0, gone);
     }

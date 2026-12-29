@@ -583,6 +583,7 @@ App::App(Fonts& fonts, TileCache& tiles)
             }
         });
         style_.set_copied([this](uint16_t id, Rect r) { return backend_.copy_in(id, r) == 0; });
+        style_.set_copy_rows([this](uint16_t id) { return backend_.copy_rows(id); });
         style_.set_copy_ask([this](uint16_t id, uint32_t v, Rect r) {
             return backend_.master_copy(style_.src(), id, v, r);
         });

@@ -545,6 +545,7 @@ struct QueueSet {
                mark.order(o.mark) && lo == o.lo && head == o.head && rows == o.rows;
     }
 };
+constexpr int kQueueTiles = 8, kQueueCopy = 128;
 constexpr uint32_t kQueueItem = 0;
 constexpr uint64_t kQueueKey = 1;
 
@@ -1101,6 +1102,7 @@ constexpr int kCtlPlay = 0, kCtlShuffle = 1, kCtlNext = 2, kCtlAdd = 3, kCtlMore
 constexpr Rect ctl_rect(int i) { return square(kCtlX + i * kCtlSide, kCtlY + (kTextSlotH - kCtlSide) / 2, kCtlSide); }
 
 constexpr int kQueueShuffle = 0, kQueueSave = 1, kQueueClear = 2, kQueueCtls = 3;
+constexpr int kQueueWay = kNextTop - px_of(tok::rail_trackTop) - kCtlH;
 constexpr int kSignSave = 0, kSignClear = 1, kSignCells = 2;
 constexpr Rect sign_rect(int i)
 {
@@ -1421,6 +1423,7 @@ public:
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h) { held_ = std::move(h); }
     void set_copied(std::function<bool(uint16_t, Rect)> c) { copied_ = std::move(c); }
+    void set_copy_rows(std::function<int(uint16_t)> n) { copy_rows_ = std::move(n); }
     void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a) { copy_ask_ = std::move(a); }
     bool covers_left() const { return !left_box().empty(); }
     bool covers_next() const;
@@ -1813,11 +1816,11 @@ private:
         bool face = false;
         uint32_t said = 0, ground = 0;
     };
-    enum class SwipeSide : uint8_t { Left, Right, Bottom };
+    enum class SwipeSide : uint8_t { Left, Right, Bottom, Rows };
     struct SwipeRun {
         SwipeSide side = SwipeSide::Left;
         bool on = false, hold = false, early = false, seen = false, due = false, taken = false, given = false,
-             view = false, late = false, tried = false;
+             view = false, late = false, tried = false, head = false;
         int64_t seen_at = -1;
         int goal = -1, lat = 0, off = 0, in0 = 0;
         double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0;
@@ -2944,13 +2947,23 @@ private:
     Target queue_aimed(Target t) const;
     const QueueRow* queue_at(const Side& sd, int row) const;
     void queue_step(int64_t now);
+    void queue_tiles();
     bool queue_keeps() const;
+    bool head_up() const;
     void queue_fill();
     bool queue_plan();
     bool queue_owed() const;
     void queue_ring(int64_t now);
     int hero_cell(const Side& sd) const;
     void queue_turn_ops(Frame& f, uint16_t first, int64_t now) const;
+    bool queue_rises(const Event& e) const;
+    void queue_early(const Event& e, int64_t now);
+    void queue_pull(const Event& e, int64_t now);
+    void queue_home(const Event& e, int64_t now);
+    Act queue_lift(const Event& e, int64_t now);
+    bool queue_heads() const;
+    void queue_head();
+    void queue_run_ops(Frame& f, uint16_t first, int64_t now) const;
     bool head_pair() const;
     void head_find();
     void head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const;
@@ -3488,7 +3501,7 @@ private:
     bool running() const { return move_.kind != Kind::None && move_.at >= 0; }
     int swipe_span() const
     {
-        return sw_.side == SwipeSide::Bottom ? kUpWay : kPortraitW;
+        return sw_.side == SwipeSide::Bottom ? kUpWay : sw_.side == SwipeSide::Rows ? kQueueWay : kPortraitW;
     }
     int swipe_in(const Event& e) const;
     int swipe_across(const Event& e) const;
@@ -3789,9 +3802,9 @@ private:
     }
     bool cell_up(int cell) const
     {
-        bool list = cell >= kCellRecent && cell < kCellNext && !running();
+        bool list = cell >= kCellRecent && cell < kCellNext && (!running() || sw_.head);
         bool left = list && cell_shows(cell) && art_whole_ && cells_[cell].ver > art_whole_ &&
-                    (art_lags_ || down_ || scroll_.moving());
+                    (art_lags_ || down_ || scroll_.moving() || sw_.head);
         art_left_ = art_left_ || left;
         return cell_shows(cell) && !left;
     }
@@ -3815,7 +3828,7 @@ private:
     bool cover_ready(int c0, int c1, uint32_t id, bool track, int& cell, uint64_t photo = 0) const;
     bool waited(int64_t asked) const { return asked >= 0 && frame_now_ - asked > kMoveWaitMs; }
     void side_cells(const Side& sd, std::bitset<kCells>& out) const;
-    Rect left_box() const;
+    Rect left_box(bool rows = true) const;
     bool art_copied(int64_t asked) const;
     bool cover_none(int cell, bool late) const;
     bool flight_veiled() const;
@@ -4123,9 +4136,10 @@ private:
     int ring_from_ = -1;
     bool queue_saves_ = false, queue_shuffles_ = false;
     QueueMark queue_;
-    uint64_t queue_seen_ = 0;
+    uint64_t queue_seen_ = 0, queue_asked_ = 0;
     std::function<std::shared_ptr<const QueueSet>(int, int)> queue_read_;
     QueueRow queue_tap_;
+    bool queue_arm_ = false;
     PullHead head_[2];
     std::string head_clock_, head_battery_;
     PowerSign head_power_{};
@@ -4233,6 +4247,7 @@ private:
     std::function<bool(uint16_t, uint32_t)> whole_;
     std::function<uint32_t(uint16_t, uint32_t)> held_;
     std::function<bool(uint16_t, Rect)> copied_;
+    std::function<int(uint16_t)> copy_rows_;
     std::function<bool(uint16_t, uint32_t, Rect)> copy_ask_;
     std::function<void(Canvas&, PageId, int)> page_paint_;
     Keys shown_;
@@ -4368,6 +4383,7 @@ struct NoStyle {
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h);
     void set_copied(std::function<bool(uint16_t, Rect)> c);
+    void set_copy_rows(std::function<int(uint16_t)> n);
     void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a);
     bool covers_left() const;
     bool covers_next() const;

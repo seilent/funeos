@@ -18,10 +18,8 @@ namespace fd {
 
 namespace {
 
-struct HubRow {
-    uint32_t v;
-    bool div;
-};
+using HubRow = SectionRow;
+using RowTable = std::shared_ptr<const SectionRows>;
 constexpr uint64_t kLetterKey = 1ull << 63;
 constexpr uint64_t kQueryKey = kLetterKey | (1ull << 62);
 constexpr uint64_t kLabelKey = kQueryKey | 1;
@@ -86,7 +84,10 @@ namespace {
 
 class Sectioned : public SectionModel {
 public:
-    explicit Sectioned(std::shared_ptr<const Snapshot> s) : s_(std::move(s)) { std::fill(first_, first_ + kSectionCount, -1); }
+    Sectioned(std::shared_ptr<const Snapshot> s, RowTable t)
+        : s_(std::move(s)), table_(std::move(t)), rows_(table_->rows), first_(table_->first)
+    {
+    }
     int count() const override { return (int)rows_.size(); }
     bool has(int sec) const override { return sec >= 0 && sec < kSectionCount && first_[sec] >= 0; }
     int row_of(int sec) const override { return has(sec) ? first_[sec] : -1; }
@@ -103,39 +104,25 @@ public:
     }
 
 protected:
-    void push(int sec, uint32_t v, int& prev)
-    {
-        if (sec != prev) {
-            if (first_[sec] < 0)
-                first_[sec] = (int)rows_.size();
-            rows_.push_back({(uint32_t)sec, true});
-            prev = sec;
-        }
-        rows_.push_back({v, false});
-    }
-
     std::shared_ptr<const Snapshot> s_;
-    std::vector<HubRow> rows_;
-    int first_[kSectionCount];
+    RowTable table_;
+    const std::vector<HubRow>& rows_;
+    const int* first_;
 };
 
 class ArtistModel : public Sectioned {
 public:
     ArtistModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const AlbumArtistList> l,
-                std::shared_ptr<const SearchHits> h = nullptr)
-        : Sectioned(std::move(s)), lit_(np), list_(std::move(l))
+                RowTable t)
+        : Sectioned(std::move(s), std::move(t)), lit_(np), list_(std::move(l))
     {
-        int prev = -1;
-        if (list_ && !h) {
-            for (uint32_t a : list_->rows)
-                push(section(a), a, prev);
-            return;
-        }
-        uint32_t n = h ? (uint32_t)h->artists.size() : s_->music_artists();
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t a = h ? h->artists[i] : s_->artist_order(i);
-            push(s_->artist(a).section, a, prev);
-        }
+    }
+    static RowTable hits(const Snapshot& s, const SearchHits& h)
+    {
+        auto r = std::make_shared<SectionRows>();
+        for (uint32_t a : h.artists)
+            r->push(s.artist(a).section, a);
+        return r;
     }
     void fill(int row, Row& out) const override
     {
@@ -203,13 +190,17 @@ private:
 
 class SongModel : public Sectioned {
 public:
-    SongModel(std::shared_ptr<const Snapshot> s, const Player* p, std::shared_ptr<const SearchHits> h = nullptr)
-        : Sectioned(std::move(s)), player_(p), hits_(std::move(h))
+    SongModel(std::shared_ptr<const Snapshot> s, const Player* p, RowTable t,
+              std::shared_ptr<const SearchHits> h = nullptr)
+        : Sectioned(std::move(s), std::move(t)), player_(p), hits_(std::move(h))
     {
-        int prev = -1;
-        uint32_t n = hits_ ? (uint32_t)hits_->songs.size() : s_->music_tracks();
-        for (uint32_t i = 0; i < n; i++)
-            push(s_->track(at(i)).section, i, prev);
+    }
+    static RowTable hits(const Snapshot& s, const SearchHits& h)
+    {
+        auto r = std::make_shared<SectionRows>();
+        for (uint32_t i = 0; i < h.songs.size(); i++)
+            r->push(s.track(h.songs[i]).section, i);
+        return r;
     }
     void fill(int row, Row& out) const override
     {
@@ -276,26 +267,27 @@ private:
 
 class AlbumModel : public SectionModel {
 public:
-    AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, std::shared_ptr<const SearchHits> h = nullptr,
+    AlbumModel(std::shared_ptr<const Snapshot> s, const Playing* np, RowTable t,
                std::shared_ptr<const BookGrid> books = nullptr)
-        : s_(std::move(s)), books_(std::move(books)), lit_(np)
+        : s_(std::move(s)), books_(std::move(books)), lit_(np), table_(std::move(t)), cells_(table_->rows),
+          first_(table_->first)
     {
-        std::fill(first_, first_ + kSectionCount, -1);
-        int prev = -1;
-        uint32_t n = h        ? (uint32_t)h->albums.size()
-                     : books_ ? (uint32_t)books_->ids.size()
-                              : s_->music_albums();
-        for (uint32_t i = 0; i < n; i++) {
-            uint32_t a = h ? h->albums[i] : books_ ? books_->ids[i] : s_->album_order(i);
-            int sec = section(a);
-            if (sec != prev) {
-                if (first_[sec] < 0)
-                    first_[sec] = (int)cells_.size();
-                cells_.push_back({(uint32_t)sec, true});
-                prev = sec;
-            }
-            cells_.push_back({a, false});
+    }
+    static RowTable hits(const Snapshot& s, const SearchHits& h)
+    {
+        auto r = std::make_shared<SectionRows>();
+        for (uint32_t a : h.albums)
+            r->push(s.album(a).section, a);
+        return r;
+    }
+    static RowTable books(const Snapshot& s, const BookGrid& g)
+    {
+        auto r = std::make_shared<SectionRows>();
+        for (uint32_t a : g.ids) {
+            const ShelfBook* b = g.shelf ? g.shelf->of(a) : nullptr;
+            r->push(b ? b->section : s.album(a).section, a);
         }
+        return r;
     }
     int count() const override { return ((int)cells_.size() + kCols - 1) / kCols; }
     int cells(int row) const override { return std::min(kCols, (int)cells_.size() - row * kCols); }
@@ -397,20 +389,16 @@ private:
     std::shared_ptr<const Snapshot> s_;
     std::shared_ptr<const BookGrid> books_;
     const Playing* lit_;
-    std::vector<HubRow> cells_;
-    int first_[kSectionCount];
+    RowTable table_;
+    const std::vector<HubRow>& cells_;
+    const int* first_;
 };
 
 class GenreModel : public Sectioned {
 public:
     GenreModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const GenreList> list, const Playing* np)
-        : Sectioned(std::move(s)), list_(std::move(list)), lit_(np)
+        : Sectioned(std::move(s), table(*list)), list_(std::move(list)), lit_(np)
     {
-        if (!list_ || list_->snap.lock() != s_)
-            list_ = genre_list(s_);
-        int prev = -1;
-        for (uint32_t i = 0; i < list_->rows.size(); i++)
-            push(list_->rows[i].section, i, prev);
     }
     void fill(int row, Row& out) const override
     {
@@ -454,6 +442,14 @@ public:
     }
 
 private:
+    static RowTable table(const GenreList& l)
+    {
+        auto r = std::make_shared<SectionRows>();
+        for (uint32_t i = 0; i < l.rows.size(); i++)
+            r->push(l.rows[i].section, i);
+        return r;
+    }
+
     std::shared_ptr<const GenreList> list_;
     const Playing* lit_;
 };
@@ -485,18 +481,22 @@ class FolderModel : public Sectioned {
 public:
     FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p,
                 const Playing* np, Fonts* fonts)
-        : Sectioned(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np), fonts_(fonts)
+        : Sectioned(std::move(s), table(f.get(), d)), f_(std::move(f)), d_(d), player_(p), lit_(np), fonts_(fonts)
     {
-        if (!f_)
-            return;
-        if (lead())
-            rows_.push_back({kNone, false});
-        const FolderDir& x = f_->dir(d_);
-        int prev = -1;
+    }
+    static RowTable table(const Folders* f, uint32_t d)
+    {
+        auto r = std::make_shared<SectionRows>();
+        if (!f)
+            return r;
+        if (d)
+            r->rows.push_back({kNone, false});
+        const FolderDir& x = f->dir(d);
         for (uint32_t k = 0; k < x.children; k++)
-            push(f_->dir(x.child + k).section, k, prev);
+            r->push(f->dir(x.child + k).section, k);
         for (uint32_t k = 0; k < x.own; k++)
-            rows_.push_back({x.children + k, false});
+            r->rows.push_back({x.children + k, false});
+        return r;
     }
     int lead() const { return f_ && d_ ? 1 : 0; }
     bool label(int row) const { return row == 0 && lead(); }
@@ -739,11 +739,16 @@ void Hub::set_shelf(std::shared_ptr<const ShelfList> s, int64_t now)
         build(now);
 }
 
+bool Hub::rows_ahead() const { return keys_ && keys_->of(snap_); }
+
 std::unique_ptr<SectionModel> Hub::artist_model(std::shared_ptr<const SearchHits> h) const
 {
     if (!h)
-        return std::make_unique<ArtistModel>(snap_, &lit_, list_);
-    return wrap_query(std::make_unique<ArtistModel>(snap_, &lit_, list_, std::move(h)));
+        return std::make_unique<ArtistModel>(snap_, &lit_, list_,
+                                             list_                                ? list_->table
+                                             : rows_ahead() && keys_->artist_rows ? keys_->artist_rows
+                                                                                  : artist_rows(*snap_, nullptr));
+    return wrap_query(std::make_unique<ArtistModel>(snap_, &lit_, list_, ArtistModel::hits(*snap_, *h)));
 }
 
 std::unique_ptr<SectionModel> Hub::wrap_query(std::unique_ptr<SectionModel> m) const
@@ -779,15 +784,20 @@ void Hub::build(int64_t now, const uint64_t* keys)
     if (set_ == HubSet::Search) {
         std::shared_ptr<const SearchHits> h = hits_ ? hits_ : std::make_shared<const SearchHits>();
         next[kSearchArtistPivot] = artist_model(h);
-        next[kSearchAlbumPivot] = wrap_query(std::make_unique<AlbumModel>(snap_, &lit_, h));
-        next[kSearchSongPivot] = wrap_query(std::make_unique<SongModel>(snap_, playing_, h));
+        next[kSearchAlbumPivot] = wrap_query(std::make_unique<AlbumModel>(snap_, &lit_, AlbumModel::hits(*snap_, *h)));
+        next[kSearchSongPivot] =
+            wrap_query(std::make_unique<SongModel>(snap_, playing_, SongModel::hits(*snap_, *h), h));
     } else if (set_ == HubSet::Books) {
-        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, nullptr, book_grid(*snap_, shelf_));
+        std::shared_ptr<const BookGrid> g = book_grid(*snap_, shelf_);
+        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_, AlbumModel::books(*snap_, *g), g);
     } else {
         next[kArtistPivot] = artist_model(nullptr);
-        next[kAlbumPivot] = std::make_unique<AlbumModel>(snap_, &lit_);
-        next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
-        next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr, &lit_);
+        next[kAlbumPivot] = std::make_unique<AlbumModel>(
+            snap_, &lit_, rows_ahead() && keys_->album_rows ? keys_->album_rows : album_rows(*snap_));
+        next[kSongPivot] = std::make_unique<SongModel>(
+            snap_, playing_, rows_ahead() && keys_->song_rows ? keys_->song_rows : song_rows(*snap_));
+        next[kGenrePivot] =
+            std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : genre_list(snap_), &lit_);
         auto lists = std::make_unique<ListsModel>();
         lists->rows.take(lists_);
         lists->rows.player = player_;

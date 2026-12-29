@@ -1007,6 +1007,7 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
+    list_tables(*ks, s, al.get());
     std::shared_ptr<const Folders> named = fs;
     boot_gate("card");
     if (on_card && gen == card_gen() && (adopted || !ahead_ || dir_ != ahead_dir_)) {
@@ -1853,6 +1854,7 @@ void Library::run()
             ks = key_table(view);
             ks->genres = genre_list(view);
             al = artists_for(view);
+            list_tables(*ks, view, al.get());
         }
         ArtistKeys keys;
         std::vector<uint64_t> base;
@@ -2135,6 +2137,7 @@ bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t g
     std::shared_ptr<KeyTable> ks = key_table(ids);
     ks->genres = genre_list(ids);
     std::shared_ptr<const AlbumArtistList> al = artists_for(ids);
+    list_tables(*ks, ids, al.get());
     {
         std::lock_guard<std::mutex> l(mu_);
         if (gen != card_gen_)
@@ -2374,6 +2377,46 @@ std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s)
     return k;
 }
 
+std::shared_ptr<const SectionRows> song_rows(const Snapshot& s)
+{
+    auto r = std::make_shared<SectionRows>();
+    r->rows.reserve(s.music_tracks() + (size_t)kSectionCount);
+    for (uint32_t i = 0; i < s.music_tracks(); i++)
+        r->push(s.track(s.song_order(i)).section, i);
+    return r;
+}
+
+std::shared_ptr<const SectionRows> album_rows(const Snapshot& s)
+{
+    auto r = std::make_shared<SectionRows>();
+    r->rows.reserve(s.music_albums() + (size_t)kSectionCount);
+    for (uint32_t i = 0; i < s.music_albums(); i++)
+        r->push(s.album(s.album_order(i)).section, s.album_order(i));
+    return r;
+}
+
+std::shared_ptr<const SectionRows> artist_rows(const Snapshot& s, const AlbumArtistList* l)
+{
+    auto r = std::make_shared<SectionRows>();
+    r->rows.reserve((l ? l->rows.size() : s.music_artists()) + (size_t)kSectionCount);
+    if (l)
+        for (uint32_t a : l->rows)
+            r->push(a == kVariousRow ? l->various_section : s.artist(a).section, a);
+    for (uint32_t i = 0; !l && i < s.music_artists(); i++)
+        r->push(s.artist(s.artist_order(i)).section, s.artist_order(i));
+    return r;
+}
+
+void list_tables(KeyTable& k, const std::shared_ptr<const Snapshot>& s, const AlbumArtistList* l)
+{
+    if (!s)
+        return;
+    k.song_rows = song_rows(*s);
+    k.album_rows = album_rows(*s);
+    if (!l)
+        k.artist_rows = artist_rows(*s, nullptr);
+}
+
 std::shared_ptr<const GenreList> GenreCache::get(const std::shared_ptr<const Snapshot>& s)
 {
     if (!s)
@@ -2514,6 +2557,7 @@ std::shared_ptr<const AlbumArtistList> album_artist_list(const std::shared_ptr<c
         l->albums[at[l->at(p.first)]++] = p.second;
         l->heads[head_at[p.second]++] = p.first;
     }
+    l->table = artist_rows(sn, l.get());
     return l;
 }
 

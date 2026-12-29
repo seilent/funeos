@@ -23,6 +23,7 @@
 #include "playlists.h"
 #include "scan.h"
 #include "search.h"
+#include "section.h"
 #include "shelf.h"
 #include "sizeword.h"
 
@@ -62,6 +63,7 @@ constexpr uint32_t kVariousRow = kNone - 1;
 struct AlbumArtistList {
     std::weak_ptr<const Snapshot> snap;
     std::vector<uint32_t> rows, first, albums, pos, head_first, heads;
+    std::shared_ptr<const SectionRows> table;
     uint32_t various = kNone;
     uint8_t various_section = 0;
 
@@ -76,12 +78,16 @@ std::vector<uint32_t> artist_albums(const Snapshot& s, const AlbumArtistList* l,
 std::vector<uint32_t> artist_songs(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
 std::vector<uint32_t> album_heads(const AlbumArtistList& l, uint32_t album);
 bool artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t artist);
+std::shared_ptr<const SectionRows> song_rows(const Snapshot& s);
+std::shared_ptr<const SectionRows> album_rows(const Snapshot& s);
+std::shared_ptr<const SectionRows> artist_rows(const Snapshot& s, const AlbumArtistList* l);
 
 struct KeyTable {
     std::weak_ptr<const Snapshot> snap;
     std::vector<uint64_t> albums, keys;
     std::vector<uint32_t> ids, books;
     std::shared_ptr<const GenreList> genres;
+    std::shared_ptr<const SectionRows> song_rows, album_rows, artist_rows;
 
     bool of(const std::shared_ptr<const Snapshot>& s) const { return s && snap.lock() == s; }
     std::pair<const uint32_t*, const uint32_t*> tracks(uint64_t id) const
@@ -94,6 +100,7 @@ struct KeyTable {
 };
 
 std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);
+void list_tables(KeyTable& k, const std::shared_ptr<const Snapshot>& s, const AlbumArtistList* l);
 
 class GenreCache {
 public:

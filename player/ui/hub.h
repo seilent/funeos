@@ -142,6 +142,7 @@ public:
         lit_.update(p, snap_, folders_, list_.get());
     }
     void set_genres(GenreCache* c) { genres_ = c; }
+    void set_keys(std::shared_ptr<const KeyTable> k) { keys_ = std::move(k); }
     void set_artists(std::shared_ptr<const AlbumArtistList> l, int64_t now, bool rebuild = true);
     void playing_changed();
     bool on_now_playing() const
@@ -437,6 +438,8 @@ private:
     Playing lit_;
     const Favorites* favs_ = nullptr;
     GenreCache* genres_ = nullptr;
+    std::shared_ptr<const KeyTable> keys_;
+    bool rows_ahead() const;
     std::shared_ptr<const AlbumArtistList> artists_, list_;
     uint32_t slots_ = 0, fav_rev_ = 0;
     std::string origin_;

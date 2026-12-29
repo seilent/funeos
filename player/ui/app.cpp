@@ -52709,10 +52709,13 @@ void App::rest_step()
     rest_builds_ = word_builds_;
     int want[2] = {-1, -1}, n = word_prep_sets(want), m = 0;
     uint16_t ids[4];
+    auto same = [&](size_t i, int k) {
+        return k >= 0 && words_[i].text == words_[(size_t)k].text && words_[i].st.px == words_[(size_t)k].st.px;
+    };
     for (int was = want[0]; n < 2; n++) {
         int best = -1;
         for (size_t i = 0; i < words_.size(); i++)
-            if (words_[i].ready && words_[i].resident && (int)i != want[0] && (int)i != was &&
+            if (words_[i].ready && words_[i].resident && !same(i, was) &&
                 (best < 0 || words_[i].seen > words_[(size_t)best].seen))
                 best = (int)i;
         for (int level = 0; level < 2 && best >= 0; level++)
@@ -54007,10 +54010,17 @@ void App::words_rest(int64_t now)
                 bool pop = !bounded && (quiet || first) && stack_.size() > 1 &&
                            morph_pair(top(), under, false, a, b, path, &stack_.back());
                 header_rest(top(), x, y);
+                auto title = [&](const WordPath& at) {
+                    auto want = [&](const WordPath& q) { return word_want(w, header_style(top()), 0, true, q); };
+                    int i = want(at);
+                    noted(i, rest_title_);
+                    if (pop && i >= 0 && words_[(size_t)i].path.on) {
+                        want(rest_path(x));
+                        want(at);
+                    }
+                };
                 if (bounded || (board::kWordNamed && (quiet || first)))
-                    noted(word_want(w, header_style(top()), 0, true,
-                                    bounded ? WordPath{} : pop ? path : rest_path(x)),
-                          rest_title_);
+                    title(bounded ? WordPath{} : pop ? path : rest_path(x));
             }
         }
     }

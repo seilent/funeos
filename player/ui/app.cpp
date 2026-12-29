@@ -24816,7 +24816,7 @@ void App::row_accept(int64_t now)
         }
         if (m->word == "pin") {
             toast_.show(now, "for fune " + m->pin_version,
-                        "this dap has fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
+                        "this player has fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
             return;
         }
         if (!keep && (m->package || (m->cls == FwClass::Signed && !m->damaged)) && m->seq &&

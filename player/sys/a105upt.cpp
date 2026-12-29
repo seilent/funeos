@@ -499,8 +499,8 @@ std::string upt_keep_text(const std::string& why)
         if (why == "update dir not private")
             return "could not save the update, use a computer";
     }
-    return why == "no room" ? "not enough room on the dap"
-                            : (kUptJoint ? "could not copy the " : "could not copy ") + upt_file_words() + " to the dap";
+    return why == "no room" ? "not enough room on the player"
+                            : (kUptJoint ? "could not copy the " : "could not copy ") + upt_file_words() + " to the player";
 }
 
 std::string upt_confirm_text(const UptInfo& info)

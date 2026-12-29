@@ -379,7 +379,7 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
     bool sg = signed_row(m);
     std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to go back: hold volume up at power on" : "";
     if (m.known)
-        return {"this restarts the dap to install it", ""};
+        return {"this restarts the player to install it", ""};
     if (m.damaged)
         return {"the file does not match its signature", kSettingsBack};
     if (m.running && sg)
@@ -393,8 +393,8 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
                 kSettingsBack};
     if (!m.id)
         return {kImageTest, kSettingsBack};
-    return {k.empty() ? std::string("this restarts the dap to install it. the safe version stays")
-                      : "this restarts the dap to install it. " + kv + " stays as the safe version",
+    return {k.empty() ? std::string("this restarts the player to install it. the safe version stays")
+                      : "this restarts the player to install it. " + kv + " stays as the safe version",
             two};
 }
 
@@ -591,7 +591,7 @@ std::pair<std::string, std::string> fw_pl_result(const std::string& line, int ba
         return {line, ends(line, " installed") ? "player updated" : ""};
     std::string w = line.substr(c + 2);
     if (w.empty() || !std::all_of(w.begin(), w.end(), [](char x) { return x >= 'a' && x <= 'z'; }))
-        return {line.substr(0, c), w == "not enough room on the unit" ? "not enough room on the dap"
+        return {line.substr(0, c), w == "not enough room on the unit" ? "not enough room on the player"
                                    : w == "the file did not read"     ? "file unreadable"
                                                                       : w};
     if (w == "battery")
@@ -634,7 +634,7 @@ std::string fw_pl_why(const std::string& w, const std::string& pin)
            : w == "trust"                       ? "not for this firmware"
            : w == "older"                       ? "older than installed"
            : w == "dev"                         ? "remove the dev binary first"
-           : w == "space"                       ? "not enough room on the dap"
+           : w == "space"                       ? "not enough room on the player"
            : w == "changed"                     ? "the file changed since it was picked"
            : w == "busy"                        ? "try again in a minute"
            : w == "card"                        ? "card busy"

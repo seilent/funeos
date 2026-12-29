@@ -326,7 +326,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                                      : title + " done";
         sub = id == "logs"                               ? "in funeos-logs on the card"
               : id == "restoretar" || id == "builtin"    ? std::string(rescue_start_name()) + " to use it"
-              : id == "keepold"                          ? "the newer copy stays on the dap"
+              : id == "keepold"                          ? "the newer copy stays on the player"
               : id == "usbdebug"                         ? "from the next start"
               : id == "resetdevice" || id == "resetuser" ? "from the next start"
               : id == "startscreen"                      ? "restart to see it"
@@ -362,7 +362,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                                                                     : "";
     } else if (id == "restoretar") {
         sub = busy                                                   ? "try again in a minute"
-              : head(l, "data free ") && has(", the restore needs ") ? "not enough room on the dap"
+              : head(l, "data free ") && has(", the restore needs ") ? "not enough room on the player"
               : head(l, "two copies kept, restore refused")          ? "use the older copy first"
               : head(l, "a card repair is pending") ? std::string(rescue_start_name()) + " to fix the card"
               : part ? "stopped part way, see the data page"
@@ -375,16 +375,16 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "resetuser") {
         sub = busy                             ? "try again in a minute"
               : head(l, "user files not removed") ? "settings reset, some files left. try again"
-              : room                              ? "not enough room on the dap"
+              : room                              ? "not enough room on the player"
                                                   : "nothing changed";
     } else if (id == "factory") {
         sub = busy                                  ? "try again in a minute"
               : part                                ? "stopped part way, see the data page"
               : head(l, "a card repair is pending") ? "take the card out, then try again"
-              : room                                ? "not enough room on the dap"
+              : room                                ? "not enough room on the player"
                                                     : "nothing changed";
     } else if (id == "resetdevice") {
-        sub = busy ? "try again in a minute" : room ? "not enough room on the dap" : "nothing changed";
+        sub = busy ? "try again in a minute" : room ? "not enough room on the player" : "nothing changed";
     } else if (id == "usbdebug") {
         sub = busy ? "try again in a minute" : "";
     } else if (id == "flash" || id == "keepk") {
@@ -411,7 +411,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "startscreen") {
         if (d.rc == (int)ScreenEnd::PictureUnproven)
             line = "boot logo not written";
-        sub = d.rc == (int)ScreenEnd::Refused      ? "not supported on this dap"
+        sub = d.rc == (int)ScreenEnd::Refused      ? "not supported on this player"
               : d.rc == (int)ScreenEnd::LowBattery ? "battery low, plug it in and try again"
                                                    : "try again";
     } else if (repair) {

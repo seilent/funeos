@@ -775,7 +775,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         if (cancel && cancel->load())
             return UptCheck::Cancelled;
         if (rc == 12)
-            return no_keep(m, "not enough room on the dap", "the unit holds no room for " + std::to_string(copy) +
+            return no_keep(m, "not enough room on the player", "the unit holds no room for " + std::to_string(copy) +
                                                                  " bytes beside the install");
         if (rc != 0) {
             m.word = "fit";
@@ -785,7 +785,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         if (statvfs(data.c_str(), &v) != 0)
             return stage_fail(m, "statvfs", data);
         if ((uint64_t)v.f_bavail * v.f_frsize < copy + kUpdReserve)
-            return no_keep(m, "not enough room on the dap",
+            return no_keep(m, "not enough room on the player",
                            "the unit holds " + std::to_string((uint64_t)v.f_bavail * v.f_frsize) +
                                " bytes, the copy needs " + std::to_string(copy) + " and " +
                                std::to_string(kUpdReserve) + " to spare");

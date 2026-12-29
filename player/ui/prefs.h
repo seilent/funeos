@@ -125,7 +125,7 @@ bool sync_setting(const std::string& key);
 std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir);
 void settings_finds(ChgLog& log, const std::string& path);
 
-constexpr const char* kNoRoom = "not enough room on the dap";
+constexpr const char* kNoRoom = "not enough room on the player";
 
 struct Prefs {
     OutputPriority output_priority = OutputPriority::Headphones;

@@ -19,8 +19,8 @@ using P = RescuePage;
 using S = RescueShow;
 
 constexpr const char* kMusicStays =
-    *board::kUserArea ? "music on the dap and the card stays" : "music on the card stays";
-constexpr const char* kMusicLeftOut = *board::kUserArea ? "music on the dap is not in the backup" : nullptr;
+    *board::kUserArea ? "music on the player and the card stays" : "music on the card stays";
+constexpr const char* kMusicLeftOut = *board::kUserArea ? "music on the player is not in the backup" : nullptr;
 
 const std::vector<RescueRow> kTable = {
     {"bootfuneos", "boot funeos", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {kSwitchFuneos},
@@ -32,7 +32,7 @@ const std::vector<RescueRow> kTable = {
     {"installcard", "install a105.upt", kRescueA105, P::Top, S::Own, K::Boot, 0, P::None, nullptr, {}, 0,
      {"install a105.upt?"}, A::Install},
     {"copylogs", "copy logs", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
-     {"copy logs to the card?"}, A::Logs, "every log on the dap, into funeos-logs",
+     {"copy logs to the card?"}, A::Logs, "every log on the player, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
     {"a105settings", "settings", kRescueA105, P::Top, S::Always, K::Boot, 0, P::Settings, nullptr, {}, 0, {},
      A::Settings},
@@ -49,7 +49,7 @@ const std::vector<RescueRow> kTable = {
     {"builtin", "built in player", kRescueRec, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
     {"repair", "repair storage", kRescueRec, P::Top, S::NoData, K::Write, 0, P::None, kRecHelper, {"repair"}, 300,
-     {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
+     {"repair storage?"}, A::Row, "checks the player's storage and keeps its data"},
     {"repairall", "repair storage", kRescueRec, P::Top, S::Unfixed, K::Write, 0, P::None, kRecHelper,
      {"repair", "all"}, 300, {"repair storage?"}, A::Row, "damaged files may be lost", "music on the card stays"},
     {"format", "format storage", kRescueM500, P::Top, S::Failed, K::Write, 0, P::None, kRecHelper, {"format"}, 300,
@@ -63,7 +63,7 @@ const std::vector<RescueRow> kTable = {
     {"settings", "settings", kRescueRec, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueRec, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"logs", "copy logs", kRescueRec, P::Top, S::Always, K::Write, 0, P::None, kRecHelper, {"logs"}, 900,
-     {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
+     {"copy logs to the card?"}, A::Row, "every log on the player, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueRec, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueRec, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
 
@@ -77,7 +77,7 @@ const std::vector<RescueRow> kTable = {
     {"settings", "settings", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueMenu, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"logs", "copy logs", kRescueFlat, P::Top, S::Always, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
-     {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
+     {"copy logs to the card?"}, A::Row, "every log on the player, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueFlat, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"logspage", "logs", kRescueNw, P::Top, S::Always, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueFlat | kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
@@ -105,7 +105,7 @@ const std::vector<RescueRow> kTable = {
      {"backup", "<backup>"}, 300, {"back up to the card?"}, A::Row, "Bluetooth pairings and logins are left out"},
     {"restore", "restore", kRescueData, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
     {"keepold", "use the older copy", kRescueData, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
-     {"use the older copy?"}, A::Row, "the newer copy stays on the dap"},
+     {"use the older copy?"}, A::Row, "the newer copy stays on the player"},
     {"logspage", "logs", kRescueVR, P::Data, S::Always, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"usb", "usb", kRescueVR, P::Data, S::Always, K::Page, 0, P::Usb, nullptr, {}, 0, {}, A::Row},
     {"databack", "back", kRescueData, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
@@ -126,12 +126,12 @@ const std::vector<RescueRow> kTable = {
     {"usbback", "back", kRescueVR, P::Usb, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"logs", "copy logs", kRescueVR, P::Logs, S::Always, K::Write, 0, P::None, kCardfw, {"logs"}, 180,
-     {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs",
+     {"copy logs to the card?"}, A::Row, "every log on the player, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
     {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"logs", "copy logs", kRescueNw, P::Logs, S::Always, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 180,
-     {"copy logs to the card?"}, A::Row, "every log on the dap, into funeos-logs",
+     {"copy logs to the card?"}, A::Row, "every log on the player, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
     {"logsback", "back", kRescueNw, P::Logs, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 

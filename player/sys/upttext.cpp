@@ -100,7 +100,7 @@ std::string init_result_text(const std::string& word)
     if (word == "part")
         return "the update could not be written, try again";
     if (word == "space")
-        return "not enough room on the dap";
+        return "not enough room on the player";
     if (word == "busy")
         return "try again in a minute";
     if (word == "tries")

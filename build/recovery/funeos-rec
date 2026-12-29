@@ -612,7 +612,7 @@ repair_storage() {
         *)
             left="storage not repaired: e2fsck exit $rc"
             if [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
-                [ "$board" != dx160 ] || unfixed_as "$next"
+                unfixed_as "$next"
                 echo "$left"
                 return 1
             fi

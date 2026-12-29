@@ -953,6 +953,7 @@ private:
         Backdrop,
         Get,
         Push,
+        Tags,
         Stat,
         Index,
         Ahead,
@@ -1043,6 +1044,9 @@ private:
     void tag_idle(const Snapshot* s = nullptr, uint32_t t = ~0u);
     bool tag_late(const LrcJob& j, uint64_t key);
     void tag_art();
+    bool tags_due() const;
+    void tag_stores();
+    void tag_unmark(FetchKind kind, uint64_t key);
     bool ix_work() const
     {
         return ix_due() || ix_walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
@@ -1194,6 +1198,7 @@ private:
     std::vector<uint64_t> tag_keys_, tag_cur_;
     std::vector<std::pair<uint64_t, uint32_t>> tag_left_;
     std::vector<TagArtist> tag_arts_;
+    std::vector<std::pair<FetchKind, uint64_t>> tag_marks_;
     bool tag_arts_held_ = false;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;

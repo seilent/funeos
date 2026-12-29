@@ -5002,8 +5002,7 @@ void ArtService::lrc_job(LrcJob& j)
     if (!apart_ && ix_due())
         ix_step();
     take_plays();
-    if (!apart_)
-        tag_take();
+    tag_take();
     if (j.wall) {
         today_ = fetch_day(j.wall);
         tabs().set_guess(j.guess);
@@ -5143,8 +5142,7 @@ void ArtService::lrc_job(LrcJob& j)
         }
         std::string rel = track_key(pr.path, track_sub(tr));
         uint64_t key = lrc_store_key(rel), was = 0;
-        if (!apart_)
-            tag_now(key, d);
+        tag_now(key, d);
         if (j.kind == LrcJob::Probe && tag_late(j, key)) {
             late = true;
             continue;
@@ -5254,7 +5252,7 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
         d.code = LrcCode::Busy;
         return false;
     }
-    if (lyr && !apart_)
+    if (lyr)
         tag_now(key, d);
     bool rec = today_ >= 0 && !fetch_stopped(apart_) && (!apart_ || fetch_room(true) == FetchRoom::Room);
     if (j.kind == LrcJob::Mark) {
@@ -6025,8 +6023,12 @@ void ArtService::ix_step()
             }
             files += ss.lrc.files() + ss.cover.files();
         }
-        if (card_due && !card_dir_.empty())
+        if (card_due && !card_dir_.empty()) {
             tabs().open(card_dir_);
+            for (const auto& m : tag_marks_)
+                tabs().marks.drop((uint8_t)m.first, m.second, 0);
+            tag_marks_.clear();
+        }
         naming_ = named_ok_ = false;
         if (!ix_walking() && !files)
             named_ok_ = true;
@@ -6954,7 +6956,7 @@ void ArtService::tag_take()
     TagMoves in;
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!tag_new_)
+        if (!tag_new_ || (apart_ && tag_card_in_ != kTagsArea))
             return;
         tag_new_ = false;
         card = tag_card_in_;
@@ -7010,7 +7012,6 @@ void ArtService::tag_one(size_t i, LrcDone& d)
     if (!m.kind)
         return;
     if (m.kind & kTagLyric) {
-        uint8_t lk = (uint8_t)FetchKind::Lyrics;
         uint64_t keys[] = {tag_cur_[i], m.key, m.old_key};
         bool had = false, gone = false, shown = false;
         PathRec tp;
@@ -7035,22 +7036,52 @@ void ArtService::tag_one(size_t i, LrcDone& d)
                 }
                 gone = true;
             }
-            tabs().marks.drop(lk, keys[k], 0);
+            tag_unmark(FetchKind::Lyrics, keys[k]);
         }
         if (gone)
             d.gone.push_back({m.id, shown});
     }
     for (TagArtist& a : m.artists) {
-        tabs().marks.drop((uint8_t)FetchKind::Artist, a.key, 0);
+        tag_unmark(FetchKind::Artist, a.key);
         tag_arts_.push_back(std::move(a));
     }
     m.kind = 0;
 }
 
+void ArtService::tag_unmark(FetchKind kind, uint64_t key)
+{
+    tabs().marks.drop((uint8_t)kind, key, 0);
+    if (apart_)
+        tag_marks_.push_back({kind, key});
+}
+
+bool ArtService::tags_due() const
+{
+    if (tag_new_ && tag_card_in_ == kTagsArea)
+        return true;
+    if (tag_card_ != kTagsArea)
+        return false;
+    return tag_at_ < tag_work_.size() ||
+           (!tag_arts_.empty() && (!area_art_ || (area_art_->settled() && !area_art_->walk_failed())));
+}
+
+void ArtService::tag_stores()
+{
+    if (!apart_) {
+        if (ix_due())
+            ix_step();
+        return;
+    }
+    if (st_[1].due)
+        stores_start(1);
+    if (!tabs().on)
+        tabs().open(area_dir_);
+}
+
 bool ArtService::tag_live()
 {
     if (tag_card_ == kTagsArea)
-        return *board::kUserArea && !fetch_stopped();
+        return *board::kUserArea && !fetch_stopped(apart_);
     return tag_card_ && log_ && log_->card() == tag_card_ && !card_dir_.empty() && tabs().on && !fetch_stopped() &&
            !tabs().read_only();
 }
@@ -7074,17 +7105,18 @@ void ArtService::tag_drop()
 void ArtService::tag_step(LrcDone& d)
 {
     tag_take();
+    if (apart_ && tag_card_ != kTagsArea)
+        return;
     tag_art();
     if (tag_at_ >= tag_work_.size())
         return;
-    if (ix_due())
-        ix_step();
+    tag_stores();
     if (!tag_live()) {
         tag_drop();
         return;
     }
-    for (int64_t t0 = mono_ns(); tag_at_ < tag_work_.size() && mono_ns() - t0 < kWalkEveryNs && !fetch_stopped();
-         tag_at_++)
+    for (int64_t t0 = mono_ns();
+         tag_at_ < tag_work_.size() && mono_ns() - t0 < kWalkEveryNs && !fetch_stopped(apart_); tag_at_++)
         tag_one(tag_at_, d);
     if (tag_at_ >= tag_work_.size()) {
         tag_work_.clear();
@@ -7099,11 +7131,12 @@ void ArtService::tag_step(LrcDone& d)
 
 void ArtService::tag_now(uint64_t key, LrcDone& d)
 {
+    if (apart_ && tag_card_ != kTagsArea)
+        return;
     auto it = std::lower_bound(tag_left_.begin(), tag_left_.end(), std::make_pair(key, (uint32_t)0));
     if (it == tag_left_.end() || it->first != key)
         return;
-    if (ix_due())
-        ix_step();
+    tag_stores();
     if (!tag_live()) {
         tag_drop();
         return;
@@ -7159,14 +7192,15 @@ void ArtService::tag_art()
         else if (w++ != r)
             tag_arts_[w - 1] = std::move(tag_arts_[r]);
     tag_arts_.erase(tag_arts_.begin() + (std::ptrdiff_t)w, tag_arts_.end());
-    if (!artists_) {
+    if (!artists_ || (apart_ && !area_art_)) {
         tag_arts_.clear();
         tag_arts_held_ = false;
         return;
     }
-    if (!log_ || log_->card() != tag_card_ || fetch_stopped()) {
+    bool same = apart_ ? tag_card_ == kTagsArea : log_ && log_->card() == tag_card_;
+    if (!same || fetch_stopped(apart_)) {
         fprintf(stderr, "funeos: art %zu artist id moves dropped, %s\n", tag_arts_.size(),
-                fetch_stopped() ? "fetching stopped" : "the card changed");
+                fetch_stopped(apart_) ? "fetching stopped" : "the card changed");
         tag_arts_.clear();
         tag_arts_held_ = false;
         return;
@@ -7190,10 +7224,10 @@ void ArtService::tag_art()
     for (const TagArtist& a : arts) {
         const ArtistEntry* e = art_entry(a.key);
         if (a.was == a.now || !e || e->mbid.empty() || e->mbid != a.was || !unit_source(e->source) ||
-            store_.source(a.key))
+            art().source(a.key))
             continue;
         std::string name = e->name;
-        if (!store_.remove(name, nullptr, false))
+        if (!art().remove(name, nullptr, false))
             continue;
         log_away({a.key});
         std::lock_guard<std::mutex> l(mu_);
@@ -7201,9 +7235,11 @@ void ArtService::tag_art()
         gone = true;
     }
     if (gone) {
-        art_rev_++;
-        publish_keys();
-        stat_card();
+        art_moved();
+        if (apart_)
+            stat_area();
+        else
+            stat_card();
     }
 }
 
@@ -10455,6 +10491,8 @@ ArtService::AreaTask ArtService::area_pick() const
     if (dec && area_art_ && !art_due_ && !area_art_->walking() &&
         std::any_of(pushes_.begin(), pushes_.end(), area_push))
         return AreaTask::Push;
+    if (tags_due())
+        return AreaTask::Tags;
     if (stat_due_)
         return AreaTask::Stat;
     if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking() || photos_due())
@@ -10570,6 +10608,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     busy_ = true;
     l.unlock();
     apart_ = true;
+    if (t == AreaTask::Read && rd.lrc && rd.snap)
+        tag_idle(rd.snap.get(), rd.track);
     if (t == AreaTask::Read)
         read_job(rd);
     else if (t == AreaTask::Decode)
@@ -10588,6 +10628,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         get_job(gj);
     else if (t == AreaTask::Push)
         push_job(pj);
+    else if (t == AreaTask::Tags)
+        tag_idle();
     else if (t == AreaTask::Lyrics)
         lrc_job(lj);
     else if (t == AreaTask::Stat)
@@ -10602,7 +10644,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         park(std::move(j), fill, first, waited);
     else
         work(j, fill, first, t == AreaTask::Ahead);
-    if (t == AreaTask::Lyrics || t == AreaTask::Push)
+    if (t == AreaTask::Lyrics || t == AreaTask::Read || t == AreaTask::Push || t == AreaTask::Tags)
         area_mark();
     apart_ = false;
     settled_wake(t == AreaTask::First || t == AreaTask::Job || t == AreaTask::Parked || t == AreaTask::Ahead ||

@@ -4152,7 +4152,7 @@ private:
     void wake_ground_end(int64_t now);
     void saver_tail(Frame& f, int64_t at);
     void saver_show(Frame& f, Presenter& p, int64_t now, bool gpu = kSaverGpu, Frame* plain = nullptr);
-    bool mv_gpu() const { return kMvGpu && saver_.mv() && saver_.strips_on() && backend_.gpu_on(); }
+    bool mv_gpu() const { return kMvGpu && (saver_.mv() || wake_mv_) && saver_.strips_on() && backend_.gpu_on(); }
     bool mv_wake() const { return kMvGpu && wake_mv_ && sv_gpu(); }
     bool mv_opens(int64_t now) const
     {

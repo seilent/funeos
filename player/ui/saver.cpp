@@ -2636,6 +2636,7 @@ void Saver::release_lanes(int64_t now)
     if (!warmed_)
         drop_window();
     start_at_ = cut_due_ = key_until_ = hide_at_ = -1;
+    mv_on_ = false;
     full_ = full_ || held;
 }
 

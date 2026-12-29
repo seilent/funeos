@@ -231,7 +231,8 @@ struct LostWalk {
             ::close(fd);
             return -1;
         }
-        err = errno;
+        if (make || errno != ENOENT)
+            err = errno;
         return -1;
     }
 

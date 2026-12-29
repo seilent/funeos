@@ -215,6 +215,26 @@ e2_mend() {
     return 0
 }
 
+mark_again() {
+    local d=$1 m=$2 k=$1/.funeos-data x f=
+    shift 2
+    [ -n "$m" ] && [ ! -L "$k" ] && [ ! -s "$k" ] || return 1
+    [ -n "$e2done" ] || [ -n "$(ls -A "$d/lost+found" 2> /dev/null)" ] || return 1
+    for x in "$@"; do
+        [ ! -d "$d/$x" ] || [ -L "$d/$x" ] || f=$x
+    done
+    [ -n "$f" ] || return 1
+    fsck_feed mark
+    if (umask 022 && echo "$m" > "$k.tmp") && bounded_run 30 say /dev/null : "$r/bin/sync" && mv -f "$k.tmp" "$k" &&
+        bounded_run 30 say /dev/null : "$r/bin/sync"; then
+        say "no mark after a repair but $f, .funeos-data written again"
+        return 0
+    fi
+    rm -f "$k.tmp"
+    say "no mark after a repair but $f, .funeos-data not written"
+    return 1
+}
+
 journal() {
     local l
     [ -f "$r/usr/libexec/funeos-datafw" ] || return 0

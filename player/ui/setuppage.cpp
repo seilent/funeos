@@ -23,6 +23,7 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 const char* const kRows[] = {"internal storage", "set up storage", "power off"};
 constexpr int kRowCount = 3;
+constexpr const char* kEraseData = "erase fune data and music?";
 
 }
 
@@ -67,14 +68,17 @@ void SetupPage::error(const std::string& why, int64_t now)
     }
 }
 
-void SetupPage::choice(int64_t now)
+void SetupPage::choice(const std::string& why, int64_t now)
 {
+    why_ = why;
     form_ = Form::Blank;
     line_.clear();
     page_dirty_ = true;
     lay();
-    open(Over::Choice, "erase fune data and music?",
-         {"erase and format", "boot android", "reboot to fastboot", "power off"}, 3, 0, now);
+    std::vector<std::string> items = {"erase and format", "boot android", "reboot to fastboot", "power off"};
+    if (!why_.empty())
+        items.insert(items.begin(), why_);
+    open(Over::Choice, why_.empty() ? kEraseData : "storage check failed", items, 3, why_.empty() ? 0 : 1, now);
 }
 
 void SetupPage::open_sheet(int64_t now)
@@ -113,7 +117,9 @@ void SetupPage::open_next(int64_t now)
     if (n == Over::Android)
         open(Over::Android, kSwitchAndroid, {kYes, kNo}, 1, 0, now);
     else if (n == Over::Choice)
-        choice(now);
+        choice(why_, now);
+    else if (n == Over::Erase)
+        open(Over::Erase, kEraseData, {kYes, kNo}, 1, 0, now);
     if constexpr (board::kSetupForm == board::SetupForm::Format) {
         if (n == Over::Confirm)
             open_confirm(now);
@@ -192,8 +198,15 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
         next_ = o == Over::Choice ? Over::Android : Over::Choice;
         return Act::None;
     }
+    if ((o == Over::Choice && item == 0 && !why_.empty()) || (o == Over::Erase && item == 1)) {
+        close(now);
+        next_ = o == Over::Choice ? Over::Erase : Over::Choice;
+        return Act::None;
+    }
     if (o == Over::Choice)
         return item == 0 ? Act::Format : item == 2 ? Act::Fastboot : item == 3 ? Act::PowerOff : Act::None;
+    if (o == Over::Erase)
+        return item == 0 ? Act::Format : Act::None;
     if (o == Over::Android)
         return item == 0 ? Act::Android : Act::None;
     return Act::None;
@@ -288,7 +301,8 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
                 dirty_ = panel_dirty_ = true;
             return Act::None;
         }
-        bool keep = over_ == Over::Error || over_ == Over::Choice || over_ == Over::Android;
+        bool keep = over_ == Over::Error || over_ == Over::Choice || over_ == Over::Erase ||
+                    over_ == Over::Android;
         if (e.kind == Ev::PowerTap && !keep) {
             close(now);
             return Act::None;

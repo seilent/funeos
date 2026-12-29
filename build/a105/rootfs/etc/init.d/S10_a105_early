@@ -95,6 +95,13 @@ marked() {
     [ -n "$n" ] && [ "$m" = "$(guid $((n - 26)))" ]
 }
 
+part_guid() {
+    local g n
+    g=$(guid 9)
+    n=$(cat "$r/sys/class/block/mmcblk2/size" 2> /dev/null)
+    case $g in *[!0-]*) [ -n "$n" ] && [ "$g" = "$(guid $((n - 26)))" ] && echo "$g" ;; esac
+}
+
 wdt_running() {
     local p
     p=$(cat "$t/funeos-wdt.pid" 2> /dev/null)
@@ -124,14 +131,6 @@ fsck_feed() {
     echo "fsck $1" > "$t/funeos.wdfeed.tmp" && mv -f "$t/funeos.wdfeed.tmp" "$t/funeos.wdfeed"
 }
 
-fsck_limit() {
-    local a b st x
-    say "e2fsck /dev/$1 still running after 120 s, the watchdog no longer fed"
-    while read -r a b st x 2> /dev/null < "$r/proc/$2/stat" && [ "$st" != Z ]; do
-        sleep 1
-    done
-}
-
 model() {
     local m f
     f=$r/data/funeos/model
@@ -156,9 +155,10 @@ model() {
 }
 
 pick() {
-    local mode p
+    local mode p why=
     set -- $(parts mmcblk2 funeos)
     p=${1:-}
+    dev=$r/dev/$p
     if [ $# = 0 ]; then
         mode=setup
     elif [ $# != 1 ]; then
@@ -169,20 +169,23 @@ pick() {
         mode=format
     elif ! ext4 "$r/dev/$p"; then
         mode=choice
-    elif ! { petter; fsck "$p" 120; }; then
+    elif ! { petter; e2_mend "$r/data" "/dev/$p"; }; then
         mode=choice
-    elif ! "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$p" "$r/data"; then
-        mode=choice
-        say "/dev/$p not mounted"
-    elif marked; then
+        why=$e2why
+    elif marked || mark_again "$r/data" "$(part_guid)" funeos funeos.old funeos.new media; then
         mode=normal
     else
+        if [ -n "$e2done" ] && [ ! -s "$r/data/.funeos-data" ]; then
+            why="fune data not found"
+            [ ! -d "$r/data/funeos" ] && [ ! -d "$r/data/media" ] || why="check failed"
+        fi
         "$r/bin/umount" "$r/data"
         mode=choice
     fi
     [ $mode = normal ] || "$r/bin/mount" -t tmpfs -o mode=755,size=64m,nodev,nosuid tmpfs "$r/data"
     echo $mode > "$t/funeos.mode"
-    say "data ${p:-none} $mode"
+    [ -z "$why" ] || echo "$why" > "$t/funeos.datafail"
+    say "data ${p:-none} $mode${why:+, $why}"
     if [ $mode = normal ]; then
         journal
         model

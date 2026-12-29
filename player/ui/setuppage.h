@@ -26,7 +26,7 @@ public:
     void choose(std::vector<std::string> values, std::vector<std::string> items, int pick);
     void working(const std::string& line);
     void error(const std::string& why, int64_t now);
-    void choice(int64_t now);
+    void choice(const std::string& why, int64_t now);
     void open_sheet(int64_t now);
     void open_confirm(int64_t now);
     void toast(const std::string& line, const std::string& sub, int64_t now);
@@ -41,7 +41,7 @@ public:
 
 private:
     enum class Form : uint8_t { Choose, Working, Blank };
-    enum class Over : uint8_t { None, Sheet, Confirm, Error, Choice, Android };
+    enum class Over : uint8_t { None, Sheet, Confirm, Error, Choice, Erase, Android };
 
     void open(Over o, const std::string& title, std::vector<std::string> items, int focus, int lead, int64_t now);
     void close(int64_t now);

@@ -5988,9 +5988,18 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         page.working("setting up storage, the card stays in, the battery stays over half and the power key stays up");
 #endif
     } else if (how == "choice") {
-        page.choice(0);
+        page.choice("", 0);
+    } else if (how == "checkfailed") {
+        page.choice("check failed", 0);
+    } else if (how == "erase") {
+        page.choice("check failed", 0);
+        page.event({Ev::Prev, 1000}, 1000);
+        page.event({Ev::Prev, 1100}, 1100);
+        page.event({Ev::Prev, 1200}, 1200);
+        page.event({Ev::Play, 1300}, 1300);
+        end = std::max(end, 2300);
     } else if (how == "android") {
-        page.choice(0);
+        page.choice("", 0);
         page.event({Ev::Prev, 1000}, 1000);
         page.event({Ev::Prev, 1100}, 1100);
         page.event({Ev::Play, 1200}, 1200);
@@ -6004,7 +6013,8 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         page.error(why, 0);
     } else {
         fprintf(stderr, "funeos: setup shot %s, want offer, sheet, confirm, battery, writing, formatting, restoring, "
-                        "restarting, longline, choice, android, error:N, flow[:N], flowturn or flowturnend\n",
+                        "restarting, longline, choice, checkfailed, erase, android, error:N, flow[:N], flowturn or "
+                        "flowturnend\n",
                 how.c_str());
         return 2;
     }
@@ -6137,7 +6147,10 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
     } else if (pl.run == SetupRun::Format) {
         format();
     } else if (pl.run == SetupRun::Choice) {
-        page.choice(t0);
+        std::string why = trim(read_text(run + "/funeos.datafail"));
+        if (!why.empty())
+            printf("funeos: setup choice, %s\n", why.c_str());
+        page.choice(why, t0);
         tell("choice");
     } else if (pl.run == SetupRun::Restore && (!disk.ext_csd(ext) || !reliable_writes(ext))) {
         fail("storage is unsafe to write", t0);

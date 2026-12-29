@@ -1599,6 +1599,7 @@ void NowPlaying::lyric_reset()
     plain_.edge.cut = false;
     lyr_gate_ = LyrGate::Ask;
     lyr_wait_at_ = -1;
+    lyric_in_end();
 }
 
 bool NowPlaying::has_lyrics() const
@@ -2932,12 +2933,16 @@ void NowPlaying::lyric_draws(int64_t now)
                 lyr_draws_.push_back(d);
         }
     }
+    if (lyr_in_ == LyrIn::Hold)
+        std::stable_partition(lyr_draws_.begin(), lyr_draws_.end(), [](const LyrDraw& d) { return d.big; });
     edge_draws();
     sheet_marks();
 }
 
 void NowPlaying::lyric_lay(int64_t now)
 {
+    if (lyr_text_ != sheet_gen_ && lyr_in_ != LyrIn::Hold)
+        lyric_in_end();
     lyr_text_ = sheet_gen_;
     lyr_line_ = line_shown_;
     lyr_track_ = shown_.track;
@@ -3044,6 +3049,68 @@ void NowPlaying::lyric_behind(int64_t now)
     ops_gen_++;
     Scope scope(Fit::Kept, "np");
     lyric_step(now);
+}
+
+void NowPlaying::lyric_in_end()
+{
+    lyr_in_ = LyrIn::None;
+    lyr_in_a_ = 256;
+    lyr_in_at_ = -1;
+}
+
+void NowPlaying::lyric_wake()
+{
+    lyric_in_end();
+    if (kQuadDim && lyrics_shown())
+        lyr_in_ = LyrIn::Hold;
+}
+
+void NowPlaying::lyric_in(bool on, bool unseen, bool cuts, bool lit, int64_t now)
+{
+    if (lyr_in_ == LyrIn::None)
+        return;
+    if (!on) {
+        if (lyr_in_ != LyrIn::Hold)
+            mark(kSiteLyricsSheet);
+        lyric_in_end();
+        return;
+    }
+    if (lyr_in_ == LyrIn::Hold) {
+        if (unseen || shown_.track != line_track_)
+            return;
+        bool line = false, late = false;
+        for (const LyrDraw& d : lyr_draws_) {
+            line = line || (d.big && d.line >= 0);
+            late = late || (!d.big && lyr_whole_[d.layer - kNpLyr0] != d.ver);
+        }
+        if (!line || !late) {
+            lyric_in_end();
+            return;
+        }
+        lyr_in_ = LyrIn::Out;
+        lyr_in_a_ = 0;
+        lyr_in_at_ = now;
+        mark(kSiteLyricsSheet);
+    } else if (lyr_in_ == LyrIn::Out && cuts && lyric_whole()) {
+        log_info("funeos: lyrics wake, the other lines cut in %lld ms after the last start\n",
+                 (long long)(now - lyr_in_at_));
+        lyric_in_end();
+        mark(kSiteLyricsSheet);
+    } else if (lyr_in_ == LyrIn::Out && ((lit && lyric_whole()) || now - lyr_in_at_ >= kSheetHoldMs)) {
+        log_info("funeos: lyrics wake, the other lines fade in from %lld ms after the last start\n",
+                 (long long)(now - lyr_in_at_));
+        lyr_in_ = LyrIn::Fade;
+        lyr_in_at_ = now;
+    }
+}
+
+void NowPlaying::lyric_fades(int64_t now)
+{
+    if (lyr_in_ != LyrIn::Fade)
+        return;
+    lyr_in_a_ = (int)std::clamp<int64_t>((now - lyr_in_at_) * 256 / ms(tok::motion_saverFade), 0, 256);
+    if (lyr_in_a_ == 256)
+        lyric_in_end();
 }
 
 bool NowPlaying::lines_step(int64_t now)
@@ -3255,6 +3322,7 @@ void NowPlaying::lyric_leave(int64_t now)
     lyr_gate_ = LyrGate::Force;
     lyr_wait_at_ = -1;
     lyr_late_ = false;
+    lyric_in_end();
     if (shown_.track != line_track_ || lyr_text_ != sheet_gen_)
         step_lyrics(now);
     lines_held_ = true;
@@ -5672,7 +5740,7 @@ bool NowPlaying::in_motion(int64_t now) const
 {
     Scope scope(Fit::Kept, "np");
     return idle_moving(now) || backdrop_runs(now) || press_running(now) || title_glow_.moving(now) ||
-           (slide_at_ >= 0 && now - slide_at_ < slide_d_);
+           (slide_at_ >= 0 && now - slide_at_ < slide_d_) || lyr_in_ == LyrIn::Fade;
 }
 
 int64_t NowPlaying::motion_end(int64_t now) const
@@ -5689,6 +5757,8 @@ int64_t NowPlaying::motion_end(int64_t now) const
         e = std::max(e, bd_fade_at_ + bd_ms_);
     if (slide_at_ >= 0)
         e = std::max(e, slide_at_ + slide_d_);
+    if (lyr_in_ == LyrIn::Fade)
+        e = std::max(e, lyr_in_at_ + ms(tok::motion_saverFade));
     return std::max(e, press_due(now));
 }
 
@@ -5714,7 +5784,8 @@ bool NowPlaying::page_runs(int64_t now, bool backdrop) const
 {
     return line_moved() || (!idle_ && now - input_at_ >= ms(tok::motion_idle)) || rings_stale() ||
            (backdrop && (backdrop_stale(now) || backdrop_runs(now))) || (plain_shown() && plain_scroll_.moving()) ||
-           edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved();
+           edge_owed(now) || pressing(now) || slide_busy() || words_moving() || words_moved() ||
+           lyr_in_ == LyrIn::Fade;
 }
 
 bool NowPlaying::pressing(int64_t now) const
@@ -5824,7 +5895,7 @@ int64_t NowPlaying::wake_at(int64_t pos, int64_t seen_at, int64_t now) const
         for (int64_t from : {lyr_wait_at_, sheet_ask_at_[0], sheet_ask_at_[1]})
             if (int64_t at = from + kSheetHoldMs; from >= 0 && at > now)
                 tick = tick < 0 ? at : std::min(tick, at);
-    if (lyrics_shown() && (lyr_wait_at_ >= 0 || (sheet_more_ && by_ops())))
+    if (lyrics_shown() && (lyr_wait_at_ >= 0 || lyr_in_ == LyrIn::Out || (sheet_more_ && by_ops())))
         tick = tick < 0 ? now + 16 : std::min(tick, now + 16);
     return tick < 0 ? idle : idle < 0 ? tick : std::min(tick, idle);
 }
@@ -6990,6 +7061,7 @@ void NowPlaying::step(int64_t now)
     Scope scope(Fit::Kept, "np");
     parts_ = {};
     slide_step(now);
+    lyric_fades(now);
     bool full = stale(now) || rest_owed_;
     Backdrop b = backdrop_step(now);
     if (!(b == bd_drawn_)) {
@@ -7538,7 +7610,7 @@ void NowPlaying::lyric_ops(Frame& f, uint16_t first, Rect in, int alpha) const
     for (const LyrDraw& d : lyr_draws_) {
         uint16_t at = d.lit == 2 ? --lit : d.lit ? rows++ : still++;
         Rect clip = d.clip.intersect(in);
-        int a = d.a * alpha >> 8;
+        int a = (d.big ? d.a : d.a * lyr_in_a_ >> 8) * alpha >> 8;
         if (Op* o = clip.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, at)) {
             o->layer = d.layer;
             o->version = d.ver;

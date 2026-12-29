@@ -358,6 +358,8 @@ public:
     }
     bool lyric_whole() const;
     void lyric_cut() { lyr_raster_ = true; }
+    void lyric_wake();
+    void lyric_in(bool on, bool unseen, bool cuts, bool lit, int64_t now);
     void lyric_leave(int64_t now);
     void lyric_trim(uint32_t whole);
     bool rest_key(uint16_t& layer, uint32_t& ver) const;
@@ -866,7 +868,7 @@ public:
     bool edge_dragging() const { return plain_dragging() && plain_edge_.on(); }
     bool lyr_changing(int64_t now) const
     {
-        return lyr_moving(now) || plain_fade_.fading(now) || words_moving(kWordsRestMs);
+        return lyr_moving(now) || lyr_in_ > LyrIn::Hold || plain_fade_.fading(now) || words_moving(kWordsRestMs);
     }
     bool words_moving(int64_t ahead = 0, bool letters = false) const;
     bool line_soon(int64_t now, int64_t ahead) const
@@ -1568,6 +1570,8 @@ private:
     void words_lay(int64_t now);
     void lyric_draws(int64_t now);
     bool lyric_ready(int from, int to, int64_t now);
+    void lyric_in_end();
+    void lyric_fades(int64_t now);
     bool lyric_stale() const;
     static constexpr int kLyrRoles = 3, kWraps = 2 + kLyrRoles;
     static constexpr int kRowTurns = 1, kRoleClearDu = 4;
@@ -1955,6 +1959,10 @@ private:
     std::vector<LyrDraw> lyr_draws_;
     std::vector<WordSpan> spans_;
     LyrGate lyr_gate_ = LyrGate::Ask;
+    enum class LyrIn : uint8_t { None, Hold, Out, Fade };
+    LyrIn lyr_in_ = LyrIn::None;
+    int lyr_in_a_ = 256;
+    int64_t lyr_in_at_ = -1;
     uint32_t lyr_whole_[kLyrSheets] = {}, lyr_text_ = 0;
     int lyr_line_ = kNoLyrics;
     uint32_t lyr_track_ = kNone;

@@ -46860,6 +46860,8 @@ void App::wake(int64_t now)
 #ifndef FD_ALSA
         light_due(now, now + 100, now + 50);
 #endif
+        if (!lock && over_ == Over::None)
+            np_.lyric_wake();
         lock_wakes_ = lock;
         backdrop_tick(now);
         lock_wakes_ = false;
@@ -52388,6 +52390,10 @@ void App::np_lyric_tick(int64_t now, bool behind)
                    : np_pose_                            ? Gate::Pose
                                                          : Gate::Wait,
                    np_sheets_whole(), warm, np, rest && !np_rest_late_, backend_.tick_budget(), now);
+    const bool unseen = wake_unseen(now);
+    np_.lyric_in(np && clear && over_ == Over::None && !storage_ && !po_ && var_at_ < 0 && np_lyric_view() &&
+                     (unseen || !cpu),
+                 unseen, now + 2 * period_ns_ / 1000000 <= wg_.light, now >= wg_.light, now);
     lyr_start_.turn[0] += prof::mono_ns() - lay_from;
     uint16_t ids[NowPlaying::kLyrSheets];
     int n = warm ? np_.lyric_sheets(ids, NowPlaying::kLyrSheets) : 0;

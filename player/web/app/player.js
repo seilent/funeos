@@ -127,6 +127,7 @@ export class Player {
     this.warm = null;
     this.space = null;
     this.out = null;
+    this.tap = null;
     this.vol = 1;
     this.wired = null;
     this.nodes = [];
@@ -1553,6 +1554,16 @@ export class Player {
     this.regain();
     this.shape();
     this.wire();
+  }
+
+  ear() {
+    if (this.ctx && !this.tap) {
+      this.tap = this.ctx.createAnalyser();
+      this.tap.fftSize = 4096;
+      this.tap.smoothingTimeConstant = 0;
+      this.space.out.connect(this.tap);
+    }
+    return this.tap;
   }
 
   wire() {

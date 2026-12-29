@@ -86,6 +86,8 @@ input, textarea { -webkit-user-select: text; }
 #dap { color: var(--text-soft); }
 #frame[data-page="settings"] #signin, #frame[data-page="settings"] #bottom { display: none; }
 
+#spectrum { position: absolute; left: 50px; right: 50px; bottom: 0; width: calc(100% - 100px); height: 90px; pointer-events: none; }
+
 #devicon { position: absolute; left: 26px; top: 21px; width: 42px; height: 49px; display: flex; justify-content: flex-start; align-items: flex-start; padding: 7px 0 0 12px; }
 #devicon svg { --b: var(--dev-border); --y: var(--dev-body); --f: var(--dev-face); --s: var(--dev-smile); --h: var(--dev-shade); }
 #devicon:hover svg, #devicon.drag svg {

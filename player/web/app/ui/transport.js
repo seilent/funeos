@@ -356,6 +356,8 @@ export class Transport {
   }
 
   volumeView() {
+    if (this.app.spectrum)
+      this.app.spectrum.update();
     const has = this.st.volumePct !== undefined;
     const v = this.st.volumePct || 0;
     this.volStatic.textContent = !has ? '' : this.muted() ? 'MUTED' : 'VOLUME ' + v;

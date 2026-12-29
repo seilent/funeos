@@ -33,6 +33,8 @@ role link-focus dark #d33822 light #d33822
 role error dark #eb462e light #eb462e
 role ok dark #15b946 light #15b946
 role pink dark #f886d0 light #f886d0
+role spec-pink dark #ee2f5d light #ee2f5d
+role spec-orange dark #ec6922 light #ec6922
 role focus dark #ffffff80 light #828689
 role scrim dark #000000cc light #000000cc
 role panel dark #11090f light #ffffff

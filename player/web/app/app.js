@@ -25,6 +25,7 @@ import { Uploads } from './upload/run.js';
 import { setBoard } from './upload/names.js';
 import { MiniGauge } from './ui/gauge.js';
 import { Mini } from './ui/mini.js';
+import { Spectrum } from './ui/spectrum.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
 const NOTE_MS = 10000;
@@ -80,6 +81,7 @@ export class App {
     this.shell.addPage('nowplaying', this.np);
     this.shell.addPage('settings', new Settings(this));
     this.mini = new Mini(this);
+    this.spectrum = new Spectrum(this);
     this.lease = new Lease({
       store: store.area(),
       now: () => Date.now(),

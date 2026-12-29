@@ -53704,8 +53704,10 @@ void App::arrive_resume()
     PrepStamp s = prep_stamp(m.to);
     s.gen = 0;
     bool same = s == m.resume_at;
-    if (same)
+    if (same) {
         m.slice = rows * m.slices / kPortraitH;
+        m.resume_row = rows;
+    }
     log_info("funeos: move %u goes on from %d of %d press rows, slice %d of %d, %s\n", m.seq, rows, band, m.slice,
              m.slices, same ? "same" : "changed");
 }
@@ -58269,8 +58271,10 @@ void App::move_slice(int64_t at, bool all)
     int64_t spare = period_ns_ - base - kArriveSpareNs, used = 0;
     do {
         int step = m.early ? n - m.slice : 1;
-        int y0 = kPortraitH * m.slice / n, y1 = kPortraitH * (m.slice + step) / n;
-        move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
+        int y1 = kPortraitH * (m.slice + step) / n,
+            y0 = std::max(kPortraitH * m.slice / n, std::min(std::exchange(m.resume_row, 0), y1));
+        if (y0 < y1)
+            move_render(m.to, b, Rect{0, y0, kPortraitW, y1}, m.arrive_owed, all, !m.page_image, m.glyphs);
         srows += y1 - y0;
         move_slices_++;
         m.slice += step;

@@ -7675,7 +7675,7 @@ private:
         uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
         PrepStamp resume_at;
-        int resume = 0;
+        int resume = 0, resume_row = 0;
         uint32_t resume_gen = 0;
         bool resume_owed = false;
         int64_t paint_ns = 0, part_ns = 0;

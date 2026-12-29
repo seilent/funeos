@@ -1723,7 +1723,7 @@ bool Engine::source(std::string& why)
         if ((r_.source & src) && !got)
             got = kAb ? fetch(src) : src == kRecData && in_place();
     if (!got) {
-        why = "nofile";
+        why = !kAb && exists(copy_) ? "size" : "nofile";
         return false;
     }
     int fd = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -1740,7 +1740,7 @@ bool Engine::source(std::string& why)
     }
     if (!kAb && memcmp(sha, r_.file_sha, 32) != 0) {
         log(copy_ + " differs from the record");
-        why = "seq";
+        why = "size";
         return false;
     }
     if (head_.seq != r_.seq) {

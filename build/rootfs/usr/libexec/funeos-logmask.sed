@@ -5,6 +5,10 @@ s/xx_xx_xx_xx_[0-9A-Fa-f][0-9A-Fa-f]_[0-9A-Fa-f][0-9A-Fa-f]/xx_xx_xx_xx_xx_xx/g
 s/\([0-9A-Fa-f]*:\)[0-9A-Fa-f:]*[Ff][Ff]:[Ff][Ee][0-9A-Fa-f][0-9A-Fa-f]:[0-9A-Fa-f][0-9A-Fa-f]*/\1xxxx/g
 s/phone:[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/phone:xxxxxxxxxxxx/g
 s/eq-ear\/[0-9A-Fa-fx]\{8\}[0-9A-Fa-f]\{4\}/eq-ear\/xxxxxxxxxxxx/g
+s/\(Received [A-Za-z ]*: [0-9A-Fa-fx:]* "\).*\(" freq [0-9]\)/\1xx\2/
+s/\(: Connecting to \).*\( [0-9A-Fa-fx:]* rssi: \)/\1xx\2/
+s/\(Send Probe req on freq [0-9]* \).*/\1xx/
+s/\(cm_id 0x[0-9a-f]*: Connect scan for \).*/\1xx/
 s/\(specific SSID scan \).*/\1xx/
 s/\(SSID number [0-9]*: \).*/\1xx/
 s/\(PNO [a-z ]*not valid \).*/\1xx/

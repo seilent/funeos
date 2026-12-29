@@ -671,7 +671,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 player_->set_headset_volume(e.volume);
             break;
         }
-        if (!bt_audio())
+        if (!bt_audio() && !(e.sink && player_ && (two_levels() || !player_->playing()) &&
+                             e.volume < (board::kVolumeCurve ? level_number() : level())))
             break;
         if (player_) {
             if (e.sink && two_levels())

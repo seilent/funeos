@@ -68,7 +68,7 @@ digits>, a player's kas is in its NVP); unpack writes \$FUNEOS_WORK/a30-sony/. k
 Wi-Fi, exFAT, card detect, USB network and system call modules from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A40 1.10 for the a40, A50
 1.02 for the a50) into \$FUNEOS_A30_KERNEL_OUT, \$FUNEOS_A40_KERNEL_OUT or \$FUNEOS_A50_KERNEL_OUT (build/a30/kmod/build.sh, pinned by
 build/a30/kmod/stock.txt, stock-a40.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,
-ext4 with no journal over the android partition less its last 4096 bytes, which hold the stamp funeos-system <UUID>
+ext4 with no journal, its files plus a fifth, and behind it 4096 bytes that hold the stamp funeos-system <UUID>
 <blocks>, with the board's stock files of build/a30/stockfiles.txt at their image paths, the Wi-Fi modules beside the
 Wi-Fi helper in usr/libexec/funeos-wifi, the Bluetooth modules once the board's kBtCleared is 1, exfat.ko, funeos-card.ko, funeos-uac.ko, funeos-ncm.ko and funeos-swi.ko in lib/modules, and the
 writer: usr/libexec/funeos-writer/recovery.img, the board's Sony boot with a ramdisk that runs funeos-writer and powers

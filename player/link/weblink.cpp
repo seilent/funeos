@@ -413,7 +413,7 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
             if (s->track(i).path == tr.path)
                 pl.file_ms = std::max<uint64_t>(pl.file_ms, (uint64_t)s->track(i).begin_ms + s->track(i).dur_ms);
     }
-    if (!link_play_entry(*s, t, pl.text))
+    if (tr.kind || !link_play_entry(*s, t, pl.text))
         pl.text.track = 0;
     w.gen = p.gen;
     w.holds = cards_->holds();

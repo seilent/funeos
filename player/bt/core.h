@@ -447,7 +447,7 @@ private:
         int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0, louder = 0;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false,
              met = false;
-        bool knob = false, knob_sent = false, probed = false, again = false;
+        bool knob = false, knob_sent = false, probed = false, again = false, below = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
         std::string failed;

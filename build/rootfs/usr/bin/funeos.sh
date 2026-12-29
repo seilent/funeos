@@ -367,6 +367,10 @@ gl_stuck() {
         i=$((i + 1))
     done
     gl_there "$p" "$s" "$u" || return 1
+    if [ $fam = dx160 ] && [ -e "$t/funeos.poweroff" ]; then
+        say "gl helper $p still there $ms ms after the player, at a power off"
+        return 0
+    fi
     gl_count "gl helper $p still there $ms ms after the player"
     return 0
 }
@@ -436,6 +440,21 @@ gl_restart() {
             ;;
         *) say "no gl restart for $fam, the crash net goes on" ;;
     esac
+}
+
+gl_off() {
+    local i=0
+    bounded_for 5 off_keep || say "power off mark not written"
+    bounded "$r/usr/bin/funeos-syncfs" "$r/data"
+    tell "gl helper stuck, power off without init"
+    "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1 3>&- &
+    while [ $i -lt 10 ]; do
+        sleep 1
+        i=$((i + 1))
+    done
+    tell "power off not done after 10 s, sysrq restart"
+    [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
+    say "sysrq restart not taken"
 }
 
 boot_mark() {
@@ -4310,7 +4329,7 @@ card_rec() {
             if [ $fam = x1600 ] || [ $fam = ap80 ]; then
                 e=init
                 [ $2 != 1 ] || e="poweroff -n -f"
-            elif [ $fam = mt8590 ]; then
+            elif [ $fam = mt8590 ] || [ -n "${gloff:-}" ]; then
                 e="poweroff -n -f"
             fi
             ;;
@@ -5635,7 +5654,13 @@ launch() {
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         if [ $fam != m500 ] || [ ! -e "$t/funeos.poweroff" ]; then
-            gl_stuck && gl_restart
+            if gl_stuck; then
+                if [ $fam = dx160 ] && [ -e "$t/funeos.poweroff" ]; then
+                    gloff=1
+                else
+                    gl_restart
+                fi
+            fi
             if { [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/gpuhung" ]; then
                 [ -n "${dlogs:-}" ] || { dead_logs held && dlogs=1; }
                 [ $fam != m500 ] || gl_count "the gpu hung"
@@ -5820,6 +5845,7 @@ launch() {
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
             line_test_back poweroff
+            [ -z "${gloff:-}" ] || gl_off
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
                 [ $fam != x1600 ] || bounded down_mark
                 bounded "$r/usr/bin/funeos-syncfs" "$r/data"

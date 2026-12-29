@@ -22,6 +22,9 @@ umask 077
 . "$r/usr/libexec/funeos-stage.sh"
 . "$r/usr/libexec/funeos-bounded.sh"
 
+e2d=$w
+lit="leds/lcd-backlight 89"
+
 part() {
     local p
     p=$(awk -v n="$1" '$1 == n {p = $5; c++} END {if (c == 1) print p}' "$r/proc/dumchar_info" 2> /dev/null)
@@ -396,54 +399,10 @@ format() {
     result formatted
 }
 
-e2() {
-    local at=$1 line=$2 i=0 p x
-    shift 2
-    rm -f "$w/e2.rc"
-    { e2fsck "$@" "$dev" < /dev/null 2>&1; echo $? > "$w/e2.rc"; } | tail -n 40 > "$w/e2.log" &
-    p=$!
-    while kill -0 $p 2> /dev/null; do
-        if [ $i = "$at" ]; then
-            echo 89 2> /dev/null > "$r/sys/class/leds/lcd-backlight/brightness"
-            bounded_run 5 say /dev/null : "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$line" \
-                "keep the player on"
-        fi
-        sleep 0.2
-        i=$((i + 1))
-    done
-    wait $p
-    read -r x 2> /dev/null < "$w/e2.rc"
-    e2rc=${x:-255}
-    [ "$e2rc" = 0 ] || say "e2fsck $* exit $e2rc after $((i / 5)) s: $(tail -n 3 "$w/e2.log" | tr '\n' ' ')"
-}
-
-mount_data() {
-    bounded_run 30 say /dev/null : mount -t ext4 -o rw,noatime,nodev,nosuid "$dev" "$r/data"
-}
-
 check() {
-    local c="check failed" b
-    e2 20 "checking storage" -p
-    if [ "$e2rc" -ge 4 ] || ! mount_data; then
-        if [ "$e2rc" -lt 4 ]; then
-            c="mount failed"
-            if kill -0 "$bounded_pid" 2> /dev/null; then
-                say "the mount of contents still runs after 30 s, no repair beside it"
-                result "choice $c"
-                return 1
-            fi
-        fi
-        say "contents $c, a full repair next"
-        for b in "" "-b 32768 -B 4096"; do
-            e2 0 "repairing storage" -fy $b
-            [ "$e2rc" -lt 16 ] && [ $((e2rc & 8)) != 0 ] || break
-        done
-        if [ "$e2rc" -ge 16 ] || ! mount_data; then
-            say "contents not mounted after the repair, e2fsck exit $e2rc"
-            result "choice $c"
-            return 1
-        fi
-        [ "$e2rc" -lt 4 ] && say "contents repaired" || say "contents mounts, errors left"
+    if ! e2_mend "$r/data" contents; then
+        result "choice $e2why"
+        return 1
     fi
     [ ! -e "$later" ] || { sleep 60; ! bootlogo || rm -f "$later"; } &
     wifirec

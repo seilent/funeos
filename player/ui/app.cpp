@@ -60,7 +60,7 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int64_t kSettled = 1 << 30;
-constexpr int64_t kSleepFadeMs = 500;
+constexpr int64_t kSleepFadeMs = 500, kSleepCableMs = 5000;
 constexpr int64_t kIdleWarnMs = 60000;
 constexpr int64_t kPassAfterMs = 60000;
 constexpr int64_t kWifiPageDarkMs = 60000;
@@ -34795,6 +34795,8 @@ void App::sleep_woke(const SleepWake& w, bool cable, bool timer, int64_t now)
     if (!w.play && (w.end == SleepEnd::Jack || bt_short_ >= kSleepFails || own_short_ >= kSleepFails ||
                     (w.end != SleepEnd::Bt && w.end != SleepEnd::Key && w.slept_ms < kSleepShortMs)))
         sleep_again_ = now + kSleepRetryMs;
+    else if (!w.play && own)
+        sleep_again_ = now + kSleepCableMs;
     if (w.end == SleepEnd::Bt || w.end == SleepEnd::Jack || w.end == SleepEnd::Bound ||
         (w.play && w.end != SleepEnd::Rtc))
         return;

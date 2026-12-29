@@ -20,6 +20,7 @@
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/scan.h"
+#include "../lib/took.h"
 #include "../lib/util.h"
 #include "prefs.h"
 #include "tokens.h"
@@ -28,7 +29,20 @@ namespace fd {
 
 namespace {
 
-bool eq_logged(const std::string& rel) { return rel != "eqear.ini" && rel.compare(0, 7, "eq-ear/") != 0; }
+constexpr size_t kTakenOver = 1u << 16;
+
+bool eq_logged(const std::string& rel)
+{
+    size_t dot = rel.rfind('.');
+    bool old = dot != std::string::npos && dot >= 4 && rel.compare(dot - 4, 4, ".old") == 0;
+    return !old && rel != "eqear.ini" && rel.compare(0, 7, "eq-ear/") != 0;
+}
+
+bool file_is(const std::string& path, const void* data, size_t n)
+{
+    std::vector<uint8_t> b;
+    return read_file(path, b, n + 1) && b.size() == n && (!n || memcmp(b.data(), data, n) == 0);
+}
 
 bool refuse(EqRefusal* why, EqRefusal r)
 {
@@ -2264,6 +2278,191 @@ std::string EqStore::adopt(bool g, const std::string& name, const EqProfileI& p,
     return path;
 }
 
+bool EqStore::keep_old(bool g, std::string name, const EqProfileI& p, const int gains[fa::kEqStageBands], int64_t now,
+                       Old& old)
+{
+    if (name.size() > 60) {
+        name.resize(60);
+        while (!name.empty() && ((unsigned char)name.back() & 0xc0) == 0x80)
+            name.pop_back();
+        if (!name.empty() && (unsigned char)name.back() >= 0xc0)
+            name.pop_back();
+    }
+    name += ".old";
+    std::string path = preset_file(g, name);
+    if (preset_name(path).empty() && presets_full(g))
+        return false;
+    store_preset(-1, g, path, name, p, gains, now);
+    renewed(path, now);
+    old = {path, g ? eq_graphic_text(gains) : eq_autoeq_text(p)};
+    return true;
+}
+
+void EqStore::renewed(const std::string& path, int64_t now)
+{
+    for (int o = 0; o < kEqSlots; o++) {
+        if (keys_[o] != path && presets_[o] != path)
+            continue;
+        stale_[o] = stale_[o] || presets_[o] == path;
+        changed(o, false, now);
+    }
+}
+
+std::shared_ptr<Took> EqStore::put_taken(const std::string& path, const std::string& text, const LogEntry& e,
+                                         const Old& old, uint64_t& seq)
+{
+    auto t = std::make_shared<Took>();
+    auto end = [t](const char* no) {
+        if (no)
+            t->no.push_back({"", no});
+        t->took = !no;
+        t->done = true;
+    };
+    seq = persist_->call(path, [log = log_, path, text, e, old, end] {
+        std::vector<uint8_t> was;
+        struct stat st;
+        if (mine_later(*log, 0, e.kind, e.key, e.hlc, e.origin))
+            return end("changed");
+        bool had = read_file(path, was, kTakenOver), there = had || stat(path.c_str(), &st) == 0 || errno != ENOENT;
+        if (had != there || (!old.path.empty() && !file_is(old.path, old.text.data(), old.text.size())))
+            return end("not written");
+        LogPut r = LogPut::NotReady;
+        if (mkdirs(dir_of(path), dir_mode(board::kDataMode)) &&
+            write_atomic(path, text.data(), text.size(), "", board::kDataMode) &&
+            file_is(path, text.data(), text.size()))
+            r = log->apply(0, log_bytes(e));
+        if (r == LogPut::Stored)
+            return end(nullptr);
+        bool back = had ? file_is(path, was.data(), was.size()) ||
+                              write_atomic(path, was.data(), was.size(), "", board::kDataMode)
+                        : unlink(path.c_str()) == 0 || errno == ENOENT;
+        if (!back)
+            fprintf(stderr, "funeos: sync: %s not put back: %s\n", path.c_str(), strerror(errno));
+        end(r == LogPut::Older ? "changed" : "not written");
+    }, [end] { end("not written"); });
+    return t;
+}
+
+std::shared_ptr<Took> EqStore::take(const LogEntry& e, const std::string& text, int64_t now, std::string& why,
+                                    bool& held)
+{
+    auto no = [&why](const char* t) {
+        why = t;
+        return std::shared_ptr<Took>();
+    };
+    auto wait = [&] {
+        held = true;
+        return no("in use");
+    };
+    const std::string &rel = e.item.name, path = dir_ + "/" + rel;
+    bool preset = e.kind == LogKind::Preset, g = graphic_dir(path) || rel.compare(0, 11, "eq-graphic-") == 0;
+    if (!persist_ || !log_)
+        return no("not written");
+    if (!listed_once_)
+        return wait();
+    if (!eq_logged(rel) || preset != device(path))
+        return no("refused");
+    EqProfileI p;
+    fa::EqProfile f;
+    int gains[fa::kEqStageBands] = {};
+    if (g ? !eq_parse_graphic(text, gains) : preset ? !fa::parse_autoeq(text, f, nullptr) : !eq_parse_custom(text, p))
+        return no("not readable");
+    Old old;
+    uint64_t seq = 0;
+    if (!preset) {
+        int o = 0;
+        while (o < kEqOutputs && path != (g ? graphic_path(o) : store_path(o)))
+            o++;
+        if (o == kEqOutputs)
+            return no("refused");
+        if ((g ? gdirty_[o] : dirty_[o]) || store_held(o, g))
+            return wait();
+        if (unsaved(o, g, custom_[o], gains_[o]) && !keep_old(g, kOutNames[o], custom_[o], gains_[o], now, old))
+            return no("too many presets");
+        Curve was;
+        was.custom = custom_[o];
+        std::copy(gains_[o], gains_[o] + fa::kEqStageBands, was.gains);
+        std::string& origin = (g ? gorigin_ : origin_)[o];
+        was.origin = std::exchange(origin, "");
+        if (g) {
+            std::copy(gains, gains + fa::kEqStageBands, gains_[o]);
+            stale_[o] = true;
+        } else {
+            custom_[o] = p;
+        }
+        was.fork = ++forks_[o];
+        changed(o, false, now);
+        std::shared_ptr<Took> t = put_taken(path, text, e, old, seq);
+        t->end = [this, t = t.get(), o, g, was] {
+            if (!t->took)
+                curve_back(o, g, was);
+        };
+        return t;
+    }
+    std::string name = g ? strip_ext(path, ".ini") : eq_source_name(path);
+    auto was = pending_.find(path);
+    if (was != pending_.end() &&
+        (was->second.wait || was->second.keep_slot >= 0 || was->second.seq >= persist_->done_below()))
+        return wait();
+    if (!eq_name_ok(name))
+        return no("not a preset name");
+    if (!preset_taken(g, name, path).empty())
+        return no("a preset of that name is here");
+    const EqGraphicSource* gs = g ? graphic_source(path) : nullptr;
+    const EqSource* ps = g ? nullptr : source(path);
+    if (gs || ps) {
+        EqProfileI profile = ps ? ps->profile : EqProfileI();
+        int bands[fa::kEqStageBands] = {};
+        if (gs)
+            std::copy(gs->gains, gs->gains + fa::kEqStageBands, bands);
+        if (!keep_old(g, name, profile, bands, now, old))
+            return no("too many presets");
+        was = pending_.find(path);
+    } else if (presets_full(g)) {
+        return no("too many presets");
+    }
+    Pending q;
+    q.save = true;
+    q.graphic = g;
+    q.name = name;
+    q.by = by_;
+    if (was != pending_.end() && was->second.save)
+        q.prior = std::make_shared<const Pending>(was->second);
+    if (g)
+        std::copy(gains, gains + fa::kEqStageBands, q.gains);
+    else
+        q.profile = eq_from(f);
+    for (int o = 0; o < kEqSlots; o++)
+        if ((g ? presets_[o] : keys_[o]) == path)
+            q.kept |= 1 << o;
+    std::shared_ptr<Took> t = put_taken(path, text, e, old, seq);
+    t->end = [this, t = t.get(), seq] {
+        if (!t->took)
+            (t->no.front().second == "changed" ? later_ : lost_).push_back(seq);
+    };
+    q.seq = seq;
+    pending_[path] = q;
+    merge();
+    rev_++;
+    renewed(path, now);
+    return t;
+}
+
+void EqStore::curve_back(int o, bool g, const Curve& was)
+{
+    if (forks_[o] != was.fork || (g ? gdirty_[o] : dirty_[o]))
+        return;
+    if (g) {
+        std::copy(was.gains, was.gains + fa::kEqStageBands, gains_[o]);
+        stale_[o] = true;
+    } else {
+        custom_[o] = was.custom;
+    }
+    (g ? gorigin_ : origin_)[o] = was.origin;
+    forks_[o]++;
+    changed(o, false, 0);
+}
+
 bool EqStore::import(int out, const std::string& path, int64_t now)
 {
     auto m = std::find_if(imports_.begin(), imports_.end(), [&](const EqImport& i) { return i.path == path; });
@@ -3090,6 +3289,9 @@ bool EqStore::tick(int64_t now)
             mine.push_back(e.second.wait);
     }
     std::vector<uint64_t> failed = persist_ && !mine.empty() ? persist_->take_failed(mine) : std::vector<uint64_t>();
+    failed.insert(failed.end(), lost_.begin(), lost_.end());
+    failed.insert(failed.end(), later_.begin(), later_.end());
+    lost_.clear();
     for (uint64_t f : failed) {
         std::string old_path, new_path, old_name;
         for (auto w = pending_.begin(); w != pending_.end();) {
@@ -3181,7 +3383,7 @@ bool EqStore::tick(int64_t now)
         std::string was = p.from.empty() ? "" : preset_name(p.from);
         if (!p.from.empty())
             notes_.push_back({"preset not renamed", was.empty() ? p.name : was});
-        else
+        else if (std::find(later_.begin(), later_.end(), f) == later_.end())
             notes_.push_back({p.save ? "preset not saved" : "preset not deleted", p.name});
         if (p.prior) {
             Pending back = *p.prior;
@@ -3192,6 +3394,7 @@ bool EqStore::tick(int64_t now)
         merge();
         rev_++;
     }
+    later_.clear();
     for (auto& e : pending_) {
         if (e.second.wait && e.second.wait < below) {
             e.second.seq = drop_file(e.first, e.second.graphic ? dir_ + "/eq/graphic" : dir_ + "/eq", e.second.by);

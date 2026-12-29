@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "../lib/m3u.h"
@@ -15,6 +16,9 @@ namespace fd {
 class ArtService;
 class ChgLog;
 class Persist;
+struct ListIn;
+struct ListMoved;
+struct TakeLook;
 
 class Favorites {
 public:
@@ -30,15 +34,18 @@ public:
     {
         data_ = dir;
         waits_.clear();
+        moved_.reset();
         again();
     }
     void forget()
     {
         owed_.clear();
         sent_.clear();
+        moved_.reset();
     }
     void park() { parked_ = true; }
     std::string file() const { return root_ + "/" + d_.list.source; }
+    std::string bare_file() const { return data_ + "/chglog." + d_.list.name + ".bare"; }
     void reread(ArtService* art);
     void retry();
     uint32_t fold_passes() const { return d_.fold_passes(); }
@@ -61,6 +68,9 @@ public:
     long move_row(size_t row, uint32_t track, int d, LogBy by);
     long move_to(size_t row, uint32_t track, size_t to, LogBy by);
     uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused);
+    ListTook take_rows(const std::shared_ptr<ListIn>& in, Favorites& other, std::string& why);
+    int bring_back(const Favorites& other);
+    void enter();
     const Playlist& list() const { return d_.list; }
     uint32_t rev() const { return rev_; }
     size_t bytes() const { return m3u_size(d_.doc); }
@@ -84,9 +94,13 @@ private:
     void match_aside(std::vector<M3uItem> items);
     void match_landed(const ListDoc& d);
     void index();
-    uint64_t save(LogBy by);
+    uint64_t save(LogBy by, const std::shared_ptr<ListIn>& in = nullptr, bool same = false,
+                  const std::shared_ptr<TakeLook>& beat = nullptr);
     int link(const std::vector<M3uMove>& moved, bool fold);
     void again();
+    std::function<bool()> mark_first() const;
+    void drop_rows(const std::shared_ptr<TakeLook>& beat);
+    void put_doc(M3u doc, const std::shared_ptr<TakeLook>& beat = nullptr);
     bool owe(const std::vector<M3uMove>& moved, bool fold, LogBy by);
 
     Persist* persist_ = nullptr;
@@ -104,7 +118,10 @@ private:
     std::shared_ptr<ListLog> logged_ = std::make_shared<ListLog>();
     ListWaits waits_;
     std::vector<Owed> owed_, sent_;
+    std::shared_ptr<const ListMoved> moved_;
+    std::shared_ptr<std::atomic<bool>> marked_;
     bool ready_ = false, failed_ = false, adopted_ = false, replayed_ = false, stuck_ = false, parked_ = false;
+    bool there_ = false, bare_ = false, entered_ = false;
     int waiting_ = 0;
     uint32_t rev_ = 1;
 };

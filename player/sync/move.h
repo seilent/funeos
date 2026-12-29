@@ -16,10 +16,22 @@ namespace fd {
 
 constexpr size_t kSyncAsksMax = 16, kSyncEntriesAhead = 4, kSyncNotMax = 200;
 constexpr int kSyncTriesMax = 3, kSyncBackMax = 2;
-constexpr int64_t kSyncHeldMs = 2000;
+constexpr int64_t kSyncHeldMs = 2000, kSyncInUseMs = 60000;
 constexpr uint64_t kSyncSlowBytesMs = 4096;
 constexpr uint64_t kSyncAhead = 131072, kSyncHashStep = 262144;
 constexpr int64_t kSyncFileIdleMs = 10000;
+constexpr size_t kSyncOwnMax = 8192;
+constexpr size_t kSyncMarksAhead = 12, kSyncGroupsAhead = 3;
+
+constexpr bool sync_text_kind(LogKind k) { return k == LogKind::Preset || k == LogKind::EqFile; }
+constexpr bool sync_own_kind(LogKind k) { return sync_text_kind(k) || k == LogKind::Setting; }
+constexpr bool sync_list_kind(LogKind k) { return k == LogKind::Playlist || k == LogKind::PlRow; }
+constexpr bool sync_mark_kind(LogKind k)
+{
+    return sync_list_kind(k) || k == LogKind::Pin || k == LogKind::Offset || k == LogKind::Book ||
+           k == LogKind::History;
+}
+constexpr size_t sync_marks_max(LogKind k) { return k == LogKind::History ? 1024 : 128; }
 
 enum class SyncWants : uint8_t { Entry, Data };
 enum class SyncWhy : uint8_t { None, Gone, Newer, Refused, Broken };
@@ -52,6 +64,7 @@ struct SyncGiveOptions {
     SyncDesk* desk = nullptr;
     std::function<uint32_t()> id;
     std::function<bool(const SyncAskOf&, SyncFound&)> find;
+    std::function<bool(const LogEntry&, std::string&)> text;
     std::function<bool(const std::vector<uint8_t>&)> send;
 };
 
@@ -105,6 +118,12 @@ struct SyncGetOptions {
     std::function<bool(const std::vector<uint8_t>&)> send;
     std::function<bool(const SyncWork&, const LogEntry&)> good;
     std::function<bool(const SyncWork&, LogEntry)> stamp;
+    std::function<bool(const SyncWork&, LogEntry&)> lost;
+    std::function<bool(const SyncWork&, const LogEntry&, bool& here)> area;
+    std::function<std::vector<RowHad>(const SyncWork&)> had;
+    uint64_t under = 0, seen = 0;
+    uint32_t run = 0;
+    std::function<bool(const SyncWork&, const LogEntry&)> newer;
 };
 
 class SyncGet {
@@ -127,6 +146,7 @@ public:
     size_t taken() const { return taken_; }
     size_t failed() const { return failed_; }
     const std::vector<SyncNot>& nots() const { return nots_; }
+    const std::vector<SyncWork>& unfit() const { return unfit_; }
 
 private:
     enum class St : uint8_t { None, Offered, Pulling, Marked, Sealed };
@@ -134,14 +154,30 @@ private:
     struct Head {
         SyncWork work;
         LogEntry entry;
+        std::string data;
         int tries = 0;
         bool fresh = false;
         uint64_t missed = UINT64_MAX;
+        std::shared_ptr<ListIn> list;
+        std::shared_ptr<MarksIn> marks;
+        std::vector<SyncWork> works;
+        bool cut = false;
+        int64_t at = 0;
+
+        bool many() const { return list || marks; }
     };
 
     bool ask(const SyncAskOf& a, uint16_t seq);
     void miss(const std::string& name, uint8_t code, const std::string& text);
     void take(const SyncWork& w, SyncGave g);
+    Head& group(const SyncWork& w);
+    void put(const SyncWork& w, LogEntry e);
+    void left_out(const SyncWork& w, const std::string& name, const std::string& text);
+    bool whole(const Head& h) const;
+    bool ahead() const;
+    bool last() const { return next_ == work_.size() && heads_.empty() && ready_.empty(); }
+    void start(Head h, int64_t now);
+    void hand();
     void chunk(SyncGave g);
     void pull();
     void finish();
@@ -153,15 +189,16 @@ private:
     size_t next_ = 0, songs_ = 0, landed_ = 0, taken_ = 0, failed_ = 0;
     std::map<uint16_t, size_t> heads_;
     std::map<uint16_t, uint64_t> chunks_;
-    std::deque<Head> ready_;
+    std::deque<Head> ready_, in_use_;
     Head cur_;
     St st_ = St::None;
     uint32_t id_ = 0;
     uint64_t asked_ = 0, got_ = 0, wrote_ = 0, from_ = 0;
-    int64_t until_ = 0;
+    int64_t until_ = 0, alone_ = 0;
     std::string sha_;
-    bool full_[2] = {}, done_ = false, cut_ = false, moved_ = false, held_ = false, paused_ = false;
+    bool full_[2] = {}, done_ = false, cut_ = false, moved_ = false, held_ = false, paused_ = false, behind_ = false;
     std::vector<SyncNot> nots_;
+    std::vector<SyncWork> unfit_;
 };
 
 }

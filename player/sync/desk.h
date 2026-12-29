@@ -2,16 +2,21 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "../lib/chglog.h"
+#include "../lib/taken.h"
 
 namespace fd {
 
-enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut };
-enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, File, Shut };
+constexpr const char* kSyncNotKept = "old state not saved";
+
+enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take };
+enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, Missed, File, Shut };
 
 struct SyncPass {
     SyncHand what = SyncHand::Offer;
@@ -20,17 +25,22 @@ struct SyncPass {
     uint64_t offset = 0, storage = 0;
     LogEntry entry;
     std::string data;
+    uint64_t under = 0;
+    uint32_t run = 0;
+    std::shared_ptr<ListIn> list;
+    std::shared_ptr<MarksIn> marks;
 };
 
 struct SyncBack {
     SyncTell what = SyncTell::Ready;
     uint32_t id = 0;
     uint8_t code = 0;
-    bool again = false, held = false;
+    bool again = false, held = false, in_use = false;
     int fd = -1;
     uint64_t offset = 0, size = 0;
     int64_t mtime = -1;
-    std::string text;
+    std::string text, name;
+    std::vector<uint64_t> unfit;
 };
 
 class SyncDesk {

@@ -90,7 +90,7 @@ bool sync_say_parse(const LinkFrame& f, SyncSay& out)
     s.waits = web_clean(b.str("waits"), kSyncWaitsMax);
     std::string sums = b.str("sums");
     s.summed = !sums.empty();
-    if (!sync_time_ok(s.time) || !s.unit || (s.summed && sums.size() != sizeof s.sums))
+    if (!sync_time_ok(s.time) || !s.unit || (s.summed && (!s.run || sums.size() != sizeof s.sums)))
         return false;
     SyncUnpack r(sums);
     if (s.summed)

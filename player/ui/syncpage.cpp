@@ -388,6 +388,9 @@ void App::sync_rows()
         row(K::SyncWhat, "what to sync", out ? std::to_string(out) + " off" : "all",
             {"all", std::to_string(kSyncOuts) + " off"});
     }
+    sync_back_shown_ = sync_back();
+    if (sync_back_shown_)
+        row(K::SyncBack, "restore favorites and pins", "", {});
     if (v.ahead)
         row(K::SyncDate, "date was wrong", "fix", {"fix"});
     if (v.grouped)
@@ -554,6 +557,8 @@ bool App::sync_row_acts(SettingsPage::Key k) const
         return v.grouped;
     case K::SyncRemoves:
         return v.grouped && v.mode != SyncMode::Fill;
+    case K::SyncBack:
+        return sync_back();
     case K::SyncDate:
         return v.ahead;
     default:
@@ -585,6 +590,8 @@ void App::sync_act(LedPage::Act a, int64_t now)
         sync_order(SyncAct::Now);
     else if (k == K::SyncRemoves && style_on())
         sync_order(SyncAct::Removes, "", !sync_v_.own.removes);
+    else if (k == K::SyncBack)
+        sync_restore(now);
     else if (k == K::SyncDate)
         sync_ask(SyncDialog::Date, now);
     else if (k == K::SyncLeave)
@@ -593,13 +600,19 @@ void App::sync_act(LedPage::Act a, int64_t now)
         open_sync_sheet(k == K::SyncNow && sync_stat() == SyncStat::Unread ? SyncSheet::Remake : sheet_of(k), now);
 }
 
+void App::sync_restore(int64_t now)
+{
+    int n = sync_bring_back();
+    sync_say(n < 0 ? "busy, try again" : n ? std::to_string(n) + " restored" : "nothing to restore", now);
+}
+
 bool App::sync_hold(int64_t now)
 {
     using K = SettingsPage::Key;
     if (!paged() || !at_top(PageId::Sync) || !page_settled() || over_ != Over::None)
         return false;
     K k = sync_page_.focus_key();
-    if (k == K::SyncDate || k == K::SyncLeave || (k == K::SyncRemoves && style_on()) || !sync_row_acts(k))
+    if (k == K::SyncBack || k == K::SyncDate || k == K::SyncLeave || (k == K::SyncRemoves && style_on()) || !sync_row_acts(k))
         return false;
     open_sync_sheet(k == K::SyncNow && sync_stat() == SyncStat::Unread ? SyncSheet::Remake : sheet_of(k), now);
     return over_ != Over::None;
@@ -938,12 +951,14 @@ void App::set_sync_view(SyncView v, int64_t now)
         sync_say("group not saved", now);
     if (s.lost && !was.lost)
         sync_say("no longer in the group", now);
+    sync_marks_on();
 }
 
 void App::sync_open_page(int64_t now)
 {
     if (!sync_send_ || !prefs().wifi_radio || sync_open() || !page_settled() || over_ != Over::None)
         return;
+    sync_look();
     sync_rows();
     sync_page_.open(now);
     sync_opened_at_ = now;
@@ -963,7 +978,7 @@ void App::sync_tick(int64_t now)
         sync_ask_wait_ = false;
         return;
     }
-    if (sync_stale_ || sync_net_ != wifi_page_.model().connected)
+    if (sync_stale_ || sync_net_ != wifi_page_.model().connected || sync_back_shown_ != sync_back())
         sync_rows();
     if (!prefs().wifi_radio) {
         sync_ask_wait_ = false;

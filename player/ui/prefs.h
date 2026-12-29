@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -10,6 +11,7 @@
 #include "../core/fx.h"
 #include "../lib/bootlogo.h"
 #include "../lib/folders.h"
+#include "../lib/logseam.h"
 #include "../sys/ledstate.h"
 #include "../sys/usb.h"
 #include "mvlook.h"
@@ -117,15 +119,33 @@ constexpr const char* kSyncKeys[] = {"volumeStep", "fbass", "crossfeed", "tube",
                                      "statusVolume", "saverMode", "screenLock", "saverLyricsScene", "saverBlur",
                                      "saverFps", "quickplay", "artistPhoto", "navBar", "navOrder", "navButton",
                                      "screenOffSeconds", "idleShutdownMinutes", "screenOffKeys", "lockKnob",
-                                     "inlineRemote", "kanaKeys", "accentKeys", "normalization"};
+                                     "inlineRemote", "kanaKeys", "accentKeys", "normalization", "balance",
+                                     "dseeHx", "dcPhase", "vinyl", "artists", "books", "playlists", "history", "apps", "streaming",
+                                     "background", "nowPlayingWhenIdle", "npButtons", "lyricsStyle", "noSyncedLyrics",
+                                     "mvStyle", "gestures", "whenIdle", "powerMenu", "hold", "led", "btHybrid"};
 constexpr const char* kSyncExtra[] = {"eqModeHeadphones", "eqModeBluetooth", "eqOnHeadphones", "eqOnBluetooth",
-                                      "eqHeadphones", "eqBluetooth", "eqGraphicHeadphones", "eqGraphicBluetooth"};
+                                      "eqHeadphones", "eqBluetooth", "eqGraphicHeadphones", "eqGraphicBluetooth",
+                                      "onlineLyrics", "onlinePhotos", "uiStyle", "colorScheme", "dynamicColor",
+                                      "nothingText", "nothingSubtext", "pullTiles", "pullIcons", "holdSet", "holdModes",
+                                      "ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher", "ledDsd", "ledSbc",
+                                      "ledAacAptx", "ledLdac", "ledPhone", "ledUsbAudio", "ledCharging",
+                                      "ledIdleLevel", "ledUpTo48kLevel", "ledUpTo192kLevel", "ledHigherLevel",
+                                      "ledDsdLevel", "ledSbcLevel", "ledAacAptxLevel", "ledLdacLevel",
+                                      "ledPhoneLevel", "ledUsbAudioLevel", "ledChargingLevel"};
 
 class ChgLog;
 
 bool sync_setting(const std::string& key);
 std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir);
-void settings_finds(ChgLog& log, const std::string& path);
+std::map<std::string, std::string> sync_settings(const std::string& text);
+bool sync_value_ok(const std::string& key, const std::string& value);
+struct SettingsOwed {
+    std::mutex mu;
+    std::map<std::string, std::string> values;
+};
+
+void settings_enter(ChgLog& log, const std::map<std::string, std::string>& values, LogBy by, SettingsOwed* owed);
+void settings_finds(ChgLog& log, const std::string& path, SettingsOwed* owed = nullptr);
 
 constexpr const char* kNoRoom = "not enough room on the player";
 

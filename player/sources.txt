@@ -61,6 +61,7 @@ lib lib/render.cpp
 lib lib/cards.cpp
 lib lib/ident.cpp
 lib lib/chglog.cpp
+lib lib/taken.cpp
 lib lib/cue.cpp
 lib lib/index.cpp
 lib lib/library.cpp
@@ -198,6 +199,8 @@ lib ui/rowdesc.cpp
 lib ui/backup.cpp
 lib ui/findsheet.cpp
 lib ui/syncpage.cpp
+lib ui/syncold.cpp
+lib ui/synctake.cpp
 lib ui/tagsheet.cpp
 lib ui/datatable.cpp
 lib ui/bootlogo.cpp

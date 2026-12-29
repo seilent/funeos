@@ -4351,6 +4351,31 @@ void Player::web_spot(uint32_t t, int64_t ms, bool end, bool whole)
     restores_++;
 }
 
+uint64_t Player::book_loaded() const
+{
+    uint32_t album;
+    bool here = books_on() && marks_ && eng_ && book_queue() && !playing() && chapter_of(track(), album);
+    return here ? album_key(*snap_, album) : 0;
+}
+
+void Player::book_moved()
+{
+    uint32_t album, chapter = 0, at = 0, slot = kNone;
+    if (!book_loaded() || !chapter_of(track(), album) || !book_spot(album, chapter, at))
+        return;
+    uint32_t to = snap_->album_track(snap_->album(album).first + chapter);
+    for (uint32_t s = 0; s < q_.count() && slot == kNone; s++)
+        if (track_at(s) == to)
+            slot = s;
+    if (slot == kNone)
+        return;
+    paused_at_.erase(album_key(*snap_, album));
+    save_ = std::max(save_, marks_->books_save());
+    session_.play_slot(slot, at, true, 1000);
+    last_key_ = idle_key_ = current_key();
+    restores_++;
+}
+
 void Player::skip_to(uint32_t slot, int64_t ms)
 {
     if (slot == q_.current_slot() && session_.status() != fa::Session::Status::Stopped) {

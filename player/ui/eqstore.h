@@ -19,6 +19,8 @@ namespace fd {
 
 class ChgLog;
 class Persist;
+struct LogEntry;
+struct Took;
 struct PersistMade;
 
 void eq_finds(ChgLog& log, const std::string& data_dir);
@@ -268,6 +270,7 @@ public:
     std::string import_name(const std::string& base, bool graphic = false) const;
     std::string adopt(bool graphic, const std::string& name, const EqProfileI& p, const int gains[fa::kEqStageBands],
                       const std::string& back, int64_t now);
+    std::shared_ptr<Took> take(const LogEntry& e, const std::string& text, int64_t now, std::string& why, bool& held);
     std::string find_equal(bool graphic, const EqProfileI& p, const int gains[fa::kEqStageBands]) const;
     int preset_room(bool graphic) const;
     bool snap_profile(const EqSnap& s, EqProfileI& out) const;
@@ -363,6 +366,22 @@ private:
     std::string next_name(bool graphic) const;
     void store_preset(int out, bool graphic, const std::string& path, const std::string& name, const EqProfileI& p,
                       const int gains[fa::kEqStageBands], int64_t now);
+    struct Old {
+        std::string path, text;
+    };
+    struct Curve {
+        EqProfileI custom;
+        int gains[fa::kEqStageBands] = {};
+        std::string origin;
+        uint32_t fork = 0;
+    };
+
+    bool keep_old(bool graphic, std::string name, const EqProfileI& p, const int gains[fa::kEqStageBands], int64_t now,
+                  Old& old);
+    void renewed(const std::string& path, int64_t now);
+    std::shared_ptr<Took> put_taken(const std::string& path, const std::string& text, const LogEntry& e, const Old& old,
+                                    uint64_t& seq);
+    void curve_back(int out, bool graphic, const Curve& was);
     void merge();
     void migrate();
     void touch(int out, int64_t now);
@@ -452,7 +471,7 @@ private:
     bool fit_graphic_ = false;
     std::map<std::string, Pending> pending_;
     std::vector<std::pair<std::string, std::string>> notes_;
-    std::vector<uint64_t> exports_;
+    std::vector<uint64_t> exports_, lost_, later_;
     std::vector<PersistMade> exported_;
     bool full_noted_ = false;
     bool dirty_[kEqSlots] = {};

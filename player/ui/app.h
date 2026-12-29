@@ -92,6 +92,7 @@
 #include "svclogin.h"
 #include "svcpage.h"
 #include "syncmodel.h"
+#include "syncold.h"
 #include "syslink.h"
 #include "tiles.h"
 #include "usbdacpage.h"
@@ -124,6 +125,10 @@ bool area_target(const Snapshot& lib, bool album, uint32_t index);
 Canvas origin_canvas(const Canvas& c, int ox, int oy);
 
 enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path, Running };
+
+struct SyncPass;
+struct Took;
+
 enum class ListEdit : uint8_t {
     Ok,
     Card,
@@ -2530,6 +2535,13 @@ public:
     void set_persist(Persist* p) { persist_ = p; }
     void set_home_record(std::string path) { home_record_ = std::move(path); }
     void set_log(ChgLog* l) { log_ = l; }
+    void set_settings_owed(std::shared_ptr<SettingsOwed> o) { set_owed_ = std::move(o); }
+    std::shared_ptr<Took> sync_own(const LogEntry& e, const std::string& data, int64_t now, std::string& why, bool& held);
+    void sync_own_end();
+    bool sync_kept(uint64_t under, std::string& why);
+    std::shared_ptr<Took> sync_take(const SyncPass& p, std::string& why, bool& held);
+    bool sync_back() const;
+    int sync_bring_back();
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
     std::pair<fx, fx> storage_row() const;
@@ -3867,6 +3879,9 @@ private:
     void bt_radio_down(int64_t now);
     void store_prefs(const Prefs& p, int64_t now, uint32_t through = 0);
     void log_prefs(const Prefs& was, const Prefs& now, LogBy by);
+    bool put_setting(const std::string& key, const std::string& value, int64_t now, std::string& why);
+    std::string setting_now(const std::string& key) const;
+    void setting_back(const std::string& key, const std::string& from, const std::string& to);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);
     void usb_debug_changed(bool on);
@@ -3958,7 +3973,14 @@ private:
     bool sync_shut(int64_t now);
     void sync_say(const std::string& text, int64_t now);
     bool sync_leave(int64_t now);
+    bool take_setting(const std::string& key, const std::string& value, int64_t now, std::string& why);
+    bool take_eq_key(const std::string& key, const std::string& value, int64_t now, std::string& why);
     void sync_tick(int64_t now);
+    void sync_marks_on();
+    void sync_look();
+    void sync_restore(int64_t now);
+    SyncOld& sync_old();
+    std::vector<std::string> sync_old_lists() const;
     void play_edge();
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Crossfeed, Search, Wifi, UsbDac, UsbAnswer
@@ -9441,6 +9463,9 @@ private:
     SyncSend* sync_send_ = nullptr;
     SyncView sync_v_;
     WebKey sync_key_{};
+    SyncOld sync_old_;
+    bool sync_back_shown_ = false;
+    std::shared_ptr<SettingsOwed> set_owed_;
     SyncDialog sync_ask_ = SyncDialog::Pair;
     uint32_t sync_asked_ = 0, sync_digits_ = 0;
     uint64_t sync_pair_id_ = 0;
@@ -9505,6 +9530,7 @@ private:
     bool read_play_ = false;
     std::string read_name_;
     TextSpot read_file_;
+    std::string read_path_;
     std::pair<uint32_t, uint32_t> read_at_{kReadNone, 0};
     int64_t read_at_ms_ = 0, read_saved_ms_ = -(1LL << 40), read_keep_at_ = -1, read_pages_ms_ = 0, read_open_at_ = 0;
     uint64_t read_shelf_ = 0, read_contents_ = 0;

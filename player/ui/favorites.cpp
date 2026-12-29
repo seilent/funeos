@@ -5,6 +5,8 @@
 #include <cstdio>
 #include <cstring>
 #include <iterator>
+#include <unistd.h>
+#include <unordered_set>
 #include <utility>
 
 #include "../board/board.h"
@@ -14,6 +16,7 @@
 #include "../lib/index.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
+#include "../lib/taken.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -71,7 +74,11 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
         index();
         return;
     }
-    failed_ = false;
+    failed_ = entered_ = false;
+    there_ = status > 0;
+    bare_ = !there_ || access(bare_file().c_str(), F_OK) == 0;
+    marked_ = there_ ? nullptr : std::make_shared<std::atomic<bool>>(false);
+    moved_.reset();
     d_.doc = status > 0 ? m3u_parse(raw, d_.dir, root_) : M3u{};
     list_logged(*logged_, m3u_rows(d_.doc));
     ready_ = true;
@@ -103,21 +110,46 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
     resolve();
 }
 
-uint64_t Favorites::save(LogBy by)
+std::function<bool()> Favorites::mark_first() const
+{
+    uint64_t card = log_ && !data_.empty() ? log_->card() : 0;
+    return [log = log_, card, key = hash64(d_.list.source), path = bare_file(), marked = marked_] {
+        LogRec r;
+        if (!card || *marked || (log->findable(card) && !log->find(card, LogKind::Playlist, key, r)))
+            return true;
+        *marked = write_atomic(path, "", 0, "", board::kDataMode, WriteForm::Synced);
+        if (!*marked)
+            fprintf(stderr, "funeos: %s not written: %s\n", path.c_str(), strerror(errno));
+        return marked->load();
+    };
+}
+
+uint64_t Favorites::save(LogBy by, const std::shared_ptr<ListIn>& in, bool same, const std::shared_ptr<TakeLook>& beat)
 {
     if (!persist_)
         return 0;
     std::vector<uint8_t> bytes = m3u_bytes(d_.doc);
     uint32_t crc = crc32(bytes.data(), bytes.size());
     uint64_t size = bytes.size();
-    uint64_t seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
-    waits_.add(seq, d_.list.source);
+    uint64_t seq = 0;
+    if (!same || adopted_) {
+        if (marked_) {
+            auto own = std::make_shared<const std::vector<uint8_t>>(std::move(bytes));
+            std::vector<Segment> segs = {{own->data(), own->size()}};
+            seq = persist_->write(file(), own, std::move(segs), 0644, WriteForm::Synced, mark_first());
+        } else {
+            seq = persist_->write(file(), std::move(bytes), adopted_ ? file() + ".new" : "", 0644, WriteForm::Synced);
+        }
+        waits_.add(seq, d_.list.source);
+        there_ = true;
+    }
     std::move(owed_.begin(), owed_.end(), std::back_inserter(sent_));
     owed_.clear();
     if (!sent_.empty())
         sent_.back().crcs.push_back(crc);
     std::vector<std::string> rows = m3u_rows(d_.doc);
-    log_list(persist_, log_, file(), d_.list.source, logged_, std::move(rows), false, by, "", crc, size);
+    log_list(persist_, log_, file(), d_.list.source, logged_, std::move(rows), false, by, "", crc, size, in, beat,
+             moved_);
     return seq;
 }
 
@@ -132,6 +164,7 @@ bool Favorites::poll(const std::string& card_id, uint32_t card_gen, bool holding
     if (waits_.poll(persist_, card_id, card_gen, holding, card_ok && !holding && at_rest).empty()) {
         if (wrote && !waits_.pending()) {
             sent_.clear();
+            moved_.reset();
             replayed_ = stuck_ = false;
         }
         return false;
@@ -353,6 +386,11 @@ int Favorites::link(const std::vector<M3uMove>& moved, bool fold)
         fprintf(stderr, "funeos: %s not relinked: %s\n", d_.list.name.c_str(), strerror(EFBIG));
         return -1;
     }
+    auto rows = std::make_shared<ListMoved>(moved_ ? *moved_ : ListMoved());
+    for (size_t i = 0; i < doc.items.size(); i++)
+        if (const M3uItem &now = doc.items[i], &was = d_.doc.items[i]; now.rel != was.rel)
+            rows->from[track_key(now.rel, now.cue)] = track_key(was.rel, was.cue);
+    moved_ = std::move(rows);
     d_.take(std::move(doc));
     return 1;
 }
@@ -372,6 +410,128 @@ uint32_t Favorites::relink(const std::vector<M3uMove>& moved, bool fold, LogBy b
     save(by);
     resolve();
     return 1;
+}
+
+ListTook Favorites::take_rows(const std::shared_ptr<ListIn>& in, Favorites& other, std::string& why)
+{
+    if (waiting_ > 0 || other.waiting_ > 0)
+        return ListTook::Later;
+    if (!persist_ || !log_) {
+        why = "not written";
+        return ListTook::No;
+    }
+    if (!editable() || !other.editable()) {
+        why = failed_ || other.failed_ ? "not readable" : "in use";
+        return ListTook::No;
+    }
+    finish();
+    in->other = other.d_.list.source;
+    auto work = [log = log_, in](TakeLook& l) { list_later(*log, *in, l); };
+    if (!take_looked(*persist_, in->look, rev_ + other.rev_, work))
+        return ListTook::Later;
+    if (!in->look->later.empty()) {
+        why = "changed";
+        return ListTook::No;
+    }
+    for (ListRowIn& r : in->rows) {
+        r.lost = in->look->lost.count(r.key) != 0;
+        r.even = in->look->even.count(r.key) != 0;
+    }
+    ListBuilt b = list_take(d_.doc, d_.dir, root_, d_.list.source, in->rows, in->had);
+    if (b.why) {
+        why = b.why;
+        return ListTook::No;
+    }
+    std::unordered_set<uint64_t> lost(b.lost.begin(), b.lost.end()), unfit(b.unfit.begin(), b.unfit.end());
+    for (ListRowIn& r : in->rows) {
+        r.lost = lost.count(r.key) != 0;
+        if (unfit.count(r.key))
+            in->look->beaten.erase(r.row);
+    }
+    d_.doc = std::move(b.doc);
+    in->through = std::move(b.through);
+    in->refused = b.no.size();
+    in->took.no = std::move(b.no);
+    in->took.unfit = std::move(b.unfit);
+    save(LogBy::Unit, in, b.same && there_);
+    resolve();
+    if (in->look->beaten.empty())
+        return ListTook::Yes;
+    M3u doc = other.d_.doc;
+    other.drop_rows(in->look);
+    in->took.end = [in = in.get(), &other, rev = other.rev_, doc = std::move(doc)] {
+        if (!in->took.took && other.rev_ == rev)
+            other.put_doc(doc);
+    };
+    return ListTook::Yes;
+}
+
+void Favorites::drop_rows(const std::shared_ptr<TakeLook>& beat)
+{
+    M3u doc = d_.doc;
+    for (size_t i = doc.items.size(); i-- > 0;)
+        if (const M3uItem& it = doc.items[i];
+            it.entry && !it.rel.empty() && beat->beaten.count(log_rel(track_key(it.rel, it.cue)))) {
+            size_t u = m3u_unit(doc, i);
+            m3u_erase(doc, i);
+            i = u;
+        }
+    put_doc(std::move(doc), beat);
+}
+
+void Favorites::put_doc(M3u doc, const std::shared_ptr<TakeLook>& beat)
+{
+    d_.doc = std::move(doc);
+    d_.index();
+    save(LogBy::Unit, nullptr, false, beat);
+    index();
+}
+
+int Favorites::bring_back(const Favorites& other)
+{
+    std::string copy = file() + kListBefore;
+    std::vector<uint8_t> raw;
+    if (!editable() || !other.editable() || !persist_ || !read_file(copy, raw, kListReadMax))
+        return -1;
+    finish();
+    std::unordered_set<std::string> skip;
+    for (const std::string& r : m3u_rows(other.d_.doc))
+        skip.insert(log_rel(r));
+    std::vector<std::string> was = m3u_rows(m3u_parse(raw, d_.dir, root_));
+    ListBuilt b = list_take(d_.doc, d_.dir, root_, d_.list.source,
+                            list_missing(d_.list.source, was, m3u_rows(d_.doc), skip), {});
+    if (b.why) {
+        fprintf(stderr, "funeos: %s not brought back: %s\n", d_.list.name.c_str(), b.why);
+        return -1;
+    }
+    d_.doc = std::move(b.doc);
+    if (!b.same) {
+        save(LogBy::Unit);
+        resolve();
+    }
+    std::vector<uint8_t> now = m3u_bytes(d_.doc);
+    persist_->call(
+        copy,
+        [copy, path = file(), size = now.size(), crc = crc32(now.data(), now.size())] {
+            std::vector<uint8_t> in;
+            if (!read_file(path, in, size + 1) || in.size() != size || crc32(in.data(), in.size()) != crc)
+                return;
+            if (unlink(copy.c_str()) == 0)
+                fsync_dir(dir_of(copy));
+            else if (errno != ENOENT)
+                fprintf(stderr, "funeos: %s not removed: %s\n", copy.c_str(), strerror(errno));
+        },
+        {}, false);
+    return (int)b.added;
+}
+
+void Favorites::enter()
+{
+    if (entered_ || !editable() || !there_ || !persist_ || !log_ ||
+        !log_->findable(log_->card()))
+        return;
+    entered_ = true;
+    list_finds(persist_, log_, file(), d_.list.source, logged_, bare_ ? bare_file() : "");
 }
 
 bool Favorites::owe(const std::vector<M3uMove>& moved, bool fold, LogBy by)

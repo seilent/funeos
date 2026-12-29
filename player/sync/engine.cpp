@@ -5,16 +5,30 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <tuple>
 #include <unistd.h>
+#include <unordered_set>
 
 #include "../core/clock.h"
 #include "../core/logevent.h"
 #include "../lib/chglog.h"
 #include "../lib/ident.h"
+#include "../lib/m3u.h"
+#include "../lib/taken.h"
+#include "../lib/took.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
 
 namespace fd {
+
+namespace {
+
+uint64_t unfit_id(const SyncWork& w)
+{
+    return hash64(std::to_string(w.key) + " " + std::to_string(w.stamp), (uint64_t)w.kind);
+}
+
+}
 
 SyncEngine::SyncEngine(SyncEngineOptions o) : o_(std::move(o)), path_(o_.dir + "/group")
 {
@@ -483,6 +497,7 @@ void SyncEngine::on_order(const SyncOrder& c, int64_t now)
         quiet_ = now;
         for (Peer& p : peers_) {
             p.stuck = false;
+            p.unfit.clear();
             p.skip = p.rest = 0;
             reset(p);
         }
@@ -762,6 +777,7 @@ bool SyncEngine::make_run(Peer& p)
     if (!r->me.set.card)
         r->kinds &= (uint16_t)~(sync_bit(LogKind::Artist) | sync_bit(LogKind::Source) | sync_bit(LogKind::ArtBlock));
     r->marks = marks();
+    r->seen = o_.ident->hlc();
     r->id = ++runs_;
     r->mine = std::make_unique<SyncTable>(r->group, r->me, r->peer, r->kinds);
     if (r->mine->load(sources(r->me.set)) != 1) {
@@ -771,6 +787,7 @@ bool SyncEngine::make_run(Peer& p)
         return false;
     }
     r->mine->sums(r->sums);
+    r->local = r->mine->locals();
     p.run = std::move(r);
     return true;
 }
@@ -858,7 +875,14 @@ void SyncEngine::plan(Peer& p, int64_t now)
     rule.take = r.group.mode == SyncMode::Primary ? SyncTake::Primary
                 : r.group.mode == SyncMode::Sync  ? SyncTake::Sync
                                                   : SyncTake::Fill;
+    p.under = 0;
+    if (rule.take == SyncTake::Primary) {
+        std::string from((const char*)r.group.primary.data(), r.group.primary.size());
+        p.under = hash64(from, r.group.stamp);
+        p.under += !p.under;
+    }
     SyncCounts n;
+    uint32_t unfit = 0;
     if (r.group.mode != SyncMode::Primary || r.group.primary == p.key) {
         r.theirs->seal();
         r.mine->acts_against(*r.theirs);
@@ -871,17 +895,47 @@ void SyncEngine::plan(Peer& p, int64_t now)
         n.rename += (uint32_t)names.size();
         std::fill_n(p.need, 2, 0);
         std::fill_n(p.files, 2, 0);
-        for (const SyncWork& w : plan.work) {
-            if (!o_.desk || w.kind != LogKind::File || w.own ||
-                (w.step != SyncStep::Add && w.step != SyncStep::Stamp))
+        for (SyncWork& w : plan.work) {
+            bool own = sync_own_kind(w.kind), mark = sync_mark_kind(w.kind), file = w.kind == LogKind::File;
+            bool loss = mark && o_.losses;
+            bool on = w.step == SyncStep::Add || w.step == SyncStep::Stamp ||
+                      (w.step == SyncStep::Replace && (loss || ((own || mark) && rule.take == SyncTake::Sync))) ||
+                      (w.step == SyncStep::Remove && loss && w.kind != LogKind::Playlist);
+            if (!o_.desk || (!own && !mark && !file) || !on || (w.own && (!mark || w.step == SyncStep::Stamp)))
                 continue;
+            if (mark)
+                lands(r, w);
             p.work.push_back(w);
-            const SyncItem* t = w.step == SyncStep::Add ? r.theirs->find(w.kind, w.key) : nullptr;
+            const SyncItem* t = w.step == SyncStep::Add && file ? r.theirs->find(w.kind, w.key) : nullptr;
             p.need[w.at == SyncAt::Area] += t ? t->size : 0;
             p.files[w.at == SyncAt::Area] += t != nullptr;
         }
+        std::unordered_set<uint64_t> lists;
+        for (const SyncWork& w : p.work)
+            if (sync_list_kind(w.kind) && !p.unfit.count(unfit_id(w)))
+                lists.insert(w.from);
+        auto left = [&](const SyncWork& w) {
+            if (!p.unfit.count(unfit_id(w)) || (sync_list_kind(w.kind) && lists.count(w.from)))
+                return false;
+            (w.kind == LogKind::Setting        ? n.settings
+             : sync_text_kind(w.kind)          ? n.eq
+             : w.step == SyncStep::Replace     ? n.marks_replace
+             : w.step == SyncStep::Remove      ? n.marks_remove
+                                               : n.other_add)--;
+            unfit++;
+            return true;
+        };
+        p.work.erase(std::remove_if(p.work.begin(), p.work.end(), left), p.work.end());
+        auto rank = [](const SyncWork& w) {
+            bool mark = sync_mark_kind(w.kind), list = sync_list_kind(w.kind);
+            int first = sync_text_kind(w.kind) ? 0 : sync_own_kind(w.kind) ? 1 : mark ? 3 : 2;
+            return std::make_tuple(first, mark && !list, list ? w.from : 0, mark ? w.at : SyncAt::Own,
+                                   mark ? w.kind : LogKind::File, w.kind == LogKind::History ? w.stamp : 0);
+        };
+        std::stable_sort(p.work.begin(), p.work.end(),
+                         [&rank](const SyncWork& a, const SyncWork& b) { return rank(a) < rank(b); });
     }
-    if (p.work.empty()) {
+    if (p.work.empty() && !unfit) {
         p.nots.clear();
         p.landed = p.missed = 0;
         p.lacks = 0;
@@ -1051,11 +1105,10 @@ bool SyncEngine::held(const Peer& p, const SyncAskOf& a, SyncFound& out) const
     if (!other)
         return false;
     SyncTable t(record_->group(), *me, *other, kSyncKindsAll);
-    for (SyncAt at : {SyncAt::Card, SyncAt::Area}) {
-        LogRec r;
+    for (SyncAt at : {SyncAt::Card, SyncAt::Area, SyncAt::Own}) {
         SyncEntry x;
-        if (!storage(at) || !o_.log->find(storage(at), a.kind, a.key, r) || r.hlc != a.stamp ||
-            !t.entry(at, a.kind, r, x) || x.state != SyncState::Live || !t.add(x))
+        LogEntry local;
+        if (!mine(p, at, a.kind, a.key, &a.stamp, x, local) || x.state != SyncState::Live || !t.add(x))
             continue;
         out.area = at == SyncAt::Area;
         out.entry = std::move(x.e);
@@ -1064,7 +1117,112 @@ bool SyncEngine::held(const Peer& p, const SyncAskOf& a, SyncFound& out) const
     return false;
 }
 
-bool SyncEngine::good(const Peer& p, const SyncWork&, const LogEntry& e) const
+bool SyncEngine::mine(const Peer& p, SyncAt at, LogKind kind, uint64_t key, const uint64_t* stamp,
+                      SyncEntry& shared, LogEntry& local) const
+{
+    const SyncMember *me = record_->self(), *other = me ? record_->group().live(p.key) : nullptr;
+    if (!other || (at == SyncAt::Own) != ((sync_bit(kind) & kSyncKindsOwn) != 0) ||
+        (at != SyncAt::Own && !storage(at)))
+        return false;
+    SyncTable t(record_->group(), *me, *other, kSyncKindsAll);
+    if (p.run && p.run->local)
+        t.use(p.run->local);
+    for (uint64_t k : {key, t.local(at, kind, key)}) {
+        LogRec r;
+        if (o_.log->find(storage(at), kind, k, r) && (!stamp || r.hlc == *stamp) && !r.tomb &&
+            log_parse(r.entry, local) && t.entry(at, kind, r, shared) && shared.e.key == key)
+            return true;
+    }
+    return false;
+}
+
+bool SyncEngine::lost(const Peer& p, const SyncWork& w, LogEntry& e) const
+{
+    SyncEntry x;
+    LogEntry local;
+    if (!mine(p, w.at, w.kind, w.key, nullptr, x, local) || x.state != SyncState::Live)
+        return false;
+    e = std::move(x.e);
+    e.hlc = w.stamp;
+    e.origin = w.origin;
+    e.clock = 0;
+    e.prov = {};
+    e.item.flags = kLogGone;
+    return true;
+}
+
+bool SyncEngine::in_area(const SyncWork& w, const LogEntry& e, bool& here) const
+{
+    const LogItem& i = e.item;
+    std::string path, head;
+    uint32_t n = 0;
+    uint64_t before = 0;
+    bool album = i.name.find('\n') != std::string::npos, both = storage(SyncAt::Card) && storage(SyncAt::Area);
+    here = true;
+    if (w.kind == LogKind::PlRow)
+        (void)row_split(i.value, path, n, before);
+    else if (w.kind == LogKind::Book && album)
+        (void)book_split(i.value, head, path);
+    else if (w.kind != LogKind::Playlist && !album && (w.kind != LogKind::Pin || i.value == std::string(1, '\0')))
+        path = i.name;
+    bool area = w.at == SyncAt::Area || !storage(SyncAt::Card);
+    if (path.empty() || (w.step == SyncStep::Remove && w.at != SyncAt::Own) ||
+        (!both && w.kind != LogKind::Book))
+        return area;
+    if (size_t cut = path.rfind('#'); cut != std::string::npos && cut + 1 < path.size() &&
+                                      path.find_first_not_of("0123456789", cut + 1) == std::string::npos)
+        path.resize(cut);
+    for (SyncAt at : {SyncAt::Card, SyncAt::Area}) {
+        LogRec r;
+        LogEntry f;
+        if (storage(at) && o_.log->find(storage(at), LogKind::File, hash64(path), r) && r.here && !r.tomb &&
+            log_parse(r.entry, f) && !(f.item.flags & kLogGone))
+            return at == SyncAt::Area;
+    }
+    here = false;
+    return area;
+}
+
+void SyncEngine::lands(const Run& r, SyncWork& w) const
+{
+    if (w.kind == LogKind::History)
+        return;
+    const SyncItem* m = r.mine->find(w.kind, w.key);
+    SyncAt at = r.me.set.card ? SyncAt::Card : SyncAt::Area;
+    if (sync_list_kind(w.kind)) {
+        w.from = w.kind == LogKind::Playlist ? w.key : r.theirs->list_of(w.key);
+        w.from = w.from ? w.from : r.mine->list_of(w.key);
+        const SyncItem* l = r.mine->find(LogKind::Playlist, w.from);
+        at = l && l->live() ? l->at : at;
+    }
+    w.at = m && m->live() ? m->at : at;
+}
+
+std::vector<SyncEngine::Had> SyncEngine::had(const Peer& p) const
+{
+    std::vector<Had> v;
+    if (!p.run || !p.run->mine)
+        return v;
+    std::unordered_set<uint64_t> lists;
+    bool history = false;
+    for (const SyncWork& w : p.work) {
+        if (sync_list_kind(w.kind))
+            lists.insert(w.from);
+        history = history || w.kind == LogKind::History;
+    }
+    for (const SyncItem& i : p.run->mine->items()) {
+        if (!i.live() || (i.kind != LogKind::PlRow && i.kind != LogKind::History))
+            continue;
+        uint64_t list = i.kind == LogKind::PlRow ? p.run->mine->list_of(i.key) : 0;
+        if (list ? lists.count(list) != 0 : i.kind == LogKind::History && history)
+            v.push_back({list, i.at, {i.key, i.stamp, i.origin}});
+    }
+    std::stable_sort(v.begin(), v.end(),
+                     [](const Had& a, const Had& b) { return std::tie(a.list, a.at) < std::tie(b.list, b.at); });
+    return v;
+}
+
+bool SyncEngine::good(const Peer& p, const SyncWork& w, const LogEntry& e) const
 {
     const SyncMember *me = record_->self(), *other = me ? record_->group().live(p.key) : nullptr;
     if (!other || e.item.flags & kLogGone || e.item.mtime < 0)
@@ -1072,24 +1230,38 @@ bool SyncEngine::good(const Peer& p, const SyncWork&, const LogEntry& e) const
     SyncTable t(record_->group(), *other, *me, kSyncKindsAll, sync_stamp_limit(o_.pump.time(), p.time));
     SyncEntry x;
     x.e = e;
+    x.at = w.at;
     x.state = SyncState::Live;
     return t.add(x);
 }
 
-bool SyncEngine::stamped(const SyncWork& w, LogEntry e)
+bool SyncEngine::stamped(const Peer& p, const SyncWork& w, LogEntry e)
 {
-    LogRec r;
-    LogEntry mine;
-    uint64_t id = storage(w.at);
-    if (!id || !o_.log->find(id, w.kind, w.key, r) || r.tomb || !log_parse(r.entry, mine) ||
-        mine.item.size != e.item.size)
+    SyncEntry x;
+    LogEntry m;
+    bool text = sync_text_kind(w.kind);
+    if (!mine(p, w.at, w.kind, w.key, nullptr, x, m) || x.e.item.size != e.item.size ||
+        x.e.item.value != e.item.value ||
+        (text && m.item.crc && e.item.crc && m.item.crc != e.item.crc))
         return false;
-    mine.hlc = e.hlc;
-    mine.origin = e.origin;
-    mine.clock = e.clock;
-    mine.prov = std::move(e.prov);
-    mine.item.flags = (uint8_t)((mine.item.flags & ~(kLogSeed | kLogFound)) | (e.item.flags & kLogFound));
-    return o_.log->apply(id, log_bytes(mine)) == LogPut::Stored;
+    m.hlc = e.hlc;
+    m.origin = e.origin;
+    m.clock = e.clock;
+    m.prov = std::move(e.prov);
+    if (w.kind == LogKind::PlRow)
+        m.item.moved = e.item.moved;
+    m.item.flags = (uint8_t)((m.item.flags & ~(kLogSeed | kLogFound)) | (e.item.flags & kLogFound));
+    return o_.log->apply(storage(w.at), log_bytes(m)) == LogPut::Stored;
+}
+
+bool SyncEngine::text_of(const LogEntry& e, std::string& out) const
+{
+    std::vector<uint8_t> b;
+    if (!read_file(o_.data + "/" + e.item.name, b, kSyncOwnMax + 1) || b.size() != e.item.size ||
+        crc32(b.data(), b.size()) != e.item.crc)
+        return false;
+    out.assign(b.begin(), b.end());
+    return true;
 }
 
 void SyncEngine::begin(Peer& p)
@@ -1097,6 +1269,7 @@ void SyncEngine::begin(Peer& p)
     p.nots.clear();
     p.landed = p.missed = 0;
     p.lacks = 0;
+    auto rows = std::make_shared<const std::vector<Had>>(had(p));
     if (p.run)
         p.run->mine.reset();
     for (int i = 0; i < 2; i++) {
@@ -1123,8 +1296,29 @@ void SyncEngine::begin(Peer& p)
         x.asks++;
         return pump_->send(x.link, f);
     };
+    g.newer = [this](const SyncWork& w, const LogEntry& e) {
+        return mine_later(*o_.log, storage(w.at), w.kind, w.key, e.hlc, e.origin);
+    };
     g.good = [this, key](const SyncWork& w, const LogEntry& e) { return good(*peer(key), w, e); };
-    g.stamp = [this](const SyncWork& w, LogEntry e) { return stamped(w, std::move(e)); };
+    g.stamp = [this, key](const SyncWork& w, LogEntry e) { return stamped(*peer(key), w, std::move(e)); };
+    g.lost = [this, key](const SyncWork& w, LogEntry& e) { return lost(*peer(key), w, e); };
+    g.area = [this](const SyncWork& w, const LogEntry& e, bool& here) { return in_area(w, e, here); };
+    g.had = [rows](const SyncWork& w) {
+        std::vector<RowHad> v;
+        bool list = sync_list_kind(w.kind);
+        if (!list && w.kind != LogKind::History)
+            return v;
+        auto at = std::make_pair(list ? w.from : 0, w.at);
+        auto it = std::lower_bound(rows->begin(), rows->end(), at, [](const Had& h, const auto& k) {
+            return std::tie(h.list, h.at) < std::tie(k.first, k.second);
+        });
+        for (; it != rows->end() && it->list == at.first && it->at == at.second; ++it)
+            v.push_back(it->row);
+        return v;
+    };
+    g.under = p.under;
+    g.seen = p.run ? p.run->seen : 0;
+    g.run = ++takes_;
     p.get = std::make_unique<SyncGet>(std::move(g), std::exchange(p.work, {}));
     p.songs = (uint32_t)p.get->songs();
 }
@@ -1151,6 +1345,11 @@ void SyncEngine::take(Peer& p, bool go, int64_t now)
     p.landed = (uint32_t)p.get->landed();
     p.missed = (uint32_t)p.get->failed();
     p.nots = p.get->nots();
+    if (took)
+        p.unfit.clear();
+    for (const SyncWork& w : p.get->unfit())
+        if (!took)
+            p.unfit.insert(unfit_id(w));
     p.get.reset();
     log_event("funeos: sync with %s: %u songs taken, %zu entries in all, %u not taken\n", SyncKeys::ctr_name(p.key).c_str(),
               p.landed, took, p.missed);
@@ -1172,6 +1371,7 @@ void SyncEngine::give(Peer& p, const LinkFrame& f)
         g.desk = o_.desk;
         g.id = [this] { return ++ids_; };
         g.find = [this, key](const SyncAskOf& a, SyncFound& out) { return held(*peer(key), a, out); };
+        g.text = [this](const LogEntry& e, std::string& out) { return text_of(e, out); };
         g.send = [this, key](const std::vector<uint8_t>& b) { return pump_->send(peer(key)->link, b); };
         p.give = std::make_unique<SyncGive>(std::move(g));
     }
@@ -1234,6 +1434,8 @@ void SyncEngine::refresh(int64_t now)
         marks_ = m;
         for (Peer& p : peers_) {
             p.stuck = false;
+            if (now >= own_till_)
+                p.unfit.clear();
             if (p.run && !(p.run->marks == m) && !takes(p) && !p.say.takes)
                 reset(p);
         }

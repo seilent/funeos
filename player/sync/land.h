@@ -5,8 +5,10 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "../lib/took.h"
 #include "../web/cardfs.h"
 #include "desk.h"
 
@@ -24,6 +26,8 @@ struct SyncLandOptions {
     std::function<uint64_t(bool area)> storage;
     std::function<LogPut(uint64_t storage, const LogEntry& e)> apply;
     std::function<void(const std::vector<std::string>& paths)> landed;
+    std::function<std::shared_ptr<Took>(const SyncPass& p, std::string& why, bool& held)> own, take;
+    std::function<void()> rested;
 };
 
 class SyncLand {
@@ -34,7 +38,11 @@ public:
     SyncLand& operator=(const SyncLand&) = delete;
 
     void tick(bool still);
-    bool waits() const { return !jobs_.empty() || (file_ && file_->copy) || (!still_ && !todo_.empty()); }
+    bool waits() const
+    {
+        return !jobs_.empty() || !owns_.empty() || (file_ && file_->copy) ||
+               (!still_ && (!todo_.empty() || !later_.empty()));
+    }
     void stop();
 
 private:
@@ -69,6 +77,8 @@ private:
     void room(const SyncPass& p);
     void offer(SyncPass p);
     void look(const SyncPass& p);
+    bool give(const SyncPass& p);
+    void owned();
     void shut(uint32_t id);
     Job& add(Step s, uint32_t id, bool area, std::shared_ptr<WebCardJob> job);
     void ready(Job& j);
@@ -77,7 +87,7 @@ private:
     void checked(Job& j);
     void opened(Job& j);
     void open();
-    void no(uint32_t id, uint8_t code, const std::string& text, bool again = false);
+    void no(uint32_t id, uint8_t code, const std::string& text, bool again = false, bool in_use = false);
     void take(SyncPass p);
     void back(SyncTell what, uint32_t id, uint64_t offset);
     void end(const std::string& sha);
@@ -89,12 +99,13 @@ private:
     SyncLandOptions o_;
     std::unique_ptr<File> file_;
     std::deque<Job> jobs_;
-    std::deque<SyncPass> todo_;
+    std::deque<SyncPass> todo_, later_;
     std::map<uint32_t, Seen> seen_;
     std::vector<std::string> paths_;
+    std::deque<std::pair<uint32_t, std::shared_ptr<Took>>> owns_;
     size_t gone_[2] = {};
     bool draining_[2] = {};
-    bool rest_ = false, still_ = false;
+    bool rest_ = false, still_ = false, owned_ = false, ended_ = false;
 };
 
 }

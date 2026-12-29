@@ -7,6 +7,7 @@
 
 
 #include "../lib/playlists.h"
+#include "../lib/taken.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -509,58 +510,13 @@ SyncPlan sync_plan(const SyncRule& r, const SyncTable& mine, const SyncTable& th
 
 std::vector<uint64_t> sync_list_order(const std::vector<SyncEntry>& rows, const std::vector<uint64_t>& now)
 {
-    struct Row {
-        uint64_t key, stamp, origin;
-    };
-    std::unordered_map<uint64_t, std::vector<Row>> after;
-    std::unordered_map<uint64_t, bool> placed;
+    std::vector<ListRowAt> at;
     for (const SyncEntry& r : rows) {
         uint64_t before = 0;
-        if (r.state != SyncState::Live || !r.e.key || !sync_row_before(r.e.item.value, before) || !placed.emplace(r.e.key, false).second)
-            continue;
-        after[before].push_back({r.e.key, r.e.hlc, r.e.origin});
+        if (r.state == SyncState::Live && sync_row_before(r.e.item.value, before))
+            at.push_back({r.e.key, before, r.e.hlc, r.e.origin});
     }
-    for (auto& a : after)
-        std::sort(a.second.begin(), a.second.end(), [](const Row& x, const Row& y) {
-            return std::tie(x.stamp, x.origin, x.key) < std::tie(y.stamp, y.origin, y.key);
-        });
-    std::vector<uint64_t> out, todo{0};
-    auto walk = [&] {
-        while (!todo.empty()) {
-            uint64_t at = todo.back();
-            todo.pop_back();
-            if (at) {
-                bool& done = placed[at];
-                if (done)
-                    continue;
-                done = true;
-                out.push_back(at);
-            }
-            auto it = after.find(at);
-            if (it != after.end())
-                for (const Row& r : it->second)
-                    todo.push_back(r.key);
-        }
-    };
-    walk();
-    for (uint64_t k : now) {
-        auto it = placed.find(k);
-        if (it != placed.end() && !it->second) {
-            it->second = true;
-            out.push_back(k);
-        }
-    }
-    std::vector<Row> left;
-    for (const auto& a : after)
-        for (const Row& r : a.second)
-            if (!placed[r.key])
-                left.push_back(r);
-    std::sort(left.begin(), left.end(), [](const Row& x, const Row& y) {
-        return std::tie(x.stamp, x.origin, x.key) < std::tie(y.stamp, y.origin, y.key);
-    });
-    for (const Row& r : left)
-        out.push_back(r.key);
-    return out;
+    return list_row_order(at, now);
 }
 
 bool sync_needs_take(const SyncCounts& n, const SyncCounts& done, uint32_t songs, bool first)

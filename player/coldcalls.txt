@@ -84,6 +84,7 @@ fd::WebCards::set_moving
 fd::WebCards::set_outer
 fd::album_name
 fd::book_join
+fd::book_split
 fd::cover_store_path
 fd::exfat_any_hash
 fd::exfat_tree_covered
@@ -104,6 +105,8 @@ fd::mount_opts
 fd::path_of
 fd::pl_allow_drop
 fd::read_count
+fd::row_key
+fd::row_value
 fd::run_step_name
 fd::scrob_facts
 fd::tag_changes

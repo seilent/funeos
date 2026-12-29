@@ -57,6 +57,9 @@ struct LogRest {
     const char* why = "";
 };
 
+enum class LogRowAs : uint8_t { Mine, Changed, Theirs };
+using LogRowsAs = std::function<LogRowAs(const LogItem& item, LogEntry& e)>;
+
 struct LogHooks {
     std::function<bool(LogKind, uint64_t, const LogItem&)> held;
     std::function<bool(uint64_t, uint64_t&)> cursor;
@@ -76,6 +79,7 @@ std::string log_rel(const std::string& name);
 std::string log_view(const std::string& name);
 std::string log_view_album(const std::string& name);
 std::string row_value(const std::string& row, uint32_t n, uint64_t anchor);
+uint64_t row_act(const LogEntry& e);
 uint64_t row_key(const std::string& list, const std::string& row, uint32_t n);
 
 class ChgLog {
@@ -119,7 +123,7 @@ public:
     LogPut found(uint64_t card, LogKind kind, uint64_t key, const LogItem& item, const LogProv& prov,
                  const LogRec* have = nullptr);
     bool rows(uint64_t card, const std::string& list, const std::vector<std::string>& was,
-              const std::vector<std::string>& now, const LogProv& prov);
+              const std::vector<std::string>& now, const LogProv& prov, const LogRowsAs& as = {});
     void reconcile(const LogDiff& d);
     LogRest rest(uint64_t card);
     void swapped();

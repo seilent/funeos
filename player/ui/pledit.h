@@ -16,6 +16,9 @@ namespace fd {
 
 class ChgLog;
 class Persist;
+struct ListIn;
+struct ListMoved;
+struct TakeLook;
 
 struct ListLog {
     std::mutex mu;
@@ -26,7 +29,10 @@ struct ListLog {
 void list_logged(ListLog& st, std::vector<std::string> rows);
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
               std::vector<std::string> now, bool gone, LogBy by, const std::string& from = "", uint32_t crc = 0,
-              uint64_t size = 0);
+              uint64_t size = 0, std::shared_ptr<ListIn> in = nullptr, std::shared_ptr<TakeLook> beat = nullptr,
+              std::shared_ptr<const ListMoved> moved = nullptr);
+void list_finds(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
+                const std::string& bare = "");
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
 
 struct ListWait {
@@ -42,6 +48,7 @@ struct ListWait {
 };
 
 enum class ListLoss : uint8_t { None, Save, Delete };
+enum class ListTook : uint8_t { Later, No, Yes };
 
 class ListWaits {
 public:
@@ -101,6 +108,7 @@ public:
     long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
     long move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by);
     bool drop(const std::string& source, LogBy by, bool unlink_file = true);
+    ListTook take_rows(const std::shared_ptr<ListIn>& in, std::string& why);
     bool shift(const PlaylistSet& shown, const std::string& source, int d);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
@@ -140,7 +148,7 @@ private:
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
     bool fill(Edit& e);
-    uint64_t save(Edit& e, LogBy by);
+    uint64_t save(Edit& e, LogBy by, const std::shared_ptr<ListIn>& in = nullptr, bool same = false);
     void unlink(const Edit& e);
     void settle(Edit& e);
     void own_order(const PlaylistSet& shown);

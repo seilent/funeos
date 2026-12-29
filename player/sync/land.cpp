@@ -25,7 +25,8 @@ bool passes(uint8_t code, const std::string& text)
 
 bool writes(SyncHand h)
 {
-    return h == SyncHand::Room || h == SyncHand::Offer || h == SyncHand::Data || h == SyncHand::Mark || h == SyncHand::End;
+    return h == SyncHand::Room || h == SyncHand::Offer || h == SyncHand::Data || h == SyncHand::Mark ||
+           h == SyncHand::End || h == SyncHand::Take;
 }
 
 }
@@ -41,7 +42,7 @@ SyncLand::Job& SyncLand::add(Step s, uint32_t id, bool area, std::shared_ptr<Web
     return j;
 }
 
-void SyncLand::no(uint32_t id, uint8_t code, const std::string& text, bool again)
+void SyncLand::no(uint32_t id, uint8_t code, const std::string& text, bool again, bool in_use)
 {
     SyncBack b;
     b.what = SyncTell::Not;
@@ -50,6 +51,7 @@ void SyncLand::no(uint32_t id, uint8_t code, const std::string& text, bool again
     b.text = text;
     b.again = again;
     b.held = passes(code, text);
+    b.in_use = in_use;
     desk_.back(std::move(b));
 }
 
@@ -134,6 +136,56 @@ void SyncLand::look(const SyncPass& p)
     j.holds = s->holds();
 }
 
+bool SyncLand::give(const SyncPass& p)
+{
+    if (p.storage && o_.storage(p.area) != p.storage) {
+        no(p.id, proto::err::noCard, "card changed");
+        return true;
+    }
+    const auto& ask = p.what == SyncHand::Own ? o_.own : o_.take;
+    std::string why = ask ? "" : "not here";
+    bool held = false;
+    if (std::shared_ptr<Took> t = ask ? ask(p, why, held) : nullptr) {
+        owned_ = owned_ || p.what == SyncHand::Own;
+        owns_.push_back({p.id, std::move(t)});
+        return true;
+    }
+    if (why.empty())
+        return false;
+    bool later = why == "changed" || why == "not written" || why == kSyncNotKept;
+    uint8_t code = later ? proto::err::staleRev : proto::err::refused;
+    no(p.id, held || why == "hold" ? proto::err::busy : code, why, false, held);
+    return true;
+}
+
+void SyncLand::owned()
+{
+    while (!owns_.empty() && owns_.front().second->done) {
+        auto [id, t] = std::move(owns_.front());
+        owns_.pop_front();
+        if (std::function<void()> end = std::exchange(t->end, nullptr))
+            end();
+        if (t->held) {
+            no(id, proto::err::noCard, "card changed");
+            continue;
+        }
+        for (const auto& n : t->no) {
+            SyncBack b;
+            b.what = SyncTell::Missed;
+            b.id = id;
+            b.name = n.first;
+            b.text = n.second;
+            desk_.back(std::move(b));
+        }
+        SyncBack b;
+        b.what = SyncTell::Landed;
+        b.id = id;
+        b.size = t->took;
+        b.unfit = t->unfit;
+        desk_.back(std::move(b));
+    }
+}
+
 void SyncLand::shut(uint32_t id)
 {
     for (Job& j : jobs_)
@@ -178,10 +230,16 @@ void SyncLand::pass(SyncPass p)
         return offer(std::move(p));
     case SyncHand::Look:
         return look(p);
+    case SyncHand::Own:
+    case SyncHand::Take:
+        if (!later_.empty() || !give(p))
+            later_.push_back(std::move(p));
+        return;
     case SyncHand::Shut:
         return shut(p.id);
     case SyncHand::Rest:
         rest_ = true;
+        ended_ = owned_ || !later_.empty();
         return;
     case SyncHand::Drop:
         if (mine && !file_->ended)
@@ -394,6 +452,14 @@ void SyncLand::tick(bool still)
         take(std::move(p));
     for (SyncPass& p : desk_.passed())
         take(std::move(p));
+    while (!still_ && !later_.empty() && give(later_.front()))
+        later_.pop_front();
+    owned();
+    if (ended_ && owns_.empty() && later_.empty()) {
+        ended_ = false;
+        if (std::exchange(owned_, false) && o_.rested)
+            o_.rested();
+    }
     if (file_ && file_->copy && !store(file_->area)->copying()) {
         file_->copy = false;
         open();
@@ -430,6 +496,8 @@ void SyncLand::stop()
         }
     jobs_.clear();
     todo_.clear();
+    later_.clear();
+    owns_.clear();
 }
 
 }

@@ -6,6 +6,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_set>
 #include <vector>
 
 #include "group.h"
@@ -25,12 +26,13 @@ constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000,
 constexpr int64_t kSyncSaveMs = 30000, kSyncWallMs = 60000;
 
 struct SyncEngineOptions {
-    std::string dir;
+    std::string dir, data;
     Ident* ident = nullptr;
     ChgLog* log = nullptr;
     std::function<uint32_t()> songs;
     std::function<void()> wake;
     SyncDesk* desk = nullptr;
+    bool losses = false;
     SyncPumpOptions pump;
 };
 
@@ -58,13 +60,21 @@ private:
         SyncGroup group;
         SyncMember me, peer;
         std::unique_ptr<SyncTable> mine, theirs;
+        std::shared_ptr<SyncLocal> local;
         SyncSums sums{};
         std::vector<bool> differ;
         std::vector<Mark> marks;
+        uint64_t seen = 0;
         uint32_t id = 0, asked = 0;
         uint16_t kinds = 0, want = 0;
         bool waiting = false;
         size_t got = 0;
+    };
+
+    struct Had {
+        uint64_t list = 0;
+        SyncAt at = SyncAt::Own;
+        RowHad row;
     };
 
     struct Peer {
@@ -89,9 +99,11 @@ private:
         size_t asks = 0;
         bool going = false;
         std::vector<SyncWork> work;
+        uint64_t under = 0;
         uint64_t need[2] = {}, lacks = 0;
         uint32_t files[2] = {}, rooms[2] = {}, songs = 0, landed = 0, missed = 0;
         std::vector<SyncNot> nots;
+        std::unordered_set<uint64_t> unfit;
         std::unique_ptr<SyncGet> get;
         std::unique_ptr<SyncGive> give;
     };
@@ -128,7 +140,14 @@ private:
     void on_back(const SyncBack& b, int64_t now);
     bool held(const Peer& p, const SyncAskOf& a, SyncFound& out) const;
     bool good(const Peer& p, const SyncWork& w, const LogEntry& e) const;
-    bool stamped(const SyncWork& w, LogEntry e);
+    bool stamped(const Peer& p, const SyncWork& w, LogEntry e);
+    bool mine(const Peer& p, SyncAt at, LogKind kind, uint64_t key, const uint64_t* stamp, SyncEntry& shared,
+              LogEntry& local) const;
+    bool lost(const Peer& p, const SyncWork& w, LogEntry& e) const;
+    bool in_area(const SyncWork& w, const LogEntry& e, bool& here) const;
+    void lands(const Run& r, SyncWork& w) const;
+    std::vector<Had> had(const Peer& p) const;
+    bool text_of(const LogEntry& e, std::string& out) const;
     uint64_t storage(SyncAt at) const;
     void fail(Peer& p, const char* why);
     void refuse(SyncNo no);
@@ -159,7 +178,7 @@ private:
     SyncNo no_ = SyncNo::None;
     uint32_t no_gen_ = 0;
     std::string why_, waits_, main_waits_;
-    uint32_t crc_ = 0, ids_ = 0, runs_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0;
+    uint32_t crc_ = 0, ids_ = 0, runs_ = 0, takes_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0;
     std::string joined_name_;
     std::vector<Peer> peers_;
     std::vector<Mark> marks_;

@@ -4,10 +4,12 @@
 #include <cstring>
 #include <tuple>
 
+#include "../board/board.h"
 #include "../lib/fetchtab.h"
 #include "../lib/m3u.h"
 #include "../lib/section.h"
 #include "../lib/playlists.h"
+#include "../lib/taken.h"
 #include "../lib/util.h"
 #include "../ui/prefs.h"
 #include "../web/cardfs.h"
@@ -84,15 +86,18 @@ bool one_name(const std::string& s, size_t from, const char* end)
            s.compare(s.size() - strlen(end), strlen(end), end) == 0;
 }
 
-bool row_parts(const std::string& value, std::string& row, uint32_t& n, uint64_t& before)
+bool row_ok(const std::string& value)
 {
-    size_t len = le<uint16_t>(value, 0);
-    if (value.size() != 2 + len + 12)
-        return false;
-    row = value.substr(2, len);
-    n = le<uint32_t>(value, 2 + len);
-    before = le<uint64_t>(value, 6 + len);
-    return true;
+    std::string row;
+    uint32_t n = 0;
+    uint64_t before = 0;
+    return row_split(value, row, n, before) && !area_rel(row) && clean_rel(row) == row &&
+           row.find_first_of(std::string("\0\r\n", 3)) == std::string::npos;
+}
+
+bool internal(const std::string& name)
+{
+    return area_rel(name) || (name.find('\n') != std::string::npos && log_rel(name) != name);
 }
 
 }
@@ -167,6 +172,8 @@ bool SyncOuts::out(LogKind kind, const std::string& name, std::string& fold, uin
 
 bool sync_name_ok(LogKind kind, const std::string& name)
 {
+    if (internal(name))
+        return false;
     switch (kind) {
     case LogKind::File:
         return !dotted(name) && !deep(name) && log_file_ok(name);
@@ -175,12 +182,18 @@ bool sync_name_ok(LogKind kind, const std::string& name)
         return name == kDislikedFile || name == kFavoritesFile ||
                (!dotted(name) && !deep(name) && ends(name, ".m3u8") && !hearts_twin(name));
     case LogKind::Preset:
+        if (ends(name, ".old.ini") || ends(name, ".old.txt"))
+            return false;
         return name.compare(0, 11, "eq/graphic/") == 0 ? one_name(name, 11, ".ini")
                                                        : name.compare(0, 3, "eq/") == 0 && one_name(name, 3, ".txt");
     case LogKind::EqFile:
-        return one_name(name, 0, ".ini") && name.compare(0, 3, "eq-") == 0;
+        return name == "eq-headphones.ini" || name == "eq-bluetooth.ini" || name == "eq-graphic-headphones.ini" ||
+               name == "eq-graphic-bluetooth.ini";
     case LogKind::Setting:
         return sync_setting(name);
+    case LogKind::Book:
+        return name.find('\n') != std::string::npos ||
+               (board::kReader && !dotted(name) && !deep(name) && ends(name, ".epub") && log_file_ok(name));
     case LogKind::Lyric:
     case LogKind::Offset:
     case LogKind::History:
@@ -208,7 +221,7 @@ bool sync_row_before(const std::string& value, uint64_t& before)
 {
     std::string row;
     uint32_t n = 0;
-    return row_parts(value, row, n, before);
+    return row_split(value, row, n, before);
 }
 
 bool SyncTable::shared(SyncAt at, LogEntry& e) const
@@ -223,10 +236,10 @@ bool SyncTable::shared(SyncAt at, LogEntry& e) const
         std::string row;
         uint32_t n = 0;
         uint64_t before = 0;
-        if (!row_parts(i.value, row, n, before))
+        if (!row_split(i.value, row, n, before))
             return false;
-        auto it = at == SyncAt::Card ? anchors_.find(before) : anchors_.end();
-        i.value = row_value(log_rel(row), n, it == anchors_.end() ? before : it->second);
+        auto it = at == SyncAt::Card ? local_->before.find(before) : local_->before.end();
+        i.value = row_value(log_rel(row), n, it == local_->before.end() ? before : it->second);
     }
     return log_key(e.kind, i.name, i.value, e.key);
 }
@@ -235,17 +248,17 @@ int SyncTable::rows(const SyncSource& s)
 {
     if (s.at != SyncAt::Card || !(kinds_ >> (uint8_t)LogKind::PlRow & 1))
         return 0;
-    anchors_.clear();
+    local_->before.clear();
     return s.walk(LogKind::PlRow, 0, true, [&](const LogRec& r) {
         LogEntry e;
         std::string row;
         uint32_t n = 0;
         uint64_t before = 0;
-        if (r.tomb || !log_parse(r.entry, e) || !row_parts(e.item.value, row, n, before))
+        if (r.tomb || !log_parse(r.entry, e) || !row_split(e.item.value, row, n, before))
             return true;
         std::string rel = log_rel(row);
         if (rel != row)
-            anchors_[r.key] = row_key(e.item.name, rel, n);
+            local_->before[r.key] = row_key(e.item.name, rel, n);
         return true;
     });
 }
@@ -259,8 +272,8 @@ bool SyncTable::entry(SyncAt at, LogKind kind, const LogRec& r, SyncEntry& x) co
     x.e.origin = r.origin;
     x.whole = !r.tomb;
     if (r.tomb) {
-        auto it = kind == LogKind::PlRow && at == SyncAt::Card ? anchors_.find(r.key) : anchors_.end();
-        if (it != anchors_.end())
+        auto it = kind == LogKind::PlRow && at == SyncAt::Card ? local_->before.find(r.key) : local_->before.end();
+        if (it != local_->before.end())
             x.e.key = it->second;
         x.state = SyncState::Gone;
         return true;
@@ -293,8 +306,11 @@ int SyncTable::load(const std::vector<SyncSource>& from)
                 SyncEntry x;
                 if (!entry(s.at, kind, r, x))
                     return true;
-                if (add(x) && x.e.key != r.key)
-                    local_[(size_t)s.at][x.e.key] = r.key;
+                if (!add(x) || x.e.key == r.key)
+                    return true;
+                SyncLocal::Row& l = local_->rows[(size_t)s.at][x.e.key];
+                if (!l.key || x.e.hlc > l.stamp)
+                    l = {r.key, x.e.hlc};
                 return true;
             });
             if (rc != 0)
@@ -320,6 +336,11 @@ bool SyncTable::add(const SyncEntry& x)
     std::string fold;
     if (x.whole && (!sync_name_ok(e.kind, e.item.name) || outs_[0].out(e.kind, e.item.name, fold, lifted) ||
                     outs_[1].out(e.kind, e.item.name, fold, lifted)))
+        return false;
+    bool card = holder_.set.card && other_.set.card;
+    if (x.whole && !card && list_kind(e.kind) && (e.item.name == kFavoritesFile || e.item.name == kDislikedFile))
+        return false;
+    if (x.whole && e.kind == LogKind::PlRow && limit_ != ~0ull && !row_ok(e.item.value))
         return false;
     if (items_.size() >= kSyncItemsMax || text_ > kSyncTextMax) {
         why_ = "too many items";
@@ -572,9 +593,9 @@ uint64_t SyncTable::local(SyncAt at, LogKind kind, uint64_t key) const
 {
     if (kind != LogKind::PlRow && kind != LogKind::History)
         return key;
-    const Pairs& m = local_[(size_t)at];
+    const auto& m = local_->rows[(size_t)at];
     auto it = m.find(key);
-    return it == m.end() ? key : it->second;
+    return it == m.end() ? key : it->second.key;
 }
 
 uint64_t SyncTable::moved_from(uint64_t key) const

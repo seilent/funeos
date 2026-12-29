@@ -23373,9 +23373,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kHosted)
         if (!mount_watch.out())
             watch_library();
-    ident.log().unit_ready = [&ident, data = dirs.data] {
+    auto set_owed = std::make_shared<SettingsOwed>();
+    ident.log().unit_ready = [&ident, data = dirs.data, set_owed] {
         eq_finds(ident.log(), data);
-        settings_finds(ident.log(), data + "/settings.ini");
+        settings_finds(ident.log(), data + "/settings.ini", set_owed.get());
     };
     ident.wire(library, persist, dirs.data, &net_clock);
     art.set_log(&ident.log());
@@ -24382,6 +24383,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_persist(&persist);
     app.set_home_record(dirs.data + "/home.bin");
     app.set_log(&ident.log());
+    app.set_settings_owed(set_owed);
     app.set_play_log(&playlog);
     if constexpr (kListenStats)
         app.set_listen_log(&listen_log);
@@ -25055,6 +25057,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sys->logs_stop();
         if (batrec)
             batrec->mark("off", battery_sample());
+#if FD_NET
+        sync_door.stop();
+#endif
         persist.stop();
         ident.log().hold(true);
         rd.pause_at(SdStep::Poweroff);
@@ -26532,6 +26537,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (sync_want.open && !sync_door.engine && !sync_door.failed) {
             SyncEngineOptions so;
             so.dir = dirs.data + "/sync";
+            so.data = dirs.data;
             so.ident = &ident;
             so.log = &ident.log();
             so.songs = [&sync_songs] { return sync_songs.load(); };
@@ -26546,6 +26552,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sl.landed = [&rd](const std::vector<std::string>& paths) {
                 rd.web_paths(paths, false, std::vector<LogBy>(paths.size(), LogBy::Unit));
             };
+            sl.own = [&app](const SyncPass& p, std::string& why, bool& held) {
+                return app.sync_kept(p.under, why) ? app.sync_own(p.entry, p.data, now_ns() / 1000000, why, held)
+                                                   : nullptr;
+            };
+            sl.take = [&app](const SyncPass& p, std::string& why, bool& held) { return app.sync_take(p, why, held); };
+            sl.rested = [&app] { app.sync_own_end(); };
             SyncView failed;
             if (sync_door.start(std::move(so), std::move(sl), failed.net)) {
                 watch(sync_door.fd);

@@ -3217,9 +3217,12 @@ LogPut ChgLog::change(uint64_t card, LogKind kind, uint64_t key, const LogItem& 
             return LogPut::NotReady;
         }
         LogRec cur;
-        int got = seed || gone ? fetch(l, s, k, key, cur) : 0;
+        bool row = kind == LogKind::PlRow && !gone && !item.moved;
+        int got = seed || gone || row ? fetch(l, s, k, key, cur) : 0;
         if (got < 0 || s->gone)
             return LogPut::NotReady;
+        if (LogEntry was; row && got && !cur.tomb && log_parse(cur.entry, was) && !(was.item.flags & kLogGone))
+            e.item.moved = row_act(was);
         if (seed) {
             if (s->ro)
                 return LogPut::NotReady;
@@ -3766,6 +3769,11 @@ uint64_t row_key(const std::string& list, const std::string& row, uint32_t n)
     return hash64(list + "\n" + row + "\n" + std::to_string(n));
 }
 
+uint64_t row_act(const LogEntry& e)
+{
+    return std::max<uint64_t>(e.item.moved && e.item.moved < e.hlc ? e.item.moved : e.hlc, 1);
+}
+
 std::string row_value(const std::string& row, uint32_t n, uint64_t anchor)
 {
     std::vector<uint8_t> b;
@@ -3892,20 +3900,21 @@ LogPut ChgLog::found(uint64_t card, LogKind kind, uint64_t key, const LogItem& i
 }
 
 bool ChgLog::rows(uint64_t card, const std::string& list, const std::vector<std::string>& was,
-                  const std::vector<std::string>& now, const LogProv& prov)
+                  const std::vector<std::string>& now, const LogProv& prov, const LogRowsAs& as)
 {
     struct Row {
         uint64_t key, anchor;
-        std::string value;
+        uint32_t n;
     };
     auto keyed = [&list](const std::vector<std::string>& rows) {
         std::vector<Row> out;
-        std::unordered_map<std::string, uint32_t> n;
+        std::unordered_map<std::string_view, uint32_t> n;
+        out.reserve(rows.size());
         uint64_t prev = 0;
         for (const std::string& r : rows) {
             uint32_t c = n[r]++;
             uint64_t k = row_key(list, r, c);
-            out.push_back({k, prev, row_value(r, c, prev)});
+            out.push_back({k, prev, c});
             prev = k;
         }
         return out;
@@ -3932,25 +3941,36 @@ bool ChgLog::rows(uint64_t card, const std::string& list, const std::vector<std:
                (p == LogPut::Stored && own && ++put % kRowsFlush == 0 && !flush(s));
         ok = ok && !stop && (p == LogPut::Stored || p == LogPut::Older);
     };
-    for (const Row& r : b) {
-        if (stop)
-            break;
+    auto enter = [&](uint64_t key, LogRowAs how, LogEntry& e) {
+        if (how != LogRowAs::Theirs) {
+            item.moved = how == LogRowAs::Changed ? e.item.moved : 0;
+            return note(change(card, LogKind::PlRow, key, item, prov));
+        }
+        e.key = key;
+        note(apply(card, log_bytes(e)));
+    };
+    for (size_t i = 0; i < b.size() && !stop; i++) {
+        const Row& r = b[i];
         kept.insert(r.key);
         auto it = old.find(r.key);
-        if (it != old.end() && it->second == r.anchor)
+        bool still = it != old.end() && it->second == r.anchor;
+        if (still && !as)
             continue;
         item.flags = 0;
-        item.value = r.value;
-        note(change(card, LogKind::PlRow, r.key, item, prov));
+        item.value = row_value(now[i], r.n, r.anchor);
+        LogEntry e;
+        LogRowAs how = as ? as(item, e) : LogRowAs::Mine;
+        if (!still || how != LogRowAs::Mine)
+            enter(r.key, how, e);
     }
-    for (const Row& r : a) {
-        if (stop)
-            break;
+    for (size_t i = 0; i < a.size() && !stop; i++) {
+        const Row& r = a[i];
         if (kept.count(r.key))
             continue;
         item.flags = kLogGone;
-        item.value = r.value;
-        note(change(card, LogKind::PlRow, r.key, item, prov));
+        item.value = row_value(was[i], r.n, r.anchor);
+        LogEntry e;
+        enter(r.key, as ? as(item, e) : LogRowAs::Mine, e);
     }
     std::lock_guard<std::mutex> l(mu_);
     if (s)

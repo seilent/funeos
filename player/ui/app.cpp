@@ -21256,19 +21256,15 @@ void App::log_prefs(const Prefs& was, const Prefs& now, LogBy by)
         return;
     ChgLog* log = log_;
     std::string data = eqs_.data_dir();
-    persist_->call([log, was, now, by, data] {
-        std::map<std::string, std::string> a = ini_map(prefs_text(was)), b = ini_map(prefs_text(now));
-        LogProv pv;
-        pv.by_kind = by;
+    persist_->call([log, was, now, by, data, owed = set_owed_] {
+        std::map<std::string, std::string> a = sync_settings(prefs_text(was)), b = sync_settings(prefs_text(now));
+        std::map<std::string, std::string> moved;
         for (const auto& kv : b) {
             auto o = a.find(kv.first);
-            if (!sync_setting(kv.first) || (o != a.end() && o->second == kv.second))
-                continue;
-            LogItem it;
-            it.name = kv.first;
-            it.value = sync_value(kv.first, kv.second, data);
-            log->change(0, LogKind::Setting, hash64(kv.first), it, pv);
+            if (o == a.end() || o->second != kv.second)
+                moved[kv.first] = sync_value(kv.first, kv.second, data);
         }
+        settings_enter(*log, moved, by, owed.get());
     });
 }
 
@@ -31672,6 +31668,7 @@ void App::read_open(const std::string& path, uint64_t size, int64_t mtime)
     if constexpr (board::kReader) {
         read_fit();
         read_file_ = TextSpot{};
+        read_path_ = path;
         read_file_.path = hash64(path);
         read_file_.size = size;
         read_file_.mtime = mtime;
@@ -31736,7 +31733,7 @@ void App::read_keep(int64_t now, bool all)
         read_file_.src = at.second;
         read_file_.read = wall_year_ok(wall) ? wall : 0;
         read_saved_ms_ = now;
-        marks_->set_text_spot(read_file_, read_unit_);
+        marks_->set_text_spot(read_file_, read_unit_, read_path_);
     }
 }
 

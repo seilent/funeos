@@ -7,6 +7,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "../audio/src/stretch.h"
@@ -16,12 +17,15 @@ namespace fd {
 
 class ChgLog;
 class Persist;
+struct MarkIn;
+struct MarksIn;
 
 enum class Kind : uint8_t { Song, Album, Artist };
 
 constexpr uint8_t kBookFinished = 1;
 constexpr uint8_t kBookPinned = 2;
 constexpr size_t kBooksCap = 4096;
+constexpr const char* const kMarkOldFiles[] = {"pins.bin", "lyroff.bin", "books.bin", "reads.bin"};
 
 struct BookSpot {
     uint64_t key = 0, name = 0, path = 0, size = 0;
@@ -103,7 +107,11 @@ public:
     const BookSpot* book(uint64_t key) const;
     void set_book(BookSpot b, uint32_t save, LogBy by = LogBy::Unit);
     const TextSpot* text_spot(uint64_t key, bool unit) const;
-    void set_text_spot(TextSpot t, bool unit);
+    void set_text_spot(TextSpot t, bool unit, const std::string& path);
+    bool take(const std::shared_ptr<MarksIn>& in, size_t cap, std::string& why);
+    bool bring_back(const std::string& from, bool unit, size_t cap, uint32_t& n);
+    bool settled() const { return !reading_; }
+    const std::string& folder(bool unit) const { return unit ? unit_dir_ : dir_; }
     uint32_t books_save() const { return std::max(cs_.save, us_.save); }
     uint8_t kept_repeat() const { return home().repeat; }
     void set_kept_repeat(uint8_t r, uint32_t save);
@@ -122,6 +130,16 @@ public:
     uint32_t rev() const { return rev_; }
 
 private:
+    struct Wrote {
+        std::string path;
+        uint64_t size = 0;
+        uint32_t crc = 0;
+    };
+    struct Put;
+    struct Taking;
+    struct Was;
+    bool back(const Was& w);
+    std::vector<Wrote> save_taken(const Was& w);
     bool two() const { return !unit_dir_.empty(); }
     bool lone() const { return two() && dir_.empty(); }
     const MarkSet& home() const { return lone() ? us_ : cs_; }
@@ -138,17 +156,28 @@ private:
     void load_unit();
     void load_order();
     void save_order();
-    void save_history(MarkSet& s);
+    Wrote save_history(MarkSet& s);
     void load_plays();
     void save_plays();
     void move_plays(const IdMoves& moves);
-    void save_pins(MarkSet& s);
-    void save_offsets(MarkSet& s);
+    Wrote save_pins(MarkSet& s);
+    Wrote save_offsets(MarkSet& s);
     void save_through();
     void load_books(MarkSet& s);
-    void save_books(MarkSet& s);
+    Wrote save_books(MarkSet& s);
     void load_reads(MarkSet& s);
-    void save_reads(const MarkSet& s);
+    Wrote save_reads(const MarkSet& s);
+    Wrote write(const std::string& path, std::vector<uint8_t> b);
+    static bool there(const Wrote& w);
+    std::string root_at(bool unit) const;
+    void put_spot(MarkSet& s, const BookSpot& b);
+    void put_text(MarkSet& s, TextSpot t);
+    const char* take_pin(Taking& t, const MarkIn& m, const std::vector<uint32_t>& albums);
+    const char* take_offset(Taking& t, const MarkIn& m);
+    const char* take_book(Taking& t, const MarkIn& m, const std::vector<uint32_t>& albums);
+    const char* take_text(Taking& t, const MarkIn& m);
+    void take_history(Taking& t);
+    static void later(ChgLog& log, const MarksIn& in, std::unordered_set<uint64_t>& out);
     bool edit_pin(MarkSet& s, Kind k, uint64_t key, bool on);
     bool pin_card(Kind k, uint64_t key, bool on, LogBy by);
     void edit_offset(MarkSet& s, uint64_t id, int32_t ms);
@@ -188,6 +217,8 @@ private:
     void log_pin(bool unit, Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
     void log_offset(bool unit, uint64_t id, int32_t ms, LogBy by = LogBy::Unit);
     void log_book(bool unit, const BookSpot& b, LogBy by = LogBy::Unit);
+    void log_text(bool unit, const TextSpot& t, const std::string& path);
+    void log_texts(bool unit, std::vector<TextSpot> reads);
     void log_played(uint64_t id);
 
     Persist* persist_ = nullptr;
@@ -216,7 +247,7 @@ private:
     uint32_t plays_rev_ = 0;
     std::vector<Pin> pins_;
     std::vector<std::pair<uint64_t, int32_t>> offsets_;
-    uint32_t rev_ = 1, off_rev_ = 1, seq_ = 0;
+    uint32_t rev_ = 1, off_rev_ = 1, seq_ = 0, touch_ = 0;
     mutable const Snapshot* area_of_ = nullptr;
     mutable uint32_t area_at_ = 0;
     struct OffsetOwed {

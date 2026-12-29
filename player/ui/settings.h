@@ -280,6 +280,7 @@ public:
         SyncRemoves,
         SyncCard,
         SyncWhat,
+        SyncBack,
         SyncDate,
         SyncLeave,
         SetupStart,

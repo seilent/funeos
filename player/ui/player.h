@@ -452,6 +452,8 @@ public:
     bool book_spot(uint32_t album, uint32_t& chapter, uint32_t& ms) const;
     bool book_from(uint32_t t, bool live, uint32_t& ms) const;
     void set_book_ahead(std::function<void()> f) { ahead_ = std::move(f); }
+    uint64_t book_loaded() const;
+    void book_moved();
     void web_spot(uint32_t t, int64_t ms, bool end, bool whole);
     bool book_resume(uint32_t album, uint32_t& chapter) const;
     uint32_t book_speed() const;

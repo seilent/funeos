@@ -7,6 +7,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -20,6 +21,7 @@
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "accent.h"
+#include "keyboard.h"
 #include "player.h"
 
 namespace fd {
@@ -743,8 +745,40 @@ std::map<std::string, std::string> ini_map(const std::string& text)
     return m;
 }
 
+namespace {
+
+bool setting_here(const std::string& key)
+{
+    auto in = [&key](std::initializer_list<const char*> l) {
+        return std::any_of(l.begin(), l.end(), [&key](const char* k) { return key == k; });
+    };
+    if (key.compare(0, 3, "led") == 0)
+        return *board::kLed;
+    if (in({"hold", "holdSet", "holdModes"}))
+        return board::kHasHold;
+    if (in({"dseeHx", "dcPhase", "vinyl"}))
+        return board::kFxId > 0;
+    if (in({"streaming", "onlineLyrics", "onlinePhotos"}))
+        return board::kHasWifi;
+    if (in({"uiStyle", "colorScheme", "dynamicColor", "nothingText", "nothingSubtext"}))
+        return board::kStyleListed;
+    return key == "apps"            ? board::kHasWifi && board::kSvcBoard != 0
+           : key == "whenIdle"      ? board::kSleep
+           : key == "npButtons"     ? kNpForms
+           : key == "btHybrid"      ? board::kHybrid
+           : key == "background"    ? board::kBackgroundRow
+           : key == "screenOffKeys" ? !board::kHosted && !board::kHasHold
+           : key == "inlineRemote"  ? *board::kInputRemote != 0
+           : key == "accentKeys"    ? kAccentKeys
+                                    : true;
+}
+
+}
+
 bool sync_setting(const std::string& key)
 {
+    if (!setting_here(key))
+        return false;
     for (const char* k : kSyncKeys)
         if (key == k)
             return true;
@@ -754,28 +788,93 @@ bool sync_setting(const std::string& key)
     return false;
 }
 
-std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir)
+namespace {
+
+bool preset_key(const std::string& key)
 {
-    bool path = key == "eqHeadphones" || key == "eqBluetooth" || key == "eqGraphicHeadphones" ||
-                key == "eqGraphicBluetooth";
-    return path && value.compare(0, data_dir.size() + 1, data_dir + "/") == 0 ? value.substr(data_dir.size() + 1)
-                                                                             : value;
+    return key == "eqHeadphones" || key == "eqBluetooth" || key == "eqGraphicHeadphones" || key == "eqGraphicBluetooth";
 }
 
-void settings_finds(ChgLog& log, const std::string& path)
+bool old_preset(const std::string& value)
 {
+    return value.size() > 8 && (value.compare(value.size() - 8, 8, ".old.txt") == 0 ||
+                                value.compare(value.size() - 8, 8, ".old.ini") == 0);
+}
+
+}
+
+std::string sync_value(const std::string& key, const std::string& value, const std::string& data_dir)
+{
+    bool path = preset_key(key) && value.compare(0, data_dir.size() + 1, data_dir + "/") == 0;
+    return path ? value.substr(data_dir.size() + 1) : value;
+}
+
+std::map<std::string, std::string> sync_settings(const std::string& text)
+{
+    std::map<std::string, std::string> all = ini_map(text), out;
+    all.emplace("pullTiles", pull_tiles_text(PullTiles{}));
+    all.emplace("pullIcons", pull_icons_text(PullTiles{}));
+    for (const auto& kv : all)
+        if (sync_setting(kv.first) && !(preset_key(kv.first) && old_preset(kv.second)))
+            out.insert(kv);
+    return out;
+}
+
+bool sync_value_ok(const std::string& key, const std::string& value)
+{
+    if (value.find_first_of("\r\n") != std::string::npos || value != trim(value))
+        return false;
+    std::map<std::string, std::string> m =
+        sync_settings(prefs_text(parse_prefs("whenIdleDefault=sleep\n" + key + "=" + value + "\n")));
+    auto it = m.find(key);
+    return it != m.end() && it->second == value;
+}
+
+void settings_enter(ChgLog& log, const std::map<std::string, std::string>& values, LogBy by, SettingsOwed* owed)
+{
+    LogProv pv;
+    pv.by_kind = by;
+    for (const auto& kv : values) {
+        LogItem it;
+        it.name = kv.first;
+        it.value = kv.second;
+        LogPut r = log.change(0, LogKind::Setting, hash64(kv.first), it, pv);
+        if (!owed)
+            continue;
+        std::lock_guard<std::mutex> l(owed->mu);
+        if (r == LogPut::NotReady || r == LogPut::Full)
+            owed->values[kv.first] = kv.second;
+        else
+            owed->values.erase(kv.first);
+    }
+}
+
+void settings_finds(ChgLog& log, const std::string& path, SettingsOwed* owed)
+{
+    std::map<std::string, std::string> late;
+    if (owed) {
+        std::lock_guard<std::mutex> l(owed->mu);
+        late = owed->values;
+    }
+    settings_enter(log, late, LogBy::Unit, owed);
     std::vector<uint8_t> b;
     if (!read_file(path, b, 1u << 20))
         return;
     std::string data = dir_of(path);
     LogProv pv;
-    for (const auto& kv : ini_map(std::string(b.begin(), b.end()))) {
-        if (!sync_setting(kv.first))
-            continue;
+    for (const auto& kv : sync_settings(std::string(b.begin(), b.end()))) {
         LogItem it;
+        LogRec cur;
+        if (late.count(kv.first))
+            continue;
         it.name = kv.first;
         it.value = sync_value(kv.first, kv.second, data);
-        log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
+        if (log.find(0, LogKind::Setting, hash64(kv.first), cur)) {
+            log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
+            continue;
+        }
+        it.flags = kLogSeed;
+        log.change(0, LogKind::Setting, hash64(kv.first), it, pv);
     }
     log.walked(0, LogKind::Setting);
 }

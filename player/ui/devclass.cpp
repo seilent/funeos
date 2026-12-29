@@ -158,6 +158,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::SyncRemoves:
     case K::SyncCard:
     case K::SyncWhat:
+    case K::SyncBack:
     case K::SyncDate:
     case K::SyncLeave:
     case K::SetupSkip:

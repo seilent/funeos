@@ -2,8 +2,10 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../lib/chglog.h"
@@ -64,6 +66,15 @@ private:
     };
     std::vector<Word> words_;
 };
+struct SyncLocal {
+    struct Row {
+        uint64_t key = 0, stamp = 0;
+    };
+
+    std::unordered_map<uint64_t, Row> rows[3];
+    std::unordered_map<uint64_t, uint64_t> before;
+};
+
 size_t sync_group_of(LogKind kind, uint64_t key);
 int64_t sync_book_time(const LogItem& i);
 bool sync_row_before(const std::string& value, uint64_t& before);
@@ -87,6 +98,8 @@ public:
     const SyncItem* find(LogKind kind, uint64_t key) const;
     const std::vector<SyncItem>& items() const { return items_; }
     uint64_t local(SyncAt at, LogKind kind, uint64_t key) const;
+    const std::shared_ptr<SyncLocal>& locals() const { return local_; }
+    void use(std::shared_ptr<SyncLocal> l) { local_ = std::move(l); }
     uint64_t moved_from(uint64_t key) const;
     const std::vector<SyncTwin>& twins() const { return twins_; }
     const std::vector<SyncDir>& dirs() const { return dirs_; }
@@ -105,7 +118,6 @@ public:
 
 private:
     using Pairs = std::unordered_map<uint64_t, uint64_t>;
-    using Anchors = Pairs;
 
     struct Lift {
         LogKind kind;
@@ -125,8 +137,7 @@ private:
     size_t refused_ = 0, text_ = 0;
     std::vector<SyncItem> items_;
     std::vector<Lift> lifts_;
-    Anchors anchors_;
-    std::vector<Pairs> local_ = std::vector<Pairs>(3);
+    std::shared_ptr<SyncLocal> local_ = std::make_shared<SyncLocal>();
     Pairs moved_;
     std::vector<SyncTwin> twins_, lists_;
     std::vector<std::pair<uint64_t, uint64_t>> row_list_;

@@ -16,6 +16,7 @@
 #include "../lib/index.h"
 #include "../lib/library.h"
 #include "../lib/persist.h"
+#include "../lib/taken.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -62,12 +63,18 @@ void list_logged(ListLog& st, std::vector<std::string> rows)
 }
 
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
-              std::vector<std::string> now, bool gone, LogBy by, const std::string& from, uint32_t crc, uint64_t size)
+              std::vector<std::string> now, bool gone, LogBy by, const std::string& from, uint32_t crc, uint64_t size,
+              std::shared_ptr<ListIn> in, std::shared_ptr<TakeLook> beat, std::shared_ptr<const ListMoved> moved)
 {
     bool area = area_rel(list);
     uint64_t card = !log ? 0 : area ? log->area() : log->card();
-    if (!card || !p || !st)
+    if (!card || !p || !st) {
+        if (in) {
+            in->took.held = true;
+            in->took.done = true;
+        }
         return;
+    }
     {
         std::lock_guard<std::mutex> l(st->mu);
         st->queued++;
@@ -75,22 +82,40 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
     p->call(
         path,
         [log, card, area, path, list = log_rel(list), st, now = std::move(now), gone, by, from = log_rel(from), crc,
-         size]() mutable {
-            auto done = [&st](const std::vector<std::string>* took) {
-                std::lock_guard<std::mutex> l(st->mu);
-                st->queued--;
+         size, in, beat, moved]() mutable {
+            auto done = [&st, &in, log, area, card](std::vector<std::string>* took) {
+                {
+                    std::lock_guard<std::mutex> l(st->mu);
+                    st->queued--;
+                    if (took)
+                        st->rows = std::move(*took);
+                }
+                if (!in)
+                    return;
+                Took& t = in->took;
                 if (took)
-                    st->rows = *took;
+                    t.took = in->rows.size() + in->made - in->refused;
+                else
+                    t.no.push_back({in->list, "not saved"});
+                t.held = !took && (area ? log->area() : log->card()) != card;
+                if (in->look)
+                    in->look->stored = took != nullptr;
+                t.done = true;
             };
             struct stat fs;
             std::vector<uint8_t> b;
+            if (beat && !beat->stored) {
+                done(nullptr);
+                return;
+            }
             if ((from.empty() && gone && (lstat(path.c_str(), &fs) == 0 || errno != ENOENT)) ||
                 (from.empty() && !gone &&
                  (!read_file(path, b, size + 1) || b.size() != size || crc32(b.data(), b.size()) != crc))) {
                 done(nullptr);
                 return;
             }
-            std::vector<std::string> was;
+            std::vector<uint8_t>().swap(b);
+            std::vector<std::string> was, view;
             {
                 std::lock_guard<std::mutex> l(st->mu);
                 if (from.empty() || gone)
@@ -111,22 +136,101 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
                 it.name = list;
                 it.flags = (uint8_t)((gone ? kLogGone : 0) | (from.empty() ? 0 : kLogMoved));
                 it.moved = from.empty() ? 0 : hash64(from);
-                LogPut r = log->change(card, LogKind::Playlist, key, it, pv);
+                LogPut r = in && in->made && !in->own ? log->apply(card, log_bytes(in->entry))
+                                                      : log->change(card, LogKind::Playlist, key, it, pv);
                 ok = r == LogPut::Stored || r == LogPut::Older;
             }
-            auto shared = [area](std::vector<std::string> v) {
-                for (std::string& r : v)
-                    r = area ? log_rel(r) : std::move(r);
-                return v;
-            };
-            ok = log->rows(card, list, shared(was), shared(now), pv) && ok;
+            if (area) {
+                view = now;
+                for (std::vector<std::string>* v : {&was, &view})
+                    for (std::string& r : *v)
+                        r = log_rel(r);
+            }
+            const std::vector<std::string>& to = area ? view : now;
+            LogRowsAs as = in ? list_entries(list, to, *in) : beat ? list_beaten(beat) : LogRowsAs();
+            if (moved)
+                as = list_moved(*log, card, list, moved, std::move(as));
+            ok = log->rows(card, list, was, to, pv, as) && ok;
+            for (size_t i = 0; in && i < in->rows.size(); i++) {
+                const ListRowIn& r = in->rows[i];
+                if (!r.lost)
+                    continue;
+                LogPut put = log->apply(card, log_bytes(row_gone(list, r, in->look->lost.at(r.key))));
+                ok = ok && (put == LogPut::Stored || put == LogPut::Older);
+            }
             done(ok && from.empty() ? &now : nullptr);
         },
-        [st] {
-            std::lock_guard<std::mutex> l(st->mu);
-            st->queued--;
+        [st, in] {
+            {
+                std::lock_guard<std::mutex> l(st->mu);
+                st->queued--;
+            }
+            if (!in)
+                return;
+            in->took.held = true;
+            in->took.done = true;
         },
         false);
+}
+
+void list_finds(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
+                const std::string& bare)
+{
+    p->call(
+        path,
+        [log, list, st, bare] {
+            uint64_t card = log->card();
+            if (!log->findable(card))
+                return;
+            std::vector<std::string> rows;
+            {
+                std::lock_guard<std::mutex> l(st->mu);
+                if (st->queued)
+                    return;
+                rows = st->rows;
+            }
+            std::unordered_set<uint64_t> left;
+            bool read = log->scan(card, LogKind::PlRow, [&](const LogRec& r) {
+                LogEntry e;
+                if (!r.tomb && log_parse(r.entry, e) && !(e.item.flags & kLogGone) && e.item.name == list)
+                    left.insert(r.key);
+                return true;
+            });
+            LogRec cur;
+            uint64_t key = hash64(list);
+            bool known = log->find(card, LogKind::Playlist, key, cur);
+            if (!read || (!known && rows.empty()))
+                return;
+            bool ok = true;
+            auto note = [&ok](LogPut r) { ok = ok && (r == LogPut::Stored || r == LogPut::Older); };
+            std::unordered_map<std::string, uint32_t> n;
+            uint64_t prev = 0;
+            LogItem it;
+            it.name = list;
+            for (const std::string& row : rows) {
+                uint32_t c = n[row]++;
+                uint64_t k = row_key(list, row, c);
+                it.value = row_value(row, c, prev);
+                prev = k;
+                it.flags = known ? kLogFound : kLogSeed;
+                note(left.erase(k) ? log->found(card, LogKind::PlRow, k, it, {})
+                                   : log->change(card, LogKind::PlRow, k, it, {}));
+            }
+            it.value.clear();
+            it.flags = kLogGone;
+            if (!bare.empty() && left.empty() && unlink(bare.c_str()) == 0)
+                fsync_dir(dir_of(bare));
+            if (!bare.empty())
+                left.clear();
+            for (uint64_t k : left)
+                note(log->found(card, LogKind::PlRow, k, it, {}));
+            it.flags = kLogSeed;
+            if (ok && !known)
+                note(log->change(card, LogKind::Playlist, key, it, {}));
+            if (!ok)
+                fprintf(stderr, "funeos: playlist %s not entered in the change log\n", list.c_str());
+        },
+        {}, false);
 }
 
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
@@ -468,7 +572,7 @@ PlaylistEdits::Edit* PlaylistEdits::load(const std::string& source)
     return &(edits_[m3u_fold(source)] = std::move(e));
 }
 
-uint64_t PlaylistEdits::save(Edit& e, LogBy by)
+uint64_t PlaylistEdits::save(Edit& e, LogBy by, const std::shared_ptr<ListIn>& in, bool same)
 {
     rev_++;
     e.by = by;
@@ -480,11 +584,13 @@ uint64_t PlaylistEdits::save(Edit& e, LogBy by)
     std::vector<uint8_t> bytes = m3u_bytes(e.d.doc);
     uint32_t crc = crc32(bytes.data(), bytes.size());
     uint64_t size = bytes.size();
-    uint64_t seq = persist_->write(file, std::move(bytes), e.adopted ? file + ".new" : "", 0644,
-                                   WriteForm::Synced);
-    waits_.add(seq, m3u_fold(e.d.list.source));
+    uint64_t seq = 0;
+    if (!same || e.adopted) {
+        seq = persist_->write(file, std::move(bytes), e.adopted ? file + ".new" : "", 0644, WriteForm::Synced);
+        waits_.add(seq, m3u_fold(e.d.list.source));
+    }
     std::vector<std::string> rows = m3u_rows(e.d.doc);
-    log_list(persist_, log_, file, e.d.list.source, e.logged, std::move(rows), false, by, "", crc, size);
+    log_list(persist_, log_, file, e.d.list.source, e.logged, std::move(rows), false, by, "", crc, size, in);
     if (e.adopted) {
         persist_->remove(file + ".tmp", file);
         persist_->remove(file + ".new", file);
@@ -634,6 +740,54 @@ bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
         log_list(persist_, log_, file_of(source), e.d.list.source, e.logged, {}, true, by);
     }
     return true;
+}
+
+ListTook PlaylistEdits::take_rows(const std::shared_ptr<ListIn>& in, std::string& why)
+{
+    std::string source = (in->area ? kAreaPrefix : "") + in->list, key = m3u_fold(source);
+    auto at = edits_.find(key);
+    bool held = at != edits_.end();
+    if (renaming(source) || (held && (at->second.moving || (at->second.gone && waits_.waiting(key)))))
+        return ListTook::Later;
+    auto no = [&why](const char* text) {
+        why = text;
+        return ListTook::No;
+    };
+    if (!persist_ || !log_)
+        return no("not written");
+    if (!writable_list(source))
+        return no("not allowed");
+    if (!take_looked(*persist_, in->look, rev_, [log = log_, in](TakeLook& l) { list_later(*log, *in, l); }))
+        return ListTook::Later;
+    if (!in->look->later.empty())
+        return no("changed");
+    bool there = taken(file_of(source));
+    Edit* e = held || there ? load(source) : nullptr;
+    if (!e && (there || !in->made))
+        return no(there ? "not readable" : "no such list");
+    std::string base = base_of(source);
+    if (e ? e->d.list.source != source : !playlist_name_ok(base.substr(0, base.rfind('.'))))
+        return no("name not allowed");
+    Edit made;
+    if (!e) {
+        init(made, source);
+        made.d.doc.items.push_back({"#EXTM3U" + made.d.doc.eol, "", false, 0xFFFFFFFFu});
+    }
+    const ListDoc& d = e ? e->d : made.d;
+    ListBuilt b = list_take(d.doc, d.dir, root_of(source), source, in->rows, in->had);
+    if (b.why)
+        return no(b.why);
+    bool same = e && b.same;
+    if (!e)
+        e = &(edits_[key] = std::move(made));
+    e->d.doc = std::move(b.doc);
+    e->d.resolve(snap_.get(), data_, not_read_, keys_.get());
+    in->through = std::move(b.through);
+    in->refused = b.no.size();
+    in->took.no = std::move(b.no);
+    in->took.unfit = std::move(b.unfit);
+    save(*e, LogBy::Unit, in, same);
+    return ListTook::Yes;
 }
 
 void PlaylistEdits::forget(const std::string& source)

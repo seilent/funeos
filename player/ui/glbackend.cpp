@@ -6621,9 +6621,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             run.lower = lower_ns;
             if (seq && !run.first)
                 run.first = seq;
-            if (seq && log_info_on())
-                ups_ring_[ups_at_++ % std::size(ups_ring_)] =
-                    GpuUps{seq, ups_.warm, ups_.room, ups_.room_used, lower_ns};
+            if (seq && log_info_on()) {
+                int64_t last = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)].over;
+                GpuUps& u = ups_ring_[ups_at_++ % std::size(ups_ring_)];
+                u = GpuUps{seq, ups_.warm, ups_.room, ups_.room_used, lower_ns};
+                u.begin = show_tick_;
+                u.last = last;
+            }
             directed_ = false;
             scheme_hold_ = false;
             stalls_ = 0;
@@ -6690,6 +6694,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     u.post_ns = prof::mono_ns() - t0;
                 }
             }
+            if (GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)]; seq && log_info_on() && u.seq == seq)
+                u.over = prof::mono_ns();
             sent_keys_.clear();
             run.post_stale = stale.any() || left_.any() || miss_.cut >= 0;
             run.land = o.land;

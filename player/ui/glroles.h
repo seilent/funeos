@@ -48,7 +48,7 @@ struct GpuPaths {
 
 struct GpuUps {
     uint32_t seq = 0;
-    int64_t warm = 0, room = 0, room_used = 0, lower = -1, post = 0, post_ns = 0;
+    int64_t warm = 0, room = 0, room_used = 0, lower = -1, post = 0, post_ns = 0, begin = -1, over = -1, last = -1;
 };
 
 #ifdef FD_GL

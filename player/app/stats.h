@@ -1850,13 +1850,15 @@ struct Stats {
                 Passed was = cont ? pan_passed : passed;
                 log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f, "
                          "seq %u, post at %lld us, sent %.1f, done %.1f, lower %.1f, warm %lld, room %lld, room used "
-                         "%lld, window %lld in %.1f ms, passed idle %u none %u held %u\n",
+                         "%lld, window %lld in %.1f ms, passed idle %u none %u held %u, begin %.1f, last over %.1f\n",
                          k.c_str(), run_n, cont ? (d.end_ns - pan_end) / 1e6 : -1.0,
                          cont ? (d.post_ns - pan_end) / 1e6 : -1.0, d.gpu_ns / 1e6, d.ready_ns / 1e6, d.pan_ns / 1e6,
                          d.seq, (long long)(d.post_ns / 1000), d.sent_ns >= 0 ? d.sent_ns / 1e6 : -1.0,
                          d.done_ns >= 0 ? d.done_ns / 1e6 : -1.0, u.lower >= 0 ? u.lower / 1e6 : -1.0,
                          (long long)u.warm, (long long)u.room, (long long)u.room_used, (long long)u.post,
-                         u.post_ns / 1e6, passed.idle - was.idle, passed.none - was.none, passed.held - was.held);
+                         u.post_ns / 1e6, passed.idle - was.idle, passed.none - was.none, passed.held - was.held,
+                         cont && u.begin >= 0 ? (u.begin - pan_end) / 1e6 : -99.0,
+                         cont && u.last >= 0 ? (u.last - pan_end) / 1e6 : -99.0);
             }
         }
 #endif

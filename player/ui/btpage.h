@@ -232,7 +232,7 @@ public:
     std::vector<HRow> known() const;
     std::string headset_codec(const std::string& path) const { return codec_of(path, "A2DP-source"); }
     Act known_act(const std::string& path);
-    enum class RailKey { Device = 1, Song, Find, Wait, Codec, Audio, Hybrid, To, From, Answer, Ask };
+    enum class RailKey { Device = 1, Find, Wait, Codec, Audio, Hybrid, To, From, Answer, Ask };
     struct RailRow {
         std::string title, value, path;
         int key = 0;

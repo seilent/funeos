@@ -764,8 +764,7 @@ constexpr Rect turn_cell(int i)
 constexpr int kSetHeadDy = kTextSlotDy - px_of(tok::rail_textBaseline) + px_of(tok::rail_recentLabelDrop);
 static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <= kSetHeadH),
               "a Settings section's name keeps its slot inside its head");
-constexpr uint32_t kRxPivot = 0, kRxEqPivot = 1, kRxFindPivot = 3;
-constexpr int kRxTrack = 2, kRxTop = kNextTop;
+constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
                                         PageId::Eq,   PageId::Bt,  PageId::System};
 constexpr int kListPageCount = 7;
@@ -2159,7 +2158,7 @@ private:
     struct PullCard {
         bool on = false, wide = false, np = false, home = false;
         fx ride = 0, up = 0, go = 0, aside = 0, turn = 0;
-        int size = 0, art = 0, under = 0, rest = 0, right = 0, end = 0, out = 0, lead = 0, low = 0;
+        int size = 0, art = 0, under = 0, rest = 0, right = 0, end = 0, out = 0, lead = 0;
         int from = 0, to = 0;
         double start = 0, stop = 1;
     };
@@ -2355,7 +2354,6 @@ private:
     {
         return page_side(sd, PageId::Rescan) || (page_side(sd, PageId::System) && model(sd).busy);
     }
-    static bool rx_side(const Side& sd) { return page_side(sd, PageId::Bt) && sd.item == kRxPivot; }
     static bool eq_side(const Side& sd)
     {
         return page_side(sd, PageId::Eq) || (page_side(sd, PageId::Bt) && sd.item == kRxEqPivot);
@@ -2838,7 +2836,7 @@ private:
     void cover(int side);
     int list_top(const Side& sd) const
     {
-        if (rx_side(sd) || face_side(sd))
+        if (face_side(sd))
             return px_of(tok::rail_statusH);
         return cols_side(sd) || dev_side(sd) ? px_of(tok::rail_textTop) : row_top(sd, 0) - ctl_h(sd);
     }
@@ -3358,8 +3356,8 @@ private:
     fx swipe_p() const;
     bool stacks(const Side& sd) const
     {
-        return (art_list(sd) || text_list(sd)) && !fed(sd) && !sign_page(sd) && !cols_side(sd) && !rx_side(sd) &&
-               !pr_.bare && sd.screen != (int)Screen::View;
+        return (art_list(sd) || text_list(sd)) && !fed(sd) && !sign_page(sd) && !cols_side(sd) && !pr_.bare &&
+               sd.screen != (int)Screen::View;
     }
     int swipe_lines(int side, Rect band, Rect* out) const;
     void swipe_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
@@ -3534,7 +3532,7 @@ private:
     Rect nine_rect(Rect art, int i) const;
     uint32_t lone_track() const;
     void nine_ops(Frame& f, uint16_t first, Rect art, Rect view) const;
-    void heard_label(Frame& f, uint16_t first, const Side& sd, int dy, Rect clip) const;
+    void heard_label(Frame& f, uint16_t first, int dy, Rect clip) const;
     static bool line_on(const Now& n) { return n.valid || n.phone || n.due; }
     const std::string& np_text(const Slot& sl) const;
     static bool same_row(const Now& a, int i, const Now& b, int j);
@@ -3910,8 +3908,6 @@ private:
     LateSlot late_;
     Rect hero_due_;
     int64_t calm_at_ = -1, next_wake_ = -1;
-    uint32_t phone_ver_ = 0;
-    bool rx_lines_ = false;
     TrackMove tm_;
     RowsMove rv_;
     RowsPlan rp_;

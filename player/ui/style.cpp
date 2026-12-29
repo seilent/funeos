@@ -59,7 +59,6 @@ static_assert(kSwipeStill >= kSwipeEase + kSwipeStep,
               "a swipe draws on until it has caught up with a finger that stops");
 constexpr int64_t kSwipeOpen = INT64_MAX;
 constexpr int kAheadTicks = 12;
-constexpr uint64_t kRxName = 1;
 constexpr const char* kHoldWord[] = {"Hold", "Hold off"};
 static_assert(std::size(kHoldWord) == (size_t)kWordCells && kWordHold == 0 && kWordFree == 1,
               "each hold word has its StyMark cell, Hold first");
@@ -679,8 +678,6 @@ void Style::prepare(int64_t now)
     auto narrow_bump = [&] {
         if (narrow_ >= 0)
             bump_rows_ink(narrow_);
-        if (narrow_ >= 0 && rx_side(sides_[narrow_]))
-            bump(pl_[narrow_], kScreen);
     };
     bool tapped = prov_on_;
     if (prov_on_ && now_.valid && (now_.track == prov_.track || now_.track != prov_from_)) {
@@ -702,7 +699,7 @@ void Style::prepare(int64_t now)
     if (track != shown_.track || phone_song != shown_.phone_song) {
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
-        bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np || rx_side(f);
+        bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np;
         bool here = drawn_ && ((busy() && lined) || top == Screen::Home || top == Screen::Np);
         if (primed_ && skip && (here || lock_still())) {
             static_assert(kNpSlots == 3, "the pending slot is the one neither from nor to");
@@ -761,9 +758,7 @@ void Style::prepare(int64_t now)
         shown_.track = track;
         shown_.phone_song = phone_song;
         shared_gen_++;
-        if (rx_side(f))
-            bump(rows, kScreen);
-        else if (!lined)
+        if (!lined)
             title_bump(front_);
         narrow_bump();
     }
@@ -870,7 +865,6 @@ void Style::prepare(int64_t now)
             keep_rows(in, slots_[newest()].now);
             keep_rows(seen, shown_.now);
         }
-        bool phone = nw.phone && !shown_.now.phone;
         shown_.now = seen;
         slots_[newest()].now = in;
         slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
@@ -882,8 +876,6 @@ void Style::prepare(int64_t now)
         }
         if (!told)
             bump(np, np_slot(newest()));
-        if (phone)
-            phone_ver_ = np.ver + (running() ? 1 : 0);
         if (!told && sets && !held)
             bump_set(newest());
         narrow_bump();
@@ -1138,10 +1130,6 @@ void Style::prepare(int64_t now)
     }
     rows_step(now);
     next_step(now);
-    if (bool rx = shown_.now.phone && slots_[line_slot_].now.phone && np.whole >= phone_ver_; rx != rx_lines_) {
-        rx_lines_ = rx;
-        seq_++;
-    }
     int to = busy() ? move_.to : front_;
     auto shows = [&](Screen s) { return sides_[front_].screen == (int)s || sides_[to].screen == (int)s; };
     const Now& cn = tm_.at >= 0 ? slots_[tm_.to].now : nw;
@@ -1155,7 +1143,7 @@ void Style::prepare(int64_t now)
     face_cell();
     if (!cn.valid && nine_on() && nine_rect(np_art(), 1).empty())
         ids[0] = lone_track();
-    if (shows(Screen::Np) || (cn.phone && (rx_side(sides_[front_]) || rx_side(sides_[to]))))
+    if (shows(Screen::Np))
         cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1, flies);
     recent_step(now);
     pins_step(now);
@@ -1498,9 +1486,6 @@ void Style::feed_page(PageId id, const SetModel& m)
         set_note(was.rows[f.item], to.rows[f.item], frame_now_);
     }
     seq_ += was.name != to.name || was.fill != to.fill || was.busy != to.busy;
-    for (int s = 0; s < 2 && was.name != to.name; s++)
-        if (page_side(sides_[s], id) && rx_side(sides_[s]))
-            bump(pl_[pl_of((uint16_t)(kStyL0 + s))], text_slot(0));
     if (slot >= 0 && was.pivots == to.pivots && was.words == to.words && was.states == to.states &&
         was.title == to.title && was.rows == to.rows) {
         Rect head{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), px_of(tok::rail_textTop)};
@@ -1878,8 +1863,6 @@ void Style::ring_keys(int s, bool fresh)
     for (uint64_t& id : sd.slot_id)
         if (id && row_at(id) < 0 && !(pin && gone(id)))
             id = 0;
-    if (rx_side(sd))
-        sd.slot_id[0] = kRxName;
     auto take = [&](int r) {
         uint64_t id = id_of(sd, r);
         if (!id || slot_by_id(sd, id) >= 0)
@@ -2497,7 +2480,7 @@ void Style::bump_ink(Pl& p, Rect ink, Rect more)
 int Style::page_foot(const Side& sd) const
 {
     std::string word, count;
-    if (fed(sd) || sign_page(sd) || cols_side(sd) || rx_side(sd) || pins(sd) || dev_page(sd))
+    if (fed(sd) || sign_page(sd) || cols_side(sd) || pins(sd) || dev_page(sd))
         return kScreen.y1;
     if (sd.screen == (int)Screen::Home)
         return home_end();
@@ -2515,7 +2498,7 @@ int Style::page_foot(const Side& sd) const
 int Style::rows_foot(const Side& sd) const
 {
     bool art = art_list(sd), narrow = sd.narrow && (sd.screen == (int)Screen::Home || sd.screen == (int)Screen::Np);
-    if (narrow || rx_side(sd) || dev_page(sd) || artist_side(sd))
+    if (narrow || dev_page(sd) || artist_side(sd))
         return kScreen.y1;
     if (sd.screen == (int)Screen::Home)
         return home_end();
@@ -4388,7 +4371,7 @@ int Style::copies(uint16_t* out, int cap) const
     int to = moves ? move_.to : front_;
     const Side& sd = sides_[to];
     const uint16_t ids[] = {(uint16_t)(kStyP0 + to), (uint16_t)(kStyL0 + to), kStyT};
-    int most = sd.screen == (int)Screen::Np || rx_side(sd) || dev_page(sd) ? 3 : 2;
+    int most = sd.screen == (int)Screen::Np || dev_page(sd) ? 3 : 2;
     for (int i = 0; moves && i < most && n < cap; i++)
         if (whole_(ids[i], pl_[pl_of(ids[i])].ver))
             out[n++] = ids[i];
@@ -4400,7 +4383,7 @@ int Style::copies(uint16_t* out, int cap) const
 bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
 {
     const uint16_t ids[] = {(uint16_t)(kStyP0 + side), (uint16_t)(kStyL0 + side), kStyT};
-    int n = sides_[side].screen == (int)Screen::Np || rx_side(sides_[side]) || dev_page(sides_[side]) ? 3 : 2;
+    int n = sides_[side].screen == (int)Screen::Np || dev_page(sides_[side]) ? 3 : 2;
     for (int i = 0; i < n; i++) {
         id = ids[i];
         v = pl_[pl_of(id)].ver;
@@ -5521,7 +5504,7 @@ int Style::drag_ids(uint16_t* out) const
         add((uint16_t)(kStyP0 + s));
     }
     add(kStyText2);
-    if (np_side(sides_[to]) || np_side(sides_[front_]) || rx_side(sides_[to]) || rx_side(sides_[front_]))
+    if (np_side(sides_[to]) || np_side(sides_[front_]))
         add(kStyT);
     add(kStyArt);
     return n;
@@ -5913,7 +5896,7 @@ int Style::row_top(const Side& sd, int row) const
         return px_of(tok::rail_pickTop) + row * (kPickSide + px_of(tok::rail_pickGap));
     if ((Screen)sd.screen == Screen::Album)
         return px_of(tok::rail_trackTop) + ctl + row * px_of(tok::rail_trackPitch);
-    int top = rx_side(sd) ? kRxTop : cols_side(sd) ? cols_top() : px_of(tok::rail_textTop) + ctl;
+    int top = cols_side(sd) ? cols_top() : px_of(tok::rail_textTop) + ctl;
     if (dev_side(sd))
         top += devs_h(frame_now_);
     const std::vector<int>* tops = tops_of(sd);
@@ -6366,7 +6349,7 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
             count = sign_word_;
             return true;
         }
-        if (!set_page(sd) || rx_side(sd) || (sd.item != kNone && sd.item >= model(sd).words.size()))
+        if (!set_page(sd) || (sd.item != kNone && sd.item >= model(sd).words.size()))
             return false;
         word = cased(sd.item != kNone ? model(sd).words[sd.item] : model(sd).title);
         if (int only = model(sd).counted; only < 0 || sd.item == (uint32_t)only)
@@ -7385,10 +7368,6 @@ Act Style::event(const Event& e, int64_t now)
         answer_ = {(uint32_t)vent_.key, t.n, sd.view->words[(size_t)t.n]};
         return Act::Answer;
     case Hit::Hero:
-        if (rx_side(sd)) {
-            set_press_ = {kRxTrack, {}};
-            return Act::Press;
-        }
         open(Screen::Np, kNone, now);
         return Act::None;
     case Hit::Item: {
@@ -8439,11 +8418,6 @@ void Style::bump_times(int slot)
             bump(pl_[pl_of((uint16_t)(kStyL0 + s))], {x1 - tw, r.y0, x1, r.y1});
     if (np_pressed() && tw > 0 && slot == next_set())
         bump_slot(kPressSlot);
-    if (narrow_ >= 0 && rx_side(sides_[narrow_]) && slot == line_slot_) {
-        int nx = edge_of(sides_[narrow_]), s = px64(sides_[narrow_].scroll);
-        if (Rect t = Rect{nx - (x1 - tx), a.y0 - s, nx, a.y1 - s}.intersect(kScreen); !t.empty())
-            bump(pl_[narrow_], t);
-    }
     if (narrow_ < 0 || sides_[narrow_].screen != (int)Screen::Np)
         return;
     if (fresh)
@@ -8610,7 +8584,7 @@ void Style::rows_plan(const Now& a, const Now& b, int n)
 bool Style::list_turns(const Side& sd) const
 {
     return (art_list(sd) || text_list(sd)) && !set_page(sd) && !sign_page(sd) && !face_side(sd) && !dev_page(sd) &&
-           !rx_side(sd) && !fed(sd) && sd.screen != (int)Screen::View && sd.screen != (int)Screen::Music;
+           !fed(sd) && sd.screen != (int)Screen::View && sd.screen != (int)Screen::Music;
 }
 
 void Style::list_ask(int64_t now)

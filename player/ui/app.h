@@ -3412,7 +3412,6 @@ private:
     void bt_turn(const BtEvent& e, int64_t now);
     void bt_ask_way(const std::string& path, int64_t now);
     bool page_question(const BtEvent& e, int64_t now);
-    void style_bt_place(int p, int64_t now);
     bool bt_sheet(SheetAsk& a) const;
     void bt_act(BtPage::Act a, int64_t now, bool by_key);
     bool style_eq_bt() const;
@@ -5219,7 +5218,7 @@ private:
     void pd_page(PageId id, int64_t now);
     PageId jump_mode() const;
     bool jump_blocked(PageId to) const;
-    void open_bt_page(int64_t now, int place = -1);
+    void open_bt_page(int64_t now);
     void open_settings_page(int64_t now);
     void open_search_page(int64_t now);
     void open_wifi_page(int64_t now);

@@ -1059,8 +1059,6 @@ BtPage::Act BtPage::pick(int key, const std::string& path, bool second, int64_t 
     switch ((RailKey)key) {
     case RailKey::Device:
         return tile_act(path, now);
-    case RailKey::Song:
-        return song_act(false);
     case RailKey::Find:
         if (!rows_.v.empty() && rows_.v.back().kind == HRow::Radio)
             return row_action(rows_.count() - 1, false, now);

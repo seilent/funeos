@@ -27641,33 +27641,6 @@ void App::style_bt_known(BtPage::Act a)
         flip_mark();
 }
 
-void App::style_bt_place(int p, int64_t now)
-{
-    if constexpr (board::kStyleUi) {
-        style_.land(now);
-        if (style_.tops(PageId::Bt) && !style_.viewing()) {
-            bool first = style_.page_item() == kNone;
-            if (first || (int)style_.page_item() != p) {
-                bt_page_.show_pivot(p, now);
-                style_pages_feed(now);
-                if (first)
-                    style_.push_pivot(p, now);
-            }
-            style_.pull_close(now);
-            return;
-        }
-        if (style_.holds(PageId::Bt))
-            style_left(style_.remove(PageId::Bt), now);
-        bt_page_.open(p, now);
-        pd_page(PageId::Bt, now);
-        style_pages_feed(now);
-        if (entering(PageId::Bt))
-            style_.enter_pivot(p);
-        else
-            style_.push_pivot(p, -1);
-    }
-}
-
 void App::style_pull_hold(int64_t now)
 {
     if constexpr (board::kStyleUi) {
@@ -28445,10 +28418,8 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
     }
 }
 
-static_assert((uint32_t)BtPage::Devices == style::kRxPivot && (uint32_t)BtPage::Eq == style::kRxEqPivot &&
-                  (uint32_t)BtPage::Search == style::kRxFindPivot &&
-                  (int)BtPage::RailKey::Song == style::kRxTrack,
-              "the style names the Bluetooth page's EQ pivot and its track by their own numbers");
+static_assert((uint32_t)BtPage::Eq == style::kRxEqPivot && (uint32_t)BtPage::Search == style::kRxFindPivot,
+              "the style names the Bluetooth page's EQ and search pivots by their own numbers");
 
 void App::style_bt_rows(style::SetModel& m) const
 {
@@ -79733,7 +79704,7 @@ bool App::jump_blocked(PageId to) const
     return mode != PageId::Hub && gate_shut(mode) && !kept;
 }
 
-void App::open_bt_page(int64_t now, int place)
+void App::open_bt_page(int64_t now)
 {
     if (!prefs().bt_radio)
         return;
@@ -79742,11 +79713,6 @@ void App::open_bt_page(int64_t now, int place)
         guard_leave(mode, GuardGo::Bluetooth, now);
         return;
     }
-    if constexpr (board::kStyleUi)
-        if (place >= 0 && style_on()) {
-            style_bt_place(place, now);
-            return;
-        }
     if (bt_page_.searching())
         pair_menu(false, now);
     if (!press_take(PageId::Bt, (int)PageId::Bt))

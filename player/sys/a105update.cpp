@@ -423,6 +423,48 @@ std::string nwa_tee(const UpdEnv& env, const UptHeader& h, const std::function<v
     return "";
 }
 
+bool nwa_command(const std::vector<uint8_t>& b)
+{
+    static constexpr uint16_t kCompare[] = {
+        0xb510, 0xf5ad, 0x6d88, 0xf44f, 0x50c0, 0, 0, 0xf44f, 0x51c0, 0x4604, 0, 0,
+        0x2800, 0xdb1a, 0x4621, 0xf44f, 0x6288, 0x4668, 0, 0, 0x4620, 0, 0, 0,
+        0, 0x4668, 0, 0, 0, 0, 0xb948, 0, 0, 0, 0, 0x2202,
+        0x2001, 0x701a, 0xf50d, 0x6d88, 0xbd10, 0x2000, 0xf50d, 0x6d88, 0xbd10};
+    static constexpr uint16_t kTaken[] = {0x3000, 0xbf18, 0x2001, 0xbd08};
+    static constexpr char kWord[] = "boot-recovery";
+    constexpr size_t kLow = 23, kHigh = 26, kHeader = 512, kLen = sizeof kCompare;
+    auto half = [&b](size_t at) { return (uint32_t)b[at] | (uint32_t)b[at + 1] << 8; };
+    auto part = [&half](size_t at) {
+        uint32_t h = half(at), l = half(at + 2);
+        return (h & 0xf) << 12 | (h & 0x400) << 1 | (l & 0x7000) >> 4 | (l & 0xff);
+    };
+    auto calls = [&half](size_t at, size_t to) {
+        uint32_t h = half(at), l = half(at + 2);
+        if ((h & 0xf800) != 0xf000 || (l & 0xd000) != 0xd000)
+            return false;
+        uint32_t s = h >> 10 & 1, i1 = ~(l >> 13 ^ s) & 1, i2 = ~(l >> 11 ^ s) & 1;
+        int64_t v = s << 24 | i1 << 23 | i2 << 22 | (h & 0x3ff) << 12 | (l & 0x7ff) << 1;
+        return (int64_t)at + 4 + (s ? v - (1 << 25) : v) == (int64_t)to;
+    };
+    for (size_t at = kHeader; at + kLen <= b.size(); at += 2) {
+        size_t i = 0;
+        while (i < std::size(kCompare) && (!kCompare[i] || half(at + 2 * i) == kCompare[i]))
+            i++;
+        if (i < std::size(kCompare))
+            continue;
+        size_t word = ((part(at + 2 * kHigh) << 16 | part(at + 2 * kLow)) & 0xfffff) + kHeader;
+        if (word + sizeof kWord > b.size() || memcmp(b.data() + word, kWord, sizeof kWord) != 0)
+            continue;
+        for (size_t c = kHeader; c + 4 + sizeof kTaken <= b.size(); c += 2) {
+            for (i = 0; calls(c, at) && i < std::size(kTaken) && half(c + 4 + 2 * i) == kTaken[i];)
+                i++;
+            if (i == std::size(kTaken))
+                return true;
+        }
+    }
+    return false;
+}
+
 std::string nwa_loader(const UpdEnv& env)
 {
     static constexpr uint8_t kClears[] = {0x06, 0xf0, 0x30, 0x03, 0x10, 0x2b, 0x08, 0xbf, 0x4f, 0xf6,
@@ -440,9 +482,9 @@ std::string nwa_loader(const UpdEnv& env)
         close(fd);
     if (b.empty() || got != b.size())
         return "loader not read";
-    return std::search(b.begin(), b.end(), std::begin(kClears), std::end(kClears)) != b.end()
-               ? ""
-               : "layout: the loader does not clear the start bit";
+    if (std::search(b.begin(), b.end(), std::begin(kClears), std::end(kClears)) == b.end())
+        return "layout: the loader does not clear the start bit";
+    return nwa_command(b) ? "" : "layout: the loader does not take the boot command";
 }
 
 std::string nwa_layout(const UpdEnv& env)

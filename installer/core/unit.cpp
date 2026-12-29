@@ -1,6 +1,7 @@
 #include "unit.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <iterator>
 #include <sstream>
@@ -751,10 +752,16 @@ std::string lower(std::string s)
     return s;
 }
 
+bool serial_unread(const UsbDevice& d)
+{
+    return unit_kind(d) == UnitKind::M500Android &&
+           std::none_of(d.serial.begin(), d.serial.end(), [](unsigned char c) { return std::isalnum(c) != 0; });
+}
+
 std::string unit_tail(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
-    if (k == UnitKind::DX160Funeos || k == UnitKind::DX160Loader || k == UnitKind::M500Init)
+    if (k == UnitKind::DX160Funeos || k == UnitKind::DX160Loader || k == UnitKind::M500Init || serial_unread(d))
         return "";
     return lower(d.serial.size() >= 4 ? d.serial.substr(d.serial.size() - 4) : d.serial);
 }

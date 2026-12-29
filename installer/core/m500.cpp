@@ -737,7 +737,10 @@ Flow::Step Flow::m5_android(const Seen& s)
     Step w;
     if (!adb_up(s, a, w, true))
         return w;
-    if (!m5_.props && !m5_props(a, s, w))
+    bool unread = serial_unread(s.dev);
+    if ((!m5_.props || (unread && !m5_.bound)) && !m5_props(a, s, w))
+        return w;
+    if (unread && m5_.bound && !adb_ours(a, s, w))
         return w;
     if (!m5_.bound && !m5_bind(s, w))
         return w;

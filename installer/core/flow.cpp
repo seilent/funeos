@@ -959,7 +959,7 @@ Seen Flow::look()
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
                 k != UnitKind::A40Funeos && k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos &&
-                k != UnitKind::DX160Loader && k != UnitKind::M500Init && d.serial.size() > 4;
+                k != UnitKind::DX160Loader && k != UnitKind::M500Init && d.serial.size() > 4 && !serial_unread(d);
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";

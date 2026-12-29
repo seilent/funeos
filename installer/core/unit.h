@@ -120,6 +120,7 @@ UnitSeen unit_seen(const UsbDevice& d, const std::string& data, const std::strin
 UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, const std::string& bound,
                    bool loader_busy, Board run, bool download = false);
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why);
+bool serial_unread(const UsbDevice& d);
 std::string unit_tail(const UsbDevice& d);
 std::string a30_cid(const uint8_t* cid, std::string& why);
 std::string key_cid(const std::string& key);

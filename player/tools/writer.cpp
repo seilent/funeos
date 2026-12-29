@@ -31,6 +31,7 @@ constexpr char kGadget[] = "/sys/class/android_usb/android0";
 constexpr char kRun[] = "/tmp/funeos";
 constexpr char kData[] = "/data";
 constexpr int64_t kDrawMs = 5000;
+constexpr unsigned kDoneS = 6;
 constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
 static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 
@@ -221,8 +222,12 @@ int main(int argc, char** argv)
     fd::UpdHooks h;
     h.log = say;
     const std::vector<std::string> computer{fd::kUpdComputer, "hold play and volume down"};
-    h.show = [&shown, &computer](const fd::UpdShow& s) {
+    bool done = false;
+    h.show = [&shown, &computer, &done](const fd::UpdShow& s) {
         std::vector<std::string> l{s.status};
+        done = s.status == fd::kUpdDone;
+        if (done)
+            l = {"powering off"};
         if (s.status == "waiting for charge")
             l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
         if (s.status == fd::kUpdComputer)
@@ -274,9 +279,13 @@ int main(int argc, char** argv)
             return 0;
         }
     }
-    if (end == fd::UpdEnd::PowerOff && held(env))
+    if (end == fd::UpdEnd::PowerOff && held(env)) {
         draw(computer);
-    else if (end != fd::UpdEnd::PowerOff)
+    } else if (end == fd::UpdEnd::PowerOff && done && !h.charger()) {
+        draw({"done", "hold power to turn the player on"});
+        sleep(kDoneS);
+    }
+    if (end != fd::UpdEnd::PowerOff)
         draw({"powering off"});
     say("funeos-writer: end " + std::to_string((int)end));
     return end == fd::UpdEnd::PowerOff ? 0 : 1;

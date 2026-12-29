@@ -1194,7 +1194,7 @@ UpdEnd Engine::clear(const std::string& word)
         return UpdEnd::Reboot;
     }
     log("record cleared, res=" + word);
-    show(kAb ? "restarting" : "powering off");
+    show(kAb ? "restarting" : word == "ok" ? kUpdDone : "powering off");
     if (!put(BcbCommand::Clear, word, false))
         return UpdEnd::Stop;
     stop("clear");

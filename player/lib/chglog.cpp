@@ -1204,28 +1204,36 @@ struct MoveRow {
     uint16_t from_sub = 0, to_sub = 0;
     int64_t size = 0, mtime = 0;
     uint64_t from_album = 0, to_album = 0;
+    bool ran = false;
 };
 
 void join_moves(std::vector<MoveRow>& all, std::vector<MoveRow> more)
 {
     auto key = [](const std::string& path, uint16_t sub) { return path + '\n' + std::to_string(sub); };
-    std::unordered_map<std::string, size_t> to;
-    for (size_t i = 0; i < all.size(); i++)
+    std::unordered_map<std::string, size_t> to, from;
+    auto enter = [&](size_t i) {
+        to.erase(key(all[i].from, all[i].from_sub));
         to[key(all[i].to, all[i].to_sub)] = i;
+        from[key(all[i].from, all[i].from_sub)] = i;
+    };
+    for (size_t i = 0; i < all.size(); i++)
+        enter(i);
     for (MoveRow& m : more) {
         auto same = to.find(key(m.to, m.to_sub));
         if (same != to.end() && all[same->second].from == m.from && all[same->second].from_sub == m.from_sub)
             continue;
         auto was = to.find(key(m.from, m.from_sub));
-        size_t i = was == to.end() ? all.size() : was->second;
-        if (was == to.end()) {
-            all.emplace_back();
-        } else {
-            m.from = all[i].from;
-            m.from_sub = all[i].from_sub;
-            m.from_album = all[i].from_album;
-            to.erase(was);
+        auto left = from.find(key(m.to, m.to_sub));
+        if (was == to.end() || (left != from.end() && left->second > was->second)) {
+            all.push_back(std::move(m));
+            enter(all.size() - 1);
+            continue;
         }
+        size_t i = was->second;
+        m.from = all[i].from;
+        m.from_sub = all[i].from_sub;
+        m.from_album = all[i].from_album;
+        to.erase(was);
         to[key(m.to, m.to_sub)] = i;
         all[i] = std::move(m);
     }
@@ -1799,6 +1807,7 @@ struct ChgLog::Recon {
     std::vector<std::pair<std::string, std::string>> lrcs;
     std::unordered_set<uint32_t> offs;
     std::unordered_map<uint64_t, LogRec> lists;
+    std::unordered_map<uint64_t, size_t> froms;
     std::unordered_map<std::string, std::vector<uint64_t>> rows;
     std::unordered_set<uint64_t> listed;
     std::vector<std::string> left;
@@ -1811,7 +1820,7 @@ struct ChgLog::Recon {
     int phase = 0, then = 0;
     size_t at = 0, list_bytes = 0;
     bool seed = false, inherit = false, first = true, filed = false, dropped = false, redo = false, stale = false, again = false;
-    bool covered = false, lrc_listed = false, lrc_part = false, waits = false;
+    bool covered = false, lrc_listed = false, lrc_part = false, waits = false, ran_known = false;
     bool clean = true, lists_clean = true, lists_read = true;
 
     const File* file(uint64_t key) const
@@ -1825,6 +1834,15 @@ struct ChgLog::Recon {
     {
         auto it = std::lower_bound(v.begin(), v.end(), key, [](const Read& r, uint64_t k) { return r.key < k; });
         return it != v.end() && it->key == key ? &*it : nullptr;
+    }
+    bool took(uint64_t to)
+    {
+        if (read(now, to))
+            return true;
+        for (size_t i = froms.empty() ? 0 : moves.size(); i < moves.size(); i++)
+            froms[hash64(moves[i].from)] = i;
+        auto it = froms.find(to);
+        return it != froms.end() && it->second > at;
     }
     bool unread(const std::string& rel) const { return not_read_has(d.not_read, rel); }
     bool full() const { return d.status == ScanStatus::Done && !d.faults && d.not_read.empty(); }
@@ -4057,6 +4075,8 @@ void ChgLog::moves_put(const ScopeRef& s)
     std::vector<MoveRow> all = s->moves;
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (s->gone)
+            return;
         for (const std::shared_ptr<Recon>& r : {recon_[s->area], recon_next_[s->area]})
             if (r && r->d.card == s->id)
                 join_moves(all, r->moves);
@@ -4212,13 +4232,13 @@ bool ChgLog::Recon::named(const std::string& root, const std::string& rel)
     return true;
 }
 
-int ChgLog::gone(Recon& r, const std::string& rel)
+int ChgLog::gone(Recon& r, const std::string& rel, uint64_t to)
 {
     if (r.unread(rel) || !card_rel_ok(rel))
         return 0;
     struct stat st;
     if (lstat((r.s->root + "/" + rel).c_str(), &st) == 0) {
-        if (r.named(r.s->root, rel))
+        if (!(to && r.took(to)) && r.named(r.s->root, rel))
             return 0;
     } else if (errno != ENOENT && errno != ENOTDIR) {
         r.clean = r.lists_clean = false;
@@ -4687,9 +4707,48 @@ int ChgLog::rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, co
     return a != LogPut::Full && a != LogPut::NotReady && b != LogPut::Full && b != LogPut::NotReady;
 }
 
+bool ChgLog::recon_ran(Recon& r)
+{
+    std::unordered_map<uint64_t, size_t> to;
+    auto taken = [&](size_t i) {
+        auto it = to.find(hash64(r.moves[i].from));
+        return it != to.end() && it->second > i;
+    };
+    bool chain = false;
+    size_t n = r.moves.size(), last = n;
+    for (size_t i = 0; i < n; i++) {
+        r.moves[i].ran = false;
+        to[hash64(r.moves[i].to)] = i;
+    }
+    for (size_t i = 0; i < n && !chain; i++)
+        chain = taken(i);
+    for (size_t i = chain ? n : 0; i-- && last == n;) {
+        if (stop_of(*r.s).load() || audible_.load())
+            return false;
+        const MoveRow& m = r.moves[i];
+        LogRec x;
+        LogEntry e;
+        if (lookup(r.d.card, LogKind::File, hash64(m.to), x) > 0 && !x.tomb && log_parse(x.entry, e) &&
+            !(e.item.flags & kLogGone) && (e.item.flags & kLogMoved) && e.item.moved == hash64(m.from) &&
+            e.item.size == (uint64_t)m.size && e.item.mtime >> 1 == m.mtime >> 1)
+            last = i;
+    }
+    if (last == n)
+        return true;
+    to.clear();
+    for (size_t i = 0; i <= last; i++)
+        to[hash64(r.moves[i].to)] = i;
+    for (size_t i = 0; i < last; i++)
+        r.moves[i].ran = taken(i);
+    return true;
+}
+
 void ChgLog::recon_moves(Recon& r)
 {
     uint64_t card = r.d.card;
+    if (!r.ran_known && !recon_ran(r))
+        return;
+    r.ran_known = true;
     auto rekey = [&](uint64_t scope, LogKind k, uint64_t from, uint64_t to, const std::string& name) {
         int put = rekey_at(scope, k, from, to, name);
         if (put < 0 && stop_of(*r.s).load())
@@ -4721,9 +4780,11 @@ void ChgLog::recon_moves(Recon& r)
     size_t end = std::min(r.moves.size(), r.at + kSlice);
     for (; r.at < end; r.at++) {
         const Recon::Move& m = r.moves[r.at];
+        if (m.ran || (m.from == m.to && m.from_sub == m.to_sub))
+            continue;
         uint64_t ok = hash64(m.from), nk = hash64(m.to);
         bool met = r.met == m.from && r.met_to == m.to;
-        int left = stop_of(*r.s).load() || audible_.load() ? -1 : met ? 1 : gone(r, m.from);
+        int left = stop_of(*r.s).load() || audible_.load() ? -1 : met ? 1 : gone(r, m.from, ok == nk ? 0 : nk);
         if (left < 0)
             return;
         if (!left)

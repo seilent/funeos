@@ -174,8 +174,9 @@ private:
     void recon_job(const std::shared_ptr<Recon>& r);
     bool recon_step(Recon& r);
     void recon_moves(Recon& r);
+    bool recon_ran(Recon& r);
     bool mounted(const ChgScope& s) const;
-    int gone(Recon& r, const std::string& rel);
+    int gone(Recon& r, const std::string& rel, uint64_t to = 0);
     int rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool recon_lists(Recon& r);
     void recon_end(Recon& r);

@@ -22838,6 +22838,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 gc.env.push_back("FUNEOS_GL_SIM_DRAW=1");
         }
         gl_env(dev, gc.env);
+        GlBackend::dev_lean(FD_DEV_FLAG(dev, "gllean"));
 #endif
         static_assert(JumpGrid::kInkShown <= (int)kGlCells, "the jump grid's cells on a screen fit one draw");
         p.gpu_open(gc, App::gpu_classes(up_probe), FD_DEV_FLAG(dev, "nogpu"), third);

@@ -6565,7 +6565,7 @@ private:
     int64_t now_ = 0;
     int64_t whole_at_ = 0;
     mutable int64_t whole_due_ = 0;
-    uint32_t mv_ticks_[2] = {}, fade_ticks_[3] = {}, sv_ticks_[3] = {};
+    uint32_t mv_ticks_[2] = {}, fade_ticks_[3] = {}, sv_ticks_[3] = {}, sv_frames_[2] = {};
     int64_t sv_due_ = -1;
     bool tick_owed_ = false, sv_lean_ = false, np_lean_ = false, gpu_ahead_due_ = false, whole_ask_ = false;
     bool full_ = true;

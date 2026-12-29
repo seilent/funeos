@@ -119,6 +119,7 @@ struct ShowOpts {
     bool cpu = false, land = false, sole = false, snap_only = false, timed = false, spare = false;
     bool late_warm = false, late_floor = false, follows = false, quiet = false, quiet_late = false, newest = false;
     bool roomy = false;
+    bool lean = false;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;
@@ -164,6 +165,7 @@ public:
     static constexpr bool warm_miss(uint16_t) { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
     static constexpr bool left_out() { return false; }
+    static constexpr bool leaned() { return false; }
     static void screen(const Presenter*) {}
     static constexpr bool gpu_off() { return false; }
     static constexpr bool gpu_ready() { return true; }

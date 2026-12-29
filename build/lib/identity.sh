@@ -75,7 +75,7 @@ devctl_check() {
         /noldac /nofastconn /btreport /rxa2dp /noahead /norowreq /stepclock /movecheck /warptally /profall
         /proflabels /noleavewarm /nopostpone /nohead /saverorder /savercollide /nophonecard /phonebase /netoff
         /fetchwake /scrobprobe /scrobhour /linksock /layerfocus /panelgain /nouirt /rtspin /cfscanary /proffault
-        /artmtime /artwalk /anongate /memfloor /glmiss /onbatt /lowbatt /healthy_s /nomountscreen)
+        /artmtime /artwalk /anongate /memfloor /glmiss /gllean /onbatt /lowbatt /healthy_s /nomountscreen)
     for s in "${l[@]}"; do
         rc=0
         grep -qaF -- "$s" "$1" || rc=$?

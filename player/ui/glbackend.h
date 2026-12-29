@@ -1097,6 +1097,7 @@ public:
     void tick(bool animating);
     bool land_skip(Presenter& p, Land& land);
     bool left_out() const { return due_; }
+    bool leaned() const { return leaned_; }
     void cmd_t(fx t) { cmd_t_ = t; }
     int snap_step() const { return snap_.step; }
     int snap_boxes() const { return snap_.boxes; }
@@ -1115,6 +1116,7 @@ public:
     }
     std::string snap_holder() const;
 #if FD_DEVCTL
+    static void dev_lean(bool on) { dev_lean_ = on; }
     static void dev_miss()
     {
         dev_late_ = dev_misfit_ = dev_shade_ = kDevMissFrames;
@@ -1357,7 +1359,8 @@ private:
         uint32_t ver = 0, stand = 0, newest = 0;
         const char* how = nullptr;
     };
-    Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
+    Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale,
+                bool skip = true);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
               const GlPostParts& parts);
     bool probe_none(const Frame& f, Presenter& p, uint32_t epoch);
@@ -1394,6 +1397,7 @@ private:
     void named_high(const char* label);
     void say_sent(const char* label);
     void collect(const Frame& f, const FrameSources& src);
+    bool drawn_kept() const;
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src, bool frame = false);
@@ -1680,6 +1684,12 @@ private:
     bool anew_ = false, old_said_ = false;
     static inline int dev_late_ = 0, dev_misfit_ = 0, dev_shade_ = 0, dev_end_ = 0;
     bool left_late_ = false, left_owed_ = false, misfit_ = false, dev_grow_ = false;
+    bool lean_ = false, leaned_ = false;
+#if FD_DEVCTL
+    void lean_check(const GlFrameCmd& was, const std::vector<uint16_t>& keys, Try t);
+    static inline bool dev_lean_ = false;
+    uint32_t lean_seen_ = 0, lean_off_ = 0, lean_keys_ = 0, lean_wrote_ = 0;
+#endif
 };
 
 static_assert(!GlBackend::kWarm || board::kMoveMaskResident, "the press paint writes content_ with its resident mask");

@@ -17504,7 +17504,9 @@ void App::saver_show(Frame& f, Presenter& p, int64_t now, bool gpu, Frame* plain
     o.probe = gpu ? 0 : saver_shows_;
     o.sole = true;
     o.plain = plain;
+    o.lean = gpu && sv_lean_;
     fd::Shown s = show(f, saver_src_, p, now, h, o);
+    sv_frames_[backend_.leaned()] += s == fd::Shown::Gpu && saver_.shown() && !saver_.mv();
     sv_owed_ = gpu && (s == fd::Shown::Held || s == fd::Shown::None);
     if (s == fd::Shown::Cpu)
         p.present((f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage);
@@ -42069,7 +42071,10 @@ void App::tick_at(int64_t now, bool frame_only)
         sv_ticks_[light]++;
     } else if (sv_ticks_[0] || sv_ticks_[1] || sv_ticks_[2]) {
         log_info("funeos: saver ticks: lean %u light %u whole %u\n", sv_ticks_[2], sv_ticks_[1], sv_ticks_[0]);
+        if (kSaverGpu)
+            log_info("funeos: saver frames: short %u full %u\n", sv_frames_[1], sv_frames_[0]);
         std::fill_n(sv_ticks_, 3, 0u);
+        std::fill_n(sv_frames_, 2, 0u);
     }
     tick_owed_ = light;
     if (!light) {

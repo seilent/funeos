@@ -3414,6 +3414,10 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
         s.fmt = GlFmt::Cover;
     }
     if (gl->open_ && !gl->table_.bound(key)) {
+        if (gl->lean_) {
+            s.hold = true;
+            return true;
+        }
         Busy b = gl->bind(key, 3, key >= kGpuIdKey0) ? Busy::Bound : gl->busy_bind(key);
         if (b == Busy::Pool) {
             if (key >= kGpuIdKey0)
@@ -5354,6 +5358,38 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
     drop_gone();
 }
 
+bool GlBackend::drawn_kept() const
+{
+    for (uint32_t d = 0; d < cmd_.count; d++)
+        for (int k = 0; k < gl_srcs(cmd_.draws[d].op); k++)
+            if (uint32_t key = cmd_.draws[d].src[k] & ~(kGpuBandSrc | kGpuHeldSrc);
+                std::find(cur_.begin(), cur_.end(), key) == cur_.end())
+                return false;
+    return true;
+}
+
+#if FD_DEVCTL
+void GlBackend::lean_check(const GlFrameCmd& was, const std::vector<uint16_t>& keys, Try t)
+{
+    const auto *a = reinterpret_cast<const uint8_t*>(&was), *b = reinterpret_cast<const uint8_t*>(&cmd_);
+    const size_t at = (size_t)(std::mismatch(a, a + sizeof was, b).first - a), from = offsetof(GlFrameCmd, draws);
+    const bool same = t == Try::Ok && at == sizeof was,
+               held = std::all_of(cur_.begin(), cur_.end(),
+                                  [&](uint16_t k) { return std::find(keys.begin(), keys.end(), k) != keys.end(); });
+    lean_seen_++;
+    lean_off_ += !same;
+    lean_keys_ += !held;
+    lean_wrote_ += table_.upload() != ups_.from;
+    if (!same && lean_off_ == 1)
+        log_info("funeos: gl lean differs: try %d, byte %zu of %zu, draw %d, %u and %u draws, %zu and %zu keys\n",
+                 (int)t, at, sizeof was, at < from ? -1 : (int)((at - from) / sizeof(GlDraw)), was.count, cmd_.count,
+                 keys.size(), cur_.size());
+    if (lean_seen_ % 1024 == 0)
+        log_info("funeos: gl lean check: %u frames, %u differ, %u with new keys, %u with rows written\n", lean_seen_,
+                 lean_off_, lean_keys_, lean_wrote_);
+}
+#endif
+
 void GlBackend::pend_free()
 {
     for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
@@ -5654,7 +5690,7 @@ GlLowered GlBackend::lower_left(Frame& f, const FrameSources& src, GlStale& stal
                 leave(i, "late");
         if (over.any())
             continue;
-        const char* why = left_why(f, lw);
+        const char* why = lean_ ? nullptr : left_why(f, lw);
         if (!why || !leave(left_at(), why))
             break;
     }
@@ -5766,13 +5802,17 @@ bool GlBackend::old_land(const Frame& f, const GlStale& stale)
 }
 
 GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o,
-                                  GlStale& stale)
+                                  GlStale& stale, bool skip)
 {
     stand_on_ = stand_on_ && stand_idle_ < kStandTicks;
     stale.reset();
     miss_ = GlMiss{};
     ups_ = GlUps{ahead_used_, spent_[(int)Spend::Ahead], spent_[(int)Spend::Prep] + spent_[(int)Spend::Press]};
-    collect(f, src);
+    leaned_ = false;
+    const bool lean = skip && o.lean && !due_ && run_.path == GpuPath::Gpu &&
+                      !(dev_late_ | dev_misfit_ | dev_shade_ | dev_end_);
+    if (!lean)
+        collect(f, src);
     uint64_t sent = ups_.from = table_.upload();
     int g = h.gpu(p);
     ups_.hook = (int64_t)(table_.upload() - sent);
@@ -5805,11 +5845,15 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     stop_ = o.stop;
     roomy_ = o.roomy;
     run_.uploads = true;
-    if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
+    if (lean) {
+        named_end_ = -1;
+        tick_over_ = false;
+    } else if (o.cpu_run_uploads || run_.path != GpuPath::Cpu) {
         uploads(f, src, p, budget, cap, h,
                 o.late_warm && !(o.late_floor && window_dry_) && kOpenAfterPost && run_.path != GpuPath::Cpu);
-    else
+    } else {
         ups_.warm = warm_up(cap, paint_tick_, true);
+    }
     why_ = 3;
     if (g < 0 && !left_late_)
         return Try::Hold;
@@ -5823,7 +5867,22 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     why_ = 4;
     named_high(f.label);
     lower_at_ = prof::mono_ns();
+    lean_ = lean;
     GlLowered lw = lower_left(f, src, stale);
+    lean_ = false;
+    if (lean) {
+        leaned_ = lw == GlLowered::Ok && !stale.any() && !left_.any() && !stand_used_ && drawn_kept();
+#if FD_DEVCTL
+        if (leaned_ && dev_lean_ && log_info_on()) {
+            const auto was = std::make_unique<GlFrameCmd>(cmd_);
+            const std::vector<uint16_t> keys = cur_;
+            Try t = attempt(f, src, p, h, o, stale, false);
+            lean_check(*was, keys, t);
+            return t;
+        }
+#endif
+        return leaned_ ? Try::Ok : attempt(f, src, p, h, o, stale, false);
+    }
     if (nostale_held_) {
         paths_.failed[kFailNpRest]++;
         if (log_info_on() && !std::exchange(run_.nostale_said, true)) {

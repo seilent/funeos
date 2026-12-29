@@ -2490,7 +2490,7 @@ void Style::bar_step(int64_t now)
     if (bshow_.on && bar_out_ < 0 && !same) {
         bar_g0_ = bar_over_ ? kOne : bar_g(now);
         bar_out_ = now;
-        tab_end(!eq_top(), now);
+        tab_end(!eq_top() && !lyric_side(sides_[front_]), now);
         seq_++;
         log_info("funeos: style bar out %d at %lld\n", bshow_.key, (long long)now);
     }
@@ -5096,8 +5096,12 @@ int Style::come_lat(int64_t now) const
 
 void Style::ask(Kind k, int64_t now)
 {
-    if (lyr_.on && lyric_side(sides_[front_]))
+    if (lyr_.on && lyric_side(sides_[front_])) {
+        lyric_unhold();
+        if (tm_.at >= 0)
+            track_land(now);
         lyric_pay(now);
+    }
     sk_.at = -1;
     hold_clear();
     if (scrub_on_)
@@ -7060,7 +7064,7 @@ bool Style::swipe_start(const Event& e, int64_t now)
     bool early = st == Gesture::State::Pending;
     bool up = band_low_ && rise >= kSwipeStart && (early ? rise > std::abs(dx) : st == Gesture::State::Vertical);
     bool back = in >= kSwipeStart && (early ? in > std::abs(rise) : st == Gesture::State::Horizontal);
-    if (!up && !back)
+    if ((!up && !back) || (!up && lyric_opened()))
         return false;
     SwipeSide side = up                            ? SwipeSide::Bottom
                      : edge == Gesture::Edge::Left ? SwipeSide::Left
@@ -7740,6 +7744,8 @@ Act Style::event(const Event& e, int64_t now)
             Event p = std_event(e);
             Target t = queue_aimed(hit(p.px_x >> kFxBits, p.px_y >> kFxBits));
             down_note(sd, t);
+            if (lyric_side(sd))
+                lyric_down(t, now);
             if (lyric_side(sd) && !lyr_.out && (t.hit == Hit::Hero || edge_.state() != Gesture::State::Idle))
                 lyric_pay(now);
             if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_ && curve_.on) {
@@ -7831,6 +7837,8 @@ Act Style::event(const Event& e, int64_t now)
             pr_.page = true;
         }
     }
+    if (lyr_.arm >= 0 && (e.kind != Ev::TouchMove || !touch_tap(down_x_, down_y_, e.x, e.y)))
+        lyr_.arm = -1;
     if ((hold_at_ >= 0 || mp_.due >= 0) && e.kind == Ev::TouchMove && !touch_tap(down_x_, down_y_, e.x, e.y))
         hold_clear();
     if (mp_.due >= 0 && e.kind == Ev::TouchMove)
@@ -8030,7 +8038,7 @@ Act Style::event(const Event& e, int64_t now)
         (armed == Gesture::Edge::Left && sw == Swipe::Right) || (armed == Gesture::Edge::Right && sw == Swipe::Left);
     bool tap = down_ && tap_ok_ && !dragged && touch_tap(down_x_, down_y_, e.x, e.y);
     down_ = false;
-    if (back && (viewing() || stack_.back().shared)) {
+    if (back && (viewing() || stack_.back().shared || lyric_opened())) {
         back_head_ = false;
         return Act::Back;
     }

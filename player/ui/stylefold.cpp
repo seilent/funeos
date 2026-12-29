@@ -206,6 +206,7 @@ void Style::fold_start(const Verbs& v, int64_t now)
 
 void Style::fold_close(int64_t now)
 {
+    lyric_shut(now);
     if (!fold_.on || fold_.out >= 0 || fold_.stay)
         return;
     fold_.g0 = fold_g(now);

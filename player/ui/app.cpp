@@ -11298,7 +11298,8 @@ int32_t App::lyric_offset(uint64_t id) const { return marks_ ? marks_->lyric_off
 
 int32_t App::lyric_live(uint64_t id) const
 {
-    return sheet_.lyrics && lyr_field_.editing() && lyr_field_.id() == id ? lyr_field_.value() : lyric_offset(id);
+    bool own = (sheet_.lyrics || style_on()) && lyr_field_.editing() && lyr_field_.id() == id;
+    return own ? lyr_field_.value() : lyric_offset(id);
 }
 
 uint64_t App::offset_id(uint32_t t) const
@@ -27351,6 +27352,11 @@ void App::style_feed(int64_t now)
         lf.hidden = lyr_hidden_ || lyrics_.unread;
         lf.looks = lyr_looks_ && lyr_looks_(cur.track);
         lf.playing = cur.playing;
+        lf.holds = lf.read && marks_ && lyrics_id();
+        lf.offset = lyrics_.offset_ms;
+        if (style_offset_held() && (!lf.holds || lyrics_id() != lyr_field_.id() ||
+                                    style_.page() != style::Screen::Lyrics))
+            style_offset_end(now);
         lf.sung = seek ? key_seek_.pos : np_.sung_ms();
         style_.set_lyrics(lf);
         style::Home& h = style_home_;
@@ -29287,6 +29293,8 @@ void App::style_act(style::Act a, int64_t now)
             style_eq_end(true, now);
         else if (a == style::Act::Type && style_eq_held())
             style_eq_type(now);
+        else if (a == style::Act::Offset)
+            style_offset_begin(now);
         else if (a == style::Act::Column)
             style_eq_column(now);
         else if (a == style::Act::Press && at_top(PageId::Settings) && over_ == Over::None) {
@@ -29342,7 +29350,8 @@ bool App::style_balance() const
 
 namespace {
 
-constexpr int kEqRowKey = 100000;
+constexpr int kEqRowKey = 100000, kOffsetRowKey = 200000;
+constexpr int32_t kOffsetSpan = 2000;
 
 int eq_row_key(const EqPane::ERow& r) { return kEqRowKey + (int)r.kind * 100 + r.band + 1; }
 
@@ -29356,6 +29365,9 @@ void App::style_bar_feed()
                               style_eq_pane().value_of(EqPane::ERow{EqPane::ERow::Preamp}, v)) {
             int lo = (tok::eq_preampMin * 10) >> 16, hi = (tok::eq_preampMax * 10) >> 16;
             b = {eq_row_key(EqPane::ERow{EqPane::ERow::Preamp}), v - lo, hi - lo + 1, true, eq_gain_text(lo, true)};
+        } else if (style_offset_held()) {
+            int mid = kOffsetSpan / kLyrOffsetStep, at = mid + lyr_field_.value() / kLyrOffsetStep;
+            b = {kOffsetRowKey, std::clamp(at, 0, 2 * mid), 2 * mid + 1, true, "0.0 s earlier"};
         }
         style_.set_bar(b);
     }
@@ -30385,6 +30397,11 @@ void App::style_back(int64_t now)
                 settings_act(SettingsPage::Act::Changed, now);
             return;
         }
+        if (style_.lyric_close(now)) {
+            if (style_offset_held())
+                style_offset_end(now);
+            return;
+        }
         if (style_eq_held())
             style_eq_end(true, now);
         if (EqPane* q = eq_pane(); q && q->editing() && over_ == Over::None) {
@@ -31158,8 +31175,44 @@ bool App::style_eq_top() const
 
 bool App::style_eq_page() const { return style_eq_top() && over_ == Over::None && !kbd_.active(); }
 
+bool App::style_offset_held() const { return style_on() && !sheet_.lyrics && lyr_field_.editing(); }
+
+void App::style_offset_begin(int64_t now)
+{
+    uint64_t id = lyrics_id();
+    if (!id || !marks_ || !lyrics_read() || over_ != Over::None || storage_)
+        return;
+    lyr_field_.open(id, lyric_offset(id));
+    lyr_field_.begin();
+    log_info("funeos: style lyric offset opened at %lld\n", (long long)now);
+}
+
+void App::style_offset_apply(int32_t ms)
+{
+    int32_t was = lyr_field_.value();
+    lyr_field_.step((ms - was) / kLyrOffsetStep, false);
+    if (lyr_field_.value() != was)
+        lyrics_offset_changed();
+}
+
+void App::style_offset_end(int64_t now)
+{
+    uint64_t id = lyr_field_.id();
+    int32_t ms = lyr_field_.value();
+    lyr_field_.commit();
+    log_info("funeos: style lyric offset %d ms at %lld\n", (int)ms, (long long)now);
+    if (lyrics_id() == id) {
+        set_lyric_offset(lyrics_.track, ms, true, now);
+        return;
+    }
+    if (marks_ && marks_->set_lyric_offset(id, ms, false))
+        lyr_save_at_ = now + kLyrOffsetSaveMs;
+}
+
 bool App::style_eq_held() const
 {
+    if (style_offset_held())
+        return true;
     return style_eq_page() && (style_eq_col_ >= 0 || style_eq_pane().editing());
 }
 
@@ -31559,6 +31612,11 @@ void App::style_eq_column(int64_t now)
 {
     if constexpr (board::kStyleUi) {
         style::ColAct a = style_.col_act();
+        if (style_offset_held()) {
+            if (a.col == style::kColPre && !a.lift)
+                style_offset_apply(a.gain10 * kLyrOffsetStep - kOffsetSpan);
+            return;
+        }
         style_eq_drag_ = a.drag;
         if (!style_eq_page())
             return;
@@ -31607,6 +31665,10 @@ bool App::style_eq_step(int up, int64_t now)
     if constexpr (board::kStyleUi) {
         if (!style_eq_held())
             return false;
+        if (style_offset_held()) {
+            style_offset_apply(lyr_field_.value() + up * kLyrOffsetStep);
+            return true;
+        }
         EqPane& q = style_eq_pane();
         int out = q.output(), v = 0;
         EqPane::ERow r = style_eq_col_ >= 0 ? style_eq_gain(style_eq_col_) : EqPane::ERow{EqPane::ERow::Preamp};
@@ -31629,6 +31691,10 @@ bool App::style_eq_step(int up, int64_t now)
 
 void App::style_eq_end(bool keep, int64_t now)
 {
+    if (style_offset_held()) {
+        style_offset_end(now);
+        return;
+    }
     EqPane& q = style_eq_pane();
     int col = std::exchange(style_eq_col_, -1);
     style_eq_drag_ = false;

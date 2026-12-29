@@ -3621,6 +3621,10 @@ private:
     bool style_eq_top() const;
     bool style_eq_page() const;
     bool style_eq_held() const;
+    bool style_offset_held() const;
+    void style_offset_begin(int64_t now);
+    void style_offset_apply(int32_t ms);
+    void style_offset_end(int64_t now);
     void style_eq_press(int key, int64_t now);
     void style_eq_column(int64_t now);
     bool style_eq_step(int up, int64_t now);

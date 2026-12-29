@@ -9201,6 +9201,15 @@ int Style::pre_wide() const
 
 void Style::pre_say(int64_t now)
 {
+    if (lyric_side(sides_[front_])) {
+        std::string s = offset_shown(lyf_.offset);
+        bool same = (tab_stays(Tab::Value) || asks_[(size_t)Tab::Value].at >= 0) && tval_.shown >= 0 &&
+                    s == tval_.text[(size_t)tval_.shown];
+        if (!same)
+            tab_value(bshow_.pos >= pre_was_ ? 1 : -1, s, now);
+        pre_was_ = bshow_.pos;
+        return;
+    }
     int at = bar_row(sides_[front_]);
     Item it;
     bool told = (tab_stays(Tab::Value) || asks_[(size_t)Tab::Value].at >= 0) && tval_.shown >= 0;
@@ -11177,7 +11186,7 @@ int64_t Style::tab_wake(int64_t now) const
     return std::max(at, now + 1);
 }
 
-void Style::tab_fades(Frame& f, uint16_t id, Rect c) const
+void Style::tab_fades(Frame& f, uint16_t id, Rect c, bool whole) const
 {
     constexpr int kNear = 16, kRoom = 48, kTouch = 2;
     if (c.empty() || running() || pr_.on || lk_.on || !f.add(OpKind::Group, id))
@@ -11191,7 +11200,7 @@ void Style::tab_fades(Frame& f, uint16_t id, Rect c) const
         const Rect& r = lines[i];
         if (!sum.empty() && r.y0 == sum.y0 && r.y0 >= c.y1 - kTouch)
             continue;
-        bool under = r.y0 >= c.y0 && r.y1 <= c.y1;
+        bool under = !whole && r.y0 >= c.y0 && r.y1 <= c.y1;
         int far = std::clamp(std::max(r.y0 - c.y1, c.y0 - r.y1), 0, kNear), in = std::clamp(r.x1 - c.x0, 0, kRoom);
         int a = under ? 0 : 256 * (kNear - far) * in / (kNear * kRoom);
         if (Op* o = a > 0 ? f.add(OpKind::Fill, n++) : nullptr) {
@@ -11284,7 +11293,8 @@ void Style::tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int 
     if (c.empty() || (in && edge >= x0))
         return;
     if (!in)
-        tab_fades(f, (uint16_t)(first + (leaves ? kOpTabGoneFade : kOpMenuLine)), c);
+        tab_fades(f, (uint16_t)(first + (leaves ? kOpTabGoneFade : kOpMenuLine)), c,
+                  is.kind == Tab::Value && lyric_side(sides_[front_]));
     Rect clip = in ? Rect{edge, c.y0, x0, c.y1} : c;
     uint16_t id = (uint16_t)(first + 1);
     if (Op* o = f.add(OpKind::Group, (uint16_t)(first + (leaves ? kOpTabGone : kOpTab))))
@@ -15428,6 +15438,8 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
                    {kScreen.x0, hero_end(sd), rail, kScreen.y1});
     }
     case Hit::Verb:
+        if (lyric_side(sd))
+            return cut(lyric_held(frame_now_), kScreen);
         return fold_side((int)(&sd - sides_)) && t.n >= 0 && t.n < fold_.v.n ? fold_row(t.n, frame_now_) : Rect{};
     case Hit::Next:
         if (!np_side(sd) || t.n < 0 || t.n >= kNextRows || !row_song(slots_[next_set()].now, t.n))
@@ -15517,6 +15529,8 @@ void Style::targets(const Side& sd, F&& f) const
         return;
     }
     if (lyric_side(sd)) {
+        if (lyr_.hold >= 0 && see({Hit::Verb, 0}))
+            return;
         if (see({Hit::Hero, 0}) || !lyr_.on || !lyr_.text[lyr_.cur].timed)
             return;
         LyrAt row[kLyrSeen];
@@ -15705,7 +15719,7 @@ uint16_t Style::dev_cls(const Side& sd, const Target& t, int& sheet) const
         break;
     }
     if (t.n < 0 || t.n >= fold_.v.n)
-        return kClsUnclassed;
+        return lyric_side(sd) ? 0 : kClsUnclassed;
     switch (fold_.v.verb[t.n]) {
     case Verb::Play:
         return DevTree::cls_sheet("play");
@@ -15794,7 +15808,7 @@ uint64_t Style::dev_key(const Side& sd, const Target& t) const
         return (pr_.on ? pr_.power ? 0x20 + (uint64_t)pshow_.power[t.n] : 0x10 + (uint64_t)pshow_.row[t.n]
                        : (uint64_t)wh_.rows.row[t.n]) + 1;
     case Hit::Verb:
-        return (uint64_t)fold_.v.verb[t.n] + 1;
+        return lyric_side(sd) ? 1 : (uint64_t)fold_.v.verb[t.n] + 1;
     case Hit::Tile:
         if (ctl_h(sd))
             return (uint64_t)t.n + 1;

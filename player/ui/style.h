@@ -618,7 +618,8 @@ struct LyrFeed {
     const Lyrics* text = nullptr;
     uint32_t rev = 0;
     Dir dir = Dir::Ltr;
-    bool can = false, read = false, hidden = false, looks = false, playing = false;
+    bool can = false, read = false, hidden = false, looks = false, playing = false, holds = false;
+    int32_t offset = 0;
     int64_t sung = 0;
 };
 
@@ -1022,6 +1023,7 @@ bool key_pick(const Image& img, KeyLab& out);
 Roles key_fit(const KeyLab& pick, ColorScheme c, bool black);
 uint32_t key_mix(uint32_t from, uint32_t to, fx t);
 std::string cased(const std::string& s);
+std::string offset_shown(int32_t ms);
 std::string_view name_shown(std::string_view s);
 std::string text_shown(const std::string& s, bool given);
 uint32_t key_hex(const KeyLab& p);
@@ -1051,7 +1053,8 @@ enum class Act : uint8_t {
     Sign,
     Type,
     Column,
-    Find
+    Find,
+    Offset
 };
 enum class Band : uint8_t { None, Pending, Swipe, Page };
 enum class Hit : uint8_t {
@@ -1396,6 +1399,7 @@ public:
     bool value_typed(int x, int y) const;
     void value_play(int64_t now);
     bool value_close(int64_t now);
+    bool lyric_close(int64_t now);
     bool value_due(int64_t now) const;
     bool value_same() const
     {
@@ -3705,8 +3709,8 @@ private:
         }
         return out;
     }
-    static constexpr int kLyrSeen = 32, kLyrOutMs = 800, kGoalMs = 3000, kTapInMs = 80, kTapMs = 600,
-                         kLyrPieces = 4;
+    static constexpr int kLyrHeld = 2, kLyrOpen = 96, kLyrSeen = 32, kLyrPieces = 4;
+    static constexpr int kLyrOutMs = 800, kGoalMs = 3000, kTapInMs = 80, kTapMs = 600;
     struct LyrStop {
         int32_t at = 0, end = 0;
         int x0 = 0, x1 = 0;
@@ -3766,7 +3770,11 @@ private:
         int tick = 0;
         bool edges = false;
         uint64_t words = 0;
-        LyrText text[2];
+        int hold = -1;
+        int64_t arm = -1, hold_at = -1, hold_out = -1, hold_last = 0;
+        double hold_g0 = 0;
+        int32_t hold_ms = 0;
+        LyrText text[3];
         LyrCell cell[kTRows];
         LyrLight light[4];
     };
@@ -3812,13 +3820,26 @@ private:
     void lyric_bump(const std::bitset<kTRows>& cells);
     void lyric_press(int64_t now);
     void lyric_open(int64_t now);
+    void lyric_down(const Target& t, int64_t now);
+    void lyric_hold(int64_t now);
+    void lyric_shut(int64_t now);
+    bool lyric_opened() const
+    {
+        return lyr_.hold >= 0 && lyr_.hold_out < 0 && lyric_side(sides_[front_]) && !busy();
+    }
+    void lyric_unhold();
+    void lyric_offset();
+    double lyric_grown(int64_t now) const;
+    int lyric_cut(int64_t now) const;
+    int lyric_shift(int line, int64_t now) const;
+    Rect lyric_held(int64_t now) const;
     void lyric_swap(int64_t now);
     int64_t lyric_lean_at(const LyrCell& c) const;
     bool lyric_begun(int64_t now, bool still) const;
     void lyric_turn(int64_t now);
     void lyric_end();
     void lyric_look(int64_t now);
-    void lyric_own();
+    void lyric_own(int keep);
     bool lyric_devs() const;
     void lyric_lend(int64_t now);
     bool lyric_quits(int64_t now) const;
@@ -3904,7 +3925,7 @@ private:
     void tab_drop();
     void tab_step(int64_t now);
     int64_t tab_wake(int64_t now) const;
-    void tab_fades(Frame& f, uint16_t id, Rect c) const;
+    void tab_fades(Frame& f, uint16_t id, Rect c, bool whole) const;
     void tab_text(Frame& f, uint16_t id, const TabWords& t, int x0, Rect c, Rect clip, int a) const;
     void tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int edge) const;
     void vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rect clip, int64_t now) const;
@@ -4768,6 +4789,7 @@ struct NoStyle {
     bool value_typed(int x, int y) const;
     void value_play(int64_t now);
     bool value_close(int64_t now);
+    bool lyric_close(int64_t now);
     bool value_due(int64_t now) const;
     bool value_same() const;
     Answer value_answer() const;

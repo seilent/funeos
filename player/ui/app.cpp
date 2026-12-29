@@ -1337,6 +1337,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"added to downloads", "*", nullptr},
     {"removed from downloads", "*", nullptr},
     {"added to *", "*", "Added to {a}"},
+    {"removed from *", "*", "Removed from {a}"},
     {"not signed out", "*", nullptr},
     {"queue not changed", "*", nullptr},
     {"speed not changed", "*", nullptr},
@@ -16100,6 +16101,23 @@ void App::favs_finish(int64_t now)
         show_lists(now, true);
 }
 
+std::shared_ptr<const PlaylistSet> App::style_lists() const
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    uint32_t rev = favs_ && favs_->ready() && lib ? favs_->rev() : 0;
+    if (style_lists_of_ == shown_lists_ && style_lists_rev_ == rev)
+        return style_lists_;
+    style_lists_of_ = shown_lists_;
+    style_lists_rev_ = rev;
+    style_lists_ = shown_lists_;
+    if (!shown_lists_ || !rev || favs_->list().tracks.empty())
+        return style_lists_;
+    auto all = std::make_shared<PlaylistSet>(*shown_lists_);
+    all->lists.insert(all->lists.begin(), favs_->list());
+    all->lists.front().name = "Favorites";
+    return style_lists_ = std::move(all);
+}
+
 const Playlist* App::shown_list(const std::string& source) const
 {
     if (favs_ && source == favs_->list().source)
@@ -27175,7 +27193,7 @@ void App::style_feed(int64_t now)
             style_grid_ = book_grid(*snap, shelf);
             style_grid_lib_ = snap;
         }
-        style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap), snap ? style_grid_ : nullptr,
+        style_.set_lib({snap, artist_list(), hub_.folders(), style_lists(), genres(snap), snap ? style_grid_ : nullptr,
                         style_toc_});
         style_books_feed(snap);
         style_find_feed(snap, now);
@@ -27859,6 +27877,8 @@ void App::style_menu_feed()
                     row(MR::Shuffle, on(player_->shuffle()));
                     row(MR::Repeat, r == fa::Repeat::All ? MV::All : r == fa::Repeat::One ? MV::One : MV::Off);
                 }
+                if (!book && favs_ && !queue)
+                    row(MR::Heart, on(hearts(cur.track)));
                 if (marks_ && !queue)
                     row(MR::Pin, on(book ? marks_->pinned(Kind::Album, album_key(*snap, tr.album))
                                          : marks_->pinned(Kind::Song, mark_key(*snap, Kind::Song, cur.track))));
@@ -28018,8 +28038,10 @@ void App::shot_style(style::Screen s, uint32_t item, int scroll)
             style_feed(now_);
             style_.go(s, style::kQueueItem, scroll ? at : style_.queue_rest());
         } else if (s == style::Screen::Playlist) {
+            std::shared_ptr<const PlaylistSet> all = style_lists();
+            bool favs = shown_lists_ && all && all->lists.size() > shown_lists_->lists.size();
             style_.go(style::Screen::Playlists, kNone);
-            style_.go(s, item);
+            style_.go(s, item + (favs ? 1 : 0));
         } else if (s != style::Screen::Home) {
             style_.go(style::Screen::Music, kNone);
             if (s == style::Screen::Album)
@@ -31603,7 +31625,7 @@ void App::style_play(int64_t now)
                 from = style_.set_ref(style::Thing::Album, a.item);
             }
         } else if (a.screen == style::Screen::Playlist) {
-            if (!l.lists || (shown_lists_ && l.lists != shown_lists_) || a.item >= l.lists->lists.size())
+            if (!l.lists || (shown_lists_ && l.lists != style_lists()) || a.item >= l.lists->lists.size())
                 return;
             const Playlist& p = l.lists->lists[a.item];
             req.tracks = p.tracks;
@@ -31688,7 +31710,9 @@ void App::style_menu_act(int64_t now)
         uint32_t track = shown.track, album = shown.album;
         log_info("funeos: style menu act %d row %d track %u album %u playing %u at %lld\n", (int)k, style_.menu_row(),
                  (unsigned)track, (unsigned)album, (unsigned)style_now_.track, (long long)now);
-        if (k == MR::Shuffle) {
+        if (k == MR::Heart) {
+            style_heart(track, false, now);
+        } else if (k == MR::Shuffle) {
             style_shuffle(now);
         } else if (k == MR::Repeat && web_track()) {
             web_cmd(WebCmd::Repeat, 0, now, !web_np_.repeat);
@@ -31777,9 +31801,14 @@ using VerbK = style::Verb;
 constexpr VerbK kSetVerbs[] = {VerbK::Play, VerbK::Shuffle, VerbK::Next, VerbK::Add, VerbK::More};
 constexpr VerbK kBookVerbs[] = {VerbK::Play, VerbK::Next, VerbK::Add, VerbK::More};
 constexpr VerbK kSongVerbs[] = {VerbK::Next, VerbK::Add, VerbK::More};
+constexpr VerbK kHeartVerbs[] = {VerbK::Next, VerbK::Add, VerbK::Heart, VerbK::More};
+constexpr VerbK kListVerbs[] = {VerbK::Next, VerbK::Add, VerbK::Heart, VerbK::Remove, VerbK::More};
+constexpr VerbK kPlainListVerbs[] = {VerbK::Next, VerbK::Add, VerbK::Remove, VerbK::More};
 constexpr VerbK kQueueVerbs[] = {VerbK::Next, VerbK::Up, VerbK::Down, VerbK::Remove, VerbK::More};
 static_assert(std::size(kSetVerbs) <= (size_t)style::kVerbRows && std::size(kBookVerbs) <= (size_t)style::kVerbRows &&
                   std::size(kSongVerbs) <= (size_t)style::kVerbRows &&
+                  std::size(kHeartVerbs) <= (size_t)style::kVerbRows &&
+                  std::size(kListVerbs) <= (size_t)style::kVerbRows &&
                   std::size(kQueueVerbs) <= (size_t)style::kVerbRows,
               "a held row's icons fit its row");
 static_assert(kQueueVerbs[std::size(kQueueVerbs) - 1] == VerbK::More, "More is the last icon of a queue row");
@@ -31839,7 +31868,7 @@ bool App::style_verbs_live(const style::Verbs& v) const
         return false;
     bool list = v.thing == T::List || v.screen == style::Screen::Playlist;
     bool folder = v.thing == T::Folder || v.screen == style::Screen::Folders;
-    return (!list || (v.lib.lists && (!shown_lists_ || v.lib.lists == shown_lists_))) &&
+    return (!list || (v.lib.lists && (!shown_lists_ || v.lib.lists == style_lists()))) &&
            (!folder || (v.lib.folders && v.lib.folders == hub_.folders()));
 }
 
@@ -31927,9 +31956,19 @@ bool App::style_verbs(style::Verbs& v)
     };
     if (queue)
         take(kQueueVerbs);
-    else if (v.thing == T::Song || v.thing == T::Chapter)
-        take(kSongVerbs);
-    else if (v.thing == T::Book)
+    else if (v.thing == T::Song || v.thing == T::Chapter) {
+        bool heart = v.thing == T::Song && favs_ && hearts_.ready();
+        bool out = v.screen == style::Screen::Playlist && writable_list(origin);
+        v.heart = heart && hearts_.of(v.id) == Heart::Favorite;
+        if (heart && out)
+            take(kListVerbs);
+        else if (out)
+            take(kPlainListVerbs);
+        else if (heart)
+            take(kHeartVerbs);
+        else
+            take(kSongVerbs);
+    } else if (v.thing == T::Book)
         take(kBookVerbs);
     else
         take(kSetVerbs);
@@ -32262,6 +32301,17 @@ void App::style_verb_act(int64_t now)
             }
             return;
         }
+        if (k == VerbK::Heart) {
+            style_heart(v.id, true, now);
+            style_.fold_heart(hearts(v.id));
+            style_.fold_close(now);
+            return;
+        }
+        if (k == VerbK::Remove) {
+            style_.fold_close(now);
+            style_unlist(v, now);
+            return;
+        }
         std::string origin;
         std::vector<uint32_t> tracks = style_verb_tracks(v, origin);
         if (k == VerbK::Next || k == VerbK::Add) {
@@ -32277,6 +32327,30 @@ void App::style_verb_act(int64_t now)
             style_verb_play(v, k, now);
         }
     }
+}
+
+bool App::hearts(uint32_t track) const { return hearts_.of(track) == Heart::Favorite; }
+
+void App::style_heart(uint32_t track, bool says, int64_t now)
+{
+    std::shared_ptr<const Snapshot> lib = hub_.library();
+    if (!favs_ || !lib || track >= lib->tracks())
+        return;
+    bool on = !hearts(track);
+    if (!list_refused(set_heart(track, on ? Heart::Favorite : Heart::None, LogBy::Unit), "", now) && says)
+        toast_.show(now, on ? "added to favorites" : "removed from favorites", lib->str(lib->track(track).title));
+}
+
+void App::style_unlist(const style::Verbs& v, int64_t now)
+{
+    if (!v.lib.lists || v.item >= v.lib.lists->lists.size() || v.held.n < 0)
+        return;
+    const Playlist& p = v.lib.lists->lists[v.item];
+    long to = 0;
+    if (list_refused(list_row(p.source, (size_t)v.held.n, v.id, 0, true, to, LogBy::Unit), p.name, now))
+        return;
+    show_lists(now);
+    toast_.show(now, "removed from " + p.name, v.lib.snap->str(v.lib.snap->track(v.id).title));
 }
 
 uint32_t App::ask_rescan()

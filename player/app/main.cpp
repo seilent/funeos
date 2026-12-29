@@ -1586,13 +1586,46 @@ const std::vector<MotionCase>& motion_cases()
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Row, 1}, 100)}},
         {"rowfoldplaylist", 3500, {S::Playlist, 0},
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Header, 0}, 100)}},
+        {"heartrow", 7600, {S::Songs, 0},
+         {motion_press(600, {H::Row, 2}, 600), vtap(2200, 2), motion_press(5000, {H::Row, 2}, 600)}},
+        {"heartlist", 6400, {S::Playlists, 0},
+         {{600, {H::Row, 2}}, motion_press(2000, {H::Row, 2}, 600), vtap(3800, 3)}},
+        {"heartfavs", 9000, {S::Playlists, 0},
+         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 1}, 600), vtap(3800, 2)}},
+        {"heartlast", 9000, {S::Playlists, 0},
+         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), vtap(3800, 2)}},
+        {"heartalbum", 8000, {S::Albums, 0},
+         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), vtap(3800, 1)}},
+        {"heartmove", 4200, {S::Songs, 0}, {{600, {H::Row, 4}}, {2200, {}, kEdge}}},
+        {"heartmenu", 7600, {S::Np, 1, true},
+         join({menu_open, turn(1600, true), turn(2200, true), play_tap(3000), play_tap(4400)})},
+        {"heartturn", 8000, {S::Np, 1, true},
+         join({menu_open,
+               turn(1600, false),
+               turn(2800, true),
+               turn(3800, true),
+               turn(4400, true),
+               turn(5000, true),
+               turn(5600, true)})},
+        {"hearthold", 7000, {S::Np, 1, true},
+         join({{flip(0, false)},
+               menu_open,
+               turn(1600, true),
+               turn(2200, true),
+               {flip(3000, true), flip(4800, false)}})},
+        {"heartbook", 9000, {S::Np, 1, true},
+         join({{{3000, {}, kRaw, Ev::PlayDown}, {3400, {}, kRaw, Ev::PlayHold}},
+               turn(4200, true),
+               turn(5000, true),
+               turn(5800, false),
+               turn(6600, false)})},
         {"bookspeed", 10400, {S::Np, 1, true},
          {motion_path(3000, 712, 240, 456, 240, 16), motion_path(4400, 560, play_y + 96, 560, play_y + 96, 0),
           motion_path(5200, 560, play_y, 560, play_y, 0), motion_path(6000, 560, play_y, 560, play_y, 0),
           motion_path(6800, 560, play_y, 560, play_y, 0), motion_path(7600, 560, play_y, 560, play_y, 0),
           motion_path(8400, 560, play_y, 560, play_y, 0)}},
-        {"rowfoldsong", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 2)}},
-        {"rowfoldartist", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
+        {"rowfoldsong", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 3)}},
+        {"rowfoldartist", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3)}},
         {"rowfoldadd", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}},
         {"rowfoldgenre", 4000, {S::Genres, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
         {"rowfoldbook", 4000, {S::Audiobooks, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 0)}},
@@ -1603,13 +1636,13 @@ const std::vector<MotionCase>& motion_cases()
           motion_press(2000, {H::Row, 0}, 600),
           motion_press(3400, {H::Verb, 2}, 200),
           {5400, {}, kEdge}}},
-        {"rowfoldalbumtext", 6000, {S::Playlist, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
+        {"rowfoldalbumtext", 6000, {S::Playlist, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 3)}},
         {"rowfoldrecent", 4000, {S::Home, 1, true},
          {motion_press(600, {H::Recent, 1}, 600), motion_path(3000, 340, 240, 340, 240, 0)}},
         {"rowfoldrecentend", 4800, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
         {"rowfoldrecentclear", 3600, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 600)}},
         {"rowfoldrecentartist", 6000, {S::Home, 1, true},
-         {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 2), {4000, {}, kEdge}}},
+         {motion_press(600, {H::Recent, 1}, 600), vtap(2000, 3), {4000, {}, kEdge}}},
         {"rowfoldrecentmid", 3000, {S::Home, 1, true}, {motion_press(600, {H::Recent, 1}, 800)}},
         {"rowfoldrecentlow", 6000, {S::Home, 1, true},
          {{600, {}, MotionAct::Drag, Ev::Play, -480},
@@ -7613,7 +7646,7 @@ std::string fonts_dir();
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
     bool style_books = kind == "style" && f.size() > 1 &&
                        (f[1] == "audiobooks" || std::any_of(f.begin(), f.end(), [](const std::string& w) {
-                            return w == "qbook" || w == "bookspeed";
+                            return w == "qbook" || w == "bookspeed" || w == "heartbook";
                         }));
     bool shelf_books =
         kind == "reader" && f.size() > 2 &&
@@ -19696,7 +19729,7 @@ std::string fonts_dir();
                                             }});
                         });
                 bool low = name.compare(0, 3, "low") == 0;
-                if (name == "lowlist" || name == "listnp" || name == "plnp")
+                if (name == "lowlist" || name == "listnp" || name == "plnp" || name == "rowfoldalbumtext")
                     acts.push_back({300, [&app, &broken, snap, n](int) {
                                         std::shared_ptr<const PlaylistSet> ls = app.link_lists();
                                         if (!ls || n >= ls->lists.size()) {
@@ -21405,11 +21438,26 @@ std::string fonts_dir();
                     ask_tap(end + 4800, kNo);
                     ask_tap(end + 6800, kNo);
                 }
+                if (name.compare(0, 5, "heart") == 0) {
+                    for (uint32_t i : {3u, 6u, 9u, 14u, 20u, 27u})
+                        if (snap && i < snap->tracks())
+                            favs.set(i, true, LogBy::Unit);
+                    if (name == "heartlast")
+                        acts.push_back({end + 100, [&favs](int) {
+                                            std::vector<uint32_t> all = favs.list().tracks;
+                                            for (size_t i = 1; i < all.size(); i++)
+                                                favs.set(all[i], false, LogBy::Unit);
+                                        }});
+                    if (name == "heartmove")
+                        for (int at : {720, 2320})
+                            acts.push_back(
+                                {end + at, [&favs, at](int) { favs.set(at < 1000 ? 5 : 7, true, LogBy::Unit); }});
+                }
                 if (name == "queueclear") {
                     ask_tap(end + 2200, kNo);
                     ask_tap(end + 5400, kYes);
                 }
-                if (name == "bookspeed") {
+                if (name == "bookspeed" || name == "heartbook") {
                     std::vector<uint32_t> chapters;
                     uint32_t book = shot_book(snap.get(), kShotLongBook, chapters);
                     if (book == kNone) {

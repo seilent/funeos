@@ -28,7 +28,7 @@ constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, 
                    kOpSweep = 13, kOpHeroVeil = 14, kOpRecent = 15, kOpHomeBody = kOpRecent + kRecentDraws,
                    kOpHomeGround = kOpHomeBody + 1, kOpFoldGround = kOpHomeBody + 2, kOpFold = kOpHomeBody + 3,
                    kOpGrowFade = 60, kOpBands = 61, kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71,
-                   kOpStrip = 75, kOpStripCover = 76, kOpLines = 77, kOpStripVeil = 79,
+                   kOpStrip = 75, kOpStripCover = 76, kOpLines = 77, kOpMenuCell4 = 78, kOpStripVeil = 79,
                    kOpRingFills = 81, kOpRail = 88;
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 5, kRailTurn = 8, kRailFill = 9, kRailOnKey = 10,
                    kRailSpans = 13, kRailOnAccent = 16, kRailTicks = 19, kRailTurnOnKey = 21, kRailTurnOnAccent = 22,
@@ -129,7 +129,8 @@ static_assert(kOpNarrow < board::kFrameOps && kSectionCount + 3 < board::kFrameO
                   kOpPull > kOpNarrow,
               "the scrub's, the seek band's, the menu's, the battery's, the narrow side's and the pull's ids and the "
               "scrub letters' ids fit the style's op ids");
-static_assert(kOpMenuCell1 + kMenuRows - 1 == kOpMenuTile1 && kOpMenuTile1 + kMenuRows - 1 <= kOpHoldGround,
+static_assert(kOpMenuCell1 + kMenuRows - 2 == kOpMenuTile1 && kOpMenuTile1 + kMenuRows - 1 <= kOpHoldGround &&
+                  kOpLines < kOpMenuCell4 && kOpMenuCell4 < kOpStripVeil,
               "each play menu tile past the first has its own cell and ground id");
 static_assert(kOpHoldGround < kOpHoldWord && kOpHoldWord < kOpNarrow && kOpPress < kOpGrowFade,
               "the hold tab's ground and word sit past the forms' ids and the press before the moves");
@@ -202,12 +203,15 @@ constexpr uint32_t kCodeInk = 0x000000, kCodePaper = 0xFFFFFF;
 constexpr int kSignWordBase = px_of(tok::rail_textBaseline) - kTextSlotDy;
 static_assert(!board::kStyleUi || (kSignWordBase >= px_of(tok::rail_headerCount) && kSignWordBase < kTextSlotH),
               "the sign in page's state word sits on a text row's baseline in its slot");
-constexpr int kMenuIcon[] = {kIconShuffle, kIconRepeat, kIconPin, kIconDisc, kIconShuffle, kIconPlay, kIconShuffle};
-static_assert(std::size(kMenuIcon) == (size_t)MenuRow::PageShuffle + 1, "every menu row has its icon");
+constexpr int kMenuIcon[] = {kIconShuffle, kIconRepeat, kIconPin, kIconDisc, kIconShuffle, kIconPlay, kIconShuffle,
+                             kIconCells};
+static_assert(std::size(kMenuIcon) == (size_t)MenuRow::Heart + 1, "every menu row has its icon");
 
 constexpr int menu_cell(MenuRow k, MenuValue v)
 {
     bool on = v == MenuValue::On || v == MenuValue::All || v == MenuValue::One;
+    if (k == MenuRow::Heart)
+        return kIconCells + on;
     if (k == MenuRow::Repeat && v == MenuValue::One)
         return kIconOnOne;
     if (!on)
@@ -1300,13 +1304,12 @@ void Style::menu_ops(Frame& f, uint16_t first, int64_t now) const
     const Roles& ro = roles_;
     int rx0 = px_of(tok::rail_x0), n = wh_.rows.n;
     Rect rail{open_left(now), kScreen.y0, rx0, kScreen.y1};
-    fx pos = menu_pos(now);
     Rect tile[kMenuRows];
     int alpha[kMenuRows] = {};
     fx mix[kMenuRows] = {}, pressed = menu_pressed(now);
     uint32_t rest[kMenuRows] = {}, ground[kMenuRows] = {};
     for (int i = 0; i < n; i++) {
-        fx d = std::abs(fx_int(i) - pos);
+        fx d = std::abs(tile_d(i, now));
         tile[i] = tile_rect(i, now).intersect(rail);
         alpha[i] = std::max(0, fx_round(fx_mul(fx_int(256), kOne - fx_mul(tok::rail_menuFade, d))));
         mix[i] = std::min(d, kOne);
@@ -1327,14 +1330,15 @@ void Style::menu_ops(Frame& f, uint16_t first, int64_t now) const
         if (tile[i].empty() || alpha[i] <= 0)
             continue;
         int c = menu_cell(wh_.rows.row[i], wh_.rows.value[i]);
-        bool on = c >= kIconOnShuffle;
-        Rect m = icon_rect(c);
+        bool on = c >= kIconOnShuffle && c != kIconCells;
+        Rect m = c < kIconCells ? icon_rect(c) : on ? kHeartOn : kHeartOff;
         int side = m.x1 - m.x0, cy = (tile_rect(i, now).y0 + tile_rect(i, now).y1) / 2;
         uint32_t rgb = on ? key_ink(ro.seek_fill, ro.key, mix[i], rest[i])
                           : key_ink(ro.on_accent, ro.light, mix[i], rest[i]);
         if (i == wh_.press)
             rgb = held_ink(rgb, on, pressed, ground[i]);
-        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + (i ? kOpMenuCell1 + i - 1 : kOpFormText)))) {
+        uint16_t id = !i ? kOpFormText : i == kMenuRows - 1 ? kOpMenuCell4 : (uint16_t)(kOpMenuCell1 + i - 1);
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + id))) {
             o->layer = kStyMark;
             o->version = mark_gen_;
             o->src = m;
@@ -8328,9 +8332,11 @@ void Style::list_count(Frame& f, uint16_t first, int64_t now) const
     std::string word, was, is;
     int ms = ms_of(tok::rail_answerMs);
     fx q = soft(std::clamp<int64_t>(now - move_.at, 0, ms), ms);
-    if (q >= kOne || !header(a, word, was) || !header(b, word, is) || was == is || was.empty() || is.empty())
+    bool same = b.screen == (int)Screen::Playlist ? list_size(a) == list_size(b)
+                                                  : !header(a, word, was) || !header(b, word, is) || was == is;
+    Rect ca = q < kOne && !same ? sum_box(a) : Rect{}, cb = ca.empty() ? Rect{} : sum_box(b), all = ca.unite(cb);
+    if (ca.empty() || cb.empty())
         return;
-    Rect ca = count_box(a), cb = count_box(b), all = ca.unite(cb);
     int h = all.y1 - all.y0, up = list_size(b) > list_size(a) ? 1 : -1;
     if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFly))) {
         o->src = all;
@@ -10877,13 +10883,18 @@ int64_t Style::tab_wake(int64_t now) const
 
 void Style::tab_fades(Frame& f, uint16_t id, Rect c) const
 {
-    constexpr int kNear = 16, kRoom = 48;
+    constexpr int kNear = 16, kRoom = 48, kTouch = 2;
     if (c.empty() || running() || pr_.on || lk_.on || !f.add(OpKind::Group, id))
         return;
     Rect lines[kSwipeLines];
+    int page = sides_[front_].screen;
+    bool hero = page == (int)Screen::Playlist || page == (int)Screen::Album;
+    Rect sum = hero ? sum_box(sides_[front_]) : Rect{};
     uint16_t n = 0;
     for (int i = 0, k = swipe_lines(front_, {kScreen.x0, c.y0 - kNear, kScreen.x1, c.y1 + kNear}, lines); i < k; i++) {
         const Rect& r = lines[i];
+        if (!sum.empty() && r.y0 == sum.y0 && r.y0 >= c.y1 - kTouch)
+            continue;
         bool under = r.y0 >= c.y0 && r.y1 <= c.y1;
         int far = std::clamp(std::max(r.y0 - c.y1, c.y0 - r.y1), 0, kNear), in = std::clamp(r.x1 - c.x0, 0, kRoom);
         int a = under ? 0 : 256 * (kNear - far) * in / (kNear * kRoom);
@@ -13001,6 +13012,14 @@ Rect Style::count_box(const Side& sd) const
         return {};
     int x1 = px_of(tok::rail_contentX1), x0 = x1 - (fonts_.width64(kHeaderCount, count.c_str()) + 63) / 64;
     return line_box(x0, x1, px_of(tok::rail_headerBaseline), kHeaderCount.px, 0);
+}
+
+Rect Style::sum_box(const Side& sd) const
+{
+    Rect b[kLineRoles];
+    bool hero = (Screen)sd.screen == Screen::Playlist || (Screen)sd.screen == Screen::Album;
+    int ends[kLineRoles] = {}, n = hero ? page_boxes(sd, b, ends) : 0;
+    return n ? Rect{b[n - 1].x0, b[n - 1].y0, ends[n - 1], b[n - 1].y1} : count_box(sd);
 }
 
 std::string Style::none_word(const Side& sd) const
@@ -15325,6 +15344,8 @@ uint16_t Style::dev_cls(const Side& sd, const Target& t, int& sheet) const
         return DevTree::cls_sheet("pin to quickplay");
     case Verb::Unpin:
         return DevTree::cls_sheet("unpin from quickplay");
+    case Verb::Heart:
+        return DevTree::cls_sheet(fold_.v.heart ? "remove from favorites" : "add to favorites");
     case Verb::Remove:
         return DevTree::cls_sheet("remove");
     case Verb::Up:

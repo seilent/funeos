@@ -7098,6 +7098,9 @@ private:
     ListPage list_page_;
     PlaylistEdits pled_;
     std::shared_ptr<const PlaylistSet> shown_lists_;
+    mutable std::shared_ptr<const PlaylistSet> style_lists_, style_lists_of_;
+    mutable uint32_t style_lists_rev_ = 0;
+    std::shared_ptr<const PlaylistSet> style_lists() const;
     uint32_t pled_rev_ = 0, list_favs_rev_ = 0, album_save_ = 0;
     std::vector<std::string> pick_sources_;
     int touch_row_ = -1;
@@ -9267,6 +9270,9 @@ private:
     std::vector<std::string> more_verbs_;
     bool more_own_ = false, more_leave_ = false;
     style::Verb more_go_ = style::Verb::More;
+    void style_heart(uint32_t track, bool says, int64_t now);
+    void style_unlist(const style::Verbs& v, int64_t now);
+    bool hearts(uint32_t track) const;
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
     bool style_set_wifi_ = false;

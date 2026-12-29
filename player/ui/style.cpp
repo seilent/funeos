@@ -130,10 +130,16 @@ bool same_status(const Status& a, const Status& b)
            a.power == b.power;
 }
 
-bool same_lib(const Lib& a, const Lib& b)
+bool same_lib(const Lib& a, const Lib& b, std::initializer_list<int> shown)
 {
-    return a.snap == b.snap && a.artists == b.artists && a.folders == b.folders && a.lists == b.lists &&
-           a.genres == b.genres && a.books == b.books && a.toc == b.toc;
+    if (a.snap != b.snap || a.artists != b.artists || a.folders != b.folders || a.genres != b.genres ||
+        a.books != b.books || a.toc != b.toc)
+        return false;
+    return a.lists == b.lists || std::none_of(shown.begin(), shown.end(), [&](int s) {
+        return s == (int)Screen::Playlists || s == (int)Screen::Playlist ||
+               (s == (int)Screen::Music &&
+                entries(a, Screen::Playlists, kNone) != entries(b, Screen::Playlists, kNone));
+    });
 }
 
 bool same_lines(const Now& a, const Now& b)
@@ -672,13 +678,18 @@ void Style::prepare(int64_t now)
         track_land(now);
         seq_++;
     }
-    if (!same_lib(found_, lib_) && fold_.on && drawn_ && !busy())
+    bool same = same_lib(found_, lib_, {sides_[front_].screen, (int)dest().screen,
+                                        busy() ? sides_[move_.to].screen : -1});
+    if (!same && fold_.on && drawn_ && !busy())
         fold_close(now);
-    bool lib_waits = ((wipes() && running()) || list_runs() || fold_closing() || (pr_.ask && !quest_wants())) &&
-                     !same_lib(found_, lib_);
+    bool lib_waits = ((wipes() && running()) || list_runs() || fold_closing() || (pr_.ask && !quest_wants())) && !same;
     if (lib_waits && list_runs())
         rush(now);
-    if (!lib_waits && !same_lib(found_, lib_)) {
+    if (same && found_.lists != lib_.lists && !busy()) {
+        found_.lists = lib_.lists;
+        refind(now);
+    }
+    if (!lib_waits && !same) {
         list_cancel();
         if (move_.kind != Kind::In)
             land(now);
@@ -3462,8 +3473,10 @@ bool Style::key(int side, const Entry& e)
     const Lib& lib = hold ? held : lib_;
     bool page = sd.screen != (int)e.screen || sd.item != e.item || sd.page != e.page ||
                 (e.screen == Screen::View && sd.view != view);
-    if (!page && same_lib(sd.lib, lib) && (!queue_side(sd) || sd.lib.queue == lib.queue))
+    if (!page && same_lib(sd.lib, lib, {sd.screen}) && (!queue_side(sd) || sd.lib.queue == lib.queue)) {
+        sd.lib.lists = lib.lists;
         return false;
+    }
     sd.view = e.screen == Screen::View ? view : nullptr;
     bool anew = !page && search_side(sd) && sd.find && find_ && sd.find->of != find_->of;
     sd.find = e.screen == Screen::Search ? find_ : nullptr;
@@ -5420,6 +5433,9 @@ void Style::shrink()
         (b.screen == (int)Screen::Album && (c.id != b.item || c.track)))
         return;
     bool pl = a.lib.snap && a.lib.lists && a.item < a.lib.lists->lists.size();
+    auto listed = [&b](const Side& sd) {
+        return sd.lib.lists && b.item < sd.lib.lists->lists.size() ? sd.lib.lists->lists[b.item].source : std::string();
+    };
     int land = kCellAlbum;
     auto row_cell = [&a](int r) { return a.cell[r % kArtSlots]; };
     Rect to;
@@ -5449,8 +5465,9 @@ void Style::shrink()
                 land = row_cell(r);
                 row = r;
             }
-    } else if (b.screen == (int)Screen::Playlist && s == Screen::Playlists && (int)b.item >= first_row(a) &&
-               (int)b.item < rows_shown(a)) {
+    } else if (b.screen == (int)Screen::Playlist && s == Screen::Playlists) {
+        if ((int)b.item < first_row(a) || (int)b.item >= rows_shown(a) || listed(a) != listed(b))
+            return;
         to = row_art(a, (int)b.item);
         land = row_cell((int)b.item);
         row = (int)b.item;
@@ -8171,6 +8188,21 @@ void Style::write_marks()
                 put(r.x0 + x, r.y0 + y, on ? 255 - v : v);
             }
     }
+    Coverage heart[2], hearts[2];
+    auto hearted = [&](int side, Coverage* out) {
+        glyph_coverage("heartOpen", side, out[0]);
+        glyph_coverage("heartIn", side, out[1]);
+        for (size_t i = 0; i < out[1].rot.size(); i++)
+            out[1].rot[i] = std::max(out[1].rot[i], out[0].rot[i]);
+    };
+    hearted(kIconSide, heart);
+    hearted(kCtlHeartSide, hearts);
+    for (int y = 0; y < kIconSide; y++)
+        for (int x = 0; x < kIconSide; x++)
+            put(kHeartOff.x0 + x, kHeartOff.y0 + y, at(heart[0], x, y));
+    for (int y = 0; y < kOnSide; y++)
+        for (int x = 0; x < kOnSide; x++)
+            put(kHeartOn.x0 + x, kHeartOn.y0 + y, 255 - at(heart[1], x - pad, y - pad));
     for (int y = kSolidInk.y0; y < kSolidInk.y1; y++)
         for (int x = kSolidInk.x0; x < kSolidInk.x1; x++)
             put(x, y, 255);
@@ -8183,7 +8215,7 @@ void Style::write_marks()
                 put(r.x0 + x, r.y0 + y, at(sign, x + (kBatteryCellH - kPowerCellW) / 2, y));
     }
     constexpr const char* kCtlGlyph[] = {"play", "shuffle", "queueNext", "queueAdd", "more",
-                                         "pause", "up", "down", "cross"};
+                                         "pause", "up", "down", "cross", "heartOpen", "heartIn"};
     static_assert(sizeof kCtlGlyph / sizeof kCtlGlyph[0] == (size_t)kCtlCells,
                   "each control and each row action has its glyph");
     for (int i = 0; i < kCtlCells; i++) {
@@ -8191,10 +8223,13 @@ void Style::write_marks()
         glyph_coverage(kCtlGlyph[i], kCtlSide, cv);
         if (i == kCtlNext)
             glyph_coverage("queueNextList", kCtlSide, list);
+        bool own = i == kCtlHeart || i == kCtlHearted;
+        const Coverage& h = hearts[i == kCtlHearted];
+        int in = (kCtlHeartSide - kCtlSide) / 2;
         Rect r = ctl_rect(i);
         for (int y = 0; y < kCtlSide; y++)
             for (int x = 0; x < kCtlSide; x++)
-                put(r.x0 + x, r.y0 + y, std::max(at(cv, x, y), at(list, x, y)));
+                put(r.x0 + x, r.y0 + y, own ? at(h, x + in, y + in) : std::max(at(cv, x, y), at(list, x, y)));
     }
     for (int i = 0; i < kSignCells; i++) {
         Coverage cv;

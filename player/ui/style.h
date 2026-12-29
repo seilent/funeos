@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <array>
 #include <bitset>
@@ -294,7 +295,7 @@ constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1)
 
 constexpr int kFormSlotH = 96,
               kToastSlotW = px_of(tok::rail_toastW) - px_of(tok::rail_toastInset) - px_of(tok::rail_toastEllipsis);
-constexpr int kFormSlots = 3, kMenuRows = 4;
+constexpr int kFormSlots = 3, kMenuRows = 5;
 constexpr int64_t kMoveWaitMs = 300;
 constexpr int kPushFree = 24, kSwipeLead = 40;
 constexpr int kTabH = px_of(tok::rail_toastMinH), kTabPad = 40, kTabWord = 32, kNoticeRoom = 600;
@@ -663,7 +664,7 @@ struct Card {
     std::string picture, text, subtext;
 };
 
-enum class MenuRow : uint8_t { Shuffle, Repeat, Pin, Album, Library, Play, PageShuffle };
+enum class MenuRow : uint8_t { Shuffle, Repeat, Pin, Album, Library, Play, PageShuffle, Heart };
 enum class MenuValue : uint8_t { None, On, Off, All, One };
 
 struct Menu {
@@ -1086,7 +1087,7 @@ struct DevTook {
 using DevSee = std::function<void(const DevSpot&)>;
 #endif
 
-enum class Verb : uint8_t { Play, Next, Add, Shuffle, Over, Album, Artist, Pin, Unpin, Remove, Up, Down, More };
+enum class Verb : uint8_t { Play, Next, Add, Shuffle, Over, Album, Artist, Pin, Unpin, Heart, Remove, Up, Down, More };
 constexpr int kVerbRows = 5, kVerbLines = 2, kVerbY = kMarkH - kVerbLines * kTextSlotH;
 constexpr uint16_t kOpVerbs = 32;
 static_assert(kVerbY >= kIconY + kOnSide && kVerbY >= word_rect(0).y1,
@@ -1112,8 +1113,8 @@ static_assert(kNumberY + kPullWordH <= kVerbY && time_rect(kTimeSlash).x1 < kMar
               "the power set's last words sit in StyMark right of a running time's cells, above the action icons");
 
 constexpr int kCtlPlay = 0, kCtlShuffle = 1, kCtlNext = 2, kCtlAdd = 3, kCtlMore = 4, kCtls = 5, kCtlPause = 5,
-              kCtlUp = 6, kCtlDown = 7, kCtlRemove = 8, kCtlCells = 9, kCtlSide = 32,
-              kCtlH = px_of(tok::rail_textPitch), kCtlX = kMarkW - kCtlCells * kCtlSide,
+              kCtlUp = 6, kCtlDown = 7, kCtlRemove = 8, kCtlHeart = 9, kCtlHearted = 10, kCtlCells = 11, kCtlSide = 32,
+              kCtlHeartSide = 38, kCtlH = px_of(tok::rail_textPitch), kCtlX = kMarkW - kCtlCells * kCtlSide,
               kCtlY = kVerbY + (kVerbLines - 1) * kTextSlotH;
 
 constexpr Rect ctl_rect(int i) { return square(kCtlX + i * kCtlSide, kCtlY + (kTextSlotH - kCtlSide) / 2, kCtlSide); }
@@ -1129,10 +1130,12 @@ static_assert(!board::kStyleUi || (all_inside(sign_rect, kSignCells, kMarkW, kMa
               "the queue page's own two signs sit in StyMark over the last cells of the actions' icons");
 
 constexpr int kSpeedX = 160;
+constexpr Rect kHeartOff = square(0, kVerbY, kIconSide), kHeartOn = square(kIconSide, kVerbY, kOnSide);
 constexpr Rect kSpeedCells{kSpeedX, kVerbY, kCtlX, kVerbY + kPullWordH + kPullStateH};
-static_assert(kSpeedCells.y1 <= kMarkH, "the quick menu's speeds sit in StyMark left of the action icons");
+static_assert(kHeartOn.x1 <= kSpeedX && kSpeedCells.y1 <= kMarkH && kHeartOn.y1 <= kMarkH,
+              "the hearts and the quick menu's speeds sit in StyMark left of the action icons");
 
-constexpr int kMarkParts = 21;
+constexpr int kMarkParts = 23;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -1156,6 +1159,8 @@ constexpr Rect mark_part(int i)
         {time_rect(kTimeSlash).x1, kNumberY, kMarkW, kNumberY + kPullWordH},
         {kCtlX, kCtlY, kMarkW, kMarkH},
         {sign_rect(0).x0, kVerbY, kMarkW, kCtlY},
+        kHeartOff,
+        kHeartOn,
         kSpeedCells,
     };
     static_assert(sizeof kPart / sizeof kPart[0] == (size_t)kMarkParts, "every part of StyMark is listed");
@@ -1182,7 +1187,7 @@ struct Verbs {
     pos64 scroll = 0;
     int n = 0;
     Verb verb[kVerbRows] = {};
-    bool pins = false, pinned = false;
+    bool pins = false, pinned = false, heart = false;
 };
 
 struct SetRef {
@@ -1522,6 +1527,7 @@ public:
     bool fold_hand() const { return fold_keyed() && verb_.n >= 0 && verb_.out < 0; }
     void fold_leads();
     void fold_back();
+    void fold_heart(bool on);
     const Verbs& verbs() const { return fold_.v; }
     int verb_lit() const;
     int verb_row() const { return verb_act_; }
@@ -3514,6 +3520,7 @@ private:
     std::string header_line(const Side& sd) const;
     Rect header_box(const Side& sd) const;
     Rect count_box(const Side& sd) const;
+    Rect sum_box(const Side& sd) const;
     Rect empty_box(const Side& sd) const;
     static constexpr int kPushRows = 48;
     struct PushRow {
@@ -4578,6 +4585,7 @@ struct NoStyle {
     bool fold_hand() const;
     void fold_leads();
     void fold_back();
+    void fold_heart(bool on);
     const Verbs& verbs() const;
     int verb_lit() const;
     int verb_row() const;

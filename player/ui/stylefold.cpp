@@ -220,6 +220,12 @@ void Style::fold_close(int64_t now)
              fx_round(fx_mul(fx_int(256), fold_.g0)));
 }
 
+void Style::fold_heart(bool on)
+{
+    if (std::exchange(fold_.v.heart, on) != on)
+        seq_++;
+}
+
 void Style::fold_key(int64_t now)
 {
     if (fold_.more)
@@ -450,6 +456,8 @@ int Style::verb_cell(int i) const
         return kCtlUp;
     case Verb::Down:
         return kCtlDown;
+    case Verb::Heart:
+        return fold_.v.heart ? kCtlHearted : kCtlHeart;
     case Verb::Remove:
         return kCtlRemove;
     default:
@@ -601,7 +609,7 @@ void Style::fold_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now)
             verb_drawn_ = sign.grow(kCtlSide / 2).intersect(in);
         ctl_sign(f, (uint16_t)(first + kVerbRows + (i == verb_.old)), (uint16_t)(first + i), sign,
                  cell == kCtlPlay && lit == cell && ctl_feed_.playing ? kCtlPause : cell,
-                 lit == cell ? roles_.key : roles_.light, hot, in, d, gone);
+                 lit == cell || cell == kCtlHearted ? roles_.key : roles_.light, hot, in, d, gone);
     }
     f.add(OpKind::End, 0);
 }

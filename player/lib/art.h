@@ -38,6 +38,10 @@
 namespace fd {
 
 class ChgLog;
+struct ArtIn;
+struct LogEntry;
+struct TakeMine;
+struct TakeOwed;
 class Persist;
 class Snapshot;
 struct PathRec;
@@ -221,7 +225,7 @@ public:
 };
 
 struct LrcJob {
-    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip, Read, Mark, CoverPut };
+    enum Kind : uint8_t { Put, Del, Probe, Get, PutIfAbsent, Skip, Read, Mark, CoverPut, Take };
     Kind kind = Put;
     uint32_t id = 0, album = ~0u;
     std::shared_ptr<const Snapshot> snap;
@@ -246,6 +250,7 @@ struct LrcJob {
     LogBy by = LogBy::Phone;
     uint64_t install = 0;
     std::string source, credit;
+    std::shared_ptr<ArtIn> in;
 };
 
 struct LrcFlag {
@@ -1052,6 +1057,24 @@ private:
     void rename_all();
     static bool album_in_area(const Snapshot& s, uint32_t album);
     LrcCode cover_put(LrcJob& j);
+    LrcCode cover_write(const std::string& path, const std::string& bytes, uint32_t crc, uint32_t& mtime);
+    void cover_forget(const std::string& path, uint32_t mtime, uint32_t size, bool area);
+    void take_in(ArtIn& in);
+    void take_lyric(ArtIn& in);
+    void take_cover(ArtIn& in);
+    void take_photo(ArtIn& in);
+    void take_block(ArtIn& in);
+    bool take_room(ArtIn& in, bool area);
+    uint64_t take_scope(ArtIn& in, bool area) const;
+    bool take_judged(ArtIn& in, uint64_t scope, TakeMine& m);
+    LogPut take_put(uint64_t scope, LogEntry e, bool own);
+    void take_mine(ArtIn& in, uint64_t scope, const LogEntry& mine);
+    uint32_t take_track(const std::string& rel) const;
+    PushCode photo_write(const ImgHead& h, const uint8_t* p, int64_t made);
+    void take_owe(uint64_t scope, LogEntry e, bool own, LogPut r);
+    void take_again();
+    const std::vector<std::pair<uint64_t, uint32_t>>& take_at(bool artists);
+    static bool take_cut(void* p);
     void cover_note(uint64_t key, uint32_t size, uint32_t mtime, bool area);
     void post_covers();
     bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot* s);
@@ -1217,6 +1240,9 @@ private:
     };
     std::vector<AreaGone> area_gone_;
     ChgLog* log_ = nullptr;
+    std::vector<std::shared_ptr<const TakeOwed>> take_owed_;
+    std::vector<std::pair<uint64_t, uint32_t>> take_at_[2];
+    std::weak_ptr<const Snapshot> take_snap_[2];
     LogProv push_prov_;
     std::string push_name_;
     uint32_t finds_at_ = 0, lfinds_at_[2] = {};

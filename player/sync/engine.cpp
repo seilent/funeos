@@ -897,13 +897,15 @@ void SyncEngine::plan(Peer& p, int64_t now)
         std::fill_n(p.files, 2, 0);
         for (SyncWork& w : plan.work) {
             bool own = sync_own_kind(w.kind), mark = sync_mark_kind(w.kind), file = w.kind == LogKind::File;
-            bool loss = mark && o_.losses;
+            bool art = sync_store_kind(w.kind), loss = mark && o_.losses, swap = own || mark || art;
             bool on = w.step == SyncStep::Add || w.step == SyncStep::Stamp ||
-                      (w.step == SyncStep::Replace && (loss || ((own || mark) && rule.take == SyncTake::Sync))) ||
+                      (w.step == SyncStep::Replace &&
+                       (loss || (art && o_.losses) || (swap && rule.take == SyncTake::Sync))) ||
                       (w.step == SyncStep::Remove && loss && w.kind != LogKind::Playlist);
-            if (!o_.desk || (!own && !mark && !file) || !on || (w.own && (!mark || w.step == SyncStep::Stamp)))
+            if (!o_.desk || (!swap && !file) || !on ||
+                (w.own && ((!mark && !art) || w.step == SyncStep::Stamp)))
                 continue;
-            if (mark)
+            if (mark || art)
                 lands(r, w);
             p.work.push_back(w);
             const SyncItem* t = w.step == SyncStep::Add && file ? r.theirs->find(w.kind, w.key) : nullptr;
@@ -919,7 +921,7 @@ void SyncEngine::plan(Peer& p, int64_t now)
                 return false;
             (w.kind == LogKind::Setting        ? n.settings
              : sync_text_kind(w.kind)          ? n.eq
-             : w.step == SyncStep::Replace     ? n.marks_replace
+             : w.step == SyncStep::Replace && !sync_fetched_kind(w.kind) ? n.marks_replace
              : w.step == SyncStep::Remove      ? n.marks_remove
                                                : n.other_add)--;
             unfit++;
@@ -928,7 +930,11 @@ void SyncEngine::plan(Peer& p, int64_t now)
         p.work.erase(std::remove_if(p.work.begin(), p.work.end(), left), p.work.end());
         auto rank = [](const SyncWork& w) {
             bool mark = sync_mark_kind(w.kind), list = sync_list_kind(w.kind);
-            int first = sync_text_kind(w.kind) ? 0 : sync_own_kind(w.kind) ? 1 : mark ? 3 : 2;
+            bool art = sync_store_kind(w.kind), photo = w.kind == LogKind::Artist || w.kind == LogKind::Source;
+            int first = sync_text_kind(w.kind) ? 0 : sync_own_kind(w.kind) ? 1 : mark ? 4 : art ? 3 : 2;
+            if (art)
+                return std::make_tuple(first, photo, photo ? w.key : 0, SyncAt::Own,
+                                       photo ? LogKind::Artist : w.kind, photo ? w.stamp : 0);
             return std::make_tuple(first, mark && !list, list ? w.from : 0, mark ? w.at : SyncAt::Own,
                                    mark ? w.kind : LogKind::File, w.kind == LogKind::History ? w.stamp : 0);
         };
@@ -1163,11 +1169,12 @@ bool SyncEngine::in_area(const SyncWork& w, const LogEntry& e, bool& here) const
         (void)row_split(i.value, path, n, before);
     else if (w.kind == LogKind::Book && album)
         (void)book_split(i.value, head, path);
-    else if (w.kind != LogKind::Playlist && !album && (w.kind != LogKind::Pin || i.value == std::string(1, '\0')))
+    else if (w.kind != LogKind::Playlist && (!sync_store_kind(w.kind) || w.kind == LogKind::Lyric) && !album &&
+             (w.kind != LogKind::Pin || i.value == std::string(1, '\0')))
         path = i.name;
     bool area = w.at == SyncAt::Area || !storage(SyncAt::Card);
     if (path.empty() || (w.step == SyncStep::Remove && w.at != SyncAt::Own) ||
-        (!both && w.kind != LogKind::Book))
+        (!both && w.kind != LogKind::Book && w.kind != LogKind::Lyric))
         return area;
     if (size_t cut = path.rfind('#'); cut != std::string::npos && cut + 1 < path.size() &&
                                       path.find_first_not_of("0123456789", cut + 1) == std::string::npos)
@@ -1239,7 +1246,7 @@ bool SyncEngine::stamped(const Peer& p, const SyncWork& w, LogEntry e)
 {
     SyncEntry x;
     LogEntry m;
-    bool text = sync_text_kind(w.kind);
+    bool text = sync_text_kind(w.kind) || sync_store_kind(w.kind);
     if (!mine(p, w.at, w.kind, w.key, nullptr, x, m) || x.e.item.size != e.item.size ||
         x.e.item.value != e.item.value ||
         (text && m.item.crc && e.item.crc && m.item.crc != e.item.crc))
@@ -1426,6 +1433,15 @@ void SyncEngine::refresh(int64_t now)
     for (Peer& p : peers_)
         if (p.link && p.heard)
             judge(p, now);
+    if (uint32_t songs = o_.songs ? o_.songs() : 0; songs != songs_) {
+        songs_ = songs;
+        for (Peer& p : peers_) {
+            bool left = !p.unfit.empty();
+            p.unfit.clear();
+            if (left && p.run && !takes(p) && !p.say.takes)
+                reset(p);
+        }
+    }
     std::vector<Mark> m = marks();
     if (!(m == marks_) || ids != marked_) {
         if (ids == marked_ && now >= own_till_)

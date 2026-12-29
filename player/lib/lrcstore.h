@@ -34,8 +34,9 @@ std::string lrc_store_dir(const std::string& dir);
 std::string lrc_store_path(const std::string& dir, const std::string& rel);
 uint64_t lrc_store_key(const std::string& rel);
 uint64_t lrc_store_cap(uint32_t card_mib);
+LrcCode lrc_store_fits(const std::string& path, const std::string& text, bool over);
 LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
-                        uint64_t* now, bool* landed = nullptr);
+                        uint64_t* now, bool* landed = nullptr, bool over = false);
 LrcCode lrc_store_put(const std::string& dir, const std::string& rel, const std::string& text, uint64_t cap,
                       int64_t now_s);
 LrcCode lrc_store_del(const std::string& dir, const std::string& rel, uint64_t* was = nullptr);
@@ -100,6 +101,7 @@ public:
     uint64_t size_of(uint64_t key) const;
     bool meta_of(uint64_t key, uint32_t& size, uint32_t& mtime) const;
     void add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, uint32_t mtime = 0);
+    void stamp(uint64_t key, uint32_t mtime);
     void remove(uint64_t key, uint64_t bytes);
     void unname();
     void name(uint64_t key, uint32_t track);

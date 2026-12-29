@@ -54,6 +54,7 @@ lib gfx/xform.cpp
 lib lib/arena.cpp
 lib lib/remote.cpp
 lib lib/art.cpp
+lib lib/arttake.cpp
 lib lib/artid.cpp
 lib lib/artstore.cpp
 lib lib/artfs.cpp
@@ -301,6 +302,7 @@ lib sync/group.cpp net
 lib sync/judge.cpp net
 lib sync/keys.cpp net
 lib sync/land.cpp net
+lib sync/arts.cpp net
 lib sync/link.cpp net
 lib sync/pairing.cpp net
 lib sync/plan.cpp net

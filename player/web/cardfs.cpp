@@ -3172,6 +3172,158 @@ std::shared_ptr<WebCardJob> WebCards::plan(WebPlanReq q)
     return job;
 }
 
+namespace {
+
+int copy_in(WebCardOps& o, int out, const WebTrashPut& q, uint64_t& bytes)
+{
+    if (q.from.empty()) {
+        ssize_t w = o.pwrite(out, q.text.data(), q.text.size(), 0);
+        bytes = q.text.size();
+        return w == (ssize_t)q.text.size() ? 0 : w < 0 ? errno : ENOSPC;
+    }
+    int in = ::open(q.from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0)
+        return errno;
+    std::vector<uint8_t> buf(65536);
+    int e = 0;
+    for (bytes = 0; !e;) {
+        ssize_t n = o.pread(in, buf.data(), buf.size(), (off_t)bytes);
+        if (n <= 0) {
+            e = n < 0 ? errno : 0;
+            break;
+        }
+        ssize_t w = o.pwrite(out, buf.data(), (size_t)n, (off_t)bytes);
+        e = w == n ? 0 : w < 0 ? errno : ENOSPC;
+        bytes += (uint64_t)n;
+    }
+    ::close(in);
+    return e;
+}
+
+bool trash_has(WebCards::State& st, WebCardOps& o, const WebCard& c, int dir, const WebTrashPut& q,
+               const std::string& rel)
+{
+    for (const WebTrashEntry& e : st.trash) {
+        if (!q.crc || e.card != c.key || e.state != WebState::Done || e.dir || e.bytes != q.size ||
+            e.paths != std::vector<std::string>{rel})
+            continue;
+        int fd = o.openat(dir, std::to_string(e.seq).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+        if (fd < 0)
+            continue;
+        std::vector<uint8_t> buf(65536);
+        uint64_t at = 0;
+        uint32_t crc = 0;
+        for (ssize_t n; at < q.size && (n = o.pread(fd, buf.data(), buf.size(), (off_t)at)) > 0; at += (uint64_t)n)
+            crc = crc32(buf.data(), (size_t)n, crc);
+        o.close(fd);
+        if (at == q.size && crc == q.crc)
+            return true;
+    }
+    return false;
+}
+
+uint8_t trash_put(WebCards::State& st, WebCardOps& o, const WebCard& c, const WebTrashPut& q, const std::string& rel,
+                  WebCardJob& job, std::string& why)
+{
+    Trash t;
+    if (int e = open_trash(st, o, c, t, true)) {
+        why = io_text(e);
+        return io_code(e);
+    }
+    if (trash_has(st, o, c, t.dir, q, rel))
+        return 0;
+    WebTrashEntry e;
+    e.seq = st.counter++;
+    e.card = c.key;
+    e.files = 1;
+    e.bytes = q.text.size();
+    e.paths = {rel};
+    st.trash.push_back(e);
+    if (web_slot_bytes(0, 0, st.trash).size() > kWebTrashBytes) {
+        st.trash.pop_back();
+        why = "trash full";
+        return proto::err::noSpace;
+    }
+    const std::string seq = std::to_string(e.seq), part = st.gone_name(0);
+    int err = absent(o, t.dir, seq) ? write_index(st, o, t.web, t.gone) : EEXIST;
+    bool made = false, landed = false;
+    uint64_t bytes = 0;
+    if (!err) {
+        int fd = o.openat(t.gone, part.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC | O_NOCTTY, 0644);
+        made = fd >= 0;
+        err = made ? copy_in(o, fd, q, bytes) : errno;
+        if (!err && c.area)
+            err = area_own(fd, 0664);
+        if (!err && ((st.fat >= 0 && o.fsync(st.fat) != 0) || o.fsync(fd) != 0))
+            err = errno;
+        if (made)
+            o.close(fd);
+    }
+    if (!err) {
+        int r = sync_rename(o, t.gone, part, t.dir, seq, &landed);
+        if (landed)
+            sync_note(r, "trash", rel);
+        else
+            err = r;
+    }
+    if (landed || !made) {
+        st.gone_size.erase(part);
+    } else {
+        st.gone_size[part] = bytes;
+        st.gone_files++;
+        st.gone_bytes += bytes;
+        job.more = true;
+    }
+    if (landed) {
+        st.trash.back().state = WebState::Done;
+        st.trash.back().bytes = bytes;
+        job.count = job.files = 1;
+    } else {
+        st.trash.pop_back();
+    }
+    if (int r = write_index(st, o, t.web, t.gone))
+        fprintf(stderr, "funeos: web trash index not written: %s\n", strerror(r));
+    st.publish(c.key);
+    if (err) {
+        why = io_text(err);
+        return err == ENOSPC ? proto::err::unknown : io_code(err);
+    }
+    return 0;
+}
+
+}
+
+std::shared_ptr<WebCardJob> WebCards::put_trash(WebTrashPut q)
+{
+    auto job = std::make_shared<WebCardJob>();
+    WebCard c = card();
+    std::shared_ptr<State> st = st_;
+    queue(c, job, [st, job, c, q = std::move(q)] {
+        WebCardOps& o = *st->ops;
+        if (fw_held(*st, c))
+            return job->fail(proto::err::busy, "cardfw");
+        std::vector<std::string> parts;
+        if (c.foreign(q.path) || !c.split(q.path, parts) || parts.empty() || web_locked(parts) || !c.inside(q.path))
+            return job->fail(proto::err::badValue, "refused");
+        int root = open_root(o, c, *job);
+        if (root < 0)
+            return;
+        struct statfs f {};
+        std::string why;
+        bool vfat = o.fstatfs(root, &f) == 0 && web_fs((long)f.f_type) == WebFs::Vfat;
+        o.close(root);
+        if (!std::all_of(parts.begin(), parts.end(), [vfat](const std::string& p) { return web_name_ok(p, vfat); }))
+            return job->fail(proto::err::badValue, "a name the card does not take");
+        if (!st->open_fat(c, why))
+            return job->fail(proto::err::unknown, why);
+        uint8_t code = trash_put(*st, o, c, q, c.join(parts, parts.size()), *job, why);
+        if (code)
+            return job->fail(code, why);
+        job->finish();
+    });
+    return job;
+}
+
 std::shared_ptr<WebCardJob> WebCards::sum()
 {
     auto job = std::make_shared<WebCardJob>();

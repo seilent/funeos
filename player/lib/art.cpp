@@ -35,6 +35,7 @@
 #include "../sys/fwid.h"
 #include "../sys/initupt.h"
 #include "../sys/update.h"
+#include "arttake.h"
 #include "bootlogo.h"
 #include "cards.h"
 #include "chglog.h"
@@ -92,6 +93,8 @@ bool area_get(const GetJob& j) { return j.file.empty() && area_track(j); }
 
 bool area_lyrics(const LrcJob& j)
 {
+    if (*board::kUserArea && j.in)
+        return j.in->area;
     if (!*board::kUserArea || !j.rel.empty() || !j.snap || !area_rel(j.snap->prefix()))
         return false;
     if (j.fetch)
@@ -2931,6 +2934,12 @@ bool ArtService::take_lyrics(LrcDone& out)
 
 void ArtService::lrc_busy(const LrcJob& j)
 {
+    if (j.in) {
+        j.in->took.held = true;
+        j.in->took.done = true;
+        lyric_done_++;
+        return;
+    }
     LrcDone d;
     d.kind = j.kind;
     d.id = j.id;
@@ -5132,6 +5141,18 @@ void ArtService::lrc_job(LrcJob& j)
         today_ = fetch_day(j.wall);
         tabs().set_guess(j.guess);
     }
+    if (j.in) {
+        if (apart_) {
+            stat_area();
+            if (!tabs().on)
+                tabs().open(area_dir_);
+        }
+        take_in(*j.in);
+        j.in->took.done = true;
+        lyric_done_++;
+        wake();
+        return;
+    }
     if (j.kind == LrcJob::Skip) {
         skip_job(j, d);
         std::lock_guard<std::mutex> l(mu_);
@@ -5661,33 +5682,10 @@ LrcCode ArtService::cover_put(LrcJob& j)
     if (apart_ ? ss.cover.bytes() + size > cap : !store_room(ss.cover, ss.cover_cut, cap, key, size, s))
         return LrcCode::NoSpace;
     std::string path = cover_store_path(store_dir(area), key);
-    uint32_t crc = info.crc;
-    errno = 0;
-    bool landed = false;
-    if (!mkdirs(dir_of(path)) ||
-        !write_atomic(path, j.data.data(), j.data.size(), path + ".part", 0644, WriteForm::Replace, &landed)) {
-        int err = errno;
-        unlink((path + ".part").c_str());
-        if (landed && unlink(path.c_str()) == 0)
-            fsync_dir(dir_of(path));
-        if (err == EROFS)
-            fetch_st_[apart_].ro = true;
-        return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
-    }
+    uint32_t crc = info.crc, mtime = 0;
+    if (LrcCode c = cover_write(path, j.data, crc, mtime); c != LrcCode::Ok)
+        return c;
     std::string().swap(j.data);
-    struct stat st;
-    timespec at[2] = {{time(nullptr) & ~(time_t)1, 0}, {}};
-    at[1] = at[0];
-    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-    bool opened = fd >= 0 && futimens(fd, at) == 0 && fstat(fd, &st) == 0;
-    bool same = opened && jpeg_check(fd, 0, 0, arena_, info) && info.size == size && info.crc == crc;
-    if (fd >= 0)
-        ::close(fd);
-    if (!same) {
-        unlink(path.c_str());
-        return LrcCode::WriteError;
-    }
-    uint32_t mtime = (uint32_t)st.st_mtime;
     ss.cover.add(key, 0, size, j.album, mtime);
     FetchRec got;
     if (!tabs().kept.put({key, j.req, ck, (uint8_t)j.src, 0, 0, (uint16_t)std::max(today_, 0)}, today_) &&
@@ -5707,6 +5705,45 @@ LrcCode ArtService::cover_put(LrcJob& j)
         log_cover(card, log_rel(album_name(*s, j.album)), size, mtime, crc, fetch_src_name(j.src));
     cover_note(key, (uint32_t)size, mtime, area);
     return LrcCode::Ok;
+}
+
+LrcCode ArtService::cover_write(const std::string& path, const std::string& bytes, uint32_t crc, uint32_t& mtime)
+{
+    const std::string part = path + ".part";
+    errno = 0;
+    if (!mkdirs(dir_of(path)) || !write_atomic(part, bytes.data(), bytes.size())) {
+        int err = errno;
+        unlink(part.c_str());
+        if (err == EROFS)
+            fetch_st_[apart_].ro = true;
+        return err == EROFS ? LrcCode::ReadOnly : err == ENOSPC ? LrcCode::NoSpace : LrcCode::WriteError;
+    }
+    struct stat st;
+    timespec at[2] = {{time(nullptr) & ~(time_t)1, 0}, {}};
+    at[0].tv_sec += (uint32_t)at[0].tv_sec == mtime ? 2 : 0;
+    at[1] = at[0];
+    int fd = ::open(part.c_str(), O_RDONLY | O_CLOEXEC);
+    JpegInfo info;
+    bool opened = fd >= 0 && futimens(fd, at) == 0 && fstat(fd, &st) == 0;
+    bool same = opened && jpeg_check(fd, 0, 0, arena_, info) && info.size == bytes.size() && info.crc == crc &&
+                fsync(fd) == 0;
+    if (fd >= 0)
+        ::close(fd);
+    if (!same || rename_sync(part.c_str(), path.c_str()) != 0) {
+        unlink(part.c_str());
+        return LrcCode::WriteError;
+    }
+    fsync_dir(dir_of(path));
+    mtime = (uint32_t)st.st_mtime;
+    return LrcCode::Ok;
+}
+
+void ArtService::cover_forget(const std::string& path, uint32_t mtime, uint32_t size, bool area)
+{
+    uint64_t id = store_art_id(path, mtime, size);
+    for (int px : kThumbSizes)
+        if (const std::string& at = area ? area_thumbs_ : root_; unlink_thumb(at, px, id))
+            fsync_dir(dir_of(thumb_path(at, px, id)));
 }
 
 bool ArtService::store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot* s)
@@ -5792,10 +5829,7 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool ev
         fsync_dir(dir_of(path));
     bool area = &ix == &st_[1].lrc || &ix == &st_[1].cover;
     if (kind == FetchKind::Cover) {
-        uint64_t id = store_art_id(path, mtime, size);
-        for (int px : kThumbSizes)
-            if (const std::string& at = area ? area_thumbs_ : root_; unlink_thumb(at, px, id))
-                fsync_dir(dir_of(thumb_path(at, px, id)));
+        cover_forget(path, mtime, size, area);
         cover_note(key, 0, 0, area);
     }
     if (uint64_t card = log_card(area))
@@ -6876,7 +6910,9 @@ void ArtService::log_photo(uint64_t key, const LogProv& prov)
         } else {
             continue;
         }
-        log_->change(card, kind, key, it, pv);
+        LogPut r = log_->change(card, kind, key, it, pv);
+        if (r == LogPut::NotReady || r == LogPut::Full)
+            finds_owed_ = true;
     }
 }
 
@@ -6913,6 +6949,7 @@ void ArtService::log_bans(const std::string& name, const std::vector<ArtBan>& ad
 
 void ArtService::photo_finds()
 {
+    take_again();
     uint64_t card = log_ ? log_->card() : 0;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -7068,6 +7105,7 @@ void ArtService::lrc_finds()
 {
     if (!log_)
         return;
+    take_again();
     uint32_t open = log_->opened();
     for (int i = 0; i < sets(); i++)
         if (bool lyrics = lrc_finds(i == 1), covers = cover_finds(i == 1); lyrics && covers)
@@ -7161,6 +7199,8 @@ bool ArtService::lrc_finds(bool area)
     return true;
 }
 
+constexpr int64_t kZoneSteps = 900 / 2;
+
 uint64_t ArtService::store_log_key(const StoreIndex& ix, FetchKind kind, uint64_t key, uint64_t card, bool area) const
 {
     if (!area)
@@ -7219,7 +7259,7 @@ bool ArtService::cover_finds(bool area)
         return false;
     const Snapshot& s = *plays_snap_;
     bool clean = true;
-    auto put = [&](uint64_t k, const std::string& name, bool logged) {
+    auto put = [&](uint64_t k, const std::string& name, bool logged, uint32_t crc = 0) {
         uint32_t size = 0, mtime = 0;
         struct stat st;
         if (!ix.meta_of(k, size, mtime)) {
@@ -7234,6 +7274,7 @@ bool ArtService::cover_finds(bool area)
         it.name = name;
         it.size = size;
         it.mtime = mtime;
+        it.crc = crc;
         it.flags = !logged && log_->seeding(card, LogKind::Cover) ? kLogSeed : kLogFound;
         LogProv pv;
         pv.at = (int64_t)mtime * 1000;
@@ -7247,6 +7288,13 @@ bool ArtService::cover_finds(bool area)
         if (r == LogPut::Full || r == LogPut::NotReady)
             clean = false;
     };
+    struct Look {
+        uint64_t key;
+        std::string name;
+        int64_t mtime;
+        uint32_t crc;
+    };
+    std::vector<Look> looks;
     std::vector<uint64_t> logged;
     bool ok = log_->scan(card, LogKind::Cover, [&](const LogRec& x) {
         LogEntry e;
@@ -7262,10 +7310,35 @@ bool ArtService::cover_finds(bool area)
             log_->here(card, LogKind::Cover, x.key, has);
         if (has && (!live || ix.size_of(k) != e.item.size))
             put(k, e.item.name, true);
+        else if (uint32_t size = 0, mtime = 0; has && e.item.crc && ix.meta_of(k, size, mtime) &&
+                                               (mtime / 2 - e.item.mtime / 2) % kZoneSteps != 0)
+            looks.push_back({k, e.item.name, e.item.mtime, e.item.crc});
         return true;
     });
     if (!ok)
         return log_->findable(card);
+    for (const Look& l : looks) {
+        if (holding_.load() || quit_.load() || log_->playing()) {
+            finds_owed_ = true;
+            return false;
+        }
+        const std::string path = ix.path(l.key);
+        std::vector<uint8_t> b;
+        uint32_t size = 0, mtime = 0;
+        if (!ix.meta_of(l.key, size, mtime) || !read_file(path, b, kCoverMaxBytes))
+            continue;
+        if (uint32_t crc = crc32(b.data(), b.size()); crc != l.crc) {
+            put(l.key, l.name, true, crc);
+            continue;
+        }
+        timespec at[2] = {{(time_t)l.mtime, 0}, {(time_t)l.mtime, 0}};
+        struct stat st;
+        if (utimensat(AT_FDCWD, path.c_str(), at, 0) != 0 || stat(path.c_str(), &st) != 0)
+            continue;
+        cover_forget(path, mtime, size, area);
+        ix.stamp(l.key, (uint32_t)st.st_mtime);
+        cover_note(l.key, size, (uint32_t)st.st_mtime, area);
+    }
     std::sort(logged.begin(), logged.end());
     for (size_t i = 0; i < ix.files(); i++) {
         uint32_t a = ix.track(i);

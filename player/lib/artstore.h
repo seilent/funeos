@@ -150,7 +150,9 @@ public:
     void close();
     void clear();
     const std::string& error() const { return error_; }
-    PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr);
+    PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr,
+                   size_t spare = 0);
+    void drop(uint64_t key, bool full) { drop_part(key, full); }
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc, int64_t made = 0);
     bool remove(const std::string& name, PushCode* code = nullptr, bool block = true);
@@ -214,6 +216,8 @@ public:
     const std::vector<ArtistEntry>& entries() const { return entries_; }
     std::vector<std::pair<uint64_t, uint32_t>> keys() const;
     std::vector<ArtPhoto> photos() const;
+    static std::string file_of(bool src, uint64_t key);
+    void settle_source(uint64_t key, bool aside);
     std::string image_path(uint64_t key) const;
     std::string part_path(uint64_t key, bool full = false) const;
     uint64_t bytes() const;
@@ -245,6 +249,9 @@ private:
     bool stat_any(const std::string& path, ArtStat& st);
     bool touch_any(const std::string& path, int64_t seconds);
     void remove_file(const std::string& path, bool now = true);
+    bool lay_aside(const std::string& jpg, uint8_t& had);
+    bool lay_back(const std::string& jpg, uint8_t had, bool placed);
+    void lay_off(const std::string& jpg);
     void remove_dir(const std::string& path);
     void sync_gone();
     bool write_fresh(const std::string& path, const std::vector<uint8_t>& b);

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "../lib/arttake.h"
 #include "../lib/chglog.h"
 #include "../lib/taken.h"
 
@@ -15,7 +16,7 @@ namespace fd {
 
 constexpr const char* kSyncNotKept = "old state not saved";
 
-enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take };
+enum class SyncHand : uint8_t { Room, Offer, Data, Mark, End, Drop, Rest, Look, Shut, Own, Take, Want, Store };
 enum class SyncTell : uint8_t { Room, Ready, Wrote, Good, Landed, Not, Missed, File, Shut };
 
 struct SyncPass {
@@ -29,6 +30,7 @@ struct SyncPass {
     uint32_t run = 0;
     std::shared_ptr<ListIn> list;
     std::shared_ptr<MarksIn> marks;
+    std::shared_ptr<ArtIn> art;
 };
 
 struct SyncBack {

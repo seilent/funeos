@@ -26,7 +26,7 @@ struct SyncLandOptions {
     std::function<uint64_t(bool area)> storage;
     std::function<LogPut(uint64_t storage, const LogEntry& e)> apply;
     std::function<void(const std::vector<std::string>& paths)> landed;
-    std::function<std::shared_ptr<Took>(const SyncPass& p, std::string& why, bool& held)> own, take;
+    std::function<std::shared_ptr<Took>(const SyncPass& p, std::string& why, bool& held)> own, take, art;
     std::function<void()> rested;
 };
 
@@ -62,6 +62,7 @@ private:
         uint32_t id = 0, holds = 0;
         bool area = false, shut = false;
         std::string rel;
+        std::vector<std::string> more;
         std::shared_ptr<WebCardJob> job;
         std::shared_ptr<WebPart> part;
     };
@@ -77,6 +78,7 @@ private:
     void room(const SyncPass& p);
     void offer(SyncPass p);
     void look(const SyncPass& p);
+    void look(uint32_t id, bool area, std::vector<std::string> rels);
     bool give(const SyncPass& p);
     void owned();
     void shut(uint32_t id);
@@ -102,7 +104,11 @@ private:
     std::deque<SyncPass> todo_, later_;
     std::map<uint32_t, Seen> seen_;
     std::vector<std::string> paths_;
-    std::deque<std::pair<uint32_t, std::shared_ptr<Took>>> owns_;
+    struct Own {
+        SyncPass pass;
+        std::shared_ptr<Took> took;
+    };
+    std::deque<Own> owns_;
     size_t gone_[2] = {};
     bool draining_[2] = {};
     bool rest_ = false, still_ = false, owned_ = false, ended_ = false;

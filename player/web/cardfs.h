@@ -172,6 +172,12 @@ struct WebPutReq {
     std::vector<std::string> busy;
 };
 
+struct WebTrashPut {
+    std::string path, text, from;
+    uint64_t size = 0;
+    uint32_t crc = 0;
+};
+
 struct WebKeep {
     int64_t mtime = -1;
     std::function<std::string()> before;
@@ -292,6 +298,7 @@ public:
     std::shared_ptr<WebCardJob> prep();
     std::shared_ptr<WebCardJob> trash_list(uint32_t offset);
     std::shared_ptr<WebCardJob> empty(std::vector<uint32_t> ids, uint64_t key);
+    std::shared_ptr<WebCardJob> put_trash(WebTrashPut q);
     std::shared_ptr<WebCardJob> sum();
     WebTrashSum trash_head() const;
     std::shared_ptr<WebCardJob> drain();

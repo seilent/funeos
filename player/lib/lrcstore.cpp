@@ -85,11 +85,8 @@ std::string lrc_store_path(const std::string& dir, const std::string& rel)
 
 uint64_t lrc_store_cap(uint32_t card_mib) { return std::max<uint64_t>(kLrcStoreCap, (uint64_t)card_mib << 10); }
 
-LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
-                        uint64_t* now, bool* landed)
+LrcCode lrc_store_fits(const std::string& path, const std::string& text, bool over)
 {
-    if (landed)
-        *landed = false;
     std::vector<std::string> plain;
     bool cut = false;
     std::vector<LrcLine> lines = lrc_parse((const uint8_t*)text.data(), text.size(), &plain, &cut);
@@ -97,15 +94,25 @@ LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const st
         return LrcCode::TooBig;
     if (lines.empty() && plain.empty())
         return LrcCode::BadValue;
-    std::string path = lrc_store_path(dir, rel);
     std::vector<uint8_t> old;
     std::vector<LrcLine> had;
-    if (read_file(path, old, kLrcCap))
+    if (!over && read_file(path, old, kLrcCap))
         had = lrc_parse(old.data(), old.size());
     if (lines.empty() && !had.empty())
         return LrcCode::Synced;
     if (!lines.empty() && lrc_level(lines) < lrc_level(had))
         return LrcCode::Syllable;
+    return LrcCode::Ok;
+}
+
+LrcCode lrc_store_write(const std::string& dir, const std::string& rel, const std::string& text, uint64_t* was,
+                        uint64_t* now, bool* landed, bool over)
+{
+    if (landed)
+        *landed = false;
+    std::string path = lrc_store_path(dir, rel);
+    if (LrcCode c = lrc_store_fits(path, text, over); c != LrcCode::Ok)
+        return c;
     if (was)
         *was = file_size(path);
     errno = 0;
@@ -454,6 +461,12 @@ bool StoreIndex::meta_of(uint64_t key, uint32_t& size, uint32_t& mtime) const
     size = (uint32_t)(m >> 32);
     mtime = (uint32_t)m;
     return true;
+}
+
+void StoreIndex::stamp(uint64_t key, uint32_t mtime)
+{
+    if (size_t i = at(key); meta_on_ && i != SIZE_MAX)
+        meta_[i] = meta_[i] >> 32 << 32 | mtime;
 }
 
 void StoreIndex::add(uint64_t key, uint64_t was, uint64_t now, uint32_t track, uint32_t mtime)

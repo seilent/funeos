@@ -88,6 +88,7 @@
 #include "../svc/ipc.h"
 #include "../svc/manager.h"
 #include "../svc/view.h"
+#include "../sync/arts.h"
 #include "../sync/door.h"
 #endif
 #if FD_WEB
@@ -26557,6 +26558,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                                                    : nullptr;
             };
             sl.take = [&app](const SyncPass& p, std::string& why, bool& held) { return app.sync_take(p, why, held); };
+            sl.art = [&app, arts = std::make_shared<SyncArts>(art, sl.store)](const SyncPass& p, std::string& why, bool&) {
+                return app.sync_kept(p.under, why) ? arts->take(p, why) : nullptr;
+            };
             sl.rested = [&app] { app.sync_own_end(); };
             SyncView failed;
             if (sync_door.start(std::move(so), std::move(sl), failed.net)) {

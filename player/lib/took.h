@@ -14,7 +14,7 @@ namespace fd {
 
 struct Took {
     std::atomic<bool> done{false};
-    bool failed = false, held = false;
+    bool failed = false, held = false, in_use = false, want = false, copy = false;
     size_t took = 0;
     std::vector<std::pair<std::string, std::string>> no;
     std::vector<uint64_t> unfit;
@@ -22,7 +22,7 @@ struct Took {
 
     void again()
     {
-        done = failed = held = false;
+        done = failed = held = in_use = want = copy = false;
         took = 0;
         no.clear();
         unfit.clear();

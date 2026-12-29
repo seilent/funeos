@@ -26,7 +26,7 @@ bool passes(uint8_t code, const std::string& text)
 bool writes(SyncHand h)
 {
     return h == SyncHand::Room || h == SyncHand::Offer || h == SyncHand::Data || h == SyncHand::Mark ||
-           h == SyncHand::End || h == SyncHand::Take;
+           h == SyncHand::End || h == SyncHand::Take || h == SyncHand::Want || h == SyncHand::Store;
 }
 
 }
@@ -130,9 +130,26 @@ void SyncLand::look(const SyncPass& p)
         no(p.id, proto::err::notFound, "no storage");
         return;
     }
+    if (p.entry.kind != LogKind::File) {
+        look(p.id, p.area, art_store_rels(p.entry.kind, p.entry.key, p.entry.item.name, p.area));
+        return;
+    }
     std::string rel = rel_of(p.area, p.entry.item.name);
     Job& j = add(Step::Look, p.id, p.area, s->open_file(rel));
     j.rel = std::move(rel);
+    j.holds = s->holds();
+}
+
+void SyncLand::look(uint32_t id, bool area, std::vector<std::string> rels)
+{
+    WebCards* s = store(area);
+    if (rels.empty()) {
+        no(id, proto::err::notFound, "not found");
+        return;
+    }
+    Job& j = add(Step::Look, id, area, s->open_stream(rels.front()));
+    j.rel = std::move(rels.front());
+    j.more.assign(std::make_move_iterator(rels.begin() + 1), std::make_move_iterator(rels.end()));
     j.holds = s->holds();
 }
 
@@ -142,17 +159,17 @@ bool SyncLand::give(const SyncPass& p)
         no(p.id, proto::err::noCard, "card changed");
         return true;
     }
-    const auto& ask = p.what == SyncHand::Own ? o_.own : o_.take;
+    const auto& ask = p.what == SyncHand::Own ? o_.own : p.what == SyncHand::Take ? o_.take : o_.art;
     std::string why = ask ? "" : "not here";
     bool held = false;
     if (std::shared_ptr<Took> t = ask ? ask(p, why, held) : nullptr) {
         owned_ = owned_ || p.what == SyncHand::Own;
-        owns_.push_back({p.id, std::move(t)});
+        owns_.push_back({p, std::move(t)});
         return true;
     }
     if (why.empty())
         return false;
-    bool later = why == "changed" || why == "not written" || why == kSyncNotKept;
+    bool later = why == "changed" || why == "not written" || why == "trash full" || why == kSyncNotKept;
     uint8_t code = later ? proto::err::staleRev : proto::err::refused;
     no(p.id, held || why == "hold" ? proto::err::busy : code, why, false, held);
     return true;
@@ -160,13 +177,24 @@ bool SyncLand::give(const SyncPass& p)
 
 void SyncLand::owned()
 {
-    while (!owns_.empty() && owns_.front().second->done) {
-        auto [id, t] = std::move(owns_.front());
+    while (!owns_.empty() && owns_.front().took->done) {
+        auto [p, t] = std::move(owns_.front());
+        const uint32_t id = p.id;
         owns_.pop_front();
         if (std::function<void()> end = std::exchange(t->end, nullptr))
             end();
-        if (t->held) {
-            no(id, proto::err::noCard, "card changed");
+        if (t->held || t->in_use) {
+            no(id, t->held ? proto::err::noCard : proto::err::busy, t->held ? "card changed" : "in use", false,
+               !t->held);
+            continue;
+        }
+        if (t->copy) {
+            t->again();
+            later_.push_front(std::move(p));
+            continue;
+        }
+        if (t->want && t->took) {
+            back(SyncTell::Ready, id, 0);
             continue;
         }
         for (const auto& n : t->no) {
@@ -232,6 +260,8 @@ void SyncLand::pass(SyncPass p)
         return look(p);
     case SyncHand::Own:
     case SyncHand::Take:
+    case SyncHand::Want:
+    case SyncHand::Store:
         if (!later_.empty() || !give(p))
             later_.push_back(std::move(p));
         return;
@@ -265,7 +295,9 @@ void SyncLand::looked(Job& j)
     const WebOpenJob& o = static_cast<const WebOpenJob&>(*j.job);
     WebCards& s = *store(j.area);
     if (o.code) {
-        if (!j.shut)
+        if (!j.shut && o.code == proto::err::notFound && !j.more.empty())
+            look(j.id, j.area, std::move(j.more));
+        else if (!j.shut)
             no(j.id, o.code, o.text);
         return;
     }

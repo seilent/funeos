@@ -178,7 +178,7 @@ private:
     SyncNo no_ = SyncNo::None;
     uint32_t no_gen_ = 0;
     std::string why_, waits_, main_waits_;
-    uint32_t crc_ = 0, ids_ = 0, runs_ = 0, takes_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0;
+    uint32_t crc_ = 0, ids_ = 0, runs_ = 0, takes_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0, songs_ = 0;
     std::string joined_name_;
     std::vector<Peer> peers_;
     std::vector<Mark> marks_;

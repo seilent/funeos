@@ -3,13 +3,18 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "../lib/artstore.h"
+#include "../lib/lrc.h"
+#include "../lib/lrcstore.h"
 #include "../link/frame.h"
 #include "../link/webauth.h"
 #include "desk.h"
+#include "judge.h"
 #include "plan.h"
 
 namespace fd {
@@ -30,6 +35,14 @@ constexpr bool sync_mark_kind(LogKind k)
 {
     return sync_list_kind(k) || k == LogKind::Pin || k == LogKind::Offset || k == LogKind::Book ||
            k == LogKind::History;
+}
+constexpr bool sync_store_kind(LogKind k) { return sync_fetched_kind(k) || k == LogKind::ArtBlock; }
+constexpr uint64_t sync_store_max(LogKind k)
+{
+    return k == LogKind::Lyric    ? kLrcCap
+           : k == LogKind::Cover  ? kCoverMaxBytes
+           : k == LogKind::Artist ? (uint64_t)proto::imgMaxBytes
+                                  : kSrcMaxBytes;
 }
 constexpr size_t sync_marks_max(LogKind k) { return k == LogKind::History ? 1024 : 128; }
 
@@ -101,6 +114,7 @@ private:
     std::deque<Wait> asks_;
     uint32_t id_ = 0;
     int fd_ = -1;
+    LogKind kind_ = LogKind::File;
     uint64_t key_ = 0, stamp_ = 0, size_ = 0, hashed_ = 0;
     int64_t mtime_ = 0, used_ = 0, until_ = 0;
     bool opening_ = false, broken_ = false, cut_ = false;
@@ -156,6 +170,7 @@ private:
         LogEntry entry;
         std::string data;
         int tries = 0;
+        size_t no = 0;
         bool fresh = false;
         uint64_t missed = UINT64_MAX;
         std::shared_ptr<ListIn> list;
@@ -163,6 +178,8 @@ private:
         std::vector<SyncWork> works;
         bool cut = false;
         int64_t at = 0;
+        std::shared_ptr<ArtIn> art;
+        std::shared_ptr<std::string> bytes;
 
         bool many() const { return list || marks; }
     };
@@ -174,10 +191,20 @@ private:
     void put(const SyncWork& w, LogEntry e);
     void left_out(const SyncWork& w, const std::string& name, const std::string& text);
     bool whole(const Head& h) const;
-    bool ahead() const;
-    bool last() const { return next_ == work_.size() && heads_.empty() && ready_.empty(); }
+    bool ahead(const SyncWork& w) const;
+    bool full() const;
+    bool stores_left() const { return !back_.empty() || store_next_ < store_end_; }
+    bool rest() const { return (next_ == work_.size() || full()) && (stuck_ || !stores_left()); }
+    bool last() const { return rest() && heads_.empty() && ready_.empty(); }
+    bool pick(size_t& i, int64_t now);
+    size_t store() const;
+    void went(size_t i);
+    void park(size_t i);
+    void give_up();
     void start(Head h, int64_t now);
     void hand();
+    void hand_store(SyncPass& p);
+    void store_chunk(SyncGave g);
     void chunk(SyncGave g);
     void pull();
     void finish();
@@ -186,17 +213,20 @@ private:
 
     SyncGetOptions o_;
     std::vector<SyncWork> work_;
-    size_t next_ = 0, songs_ = 0, landed_ = 0, taken_ = 0, failed_ = 0;
+    size_t next_ = 0, store_next_ = 0, store_end_ = 0, asked_no_ = 0, songs_ = 0, landed_ = 0, taken_ = 0, failed_ = 0;
     std::map<uint16_t, size_t> heads_;
+    std::set<size_t> back_;
     std::map<uint16_t, uint64_t> chunks_;
     std::deque<Head> ready_, in_use_;
     Head cur_;
     St st_ = St::None;
     uint32_t id_ = 0;
     uint64_t asked_ = 0, got_ = 0, wrote_ = 0, from_ = 0;
-    int64_t until_ = 0, alone_ = 0;
+    int64_t until_ = 0, alone_ = 0, stuck_at_ = 0;
     std::string sha_;
+    WebHash hash_;
     bool full_[2] = {}, done_ = false, cut_ = false, moved_ = false, held_ = false, paused_ = false, behind_ = false;
+    bool stuck_ = false, probe_ = false, waits_ = false;
     std::vector<SyncNot> nots_;
     std::vector<SyncWork> unfit_;
 };

@@ -775,6 +775,7 @@ private:
     void end_clear();
     void save_state(bool timed = false);
     uint64_t save_queue();
+    void forget_queue(bool area, bool card);
     void restore_spot(fa::PlayState st);
     void note_lost();
     enum class Home : uint8_t { Card, Mixed, Area };

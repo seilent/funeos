@@ -3603,17 +3603,26 @@ void Player::clear(bool area)
         requeue();
     else
         shown_ = fa::Session::Status::Stopped;
-    std::string qd = cards_ ? card_ : dir_, ad = area && cards_ ? area_dir() : std::string();
-    if (persist_ && eng_ && !ad.empty())
-        persist_->remove(ad + "/queue.bin", ad);
-    if (persist_ && eng_ && !qd.empty()) {
-        persist_->remove(qd + "/queue.bin", qd);
-        if (queue_hook_)
-            queue_hook_(queue_card(), {});
-    }
-    queue_gone_ = false;
+    forget_queue(area, true);
     save_state();
     run_held(std::move(keep));
+}
+
+void Player::forget_queue(bool area, bool card)
+{
+    queue_gone_ = false;
+    if (!persist_ || !eng_)
+        return;
+    std::string ad = area && cards_ ? area_dir() : std::string();
+    std::string qd = !card ? std::string() : cards_ ? card_ : dir_, jd = card ? join_dir() : std::string();
+    if (!ad.empty())
+        persist_->remove(ad + "/queue.bin", ad);
+    if (!qd.empty())
+        persist_->remove(qd + "/queue.bin", qd);
+    if (!jd.empty())
+        persist_->remove(jd + "/" + kQueueSrcFile, jd);
+    if (queue_hook_ && (!ad.empty() || !qd.empty()))
+        queue_hook_(queue_card(), {});
 }
 
 bool Player::move_one(uint32_t slot, int dir)
@@ -5104,21 +5113,17 @@ void Player::load_area()
 
 uint64_t Player::save_queue()
 {
-    Home h = q_.empty() ? saved_home_ : home();
-    std::string qd = h == Home::Area ? area_dir() : cards_ ? card_ : dir_;
-    if (batch_ || paths_ || !persist_ || !eng_ || qd.empty())
+    if (batch_ || paths_ || !persist_ || !eng_)
         return 0;
     if (q_.empty()) {
-        if (queue_gone_) {
-            persist_->remove(qd + "/queue.bin", qd);
-            if (h == Home::Mixed && !join_dir().empty())
-                persist_->remove(join_dir() + "/" + kQueueSrcFile, join_dir());
-            if (queue_hook_)
-                queue_hook_(queue_card(), {});
-        }
-        queue_gone_ = false;
+        if (queue_gone_)
+            forget_queue(true, !stashed_);
         return 0;
     }
+    Home h = home();
+    std::string qd = h == Home::Area ? area_dir() : cards_ ? card_ : dir_;
+    if (qd.empty())
+        return 0;
     if (rest_) {
         rest_ = queue_saved_ = resting();
         saved_rev_ = q_.rev();

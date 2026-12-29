@@ -3638,6 +3638,12 @@ private:
     bool style_page_started() const;
     void style_page_start(bool shuffle, int64_t now);
     void style_ctl_feed();
+    bool style_queue_saves();
+    style::QueueMark style_queue_mark();
+    std::shared_ptr<const style::QueueSet> style_queue_read(int lo, int n);
+    void style_queue_tap(int64_t now);
+    void style_queue_save(int64_t now);
+    void ask_queue_clear(int64_t now);
     void style_ctl(int64_t now);
     void style_read(int64_t now);
     void style_read_row(size_t row, int64_t now);
@@ -9204,6 +9210,11 @@ private:
     NowPlaying::Shown style_src_;
     style::Now style_now_, style_after_;
     std::array<uint32_t, style::kNextFed> style_slots_{};
+    std::array<uint64_t, 8> style_queue_key_{};
+    uint64_t style_queue_rev_ = 0;
+    std::array<uint64_t, 4> style_save_key_{};
+    uint32_t style_save_at_ = 0;
+    bool style_save_ = false, style_save_more_ = false;
     style::Status style_status_;
     style::Home style_home_;
     uint32_t style_heard_lib_ = 0, style_heard_plays_ = 0;

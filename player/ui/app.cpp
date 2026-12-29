@@ -587,6 +587,7 @@ App::App(Fonts& fonts, TileCache& tiles)
             return backend_.master_copy(style_.src(), id, v, r);
         });
         style_.set_page_paint([this](Canvas& c, PageId id, int edge) { shared_paint(c, id, edge); });
+        style_.set_queue_read([this](int lo, int n) { return style_queue_read(lo, n); });
         style_.set_keys_draw(&over_src_, [this](Frame& f, uint16_t id, Rect r, int dx, int a, bool keys) {
             style_keys_draw(f, id, r, dx, a, keys);
         });
@@ -27365,6 +27366,7 @@ void App::style_feed(int64_t now)
         if (style_.menu_up(now))
             style_menu_feed();
         style_ctl_feed();
+        style_.set_queue(style_queue_mark());
         style_pull_feed(now);
         if (style_.page() == style::Screen::Shared && !style_.tops(PageId::Settings) &&
             !style_.tops(PageId::SvcLogin) && style::page_slot(style_.page_top()) < 0 &&
@@ -27558,8 +27560,10 @@ void App::style_ctl_feed()
     if constexpr (board::kStyleUi) {
         style::CtlFeed c;
         if (player_ && !web_track() && !phone_track_ && !rx_leave_ && !dac_held()) {
-            if (style_started_queue_ == player_->queue_sets())
+            if (style_started_queue_ == player_->queue_sets()) {
                 c.from = style_started_;
+                c.row = (int)player_->row_at(player_->slot());
+            }
             c.library = player_->origin() == kLibraryOrigin;
             c.shuffle = player_->shuffle();
             c.playing = player_->will_play();
@@ -27588,6 +27592,160 @@ void App::style_read_row(size_t row, int64_t now)
     }
 }
 
+bool App::style_queue_saves()
+{
+    if constexpr (board::kStyleUi) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (!prefs().playlists || !lib || player_->library() != lib)
+            return false;
+        std::array<uint64_t, 4> key = {player_->queue_rev(), player_->rows_rev(), player_->paths_owed(),
+                                       (uint64_t)(uintptr_t)lib.get()};
+        if (key != style_save_key_) {
+            style_save_key_ = key;
+            style_save_at_ = 0;
+        }
+        constexpr int kPaths = 256;
+        for (int k = 0, looks = 0; k < kPaths && looks < style::kArtSlots && style_save_at_ != kNone; k++) {
+            bool ends = style_save_at_ >= player_->slots(), local = player_->local_at(style_save_at_);
+            uint32_t t = local ? player_->track_at(style_save_at_) : kNone;
+            looks += local;
+            bool saved = t < lib->tracks() && !(books_on() && lib->track(t).kind);
+            style_save_ = !ends && (saved || style_save_);
+            style_save_at_ = ends || saved ? kNone : style_save_at_ + 1;
+        }
+        style_save_more_ = style_save_at_ != kNone;
+        return style_save_;
+    } else {
+        return false;
+    }
+}
+
+style::QueueMark App::style_queue_mark()
+{
+    style::QueueMark q;
+    if constexpr (board::kStyleUi) {
+        style_save_more_ = false;
+        if (!player_ || !style_now_.valid || web_track() || phone_track_ || rx_leave_)
+            return q;
+        std::array<uint64_t, 8> key = {player_->queue_rev(), player_->queue_sets(), player_->slots(), player_->slot(),
+                                       player_->remote_rev(), player_->rows_rev(), player_->key(),
+                                       (uint64_t)(uintptr_t)hub_.library().get()};
+        if (key != style_queue_key_) {
+            style_queue_key_ = key;
+            style_queue_rev_++;
+        }
+        q.rev = style_queue_rev_;
+        q.n = (int)player_->slots();
+        q.at = (int)player_->slot();
+        q.next = style_now_.next_n ? (int)style_slots_[0] : -1;
+        q.book = player_->book_queue();
+        q.shuffle = player_->shuffle();
+        q.sets = player_->queue_sets();
+        q.save = style_.page() == style::Screen::Queue && !q.book && style_queue_saves();
+    }
+    return q;
+}
+
+std::shared_ptr<const style::QueueSet> App::style_queue_read(int lo, int n)
+{
+    auto q = std::make_shared<style::QueueSet>();
+    if constexpr (board::kStyleUi) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        q->mark = style_queue_mark();
+        q->lo = lo;
+        if (!player_ || !lib || q->mark.n <= 0)
+            return q;
+        auto row = [&](uint32_t slot) {
+            style::QueueRow w;
+            uint32_t t = player_->track_at(slot);
+            const TrackView* v = remote_track(t) ? player_->remote().get(t) : nullptr;
+            w.key = player_->key_at(slot);
+            if (v) {
+                w.track = t;
+                w.title = v->title;
+                w.artist = v->artist;
+                w.ms = v->dur_ms;
+            } else if (t < lib->tracks()) {
+                const LibTrack& tr = lib->track(t);
+                w.track = t;
+                w.album = tr.album < lib->albums() ? tr.album : kNone;
+                w.title = lib->str(tr.title);
+                w.artist = lib->str(tr.artist);
+                w.ms = tr.dur_ms;
+            } else {
+                w.title = player_->missing_name(slot);
+            }
+            return w;
+        };
+        q->head = row((uint32_t)q->mark.at);
+        for (int s = lo; s < std::min(lo + n, q->mark.n); s++)
+            q->rows.push_back(row((uint32_t)s));
+    }
+    return q;
+}
+
+void App::style_queue_tap(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        style::QueueRow w = style_.queue_tap();
+        int slot = player_ ? player_->slot_of_key(w.key) : -1;
+        if (slot < 0 || !style_queue_mark().n || !card_queue_ok()) {
+            log_info("funeos: style queue row %u refused at %lld\n", (unsigned)w.key, (long long)now);
+            return;
+        }
+        if (w.track == kNone) {
+            toast_.show(now, kNotOnCard, w.title);
+            return;
+        }
+        if (player_->key() == w.key) {
+            Event t;
+            t.kind = Ev::Play;
+            t.ms = now;
+            transport_core(t, now);
+            return;
+        }
+        if (phone_ask([this, key = w.key](int64_t at) {
+                player_->play_entry(key);
+                poll_player(at);
+            }, now))
+            return;
+        player_->play_entry(w.key);
+        log_info("funeos: style queue row slot %d track %u at %lld\n", slot, (unsigned)w.track, (long long)now);
+        poll_player(now);
+    }
+}
+
+void App::style_queue_save(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        std::vector<uint32_t> tracks;
+        if (over_ != Over::None || kbd_.active() || storage_ || off_ || !page_settled() || !prefs().playlists ||
+            !queue_tracks(tracks)) {
+            log_info("funeos: style queue save refused over %d at %lld\n", (int)over_, (long long)now);
+            return;
+        }
+        more_ = style::Verbs{};
+        more_.screen = style::Screen::Queue;
+        more_.thing = style::Thing::Song;
+        more_.lib = style_.shown_lib();
+        more_own_ = more_leave_ = false;
+        more_go_ = style::Verb::More;
+        more_verbs_.clear();
+        sheet_ = SheetTarget{};
+        sheet_.kind = Kind::Album;
+        sheet_.title = "now playing";
+        sheet_.tracks = std::move(tracks);
+        sheet_.more = sheet_.lists = true;
+        open_picker(now);
+    }
+}
+
+void App::ask_queue_clear(int64_t now)
+{
+    open_dialog(DialogKind::ClearQueue, "clear now playing?",
+                {songs_label(player_ ? player_->slots() : 0), kYes, kNo}, 2, now, 1);
+}
+
 void App::style_ctl(int64_t now)
 {
     if constexpr (board::kStyleUi) {
@@ -27608,6 +27766,15 @@ void App::style_ctl(int64_t now)
             read_go(kReadRing);
             read_row_ = -1;
             read_play_ = true;
+            return;
+        }
+        if (style_.page() == style::Screen::Queue) {
+            if (c == style::kQueueShuffle)
+                style_shuffle(now);
+            else if (c == style::kQueueSave)
+                style_queue_save(now);
+            else if (over_ == Over::None && page_settled())
+                ask_queue_clear(now);
             return;
         }
         style::Verbs v;
@@ -27650,7 +27817,8 @@ void App::style_menu_feed()
         auto on = [](bool b) { return b ? MV::On : MV::Off; };
         style::Screen page = style_.page();
         style::Verbs set;
-        if (page == style::Screen::Np && cur.valid) {
+        bool queue = page == style::Screen::Queue;
+        if ((page == style::Screen::Np || queue) && cur.valid) {
             if (web_track()) {
                 row(MR::Shuffle, on(web_np_.shuffle));
                 row(MR::Repeat, on(web_np_.repeat));
@@ -27668,10 +27836,10 @@ void App::style_menu_feed()
                     row(MR::Shuffle, on(player_->shuffle()));
                     row(MR::Repeat, r == fa::Repeat::All ? MV::All : r == fa::Repeat::One ? MV::One : MV::Off);
                 }
-                if (marks_)
+                if (marks_ && !queue)
                     row(MR::Pin, on(book ? marks_->pinned(Kind::Album, album_key(*snap, tr.album))
                                          : marks_->pinned(Kind::Song, mark_key(*snap, Kind::Song, cur.track))));
-                if (cur.album < snap->albums())
+                if (cur.album < snap->albums() && !queue)
                     row(MR::Album, MV::None);
             }
         } else if (style_page_set(set)) {
@@ -27822,6 +27990,10 @@ void App::shot_style(style::Screen s, uint32_t item, int scroll)
             style_.go(style::Screen::Music, kNone);
             style_.go(artist ? style::Screen::Artists : style::Screen::Genres, kNone);
             style_.go(s, artist ? style_.artist_at(item) : item);
+        } else if (s == style::Screen::Queue) {
+            style_.go(style::Screen::Np, kNone);
+            style_feed(now_);
+            style_.go(s, style::kQueueItem, scroll ? at : style_.queue_rest());
         } else if (s == style::Screen::Playlist) {
             style_.go(style::Screen::Playlists, kNone);
             style_.go(s, item);
@@ -28855,6 +29027,8 @@ void App::style_act(style::Act a, int64_t now)
             style_seek(now);
         else if (a == style::Act::Next)
             style_next(now);
+        else if (a == style::Act::Queue)
+            style_queue_tap(now);
         else if (a == style::Act::Left)
             style_left(style_.take_left(), now);
         else if (a == style::Act::Settings) {
@@ -29950,7 +30124,7 @@ void App::style_back(int64_t now)
     if constexpr (board::kStyleUi) {
         PageId id = style_.page_top();
         style_.fold_back();
-        if (style_sheet() && sheet_live(over_seq_) && sheet_.more && sheet_.pick) {
+        if (style_sheet() && sheet_live(over_seq_) && sheet_.more && sheet_.pick && !more_verbs_.empty()) {
             sheet_.pick = false;
             sheet_verbs_ = more_verbs_;
             style_more_show(now);
@@ -31560,8 +31734,9 @@ bool App::style_verbs(style::Verbs& v)
     if (v.thing == T::Song && v.id < lib->tracks() && lib->track(v.id).kind &&
         lib_book(lib.get(), lib->track(v.id).album))
         v.thing = T::Chapter;
-    bool queue = v.screen == style::Screen::Np && v.held.hit == style::Hit::Next;
-    if (queue && remote_track(v.id)) {
+    bool queue = v.screen == style::Screen::Queue ||
+                 (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next);
+    if (queue && v.id >= lib->tracks()) {
         v.n = (int)std::size(kQueueVerbs) - 1;
         std::copy(kQueueVerbs, kQueueVerbs + v.n, v.verb);
         return true;
@@ -31892,11 +32067,14 @@ void App::style_verb_act(int64_t now)
                 style_.fold_close(now);
             return;
         }
-        if (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next) {
+        bool page = v.screen == style::Screen::Queue;
+        if (page || (v.screen == style::Screen::Np && v.held.hit == style::Hit::Next)) {
             const style::Now& cur = style_now_;
-            bool shown = v.item < (uint32_t)cur.next_n && cur.ahead[v.item].track == v.id;
-            uint32_t slot = shown ? style_slots_[v.item] : kNone;
-            bool ok = slot != kNone && player_ && player_->track_at(slot) == v.id;
+            bool shown = !page && v.item < (uint32_t)cur.next_n && cur.ahead[v.item].track == v.id;
+            uint32_t slot = shown             ? style_slots_[v.item]
+                            : page && player_ ? (uint32_t)player_->slot_of_key(v.item)
+                                              : kNone;
+            bool ok = player_ && slot < player_->slots() && player_->track_at(slot) == v.id;
             if (ok && k == VerbK::Remove)
                 ok = player_->remove_at(slot);
             else if (ok && k == VerbK::Next)
@@ -31907,7 +32085,7 @@ void App::style_verb_act(int64_t now)
                      (unsigned)slot, (unsigned)v.id, ok ? "done" : "refused", (long long)now);
             style_.fold_close(now);
             if (ok) {
-                style_.rows_hand(v.id);
+                page ? style_.queue_hand(v.item) : style_.rows_hand(v.id);
                 poll_player(now);
             }
             return;
@@ -36187,8 +36365,7 @@ void App::accept_menu(int64_t now, bool knob)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_9");
-            open_dialog(DialogKind::ClearQueue, "clear now playing?",
-                        {songs_label(player_ ? player_->slots() : 0), kYes, kNo}, 2, now, 1);
+            ask_queue_clear(now);
             return;
         }
         bool lib = !sheet_.art && !sheet_.wifi && !sheet_.queue;
@@ -41261,6 +41438,10 @@ void App::remote_held(RemoteHeld& h) const
         return;
     if (sheet_.queue)
         h.keys.insert(player_->remote_key_at(sheet_.slot));
+    if constexpr (board::kStyleUi)
+        if (const style::QueueSet* q = style_.queue_held())
+            for (size_t i = 0; i < q->rows.size(); i++)
+                h.keys.insert(player_->remote_key_at((uint32_t)q->lo + (uint32_t)i));
     if (link_served_rev_ == player_->queue_rev())
         h.keys.insert(link_served_.begin(), link_served_.end());
     if (!in_stack(PageId::Queue))
@@ -44575,7 +44756,7 @@ int64_t App::wake_step() const
         take(now_ + (np_late_holds() || np_.column_waits(now_) ? 16 : 1));
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())
-            take(style_.wake_at(now_));
+            take(style_save_more_ && !off_ ? now_ + 1 : style_.wake_at(now_));
     if (over_ != Over::None && page_np_at_ >= 0)
         take(page_np_at_);
     if ((over_ == Over::Volume || mini_) && player_ && player_->playing() && vol_.lingering(now_))

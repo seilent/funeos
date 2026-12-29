@@ -535,6 +535,10 @@ public:
     uint32_t track_at(uint32_t slot) const { return slot < q_.count() ? track_of_row(q_.row_at(slot)) : kNone; }
     uint32_t key_at(uint32_t slot) const { return slot < q_.count() ? q_.key(q_.row_at(slot)) : 0; }
     uint32_t row_at(uint32_t slot) const { return slot < q_.count() ? q_.row_at(slot) : 0; }
+    bool local_at(uint32_t slot) const
+    {
+        return slot < q_.count() && !owed(q_.row_at(slot)) && in_root(q_.path(q_.row_at(slot)));
+    }
     std::string origin_at(uint32_t slot) const
     {
         return slot < q_.count() ? q_.origin(q_.row_at(slot)) : std::string();

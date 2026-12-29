@@ -29,6 +29,11 @@ void Style::set_ctl(const CtlFeed& c)
 uint32_t Style::ctl_mask(const Side& sd) const
 {
     constexpr uint32_t all = (1u << kCtls) - 1;
+    if (queue_side(sd)) {
+        const QueueSet* q = sd.lib.queue.get();
+        uint32_t own = q && !q->mark.book ? 1u << kQueueShuffle | (queue_saves_ ? 1u << kQueueSave : 0u) : 0u;
+        return q ? own | 1u << kQueueClear : 0u;
+    }
     const Snapshot* s = sd.lib.snap.get();
     if (!s || sd.item == kNone)
         return s && sd.screen == (int)Screen::Songs && s->music_tracks() ? 1u << kCtlShuffle : 0;
@@ -59,6 +64,8 @@ uint32_t Style::ctl_mask(const Side& sd) const
 int Style::ctl_lit(const Side& sd) const
 {
     const Snapshot* s = sd.lib.snap.get();
+    if (queue_side(sd))
+        return (queue_.n > 0 ? ctl_feed_.shuffle : queue_shuffles_) ? kQueueShuffle : -1;
     if (sd.screen == (int)Screen::Songs)
         return ctl_feed_.library && ctl_feed_.shuffle ? kCtlShuffle : -1;
     Thing t = sd.screen == (int)Screen::Album          ? s && !shelf_album(sd.item) && s->book_album(sd.item) ? Thing::Book : Thing::Album
@@ -71,8 +78,12 @@ int Style::ctl_lit(const Side& sd) const
     return ctl_feed_.shuffle && t != Thing::Book ? kCtlShuffle : kCtlPlay;
 }
 
+int Style::queue_place(const Side& sd, int i) const { return __builtin_popcount(ctl_mask(sd) & ((1u << i) - 1)); }
+
 int Style::ctl_x(int side, int i, int64_t now) const
 {
+    if (queue_side(sides_[side]))
+        return ctl_at(side, queue_place(sides_[side], i), now);
     return ctl_at(side, sides_[side].screen == (int)Screen::Songs ? 0 : i, now);
 }
 

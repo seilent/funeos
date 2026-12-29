@@ -493,6 +493,7 @@ enum class Screen : uint8_t {
     ArtistAlbums,
     GenreAlbums,
     Playlist,
+    Queue,
     View
 };
 
@@ -510,6 +511,43 @@ struct Entry {
     pos64 scroll = 0;
 };
 
+struct QueueRow {
+    uint32_t key = 0, track = kNone, album = kNone;
+    std::string title, artist;
+    int64_t ms = 0;
+    bool operator==(const QueueRow& o) const
+    {
+        return key == o.key && track == o.track && album == o.album && title == o.title && artist == o.artist &&
+               ms == o.ms;
+    }
+};
+
+struct QueueMark {
+    uint64_t rev = 0;
+    int n = 0, at = 0, next = -1;
+    bool book = false, save = false, shuffle = false;
+    uint32_t sets = 0;
+    bool order(const QueueMark& o) const { return shuffle == o.shuffle && sets == o.sets; }
+    bool operator==(const QueueMark& o) const
+    {
+        return rev == o.rev && n == o.n && at == o.at && next == o.next && book == o.book && save == o.save && order(o);
+    }
+};
+
+struct QueueSet {
+    QueueMark mark;
+    int lo = 0;
+    QueueRow head;
+    std::vector<QueueRow> rows;
+    bool same(const QueueSet& o) const
+    {
+        return mark.n == o.mark.n && mark.at == o.mark.at && mark.next == o.mark.next && mark.book == o.mark.book &&
+               mark.order(o.mark) && lo == o.lo && head == o.head && rows == o.rows;
+    }
+};
+constexpr uint32_t kQueueItem = 0;
+constexpr uint64_t kQueueKey = 1;
+
 struct Lib {
     std::shared_ptr<const Snapshot> snap;
     std::shared_ptr<const AlbumArtistList> artists;
@@ -525,6 +563,7 @@ struct Lib {
         const ShelfBook* b = epub(item);
         return b && toc && toc->key == b->key ? toc.get() : nullptr;
     }
+    std::shared_ptr<const QueueSet> queue;
 };
 
 struct NextRow {
@@ -939,6 +978,7 @@ enum class Act : uint8_t {
     Verb,
     Seek,
     Next,
+    Queue,
     Pull,
     PullRow,
     PullStep,
@@ -1060,7 +1100,16 @@ constexpr int kCtlPlay = 0, kCtlShuffle = 1, kCtlNext = 2, kCtlAdd = 3, kCtlMore
 
 constexpr Rect ctl_rect(int i) { return square(kCtlX + i * kCtlSide, kCtlY + (kTextSlotH - kCtlSide) / 2, kCtlSide); }
 
-constexpr int kMarkParts = 19;
+constexpr int kQueueShuffle = 0, kQueueSave = 1, kQueueClear = 2, kQueueCtls = 3;
+constexpr int kSignSave = 0, kSignClear = 1, kSignCells = 2;
+constexpr Rect sign_rect(int i)
+{
+    return square(kMarkW - (kSignCells - i) * kCtlSide, kVerbY + (kTextSlotH - kCtlSide) / 2, kCtlSide);
+}
+static_assert(!board::kStyleUi || (all_inside(sign_rect, kSignCells, kMarkW, kMarkH) && sign_rect(0).y1 <= kCtlY),
+              "the queue page's own two signs sit in StyMark over the last cells of the actions' icons");
+
+constexpr int kMarkParts = 20;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -1083,6 +1132,7 @@ constexpr Rect mark_part(int i)
         {time_rect(0).x0, kNumberY, time_rect(kTimeSlash).x1, kNumberY + kTimeH},
         {time_rect(kTimeSlash).x1, kNumberY, kMarkW, kNumberY + kPullWordH},
         {kCtlX, kCtlY, kMarkW, kMarkH},
+        {sign_rect(0).x0, kVerbY, kMarkW, kCtlY},
     };
     static_assert(sizeof kPart / sizeof kPart[0] == (size_t)kMarkParts, "every part of StyMark is listed");
     return kPart[i];
@@ -1092,8 +1142,8 @@ static_assert(!board::kStyleUi || (all_inside(mark_part, kMarkParts, kMarkW, kMa
               "StyMark's parts lie apart: the rail glyphs, the volume digits, the scrub letters, the play menu's "
               "icons and on squares, Home's labels, the quick menu's battery and its signs, the hold words, its words "
               "with the power set's first ones, its states, the running values' digits, a time's digits with their colon, its "
-              "brightness steps, the open rail's digits, the running times, the power set's last words and the "
-              "icons of a page's and a row's actions");
+              "brightness steps, the open rail's digits, the running times, the power set's last words, the "
+              "icons of a page's and a row's actions and the queue page's own two");
 static_assert(!board::kStyleUi || px_of(tok::rail_menuNumber) <= kNumberW,
               "an open rail volume digit's cell is as wide as its size");
 
@@ -1120,9 +1170,10 @@ struct SetRef {
 struct CtlFeed {
     SetRef from;
     bool library = false, shuffle = false, playing = false;
+    int row = -1;
     bool operator==(const CtlFeed& o) const
     {
-        return from == o.from && library == o.library && shuffle == o.shuffle && playing == o.playing;
+        return from == o.from && library == o.library && shuffle == o.shuffle && playing == o.playing && row == o.row;
     }
 };
 
@@ -1174,7 +1225,9 @@ public:
             for (int c = kCellNext; c < kCells; c++)
                 cells_[c] = Cell{};
         }
+        std::shared_ptr<const QueueSet> queue = std::move(lib_.queue);
         lib_ = l;
+        lib_.queue = std::move(queue);
     }
     void set_dark(bool on, int64_t now)
     {
@@ -1198,6 +1251,11 @@ public:
     void set_ctl(const CtlFeed& c);
     int ctl_act() const { return ctl_act_; }
     int ctl_lit() const { return ctl_lit(sides_[front_]); }
+    void set_queue(const QueueMark& q);
+    void set_queue_read(std::function<std::shared_ptr<const QueueSet>(int, int)> f) { queue_read_ = std::move(f); }
+    const QueueSet* queue_held() const;
+    const QueueRow& queue_tap() const { return queue_tap_; }
+    pos64 queue_rest() const { return queue_open(queue_); }
     void set_shared(const SharedRows& s);
     void set_books(std::vector<BookPlace> b);
     void set_pages(std::shared_ptr<const TocPages> p);
@@ -1419,6 +1477,7 @@ public:
     int verb_lit() const;
     int verb_row() const { return verb_act_; }
     void rows_hand(uint32_t track) { row_hand_ = track; }
+    void queue_hand(uint32_t key) { queue_hand_ = key; }
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);
     void press(int key, int64_t now);
@@ -1851,7 +1910,7 @@ private:
     static_assert(kListRows >= kTextRowsFit + 2 && kListRows >= kArtRowsFit + 2,
                   "a list's change holds every row shown");
     struct ListPlan {
-        int a = 0, na = 0, b = 0, nb = 0, end = 0;
+        int a = 0, na = 0, b = 0, nb = 0, end = 0, ms = ms_of(tok::rail_panelMs), out = ms;
         int to[kListRows], from[kListRows], old_at[kListRows], new_at[kListRows];
     };
     enum class Look : uint8_t { Cover, Card, Square };
@@ -2875,7 +2934,26 @@ private:
     static int side_of(uint16_t id) { return id == kStyP1 || id == kStyL1 ? 1 : 0; }
     bool painted(uint16_t id) const { return on() && pl_of(id) >= 0; }
     bool art_list(const Side& sd) const;
-    static bool queue_list(const Side& sd) { return sd.screen == (int)Screen::Playlist; }
+    static bool queue_side(const Side& sd) { return sd.screen == (int)Screen::Queue; }
+    static bool queue_list(const Side& sd) { return sd.screen == (int)Screen::Playlist || queue_side(sd); }
+    static bool hero_side(const Side& sd) { return sd.screen == (int)Screen::Album || queue_list(sd); }
+    int hero_end(const Side& sd) const { return list_top(sd) - (queue_side(sd) ? kCtlH : 0); }
+    static pos64 queue_end(const QueueMark& q);
+    static pos64 queue_open(const QueueMark& q);
+    void queue_touch(const Event& e, int64_t now);
+    Target queue_aimed(Target t) const;
+    const QueueRow* queue_at(const Side& sd, int row) const;
+    void queue_step(int64_t now);
+    bool queue_keeps() const;
+    void queue_fill();
+    bool queue_plan();
+    bool queue_owed() const;
+    void queue_ring(int64_t now);
+    int hero_cell(const Side& sd) const;
+    void queue_turn_ops(Frame& f, uint16_t first, int64_t now) const;
+    bool head_pair() const;
+    void head_find();
+    void head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const;
     static int art_x(const Side& sd) { return px_of(queue_list(sd) ? tok::rail_nextTextX : tok::rail_artTextX); }
     static int art_dy(const Side& sd) { return queue_list(sd) ? kNextDy : kArtSlotDy; }
     static int art_side_x(const Side& sd) { return queue_list(sd) ? art_x(sd) : side_x(sd, art_x(sd)); }
@@ -2885,11 +2963,14 @@ private:
     int row_top(const Side& sd, int row) const;
     const std::vector<int>* tops_of(const Side& sd) const;
     uint32_t ctl_mask(const Side& sd) const;
-    int ctl_h(const Side& sd) const { return ctl_mask(sd) ? kCtlH : 0; }
+    int ctl_h(const Side& sd) const { return queue_side(sd) || ctl_mask(sd) ? kCtlH : 0; }
     int ctl_top(const Side& sd) const
     {
+        if (queue_side(sd))
+            return hero_end(sd);
         return row_top(sd, 0) - kCtlH - px64(sd.scroll) + fold_dy((int)(&sd - sides_), -1, frame_now_);
     }
+    int queue_place(const Side& sd, int i) const;
     int ctl_x(int side, int i, int64_t now) const;
     int ctl_lit(const Side& sd) const;
     fx ctl_hot(int side, int i, int64_t now) const;
@@ -2909,6 +2990,8 @@ private:
     {
         if (face_side(sd))
             return px_of(tok::rail_statusH);
+        if (queue_side(sd))
+            return row_top(sd, 0);
         return cols_side(sd) || dev_side(sd) ? px_of(tok::rail_textTop) : row_top(sd, 0) - ctl_h(sd);
     }
     int pins(const Side& sd) const
@@ -3819,7 +3902,7 @@ private:
     void np_cover(Frame& f, uint16_t first, int side, int64_t now, bool stands = false) const;
     void np_lines(Frame& f, uint16_t first, int side, Rect band, int64_t now) const;
     int np_dy(int side, int64_t now) const;
-    void album_cover(Frame& f, uint16_t first) const;
+    void album_cover(Frame& f, uint16_t first, int side) const;
     void list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now) const;
     void rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     void form_ops(Frame& f, uint16_t first, int64_t now) const;
@@ -4035,6 +4118,14 @@ private:
     CtlFeed ctl_feed_;
     CtlRun ctl_;
     int ctl_act_ = -1;
+    bool queue_aims_ = false;
+    int64_t queue_aim_ = -1, queue_hand_ = -1;
+    int ring_from_ = -1;
+    bool queue_saves_ = false, queue_shuffles_ = false;
+    QueueMark queue_;
+    uint64_t queue_seen_ = 0;
+    std::function<std::shared_ptr<const QueueSet>(int, int)> queue_read_;
+    QueueRow queue_tap_;
     PullHead head_[2];
     std::string head_clock_, head_battery_;
     PowerSign head_power_{};
@@ -4190,6 +4281,11 @@ struct NoStyle {
     void set_ctl(const CtlFeed& c);
     int ctl_act() const;
     int ctl_lit() const;
+    void set_queue(const QueueMark& q);
+    void set_queue_read(std::function<std::shared_ptr<const QueueSet>(int, int)> f);
+    const QueueSet* queue_held() const;
+    const QueueRow& queue_tap() const;
+    pos64 queue_rest() const;
     void set_shared(const SharedRows& s);
     void set_books(std::vector<BookPlace> b);
     void set_pages(std::shared_ptr<const TocPages> p);
@@ -4312,6 +4408,7 @@ struct NoStyle {
     int verb_lit() const;
     int verb_row() const;
     void rows_hand(uint32_t track);
+    void queue_hand(uint32_t key);
     void verb_album(uint32_t album, int64_t now);
     void verb_artist(uint32_t artist, int64_t now);
     void play_failed(uint32_t id);

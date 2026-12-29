@@ -29,6 +29,9 @@ constexpr int kGlyphBox = 32, kGlyphInk = 22;
 constexpr fx kGlyphScale = (fx)((int64_t)kOne * kGlyphBox / kGlyphInk);
 constexpr const char* kPlayInkCentred = "M 7 5 L 25 16 L 7 27 Z";
 constexpr const char* kPinPath = "M 10 5 H 22 M 12 5 V 14 L 8 19 H 24 L 20 14 V 5 M 16 19 V 29";
+constexpr const char* kSignPath[] = {"M 2 4.5 H 30 M 2 12.5 H 30 M 2 23.5 H 14 M 18 23.5 L 22.5 28 L 30 19",
+                                     "M 2 4.5 H 30 M 2 12.5 H 30 M 2 23.5 H 14 M 19 18.5 L 29 28.5 M 29 18.5 L 19 28.5"};
+static_assert(std::size(kSignPath) == (size_t)kSignCells, "save and clear have their glyphs");
 constexpr int kTimesTop = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH) - px_of(tok::rail_homeCoverY);
 static_assert(px_of(tok::rail_artPitch) > 0 && px_of(tok::rail_trackPitch) > 0 && px_of(tok::rail_textPitch) > 0,
               "every list row pitch is above 0");
@@ -79,6 +82,8 @@ uint32_t list_album(const Snapshot& s, const Playlist& p)
 
 int entries(const Lib& l, Screen screen, uint32_t item)
 {
+    if (screen == Screen::Queue)
+        return l.queue ? l.queue->mark.n : 0;
     const Snapshot* s = l.snap.get();
     if (!s)
         return 0;
@@ -545,15 +550,15 @@ void Style::title_bump(int only)
 {
     for (int s = 0; s < 2; s++) {
         const Side& sd = sides_[s];
-        bool queue = queue_list(sd) || artist_side(sd);
-        if (sd.screen < 0 || (!text_list(sd) && !queue) || (only >= 0 && s != only))
+        bool artist = artist_side(sd);
+        if (sd.screen < 0 || (!text_list(sd) && !artist) || (only >= 0 && s != only))
             continue;
         Item it;
         Pl& rows = pl_[pl_of((uint16_t)(kStyL0 + s))];
         int lo = 0, hi = 0;
         rows_ahead(sd, first_row(sd), lo, hi);
         for (int row = lo; row < hi; row++)
-            if (list_item(sd, row, it) && (it.tracked || queue) &&
+            if (list_item(sd, row, it) && (it.tracked || artist) &&
                 (it.track == shown_.track || it.track == book_mark(sd)))
                 if (Rect s = row_slot(sd, row); !s.empty())
                     bump(rows, s);
@@ -676,12 +681,13 @@ void Style::prepare(int64_t now)
         refind(now);
         list_ask(now);
     }
-    int ks = busy() ? move_.to : front_;
     const Side& f = sides_[front_];
     bool keep = !f.waits && f.screen == (int)dest().screen && f.key == dest().key;
     pos64 place = f.scroll;
+    queue_step(now);
+    int ks = busy() ? move_.to : front_;
     bool listed = !lib_waits && key(ks, dest());
-    if (listed && move_.kind == Kind::Rows && move_.at < 0 && !list_plan()) {
+    if (listed && move_.kind == Kind::Rows && move_.at < 0 && !(queue_side(f) ? queue_plan() : list_plan())) {
         list_cancel();
         ks = front_;
         listed = key(ks, dest());
@@ -711,7 +717,7 @@ void Style::prepare(int64_t now)
             at = drag_ms(rd_.y);
         return nw.dur_ms > 0 ? std::min(at, nw.dur_ms) : at;
     };
-    bool told = false;
+    bool told = false, turned = std::exchange(ring_from_, ctl_feed_.row) != ctl_feed_.row || track != shown_.track;
     if (!hero_due_.empty() && hero_shown()) {
         bump(hero, std::exchange(hero_due_, Rect{}));
         wt_.text = hero.ver;
@@ -787,7 +793,8 @@ void Style::prepare(int64_t now)
     bool ringed = album != shown_.album;
     shown_.album = album;
     const Side& fs = sides_[front_];
-    bool mark = ringed && primed_ && drawn_ && !busy() && fs.screen >= 0 && art_list(fs);
+    auto rings = [&](const Side& sd) { return !queue_side(sd) && (queue_list(sd) ? turned : ringed); };
+    bool mark = rings(fs) && primed_ && drawn_ && !busy() && fs.screen >= 0 && art_list(fs);
     if (mark) {
         mark_rings_ = fs.rings;
         mark_ring_ = fs.ring_box;
@@ -796,7 +803,7 @@ void Style::prepare(int64_t now)
     }
     for (int s = 0; s < 2; s++) {
         Side& sd = sides_[s];
-        if (sd.screen < 0 || !(ringed || (listed && s == ks)))
+        if (sd.screen < 0 || !(rings(sd) || (listed && s == ks)))
             continue;
         int was = sd.rings;
         Rect box = sd.ring_box;
@@ -1023,6 +1030,8 @@ void Style::prepare(int64_t now)
         int dy = px64(fr.scroll) - px64(scroll_.pos());
         fr.scroll = scroll_.pos();
         seq_++;
+        if (queue_side(fr))
+            queue_fill();
         int first = first_row(fr), end = rows_shown(fr);
         bool art = art_list(fr);
         if (first != fr.win && fr.keyed) {
@@ -1158,8 +1167,13 @@ void Style::prepare(int64_t now)
     bool card = !cn.valid && !card_.picture.empty();
     uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone, cn.valid ? cn.prev : kNone};
     bool hero_card = card && (lk_.on || shows(Screen::Home));
+    const Side& qs = queue_side(sides_[front_]) ? sides_[front_] : sides_[to];
     cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card,
-               home_hold_.cell >= 0 ? home_hold_.cell : tm_.to >= 0 ? tm_.hero_from : -1, false);
+               home_hold_.cell >= 0 ? home_hold_.cell
+               : tm_.to >= 0        ? tm_.hero_from
+               : queue_side(qs)     ? hero_cell(qs)
+                                    : -1,
+               false);
     bool flies = move_.pic || (busy() && sides_[move_.to].screen == (int)Screen::Np);
     face_sync();
     face_cell();
@@ -1167,6 +1181,8 @@ void Style::prepare(int64_t now)
         ids[0] = lone_track();
     if (shows(Screen::Np))
         cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1, flies);
+    else if (queue_keeps())
+        cell_roles(kCellNp, np_cell_, ids, false, 0, false, -1, true);
     recent_step(now);
     pins_step(now);
     heard_step();
@@ -1239,6 +1255,8 @@ void Style::prepare(int64_t now)
                                  s.y0 + fx_round(fx_mul(fx_int(s.y1 - s.y0), k))};
                 }
                 move_.at = now;
+                if (move_.kind == Kind::Rows)
+                    queue_ring(now);
                 move_.lat = come_lat(now);
                 if (move_.pic && dip_.side == move_.from) {
                     move_.dip = dip_q(now);
@@ -1667,6 +1685,10 @@ uint64_t Style::row_mark(const Side& sd, int row) const
 {
     if (rows_at(sd))
         return id_of(sd, row);
+    if (queue_side(sd)) {
+        const QueueRow* q = queue_at(sd, row);
+        return q ? 5ull << 32 | q->key : 0;
+    }
     Item it;
     if (!list_item(sd, row, it))
         return 0;
@@ -2523,7 +2545,7 @@ int Style::page_foot(const Side& sd) const
         return home_end();
     if (face_side(sd))
         return kFaceEnd;
-    if (sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist)
+    if (hero_side(sd))
         return px_of(tok::rail_trackTop) + (sd.name_off ? kLowRise : 0);
     if (!header(sd, word, count))
         return px_of(tok::rail_statusH);
@@ -3415,7 +3437,7 @@ bool Style::key(int side, const Entry& e)
     const Lib& lib = hold ? held : lib_;
     bool page = sd.screen != (int)e.screen || sd.item != e.item || sd.page != e.page ||
                 (e.screen == Screen::View && sd.view != view);
-    if (!page && same_lib(sd.lib, lib))
+    if (!page && same_lib(sd.lib, lib) && (!queue_side(sd) || sd.lib.queue == lib.queue))
         return false;
     sd.view = e.screen == Screen::View ? view : nullptr;
     if (page) {
@@ -4466,8 +4488,8 @@ void Style::side_cells(const Side& sd, std::bitset<kCells>& out) const
         if (pm_.on)
             all(pm_.to, true);
     }
-    if (sc == Screen::Album || sc == Screen::Playlist)
-        add(kCellAlbum);
+    if (hero_side(sd))
+        add(hero_cell(sd));
     if (face_own(sd))
         add(face_cell_);
     for (int k = art_list(sd) ? first_row(sd) : 0, n = art_list(sd) ? rows_shown(sd) : 0; k < n; k++)
@@ -4554,7 +4576,7 @@ bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
     id = kStyArt;
     v = art_gen_;
     return (!move_.pic && move_.kind != Kind::In && sides_[side].screen != (int)Screen::Np &&
-            !heard_side(sides_[side]) && !artist_side(sides_[side])) ||
+            !heard_side(sides_[side]) && !artist_side(sides_[side]) && !queue_side(sides_[side])) ||
            whole_(id, v);
 }
 
@@ -4751,6 +4773,8 @@ bool Style::grow_ready(const Now& nw, int& cell) const
         return cover_ready(move_.land, move_.land + 1, c.id, c.track, cell, c.photo);
     }
     bool np = move_.kind == Kind::Push && sd.screen == (int)Screen::Np;
+    if (move_.kind == Kind::Rows && queue_side(sd))
+        return !sd.lib.queue || cover_ready(kCellHero, kCellAlbum, sd.lib.queue->head.track, true, cell);
     if (!move_.pic && !np)
         return true;
     np = np || move_.cell == kCellNp;
@@ -4974,7 +4998,7 @@ std::string Style::state_line(int64_t now) const
     static const char* const kScreenName[] = {"home",     "music",      "albums", "artists",      "songs",
                                               "genres",   "folders",    "playlists", "audiobooks", "album",
                                               "np",       "shared",     "artistalbums", "genrealbums", "playlist",
-                                              "view"};
+                                              "queue",    "view"};
     static_assert(std::size(kScreenName) == (size_t)Screen::View + 1, "every screen has a name");
     static_assert(std::size(kKindName) == (size_t)Kind::Rows + 1, "every move kind has a name");
     std::string s = "style";
@@ -5201,7 +5225,9 @@ void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring
     bool shows = false;
     Rect mid = from;
     if (carry) {
-        bool same = s == Screen::Np ? !prov_on_ || prov_.album == shown_.album : item == shown_.album;
+        bool song = queue_list(sides_[front_]);
+        bool same = s != Screen::Np ? item == shown_.album
+                                    : !prov_on_ || (song ? prov_.track == shown_.track : prov_.album == shown_.album);
         from = same ? playing_cover(front_, shows) : Rect{};
         hit = sides_[front_].screen == (int)Screen::Home ? Hit::Hero : hit;
     }
@@ -5223,6 +5249,10 @@ void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring
 
 void Style::open(Screen s, uint32_t item, int64_t now)
 {
+    if (s == Screen::Np && stack_.back().screen == Screen::Queue && !viewing()) {
+        leave(now);
+        return;
+    }
     bool ring = false;
     Rect from = s == Screen::Np ? playing_cover(front_, ring) : Rect{};
     if (s == Screen::Np && from.empty()) {
@@ -5246,6 +5276,8 @@ Rect Style::playing_cover(int side, bool& ring) const
     }
     if (sd.screen == (int)Screen::Album)
         return sd.item == shown_.album ? hero_art() : Rect{};
+    if (queue_side(sd))
+        return hero_art();
     if (!art_list(sd) || !sd.rings)
         return {};
     ring = true;
@@ -5268,7 +5300,7 @@ void Style::shrink()
     Screen s = (Screen)a.screen;
     bool np = b.screen == (int)Screen::Np, ring = false, pin = false, face = face_side(b);
     int row = -1;
-    const Cell& c = cells_[np ? np_flight() : face ? face_cell_ : kCellAlbum];
+    const Cell& c = cells_[np ? np_flight() : face ? face_cell_ : hero_cell(b)];
     if (face && (!face_own(b) || face_box(b).y0 < px_of(tok::rail_statusH)))
         return;
     if (!c.art || c.lost || (np && shown_.now.phone && !shown_.now.phone_key) ||
@@ -5279,13 +5311,14 @@ void Style::shrink()
     auto row_cell = [&a](int r) { return a.cell[r % kArtSlots]; };
     Rect to;
     Item it;
-    if (np && s == Screen::Playlist) {
-        if (pl && shown_.album != kNone && list_album(*a.lib.snap, a.lib.lists->lists[a.item]) == shown_.album)
-            to = hero_art();
-    } else if (np && s == Screen::Songs) {
+    if (np && s == Screen::Playlist && pl && shown_.album != kNone &&
+        list_album(*a.lib.snap, a.lib.lists->lists[a.item]) == shown_.album) {
+        to = hero_art();
+    } else if (np && (s == Screen::Songs || s == Screen::Playlist)) {
         for (int r = first_row(a), n = rows_shown(a); shown_.now.valid && to.empty() && r < n; r++)
-            if (list_item(a, r, it) && it.track == shown_.now.track) {
+            if (list_item(a, r, it) && it.track == shown_.now.track && (!a.rings || a.ring_row == r)) {
                 to = row_art(a, r);
+                ring = a.rings > 0;
                 land = row_cell(r);
                 row = r;
             }
@@ -5306,7 +5339,8 @@ void Style::shrink()
         to = row_art(a, (int)b.item);
         land = row_cell((int)b.item);
         row = (int)b.item;
-    } else if (b.screen == (int)Screen::Album && s == Screen::Np && shown_.now.valid && b.item == shown_.album) {
+    } else if (s == Screen::Np && shown_.now.valid &&
+               (queue_side(b) || (b.screen == (int)Screen::Album && b.item == shown_.album))) {
         to = np_art();
         land = np_cell_[0];
     } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
@@ -5352,7 +5386,7 @@ void Style::shrink()
     move_.src = to;
     move_.hit = s != Screen::Home ? Hit::None : np ? Hit::Hero : pin ? Hit::Pin : Hit::Recent;
     move_.dst = np ? np_art() : face ? face_box(b) : hero_art();
-    move_.cell = np ? kCellNp : kCellAlbum;
+    move_.cell = np ? kCellNp : (uint32_t)hero_cell(b);
     move_.face = face;
     move_.ring = ring;
 }
@@ -5436,6 +5470,11 @@ bool Style::hold_take(bool live, int64_t now, Verbs& out)
         out.thing = Thing::Artist;
         out.id = artist_at((uint32_t)t.n);
         break;
+    case Screen::Queue:
+        out.thing = Thing::Song;
+        out.id = it.track;
+        out.item = queue_at(sd, t.n)->key;
+        return true;
     case Screen::Songs:
     case Screen::Album:
     case Screen::Playlist:
@@ -5934,6 +5973,8 @@ uint32_t Style::artist_at(uint32_t row) const
 
 uint64_t Style::key_of(Screen s, uint32_t item) const
 {
+    if (s == Screen::Queue)
+        return kQueueKey;
     const Snapshot* sn = lib_.snap.get();
     if (!sn)
         return 0;
@@ -5976,6 +6017,8 @@ SetRef Style::set_ref(Thing t, uint32_t id) const
 
 uint32_t Style::item_of(Screen s, uint64_t key) const
 {
+    if (s == Screen::Queue)
+        return kQueueItem;
     const Snapshot* sn = lib_.snap.get();
     switch (s) {
     case Screen::Album:
@@ -6322,6 +6365,17 @@ void Style::set_item(const Side& sd, const SetRow& r, Item& out) const
 bool Style::list_item(const Side& sd, int row, Item& out) const
 {
     out = Item{};
+    if (queue_side(sd)) {
+        const QueueRow* q = queue_at(sd, row);
+        if (!q)
+            return false;
+        out.title = q->title;
+        out.sub = q->artist;
+        out.time = q->ms > 0 ? format_time(q->ms) : std::string();
+        out.album = q->album;
+        out.track = q->track;
+        return true;
+    }
     if (sign_page(sd)) {
         if (row < 0 || row >= list_size(sd))
             return false;
@@ -6573,12 +6627,20 @@ void Style::ring_find(Side& sd)
 {
     sd.rings = 0;
     Screen s = (Screen)sd.screen;
-    if (shown_.album == kNone || (s != Screen::Albums && s != Screen::Audiobooks && s != Screen::ArtistAlbums &&
-                                  s != Screen::GenreAlbums))
+    bool songs = queue_list(sd), queue = queue_side(sd);
+    if (songs ? shown_.track == kNone && !queue
+              : shown_.album == kNone || (s != Screen::Albums && s != Screen::Audiobooks &&
+                                          s != Screen::ArtistAlbums && s != Screen::GenreAlbums))
         return;
     Item it;
+    int known = queue && sd.lib.queue ? sd.lib.queue->mark.at : -1;
+    if (songs && !queue && ctl_feed_.from == SetRef{Thing::List, sd.key} && list_item(sd, ctl_feed_.row, it) &&
+        it.track == shown_.track)
+        known = ctl_feed_.row;
     for (int r = first_row(sd), n = rows_shown(sd); r < n; r++) {
-        if (!list_item(sd, r, it) || it.album != shown_.album)
+        if (!list_item(sd, r, it) || (queue || known >= 0 ? r != known
+                                      : songs             ? it.track != shown_.track
+                                                          : it.album != shown_.album))
             continue;
         Rect c = row_art(sd, r);
         sd.ring_box = c.grow(px_of(tok::rail_artRing));
@@ -7137,6 +7199,7 @@ Act Style::event(const Event& e, int64_t now)
         down_x_ = e.x;
         down_y_ = band_y_ = e.y;
         down_at_ = now;
+        queue_aims_ = false;
         hold_clear();
         if (menu_up(now)) {
             Event p = std_event(e);
@@ -7169,6 +7232,8 @@ Act Style::event(const Event& e, int64_t now)
             band_low_ = low_band(e.y);
             edge_.arm(e.x, e.y, edge_band(e.x), band_low_, false, e.ms);
         }
+        if (move_.kind == Kind::Rows && queue_side(sides_[front_]))
+            queue_touch(e, now);
         const Side& sd = sides_[front_];
         cdrag_ = ColDrag{};
         scrub_on_ = false;
@@ -7181,7 +7246,7 @@ Act Style::event(const Event& e, int64_t now)
             vel_.clear();
             tap_ok_ = !scroll_.grab(e.ms);
             Event p = std_event(e);
-            Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+            Target t = queue_aimed(hit(p.px_x >> kFxBits, p.px_y >> kFxBits));
             down_note(sd, t);
             if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_ && curve_.on) {
                 int x = p.px_x >> kFxBits, px = x, py = 0;
@@ -7218,7 +7283,7 @@ Act Style::event(const Event& e, int64_t now)
                         edge_band(e.x) == Gesture::Edge::Right;
             rd_.y = p.px_y >> kFxBits;
             down_note(sides_[front_], t);
-            if (rd_.armed || t.hit == Hit::Next || t.hit == Hit::Nine)
+            if (rd_.armed || t.hit == Hit::Next || t.hit == Hit::Nine || t.hit == Hit::Item)
                 drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
             if (t.hit == Hit::Nine)
                 dip_start(t, p.px_x >> kFxBits, p.px_y >> kFxBits, now);
@@ -7464,7 +7529,7 @@ Act Style::event(const Event& e, int64_t now)
         map_tap(e.y, now);
         return Act::None;
     }
-    Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+    Target t = queue_aimed(hit(p.px_x >> kFxBits, p.px_y >> kFxBits));
     if (down_hit_ && (home_cover(down_t_.hit) || home_cover(t.hit)))
         t = home_cover(down_t_.hit) ? down_t_ : Target{};
     if (down_moved(sides_[front_], t)) {
@@ -7649,6 +7714,9 @@ Act Style::event(const Event& e, int64_t now)
             return Act::None;
         }
         break;
+    case Screen::Queue:
+        queue_tap_ = *queue_at(sd, t.n);
+        return Act::Queue;
     case Screen::Album:
         if (!shelf_album(sd.item))
             break;
@@ -7762,6 +7830,14 @@ void Style::write_marks()
         for (int y = 0; y < kCtlSide; y++)
             for (int x = 0; x < kCtlSide; x++)
                 put(r.x0 + x, r.y0 + y, std::max(at(cv, x, y), at(list, x, y)));
+    }
+    for (int i = 0; i < kSignCells; i++) {
+        Coverage cv;
+        path_coverage(kSignPath[i], false, kCtlSide, cv);
+        Rect r = sign_rect(i);
+        for (int y = 0; y < kCtlSide; y++)
+            for (int x = 0; x < kCtlSide; x++)
+                put(r.x0 + x, r.y0 + y, at(cv, x, y));
     }
     mark_gen_++;
     seq_++;
@@ -8358,7 +8434,9 @@ bool Style::slot_live(int i) const
 
 bool Style::hero_shown() const
 {
-    auto home = [&](int s) { return s >= 0 && sides_[s].screen == (int)Screen::Home; };
+    auto home = [&](int s) {
+        return s >= 0 && (sides_[s].screen == (int)Screen::Home || queue_side(sides_[s]));
+    };
     return lk_.on || home(front_) || home(narrow_) || pr_.on || pr_.arm || stack_.back().screen == Screen::Home ||
            (busy() && (wipes() || home(move_.from) || home(move_.to)));
 }
@@ -8799,6 +8877,8 @@ void Style::list_cancel()
 
 uint64_t Style::list_sign(const Side& sd, int row) const
 {
+    if (queue_side(sd))
+        return row < 0 ? 0 : row_mark(sd, row);
     Item it;
     if (row < 0 || !list_item(sd, row, it))
         return 0;
@@ -8867,6 +8947,305 @@ bool Style::list_plan()
     log_info("funeos: style move list %d of %d rows to %d of %d, gone %d came %d slid %d\n", p.na, list_size(a), p.nb,
              list_size(b), left, came, slid);
     return true;
+}
+
+void Style::set_queue(const QueueMark& q)
+{
+    if (q.n > 0) {
+        queue_saves_ = q.save;
+        queue_shuffles_ = ctl_feed_.shuffle;
+    }
+    if (q == queue_)
+        return;
+    queue_ = q;
+    seq_ += queue_side(sides_[front_]) || (busy() && queue_side(sides_[move_.to]));
+}
+
+const QueueSet* Style::queue_held() const
+{
+    for (const Side& sd : sides_)
+        if (queue_side(sd) && sd.lib.queue)
+            return sd.lib.queue.get();
+    return nullptr;
+}
+
+pos64 Style::queue_end(const QueueMark& q)
+{
+    return px_pos(std::max(0, px_of(tok::rail_trackTop) + kCtlH + q.n * kNextRowH - kScreen.y1));
+}
+
+pos64 Style::queue_open(const QueueMark& q)
+{
+    return std::min(px_pos((q.next >= 0 ? q.next : q.at + 1) * kNextRowH), queue_end(q));
+}
+
+const QueueRow* Style::queue_at(const Side& sd, int row) const
+{
+    const QueueSet* q = sd.lib.queue.get();
+    int i = q ? row - q->lo : -1;
+    return i >= 0 && i < (int)q->rows.size() ? &q->rows[(size_t)i] : nullptr;
+}
+
+bool Style::queue_owed() const
+{
+    const Side& f = sides_[front_];
+    return queue_side(f) && !busy() && dest().screen == Screen::Queue && !down_ && !fold_.on &&
+           !pr_.on &&
+           (queue_.n > 0 ? queue_seen_ != queue_.rev && !scroll_.moving() && !menu_up(frame_now_) : !viewing());
+}
+
+bool Style::queue_keeps() const
+{
+    int c = np_cell_[0];
+    return queue_side(sides_[front_]) && now_.valid && !now_.phone && !prov_on_ && !dark_ && art_calm() &&
+           (c < 0 || !cells_[c].track || cells_[c].id != now_.track);
+}
+
+void Style::queue_step(int64_t now)
+{
+    if (queue_.n <= 0 && !busy() && stack_.size() > 2)
+        stack_.erase(std::remove_if(stack_.begin() + 1, stack_.end() - 1,
+                                    [](const Entry& e) { return e.screen == Screen::Queue; }),
+                     stack_.end() - 1);
+    if (dest().screen != Screen::Queue || !queue_read_)
+        return;
+    const Side& f = sides_[front_];
+    bool rows = move_.kind == Kind::Rows, known = queue_seen_ == queue_.rev;
+    bool here = queue_side(f) && !f.waits && (!busy() || rows);
+    if (queue_.n <= 0) {
+        if (queue_owed()) {
+            log_info("funeos: style queue ran empty at %lld\n", (long long)now);
+            leave(now);
+        }
+        return;
+    }
+    if (list_runs() && !known)
+        rush(now);
+    const Side& s = busy() && !rows ? sides_[move_.to] : f;
+    if (running() ||
+        (known && (rows || (queue_side(s) && !s.waits && s.lib.queue == lib_.queue))) ||
+        (here && (down_ || scroll_.moving() || fold_.on || pr_.on || menu_up(now))))
+        return;
+    if (rows)
+        list_cancel();
+    std::shared_ptr<const QueueSet> was = here ? f.lib.queue : nullptr;
+    bool stood = was && px64(f.scroll) == px64(queue_open(was->mark));
+    pos64 at = stood ? queue_open(queue_) : std::min(here ? f.scroll : dest().scroll, queue_end(queue_));
+    std::shared_ptr<const QueueSet> q =
+        queue_read_(std::max(0, px64(at) / kNextRowH - kArtAbove), kArtSlots);
+    queue_seen_ = queue_.rev;
+    if (was && was->same(*q)) {
+        lib_.queue = was;
+        return;
+    }
+    lib_.queue = q;
+    if (!here)
+        return;
+    cover(front_);
+    if (stood)
+        stack_.back().scroll = at;
+    list_ask(now);
+    if (stood && !busy())
+        sides_[front_].scroll = at;
+}
+
+void Style::queue_fill()
+{
+    Side& sd = sides_[front_];
+    const QueueSet* q = sd.lib.queue.get();
+    int lo = 0, hi = 0;
+    rows_ahead(sd, first_row(sd), lo, hi);
+    if (!q || !queue_read_ || (lo >= q->lo && hi <= q->lo + (int)q->rows.size()))
+        return;
+    std::shared_ptr<const QueueSet> in = queue_read_(lo, hi - lo);
+    int same = 0;
+    for (int r = std::max(lo, q->lo); in->mark.rev != queue_seen_ && r < hi && same >= 0; r++)
+        if (const QueueRow* w = queue_at(sd, r); w && r - lo < (int)in->rows.size())
+            same = in->rows[(size_t)(r - lo)].key == w->key ? same + 1 : -1;
+    if (same > 0 && in->mark.n == q->mark.n) {
+        std::shared_ptr<QueueSet> next = std::make_shared<QueueSet>(*in);
+        next->mark = q->mark;
+        next->head = q->head;
+        lib_.queue = sd.lib.queue = std::move(next);
+        return;
+    }
+    lib_.queue = in;
+    if (in->mark.rev == queue_seen_) {
+        sd.lib.queue = in;
+        return;
+    }
+    queue_seen_ = in->mark.rev;
+    key(front_, dest());
+    scroll_.set_limit(limit_of(sd));
+    ring_find(sd);
+    cells_for(front_);
+}
+
+void Style::queue_touch(const Event& e, int64_t now)
+{
+    if (!list_runs()) {
+        list_cancel();
+        lib_.queue = sides_[front_].lib.queue;
+        queue_seen_ = 0;
+        return;
+    }
+    const Side& b = sides_[move_.to];
+    Event p = std_event(e);
+    int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits;
+    Target t = hit(b, x, y);
+    const QueueRow* q = t.hit == Hit::Row && x >= list_lean(move_.to, t.n, frame_now_) ? queue_at(b, t.n) : nullptr;
+    queue_aims_ = y >= list_top(b);
+    queue_aim_ = q ? (int64_t)q->key : -1;
+    land(now);
+}
+
+Target Style::queue_aimed(Target t) const
+{
+    const QueueSet* q = queue_aims_ ? sides_[front_].lib.queue.get() : nullptr;
+    if (!q)
+        return t;
+    for (size_t i = 0; i < q->rows.size(); i++)
+        if ((int64_t)q->rows[i].key == queue_aim_)
+            return {Hit::Row, q->lo + (int)i};
+    return {};
+}
+
+bool Style::queue_plan()
+{
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    if (!queue_side(b) || !a.lib.queue || !b.lib.queue)
+        return false;
+    constexpr int kUp = 80, kStep = 40, kIn = 160, kMost = 8, kGone = 240;
+    bool some = list_plan(), all = false;
+    ListPlan& p = li_;
+    const QueueSet &x = *a.lib.queue, &y = *b.lib.queue;
+    bool song = x.head.track != y.head.track || x.head.title != y.head.title || x.head.artist != y.head.artist;
+    int page = ms_of(tok::rail_pageMs), lag = ms_of(tok::rail_stripLag), gap = ms_of(tok::rail_swapGap), by = 0;
+    int pair[2 * kListRows][2], pairs = 0, moved = -1, stay = 0;
+    int64_t hand = std::exchange(queue_hand_, -1);
+    auto slides = [&](int old, int row) { return top_of(b, row) - top_of(a, old); };
+    auto shift = [&](int i) { return p.to[i] < 0 ? 0 : slides(p.a + i, p.to[i]); };
+    bool other = some && !x.mark.order(y.mark), even = some && !other && x.head.key != y.head.key;
+    for (int i = 0; i < p.na; i++) {
+        int d = shift(i);
+        all = all || (!some && (p.to[i] < 0 || d));
+        even = even && p.to[i] >= 0 && (!i || d == by);
+        by = d;
+        stay += p.to[i] >= p.b && p.to[i] < p.b + p.nb;
+        if (p.to[i] >= 0) {
+            pair[pairs][0] = p.a + i;
+            pair[pairs++][1] = p.to[i];
+        }
+    }
+    for (int j = 0; j < p.nb; j++) {
+        all = all || (!some && p.from[j] < 0);
+        even = even && p.from[j] >= 0;
+        if (p.from[j] >= 0 && (p.from[j] < p.a || p.from[j] >= p.a + p.na)) {
+            pair[pairs][0] = p.from[j];
+            pair[pairs++][1] = p.b + j;
+        }
+    }
+    auto cross = [&](int but) {
+        for (int k = 0; k < pairs; k++)
+            for (int m = 0; m < k; m++)
+                if (k != but && m != but && (pair[k][0] < pair[m][0]) != (pair[k][1] < pair[m][1]))
+                    return true;
+        return false;
+    };
+    if (other || (some && cross(-1))) {
+        for (int k = 0, far = 0; !other && 2 * stay >= p.na && k < pairs; k++) {
+            const QueueRow* q = queue_at(a, pair[k][0]);
+            int is = q && (int64_t)q->key == hand ? 1 << 30 : std::abs(pair[k][1] - pair[k][0]);
+            if (is > far && !cross(k)) {
+                far = is;
+                moved = k;
+            }
+        }
+        all = moved < 0;
+        p.end = 0;
+    }
+    if (even && by) {
+        p.ms = page;
+        std::fill(p.old_at, p.old_at + p.na, lag);
+        std::fill(p.new_at, p.new_at + p.nb, lag);
+        p.end = lag + page;
+    }
+    if (moved >= 0) {
+        int i = pair[moved][0] - p.a, j = pair[moved][1] - p.b, last = 0, came = 0;
+        if (i >= 0 && i < p.na)
+            p.to[i] = -1;
+        if (j >= 0 && j < p.nb)
+            p.from[j] = -1;
+        auto start = [&](int old, int d) {
+            int order = 0;
+            for (int k = 0; k < p.na; k++)
+                order += d > 0 ? shift(k) > 0 && p.a + k > old : shift(k) < 0 && p.a + k < old;
+            int at = d ? kUp + kStep * std::min(order, kMost) : 0;
+            last = std::max(last, at);
+            return at;
+        };
+        p.out = kGone;
+        for (int k = 0; k < p.na; k++) {
+            p.old_at[k] = p.to[k] < 0 ? 0 : start(p.a + k, shift(k));
+            p.end = std::max(p.end, p.old_at[k] + p.ms);
+        }
+        for (int k = 0; k < p.nb; k++)
+            p.new_at[k] = p.from[k] < 0 ? 0 : start(p.from[k], slides(p.from[k], p.b + k));
+        for (int k = 0; k < p.nb; k++) {
+            if (p.from[k] < 0)
+                p.new_at[k] = std::max(last + kIn, kGone) + kStep * came++;
+            p.end = std::max(p.end, p.new_at[k] + p.ms);
+        }
+    }
+    int off = slides(p.a, p.b) ? gap : 0;
+    if (all)
+        p.out = kGone;
+    for (int i = 0; all && i < p.na; i++) {
+        if (p.to[i] >= 0 && !shift(i))
+            continue;
+        p.to[i] = -1;
+        p.old_at[i] = gap * i;
+    }
+    for (int j = 0; all && j < p.nb; j++) {
+        if (p.from[j] >= 0 && !slides(p.from[j], p.b + j))
+            continue;
+        p.from[j] = -1;
+        p.new_at[j] = gap * j + off + kGone;
+        p.end = std::max(p.end, p.new_at[j] + p.ms);
+    }
+    if (song)
+        p.end = std::max({p.end, page + lag, ms_of(tok::rail_wipeMs)});
+    if (x.head.key != y.head.key)
+        p.end = std::max(p.end, page);
+    if (x.mark.at != y.mark.at || x.mark.n != y.mark.n)
+        p.end = std::max(p.end, ms_of(tok::rail_answerMs));
+    log_info("funeos: style move queue %d of %d to %d of %d, song %d list %d%s\n", x.mark.at + 1, x.mark.n,
+             y.mark.at + 1, y.mark.n, (int)song, (int)some,
+             all ? " whole" : moved >= 0 ? " moved" : even && by ? " shift" : "");
+    return p.end > 0;
+}
+
+void Style::queue_ring(int64_t now)
+{
+    const Side &a = sides_[move_.from], &b = sides_[move_.to];
+    if (!queue_side(a) || !queue_side(b) || a.lib.queue->head.key == b.lib.queue->head.key)
+        return;
+    mark_rings_ = a.rings;
+    mark_ring_ = a.ring_box;
+    mark_row_ = a.ring_row;
+    mark_top_ = a.rings ? top_of(a, a.ring_row) : 0;
+    mark_at_ = a.rings || b.rings ? now : -1;
+}
+
+int Style::hero_cell(const Side& sd) const
+{
+    if (!queue_side(sd))
+        return kCellAlbum;
+    uint32_t id = sd.lib.queue ? sd.lib.queue->head.track : kNone;
+    for (int c = kCellHero; c < kCellAlbum; c++)
+        if (cells_[c].id == id && cells_[c].track && !cells_[c].card)
+            return c;
+    return hero_cell_[0];
 }
 
 void Style::rows_hurry(int64_t now)
@@ -9071,7 +9450,7 @@ bool Style::cell_first(int i) const
     }
     if (sd.screen == (int)Screen::Home)
         return i == hero_cell_[0] || (i >= kCellRecent && i < kCellPool);
-    return i >= kCellAlbum && i < kCellNext;
+    return (i >= kCellAlbum && i < kCellNext) || (queue_side(sd) && i == hero_cell(sd));
 }
 
 int Style::small_host(int cell) const
@@ -9098,6 +9477,7 @@ void Style::write_cells()
         small_ = {};
     }
     const bool calm = art_calm();
+    const bool keeps = queue_side(sides_[front_]) && (!busy() || move_.kind == Kind::Rows);
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
     int n = 0, room = kCellRoom, rows = sweeps() ? 2 * kCellRoom : kCellRoom / 2;
@@ -9125,7 +9505,7 @@ void Style::write_cells()
             left = true;
             continue;
         }
-        if (!calm && i < kCellHero && !cl.photo && !cl.card && i != np_cell_[0] &&
+        if (!calm && i < kCellHero && !cl.photo && !cl.card && (i != np_cell_[0] || keeps) &&
             (tm_.to < 0 || i != tm_.np_from) && !art_soon(i)) {
             art_owed_ = art_holds_ = true;
             continue;

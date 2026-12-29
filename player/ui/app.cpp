@@ -40414,7 +40414,7 @@ void App::status_refresh(int64_t now)
     status_percent_ = prefs().battery_percent;
     status_volume_ = vol;
     np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
-    if (battery_src_ && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs))
+    if (battery_src_ && (battery_at_ < 0 || now - battery_at_ >= kBatteryMs - kBatterySlackMs))
         set_battery(battery_src_(), now);
 }
 
@@ -40799,10 +40799,10 @@ int64_t App::wake_step() const
     if (plug_at_ >= 0)
         take(std::max(plug_at_, now_ + 100));
     if (status_shown() || over_ == Over::PullDown)
-        take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
+        take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
     if constexpr (board::kStyleUi)
         if (style_on() && style_.page() == style::Screen::Np)
-            take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
+            take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
     else if (!style_on() && (vol_owed_ || (fonts_.worker() && vol_retry_due())) && player_ && !off_ &&

@@ -1220,15 +1220,23 @@ void Sys::tick(int64_t now)
         keep_tick();
     usb_.mtp_poll();
     int64_t wait = moving_ && now - stirred_ >= kStirMs && at_rest() ? kCheckWaitMs : 0;
-    bool card = now >= check_at_ + wait;
+    bool card = now >= check_at_ + wait, usb = now >= usb_at_ + wait || (!lit_ && card);
+    if (lit_ && !moving_ && (card || usb)) {
+        card = card || check_at_ - now <= kCheckMs / 50;
+        usb = usb || usb_at_ - now <= kCheckMs / 50;
+    }
+    if (card && usb && lit_ && moving_ && now - usb_at_ - wait < kCheckMs / 20) {
+        usb = false;
+        usb_at_ = now - wait + kCheckMs / 2;
+    }
     if (card) {
         check_at_ = lit_ ? now + kCheckMs : dark_check(now);
         sd_.check();
         read_hold();
         mtp_card();
     }
-    if (now >= usb_at_ + wait || (!lit_ && card)) {
-        usb_at_ = check_at_ - (lit_ ? kCheckMs / 2 : 0);
+    if (usb) {
+        usb_at_ = check_at_ - (lit_ && moving_ ? kCheckMs / 2 : 0);
         while (usb_at_ - now < kCheckMs / 2)
             usb_at_ += kCheckMs;
         usb_.set_online(batt_.usb());

@@ -2795,7 +2795,7 @@ public:
         battery_at_ = now;
         battery_ = b;
     }
-    static constexpr int kBatteryMs = 1000, kPlugMs = 1500, kPlugAskMs = 3000, kPlugLateMs = 6000,
+    static constexpr int kBatteryMs = 1000, kBatterySlackMs = 100, kPlugMs = 1500, kPlugAskMs = 3000, kPlugLateMs = 6000,
                          kPlugApartMs = 10000;
     void power_is(PowerSign p, int64_t now);
     std::string clock_text() const;

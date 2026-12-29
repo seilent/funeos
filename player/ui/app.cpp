@@ -28113,21 +28113,21 @@ bool App::style_fold_keys(const Event& e, int key, int64_t now)
         switch (e.kind) {
         case Ev::PrevDown:
         case Ev::NextDown:
-            style_fold_key_ = style_fold_key_ == key ? -1 : style_fold_key_;
+            style_fold_keys_ &= ~style::skip_bit(key);
             if (!style_.fold_turn(e.kind == Ev::NextDown ? 1 : -1, now)) {
                 style_.fold_key(now);
                 return false;
             }
-            style_fold_key_ = key;
+            style_fold_keys_ |= style::skip_bit(key);
             return true;
         case Ev::PrevHold:
         case Ev::NextHold:
-            return style_fold_key_ == key;
+            return style_fold_keys_ & style::skip_bit(key);
         case Ev::Prev:
         case Ev::Next:
         case Ev::PrevHoldEnd:
         case Ev::NextHoldEnd:
-            return style_fold_key_ == key && std::exchange(style_fold_key_, -1) == key;
+            return std::exchange(style_fold_keys_, style_fold_keys_ & ~style::skip_bit(key)) & style::skip_bit(key);
         case Ev::PlayDown:
             if (style_.fold_hand())
                 return true;
@@ -47552,7 +47552,8 @@ void App::screen_off(int64_t now)
         if (!off_ && style_on()) {
             style_.screen_off(now);
             band_drop();
-            style_seek_key_ = style_fold_key_ = -1;
+            style_seek_key_ = -1;
+            style_fold_keys_ = 0;
             style_play_up_ = false;
         }
     if (off_ || !page_settled())

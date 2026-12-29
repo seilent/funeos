@@ -257,7 +257,7 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     set_fold_ = SetFold{};
     mp_ = MapScrub{};
     levs_.fill(LevelRun{});
-    value_took_ = -1;
+    value_keys_ = 0;
     sheet_ = SheetRun{};
     sheet_late_ = false;
     sgn_.reset();

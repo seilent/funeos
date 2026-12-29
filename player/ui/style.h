@@ -69,6 +69,8 @@ constexpr int span_of(int key)
     return -1;
 }
 
+constexpr int skip_bit(int key) { return key == board::kKeyNext ? 2 : 1; }
+
 constexpr board::Span vol_span(int n)
 {
     if (!board::kKnobSpan.empty())
@@ -1227,7 +1229,7 @@ public:
     bool rail_fits(const View& v) const;
     bool valuing() const { return pr_.on && pr_.ask && qu_.value; }
     bool value_key(int key, int64_t now);
-    bool value_took(int key) { return value_took_ == key && std::exchange(value_took_, -1) == key; }
+    bool value_took(int key) { return std::exchange(value_keys_, value_keys_ & ~skip_bit(key)) & skip_bit(key); }
     void key_fresh(int key)
     {
         value_took(key);
@@ -1649,7 +1651,7 @@ public:
         tab_drop();
         pull_drop();
         wh_ = Wheel{};
-        value_took_ = -1;
+        value_keys_ = 0;
         pic_ = CurvePic{};
         narrow_drop();
         mp_ = MapScrub{};
@@ -4035,7 +4037,7 @@ private:
     int map_was_[2] = {};
     std::array<LevelRun, kLevelRuns> levs_{};
     MapScrub mp_;
-    int value_took_ = -1;
+    int value_keys_ = 0;
     uint32_t view_in_ = 0, view_out_ = 0;
     int act_row_ = -1, swap_row_ = -1;
     bool back_head_ = false, dead_ = false, ring_said_ = false;

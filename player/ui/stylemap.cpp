@@ -656,7 +656,7 @@ bool Style::value_key(int key, int64_t now)
 {
     if (!valuing() || pr_.close >= 0)
         return false;
-    value_took_ = key;
+    value_keys_ |= skip_bit(key);
     if (swap_)
         key = key == board::kKeyPrev ? board::kKeyNext : board::kKeyPrev;
     value_turn(key_place(key) < key_place(board::kKeyPlay) ? -1 : 1, now);

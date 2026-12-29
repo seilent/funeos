@@ -9250,7 +9250,7 @@ private:
     bool style_eq_drag_ = false;
     uint32_t style_take_ = 0, style_mark_shows_ = 0;
     int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1, style_seek_key_ = -1,
-        style_fold_key_ = -1;
+        style_fold_keys_ = 0;
     bool style_play_up_ = false;
     uint32_t style_held_gen_ = 0;
     bool style_raw_ = false, style_form_on_ = false;

@@ -118,6 +118,7 @@ pendsaid=0
 holdsaid=
 holdbad=
 hung=0
+cnt= cpid=
 tainted_seen=0
 stucksaid=
 kt=0 ktl=0 kto= ktu= ktm= ktp= ktd=0 ktn=-10
@@ -2239,6 +2240,7 @@ plinstall() {
     if [ "${1%% *}" != quiet ] || [ "$y" != 0 ]; then
         echo $blv 2> /dev/null > "$bl"
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "installing fune $hver"
+        cnt=1
     fi
     plslot 300 install ${q:+--quiet} ${b:+--back} ${cdir:+--card "$cdir"} "$board" "$himg" "$hver" "$hseq" "$hsize" \
         "$hmt" "$hneed" || rc=$?
@@ -2916,6 +2918,7 @@ fix_card() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
     echo $blv 2> /dev/null > "$bl"
     rc=0
+    cnt=1
     bounded_for 100 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
         --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" --bound 90000 || rc=$?
     say "card repair $part exit $rc"
@@ -2959,9 +2962,11 @@ fix_cut() {
             break
         fi
         [ $((i % 5)) = 0 ] && wd_feed
+        [ $i != 10 ] || count_on "$p"
         sleep 0.2
         i=$((i + 1))
     done
+    count_off
     if [ -n "$i" ]; then
         rc=0
         wait "$p" || rc=$?
@@ -3155,23 +3160,44 @@ bounded() {
     bounded_for 10 "$@"
 }
 
+count_on() {
+    "$r/usr/bin/funeos-fbmsg" --count "$1" 2 "$r/usr/share/funeos/fonts/selawk.ttf" 3>&- < /dev/null >> "$log" 2>&1 &
+    cpid=$!
+}
+
+count_off() {
+    local i=0 a b st x c=
+    [ -n "$cpid" ] || return 0
+    read -r c 2> /dev/null < "/proc/$cpid/comm"
+    [ "$c" = funeos-fbmsg ] || { cpid=; return 0; }
+    kill -KILL "$cpid" 2> /dev/null
+    while read -r a b st x 2>/dev/null < "/proc/$cpid/stat" && [ "$st" != Z ] && [ $i -lt 5 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+    cpid=
+}
+
 bounded_for() {
-    local s=$1 c=$2 p i=0 a b st x
+    local s=$1 c=$2 p i=0 a b st x n=$cnt
     shift 2
-    bleft=
+    bleft= cnt=
     "$c" "$@" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
     while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
         if [ $i -ge $((s * 5)) ]; then
             hung=1
             bleft=$p
+            [ -z "$n" ] || count_off
             say "${c##*/} $* still running after $s s, left running"
             return 1
         fi
         [ $((i % 5)) = 0 ] && wd_feed
+        [ -z "$n" ] || [ $i != 10 ] || count_on "$p"
         sleep 0.2
         i=$((i + 1))
     done
+    [ -z "$n" ] || count_off
     wait "$p"
 }
 
@@ -4536,6 +4562,7 @@ card_try() {
 card_wait() {
     echo $blv 2> /dev/null > "$bl"
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+    cnt=1
 }
 
 card_loose() {

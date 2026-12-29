@@ -43,34 +43,41 @@ inline bool drm_gone(const char* stat)
     return !e || e[1] != ' ' || e[2] == 'Z';
 }
 
-inline void drm_holder_stop(bool wait = true)
+inline long drm_holder()
 {
     int pfd = open(kDrmHolderPid, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (pfd < 0)
-        return;
+        return 0;
     FILE* f = fdopen(pfd, "r");
     if (!f) {
         close(pfd);
-        return;
+        return 0;
     }
     long pid = 0;
     int got = fscanf(f, "%ld", &pid);
     fclose(f);
-    unlink(kDrmHolderPid);
     if (got != 1 || pid <= 1)
-        return;
+        return 0;
     char path[64], comm[32] = "";
     snprintf(path, sizeof path, "/proc/%ld/comm", pid);
     FILE* c = fopen(path, "r");
     if (!c)
-        return;
+        return 0;
     if (!fgets(comm, sizeof comm, c))
         comm[0] = 0;
     fclose(c);
     comm[strcspn(comm, "\n")] = 0;
-    if (strcmp(comm, "funeos-fbmsg"))
+    return strcmp(comm, "funeos-fbmsg") ? 0 : pid;
+}
+
+inline void drm_holder_stop(bool wait = true)
+{
+    long pid = drm_holder();
+    unlink(kDrmHolderPid);
+    if (!pid)
         return;
     kill((pid_t)pid, SIGTERM);
+    char path[64];
     snprintf(path, sizeof path, "/proc/%ld/stat", pid);
     for (int i = 0; wait && i < 20 && kill((pid_t)pid, 0) == 0 && !drm_gone(path); i++)
         usleep(50000);

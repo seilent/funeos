@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -163,6 +164,78 @@ void dots(int lines, int lit)
 }
 #endif
 
+int64_t now_ms()
+{
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
+bool gone(long pid)
+{
+    char path[64], b[256] = "";
+    snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+    FILE* f = fopen(path, "r");
+    if (!f)
+        return true;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    const char* e = strrchr(b, ')');
+    return !e || e[1] != ' ' || e[2] == 'Z';
+}
+
+void under_line(int fb, const std::string& s)
+{
+    int px = screen_h / 18, step = px * 3 / 2, top = (screen_h - step) / 2 + step;
+    float scale = stbtt_ScaleForPixelHeight(&font, (float)px);
+    int w = 0, adv, lsb, asc, desc, gap;
+    for (char c : s) {
+        stbtt_GetCodepointHMetrics(&font, (unsigned char)c, &adv, &lsb);
+        w += adv;
+    }
+    stbtt_GetFontVMetrics(&font, &asc, &desc, &gap);
+    float x = ((float)screen_w - w * scale) / 2;
+    std::vector<uint8_t> band((size_t)screen_w * step, 0);
+    for (char c : s) {
+        int cp = (unsigned char)c, gw, gh, ox, oy;
+        fd::RasterScope scope;
+        unsigned char* g = stbtt_GetCodepointBitmap(&font, scale, scale, cp, &gw, &gh, &ox, &oy);
+        for (int y = 0; g && y < gh; y++)
+            for (int i = 0; i < gw; i++) {
+                int bx = (int)x + ox + i, by = (int)(asc * scale) + oy + y;
+                if (g[y * gw + i] && bx >= 0 && bx < screen_w && by >= 0 && by < step)
+                    band[(size_t)by * screen_w + bx] = g[y * gw + i];
+            }
+        stbtt_FreeBitmap(g, nullptr);
+        stbtt_GetCodepointHMetrics(&font, cp, &adv, &lsb);
+        x += adv * scale;
+    }
+    for (int page = 0; page < pages && page < 2; page++)
+        for (int y = 0; y < step; y++)
+            for (int i = 0; i < screen_w; i++)
+                put(page, i, top + y, band[(size_t)y * screen_w + i]);
+    if (fb < 0)
+        return;
+    int v = 0;
+    if (fd::board::kFbRotated && ioctl(fb, fd::board::kernel().fb_wait, &v))
+        fprintf(stderr, "fbmsg: transfer wait: %s\n", strerror(errno));
+    var.yoffset = 0;
+    if (ioctl(fb, FBIOPAN_DISPLAY, &var))
+        fprintf(stderr, "fbmsg: pan: %s\n", strerror(errno));
+}
+
+void count(int fb, long pid, int64_t from)
+{
+    for (int64_t shown = 0; !gone(pid); usleep(100000)) {
+        int64_t s = (now_ms() - from) / 1000;
+        if (s <= shown)
+            continue;
+        shown = s;
+        under_line(fb, std::to_string(s) + " s");
+    }
+}
+
 #ifndef FD_ALSA
 int shoot(const char* path, int lines, char** text, int lit)
 {
@@ -307,6 +380,7 @@ bool drm_commit(const DrmOut& o)
 
 int drm_hold(const DrmOut& o, int lines)
 {
+    int64_t from = now_ms();
     int ready[2];
     if (pipe2(ready, O_CLOEXEC)) {
         perror("fbmsg: pipe");
@@ -345,6 +419,10 @@ int drm_hold(const DrmOut& o, int lines)
     for (int i = 3; i < 256; i++)
         if (i != o.fd && i != nul && i != ready[1])
             close(i);
+    sigset_t usr;
+    sigemptyset(&usr);
+    sigaddset(&usr, SIGUSR1);
+    sigprocmask(SIG_BLOCK, &usr, nullptr);
     int pf = open(fd::kDrmHolderPid, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (pf >= 0) {
         dprintf(pf, "%d\n", (int)getpid());
@@ -353,12 +431,15 @@ int drm_hold(const DrmOut& o, int lines)
     if (write(ready[1], "1", 1) != 1)
         _exit(1);
     close(ready[1]);
-    for (int lit = 1; lines; lit = lit % 3 + 1) {
-        dots(lines, lit);
-        usleep(500000);
+    for (int lit = 1;; lit = lit % 3 + 1) {
+        siginfo_t si;
+        timespec half{0, 500000000};
+        if (lines)
+            dots(lines, lit);
+        if ((lines ? sigtimedwait(&usr, &si, &half) : sigwaitinfo(&usr, &si)) == SIGUSR1 && si.si_code == SI_QUEUE &&
+            si.si_value.sival_int > 1)
+            count(-1, si.si_value.sival_int, from);
     }
-    for (;;)
-        pause();
 }
 #endif
 
@@ -410,13 +491,6 @@ void drain(int k)
     char b[4096];
     while (read(k, b, sizeof b) > 0) {
     }
-}
-
-int64_t now_ms()
-{
-    timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
 }
 
 int chord_wait(int ms)
@@ -506,13 +580,34 @@ int main(int argc, char** argv)
     }
 #endif
     int at = 1, chord = 0;
+    long watch = 0, late = 0;
+    if (argc == 5 && !strcmp(argv[1], "--count")) {
+        watch = strtol(argv[2], nullptr, 10);
+        late = strtol(argv[3], nullptr, 10);
+        if (watch < 2 || late < 0 || late > 60) {
+            fputs("usage: funeos-fbmsg --count PID SECONDS FONT\n", stderr);
+            return 2;
+        }
+#ifdef FD_DRM
+        if constexpr (fd::board::kMsgDrm) {
+            long h = fd::drm_holder();
+            sigval v{};
+            v.sival_int = (int)watch;
+            if (h && !sigqueue((pid_t)h, SIGUSR1, v))
+                return 0;
+            fprintf(stderr, "fbmsg: no message to count under\n");
+            return 1;
+        }
+#endif
+        at = 4;
+    }
     if (argc > 2 && !strcmp(argv[1], "--chord")) {
         char* e = nullptr;
         long v = strtol(argv[2], &e, 10);
         chord = *e || v < 1 || v > 60000 ? -1 : (int)v;
         at = 4;
     }
-    if (argc < at + 2 || chord < 0) {
+    if ((!watch && argc < at + 2) || chord < 0) {
         fputs(at == 1 ? "usage: funeos-fbmsg FONT LINE...\n" : "usage: funeos-fbmsg --chord MS DONE FONT LINE...\n",
               stderr);
         return 2;
@@ -581,6 +676,10 @@ int main(int argc, char** argv)
         return 1;
     }
     mem = (uint8_t*)m;
+    if (watch) {
+        count(fb, watch, now_ms() - late * 1000);
+        return 0;
+    }
     fd::fb_blank(fb, FB_BLANK_UNBLANK);
     int r = show(fb, argc - at - 1, argv + at + 1);
     if (chord) {

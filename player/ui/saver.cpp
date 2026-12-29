@@ -15907,6 +15907,10 @@ void Saver::set_mv(bool on, bool known, int64_t now)
 void Saver::mv_from_black(int64_t now)
 {
     drop_ground();
+    const bool held = spare_ != nullptr;
+    spare_.reset();
+    if (held && freed_)
+        freed_();
     mv_begin();
     dark_.set(kOne);
     mv_wait_at_ = now;

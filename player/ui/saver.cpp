@@ -14675,6 +14675,26 @@ void Saver::strips_drop()
     lane_q_.clear();
     mv_own_.clear();
     strips_ok_ = 0;
+    strips_at_ = -1;
+}
+
+uint64_t Saver::strips_name() const
+{
+    uint64_t v = (uint64_t)ar_.serial << 32 | strip_names_.load(std::memory_order_relaxed);
+    auto mix = [&v](uint64_t x) { v = (v ^ x) * 1099511628211ull; };
+    mix(search_ && search_->done);
+    for (const Lane& l : ar_.lanes) {
+        mix((l.job ? (uint64_t)l.job->no << 2 | l.job->done.load(std::memory_order_acquire) << 1 : 0) | l.skip);
+        mix(strip_time(l.time));
+        mix(strip_time(l.ahead_time));
+    }
+    return v;
+}
+
+bool Saver::strips_rest(int64_t now, int64_t next) const
+{
+    return strips_at_ >= 0 && now >= strips_at_ && next - strips_at_ <= kStripRestMs && !strips_owed() &&
+           next < scene_end() - kStripEarlyMs && strips_of_ == strips_name();
 }
 
 void Saver::strips_step(int64_t now, uint32_t done)
@@ -14729,10 +14749,13 @@ void Saver::strips_step(int64_t now, uint32_t done)
             0);
         busy += !p.job->done.load(std::memory_order_acquire);
     }
+    strips_at_ = now;
+    strips_of_ = strips_name();
 }
 
 void Saver::strips_lost(int buffer)
 {
+    strips_at_ = -1;
     if (!places_)
         return;
     for (StripPic& p : strips_)

@@ -41677,7 +41677,8 @@ void App::saver_lanes(int64_t now)
     saver_swap_tick(now);
     saver_.step(now);
     saver_.ask(now);
-    saver_strips(now);
+    if (!sv_lean_ || !backend_.gpu_on() || !saver_.strips_rest(now, now + period_ms()))
+        saver_strips(now);
 }
 
 void App::tick_begin()

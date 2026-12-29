@@ -538,6 +538,7 @@ public:
     bool strips_on() const { return !strips_in_.empty(); }
     void strips_open();
     void strips_step(int64_t now, uint32_t done);
+    bool strips_rest(int64_t now, int64_t next) const;
     void strips_lost(int buffer);
     void strips_shut(int buffer, bool shut);
     bool strips_owed() const;
@@ -1292,7 +1293,7 @@ private:
     void glyphs_of(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     static constexpr int kStripPrice = 150, kStripLong = 4, kStripJobs = 2, kStripProbes = 4;
     static constexpr fx kStripTwice = 52 * kOne;
-    static constexpr int64_t kStripAheadMs = 500, kStripEarlyMs = 400;
+    static constexpr int64_t kStripAheadMs = 500, kStripEarlyMs = 400, kStripRestMs = 50;
     struct Strip {
         size_t g0 = 0, g1 = 0;
         Rect ink;
@@ -1372,6 +1373,7 @@ private:
         bool head = false;
     };
     static uint64_t strip_time(const std::string& s);
+    uint64_t strips_name() const;
     static void strip_build(Fonts& fonts, StripJob& j);
     static std::pair<size_t, size_t> text_part(const Lane& l, const Text& t);
     void name_text(Lane& l, const Text& was);
@@ -1989,7 +1991,8 @@ private:
     std::vector<LaneOp> lane_ops_;
     uint16_t lane_first_ = 0;
     static constexpr int64_t kStripWaitMs = 1500;
-    int64_t scene_now_ = -1, strips_late_ = 0;
+    int64_t scene_now_ = -1, strips_late_ = 0, strips_at_ = -1;
+    uint64_t strips_of_ = 0;
     uint32_t strips_mark_ = 0, strips_ok_ = 0, strips_go_ = 0;
     int strips_short_ = 0;
     static inline std::atomic<uint32_t> strip_names_{0};

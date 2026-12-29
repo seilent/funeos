@@ -131,7 +131,8 @@ public:
     {
         return form_ == o.form_ && read_only_ == o.read_only_ && mixed_title_ == o.mixed_title_ &&
                mixed_row_ == o.mixed_row_ && lead_ == o.lead_ && tail_ == o.tail_ && top_px_ == o.top_px_ &&
-               bottom_px_ == o.bottom_px_ && room_ == o.room_ && title_ == o.title_ && model_.items == o.model_.items;
+               bottom_px_ == o.bottom_px_ && room_ == o.room_ && letters_.y0 == o.letters_.y0 &&
+               letters_.y1 == o.letters_.y1 && title_ == o.title_ && model_.items == o.model_.items;
     }
     void take(const Menu& o, int64_t now)
     {
@@ -143,11 +144,12 @@ public:
         track_thumb(now);
     }
     Thumb track_thumb(int64_t now);
-    void set_frame(int top, int bottom, bool room = false)
+    void set_frame(int top, int bottom, bool room = false, Rect letters = {})
     {
         top_px_ = top;
         bottom_px_ = bottom;
         room_ = room;
+        letters_ = letters;
     }
     int bottom_px() const { return bottom_px_; }
     Rect bounds() const { return bounds_; }
@@ -394,7 +396,7 @@ private:
     bool room_ = false;
     int panel_h_ = 0, first_ = 0, shown_ = 0, pin_ = 0, max_first_ = 0;
     fx items_top_ = 0;
-    Rect title_rect_, bounds_;
+    Rect title_rect_, bounds_, letters_;
     int64_t drawn_at_ = -1;
     Thumb bar_, thumb_;
     ThumbFade fade_;

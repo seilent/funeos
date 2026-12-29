@@ -538,9 +538,13 @@ void Menu::place(Fonts& f, int64_t now)
     }
     if (form_ == Sheet) {
         panel_h_ = edge + title_h + rows_h + edge;
-        int y0 = bottom_px_ - panel_h_;
+        int y0 = bottom_px_ - panel_h_, clear = letters_.y0 - px(fx_int(1));
         title_base_ = y0 + edge + f.ascent(ts.px);
         top = y0 + edge + title_h;
+        if (y0 > clear && y0 < letters_.y1 && clear >= top_px_) {
+            y0 = clear;
+            panel_h_ = bottom_px_ - y0;
+        }
         bounds_ = {0, y0, kPortraitW, bottom_px_};
     } else {
         title_base_ = px(tok::pivotBaseline);

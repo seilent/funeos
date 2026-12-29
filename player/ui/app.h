@@ -5079,6 +5079,7 @@ private:
     void leave_freeze(int64_t now);
     void page_mark(PageId id, DrawMark& m, bool set);
     void begin_overlay(Over k, int64_t now);
+    Rect pivot_letters() const;
     Toast::Place toast_place(int64_t now) const;
     bool hold_toast_up(int64_t now) const;
     void lift_opener(int64_t now);

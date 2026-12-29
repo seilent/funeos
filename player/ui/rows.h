@@ -125,6 +125,7 @@ public:
     }
     Rect press_rect(int part) const;
     Rect label_band() const;
+    Rect letters() const;
     static constexpr int kStripW = 2 * (kPortraitW - 1) + 2, kMaxLabels = 16;
     int strip_labels(int layout, int travel, StripLabel* out, int cap) const;
     int strip_rows(int layout, int travel) const;
@@ -148,7 +149,7 @@ private:
     std::vector<ChromePart> pivot_parts_;
     std::vector<int> w64_[2], std64_[2];
     std::vector<std::pair<int, int>> ink_[2], std_ink_[2];
-    int band_[2][2] = {};
+    int band_[2][2] = {}, ink_top_ = 0;
     fx gap(int k) const { return gap(k, active_); }
     fx gap(int k, int act) const;
     fx label_on(int i, int64_t now) const;

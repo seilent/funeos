@@ -182,6 +182,7 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
     names_ = std::move(pivots);
     clear_parts();
     clear();
+    ink_top_ = 0;
     for (Case c : {Case::Lower, Case::Upper, Case::Mixed}) {
         TextStyle s = role::pageHeader.std_style();
         s.tcase = c;
@@ -216,8 +217,12 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         band_[k][0] = f.ascent(s.px) + 1;
         band_[k][1] = f.descent(s.px) + 1;
         int room = strip_h_max() - band_[k][0];
-        for (const char* n : names_)
+        for (const char* n : names_) {
+            int top = 0, bottom = 0;
+            f.ink_rows(s, n, top, bottom);
+            ink_top_ = std::min(ink_top_, top);
             band_[k][1] = std::max(band_[k][1], std::min(line_edge(f, s, n).down, room));
+        }
     }
     active_ = 0;
 }
@@ -505,6 +510,12 @@ Rect Chrome::press_rect(int part) const
     int base = px(tok::page_pivotBaseline) + pivot_parts_[(size_t)part].dy;
     int pp = std::max(role::pivotActive.style().px, role::pivotInactive.style().px);
     return Rect{0, base - 2 * pp, kPortraitW, base + pp};
+}
+
+Rect Chrome::letters() const
+{
+    int base = px(tok::page_pivotBaseline);
+    return names_.empty() ? Rect{} : Rect{0, base + ink_top_, kPortraitW, base};
 }
 
 Rect Chrome::label_band() const

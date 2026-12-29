@@ -419,6 +419,7 @@ fi
     settings:1200:powerhold
     settings:1200:pivot:power:bottom:menuoff:navon)
 [[ $board == r1 || $board == a105 ]] && shot_list+=(settings:500:editkey:powermenu:navon)
+[[ $board == a105 || $board == m500 || $board == dx160 ]] && shot_list+=(settings:500:editkey:width:navon)
 [[ $board == v1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom:menuoff:sleepflag
     settings:1200:powermenu:sleepflag settings:1200:powermenu:menuoff:sleepflag
     settings:500:editkey:powermenu:menuoff:sleepflag)

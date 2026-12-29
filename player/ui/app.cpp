@@ -13813,6 +13813,13 @@ bool App::style_rail_out(int64_t now)
     return false;
 }
 
+Rect App::pivot_letters() const
+{
+    const Chrome* c = style_on() || phase_ != Phase::Page || stack_.empty() ? nullptr : page_chrome(top());
+    Scope scope(c ? page_fit(top()) : Fit::Std, "sheet.pivots");
+    return c ? c->letters() : Rect{};
+}
+
 void App::begin_overlay(Over k, int64_t now)
 {
     run_land("an overlay", now);
@@ -13855,7 +13862,8 @@ void App::begin_overlay(Over k, int64_t now)
                 px(tok::contentTop) + (int)dialog_items_.size() * px(sz().settingsPitch) > px(bottom);
     over_nav_ = nav_here() && !lock_shown_ && !room;
     over_room_ = nav_here() && !lock_shown_ && room;
-    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(room ? canvas_h() : bottom), over_room_);
+    menu_.set_frame(px(tok::statusTop + tok::statusHeight), px(room ? canvas_h() : bottom), over_room_,
+                    k == Over::Sheet ? pivot_letters() : Rect{});
     kbd_.set_bottom(bottom, ppu());
     if (k == Over::Jump)
         jump_.set_bottom(bottom, ppu());
@@ -32800,7 +32808,7 @@ void App::sheet_long(int64_t now)
         SheetAsk a;
         if (!sheet_find(a))
             return;
-        p.menu.set_frame(px(tok::statusTop + tok::statusHeight), px(surface_bottom()));
+        p.menu.set_frame(px(tok::statusTop + tok::statusHeight), px(surface_bottom()), false, pivot_letters());
         sheet_menu(p.menu, a.t, a.verbs, a.path_row, now);
         p.menu.warm(fonts_, p.text);
         warm_list(p.text, Need::Predicted);

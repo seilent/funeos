@@ -1010,6 +1010,7 @@ public:
     bool link_area_only() const { return area_only() && card_queue_in(); }
     bool link_songs_off() const { return link_card_busy() && !link_area_only(); }
     bool link_card_none() const { return sys_ && sys_->card_out(); }
+    bool link_card_away() const;
     bool link_logs_copying() const { return sys_ && sys_->logs_copying(); }
     bool link_mtp() const { return sys_ && sys_->usb_mtp_busy(); }
     bool link_mtp_quiet() const { return !sys_ || sys_->mtp_quiet(); }

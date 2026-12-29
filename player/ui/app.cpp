@@ -6439,7 +6439,7 @@ bool App::link_log_key(std::string& key) const
         key = kCardNone;
         return true;
     }
-    if (ok || !link_card_none())
+    if (ok || !link_card_away())
         return ok;
     key = kCardNone;
     return true;
@@ -6448,7 +6448,7 @@ bool App::link_log_key(std::string& key) const
 std::string App::link_bind_key() const
 {
     std::string key;
-    return !card_gen_ ? key : link_card_key(key) ? key : link_card_none() ? kCardNone : "";
+    return !card_gen_ ? key : link_card_key(key) ? key : link_card_away() ? kCardNone : "";
 }
 
 void App::link_card_read()
@@ -10736,7 +10736,9 @@ void App::card_back()
 
 bool App::area_only() const { return *board::kUserArea && !card_mounted() && player_ && player_->area_alone(); }
 
-bool App::fetch_area() const { return card_why() != CardWhy::None && area_only(); }
+bool App::link_card_away() const { return card_why() != CardWhy::None; }
+
+bool App::fetch_area() const { return link_card_away() && area_only(); }
 
 bool App::area_stale() const { return *board::kUserArea && card_gen_ && card_gen_() != lib_gen_; }
 

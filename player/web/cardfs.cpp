@@ -331,6 +331,7 @@ int WebCardOps::sync_range(int fd, off_t at, off_t n)
 }
 
 int WebCardOps::fdatasync(int fd) { return ::fdatasync(fd); }
+int WebCardOps::futimens(int fd, const struct timespec* t) { return ::futimens(fd, t); }
 
 bool WebCardOps::list(int dir, std::vector<WebEntry>& out)
 {
@@ -3648,6 +3649,13 @@ void copy_step(const std::shared_ptr<WebCards::State>& st, Persist* p, const Web
 
 void WebCards::set_build(uint64_t build) { st_->build = build; }
 
+static bool keep_time(WebCardOps& o, int fd, int64_t mtime)
+{
+    timespec t[2] = {};
+    t[0].tv_sec = t[1].tv_sec = mtime;
+    return o.futimens(fd, t) == 0;
+}
+
 std::shared_ptr<WebCardJob> WebCards::put_check(WebPutReq q)
 {
     auto job = std::make_shared<WebCardJob>();
@@ -3837,12 +3845,13 @@ std::shared_ptr<WebCardJob> WebCards::put_mark(std::shared_ptr<WebPart> part, ui
     return job;
 }
 
-std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq tq)
+std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq tq,
+                                              WebKeep keep)
 {
     auto job = std::make_shared<WebCardJob>();
     WebCard c = card();
     std::shared_ptr<State> st = st_;
-    queue(c, job, [st, job, c, part, sha, tq]() mutable {
+    queue(c, job, [st, job, c, part, sha, tq, keep = std::move(keep)]() mutable {
         WebCardOps& o = *st->ops;
         tq.busy = st->busy(std::move(tq.busy));
         if (part->closed.load())
@@ -3892,6 +3901,9 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         } else if (c.area && (e = area_own(part->fd, 0664)) != 0) {
             code = io_code(e);
             why = io_text(e);
+        } else if (keep.mtime >= 0 && !keep_time(o, part->fd, keep.mtime)) {
+            code = io_code(errno);
+            why = io_text(errno);
         } else if ((st->fat >= 0 && o.fsync(st->fat) != 0) || o.fsync(part->fd) != 0) {
             code = io_code(errno);
             why = io_text(errno);
@@ -3918,7 +3930,9 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
         const WebEntry* old = code ? nullptr : w.has(parent, name);
         const bool swap = c.area && old && part->replace;
         uint32_t old_seq = st->counter;
-        if (old && old->dir) {
+        if (!code && keep.before && !(why = keep.before()).empty()) {
+            code = proto::err::busy;
+        } else if (old && old->dir) {
             code = proto::err::exists;
             why = "exists";
         } else if (old && part->replace && st->computer_moved()) {
@@ -3963,6 +3977,10 @@ std::shared_ptr<WebCardJob> WebCards::put_end(std::shared_ptr<WebPart> part, std
             } else {
                 sync_note(re, "upload", part->path);
             }
+        }
+        if (landed && keep.after) {
+            struct stat ls {};
+            keep.after(o.fstatat(parent, name.c_str(), &ls, AT_SYMLINK_NOFOLLOW) == 0 ? (int64_t)ls.st_mtime : -1);
         }
         o.close(root);
         if (landed) {

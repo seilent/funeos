@@ -63,6 +63,7 @@ public:
     virtual bool list(int dir, std::vector<WebEntry>& out);
     virtual int sync_range(int fd, off_t at, off_t n);
     virtual int fdatasync(int fd);
+    virtual int futimens(int fd, const struct timespec* t);
 };
 
 WebCardOps& web_card_ops();
@@ -169,6 +170,12 @@ struct WebPutReq {
     int64_t mtime = 0;
     bool replace = false, restart = false;
     std::vector<std::string> busy;
+};
+
+struct WebKeep {
+    int64_t mtime = -1;
+    std::function<std::string()> before;
+    std::function<void(int64_t mtime)> after;
 };
 
 struct WebCancel {
@@ -292,7 +299,8 @@ public:
     std::shared_ptr<WebCardJob> put_open(WebPutReq q, std::shared_ptr<WebPart> part);
     std::shared_ptr<WebCardJob> put_data(std::shared_ptr<WebPart> part, uint64_t offset, std::string data);
     std::shared_ptr<WebCardJob> put_mark(std::shared_ptr<WebPart> part, uint64_t offset, std::string sha);
-    std::shared_ptr<WebCardJob> put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq trash);
+    std::shared_ptr<WebCardJob> put_end(std::shared_ptr<WebPart> part, std::string sha, WebOpReq trash,
+                                        WebKeep keep = {});
     std::shared_ptr<WebCardJob> put_close(std::shared_ptr<WebPart> part, bool sync);
     std::shared_ptr<WebCardJob> put_cancel(std::vector<WebCancel> parts, std::vector<std::string> dirs,
                                            std::vector<std::string> named);

@@ -21783,6 +21783,7 @@ std::string fonts_dir();
                         "Music scrolled, the right edge, an artist with a photo, Now Playing with nothing "
                         "playing, three swipes up and a Bluetooth device, 27400 ms; "
                         "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
+                        "an asklockapp or asklockkeys field that question over the lock, answer the unlock, "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
@@ -21803,8 +21804,8 @@ std::string fonts_dir();
     static const char* const asks[] = {"askusb", "askusbplay", "askusbvol", "asknotice", "askplayer", "askupdate",
                                        "askgoback", "askbuiltin", "askimport", "askpin", "askpinshow", "askpair",
                                        "askweb", "asksync", "askapp", "askapperror", "askkeys", "askvol", "asklock",
-                                       "asklockpin",
-                                       "askdiscard", "asklockclock", "asklockvol", "askhold", "askstorage", "askclose",
+                                       "asklockpin", "askdiscard", "asklockclock", "asklockvol", "asklockapp",
+                                       "asklockkeys", "askhold", "askstorage", "askclose",
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
                                        "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
                                        "sysupdateloop", "syscard", "syscheck", "sysscan", "sysformat", "sysusb",
@@ -21827,8 +21828,9 @@ std::string fonts_dir();
         int at = std::max(end, 1600), up = 1000;
         int hud = (tok::motion_volumeOpenEnd >> kFxBits) + (tok::motion_volumeRestHold >> kFxBits) +
                   (tok::motion_volumeRestSlow >> kFxBits) + (tok::motion_volumeScrimOut >> kFxBits) + 500;
+        bool over_lock = ask == "asklockapp" || ask == "asklockkeys";
         Prefs pr = shot_prefs.get();
-        pr.screen_lock = pr.screen_lock || lock;
+        pr.screen_lock = pr.screen_lock || lock || over_lock;
         pr.auto_notice = pr.auto_notice && ask != "asknotice" && ask != "askstorage";
         if (pr != shot_prefs.get())
             shot_prefs.set(pr, 0);
@@ -22117,7 +22119,7 @@ std::string fonts_dir();
             acts.push_back({at + 400, [&app, sv](int t) { app.set_sync_view(shot_sync_ask(sv), t); }});
             at += 400;
             pick = kNo;
-        } else if (ask == "askapp") {
+        } else if (ask == "askapp" || ask == "asklockapp") {
             acts.push_back({at, [&app](int t) { app.apps_model(shot_apps("linkask"), t); }});
             pick = kNo;
         } else if (ask == "askapperror") {
@@ -22127,7 +22129,7 @@ std::string fonts_dir();
             d.word = "fit";
             acts.push_back({at, [&app, d](int t) { app.apps_done(d, t); }});
             pick = "close";
-        } else if (ask == "askkeys") {
+        } else if (ask == "askkeys" || ask == "asklockkeys") {
             acts.push_back({at, [&app](int t) { app.stream_model(shot_keys(""), t); }});
             pick = kNo;
         } else if (head) {
@@ -22145,7 +22147,9 @@ std::string fonts_dir();
                                 app.bt_event(e, t);
                             }});
         }
-        if (lock && ask != "asklockpin")
+        if (over_lock)
+            at = lock_at(at + up);
+        else if (lock && ask != "asklockpin")
             at = lock_at(at);
         else
             at += up;
@@ -22280,6 +22284,10 @@ std::string fonts_dir();
         } else if (ask == "asklock") {
             if (answer)
                 at = unlock_at(at);
+        } else if (over_lock) {
+            at += up;
+            if (answer)
+                at = unlock_at(at) + up;
         } else if (ask == "askpin" && answer) {
             for (int i = 0; i < 4; i++)
                 key_tap(at + i * 200, i + 1);

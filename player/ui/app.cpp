@@ -7120,6 +7120,7 @@ void App::apps_ask(const std::string& title, std::vector<std::string> leads, con
     if (!no.empty())
         items.push_back(no);
     open_dialog(k, title.c_str(), items, focus_yes || no.empty() ? lead : lead + 1, now, lead);
+    ask_.names = lead > 1 || k == DialogKind::AppError ? lead - 1 : lead;
     if (lead)
         menu_.cells({}, std::vector<bool>((size_t)lead, true), -1);
 }
@@ -8599,6 +8600,7 @@ void App::keys_tick(int64_t now)
     keys_touch_ = touch_live_;
     stream_send_->keys_shown(k.id);
     open_dialog(DialogKind::SvcKeys, "replace keys?", {k.name, kYes, kNo}, 2, now, 1, {sub});
+    ask_.named = ask_.mixed_subs = true;
 }
 
 bool App::keys_guard(const Event& e, int64_t now)
@@ -30290,6 +30292,14 @@ bool App::style_ask(DialogKind k)
     case DialogKind::AutoNotice:
     case DialogKind::ClearStats:
     case DialogKind::SyncAsk:
+    case DialogKind::SvcKeys:
+    case DialogKind::AppInstall:
+    case DialogKind::AppAsk:
+    case DialogKind::AppError:
+    case DialogKind::AppRemove:
+    case DialogKind::AppStopped:
+    case DialogKind::AppClear:
+    case DialogKind::AppReset:
         return true;
     default:
         return false;
@@ -30357,7 +30367,7 @@ void App::style_ask_feed(style::View& v) const
             if (ask_.kind == DialogKind::AutoNotice || l == kNoChanges)
                 l = cased_path(l);
         for (size_t i = 0; i < given.size(); i++)
-            given[i] = (int)i < ask_.lead && (ask_.named || (names && i == 0));
+            given[i] = (int)i < ask_.lead && (ask_.named || (int)i < ask_.names || (names && i == 0));
         v.ask = (int)ask_.kind;
         v.bar = -1;
         v.form = false;

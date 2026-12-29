@@ -3043,7 +3043,7 @@ private:
         DialogKind kind = DialogKind::Power;
         std::string title;
         std::vector<std::string> subs;
-        int lead = 0, key = 0;
+        int lead = 0, key = 0, names = 0;
         bool mixed_title = false, mixed_subs = false, named = false;
         int64_t shown = -1;
     };

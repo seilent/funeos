@@ -2017,7 +2017,8 @@ private:
         int num_w64[kBigCells] = {}, rows = 0;
     };
     struct Quest {
-        uint32_t seq = 0, ver = 0;
+        uint32_t seq = 0, ver = 0, dark = 0;
+        fx hit_to = 0;
         View v;
         std::vector<std::string> title, info, words, rows;
         std::vector<Rect> box;
@@ -2025,7 +2026,7 @@ private:
         bool ok = false, in = false, full = false;
         int top = 0, foot = 0, code = 0;
         bool value = false, level = false, armed = false, slides = false, quiet = false;
-        bool acts = false, scrolls = false, held = false;
+        bool acts = false, scrolls = false, held = false, turned = false;
         int to = 0, was = -1, light = 0, light0 = 0, off = 0, win = 0;
         int64_t turn = -1, last = -1, pick = -1, hit = -1, hold = -1;
         BarRun pull;
@@ -2107,6 +2108,27 @@ private:
     fx value_away(int64_t now) const;
     Rect value_spot(int item) const;
     fx value_hit(const Quest& q, int i, int64_t now) const;
+    uint32_t value_ground(const Quest& q, int i, fx hit, int64_t now) const;
+    bool ink_turns() const { return roles_.on_accent != roles_.light; }
+    bool ink_over(uint32_t ground) const
+    {
+        return key_contrast(roles_.on_accent, ground) > key_contrast(roles_.light, ground);
+    }
+    bool ink_spare(const Quest& q) const
+    {
+        return q.value && !q.acts && !q.scrolls && roles_.on_key == roles_.on_accent;
+    }
+    uint32_t answer_ink(const Quest& q, int i) const
+    {
+        return q.dark && q.lit == i ? roles_.on_accent : roles_.light;
+    }
+    bool answer_lit(const Quest& q, int i) const
+    {
+        return q.lit == i && (!ink_turns() || (q.dark && pl_[kPlD].whole >= q.dark));
+    }
+    bool quest_rests() const { return pr_.ask && qu_.in && pr_.close < 0; }
+    Rect answer_slot() const;
+    void answer_turn(int64_t now);
     fx value_level(const Quest& q, int i, int64_t now) const;
     int value_top(const Quest& q, int i) const;
     int value_light(const Quest& q, int64_t now) const;

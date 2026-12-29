@@ -1349,6 +1349,7 @@ const std::vector<MotionCase>& motion_cases()
           {5000, {H::Item, 3}},
           {7800, {}, kEdge}}},
         {"setask", 11000, {S::Home, 0}, {set_open}},
+        {"setaskone", 7000, {S::Home, 0}, {set_open}},
         {"setasktap", 7600, {S::Home, 0}, {set_open}},
         {"setaskstale", 8000, {S::Home, 0}, {set_open}},
         {"setlong", 7400, {S::Home, 0}, {motion_path(3400, 340, 900, 340, 500, 25)}},
@@ -20428,7 +20429,7 @@ std::string fonts_dir();
                                         app.sys_event({SysEvent::LowBattery, SdNote::CardError, 5}, t);
                                     }});
                 }
-                if (name == "setask" || name == "setasktap" || name == "setaskstale") {
+                if (name == "setask" || name == "setaskone" || name == "setasktap" || name == "setaskstale") {
                     app.set_sys(&shot_sys);
                     app.set_rescan([] { return 1u; });
                     app.set_rebuild([] { return 1u; });
@@ -20445,7 +20446,9 @@ std::string fonts_dir();
                     };
                     set_tap(end + 2000, SK::Rescan, true);
                     hold_rescan(end + 3400);
-                    if (name == "setask") {
+                    if (name == "setaskone") {
+                        ask_tap(end + 5400, kNo);
+                    } else if (name == "setask") {
                         ask_tap(end + 5400, kNo);
                         hold_rescan(end + 6800);
                         ask_tap(end + 8800, kYes);
@@ -21610,7 +21613,8 @@ std::string fonts_dir();
                         "edge swipe at 7800, 10800 ms; "
                         "setask, with the shots' system, rescan and rebuild: Settings at 600, the RESCAN LIBRARY "
                         "pivot at 2000, the row held from 3400 to 4200, NO at 5400, the row held from 6800 to 7600 and "
-                        "YES at 8800, 11000 ms; setasktap: the same to the ask, YES at 5400 and a tap at the held "
+                        "YES at 8800, 11000 ms; setaskone: the same to the first NO, 7000 ms; "
+                        "setasktap: the same to the ask, YES at 5400 and a tap at the held "
                         "row's place at 5500, 7600 ms; setaskstale: the same to the ask, its seq taken at 5000, an "
                         "answer with the seq before it and one with a word off its row at 5400 and NO at 6400, 8000 "
                         "ms; setlong, with the shots' system: a signed update with sixteen versions of changes ready "

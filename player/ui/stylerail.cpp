@@ -4177,6 +4177,7 @@ void Style::quest_run(int64_t now)
 {
     if (pr_.bye)
         return;
+    answer_turn(now);
     bool whole = pl_[kPlD].whole >= qu_.ver, runs = pr_.quit != -1 || pr_.wipe != -1;
     bool beside = quest_next() && !qu_.full && !nq_.full, unseen = pr_.quit == -2 || pr_.wipe == -2;
     if (beside && (!runs || unseen)) {
@@ -4266,7 +4267,7 @@ void Style::quest_ops(Frame& f, uint16_t first, int e, int64_t now) const
     auto ground = [&](const Quest& q, int i, Rect r) {
         if (Op* o = r.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + i))) {
             o->src = r;
-            o->rgb = q.lit == i ? roles_.accent : roles_.toast;
+            o->rgb = answer_lit(q, i) ? roles_.accent : roles_.toast;
         }
     };
     auto tile = [&](const Quest& q, int i) {
@@ -4459,14 +4460,19 @@ void Style::value_ops(Frame& f, uint16_t first, const Quest& q, int i, Rect in, 
     int item = quest_first(q) + i, more = i - kQuestTiles, room = q.acts ? px_of(tok::rail_menuTile) : kInkH;
     if (item >= (int)q.words.size())
         return;
-    fx lv = value_level(q, item, now);
-    uint32_t held = mix(roles_.fill, (roles_.fill_a * 100 + 128) / 256, roles_.toast);
+    bool turns = q.lit == item && ink_turns(), spare = turns && ink_spare(q);
+    fx lv = value_level(q, item, now), hit = value_hit(q, item, now);
+    if (turns && q.dark && p.whole < q.dark)
+        hit = q.hit_to;
+    uint32_t ground = value_ground(q, item, hit, now);
     if (Op* o = in.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + (more < 0 ? i : kQuestInks + more)))) {
         o->src = in;
-        o->rgb = key_mix(key_mix(roles_.toast, held, lv), roles_.accent, value_hit(q, item, now));
+        o->rgb = ground;
     }
     Rect t = quest_tile(q, i, kPullX0);
     int slot = q.slot * kPullX0, on = fx_round(fx_mul(fx_int(256), lv));
+    if (spare)
+        on = ink_over(ground) || (q.turn != q.hit && (q.turn >= 0 || q.v.mark >= q.v.lead)) ? 256 : 0;
     for (int ink = 0; ink < 2; ink++) {
         int a = ink ? on : 256 - on, y = t.y0 + (q.acts ? 0 : kInkDy), from = y - kQuestDy + ink * kInkH, h = room;
         if (q.scrolls) {
@@ -4610,15 +4616,50 @@ void Style::quest_page(Frame& f, uint16_t first, int e, int64_t now) const
         t = Rect{t.x0 + dx, t.y0, t.x1 + dx, t.y1}.intersect(all);
         if (Op* o = t.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + id))) {
             o->src = t;
-            o->rgb = qu_.lit == i ? roles_.accent : roles_.toast;
+            o->rgb = answer_lit(qu_, i) ? roles_.accent : roles_.toast;
         }
         id++;
         line(lines + i, tile_base(quest_tile(qu_, i, kScreen.x0)) - kSignWordBase, t, dx);
     }
 }
 
+Rect Style::answer_slot() const
+{
+    int i = qu_.value ? qu_.lit - quest_first(qu_) : qu_.lit;
+    if (qu_.full)
+        return text_slot((int)(qu_.title.size() + qu_.info.size()) + i);
+    int x = kPullTextX - qu_.slot * kPullX0;
+    if (qu_.scrolls) {
+        Rect r = text_slot(quest_ring(qu_).slot(qu_.lit));
+        return {x, r.y0, x + px_of(tok::rail_x0) - kPullTextX, r.y1};
+    }
+    Rect t = quest_tile(qu_, i, kPullX0);
+    return {x, t.y0 - kQuestDy, x + t.x1 - kPullTextX, t.y1 - kQuestDy};
+}
+
+void Style::answer_turn(int64_t now)
+{
+    if (qu_.dark && !qu_.turned && pl_[kPlD].whole >= qu_.dark) {
+        qu_.turned = true;
+        seq_++;
+    }
+    bool own = qu_.v.form || qu_.level || ink_spare(qu_);
+    if (qu_.lit < 0 || qu_.dark || own || !ink_turns() || running())
+        return;
+    fx hit = qu_.value ? value_hit(qu_, qu_.lit, now) : 0;
+    if (qu_.value && !ink_over(value_ground(qu_, qu_.lit, hit, now)))
+        return;
+    qu_.hit_to = hit;
+    bump(pl_[kPlD], answer_slot());
+    qu_.dark = pl_[kPlD].ver;
+}
+
 void Style::ask_refused()
 {
+    if (qu_.dark && qu_.lit >= 0)
+        bump(pl_[kPlD], answer_slot());
+    qu_.dark = 0;
+    qu_.turned = false;
     qu_.lit = ans_y_ = -1;
     seq_++;
 }
@@ -4646,7 +4687,7 @@ void Style::paint_quest(Canvas& c) const
         x += px_of(tok::rail_toastInset);
         for (int i = 0; i < qu_.n; i++) {
             put(lines + i, kToastTitle, fit(kToastTitle, qu_.words[(size_t)i], (px_of(tok::rail_contentX1) - x) * 64),
-                roles_.light);
+                answer_ink(qu_, i));
         }
         x -= px_of(tok::rail_toastInset);
         for (int r = g.lo(pr_.win); r < g.hi(pr_.win); r++)
@@ -4676,7 +4717,7 @@ void Style::paint_quest(Canvas& c) const
             int win = q->held ? q->win : pr_.win;
             for (int r = g.lo(win); r < g.hi(win); r++)
                 draw_line(c, kToastTitle, fit(kToastTitle, q->words[(size_t)r], room), x,
-                          text_slot(g.slot(r)).y0 + kSignWordBase, roles_.light, false);
+                          text_slot(g.slot(r)).y0 + kSignWordBase, answer_ink(*q, r), false);
             continue;
         }
         bool wraps = q->acts || !q->value;
@@ -4688,12 +4729,12 @@ void Style::paint_quest(Canvas& c) const
                                                  : wrap_lines(fonts_, kToastTitle, w, room, 2);
             int at = tile_base(quest_tile(*q, i, kPullX0)) - kQuestDy - ((int)two.size() - 1) * kQuestInfo / 2;
             for (size_t l = 0; l < two.size(); l++)
-                draw_line(c, kToastTitle, two[l], x, at + (int)l * kQuestInfo, roles_.light, false);
+                draw_line(c, kToastTitle, two[l], x, at + (int)l * kQuestInfo, answer_ink(*q, i), false);
         }
         for (int i = 0; !wraps && i < q->n; i++) {
             Rect t = quest_tile(*q, i, kPullX0);
             std::string word = fit(kToastTitle, q->words[(size_t)i], room);
-            draw_line(c, kToastTitle, word, x, tile_base(t) - kQuestDy, roles_.light, false);
+            draw_line(c, kToastTitle, word, x, tile_base(t) - kQuestDy, answer_ink(*q, i), false);
             draw_line(c, kToastTitle, word, x, tile_base(t) - kQuestDy + kInkH, roles_.on_key, false);
         }
     }
@@ -4877,6 +4918,7 @@ Act Style::quest_event(const Event& e, int64_t now)
         ask_light(i, now);
     else
         qu_.lit = i;
+    answer_turn(now);
     ans_y_ = (t.y0 + t.y1) / 2;
     seq_++;
     answer_ = {qu_.seq, item, qu_.v.words[(size_t)item], qu_.v.ask};

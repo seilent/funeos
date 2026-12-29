@@ -9290,6 +9290,7 @@ bool Style::StyleSrc::extent(uint16_t id, PaintedExt& e) const
     e.opaque = id == kStyP0 || id == kStyP1;
     e.overlap = true;
     e.fmt = id == kStyT ? PaintedFmt::Cover : PaintedFmt::Premul;
+    e.pair = id == kStyD && st->quest_rests();
     return true;
 }
 

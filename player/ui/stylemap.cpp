@@ -574,6 +574,12 @@ fx Style::value_hit(const Quest& q, int i, int64_t now) const
     return q.lit != i ? 0 : q.hit < 0 ? kOne : eased(Curve::Soft, now - q.hit, ms_of(tok::rail_answerMs));
 }
 
+uint32_t Style::value_ground(const Quest& q, int i, fx hit, int64_t now) const
+{
+    uint32_t held = mix(roles_.fill, (roles_.fill_a * 100 + 128) / 256, roles_.toast);
+    return key_mix(key_mix(roles_.toast, held, value_level(q, i, now)), roles_.accent, hit);
+}
+
 fx Style::value_level(const Quest& q, int i, int64_t now) const
 {
     if (!q.value || q.level || (q.turn < 0 && q.v.mark < q.v.lead) || (i != q.to && i != q.was))

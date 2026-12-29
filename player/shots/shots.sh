@@ -1156,6 +1156,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setguard=style:home:1000:0:rxstay:moves:setguard:still:accentoff:$hold_scheme
     setdrops=style:home:1000:0:moves:setdrops:still:accentoff:$hold_scheme
     setask=style:home:1000:0:moves:setask:still:accentoff:$hold_scheme
+    setaskone=style:home:1000:0:moves:setaskone:still:accentoff:red
     setasktap=style:home:1000:0:moves:setasktap:still:accentoff:$hold_scheme
     setaskstale=style:home:1000:0:moves:setaskstale:still:accentoff:$hold_scheme
     setlong=style:home:1000:0:moves:setlong:still:accentoff:$hold_scheme

@@ -736,6 +736,14 @@ bool own_writer(uint64_t size, const std::function<bool(uint64_t, std::vector<ui
            memcmp(b.data(), kMark, sizeof kMark) == 0;
 }
 
+bool set_ours(const std::string& dir, const ModelSet& set)
+{
+    const std::string rec = kRecovery[0];
+    return own_writer(set.row(rec)->size, [&](uint64_t from, std::vector<uint8_t>& out) {
+        return file_bytes(path_join(dir, rec + ".img"), from, kSector, out);
+    });
+}
+
 std::string set_check(const std::string& dir, const std::string& list, const ModelSet& s, A30Stage& st, Log& log,
                       bool recovery = false)
 {
@@ -1467,6 +1475,7 @@ bool Flow::a30_first_set(Step& w)
     wait_line(fill(kA30Checking, {st.dir}));
     why = restore_check(j, *set, st, row, !other_set_, io_.log, a30_older_);
     a30_sony_ask_ = row != nullptr;
+    a30_ours_ask_ = why.empty() && set_ours(st.dir, *set);
     if (why.empty())
         return true;
     io_.log.line("a30 " + st.dir + " is no restore set: " + why);
@@ -1499,7 +1508,9 @@ bool Flow::a30_pre(const Seen& s, Step& w)
         }
     }
     if (restore && !asked(j_, "restore")) {
-        const char* ask = a30_older_ ? kA30RestoreAskOlder : a30_sony_ask_ ? kA30RestoreAsk : kA30RestoreAskEarlier;
+        std::string ask = a30_older_ ? kA30RestoreAskOlder : a30_sony_ask_ ? kA30RestoreAsk : kA30RestoreAskEarlier;
+        if (a30_ours_ask_)
+            ask += std::string(" ") + kA30RestoreAskUpdater;
         if (!io_.ui.ask(Ask::Restore, ask)) {
             w = cancelled();
             return false;
@@ -3394,9 +3405,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     const std::string rec = kRecovery[0];
     const LayoutRow& at = *set.row(rec);
     bool no_updater = false;
-    if (own_writer(at.size, [&](uint64_t from, std::vector<uint8_t>& out) {
-            return file_bytes(path_join(st.dir, rec + ".img"), from, kSector, out);
-        })) {
+    if (set_ours(st.dir, set)) {
         bool read = true;
         no_updater = own_writer(at.size, [&](uint64_t from, std::vector<uint8_t>& out) {
             return read = a30_read(m, at.start + from, kSector, rec, out, w);

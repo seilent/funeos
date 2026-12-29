@@ -1,4 +1,4 @@
-import { fold, junk, nameWhy, pathWhy, join, split, bothName } from './names.js';
+import { fold, junk, pathWhy, image, join, split, bothName } from './names.js';
 
 export function musicDir(root) {
   const hit = (root || []).find((e) => e.dir && fold(e.name) === 'music');
@@ -89,7 +89,7 @@ export async function plan(drop, target, opt) {
       continue;
     }
     const mine = !!there && !!there.mine;
-    if (there && !mine && there.size === f.size) {
+    if (there && !mine && there.size === f.size && !image(name)) {
       out.skipped.push({ path: f.path, why: 'already there' });
       continue;
     }
@@ -117,7 +117,7 @@ export async function plan(drop, target, opt) {
           n++;
         to = bothName(name, n);
         keep = n;
-        const long = nameWhy(to, vfat);
+        const long = pathWhy(join(at, to), vfat);
         if (long) {
           out.skipped.push({ path: f.path, why: long });
           continue;

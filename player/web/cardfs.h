@@ -69,7 +69,7 @@ WebCardOps& web_card_ops();
 
 bool web_split(const std::string& rel, std::vector<std::string>& parts);
 std::string web_join(const std::vector<std::string>& parts, size_t n);
-bool web_locked(const std::vector<std::string>& parts);
+bool web_locked(const std::vector<std::string>& parts, bool card = false);
 bool web_area(const std::string& rel);
 bool web_alias_shape(const std::string& name);
 size_t web_units(const std::string& name);

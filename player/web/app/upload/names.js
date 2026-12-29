@@ -9,6 +9,7 @@ export const ROOTS = ['card', 'internal storage'];
 const ROOT_LOCKS = ['playlists', 'eq', 'backup', 'funeos-backup', 'funeos-logs', 'funeos-player', 'wifi.txt'];
 const ROOT_TAILS = ['.upt', '.sig', '.k', '.push', '.fnpl'];
 const ROOT_HEADS = ['v1.upt.', 'r1.upt.'];
+const UPDATES = { a105: 'a105.upt', a30: 'a30.upg', a40: 'a40.upg', a50: 'a50.upg', m500: 'm500.upt' };
 const JUNK = ['.ds_store', 'thumbs.db', 'desktop.ini'];
 const BAD = '"*:<>?\\|/';
 
@@ -59,12 +60,24 @@ export function nameWhy(name, vfat) {
   return '';
 }
 
-export function locked(parts) {
+export function image(name) {
+  return /\.(upt|upg)(\.sig)?$/.test(fold(name));
+}
+
+let update = '';
+
+export function setBoard(board) {
+  update = UPDATES[board] || '';
+}
+
+export function locked(parts, card) {
   if (parts.some((p) => p.startsWith('.')))
     return true;
   if (!parts.length)
     return false;
   const top = fold(parts[0]);
+  if (card && parts.length === 1 && update && (top === update || top === update + '.sig'))
+    return false;
   return ROOT_LOCKS.includes(top) || ROOT_TAILS.some((t) => top.endsWith(t)) || top.includes('.part.') ||
     ROOT_HEADS.some((h) => top.startsWith(h));
 }
@@ -83,7 +96,7 @@ export function pathWhy(path, vfat, size) {
     if (w)
       return w;
   }
-  if (locked(parts))
+  if (locked(parts, !internal(path)))
     return 'a name the device keeps for itself';
   if (vfat && size !== undefined && size > VFAT_MAX)
     return 'over 4 GB on a FAT32 card';

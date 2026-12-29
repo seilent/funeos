@@ -393,7 +393,7 @@ std::string web_join(const std::vector<std::string>& parts, size_t n)
     return s;
 }
 
-bool web_locked(const std::vector<std::string>& parts)
+bool web_locked(const std::vector<std::string>& parts, bool card)
 {
     for (const std::string& p : parts)
         if (!p.empty() && p[0] == '.')
@@ -401,6 +401,11 @@ bool web_locked(const std::vector<std::string>& parts)
     if (parts.empty())
         return false;
     std::string top = card_fold(parts[0]);
+    std::string own = fold_lower(parts[0]);
+    if (card && parts.size() == 1 && board::card_image(board::kUpdateKind) &&
+        !board::no_image_install(board::kUpdateKind) &&
+        (own == board::kUpdateFile || own == std::string(board::kUpdateFile) + ".sig"))
+        return false;
     for (const char* n : kRootLocks)
         if (top == n)
             return true;
@@ -1277,7 +1282,7 @@ std::shared_ptr<WebCardJob> WebCards::list(const std::string& dir, uint32_t offs
                 uint32_t tr = e.dir ? kNone : web_track(map.get(), snap.get(), c.join(path, path.size()));
                 if (tr != kNone)
                     row.u64(r::track, snap->track(tr).id);
-                if (web_locked(path))
+                if (web_locked(path, !c.area && !e.dir))
                     row.flag(r::locked, true);
                 size_t n = proto::tlvHeaderBytes + row.size();
                 if (!rows.empty() && used + n > fill)
@@ -1710,10 +1715,10 @@ struct OpRun {
     void drops();
 };
 
-bool trash_locked(const WebTrashEntry& e, const std::vector<std::string>& parts, const std::string& rel)
+bool trash_locked(const WebTrashEntry& e, const std::vector<std::string>& parts, const std::string& rel, bool card)
 {
     if (e.origin != WebOrigin::List)
-        return web_locked(parts);
+        return web_locked(parts, card);
     return parts.size() < 2 || fold_lower(parts[0]) != "playlists" || !writable_list(rel) ||
            std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return p[0] == '.'; });
 }
@@ -1753,7 +1758,7 @@ uint8_t OpRun::rename()
         return refuse(proto::err::badValue, split_why(parts));
     std::vector<std::string> next = parts;
     next.back() = q.to;
-    if (web_locked(parts) || web_locked(next))
+    if (web_locked(parts, !c.area) || web_locked(next, !c.area))
         return refuse(proto::err::refused, "locked");
     if (!web_name_ok(q.to, vfat))
         return refuse(proto::err::badValue, "a name the card does not take");
@@ -1766,6 +1771,8 @@ uint8_t OpRun::rename()
     if (!e)
         return refuse(proto::err::notFound, "not found");
     bool dir = e->dir;
+    if (dir && web_locked(next))
+        return refuse(proto::err::refused, "locked");
     std::string rel = c.join(parts, parts.size()), to = c.join(next, next.size());
     if (in_use(q.busy, rel) || in_use(q.busy, to))
         return refuse(proto::err::busy, "in use");
@@ -1846,8 +1853,8 @@ uint8_t OpRun::move()
             miss(path, f::badName);
             continue;
         }
-        if (web_locked(parts) || inner[i]) {
-            miss(path, web_locked(parts) ? f::locked : f::nested);
+        if (web_locked(parts, !c.area) || inner[i]) {
+            miss(path, web_locked(parts, !c.area) ? f::locked : f::nested);
             continue;
         }
         int parent = w.dir(parts, parts.size() - 1, err);
@@ -1859,7 +1866,7 @@ uint8_t OpRun::move()
         int why = parent < 0                                   ? walk_why(err)
                   : !e                                         ? f::notFound
                   : parent == to || under(top, rel)            ? f::intoSelf
-                  : web_locked(target)                         ? f::locked
+                  : web_locked(target, !c.area && !e->dir)     ? f::locked
                   : in_use(q.busy, rel)                        ? f::busy
                   : vfat && web_alias_shape(name)              ? f::badName
                   : w.taken(to, name) || !absent(o, to, name)  ? f::exists
@@ -1929,7 +1936,7 @@ uint8_t OpRun::trash(Trash& t)
         if (!c.split(path, parts) || parts.empty())
             return false;
         why = f::locked;
-        if (q.origin != WebOrigin::List && web_locked(parts))
+        if (q.origin != WebOrigin::List && web_locked(parts, !c.area))
             return false;
         int err = 0;
         m.parent = w.dir(parts, parts.size() - 1, err);
@@ -2227,7 +2234,7 @@ uint8_t OpRun::restore(Trash& t)
             std::vector<std::string> parts;
             int e2 = 0;
             bool shaped = c.split(e.paths[k], parts) && !parts.empty();
-            if (shaped && trash_locked(e, parts, e.paths[k])) {
+            if (shaped && trash_locked(e, parts, e.paths[k], !c.area && !e.dir)) {
                 if (free)
                     why = f::locked;
                 free = false;
@@ -2415,7 +2422,7 @@ void OpRun::follow(const M3uRoute& route)
                 continue;
             hit = true;
             std::vector<std::string> parts;
-            ok = ok && c.split(p, parts) && !trash_locked(e, parts, p);
+            ok = ok && c.split(p, parts) && !trash_locked(e, parts, p, !c.area && !e.dir);
         }
         if (!hit)
             continue;
@@ -3358,7 +3365,7 @@ uint8_t PutRun::check(int wd)
         return refuse(proto::err::notFound, "not found");
     if (!c.split(q.path, parts) || parts.empty())
         return refuse(proto::err::badValue, split_why(parts));
-    if (web_locked(parts))
+    if (web_locked(parts, !c.area))
         return refuse(proto::err::refused, "locked");
     if (!c.inside(q.path))
         return refuse(proto::err::refused, "outside devtest");

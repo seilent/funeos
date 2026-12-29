@@ -2,7 +2,7 @@ import * as L from '../link.js';
 import { Sha256 } from '../crypto/sha256.js';
 import * as card from '../card.js';
 import * as Q from './queue.js';
-import { ROOTS, bothName, nameWhy, split, join, internal, rel } from './names.js';
+import { ROOTS, bothName, pathWhy, split, join, internal, rel } from './names.js';
 import { PLAYS } from '../player.js';
 
 const CHUNK = L.C.fileChunk;
@@ -787,7 +787,7 @@ export class Uploads {
       f.keep++;
       const [dir] = split(f.to);
       const to = bothName(f.name, f.keep);
-      const long = nameWhy(to, b.vfat);
+      const long = pathWhy(join(dir, to), b.vfat);
       if (long) {
         this.fail(f, long);
         return;

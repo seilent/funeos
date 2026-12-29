@@ -22,6 +22,7 @@ import { Drag } from './ui/drag.js';
 import { Player } from './player.js';
 import { Eq } from './eq.js';
 import { Uploads } from './upload/run.js';
+import { setBoard } from './upload/names.js';
 import { MiniGauge } from './ui/gauge.js';
 
 const BACKOFF = String(L.C.backoffMs).split(',').map(Number);
@@ -314,6 +315,7 @@ export class App {
     }
     this.shell.say('link', '');
     this.hello = first.hello;
+    setBoard(this.hello.board);
     let r = null;
     try {
       r = await auth.remembered(this, first);
@@ -348,6 +350,7 @@ export class App {
     }
     this.main = r.s;
     this.hello = r.hello;
+    setBoard(this.hello.board);
     document.getElementById('plicon').hidden = !!r.hello.playlistsOff;
     this.remembered = !!store.read(r.hello.webId);
     this.login.hide();

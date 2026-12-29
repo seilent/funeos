@@ -288,6 +288,9 @@ lib web/host.cpp net
 lib web/cardfs.cpp net
 lib web/upload.cpp net
 lib svc/spawn.cpp net|gl|reader|fsck
+lib sync/keys.cpp net
+lib sync/noise.cpp net
+lib sync/beacon.cpp net
 lib svc/sweep.cpp
 lib gfx/flow.cpp reader
 lib read/blob.cpp reader

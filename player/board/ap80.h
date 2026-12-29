@@ -171,7 +171,7 @@ constexpr EqCost kEqCost{0.0106, 0.0375, {23.62, 30.45, 44.46, 63.53}, {1.5, 2.6
 constexpr WvCost kWvCost{-0.0017, 0.0056, {1.76, 9.29, 34.78}, 3.77, 58};
 constexpr uint32_t kApeExtraMax = 96000;
 constexpr uint32_t kApeInsaneMax = 0;
-constexpr uint32_t kRingBytes = 1048576;
+constexpr uint32_t kRingBytes = 2097152;
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
 constexpr bool kAdbdKick = true;
@@ -286,7 +286,7 @@ constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 40960, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3622252,
                          476524, 0};
 constexpr long kMemFloorKb = 3072;
-constexpr MemPlay kMemPlay{12680, 2800};
+constexpr MemPlay kMemPlay{13704, 2800};
 constexpr ArtPin kArtPin{4346512, 1200784};
 constexpr int kThumbPx[] = {174, 111, 150, 84, 19, 98, 114};
 constexpr bool kArtAhead = true;

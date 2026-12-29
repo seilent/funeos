@@ -187,7 +187,7 @@ trait kEqCost {band=0.0106,pcm=0.0375,dsd={23.62,30.45,44.46,63.53},out={1.5,2.6
 trait kWvCost {base=-0.0017,term=0.0056,dsd={1.76,9.29,34.78},dop=3.77,line=58}
 trait kApeExtraMax 96000
 trait kApeInsaneMax 0
-trait kRingBytes 1048576
+trait kRingBytes 2097152
 trait kPcmCleared 1
 trait kAudioAgm 0
 trait kSleepAuto 0
@@ -319,7 +319,7 @@ trait kMem {gate=Total,gate_total_kb=40960,gate_net_kb=0,ledger=0,tiles=1572864,
 trait kMemFloorKb 3072
 trait kTilesLow 0
 trait kTilesFreeKb 0
-trait kMemPlay {plateau_kb=12680,excursion_kb=2800}
+trait kMemPlay {plateau_kb=13704,excursion_kb=2800}
 trait kArtAhead 1
 trait kAheadFloorKb 12288
 trait kAheadSwitchKb 5888

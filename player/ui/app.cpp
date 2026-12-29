@@ -80617,26 +80617,33 @@ void App::draw_np_variant(int64_t now, Presenter& p)
     p.begin_full();
     Surface dst = p.warp_target();
     Canvas dc(dst);
-    np_.draw_backdrop(dc, now, kScreen);
+    auto page = [&](const auto& d, const auto& s, const std::vector<uint8_t>& m, int a) {
+        if constexpr (std::is_same_v<std::decay_t<decltype(d)>, SurfaceT<R565, Rows>>) {
+            for (int y = 0; y < d.h; y += kNpBandRows) {
+                Rect band{0, y, d.w, std::min(y + kNpBandRows, d.h)};
+                np_.draw_backdrop(dc, now, band);
+                blend_scaled_premul(s.view(band), m.data() + s.row_at(y), d.view(band), kOne, 0, 0, a);
+            }
+        } else {
+            np_.draw_backdrop(dc, now, kScreen);
+            blend_scaled_premul(s, m.data(), d, kOne, 0, 0, a);
+        }
+    };
     Surface from = layer_[0].surface(), to = layer_[1].surface();
     bool done;
     if (var_in_) {
         int out = ms(tok::motion_nowPlayingFade), in = ms(tok::motion_nowPlayingIn);
         if (e < out)
-            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, 0, 0,
-                                256 - alpha256(curve(Curve::Pop, progress(e, out))));
+            page(dst, from, var_alpha_, 256 - alpha256(curve(Curve::Pop, progress(e, out))));
         else
-            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, 0, 0,
-                                alpha256(curve(Curve::EaseIn, progress(e - out, in))));
+            page(dst, to, np_alpha_, alpha256(curve(Curve::EaseIn, progress(e - out, in))));
         done = e >= out + in;
     } else {
         int d = ms(tok::motion_variantFade);
         if (e < d)
-            blend_scaled_premul(from, var_alpha_.data(), dst, kOne, 0, 0,
-                                256 - alpha256(curve(Curve::Decel, progress(e, d))));
+            page(dst, from, var_alpha_, 256 - alpha256(curve(Curve::Decel, progress(e, d))));
         else
-            blend_scaled_premul(to, np_alpha_.data(), dst, kOne, 0, 0,
-                                alpha256(curve(Curve::Decel, progress(e - d, d))));
+            page(dst, to, np_alpha_, alpha256(curve(Curve::Decel, progress(e - d, d))));
         done = lyr_back_at_ < 0 ? e >= 2 * d : e <= 0;
     }
     strip_drawn_ = nav_on() && strip_.visible(now);

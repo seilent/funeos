@@ -235,6 +235,7 @@ constexpr long kAheadLogStepKb = 1024;
 constexpr size_t kWarmBacklog = 128;
 constexpr int64_t kGlideAskNs = 2000000;
 constexpr size_t kWarmIdleCap = 1024;
+constexpr int kNpBandRows = 16;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 constexpr const char* kListsNone = "now playing saved";

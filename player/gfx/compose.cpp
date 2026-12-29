@@ -2048,6 +2048,14 @@ void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mi
     a = std::clamp(a, 0, 256);
     bool premul_on = a > 0 && scale > 0;
     int64_t inv = premul_on ? ((int64_t)kOne << kFxBits) / scale : kOne;
+    uint32_t ik[256];
+    for (int al = 0; al < 256; al++)
+        ik[al] = 256 - (uint32_t)((al + 1) * a >> 8);
+    if constexpr (std::is_same_v<F, R565>)
+        if (!under && premul_on && inv == kOne) {
+            premul565_one(layer, alpha, dst, a, ik);
+            return;
+        }
     Taps src_x(dst.w);
     int x0 = dst.w, x1 = dst.w;
     for (int x = 0; x < dst.w; x++) {
@@ -2058,17 +2066,12 @@ void premul_impl(const SurfaceT<F, L>* under, const SurfaceT<F, L>* over, int mi
             x1 = x + 1;
         }
     }
-    uint32_t ik[256];
-    for (int al = 0; al < 256; al++)
-        ik[al] = 256 - (uint32_t)((al + 1) * a >> 8);
     if constexpr (std::is_same_v<F, R565>) {
         if (motion && under && mix_a > 0 && mix_a < 256 && premul_on) {
             mix_premul_motion(*under, *over, mix_a, layer, alpha, dst, src_x.p, x0, x1, inv, cy, a, ik);
             return;
         }
-        if (!under && premul_on && inv == kOne)
-            premul565_one(layer, alpha, dst, a, ik);
-        else if (!under)
+        if (!under)
             premul565<4>(under, over, 0, layer, alpha, dst, src_x.p, x0, x1, inv, cy, premul_on, a, ik);
         else if (mix_a <= 0)
             premul565<0>(under, over, 0, layer, alpha, dst, src_x.p, x0, x1, inv, cy, premul_on, a, ik);

@@ -510,7 +510,7 @@ int main(int argc, char** argv)
             say(std::string("funeos-writer: restart: ") + strerror(errno));
         }
     }
-    if (!kRk && end == fd::UpdEnd::PowerOff && low) {
+    if (end == fd::UpdEnd::PowerOff && low) {
         sleep(kDoneS);
     } else if (!kRk && end == fd::UpdEnd::PowerOff && (held(env) || shown == computer)) {
         draw(computer);

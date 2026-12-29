@@ -956,6 +956,7 @@ bool LinkServer::drifted(Peer& p, int64_t position, int64_t now, int64_t loop)
 bool LinkServer::quiet(const Peer& p) const
 {
     return p.cls != LinkClass::web && !p.sent.phone_file && p.sent.source != proto::val::SOURCE::phone &&
+           p.s->app_bit(proto::feature::playLog) &&
            (board::kBtRidesSleep || low_bit(p) || p.sent.speed == 100) && !app_.screen_on();
 }
 
@@ -1044,6 +1045,9 @@ int64_t LinkServer::low_at(Peer& p, const LinkSig& sig, bool moved, bool changed
         l.at = n;
         l.renew = l.renew || (left <= 1 && low_ahead(p).size() > left);
     }
+    if (!n && (sig.lyrics != p.sent.lyrics || sig.lyrics_crc != p.sent.lyrics_crc ||
+               sig.lyrics_crc_full != p.sent.lyrics_crc_full))
+        l.renew = true;
     if (l.renew) {
         if (p.wait_at < 0)
             p.wait_at = now;

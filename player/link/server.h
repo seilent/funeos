@@ -79,7 +79,7 @@ constexpr int64_t kLinkAheadMs = 900000;
 constexpr size_t kLinkStateTail = proto::tlvHeaderBytes + 8;
 constexpr size_t kLinkCmdsKept = 32;
 constexpr size_t kLinkCmdPhones = 4;
-constexpr size_t kLinkCmdBytes = 256;
+constexpr size_t kLinkCmdBytes = 1024;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kLinkLatelyMs = 120000;
 constexpr int64_t kLinkLatchMs = 75000;
@@ -213,12 +213,12 @@ struct LinkSig {
     bool urgent(const LinkSig& o) const
     {
         return playing != o.playing || (held != o.held && track == o.track) || source != o.source ||
-               output != o.output || shuffle != o.shuffle || repeat != o.repeat || volume != o.volume ||
-               max_volume != o.max_volume || volume_pct != o.volume_pct || step_pct != o.step_pct ||
-               max_pct != o.max_pct || queue_rev != o.queue_rev || slots != o.slots || sleep_at != o.sleep_at ||
-               sleep_end != o.sleep_end || speed != o.speed || card != o.card || receiver != o.receiver ||
-               img_hold != o.img_hold || upd_hold != o.upd_hold || buffering != o.buffering ||
-               phone_file != o.phone_file || phone_address != o.phone_address;
+               charging != o.charging || output != o.output || shuffle != o.shuffle || repeat != o.repeat ||
+               volume != o.volume || max_volume != o.max_volume || volume_pct != o.volume_pct ||
+               step_pct != o.step_pct || max_pct != o.max_pct || queue_rev != o.queue_rev || slots != o.slots ||
+               sleep_at != o.sleep_at || sleep_end != o.sleep_end || speed != o.speed || card != o.card ||
+               receiver != o.receiver || img_hold != o.img_hold || upd_hold != o.upd_hold ||
+               buffering != o.buffering || phone_file != o.phone_file || phone_address != o.phone_address;
     }
 
     bool slow(const LinkSig& o, bool card) const

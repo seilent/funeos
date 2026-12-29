@@ -50859,7 +50859,7 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
             } else if (mv_.np) {
                 b = &layer_[0];
                 gen = t8 ? np_t8_gen_ : layer0_gen_;
-                tag = 2;
+                tag = t8 ? 3 : 2;
                 if (t8 && !mv_.np_whole)
                     l.avail = mv_.np_slice * kPortraitH / std::max(1, mv_.np_slices) + 1;
             }

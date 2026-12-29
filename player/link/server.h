@@ -328,6 +328,7 @@ struct WebPlay {
     int seek_left = 0;
     std::string stream, rel, mime;
     PlayEntry text;
+    PlaySong song;
     PlayTracker tracker{true};
     std::vector<PlayEntry> owed;
     bool playing = false, handoff = false, frozen = false, heard = false, shuffle = false, repeat = false,
@@ -402,6 +403,7 @@ public:
     }
     void web_served(const std::string& id, uint64_t bytes);
     void web_plays_dropped();
+    void web_heard_all();
     bool web_browser(std::string& label) const;
     WebNow web_now();
     void web_remote(const WebRemote& r, int64_t now);
@@ -941,6 +943,7 @@ private:
     void file_tick(WebFile& f, int64_t now);
     void file_end(WebFile& f, const char* why, bool tell = true);
     void web_played(Peer& p, const LinkCommand& c);
+    void web_heard(WebPlay& w);
     void web_owed(WebPlay& w);
     void web_spot(WebPlay& w, int64_t ms, bool end);
     void web_play_end(Peer& p, const LinkCommand& c);

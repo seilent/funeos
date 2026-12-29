@@ -25,6 +25,7 @@
 #include "../lib/folders.h"
 #include "../lib/hold.h"
 #include "../lib/index.h"
+#include "../lib/listenlog.h"
 #include "../lib/playlog.h"
 #include "../lib/remote.h"
 #include "../lib/scan.h"
@@ -374,6 +375,12 @@ public:
     bool usb_out() const { return usb_; }
     bool usb_wired() const { return usb_ && eng_ && eng_->next_dac(); }
     bool volume_fixed() const { return kJackOutputRow && fixed_ && !usb_ && (!eng_ || eng_->next_dac()); }
+    PlayOut out() const
+    {
+        if (eng_ && !eng_->next_dac())
+            return PlayOut::Bluetooth;
+        return usb_ ? PlayOut::Usb : volume_fixed() ? PlayOut::Line : PlayOut::Jack;
+    }
     int shown_percent() const { return volume_fixed() ? 100 : percent(); }
     bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
     bool take_line_ask() { return std::exchange(line_ask_, false); }

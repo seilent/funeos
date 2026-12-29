@@ -584,6 +584,7 @@ std::string prefs_text(const Prefs& p)
     kv("books", p.books ? "on" : "off");
     kv("playlists", p.playlists ? "on" : "off");
     kv("history", p.history ? "on" : "off");
+    kv("listenStats", p.listen_stats ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
     if (board::kAdbToggle || board::kAdbAtStart)
@@ -1162,6 +1163,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "history") {
             if (v == "on" || v == "off")
                 p.history = v == "on";
+        } else if (k == "listenStats") {
+            if (v == "on" || v == "off")
+                p.listen_stats = v == "on";
         } else if (k == "usbMode") {
             if (v == "dock")
                 p.usb_mode = UsbMode::Charge;

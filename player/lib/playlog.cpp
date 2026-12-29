@@ -721,10 +721,43 @@ void PlayLog::set_meta(std::vector<uint8_t> m)
     want_rewrite();
 }
 
+void PlayTracker::put_heard()
+{
+    uint32_t ms = heard_ - std::min(put_ms_, heard_) + (uint32_t)std::exchange(tail_, 0);
+    bool counted = crossed_ && !put_count_;
+    if (song_.from == PlayFrom::None || (!counted && ms < kPlayHeardMs))
+        return;
+    PlayHeard h;
+    h.song = song_;
+    h.ms = ms;
+    h.counted = counted;
+    h.boot_open = boot_open_;
+    heard_done_.push_back(std::move(h));
+    put_ms_ = heard_;
+    put_count_ = crossed_;
+}
+
+void PlayTracker::tail(int64_t ms)
+{
+    if (open_ && !total_ && counting_ && !rebase_ && audible_)
+        tail_ = std::max<int64_t>(tail_, ms);
+}
+
+void PlayTracker::close()
+{
+    if (open_)
+        put_heard();
+    open_ = false;
+}
+
 void PlayTracker::start(uint32_t key, uint64_t track, int64_t pos, int64_t boot)
 {
+    close();
     open_ = need_text_ = true;
-    crossed_ = counting_ = rebase_ = seek_ = live_ = false;
+    crossed_ = counting_ = rebase_ = seek_ = live_ = ended_ = put_count_ = false;
+    put_ms_ = 0;
+    tail_ = 0;
+    song_ = PlaySong();
     key_ = key;
     track_ = track;
     played_ = heard_ = 0;
@@ -745,6 +778,8 @@ void PlayTracker::adopt(uint32_t key, uint64_t track)
     played_ = arm_.played;
     heard_ = arm_.heard;
     crossed_ = arm_.crossed;
+    put_ms_ = arm_.put;
+    put_count_ = arm_.put_count;
     boot_open_ = arm_.boot_open;
     linked_ = arm_.linked;
     if (total_)
@@ -760,11 +795,14 @@ bool PlayTracker::carry(uint64_t track, PlayCarry& out)
 {
     if (!open_ || !track_ || track_ != track)
         return arm_.track == track && disarm(out);
+    put_heard();
     out = PlayCarry();
     out.track = track_;
     out.played = played_;
     out.heard = heard_;
     out.crossed = crossed_;
+    out.put = put_ms_;
+    out.put_count = put_count_;
     out.boot_open = boot_open_;
     out.linked = linked_;
     out.entry = entry_;
@@ -780,6 +818,8 @@ void PlayTracker::arm(PlayCarry c, bool join)
         played_ += c.played;
         heard_ += c.heard;
         crossed_ = crossed_ || c.crossed;
+        put_ms_ += c.put;
+        put_count_ = put_count_ || c.put_count;
         if (c.boot_open >= 0)
             boot_open_ = boot_open_ < 0 ? c.boot_open : std::min(boot_open_, c.boot_open);
         linked_ += c.linked;
@@ -827,8 +867,14 @@ void PlayTracker::cross(int64_t pos, bool live)
 
 void PlayTracker::edge(const PlayEdge& e)
 {
-    if (e.kind == PlayEdge::Ended)
+    if (e.kind == PlayEdge::Ended) {
+        ended_ = open_ && e.key == key_;
+        if (ended_)
+            tail(std::min(e.pos_ms - pos_, e.boot_ms - boot_));
         return;
+    }
+    ended_ = false;
+    tail_ = 0;
     bool same = open_ && e.key == key_;
     if (open_ && counting_ && !rebase_ && (e.kind == PlayEdge::Seek ? same : true)) {
         int64_t to = e.kind == PlayEdge::Seek || (same && e.pos_ms >= 2000) ? e.pos_ms : dur_;
@@ -852,13 +898,14 @@ void PlayTracker::edge(const PlayEdge& e)
 
 void PlayTracker::sample(const PlaySample& s)
 {
-    bool was_audible = std::exchange(audible_, s.audible);
-    if (!s.local || !s.key || !s.track) {
-        open_ = false;
-        return;
+    bool shut = !s.local || !s.key || !s.track;
+    if (shut || (open_ && (s.key != key_ || (track_ && s.track != track_)))) {
+        tail(std::min(dur_ - pos_, s.boot_ms - boot_));
+        close();
     }
-    if (open_ && (s.key != key_ || (track_ && s.track != track_)))
-        open_ = false;
+    bool was_audible = std::exchange(audible_, s.audible);
+    if (shut)
+        return;
     if (!open_) {
         if (!s.playing)
             return;
@@ -876,12 +923,19 @@ void PlayTracker::sample(const PlaySample& s)
         counting_ = s.playing && !s.held;
         return;
     }
-    if (s.playing || counting_)
+    if (s.playing || counting_) {
+        uint32_t was = heard_;
         add(s.pos_ms, s.boot_ms, s.live, was_audible);
+        tail_ = std::max<int64_t>(0, tail_ - (int64_t)(heard_ - was));
+    }
     pos_ = s.pos_ms;
     boot_ = s.boot_ms;
     counting_ = s.playing;
     cross(s.pos_ms, s.live);
+    if (ended_ && !s.playing) {
+        ended_ = false;
+        put_heard();
+    }
 }
 
 int64_t PlayTracker::due(int64_t now) const
@@ -905,6 +959,24 @@ bool RxPlays::repeat(const RxSample& s) const
 {
     return dur_ > 0 && pos_ >= dur_ - kRxRepeatEndMs && s.pos_ms >= 0 && s.pos_ms < pos_ &&
            s.pos_ms < kRxRepeatStartMs;
+}
+
+void RxPlays::close()
+{
+    if (open_ && (crossed_ || played_ >= kPlayHeardMs)) {
+        RxHeard h;
+        h.name = name_;
+        h.heard.song.from = PlayFrom::Receiver;
+        h.heard.song.title = play_text(title_);
+        h.heard.song.artist = play_text(artist_);
+        h.heard.song.album = play_text(album_);
+        h.heard.song.dur_ms = dur_ > 0 && dur_ <= kRxLenMax ? (uint32_t)dur_ : 0;
+        h.heard.ms = played_;
+        h.heard.counted = crossed_;
+        h.heard.boot_open = boot_open_;
+        heard_done_.push_back(std::move(h));
+    }
+    open_ = false;
 }
 
 void RxPlays::start(const RxSample& s, std::string_view title, std::string_view artist)
@@ -955,8 +1027,8 @@ void RxPlays::sample(const RxSample& s)
         return;
     if (open_ && !play_trim(name_).empty() && play_trim(s.name).empty())
         return;
-    if (open_)
-        open_ = same(s, title, artist) && (left_ ? back(s) : !repeat(s));
+    if (open_ && !(same(s, title, artist) && (left_ ? back(s) : !repeat(s))))
+        close();
     left_ = false;
     bool counting = s.active && s.playing;
     if (!open_) {

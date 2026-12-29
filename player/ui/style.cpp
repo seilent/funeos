@@ -48,7 +48,7 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
-                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read};
+                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read, PageId::Stats};
 constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
 constexpr int kCellRoom = 208 * 624;
@@ -6148,7 +6148,7 @@ void Style::set_item(const Side& sd, const SetRow& r, Item& out) const
         out.dim = !r.acts && !out.head;
     }
     if (r.value_cut)
-        out.value = value_fit(sd, out.title, out.value);
+        out.value = value_fit(sd, out.title, out.value, (size_t)r.value_keep);
 }
 
 bool Style::list_item(const Side& sd, int row, Item& out) const

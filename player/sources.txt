@@ -75,6 +75,8 @@ lib lib/persist.cpp
 lib lib/playlists.cpp
 lib lib/playlog.cpp
 lib lib/cardlog.cpp
+lib lib/listenlog.cpp
+lib lib/listensum.cpp
 lib lib/ogg.cpp
 lib lib/rules.cpp
 lib lib/scan.cpp

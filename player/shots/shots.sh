@@ -197,7 +197,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     bt:500:pairing:two:open:unkept bt:500:pairing:two:nowatch
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     pledit:500:delete:through history:500:sheet:remove sheet:500:qp:history fav:500:ro queue:1500:gone
-    queue:1500:gone:tap settings:1200:pivot:library:history settings:500:clearhistory settings:500:updated:1:busy
+    queue:1500:gone:tap settings:1200:pivot:library:history settings:500:clearhistory settings:500:stats settings:500:stats:5 settings:500:stats:13 settings:500:updated:1:busy
     settings:500:clock:edgeback throughgone:1500 throughunread:1500 throughunread:1500:fav pledit:500:full
     pledit:500:favfull fav:500:full playlists:500:unread playlists:500:unreadopen playlists:500:favunread
     plview:500:favunread settings:500:playthrough:favunread settings:500:playthrough:favunreadoff
@@ -874,7 +874,8 @@ for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900
 done
 [[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal
     style:home:10700:0:tap:item:3:pagetap:sheet:0:teal style:home:9900:0:tap:item:3:pagetap:pivot:library:teal)
-[[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal)
+[[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal
+    style:home:5000:0:pagetap:stats:teal)
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
     askpaircode asklongname askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol \

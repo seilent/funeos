@@ -22,10 +22,11 @@ public:
         std::vector<std::string> words;
         bool mixed = false;
         bool swatch = false, sheet = true;
+        bool named = false;
         bool operator==(const LRow& o) const
         {
             return key == o.key && title == o.title && value == o.value && words == o.words && mixed == o.mixed &&
-                   swatch == o.swatch && sheet == o.sheet;
+                   swatch == o.swatch && sheet == o.sheet && named == o.named;
         }
     };
 

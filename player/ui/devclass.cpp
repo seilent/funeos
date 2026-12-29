@@ -148,6 +148,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::CheckCard:
     case K::EjectCard:
     case K::ClearHistory:
+    case K::ClearStats:
     case K::Folders:
     case K::Folder:
     case K::Rescan:
@@ -310,6 +311,14 @@ uint16_t DevTree::cls_setting(int key)
     case K::Books:
     case K::Playlists:
     case K::History:
+    case K::Stats:
+    case K::StatsSpan:
+    case K::StatsTop:
+    case K::StatsTime:
+    case K::StatsPlays:
+    case K::ListenStats:
+    case K::StatsRow:
+    case K::StatsRowLast:
         return 0;
     case K::Count:
         return kClsUnclassed;
@@ -409,6 +418,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::LineOut:
         return is(item, "keep playing") ? kClsVol | kClsAsk : dismiss(item, "pause");
     case K::ClearHistory:
+    case K::ClearStats:
     case K::ClearQueue:
     case K::ClearFavs:
         return yes_no(item, kClsData);
@@ -584,6 +594,15 @@ uint16_t DevTree::cls_page(int page, int act)
         case W::Security:
         case W::Sheet:
             return kClsNet;
+        }
+        return kClsUnclassed;
+    case PageId::Stats:
+        switch ((L)act) {
+        case L::None:
+        case L::Back:
+            return 0;
+        case L::Pick:
+            return kClsData;
         }
         return kClsUnclassed;
     case PageId::Led:

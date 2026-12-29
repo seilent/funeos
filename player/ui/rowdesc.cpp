@@ -234,6 +234,8 @@ RowDesc desc(K k, BtRole role)
         return fixed("format", kind::action, {flag::readOnly});
     case K::ClearHistory:
         return fixed("clearHistory", kind::action, {flag::readOnly});
+    case K::Stats:
+        return fixed("stats", kind::action, {flag::readOnly});
     case K::CheckCard:
         return fixed("checkCard", kind::action, {flag::readOnly});
     case K::Accent:

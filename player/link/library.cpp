@@ -4,6 +4,7 @@
 #include <cstring>
 #include <unordered_map>
 
+#include "../board/board.h"
 #include "../lib/artid.h"
 #include "../lib/artstore.h"
 #include "../lib/section.h"
@@ -205,6 +206,50 @@ bool link_play_text(const TrackView& v, PlayEntry& e)
     for (const std::string& a : v.artists)
         if (a.size() <= kLinkNameMax && e.artists.size() < kLinkQueueArtists)
             e.artists.push_back(a);
+    return true;
+}
+
+PlaySong link_play_song(const Snapshot& s, uint32_t track)
+{
+    const LibTrack& t = s.track(track);
+    PlaySong o;
+    o.id = t.id;
+    o.from = *board::kUserArea && album_area(s, t.album) ? PlayFrom::Internal : PlayFrom::Card;
+    o.year = t.year;
+    o.track_no = t.track_no;
+    o.disc_no = t.disc_no;
+    o.dur_ms = t.dur_ms;
+    o.title = s.str(t.title);
+    o.genre = s.str(t.genre);
+    if (strcmp(s.str(t.artist), kUnknownArtist) != 0) {
+        std::vector<std::string> mbids;
+        o.artist = s.str(t.artist);
+        link_item_artists(s, track, o.artists, mbids);
+    }
+    if (t.album < s.albums()) {
+        const LibAlbum& al = s.album(t.album);
+        if (strcmp(s.str(al.title), kUnknownAlbum) != 0)
+            o.album = s.str(al.title);
+        if (t.flags & kAlbumFixed)
+            o.album_artist = s.str(al.artist);
+    }
+    return o;
+}
+
+bool link_play_song(const TrackView& v, PlaySong& out)
+{
+    if (v.title.empty())
+        return false;
+    out = PlaySong();
+    out.from = v.kind == RemoteKind::Service ? PlayFrom::Service : PlayFrom::Phone;
+    out.track_no = (uint16_t)std::min<uint32_t>(v.track_no, UINT16_MAX);
+    out.disc_no = (uint16_t)std::min<uint32_t>(v.disc_no, UINT16_MAX);
+    out.dur_ms = v.dur_ms;
+    out.title = v.title;
+    out.artist = v.artist;
+    out.album = v.album;
+    out.album_artist = v.album_artist;
+    out.artists.assign(v.artists.begin(), v.artists.begin() + (ptrdiff_t)std::min(v.artists.size(), kLinkQueueArtists));
     return true;
 }
 

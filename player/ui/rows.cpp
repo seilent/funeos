@@ -1621,9 +1621,8 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
         const std::string& wide = settings_wide_line(f, role, out);
         int left64 = room64 - f.width64(ts, wide.c_str());
         bool clear = true;
-        if (whole <= room64)
-            for (const std::string& l : settings_value_shown(f, role, wide, values.back(), editable, mixed, most, true))
-                clear = clear && f.width64(vs, l.c_str()) <= left64;
+        for (const std::string& l : settings_value_shown(f, role, wide, values.back(), editable, mixed, most, true))
+            clear = clear && f.width64(vs, l.c_str()) <= left64;
         if (clear)
             return out;
         out = {title};

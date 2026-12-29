@@ -53,6 +53,7 @@
 #include "../gfx/shape.h"
 #include "../lib/art.h"
 #include "../lib/ident.h"
+#include "../link/library.h"
 #include "../lib/library.h"
 #include "../lib/memres.h"
 #include "../lib/persist.h"
@@ -6745,7 +6746,8 @@ std::string fonts_dir();
     }
     ArtService art;
     TileCache tiles;
-    Persist shot_persist;
+    Persist shot_persist, stats_persist;
+    ListenLog shot_listen;
     art.set_artists(board::kBackdropW, board::kBackdropH, (uint32_t)(proto::maxPayload - proto::imgDataReserve),
                     (uint32_t)proto::imgMaxBytes);
     if (art.start_sync(dirs.art, dirs.data))
@@ -7479,6 +7481,38 @@ std::string fonts_dir();
         }
         to(KbLetters);
         return at;
+    };
+    auto seed_stats = [&] {
+        if (!snap || !snap->tracks())
+            return;
+        stats_persist.start();
+        shot_listen.attach(&stats_persist, dirs.data, [] { return (uint64_t)1; });
+        for (uint32_t i = 0; i < std::min(snap->tracks(), 14u); i++)
+            for (uint32_t n = 0; n < 15 - i; n++) {
+                PlayHeard h;
+                h.song = link_play_song(*snap, i * (snap->tracks() / 14 + (snap->tracks() < 14)) % snap->tracks());
+                if (i == 1) {
+                    h.song.title = "Symphony No. 9 in D minor, Op. 125: IV. Finale";
+                    h.song.artist = "Berliner Philharmoniker";
+                    h.song.artists = {h.song.artist};
+                }
+                h.ms = 214000;
+                h.counted = true;
+                ListenWhen w;
+                w.timed = true;
+                w.local_s = kShotWall - 86400 * (int64_t)(n % 9) - 3600 * (int64_t)i;
+                shot_listen.put(h, w);
+            }
+        stats_persist.wait_done(stats_persist.call([] {}));
+        app.set_listen_log(&shot_listen);
+    };
+    auto stats_in = [&](int at) {
+        acts.push_back({at, [&app](int t) {
+                            for (int i = 0; i < 5000 && !app.stats_ready(); i++) {
+                                usleep(1000);
+                                app.search_poll(t);
+                            }
+                        }});
     };
     auto seed = [&](const std::string& how) {
         if (!snap || how.empty() || how == "empty")
@@ -10008,6 +10042,15 @@ std::string fonts_dir();
             open(at, K::Accent);
             key(at + 300, Ev::KnobCw);
             at += 300;
+        } else if (how == "stats") {
+            seed_stats();
+            open(at, K::Stats);
+            stats_in(at + 1200);
+            at += 1300;
+            int row = num(3, 0);
+            for (int i = 0; i < row; i++)
+                key(at + i * 60, Ev::KnobCw);
+            at += row * 60 + 600;
         } else if (how == "clearhistory") {
             seed("full");
             open(at, K::ClearHistory);
@@ -18989,7 +19032,11 @@ std::string fonts_dir();
                     acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("starting"), t); }});
                 }
                 int at = 2000;
-                if (part != "header")
+                if (part == "stats") {
+                    seed_stats();
+                    acts.push_back({at, [&app](int t) { app.open_stats(t); }});
+                    stats_in(at + 1200);
+                } else if (part != "header")
                     for (int k = 0; k < 8; k++, at += 800)
                         page_tap(at, "pivot", part == "pivot" ? arg : arg == "wifi" ? "connect" : "style");
                 if (part == "row" || part == "sheet")
@@ -23336,6 +23383,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();
+    ListenLog listen_log;
+    if constexpr (kListenStats)
+        listen_log.attach(&persist, dirs.data, [&ident] { return ident.unit(); });
     phone_tracks.attach(&persist, dirs.data);
     phone_tracks.load();
     library.store().removed = [&phone_tracks](const std::string& name) { phone_tracks.card_gone(name); };
@@ -24059,6 +24109,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_home_record(dirs.data + "/home.bin");
     app.set_log(&ident.log());
     app.set_play_log(&playlog);
+    if constexpr (kListenStats)
+        app.set_listen_log(&listen_log);
     app.set_phone_tracks(&phone_tracks);
     app.set_card_log(&cardlog);
     app.set_clock([] { return (int64_t)time(nullptr); },
@@ -24689,6 +24741,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         p.flush();
         player.pause();
         player.save_now(true);
+#if FD_NET
+        companion.web_heard_all();
+#endif
+        app.listen_quit();
         rd.stopped = true;
         relay.stop();
         if (engine)
@@ -27032,6 +27088,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
 #endif
         player.save_now(true);
+#if FD_NET
+        companion.web_heard_all();
+#endif
+        app.listen_quit();
         if (engine)
             engine->stop();
         art.stop();

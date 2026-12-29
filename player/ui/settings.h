@@ -134,7 +134,7 @@ public:
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, UsbHost, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
-        ClearHistory, Scrob,
+        ClearHistory, Stats, Scrob,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -324,6 +324,15 @@ public:
         AccentKeys,
         Battery,
         BatteryUsed,
+        Stats,
+        StatsSpan,
+        StatsTop,
+        StatsTime,
+        StatsPlays,
+        ListenStats,
+        ClearStats,
+        StatsRow,
+        StatsRowLast = StatsRow + 9,
         Count
     };
     enum class Pivot : uint8_t {

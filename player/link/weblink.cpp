@@ -423,6 +423,8 @@ void LinkServer::web_play(Peer& p, LinkCommand& c, int64_t now)
     }
     if (pl.book || !link_play_entry(*s, t, pl.text))
         pl.text.track = 0;
+    pl.song = link_play_song(*s, t);
+    pl.song.from = PlayFrom::Browser;
     w.gen = p.gen;
     w.holds = cards_->holds();
     w.c = c;
@@ -591,6 +593,9 @@ void LinkServer::web_played(Peer& p, const LinkCommand& c)
             o.tracker.sample(q);
         }
     w.tracker.sample(s);
+    if (w.tracker.need_song())
+        w.tracker.set_song(w.song);
+    web_heard(w);
     if (w.size && w.file_ms)
         log_info("funeos: web play %u lead %lld ms, %llu of %llu bytes served\n", w.id,
                  (long long)((int64_t)(w.served * w.file_ms / w.size) - (int64_t)w.begin_ms - s.pos_ms),
@@ -616,6 +621,20 @@ void LinkServer::web_spot(WebPlay& w, int64_t ms, bool end)
     w.spot_at = clock_().boot;
     w.spot_ms = ms;
     app_.web_spot(w.track, ms, over, w.whole);
+}
+
+void LinkServer::web_heard(WebPlay& w)
+{
+    for (const PlayHeard& h : w.tracker.take_heard())
+        app_.listen(h, clock_().boot);
+}
+
+void LinkServer::web_heard_all()
+{
+    for (WebPlay& w : plays_) {
+        w.tracker.close();
+        web_heard(w);
+    }
 }
 
 void LinkServer::web_owed(WebPlay& w)
@@ -654,6 +673,8 @@ void LinkServer::end_plays(const std::function<bool(const WebPlay&)>& which, con
             app_.play_carry_in(0, 0, 0, std::move(back), true);
         }
         web_spot(w, w.pos_ms, true);
+        w.tracker.close();
+        web_heard(w);
         for (const PlayEntry& e : w.owed)
             log_info("funeos: browser play past the rule with %llu of %llu bytes served, not logged\n",
                      (unsigned long long)w.served, (unsigned long long)web_want(w, e));

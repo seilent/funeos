@@ -31,6 +31,8 @@
 #include "../bt/btart.h"
 #include "../bt/guard.h"
 #include "../lib/cardlog.h"
+#include "../lib/listenlog.h"
+#include "../lib/listensum.h"
 #include "../lib/lyricfind.h"
 #include "../lib/tagfind.h"
 #include "../lib/svcplay.h"
@@ -1051,6 +1053,7 @@ public:
     void set_web_spots(std::function<void()> f) { web_spots_ = std::move(f); }
     void web_spot(uint64_t track, int64_t ms, bool end, bool whole);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
+    void listen(const PlayHeard& h, int64_t boot);
     std::vector<std::string> web_busy() const;
     std::vector<std::string> open_songs(bool area, int64_t ahead_ms) const;
     void set_streamed(std::function<std::vector<std::string>(bool)> f) { streamed_ = std::move(f); }
@@ -1893,6 +1896,10 @@ public:
     std::string read_note();
 #endif
     void set_play_log(PlayLog* l) { playlog_ = l; }
+    void set_listen_log(ListenLog* l) { listen_ = l; }
+    bool stats_ready() const { return stats_ready_; }
+    void open_stats(int64_t now);
+    void listen_quit();
     void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
     bool clock_to(int64_t s, bool has_zone, int32_t zone, int64_t step_s = 0);
@@ -2923,7 +2930,7 @@ private:
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave,
+        ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
 #endif
@@ -3396,7 +3403,7 @@ private:
     bool style_list_top() const
     {
         return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
-               at_top(PageId::Bt) || at_top(PageId::System);
+               at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats);
     }
     void style_system(int64_t now, bool cut);
     void style_system_rows(style::SetModel& m) const;
@@ -4986,6 +4993,9 @@ private:
         case PageId::Web:
             f(web_page_);
             return true;
+        case PageId::Stats:
+            f(stats_page_);
+            return true;
         case PageId::FirstStart:
             f(first_page_);
             return true;
@@ -6174,6 +6184,15 @@ private:
     void record_play();
     void plays_tick();
     void track_play();
+    void listen_take(int64_t boot);
+    void stats_drop();
+    bool stats_looked() const;
+    std::string stats_value(size_t i, bool upper) const;
+    void stats_ask();
+    void stats_tick();
+    void stats_rows();
+    void stats_act(LedPage::Act a, int64_t now);
+    void style_stats_rows(style::SetModel& m) const;
     void write_play(PlayEntry& e, int64_t boot, bool rx);
     bool svc_play_row(uint32_t key, SvcPlayRow& row) const;
     void svc_plays_send(bool quit);
@@ -7120,6 +7139,8 @@ private:
     QpLists qp_lists_, qp_full_;
     bool qp_res_ok_ = false, qp_lists_ok_ = false, qp_full_ok_ = false;
     PlayLog* playlog_ = nullptr;
+    ListenLog* listen_ = nullptr;
+    PlayOut heard_out_ = PlayOut::None;
     PhoneTracks* phone_tracks_ = nullptr;
     CardLog* cardlog_ = nullptr;
     PlayTracker tracker_;
@@ -8311,6 +8332,8 @@ private:
             return go(led_page_);
         case PageId::Web:
             return go(web_page_);
+        case PageId::Stats:
+            return go(stats_page_);
         case PageId::FirstStart:
             return go(first_page_);
         case PageId::Wifi:
@@ -9239,6 +9262,14 @@ private:
     LedPage led_page_;
     uint64_t led_rows_key_ = ~0ull;
     LedPage web_page_;
+    LedPage stats_page_;
+    ListenSpan stats_span_ = ListenSpan::Month;
+    ListenTop stats_top_ = ListenTop::Songs;
+    ListenSum stats_sum_;
+    std::shared_ptr<std::atomic<bool>> stats_stop_;
+    bool stats_ready_ = false;
+    int64_t stats_put_ = -1;
+    uint32_t stats_rev_ = 0, stats_seen_ = 0;
     LedPage first_page_;
     std::vector<FirstStep> first_path_;
     bool first_due_ = false, first_open_ = false, first_net_ = false, first_zoned_ = false;

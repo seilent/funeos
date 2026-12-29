@@ -145,6 +145,8 @@ v1-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -736,6 +738,8 @@ v1-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -1155,6 +1159,8 @@ v1-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -1514,6 +1520,8 @@ v1-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -1897,6 +1905,8 @@ v1-mips o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-mips o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-mips o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-mips o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-mips o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-mips o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-mips o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-mips o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-mips o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -2268,6 +2278,8 @@ v1-mips-con o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-mips-con o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-mips-con o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-mips-con o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-mips-con o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-mips-con o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-mips-con o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-mips-con o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-mips-con o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -2604,6 +2616,8 @@ v1-mips-rel o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 v1-mips-rel o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-mips-rel o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-mips-rel o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-mips-rel o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-mips-rel o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-mips-rel o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-mips-rel o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-mips-rel o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -2944,6 +2958,8 @@ v1-mips-nodevctl o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist
 v1-mips-nodevctl o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 v1-mips-nodevctl o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 v1-mips-nodevctl o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+v1-mips-nodevctl o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+v1-mips-nodevctl o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 v1-mips-nodevctl o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 v1-mips-nodevctl o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 v1-mips-nodevctl o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -3342,6 +3358,8 @@ r1-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -3760,6 +3778,8 @@ r1-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -4178,6 +4198,8 @@ r1-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -4536,6 +4558,8 @@ r1-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -4918,6 +4942,8 @@ r1-mips o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-mips o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-mips o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-mips o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-mips o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-mips o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-mips o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-mips o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-mips o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -5288,6 +5314,8 @@ r1-mips-con o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-mips-con o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-mips-con o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-mips-con o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-mips-con o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-mips-con o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-mips-con o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-mips-con o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-mips-con o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -5623,6 +5651,8 @@ r1-mips-rel o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r1-mips-rel o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-mips-rel o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-mips-rel o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-mips-rel o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-mips-rel o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-mips-rel o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-mips-rel o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-mips-rel o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -5962,6 +5992,8 @@ r1-mips-nodevctl o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist
 r1-mips-nodevctl o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r1-mips-nodevctl o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r1-mips-nodevctl o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r1-mips-nodevctl o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r1-mips-nodevctl o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r1-mips-nodevctl o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r1-mips-nodevctl o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r1-mips-nodevctl o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -6390,6 +6422,8 @@ a105-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -6891,6 +6925,8 @@ a105-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -7392,6 +7428,8 @@ a105-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -7801,6 +7839,8 @@ a105-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cp
 a105-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -8263,6 +8303,8 @@ a105-a64 o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-a64 o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-a64 o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-a64 o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-a64 o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-a64 o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-a64 o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-a64 o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-a64 o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -8690,6 +8732,8 @@ a105-a64-con o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-a64-con o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-a64-con o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-a64-con o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-a64-con o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-a64-con o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-a64-con o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-a64-con o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-a64-con o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -9070,6 +9114,8 @@ a105-a64-rel o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a105-a64-rel o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-a64-rel o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-a64-rel o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-a64-rel o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-a64-rel o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-a64-rel o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-a64-rel o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-a64-rel o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -9454,6 +9500,8 @@ a105-a64-nodevctl o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist
 a105-a64-nodevctl o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a105-a64-nodevctl o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a105-a64-nodevctl o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a105-a64-nodevctl o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a105-a64-nodevctl o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a105-a64-nodevctl o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a105-a64-nodevctl o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a105-a64-nodevctl o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -9911,6 +9959,8 @@ pb-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -10257,6 +10307,8 @@ pb-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -10603,6 +10655,8 @@ pb-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -10875,6 +10929,8 @@ pb-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -11194,6 +11250,8 @@ pb-a64g o @out/a64g/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-a64g o @out/a64g/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-a64g o @out/a64g/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-a64g o @out/a64g/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-a64g o @out/a64g/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-a64g o @out/a64g/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-a64g o @out/a64g/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-a64g o @out/a64g/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-a64g o @out/a64g/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -11465,6 +11523,8 @@ pb-a64g-con o @out/a64g/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-a64g-con o @out/a64g/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-a64g-con o @out/a64g/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-a64g-con o @out/a64g/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-a64g-con o @out/a64g/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-a64g-con o @out/a64g/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-a64g-con o @out/a64g/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-a64g-con o @out/a64g/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-a64g-con o @out/a64g/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -11710,6 +11770,8 @@ pb-a64g-rel o @out/a64g/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 pb-a64g-rel o @out/a64g/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-a64g-rel o @out/a64g/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-a64g-rel o @out/a64g/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-a64g-rel o @out/a64g/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-a64g-rel o @out/a64g/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-a64g-rel o @out/a64g/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-a64g-rel o @out/a64g/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-a64g-rel o @out/a64g/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -11959,6 +12021,8 @@ pb-a64g-nodevctl o @out/a64g/obj/lib_persist.cpp.o = -c @repo/player/lib/persist
 pb-a64g-nodevctl o @out/a64g/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 pb-a64g-nodevctl o @out/a64g/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 pb-a64g-nodevctl o @out/a64g/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+pb-a64g-nodevctl o @out/a64g/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+pb-a64g-nodevctl o @out/a64g/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 pb-a64g-nodevctl o @out/a64g/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 pb-a64g-nodevctl o @out/a64g/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 pb-a64g-nodevctl o @out/a64g/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -12479,6 +12543,8 @@ dx160-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -12978,6 +13044,8 @@ dx160-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -13477,6 +13545,8 @@ dx160-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -13916,6 +13986,8 @@ dx160-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.c
 dx160-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -14378,6 +14450,8 @@ dx160-a64 o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-a64 o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-a64 o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-a64 o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-a64 o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-a64 o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-a64 o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-a64 o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-a64 o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -14830,6 +14904,8 @@ dx160-a64-con o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-a64-con o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-a64-con o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-a64-con o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-a64-con o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-a64-con o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-a64-con o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-a64-con o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-a64-con o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -15244,6 +15320,8 @@ dx160-a64-rel o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 dx160-a64-rel o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-a64-rel o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-a64-rel o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-a64-rel o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-a64-rel o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-a64-rel o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-a64-rel o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-a64-rel o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -15662,6 +15740,8 @@ dx160-a64-nodevctl o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persis
 dx160-a64-nodevctl o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 dx160-a64-nodevctl o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 dx160-a64-nodevctl o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+dx160-a64-nodevctl o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+dx160-a64-nodevctl o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 dx160-a64-nodevctl o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 dx160-a64-nodevctl o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 dx160-a64-nodevctl o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -16138,6 +16218,8 @@ a30-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -16626,6 +16708,8 @@ a30-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -17114,6 +17198,8 @@ a30-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -17542,6 +17628,8 @@ a30-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -17992,6 +18080,8 @@ a30-a32 o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-a32 o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-a32 o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-a32 o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-a32 o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-a32 o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-a32 o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-a32 o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-a32 o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -18438,6 +18528,8 @@ a30-a32-con o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-a32-con o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-a32-con o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-a32-con o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-a32-con o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-a32-con o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-a32-con o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-a32-con o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-a32-con o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -18846,6 +18938,8 @@ a30-a32-rel o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a30-a32-rel o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-a32-rel o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-a32-rel o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-a32-rel o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-a32-rel o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-a32-rel o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-a32-rel o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-a32-rel o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -19258,6 +19352,8 @@ a30-a32-nodevctl o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.
 a30-a32-nodevctl o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a30-a32-nodevctl o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a30-a32-nodevctl o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a30-a32-nodevctl o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a30-a32-nodevctl o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a30-a32-nodevctl o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a30-a32-nodevctl o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a30-a32-nodevctl o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -19728,6 +19824,8 @@ a40-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -20216,6 +20314,8 @@ a40-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -20704,6 +20804,8 @@ a40-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -21132,6 +21234,8 @@ a40-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -21582,6 +21686,8 @@ a40-a32 o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-a32 o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-a32 o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-a32 o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-a32 o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-a32 o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-a32 o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-a32 o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-a32 o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -22027,6 +22133,8 @@ a40-a32-con o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-a32-con o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-a32-con o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-a32-con o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-a32-con o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-a32-con o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-a32-con o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-a32-con o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-a32-con o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -22435,6 +22543,8 @@ a40-a32-rel o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a40-a32-rel o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-a32-rel o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-a32-rel o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-a32-rel o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-a32-rel o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-a32-rel o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-a32-rel o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-a32-rel o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -22847,6 +22957,8 @@ a40-a32-nodevctl o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.
 a40-a32-nodevctl o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a40-a32-nodevctl o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a40-a32-nodevctl o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a40-a32-nodevctl o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a40-a32-nodevctl o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a40-a32-nodevctl o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a40-a32-nodevctl o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a40-a32-nodevctl o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -23317,6 +23429,8 @@ a50-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -23805,6 +23919,8 @@ a50-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -24293,6 +24409,8 @@ a50-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -24721,6 +24839,8 @@ a50-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -25171,6 +25291,8 @@ a50-a32 o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-a32 o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-a32 o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-a32 o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-a32 o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-a32 o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-a32 o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-a32 o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-a32 o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -25616,6 +25738,8 @@ a50-a32-con o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-a32-con o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-a32-con o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-a32-con o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-a32-con o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-a32-con o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-a32-con o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-a32-con o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-a32-con o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -26024,6 +26148,8 @@ a50-a32-rel o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 a50-a32-rel o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-a32-rel o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-a32-rel o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-a32-rel o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-a32-rel o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-a32-rel o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-a32-rel o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-a32-rel o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -26436,6 +26562,8 @@ a50-a32-nodevctl o @out/a32/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.
 a50-a32-nodevctl o @out/a32/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 a50-a32-nodevctl o @out/a32/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 a50-a32-nodevctl o @out/a32/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+a50-a32-nodevctl o @out/a32/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+a50-a32-nodevctl o @out/a32/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 a50-a32-nodevctl o @out/a32/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 a50-a32-nodevctl o @out/a32/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 a50-a32-nodevctl o @out/a32/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -26895,6 +27023,8 @@ r4-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -27233,6 +27363,8 @@ r4-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -27571,6 +27703,8 @@ r4-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -27838,6 +27972,8 @@ r4-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -28148,6 +28284,8 @@ r4-a64 o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-a64 o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-a64 o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-a64 o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-a64 o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-a64 o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-a64 o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-a64 o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-a64 o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -28413,6 +28551,8 @@ r4-a64-con o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-a64-con o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-a64-con o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-a64-con o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-a64-con o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-a64-con o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-a64-con o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-a64-con o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-a64-con o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -28652,6 +28792,8 @@ r4-a64-rel o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 r4-a64-rel o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-a64-rel o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-a64-rel o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-a64-rel o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-a64-rel o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-a64-rel o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-a64-rel o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-a64-rel o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -28895,6 +29037,8 @@ r4-a64-nodevctl o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.c
 r4-a64-nodevctl o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 r4-a64-nodevctl o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 r4-a64-nodevctl o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+r4-a64-nodevctl o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+r4-a64-nodevctl o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 r4-a64-nodevctl o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 r4-a64-nodevctl o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 r4-a64-nodevctl o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -29218,6 +29362,8 @@ m500-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -29724,6 +29870,8 @@ m500-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -30230,6 +30378,8 @@ m500-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -30676,6 +30826,8 @@ m500-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cp
 m500-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -31143,6 +31295,8 @@ m500-a64 o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-a64 o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-a64 o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-a64 o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-a64 o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-a64 o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-a64 o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-a64 o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-a64 o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -31603,6 +31757,8 @@ m500-a64-con o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-a64-con o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-a64-con o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-a64-con o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-a64-con o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-a64-con o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-a64-con o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-a64-con o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-a64-con o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -32022,6 +32178,8 @@ m500-a64-rel o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 m500-a64-rel o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-a64-rel o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-a64-rel o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-a64-rel o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-a64-rel o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-a64-rel o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-a64-rel o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-a64-rel o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -32445,6 +32603,8 @@ m500-a64-nodevctl o @out/a64/obj/lib_persist.cpp.o = -c @repo/player/lib/persist
 m500-a64-nodevctl o @out/a64/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 m500-a64-nodevctl o @out/a64/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 m500-a64-nodevctl o @out/a64/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+m500-a64-nodevctl o @out/a64/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+m500-a64-nodevctl o @out/a64/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 m500-a64-nodevctl o @out/a64/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 m500-a64-nodevctl o @out/a64/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 m500-a64-nodevctl o @out/a64/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -32916,6 +33076,8 @@ ap80-host o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 ap80-host o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-host o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-host o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-host o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-host o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-host o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-host o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-host o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -33267,6 +33429,8 @@ ap80-asan o @out/asan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 ap80-asan o @out/asan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-asan o @out/asan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-asan o @out/asan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-asan o @out/asan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-asan o @out/asan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-asan o @out/asan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-asan o @out/asan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-asan o @out/asan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -33618,6 +33782,8 @@ ap80-tsan o @out/tsan/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 ap80-tsan o @out/tsan/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-tsan o @out/tsan/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-tsan o @out/tsan/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-tsan o @out/tsan/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-tsan o @out/tsan/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-tsan o @out/tsan/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-tsan o @out/tsan/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-tsan o @out/tsan/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -33898,6 +34064,8 @@ ap80-host-con o @out/host/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cp
 ap80-host-con o @out/host/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-host-con o @out/host/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-host-con o @out/host/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-host-con o @out/host/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-host-con o @out/host/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-host-con o @out/host/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-host-con o @out/host/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-host-con o @out/host/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -34220,6 +34388,8 @@ ap80-mips o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cpp
 ap80-mips o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-mips o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-mips o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-mips o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-mips o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-mips o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-mips o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-mips o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -34498,6 +34668,8 @@ ap80-mips-con o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cp
 ap80-mips-con o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-mips-con o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-mips-con o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-mips-con o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-mips-con o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-mips-con o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-mips-con o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-mips-con o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -34749,6 +34921,8 @@ ap80-mips-rel o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persist.cp
 ap80-mips-rel o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-mips-rel o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-mips-rel o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-mips-rel o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-mips-rel o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-mips-rel o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-mips-rel o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-mips-rel o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp
@@ -35004,6 +35178,8 @@ ap80-mips-nodevctl o @out/mips/obj/lib_persist.cpp.o = -c @repo/player/lib/persi
 ap80-mips-nodevctl o @out/mips/obj/lib_playlists.cpp.o = -c @repo/player/lib/playlists.cpp
 ap80-mips-nodevctl o @out/mips/obj/lib_playlog.cpp.o = -c @repo/player/lib/playlog.cpp
 ap80-mips-nodevctl o @out/mips/obj/lib_cardlog.cpp.o = -c @repo/player/lib/cardlog.cpp
+ap80-mips-nodevctl o @out/mips/obj/lib_listenlog.cpp.o = -c @repo/player/lib/listenlog.cpp
+ap80-mips-nodevctl o @out/mips/obj/lib_listensum.cpp.o = -c @repo/player/lib/listensum.cpp
 ap80-mips-nodevctl o @out/mips/obj/lib_ogg.cpp.o = -c @repo/player/lib/ogg.cpp
 ap80-mips-nodevctl o @out/mips/obj/lib_rules.cpp.o = -DFUNEOS_SCAN_RULES="@rules" -c @repo/player/lib/rules.cpp
 ap80-mips-nodevctl o @out/mips/obj/lib_scan.cpp.o = -c @repo/player/lib/scan.cpp

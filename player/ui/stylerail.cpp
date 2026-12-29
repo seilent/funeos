@@ -12378,11 +12378,15 @@ int Style::row_right(const Side& sd, int row) const
     return w;
 }
 
-std::string Style::value_fit(const Side& sd, const std::string& title, const std::string& value) const
+std::string Style::value_fit(const Side& sd, const std::string& title, const std::string& value, size_t keep) const
 {
     TextStyle st{Weight::StyleSemiBold, px_of(tok::rail_textTitle)};
     int room = edge_of(sd) - px_of(tok::rail_contentX0) - px_of(tok::rail_trackTitleGap);
-    return fit(kTextValue, value, std::max(room * 64 - fonts_.width64(st, title.c_str()), 0));
+    std::string out = fit(kTextValue, value, std::max(room * 64 - fonts_.width64(st, title.c_str()), 0));
+    if (!keep || out == value)
+        return out;
+    std::string kept = value.substr(0, keep);
+    return fonts_.width64(kTextValue, out.c_str()) < fonts_.width64(kTextValue, kept.c_str()) ? kept : out;
 }
 
 std::shared_ptr<const View> Style::view_snap(const View& v) const

@@ -13,6 +13,14 @@ namespace {
 
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 
+Role row_role(const LedPage::LRow& r)
+{
+    Role o = role::pageRowTitle;
+    if (r.named)
+        o.tcase = Case::Mixed;
+    return o;
+}
+
 }
 
 bool LedPage::Rows::find(uint64_t k, int& row, int& col) const
@@ -32,7 +40,7 @@ void LedPage::start()
     chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     list_.set_fonts(&fonts_, [this](Fonts& f, int row, const Row&, RowLines& l) {
         const LRow& r = rows_.v[(size_t)row];
-        int h = settings_row_h(f, role::pageRowTitle, r.title, r.value, r.words, r.mixed);
+        int h = settings_row_h(f, row_role(r), r.title, r.value, r.words, r.mixed);
         heights_[(size_t)row] = h;
         l.add[0] = (int16_t)(h - px(sz().settingsPitch));
     });
@@ -171,7 +179,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
         if (!bare && back_glow_.key() == i && !back_glow_.live(now))
             back_glow_.clear();
         PressGlow* g = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
-        ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
+        ok = draw_settings_row(c, fonts_, row_role(r), r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
                                r.words, lit, g, now, false, r.mixed, heights_[(size_t)i],
                                (size_t)(tok::textLines >> kFxBits)) &&
              ok;
@@ -238,7 +246,8 @@ bool LedPage::rest_busy(int64_t now) const
 uint64_t LedPage::row_stamp(int i) const
 {
     const LRow& r = rows_.v[(size_t)i];
-    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.key, (uint64_t)r.mixed, (uint64_t)r.swatch});
+    uint64_t h = stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.key, (uint64_t)r.mixed, (uint64_t)r.named,
+                            (uint64_t)r.swatch});
     for (const std::string& w : r.words)
         h = stamp_mix({h, hash64(w)});
     return h;
@@ -260,7 +269,7 @@ bool LedPage::lifts(int i) const
 void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
 {
     const LRow& r = rows_.v[(size_t)i];
-    p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_px(i + 1), r.words, false,
+    p = settings_row_parts(fonts_, row_role(r), r.title, r.value, top, list_.row_px(i + 1), r.words, false,
                            r.mixed, box, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits));
     if (r.swatch)
         p.swatch = settings_swatch_box(top, list_.row_px(i + 1) - list_.row_px(i)).intersect(p.band);

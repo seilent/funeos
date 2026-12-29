@@ -10,6 +10,7 @@
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
 #include "../gfx/wrap.h"
+#include "../lib/listenlog.h"
 #include "../lib/thumbs.h"
 #include "../lib/util.h"
 #include "../sys/wall.h"
@@ -70,6 +71,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::PlayThrough: return "what plays when the queue ends";
     case K::Resume: return "pick up where you left off";
     case K::StatusVolume: return "show the volume next to the clock";
+    case K::Stats: return "your listening time and most played songs";
     case K::Saver: return "CHARGE: only while plugged in";
     case K::SaverLyricsScene: return "show lyrics on the saver";
     case K::SaverBlur: return "blur the photo behind the saver";
@@ -512,6 +514,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         true);
     if (info_.history > 0)
         row(Key::ClearHistory, "clear history", "", true);
+    if constexpr (kListenStats)
+        row(Key::Stats, "statistics", "", true);
     if (!host && (info_.card_checkable || info_.card_checking))
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (!host && (info_.card_ejectable || info_.card_ejecting || info_.card_ejected))
@@ -2468,6 +2472,8 @@ SettingsPage::Act SettingsPage::act_of(const SRow& r, bool& step) const
         return Act::Rescan;
     if (r.key == Key::ClearHistory)
         return Act::ClearHistory;
+    if (r.key == Key::Stats)
+        return Act::Stats;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
     if (r.key == Key::PowerSuspend)

@@ -167,10 +167,30 @@ inline int64_t play_rule_ms(int64_t dur) { return std::min<int64_t>(dur / 2, 240
 
 constexpr int64_t kPlayTotalSlackMs = 1000;
 
+enum class PlayFrom : uint8_t { None, Card, Internal, Phone, Service, Receiver, Browser };
+
+constexpr uint32_t kPlayHeardMs = 5000;
+
+struct PlaySong {
+    uint64_t id = 0;
+    PlayFrom from = PlayFrom::None;
+    uint16_t year = 0, track_no = 0, disc_no = 0;
+    uint32_t dur_ms = 0;
+    std::string title, artist, album, album_artist, genre, service;
+    std::vector<std::string> artists;
+};
+
+struct PlayHeard {
+    PlaySong song;
+    uint32_t ms = 0;
+    bool counted = false;
+    int64_t boot_open = -1;
+};
+
 struct PlayCarry {
     uint64_t track = 0;
-    uint32_t played = 0, heard = 0, key = 0;
-    bool crossed = false;
+    uint32_t played = 0, heard = 0, key = 0, put = 0;
+    bool crossed = false, put_count = false;
     int64_t boot_open = -1, linked = 0;
     PlayEntry entry;
 };
@@ -189,6 +209,10 @@ public:
         return entry_;
     }
     std::vector<PlayEntry> take() { return std::exchange(done_, {}); }
+    bool need_song() const { return open_ && track_ && song_.from == PlayFrom::None; }
+    void set_song(PlaySong s) { song_ = std::move(s); }
+    std::vector<PlayHeard> take_heard() { return std::exchange(heard_done_, {}); }
+    void close();
     bool carry(uint64_t track, PlayCarry& out);
     void arm(PlayCarry c, bool join);
     void arm_key(uint32_t key)
@@ -203,14 +227,18 @@ private:
     void adopt(uint32_t key, uint64_t track);
     void add(int64_t pos, int64_t boot, bool live, bool audible);
     void cross(int64_t pos, bool live);
+    void put_heard();
+    void tail(int64_t ms);
 
-    bool open_ = false, crossed_ = false, counting_ = false, rebase_ = false, seek_ = false, need_text_ = false;
+    bool open_ = false, crossed_ = false, counting_ = false, ended_ = false, put_count_ = false, rebase_ = false, seek_ = false, need_text_ = false;
     bool live_ = false, total_ = false, audible_ = true;
-    uint32_t key_ = 0, played_ = 0, heard_ = 0;
+    uint32_t key_ = 0, played_ = 0, heard_ = 0, put_ms_ = 0;
     uint64_t track_ = 0;
-    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, ran_ = 0;
+    int64_t boot_open_ = -1, pos_ = 0, boot_ = 0, dur_ = 0, linked_ = 0, ran_ = 0, tail_ = 0;
     PlayEntry entry_;
     std::vector<PlayEntry> done_;
+    PlaySong song_;
+    std::vector<PlayHeard> heard_done_;
     PlayCarry arm_;
 };
 
@@ -225,12 +253,22 @@ struct RxPlay {
     std::string name;
 };
 
+struct RxHeard {
+    PlayHeard heard;
+    std::string name;
+};
+
 class RxPlays {
 public:
     void sample(const RxSample& s);
-    void end() { open_ = left_ = false; }
+    void end()
+    {
+        close();
+        left_ = false;
+    }
     int64_t due(int64_t now) const;
     std::vector<RxPlay> take() { return std::exchange(done_, {}); }
+    std::vector<RxHeard> take_heard() { return std::exchange(heard_done_, {}); }
 
 private:
     bool same(const RxSample& s, std::string_view title, std::string_view artist) const;
@@ -238,12 +276,14 @@ private:
     bool repeat(const RxSample& s) const;
     void start(const RxSample& s, std::string_view title, std::string_view artist);
     void cross();
+    void close();
 
     bool open_ = false, crossed_ = false, counting_ = false, left_ = false;
     std::string device_, name_, title_, artist_, album_;
     uint32_t played_ = 0;
     int64_t dur_ = 0, pos_ = -1, mono_ = 0, boot_open_ = -1, left_boot_ = 0;
     std::vector<RxPlay> done_;
+    std::vector<RxHeard> heard_done_;
 };
 
 }

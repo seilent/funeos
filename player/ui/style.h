@@ -694,13 +694,14 @@ struct SetRow {
     std::string room, pair;
     Part part = Whole;
     bool under = false;
+    int value_keep = 0;
     bool operator==(const SetRow& o) const
     {
         return title == o.title && value == o.value && svc == o.svc && key == o.key && acts == o.acts &&
                title_given == o.title_given && value_given == o.value_given && value_cut == o.value_cut &&
                line == o.line && opens == o.opens && verb == o.verb && toggle == o.toggle && pos == o.pos &&
                n == o.n && zero == o.zero && picks == o.picks && fact == o.fact && part == o.part &&
-               pair == o.pair && under == o.under;
+               pair == o.pair && under == o.under && value_keep == o.value_keep;
     }
 };
 
@@ -766,8 +767,8 @@ static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <=
               "a Settings section's name keeps its slot inside its head");
 constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
-                                        PageId::Eq,   PageId::Bt,  PageId::System};
-constexpr int kListPageCount = 7;
+                                        PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats};
+constexpr int kListPageCount = 8;
 
 constexpr int page_slot(PageId id)
 {
@@ -2325,7 +2326,7 @@ private:
     static uint32_t first_item(PageId id)
     {
         return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan ||
-                       id == PageId::System
+                       id == PageId::System || id == PageId::Stats
                    ? 0
                    : kNone;
     }
@@ -3013,7 +3014,7 @@ private:
     RowFit row_fit(const Side& sd, const Item& it, int right64) const;
     int right_w64(const Item& it) const;
     int row_right(const Side& sd, int row) const;
-    std::string value_fit(const Side& sd, const std::string& title, const std::string& value) const;
+    std::string value_fit(const Side& sd, const std::string& title, const std::string& value, size_t keep = 0) const;
     int row_ink(const Side& sd, int row, bool band = false) const;
     int row_end(const Side& sd, int row, bool name) const;
     bool page_plain(int side, int64_t now) const;

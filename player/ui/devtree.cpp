@@ -1056,6 +1056,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.lineout";
     case K::ClearHistory:
         return "dialog.clearhistory";
+    case K::ClearStats:
+        return "dialog.clearstats";
     case K::ClearQueue:
         return "dialog.clearqueue";
     case K::ClearFavs:

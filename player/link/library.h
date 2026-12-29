@@ -123,5 +123,7 @@ void link_item_artists(const Snapshot& s, uint32_t track, std::vector<std::strin
                        std::vector<std::string>& mbids);
 bool link_play_entry(const Snapshot& s, uint32_t track, PlayEntry& e);
 bool link_play_text(const TrackView& v, PlayEntry& e);
+PlaySong link_play_song(const Snapshot& s, uint32_t track);
+bool link_play_song(const TrackView& v, PlaySong& out);
 
 }

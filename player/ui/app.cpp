@@ -91,6 +91,11 @@ static_assert(sizeof kHomeOrder / sizeof kHomeOrder[0] == kHomeRanks, "every Hom
 constexpr const char* kMusicSub = "albums artists playlists songs genres";
 constexpr const char* kMusicSubNoLists = "albums artists songs genres";
 constexpr const char* kHistorySub = "recent new";
+constexpr const char* kStatsSpans[] = {"this month", "last month", "this year", "all time"};
+constexpr const char* kStatsTops[] = {"songs", "artists", "albums"};
+static_assert(std::size(kStatsSpans) == (size_t)kListenSpans && std::size(kStatsTops) == (size_t)kListenTops);
+constexpr size_t kStatsRows = 10;
+constexpr int64_t kStatsPollMs = 500, kStatsPutMs = 5000;
 
 int home_rank(const char* name)
 {
@@ -134,6 +139,7 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::Wifi, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Led, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Web, role::settingsItem.tcase, role::settingsItem.weight},
+                                 {PageId::Stats, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::Rescan, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::CompanionPair, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::List, role::listCollection.tcase, role::listCollection.weight},
@@ -534,7 +540,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
       saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), style_(fonts, tiles), bt_page_(fonts, glyphs_),
       usb_dac_page_(fonts),
-      led_page_(fonts), web_page_(fonts, "web ui"), first_page_(fonts, "setup"), pair_page_(fonts, glyphs_),
+      led_page_(fonts), web_page_(fonts, "web ui"), stats_page_(fonts, "statistics"), first_page_(fonts, "setup"), pair_page_(fonts, glyphs_),
       wifi_page_(fonts, glyphs_),
       stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
@@ -726,6 +732,7 @@ void App::start(int64_t now)
     usb_dac_page_.start();
     led_page_.start();
     web_page_.start();
+    stats_page_.start();
     first_page_.start();
     pair_page_.start();
     rescan_chrome_.measure(fonts_, "library", {});
@@ -6290,6 +6297,19 @@ void App::track_play()
             e.track = 0;
         }
     }
+    if (tracker_.need_song()) {
+        PlaySong song;
+        if (const TrackView* at = v ? v : pv) {
+            if (link_play_song(*at, song)) {
+                song.id = s.track;
+                if (v)
+                    song.service = svc_track_path(v->service, key);
+                tracker_.set_song(std::move(song));
+            }
+        } else if (lib && t < lib->tracks()) {
+            tracker_.set_song(link_play_song(*lib, t));
+        }
+    }
     if (bt_.role != BtRole::Receiver || tracker_.open()) {
         rx_plays_.end();
     } else {
@@ -6347,6 +6367,180 @@ void App::track_play()
         }
         write_play(p.entry, s.boot_ms, true);
     }
+    listen_take(s.boot_ms);
+    if (s.playing || bt_.role == BtRole::Receiver)
+        heard_out_ = player_->out();
+}
+
+void App::open_stats(int64_t now)
+{
+    stats_rows();
+    if (!press_take(PageId::Stats, (int)SettingsPage::Key::Stats))
+        stats_page_.open(now);
+    push_row_ = settings_.focus_row();
+    push_page(PageId::Stats, now);
+    stats_ask();
+}
+
+void App::stats_drop()
+{
+    if (stats_stop_)
+        stats_stop_->store(true);
+    stats_stop_.reset();
+    stats_sum_ = ListenSum();
+    stats_ready_ = false;
+}
+
+void App::stats_ask()
+{
+    if (!listen_)
+        return;
+    if (stats_stop_)
+        stats_stop_->store(true);
+    stats_stop_ = std::make_shared<std::atomic<bool>>(false);
+    stats_rev_ = listen_->rev();
+    auto out = std::make_shared<ListenSum>();
+    int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    if (zone_of_)
+        wall += zone_of_(wall);
+    search_worker_.post([dir = listen_->dir(), span = stats_span_, top = stats_top_, wall, stop = stats_stop_,
+                         out] { listen_sum(dir, span, top, wall, kStatsRows, *stop, *out); },
+                        [this, stop = stats_stop_, out] {
+                            if (stop != stats_stop_)
+                                return;
+                            stats_stop_.reset();
+                            stats_sum_ = std::move(*out);
+                            stats_ready_ = true;
+                            stats_rows();
+                        });
+}
+
+bool App::stats_looked() const { return at_top(PageId::Stats) && !off_ && !saver_shown(); }
+
+std::string App::stats_value(size_t i, bool upper) const
+{
+    const ListenRow& t = stats_sum_.top[i];
+    std::string n = std::to_string(t.plays) + (t.plays == 1 ? " play" : " plays");
+    return (upper ? row_upper(n) : n) + (t.sub.empty() ? std::string() : ", " + t.sub);
+}
+
+void App::stats_tick()
+{
+    if (!listen_)
+        return;
+    if (listen_->rev() != stats_seen_) {
+        stats_seen_ = listen_->rev();
+        stats_put_ = -1;
+    }
+    if (stats_looked() && stats_rev_ != stats_seen_)
+        stats_ask();
+}
+
+void App::stats_rows()
+{
+    using K = SettingsPage::Key;
+    std::vector<LedPage::LRow> r;
+    std::vector<std::string> spans(std::begin(kStatsSpans), std::end(kStatsSpans)),
+        tops(std::begin(kStatsTops), std::end(kStatsTops));
+    auto put = [&](K k, const std::string& title, const std::string& value, std::vector<std::string> words = {},
+                   bool named = false) { r.push_back({k, title, value, std::move(words), named, false, true, named}); };
+    put(K::StatsSpan, "period", spans[(size_t)stats_span_], spans);
+    bool some = stats_ready_ && (stats_sum_.plays || stats_sum_.secs);
+    if (!some) {
+        put(K::StatsTime, "listened", stats_ready_ ? "nothing played" : "loading");
+    } else {
+        uint32_t m = stats_sum_.secs / 60;
+        std::string h = m >= 60 ? std::to_string(m / 60) + " h" : std::string();
+        std::string rest = m % 60 ? std::to_string(m % 60) + " min" : std::string();
+        put(K::StatsTime, "listened", !m ? "under 1 min" : h + (h.empty() || rest.empty() ? "" : " ") + rest);
+    }
+    if (some && stats_sum_.plays) {
+        uint32_t d = stats_sum_.days;
+        put(K::StatsPlays, "plays",
+            std::to_string(stats_sum_.plays) +
+                (d ? " on " + std::to_string(d) + (d == 1 ? " day" : " days") : std::string()));
+        put(K::StatsTop, "most played", tops[(size_t)stats_top_], tops);
+        for (size_t i = 0; i < stats_sum_.top.size() && i < kStatsRows; i++)
+            put((K)((int)K::StatsRow + (int)i), stats_sum_.top[i].title, stats_value(i, true), {}, true);
+    }
+    put(K::ListenStats, "keep statistics", prefs().listen_stats ? "on" : "off", {"on", "off"});
+    if (listen_ && listen_->any())
+        put(K::ClearStats, "clear statistics", "");
+    stats_page_.set_rows(r, now_);
+}
+
+void App::stats_act(LedPage::Act a, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (a == LedPage::Act::Back) {
+        pop_page(now);
+        return;
+    }
+    if (a != LedPage::Act::Pick)
+        return;
+    switch (stats_page_.focus_key()) {
+    case K::StatsSpan:
+        stats_span_ = (ListenSpan)(((int)stats_span_ + 1) % kListenSpans);
+        stats_ready_ = false;
+        break;
+    case K::StatsTop:
+        stats_top_ = (ListenTop)(((int)stats_top_ + 1) % kListenTops);
+        stats_sum_.top.clear();
+        break;
+    case K::ListenStats: {
+        Prefs p = prefs();
+        p.listen_stats = !p.listen_stats;
+        apply_prefs(p, now);
+        stats_rows();
+        return;
+    }
+    case K::ClearStats:
+        open_dialog(DialogKind::ClearStats, "clear statistics?", {kYes, kNo}, 1, now);
+        return;
+    default:
+        return;
+    }
+    stats_ask();
+    stats_rows();
+}
+
+void App::listen_take(int64_t boot)
+{
+    for (const PlayHeard& h : tracker_.take_heard())
+        listen(h, boot);
+    for (const RxHeard& r : rx_plays_.take_heard())
+        if (bt_app(r.name) == BtApp::Named)
+            listen(r.heard, boot);
+}
+
+void App::listen_quit()
+{
+    stats_drop();
+    tracker_.close();
+    rx_plays_.end();
+    listen_take(boot_now());
+}
+
+void App::listen(const PlayHeard& h, int64_t boot)
+{
+    if (!listen_ || !prefs().listen_stats)
+        return;
+    int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    ListenWhen w;
+    w.boot_s = h.boot_open / 1000;
+    if (h.song.from != PlayFrom::Browser)
+        w.out = heard_out_;
+    if (wall_year_ok(wall)) {
+        w.timed = true;
+        w.local_s = wall - (boot - h.boot_open) / 1000;
+        w.has_zone = zone_of_ || (playlog_ && playlog_->has_zone());
+        w.zone_s = zone_of_ ? zone_of_(w.local_s) : w.has_zone ? playlog_->zone_s() : 0;
+        if (zone_of_)
+            w.local_s += w.zone_s;
+    }
+    listen_->set_name(dev_name());
+    listen_->put(h, w);
+    stats_put_ = now_ + kStatsPutMs;
 }
 
 void App::write_play(PlayEntry& e, int64_t boot, bool rx)
@@ -6467,12 +6661,22 @@ void App::link_comp(const std::string& device, uint8_t comp)
 
 bool App::clock_to(int64_t s, bool has_zone, int32_t zone, int64_t step_s)
 {
+    int64_t old = wall_ ? wall_() : (int64_t)time(nullptr), moved = 0;
+    bool rezone = false;
+    if (wall_year_ok(old)) {
+        bool zones = has_zone && playlog_ && playlog_->has_zone();
+        moved = zones ? s - zone - (old - playlog_->zone_s()) : s - old;
+        moved = std::llabs(moved) < 2 ? 0 : moved;
+        rezone = !zones && moved;
+    }
     if (!set_clock_ || !set_clock_(s))
         return false;
     if (playlog_)
         playlog_->clock_set(s, boot_now(), has_zone, zone, step_s);
     if (cardlog_)
         cardlog_->store().clock_set(s, boot_now(), has_zone, zone, step_s);
+    if (listen_)
+        listen_->clock_set(s - boot_now() / 1000, has_zone, zone, moved, rezone);
     if (bd_src_)
         bd_src_->set_zone(has_zone, zone);
     return true;
@@ -8739,6 +8943,8 @@ const char* App::page_name() const
         return "led";
     case PageId::Web:
         return "webui";
+    case PageId::Stats:
+        return "statistics";
     case PageId::FirstStart:
         return "firststart";
     case PageId::Stream:
@@ -8821,6 +9027,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Web:
         web_page_.render(c, now, bare, hide_focus);
+        break;
+    case PageId::Stats:
+        stats_page_.render(c, now, bare, hide_focus);
         break;
     case PageId::FirstStart:
         first_page_.render(c, now, bare, hide_focus);
@@ -8934,6 +9143,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Web:
         web_page_.step(now);
         return web_page_.update(c, now);
+    case PageId::Stats:
+        stats_page_.step(now);
+        return stats_page_.update(c, now);
     case PageId::FirstStart:
         first_page_.step(now);
         return first_page_.update(c, now);
@@ -9023,6 +9235,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &led_page_.thumb_fade();
     case PageId::Web:
         return &web_page_.thumb_fade();
+    case PageId::Stats:
+        return &stats_page_.thumb_fade();
     case PageId::FirstStart:
         return &first_page_.thumb_fade();
     case PageId::List:
@@ -9089,6 +9303,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return led_page_.animating(now);
     case PageId::Web:
         return web_page_.animating(now);
+    case PageId::Stats:
+        return stats_page_.animating(now);
     case PageId::FirstStart:
         return first_page_.animating(now);
     case PageId::List:
@@ -9162,6 +9378,8 @@ bool App::page_in_motion(PageId id, int64_t now) const
         return led_page_.in_motion(now);
     case PageId::Web:
         return web_page_.in_motion(now);
+    case PageId::Stats:
+        return stats_page_.in_motion(now);
     case PageId::FirstStart:
         return first_page_.in_motion(now);
     case PageId::List:
@@ -9232,6 +9450,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return led_page_.idle(now);
     case PageId::Web:
         return web_page_.idle(now);
+    case PageId::Stats:
+        return stats_page_.idle(now);
     case PageId::FirstStart:
         return first_page_.idle(now);
     case PageId::List:
@@ -9304,6 +9524,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return led_page_.held(now, out);
         case PageId::Web:
             return web_page_.held(now, out);
+        case PageId::Stats:
+            return stats_page_.held(now, out);
         case PageId::FirstStart:
             return first_page_.held(now, out);
         case PageId::List:
@@ -9499,6 +9721,8 @@ void App::page_leave(PageId id, int64_t now)
         svc_login_.leave();
     if (id == PageId::Wifi)
         wifi_page_.drop_typed();
+    if (id == PageId::Stats)
+        stats_drop();
 }
 
 void App::leave_tiles(PageId id)
@@ -14584,6 +14808,7 @@ bool App::confirm_dialog() const
     case DialogKind::DeleteAlbum:
     case DialogKind::Delete:
     case DialogKind::ClearHistory:
+    case DialogKind::ClearStats:
     case DialogKind::ClearQueue:
     case DialogKind::ClearFavs:
     case DialogKind::Format:
@@ -14948,6 +15173,15 @@ void App::dialog_act(const std::string& item, int64_t now)
     if (dialog_ == DialogKind::ClearHistory) {
         if (item == kYes && marks_)
             marks_->clear_history();
+        return;
+    }
+    if (dialog_ == DialogKind::ClearStats) {
+        if (item == kYes && listen_) {
+            listen_->set_name(dev_name());
+            listen_->clear();
+            stats_put_ = now_ + kStatsPutMs;
+            stats_page_.focus_on(SettingsPage::Key::StatsSpan, now);
+        }
         return;
     }
     if (dialog_ == DialogKind::DeleteSong) {
@@ -23660,6 +23894,10 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_dialog(DialogKind::ClearHistory, "clear history?", {songs_label(marks_->history().size()), kYes, kNo}, 2,
                     now, 1);
         return;
+    case SettingsPage::Act::Stats:
+        if (shown(PageId::Settings) && over_ == Over::None)
+            open_stats(now);
+        return;
     case SettingsPage::Act::Service: {
         open_svc_sheet(settings_.service(), now);
         return;
@@ -28174,7 +28412,7 @@ void App::style_set_feed()
         m.rows.assign(1, {});
         std::vector<style::SetRow>& rows = m.rows[0];
         using K = SettingsPage::Key;
-        constexpr K kPages[] = {K::Eq, K::EarEq, K::Wifi, K::Led, K::WebUi, K::CompanionPair};
+        constexpr K kPages[] = {K::Eq, K::EarEq, K::Wifi, K::Led, K::WebUi, K::CompanionPair, K::Stats};
         const std::vector<SettingsPage::Shown> shown = settings_.shown();
         bool radio = std::any_of(shown.begin(), shown.end(), [](const auto& s) { return s.key == K::Wifi; });
         auto wifi_row = [&] {
@@ -28258,6 +28496,8 @@ void App::style_pages_feed(int64_t now)
                 style_wifi_rows(m);
             } else if (id == PageId::Web) {
                 style_web_rows(m);
+            } else if (id == PageId::Stats) {
+                style_stats_rows(m);
             } else if (id == PageId::Rescan) {
                 style_rescan_rows(m);
             } else if (id == PageId::System) {
@@ -28412,6 +28652,28 @@ void App::style_web_rows(style::SetModel& m) const
     }
 }
 
+void App::style_stats_rows(style::SetModel& m) const
+{
+    using K = SettingsPage::Key;
+    m.words = {"statistics"};
+    m.rows.resize(1);
+    for (const LedPage::LRow& row : stats_page_.rows()) {
+        style::SetRow r;
+        r.title = row.title;
+        size_t at = (size_t)((int)row.key - (int)K::StatsRow);
+        r.value = row.named && at < stats_sum_.top.size() ? stats_value(at, false) : row.value;
+        r.key = (int)row.key;
+        r.acts = row.key == K::StatsSpan || row.key == K::StatsTop || row.key == K::ListenStats ||
+                 row.key == K::ClearStats;
+        r.title_given = r.value_given = row.mixed;
+        r.value_cut = true;
+        r.value_keep = row.named ? (int)std::min(r.value.find(", "), r.value.size()) : 0;
+        if (row.key == K::ListenStats)
+            style_switch(r, prefs().listen_stats);
+        m.rows[0].push_back(std::move(r));
+    }
+}
+
 void App::style_pair_rows(style::SetModel& m) const
 {
     m.words = {"pair phone app"};
@@ -28440,6 +28702,8 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
             wifi_act(wifi_page_.press((int)style_.page_item(), std::strtoull(p.svc.c_str(), nullptr, 10), now), now);
         else if (at_top(PageId::Web) && web_page_.focus_on((SettingsPage::Key)p.key, now))
             web_act(LedPage::Act::Pick, now);
+        else if (at_top(PageId::Stats) && stats_page_.focus_on((SettingsPage::Key)p.key, now))
+            stats_act(LedPage::Act::Pick, now);
         else if (at_top(PageId::CompanionPair) && pair_page_.pick() == PairPage::Act::Open)
             pair_window(true, now);
         else if (at_top(PageId::Eq))
@@ -29185,6 +29449,7 @@ bool App::style_ask(DialogKind k)
     case DialogKind::Usb:
     case DialogKind::PairCode:
     case DialogKind::AutoNotice:
+    case DialogKind::ClearStats:
         return true;
     default:
         return false;
@@ -29436,6 +29701,10 @@ bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool
     }
     if (id == PageId::Web) {
         web_act(web_page_.event(e, now), now);
+        return true;
+    }
+    if (id == PageId::Stats) {
+        stats_act(stats_page_.event(e, now), now);
         return true;
     }
     if (id == PageId::FirstStart) {
@@ -33153,6 +33422,8 @@ bool App::pressed_item() const
         return led_page_.pressed_item();
     case PageId::Web:
         return web_page_.pressed_item();
+    case PageId::Stats:
+        return stats_page_.pressed_item();
     case PageId::FirstStart:
         return first_page_.pressed_item();
     case PageId::List:
@@ -33299,6 +33570,7 @@ void App::take_touch(bool np)
     usb_dac_page_.cancel_touch();
     led_page_.cancel_touch();
     web_page_.cancel_touch();
+    stats_page_.cancel_touch();
     first_page_.cancel_touch();
     pair_page_.cancel_touch();
     wifi_page_.cancel_touch();
@@ -33556,6 +33828,7 @@ void App::select_edge(bool down, int64_t now)
         usb_dac_page_.key_up();
         led_page_.key_up();
         web_page_.key_up();
+        stats_page_.key_up();
         first_page_.key_up();
         return;
     }
@@ -33656,6 +33929,9 @@ void App::select_edge(bool down, int64_t now)
         break;
     case PageId::Web:
         web_page_.key_down(now);
+        break;
+    case PageId::Stats:
+        stats_page_.key_down(now);
         break;
     case PageId::FirstStart:
         first_page_.key_down(now);
@@ -41975,6 +42251,7 @@ void App::tick_at(int64_t now, bool frame_only)
     plays_tick();
     if (playlog_)
         playlog_->tick(now);
+    stats_tick();
     card_log_tick(now);
     if (!style_on()) {
         int st = play_state();
@@ -42930,6 +43207,8 @@ int64_t App::wake_step() const
         take(first_draw_ + kBootAnswerMs);
     if (playlog_)
         take(playlog_->due(now_));
+    if (stats_put_ > now_ && stats_looked())
+        take(now_ + kStatsPollMs);
     if (cardlog_)
         take(cardlog_->due(now_));
     take(seek_wake());
@@ -43112,6 +43391,7 @@ int64_t App::wake_step() const
         take(usb_dac_page_.press_due(now_));
         take(led_page_.press_due(now_));
         take(web_page_.press_due(now_));
+        take(stats_page_.press_due(now_));
         take(first_page_.press_due(now_));
         take(pair_page_.press_due(now_));
         take(wifi_page_.press_due(now_));
@@ -44610,6 +44890,9 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
         break;
     case PageId::Web:
         pick(web_page_);
+        break;
+    case PageId::Stats:
+        pick(stats_page_);
         break;
     case PageId::FirstStart:
         pick(first_page_);
@@ -52177,6 +52460,7 @@ bool App::rows_in_clip(PageId id)
     case PageId::Eq:
     case PageId::Led:
     case PageId::Web:
+    case PageId::Stats:
     case PageId::FirstStart:
     case PageId::Settings:
     case PageId::UsbDac:
@@ -53472,6 +53756,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&led_page_.chrome());
     case PageId::Web:
         return const_cast<Chrome*>(&web_page_.chrome());
+    case PageId::Stats:
+        return const_cast<Chrome*>(&stats_page_.chrome());
     case PageId::FirstStart:
         return const_cast<Chrome*>(&first_page_.chrome());
     case PageId::SvcLogin:
@@ -55501,6 +55787,8 @@ App::PrepStamp App::prep_stamp(PageId id)
         s.rev += pair_page_.text_rev();
     else if (id == PageId::FirstStart)
         s.rev += first_page_.text_rev();
+    else if (id == PageId::Stats)
+        s.rev += stats_page_.text_rev();
     else if (id == PageId::SvcLogin)
         s.rev += svc_login_.text_rev();
     else if (DetailPage* d = rest_detail(id))
@@ -55630,13 +55918,15 @@ void App::move_prepare(int item, int row, int64_t now)
         bool lb_web = k == SettingsPage::Key::ListenBrainz && kWebUi && web_send_ &&
                       scrob_v_.svc[kScrobRowListenBrainz].row == ScrobRow::SignedOut;
         web = web || lb_web;
-        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led && !web && !lfm)
+        bool stats = k == SettingsPage::Key::Stats;
+        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led && !web && !stats && !lfm)
             return;
         to = rescan            ? PageId::Rescan
              : pair            ? PageId::CompanionPair
              : eq              ? PageId::Eq
              : led             ? PageId::Led
              : web             ? PageId::Web
+             : stats           ? PageId::Stats
              : lfm && !lfm_wifi ? PageId::SvcLogin
                                : PageId::Wifi;
         key = (int)k;
@@ -55663,6 +55953,9 @@ void App::move_prepare(int item, int row, int64_t now)
                 } else if (to == PageId::Web) {
                     web_rows();
                     web_page_.open(now);
+                } else if (to == PageId::Stats) {
+                    stats_rows();
+                    stats_page_.open(now);
                 } else if (to == PageId::SvcLogin) {
                     svc_login_.open(lfm_view(), now, false, false);
                 } else {
@@ -56890,6 +57183,8 @@ ListView* App::list_view(PageId id)
         return &led_page_.list();
     case PageId::Web:
         return &web_page_.list();
+    case PageId::Stats:
+        return &stats_page_.list();
     case PageId::FirstStart:
         return &first_page_.list();
     case PageId::Service:
@@ -62130,6 +62425,7 @@ uint32_t page_need(PageId id)
     case PageId::Eq:
     case PageId::Led:
     case PageId::Web:
+    case PageId::Stats:
     case PageId::FirstStart:
     case PageId::Wifi:
     case PageId::Stream:

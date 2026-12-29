@@ -4593,6 +4593,37 @@ bool affine_smooth(const double* h, bool area)
     return h[6] == 0 && h[7] == 0 && h[8] == 1 && mat3_invert(h, inv) && smooth_inv(inv, area);
 }
 
+template <class F>
+inline constexpr bool kHalfLevel =
+    std::is_same_v<F, X888> && kRowBlend<F> && board::kBackend == board::BackendKind::Cpu;
+
+template <class F, class L>
+void half_level(CoverRowsT<F, L>& c, typename CoverRowsT<F, L>::Op& o, Rect s, fx scale, fx tx, fx ty)
+{
+    o.smooth = o.half = true;
+    o.at = s;
+    o.ax = o.xa & ~1;
+    const int m = o.ring = (o.xb - o.ax + 1) / 2 + 1, y0 = o.ya & ~1, rows = (o.yb - y0 + 1) / 2 + 1;
+    fine_taps(c.fine, o.fine, o.ax, 2 * m, y0, 2 * rows, s, scale, tx, ty, Filt<F>::kShift);
+    o.line = c.lines.size();
+    c.lines.resize(o.line + 5 * (size_t)m);
+    o.tag = c.tags.size();
+    c.tags.resize(o.tag + 4, -1);
+    auto box = [&](const auto& q) { return q.xa == o.xa && q.xb == o.xb && q.ya == o.ya && q.yb == o.yb; };
+    o.first = (int)c.ops.size();
+    o.share = o.copy ? 0 : 256 - o.a;
+    if (!c.ops.empty() && c.ops.back().half && box(c.ops.back())) {
+        auto& q = c.ops.back();
+        q.merged = true;
+        o.first = q.first;
+        o.share = q.share * o.share >> 8;
+    }
+    if (o.first == 1 && c.ops[0].copy && c.ops[0].hold && !c.ops[0].blend && c.ops[0].a >= 256 && box(c.ops[0])) {
+        c.ops[0].weigh = o.share;
+        store_fit(c.blend.px, (size_t)c.ops[0].s.w);
+    }
+}
+
 template <class F, class L>
 void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, Rect clip, fx scale, fx tx, fx ty,
                      uint32_t toward, int a, const ToneT<F>* tone, bool smooth, uint32_t gen, bool area)
@@ -4610,6 +4641,11 @@ void cover_rows_copy(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src,
             c.blend.scale = scale;
             c.blend.tx = tx;
             c.blend.ty = ty;
+        }
+        if (kHalfLevel<F> && !area && o.a >= 256 && scale >= 2 * kOne) {
+            half_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+            c.ops.push_back(o);
+            return;
         }
         smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty, area);
         if (c.keep && c.ops.empty())
@@ -4772,6 +4808,11 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
         if constexpr (std::is_same_v<F, X888> && kRowBlend<F>)
             if (!c.exact && upright_blend(c, layer, src, clip, scale, tx, ty, a, tone))
                 return;
+        if (kHalfLevel<F> && !area && scale >= 2 * kOne) {
+            half_level(c, o, src.intersect(layer.rect()), scale, tx, ty);
+            c.ops.push_back(o);
+            return;
+        }
         smooth_level(c, o, src.intersect(layer.rect()), scale, tx, ty, area);
         if constexpr (std::is_same_v<F, R565>)
             if (level_pair(c, o))
@@ -5803,6 +5844,116 @@ void grid_mix(CoverRowsT<R565, L>& c, const typename CoverRowsT<R565, L>::Op& o,
         one(x);
 }
 
+inline uint32_t weigh_px(uint32_t p, uint32_t w)
+{
+    return ((p & 0xFF00FF) * w >> 8 & 0xFF00FF) | ((p & 0xFF00) * w >> 8 & 0xFF00);
+}
+
+inline uint32_t shares_px(uint32_t p, uint32_t q, uint32_t wp, uint32_t wq, uint32_t krb, uint32_t kg)
+{
+    return (((p & 0xFF00FF) * wp + (q & 0xFF00FF) * wq + krb) >> 8 & 0xFF00FF) |
+           (((p & 0xFF00) * wp + (q & 0xFF00) * wq + kg) >> 8 & 0xFF00);
+}
+
+template <class L> const uint32_t* half_node(CoverRowsT<X888, L>& c, int at, int k)
+{
+    const auto& o = c.ops[(size_t)at];
+    const int m = o.ring;
+    uint32_t *base = c.lines.data() + o.line, *q = base + (size_t)(2 + (k & 1)) * m;
+    int* tag = c.tags.data() + o.tag;
+    if (tag[2 + (k & 1)] == k)
+        return q;
+    const int *i0 = c.fine.data() + o.fine, *i1 = i0 + 2 * m, *wt = i1 + 2 * m, *e = wt + 2 * m + 6 * (size_t)k;
+    auto across = [&](int j) {
+        uint32_t* h = base + (size_t)(j & 1) * m;
+        if (tag[j & 1] != j) {
+            const uint32_t* s = o.s.row(j);
+            for (int i = 0; i < m; i++)
+                h[i] = lerp888(s[i0[2 * i]], s[i1[2 * i]], wt[2 * i]);
+            tag[j & 1] = j;
+        }
+        return h;
+    };
+    const uint32_t *a = across(e[0]), *b = across(e[1]), *under = at > o.first ? half_node(c, at - 1, k) : nullptr;
+    const uint32_t w = (uint32_t)o.a;
+    tag[2 + (k & 1)] = k;
+    if (o.mix && !under && !o.tone) {
+        const uint32_t wb = (uint32_t)e[2] * w >> 8, wa = w - wb;
+        for (int i = 0; i < m; i++)
+            q[i] = shares_px(a[i], b[i], wa, wb, 0xFF00FF, 0xFF00);
+        return q;
+    }
+    for (int i = 0; i < m; i++)
+        q[i] = lerp888(a[i], b[i], e[2]);
+    if (o.tone)
+        tone_span<X888>(q, m, *o.tone);
+    const bool whole = under && c.ops[(size_t)at - 1].share == 0;
+    if (under)
+        for (int i = 0; i < m; i++)
+            q[i] = whole ? lerp888(under[i], q[i], (int)w) : shares_px(under[i], q[i], 256 - w, w, 0, 0);
+    else if (o.mix)
+        for (int i = 0; i < m; i++)
+            q[i] = shares_px(q[i], 0, w, 0, 0xFF00FF, 0xFF00);
+    return q;
+}
+
+template <class L> const uint32_t* half_line(CoverRowsT<X888, L>& c, const typename CoverRowsT<X888, L>::Op& o, int y)
+{
+    const int r = y - (o.ya & ~1), m = o.ring, at = (int)(&o - c.ops.data());
+    const uint32_t* a = half_node(c, at, r >> 1);
+    if (!(r & 1))
+        return a;
+    const uint32_t* b = half_node(c, at, (r >> 1) + 1);
+    uint32_t* q = c.lines.data() + o.line + 4 * (size_t)m;
+    for (int i = 0; i < m; i++)
+        q[i] = (a[i] | b[i]) - ((a[i] ^ b[i]) >> 1 & 0x7F7F7F);
+    return q;
+}
+
+template <class L>
+void half_draw(CoverRowsT<X888, L>& c, const typename CoverRowsT<X888, L>::Op& o, int y, uint32_t* d, int xa, int n)
+{
+    const int k = xa - o.ax;
+    const uint32_t* q = half_line(c, o, y) + (k >> 1);
+    auto each = [&](auto one, auto two) {
+        int x = 0;
+        if (k & 1 && n > 0) {
+            one(x++, Grid<X888>::mid(q[0], q[1]));
+            q++;
+        }
+        for (uint32_t s = q[0]; x + 2 <= n; x += 2) {
+            const uint32_t e = *++q;
+            two(x, s, Grid<X888>::mid(s, e));
+            s = e;
+        }
+        if (x < n)
+            one(x, q[0]);
+    };
+    const uint32_t w = (uint32_t)o.share;
+    if (w == 0) {
+        each([d](int x, uint32_t s) { d[x] = s; },
+             [d](int x, uint32_t s, uint32_t e) {
+                 d[x] = s;
+                 d[x + 1] = e;
+             });
+    } else if (o.first == 1 && c.ops[0].weigh >= 0) {
+        const uint32_t* u = c.held.data() + c.ops[0].keep;
+        each([d, u](int x, uint32_t s) { d[x] = u[x] + s; },
+             [d, u](int x, uint32_t s, uint32_t e) {
+                 const uint32_t p = u[x], r = u[x + 1];
+                 d[x] = p + s;
+                 d[x + 1] = r + e;
+             });
+    } else {
+        each([d, w](int x, uint32_t s) { d[x] = weigh_px(d[x], w) + s; },
+             [d, w](int x, uint32_t s, uint32_t e) {
+                 const uint32_t p = d[x], r = d[x + 1], g = ((p >> 8 & 0xFF) | (r << 8 & 0xFF0000)) * w;
+                 d[x] = (((p & 0xFF00FF) * w >> 8 & 0xFF00FF) | (g & 0xFF00)) + s;
+                 d[x + 1] = (((r & 0xFF00FF) * w >> 8 & 0xFF00FF) | (g >> 16 & 0xFF00)) + e;
+             });
+    }
+}
+
 template <class F, class L>
 void smooth_draw(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, int y, typename F::T* row, int xa, int xb,
                  int64_t v)
@@ -5810,6 +5961,12 @@ void smooth_draw(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
     using T = typename F::T;
     int n = xb - xa;
     bool shot = o.mix || o.over;
+    if constexpr (kHalfLevel<F>)
+        if (o.half) {
+            if (!o.merged)
+                half_draw(c, o, y, row + xa, xa, n);
+            return;
+        }
     if constexpr (std::is_same_v<F, R565>)
         if (o.grid && shot && !o.tone && o.a < 256) {
             grid_mix(c, o, y, row + xa, xa, xb);
@@ -6271,6 +6428,26 @@ template <class F, class L> typename F::T* cover_rows_draw(CoverRowsT<F, L>& c, 
             continue;
         }
         T* held = c.held.data() + o.keep;
+        if constexpr (kHalfLevel<F>)
+            if (o.weigh >= 0) {
+                if (j == o.last)
+                    continue;
+                const T* s = o.s.row(j);
+                rows_ahead(c, o, y, j, sx, 0, n);
+                T* t = c.blend.px.data();
+                const int lo = sx[0], hi = sx[n - 1] + 1;
+                if (o.tone) {
+                    std::copy(s + lo, s + hi, t + lo);
+                    tone_span<F>(t + lo, hi - lo, *o.tone);
+                    s = t;
+                }
+                for (int x = lo; x < hi; x++)
+                    t[x] = weigh_px(s[x], (uint32_t)o.weigh);
+                for (int x = 0; x < n; x++)
+                    held[x] = t[sx[x]];
+                o.last = j;
+                continue;
+            }
         if (o.hold && j == o.last) {
             std::memcpy(d, held, (size_t)n * sizeof(T));
             continue;

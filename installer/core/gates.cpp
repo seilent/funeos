@@ -617,7 +617,8 @@ const char* const kDX160EraseNoFiles = "funeOS replaces Android on the player. T
                                        "and go on?";
 const char* const kDX160PickUnit = "Is the player you are connecting this one: {0}?";
 const char* const kDX160BackInLoader =
-    "funeOS did not start. The player came back to the installer. {0}, then install again, and keep the report.";
+    "funeOS did not start. The player came back to the installer. To try again, {0}. To put iBasso's firmware back, "
+    "{1}.";
 const char* const kDX160InRecovery =
     "funeOS did not start. The player shows Android's recovery. {0}, then install again, and keep the report.";
 const char* const kDX160InAndroid =

@@ -1352,7 +1352,7 @@ Flow::Step Flow::dx_head_session(const Seen& s)
             j_.add("seen", "loader");
             rk.close();
             return told(Outcome::Failed, "not_started",
-                        fill(kDX160BackInLoader, {upper_first(io_.ui.restore_ibasso(false))}), state_name());
+                        fill(kDX160BackInLoader, {rerun_word(), io_.ui.restore_ibasso(false)}), state_name());
         }
         RkError r = rk.reset();
         lost_at_ = usb_.lost;
@@ -2750,8 +2750,9 @@ Flow::Step Flow::dx_boot(const Seen& s)
                                          : ours           ? kDX160FirstWriter
                                                           : kDX160FirstStart) +
                                 note);
-    const char* text = seen == "loader" ? kDX160BackInLoader : ours ? kDX160InAndroid : kDX160InRecovery;
-    return told(Outcome::Failed, "not_started", fill(text, {back}) + note, state_name());
+    std::string text = seen == "loader" ? fill(kDX160BackInLoader, {rerun_word(), io_.ui.restore_ibasso(false)})
+                                        : fill(ours ? kDX160InAndroid : kDX160InRecovery, {back});
+    return told(Outcome::Failed, "not_started", text + note, state_name());
 }
 
 std::string Flow::dx_state() const

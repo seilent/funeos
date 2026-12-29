@@ -1612,7 +1612,7 @@ bool shot_state(const std::string& name)
     std::string long_set = long_dx + "\\stock-20261208-101500", long_fresh = long_dx + "\\stock-20261219-091500";
     std::string long_folder = std::string(kFolderLine) + long_dx;
     std::string saved_note = " " + fill(kDX160StockSaved, {long_set, long_fresh});
-    std::string back = fill(kDX160BackInLoader, {upper_first(kRestoreIbasso)}) + saved_note;
+    std::string back = fill(kDX160BackInLoader, {kRerun, kRestoreIbasso}) + saved_note;
     std::string lost = kA30StateFuneos + package + "\nThe log did not save (";
     std::string unsaved = "\\funeOS installer log 20261220-111500.txt did not write).";
     std::string m500_folder = std::string("\n") + kFolderLine + kShotM500;

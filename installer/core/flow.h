@@ -449,6 +449,7 @@ private:
     A30Known a30_select(const Seen& s);
     bool a30_pre(const Seen& s, Step& w);
     bool a30_own(const Seen& s, Step& w);
+    bool a30_erase(const char* text, Step& w);
     int a30_battery(const Seen& s, std::string& cid);
     bool a30_level_tie(const std::string& cid, Step& w);
     bool a30_first_set(Step& w);
@@ -655,6 +656,7 @@ private:
     bool a30_cuts_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false, a30_let_go_ = false;
     bool a30_offered_ = false, a30_staged_ = false, a30_sony_ask_ = false, a30_older_ = false, a30_start_ = false;
     bool a30_ours_ask_ = false;
+    bool a30_erase_ = false, a30_fune_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     UsbError a30_need_ = UsbError::Ok;
     UsbDevice a30_need_dev_;

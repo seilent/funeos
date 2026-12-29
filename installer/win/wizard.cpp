@@ -1694,6 +1694,7 @@ bool shot_state(const std::string& name)
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::EraseFirst), ""},
+        {"a30-erase-late", Page::Erase, Gate::None, std::string(kA30EraseLate) + " " + ask_words(Ask::EraseFirst), ""},
         {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotA30}), ""},
         {"a30-stop-series", Page::Stop, Gate::None,
          fill(kA30OtherSeries, {kA50Board.label, kA30Board.label, "Select Retry"}) + off,

@@ -184,7 +184,7 @@ Page ask_page(Ask a)
 Page answer_page(Ask a, const Journal& j, const std::string& want)
 {
     if (a == Ask::EraseFirst)
-        return Page::Download;
+        return a30_bound(j) ? Page::Writing : Page::Download;
     if (a == Ask::Erase)
         return dx160_run(j, want) || m500_run(j, want) ? Page::Writing : Page::Unlock;
     return a == Ask::Restore || a == Ask::Relock ? Page::Restoring : Page::Count;

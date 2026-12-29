@@ -168,6 +168,7 @@ extern const char* const kA30BatteryAsk;
 extern const char* const kA30BatteryDark;
 extern const char* const kA30Charge;
 extern const char* const kA30EraseAsk;
+extern const char* const kA30EraseLate;
 extern const char* const kA30RestoreAsk;
 extern const char* const kA30RestoreAskEarlier;
 extern const char* const kA30RestoreAskOlder;

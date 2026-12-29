@@ -316,6 +316,9 @@ const char* const kA30Charge = "Charge the player, then run the installer again.
 const char* const kA30EraseAsk = "Updating funeOS keeps your music and settings. Installing it on a player "
                                  "without funeOS erases the internal storage, music included. Copy your files off "
                                  "the player first.";
+const char* const kA30EraseLate = "funeOS is not set up on the player in download mode. Installing it erases the "
+                                  "player's internal storage, music included. To keep its files, stop and copy "
+                                  "them off the player first.";
 const char* const kA30RestoreAsk =
     "Restore Sony's firmware. funeOS's data on the internal storage is erased, music included.";
 const char* const kA30RestoreAskEarlier = "Restore the player's earlier firmware from the backup. funeOS's data on the "

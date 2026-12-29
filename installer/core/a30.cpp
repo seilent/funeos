@@ -1693,17 +1693,23 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
-    if (install && !finish && !asked(j_, "erase")) {
-        if (!io_.ui.ask(Ask::EraseFirst, kA30EraseAsk)) {
-            w = cancelled();
-            return false;
-        }
-        if (!j_.add("asked", "erase")) {
-            w = journal_failed();
-            return false;
-        }
-    }
+    if (install && !finish && !a30_erase_ && !a30_erase(kA30EraseAsk, w))
+        return false;
     a30_ready_ = true;
+    return true;
+}
+
+bool Flow::a30_erase(const char* text, Step& w)
+{
+    if (!io_.ui.ask(Ask::EraseFirst, text)) {
+        w = cancelled();
+        return false;
+    }
+    if (!j_.add("asked", "erase")) {
+        w = journal_failed();
+        return false;
+    }
+    a30_erase_ = true;
     return true;
 }
 
@@ -2138,10 +2144,11 @@ Flow::Step Flow::a30_session(Mtk& m)
         return left(
             a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), false));
     }
-    std::string kept = fune ? "" : a30_kept(sums);
+    bool ours = fune || a30_fune_;
+    std::string kept = ours ? "" : a30_kept(sums);
     if (!kept.empty() && !drop_set(dir))
         io_.log.line("the new set " + dir + " stays beside the kept " + kept);
-    if (!j_.add(fune ? "backup" : "stock", (kept.empty() ? "saved " + sub : "kept " + kept)))
+    if (!j_.add(ours ? "backup" : "stock", (kept.empty() ? "saved " + sub : "kept " + kept)))
         return journal_failed();
     if (!a30_unit())
         io_.log.line("cannot write " + unit);
@@ -2405,8 +2412,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
 bool Flow::a30_ext4(Mtk& m, uint64_t at, bool& ext, Step& w)
 {
     A30Disk disk{m, at, MtkError()};
-    Ext4 x{a30_disk, &disk, a30_span_};
-    ext = ext_open(x, false);
+    std::vector<uint8_t> sb;
+    ext = a30_disk(&disk, 1024, 1024, sb) && !ext4_uuid(sb.data()).empty();
     if (disk.err.ok())
         return true;
     w = a30_read_failed(disk.err, kContents, "internal storage");
@@ -2444,16 +2451,23 @@ bool Flow::a30_kind(Mtk& m, Step& w)
     const HeadRow* sony = read_row(rows, "sony", reads, 3);
     const HeadRow* fune = sony ? nullptr : read_row(rows, "funeos", reads, 3);
     bool ext = false;
-    if (!sony && !fune && !held) {
-        if (!a30_ext4(m, set.row(kContents)->start, ext, w))
+    a30_fune_ = false;
+    const SizeClass* cls = model_table(why).size_class(a30_class_);
+    if (fune && cls && kind_ == "a30-install") {
+        std::vector<uint8_t> b;
+        if (!a30_read(m, set.row(kContents)->start, 2048, kContents, b, w))
             return false;
+        a30_fune_ = fat32_kept(b, cls->sectors) && ext4_uuid(b.data() + 1024).empty();
     }
+    if (!sony && !fune && !held && !a30_ext4(m, set.row(kContents)->start, ext, w))
+        return false;
     io_.log.line("a30 bootimg, tee1 and tee2 read as " +
                  (sony ? "Sony's " + sony->row : fune ? "funeOS " + fune->row : std::string("no known row")) +
                  (held ? "; this player's journal last finished a write of funeOS" : "") +
-                 (ext ? "; its internal storage holds ext4, funeOS's" : ""));
-    if (sony || (!fune && !held && !ext))
-        return true;
+                 (ext ? "; its internal storage holds ext4, funeOS's" : "") +
+                 (a30_fune_ ? "; its internal storage holds Sony's FAT32, so this is a first install" : ""));
+    if (sony || a30_fune_ || (!fune && !held && !ext))
+        return kind_ != "a30-install" || (a30_erase_ && sony) || a30_erase(kA30EraseLate, w);
     if (kind_ == "a30-backup") {
         w = stop("funeos_backup", kA30BackupFuneos);
         return false;
@@ -2903,7 +2917,7 @@ bool Flow::a30_confirmed(Step& w)
     level >> pct >> at >> read;
     bool read_ok = battery_level(pct) >= kBatteryMin && !read.empty() && read == key_cid(key_);
     for (const std::string& a : want) {
-        if (asked(pending_, a) || (a == "battery" && read_ok))
+        if (asked(pending_, a) || (a == "battery" && read_ok) || (a == "erase" && a30_erase_))
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",
@@ -3320,7 +3334,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
     std::string why;
     const ModelSet& set = *model_table(why).set(a30_set_);
     bool update = j_.flow() == "a30-update";
-    std::istringstream line(j_.get(update ? "before" : "stock"));
+    std::istringstream line(j_.get(update ? "before" : j_.has("stock") ? "stock" : "backup"));
     std::string word, sub;
     line >> word >> sub;
     A30Stage st;
@@ -3341,7 +3355,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
         if (!a30_sums(m, st, p, at, reads, w))
             return w;
     }
-    if (const HeadRow* sony = read_row(set.heads, "sony", reads)) {
+    if (const HeadRow* sony = read_row(set.heads, "sony", reads, 3)) {
         io_.log.line("a30 the player reads as Sony's " + sony->row);
         return stop("rolled_back", fill(kA30ResumeSony, {io_.ui.retry(true)}));
     }
@@ -3365,9 +3379,20 @@ Flow::Step Flow::a30_resume(Mtk& m)
         if (!sav)
             behind.insert(behind.begin(), p);
     }
-    bool ext = false;
-    if (!update && !a30_ext4(m, set.row(kContents)->start, ext, w))
+    bool ext = false, blank = false;
+    const uint64_t contents = set.row(kContents)->start;
+    if (!update && !a30_ext4(m, contents, ext, w))
         return w;
+    if (!update && !ext) {
+        const SizeClass* cls = model_table(why).size_class(a30_class_);
+        std::vector<uint8_t> b;
+        if (!a30_read(m, contents, kMtkWritePacket, kContents, b, w))
+            return w;
+        blank = (cls && fat32_kept(b, cls->sectors)) ||
+                std::all_of(b.begin(), b.end(), [](uint8_t c) { return c == 0; });
+        if (!blank)
+            io_.log.line("a30 the internal storage starts with neither Sony's FAT32 nor zeros, so it stays");
+    }
     if (ext) {
         io_.log.line("a30 the internal storage holds ext4, funeOS's, so it stays");
         if (!j_.has("set_up") && !j_.add("set_up", kContents))
@@ -3375,7 +3400,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
     }
     if (journal_rolling(j_) && !ext)
         return a30_back(m, st, behind, "");
-    return a30_forward(m, st, fore, !update && !ext);
+    return a30_forward(m, st, fore, blank);
 }
 
 Flow::Step Flow::a30_restore(Mtk& m)

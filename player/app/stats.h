@@ -856,7 +856,7 @@ struct PhaseStats {
 struct Stats {
     static constexpr int64_t kGapNs = 100000000, kLateNs = 20833000, kLogNs = 1000000000,
                              kGpuSlowNs = 30000000;
-    static constexpr size_t kLogSamples = (size_t)((kLogNs + kFrameNs - 1) / kFrameNs + 1);
+    static constexpr size_t kLogSamples = (size_t)((kLogNs + kFrameNs - 1) / kFrameNs + 4);
     static constexpr uint32_t kSeqLabels = 32;
 
     bool on = false;

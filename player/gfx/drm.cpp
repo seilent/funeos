@@ -464,6 +464,12 @@ void DrmPresenter::drm_refused(int64_t now)
     drm_lost(why);
 }
 
+int64_t DrmPresenter::next_tick(int64_t now, int64_t fallback) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return step_.tick(now, fallback);
+}
+
 bool DrmPresenter::drm_done(const drm_event_vblank& v)
 {
     int64_t t = (int64_t)v.tv_sec * 1000000000 + (int64_t)v.tv_usec * 1000;
@@ -488,8 +494,10 @@ bool DrmPresenter::drm_done(const drm_event_vblank& v)
         front_ = pend_buf_;
         front_seq_ = pend_seq_;
         drm_message_off();
-        if (front_ < 2)
+        if (front_ < 2) {
             cpu_last_ = front_;
+            step_.flip(t, flip_ns_, period_ns_);
+        }
 #ifdef FD_GL
         else
             gpu_show(front_ - 2);

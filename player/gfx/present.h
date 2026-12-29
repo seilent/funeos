@@ -67,6 +67,16 @@ inline long irq_read(int& fd, const char* name)
 
 uint16_t rgb565(uint32_t rgb);
 
+constexpr int64_t kTickNs = 16666667;
+
+struct PanelStep {
+    int64_t vbl = 0, wait = 0, step = 0;
+    int seen = 0;
+
+    void flip(int64_t at, int64_t asked, int64_t period);
+    int64_t tick(int64_t now, int64_t fallback) const;
+};
+
 constexpr int kTurnBand = 8;
 constexpr int64_t kTeFirstWake = 1900000;
 void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect mem, uint32_t* band);
@@ -344,7 +354,7 @@ public:
     bool flips() const { return two_; }
     void set_touch_mark(const std::string&) {}
     void begin_frame(int64_t, int64_t) {}
-    int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
+    int64_t next_tick(int64_t now, int64_t fallback) const;
     bool take_pace(PaceFrame&) { return false; }
     int64_t show_at(int64_t now_ms, bool learn = true);
     int period_ms();
@@ -468,7 +478,7 @@ private:
     bool threaded_ = false;
     pthread_t tid_{};
     fb_var_screeninfo pan_var_{};
-    std::mutex mu_;
+    mutable std::mutex mu_;
     std::condition_variable cv_;
     Phase phase_ = Phase::Idle;
     bool posted_ = false;
@@ -482,6 +492,7 @@ private:
     int show_lead_ms_ = 0;
     int64_t (*clock_)() = nullptr;
     int64_t vsync_ns_ = -1, vsync_period_ns_ = 16666667;
+    PanelStep step_;
     int64_t write_t0_ns_ = 0, pan_t1_ns_ = 0, pan_est_ns_ = 16700000, write_est_ns_ = 300000;
     int64_t rest_est_ns_ = 4000000, show_call_ns_ = 0;
     std::atomic<uint32_t> period_us_{16667};
@@ -523,7 +534,7 @@ public:
         gpu_frame_begin();
 #endif
     }
-    int64_t next_tick(int64_t, int64_t fallback) const { return fallback; }
+    int64_t next_tick(int64_t now, int64_t fallback) const;
     bool take_pace(PaceFrame&) { return false; }
     PresentMode mode() const { return mem_.mode(); }
     bool kick() const { return kick_; }
@@ -727,6 +738,7 @@ private:
     uint32_t pend_seq_ = 0, front_seq_ = 0;
     uint32_t seq_ = 0, screen_seq_ = 0;
     int64_t flip_ns_ = 0;
+    PanelStep step_;
     int64_t conv_ns_ = 0;
     int64_t convert_ns_ = 0;
     int64_t wait_ns_ = 0;

@@ -51,6 +51,24 @@ constexpr size_t kDoneCap = 256;
 
 uint16_t rgb565(uint32_t c) { return pack565(c); }
 
+void PanelStep::flip(int64_t at, int64_t asked, int64_t period)
+{
+    step = step > 0 ? step : period;
+    const int64_t d = at - std::exchange(vbl, at), n = (d + step / 2) / step;
+    seen = std::min(seen, 14);
+    if (const int64_t one = n >= 1 && n <= 4 ? d / n : 0; one > step - step / 8 && one < step + step / 8)
+        step += (one - step) / std::min(16, 2 + seen++);
+    wait = at - asked;
+}
+
+int64_t PanelStep::tick(int64_t now, int64_t fallback) const
+{
+    constexpr int64_t kBackNs = 200000, kOnNs = 300000;
+    if (step <= 0 || fallback <= now || now - vbl > 4 * step)
+        return fallback;
+    return std::max(fallback - kTickNs + step - std::clamp((step * 3 / 4 - wait) / 8, -kBackNs, kOnNs), now);
+}
+
 void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m, uint32_t* band)
 {
     int x0 = kMemH - m.y1, n = m.y1 - m.y0;
@@ -1761,6 +1779,7 @@ void PresenterT<R565, Rows>::learn_pan(int64_t write_ns, int64_t t1, int64_t t2)
             }
         }
         vsync_ns_ = t2;
+        step_.flip(t2, t1, vsync_period_ns_);
         publish_period();
         return;
     }
@@ -1768,6 +1787,12 @@ void PresenterT<R565, Rows>::learn_pan(int64_t write_ns, int64_t t1, int64_t t2)
     if (write_ns >= 0)
         write_est_ns_ += (write_ns - write_est_ns_) / 8;
     publish_period();
+}
+
+int64_t PresenterT<R565, Rows>::next_tick(int64_t now, int64_t fallback) const
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    return step_.tick(now, fallback);
 }
 
 int64_t PresenterT<R565, Rows>::clk() const { return clock_ ? clock_() : mono_ns(); }

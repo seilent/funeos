@@ -25447,6 +25447,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     auto run_depth = [&] { return gpu_depth2 && app.gpu_frames() ? 2 : app.gpu_depth(); };
 #endif
     constexpr int64_t kHalfLeadNs = 1000000;
+    static_assert(kTickNs == kFrameNs, "a presenter that follows the panel takes the timer's step off");
     int64_t half_due = 0, shown_ns = 0;
     bool half_armed = false, step_armed = false, step_late = false;
     int64_t step_due = -1, tick_due = -1;

@@ -17,6 +17,15 @@ MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
     { echo "rel.sh MARK and the installer's kFormatMark differ" >&2; exit 1; }
 grep -qxF "fmark=$MARK" $HERE/../recovery/storage.sh ||
     { echo "rel.sh MARK and the recovery's fmark differ" >&2; exit 1; }
+UD=$(sed -n 's/^UD=//p' $HERE/rel.sh)
+while read -r K F C; do
+    grep -qE "[$]UD/funeos/${F//./[.]}( |\$)" $HERE/rel.sh &&
+        grep -qF "$K = \"$UD/funeos/$F\"" $HERE/../../../installer/core/$C ||
+        { echo "rel.sh and the installer's $K name different files" >&2; exit 1; }
+done << EOF
+kM500Window install-window unit.h
+kM500HibySlot hiby.slot m500.cpp
+EOF
 PINS=$HERE/mods.sha256
 N=0
 set --

@@ -558,12 +558,14 @@ void Player::eq_run()
         l.lock();
         eq_building_ = false;
         ends[o] = clock_ms(CLOCK_MONOTONIC);
-        delete eq_ready_[o];
-        eq_ready_[o] = set;
+        std::swap(set, eq_ready_[o]);
         eq_mark(o, both, s, con && on && peaks ? &alone : nullptr, peaks);
+        l.unlock();
         uint64_t one = 1;
         ssize_t w = write(build_fd_, &one, sizeof one);
         (void)w;
+        delete set;
+        l.lock();
     }
 }
 

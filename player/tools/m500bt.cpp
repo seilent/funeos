@@ -24,7 +24,7 @@ constexpr uint8_t kTypeOuter = 4;
 constexpr uint8_t kTypeTags = 2;
 constexpr uint16_t kTagAddr = 2;
 constexpr uint16_t kAddrBytes = 6;
-constexpr unsigned long kBtPowerOn = 0xbfad;
+constexpr unsigned long kBtPowerSet = 0xbfad;
 constexpr unsigned long kUartClockVote = 0x54ed;
 constexpr char kBtPower[] = "/dev/btpower";
 constexpr char kUart[] = "/dev/ttyHS0";
@@ -190,7 +190,7 @@ int attach(char** argv)
     int bt = open(kBtPower, O_RDWR);
     if (bt < 0)
         return fail(err(std::string("open ") + kBtPower));
-    if (ioctl(bt, kBtPowerOn, 1) < 0)
+    if (ioctl(bt, kBtPowerSet, 1) < 0)
         return fail(err("btpower on"));
     usleep(300000);
     int uart = open(kUart, O_RDWR | O_NOCTTY | O_NONBLOCK);
@@ -205,14 +205,26 @@ int attach(char** argv)
     return fail(err(std::string("exec ") + argv[0]));
 }
 
+int off()
+{
+    int bt = open(kBtPower, O_RDWR);
+    if (bt < 0)
+        return fail(err(std::string("open ") + kBtPower));
+    int rc = ioctl(bt, kBtPowerSet, 0) < 0 ? fail(err("btpower off")) : 0;
+    close(bt);
+    return rc;
+}
+
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500bt addr IN\n"
                     "       funeos-m500bt nvm IN OUT ADDR\n"
                     "       funeos-m500bt attach PROG [ARGS...]\n"
+                    "       funeos-m500bt off\n"
                     "addr: the address in the tag 2 of the NVM file IN\n"
                     "nvm: IN with ADDR in its tag 2, written to OUT and read back\n"
-                    "attach: the chip powered and the uart clock voted on, then PROG run with both kept open\n");
+                    "attach: the chip powered and the uart clock voted on, then PROG run with both kept open\n"
+                    "off: the chip powered off\n");
     return 2;
 }
 
@@ -227,5 +239,7 @@ int main(int argc, char** argv)
         return nvm(argv[2], argv[3], argv[4]);
     if (argc >= 3 && !strcmp(argv[1], "attach"))
         return attach(argv + 2);
+    if (argc == 2 && !strcmp(argv[1], "off"))
+        return off();
     return usage();
 }

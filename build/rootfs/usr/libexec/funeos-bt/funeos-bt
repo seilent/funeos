@@ -259,13 +259,25 @@ uart_wake() {
     fi
 }
 
+m500_chip_off() {
+    local e
+    if hci_up; then
+        say "hci0 still up, the chip stays on"
+    elif e=$("$r/usr/bin/funeos-m500bt" off 2>&1); then
+        say "chip off"
+    else
+        say "chip not switched off: $e"
+    fi
+}
+
 stop_body() {
     down
     rm -f "$run/bluealsad.role"
     [ -e "$run/bus.own" ] && rm -f "$sock" "$run/bus.own"
     [ $fam = a105 ] && uart_wake disabled
     case $fam in
-        mt8590 | m500) ;;
+        mt8590) ;;
+        m500) m500_chip_off ;;
         *) rf_off && say "rfkill 0" ;;
     esac
     rm -f "$ok"

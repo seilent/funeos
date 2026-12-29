@@ -881,6 +881,18 @@ style_list+=(style:np:1000:0:volcap:teal)
 for style_page in home np album; do
     style_list+=("style:$style_page:1000:0:unnamed:teal")
 done
+queue_scheme=teal
+[[ $board == a105 ]] && queue_scheme=red
+for style_queue in queue:1000:1:play:pos110:clock:qn132at12 queue:1000:1:pos110:clock:qn132at12 \
+    queue:1000:1:play:pos110:clock:qn132at12:scroll560 queue:1000:1:play:pos110:clock:qn132at131 \
+    queue:1000:1:play:pos110:clock:qn1at0 queue:1000:1:play:pos110:clock:qn3at0 \
+    queue:1000:1:play:pos110:clock:qn5000at2499 queue:1000:1:play:pos110:clock:qn14at0:qodd \
+    queue:1000:1:play:pos110:clock:qn14at1:qodd queue:1000:1:play:pos110:clock:qn14at2:qodd \
+    queue:1000:1:play:pos110:clock:qn14at3:qodd queue:1000:1:play:pos110:clock:qn14at4:qodd \
+    queue:1000:1:play:pos110:clock:qn1at1:qbook queue:1000:1:play:pos110:clock:qn4at1:qstream \
+    np:1000:1:play:pos110:clock:qn132at12; do
+    style_list+=("style:$style_queue:accentoff:black:$queue_scheme")
+done
 [[ $board == m500 ]] && for style_pins in recent9 pins3:recent9 pinsame:recent9 pins11:recent9 pins5:none pins3:empty \
     pins5:recent3 pins3:recent9:booksoff pins3:recent9:listsoff:booksoff pinbare:recent3; do
     style_list+=("style:home:1000:1:$style_pins:teal" "style:home:3000:1:$style_pins:toend:teal")
@@ -1258,6 +1270,18 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rowfoldflip=style:albums:1000:0:moves:rowfoldflip:still:accentoff:black:$flip_look
     rowfolddrag=style:albums:1000:0:moves:rowfolddrag:still:accentoff:black:$hold_scheme
     rowfoldnone=style:music:1000:0:moves:rowfoldnone:still:accentoff:black:$hold_scheme)
+for queue_case in queuepull queueflick queueacross queuescroll queueback queuebackfar queuecold; do
+    stylemotion_list+=("$queue_case=style:np:1000:1:play:pos110:clock:qn132at12:moves:$queue_case:still:accentoff:black:$hold_scheme")
+done
+for queue_case in queuehome queuenext queuejump queueremove queueup queueplaynext queueshuffle queuesave queueclear \
+    queueagain queueearly queueearlycold queueupmid; do
+    stylemotion_list+=("$queue_case=style:queue:1000:1:play:pos110:clock:qn132at12:moves:$queue_case:still:accentoff:black:$hold_scheme")
+done
+stylemotion_list+=(queueshort=style:queue:1000:1:play:pos110:clock:qn132at12:scroll9000:moves:queueshort:still:accentoff:black:$hold_scheme
+    listtwo=style:playlist:1000:0:play:moves:listtwo:still:accentoff:black:$hold_scheme
+    queuestays=style:queue:1000:1:play:pos110:clock:qn132at12:scroll560:moves:queuestays:still:accentoff:black:$hold_scheme
+    queueone=style:np:1000:1:play:pos110:clock:qn1at0:moves:queueone:still:accentoff:black:$hold_scheme
+    queueend=style:np:1000:1:play:pos110:clock:qn132at131:moves:queueend:still:accentoff:black:$hold_scheme)
 stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspace:still:accentoff:$hold_scheme
     npnext=style:np:1000:1:play:pos110:clock:upnext:moves:npnext:still:accentoff:$hold_scheme
     npnexttwice=style:np:1000:1:play:pos110:clock:upnext:moves:npnexttwice:still:accentoff:black:$hold_scheme

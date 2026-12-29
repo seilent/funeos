@@ -484,6 +484,26 @@ inline std::vector<uint32_t> style_queue(const Snapshot& s)
     return tracks;
 }
 
+inline std::vector<uint32_t> style_queue_odd(const Snapshot& s, uint32_t streamed)
+{
+    std::vector<uint32_t> tracks = style_queue(s);
+    uint32_t wide = 0, other = kNone, bare = kNone;
+    for (uint32_t i = 0; i < s.tracks(); i++) {
+        const LibTrack& t = s.track(i);
+        std::string title = s.str(t.title);
+        if (title.size() > std::string(s.str(s.track(wide).title)).size())
+            wide = i;
+        if (other == kNone && !title.empty() && (unsigned char)title[0] >= 0xE3)
+            other = i;
+        if (bare == kNone && t.album < s.albums() && !s.album(t.album).art_kind)
+            bare = i;
+    }
+    for (uint32_t t : {streamed, bare, other, wide})
+        if (t != kNone && !tracks.empty())
+            tracks.insert(tracks.begin() + 1, t);
+    return tracks;
+}
+
 inline std::vector<uint32_t> style_lines(const Snapshot& s)
 {
     constexpr size_t kOneLine = 10, kTwoLines = 15, kLong = 30;
@@ -642,7 +662,53 @@ const std::vector<MotionCase>& motion_cases()
                      motion_segs(at + 5800, 100, 1000, 560, 1000, 110, true, true),
                      {motion_path(at + 8800, 100, 900, 100, 900, 0)}});
     };
+    const MotionStart np_queue{S::Np, 1, true, false, false, false, false, 0, 110, true};
+    const MotionStart on_queue{S::Queue, 1, true, false, false, false, false, 0, 110, true};
+    const MotionStart on_queue_far{S::Queue, 1, true, false, false, false, false, 9000, 110, true};
+    const MotionStart on_queue_low{S::Queue, 1, true, false, false, false, false, 560, 110, true};
+    auto queue_flick = [](int at) { return std::vector<MotionStep>{motion_path(at, 300, 1000, 300, 800, 6)}; };
     static const std::vector<MotionCase> cases = {
+        {"queuepull", 7000, np_queue,
+         join({motion_segs(600, 300, 1000, 300, 800, 60, true, false),
+               motion_segs(1900, 300, 800, 300, 960, 40, false, true),
+               motion_segs(3600, 300, 1000, 300, 580, 90, true, true)})},
+        {"queueflick", 3000, np_queue, queue_flick(600)},
+        {"queueacross", 2600, np_queue,
+         join({motion_segs(600, 300, 1000, 300, 960, 20, true, false),
+               motion_segs(960, 300, 960, 520, 950, 20, false, true)})},
+        {"queuescroll", 5200, np_queue, motion_segs(600, 300, 1200, 300, 420, 120, true, true)},
+        {"queueback", 8600, np_queue,
+         join({queue_flick(600), {{2000, {H::Header, 0}}}, queue_flick(3400),
+               motion_segs(5000, 8, 800, 500, 800, 90, true, true)})},
+        {"queuebackfar", 5200, np_queue,
+         join({queue_flick(600), {{1800, {}, MotionAct::Fling}, {3600, {H::Header, 0}}}})},
+        {"queuehome", 4600, on_queue, motion_segs(600, 360, 1272, 360, 520, 90, true, true)},
+        {"queuenext", 5200, on_queue, {{600, {}, kKey, Ev::Next}, {2400, {}, kKey, Ev::Next}}},
+        {"queuestays", 3000, on_queue_low, {{600, {}, kKey, Ev::Next}}},
+        {"queuejump", 3000, on_queue, {{600, {H::Row, 15}}}},
+        {"queueremove", 4000, on_queue, {motion_press(600, {H::Row, 14}, 600), vtap(1800, 3)}},
+        {"queueup", 4000, on_queue, {motion_press(600, {H::Row, 13}, 600), vtap(1800, 1)}},
+        {"queueupmid", 4000, on_queue, {motion_press(600, {H::Row, 16}, 600), vtap(1800, 1)}},
+        {"queueplaynext", 4000, on_queue, {motion_press(600, {H::Row, 16}, 600), vtap(1800, 0)}},
+        {"queueshuffle", 5600, on_queue,
+         {{600, {H::Tile, style::kQueueShuffle}}, {3000, {H::Tile, style::kQueueShuffle}}}},
+        {"queuesave", 4600, on_queue,
+         {{600, {H::Tile, style::kQueueSave}}, motion_path(2800, 100, 1000, 100, 1000, 0)}},
+        {"queueclear", 8000, on_queue,
+         {{600, {H::Tile, style::kQueueClear}}, {3600, {H::Tile, style::kQueueClear}}}},
+        {"queueshort", 3000, on_queue_far, {}},
+        {"queueagain", 6400, on_queue,
+         {{600, {H::Tile, style::kQueueShuffle}},
+          motion_path(1300, 300, 700, 300, 700, 0),
+          {2800, {H::Tile, style::kQueueShuffle}},
+          {3200, {H::Tile, style::kQueueShuffle}},
+          motion_path(3600, 300, 1000, 300, 600, 20)}},
+        {"queuecold", 3000, np_queue, queue_flick(600)},
+        {"queueearlycold", 2600, on_queue, {{600, {H::Row, 15}}, {950, {H::Header, 0}}}},
+        {"queueearly", 2600, on_queue, {{600, {H::Row, 15}}, {950, {H::Header, 0}}}},
+        {"listtwo", 3000, {S::Playlist, 0, true}, {{600, {H::Row, 3}}}},
+        {"queueone", 5000, np_queue, join({queue_flick(600), {{2600, {H::Header, 0}}}})},
+        {"queueend", 5000, np_queue, join({queue_flick(600), {{2600, {H::Header, 0}}}})},
         {"rest", 1000, {S::Home, 0}, {}},
         {"nav", 8600, {S::Home, 0},
          {{600, {H::Item, 0}},
@@ -7528,7 +7594,8 @@ std::string fonts_dir();
     bool book_names = kind == "bookpage" && f.size() > 2 && f[2] == "names";
     bool book_kana = kind == "bookpage" && f.size() > 2 && f[2] == "kana";
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
-    bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
+    bool style_books = kind == "style" && f.size() > 1 &&
+                       (f[1] == "audiobooks" || std::find(f.begin(), f.end(), "qbook") != f.end());
     bool shelf_books =
         kind == "reader" && f.size() > 2 &&
         (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet" || f[2] == "sheet" || f[2] == "sheetcontents" ||
@@ -19037,6 +19104,7 @@ std::string fonts_dir();
                 {"audiobooks", style::Screen::Audiobooks}, {"album", style::Screen::Album},
                 {"np", style::Screen::Np},              {"artist", style::Screen::ArtistAlbums},
                 {"genre", style::Screen::GenreAlbums},  {"playlist", style::Screen::Playlist},
+                {"queue", style::Screen::Queue},
             };
             std::string word = f.size() > 1 ? f[1] : "home";
             const auto* hit = std::find_if(std::begin(screens), std::end(screens),
@@ -19071,6 +19139,16 @@ std::string fonts_dir();
                     start_s = std::atoi(w.c_str() + 3);
             bool clocked = std::find(f.begin() + 1, f.end(), "clock") != f.end();
             bool fixture = std::find(f.begin() + 1, f.end(), "upnext") != f.end();
+            int queue_n = 0;
+            uint32_t queue_at = 0;
+            for (const std::string& w : f)
+                if (size_t to = w.find("at"); w.size() > 4 && w.compare(0, 2, "qn") == 0 && to != std::string::npos) {
+                    queue_n = std::atoi(w.c_str() + 2);
+                    queue_at = (uint32_t)std::atoi(w.c_str() + to + 2);
+                }
+            bool queue_odd = std::find(f.begin() + 1, f.end(), "qodd") != f.end();
+            bool queue_book = std::find(f.begin() + 1, f.end(), "qbook") != f.end();
+            bool queue_stream = std::find(f.begin() + 1, f.end(), "qstream") != f.end();
             std::vector<int64_t> durs;
             if (!fixture)
                 durs.push_back(kShotClockLen);
@@ -19220,7 +19298,44 @@ std::string fonts_dir();
                 return 1;
             }
             if (!idle)
-                acts.push_back({500, [&player, snap, playing, mix, n, fixture, lines, second](int) {
+                acts.push_back({500, [&player, snap, playing, mix, n, fixture, lines, second, queue_n, queue_at,
+                                      queue_odd, queue_book, queue_stream](int) {
+                                    if (queue_n > 0 || queue_book) {
+                                        std::vector<uint32_t> base = style_queue(*snap), queue;
+                                        std::string origin;
+                                        auto streamed = [&player](int id, const char* title) {
+                                            TrackView v;
+                                            v.path = svc_track_path("tidal", id);
+                                            v.service = "tidal";
+                                            v.kind = RemoteKind::Service;
+                                            v.title = title;
+                                            v.artist = "Harbor";
+                                            v.artists = {"Harbor"};
+                                            v.dur_ms = 245000;
+                                            return player.remote().add(RemoteKind::Service, v);
+                                        };
+                                        if (queue_odd)
+                                            base = style_queue_odd(*snap, streamed(1, "Low Sun"));
+                                        if (queue_stream)
+                                            base = {streamed(1, "Low Sun"), streamed(2, "Tide Table"),
+                                                    streamed(3, "Harbor Lights"), streamed(4, "North Pier")};
+                                        for (uint32_t a = 0; queue_book && a < snap->albums() && queue.empty(); a++)
+                                            if (snap->book_album(a) && snap->album(a).count > 2) {
+                                                origin = book_origin(album_key(*snap, a));
+                                                for (uint32_t k = 0; k < snap->album(a).count; k++)
+                                                    queue.push_back(snap->album_track(snap->album(a).first + k));
+                                            }
+                                        for (int k = 0; !queue_book && k < queue_n; k++)
+                                            queue.push_back(base[(size_t)k % base.size()]);
+                                        if (queue.empty())
+                                            fprintf(stderr, "funeos: shot style: no book for the queue\n");
+                                        else
+                                            player.play(queue, std::min(queue_at, (uint32_t)queue.size() - 1),
+                                                        PlayIntent::InOrder, origin);
+                                        if (!playing)
+                                            player.pause();
+                                        return;
+                                    }
                                     player.play(fixture ? style_queue(*snap)
                                                 : lines ? style_lines(*snap)
                                                         : style_tracks(*snap, second ? 4 : n, mix),
@@ -19868,6 +19983,33 @@ std::string fonts_dir();
                                         if (last > 8)
                                             player.play({last - 6, last - 5, last - 4, last - 3, last - 2}, 0,
                                                         PlayIntent::InOrder);
+                                    }});
+                if (name == "queuecold" || name == "queueearlycold")
+                    acts.push_back({end + 590, [&tiles, snap](int) {
+                                        int n = 0;
+                                        for (uint32_t t : style_queue(*snap))
+                                            for (int px : {std_px(kGridTile), std_px(tok::tileL), np_art_px()})
+                                                n += tiles.shot_drop(snap->track(t).album, px);
+                                        fprintf(stderr, "funeos: shot style: %d covers dropped\n", n);
+                                    }});
+                if (name == "queueshort")
+                    acts.push_back({end + 600, [&player, snap](int) {
+                                        player.play(style_queue(*snap), 2, PlayIntent::InOrder);
+                                    }});
+                if (name == "listtwo")
+                    acts.push_back({560, [&app, &player, snap](int) {
+                                        std::shared_ptr<const PlaylistSet> ls = app.link_lists();
+                                        std::vector<uint32_t> songs = style_queue(*snap);
+                                        const LibAlbum& two = snap->album(snap->album_order(1));
+                                        if (!ls || ls->lists.empty() || songs.size() < 4 || two.count < 2) {
+                                            fprintf(stderr, "funeos: shot style: no playlist or two song album\n");
+                                            return;
+                                        }
+                                        songs.insert(songs.begin() + 3, snap->album_track(two.first + 1));
+                                        auto next = std::make_shared<PlaylistSet>(*ls);
+                                        next->lists[0].tracks = songs;
+                                        app.set_playlists(std::move(next));
+                                        player.play({songs[1]}, 0, PlayIntent::InOrder);
                                     }});
                 if (name == "listplain") {
                     acts.push_back({end + 600, [&app](int) {
@@ -21207,6 +21349,10 @@ std::string fonts_dir();
                     ask_tap(end + 4800, kNo);
                     ask_tap(end + 6800, kNo);
                 }
+                if (name == "queueclear") {
+                    ask_tap(end + 2200, kNo);
+                    ask_tap(end + 5400, kYes);
+                }
                 if (name == "bookplace") {
                     uint32_t save = 0;
                     const struct {
@@ -21804,6 +21950,9 @@ std::string fonts_dir();
                         "hour's keys again at 18000, 20600 ms; kbtap: KEYBOARD TEST, h held 90 ms at 4800, e and l 60 "
                         "ms apart at 5600, 7400 ms; kbaccent: KEYBOARD TEST, e held from 4800, a slide to its first "
                         "accent at 5900 and to the second at 6600, the lift at 7400, 8400 ms; "
+                        "the queue cases, from Now Playing or the queue page (qn132at12: 132 songs, the 13th playing; "
+                        "qodd: a long title, one in another script, one with no cover and a streamed one next; qbook: "
+                        "a book; qstream: streamed songs alone); "
                         "bookplace, from Audiobooks with two books started: the first row at 600 and an edge back at "
                         "2200, 3600 ms; "
                         "heardrise, heardrest, heardtap, heardscroll, heardhold and pullheard: the Music "

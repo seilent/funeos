@@ -15,6 +15,7 @@
 
 #include "../core/crash.h"
 #include "../core/prof.h"
+#include "kernels.h"
 #include "presentmode.h"
 
 namespace fd {
@@ -86,12 +87,48 @@ void turn_tiles(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back,
 #ifdef FD_FB_ROTATED
 namespace {
 
-void copy_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m)
+template <class Get> inline void put_line(uint32_t* d, Get get)
 {
-    uint32_t* d = fb.mem_row(0) + (kMemH - m.y1);
-    for (int y = m.x0; y < m.x1; y++)
-        copy_px(d + (size_t)y * kMemH, back.row(y) + (kMemH - m.y1), m.y1 - m.y0);
+#if defined(__mips__)
+    kern::line_store(d);
+#endif
+    for (int k = 0; k < 8; k++)
+        d[k] = get(k);
 }
+
+void turn_lines(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m)
+{
+    constexpr int s = 8;
+    static_assert(kMemW % s == 0 && kMemH % s == 0);
+    int x0 = (m.x0 + s - 1) / s * s, x1 = m.x1 / s * s;
+    if (x0 >= x1 || (uintptr_t)fb.mem_row(0) % (s * sizeof(uint32_t))) {
+        turn_tiles(fb, back, m);
+        return;
+    }
+    turn_tiles(fb, back, {m.x0, m.y0, x0, m.y1});
+    for (int r0 = m.y0; r0 < m.y1; r0 += s) {
+        int r1 = std::min(m.y1, r0 + s);
+        for (int c = x0; c < x1; c += s)
+            for (int r = r0; r < r1; r++) {
+                int x = kMemH - 1 - r;
+                put_line(fb.mem_row(r) + c, [&](int k) { return back.row(c + k)[x]; });
+            }
+    }
+    turn_tiles(fb, back, {x1, m.y0, m.x1, m.y1});
+}
+
+void copy_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect m, bool lines)
+{
+    int x = kMemH - m.y1, n = m.y1 - m.y0;
+    uint32_t* d = fb.mem_row(0) + x;
+    for (int y = m.x0; y < m.x1; y++)
+        if (lines)
+            kern::copy_lines(d + (size_t)y * kMemH, back.row(y) + x, n);
+        else
+            copy_px(d + (size_t)y * kMemH, back.row(y) + x, n);
+}
+
+constexpr int kPageCombine = 0, kPageThrough = 1, kPageBack = 2;
 
 int driver_param(const char* name)
 {
@@ -107,6 +144,18 @@ int driver_param(const char* name)
         fclose(f);
     return v;
 }
+
+int page_mode()
+{
+    int v = driver_param("cached");
+    return v == kPageThrough || v == kPageBack ? v : kPageCombine;
+}
+
+constexpr const char* kPageSays[] = {"", "funeos: fb mapped cached, turned in tiles\n",
+                                     "funeos: fb mapped write back, turned in whole lines\n"};
+constexpr const char* kRowsSays[] = {"funeos: fb page in rows, not turned\n",
+                                     "funeos: fb mapped cached, page in rows, not turned\n",
+                                     "funeos: fb mapped write back, page in rows, not turned\n"};
 
 constexpr int64_t kTeDMax = 8700000;
 constexpr int64_t kTeEdge = 200000;
@@ -252,7 +301,7 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
     len_ = fix.smem_len;
     map_ = map;
     if (own_) {
-        cached_ = driver_param("cached") == 1;
+        cache_ = page_mode();
         rows_ = (driver_param("scan") & 0xff) != 0;
         map_ = mmap(nullptr, len_, PROT_READ | PROT_WRITE, MAP_SHARED, fd_, 0);
         if (map_ == MAP_FAILED) {
@@ -260,10 +309,8 @@ bool RotPresenter::attach(int fd, FbIoctl io, void* map)
             perror("funeos: fb mmap");
             return false;
         }
-        if (cached_)
-            fprintf(stderr, "funeos: fb mapped cached%s\n", rows_ ? "" : ", turned in tiles");
-        if (rows_)
-            fprintf(stderr, "funeos: fb page in rows, not turned\n");
+        if (rows_ || cache_ != kPageCombine)
+            fputs((rows_ ? kRowsSays : kPageSays)[cache_], stderr);
     }
     size_t page = (size_t)var_.yres * fix.line_length;
     const char* marker = board::kernel().flip_marker;
@@ -374,8 +421,10 @@ void RotPresenter::copy_tiles(PanelTiles& t, Rect m, bool solid)
     uint64_t in = tile_cols(m);
     auto turn = [&](Rect r) {
         if (rows_)
-            copy_rows(fb_, back_, r);
-        else if (cached_)
+            copy_rows(fb_, back_, r, cache_ == kPageBack);
+        else if (cache_ == kPageBack)
+            turn_lines(fb_, back_, r);
+        else if (cache_ == kPageThrough)
             turn_tiles(fb_, back_, r);
         else
             turn_rows(fb_, back_, r, band_.data());

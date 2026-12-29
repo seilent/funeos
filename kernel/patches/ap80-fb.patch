@@ -27,16 +27,17 @@ index 567c3a6..57f8838 100644
  obj-$(CONFIG_VFB_JZ) +=jz_vfb/
 diff --git a/drivers/video/fbdev/ingenic/ap80fb.c b/drivers/video/fbdev/ingenic/ap80fb.c
 new file mode 100644
-index 0000000..ed7b56e
+index 0000000..10d4d0d
 --- /dev/null
 +++ b/drivers/video/fbdev/ingenic/ap80fb.c
-@@ -0,0 +1,825 @@
+@@ -0,0 +1,890 @@
 +// SPDX-License-Identifier: GPL-2.0
 +/*
 + * Copyright (c) 2012 Ingenic Semiconductor Co., Ltd.
 + * Changed for funeOS by seilent, 2026
 + */
 +
++#include <linux/atomic.h>
 +#include <linux/clk.h>
 +#include <linux/completion.h>
 +#include <linux/delay.h>
@@ -56,6 +57,9 @@ index 0000000..ed7b56e
 +#include <linux/uaccess.h>
 +#include <linux/wait.h>
 +
++#include <asm/cacheops.h>
++#include <asm/r4kcache.h>
++
 +#include "fb_v10/ingenicfb.h"
 +#include "fb_v10/lcd_regs.h"
 +
@@ -69,6 +73,7 @@ index 0000000..ed7b56e
 +#define AP80FB_BUSY_POLLS	10000
 +#define AP80FB_SLCDC_CTRL	(SLCDC_CTRL_NOT_USE_TE | SLCDC_CTRL_NEW_MODE | \
 +				 SLCDC_CTRL_FAST_MODE | SLCDC_CTRL_DMA_MODE)
++#define AP80FB_WRITE_BACK	2
 +
 +static int funeos = 1;
 +module_param(funeos, int, 0444);
@@ -269,6 +274,7 @@ index 0000000..ed7b56e
 +	dma_addr_t mem_phys;
 +	size_t mem_size;
 +	size_t frame;
++	atomic_t wb_maps;
 +	struct mutex lock;
 +	spinlock_t irq_lock;
 +	wait_queue_head_t wait;
@@ -287,6 +293,30 @@ index 0000000..ed7b56e
 +	int pm_page;
 +#endif
 +};
++
++static void ap80fb_wback(struct ap80fb *p, size_t at, size_t size)
++{
++	unsigned long line = CAC_ADDR((unsigned long)p->mem) + at, end = line + size;
++
++	dma_cache_wback_inv(line, size);
++	__sync();
++	for (; line < end; line += L1_CACHE_BYTES)
++		cache_op(Hit_Writeback_Inv_SD, line);
++	__sync();
++	__fast_iob();
++}
++
++static void ap80fb_page_out(struct ap80fb *p, int page)
++{
++	if (atomic_read(&p->wb_maps))
++		ap80fb_wback(p, page * p->frame, p->frame);
++}
++
++static void ap80fb_all_out(struct ap80fb *p)
++{
++	if (atomic_read(&p->wb_maps))
++		ap80fb_wback(p, 0, p->mem_size);
++}
 +
 +static u32 ap80fb_rd(struct ap80fb *p, int reg)
 +{
@@ -460,6 +490,7 @@ index 0000000..ed7b56e
 +{
 +	int ret, step;
 +
++	ap80fb_all_out(p);
 +	ret = clk_prepare_enable(p->clk);
 +	if (ret)
 +		dev_err(p->dev, "gate_lcd on: %d\n", ret);
@@ -495,6 +526,7 @@ index 0000000..ed7b56e
 +	for (i = 0; i < AP80FB_STOP_POLLS && (ap80fb_rd(p, SLCDC_CTRL) & SLCDC_CTRL_DMA_START); i++)
 +		usleep_range(1000, 1000);
 +	ap80fb_lcdc_off(p);
++	ap80fb_all_out(p);
 +	spin_lock_irq(&p->irq_lock);
 +	p->on = false;
 +	p->busy = false;
@@ -601,6 +633,7 @@ index 0000000..ed7b56e
 +		ret = -EBUSY;
 +		goto out;
 +	}
++	ap80fb_page_out(p, var->yoffset / ap80fb_mode.yres);
 +	spin_lock_irq(&p->irq_lock);
 +	p->next = var->yoffset / ap80fb_mode.yres;
 +	ticket = ++p->queued;
@@ -652,8 +685,30 @@ index 0000000..ed7b56e
 +	return -ENOTTY;
 +}
 +
++static void ap80fb_vm_open(struct vm_area_struct *vma)
++{
++	struct ap80fb *p = vma->vm_private_data;
++
++	atomic_inc(&p->wb_maps);
++}
++
++static void ap80fb_vm_close(struct vm_area_struct *vma)
++{
++	struct ap80fb *p = vma->vm_private_data;
++
++	ap80fb_wback(p, 0, p->mem_size);
++	atomic_dec(&p->wb_maps);
++}
++
++static const struct vm_operations_struct ap80fb_vm_ops = {
++	.open = ap80fb_vm_open,
++	.close = ap80fb_vm_close,
++};
++
 +static int ap80fb_mmap(struct fb_info *info, struct vm_area_struct *vma)
 +{
++	struct ap80fb *p = info->par;
++	int mode = READ_ONCE(cached);
 +	unsigned long size = vma->vm_end - vma->vm_start;
 +	unsigned long len = info->fix.smem_len;
 +
@@ -661,10 +716,20 @@ index 0000000..ed7b56e
 +		return -EINVAL;
 +	vma->vm_flags |= VM_IO;
 +	pgprot_val(vma->vm_page_prot) &= ~_CACHE_MASK;
-+	pgprot_val(vma->vm_page_prot) |= cached ? _CACHE_CACHABLE_WT_WA : _CACHE_CACHABLE_WA;
++	if (mode == AP80FB_WRITE_BACK) {
++		pgprot_val(vma->vm_page_prot) |= _CACHE_CACHABLE_WB_WA;
++		ap80fb_wback(p, 0, p->mem_size);
++	} else {
++		pgprot_val(vma->vm_page_prot) |= mode ? _CACHE_CACHABLE_WT_WA : _CACHE_CACHABLE_WA;
++	}
 +	if (io_remap_pfn_range(vma, vma->vm_start, (info->fix.smem_start >> PAGE_SHIFT) + vma->vm_pgoff, size,
 +			       vma->vm_page_prot))
 +		return -EAGAIN;
++	if (mode == AP80FB_WRITE_BACK) {
++		vma->vm_private_data = p;
++		vma->vm_ops = &ap80fb_vm_ops;
++		ap80fb_vm_open(vma);
++	}
 +	return 0;
 +}
 +

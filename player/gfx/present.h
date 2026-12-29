@@ -288,7 +288,8 @@ private:
     int shown_ = 0;
     int flying_ = -1;
     uint32_t* page_[2] = {};
-    bool cached_ = false, rows_ = false;
+    int cache_ = 0;
+    bool rows_ = false;
     PanelTiles owed_[2];
     std::mutex mu_;
     std::condition_variable cv_;

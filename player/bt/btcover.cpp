@@ -330,7 +330,7 @@ void BtCover::set_model(const BtModel& m, ArtService& art)
     bool on = m.up && m.role == BtRole::Headphones;
     std::vector<std::string> bonds, avrcp;
     for (const BtDevice& d : m.devices) {
-        if (d.bonded || (!d.path.empty() && (d.path == m.pair_target || d.path == m.bonding)))
+        if (!d.shut && (d.bonded || (!d.path.empty() && (d.path == m.pair_target || d.path == m.bonding))))
             bonds.push_back(d.address);
         if (d.connected && d.avrcp)
             avrcp.push_back(d.address);

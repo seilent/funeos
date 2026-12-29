@@ -64,6 +64,8 @@ constexpr int64_t kBtAgentMs = 55000;
 constexpr int64_t kBtPairMs = 90000;
 constexpr int64_t kBtSearchMs = 10500;
 constexpr int64_t kBtJoinMs = 30000;
+constexpr int64_t kBtDropMs = 25000;
+constexpr int64_t kBtDownMs = 2000;
 
 extern const char* const kBtSinkUuid;
 extern const char* const kBtSourceUuid;
@@ -88,7 +90,7 @@ struct BtDevice {
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, source_paired = false, checked = false;
-    bool absolute = false, by_run = false, by_call = false, own_connect = false;
+    bool absolute = false, by_run = false, by_call = false, own_connect = false, shut = false;
     std::vector<BtSep> seps;
     BtRx rx;
 };
@@ -365,10 +367,14 @@ private:
         std::map<std::string, int64_t> due;
         std::set<std::string> given;
     };
+    struct Ending {
+        int64_t by = -1;
+        bool down = false;
+    };
     struct Repair {
         std::string dev;
-        uint32_t token = 0, call = 0;
-        bool own = false;
+        uint32_t token = 0, call = 0, passkey = 0;
+        bool own = false, app = false;
     };
     struct Watch {
         std::string dev, transport;
@@ -491,7 +497,7 @@ private:
     void redo(int64_t now);
     void drop_stack(bool lost = true, const char* end = kBtStackDown);
     void open_companion(int64_t now);
-    void close_companion(const std::string& keep, bool live = true);
+    void close_companion(const std::string& keep, bool live = true, bool quiet = false);
     int64_t window_due() const;
     bool both() const { return m_.window == BtWindow::Both || m_.pending == BtWindow::Both; }
     bool menu_hold() const { return both() || !menu_devs_.empty() || menu_tail_ >= 0; }
@@ -524,9 +530,24 @@ private:
     bool asks(const BtDevice& d) const;
     bool ask_unresolved(const BtDevice& d) const;
     void ask_bond(BtDevice& d, bool replaces = false);
-    void ask_raise(BtDevice& d, bool replaces, bool stored);
+    void ask_raise(BtDevice& d, bool replaces, bool stored, uint32_t passkey = 0);
     void ask_stored(BtDevice& d, int64_t now);
     void bond_answer(bool yes, int64_t now);
+    void early_request(uint32_t token, const std::string& device, uint32_t passkey);
+    void early_ask(BtDevice& d, uint32_t token, uint32_t passkey, bool own);
+    void early_answer(bool yes, int64_t now, bool hand);
+    void early_reset();
+    bool early_drop(bool forget, const char* why, bool down = false);
+    void early_down(const std::string& path);
+    void early_end(const std::string& device, bool forget, const char* why);
+    void early_flush(const char* why);
+    void early_tick(int64_t now);
+    std::string early_ending(const std::string& address) const;
+    void early_fail(const char* why, const char* say, bool forget = false, bool down = false);
+    void early_say(const std::string& path, const char* say);
+    bool early_waits(const std::string& address) const;
+    bool early_shut(const std::string& path) const;
+    bool dialing(const std::string& path) const;
     bool authorize(const std::string& device, const std::string& uuid);
     void key_unkept(BtDevice& d);
     void key_forget(BtDevice& d, const char* why);
@@ -544,8 +565,9 @@ private:
     enum class BondKey { Code, None, Unread };
     BondKey code_key(const std::string& path, int& err) const;
     std::string key_why(BondKey key, int err) const;
-    void refuse_held(const char* why);
+    bool refuse_held(const char* why);
     void drop_held();
+    void held_end();
     void held_reset();
     bool source_held() const;
     bool pair_held() const;
@@ -744,6 +766,11 @@ private:
     std::string shown_;
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
+    std::string early_;
+    bool early_own_ = false, early_was_ = false, early_key_ = false;
+    std::set<std::string> early_no_;
+    std::map<std::string, Ending> ends_;
+    std::map<uint32_t, std::string> dials_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1, bond_link_ = -1;
     std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_, remove_owed_;
     std::map<uint32_t, std::string> removes_;

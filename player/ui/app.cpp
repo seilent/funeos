@@ -1370,6 +1370,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"*", "connected", "{a} connected"},
     {"*", "paired", "{a} paired"},
     {"*", "could not pair", "{a} could not pair"},
+    {"*", "no longer paired", "{a} is no longer paired"},
     {"*", "did not confirm", "{a} did not confirm"},
     {"*", "did not answer", "{a} did not answer"},
     {"*", "audio failed", "{a} audio failed"},
@@ -37058,6 +37059,8 @@ void App::overlay_back(int64_t now)
             tag_left(false, now);
             return;
         }
+        if (dialog_ == DialogKind::PairCode && pair_code_)
+            pair_answer(false, true);
         dialog_dismiss(now);
     } else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(true, false, now);
@@ -78219,7 +78222,8 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
 BtArtTarget App::art_target()
 {
     BtArtTarget t;
-    if (phone_.connected && phone_.psm && !phone_.address.empty()) {
+    const BtDevice* d = bt_device(bt_, phone_.path);
+    if (phone_.connected && phone_.psm && !phone_.address.empty() && !(d && d->shut)) {
         t.address = phone_.address;
         t.psm = uint16_t(phone_.psm);
         bool gated = art_gated(now_);
@@ -78433,6 +78437,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
     }
     if (e.type == BtEvent::PairFailed && e.window != BtWindow::None) {
         std::string who = e.window == BtWindow::Companion ? "phone app" : "bluetooth";
+        if (e.window == BtWindow::Companion)
+            pair_yes_ = false;
         if (!off_)
             toast_.show(now, e.path.empty() ? who : bt_name(e.path), e.value);
         return;

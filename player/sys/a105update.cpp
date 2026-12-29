@@ -1552,9 +1552,12 @@ bool Engine::battery(UpdEnd& end)
                 show(inst ? "checking the card" : "checking the update", r_.state == RecState::Writing && inst);
             return true;
         }
-        if (shown == -2)
+        if (shown == -2) {
             log("battery " + std::to_string(cap) + "%, waiting for " + std::to_string(env_.battery_min) +
                 "% or a charger");
+            if (!kAb && h_.power)
+                h_.power();
+        }
         if (cap != shown) {
             show("waiting for charge", r_.state == RecState::Writing,
                  inst                                  ? UpdKey::Back

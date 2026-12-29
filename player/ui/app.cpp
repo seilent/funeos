@@ -73931,7 +73931,9 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     int cap = fonts_.budget(), press = fonts_.press_budget();
     uint32_t epoch = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     Canvas o = origin_canvas(c, ox, oy);
-    if (page_screen() != 4)
+    bool own_ground = np_behind() && !stack_.empty() && top() == PageId::Np && !style_on() && !np_.view_held() &&
+                      !c.mask() && !c.keyed();
+    if (page_screen() != 4 && !own_ground)
         o.fill(kScreen, palette(ui_scheme()).bg);
     bool lifted = page_lift_ && lift_;
     if (lifted)

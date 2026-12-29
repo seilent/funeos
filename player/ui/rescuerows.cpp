@@ -50,7 +50,7 @@ const std::vector<RescueRow> kTable = {
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update will be removed"},
     {"repair", "repair storage", kRescueRec, P::Top, S::NoData, K::Write, 0, P::None, kRecHelper, {"repair"}, 300,
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
-    {"repairall", "repair storage", kRescueM500, P::Top, S::Unfixed, K::Write, 0, P::None, kRecHelper,
+    {"repairall", "repair storage", kRescueRec, P::Top, S::Unfixed, K::Write, 0, P::None, kRecHelper,
      {"repair", "all"}, 300, {"repair storage?"}, A::Row, "damaged files may be lost", "music on the card stays"},
     {"format", "format storage", kRescueM500, P::Top, S::Failed, K::Write, 0, P::None, kRecHelper, {"format"}, 300,
      {"format storage?"}, A::Row, "the internal storage will be erased, music included", "music on the card stays"},

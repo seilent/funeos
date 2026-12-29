@@ -487,7 +487,10 @@ copy_left() {
 }
 
 data_seen() {
-    return 0
+    local x
+    for x in funeos funeos.old funeos.new; do
+        [ ! -d "$ud/$x" ] || [ -L "$ud/$x" ] || seen=1
+    done
 }
 
 userdata() {
@@ -501,8 +504,18 @@ userdata() {
 
 mount_ud() {
     if [ "$board" = dx160 ]; then
-        dev=$node
-        data_mark "${node##*/}" "$ud" && [ "$mark" = dx160 ] && data_mount "$ud" && return 0
+        dev=$node seen=
+        if data_mark "${node##*/}" "$ud"; then
+            if [ "${mark:-${seen:+dx160}}" != dx160 ]; then
+                next=
+            elif data_mount "$ud"; then
+                data_marked "$ud" && return 0
+                next=
+                umount "$ud" || say "$ud not unmounted"
+            fi
+        elif [ -z "$unread" ] && ext4 "$node"; then
+            next=
+        fi
         say "storage not mounted: ${why:-data mark ${mark:-not found}}"
         return 1
     fi
@@ -520,8 +533,7 @@ storage_in() {
 }
 
 unfixed_as() {
-    [ "$board" = m500 ] || return 0
-    kill -0 "$bounded_pid" 2> /dev/null || echo "$1" > "$unfixed"
+    [ -z "$1" ] || kill -0 "$bounded_pid" 2> /dev/null || echo "$1" > "$unfixed"
 }
 
 repair_storage() {
@@ -581,13 +593,14 @@ repair_storage() {
         fi
         [ $rc = 8 ] && [ -z "$other" ] || break
     done
-    left=
+    left= e2done=
+    [ $rc = 0 ] || e2done=1
+    [ $rc = 0 ] || say "e2fsck exit $rc: $(tail -n 3 "$t/fsck.log" | tr '\n' ' ')"
     case $rc in
         0 | 1 | 2) ;;
         *)
-            say "e2fsck exit $rc: $(sed -n '$p' "$t/fsck.log")"
             left="storage not repaired: e2fsck exit $rc"
-            if [ "$board" != m500 ] || [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
+            if [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
                 echo "$left"
                 return 1
             fi

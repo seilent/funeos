@@ -6624,8 +6624,10 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     GlPostParts parts;
     if (o.commit) {
         f.damage = cpu_.diff(f, src, o.extra);
-        if (f.damage.empty() && !due_)
+        if (f.damage.empty() && !due_) {
+            run_.seq = joins(f, o.seq) ? o.seq : run_.seq;
             return Shown::None;
+        }
         Rect m[4];
         int n = (f.flags & kFrameFull) || f.parts.whole ? -1 : row_merge(f.parts.r, f.parts.n, m, 4);
         for (int k = 0; k < n && n >= 2; k++)

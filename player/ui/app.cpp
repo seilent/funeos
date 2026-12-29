@@ -49270,7 +49270,7 @@ void App::np_first_step(int64_t now)
 Rect App::np_pose_show(int64_t now, Presenter& p)
 {
     Frame& f = backend_.next();
-    f.reset(palette(dark_scheme()).bg, "np pose", (int)Phase::Np, (int)Over::None, page_full_ ? kFrameFull : 0u);
+    f.reset(palette(dark_scheme()).bg, "np pose", (int)Phase::Np, (int)Over::None, kFrameFull);
     if (Op* o = f.add(OpKind::Quad, op_ids(OpFamily::Np).first)) {
         o->layer = kMvNpArrive;
         o->src = kScreen;
@@ -49298,7 +49298,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
     } h(*this);
     ShowOpts o;
     o.commit = true;
-    o.extra = page_full_ ? kScreen : Rect{};
+    o.extra = kScreen;
     page_full_ = false;
     fd::Shown sh = show(f, move_src_, p, now, h, o);
     tick_shown_ += sh == fd::Shown::None;
@@ -60453,8 +60453,6 @@ Rect App::draw_page(int64_t now, Presenter& p)
     if (Rect ad; album_frame(now, p, ad))
         return ad;
     if (phase_ == Phase::Np && !stack_.empty() && top() == PageId::Np) {
-        page_full_ = page_full_ || backend_.after();
-        gpu_cpu_tick();
         {
             prof::Scope ps(prof::NpStep);
             np_.step(now);

@@ -5125,6 +5125,10 @@ bool NowPlaying::stale(int64_t now)
             log_info("funeos: np buttons hide %s\n", np_lay().column ? "side" : "bottom");
         mark(kSiteStaleIdle);
     }
+    if (bool on = knob_shown(now); on != knob_on_) {
+        knob_on_ = on;
+        mark(kSiteStaleIdle);
+    }
     if (status_stale(now) || backdrop_stale(now))
         mark(kSiteStaleStatus);
     if (!dirty_ && line_moved())

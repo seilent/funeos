@@ -1745,7 +1745,7 @@ private:
     int ring_ = 0;
     bool title_focus_ = false;
     int64_t knob_at_ = -1;
-    bool idle_ = false;
+    bool idle_ = false, knob_on_ = false;
     int64_t input_at_ = 0;
     Tween idle_fade_;
     bool hide_ = false, reveal_ = false;

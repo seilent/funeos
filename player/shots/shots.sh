@@ -1087,6 +1087,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     seekrepeat=style:np:1000:1:play:moves:seekrepeat:still:accentoff:$hold_scheme
     seekagain=style:np:1000:1:play:moves:seekagain:still:accentoff:$hold_scheme
     playmenustates=style:np:1000:1:play:moves:playmenustates:still:accentoff:black:$hold_scheme
+    playmenuflip=style:np:1000:1:play:moves:playmenuflip:still:accentoff:black:$hold_scheme
     playmenuhomescroll=style:home:1000:1:play:moves:playmenuhomescroll:still:accentoff:black:$hold_scheme
     playmenulist=style:albums:1000:1:play:moves:playmenulist:still:accentoff:black:$hold_scheme
     playmenushared=style:home:1000:1:play:moves:playmenushared:still:accentoff:black:$hold_scheme
@@ -1637,6 +1638,7 @@ stylemotion_list+=(homeswitch=style:home:1000:1:play:moves:homeswitch:still:acce
 [[ $board == m500 ]] && stylemotion_list+=(seekholdred=style:np:1000:1:play:moves:seekhold:still:accentoff:red
     playmenured=style:np:1000:1:play:moves:playmenustates:still:accentoff:red
     playmenudyn=style:np:1000:1:play:moves:playmenustates:still:accentoff:dynamic:teal
+    playflipdyn=style:np:1000:1:play:moves:playmenuflip:still:accentoff:dynamic:teal
     seekin=style:np:1000:1:play:moves:seekin:still:accentoff:teal)
 if [[ $board == m500 ]]; then
     for style_scheme in teal red; do

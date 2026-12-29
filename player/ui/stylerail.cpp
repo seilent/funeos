@@ -1319,7 +1319,7 @@ void Style::menu_ops(Frame& f, uint16_t first, int64_t now) const
         uint32_t rgb = on ? key_ink(ro.seek_fill, ro.key, mix[i], rest[i])
                           : key_ink(ro.on_accent, ro.light, mix[i], rest[i]);
         if (i == wh_.press)
-            rgb = key_ink(rgb, ro.on_key, pressed, ground[i]);
+            rgb = held_ink(rgb, on, pressed, ground[i]);
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + (i ? kOpMenuCell1 + i - 1 : kOpFormText)))) {
             o->layer = kStyMark;
             o->version = mark_gen_;
@@ -13845,7 +13845,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             o->clip = clip;
         }
         glyph((uint16_t)(kRailOnAccent + i), marks[i], ys[i], dys[i], 256,
-              key_ink(r.on_accent, r.on_key, lit_press, ground), lit.intersect(rail));
+              held_ink(r.on_accent, false, lit_press, ground), lit.intersect(rail));
         if (turn && i == 1)
             glyph(kRailTurnOnAccent, now_mark, ys[1], in, 256,
                   r.on_accent, lit.intersect(rail));

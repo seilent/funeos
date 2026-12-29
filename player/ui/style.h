@@ -2112,6 +2112,15 @@ private:
     fx value_hit(const Quest& q, int i, int64_t now) const;
     uint32_t value_ground(const Quest& q, int i, fx hit, int64_t now) const;
     bool ink_turns() const { return roles_.on_accent != roles_.light; }
+    uint32_t held_ink(uint32_t rgb, bool square, fx pressed, uint32_t ground) const
+    {
+        bool light = key_contrast(roles_.on_accent, 0) > key_contrast(roles_.accent, 0);
+        if (light && (square || key_contrast(roles_.light, roles_.key) >= 2))
+            return key_mix(rgb, roles_.light, pressed);
+        if (square && scheme_ == ColorScheme::Teal)
+            return key_mix(rgb, base_black(), pressed / 3);
+        return key_ink(rgb, light ? roles_.dark : roles_.on_key, pressed, ground);
+    }
     bool ink_over(uint32_t ground) const
     {
         return key_contrast(roles_.on_accent, ground) > key_contrast(roles_.light, ground);

@@ -1628,6 +1628,7 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     slide_track_ = kNone;
     forms_.clear();
     forms_line_ = kNoLyrics;
+    forms_key_ = FormKey();
     plain_rows_.clear();
     if (!lines_still() && player_) {
         words_pos_ = sung_ms_;
@@ -1648,11 +1649,44 @@ NowPlaying::LyrView NowPlaying::lyric_view(int64_t now)
     }
     bool slide = slide_at_ >= 0 && line >= 0;
     fx p = slide ? curve(Curve::ExpOut6, progress(now - slide_at_, slide_d_)) : kOne;
+    int wraps = wraps_;
     column_layout(slide ? slide_from_ : line, line, p);
     if (!lines_held_ && player_)
         words_key_ = words_seen(words_pos_).key;
     forms_line_ = slide ? kNoLyrics : line;
+    if (!slide && line >= 0 && wraps == wraps_ && !back_rides(line))
+        forms_key_ = form_key();
     return LyrView::Column;
+}
+
+NowPlaying::FormKey NowPlaying::form_key() const
+{
+    FormKey k;
+    k.lyrics = lyrics_;
+    k.size = &sz();
+    k.lay = &np_lay();
+    k.track = shown_.track;
+    k.rev = lyrics_rev_;
+    k.line = line_shown_;
+    k.wraps = wraps_;
+    k.end = lyric_end();
+    k.room = lyric_room();
+    k.dir = lyr_dir_;
+    return k;
+}
+
+bool NowPlaying::forms_kept() const
+{
+    return forms_key_.lyrics && forms_key_ == form_key() && slide_at_ < 0 && lyr_text_ == sheet_gen_ &&
+           lyr_line_ == line_shown_ && lyr_track_ == shown_.track && !plain_.live && !lyrics_->pending &&
+           !back_rides(line_shown_);
+}
+
+void NowPlaying::words_lay(int64_t now)
+{
+    words_pos_ = sung_ms_;
+    words_key_ = words_seen(words_pos_).key;
+    lyric_draws(now);
 }
 
 void NowPlaying::word_segs(int line, int form, const std::string& text, WordPlan& out)
@@ -2899,6 +2933,7 @@ void NowPlaying::lyric_lay(int64_t now)
     if (plain_shown()) {
         slide_track_ = kNone;
         forms_.clear();
+        forms_key_ = FormKey();
     } else {
         lyric_view(now);
     }
@@ -5528,6 +5563,7 @@ void NowPlaying::twin_end()
     col_draws_ = std::move(k.col_draws);
     col_rows_ = std::move(k.col_rows);
     forms_ = std::move(k.forms);
+    forms_key_ = FormKey();
     plain_rows_ = std::move(k.plain_rows);
     plain_ = k.plain;
     col_bottom_ = k.col_bottom;
@@ -6951,8 +6987,12 @@ void NowPlaying::step(int64_t now)
         thumb_step(now, r);
         if (plain_shown() && !plain_rows_.empty() && edge_step(now) && plain_.live)
             lyric_draws(now);
-        if (!full && (lyr_wait_at_ < 0 || !lyr_wait_old_) && !plain_shown() && words_moved())
-            lyric_lay(now);
+        if (!full && (lyr_wait_at_ < 0 || !lyr_wait_old_) && !plain_shown() && words_moved()) {
+            if (forms_kept())
+                words_lay(now);
+            else
+                lyric_lay(now);
+        }
     }
     if (!by_ops() && !(kQuadDim && full && !looked_))
         return;

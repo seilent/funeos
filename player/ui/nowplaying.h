@@ -1238,6 +1238,19 @@ public:
         Rect clip;
         uint8_t role = 0;
     };
+    struct FormKey {
+        const void *lyrics = nullptr, *size = nullptr, *lay = nullptr;
+        uint32_t track = 0, rev = 0;
+        int line = kNoLyrics, wraps = 0;
+        fx end = 0, room = 0;
+        Dir dir = Dir::Ltr;
+
+        bool operator==(const FormKey& o) const
+        {
+            return lyrics == o.lyrics && size == o.size && lay == o.lay && track == o.track && rev == o.rev &&
+                   line == o.line && wraps == o.wraps && end == o.end && room == o.room && dir == o.dir;
+        }
+    };
     fx column_bottom() const { return col_bottom_; }
     struct Shown {
         uint32_t track = 0xFFFFFFFFu;
@@ -1534,6 +1547,9 @@ private:
     void lyric_reset();
     void lyric_step(int64_t now);
     void lyric_lay(int64_t now);
+    FormKey form_key() const;
+    bool forms_kept() const;
+    void words_lay(int64_t now);
     void lyric_draws(int64_t now);
     bool lyric_ready(int from, int to, int64_t now);
     bool lyric_stale() const;
@@ -1895,6 +1911,7 @@ private:
     uint32_t song_track_ = kNone;
     bool song_runs_ = false;
     int forms_line_ = kNoLyrics;
+    FormKey forms_key_;
     uint32_t wrap_track_ = kNone, wrap_shown_ = kNone;
     const SizeTable* wrap_size_ = nullptr;
     int wraps_ = 0;

@@ -462,7 +462,10 @@ void BtCover::got(GetDone& d, int64_t now)
         return;
     it->id = 0;
     if (d.code == GetCode::Busy) {
-        it->retry_at = now + kBtCoverRetryMs;
+        it->retry_at = now + (d.soon ? kBtCoverSoonMs : kBtCoverRetryMs);
+        it->tries -= d.soon;
+        if (d.soon)
+            return;
         log_event("funeos: bluetooth cover %016llx busy, try %d\n", (unsigned long long)it->key, it->tries);
         return;
     }

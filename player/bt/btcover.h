@@ -18,6 +18,7 @@ constexpr size_t kBtCoverMax = 64 * 1024;
 constexpr int kBtCoverPx = 200;
 constexpr size_t kBtCoverKept = 3;
 constexpr int64_t kBtCoverRetryMs = 1000;
+constexpr int64_t kBtCoverSoonMs = 5000;
 constexpr int kBtCoverTries = 5;
 
 struct BtCoverEntry {

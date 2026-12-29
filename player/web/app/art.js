@@ -8,6 +8,7 @@ const KEEP = 400;
 const STEPS = [64, 96, 128, 192, 256, 384, 512];
 const NONE = 0;
 const BUSY = 1;
+const AGAIN_MS = 5000;
 const SAME = 2;
 const STALE = 3;
 
@@ -47,6 +48,7 @@ export class Art {
     this.gen = 0;
     this.ears = new Set();
     this.later = new Set();
+    this.timer = 0;
     this.lib = undefined;
     this.snap = undefined;
     this.watch();
@@ -63,6 +65,12 @@ export class Art {
     if (s.libRev === this.lib)
       return;
     this.lib = s.libRev;
+    this.again();
+  }
+
+  again() {
+    clearTimeout(this.timer);
+    this.timer = 0;
     if (!this.later.size)
       return;
     this.later.clear();
@@ -163,6 +171,7 @@ export class Art {
           this.keep(j.k, url, j.crc);
         } else if (got === BUSY) {
           this.later.add(j.k);
+          this.timer = this.timer || setTimeout(() => this.again(), AGAIN_MS);
         }
         if (w)
           w.done(out);

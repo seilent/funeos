@@ -103,6 +103,8 @@ struct Thumbs {
     std::function<void()> on_size, on_read, on_row;
 };
 
+struct BandKeep;
+
 struct PixSink {
     void (*put)(void* ctx, int y, const unsigned char* rgb) = nullptr;
     void* ctx = nullptr;
@@ -111,6 +113,7 @@ struct PixSink {
     void (*again)(void* ctx) = nullptr;
     bool* slow = nullptr;
     size_t each = sizeof(Pix);
+    BandKeep* keep = nullptr;
     bool parts = true;
 };
 
@@ -125,7 +128,9 @@ template <class L>
 ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena, ImageT<X888, L>& out,
                           std::string* why);
 GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
-                   const std::atomic<bool>* stop, std::string* why);
+                   const std::atomic<bool>* stop, std::string* why, bool* over = nullptr);
+GetCode encode_art_mem(const uint8_t* p, size_t n, int px, Arena& arena, ArtJpeg& out, const std::atomic<bool>* stop,
+                       std::string* why);
 CoverCode encode_cover(int fd, int w, int h, int quality, Arena& arena, std::vector<uint8_t>& out,
                        const std::atomic<bool>* stop, std::string* why);
 
@@ -327,6 +332,7 @@ struct GetDone {
     GetCode code = GetCode::Ok;
     uint64_t track = 0, cid = 0;
     int px = 0;
+    bool soon = false;
     ArtJpeg jpg;
     ArtistEntry photo;
     std::string file;
@@ -868,7 +874,7 @@ private:
     void mark_bad(const ArtSource& s);
     std::vector<uint8_t> bad_bytes() const;
     void write_list(const char* name, std::vector<uint8_t> b);
-    enum class CapFor { List, Mv };
+    enum class CapFor { List, Mv, Get };
     uint64_t cap_key(CapFor use, int starts) const;
     bool capped(const ArtSource& s, CapFor use) const;
     void mark_capped(const ArtSource& s, CapFor use = CapFor::List, bool slow = false);
@@ -1000,7 +1006,8 @@ private:
         Index,
         Ahead,
         Sweep,
-        Flush
+        Flush,
+        Wide
     };
     AreaTask area_pick() const;
     bool area_step(std::unique_lock<std::mutex>& l);
@@ -1128,6 +1135,26 @@ private:
     void note_fill();
     void get_job(GetJob& j);
     void get_photo(const GetJob& j);
+    struct WidePart;
+    struct WideGet {
+        ArtSource src;
+        int stops = 0, ran = -1;
+        std::shared_ptr<WidePart> part;
+    };
+    struct WideName {
+        std::string who;
+        int px = 0;
+        ArtSource src;
+        int64_t at = 0;
+    };
+    static std::string wide_who(const GetJob& j);
+    void wide_ask(const ArtSource& s, const GetJob& j);
+    void wide_queue_locked(const WideName& n);
+    void wide_job(WideGet& w);
+    WideGet wide_take(bool area);
+    void wide_drop_locked();
+    bool wide_read(const ArtSource& s, std::vector<uint8_t>& jpg) const;
+    void wide_write(const ArtSource& s, const std::vector<uint8_t>& jpg);
     void upd_job(UpdJob& j);
     void fly_set();
     void upd_busy(const UpdJob& j);
@@ -1165,7 +1192,7 @@ private:
     std::string book_folder() const;
     void book_drop();
     void parts_sweep(const std::string& dir, int64_t age);
-    void get_busy(const GetJob& j);
+    void get_busy(const GetJob& j, bool soon = false);
     void boot_job(BootJob& j);
     void lrc_busy(const LrcJob& j);
     void publish_keys();
@@ -1244,7 +1271,25 @@ private:
         uint64_t key;
     };
     std::vector<Capped> capped_;
-    std::vector<Bad> slow_[2];
+    std::vector<Bad> slow_[3];
+    struct WideKept {
+        Bad of;
+        std::vector<uint8_t> jpg;
+    };
+    std::deque<WideGet> wide_;
+    std::deque<WideName> wide_names_;
+    uint64_t wide_fly_ = 0;
+    struct WideOver {
+        Bad of;
+        int px = 0, fails = 0;
+        int64_t at = 0, wait = 0;
+    };
+    void wide_over(const ArtSource& s, int px);
+    std::deque<WideOver> wide_over_;
+    std::deque<WideKept> wide_kept_;
+    std::atomic<bool> wide_stop_{false};
+    bool wide_dropped_ = false;
+    WideGet wide_left_;
     struct Same {
         Bad track, album;
     };

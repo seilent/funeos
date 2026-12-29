@@ -57,6 +57,13 @@ constexpr uint32_t kJpegSpaces = 1u << JCS_GRAYSCALE | 1u << JCS_YCbCr | 1u << J
 constexpr uint32_t kArtMaxHeight = 1u << 16;
 constexpr int kBandMost = 8;
 constexpr int64_t kBandMs = 20000;
+constexpr size_t kWideMost = 4;
+constexpr size_t kWideOver = 64;
+constexpr int kWideStops = 2;
+constexpr int kWideFails = 3;
+constexpr int64_t kWideHeldNs = 60000000000, kWideHeldMost = 960000000000;
+constexpr int kWidePx = 512;
+constexpr int kWideQuality = 95;
 constexpr unsigned kBandRim = 3;
 constexpr uint64_t cap_mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull; }
 constexpr uint64_t kDecoders = (uint64_t)LIBJPEG_TURBO_VERSION_NUMBER << 24 | SPNG_VERSION_MAJOR << 16 |
@@ -79,6 +86,8 @@ constexpr uint64_t kArtBatchBytes = 1u << 20;
 constexpr uint32_t kArtBatchFiles = 64;
 constexpr size_t kThumbHead = 40;
 constexpr size_t thumb_bytes(int px) { return (size_t)px * px * sizeof(Pix); }
+constexpr size_t kWideHead = 28;
+constexpr char kWideMagic[] = "FDGET001";
 constexpr size_t kSrcBuf = 16 * 1024;
 
 bool area_file(const std::string& path) { return *board::kUserArea && in_dir(board::kUserArea, path); }
@@ -634,14 +643,32 @@ struct BandJob {
     unsigned num = 0;
     int64_t t0 = 0;
     int w = 0, h = 0, W = 0, H = 0;
+    size_t base = 0, more = 0;
     J_DCT_METHOD dct = JDCT_ISLOW;
     JStop* prog = nullptr;
+    BandKeep* keep = nullptr;
 };
 
 struct BandPass {
     unsigned from = 0, to = 0, total = 0;
     size_t fixed = 0, room = 0;
 };
+
+}
+
+struct BandKeep {
+    bool on = false;
+    BandJob job;
+    BandPass at;
+    std::vector<unsigned> load;
+    size_t room = 0;
+    int64_t pass = 0, spent = 0;
+    int ran = 0, n = 0, row = -1;
+    uint32_t rows = 0;
+    std::vector<uint32_t> sum;
+};
+
+namespace {
 
 template <class F>
 ArtStatus band_pass(Stream& s, const BandJob& j, BandPass& p, std::vector<unsigned>& load, uint32_t* px, F&& row,
@@ -713,9 +740,11 @@ ArtStatus band_pass(Stream& s, const BandJob& j, BandPass& p, std::vector<unsign
     return ArtStatus::Ok;
 }
 
-template <class I, class F>
-ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, std::string* why)
+template <class I, class F, class K>
+ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, K&& keep, std::string* why)
 {
+    BandKeep* const k = j.keep;
+    const bool on = k && k->on;
     arena.rewind(0);
     uint32_t* px = (uint32_t*)arena.alloc((size_t)j.w * 4);
     if (!px || !init()) {
@@ -740,16 +769,24 @@ ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, std
     if (!arena.admitted())
         return held();
     const int64_t t0 = thread_ms();
-    j.prog->until = j.t0 + kBandMs / 2;
-    ArtStatus st = band_pass(s, j, p, load, px, row, why);
-    arena.rewind(mark);
-    if (j.prog->late)
-        return slow("the first pass");
-    if (st != ArtStatus::Ok)
-        return st;
+    ArtStatus st = ArtStatus::Ok;
+    if (on) {
+        p = k->at;
+        load = k->load;
+        j.t0 = t0 - k->spent;
+        keep(*k, false);
+    } else {
+        j.prog->until = j.t0 + kBandMs / 2;
+        st = band_pass(s, j, p, load, px, row, why);
+        arena.rewind(mark);
+        if (j.prog->late)
+            return slow("the first pass");
+        if (st != ArtStatus::Ok)
+            return st;
+    }
     j.prog->until = j.t0 + kBandMs;
-    const int64_t pass = thread_ms() - t0;
-    size_t room = p.room / 4 * 3;
+    const int64_t pass = on ? k->pass : thread_ms() - t0;
+    size_t room = on ? k->room : p.room / 4 * 3;
     auto next = [&](unsigned from) {
         unsigned to = from, at = from > kBandRim ? from - kBandRim : 0;
         size_t sum = p.fixed;
@@ -769,8 +806,28 @@ ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, std
                 return kBandMost + 1;
         return n;
     };
-    int n = bands(0), ran = 0;
-    for (p.from = 0; p.from < p.total;) {
+    int n = on ? k->n : bands(0), ran = on ? k->ran : 0;
+    auto save = [&] {
+        if (!k)
+            return;
+        k->at = p;
+        k->room = room;
+        k->pass = pass;
+        k->ran = ran;
+        k->n = n;
+        k->spent = thread_ms() - j.t0;
+        keep(*k, true);
+        k->on = true;
+    };
+    if (!on) {
+        p.from = 0;
+        if (k) {
+            k->job = j;
+            k->load = load;
+        }
+        save();
+    }
+    while (p.from < p.total) {
         if (n > kBandMost) {
             if (why)
                 *why = "progressive coefficients over the cap, more than " + std::to_string(kBandMost) + " bands";
@@ -789,11 +846,18 @@ ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, std
         if (st == ArtStatus::Capped) {
             room = room / 4 * 3;
             n = ran + bands(p.from);
+            if (k) {
+                k->room = room;
+                k->n = n;
+                k->ran = ran;
+                k->spent = thread_ms() - j.t0;
+            }
             continue;
         }
         if (st != ArtStatus::Ok)
             return st;
         p.from = p.to;
+        save();
     }
     log_info("funeos: art progressive cover in %d bands, a pass %lld ms, all %lld ms, %zu KiB of marks, room %zu KiB\n",
              ran, (long long)pass, (long long)(thread_ms() - j.t0), p.fixed >> 10, p.room >> 10);
@@ -899,7 +963,7 @@ ArtStatus jpeg_wide(Stream& s, Arena& arena, Thumbs& out, std::string* why, Band
     ArtStatus st = jpeg_bands(
         s, arena, job,
         [&] { return acc.init(arena, job.w, job.h, thumb_top(out.want)) && z.init(arena, acc, out.want); },
-        [&](int y, const uint32_t* px) { acc.row(y, px); }, why);
+        [&](int y, const uint32_t* px) { acc.row(y, px); }, [](BandKeep&, bool) {}, why);
     out.slow = job.slow;
     out.halted = prog.halted;
     return st != ArtStatus::Ok ? st : build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
@@ -1264,6 +1328,19 @@ struct RowOut {
         if (cur >= 0)
             flush();
     }
+
+    void keep(BandKeep& k, bool save)
+    {
+        if (save) {
+            k.row = cur;
+            k.rows = n;
+            k.sum.assign(sum, sum + (size_t)W * 3);
+            return;
+        }
+        cur = k.row;
+        n = k.rows;
+        std::copy(k.sum.begin(), k.sum.end(), sum);
+    }
 };
 
 struct Grid {
@@ -1625,7 +1702,8 @@ void enc_start(jpeg_compress_struct& e, JDst& dst, std::vector<uint8_t>& out, in
 }
 
 Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& side,
-             const std::atomic<bool>* stop, std::string* why, Cover* cover = nullptr, SinkOut* to = nullptr)
+             const std::atomic<bool>* stop, std::string* why, Cover* cover = nullptr, SinkOut* to = nullptr,
+             bool* over = nullptr)
 {
     jpeg_decompress_struct c;
     jpeg_compress_struct e;
@@ -1647,6 +1725,8 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         bool capped = !held && over_cap(err);
         if (to)
             to->job.over = capped && to->job.num;
+        if (over)
+            *over = capped;
         if (why)
             *why = pressed ? "no memory room" : capped ? "progressive coefficients over the cap" : err.msg;
         if (cover)
@@ -1720,9 +1800,12 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
             break;
     }
     int w = (int)c.output_width, h = (int)c.output_height;
-    if (!arena.admit((size_t)w * 4 + (size_t)W * 17, coef_bytes(c)))
+    const size_t base = (size_t)w * 4 + (size_t)W * 17, more = coef_bytes(c);
+    if (!arena.admit(base, more))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
     if (to) {
+        to->job.base = base;
+        to->job.more = more;
         to->job.num = c.scale_num;
         to->job.w = w;
         to->job.h = h;
@@ -1917,6 +2000,8 @@ ArtStatus sink_bands(Stream& s, Arena& arena, SinkOut& to, const std::atomic<boo
     prog.stop = stop;
     BandJob& j = to.job;
     j.prog = &prog;
+    j.keep = to.sink->keep;
+    const bool on = j.keep && j.keep->on;
     if (to.sink->again)
         to.sink->again(to.sink->ctx);
     arena.made((size_t)j.W * j.H * to.sink->each);
@@ -1924,9 +2009,9 @@ ArtStatus sink_bands(Stream& s, Arena& arena, SinkOut& to, const std::atomic<boo
         s, arena, j,
         [&] {
             return ro.init(arena, j.w, j.h, j.W, j.H, nullptr, to.sink) &&
-                   (!to.sink->start || to.sink->start(to.sink->ctx, j.W, j.H));
+                   (on || !to.sink->start || to.sink->start(to.sink->ctx, j.W, j.H));
         },
-        [&](int y, const uint32_t* px) { ro.row(y, px); }, why);
+        [&](int y, const uint32_t* px) { ro.row(y, px); }, [&](BandKeep& k, bool save) { ro.keep(k, save); }, why);
     if (to.sink->slow)
         *to.sink->slow = j.slow;
     if (st == ArtStatus::Ok)
@@ -1955,6 +2040,15 @@ ArtStatus sink_rows(Stream& s, ArtKind kind, int w, int h, int adam7, Arena& are
         if (why)
             *why = "no output size";
         to.status = ArtStatus::Failed;
+    } else if (k == ArtKind::Jpeg && sink.keep && sink.keep->on) {
+        to.job = sink.keep->job;
+        if (!arena.admit(to.job.base, to.job.more) || arena.pressed()) {
+            if (why)
+                *why = "no memory room";
+            to.status = ArtStatus::Held;
+        } else {
+            to.status = sink_bands(s, arena, to, stop, why);
+        }
     } else if (k == ArtKind::Jpeg) {
         to.job.t0 = thread_ms();
         jpeg_get(s, 0, arena, none, side, stop, why, nullptr, &to);
@@ -2043,29 +2137,22 @@ ArtStatus decode_art_mem(const uint8_t* p, size_t n, Arena& arena, Thumbs& out, 
     return decode(s, ArtKind::None, arena, out, why);
 }
 
-GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
-                   const std::atomic<bool>* stop, std::string* why)
+namespace {
+
+GetCode encode_from(const Stream& from, int px, Arena& arena, ArtJpeg& out, const std::atomic<bool>* stop,
+                    std::string* why, bool* over)
 {
-    std::vector<uint8_t> mem;
-    if (kind == ArtKind::Ogg) {
-        struct stat st;
-        if (fstat(fd, &st) != 0 || !ogg_picture(fd, (uint64_t)st.st_size, mem)) {
-            if (why)
-                *why = "no ogg picture";
-            return GetCode::NotFound;
-        }
-    }
     for (int want : {px, 256, kThumbMax}) {
         if (want > px || (out.side && want >= out.side))
             continue;
-        Stream s = mem.empty() ? Stream{fd, off, len, 0} : Stream{-1, 0, mem.size(), 0, mem.data()};
+        Stream s = from;
         uint8_t head[8];
         size_t n = s.read(head, sizeof head);
         s.pos = 0;
         ArtKind k = art_kind_of(head, n);
         int side = 0;
         arena.bind();
-        Try t = k == ArtKind::Jpeg ? jpeg_get(s, want, arena, out.bytes, side, stop, why)
+        Try t = k == ArtKind::Jpeg ? jpeg_get(s, want, arena, out.bytes, side, stop, why, nullptr, nullptr, over)
                 : k == ArtKind::Png ? png_get(s, want, arena, out.bytes, side, stop, why)
                                     : Try::NoArt;
         Arena::unbind();
@@ -2085,6 +2172,87 @@ GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Are
     }
     return GetCode::NotFound;
 }
+
+}
+
+GetCode encode_art(int fd, uint64_t off, uint64_t len, ArtKind kind, int px, Arena& arena, ArtJpeg& out,
+                   const std::atomic<bool>* stop, std::string* why, bool* over)
+{
+    if (kind != ArtKind::Ogg)
+        return encode_from(Stream{fd, off, len, 0}, px, arena, out, stop, why, over);
+    std::vector<uint8_t> mem;
+    struct stat st;
+    if (fstat(fd, &st) != 0 || !ogg_picture(fd, (uint64_t)st.st_size, mem)) {
+        if (why)
+            *why = "no ogg picture";
+        return GetCode::NotFound;
+    }
+    return encode_from(Stream{-1, 0, mem.size(), 0, mem.data()}, px, arena, out, stop, why, over);
+}
+
+GetCode encode_art_mem(const uint8_t* p, size_t n, int px, Arena& arena, ArtJpeg& out, const std::atomic<bool>* stop,
+                       std::string* why)
+{
+    return encode_from(Stream{-1, 0, n, 0, p}, px, arena, out, stop, why, nullptr);
+}
+
+namespace {
+
+struct WidePx {
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;
+
+    static bool start(void* p, int w, int h)
+    {
+        WidePx& s = *(WidePx*)p;
+        s.w = w;
+        s.h = h;
+        s.px.assign((size_t)w * h * 3, 0);
+        return true;
+    }
+
+    static void put(void* p, int y, const JSAMPLE* rgb)
+    {
+        WidePx& s = *(WidePx*)p;
+        memcpy(s.px.data() + (size_t)y * s.w * 3, rgb, (size_t)s.w * 3);
+    }
+};
+
+bool jpeg_of(WidePx& p, Arena& arena, std::vector<uint8_t>& out, std::string* why)
+{
+    jpeg_compress_struct e;
+    JDst dst;
+    JErr err;
+    memset(&e, 0, sizeof e);
+    e.err = jpeg_std_error(&err.pub);
+    err.pub.error_exit = j_exit;
+    err.pub.emit_message = j_emit;
+    err.pub.output_message = j_output;
+    arena.bind();
+    if (setjmp(err.jump)) {
+        if (why)
+            *why = err.msg;
+        jpeg_destroy_compress(&e);
+        Arena::unbind();
+        return false;
+    }
+    enc_start(e, dst, out, p.w, p.h, kWideQuality);
+    while (e.next_scanline < e.image_height) {
+        JSAMPROW r[1] = {p.px.data() + (size_t)e.next_scanline * p.w * 3};
+        jpeg_write_scanlines(&e, r, 1);
+    }
+    jpeg_finish_compress(&e);
+    jpeg_destroy_compress(&e);
+    Arena::unbind();
+    return true;
+}
+
+}
+
+struct ArtService::WidePart {
+    WidePx px;
+    BandKeep keep;
+};
 
 CoverCode encode_cover(int fd, int w, int h, int quality, Arena& arena, std::vector<uint8_t>& out,
                        const std::atomic<bool>* stop, std::string* why)
@@ -2485,6 +2653,7 @@ void ArtService::stop()
         enter_hold_ = false;
         for (std::atomic<bool>& d : decode_stop_)
             d = true;
+        wide_drop_locked();
     }
     cv_.notify_all();
     if (th_.joinable())
@@ -2710,7 +2879,18 @@ void ArtService::visible_locked()
 {
     if (!run_dark_)
         stop_ahead_locked();
+    wide_drop_locked();
     visible_idle_ = false;
+}
+
+void ArtService::wide_drop_locked()
+{
+    wide_stop_ = wide_dropped_ = true;
+    wide_left_.part.reset();
+    for (WideGet& w : wide_) {
+        w.stops += w.part != nullptr;
+        w.part.reset();
+    }
 }
 
 bool ArtService::queued_locked(uint64_t id, int px) const
@@ -2761,6 +2941,8 @@ void ArtService::hold_decodes(bool on)
     {
         std::lock_guard<std::mutex> l(mu_);
         decode_hold_ = on;
+        if (on)
+            wide_drop_locked();
         parked_at_ = on ? parked_at_ : 0;
     }
     cv_.notify_all();
@@ -3034,6 +3216,8 @@ void ArtService::hold(bool on, HoldKind kind, bool left, bool same)
         if (on)
             for (std::atomic<bool>& d : decode_stop_)
                 d = true;
+        if (on)
+            wide_drop_locked();
         if (!on) {
             if (left) {
                 reindex_ = artists_;
@@ -3317,7 +3501,8 @@ bool ArtService::stage_step(std::unique_lock<std::mutex>& l)
         return false;
     if (copy && copy_.to == &book_) {
         AreaTask t = area_pick();
-        if (t != AreaTask::None && t != AreaTask::Index && t != AreaTask::Ahead && t != AreaTask::Sweep)
+        if (t != AreaTask::None && t != AreaTask::Index && t != AreaTask::Ahead && t != AreaTask::Sweep &&
+            t != AreaTask::Wide)
             return false;
     }
     UpdJob j;
@@ -4961,16 +5146,25 @@ void ArtService::art_get(GetJob j)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!held_ || area_get(j)) {
+        const std::string who = wide_names_.empty() ? std::string() : wide_who(j);
+        auto name = std::find_if(wide_names_.begin(), wide_names_.end(),
+                                 [&](const WideName& n) { return n.who == who && n.px == j.px; });
+        const bool soon = !who.empty() && name != wide_names_.end();
+        if (soon)
+            wide_queue_locked(*name);
+        if (!soon && (!held_ || area_get(j))) {
             bool bt = j.owner == GetOwner::Bt;
-            if (!bt)
-                visible_locked();
+            wide_stop_ = true;
+            if (!bt) {
+                stop_ahead_locked();
+                visible_idle_ = false;
+            }
             j.at = mono_ns();
             (bt ? bt_gets_ : gets_).push_back(std::move(j));
             cv_.notify_one();
             return;
         }
-        get_busy(j);
+        get_busy(j, soon);
     }
     wake();
 }
@@ -5140,12 +5334,13 @@ void ArtService::boot_job(BootJob& j)
     boot_done_.push_back(std::move(d));
 }
 
-void ArtService::get_busy(const GetJob& j)
+void ArtService::get_busy(const GetJob& j, bool soon)
 {
     GetDone d;
     d.owner = j.owner;
     d.id = j.id;
     d.code = GetCode::Busy;
+    d.soon = soon;
     d.px = j.px;
     if (j.snap && j.track < j.snap->tracks())
         d.track = j.snap->track(j.track).id;
@@ -5275,18 +5470,39 @@ void ArtService::get_job(GetJob& j)
             len = fstat(fd, &st) == 0 ? (uint64_t)st.st_size : 0;
         }
         std::string why;
+        const ArtSource w = keyed(a);
+        std::vector<uint8_t> made;
         d.jpg = ArtJpeg();
-        d.code = encode_art(fd, a.off, len, a.kind, j.px, arena_, d.jpg, apart_ ? &quit_ : &holding_, &why);
+        if (wide_read(w, made)) {
+            d.code = encode_art_mem(made.data(), made.size(), j.px, arena_, d.jpg, apart_ ? &quit_ : &holding_, &why);
+        } else {
+            bool over = std::any_of(wide_over_.begin(), wide_over_.end(), [&](const WideOver& o) {
+                return o.of.id == w.id && o.of.mtime == w.mtime && o.of.size == w.size && o.px == j.px;
+            });
+            if (!over)
+                d.code = encode_art(fd, a.off, len, a.kind, j.px, arena_, d.jpg, apart_ ? &quit_ : &holding_, &why,
+                                    &over);
+            encoded_++;
+            if (over)
+                wide_over(w, j.px);
+            if (over && capped(w, CapFor::Get)) {
+                d.code = GetCode::NotFound;
+                why = "on the refused list";
+            } else if (over) {
+                wide_ask(w, j);
+                d.code = GetCode::Busy;
+                d.soon = true;
+            }
+        }
         d.cid = d.code == GetCode::Ok ? a.cid : 0;
         ::close(fd);
-        encoded_++;
         if (d.code == GetCode::Ok)
             log_info("funeos: art get %016llx %d px from %s: %d px, %zu bytes, arena peak %zu KiB in %.1f ms\n",
                      (unsigned long long)d.track, j.px, a.path.c_str(), d.jpg.side, d.jpg.bytes.size(),
                      d.jpg.arena_peak >> 10, t0 ? ms(mono_ns() - t0) : 0.0);
         else
             log_info("funeos: art get %016llx from %s: %s\n", (unsigned long long)d.track, a.path.c_str(),
-                     d.code == GetCode::Busy ? "held" : why.c_str());
+                     d.soon ? "made in parts later" : d.code == GetCode::Busy ? "held" : why.c_str());
         if (d.code != GetCode::NotFound)
             break;
     }
@@ -5295,6 +5511,211 @@ void ArtService::get_job(GetJob& j)
         get_busy(j);
     else
         get_done_.push_back(std::move(d));
+}
+
+std::string ArtService::wide_who(const GetJob& j)
+{
+    std::string of = j.file.empty() ? "" : j.file;
+    if (of.empty() && j.snap && j.track < j.snap->tracks())
+        of = std::to_string(j.snap->track(j.track).id);
+    return of;
+}
+
+void ArtService::wide_queue_locked(const WideName& n)
+{
+    auto same = [&](const WideGet& w) { return w.src.id == n.src.id; };
+    if (wide_fly_ == n.src.id || wide_.size() >= kWideMost || mono_ns() < n.at ||
+        std::any_of(wide_.begin(), wide_.end(), same))
+        return;
+    const ArtSource& l = wide_left_.src;
+    if (wide_left_.part && l.id == n.src.id && l.mtime == n.src.mtime && l.size == n.src.size) {
+        wide_.push_front(std::move(wide_left_));
+        wide_left_ = WideGet();
+    } else {
+        wide_.push_back({n.src, 0, -1, nullptr});
+    }
+    cv_.notify_one();
+}
+
+void ArtService::wide_over(const ArtSource& s, int px)
+{
+    auto at = [&](const WideOver& o) {
+        return o.of.id == s.id && o.of.mtime == s.mtime && o.of.size == s.size && o.px == px;
+    };
+    if (std::none_of(wide_over_.begin(), wide_over_.end(), at))
+        wide_over_.push_back({{s.id, s.mtime, s.size}, px});
+    if (wide_over_.size() > kWideOver)
+        wide_over_.pop_front();
+}
+
+void ArtService::wide_ask(const ArtSource& s, const GetJob& j)
+{
+    int64_t at = 0;
+    for (const WideOver& o : wide_over_)
+        at = o.of.id == s.id ? std::max(at, o.at) : at;
+    std::lock_guard<std::mutex> l(mu_);
+    wide_names_.push_back({wide_who(j), j.px, s, at});
+    wide_queue_locked(wide_names_.back());
+    if (wide_names_.size() > kWideOver)
+        wide_names_.pop_front();
+}
+
+static std::string wide_path(const std::string& root, uint64_t id)
+{
+    char name[48];
+    snprintf(name, sizeof name, "/get/%02x/%016llx.jpg", (unsigned)(id & 0xFF), (unsigned long long)id);
+    return root + name;
+}
+
+bool ArtService::wide_read(const ArtSource& s, std::vector<uint8_t>& jpg) const
+{
+    for (const WideKept& k : wide_kept_)
+        if (k.of.id == s.id && k.of.mtime == s.mtime && k.of.size == s.size) {
+            jpg = k.jpg;
+            return true;
+        }
+    std::vector<uint8_t> b;
+    int64_t of[2];
+    uint32_t crc;
+    if (!read_file(wide_path(thumb_root(s), s.id), b, 1 << 20) || b.size() <= kWideHead ||
+        memcmp(b.data(), kWideMagic, 8) != 0)
+        return false;
+    memcpy(of, b.data() + 8, sizeof of);
+    memcpy(&crc, b.data() + 24, 4);
+    if (of[0] != s.mtime || of[1] != s.size || crc != crc32(b.data() + kWideHead, b.size() - kWideHead))
+        return false;
+    jpg.assign(b.begin() + kWideHead, b.end());
+    return true;
+}
+
+void ArtService::wide_write(const ArtSource& s, const std::vector<uint8_t>& jpg)
+{
+    const std::string &root = thumb_root(s), path = wide_path(root, s.id), tmp = root + "/tmp/get-" + base_of(path);
+    const bool area = area_file(s.path);
+    bool on = area && area_room();
+    if (!area) {
+        std::lock_guard<std::mutex> l(mu_);
+        on = writable_ && !held_;
+    }
+    if (!on || !mkdirs(root + "/tmp") || !mkdirs(dir_of(path)))
+        return;
+    const int64_t of[2] = {s.mtime, s.size};
+    const uint32_t crc = crc32(jpg.data(), jpg.size());
+    std::vector<uint8_t> b(kWideHead + jpg.size());
+    memcpy(b.data(), kWideMagic, 8);
+    memcpy(b.data() + 8, of, sizeof of);
+    memcpy(b.data() + 24, &crc, 4);
+    memcpy(b.data() + kWideHead, jpg.data(), jpg.size());
+    if (area)
+        area_bytes_ += b.size();
+    else
+        batch_.wrote(b.size());
+    if (persist_)
+        persist_->write(path, std::move(b), tmp + ".tmp", 0644);
+    else
+        write_atomic(path, b.data(), b.size(), tmp + ".tmp", 0644);
+    if (!area)
+        batch_turn();
+}
+
+ArtService::WideGet ArtService::wide_take(bool area)
+{
+    auto fits = [&](const WideGet& w) { return !area || area_file(w.src.path); };
+    auto it = std::find_if(wide_.begin(), wide_.end(), fits);
+    WideGet w = std::move(*it);
+    wide_.erase(it);
+    wide_fly_ = w.src.id;
+    wide_stop_ = wide_dropped_ = false;
+    wide_left_.part.reset();
+    for (WideGet& o : wide_)
+        o.part.reset();
+    if (!w.part)
+        w.part = std::make_shared<WidePart>();
+    return w;
+}
+
+void ArtService::wide_job(WideGet& w)
+{
+    WidePx& p = w.part->px;
+    std::vector<uint8_t> jpg;
+    std::string why;
+    bool slow = false, read = false, done = true;
+    ArtStatus st = ArtStatus::Io;
+    int fd = arena_ready() ? ::open(w.src.path.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    if (fd >= 0 && !stale(fd, w.src)) {
+        struct stat fs;
+        uint64_t len = w.src.len ? w.src.len : fstat(fd, &fs) == 0 ? (uint64_t)fs.st_size : 0;
+        PixSink to{WidePx::put, &p, WidePx::start, nullptr, nullptr, &slow, 3, &w.part->keep};
+        read = true;
+        pledge_ = w.part->keep.on ? 0 : (size_t)kWidePx * kWidePx * to.each;
+        st = decode_rows(fd, w.src.off, len, w.src.kind, kWidePx, kWidePx, arena_, to, &wide_stop_, &why);
+        pledge_ = 0;
+        arena_.reset();
+        if (st == ArtStatus::Capped || st == ArtStatus::Failed)
+            mark_capped(w.src, CapFor::Get, slow);
+        else if (st == ArtStatus::Ok && !jpeg_of(p, arena_, jpg, &why))
+            st = ArtStatus::Memory;
+        arena_.reset();
+    }
+    if (fd >= 0)
+        ::close(fd);
+    if (st == ArtStatus::Ok) {
+        wide_write(w.src, jpg);
+        wide_kept_.push_back({{w.src.id, w.src.mtime, w.src.size}, std::move(jpg)});
+        if (wide_kept_.size() > kWideMost)
+            wide_kept_.pop_front();
+    } else if (st == ArtStatus::Stopped || st == ArtStatus::Held) {
+        done = false;
+    } else if (read && (st == ArtStatus::Io || st == ArtStatus::Memory)) {
+        int fails = 0;
+        for (WideOver& o : wide_over_)
+            fails = o.of.id == w.src.id ? std::max(fails, ++o.fails) : fails;
+        done = fails >= kWideFails;
+        if (done)
+            slow_[(int)CapFor::Get].push_back({w.src.id, w.src.mtime, w.src.size});
+    }
+    int64_t at = 0;
+    if (st == ArtStatus::Held) {
+        int64_t wait = kWideHeldNs;
+        for (const WideOver& o : wide_over_)
+            wait = o.of.id == w.src.id ? std::max(wait, o.wait) : wait;
+        at = mono_ns() + wait;
+        for (WideOver& o : wide_over_)
+            if (o.of.id == w.src.id) {
+                o.at = at;
+                o.wait = std::min(wait * 2, kWideHeldMost);
+            }
+    }
+    if (st != ArtStatus::Stopped)
+        log_event("funeos: art get %s, in parts: %s\n", w.src.path.c_str(),
+                  st == ArtStatus::Ok ? "made" : why.empty() ? "not read" : why.c_str());
+    std::lock_guard<std::mutex> l(mu_);
+    wide_fly_ = 0;
+    auto of = [&](const WideName& n) { return n.src.id == w.src.id; };
+    if (done)
+        wide_names_.erase(std::remove_if(wide_names_.begin(), wide_names_.end(), of), wide_names_.end());
+    for (WideName& n : wide_names_)
+        if (of(n) && st == ArtStatus::Held)
+            n.at = at;
+    if (st != ArtStatus::Stopped || quit_) {
+        w.part.reset();
+        return;
+    }
+    const BandKeep& k = w.part->keep;
+    const bool gained = !wide_dropped_ && k.on && k.ran > w.ran;
+    w.stops = gained ? 0 : w.stops + 1;
+    if (wide_dropped_ || !k.on) {
+        w.part.reset();
+    } else {
+        w.ran = std::max(w.ran, k.ran);
+        log_info("funeos: art get %s, in parts: waits, %d of %d made\n", w.src.path.c_str(), k.ran, k.n);
+    }
+    if (w.stops <= kWideStops) {
+        wide_.push_front(std::move(w));
+        return;
+    }
+    w.stops = 0;
+    wide_left_ = std::move(w);
 }
 
 static_assert(kTagLyricCap == kLrcCap);
@@ -10328,7 +10749,7 @@ void ArtService::mark_capped(const ArtSource& s, CapFor use, bool slow)
     auto of = [&](const Capped& b, CapFor u) {
         return b.key == cap_key(u, 0) || b.key == cap_key(u, 1) || b.key == cap_key(u, 2);
     };
-    auto ours = [&](const Capped& b) { return of(b, CapFor::List) || of(b, CapFor::Mv); };
+    auto ours = [&](const Capped& b) { return of(b, CapFor::List) || of(b, CapFor::Mv) || of(b, CapFor::Get); };
     const bool twice = slow && std::any_of(capped_.begin(), capped_.end(), [&](const Capped& b) {
         return b.id == s.id && b.mtime == s.mtime && b.size == s.size && b.key == cap_key(use, 1);
     });
@@ -11481,6 +11902,8 @@ ArtService::AreaTask ArtService::area_pick() const
         return AreaTask::Tags;
     if (stat_due_)
         return AreaTask::Stat;
+    if (dec && std::any_of(wide_.begin(), wide_.end(), [](const WideGet& w) { return area_file(w.src.path); }))
+        return AreaTask::Wide;
     if (st_[1].due || st_[1].cover.walking() || st_[1].lrc.walking() || photos_due())
         return AreaTask::Index;
     if (dec && !ahead_off_ && std::any_of(ahead_.begin(), ahead_.end(), mine))
@@ -11512,6 +11935,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
     auto mine = [this](const Job& x) { return area_src(x.src); };
     bool fill = false, first = t == AreaTask::First;
     size_t waited = 0;
+    WideGet wg;
     fly_stop_ = false;
     if (t == AreaTask::Read) {
         auto it = std::find_if(reads_.begin(), reads_.end(), area_read<Read>);
@@ -11593,6 +12017,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         run_promoted_ = run_first_ = run_posted_ = false;
         ahead_stop_ = false;
         ahead_run_ = true;
+    } else if (t == AreaTask::Wide) {
+        wg = wide_take(true);
     }
     busy_ = true;
     l.unlock();
@@ -11629,6 +12055,8 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         area_sweep_step();
     else if (t == AreaTask::Flush)
         area_flush();
+    else if (t == AreaTask::Wide)
+        wide_job(wg);
     else if (waited && waited > gate_left())
         park(std::move(j), fill, first, waited);
     else
@@ -11745,6 +12173,7 @@ void ArtService::run()
         uint64_t bk = 0, rk = 0, rf = 0;
         uint32_t bc = 0;
         bool ba = false;
+        WideGet wg;
         size_t waited = 0;
         int task = 0, low = 0;
         bool read = false, fill = false, clear = false, first = false, ahead = false, pre = false, emptied = false;
@@ -11780,7 +12209,7 @@ void ArtService::run()
                        (!jobs_.empty() || first_on_ || parked_due() || (!ahead_.empty() && !ahead_off_) || fills_due() ||
                         bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
                         decode_any() || !boots_.empty() ||
-                        !gets_.empty() || !bt_gets_.empty() || fill_owed_ ||
+                        !gets_.empty() || !bt_gets_.empty() || fill_owed_ || !wide_.empty() ||
                         (writable_ && !renders_.empty()) ||
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
@@ -12108,6 +12537,9 @@ void ArtService::run()
                     gj = std::move(bt_gets_.front());
                     bt_gets_.pop_front();
                     task = 18;
+                } else if (dec && !wide_.empty()) {
+                    wg = wide_take(false);
+                    task = 24;
                 } else if (dec && writable_ && !renders_.empty()) {
                     rk = renders_.front();
                     rf = made_for_;
@@ -12284,6 +12716,8 @@ void ArtService::run()
             get_job(gj);
         } else if (task == 18) {
             get_job(gj);
+        } else if (task == 24) {
+            wide_job(wg);
         } else if (task == 17) {
             put_job(cp);
         } else if (task == 11) {

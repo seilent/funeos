@@ -24,6 +24,7 @@ constexpr uint32_t kFrameBudgetUs = 15150;
 constexpr bool kPanelCopyFills = false;
 constexpr Display kDisplay = Display::Drm;
 constexpr bool kDrmKeepPicture = true;
+constexpr bool kMsgDrm = true;
 constexpr int kVblankOffMs = 20;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;

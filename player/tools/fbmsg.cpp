@@ -211,7 +211,8 @@ struct DrmOut {
 bool drm_prepare(DrmOut& o)
 {
     namespace b = fd::board;
-    fd::drm_holder_stop();
+    if constexpr (b::kDrmDisableFirst)
+        fd::drm_holder_stop();
     o.fd = open(kDrmCard, O_RDWR | O_CLOEXEC);
     if (o.fd < 0) {
         fprintf(stderr, "fbmsg: %s: %s\n", kDrmCard, strerror(errno));
@@ -299,6 +300,8 @@ bool drm_commit(const DrmOut& o)
         perror("fbmsg: drm setcrtc");
         return false;
     }
+    if constexpr (!fd::board::kDrmDisableFirst)
+        fd::drm_holder_stop();
     return true;
 }
 

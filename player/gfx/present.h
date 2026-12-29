@@ -713,6 +713,7 @@ private:
     bool drm_setup();
     bool drm_shown(const drm_mode_modeinfo& mode);
     bool drm_set(uint32_t fb, const drm_mode_modeinfo& mode);
+    void drm_message_off();
 #ifdef FD_GL
     GpuBuf& drm_buf(int i) { return i < 2 ? buf_[i] : tgt_[i - 2]; }
 #else
@@ -792,6 +793,7 @@ private:
     int stuck_buf_ = 0;
     drm_mode_modeinfo mode_{};
     bool kept_ = false;
+    bool holder_ = false;
     bool dthread_ = false;
     pthread_t dtid_{};
     mutable std::mutex mu_;

@@ -43,7 +43,7 @@ inline bool drm_gone(const char* stat)
     return !e || e[1] != ' ' || e[2] == 'Z';
 }
 
-inline void drm_holder_stop()
+inline void drm_holder_stop(bool wait = true)
 {
     int pfd = open(kDrmHolderPid, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (pfd < 0)
@@ -72,7 +72,7 @@ inline void drm_holder_stop()
         return;
     kill((pid_t)pid, SIGTERM);
     snprintf(path, sizeof path, "/proc/%ld/stat", pid);
-    for (int i = 0; i < 20 && kill((pid_t)pid, 0) == 0 && !drm_gone(path); i++)
+    for (int i = 0; wait && i < 20 && kill((pid_t)pid, 0) == 0 && !drm_gone(path); i++)
         usleep(50000);
 }
 

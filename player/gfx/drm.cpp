@@ -17,6 +17,7 @@
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+#include <utility>
 
 #include "../core/crash.h"
 #include "../core/logevent.h"
@@ -183,8 +184,11 @@ bool DrmPresenter::drm_setup()
         fprintf(stderr, "funeos: drm keeps the boot logo until the first frame\n");
     else if (!drm_set(buf_[0].fb, mode))
         return false;
-    if constexpr (board::kMsgDrm)
-        drm_holder_stop();
+    if constexpr (board::kMsgDrm) {
+        holder_ = kept_;
+        if (!holder_)
+            drm_holder_stop();
+    }
     front_ = 0;
     owed_[0] = owed_[1] = kScreen;
     return true;
@@ -201,6 +205,13 @@ bool DrmPresenter::drm_shown(const drm_mode_modeinfo& mode)
     const drm_mode_modeinfo& m = c.mode;
     return m.clock == mode.clock && m.hdisplay == mode.hdisplay && m.htotal == mode.htotal &&
            m.vdisplay == mode.vdisplay && m.vtotal == mode.vtotal && m.flags == mode.flags;
+}
+
+void DrmPresenter::drm_message_off()
+{
+    if constexpr (board::kMsgDrm && board::kDrmKeepPicture)
+        if (std::exchange(holder_, false))
+            drm_holder_stop(false);
 }
 
 bool DrmPresenter::drm_set(uint32_t fb, const drm_mode_modeinfo& mode)
@@ -476,6 +487,7 @@ bool DrmPresenter::drm_done(const drm_event_vblank& v)
 #endif
         front_ = pend_buf_;
         front_seq_ = pend_seq_;
+        drm_message_off();
         if (front_ < 2)
             cpu_last_ = front_;
 #ifdef FD_GL
@@ -1067,8 +1079,8 @@ void DrmPresenter::sleep(bool on)
         bool kept = kept_;
         kept_ = false;
         lk.unlock();
-        if (kept)
-            drm_set(buf_[0].fb, mode_);
+        if (kept && drm_set(buf_[0].fb, mode_))
+            drm_message_off();
         touch_fb(true);
         drm_dpms(DRM_MODE_DPMS_OFF);
         lk.lock();

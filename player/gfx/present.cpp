@@ -1359,6 +1359,9 @@ void PresenterT<R565, Rows>::start()
     pthread_setname_np(tid_, "fd-present");
     thread_ = true;
     threaded_ = true;
+    if (!two_)
+        if (int f = set_thread_policy(SCHED_FIFO, kPanFifo))
+            fprintf(stderr, "funeos: present thread fifo %d: %s\n", kPanFifo, strerror(f));
 }
 
 void* PresenterT<R565, Rows>::entry(void* self)

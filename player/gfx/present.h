@@ -317,6 +317,8 @@ private:
     SurfaceT<X888, Rot> fb_;
 };
 
+constexpr int kPanFifo = 11;
+
 template <> class PresenterT<R565, Rows> {
 public:
     using S = SurfaceT<R565, Rows>;

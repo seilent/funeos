@@ -11,8 +11,9 @@
 namespace fd {
 
 SleepLoop::SleepLoop(App& app, SleepRun& run, Sleeper& sleeper, Input& in, LinkServer* link,
-                     std::function<int64_t()> clock, std::function<bool()> cable)
-    : app_(app), run_(run), sleeper_(sleeper), in_(in), link_(link), clock_(std::move(clock)), cable_(std::move(cable))
+                     std::function<int64_t()> clock, std::function<bool()> cable, std::function<int64_t()> look)
+    : app_(app), run_(run), sleeper_(sleeper), in_(in), link_(link), clock_(std::move(clock)), cable_(std::move(cable)),
+      look_(std::move(look))
 {
 }
 
@@ -33,7 +34,14 @@ bool SleepLoop::ride(int64_t now)
 bool SleepLoop::start(int64_t now, bool menu, bool playing)
 {
     const SleepFacts& f = app_.sleep_facts();
-    int64_t ms = app_.sleep_alarm_ms(now, &timer_);
+    if (!run_.ready(now))
+        return false;
+    int64_t ms = app_.sleep_alarm_ms(now, &timer_), look = look_();
+    looks_ = look >= 0 && (ms < 0 || look < ms);
+    if (looks_) {
+        ms = look;
+        timer_ = false;
+    }
     SleepMode mode = f.lpa_on && playing ? SleepMode::Play : SleepMode::Idle;
     if (!run_.start(now, ms < 0 ? -1 : now + ms, f.flag, mode, f.ride))
         return false;
@@ -179,9 +187,14 @@ SleepWake SleepLoop::turn(int64_t now, const SleepFacts& facts, bool playing)
         if (w.end != SleepEnd::None) {
             if (board::kSleepAuto && menu_ && (w.end == SleepEnd::Bound || w.end == SleepEnd::Jack))
                 pending_ = true;
+            bool again = menu_ && looks_ && w.end == SleepEnd::Rtc;
             menu_ = false;
-            if (pending_)
+            if (again) {
+                pending_ = true;
+                in_.wait_key(t + kSleepLookMs);
+            } else if (pending_) {
                 pend(w);
+            }
         }
         return w;
     }

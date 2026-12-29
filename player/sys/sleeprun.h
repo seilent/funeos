@@ -122,6 +122,10 @@ public:
     bool active() const { return stage_ != SleepStage::Idle; }
     bool disabled() const { return off_boot_ || off_screen_; }
     bool counting() const { return job_ && !job_->done.load(); }
+    bool ready(int64_t now) const
+    {
+        return !(active() || disabled() || counting() || rest_out_ || now < retry_at_);
+    }
     int fails() const { return fails_; }
     int64_t alarm() const { return alarm_; }
     int64_t refill() const { return refill_; }

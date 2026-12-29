@@ -63,6 +63,7 @@ public:
     void set(bool on, bool cable);
     void cable(bool cable);
     void poll(bool cable);
+    bool rest();
     void leave(bool pmu_on);
     bool available() const { return avail_; }
     bool active() const { return avail_ && on_; }

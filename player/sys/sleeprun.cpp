@@ -143,7 +143,7 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
 {
     reap();
     now_ = now;
-    if (active() || disabled() || counting() || rest_out_ || now < retry_at_)
+    if (!ready(now))
         return false;
     stage_ = SleepStage::Winding;
     at_ = now;

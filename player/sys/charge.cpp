@@ -360,6 +360,21 @@ void Charge::poll(bool cable)
     logcheck();
 }
 
+bool Charge::rest()
+{
+    if (!started_ || !avail_ || !on_ || side_ == Side::none)
+        return false;
+    begin();
+    wait_ = 0;
+    if (!stopped_ && side_ == Side::held && r18() == 0x08) {
+        int c = cell();
+        if (c >= 0 && c <= kMarginMv)
+            release();
+    }
+    logcheck();
+    return side_ != Side::none;
+}
+
 void Charge::leave(bool pmu_on)
 {
     if (!avail_ || !pmu_on)

@@ -646,6 +646,22 @@ void Sys::leave()
         speed_.leave();
 }
 
+void Sys::charge_begin()
+{
+    charge_at_ = 0;
+    cable_ = cable();
+    charge_.start(cable_);
+    if (*board::kChargeCurrent)
+        speed_.start();
+}
+
+int64_t Sys::charge_look_ms()
+{
+    if (charge_at_)
+        charge_begin();
+    return charge_.rest() ? kChargeLookMs : -1;
+}
+
 bool Sys::charge_cable()
 {
     bool c = cable();
@@ -1328,13 +1344,8 @@ void Sys::tick(int64_t now)
     poll_update();
     if (poweroff_)
         return;
-    if (charge_at_ && now >= charge_at_) {
-        charge_at_ = 0;
-        cable_ = cable();
-        charge_.start(cable_);
-        if (*board::kChargeCurrent)
-            speed_.start();
-    }
+    if (charge_at_ && now >= charge_at_)
+        charge_begin();
     bool was = batt_.cable(), landed = batt_.land(now);
     if (*board::kChargeRegs && !lit_ && batt_.cable() != was)
         check_at_ = now;

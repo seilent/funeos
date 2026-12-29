@@ -324,6 +324,7 @@ public:
     bool on_cable() const { return batt_.on_cable(); }
     bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
+    int64_t charge_look_ms();
     bool battery_ok() const;
     void dispatch(const Uevent& e);
     void lost();
@@ -387,6 +388,7 @@ private:
     bool drained() const { return usb_.bridged() || regs_.back_due(); }
     uint32_t left_seq() const;
     uint32_t image_floor() const { return std::max(upt_floor_, fw_seq_); }
+    void charge_begin();
     bool charge_cable();
     void hold(HoldKind k) override
     {
@@ -480,7 +482,7 @@ private:
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
     static constexpr int64_t kCheckMs = 1000, kCheckDarkMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
-                             kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000;
+                             kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000, kChargeLookMs = 3600000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;

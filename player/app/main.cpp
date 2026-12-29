@@ -24499,7 +24499,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
         sleep_loop = std::make_unique<SleepLoop>(
             app, *sleep_run, *sleeper, in, &companion, [] { return (int64_t)(now_ns() / 1000000); },
-            [&] { return sys->cable_now(); });
+            [&] { return sys->cable_now(); }, [&] { return sys->charge_look_ms(); });
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
     }

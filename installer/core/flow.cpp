@@ -501,8 +501,9 @@ Flow::Step Flow::mode_hold(Adb& a, const std::string& mode)
         return bounded_wait("format", kBootWaitMs, "funeOS is formatting its storage.",
                             "The player is still formatting its storage after 10 minutes.");
     if (mode == "choice")
-        return stop("setup_choice", "funeOS on the player asks about its storage (its data partition did not "
-                                    "check). Choose on the player, then " + rerun_word() + ".");
+        return stop("setup_choice", "funeOS on the player could not open its storage and asks what to do. ERASE AND "
+                                    "FORMAT erases music and settings. Choose on the player, then " + rerun_word() +
+                                    ".");
     if (mode == "error")
         return stop("setup_error", "funeOS on the player found more than one funeOS data partition and cannot set up "
                                    "its storage.");

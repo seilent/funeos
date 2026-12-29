@@ -761,8 +761,9 @@ const char* const kM500InAndroid =
 const char* const kM500BackInLoader = "funeOS did not start. The player stopped in its bootloader. {0}, then "
                                       "install again, and keep the report.";
 const char* const kM500NoStart =
-    "funeOS did not start on the player. If the player starts with HiBy's firmware, set it up, turn on USB debugging "
-    "and run the installer again. If the player does not start, {0}. Keep the report.";
+    "The player did not reconnect after its restart. Check the cable, then run the installer again. If the player "
+    "starts with HiBy's firmware, set it up and turn on USB debugging first. If the player does not start, {0}. Keep "
+    "the report.";
 const char* const kM500ApplyFailed =
     "funeOS did not install on the player ({0}). {1}, then install again, and keep the report.";
 const char* const kM500WhyCheck = "m500.upt failed the check";

@@ -6472,6 +6472,11 @@ double Style::swipe_d(int64_t now) const
     return std::clamp(d, 0.0, (double)swipe_span());
 }
 
+bool Style::swipe_eases(int64_t now) const
+{
+    return sw_.at < 0 && sw_.gap > 0 && now - sw_.born < kSwipeEase - kSwipeStep;
+}
+
 double Style::run_at(double from, double to, double v, double ms, double t)
 {
     double s = std::clamp(t / ms, 0.0, 1.0), s2 = s * s, s3 = s2 * s, m = v * ms / 1000;

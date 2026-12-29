@@ -1304,8 +1304,10 @@ public:
     bool in_sweep() const { return sweeps(); }
     bool sweep_due(int64_t now) const
     {
-        return due() && seq_ != tried_seq_ && (swipe_waits() || (scrub_on_ && rows_wait(now)));
+        bool fresh = due() && seq_ != tried_seq_;
+        return swipe_waits() ? fresh || swipe_eases(now) : fresh && scrub_on_ && rows_wait(now);
     }
+    bool swipe_eases(int64_t now) const;
     void tried()
     {
         sw_.tried = true;

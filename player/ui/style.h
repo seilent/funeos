@@ -917,6 +917,8 @@ bool key_pick(const Image& img, KeyLab& out);
 Roles key_fit(const KeyLab& pick, ColorScheme c, bool black);
 uint32_t key_mix(uint32_t from, uint32_t to, fx t);
 std::string cased(const std::string& s);
+std::string_view name_shown(std::string_view s);
+std::string text_shown(const std::string& s, bool given);
 uint32_t key_hex(const KeyLab& p);
 double key_contrast(uint32_t a, uint32_t b);
 uint32_t key_ink(uint32_t from, uint32_t to, fx t, uint32_t ground);

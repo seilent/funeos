@@ -7804,6 +7804,10 @@ std::string fonts_dir();
                     h.song.artist = "Berliner Philharmoniker";
                     h.song.artists = {h.song.artist};
                 }
+                if (i == 2) {
+                    h.song.album = "Songs of the Sea";
+                    h.song.album_artist = kVariousArtists;
+                }
                 h.ms = 214000;
                 h.counted = true;
                 ListenWhen w;
@@ -19040,6 +19044,18 @@ std::string fonts_dir();
                 fprintf(stderr, "funeos: shot style: no album row %u in the library\n", n);
                 return 1;
             }
+            if (std::find(f.begin() + 1, f.end(), "unnamed") != f.end()) {
+                auto bare = [snap](uint32_t row) {
+                    const LibAlbum& al = snap->album(snap->album_order(row));
+                    return !strcmp(snap->str(al.title), kUnknownAlbum) && !strcmp(snap->str(al.artist), kUnknownArtist);
+                };
+                for (n = 0; n < snap->music_albums() && !bare(n);)
+                    n++;
+                if (n >= snap->music_albums()) {
+                    fprintf(stderr, "funeos: shot style: no album without tags in the library\n");
+                    return 1;
+                }
+            }
             uint32_t album = snap->album_order(n);
             bool idle = std::find(f.begin() + 1, f.end(), "none") != f.end();
             bool mix = std::find(f.begin() + 1, f.end(), "mix") != f.end();
@@ -19419,6 +19435,14 @@ std::string fonts_dir();
                     seed_stats();
                     acts.push_back({at, [&app](int t) { app.open_stats(t); }});
                     stats_in(at + 1200);
+                    for (int k = 2; arg == "albums" && k < 4; k++) {
+                        tap_hit(at + 1000 * k, {style::Hit::Row, 3});
+                        acts.push_back({at + 1000 * k + 500, [&app](int t) {
+                                            for (int i = 0; i < 5000 && !app.search_idle(); i++)
+                                                usleep(1000);
+                                            app.search_poll(t);
+                                        }});
+                    }
                 } else if (part != "header")
                     for (int k = 0; k < 8; k++, at += 800)
                         page_tap(at, "pivot", part == "pivot" ? arg : arg == "wifi" ? "connect" : "style");
@@ -21831,8 +21855,9 @@ std::string fonts_dir();
                          "walka and walkb: a walk of the whole UI in two halves, 41600 and 51800 ms; walkc: "
                         "Music scrolled, the right edge, an artist with a photo, Now Playing with nothing "
                         "playing, three swipes up and a Bluetooth device, 27400 ms; "
-                        "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
+                        "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; stats the Statistics page at 2000, stats:albums its most played row tapped at 4000 and 5000, to albums; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
                         "an asklockapp or asklockkeys field that question over the lock, answer the unlock, "
+                        "an unnamed field the first album with no album and artist tags in place of N, "
                         "an askeqname field the Bluetooth page with an EQ profile named in small letters, "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "

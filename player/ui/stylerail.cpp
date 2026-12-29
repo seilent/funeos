@@ -3679,9 +3679,9 @@ bool Style::quest_read(const View& v, Quest& q) const
     int n = q.level ? 1 : q.acts ? std::min(all, kQuestTiles) : all;
     if ((v.ask < 0 && !v.rail) || v.kb || v.fields || all < 1 || n > kQuestTiles)
         return false;
-    q.title = wrap_lines(fonts_, kQuestTitle, v.title_given ? v.title : cased(v.title), wide, q.acts ? 2 : SIZE_MAX);
+    q.title = wrap_lines(fonts_, kQuestTitle, text_shown(v.title, v.title_given), wide, q.acts ? 2 : SIZE_MAX);
     auto put = [&](const std::string& s, bool given) {
-        for (std::string& l : wrap_lines(fonts_, kTextValue, given ? s : cased(s), wide, SIZE_MAX))
+        for (std::string& l : wrap_lines(fonts_, kTextValue, text_shown(s, given), wide, SIZE_MAX))
             q.info.push_back(std::move(l));
     };
     for (size_t i = 0; i < (size_t)v.lead; i++) {
@@ -3736,7 +3736,7 @@ void Style::quest_full(Quest& q) const
     const View& v = q.v;
     int wide = (px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0)) * 64, pitch = px_of(tok::rail_textPitch);
     auto wrap = [&](std::vector<std::string>& to, const TextStyle& st, const std::string& s, bool given) {
-        for (std::string& l : wrap_lines(fonts_, st, given ? s : cased(s), wide, SIZE_MAX))
+        for (std::string& l : wrap_lines(fonts_, st, text_shown(s, given), wide, SIZE_MAX))
             to.push_back(std::move(l));
     };
     q.full = true;
@@ -4367,7 +4367,7 @@ bool Style::rail_fits(const View& v) const
     int n = (int)v.words.size() - v.lead, wide = (px_of(tok::rail_contentX1) - kPullTextX) * 64;
     return n < kRailTiles ||
            (n == kRailTiles &&
-            wrap_lines(fonts_, kQuestTitle, v.title_given ? v.title : cased(v.title), wide, SIZE_MAX).size() < 2);
+            wrap_lines(fonts_, kQuestTitle, text_shown(v.title, v.title_given), wide, SIZE_MAX).size() < 2);
 }
 
 void Style::value_read(Quest& q) const
@@ -12731,7 +12731,7 @@ std::shared_ptr<const View> Style::view_snap(const View& v) const
         size_t u = (size_t)i;
         if (i >= v.lead)
             notes();
-        std::string t = u < v.given.size() && v.given[u] ? v.words[u] : cased(v.words[u]);
+        std::string t = text_shown(v.words[u], u < v.given.size() && v.given[u]);
         bool fact = u < v.sets.size() && v.sets[u].fact;
         if (i < v.lead || (u < v.lines.size() && v.lines[u] && !fact)) {
             std::string val = view_value(v, i);
@@ -14017,8 +14017,8 @@ bool Style::album_text(const Side& sd, std::string& title, std::string& artist, 
     if ((Screen)sd.screen != Screen::Album || !s || sd.item >= s->albums())
         return false;
     const LibAlbum& al = s->album(sd.item);
-    title = s->str(al.title);
-    artist = s->str(al.artist);
+    title = name_shown(s->str(al.title));
+    artist = name_shown(s->str(al.artist));
     third = s->book_album(sd.item) ? count_label(al.count, "chapter", "chapters") : album_info(al);
     return true;
 }

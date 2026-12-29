@@ -878,6 +878,9 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     style_list+=("style:$style_tap:teal")
 done
 style_list+=(style:np:1000:0:volcap:teal)
+for style_page in home np album; do
+    style_list+=("style:$style_page:1000:0:unnamed:teal")
+done
 [[ $board == m500 ]] && for style_pins in recent9 pins3:recent9 pinsame:recent9 pins11:recent9 pins5:none pins3:empty \
     pins5:recent3 pins3:recent9:booksoff pins3:recent9:listsoff:booksoff pinbare:recent3; do
     style_list+=("style:home:1000:1:$style_pins:teal" "style:home:3000:1:$style_pins:toend:teal")
@@ -890,7 +893,7 @@ done
 [[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal
     style:home:10700:0:tap:item:3:pagetap:sheet:0:teal style:home:9900:0:tap:item:3:pagetap:pivot:library:teal)
 [[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal
-    style:home:5000:0:pagetap:stats:teal)
+    style:home:5000:0:pagetap:stats:teal style:home:6000:0:pagetap:stats:albums:teal)
 ask_list=()
 sync_case=
 [[ ${FUNEOS_SYNC:-0} == 1 && $board != ap80 && $board != pb && $board != r4 ]] && sync_case=asksync

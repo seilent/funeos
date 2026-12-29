@@ -6460,8 +6460,11 @@ bool App::stats_looked() const { return at_top(PageId::Stats) && !off_ && !saver
 std::string App::stats_value(size_t i, bool upper) const
 {
     const ListenRow& t = stats_sum_.top[i];
-    std::string n = std::to_string(t.plays) + (t.plays == 1 ? " play" : " plays");
-    return (upper ? row_upper(n) : n) + (t.sub.empty() ? std::string() : ", " + t.sub);
+    std::string n = std::to_string(t.plays) + (t.plays == 1 ? " play" : " plays"), sub = t.sub;
+    if constexpr (board::kStyleUi)
+        if (!upper)
+            sub = style::name_shown(t.sub);
+    return (upper ? row_upper(n) : n) + (sub.empty() ? sub : ", " + sub);
 }
 
 void App::stats_tick()
@@ -27097,7 +27100,8 @@ void App::style_after_feed(const std::vector<uint32_t>& up, const Snapshot* snap
             if (!v && (!snap || t >= snap->tracks()))
                 return;
             std::string_view title = v ? std::string_view(v->title) : snap->str(snap->track(t).title);
-            std::string_view artist = v ? std::string_view(v->artist) : snap->str(snap->track(t).artist);
+            std::string_view artist =
+                style::name_shown(v ? std::string_view(v->artist) : snap->str(snap->track(t).artist));
             int64_t dur = v ? (int64_t)v->dur_ms : (int64_t)snap->track(t).dur_ms;
             if (std::exchange(first, false)) {
                 uint32_t album = v || snap->track(t).album >= snap->albums() ? kNone : snap->track(t).album;
@@ -27105,9 +27109,10 @@ void App::style_after_feed(const std::vector<uint32_t>& up, const Snapshot* snap
                 to.album = album;
                 put(to.title, title);
                 put(to.artist, artist);
-                put(to.album_title, v                ? std::string_view(v->album)
-                                    : album != kNone ? std::string_view(snap->str(snap->album(album).title))
-                                                     : std::string_view());
+                std::string_view name = v                ? std::string_view(v->album)
+                                        : album != kNone ? std::string_view(snap->str(snap->album(album).title))
+                                                         : std::string_view();
+                put(to.album_title, style::name_shown(name));
                 to.dur_ms = dur;
                 to.valid = true;
                 return;
@@ -27137,9 +27142,9 @@ void App::style_feed(int64_t now)
 {
     if constexpr (board::kStyleUi) {
         static const std::string kEmpty;
-        auto put = [](std::string& to, const std::string& from) {
+        auto put = [](std::string& to, std::string_view from) {
             if (to != from)
-                to = from;
+                to.assign(from);
         };
         std::shared_ptr<const Snapshot> snap = hub_.library();
         style_.set_scan(hub_.scanning());
@@ -27177,8 +27182,8 @@ void App::style_feed(int64_t now)
         cur.due = !cur.valid && !web && !phone && player_ &&
                   ((player_->restore_open() && !link_card_away()) || (!snap && !player_->queue().empty()));
         put(cur.title, s.title);
-        put(cur.artist, s.artist);
-        put(cur.album_title, s.album_title);
+        put(cur.artist, style::name_shown(s.artist));
+        put(cur.album_title, style::name_shown(s.album_title));
         put(cur.phone_name, phone ? phone_view_.name : kEmpty);
         put(cur.count, phone ? s.next : kEmpty);
         cur.next_n = cur.heard_n = 0;
@@ -27199,7 +27204,7 @@ void App::style_feed(int64_t now)
                 style::NextRow w;
                 w.track = e.index;
                 w.title = snap->str(snap->track(e.index).title);
-                w.artist = snap->str(snap->track(e.index).artist);
+                w.artist = style::name_shown(snap->str(snap->track(e.index).artist));
                 cur.ahead[k] = std::move(w);
                 cur.heard_n++;
             }
@@ -27224,7 +27229,7 @@ void App::style_feed(int64_t now)
                 int64_t dur = v ? (int64_t)v->dur_ms : (int64_t)snap->track(t).dur_ms;
                 w.track = t;
                 put_v(w.title, v ? std::string_view(v->title) : snap->str(snap->track(t).title));
-                put_v(w.artist, v ? std::string_view(v->artist) : snap->str(snap->track(t).artist));
+                put_v(w.artist, style::name_shown(v ? std::string_view(v->artist) : snap->str(snap->track(t).artist)));
                 w.offset = sum - (int64_t)(k + 1) * fade;
                 w.timed = known;
                 known = known && dur > 0;
@@ -27408,7 +27413,8 @@ void App::style_feed(int64_t now)
                 } else if (says) {
                     bool own = style_mark_key_ >= 0 && shows == style_mark_shows_;
                     style_form_on_ =
-                        style_.toast(toast_.title(), toast_.artist(), own ? style_mark_key_ : board::kKeyNext, now);
+                        style_.toast(toast_.title(), std::string(style::name_shown(toast_.artist())),
+                                     own ? style_mark_key_ : board::kKeyNext, now);
                 }
                 toast_.hide();
             }
@@ -29447,6 +29453,9 @@ void App::style_stats_rows(style::SetModel& m) const
         r.title = row.title;
         size_t at = (size_t)((int)row.key - (int)K::StatsRow);
         r.value = row.named && at < stats_sum_.top.size() ? stats_value(at, false) : row.value;
+        if constexpr (board::kStyleUi)
+            if (row.named && stats_top_ != ListenTop::Songs)
+                r.title = style::name_shown(row.title);
         r.key = (int)row.key;
         r.acts = row.key == K::StatsSpan || row.key == K::StatsTop || row.key == K::ListenStats ||
                  row.key == K::ClearStats;

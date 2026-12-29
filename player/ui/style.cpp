@@ -176,6 +176,19 @@ bool word_char(const std::string& s, size_t i)
 
 }
 
+std::string_view name_shown(std::string_view s)
+{
+    constexpr std::pair<const char*, const char*> kNames[] = {{kUnknownArtist, "Unknown artist"},
+                                                              {kUnknownAlbum, "Unknown album"},
+                                                              {kVariousArtists, "Various artists"}};
+    for (const auto& n : kNames)
+        if (s == n.first)
+            return n.second;
+    return s;
+}
+
+std::string text_shown(const std::string& s, bool given) { return given ? std::string(name_shown(s)) : cased(s); }
+
 std::string cased(const std::string& s)
 {
     if (s == "pin")
@@ -3626,8 +3639,9 @@ void Style::heard_step()
 std::string Style::face_name(const Side& sd) const
 {
     const Snapshot* s = sd.lib.snap.get();
-    return artist_side(sd) && s && artist_row(*s, sd.lib.artists.get(), sd.item) ? artist_name(*s, sd.item)
-                                                                                  : std::string();
+    return artist_side(sd) && s && artist_row(*s, sd.lib.artists.get(), sd.item)
+               ? std::string(name_shown(artist_name(*s, sd.item)))
+               : std::string();
 }
 
 void Style::artist_lay(Side& sd)
@@ -5475,9 +5489,9 @@ bool Style::play_now(const Side& sd, int row, Now& out, uint32_t track) const
     out.track = it.track;
     out.album = tr.album < s->albums() ? tr.album : kNone;
     out.title = s->str(tr.title);
-    out.artist = s->str(tr.artist);
+    out.artist = name_shown(s->str(tr.artist));
     if (out.album != kNone)
-        out.album_title = s->str(s->album(out.album).title);
+        out.album_title = name_shown(s->str(s->album(out.album).title));
     out.dur_ms = tr.dur_ms;
     bool book = (Screen)sd.screen == Screen::Album && s->book_album(sd.item);
     int64_t off = 0;
@@ -5492,7 +5506,7 @@ bool Style::play_now(const Side& sd, int row, Now& out, uint32_t track) const
         NextRow& w = out.ahead[k++];
         w.track = it.track;
         w.title = s->str(nt.title);
-        w.artist = s->str(nt.artist);
+        w.artist = name_shown(s->str(nt.artist));
         w.timed = off >= 0;
         w.offset = std::max<int64_t>(off, 0);
         off = off >= 0 && nt.dur_ms > 0 ? off + nt.dur_ms : -1;
@@ -6370,8 +6384,8 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         break;
     case Screen::Albums: {
         uint32_t a = s->album_order(i);
-        out.title = s->str(s->album(a).title);
-        out.sub = s->str(s->album(a).artist);
+        out.title = name_shown(s->str(s->album(a).title));
+        out.sub = name_shown(s->str(s->album(a).artist));
         out.album = a;
         break;
     }
@@ -6383,13 +6397,14 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         out.album = albums.empty() ? kNone : albums[0];
         out.artist = v;
         out.photo = tiles_.photo_id(artist_key(out.title));
+        out.title = name_shown(artist_name(*s, v));
         break;
     }
     case Screen::Songs: {
         uint32_t t = s->song_order(i);
         const LibTrack& tr = s->track(t);
         out.title = s->str(tr.title);
-        out.sub = s->str(tr.artist);
+        out.sub = name_shown(s->str(tr.artist));
         out.album = tr.album < s->albums() ? tr.album : kNone;
         out.track = t;
         break;
@@ -6424,8 +6439,8 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
         }
         uint32_t a = artist ? sd.artist_rows[i].id : l.genres->albums[sd.item][i];
         const LibAlbum& al = s->album(a);
-        out.title = s->str(al.title);
-        out.sub = artist ? album_info(al) : s->str(al.artist);
+        out.title = name_shown(s->str(al.title));
+        out.sub = artist ? album_info(al) : std::string(name_shown(s->str(al.artist)));
         out.album = a;
         break;
     }
@@ -6435,7 +6450,7 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
             return false;
         const LibTrack& tr = s->track(t);
         out.title = s->str(tr.title);
-        out.sub = s->str(tr.artist);
+        out.sub = name_shown(s->str(tr.artist));
         out.time = format_time(tr.dur_ms);
         out.album = tr.album < s->albums() ? tr.album : kNone;
         out.track = t;
@@ -6450,8 +6465,8 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
             break;
         }
         const LibAlbum& al = s->album(a);
-        out.title = s->str(al.title);
-        out.sub = al.count ? s->str(s->track(s->album_track(al.first)).artist) : "";
+        out.title = name_shown(s->str(al.title));
+        out.sub = al.count ? name_shown(s->str(s->track(s->album_track(al.first)).artist)) : "";
         if (const BookPlace* b = book_at(a)) {
             out.sub = al.count > 1 ? "Chapter " + std::to_string(b->chapter + 1) + " of " + std::to_string(al.count) +
                                          ", "
@@ -6494,7 +6509,7 @@ bool Style::header(const Side& sd, std::string& word, std::string& count) const
     case Screen::View:
         if (!sd.view)
             return false;
-        word = sd.view->title_given ? sd.view->title : cased(sd.view->title);
+        word = text_shown(sd.view->title, sd.view->title_given);
         return true;
     case Screen::Shared:
         if (read_side(sd)) {

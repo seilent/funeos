@@ -7469,6 +7469,9 @@ private:
     };
     PressOpen press_;
     int64_t press_cell_ns_ = 0;
+    Layer pivrow_kept_{0, 0};
+    Rect pivrow_kept_ink_;
+    uint32_t pivrow_kept_ground_ = 0;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, pivrow_gen_ = 0, layer0_show_gen_ = 0,
              layer0_out_gen_ = 0;
     uint32_t subs_gen_ = 0;

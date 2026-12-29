@@ -52301,7 +52301,8 @@ void App::copies_scan()
                       over_scr_.held_bytes() +
                       mem::block(qp_band_px_.capacity() * sizeof(Pix)) + mem::block(qp_band_m_.capacity()) +
                       ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
-                      np_status_.held_bytes() + mem::block(hide_px_.capacity() * sizeof(Pix)) +
+                      pivrow_kept_.held_bytes() + np_status_.held_bytes() +
+                      mem::block(hide_px_.capacity() * sizeof(Pix)) +
                       mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes() +
                       np_.fit_held_bytes() + pull_lit_.held_bytes() + pull_ahead_.held_bytes();
         for (const LayerBuf* b : {jparts_.get(), jcell_.get()})
@@ -56715,13 +56716,19 @@ void App::pivrow_render(PageId id, int left, int right)
     if (y1 <= y0)
         return;
     int w = right - left;
-    m.pivrow = Layer(w, y1 - y0);
+    uint32_t g = palette(ui_scheme()).bg;
+    Rect old{0, 0, w, y1 - y0};
+    if (pivrow_kept_.buf.w == w && pivrow_kept_.buf.h == y1 - y0) {
+        m.pivrow = std::exchange(pivrow_kept_, Layer(0, 0));
+        old = pivrow_kept_ground_ == g ? pivrow_kept_ink_ : old;
+    } else {
+        m.pivrow = Layer(w, y1 - y0);
+    }
     m.pivrow_y = y0;
     pivrow_gen_++;
     Canvas c(m.pivrow);
-    uint32_t g = palette(ui_scheme()).bg;
     c.set_keyed(true, g);
-    c.ground(Rect{0, 0, w, y1 - y0}, g);
+    c.ground(old, g);
     m.pivrow_ground = g;
     ChromePart hidden;
     hidden.hidden = true;
@@ -56747,8 +56754,17 @@ void App::pivrow_render(PageId id, int left, int right)
     for (int y = 0; y < ps.h; y++) {
         const uint8_t* row = m.pivrow.mask.data() + (size_t)y * ps.stride;
         int lo = 0, hi = ps.w;
+        auto clear = [&](int x) {
+            uint64_t v;
+            std::memcpy(&v, row + x, sizeof v);
+            return !v;
+        };
+        while (lo + 8 <= hi && clear(lo))
+            lo += 8;
         while (lo < hi && !row[lo])
             lo++;
+        while (hi - 8 >= lo && clear(hi - 8))
+            hi -= 8;
         while (hi > lo && !row[hi - 1])
             hi--;
         if (lo < hi) {
@@ -58637,6 +58653,11 @@ void App::move_stop(bool next)
     albcol_hide_clear();
     mv_.tile_owed = mv_.thumb = mv_.pivrow_on = mv_.tail_on = false;
     mv_.headrow_on = mv_.headrow_drawn = false;
+    if (!kLayerPrep && board::kMem.ledger && !mv_.pivrow.buf.pix.empty()) {
+        pivrow_kept_ = std::move(mv_.pivrow);
+        pivrow_kept_ink_ = mv_.pivrow_ink;
+        pivrow_kept_ground_ = mv_.pivrow_ground;
+    }
     mv_.pivrow = Layer(0, 0);
     mv_.headrow = Buffer(0, 0);
     mv_.tail = Layer(0, 0);

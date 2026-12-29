@@ -7582,7 +7582,7 @@ void Style::write_pull()
     static constexpr const char* kWord[] = {"Bluetooth", "Shuffle", "Bedtime timer", "Brightness"};
     static constexpr const char* kState[] = {"On", "Off", "End of track", " min left"};
     static constexpr const char* kPower[] = {"Screen off", "Sleep",   "Power off", "USB",
-                                             "Recovery",   "Restart", "Power"};
+                                             "Recovery",   "Reboot",  "Power"};
     static_assert(std::size(kWord) == (size_t)kPullWords && std::size(kState) == (size_t)kPullStates &&
                       std::size(kPower) == (size_t)kPowerWords && (int)PullRow::Bedtime + 1 == kPullBright,
                   "every pull row, the brightness bar, every power row and the power bar have their word, every state "

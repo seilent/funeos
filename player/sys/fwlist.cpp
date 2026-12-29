@@ -374,7 +374,7 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
     if (m.package)
         return {"this restarts the player",
                 m.kept.empty() ? "to go back: settings > system > about > built in player"
-                               : "to go back: settings > system > about > go back"};
+                               : "to go back: settings > system > about > previous version"};
     std::string v = bare_title(m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title), kv = bare_title(k);
     bool sg = signed_row(m);
     std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to go back: hold volume up at power on" : "";

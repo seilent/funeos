@@ -501,7 +501,8 @@ userdata() {
 
 mount_ud() {
     if [ "$board" = dx160 ]; then
-        data_mark "${node##*/}" "$ud" && [ "$mark" = dx160 ] && data_rw "${node##*/}" "$ud" && return 0
+        dev=$node
+        data_mark "${node##*/}" "$ud" && [ "$mark" = dx160 ] && data_mount "$ud" && return 0
         say "storage not mounted: ${why:-data mark ${mark:-not found}}"
         return 1
     fi

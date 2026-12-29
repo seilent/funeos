@@ -4,6 +4,7 @@ fi
 
 e2d=$r/tmp/funeos
 e2cap=3600
+e2only=
 lit=
 
 say() {
@@ -199,6 +200,7 @@ e2_mend() {
             return 1
         fi
     fi
+    [ -z "$e2only" ] || return 1
     if [ -z "$e2cut" ]; then
         say "$2 $e2why, a full repair next"
         e2done=1

@@ -1,5 +1,7 @@
 . "$r/usr/libexec/funeos-stage.sh"
 
+lit="backlight/backlight 50"
+
 menu_there() {
     set -- $(parts "$(emmc)" recovery)
     [ $# = 1 ] && ours "$r/dev/$1"
@@ -53,14 +55,10 @@ system_open() {
     [ -z "$why" ]
 }
 
-fsck_limit() {
-    say "e2fsck /dev/$1 still running after 120 s, killed"
-    kill -9 "$2"
-}
-
 data_mark() {
     mark=
     why=
+    unread=
     if ! ext4 "$r/dev/$1"; then
         why="/dev/$1 is not ext4"
         return 1
@@ -72,26 +70,34 @@ data_mark() {
             "$r/bin/umount" "$2" || why="/dev/$1 not unmounted after the mark read"
         else
             why="/dev/$1 not mounted read only"
+            kill -0 "$bounded_pid" 2> /dev/null || unread=1
         fi
     else
         why="/dev/$1 not set read only"
     fi
-    "$r/usr/bin/funeos-early" setrw "$r/dev/$1" || why=${why:-"/dev/$1 not set read write"}
+    if ! "$r/usr/bin/funeos-early" setrw "$r/dev/$1"; then
+        why=${why:-"/dev/$1 not set read write"}
+        unread=
+    fi
     [ -z "$why" ]
 }
 
-data_rw() {
-    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/$1" "$2"
+data_marked() {
+    mark=
+    read -r mark 2> /dev/null < "$1/.funeos-data"
+    [ "$mark" = dx160 ] || mark_again "$1" dx160 funeos funeos.old funeos.new
 }
 
 data_open() {
     why=
-    if [ "$mark" != dx160 ]; then
+    dev=$r/dev/$1
+    if [ "$mark" != dx160 ] && { [ -n "$mark" ] || [ -z "$3" ]; }; then
         why="/dev/$1 data mark ${mark:-not found}"
-    elif ! fsck "$1" 120; then
-        why="/dev/$1 not checked"
-    elif ! data_rw "$1" "$2"; then
-        why="/dev/$1 not mounted"
+    elif ! e2_mend "$2" "/dev/$1"; then
+        why="/dev/$1 $e2why"
+    elif ! data_marked "$2"; then
+        why="/dev/$1 data mark ${mark:-not found}"
+        "$r/bin/umount" "$2" || say "$2 not unmounted"
     fi
     [ -z "$why" ]
 }

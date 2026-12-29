@@ -8,13 +8,11 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 . /usr/libexec/funeos-bounded.sh
 . /usr/libexec/funeos-dx160.sh
 
+e2cap=600
+e2only=1
+
 data_seen() {
     return 0
-}
-
-fsck_feed() {
-    [ "$1" != 1 ] || bounded_run 5 say /dev/null : /usr/bin/funeos-fbmsg /usr/share/funeos/fonts/selawk.ttf \
-        "checking storage" "keep the player on"
 }
 
 data() {

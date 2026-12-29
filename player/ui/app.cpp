@@ -27589,6 +27589,7 @@ bool App::menu_question(const BtEvent& e, int64_t now)
         m.typed = e.ask != BtAsk::Code;
         if (m.typed)
             return false;
+        touch_cut(now);
         m.token = e.token;
         m.asker = e.path;
         m.name = printable(e.value.empty() ? bt_address(e.path) : e.value);
@@ -28507,7 +28508,8 @@ void App::style_bt_press(const style::SetPress& p, int64_t now)
             return;
         }
         if (p.key == style::kDevKey && p.line > 0) {
-            bt_page_.choose(p.svc, p.line == 1, now);
+            if (p.svc == bt_page_.choice())
+                bt_page_.choose(p.svc, p.line == 1, now);
             return;
         }
         if (p.key == style::kDevKey) {
@@ -42949,8 +42951,7 @@ int64_t App::wake_step() const
         take(jack_at_ + kJackSettleMs);
     if (held_play_)
         take(guard_.deadline());
-    if (bt_.window != BtWindow::None)
-        take(bt_page_.wake_at());
+    take(bt_page_.wake_at());
     if (pair_tail_ >= 0)
         take(pair_tail_);
     if (!rx_stay_.empty())

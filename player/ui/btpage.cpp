@@ -1731,7 +1731,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
-        touch_list_ = press_list() && e.y >= list_.top() && !blocked;
+        touch_list_ = press_list() && e.y >= list_.top() && !blocked && !rides(now);
         int col = 0;
         bool ring = false;
         if (touch_list_) {

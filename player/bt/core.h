@@ -820,7 +820,7 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0, ask_auth_ = 0, ask_seq_ = 0;
-    bool held_bond_ = false, held_stored_ = false, keys_ = false, key_owed_ = false;
+    bool held_bond_ = false, held_stored_ = false, held_again_ = false, keys_ = false, key_owed_ = false;
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;
@@ -862,7 +862,7 @@ private:
     std::map<uint32_t, std::string> removes_;
     std::map<std::string, int> remove_tries_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
-    bool saved_ = false, headsets_ = false, headset_gone_ = false, listed_ = false;
+    bool saved_ = false, headsets_ = false, headset_gone_ = false, bonds_gone_ = false, listed_ = false;
     Kept kept_ = Kept::None;
     std::string kept_path_;
     bool kept_menu_ = false;

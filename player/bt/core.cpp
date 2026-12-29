@@ -1159,7 +1159,7 @@ void BtCore::held_reset()
     held_win_ = BtWindow::None;
     held_ask_ = BtAsk::Code;
     held_by_ = -1;
-    held_bond_ = held_stored_ = false;
+    held_bond_ = held_stored_ = held_again_ = false;
     ask_auth_ = 0;
     ask_uuid_.clear();
 }
@@ -1185,9 +1185,12 @@ void BtCore::held_tick(int64_t now)
     } else if (now >= held_by_ && !held_bond_) {
         ask_late(now);
     } else if (now >= held_by_) {
-        std::string app = held_dev_ == early_ ? early_ : std::string();
+        std::string path = held_dev_, app = path == early_ ? path : std::string();
+        bool menu = app.empty() && m_.window == BtWindow::Both && !held_stored_, again = held_again_;
         printf("funeos: bluetooth pairing timed out before the answer\n");
         bool lost = refuse_held("not answered in time");
+        if (menu)
+            pair_say(path, again ? kUnpaired : "timed out");
         if (!app.empty()) {
             if (lost)
                 early_say(app, kUnpaired);
@@ -1734,6 +1737,7 @@ void BtCore::ask_raise(BtDevice& d, bool replaces, bool stored, uint32_t passkey
     held_dev_ = d.path;
     held_bond_ = true;
     held_stored_ = stored;
+    held_again_ = replaces;
     BtEvent e;
     e.type = BtEvent::Confirm;
     e.path = d.path;
@@ -1755,7 +1759,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
 {
     std::string path = held_dev_, uuid = ask_uuid_;
     uint32_t auth = ask_auth_;
-    bool stored = held_stored_;
+    bool stored = held_stored_, again = held_again_;
     held_reset();
     ask_quiet_.erase(path);
     BtDevice* d = dev(path);
@@ -1769,6 +1773,8 @@ void BtCore::bond_answer(bool yes, int64_t now)
             menu_drop(*d, "refused on the panel");
         else
             remove_device(path, "refused on the panel");
+        if (again && m_.window == BtWindow::Both)
+            pair_say(path, kUnpaired);
         return;
     }
     if (!pend_set(path, false) || !ask_set(path, false)) {
@@ -2372,7 +2378,7 @@ bool BtCore::any_saved() const
     for (const BtDevice& d : m_.devices)
         if (d.paired && !removing_.count(d.path))
             return true;
-    return headset_gone_;
+    return headset_gone_ || bonds_gone_;
 }
 
 bool BtCore::way_known(const BtDevice& d) const
@@ -3146,12 +3152,13 @@ void BtCore::drop_stack(bool lost, const char* end)
     agent_call_ = 0;
     own_pairs_.clear();
     saved_ = any_saved();
-    if (ready_ && listed_ && !hosted_ && !saved_ && !known_file_) {
+    if (ready_ && listed_ && !hosted_ && !saved_ && (!known_file_ || !known_.empty())) {
+        known_.clear();
         known_save();
         known_file_ = true;
     }
     headsets_ = paired_headset();
-    headset_gone_ = false;
+    headset_gone_ = bonds_gone_ = false;
     close_companion("", false);
     repair_end(false, "stack down");
     port_.close();
@@ -3863,8 +3870,10 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
             companion_gone_at_ = now + kBtGoneMs;
         }
         if (const BtDevice* d = ours ? nullptr : dev(path))
-            if (d->paired && d->bonded && has(d->uuids, kBtSinkUuid))
-                headset_gone_ = true;
+            if (d->paired && d->bonded) {
+                bonds_gone_ = true;
+                headset_gone_ = headset_gone_ || has(d->uuids, kBtSinkUuid);
+            }
         own_pairs_.erase(std::remove(own_pairs_.begin(), own_pairs_.end(), path), own_pairs_.end());
         m_.devices.erase(std::remove_if(m_.devices.begin(), m_.devices.end(),
                                         [&](const BtDevice& d) { return d.path == path; }),

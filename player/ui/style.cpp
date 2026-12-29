@@ -5241,7 +5241,7 @@ bool Style::hold_take(bool live, int64_t now, Verbs& out)
         out.item = (uint32_t)t.n;
         return true;
     }
-    if (t.hit == Hit::Device && t.n < (int)devs_.size()) {
+    if (t.hit == Hit::Device && t.n < (int)devs_.size() && devs_[(size_t)t.n].dev.path == down_dev_) {
         held_set_ = {kDevKey, devs_[(size_t)t.n].dev.path};
         held_set_on_ = true;
         tap_ok_ = false;

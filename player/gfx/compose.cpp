@@ -4781,6 +4781,7 @@ void cover_rows_mix(CoverRowsT<F, L>& c, const SurfaceT<F, L>& layer, Rect src, 
         c.ops.push_back(o);
         return;
     }
+    o.flat = scale == kOne && !tone;
     if constexpr (std::is_same_v<F, X888>)
         if (scale > kOne) {
             o.hold = true;
@@ -4820,6 +4821,10 @@ template <class F, class L> void mix_row(CoverRowsT<F, L>& c, typename CoverRows
     const int* sx = c.taps.data() + o.sx;
     const T* sr = o.s.row(j);
     if constexpr (std::is_same_v<F, X888>) {
+        if (o.flat) {
+            kern::mix_span(d, sr + sx[0], o.a, n);
+            return;
+        }
         T* t = o.hold ? c.held.data() + o.keep : c.tmp.data();
         if (!o.hold || j != o.last) {
             [[maybe_unused]] const T* nr = rows_ahead(c, o, y, j, sx, 4 * o.quads, n);

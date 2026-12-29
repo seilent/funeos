@@ -310,7 +310,7 @@ template <class F = LiveF, class L = LiveL> struct CoverRowsT {
         T v = 0;
         bool copy = false, motion = false, hold = false, dither = false, mix = false, smooth = false, fill = false,
              hom = false, affine = false, near = false, over = false, gather = false, take = false, put = false,
-             soft = false, grid = false, blend = false;
+             soft = false, grid = false, blend = false, flat = false;
         Rect at;
         HomographyFx hf{};
         double back[6] = {};

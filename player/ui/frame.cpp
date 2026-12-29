@@ -838,6 +838,11 @@ bool mix_quad(const Op& q, const LayerRef& l)
            q.xf.angle == 0 && !q.xf.swivel && q.xf.scale > 0 && !q.part && q.blend != Blend::Copy;
 }
 
+bool page_mix(const Op& q, const LayerRef& l)
+{
+    return std::is_same_v<LiveF, X888> && pane_op(q, l) && q.a < 256 && q.blend == Blend::Over && !l.mask && !toned(q);
+}
+
 bool level_twin(const Op& a, const Op& b, const FrameSources& src)
 {
     LayerRef l;
@@ -2104,7 +2109,8 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
     auto in_run = [&](const Op& o) {
         if (o.kind == OpKind::Fill)
             return !o.layer;
-        return src.layer(o.layer, l) && (cover_quad(o, l) || mix_quad(o, l) || (mix_hom(o, l) && affine_h(o, l, h)));
+        return src.layer(o.layer, l) &&
+               (cover_quad(o, l) || mix_quad(o, l) || page_mix(o, l) || (mix_hom(o, l) && affine_h(o, l, h)));
     };
     int i = first + 1;
     while (i < f.n && top[i] && in_run(f.ops[i]))
@@ -3821,7 +3827,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     cr.keep = cr.keep && !(grid && k + 1 < pl->v1 && level_twin(q, f.ops[k + 1], src));
                     cover_rows_copy(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.rgb, q.a, tone_of(q, sc), smooth, lr.gen,
                                     q.area);
-                } else if (mix_quad(q, lr))
+                } else if (mix_quad(q, lr) || page_mix(q, lr))
                     cover_rows_mix(cr, lr.s, p, gk, q.xf.scale, tx, ty, q.a, smooth, tone_of(q, sc), q.area);
                 else
                     cover_rows_add(cr, lr.s, lr.mask, p, gk, q.xf.scale, tx, ty, ink(q.rgb), q.a, !q.rest, lr.runs,

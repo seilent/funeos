@@ -498,7 +498,7 @@ bool Flow::m5_fb_ours(Fastboot& fb, const Seen& s, Step& w)
         for (size_t i = 0; !known && i < std::size(kParts); i++) {
             uint64_t size = 0;
             FbReply p = fb.getvar(std::string("partition-size:") + kParts[i] + "_a");
-            if (p.ok() && fb_number(p.text, size) && size == m500_guess::kPartSizes[i])
+            if (p.ok() && fb_number(trimmed(p.text), size) && size == m500_guess::kPartSizes[i])
                 continue;
             std::string text = std::string(kParts[i]) + " " + (p.ok() ? p.text : fb_reply_text(p));
             io_.log.line("m500 fastboot: another player's partitions, " + text);
@@ -995,7 +995,7 @@ bool Flow::m5_fits(Fastboot& fb, const std::vector<std::string>& parts, const st
     for (size_t i = 0; i < parts.size(); i++) {
         FbReply r = fb.getvar("partition-size:" + parts[i]);
         uint64_t room = 0;
-        if (!r.ok() || !fb_number(r.text, room)) {
+        if (!r.ok() || !fb_number(trimmed(r.text), room)) {
             w = m5_fb_fail(fb, fb_what("getvar:partition-size:" + parts[i], parts[i]), r);
             return false;
         }

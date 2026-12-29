@@ -179,6 +179,8 @@ private:
     bool ok_ = false;
 };
 
+int upt_kept(bool clear = false);
+
 class ImageArmer {
 public:
     ~ImageArmer();

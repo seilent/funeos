@@ -130,6 +130,66 @@ int64_t now_ms()
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+class Percent {
+public:
+    explicit Percent(const fd::UpdEnv& env)
+    {
+        uint8_t s[fd::kMiscSector];
+        known_ = fd::sector_read(env.misc, s, env.io) == fd::AbError::Ok && fd::rec_decode(s, r_) == fd::RecRead::Mine;
+    }
+    bool page(const std::string& status)
+    {
+        if (status == status_)
+            return all_ > 0;
+        status_ = status;
+        done_ = shown_ = 0;
+        drawn_at_ = now_ms();
+        all_ = known_ && status == "checking the update" ? check() : 0;
+        const std::string of = " of " + std::to_string(fd::board::kRecNames.size());
+        for (size_t i = 0; known_ && i < fd::board::kRecNames.size(); i++)
+            if (status == "writing " + std::to_string(i + 1) + of)
+                all_ = std::string(fd::board::kRecNames[i]) == "android" ? 3 * chunks(r_.e[i].size) + 2
+                                                                         : 2 * chunks(r_.e[i].size);
+        return all_ > 0;
+    }
+    std::string text() const { return std::to_string(shown_) + "%"; }
+    void step()
+    {
+        if (all_ == 0)
+            return;
+        done_++;
+        uint64_t p = done_ < all_ ? done_ * 100 / all_ : 99;
+        int64_t now = now_ms();
+        if (p == shown_ || now - drawn_at_ < 1000)
+            return;
+        shown_ = p;
+        draw({status_, text()});
+        drawn_at_ = now_ms();
+        if (drawn_at_ - now > 1000)
+            all_ = 0;
+    }
+
+private:
+    static uint64_t chunks(uint64_t n) { return (n + fd::kCopyChunk - 1) / fd::kCopyChunk; }
+    uint64_t check() const
+    {
+        uint64_t n = 0;
+        for (size_t i = 0; i < fd::board::kRecNames.size(); i++)
+            n += chunks(r_.e[i].size);
+        return n * (r_.state == fd::RecState::Armed ? 2 : 1) + chunks(r_.file_size);
+    }
+
+    fd::UpdRecord r_;
+    std::string status_;
+    uint64_t all_ = 0, done_ = 0, shown_ = 0;
+    int64_t drawn_at_ = 0;
+    bool known_ = false;
+};
+
+Percent* percent = nullptr;
+#endif
+
 bool held(const fd::UpdEnv& env)
 {
     uint8_t s[fd::kMiscSector];
@@ -223,8 +283,17 @@ int main(int argc, char** argv)
     h.log = say;
     const std::vector<std::string> computer{fd::kUpdComputer, "hold play and volume down"};
     bool done = false, low = false;
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+    Percent moves(env);
+    percent = &moves;
+    h.feed = [] { percent->step(); };
+#endif
     h.show = [&shown, &computer, &done, &low](const fd::UpdShow& s) {
         std::vector<std::string> l{s.status};
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+        if (percent->page(s.status))
+            l.push_back(percent->text());
+#endif
         done = s.status == fd::kUpdDone;
         low = s.status == fd::kUpdPlug;
         if (done)

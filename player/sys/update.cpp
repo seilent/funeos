@@ -1579,6 +1579,8 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
     if (th_.joinable())
         th_.join();
     done_ = false;
+    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
+        upt_kept(true);
     copying_ = (bool)copy;
     th_ = std::thread([this, root, file, image_seq, env, copy, older, version] {
         lower_priority(10, true);

@@ -87,7 +87,9 @@ int show(int fb, int lines, char** text)
         if (l > 0 && width[l] * body > room)
             body = room / (float)width[l];
     }
-    for (int page = 0; page < pages && page < 2; page++) {
+    constexpr bool kHiddenFirst = fd::board::kUpdateKind == fd::board::UpdateKind::NwRec;
+    for (int n = 0; n < pages && n < 2; n++) {
+        const int page = kHiddenFirst && pages > 1 ? 1 - n : n;
         memset(mem + (size_t)page * var.yres * fix.line_length, 0, (size_t)var.yres * fix.line_length);
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
         if (var.transp.length)
@@ -117,6 +119,11 @@ int show(int fb, int lines, char** text)
                 stbtt_GetCodepointHMetrics(&font, cp, &adv, &lsb);
                 x += adv * scale;
             }
+        }
+        if (kHiddenFirst && page == 1 && fb >= 0) {
+            var.yoffset = var.yres;
+            if (ioctl(fb, FBIOPAN_DISPLAY, &var))
+                fprintf(stderr, "fbmsg: pan: %s\n", strerror(errno));
         }
     }
     if (fd::board::kFbRotated && fb >= 0) {

@@ -21,6 +21,7 @@ namespace {
 
 constexpr size_t kChunk = 1u << 20;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
+constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 
 bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -340,6 +341,14 @@ uint64_t file_size(const std::string& p)
     return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0;
 }
 
+std::atomic<int> kept{-1};
+
+void keep_step(uint64_t done, uint64_t all)
+{
+    if (all > kChunk)
+        kept.store(done < all ? (int)(done * 100 / all) : 99);
+}
+
 bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io)
 {
     int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -351,6 +360,11 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
                   : -1;
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
+    uint64_t done = 0, all = 0;
+    if constexpr (kNw) {
+        all = file_size(from);
+        keep_step(done, all);
+    }
     while (ok) {
         if (io.cancel && io.cancel->load()) {
             ok = false;
@@ -364,6 +378,8 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
             break;
         }
         ok = write(out, buf.data(), (size_t)n) == n;
+        if constexpr (kNw)
+            keep_step(done += (uint64_t)n, all);
     }
     close(in);
     ok = ok && io.sync(out) == 0;
@@ -376,6 +392,15 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
 }
 
 }
+
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+int upt_kept(bool clear)
+{
+    if (clear)
+        kept.store(-1);
+    return kept.load();
+}
+#endif
 
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
 {

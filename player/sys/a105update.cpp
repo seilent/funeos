@@ -1807,9 +1807,16 @@ UpdEnd Engine::run()
     if (r_.kind == RecKind::Install)
         return install_boot();
     bool equal[kRecSlots] = {};
-    uint8_t boot[32];
-    if (!hash_slot(equal, boot))
-        return r_.state == RecState::Armed ? clear("write") : exit("write");
+    uint8_t boot[32] = {};
+    if constexpr (kNw)
+        show("checking the update", r_.state == RecState::Writing);
+    if (!hash_slot(equal, boot)) {
+        if (r_.state == RecState::Armed)
+            return clear("write");
+        if constexpr (!kNw)
+            return exit("write");
+        log("writing, a part that does not read is written again");
+    }
     memcpy(boot_, boot, 32);
     have_boot_ = true;
     if constexpr (kRk) {

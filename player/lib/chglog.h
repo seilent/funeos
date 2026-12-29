@@ -52,6 +52,11 @@ struct LogInfo {
     std::vector<std::pair<uint64_t, uint64_t>> drops;
 };
 
+struct LogRest {
+    bool settled = false, full = false;
+    const char* why = "";
+};
+
 struct LogHooks {
     std::function<bool(LogKind, uint64_t, const LogItem&)> held;
     std::function<bool(uint64_t, uint64_t&)> cursor;
@@ -90,6 +95,9 @@ public:
     bool rekey(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool seeding(LogKind kind);
     void walked(LogKind kind);
+    void skipped(uint64_t card, LogKind kind);
+    bool wants_marks(uint64_t card);
+    bool shut(uint64_t card);
     bool info(uint64_t card, LogInfo& out);
     bool page(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out, uint64_t& last,
               bool& more);
@@ -107,10 +115,14 @@ public:
     bool rows(uint64_t card, const std::string& list, const std::vector<std::string>& was,
               const std::vector<std::string>& now, const LogProv& prov);
     void reconcile(const LogDiff& d);
+    LogRest rest(uint64_t card);
+    void swapped();
+    bool start_over(uint64_t limit, const std::function<bool(uint64_t)>& lower);
 
     std::function<void(uint64_t, const std::vector<std::pair<std::string, std::string>>&)> lrc_moved;
     std::function<void()> log_ready;
     std::function<void()> unit_ready;
+    std::function<bool(uint64_t)> swap_open;
 
 private:
     using ScopeRef = std::shared_ptr<ChgScope>;
@@ -137,6 +149,11 @@ private:
     static void forsake(ChgScope& s);
     bool rewriting(const ChgScope& s) const;
     void failed(const ScopeRef& s, int err);
+    void lost_put(const ScopeRef& s);
+    void part(const ScopeRef& s);
+    void doubt_job(const ScopeRef& s);
+    void moves_read(const ScopeRef& s);
+    void moves_put(const ScopeRef& s);
     bool to_pend(const ScopeRef& s);
     void seen(const ScopeRef& s);
     void head_job(const ScopeRef& s);
@@ -150,13 +167,12 @@ private:
     void recon_job(const std::shared_ptr<Recon>& r);
     bool recon_step(Recon& r);
     void recon_moves(Recon& r);
+    bool mounted(const ChgScope& s) const;
+    int gone(Recon& r, const std::string& rel);
+    int rekey_at(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool recon_lists(Recon& r);
     void recon_end(Recon& r);
     bool inherits(LogKind kind);
-    void owed_put(const Recon& r, bool pending);
-    void pending_job(const ScopeRef& s);
-    void moves_read(const ScopeRef& s);
-    void moves_put(const ScopeRef& s);
 
     Ident& ident_;
     Persist* persist_ = nullptr;
@@ -167,7 +183,7 @@ private:
     std::vector<pid_t> in_;
     std::atomic<bool> hold_{false}, audible_{false};
     std::atomic<pid_t> tid_{0};
-    std::atomic<uint32_t> opened_{0};
+    std::atomic<uint32_t> opened_{0}, swaps_{0}, holds_{0};
     std::shared_ptr<Recon> recon_, recon_next_;
     std::atomic<bool> recon_queued_{false};
     bool wired_ = false;

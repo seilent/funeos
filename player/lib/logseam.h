@@ -57,11 +57,11 @@ struct LogDiff {
     std::shared_ptr<const Snapshot> now, before;
     IdMoves moves;
     ScanStatus status = ScanStatus::Failed;
-    bool read_only = false, partial = false, side_lrc = false, lrc_all = false;
+    bool read_only = false, partial = false, side_lrc = false, lrc_all = false, faults = false, shelved = false;
     uint32_t tracks = 0;
     uint64_t card = 0;
-    std::vector<SideFile> side;
-    std::vector<std::string> walked, playlists, lrc_dirs;
+    std::vector<SideFile> side, epubs;
+    std::vector<std::string> walked, playlists, lrc_dirs, not_read;
     std::shared_ptr<const LogHint> hint;
 };
 

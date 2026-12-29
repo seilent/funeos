@@ -733,6 +733,29 @@ bool Library::shelf_merge(bool area, uint32_t gen, const ScanOptions& so, ScanSt
     return b.kept;
 }
 
+LogDiff scan_diff(const ScanOptions& so, ScanStats& st, const std::vector<ShelfRow>& epubs)
+{
+    LogDiff d;
+    d.moves.swap(st.moved);
+    d.side.swap(st.side);
+    d.walked.swap(st.walked);
+    d.status = st.status;
+    d.partial = so.partial;
+    d.side_lrc = st.side_lrc;
+    d.lrc_all = st.lrc_all;
+    d.lrc_dirs = st.lrc_dirs;
+    d.playlists = st.playlists;
+    d.not_read = st.not_read;
+    d.faults = st.raw_faults || st.raw_defect;
+    d.shelved = board::kReader || !d.walked.empty();
+    if (!board::kReader)
+        d.epubs.swap(st.epubs);
+    d.epubs.reserve(d.epubs.size() + epubs.size());
+    for (const ShelfRow& r : epubs)
+        d.epubs.push_back({r.path, r.size, r.mtime});
+    return d;
+}
+
 bool Library::shelf_save(bool area, bool wait)
 {
     if constexpr (board::kReader) {
@@ -1815,10 +1838,7 @@ void Library::run()
         }
         IdMoves ids;
         ids.swap(st.ids);
-        LogDiff diff;
-        diff.moves.swap(st.moved);
-        diff.side.swap(st.side);
-        diff.walked.swap(st.walked);
+        LogDiff diff = scan_diff(so, st, shelf_[false].rows);
         std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
         std::string raw = st.raw_why.empty() ? ""
                           : st.raw_failed
@@ -1977,14 +1997,8 @@ void Library::run()
             struct statvfs v;
             diff.now = next;
             diff.before = cur;
-            diff.status = st.status;
             diff.read_only = statvfs(o_.root.c_str(), &v) == 0 && (v.f_flag & ST_RDONLY);
-            diff.partial = so.partial;
-            diff.side_lrc = st.side_lrc;
-            diff.lrc_all = st.lrc_all;
-            diff.lrc_dirs = st.lrc_dirs;
             diff.tracks = next->tracks();
-            diff.playlists = st.playlists;
             if (!sources.empty() && !sourceless)
                 diff.hint = std::make_shared<const LogHint>(std::move(sources));
             log_seam.reconcile(diff);

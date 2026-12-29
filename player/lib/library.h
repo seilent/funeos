@@ -102,6 +102,8 @@ struct KeyTable {
 std::shared_ptr<KeyTable> key_table(const std::shared_ptr<const Snapshot>& s);
 void list_tables(KeyTable& k, const std::shared_ptr<const Snapshot>& s, const AlbumArtistList* l);
 
+LogDiff scan_diff(const ScanOptions& so, ScanStats& st, const std::vector<ShelfRow>& epubs);
+
 class GenreCache {
 public:
     std::shared_ptr<const GenreList> get(const std::shared_ptr<const Snapshot>& s);

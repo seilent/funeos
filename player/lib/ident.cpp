@@ -418,6 +418,30 @@ bool Ident::see(const Stamp& s)
     return true;
 }
 
+bool Ident::start_over()
+{
+    StampIn in = read_input();
+    if (in.ms <= 0 || (uint64_t)in.ms > kHlcMaxMs - kAheadDayMs)
+        return false;
+    uint64_t now = (uint64_t)in.ms << 16, limit = ((uint64_t)in.ms + kAheadDayMs) << 16;
+    return log_.start_over(limit, [this, now, limit](uint64_t low) {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!id_ || hi_ <= limit)
+            return false;
+        uint64_t hi = hi_, ceiling = ceiling_;
+        hi_ = std::max(now, low);
+        ceiling_ = 0;
+        if (raise(hi_)) {
+            log_event("funeos: ident: the order of changes starts over, it was %llu s ahead\n",
+                      (unsigned long long)(((hi >> 16) - (now >> 16)) / 1000));
+            return true;
+        }
+        hi_ = hi;
+        ceiling_ = ceiling;
+        return false;
+    });
+}
+
 CardPlan Ident::plan(const std::string& root, const CardId& c) const
 {
     CardPlan p;

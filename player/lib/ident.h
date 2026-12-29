@@ -26,7 +26,7 @@ constexpr const char* kCardIdName = "cardid";
 constexpr const char* kCardIdBad = "cardid.bad";
 constexpr uint64_t kHlcMaxMs = 1ull << 47;
 constexpr uint64_t kHlcMax = kHlcMaxMs << 16 | 0xffff;
-constexpr uint64_t kCeilingMs = 60000;
+constexpr uint64_t kCeilingMs = 60000, kAheadDayMs = 86400000;
 constexpr uint8_t kClockStep = 254;
 constexpr size_t kEpochs = 4;
 
@@ -60,6 +60,7 @@ public:
     uint64_t hlc() const;
     bool stamp(Stamp& out, uint8_t* clock = nullptr);
     bool see(const Stamp& s);
+    bool start_over();
     bool plausible(uint64_t hlc) const;
     int64_t now_ms() const;
     StampIn reading() const { return read_input(); }

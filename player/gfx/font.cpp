@@ -860,7 +860,7 @@ bool Fonts::load_face(Face& f, bool worker)
         f.draw = lock_ranges((const uint8_t*)f.map, f.len, f.ranged);
         lock_face(f);
     } else if (f.serif)
-        fprintf(stderr, "funeos: font %s unavailable, mv lyrics drawn in the regular face\n", f.path.c_str());
+        fprintf(stderr, "funeos: font %s unavailable, static mv text in it is not drawn\n", f.path.c_str());
     else
         fprintf(stderr, "funeos: fallback font %s unavailable\n", f.path.c_str());
     if (ok && f.ranged) {
@@ -1103,7 +1103,7 @@ bool Fonts::open_serif(const std::string& dir)
 {
     std::string path = dir + "/" + kSerifFace;
     if (access(path.c_str(), R_OK) != 0) {
-        fprintf(stderr, "funeos: font %s missing, mv lyrics drawn in the regular face\n", path.c_str());
+        fprintf(stderr, "funeos: font %s missing, static mv text in it is not drawn\n", path.c_str());
         return false;
     }
     serif_at_ = (int)fall_.size();
@@ -3353,10 +3353,24 @@ bool Fonts::text_ahead(std::string_view s, bool here)
     return late;
 }
 
+bool Fonts::serif_lost() const
+{
+    return serif_at_ < 0 || fall_[(size_t)serif_at_].state.load(std::memory_order_acquire) == -1;
+}
+
+bool Fonts::serif_on()
+{
+    return serif_at_ >= 0 && settle(fall_[(size_t)serif_at_]) == 1;
+}
+
 bool Fonts::serif_ready()
 {
-    if (serif_at_ < 0 || !th_.joinable())
+    if (serif_at_ < 0)
         return true;
+    if (!th_.joinable()) {
+        serif_on();
+        return true;
+    }
     int s = fall_[(size_t)serif_at_].state.load(std::memory_order_acquire);
     if (s == 0) {
         std::lock_guard<std::mutex> lk(mu_);

@@ -22229,6 +22229,8 @@ bool Saver::mv_lay_credits(MvSlot& s)
             if (r.second->empty())
                 continue;
             TextStyle ns{Weight::Light, em, 0, Case::Mixed, false, kana(*r.second)};
+            if ((role.serif || ns.serif) && !fonts_.serif_on())
+                continue;
             roles.push_back(fonts_.run(role, r.first, Dir::Auto));
             names.push_back(fonts_.run(ns, *r.second, Dir::Auto));
             name_st.push_back(ns);
@@ -22324,6 +22326,8 @@ int64_t Saver::mv_card_ms() const { return ms(tok::motion_mvCardFade); }
 
 bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
 {
+    if (!fonts_.serif_on())
+        return false;
     std::string t = ar_.artist.empty() || ar_.title.empty() ? ar_.artist + ar_.title : ar_.artist + "-" + ar_.title;
     if (t.empty())
         return false;
@@ -22507,13 +22511,15 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
         Dir text_dir = base_dir(text);
         bool serif = r.face == MvFace::Serif || (r.face == MvFace::Lyric && kana(text));
         const MvLayout* ll = r.label_layout != kMvNone ? &mv_layout(look, r.label_layout) : nullptr;
+        const bool label_serif =
+            ll ? r.label_face == MvFace::Serif || (r.label_face == MvFace::Lyric && kana(head)) : serif;
+        if ((serif || (label_serif && !head.empty())) && !fonts_.serif_on())
+            continue;
         bool stack = r.stack && !join && !head.empty();
         auto lay_row = [&](fx gz, std::vector<Laid>& out, uint32_t& shown) {
             TextStyle st{r.weight, mv_px(ly.size, gz), 0, r.tcase, false, serif};
             TextStyle lst = !ll ? st
-                                : TextStyle{r.label_weight, mv_px(ll->size, gz), 0, r.tcase, false,
-                                            r.label_face == MvFace::Serif ||
-                                                (r.label_face == MvFace::Lyric && kana(head))};
+                                : TextStyle{r.label_weight, mv_px(ll->size, gz), 0, r.tcase, false, label_serif};
             auto runs = [&](Laid& l) {
                 l.st.track64 = fx_round(fx_mul(r.track, fx_int(l.st.px * 64)));
                 l.lst.track64 = fx_round(fx_mul(ll ? r.label_track : r.track, fx_int(l.lst.px * 64)));
@@ -23395,6 +23401,8 @@ bool Saver::mv_lay_word(MvSlot& s, const MvCue& c)
     std::string_view t = stripped(p.words->line(p.lines[(size_t)c.line].main));
     t = t.substr(0, t.find(' '));
     TextStyle st{Weight::Light, mv_px(lay.size, kOne), 0, Case::Mixed, false, p.kana};
+    if (p.kana && !fonts_.serif_on())
+        return false;
     bool cjk = false;
     for (const char *p0 = t.data(), *e0 = p0 + t.size(); p0 < e0 && !cjk;)
         cjk = cjk_cp(utf8_next(p0, e0));
@@ -23800,7 +23808,7 @@ void Saver::mv_want(int64_t now)
     }
     int i = mv_line_at(p, pos), n = (int)p.lines.size(), slots = std::min<int>(p.look->slots, kMvSlots);
     int64_t hand = ms(tok::motion_mvOverlap);
-    bool face = !p.kana || fonts_.serif_ready();
+    bool face = !p.kana || (fonts_.serif_ready() && !fonts_.serif_lost());
     bool takes_due = std::any_of(std::begin(mv_takes_), std::end(mv_takes_),
                                  [&](const MvTakes& e) { return mv_takes_due(e); });
     for (MvSlot& s : mv_slot_)

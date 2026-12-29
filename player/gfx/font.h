@@ -277,6 +277,8 @@ public:
     bool text_ahead(std::string_view s, bool here = false);
     bool edge_idle();
     bool serif_ready();
+    bool serif_lost() const;
+    bool serif_on();
     bool faces_ready() const;
     void drop_warm();
     void drop_px(int px);

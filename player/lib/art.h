@@ -494,7 +494,7 @@ struct MvMap {
 struct DecodeDone {
     DecodeFor kind = DecodeFor::Saver;
     uint64_t id = 0;
-    bool ok = false, held = false, room = false, none = false;
+    bool ok = false, held = false, room = false, none = false, io = false, gone = false;
     ArtStatus status = ArtStatus::Ok;
     int64_t mtime = 0, size = 0;
     std::string why;

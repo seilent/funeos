@@ -7160,9 +7160,11 @@ private:
     bool wake_ground_ = false, wake_mv_ = false;
     std::shared_ptr<const Image> mv_img_;
     MvMap mv_map_;
-    uint64_t mv_img_key_ = 0, mv_asked_ = 0, mv_rushed_ = 0, mv_fail_ = 0, mv_held_ = 0, mv_gen_ = 0;
-    bool mv_img_set_ = false, mv_stored_ = false;
+    uint64_t mv_img_key_ = 0, mv_asked_ = 0, mv_rushed_ = 0, mv_fail_ = 0, mv_bare_ = 0, mv_held_ = 0, mv_gen_ = 0;
+    bool mv_img_set_ = false, mv_stored_ = false, mv_gone_ = false;
     int64_t mv_held_until_ = -1, mv_held_ms_ = kAheadReadMs, mv_ask_ns_ = 0;
+    int64_t mv_again_at_ = -1, mv_again_ms_ = kAheadReadMs;
+    std::weak_ptr<const Snapshot> mv_lib_;
     uint64_t mv_ask_key_ = 0;
     MvStyle mv_pick_ = MvStyle::Classic, mv_next_ = MvStyle::Classic;
     std::pair<uint64_t, uint32_t> mv_pick_key_{0, kNone};

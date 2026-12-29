@@ -10998,7 +10998,7 @@ void App::card_back()
     ground_room_ = RoomWait{};
     if (mv_asked_ && bd_src_)
         bd_src_->decode(DecodeAsk{DecodeFor::Mv});
-    mv_asked_ = mv_fail_ = mv_held_ = 0;
+    mv_asked_ = mv_fail_ = mv_bare_ = mv_held_ = 0;
     mv_img_.reset();
     mv_map_.clear();
     mv_img_set_ = false;
@@ -16186,23 +16186,42 @@ void App::mv_tick(int64_t now)
         mv_img_key_ = 0;
         mv_img_set_ = true;
     }
-    auto bare = [&](uint64_t id, const std::string& why) {
-        fprintf(stderr, "funeos: mv ground %016llx not built: %s\n", (unsigned long long)id, why.c_str());
-        mv_fail_ = id;
+    auto bare = [&](const DecodeDone& d) {
+        if (mv_fail_ != d.id) {
+            fprintf(stderr, "funeos: mv ground %016llx not built: %s\n", (unsigned long long)d.id, d.why.c_str());
+            mv_again_ms_ = kAheadReadMs;
+        }
+        mv_again_ms_ = std::min(mv_again_ms_ * 2, kAheadBackoffMs);
+        mv_again_at_ = d.io ? now + mv_again_ms_ : -1;
+        mv_gone_ = d.gone;
+        mv_fail_ = mv_bare_ = d.id;
+        mv_room_ = RoomWait{};
         mv_img_.reset();
         mv_map_.clear();
-        mv_img_key_ = id;
+        mv_img_key_ = d.id;
         mv_img_set_ = true;
     };
+    const bool retry = want && mv_bare_ == want && ((mv_again_at_ >= 0 && now >= mv_again_at_) ||
+                                                    (mv_gone_ && player_->library() != mv_lib_.lock()));
+    const bool again = retry && mv_img_set_ && !mv_img_;
+    const bool first = !mv_img_set_ && (mv_fail_ != want || retry) && (mv_held_ != want || now >= mv_held_until_);
     bool clear = !saver_.mv_ground_image() || saver_.mv_ground_key() == want;
-    if (!mv_img_set_ && clear && mv_asked_ != want && mv_fail_ != want && (mv_held_ != want || now >= mv_held_until_)) {
-        keep(false);
-        if (!saver_.mv_ground_image())
-            backend_.scratch().drop_mv();
-        int w = board::kMvGroundMax, h = board::kMvGroundMax;
-        long need = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want());
-        if (!room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still()))
+    const int w = board::kMvGroundMax, h = board::kMvGroundMax;
+    auto needed = [&] { return mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want()); };
+    long need = 0;
+    bool ask = (first || again) && clear && mv_asked_ != want;
+    if (ask) {
+        need = needed();
+        if (first || mv_room_.id != want) {
+            keep(false);
+            if (!saver_.mv_ground_image())
+                backend_.scratch().drop_mv();
+        }
+        ask = room_wait(now, mv_room_, "mv ground", want, need, true, saver_.shown() || room_still());
+        if (!ask && !again)
             return;
+    }
+    if (ask) {
         DecodeAsk a;
         a.kind = DecodeFor::Mv;
         a.id = want;
@@ -16213,6 +16232,7 @@ void App::mv_tick(int64_t now)
         a.vw = w;
         a.vh = h;
         a.need = need;
+        mv_lib_ = a.snap;
         mv_asked_ = want;
         mv_stored_ = stored();
         mv_rushed_ = 0;
@@ -16225,7 +16245,7 @@ void App::mv_tick(int64_t now)
     if (mv_asked_ && bd_src_->take_decode(d) && d.id == mv_asked_) {
         mv_asked_ = 0;
         if (d.ok || d.none) {
-            mv_held_ = 0;
+            mv_held_ = mv_fail_ = mv_bare_ = 0;
             mv_img_ = d.ok ? std::move(d.img) : nullptr;
             mv_map_ = std::move(d.map);
             mv_img_key_ = d.id;
@@ -16236,13 +16256,14 @@ void App::mv_tick(int64_t now)
             mv_held_ms_ = std::min(mv_held_ms_ * 2, kAheadBackoffMs);
             mv_held_ = d.id;
             mv_held_until_ = now + mv_held_ms_;
+            mv_again_at_ = mv_bare_ == d.id ? mv_held_until_ : -1;
             mv_room_ = RoomWait{};
         } else if (d.room) {
-            int w = board::kMvGroundMax, h = board::kMvGroundMax;
-            long own = mv_need_kb(w, h) + saver_.mv_style_kb(w, h, mv_style_want());
-            mv_room_ = RoomWait{d.id, std::max(own, d.need), room_seq_, true, true};
+            if (mv_bare_ == d.id)
+                mv_again_at_ = now;
+            mv_room_ = RoomWait{d.id, std::max(needed(), d.need), room_seq_, true, true};
         } else {
-            bare(d.id, d.why);
+            bare(d);
         }
     }
     if (mv_asked_ == want && mv_rushed_ != want && saver_.mv() && saver_.visible(now)) {

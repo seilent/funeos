@@ -1496,15 +1496,9 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         enc_start(e, dst, out, W, H, cover ? cover->quality : kArtGetQuality);
     }
     RowOut ro;
-    if (!row || !ro.init(arena, w, h, W, H, to ? nullptr : &e, to ? to->sink : nullptr))
+    if (!row || !ro.init(arena, w, h, W, H, to ? nullptr : &e, to ? to->sink : nullptr) ||
+        (to && to->sink->start && !to->sink->start(to->sink->ctx, W, H)))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
-    if (to && to->sink->start && !to->sink->start(to->sink->ctx, W, H)) {
-        if (why)
-            *why = "no memory for the rows";
-        to->status = ArtStatus::Memory;
-        jpeg_destroy_decompress(&c);
-        return Try::Memory;
-    }
     jpeg_start_decompress(&c);
     while (c.output_scanline < c.output_height) {
         int y = (int)c.output_scanline;
@@ -9239,6 +9233,7 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
         room(0);
     }
     bool tried = false;
+    std::string gone;
     MvLift lift{this, k, a.urgent, false};
     mv_lift(&lift);
     MvSink sink;
@@ -9262,14 +9257,18 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             if (apart_ && !area_file(s.path))
                 continue;
             int fd = ::open(s.path.c_str(), O_RDONLY | O_CLOEXEC);
-            if (fd < 0 && errno == ENOENT)
+            if (fd < 0 && errno == ENOENT) {
+                gone = s.path + ": " + strerror(ENOENT);
                 continue;
+            }
             if (fd < 0) {
+                d.io = errno != EACCES;
                 d.why = s.path + ": " + strerror(errno);
                 break;
             }
             if (stale(fd, s)) {
                 ::close(fd);
+                gone = s.path + ": changed since the scan";
                 continue;
             }
             uint64_t len = s.len;
@@ -9303,12 +9302,16 @@ void ArtService::mv_rows(DecodeAsk& a, DecodeDone& d)
             }
             if (d.ok || d.held || d.room)
                 break;
+            d.io = d.io || d.status == ArtStatus::Io;
             tried = tried || !why.empty();
             d.why = why.empty() ? d.why : why;
         }
     }
     if (lift.raised)
         art_nice(10);
+    d.gone = !d.ok && !d.held && !d.room && !gone.empty();
+    if (d.gone)
+        d.why = d.why.empty() ? gone : gone + ", " + d.why;
     d.none = !d.ok && !d.held && !d.room && !tried && d.why.empty();
     if (t0 && d.ok)
         log_info("funeos: mv ground %016llx %dx%d built in %.1f ms\n", (unsigned long long)a.id, d.img->w, d.img->h,

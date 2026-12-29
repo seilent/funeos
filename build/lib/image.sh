@@ -1573,7 +1573,7 @@ stage_ramdisk() {
     add 755 "$bb/bin/busybox" bin/busybox busybox
     while read -r a; do
         p=${a#/}
-        [[ $p != bin/busybox ]] || continue
+        [[ $p != bin/busybox && $p != sbin/mke2fs ]] || continue
         link "$p" "$(echo "$p" | sed 's|[^/]*/|../|g; s|[^/]*$||')bin/busybox"
     done < "$bb/busybox.links"
     hook_kernel ramdisk_rows "$@"

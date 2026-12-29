@@ -54,6 +54,8 @@ const std::vector<RescueRow> kTable = {
      {"repair", "all"}, 300, {"repair storage?"}, A::Row, "damaged files may be lost", "music on the card stays"},
     {"format", "format storage", kRescueM500, P::Top, S::Failed, K::Write, 0, P::None, kRecHelper, {"format"}, 300,
      {"format storage?"}, A::Row, "the internal storage will be erased, music included", "music on the card stays"},
+    {"format", "format storage", kRescueDx160, P::Top, S::Failed, K::Write, 0, P::None, kRecHelper, {"format"}, 300,
+     {"format storage?"}, A::Row, "the internal storage will be erased, settings included", "music on the card stays"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kRecHelper,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "the version on the card, in place of this one"},
     {"install", "install dx160.upt", kRescueDx160, P::Top, S::Image, K::Write, 0, P::None, kRecHelper,
@@ -304,7 +306,7 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
     case S::Unfixed:
         return !v.mounted && (v.unfixed == "check" || v.unfixed == "failed");
     case S::Failed:
-        return !v.mounted && v.unfixed == "failed";
+        return !v.mounted && (v.unfixed == "failed" || v.unfixed == "empty");
     case S::Upt:
         return v.card && v.image;
     case S::Own:

@@ -502,16 +502,27 @@ userdata() {
     [ $# = 1 ] && echo "$r/dev/$1"
 }
 
+own_ud() {
+    local w=
+    read -r w 2> /dev/null < "$r/etc/funeos/datauuid"
+    [ -n "$w" ] && [ "$(dd if="$node" bs=1 skip=1128 count=16 2> /dev/null | od -An -tx1 | tr -d ' \n')" = \
+        "$(echo "$w" | tr -d -)" ]
+}
+
 mount_ud() {
     if [ "$board" = dx160 ]; then
-        dev=$node seen=
+        dev=$node seen= own=
+        ! own_ud || own=1 e2done=1
         if data_mark "${node##*/}" "$ud"; then
             if [ "${mark:-${seen:+dx160}}" != dx160 ]; then
                 next=
+                [ -n "$mark" ] || [ -z "$own" ] || next=empty
             elif data_mount "$ud"; then
                 data_marked "$ud" && return 0
                 next=
                 umount "$ud" || say "$ud not unmounted"
+            else
+                why="$node not mounted read write"
             fi
         elif [ -z "$unread" ] && ext4 "$node"; then
             next=
@@ -601,6 +612,7 @@ repair_storage() {
         *)
             left="storage not repaired: e2fsck exit $rc"
             if [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
+                [ "$board" != dx160 ] || unfixed_as "$next"
                 echo "$left"
                 return 1
             fi
@@ -623,6 +635,62 @@ repair_storage() {
         return 0
     fi
     echo "storage repaired"
+    return 0
+}
+
+format_dx160() {
+    local w=
+    case $(cat "$unfixed" 2> /dev/null) in
+        failed | empty) ;;
+        *)
+            echo "storage not formatted: no repair has failed"
+            return 1
+            ;;
+    esac
+    node=$(userdata)
+    [ -n "$node" ] && [ -b "$node" ] || {
+        echo "storage not formatted: storage partition not found"
+        return 1
+    }
+    if mounted "$ud" || grep -q "^$node " "$r/proc/mounts"; then
+        echo "storage not formatted: it is mounted"
+        return 1
+    fi
+    fsck_live && {
+        echo "storage not formatted: storage check still running"
+        return 1
+    }
+    read -r w 2> /dev/null < "$r/etc/funeos/datauuid"
+    [ -n "$w" ] || {
+        echo "storage not formatted: no data uuid in this recovery"
+        return 1
+    }
+    mkdir -p "$ud"
+    next=failed
+    if mount_ud; then
+        rm -f "$unfixed"
+        storage_in
+        echo "storage not formatted: it works again"
+        return 1
+    fi
+    [ -n "$next" ] || {
+        rm -f "$unfixed"
+        echo "storage not formatted: ${why:-set up by another firmware}"
+        return 1
+    }
+    kill -0 "$bounded_pid" 2> /dev/null && {
+        echo "storage not formatted: a mount still runs"
+        return 1
+    }
+    say "formats ${node##*/}, userdata"
+    data_format "${node##*/}" "$ud" "$w" -1 || {
+        say "$why"
+        echo "storage not formatted: $why"
+        return 1
+    }
+    rm -f "$unfixed"
+    storage_in
+    echo "storage formatted"
     return 0
 }
 
@@ -705,7 +773,13 @@ case ${1:-} in
     restore | takeold | factory) swap_verb "$@" ;;
     reset) installed && data_verb "$@" ;;
     set) data_verb "$@" ;;
-    format | mark | slot) [ "$board" = m500 ] && storage_verb "$@" ;;
+    format | mark | slot)
+        case $board:$1 in
+            m500:*) storage_verb "$@" ;;
+            dx160:format) format_dx160 ;;
+            *) exit 2 ;;
+        esac
+        ;;
     *)
         echo "usage: funeos-rec run nostart|crash|memory|menu|key|journal|package [WHY] | journal | logs |" \
             "install FILE [--older] | repair [boot|all] | safe | backup DIR | restore TAR | takeold |" \

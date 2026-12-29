@@ -4,7 +4,6 @@ r=${FUNEOS_ROOT:-}
 ps=$r/sys/fs/pstore
 kc=$r/data/funeos/kcrash
 tag=funeos-s10
-mkfs_s=300
 
 . "$r/usr/libexec/funeos-bounded.sh"
 . "$r/usr/libexec/funeos-dx160.sh"
@@ -39,37 +38,9 @@ lost+found" ] && [ -d "$r/data/funeos" ] && [ ! -L "$r/data/funeos" ] || return 
 }
 
 format() {
-    local p=$1 u=$3 f i=0 rc a b st x
-    [ -n "$u" ] || miss "no data uuid in /etc/funeos/datauuid, /dev/$p not formatted"
-    say "/dev/$p $2, format"
-    MKE2FS_CONFIG=$r/etc/mke2fs.conf "$r/sbin/mke2fs" -q -F -t ext4 -b 4096 -m 0 -U "$u" \
-        -E lazy_itable_init=0,lazy_journal_init=0,nodiscard "$r/dev/$p" < /dev/null > /dev/null 2>&1 &
-    f=$!
-    while kill -0 $f 2> /dev/null && [ $i -lt $((mkfs_s / 2)) ]; do
-        sleep 2
-        i=$((i + 1))
-    done
-    if kill -0 $f 2> /dev/null; then
-        say "mke2fs /dev/$p still running after $mkfs_s s, killed"
-        kill -9 $f
-        i=0
-        while read -r a b st x 2> /dev/null < "/proc/$f/stat" && [ "$st" != Z ]; do
-            [ $i -lt 50 ] || miss "mke2fs /dev/$p still there 10 s after its kill"
-            sleep 0.2
-            i=$((i + 1))
-        done
-    fi
-    wait $f
-    rc=$?
-    [ $rc = 0 ] || miss "mke2fs /dev/$p exit $rc"
-    dev=$r/dev/$p
-    e2 20 "checking storage" -p
-    [ "$e2rc" -lt 4 ] || miss "/dev/$p not checked after the format"
-    data_mount "$r/data" || miss "/dev/$p not mounted after the format"
-    mkdir -m 700 "$r/data/funeos" && bounded_run 30 say /dev/null : sync &&
-        (umask 022 && echo dx160 > "$r/data/.funeos-data") && bounded_run 30 say /dev/null : sync ||
-        miss "/dev/$p data mark not written or not synced after the format"
-    say "/dev/$p formatted, uuid $u"
+    [ -n "$3" ] || miss "no data uuid in /etc/funeos/datauuid, /dev/$1 not formatted"
+    say "/dev/$1 $2, format"
+    data_format "$1" "$r/data" "$3" || miss "$why"
 }
 
 data_seen() {

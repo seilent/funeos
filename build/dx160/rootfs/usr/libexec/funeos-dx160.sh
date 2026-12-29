@@ -101,3 +101,48 @@ data_open() {
     fi
     [ -z "$why" ]
 }
+
+data_format() {
+    local f i=0 rc a b st x
+    why=
+    dev=$r/dev/$1
+    MKE2FS_CONFIG=$r/etc/mke2fs.conf "$r/sbin/mke2fs" -q -F -t ext4 -b 4096 -m 0 -U "${3:?}" \
+        -E lazy_itable_init=0,lazy_journal_init=0,nodiscard "$dev" < /dev/null > /dev/null 2>&1 &
+    f=$!
+    while kill -0 $f 2> /dev/null && [ $i -lt 150 ]; do
+        sleep 2
+        i=$((i + 1))
+    done
+    if kill -0 $f 2> /dev/null; then
+        say "mke2fs /dev/$1 still running after 300 s, killed"
+        kill -9 $f
+        i=0
+        while read -r a b st x 2> /dev/null < "/proc/$f/stat" && [ "$st" != Z ]; do
+            if [ $i -ge 50 ]; then
+                why="mke2fs /dev/$1 still there 10 s after its kill"
+                return 1
+            fi
+            sleep 0.2
+            i=$((i + 1))
+        done
+    fi
+    wait $f
+    rc=$?
+    if [ $rc != 0 ]; then
+        why="mke2fs /dev/$1 exit $rc"
+        return 1
+    fi
+    e2 "${4:-20}" "checking storage" -p
+    if [ "$e2rc" -ge 4 ]; then
+        why="/dev/$1 not checked after the format"
+    elif ! data_mount "$2"; then
+        why="/dev/$1 not mounted after the format"
+    elif ! mkdir -m 700 "$2/funeos" || ! bounded_run 30 say /dev/null : sync ||
+        ! (umask 022 && echo dx160 > "$2/.funeos-data") || ! bounded_run 30 say /dev/null : sync; then
+        why="/dev/$1 data mark not written or not synced after the format"
+        "$r/bin/umount" "$2" || say "$2 not unmounted"
+    else
+        say "/dev/$1 formatted, uuid $3"
+    fi
+    [ -z "$why" ]
+}

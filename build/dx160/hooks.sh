@@ -216,6 +216,7 @@ EOF
                 trust_class "$o" > "$g/trust" || exit 1
                 testkey_mark "$o" > "$g/testkey" || exit 1
                 gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64 > "$g/logo"
+                "$repo/build/lib/trait.sh" "$b" kDataUuid > "$g/datauuid" || die "no kDataUuid in the $b board facts"
                 add 755 "$repo/build/dx160/early/writer" init dx160
                 add 755 "$o/$arch/funeos-writer" usr/bin/funeos-writer player
                 add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
@@ -226,6 +227,9 @@ EOF
                 add 755 "$exf/fsck.exfat" usr/lib/funeos/fsck/fsck.exfat exfatprogs
                 echo "./usr/lib/funeos/fsck d 111 exfatprogs" >> "$manifest"
                 add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
+                add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
+                add 644 "$repo/build/dx160/rootfs/etc/mke2fs.conf" etc/mke2fs.conf dx160
+                add 644 "$g/datauuid" etc/funeos/datauuid build
                 add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
                 add 755 "$adbd/$arch/adbd" usr/bin/adbd adbd
                 add 755 "$repo/build/stage/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh stage
@@ -398,9 +402,9 @@ EOF
                 python3 "$repo/build/lib/cpio.py" check "$dir/writer.files" "$t/fw/$f/recovery.img" "$epoch" ||
                     die "the writer ramdisk check of firmware $f failed"
             done
-            ! awk '$2 == "f" && ($1 == "./usr/bin/funeos" || $1 == "./sbin/mke2fs" ||
+            ! awk '$2 == "f" && ($1 == "./usr/bin/funeos" ||
                 ($1 ~ /^\.\/etc\/init\.d\// && $1 != "./etc/init.d/S05adb")) {f = 1} END {exit !f}' "$dir/writer.files" ||
-                die "the writer ramdisk holds the player, mke2fs or an init script other than S05adb"
+                die "the writer ramdisk holds the player or an init script other than S05adb"
             while read -r f s; do
                 [[ $(awk -v p="./$f" '$1 == p && $2 == "f" {print $5}' "$dir/writer.files") == "$s" ]] ||
                     die "the writer ramdisk's $f is not $s"
@@ -416,6 +420,8 @@ usr/bin/funeos-flock $o/$arch/funeos-flock
 usr/bin/adbd $adbd/$arch/adbd
 usr/lib/funeos/fsck/fsck.exfat $exf/fsck.exfat
 sbin/e2fsck $e2fs/e2fsck
+sbin/mke2fs $e2fs/mke2fs
+etc/mke2fs.conf $repo/build/dx160/rootfs/etc/mke2fs.conf
 sbin/usb_adb_enable.sh $repo/build/stage/rootfs/sbin/usb_adb_enable.sh
 etc/init.d/S05adb $repo/build/stage/rootfs/etc/init.d/S05adb
 usr/libexec/funeos-stage.sh $repo/build/stage/rootfs/usr/libexec/funeos-stage.sh
@@ -452,9 +458,18 @@ EOF
                 die "the recovery menu's restart and power off are not funeos-rec's own two"
             ! grep -nE '(^|[^A-Za-z0-9_-])(poweroff|reboot)($|[^A-Za-z0-9_-])' "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
                 die "the writer ramdisk's S05adb runs a power command"
-            ! grep -nE '(^|[^A-Za-z0-9_-])(of=|mke2fs|mkdosfs|mkfs|blkdiscard)' "${scripts[@]}" \
-                "$repo/build/recovery/funeos-rec" "$repo/build/stage/rootfs/etc/init.d/S05adb" ||
-                die "a script of the writer ramdisk writes a partition or formats"
+            f=$repo/build/recovery/funeos-rec
+            p=$(grep -hE '(^|[^A-Za-z0-9_-])(of=|mke2fs|mkdosfs|mkfs|blkdiscard)' "${scripts[@]}" "$f" \
+                "$repo/build/stage/rootfs/etc/init.d/S05adb" | grep -vE '^ +(say |why=)"[^";|&]*"$' || true)
+            [[ $p == '    MKE2FS_CONFIG=$r/etc/mke2fs.conf "$r/sbin/mke2fs" -q -F -t ext4 -b 4096 -m 0 -U "${3:?}" \' &&
+                $(cat "${scripts[@]}" "$f" | grep -c data_format) == 2 ]] &&
+                grep -qxF '            dx160:format) format_dx160 ;;' "$f" &&
+                grep -qxF '        failed | empty) ;;' "$f" ||
+                die "a script of the writer ramdisk writes a partition, or formats other than by FORMAT STORAGE after a" \
+                    "failed repair"
+            f=$(awk '$1 == "./etc/funeos/datauuid" && $2 == "f" {print $5}' "$dir/writer.files")
+            [[ -n $f && $(cat "$f") == "$("$repo/build/lib/trait.sh" "$b" kDataUuid)" ]] ||
+                die "the writer ramdisk's etc/funeos/datauuid is not kDataUuid"
             tc=$(trust_class "$o") || exit 1
             [[ $(cat "$(awk '$1 == "./etc/funeos/trust" && $2 == "f" {print $5}' "$dir/writer.files")") == "$tc" &&
                 $(cat "$(awk '$1 == "./etc/funeos/testkey" && $2 == "f" {print $5}' "$dir/writer.files")") == "$(testkey_mark "$o")" ]] ||
@@ -469,8 +484,8 @@ EOF
             echo "fw-dx160: recovery-FW.img for firmware" $(hook_kernel fws) "the writer composed from boot-FW.img as the" \
                 "unit composes it, within recovery_max $recovery_max, its ramdisk build/dx160/early/writer as init, which" \
                 "powers off after funeos-writer or opens the recovery menu, whose restart and power off are funeos-rec's," \
-                "the $tc build's funeos-writer, trust and marker, the build's funeos-rescue, adbd and tools, no player and" \
-                "no mke2fs, funeos-menu-1 as its gzip name"
+                "the $tc build's funeos-writer, trust and marker, the build's funeos-rescue, adbd and tools, no player, mke2fs" \
+                "for FORMAT STORAGE alone, funeos-menu-1 as its gzip name"
             ;;
         name)
             echo "$(hook_kernel kv release), iBasso firmware" $(hook_kernel fws)

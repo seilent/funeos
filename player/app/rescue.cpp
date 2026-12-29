@@ -1495,8 +1495,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 line = title + (d.rc == 0 && d.known ? " done" : d.known ? " not done" : " ended");
                 sub = last;
             }
-            if (id == "format" && d.known && d.rc == 0)
-                sub = upt.empty() ? "copy m500.upt to the card next" : "install " + upt + " next";
+            if (id == "format" && d.known && d.rc == 0 && !view_.system)
+                sub = upt.empty() ? "copy " + std::string(rescue_board() == kRescueDx160 ? "dx160" : "m500") +
+                                        ".upt to the card next"
+                                  : "install " + upt + " next";
         }
         toast(line, sub, now);
         return;

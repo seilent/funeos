@@ -45,7 +45,7 @@ struct remote_cfg {
 	int recheck_max, recheck_win_ms;
 	int play_stuck_ms;
 	int band_min, band_max, band_ms;
-	int sw_ms, unplugged_sw_ms, unplugged_ch1_ms, recheck_ch1_ms, idle_ms;
+	int sw_ms, none_sw_ms, unplugged_sw_ms, unplugged_ch1_ms, recheck_ch1_ms, idle_ms;
 	int backoff_fails, backoff_ms;
 	int key_min[3], key_max[3];
 	int poll_ms, hold_ms, repeat_ms, reset_ms;
@@ -154,6 +154,7 @@ static inline void remote_defaults(struct remote_cfg *c)
 	c->band_max = 2800;
 	c->band_ms = 1000;
 	c->sw_ms = 50;
+	c->none_sw_ms = 200;
 	c->unplugged_sw_ms = 200;
 	c->unplugged_ch1_ms = 200;
 	c->recheck_ch1_ms = 50;
@@ -357,6 +358,8 @@ static inline int rs_period(const struct remote *r, int x)
 	if (x == REMOTE_RD_SW) {
 		if (st == RS_UNPLUGGED)
 			p = r->c.unplugged_sw_ms;
+		else if (st == RS_NONE && !r->zero)
+			p = r->c.none_sw_ms;
 		else if (st == RS_INIT || st == RS_SEATED || st == RS_RECHECK || st == RS_NONE)
 			p = r->c.sw_ms;
 		return p;
@@ -507,7 +510,7 @@ static inline int rs_dec_idle(const struct remote_dec *d)
 	return !d->clicks && !d->held && !d->down && !d->vol && !d->vol_wait;
 }
 
-static inline void rs_zero_run(struct remote *r, int plugged)
+static inline void rs_zero_run(struct remote *r, int plugged, int ms)
 {
 	if (plugged) {
 		r->zero = 0;
@@ -516,7 +519,7 @@ static inline void rs_zero_run(struct remote *r, int plugged)
 	if (!r->zero) {
 		r->zero = 1;
 		r->zero_at = r->now;
-	} else if (rs_since(r->now, r->zero_at) > r->c.unplug_ms) {
+	} else if (rs_since(r->now, r->zero_at) > ms) {
 		rs_enter(r, RS_UNPLUGGED);
 	}
 }
@@ -564,7 +567,7 @@ static inline void rs_seated(struct remote *r, const struct remote_in *in)
 		return;
 	}
 	r->one = 0;
-	rs_zero_run(r, 0);
+	rs_zero_run(r, 0, r->c.unplug_ms);
 }
 
 static inline void rs_probing(struct remote *r, const struct remote_in *in)
@@ -675,7 +678,7 @@ static inline void rs_recheck(struct remote *r, const struct remote_in *in)
 	int v;
 
 	if (in->have & REMOTE_RD_SW) {
-		rs_zero_run(r, in->sw == 1);
+		rs_zero_run(r, in->sw == 1, r->c.unplug_ms);
 		if (r->state != RS_RECHECK)
 			return;
 	}
@@ -788,7 +791,7 @@ static inline void remote_step(struct remote *r, const struct remote_in *in, str
 		rs_recheck(r, in);
 	} else if (st == RS_NONE) {
 		if (in->have & REMOTE_RD_SW)
-			rs_zero_run(r, in->sw == 1);
+			rs_zero_run(r, in->sw == 1, r->c.unplug_ms - r->c.none_sw_ms + r->c.sw_ms);
 	}
 	if (!r->entered) {
 		if (in->have & REMOTE_RD_SW)

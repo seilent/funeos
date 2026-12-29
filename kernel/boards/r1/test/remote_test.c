@@ -1086,9 +1086,9 @@ static int src_h22(struct sim *s, int what, long long us)
 	int ms = us / 1000;
 
 	if (what == 0)
-		return ms < 2000 || ms >= 2300;
+		return ms < 2000 || ms >= 2200;
 	if (what == 1)
-		return ms < 2000 || ms >= 2300 ? IN1 : 0;
+		return ms < 2000 || ms >= 2200 ? IN1 : 0;
 	return ms < 2000 ? 0 : IDLE;
 }
 
@@ -1378,6 +1378,53 @@ static void h31(void)
 	      s.r.state);
 }
 
+static int src_h32(struct sim *s, int what, long long us)
+{
+	int out = us >= s->p[0] * 1000LL && us < s->p[0] * 1000LL + s->p[1] * 1000LL;
+
+	if (what == 0)
+		return !out;
+	if (what == 1)
+		return out ? 0 : IN1;
+	return us < s->p[0] * 1000LL ? 0 : IDLE;
+}
+
+static void h32(void)
+{
+	struct sim s;
+	int k, i, n, at, worst = 0;
+
+	for (k = 0; k < 200; k++) {
+		sim_init(&s, 0, src_h32);
+		s.p[0] = 5000 + k;
+		s.p[1] = 100000;
+		sim_run(&s, 3000);
+		n = s.passes;
+		sim_run(&s, 5000);
+		CHECK(s.r.state == RS_NONE && s.passes - n <= 11, "H32 no remote: state %d, %d passes in 2 s", s.r.state,
+		      s.passes - n);
+		sim_run(&s, 7000);
+		for (at = -1, i = 0; i < s.nvisit; i++)
+			if (s.visits[i][0] == RS_UNPLUGGED && s.visits[i][1] >= s.p[0])
+				at = s.visits[i][1] - s.p[0];
+		CHECK(at >= 0 && at <= 500, "H32 pull at %d seen after %d ms", s.p[0], at);
+		if (at > worst)
+			worst = at;
+		sim_init(&s, 0, src_h32);
+		s.p[0] = 5000 + k;
+		s.p[1] = 510;
+		sim_run(&s, 8000);
+		CHECK(s.r.state == RS_REMOTE, "H32 remote in %d ms after a pull at %d: state %d", s.p[1], s.p[0], s.r.state);
+		sim_init(&s, 0, src_h32);
+		s.p[0] = 5000 + k;
+		s.p[1] = 240;
+		sim_run(&s, 8000);
+		CHECK(s.r.state == RS_NONE && s.r.probes == 1, "H32 plug out for 240 ms at %d: state %d probes %u", s.p[0],
+		      s.r.state, s.r.probes);
+	}
+	printf("H32 a pull is seen after %d ms at the most\n", worst);
+}
+
 int main(int argc, char **argv)
 {
 	int p, o, st;
@@ -1415,6 +1462,7 @@ int main(int argc, char **argv)
 	h29();
 	h30();
 	h31();
+	h32();
 	printf("remote_test: %d checks, %d failed\n", checks, failed);
 	return failed ? 1 : 0;
 }

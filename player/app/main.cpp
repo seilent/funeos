@@ -26582,7 +26582,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
             sf.installing = svc && svc->installing();
             sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind |
-                                                  kNetHoldTags | kNetHoldWeb));
+                                                  kNetHoldTags | kNetHoldWeb | kNetHoldSync));
             sf.net_busy = sf.net_busy || (scrob && scrob->inflight());
 #endif
             sleep_loop->step(nms, sf, player.playing());

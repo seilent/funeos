@@ -291,10 +291,12 @@ lib web/cardfs.cpp web
 lib web/upload.cpp web
 lib svc/spawn.cpp net|gl|reader|fsck
 lib sync/bytes.cpp net
+lib sync/clocks.cpp net
 lib sync/group.cpp net
 lib sync/judge.cpp net
 lib sync/keys.cpp net
 lib sync/plan.cpp net
+lib sync/pump.cpp net
 lib sync/table.cpp net
 lib sync/noise.cpp net
 lib sync/beacon.cpp net

@@ -464,7 +464,7 @@ void eq_scan_peaks(const EqProfile& set, bool two, EqPeaks& out)
     out.has_pp = two;
 }
 
-static double cut_tenth(double db) { return -ceil(std::max(0.0, db) * 10 - 1e-9) / 10; }
+static double cut_tenth(double db) { return -ceil(std::max(0.0, db) * 10 - 1e-6) / 10; }
 
 static bool eq_idle(const EqProfile* p)
 {
@@ -519,7 +519,7 @@ EqStages combine_eq(const EqProfile* correction, const EqProfile* user, EqProfil
     return s;
 }
 
-int eq_tenths_up(double db) { return int(ceil(db * 10 - 1e-9)); }
+int eq_tenths_up(double db) { return int(ceil(db * 10 - 1e-6)); }
 
 static double response_db(const EqProfile* p, uint32_t rate, double w)
 {
@@ -810,7 +810,7 @@ static bool split_band(const EqBand& b, double rate, double lrate, const SplitGr
         out.r[2][j] = over(n, d * out.g);
         for (const std::vector<Cplx>& r : out.r) {
             double e = off_one(r[j]);
-            if (e > kFar * kFar)
+            if (!(e <= kFar * kFar))
                 return false;
             most = std::max(most, e);
         }
@@ -831,7 +831,7 @@ static bool split_fits(const std::vector<Cplx>& acc, const std::vector<Cplx>& ad
     for (size_t j = 0; j < acc.size(); j++) {
         Cplx z = times(acc[j], add[j]);
         double e = off_one(z);
-        if (e > near && (e > far || std::abs(std::log(z)) > kSplitTol))
+        if (!(e <= near) && (!(e <= far) || std::abs(std::log(z)) > kSplitTol))
             return false;
     }
     return true;

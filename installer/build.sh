@@ -33,11 +33,11 @@ usage: installer/build.sh TARGET...
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
   linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>,
-           versioned only by FUNEOS_INSTALL_VERSION
+           versioned by installer/VERSION
   sign     out/win64-signed/funeos-install.exe: win64-release's exe signed with the funeos-install-win key in
-           \$FUNEOS_WIN_KEYS (default ~/keystores/funeos-install-win) and an RFC 3161 time stamp, then verified,
-           with FUNEOS_INSTALL_VERSION set
-  release  the release archives, versioned only by FUNEOS_INSTALL_VERSION
+           \$FUNEOS_WIN_KEYS (default ~/keystores/funeos-install-win) and an RFC 3161 time stamp, then verified
+  release  linux-release, win64-release and sign, then out/release: both programs, the exe unsigned too, their sums;
+           from a clean git tree, or with the commit in FUNEOS_SOURCE_COMMIT outside one
   version  print the version a build stamps and exit, "version release" the release's
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
   gen      the sources and the generated headers of every target, no compile
@@ -62,6 +62,10 @@ known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32
     shlwapi user32 ws2_32)
 winsrc=() play=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-}
+file_ver=$(< "$here/VERSION")
+[[ $file_ver =~ ^(0|[1-9][0-9]{0,3})(\.(0|[1-9][0-9]{0,2})){2}$ ]] ||
+    { echo "installer: VERSION holds '$file_ver', not a version N.N.N" >&2; exit 1; }
+release_ver=${FUNEOS_INSTALL_VERSION:-$file_ver}
 no_ver=$((lsmode != 0))
 if ((no_ver == 0 && $# > 0)); then
     no_ver=1
@@ -70,23 +74,10 @@ if ((no_ver == 0 && $# > 0)); then
     done
 fi
 if [[ -z $tool_ver ]] && ((no_ver == 0)); then
-    if tool_ver=$(git -C "$repo" describe --tags --always --dirty 2> /dev/null); then
-        [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] ||
-            { echo "installer: git describe gives '$tool_ver', not a version" >&2; exit 1; }
-    else
-        tool_ver=dev
-    fi
+    tool_ver=$file_ver-dev
+    ! dev_ver=$(git -C "$repo" describe --always --dirty --exclude '*' 2> /dev/null) || tool_ver+=-$dev_ver
 fi
 ((lsmode == 0)) || tool_ver=@version
-
-release_ver() {
-    local v=${FUNEOS_INSTALL_VERSION:-}
-    [[ $v =~ ^[A-Za-z0-9._+-]+$ ]] || {
-        echo "installer: $1 needs a version from FUNEOS_INSTALL_VERSION, got '$v'" >&2
-        return 1
-    }
-    tool_ver=$v
-}
 
 env_ver() {
     [[ -z ${FUNEOS_INSTALL_VERSION:-} || $FUNEOS_INSTALL_VERSION =~ ^[A-Za-z0-9._+-]+$ ]] || {
@@ -97,8 +88,8 @@ env_ver() {
 
 if [[ ${1:-} == version ]]; then
     inner=1
-    [[ ${2:-} != release ]] || release_ver release || exit 1
     env_ver || exit 1
+    [[ ${2:-} != release ]] || tool_ver=$release_ver
     echo "$tool_ver"
     exit 0
 fi
@@ -546,12 +537,12 @@ step() {
 }
 
 release_linux() {
-    local trust=() kind=-release
+    local trust=() kind=-release tool_ver=$release_ver
     linux_build
 }
 
 release_win64() {
-    local trust=() kind=-release
+    local trust=() kind=-release tool_ver=$release_ver
     win64_build
 }
 
@@ -582,6 +573,27 @@ sign_win64() {
     mv "$dir/funeos-install.exe.part" "$dir/funeos-install.exe" || return 1
     echo "installer: sign $dir/funeos-install.exe $(stat -c %s "$dir/funeos-install.exe") bytes, funeos-install-win," \
         "time stamp $tsa"
+}
+
+release_head() {
+    local head=
+    [[ $(git -C "$repo" rev-parse --show-toplevel 2> /dev/null) -ef $repo ]] &&
+        head=$(git -C "$repo" describe --always --abbrev=40 --dirty --exclude '*')
+    head=${head:-${FUNEOS_SOURCE_COMMIT:-}}
+    [[ $head =~ ^[0-9a-f]{40}$ ]] ||
+        { echo "installer: release wants a clean git tree or FUNEOS_SOURCE_COMMIT, got '$head'" >&2; return 1; }
+    echo "$head"
+}
+
+release_dir() {
+    local dir=$out/release head=$1 now
+    now=$(release_head)
+    [[ $now == "$head" ]] || { echo "installer: the tree went from $head to $now" >&2; return 1; }
+    install -D -m 755 "$out/linux-release/funeos-install" "$dir/funeos-install"
+    install -m 644 "$out/win64-release/funeos-install.exe" "$dir/funeos-install-unsigned.exe"
+    install -m 644 "$out/win64-signed/funeos-install.exe" "$dir/funeos-install.exe"
+    echo "$release_ver $head" > "$dir/version.txt"
+    (cd "$dir" && sha256sum funeos-install funeos-install.exe funeos-install-unsigned.exe | tee sha256.txt)
 }
 
 if [[ ${1:-} == linux-in ]]; then
@@ -623,10 +635,6 @@ if ((lsmode)); then
     exit 0
 fi
 (($#)) || { usage; failed=1; exit 2; }
-for t in "$@"; do
-    [[ $t != release && $t != linux-release && $t != win64-release && $t != sign ]] || release_ver "$t" ||
-        { failed=1; exit 1; }
-done
 env_ver || { failed=1; exit 1; }
 mkdir -p "$out"
 . "$repo/player/objects.sh"
@@ -645,7 +653,21 @@ for t in "$@"; do
         win64-release) step win64-release release_win64 ;;
         sign) step sign sign_win64 ;;
         gen) step gen gen_all ;;
-        release) echo "installer: release is not built yet (Step 7)"; failed=$((failed + 1)) ;;
+        release)
+            rm -rf "${out:?}/release"
+            if ! head=$(release_head); then
+                failed=$((failed + 1))
+                continue
+            fi
+            step linux-release release_linux
+            step win64-release release_win64
+            step sign sign_win64
+            if ((failed)); then
+                echo "installer: release not put together, $failed failed"
+            else
+                step release release_dir "$head"
+            fi
+            ;;
         *) usage; failed=$((failed + 1)) ;;
     esac
 done

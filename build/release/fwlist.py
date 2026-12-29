@@ -13,6 +13,7 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 FWSEQ = os.path.join(HERE, "..", "sign", "fwseq.sh")
 FWSTATE = os.path.join(HERE, "..", "sign", "fwstate.py")
+INSTALLER = os.path.join(HERE, "..", "..", "installer", "VERSION")
 MAGIC = b"FNFWSIG1"
 END = b"FNFWEND1"
 STATEMENT_MAX = 512
@@ -138,6 +139,11 @@ def site(path):
         elif len(w) == 2 and w[0] == "installer":
             if installer or not tool(w[1]):
                 fail(f"{path}:{n}: installer {w[1]}, want one version of the installer, N.N.N with no v")
+            newest = read(INSTALLER).decode().strip() if os.path.isfile(INSTALLER) else ""
+            if fwseq("v" + newest) == 0:
+                fail(f"{INSTALLER} holds no version")
+            if fwseq("v" + w[1]) > fwseq("v" + newest):
+                fail(f"{path}:{n}: installer {w[1]} is newer than installer/VERSION, {newest}")
             installer = w[1]
         else:
             fail(f"{path}:{n} is not a board, key or installer line: {line!r}")

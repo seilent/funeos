@@ -708,7 +708,7 @@ struct SetModel {
     }
 };
 
-constexpr int kRowVerb = -2, kRowLine = -3, kRowHead = -4, kViewKey = 1 << 20;
+constexpr int kRowVerb = -2, kRowLine = -3, kRowHead = -4, kViewKey = 1 << 20, kWifiKey = 1 << 19;
 constexpr int kSetBlock = 88, kSetReach = 264, kSetStub = px_of(tok::rail_eqGap), kSetWide = 16,
               kSetHeadH = px_of(tok::rail_recentDrop);
 constexpr int kTurnWords = 3;

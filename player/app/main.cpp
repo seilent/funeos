@@ -1177,6 +1177,8 @@ const std::vector<MotionCase>& motion_cases()
                motion_segs(19340, 700, 300, 700, 330, 10, true, false),
                motion_segs(20800, 700, 330, 700, 330, 1, false, true)})},
         {"settoggle", 5600, {S::Home, 0}, {set_open}},
+        {"setradio", 9800, {S::Home, 0}, {set_open}},
+        {"setradionone", 5600, {S::Home, 0}, {set_open}},
         {"setstyle", 4200, {S::Home, 0}, {set_open}},
         {"setstylemap", 6400, {S::Home, 0}, {set_open}},
         {"setpress", 9600, {S::Home, 0}, {set_open}},
@@ -18987,6 +18989,24 @@ std::string fonts_dir();
                         },
                         "sheet row");
                 };
+                if (name == "setradio" || name == "setradionone") {
+                    app.set_wifi(&shot_wifi_send);
+                    WifiModel m = shot_wifi("list");
+                    if (name == "setradionone") {
+                        m = shot_wifi("none");
+                        m.saved_count = 0;
+                    }
+                    acts.push_back({500, [&app, m](int t) { app.wifi_model(m, t); }});
+                    set_tap(end + 2000, SK::UsbMode, true);
+                    for (int at = 3400; name == "setradio" && at < 8000; at += 1800)
+                        touch_at(
+                            end + at,
+                            [&app, mid](fx& x, fx& y) {
+                                int r = app.shot_style_row(style::kWifiKey);
+                                return r >= 0 && mid(app.shot_style_rect({style::Hit::Row, r}), x, y);
+                            },
+                            "wi-fi switch");
+                }
                 if (name == "setwifi" || name == "setweb" || name == "setpair" || name == "setsignin") {
                     app.set_wifi(&shot_wifi_send);
                     app.set_web(&shot_web_send);
@@ -19969,7 +19989,9 @@ std::string fonts_dir();
                         "setholdnone: Settings at 600, the RESUME pivot at "
                         "2000 and the row held from 3400 to 4200, a hold that opens nothing, 5400 ms; "
                         "the connect cases, on a board with Wi-Fi, open Settings at 600, the row's pivot at 2000 and "
-                        "the row at 3400 and log App::secrets' rects; setwifi: Networks at 4800, the connected row at "
+                        "the row at 3400 and log App::secrets' rects; setradio: the WI-FI switch taken off, on "
+                        "and off at 3400, 5200 and 7000, 9800 ms; setradionone: the same rows with no network "
+                        "saved, 5600 ms; setwifi: Networks at 4800, the connected row at "
                         "6200, info at 7400, an edge back at 8800, the row at 10000, forget at 11200, NO at 12800, a "
                         "secured network at 14400, eight keys from 16000 to 17680, show at 18200, hide at 19000, "
                         "cancel at 19800, NO at 21200, done at 23200, an edge back at 24800, Saved at 26200 and an "

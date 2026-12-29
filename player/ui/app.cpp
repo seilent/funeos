@@ -26799,7 +26799,10 @@ void App::style_act(style::Act a, int64_t now)
         else if (a == style::Act::Press && at_top(PageId::Settings) && over_ == Over::None) {
             SettingsPage::Key k = (SettingsPage::Key)style_.set_press().key;
             style_pressing_ = true;
-            if (!style_flip(k, style_.set_press().svc, now))
+            if (style_.set_press().key == style::kWifiKey) {
+                if (!hold_refused(PKey::WifiRadio, now))
+                    set_wifi_radio(!prefs().wifi_radio, now);
+            } else if (!style_flip(k, style_.set_press().svc, now))
                 settings_act(settings_.press_key(k, style_.set_press().svc, now), now);
             style_pressing_ = false;
         } else if (a == style::Act::Press && style_list_top() && over_ == Over::None)
@@ -27081,7 +27084,9 @@ void App::style_set_feed()
         if (style_sheet() && sheet_.value && settings_.edit_key() == SettingsPage::Key::Sleep && sheet_.lead > 0 &&
             !sheet_verbs_.empty())
             lead = sheet_verbs_[0];
-        if (style_set_.gen && settings_.layouts() == style_layouts_ && lead == style_set_lead_)
+        bool wifi = board::kHasWifi && wifi_send_ && wifi_page_.model().saved_count >= 0;
+        if (style_set_.gen && settings_.layouts() == style_layouts_ && lead == style_set_lead_ &&
+            wifi == style_set_wifi_)
             return;
         if (style_set_.gen && style_.value_live() >= 0)
             return;
@@ -27089,6 +27094,7 @@ void App::style_set_feed()
             return;
         style_layouts_ = settings_.layouts();
         style_set_lead_ = lead;
+        style_set_wifi_ = wifi;
         style::SetModel& m = style_set_;
         int n = (int)SettingsPage::Pivot::Count, section = -1;
         m.words.assign(1, "settings");
@@ -27096,7 +27102,16 @@ void App::style_set_feed()
         std::vector<style::SetRow>& rows = m.rows[0];
         using K = SettingsPage::Key;
         constexpr K kPages[] = {K::Eq, K::EarEq, K::Wifi, K::Led, K::WebUi, K::CompanionPair};
-        for (const SettingsPage::Shown& s : settings_.shown()) {
+        const std::vector<SettingsPage::Shown> shown = settings_.shown();
+        bool radio = std::any_of(shown.begin(), shown.end(), [](const auto& s) { return s.key == K::Wifi; });
+        auto wifi_row = [&] {
+            if (!std::exchange(wifi, false))
+                return;
+            style::SetRow r{"wi-fi", radio ? "on" : "off", "", style::kWifiKey, true};
+            style_switch(r, radio);
+            rows.push_back(std::move(r));
+        };
+        for (const SettingsPage::Shown& s : shown) {
             bool slept = !lead.empty() && s.key == K::Sleep;
             if ((int)s.pivot >= n)
                 continue;
@@ -27110,6 +27125,9 @@ void App::style_set_feed()
                 acts = acts && (scrob_v_.svc[at].device() ||
                                 (scrob_v_.svc[at].row != ScrobRow::PhoneUser && scrob_can_sign_in(at)));
             }
+            bool usb = s.key == K::UsbMode || s.key == K::UsbStorage || s.key == K::UsbDebug;
+            if (section == (int)SettingsPage::Pivot::Connect && !usb)
+                wifi_row();
             if ((int)s.pivot != section) {
                 section = (int)s.pivot;
                 style::SetRow head;
@@ -27117,7 +27135,7 @@ void App::style_set_feed()
                 head.key = style::kRowHead;
                 rows.push_back(std::move(head));
             }
-            style::SetRow r{s.title, slept ? lead : s.value, s.svc, (int)s.key, acts};
+            style::SetRow r{s.key == K::Wifi ? "networks" : s.title, slept ? lead : s.value, s.svc, (int)s.key, acts};
             r.title_given = s.key == K::Service;
             r.value_given = account || profile || s.named || s.key == K::About;
             r.value_cut = s.named;

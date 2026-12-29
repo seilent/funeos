@@ -1015,6 +1015,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setscrub=style:home:1000:0:moves:setscrub:still:accentoff:$hold_scheme
     setmaphold=style:home:1000:0:moves:setmaphold:still:accentoff:black:$hold_scheme
     setmapafter=style:home:1000:0:moves:setmapafter:still:accentoff:black:$hold_scheme
+    setradio=style:home:1000:0:moves:setradio:still:accentoff:black:$hold_scheme
+    setradionone=style:home:1000:0:moves:setradionone:still:accentoff:black:$hold_scheme
     settoggle=style:home:1000:0:moves:settoggle:still:accentoff:black:$hold_scheme
     setstyle=style:home:1000:0:moves:setstyle:still:accentoff:black:$hold_scheme
     setstylemap=style:home:1000:0:moves:setstylemap:still:accentoff:black:$hold_scheme

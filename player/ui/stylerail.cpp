@@ -5403,10 +5403,13 @@ bool Style::list_word(int side, const std::string& text, WordEnd& e, WordLine& w
     Item it;
     int lines = home ? std::min(home_lines(ls), home_rows()) : 0, end = home ? lines : rows_shown(sd);
     bool list = art_list(sd) || text_list(sd);
+    const Side& page = sides_[1 - side];
+    const std::vector<SetRow>* nets = set_side(sd) && page_side(page, PageId::Wifi) ? rows_at(sd) : nullptr;
     for (int row = home ? 0 : first_row(sd); (home || list) && row < end; row++) {
         if (move_.row >= 0 && row != move_.row)
             continue;
-        if (home ? text != ls[row].text : !list_item(sd, row, it) || it.title != text)
+        bool opens = nets && row < (int)nets->size() && (*nets)[(size_t)row].key == model(page).key;
+        if (home ? text != ls[row].text : !list_item(sd, row, it) || (nets ? !opens : it.title != text))
             continue;
         if (sides_[1 - side].screen == (int)Screen::Np && it.track != slots_[line_slot_].now.track)
             continue;
@@ -13652,7 +13655,10 @@ uint16_t Style::dev_row_cls(const Side& sd, int row, int& sheet) const
         return kClsUnclassed;
     }
     if (set_side(sd))
-        return !r ? (uint16_t)kClsUnclassed : r->key == kRowHead ? 0 : DevTree::cls_setting(r->key);
+        return !r                       ? (uint16_t)kClsUnclassed
+               : r->key == kRowHead ? 0
+               : r->key == kWifiKey ? kClsNet
+                                    : DevTree::cls_setting(r->key);
     return dev_page_cls(sd);
 }
 

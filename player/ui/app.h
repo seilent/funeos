@@ -1155,10 +1155,11 @@ public:
         else
             return {};
     }
-    int shot_style_row(SettingsPage::Key k) const
+    int shot_style_row(SettingsPage::Key k) const { return shot_style_row((int)k); }
+    int shot_style_row(int key) const
     {
         if constexpr (board::kStyleUi)
-            return style_.row_of((int)k);
+            return style_.row_of(key);
         else
             return -1;
     }
@@ -8566,6 +8567,7 @@ private:
     style::Verb more_go_ = style::Verb::More;
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
+    bool style_set_wifi_ = false;
     style::ColModel style_cols_;
     style::CurveModel style_curve_;
     uint32_t style_curve_rev_ = 0;

@@ -279,7 +279,7 @@ private:
     };
 
     struct RecView {
-        bool read = false, record = false, writing = false, seq_ok = false;
+        bool read = false, record = false, writing = false, kept = false, seq_ok = false;
         std::string bcb, kind, state, target, sha, install, why, text, adb, result;
         uint64_t seq = 0;
     };

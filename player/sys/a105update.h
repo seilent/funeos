@@ -21,6 +21,8 @@ constexpr const char* kUpdComputer = "plug it into a computer";
 constexpr const char* kUpdDone = "done";
 constexpr const char* kUpdPlug = "powering off, plug in to go on";
 constexpr const char* kCardCheckLine = "boot funeos to check the card";
+constexpr const char* kUpdCut = "the update did not finish";
+constexpr const char* kUpdKept = "/funeos.kept";
 
 struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";
@@ -133,6 +135,7 @@ UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why = nullptr)
 UpdEnd upd_pick(const UpdEnv& env, const UpdHooks& h, std::string& why);
 bool upd_install_read(const UpdEnv& env, UpdRecord& r);
 UpdExit upd_install_exit(const UpdEnv& env, std::string& why);
+void upd_kept_off(const UpdEnv& env);
 std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<void()>& feed = {});
 int upd_early_rc(Early e);
 int upd_exit_rc(UpdExit x);

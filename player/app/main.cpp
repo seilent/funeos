@@ -5665,13 +5665,22 @@ int run_recovery(Fonts& fonts)
         if (write(wake, &one, sizeof one) < 0)
             perror("funeos: recovery wake");
     };
-    RecoveryRun rr(page, [](BootTarget t) {
-        std::string why = boot_target(t);
+    std::string kept = trim(read_text(run + kUpdKept));
+    RecoveryRun rr(page, [kept, &e](BootTarget t) {
+        std::string why = kept.empty() || t != BootTarget::Funeos ? boot_target(t) : kUpdCut;
+        if (why.empty() && !kept.empty() && t == BootTarget::Fastboot)
+            upd_kept_off(e);
         printf("funeos: recovery %s%s%s\n", boot_target_name(t), why.empty() ? "" : ", ", why.c_str());
         return why;
     }, run, rio);
     if (!ir)
-        rr.top(slot, confirm, player, own_slot, pkg || (crashed && player) ? "a105builtin" : crashed ? "a105safe" : "");
+        rr.top(slot, confirm, player && kept.empty(), own_slot,
+               !kept.empty()                ? "installcard"
+               : pkg || (crashed && player) ? "a105builtin"
+               : crashed                    ? "a105safe"
+                                            : "");
+    if (!kept.empty())
+        page.toast(kUpdCut, upt_result_text(kept), now_ns() / 1000000);
     if (crashed)
         crash_toast(page, player, now_ns() / 1000000);
     if (pkg)
@@ -5764,7 +5773,7 @@ int run_recovery(Fonts& fonts)
         RescueLeft left;
         if (pages.take(left, player)) {
             const char* from = pages.from() == RescuePage::Data ? "a105data" : "a105settings";
-            rr.left(!left.line.empty() ? "bootfuneos" : from, player);
+            rr.left(!left.line.empty() ? "bootfuneos" : from, player && kept.empty());
             if (!left.line.empty())
                 page.toast(left.line, left.sub, nms);
             if (left.code == kRescuePowerOff)

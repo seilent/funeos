@@ -1852,6 +1852,10 @@ Flow::Step Flow::rec_later(Adb& a)
         wait_line(kAfterWrites);
         return again();
     }
+    if (v.kept) {
+        show(Gate::ToFastboot);
+        return again();
+    }
     if (rec_busy(v)) {
         wait_line(kInstalling);
         return again();
@@ -3643,6 +3647,7 @@ Flow::RecView Flow::rec_view(Adb& a)
         io_.log.line("show: " + v.why);
     v.install = first_line(sh_text(a, "cat " + run_file("funeos.install")));
     v.writing = sh_ok(a, "test -e " + run_file("funeos.writing"));
+    v.kept = sh_ok(a, "test -e " + run_file("funeos.kept"));
     v.seq_ok = fb_number(sh_text(a, "cat /etc/funeos/seq"), v.seq);
     return v;
 }
@@ -3686,6 +3691,10 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     if (v.install.rfind("exit", 0) == 0) {
         none_line(kAfterWrites);
         wait_line(kAfterWrites);
+        return again();
+    }
+    if (v.kept) {
+        show(Gate::ToFastboot);
         return again();
     }
     if (rec_busy(v)) {

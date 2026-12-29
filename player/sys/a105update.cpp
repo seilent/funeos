@@ -44,7 +44,6 @@ constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 static_assert(kAb || kNw || kRk, "the engine runs on an a/b, a nw-a or a rockchip recovery board");
 constexpr int kToldMs = 6000;
-constexpr const char* kUpdCut = "the update did not finish";
 static_assert(*board::kCardDisk, "a board with the engine names its card disk");
 
 constexpr bool same(const char* a, const char* b)
@@ -1002,6 +1001,13 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         }
         return w;
     }
+    UpdRecord was;
+    if (kAb && env.recovery && sector_read(env.misc, s, env.io) == AbError::Ok &&
+        rec_decode(s, was) == RecRead::Mine && was.kind == RecKind::Update && was.state == RecState::Writing &&
+        was.target == r.target) {
+        r.state = RecState::Writing;
+        r.stage = rec_stage(0);
+    }
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
     return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
@@ -1282,6 +1288,7 @@ private:
     UpdEnd hold(const std::string& why);
     UpdEnd told(const std::string& line);
     UpdEnd exit(const std::string& why);
+    UpdEnd menu(const std::string& why);
     UpdEnd no_image(const std::string& why);
     UpdEnd finish();
     bool hash_slot(bool* equal, uint8_t* boot);
@@ -1305,7 +1312,7 @@ private:
     AbConfig cfg_;
     uint8_t ab_[kAbSize] = {};
     uint8_t boot_[32] = {}, parts_[kRecSlots][32] = {};
-    bool have_ab_ = false, have_boot_ = false, have_parts_ = false;
+    bool have_ab_ = false, have_boot_ = false, have_parts_ = false, paged_ = false;
     int fs_ = -1;
     size_t dtbo_ = kUptDtbo;
     std::string copy_;
@@ -1423,6 +1430,9 @@ UpdEnd Engine::exit(const std::string& why)
 {
     if constexpr (!kAb)
         return r_.state == RecState::Armed ? clear(why) : hold(why);
+    if (r_.kind == RecKind::Update && r_.state == RecState::Writing && r_.stage == rec_stage(0) && have_boot_ &&
+        memcmp(boot_, r_.boot_before, 32) == 0)
+        return menu(why);
     if (have_ab_ && stock_bootable(ab_, 1 - fs_)) {
         AbError e = ab_write(env_.misc, fs_, AbEdit::Unbootable, env_.io);
         log("exit, " + why + ", funeos slot unbootable: " + ab_error_name(e));
@@ -1432,6 +1442,19 @@ UpdEnd Engine::exit(const std::string& why)
         log("exit, " + why + ", the stock slot is not bootable, slots left as they are");
     }
     return clear(why);
+}
+
+UpdEnd Engine::menu(const std::string& why)
+{
+    r_.count = 0;
+    if (!put(BcbCommand::Recovery))
+        return UpdEnd::Stop;
+    AbError e = ab_write(env_.misc, fs_, AbEdit::Refill, env_.io);
+    log("exit, " + why + ", boot not written yet, record kept for the menu, tries refilled: " + ab_error_name(e));
+    std::string mark = env_.run_dir + kUpdKept;
+    if (!write_atomic(mark, why.data(), why.size()))
+        log(mark + " not written");
+    return paged_ ? UpdEnd::Stop : UpdEnd::Menu;
 }
 
 UpdEnd Engine::no_image(const std::string& why)
@@ -1549,6 +1572,8 @@ bool Engine::battery(UpdEnd& end)
             } else if (r_.count > 0) {
                 r_.count--;
             }
+            if (kAb)
+                log(std::string("tries refilled: ") + ab_error_name(ab_write(env_.misc, fs_, AbEdit::Refill, env_.io)));
             show(kUpdPlug);
             end = put(BcbCommand::Recovery) ? UpdEnd::PowerOff : UpdEnd::Stop;
             return false;
@@ -1985,6 +2010,10 @@ UpdEnd Engine::run()
     }
     if (h_.watchdog && h_.watchdog() && !touch(env_.run_dir + "/funeos.wdt"))
         log("watchdog marker not written");
+    if (kAb && exists(env_.run_dir + kUpdKept)) {
+        log("record kept, the menu");
+        return UpdEnd::Menu;
+    }
     std::string counted = env_.run_dir + "/funeos.counted";
     if (!exists(counted)) {
         touch(counted);
@@ -2041,8 +2070,10 @@ UpdEnd Engine::run()
             return hold("no try after a cut");
         }
     }
-    if (h_.page)
+    if (h_.page) {
         h_.page();
+        paged_ = true;
+    }
     show("checking the update", r_.state == RecState::Writing);
     UpdEnd end = UpdEnd::Stop;
     if (!battery(end))
@@ -2412,6 +2443,17 @@ UpdExit upd_install_exit(const UpdEnv& env, std::string& why)
         return UpdExit::Failed;
     }
     return UpdExit::Done;
+}
+
+void upd_kept_off(const UpdEnv& env)
+{
+    uint8_t ab[kAbSize];
+    AbConfig cfg;
+    int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    if (fs < 0 || ab_read(env.misc, ab, env.io) != AbError::Ok || !stock_bootable(ab, 1 - fs))
+        return;
+    AbError e = ab_write(env.misc, fs, AbEdit::Unbootable, env.io);
+    fprintf(stderr, "funeos-update: cut off update left, funeos slot unbootable: %s\n", ab_error_name(e));
 }
 
 int upd_early_rc(Early e) { return e == Early::Rearm || e == Early::Exited ? 10 : e == Early::Charge ? 11 : 0; }

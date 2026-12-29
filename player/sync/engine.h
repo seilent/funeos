@@ -10,6 +10,7 @@
 
 #include "group.h"
 #include "link.h"
+#include "move.h"
 #include "plan.h"
 #include "pump.h"
 #include "table.h"
@@ -20,7 +21,7 @@ namespace fd {
 class ChgLog;
 class Ident;
 
-constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000;
+constexpr int64_t kSyncQuietMs = 30000, kSyncTickMs = 1000, kSyncTurnMs = 60000, kSyncOwnMs = 5000;
 constexpr int64_t kSyncSaveMs = 30000, kSyncWallMs = 60000;
 
 struct SyncEngineOptions {
@@ -29,6 +30,7 @@ struct SyncEngineOptions {
     ChgLog* log = nullptr;
     std::function<uint32_t()> songs;
     std::function<void()> wake;
+    SyncDesk* desk = nullptr;
     SyncPumpOptions pump;
 };
 
@@ -41,6 +43,7 @@ public:
 
     bool start(std::string& err);
     void stop();
+    void nudge() { pump_->nudge(); }
     void order(SyncOrder c) override;
     SyncView view() const;
     uint32_t view_gen() const;
@@ -82,7 +85,15 @@ private:
         SyncCounts mine, theirs;
         SyncTime time;
         std::string waits;
-        int64_t last = 0;
+        int64_t last = 0, went = 0;
+        size_t asks = 0;
+        bool going = false;
+        std::vector<SyncWork> work;
+        uint64_t need[2] = {}, lacks = 0;
+        uint32_t files[2] = {}, rooms[2] = {}, songs = 0, landed = 0, missed = 0;
+        std::vector<SyncNot> nots;
+        std::unique_ptr<SyncGet> get;
+        std::unique_ptr<SyncGive> give;
     };
 
     void pass(int64_t now);
@@ -96,6 +107,7 @@ private:
     bool runs(const Peer& p) const;
     bool pairs(const Peer& p) const;
     static bool done(const Peer& p) { return p.counted && p.told; }
+    static bool takes(const Peer& p) { return p.get || (done(p) && !p.work.empty()); }
     static void reset(Peer& p);
     Peer* turn(int64_t now);
     bool serve_one(int64_t now);
@@ -108,6 +120,16 @@ private:
     void ask(Peer& p, const SyncCursor& from);
     bool make_run(Peer& p);
     void plan(Peer& p, int64_t now);
+    void take(Peer& p, bool go, int64_t now);
+    void begin(Peer& p);
+    void give(Peer& p, const LinkFrame& f);
+    bool gives(int64_t now, bool read);
+    bool pairing() const { return pair_.open || pair_.out; }
+    void on_back(const SyncBack& b, int64_t now);
+    bool held(const Peer& p, const SyncAskOf& a, SyncFound& out) const;
+    bool good(const Peer& p, const SyncWork& w, const LogEntry& e) const;
+    bool stamped(const SyncWork& w, LogEntry e);
+    uint64_t storage(SyncAt at) const;
     void fail(Peer& p, const char* why);
     void refuse(SyncNo no);
     void start_over();
@@ -137,7 +159,7 @@ private:
     SyncNo no_ = SyncNo::None;
     uint32_t no_gen_ = 0;
     std::string why_, waits_, main_waits_;
-    uint32_t crc_ = 0, runs_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0;
+    uint32_t crc_ = 0, ids_ = 0, runs_ = 0, joined_ = 0, mode_gen_ = 0, scans_ = 0;
     std::string joined_name_;
     std::vector<Peer> peers_;
     std::vector<Mark> marks_;
@@ -145,7 +167,7 @@ private:
     SyncServe serve_;
     bool out_ = false;
     SyncPairView pair_;
-    int64_t tick_ = 0, quiet_ = 0, save_at_ = 0;
+    int64_t tick_ = 0, quiet_ = 0, save_at_ = 0, own_till_ = 0;
     uint64_t card_in_ = 0;
     size_t served_ = 0;
     bool heavy_ = false;

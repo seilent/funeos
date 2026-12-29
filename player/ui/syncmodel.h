@@ -20,6 +20,8 @@ enum class SyncStat : uint8_t {
     Clash,
     Waits,
     Runs,
+    Copies,
+    Sends,
     Failed,
     Away,
     Counts

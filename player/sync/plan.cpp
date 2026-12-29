@@ -214,7 +214,9 @@ private:
     }
     bool open_group(LogKind k, uint64_t key) const { return differ_[sync_group_of(k, key)]; }
     SyncVerdict verdict(const SyncItem& m, const SyncItem& t) const;
+    const SyncTwin* twin(LogKind k, uint64_t key) const;
     bool in_way(LogKind k, uint64_t key) const;
+    SyncAt lands(uint32_t dir) const;
     void renames();
     void lists();
     bool row_stays_out(const SyncItem& t) const;
@@ -247,14 +249,28 @@ SyncVerdict Planner::verdict(const SyncItem& m, const SyncItem& t) const
     return v;
 }
 
-bool Planner::in_way(LogKind k, uint64_t key) const
+const SyncTwin* Planner::twin(LogKind k, uint64_t key) const
 {
     bool file = k == LogKind::File;
     const auto& at = file ? file_at_ : list_at_;
     auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(key, 0u));
-    if (it == at.end() || it->first != key)
+    return it == at.end() || it->first != key ? nullptr : &(file ? theirs_.twins() : theirs_.lists())[it->second];
+}
+
+SyncAt Planner::lands(uint32_t dir) const
+{
+    const SyncDir* d = dir ? mine_.dir(theirs_.dirs()[dir].exact) : &mine_.dirs()[0];
+    bool card = d && d->at >> (uint8_t)SyncAt::Card & 1, area = d && d->at >> (uint8_t)SyncAt::Area & 1;
+    return (card == area ? r_.area : area) ? SyncAt::Area : SyncAt::Card;
+}
+
+bool Planner::in_way(LogKind k, uint64_t key) const
+{
+    bool file = k == LogKind::File;
+    const SyncTwin* at = twin(k, key);
+    if (!at)
         return false;
-    const SyncTwin& t = (file ? theirs_.twins() : theirs_.lists())[it->second];
+    const SyncTwin& t = *at;
     const std::vector<SyncTwin>& here = file ? mine_.twins() : mine_.lists();
     auto h = std::lower_bound(here.begin(), here.end(), t.fold, [](const SyncTwin& a, uint64_t f) { return a.fold < f; });
     for (; h != here.end() && h->fold == t.fold; ++h)
@@ -350,7 +366,15 @@ void Planner::put(const SyncItem& m, const SyncItem& t, SyncStep s, bool own, ui
         short_ = short_ || !loss;
         return;
     }
-    to.push_back({t.key, t.stamp, t.origin, from, t.kind, s, m.state == SyncState::None ? t.at : m.at, own});
+    SyncAt at = m.state == SyncState::None ? t.at : m.at;
+    if (t.kind == LogKind::File && s == SyncStep::Add) {
+        const SyncTwin* w = twin(t.kind, t.key);
+        from = w ? w->dir : 0;
+        at = lands((uint32_t)from);
+        p_.need[at == SyncAt::Area] += t.size;
+        p_.files[at == SyncAt::Area]++;
+    }
+    to.push_back({t.key, t.stamp, t.origin, from, t.kind, s, at, own});
 }
 
 void Planner::one(const SyncItem& m, const SyncItem& t)
@@ -461,7 +485,11 @@ SyncPlan Planner::run()
         one(m, none(m.kind, m.key));
     }
     auto by_step = [](const SyncWork& a, const SyncWork& b) {
-        return std::make_pair((int)a.step, a.kind != LogKind::Playlist) < std::make_pair((int)b.step, b.kind != LogKind::Playlist);
+        auto rank = [](const SyncWork& w) {
+            bool song = w.step == SyncStep::Add && w.kind == LogKind::File;
+            return std::make_tuple((int)w.step, !song, w.kind != LogKind::Playlist, song ? w.from : 0);
+        };
+        return rank(a) < rank(b);
     };
     std::stable_sort(gain_.begin(), gain_.end(), by_step);
     std::stable_sort(loss_.begin(), loss_.end(), by_step);

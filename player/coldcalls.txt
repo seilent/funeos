@@ -5,6 +5,7 @@ fd::ChargeCare::set
 fd::ChargeRegs::back_due
 fd::ChargeRegs::full
 fd::ChargeSpeed::set
+fd::ChgLog::apply
 fd::ChgLog::area
 fd::ChgLog::audible
 fd::ChgLog::card
@@ -90,6 +91,7 @@ fd::exfat_tree_why
 fd::fetch_art
 fd::fetch_facts
 fd::find_mount
+fd::log_bytes
 fd::log_parse
 fd::log_rel
 fd::log_view

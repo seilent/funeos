@@ -20,7 +20,7 @@ struct SyncCounts {
 enum class SyncPairEnd : uint8_t { None, Cancelled, Lost, Late, Failed, OtherGroup, Full, Clocks, Refused, Busy, Newer };
 
 struct SyncServe {
-    bool on = false, open = false, visible = false, grouped = false;
+    bool on = false, open = false, visible = false, grouped = false, to_area = false;
     std::string ip, dev, name, board;
     uint64_t unit = 0;
     SyncGroupId group{};
@@ -34,7 +34,13 @@ struct SyncNear {
     int64_t first = 0, at = 0;
 };
 
-enum class SyncPhase : uint8_t { Away, Meeting, Group, Waiting, Summing, Listing, Counted, Same, Failed };
+enum class SyncPhase : uint8_t { Away, Meeting, Group, Waiting, Summing, Listing, Counted, Taking, Giving, Same, Failed };
+
+struct SyncNot {
+    std::string name;
+    uint8_t code = 0;
+    std::string text;
+};
 
 struct SyncMemberView {
     WebKey key{};
@@ -45,6 +51,9 @@ struct SyncMemberView {
     SyncClash clash = SyncClash::None;
     SyncTime time;
     SyncCounts mine, theirs;
+    uint32_t songs = 0, landed = 0, missed = 0;
+    uint64_t lacks = 0;
+    std::vector<SyncNot> nots;
     SyncSet set;
 };
 

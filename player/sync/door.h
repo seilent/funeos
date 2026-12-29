@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "engine.h"
+#include "land.h"
 
 namespace fd {
 
@@ -20,11 +21,14 @@ struct SyncDoor : SyncSend {
     uint32_t gen = 0, scans = 0;
     SyncServe sent;
     std::string waits;
+    SyncDesk desk;
+    std::unique_ptr<SyncLand> land;
     std::unique_ptr<SyncEngine> engine;
 
     ~SyncDoor() override
     {
         engine.reset();
+        land.reset();
         if (fd >= 0)
             close(fd);
     }
@@ -33,7 +37,7 @@ struct SyncDoor : SyncSend {
         if (engine)
             engine->order(std::move(c));
     }
-    bool start(SyncEngineOptions o, std::string& err)
+    bool start(SyncEngineOptions o, SyncLandOptions l, std::string& err)
     {
         if (mkdir(o.dir.c_str(), 0700) != 0 && errno != EEXIST)
             fprintf(stderr, "funeos: %s not made: %s\n", o.dir.c_str(), strerror(errno));
@@ -44,17 +48,32 @@ struct SyncDoor : SyncSend {
             uint64_t one = 1;
             (void)!write(fd, &one, sizeof one);
         };
+        desk.wake_main = o.wake;
+        desk.wake_pump = [this] {
+            if (engine)
+                engine->nudge();
+        };
+        o.desk = &desk;
         if (err.empty()) {
+            land = std::make_unique<SyncLand>(desk, std::move(l));
             engine = std::make_unique<SyncEngine>(std::move(o));
             if (engine->start(err))
                 return true;
         }
         fprintf(stderr, "funeos: device sync not started: %s\n", err.c_str());
         engine.reset();
+        land.reset();
         if (fd >= 0)
             close(std::exchange(fd, -1));
         failed = true;
         return false;
+    }
+    void stop()
+    {
+        if (engine)
+            engine->stop();
+        if (land)
+            land->stop();
     }
     void drain()
     {
@@ -74,7 +93,7 @@ struct SyncDoor : SyncSend {
     void serve(const SyncServe& s)
     {
         if (s.on == sent.on && s.open == sent.open && s.visible == sent.visible && s.ip == sent.ip &&
-            s.dev == sent.dev && s.name == sent.name && s.board == sent.board && s.unit == sent.unit)
+            s.dev == sent.dev && s.to_area == sent.to_area && s.name == sent.name && s.board == sent.board && s.unit == sent.unit)
             return;
         sent = s;
         SyncOrder c;

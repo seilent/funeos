@@ -31,7 +31,7 @@ static_assert(sizeof(SyncItem) == 48);
 
 struct SyncRule {
     SyncTake take = SyncTake::Fill;
-    bool full = false, removes = true;
+    bool full = false, removes = true, area = false;
 };
 
 struct SyncVerdict {

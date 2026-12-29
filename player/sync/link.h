@@ -21,7 +21,7 @@ struct SyncSay {
     uint64_t unit = 0;
     uint32_t crc = 0, songs = 0, run = 0;
     uint16_t kinds = 0;
-    bool whole = false, full = false, summed = false;
+    bool whole = false, full = false, summed = false, takes = false;
     std::string waits;
     SyncSums sums{};
 };

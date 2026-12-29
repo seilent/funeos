@@ -319,6 +319,7 @@ public:
     uint32_t holds() const { return holds_; }
     WebTrashSum trash_sum() const;
     void set_hold(bool on);
+    bool drain_held() const;
     void page_close();
     bool take_resumed() { return std::exchange(resumed_, false); }
     bool writable() const { return writable_; }

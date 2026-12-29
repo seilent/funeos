@@ -2988,6 +2988,8 @@ WebTrashSum WebCards::trash_head() const
 
 void WebCards::set_hold(bool on) { st_->hold = on; }
 
+bool WebCards::drain_held() const { return st_->hold.load(); }
+
 std::shared_ptr<WebCardJob> WebCards::map(std::shared_ptr<const Snapshot> snap)
 {
     auto job = std::make_shared<WebCardJob>();
@@ -3164,6 +3166,7 @@ std::shared_ptr<WebCardJob> WebCards::plan(WebPlanReq q)
         uint64_t data = data_short(c, q);
         LinkWriter w;
         w.flag(t::ok, !shortfall && !data).u64(t::free, room).u64(t::shortfall, shortfall).u64(t::dataShortfall, data);
+        job->durable = std::max(shortfall, data);
         job->finish(std::move(w));
     }, true, false);
     return job;

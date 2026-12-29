@@ -25055,10 +25055,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sys->logs_stop();
         if (batrec)
             batrec->mark("off", battery_sample());
-#if FD_NET
-        if (sync_door.engine)
-            sync_door.engine->stop();
-#endif
         persist.stop();
         ident.log().hold(true);
         rd.pause_at(SdStep::Poweroff);
@@ -25532,6 +25528,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_WEB
         if (web && web->next_at(nms) >= 0)
             limit(web->next_at(nms));
+#endif
+#if FD_NET
+        if (sync_door.land && sync_door.land->waits())
+            limit(nms + kSyncJobMs);
 #endif
         if (companion.next_at() >= 0 && !app.leaned())
             limit(companion.next_at());
@@ -26535,8 +26535,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             so.ident = &ident;
             so.log = &ident.log();
             so.songs = [&sync_songs] { return sync_songs.load(); };
+            SyncLandOptions sl;
+            sl.store = [&cards, &area_cards](bool area) { return area ? area_cards.get() : cards.get(); };
+            sl.busy = [&app] { return app.web_busy(); };
+            sl.booked = [m = svc.get()] { return m ? m->booked() : 0; };
+            sl.storage = [&log = ident.log()](bool area) { return area ? log.area() : log.card(); };
+            sl.apply = [&log = ident.log()](uint64_t storage, const LogEntry& e) {
+                return log.apply(storage, log_bytes(e));
+            };
+            sl.landed = [&rd](const std::vector<std::string>& paths) {
+                rd.web_paths(paths, false, std::vector<LogBy>(paths.size(), LogBy::Unit));
+            };
             SyncView failed;
-            if (sync_door.start(std::move(so), failed.net)) {
+            if (sync_door.start(std::move(so), std::move(sl), failed.net)) {
                 watch(sync_door.fd);
             } else {
                 failed.ready = true;
@@ -26551,10 +26562,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sync_want.board = board::kName;
             sync_want.unit = ident.unit();
             sync_door.serve(sync_want);
-            sync_door.wait(library.scanning()         ? "scanning"
+            sync_door.wait(app.dap_audible()          ? "playing"
+                           : library.scanning()       ? "scanning"
                            : app.tags_on()            ? "editing tags"
                            : sys && sys->formatting() ? "formatting card"
+                           : companion.writes_card()  ? "uploading"
+                           : app.link_mtp()           ? "usb file transfer"
+                           : app.tag_low()            ? "battery low"
                                                       : "");
+            sync_door.land->tick(!sync_door.waits.empty());
             SyncView v;
             if (sync_door.take(v)) {
                 if (v.scans != std::exchange(sync_door.scans, v.scans))
@@ -27449,8 +27465,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         web->shutdown(now_ns() / 1000000);
 #endif
 #if FD_NET
-    if (sync_door.engine)
-        sync_door.engine->stop();
+    sync_door.stop();
 #endif
     companion.bye(installing ? proto::val::BYE_REASON::install : proto::val::BYE_REASON::shutdown, now_ns() / 1000000);
     if (link_dev >= 0) {

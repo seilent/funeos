@@ -297,11 +297,13 @@ lib sync/engine.cpp net
 lib sync/group.cpp net
 lib sync/judge.cpp net
 lib sync/keys.cpp net
+lib sync/land.cpp net
 lib sync/link.cpp net
 lib sync/pairing.cpp net
 lib sync/plan.cpp net
 lib sync/pump.cpp net
 lib sync/table.cpp net
+lib sync/move.cpp net
 lib sync/noise.cpp net
 lib sync/beacon.cpp net
 lib svc/sweep.cpp

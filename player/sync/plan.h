@@ -54,6 +54,8 @@ struct SyncPlan {
     std::vector<uint64_t> differ, clash;
     std::vector<std::pair<LogKind, uint64_t>> confirm;
     SyncCounts n;
+    uint64_t need[2] = {};
+    uint32_t files[2] = {};
     bool more = false;
 };
 

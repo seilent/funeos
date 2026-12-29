@@ -387,6 +387,7 @@ public:
     uint32_t moves_waiting() const;
     uint32_t area_waiting() const;
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
+    bool writes_card() const { return up_ || !up_jobs_.empty() || run_.jobs; }
     void set_streams(WebStreams* s) { streams_ = s; }
     void set_logs(LogStream* s) { log_stream_ = s; }
     void web_page(bool open);

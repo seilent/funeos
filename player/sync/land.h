@@ -1,0 +1,100 @@
+#pragma once
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "../web/cardfs.h"
+#include "desk.h"
+
+namespace fd {
+
+struct WebPart;
+
+constexpr int64_t kSyncJobMs = 20;
+constexpr size_t kSyncLandBatch = 200, kSyncGoneBatch = 32;
+
+struct SyncLandOptions {
+    std::function<WebCards*(bool area)> store;
+    std::function<std::vector<std::string>()> busy;
+    std::function<uint64_t()> booked;
+    std::function<uint64_t(bool area)> storage;
+    std::function<LogPut(uint64_t storage, const LogEntry& e)> apply;
+    std::function<void(const std::vector<std::string>& paths)> landed;
+};
+
+class SyncLand {
+public:
+    SyncLand(SyncDesk& desk, SyncLandOptions o) : desk_(desk), o_(std::move(o)) {}
+    ~SyncLand() { stop(); }
+    SyncLand(const SyncLand&) = delete;
+    SyncLand& operator=(const SyncLand&) = delete;
+
+    void tick(bool still);
+    bool waits() const { return !jobs_.empty() || (file_ && file_->copy) || (!still_ && !todo_.empty()); }
+    void stop();
+
+private:
+    enum class Step : uint8_t { Prep, Room, Check, Dir, Open, Data, Mark, End, Close, Gone, Look, Drain };
+
+    struct File {
+        uint32_t id = 0;
+        bool area = false, open = false, ended = false, dirs = false, copy = false;
+        uint64_t storage = 0;
+        LogEntry entry;
+        WebPutReq put;
+        std::string why;
+        std::shared_ptr<WebPart> part;
+    };
+    struct Job {
+        Step step = Step::Check;
+        uint32_t id = 0, holds = 0;
+        bool area = false, shut = false;
+        std::string rel;
+        std::shared_ptr<WebCardJob> job;
+        std::shared_ptr<WebPart> part;
+    };
+    struct Seen {
+        bool area = false, told = false;
+        int fd = -1;
+        uint32_t holds = 0;
+        std::string rel;
+    };
+
+    WebCards* store(bool area) const { return o_.store(area); }
+    void pass(SyncPass p);
+    void room(const SyncPass& p);
+    void offer(SyncPass p);
+    void look(const SyncPass& p);
+    void shut(uint32_t id);
+    Job& add(Step s, uint32_t id, bool area, std::shared_ptr<WebCardJob> job);
+    void ready(Job& j);
+    void looked(Job& j);
+    void ended(Job& j);
+    void checked(Job& j);
+    void opened(Job& j);
+    void open();
+    void no(uint32_t id, uint8_t code, const std::string& text, bool again = false);
+    void take(SyncPass p);
+    void back(SyncTell what, uint32_t id, uint64_t offset);
+    void end(const std::string& sha);
+    void drop(bool discard = false);
+    void clean();
+    void land();
+
+    SyncDesk& desk_;
+    SyncLandOptions o_;
+    std::unique_ptr<File> file_;
+    std::deque<Job> jobs_;
+    std::deque<SyncPass> todo_;
+    std::map<uint32_t, Seen> seen_;
+    std::vector<std::string> paths_;
+    size_t gone_[2] = {};
+    bool draining_[2] = {};
+    bool rest_ = false, still_ = false;
+};
+
+}

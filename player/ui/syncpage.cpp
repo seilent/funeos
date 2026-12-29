@@ -84,10 +84,16 @@ std::string words_of(const Sum& mine, const Sum& theirs)
 
 std::string wait_word(const std::string& why)
 {
-    for (const char* w : {"scanning", "editing tags", "formatting card", "no card", "failed"})
+    for (const char* w : {"playing", "scanning", "editing tags", "formatting card", "uploading", "usb file transfer",
+                          "battery low", "no card", "failed"})
         if (why == w)
             return why;
     return why == "read only" ? "card read only" : why == "no room" ? "card full" : "not ready";
+}
+
+std::string copy_word(const SyncMemberView& m)
+{
+    return std::to_string(m.landed + m.missed) + " of " + std::to_string(m.songs);
 }
 
 std::string pair_word(SyncPairEnd e, const std::string& who)
@@ -230,6 +236,10 @@ SyncStat App::sync_stat() const
         return SyncStat::Waits;
     if (any([](const SyncMemberView& m) { return m.phase == SyncPhase::Failed || (m.linked && m.waits == "failed"); }))
         return SyncStat::Failed;
+    if (any([](const SyncMemberView& m) { return m.phase == SyncPhase::Taking; }))
+        return SyncStat::Copies;
+    if (any([](const SyncMemberView& m) { return m.phase == SyncPhase::Giving; }))
+        return SyncStat::Sends;
     if (any(compares))
         return SyncStat::Runs;
     return linked ? SyncStat::Counts : SyncStat::Away;
@@ -254,6 +264,13 @@ std::string App::sync_now_word() const
         return sync_v_.waits == "no card" ? "no card" : "busy";
     case SyncStat::Runs:
         return "comparing";
+    case SyncStat::Copies:
+        for (const SyncMemberView& m : sync_v_.members)
+            if (m.phase == SyncPhase::Taking)
+                return copy_word(m);
+        return "comparing";
+    case SyncStat::Sends:
+        return "sending";
     case SyncStat::Failed:
         return "failed";
     case SyncStat::Away:
@@ -289,12 +306,21 @@ std::string App::sync_member_word(const SyncMemberView& m) const
         return wait_word(m.waits);
     if (m.clash != SyncClash::None)
         return "wrong date";
+    if (m.phase == SyncPhase::Taking)
+        return "copying " + copy_word(m);
+    if (m.phase == SyncPhase::Giving)
+        return "sending";
     if (compares(m))
         return "comparing";
     Sum mine, theirs;
     mine.take(m.mine);
     theirs.take(m.theirs);
-    return words_of(mine, theirs);
+    std::string s = words_of(mine, theirs);
+    if (m.missed)
+        s += ", " + std::to_string(m.missed) + " not copied";
+    if (m.lacks)
+        s += ", card full";
+    return s;
 }
 
 std::string App::sync_card_word() const
@@ -335,7 +361,7 @@ void App::sync_rows()
     SyncStat s = sync_stat();
     row(K::SyncNow, "sync now", sync_now_word(),
         {"starting", "list damaged", "update needed", "no network", "not paired", "wrong date", "busy", "no card", "comparing",
-         "failed", "none nearby", "up to date", most + " to send", most + " to remove", most + " changes"});
+         "sending", most + " of " + most, "failed", "none nearby", "up to date", most + " to send", most + " to remove", most + " changes"});
     size_t near = sync_near();
     if (s != SyncStat::Unread && s != SyncStat::Newer)
         row(K::SyncAdd, "add a player",
@@ -946,7 +972,8 @@ void App::sync_tick(int64_t now)
     }
     bool low = page_low();
     bool run = std::any_of(sync_v_.members.begin(), sync_v_.members.end(), [](const SyncMemberView& m) {
-        return m.phase == SyncPhase::Summing || m.phase == SyncPhase::Listing;
+        return m.phase == SyncPhase::Summing || m.phase == SyncPhase::Listing || m.phase == SyncPhase::Taking ||
+               m.phase == SyncPhase::Giving;
     });
     if (!run && !sync_pair_up() && (low || now - std::max(last_input_, sync_opened_at_) >= kWebIdleMs)) {
         if (sync_leave(now)) {

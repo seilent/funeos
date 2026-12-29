@@ -57,7 +57,7 @@ std::vector<uint8_t> sync_say_frame(const SyncSay& s, uint16_t seq)
     LinkWriter w;
     w.u8(t::version, s.version).i64(t::wallMs, s.time.wall).u64(t::highest, s.time.highest).u64(t::unit, s.unit);
     w.u32(t::groupCrc, s.crc).u32(t::songs, s.songs).u32(t::run, s.run).u16(t::kinds, s.kinds);
-    w.flag(t::whole, s.whole).flag(t::full, s.full);
+    w.flag(t::whole, s.whole).flag(t::full, s.full).flag(t::takes, s.takes);
     if (!s.waits.empty())
         w.str(t::waits, s.waits.substr(0, kSyncWaitsMax));
     if (s.summed) {
@@ -86,10 +86,11 @@ bool sync_say_parse(const LinkFrame& f, SyncSay& out)
     s.kinds = (uint16_t)b.u("kinds");
     s.whole = b.u("whole");
     s.full = b.u("full");
+    s.takes = b.u("takes");
     s.waits = web_clean(b.str("waits"), kSyncWaitsMax);
     std::string sums = b.str("sums");
     s.summed = !sums.empty();
-    if (!sync_time_ok(s.time) || !s.unit || (s.summed && (!s.run || sums.size() != sizeof s.sums)))
+    if (!sync_time_ok(s.time) || !s.unit || (s.summed && sums.size() != sizeof s.sums))
         return false;
     SyncUnpack r(sums);
     if (s.summed)

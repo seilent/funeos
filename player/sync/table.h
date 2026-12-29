@@ -29,6 +29,7 @@ struct SyncDir {
     std::string leaf;
     uint64_t fold = 0, exact = 0, gone = 0;
     uint32_t up = 0;
+    uint8_t at = 0;
     bool live = false, shared = false;
 };
 

@@ -361,6 +361,8 @@ bool SyncTable::add(const SyncEntry& x)
                 if (fold.empty())
                     fold = sync_twin(e.item.name);
                 (file ? twins_ : lists_).push_back({hash64(fold), (uint32_t)items_.size(), dir});
+                if (file)
+                    dirs_[dir].at |= (uint8_t)(1u << (uint8_t)x.at);
                 if (file && e.item.flags & kLogMoved)
                     moved_[e.key] = e.item.moved;
                 if (file && against_ && against_->has_twin(hash64(fold), e.key)) {

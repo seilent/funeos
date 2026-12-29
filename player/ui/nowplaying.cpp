@@ -4499,7 +4499,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     c.set_clip(band);
     if (InkRecs* r = c.recs())
         r->clear(c.clip());
-    auto seen = [&](Rect r) { return c.recs() || !r.intersect(c.clip()).empty(); };
+    const bool cull = !c.recs();
+    auto seen = [&](Rect r) { return !cull || !r.intersect(c.clip()).empty(); };
     int tile = np_art_px(), side = art_row_side(), ax = px(tok::npArtX), ay = art_row_y();
     const Image* phone_art =
         phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->cover().w == tile
@@ -4528,7 +4529,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (variant_ || (!t.from.empty() && !lyrics_shown())) {
         Ink ink(c, InkRole::Sub, kPartArtist);
         draw_lines(c, from_role().style(), t.from, dr.head[0], to64(np_lay().text_x), dr.base[0] + top_dy, dr.gap[0],
-                   alpha256(from_role().alpha) * parts.top >> 8, text_clip);
+                   alpha256(from_role().alpha) * parts.top >> 8, text_clip, cull);
     }
     if (lyrics_shown()) {
         if (!skip_lines_)
@@ -4549,12 +4550,12 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     {
         Ink ink(c, InkRole::Plane, kPartArtist);
         draw_lines(c, artist_role().style(), t.artist, dr.head[1], to64(tok::npTextX), dr.base[1] + top_dy, dr.gap[1],
-                   alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
+                   alpha256(artist_role().alpha) * parts.top >> 8, text_clip, cull);
     }
     {
         Ink ink(c, InkRole::Plane, kPartAlbum);
         draw_lines(c, album_role().style(), t.album_title, dr.head[2], to64(tok::npTextX), dr.base[2] + top_dy,
-                   dr.gap[2], alpha256(album_role().alpha) * parts.top >> 8, row_clip(text_clip, dr.album_cut));
+                   dr.gap[2], alpha256(album_role().alpha) * parts.top >> 8, row_clip(text_clip, dr.album_cut), cull);
     }
     if (art_hole_ && art_cover)
         c.ground({ax, ay, ax + side, ay + side}, under);
@@ -4626,7 +4627,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     {
         Ink ink(c, InkRole::Plane, kPartTitle);
         draw_lines(c, ts, t.title, dr.head[3], to64(tok::npTextX), dr.base[3], dr.gap[3],
-                   alpha256(title_role().alpha) * parts.title >> 8, row_clip(text_clip, dr.cut & 1));
+                   alpha256(title_role().alpha) * parts.title >> 8, row_clip(text_clip, dr.cut & 1), cull);
     }
     const Role& nr = next_role(variant_);
     int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
@@ -4636,7 +4637,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
         for (int i = 0; i < dr.next_n; i++)
             if (int a = i < dr.more_at ? next_a : more_a; a > 0 || i < dr.more_at)
                 draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, dr.next_b[i], next_x64, dr.next_y[i],
-                           dr.next_gap, a, row_clip(text_clip, (dr.cut >> (i + 1)) & 1));
+                           dr.next_gap, a, row_clip(text_clip, (dr.cut >> (i + 1)) & 1), cull);
     }
     RestLook rest = hv ? hv->rest : RestLook{};
     for (RingLook& r : rest.ring)

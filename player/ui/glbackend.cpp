@@ -2395,15 +2395,9 @@ void GlBackend::wait_copies(bool waits)
                     uint16_t layer = w.ids[i];
                     int key = set_key(layer);
                     PaintedExt e;
-                    LayerRef r;
-                    if (key <= 0 || table_.stale_rows(key) <= board::kGlOwnAhead)
+                    if (key <= 0 || table_.stale_rows(key) <= board::kGlOwnAhead ||
+                        gpu_key_def(key).kind == GpuKind::Master)
                         continue;
-                    if (gpu_key_def(key).kind == GpuKind::Master) {
-                        if (!w.src->layer(layer, r) || !master_copying(*w.src, layer, r.gen))
-                            continue;
-                        master_copy(*w.src, layer, r.gen);
-                        return;
-                    }
                     if (!w.src->extent(layer, e) || e.r.empty() ||
                         !table_.copy_owed(key, gpu_painted_id(key, e.gen), e.version))
                         continue;

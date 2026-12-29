@@ -1074,7 +1074,8 @@ void Style::prepare(int64_t now)
             tm_.held = cell;
             tm_.held_row = row_cell;
         }
-        if (whole && (art || waited(tm_.asked)) && art_copied(tm_.asked, true)) {
+        const bool copied = art_copied(tm_.asked);
+        if (whole && (art || waited(tm_.asked)) && copied) {
             if (tm_.held > -2 && log_frames_on())
                 log_info("funeos: style move track waited %lld for cell %d id %u, row cell %d id %u, shown %d\n",
                          (long long)(now - tm_.asked), tm_.held, tm_.held < 0 ? kNone : cells_[tm_.held].id,
@@ -1192,7 +1193,9 @@ void Style::prepare(int64_t now)
         if (!quest_wants())
             pull_close(now);
         bool clear = !pr_.on || (move_.cut && pr_.ask && !pr_.bye);
-        bool go = clear && ((haste_ && move_.cut) || (whole && grow_ready(nw, cell) && art_copied(move_.asked)));
+        const bool hasty = haste_ && move_.cut;
+        const bool copied = hasty || art_copied(move_.asked);
+        bool go = clear && (hasty || (whole && grow_ready(nw, cell) && copied));
         if (move_.kind == Kind::In && !go)
             in_by_ = whole ? "cover " + std::to_string(cell) : "layer " + std::to_string(id);
         if (go) {
@@ -4384,6 +4387,106 @@ int Style::copies(uint16_t* out, int cap) const
     if ((moves || tm_.to >= 0) && n < cap && whole_(kStyArt, art_gen_))
         out[n++] = kStyArt;
     return n;
+}
+
+void Style::side_cells(const Side& sd, std::bitset<kCells>& out) const
+{
+    auto add = [&](int c) {
+        if (c >= 0 && cell_shows(c))
+            out.set((size_t)c);
+    };
+    Screen sc = (Screen)sd.screen;
+    bool on_np = sc == Screen::Np || rx_side(sd), on_home = sc == Screen::Home, cuts = on_home && !pull_due();
+    auto all = [&](const Songs& s, bool pin) {
+        for (int i = 0; i < (int)s.size(); i++)
+            if (!cuts || !home_drawn(sd, cover_art(pin, i)).empty())
+                add(cell_of(s[(size_t)i]));
+    };
+    if (on_np) {
+        add(np_cell_[0]);
+        add(tm_.to >= 0 ? tm_.np_from : -1);
+        for (int i : {line_slot_, tm_.to, rv_.to})
+            for (int k = 0, n = i < 0 ? 0 : std::min(set_rows(slots_[i].now), pull_due() ? kNextRows : kNextRest);
+                 k < n; k++)
+                if (row_song(slots_[i].now, k))
+                    add(next_cell(slots_[i].now.ahead[k].track));
+    }
+    if (cuts ? !home_drawn(sd, hero_art()).empty() : on_home || (on_np && pull_due())) {
+        add(hero_cell_[0]);
+        add(tm_.to >= 0 ? tm_.hero_from : -1);
+    }
+    if (on_home || (on_np && nine_on()))
+        all(shown_.home.songs, false);
+    if (on_home) {
+        all(shown_.home.pins, true);
+        if (rm_.on)
+            all(rm_.to, false);
+        if (pm_.on)
+            all(pm_.to, true);
+    }
+    if (sc == Screen::Album || sc == Screen::Playlist)
+        add(kCellAlbum);
+    if (face_own(sd))
+        add(face_cell_);
+    for (int k = art_list(sd) ? first_row(sd) : 0, n = art_list(sd) ? rows_shown(sd) : 0; k < n; k++)
+        if (int c = sd.cell[k % kArtSlots]; !song_row(sd, k) && c >= kCellRow)
+            add(c);
+    for (int i = 0, n = heard_side(sd) ? heard_count(heard_) : 0; i < n; i++)
+        if (!heard_drawn(sd, i).empty())
+            add(cell_of(heard_[(size_t)i]));
+    if (pick_side(sd))
+        for (int i = first_row(sd) * kPickAcross, n = std::min(pick_count(sd), i + kPickCells); i < n; i++)
+            if (pick_[pick_slot(i)].item == i)
+                add(kCellPick + pick_slot(i));
+}
+
+Rect Style::left_box() const
+{
+    Rect box{}, left[kCells];
+    int n = 0, top = kArtH;
+    if (!copied_)
+        return box;
+    std::bitset<kCells> shown;
+    const bool pages = !lk_.on || lock_moves() || (tm_.to >= 0 && tm_.at >= 0);
+    for (int c : {hero_cell_[0], tm_.to >= 0 ? tm_.hero_from : -1})
+        if (lk_.on && c >= 0 && cell_shows(c))
+            shown.set((size_t)c);
+    for (int i = 0; pages && i < 2; i++)
+        if (i == front_ || (busy() && (i == move_.from || i == move_.to)))
+            side_cells(sides_[i], shown);
+    if (pages && busy() && move_.pic)
+        for (int c : {flight_cell(), move_.land, move_.near, move_.far})
+            if (c >= 0 && cell_shows(c))
+                shown.set((size_t)c);
+    for (int c = 0; c < kCells; c++)
+        if (Rect r = shown[(size_t)c] ? cell_box(c) : Rect{}; !r.empty() && !copied_(kStyArt, r)) {
+            while (r.y1 - r.y0 > kCopyMost && copied_(kStyArt, {r.x0, r.y0, r.x1, r.y0 + kCopyMost}))
+                r.y0 += kCopyMost;
+            top = std::min(top, r.y0);
+            left[n++] = r;
+        }
+    for (int i = 0; i < n; i++) {
+        Rect r = left[i];
+        if (r.y0 == top)
+            r.y1 = std::min(r.y1, top + kCopyMost);
+        if (r.y1 <= top + kCopyMost)
+            box = box.empty() ? r : box.unite(r);
+    }
+    return box;
+}
+
+bool Style::covers_next() const
+{
+    const Rect left = left_box();
+    return !left.empty() && (rows_wait(frame_now_) || copied_(kStyArt, {0, 0, kArtW, left.y0}));
+}
+
+bool Style::art_copied(int64_t asked) const
+{
+    Rect box = waited(asked) ? Rect{} : left_box();
+    if (!box.empty() && copy_ask_ && !copy_ask_(kStyArt, art_gen_, box) && art_whole_ != art_gen_)
+        copy_ask_(kStyArt, art_whole_, box);
+    return box.empty();
 }
 
 bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const

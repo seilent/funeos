@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <array>
+#include <bitset>
 #include <random>
 #include <string>
 #include <string_view>
@@ -132,6 +133,8 @@ constexpr int kCellNp = 0, kCellHero = kCellNp + kNpCells, kCellAlbum = kCellHer
 static_assert(kCellPool == kCellPick + kPickLent && kPickLent < kPickCells &&
                   (!board::kStyleUi || kPickSide >= kRecentSide),
               "Home's cover pool ends with the cells the picture pick lends, each whole for a cover");
+
+constexpr int kCopyMost = 380;
 
 constexpr int pick_slot(int item) { return (item + kPickLent) % kPickCells; }
 
@@ -1340,7 +1343,10 @@ public:
     const FrameSources& src() const { return src_; }
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h) { held_ = std::move(h); }
-    void set_copied(std::function<bool(uint16_t, uint32_t)> c) { copied_ = std::move(c); }
+    void set_copied(std::function<bool(uint16_t, Rect)> c) { copied_ = std::move(c); }
+    void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a) { copy_ask_ = std::move(a); }
+    bool covers_left() const { return !left_box().empty(); }
+    bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p) { page_paint_ = std::move(p); }
     void bump_page();
     int rest_ids(uint16_t* out) const;
@@ -3645,10 +3651,9 @@ private:
     bool lent_waits() const;
     bool cover_ready(int c0, int c1, uint32_t id, bool track, int& cell, uint64_t photo = 0) const;
     bool waited(int64_t asked) const { return asked >= 0 && frame_now_ - asked > kMoveWaitMs; }
-    bool art_copied(int64_t asked, bool ask = false) const
-    {
-        return waited(asked) || !copied_ || copied_(kStyArt, ask ? art_gen_ : 0);
-    }
+    void side_cells(const Side& sd, std::bitset<kCells>& out) const;
+    Rect left_box() const;
+    bool art_copied(int64_t asked) const;
     bool cover_none(int cell, bool late) const;
     bool flight_veiled() const;
     int flight_cell() const
@@ -4049,7 +4054,8 @@ private:
     int64_t frame_now_ = 0;
     std::function<bool(uint16_t, uint32_t)> whole_;
     std::function<uint32_t(uint16_t, uint32_t)> held_;
-    std::function<bool(uint16_t, uint32_t)> copied_;
+    std::function<bool(uint16_t, Rect)> copied_;
+    std::function<bool(uint16_t, uint32_t, Rect)> copy_ask_;
     std::function<void(Canvas&, PageId, int)> page_paint_;
     Keys shown_;
     Buffer art_{0, 0};
@@ -4176,7 +4182,10 @@ struct NoStyle {
     const FrameSources& src() const;
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h);
-    void set_copied(std::function<bool(uint16_t, uint32_t)> c);
+    void set_copied(std::function<bool(uint16_t, Rect)> c);
+    void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a);
+    bool covers_left() const;
+    bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p);
     void bump_page();
     int rest_ids(uint16_t* out) const;

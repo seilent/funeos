@@ -578,11 +578,9 @@ App::App(Fonts& fonts, TileCache& tiles)
                 return backend_.layer_whole(id, v) ? v : backend_.layer_held(id);
             }
         });
-        style_.set_copied([this](uint16_t id, uint32_t v) {
-            bool done = backend_.copy_rows(id) == 0;
-            if (!done && v)
-                backend_.master_copy(style_.src(), id, v);
-            return done;
+        style_.set_copied([this](uint16_t id, Rect r) { return backend_.copy_in(id, r) == 0; });
+        style_.set_copy_ask([this](uint16_t id, uint32_t v, Rect r) {
+            return backend_.master_copy(style_.src(), id, v, r);
         });
         style_.set_page_paint([this](Canvas& c, PageId id, int edge) { shared_paint(c, id, edge); });
         style_.set_keys_draw(&over_src_, [this](Frame& f, uint16_t id, Rect r, int dx, int a, bool keys) {
@@ -67886,12 +67884,12 @@ bool App::sv_calm(int64_t now) const
 void App::style_copies()
 {
     if constexpr (board::kStyleUi) {
-        uint16_t ids[4];
-        bool sweep = style_.rows_wait(now_), room = backend_.copy_rows(style::kStyArt) == 0;
+        uint16_t id[4];
+        bool sweep = style_.rows_wait(now_);
         backend_.copy_none();
-        for (int i = 0, n = style_.copies(ids, (int)std::size(ids)); i < n; i++)
-            if (bool art = ids[i] == style::kStyArt; backend_.copy_rows(ids[i]) > (art ? 0 : kCopyNear))
-                return backend_.copy_stale(ids[i], {}, copy_least(art, sweep && (art || room)));
+        for (int i = 0, n = style_.copies(id, (int)std::size(id)); i < n; i++)
+            if (bool art = id[i] == style::kStyArt; art ? style_.covers_next() : backend_.copy_rows(id[i]) > kCopyNear)
+                return backend_.copy_stale(id[i], {}, copy_least(art, sweep && (art || !style_.covers_left())));
     }
 }
 

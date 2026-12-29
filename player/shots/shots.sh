@@ -913,6 +913,7 @@ for ask_case in asklockapp asklockkeys; do
         ask_list+=("style:home:1000:0:$ask_case$ask_then:restlog:teal")
     done
 done
+ask_list+=(style:home:1000:0:askeqname:restlog:teal)
 for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switchui askpin:answer:switchui; do
     ask_list+=("style:home:1000:0:$switch_case:restlog:teal" "home:full:$switch_case:trackfirst:restlog")
 done

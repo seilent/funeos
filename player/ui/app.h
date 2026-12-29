@@ -3534,6 +3534,7 @@ private:
     void style_toggle(style::SetRow& r, SettingsPage::Key k) const;
     static void style_band_level(style::SetRow& r, const EqPane& q, int band, EqField f);
     void style_bt_rows(style::SetModel& m) const;
+    std::string style_eq_word(int out) const;
     bool style_bt_follows() const;
     void style_bt_press(const style::SetPress& p, int64_t now);
     void style_bt_known(BtPage::Act a);

@@ -21784,6 +21784,7 @@ std::string fonts_dir();
                         "playing, three swipes up and a Bluetooth device, 27400 ms; "
                         "volcap the volume set to the top at 500 ms and a VOL+ at 1000; swap SWAP KEYS turned on at 500 ms; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; mostK with recentN counts K of those albums as played 2 to K + 1 times, in an order of their own, the others once; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; twinK adds the second song of the album K rows after N, played before every other one, and twinKatP right after P songs that follow its album's first in the list; ownK adds album row N's third song at place K; pinsN pins N items, a song, an album and an artist in turn from album row N + 10, and with no pinsN word nothing is pinned; pinsame pins the album row after N, its first song and its artist; pinbare pins the first album with no picture and plays its first song; photos stores a photo for every other artist with an album, from the first, two pictures in turn; toend drags Home to its end from 700, resting by 2800; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT; dynamic DYNAMIC COLOR on from the start, else off; rolehex the shown roles' hex and contrasts written to SHOT.keys.txt, one line after the shot word; bootblack BACKGROUND BLACK set before the start); "
                         "an asklockapp or asklockkeys field that question over the lock, answer the unlock, "
+                        "an askeqname field the Bluetooth page with an EQ profile named in small letters, "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
@@ -21805,7 +21806,7 @@ std::string fonts_dir();
                                        "askgoback", "askbuiltin", "askimport", "askpin", "askpinshow", "askpair",
                                        "askweb", "asksync", "askapp", "askapperror", "askkeys", "askvol", "asklock",
                                        "asklockpin", "askdiscard", "asklockclock", "asklockvol", "asklockapp",
-                                       "asklockkeys", "askhold", "askstorage", "askclose",
+                                       "asklockkeys", "askeqname", "askhold", "askstorage", "askclose",
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
                                        "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
                                        "sysupdateloop", "syscard", "syscheck", "sysscan", "sysformat", "sysusb",
@@ -22119,6 +22120,34 @@ std::string fonts_dir();
             acts.push_back({at + 400, [&app, sv](int t) { app.set_sync_view(shot_sync_ask(sv), t); }});
             at += 400;
             pick = kNo;
+        } else if (ask == "askeqname") {
+            std::string file = dirs.data + "/eq/harman.txt";
+            mkdirs(dirs.data + "/eq");
+            const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
+            write_atomic(file, text.data(), text.size());
+            pr.bt_radio = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app](int t) { shot_model(app, {"headphones", "active", "codec"}, t); }});
+            acts.push_back({at, [&app, &broken, file](int t) {
+                                EqStore& st = app.eq_store();
+                                st.relist(true);
+                                while (st.listing()) {
+                                    usleep(1000);
+                                    app.tick(t);
+                                }
+                                EqSnap s = st.snapshot(1);
+                                s.key = file;
+                                s.graphic = false;
+                                s.on = true;
+                                st.restore(1, s, t);
+                                app.shot_eq_changed(t);
+                                fprintf(stderr, "funeos: shot eq name: %s\n", st.profile_text(1).c_str());
+                                broken |= !st.on(1) || st.profile_text(1) != "harman";
+                                app.shot_open_page(PageId::Bt, t);
+                            }});
+            at += up;
         } else if (ask == "askapp" || ask == "asklockapp") {
             acts.push_back({at, [&app](int t) { app.apps_model(shot_apps("linkask"), t); }});
             pick = kNo;

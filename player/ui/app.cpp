@@ -29552,6 +29552,15 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
 static_assert((uint32_t)BtPage::Eq == style::kRxEqPivot && (uint32_t)BtPage::Search == style::kRxFindPivot,
               "the style names the Bluetooth page's EQ and search pivots by their own numbers");
 
+std::string App::style_eq_word(int out) const
+{
+    std::string s = eqs_.on(out) ? eqs_.profile_text(out) : "off";
+    bool ours = s == "off" || s == "custom" || s == "flat" || eqs_.graphic(out) || eqs_.following(out);
+    if (ours && !s.empty())
+        s[0] = (char)std::toupper((unsigned char)s[0]);
+    return s;
+}
+
 void App::style_bt_rows(style::SetModel& m) const
 {
     if constexpr (board::kStyleUi) {
@@ -29561,9 +29570,7 @@ void App::style_bt_rows(style::SetModel& m) const
         int out = bt_.role == BtRole::Receiver ? 0 : 1;
         m.title = "bluetooth";
         m.words = {"bluetooth", "eq", "settings", "pair a device"};
-        m.states = {radio ? radio->state : "", eqs_.on(out) ? eqs_.profile_text(out) : "off", "", ""};
-        for (std::string& s : m.states)
-            s = style::cased(s);
+        m.states = {radio ? style::cased(radio->state) : "", style_eq_word(out), "", ""};
         m.pivots = {(int)(radio ? BtPage::Devices : BtPage::Search), (int)BtPage::Eq, (int)BtPage::Settings};
         m.counted = BtPage::Search;
         m.count_given = true;

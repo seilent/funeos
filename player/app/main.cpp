@@ -23668,7 +23668,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     UacRelay relay(*uac_dev);
     UacLink uac(relay, engine.get(), &player);
     bool relay_watched = false;
-    int64_t relay_log = 0;
+    int64_t relay_log = 0, polled_at = 0;
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     if constexpr (!board::kHosted)
@@ -25219,6 +25219,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (board::kFbTe && st.rest_count_owed(p.pans()) && p.rest_at() > now_ns())
             limit(p.rest_at() / 1000000 + 1);
 #endif
+        if (int64_t at = app.poll_at(polled_at); at >= 0)
+            limit(at);
         if (sys && !app.leaned())
             limit(sys->next_at());
 #if FD_NET
@@ -25814,7 +25816,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
         auto frame_alone = [&] { return n == 1 && evs.empty() && (frame || ev[0].data.fd == p.event_fd()); };
-        bool lean = !first && !lost && frame_alone() && app.lean_ahead(nms);
+        bool lean = !first && !lost && frame_alone() && app.lean_ahead(nms, polled_at);
+        if (!lean)
+            polled_at = nms;
         auto rests = [&](int64_t at) { return lean && (at < 0 || at > nms); };
         if (sys && !lean) {
             UsbDacState us;
@@ -26146,7 +26150,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             want_frame = true;
         }
         app.tick(nms, frame_only);
-        lean = app.leaned();
+        lean = lean && app.leaned();
         if constexpr (board::kReader)
             if (std::vector<uint64_t> lost = app.take_lost_covers(); !lost.empty())
                 library.shelf_again(lost);

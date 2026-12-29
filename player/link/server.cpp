@@ -1677,6 +1677,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return;
     ran_ = true;
     p->asked_at = now;
+    app_.ask_whole();
     once_ = {};
     namespace m = proto::msg;
     if (const char* why = link_gate(p->cls == LinkClass::web, c.type, !p->s->web_pending(), c.sealed)) {

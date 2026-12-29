@@ -1133,7 +1133,7 @@ constexpr int64_t kPowerPrepMs = 1000, kPowerSliceMs = 1500;
 constexpr int kStyleWaitPaint = 8, kSweepWaitPaint = 2, kTextHoldMs = 16;
 constexpr int64_t kSheetLayerMs = (tok::input_keyHoldMs >> kFxBits) * 3 / 4;
 constexpr int kPrebuildMs = kQuietMs;
-constexpr int64_t kTickWholeMs = 100, kWordsPullMs = 100;
+constexpr int64_t kTickWholeMs = 100, kSaverWholeMs = 500, kWordsPullMs = 100;
 constexpr int kIdsQuietMs = 2000;
 constexpr uint16_t kPanLayers[] = {kLayerPanRing, kLayerMark, kLayerMark1, kLayerMenu, kLayerMenu1, kLayerQp};
 constexpr int kPanPages = 2;
@@ -6960,6 +6960,7 @@ void App::apps_model(const AppsModel& m, int64_t now)
     now = step_time(now);
     if (m == apps_m_)
         return;
+    whole_ask_ = true;
     bool fresh = !m.asks.empty();
     for (const AppsAsk& a : apps_m_.asks)
         fresh = fresh && !(a.id == m.asks.front().id && a.sha == m.asks.front().sha);
@@ -7036,6 +7037,7 @@ void App::apps_done(const AppsDone& d, int64_t now)
         apps_errors_.back().insert(apps_errors_.back().end() - 1, name);
     else
         apps_errors_.push_back({name, why});
+    whole_ask_ = true;
     if (!off)
         apps_tick(now);
 }
@@ -15467,6 +15469,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
 {
     System sys(*this);
     now_ = now;
+    whole_ask_ = true;
     power_sync(now);
     if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed ||
                 e.type == SysEvent::VendorFailed)) {
@@ -22521,6 +22524,7 @@ void App::set_web_model(const WebModel& m, int64_t now)
         toast_.show(now, "web ui",
                     m.usb_label.empty() ? "account set up over usb" : m.usb_label + " set up the account over usb");
     }
+    whole_ask_ = whole_ask_ || !(m.ask == web_m_.ask);
     if (m != web_m_)
         web_m_ = m;
     if (!(m.now == web_now_))
@@ -41047,7 +41051,7 @@ void App::power_is(PowerSign p, int64_t now)
     if (p == was)
         return;
     battery_at_ = -1;
-    power_new_ = true;
+    power_new_ = whole_ask_ = true;
     if (p == PowerSign::None) {
         if (plug_at_ < 0)
             plug_out_at_ = now;
@@ -41652,11 +41656,19 @@ bool App::tick_light(int64_t now, bool sv) const
     bool runs = np_runs(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
-    return (move_.live() || runs || sv) && now - whole_at_ < kTickWholeMs - period_ms() && over_ == Over::None &&
+    bool soon = sv ? !whole_ask_ && whole_at_ > 0 && now < whole_due_ : now - whole_at_ < kTickWholeMs - period_ms();
+    return (move_.live() || runs || sv) && soon && over_ == Over::None &&
            !mini_ && !off_ && !po_ && !storage_ && !lock_shown_ && (sv || !saver_.visible(now)) &&
            !style_on() && !finger_ && !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ &&
            !np_commit_ && !(player_ && player_->postponed());
 }
+
+bool App::lean_ahead(int64_t now, int64_t polled) const
+{
+    return now - polled < kTickWholeMs - period_ms() && saver_lean(now + step_skew_);
+}
+
+int64_t App::poll_at(int64_t polled) const { return sv_lean_ ? polled + kTickWholeMs + period_ms() : -1; }
 
 bool App::saver_lean(int64_t now) const
 {
@@ -42062,6 +42074,7 @@ void App::tick_at(int64_t now, bool frame_only)
     tick_owed_ = light;
     if (!light) {
         whole_at_ = now;
+        whole_ask_ = false;
         power_sync(now);
         if constexpr (kUptCounts) {
             static int drawn = -1;
@@ -43080,26 +43093,34 @@ int64_t App::saver_boost_at() const
 int64_t App::wake_step() const
 {
     if (sv_lean_ && saver_light(now_)) {
-        int64_t at = saver_step(), whole = whole_at_ + kTickWholeMs + period_ms();
+        if (whole_ask_)
+            return now_ + 1;
+        int64_t at = saver_step(), whole = whole_due_ + 2 * period_ms();
         return at > now_ && (at - now_ <= kSaverDrawMs || at < whole) ? at : whole;
     }
     if (np_lean_ && np_runs(now_) && np_.words_moving())
         return std::max(now_ + 1, whole_at_ + kTickWholeMs);
     int64_t w = -1;
-    auto take = [&](int64_t t) {
+    auto wake = [&](int64_t t) {
         if (t > now_ && (w < 0 || t < w))
             w = t;
     };
-    if (tick_owed_)
-        take(std::max(now_ + 1,
-                      move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs
-                      : saver_light(now_)                 ? whole_at_ + kTickWholeMs + period_ms()
-                                                          : 0));
+    if (!tick_owed_)
+        whole_due_ = whole_at_ + kSaverWholeMs - period_ms();
+    auto take = [&](int64_t t) {
+        wake(t);
+        if (!tick_owed_ && t > whole_at_)
+            whole_due_ = std::min(whole_due_, std::max(t, whole_at_ + kTickWholeMs - period_ms()));
+    };
+    if (bool calm = saver_light(now_); tick_owed_ || (whole_ask_ && calm))
+        take(std::max(now_ + 1, calm ? (whole_ask_ ? 0 : whole_due_ + 2 * period_ms())
+                                : move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs
+                                                                : 0));
     if (player_ && player_->playing() &&
         (!player_->event_wakes() || (!off_ && (style_on() || lock_shown_ || saver_.visible(now_) ||
                                                (phase_ == Phase::Np && np_.lyrics_shown()) ||
                                                (phase_ == Phase::Page && top() == PageId::Album && album_.book())))))
-        take(now_ + ms(tok::motion_progress));
+        wake(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
     if (player_ && player_->playing())
@@ -43213,7 +43234,7 @@ int64_t App::wake_step() const
             else if (wait_wakes_ > 0)
                 take(now_ + 16);
         }
-    take(gpu_ahead_wake());
+    wake(gpu_ahead_wake());
     if (!off_ && sv_copy_)
         take(now_ + (sv_over() ? kSvCopyMs : 16));
     if (!style_on() && (np_.kept() || keep_view_at_ >= 0))
@@ -43272,7 +43293,7 @@ int64_t App::wake_step() const
         if (saver_.searching() || saver_.laying())
             take(now_ + Saver::kHeldTickMs);
         if ((over_ == Over::None || saver_behind()) && !saver_.stale(now_))
-            take(saver_step());
+            wake(saver_step());
         else if (over_ != Over::None && !saver_behind())
             take(saver_.event_at(now_));
         if (saver_.np_shown(now_))
@@ -43333,7 +43354,7 @@ int64_t App::wake_step() const
     if (eqs_.listing() || eqs_.renaming() || pled_.renaming() || eqs_.exporting() || eqs_.writes_held() || backup_seq_)
         take(now_ + 50);
     if (player_ && player_->eq_busy())
-        take(now_ + 16);
+        wake(now_ + 16);
     take(sleep_at_);
     if (eq_waiting_)
         take(eq_wait_at_ < 0 ? now_ : eq_wait_at_ + kEqWaitMs);
@@ -43469,7 +43490,7 @@ int64_t App::wake_step() const
     if (plug_at_ >= 0)
         take(std::max(plug_at_, now_ + 100));
     if (status_shown() || over_ == Over::PullDown)
-        take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
+        wake(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
     if constexpr (board::kStyleUi)
         if (style_on() && style_.page() == style::Screen::Np)
             take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
@@ -43494,8 +43515,8 @@ int64_t App::wake_step() const
         take(toast_.wake_at(now_));
     }
     if (np_lines_live())
-        take(np_.wake_at(pos_seen_, pos_seen_at_, now_));
-    take(lyric_boost_at());
+        wake(np_.wake_at(pos_seen_, pos_seen_at_, now_));
+    wake(lyric_boost_at());
     take(saver_boost_at());
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));

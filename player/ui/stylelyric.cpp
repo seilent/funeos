@@ -206,6 +206,8 @@ void Style::lyric_line(int k)
             r.small = small;
             l.whole = l.whole && g.complete;
             r.run = std::move(g);
+            if (!small && timed)
+                lyric_stops(k, r);
             l.rows.push_back(std::move(r));
             y += small ? kSmallH : kTRowH;
         }
@@ -227,6 +229,93 @@ void Style::lyric_line(int k)
             }
     l.h = y;
     l.laid = true;
+}
+
+void Style::lyric_stops(int k, LyrRow& r)
+{
+    const std::vector<LrcLine>& all = lyf_.text->lines;
+    const LrcLine& l = all[(size_t)k];
+    if (l.words.empty())
+        return;
+    int64_t next = (size_t)k + 1 < all.size() ? all[(size_t)k + 1].ms - l.ms : INT32_MAX;
+    std::vector<LetterBox> boxes;
+    std::vector<LetterSpan> letters;
+    row_letters(fonts_, r.run, boxes, letters);
+    for (size_t i = 0; i < l.words.size(); i++) {
+        uint32_t from = l.words[i].byte, to = UINT32_MAX;
+        for (const LrcWord& w : l.words)
+            to = w.byte > from ? std::min<uint32_t>(to, w.byte) : to;
+        LyrStop s;
+        s.at = l.words[i].ms;
+        s.end = std::max(s.at + 1, (int32_t)std::min<int64_t>(lrc_word_end(l, l.words, i, next, false), INT32_MAX));
+        uint32_t first = 0, last = 0;
+        bool any = false;
+        for (const LetterSpan& t : letters) {
+            if (t.byte < from || t.byte >= to)
+                continue;
+            int x0 = r.x + t.x0 / 64, x1 = r.x + (t.x1 + 63) / 64;
+            first = any ? first : t.byte;
+            last = t.byte;
+            s.x0 = any ? std::min(s.x0, x0) : x0;
+            s.x1 = any ? std::max(s.x1, x1) : x1;
+            any = true;
+        }
+        s.left = last != first ? last < first : r.x > kX0;
+        if (any && s.x1 > s.x0)
+            r.stops.push_back(s);
+    }
+    std::stable_sort(r.stops.begin(), r.stops.end(), [](const LyrStop& a, const LyrStop& b) { return a.at < b.at; });
+    LyrSpan span[kLyrSeen];
+    for (const LyrStop& s : r.stops)
+        r.whole = r.whole || lyric_pieces(r, span, lyric_spans(r, (s.at + s.end) / 2, span, kLyrSeen)) > kLyrPieces;
+}
+
+int Style::lyric_spans(const LyrRow& r, int64_t into, LyrSpan* out, int most)
+{
+    constexpr int kNear = 2;
+    int n = 0;
+    for (const LyrStop& s : r.stops) {
+        if (into <= s.at || n == most)
+            continue;
+        double p = std::clamp((double)(into - s.at) / (s.end - s.at), 0.0, 1.0);
+        int way = px((s.x1 - s.x0) * p);
+        if (way > 0)
+            out[n++] = s.left ? LyrSpan{s.x1 - way, s.x1} : LyrSpan{s.x0, s.x0 + way};
+    }
+    std::sort(out, out + n, [](const LyrSpan& a, const LyrSpan& b) { return a.x0 < b.x0; });
+    int k = 0;
+    for (int i = 1; i < n; i++)
+        if (out[i].x0 <= out[k].x1 + kNear)
+            out[k].x1 = std::max(out[k].x1, out[i].x1);
+        else
+            out[++k] = out[i];
+    return n ? k + 1 : 0;
+}
+
+int Style::lyric_pieces(const LyrRow& r, const LyrSpan* s, int n)
+{
+    if (!n)
+        return 1;
+    return 2 * n - 1 + (s[0].x0 > r.x + kInk) + (s[n - 1].x1 < r.x + r.w - kInk);
+}
+
+uint64_t Style::lyric_words(int64_t& due) const
+{
+    uint64_t key = 0;
+    const LyrText& t = lyr_.text[lyr_.cur];
+    if (!t.timed || lyr_.lit < 0)
+        return key;
+    const LyrLine& l = t.lines[(size_t)lyr_.lit];
+    int64_t into = lyf_.sung - l.ms;
+    for (const LyrRow& r : l.rows)
+        for (const LyrStop& s : r.stops) {
+            int64_t wide = std::max(1, s.x1 - s.x0), len = s.end - s.at;
+            int64_t done = into <= s.at ? 0 : std::min(wide, (into - s.at) * wide / len);
+            key = key * 31 + (uint64_t)done;
+            int64_t at = done >= wide ? INT64_MAX : s.at + std::max<int64_t>(1, ((done + 1) * len + wide - 1) / wide);
+            due = std::min(due, at == INT64_MAX ? at : at - into);
+        }
+    return key;
 }
 
 int Style::lyric_step_of(const LyrLine& l) { return l.gap ? 0 : l.h + kGap; }
@@ -697,7 +786,9 @@ void Style::lyric_step(int64_t now)
     }
     if (own && t.timed)
         lyric_follow(now);
-    if (!busy() && lyric_runs(now))
+    int64_t due = INT64_MAX;
+    uint64_t words = lyric_words(due);
+    if (words != std::exchange(lyr_.words, words) || (!busy() && lyric_runs(now)))
         seq_++;
     if (lyr_.hand)
         lyric_scroll(now);
@@ -876,6 +967,10 @@ int64_t Style::lyric_wake(int64_t now) const
         return w;
     if (int k = lyric_after(lyr_.ref); k >= 0 && !lyr_.hand)
         take(std::max(now + 1, now + t.lines[(size_t)k].ms - kMoveMs - lyf_.sung));
+    int64_t due = INT64_MAX;
+    lyric_words(due);
+    if (due < INT64_MAX)
+        take(std::max(now + 1, now + due));
     int k = std::max(lrc_at(lyf_.text->lines, lyf_.sung), -1) + 1;
     if (k < (int)t.lines.size())
         take(std::max(now + 1, now + t.lines[(size_t)k].ms - lyf_.sung));
@@ -896,22 +991,47 @@ void Style::lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, double 
     int a = px(256 * at.a * in * part);
     Rect src{std::max(0, r.x - kInk), k * kTRowH, std::min(kRail, r.x + r.w + kInk), (k + 1) * kTRowH};
     clip = clip.intersect({src.x0, at.y, src.x1, at.y + kTRowH});
-    if (Op* o = a <= 0 || clip.empty() ? nullptr : f.add(OpKind::Quad, id++)) {
-        double lit = at.text == lyr_.cur ? lyric_lit(at.line, now) : 0;
-        o->layer = kStyT;
-        o->version = p.ver;
-        o->stand = p.stand();
-        o->src = src;
-        o->xf = Xform::at(0, fx_int(at.y - src.y0));
-        o->clip = clip;
-        o->cut = true;
-        o->a = a;
-        o->rgb = !t.timed ? roles_.light
-                 : r.small ? roles_.text2
-                           : key_mix(roles_.text2, roles_.light, (fx)std::lround(lit * kOne));
-        if (double tap = at.line == lyr_.tap ? lyric_tapped(now) : 0; tap > 0 && !r.small)
-            o->rgb = key_mix(o->rgb, roles_.key, (fx)std::lround(tap * kOne));
+    if (a <= 0 || clip.empty())
+        return;
+    double lit = at.text == lyr_.cur ? lyric_lit(at.line, now) : 0, tap = at.line == lyr_.tap ? lyric_tapped(now) : 0;
+    auto put = [&](int x0, int x1, double light) {
+        Rect cut = clip.intersect({x0, clip.y0, x1, clip.y1});
+        if (Op* o = cut.empty() ? nullptr : f.add(OpKind::Quad, id++)) {
+            o->layer = kStyT;
+            o->version = p.ver;
+            o->stand = p.stand();
+            o->src = {std::max(src.x0, x0), src.y0, std::min(src.x1, x1), src.y1};
+            o->xf = Xform::at(0, fx_int(at.y - src.y0));
+            o->clip = cut;
+            o->cut = true;
+            o->a = a;
+            o->rgb = !t.timed  ? roles_.light
+                     : r.small ? roles_.text2
+                               : key_mix(roles_.text2, roles_.light, (fx)std::lround(light * kOne));
+            if (tap > 0 && !r.small)
+                o->rgb = key_mix(o->rgb, roles_.key, (fx)std::lround(tap * kOne));
+        }
+    };
+    if (r.stops.empty() || lit <= 0) {
+        put(src.x0, src.x1, lit);
+        return;
     }
+    int64_t into = at.text == lyr_.cur ? lyf_.sung - t.lines[(size_t)at.line].ms : INT64_MAX / 2;
+    lit = at.line == lyr_.lit ? 1 : lit;
+    if (r.whole) {
+        put(src.x0, src.x1, into > r.stops.front().at ? lit : 0);
+        return;
+    }
+    LyrSpan span[kLyrSeen];
+    int x = src.x0;
+    for (int i = 0, n = lyric_spans(r, into, span, kLyrSeen); i < n; i++) {
+        int x0 = span[i].x0 <= r.x + kInk ? src.x0 : span[i].x0;
+        int x1 = span[i].x1 >= r.x + r.w - kInk ? src.x1 : span[i].x1;
+        put(x, x0, 0);
+        put(x0, x1, lit);
+        x = x1;
+    }
+    put(x, src.x1, 0);
 }
 
 double Style::lyric_tapped(int64_t now) const

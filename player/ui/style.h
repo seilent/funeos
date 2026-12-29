@@ -3703,13 +3703,23 @@ private:
         }
         return out;
     }
-    static constexpr int kLyrSeen = 32, kLyrOutMs = 800, kGoalMs = 3000, kTapInMs = 80, kTapMs = 600;
+    static constexpr int kLyrSeen = 32, kLyrOutMs = 800, kGoalMs = 3000, kTapInMs = 80, kTapMs = 600,
+                         kLyrPieces = 4;
+    struct LyrStop {
+        int32_t at = 0, end = 0;
+        int x0 = 0, x1 = 0;
+        bool left = false;
+    };
+    struct LyrSpan {
+        int x0 = 0, x1 = 0;
+    };
     struct LyrRow {
         GlyphRun run;
         int x = 0, w = 0, y = 0;
-        bool small = false;
+        bool small = false, whole = false;
         double edge = 1;
         int tick = 0;
+        std::vector<LyrStop> stops;
     };
     struct LyrLine {
         int64_t ms = 0;
@@ -3748,6 +3758,7 @@ private:
         int64_t at = -1, still = 0, goal_at = -1, tap_at = -1, pair_at = -1, edge_at = -1;
         int tick = 0;
         bool edges = false;
+        uint64_t words = 0;
         LyrText text[2];
         LyrCell cell[kTRows];
         LyrLight light[4];
@@ -3766,6 +3777,10 @@ private:
     void lyric_times();
     void lyric_line(int k);
     static int lyric_step_of(const LyrLine& l);
+    void lyric_stops(int k, LyrRow& r);
+    static int lyric_spans(const LyrRow& r, int64_t into, LyrSpan* out, int most);
+    static int lyric_pieces(const LyrRow& r, const LyrSpan* s, int n);
+    uint64_t lyric_words(int64_t& due) const;
     void lyric_lay(int ref, double at);
     double lyric_way(int from, int to) const;
     double lyric_place(int64_t now) const;

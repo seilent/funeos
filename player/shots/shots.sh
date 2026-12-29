@@ -35,7 +35,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     note:500:0 note:500:1 note:500:2 note:500:3
     note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 delro:600 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
     toast:1200:wrap toast:1200:wrap3 toast:1200:line toast:1500:shrink toast:50:wrap3 toast:3900:wrap3
-    toast:1200:press3 toast:1200:intl toast:1200:long
+    toast:1200:press3 toast:1200:intl toast:1200:long toast:1200:count toast:1200:countlong
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:100:editkey:saver:close
     settings:500:editkey:saver:close settings:500:editkey:screenoff settings:500:editkey:normalization:quiet
@@ -890,7 +890,7 @@ for style_queue in queue:1000:1:play:pos110:clock:qn132at12 queue:1000:1:pos110:
     queue:1000:1:play:pos110:clock:qn14at1:qodd queue:1000:1:play:pos110:clock:qn14at2:qodd \
     queue:1000:1:play:pos110:clock:qn14at3:qodd queue:1000:1:play:pos110:clock:qn14at4:qodd \
     queue:1000:1:play:pos110:clock:qn1at1:qbook queue:1000:1:play:pos110:clock:qn4at1:qstream \
-    np:1000:1:play:pos110:clock:qn132at12; do
+    queue:1000:1:play:pos110:clock:qn132at12:qsaved np:1000:1:play:pos110:clock:qn132at12; do
     style_list+=("style:$style_queue:accentoff:black:$queue_scheme")
 done
 [[ $board == m500 ]] && for style_pins in recent9 pins3:recent9 pinsame:recent9 pins11:recent9 pins5:none pins3:empty \

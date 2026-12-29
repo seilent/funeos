@@ -1233,6 +1233,8 @@ struct NoticeRow {
     bool whole = false;
 };
 
+constexpr const char* kCountWords = "# of # songs";
+
 constexpr NoticeRow kNoticeRows[] = {
     {"keyboard test", "*", "Keyboard test: {b}"},
     {"bluetooth", "hold play 2 s to leave", "Hold Play 2 s to leave"},
@@ -1324,6 +1326,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"logs not copied", "*", "Logs not copied, {b}"},
     {"logs copied", "*", "Logs copied, {b}", true},
     {"logs downloaded", "*", "Logs downloaded, {b}", true},
+    {"added to *", kCountWords, "{b} added to {a}"},
     {"added to favorites", "*", nullptr},
     {"already in favorites", "*", nullptr},
     {"removed from favorites", "*", nullptr},
@@ -1438,8 +1441,23 @@ constexpr NoticeRow kNoticeRows[] = {
     {"airplane mode", "off", "Airplane mode is off"},
 };
 
+bool counts_songs(std::string_view s)
+{
+    constexpr std::string_view kDigits = "0123456789", kOf = " of ";
+    size_t n = s.find_first_not_of(kDigits);
+    if (!n || n == s.npos || s.substr(n, kOf.size()) != kOf)
+        return false;
+    s.remove_prefix(n + kOf.size());
+    n = s.find_first_not_of(kDigits);
+    return n && n != s.npos && s.substr(n) == " songs";
+}
+
 bool notice_match(std::string_view p, std::string_view s, std::string& got)
 {
+    if (p == kCountWords) {
+        got = s;
+        return counts_songs(s);
+    }
     size_t k = p.find('*');
     if (k == p.npos)
         return s == p;
@@ -27719,9 +27737,9 @@ void App::style_queue_tap(int64_t now)
 void App::style_queue_save(int64_t now)
 {
     if constexpr (board::kStyleUi) {
-        std::vector<uint32_t> tracks;
+        SheetTarget t;
         if (over_ != Over::None || kbd_.active() || storage_ || off_ || !page_settled() || !prefs().playlists ||
-            !queue_tracks(tracks)) {
+            !queue_tracks(t)) {
             log_info("funeos: style queue save refused over %d at %lld\n", (int)over_, (long long)now);
             return;
         }
@@ -27732,10 +27750,9 @@ void App::style_queue_save(int64_t now)
         more_own_ = more_leave_ = false;
         more_go_ = style::Verb::More;
         more_verbs_.clear();
-        sheet_ = SheetTarget{};
+        sheet_ = std::move(t);
         sheet_.kind = Kind::Album;
         sheet_.title = "now playing";
-        sheet_.tracks = std::move(tracks);
         sheet_.more = sheet_.lists = true;
         open_picker(now);
     }
@@ -34144,7 +34161,7 @@ bool App::np_row_sheet(SheetAsk& a) const
     t.kind = Kind::Album;
     t.title = "now playing";
     t.np_row = true;
-    if (prefs().playlists && queue_tracks(t.tracks)) {
+    if (prefs().playlists && queue_tracks(t)) {
         t.lists = true;
         a.verbs.push_back("add to playlist");
     }
@@ -34152,18 +34169,19 @@ bool App::np_row_sheet(SheetAsk& a) const
     return true;
 }
 
-bool App::queue_tracks(std::vector<uint32_t>& out) const
+bool App::queue_tracks(SheetTarget& to) const
 {
-    out.clear();
+    to.tracks.clear();
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (!lib || !player_ || player_->library() != lib)
         return false;
-    for (uint32_t s = 0, n = player_->slots(); s < n; s++) {
+    to.queued = player_->slots();
+    for (uint32_t s = 0; s < to.queued; s++) {
         uint32_t t = player_->track_at(s);
         if (t < lib->tracks() && !(books_on() && lib->track(t).kind) && !deleting(t))
-            out.push_back(t);
+            to.tracks.push_back(t);
     }
-    return !out.empty();
+    return !to.tracks.empty();
 }
 
 void App::queue_clear(int64_t now)
@@ -37295,8 +37313,11 @@ void App::run_pick(int i, int64_t now)
         return;
     show_lists(now);
     log_info("funeos: add to playlist, %d of %zu songs, %.2f ms\n", n, tracks.size(), (prof::mono_ns() - t0) / 1e6);
-    const bool had = !n && favs_ && src == favs_->list().source;
-    toast_.show(now, had ? "already in favorites" : "added to " + name, sheet_.title);
+    const bool favs = favs_ && src == favs_->list().source, had = !n && favs;
+    size_t in = favs ? tracks.size() : (size_t)std::max(n, 0);
+    bool part = !had && in && in < sheet_.queued;
+    toast_.show(now, had ? "already in favorites" : "added to " + name,
+                part ? std::to_string(in) + " of " + songs_label(sheet_.queued) : sheet_.title);
 }
 
 void App::run_entry_verb(const std::string& verb, int64_t now)

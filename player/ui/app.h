@@ -3061,7 +3061,7 @@ private:
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
-        uint32_t index = kNone, slot = 0, start = 0, book = kNone, song = kNone;
+        uint32_t index = kNone, slot = 0, start = 0, book = kNone, song = kNone, queued = 0;
         uint64_t key = 0, epub = 0;
         int lead = 0, mark = -1, tail = -1;
         std::vector<uint32_t> tracks;
@@ -4132,7 +4132,7 @@ private:
     bool unread_hold(int64_t now);
     bool list_sheet(const Playlist* pl, SheetAsk& a) const;
     bool np_row_sheet(SheetAsk& a) const;
-    bool queue_tracks(std::vector<uint32_t>& out) const;
+    bool queue_tracks(SheetTarget& t) const;
     void queue_clear(int64_t now);
     bool eq_sheet(SheetAsk& a);
     bool card_ok() const { return !storage_ && card_mounted(); }

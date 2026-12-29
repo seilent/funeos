@@ -95,9 +95,11 @@ constexpr bool gl_toned(const GlDraw& d) { return d.gain != kGlAlphaOne || d.lif
 
 constexpr bool gl_celled(GlOp op) { return op == GlOp::Quad || op == GlOp::ScrimMix; }
 
-constexpr uint32_t gl_cells(const GlDraw& d) { return gl_celled(d.op) ? d.mode & 0xFFFF : 0; }
+constexpr bool gl_grain(const GlDraw& d) { return d.op == GlOp::Quad && gl_lane(d.fmt) >= 0 && d.mode; }
 
-constexpr uint32_t gl_cell_at(const GlDraw& d) { return gl_celled(d.op) ? d.mode >> 16 : 0; }
+constexpr uint32_t gl_cells(const GlDraw& d) { return gl_celled(d.op) && !gl_grain(d) ? d.mode & 0xFFFF : 0; }
+
+constexpr uint32_t gl_cell_at(const GlDraw& d) { return gl_celled(d.op) && !gl_grain(d) ? d.mode >> 16 : 0; }
 
 constexpr uint32_t gl_cell_mode(uint32_t at, uint32_t n) { return at << 16 | n; }
 

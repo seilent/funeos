@@ -6667,6 +6667,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 if (x1 > x0 && y1 > y0)
                     c = c.intersect(Rect{(int)x0, (int)y0, (int)x1 + 1, (int)y1 + 1});
                 int64_t a = 0;
+                const int64_t was = drawn;
                 auto add = [&](Rect r) {
                     a += r.empty() ? 0 : (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0);
                     for (int k = 0; k < ins; k++)
@@ -6683,12 +6684,16 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                             .intersect(c));
                 if (!cells)
                     add(c);
+                if (gl_grain(g)) {
+                    a /= grain_every(g.mode);
+                    drawn = was + (drawn - was) / grain_every(g.mode);
+                }
                 px += a;
                 bool solid = g.op == GlOp::Fill ? (g.color >> 24) == 255 : g.fmt == GlFmt::Opaque;
                 bool blend = g.blend == GlBlend::Over && (g.alpha < kGlAlphaOne || !solid);
                 if (blend)
                     blended += a;
-                std::string of = cells ? " cells " + std::to_string(cells) : "";
+                std::string of = cells ? " cells " + std::to_string(cells) : gl_grain(g) ? " points" : "";
                 if (list)
                     log_info("funeos: gl draw %s %d %u: op %u key %d fmt %u blend %u alpha %u clip %d,%d,%d,%d "
                              "kpx %lld%s%s%s%s\n",

@@ -16,6 +16,7 @@
 #include "../core/fiber.h"
 #include "../core/log.h"
 #include "../core/prof.h"
+#include "../gfx/grain.h"
 #include "../gfx/wrap.h"
 #include "../lib/util.h"
 #include "luma.h"
@@ -587,7 +588,7 @@ constexpr int kMvBands = tok::mvBands >> kFxBits;
 constexpr uint32_t kMvInk = kWhite;
 constexpr uint32_t kMvWhite = tok::color_mvWhite;
 constexpr uint32_t kMvShade = tok::color_black;
-constexpr int kMvCellDiv = 2, kMvFxDiv = 4, kMvGrainDiv = 2, kMvUnits = 10, kMvPathSteps = 16;
+constexpr int kMvCellDiv = 2, kMvFxDiv = 4, kMvGrainDiv = kGrainScale, kMvUnits = 10, kMvPathSteps = 16;
 constexpr int64_t kMvPathMs = 100, kMvWideNs = 2000000;
 constexpr int kMvLegibleA = alpha256(tok::mvLegibleA);
 
@@ -24777,6 +24778,7 @@ struct MvQuads {
     uint32_t ink = 0, on = 0, shade = 0;
     bool split = false, smooth = false;
     fx dx = 0, dy = 0;
+    GrainPic grain;
 
     int room() const { return std::min<int>(end - op, Frame::kOps - f.n - tail); }
     void add(Rect src, int x, int y, fx scale, uint32_t rgb, int a)
@@ -24825,6 +24827,7 @@ struct MvQuads {
             o->sample = Sample::Linear;
         o->rgb = rgb;
         o->a = std::min(a, 256);
+        o->grain = grain;
     }
 };
 
@@ -25858,6 +25861,13 @@ int Saver::mv_card_fade(int64_t now) const
                                                   std::max<int64_t>(1, mv_card_ms())));
 }
 
+static uint32_t mv_grain_mode()
+{
+    constexpr uint32_t every = (uint32_t)(tok::mvGrainEvery >> kFxBits);
+    static_assert(every >= kGrainEveryMin && every < 1u << 16, "a grain cell is a rare one");
+    return grain_mode(every, (uint32_t)std::min(255, alpha256(tok::mvGrainLo)));
+}
+
 void Saver::mv_fx_build(MvFx& j)
 {
     j.edge.assign((size_t)j.ew * j.eh, 0);
@@ -25869,14 +25879,9 @@ void Saver::mv_fx_build(MvFx& j)
         for (int x = 0; x < j.lw; x++)
             j.leak[LiveL::index(j.lw, j.lh, x, y)] =
                 (uint8_t)std::lround(mv_falloff(x + 0.5, y + 0.5, j.lw, j.lh) * 255);
-    std::mt19937 rng(0x6d76u);
-    uint32_t every = (uint32_t)std::max(1, tok::mvGrainEvery >> kFxBits),
-             lo = (uint32_t)std::min(255, alpha256(tok::mvGrainLo));
     j.grain.assign((size_t)j.gw * j.gh, 0);
-    for (int y = 0; y < j.gh; y++)
-        for (int x = 0; x < j.gw; x++)
-            if (rng() % every == 0)
-                j.grain[LiveL::index(j.gw, j.gh, x, y)] = (uint8_t)(lo + rng() % (256 - lo));
+    grain_each(j.gw, j.gh, mv_grain_mode(),
+               [&](int x, int y, uint8_t v) { j.grain[LiveL::index(j.gw, j.gh, x, y)] = v; });
     cover_runs_build(j.edge_runs, j.edge.data(), j.ew, j.eh, j.ew);
     cover_runs_build(j.leak_runs, j.leak.data(), j.lw, j.lh, j.lw);
     cover_runs_build(j.grain_runs, j.grain.data(), j.gw, j.gh, j.gw);
@@ -25906,6 +25911,7 @@ void Saver::mv_fx_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, 
     uint32_t step = (uint32_t)(pos / std::max<int64_t>(1, ms(tok::motion_mvGrainStep)));
     int o1 = (int)(step * 7919u % (uint32_t)(band + 1)), o2 = (int)((step * 104729u + 31u) % (uint32_t)(band + 1));
     qd.layer = kMvGrain;
+    qd.grain = {mv_grain_mode(), (uint16_t)j->gw, (uint16_t)j->gh};
     if (!(layers & 4))
         return;
     qd.add({0, o1, j->gw, o1 + band}, 0, -o1 * kMvGrainDiv, fx_int(kMvGrainDiv), kMvInk, ga);

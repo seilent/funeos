@@ -14,6 +14,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <map>
+#include <numeric>
 #include <poll.h>
 #include <pthread.h>
 #include <set>
@@ -210,6 +211,17 @@ const char* kFsCoverBare[4] = {FRAG("uniform sampler2D s0;\n"
                                     "uniform vec4 cp;\n"
                                     "varying highp vec2 v0;\n"
                                     "void main() { gl_FragColor = texture2D(s0, v0).a * cp; }\n")};
+
+const char* kVsGrain = "attribute vec4 p;\n"
+                       "uniform mat4 m;\n"
+                       "uniform vec4 st0;\n"
+                       "varying highp float v0;\n"
+                       "void main() { gl_Position = m * vec4(p.xy + st0.xy, 0.0, 1.0);\n"
+                       "  gl_PointSize = st0.z; v0 = p.z / 255.0; }\n";
+
+const char* kFsGrain = FRAG("uniform vec4 cp;\n"
+                            "varying highp float v0;\n"
+                            "void main() { gl_FragColor = cp * v0; }\n");
 
 const char* kFsGround = FRAG("uniform sampler2D s0;\n"
                              "uniform vec4 col;\n"
@@ -548,13 +560,23 @@ struct OwnSum {
     std::map<uint32_t, uint32_t> ids;
 };
 
+constexpr size_t kGrains = 8;
+
+struct Grain {
+    uint32_t mode = 0;
+    int w = 0, h = 0, x0 = 0, x1 = 0;
+    std::vector<uint16_t> at;
+    std::vector<GLint> row;
+};
+
 struct Gpu {
     Egl egl{};
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
-    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4];
+    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain;
+    std::vector<Grain> grains;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
@@ -1103,6 +1125,47 @@ bool whole_px(const Gpu& g, const GlDraw& d, float* from, float* to)
     return true;
 }
 
+const Grain& grain_of(Gpu& g, const GlDraw& d)
+{
+    const fd::GlRect& p = d.sub[2];
+    const int x0 = p.x0, x1 = p.x0 + d.sub[0].x1 - d.sub[0].x0;
+    for (const Grain& k : g.grains)
+        if (k.mode == d.mode && k.w == p.x1 && k.h == p.y1 && k.x0 == x0 && k.x1 == x1)
+            return k;
+    if (g.grains.size() == kGrains)
+        g.grains.erase(g.grains.begin());
+    Grain& k = g.grains.emplace_back(Grain{d.mode, p.x1, p.y1, x0, x1, {}, {}});
+    k.row.assign((size_t)k.h + 1, 0);
+    fd::grain_each(k.w, k.h, k.mode, [&](int x, int y, uint8_t v) {
+        if (x < x0 || x >= x1)
+            return;
+        k.at.insert(k.at.end(), {(uint16_t)x, (uint16_t)y, v, 0});
+        k.row[(size_t)y + 1]++;
+    });
+    std::partial_sum(k.row.begin(), k.row.end(), k.row.begin());
+    return k;
+}
+
+void draw_grain(Gpu& g, const GlDraw& d, const float* from, float size)
+{
+    const fd::GlRect &s = d.sub[0], &at = d.sub[2];
+    const Grain& k = grain_of(g, d);
+    const GLint first = k.row[(size_t)at.y0], n = k.row[(size_t)(at.y0 + s.y1 - s.y0)] - first;
+    if (n == 0)
+        return;
+    const Prog& p = g.grain;
+    use(g, p);
+    float m[16], a = d.alpha / (float)fd::kGlAlphaOne;
+    fd::gl_rect(m, from[0], from[1], size, size, g.vw, g.vh);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
+    g.gl.Uniform4f(p.st0, 0.5f - (float)at.x0, 0.5f - (float)at.y0, size, 0);
+    g.gl.Uniform4f(p.cp, (float)(d.color >> 16 & 0xFF) / 255.0f * a, (float)(d.color >> 8 & 0xFF) / 255.0f * a,
+                   (float)(d.color & 0xFF) / 255.0f * a, a);
+    g.gl.VertexAttribPointer((GLuint)p.p, 4, GL_UNSIGNED_SHORT, 0, 0, k.at.data());
+    g.gl.DrawArrays(GL_POINTS, first, n);
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+}
+
 GLsizei edge_strips(const Gpu& g, const float* m, const fd::GlRect& r, const fd::GlRect& in, float* at)
 {
     const fd::GlRect edge[4] = {{r.x0, r.y0, r.x1, in.y0}, {r.x0, in.y1, r.x1, r.y1}, {r.x0, in.y0, in.x0, in.y1},
@@ -1147,6 +1210,15 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
     float lo[2] = {0, 0}, span[2] = {1, 1};
     bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && fd::gl_upright(d.m) && g.vw > 0 && g.vh > 0;
     float from[2] = {}, to[2] = {};
+    if (fd::gl_grain(d) && snap && whole_px(g, d, from, to)) {
+        const fd::GlRect& s = d.sub[0];
+        const float size = (to[0] - from[0]) / (float)(s.x1 - s.x0);
+        if (size == (to[1] - from[1]) / (float)(s.y1 - s.y0)) {
+            blend(g, on);
+            draw_grain(g, d, from, size);
+            return;
+        }
+    }
     const Prog* bare = kBare ? bare_of(g, d, p) : nullptr;
     const bool all = bare && (&p == &g.strip || tap_whole(g, d));
     const Prog* straight = all || !snap || fd::gl_cells(d) ? nullptr : kBare ? bare : straight_of(g, d, p);
@@ -1531,6 +1603,16 @@ void warm(Gpu& g)
         d.fmt = fmt;
         draw(g, d, d.clip);
     }
+    d.fmt = fd::GlFmt::Cover;
+    d.filter = GlFilter::Nearest;
+    d.mode = fd::grain_mode(fd::kGrainEveryMin, 64);
+    d.sub[2] = fd::GlRect{0, 0, n, n};
+    fd::gl_rect(d.m, 0, 0, n, n, n, n);
+    draw(g, d, d.clip);
+    fd::gl_rect(d.m, 2, 2, 8, 8, n, n);
+    d.sub[2] = fd::GlRect{};
+    d.mode = 0;
+    d.filter = GlFilter::Linear;
     d.sub[0] = fd::GlRect{1, 1, n - 1, n - 1};
     d.sub[1] = fd::GlRect{};
     for (fd::GlFmt fmt : {fd::GlFmt::Premul, fd::GlFmt::Cover}) {
@@ -1747,6 +1829,10 @@ void up(Gpu& g)
             init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
     }
     g.gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &g.max_tex);
+    GLint point[2] = {};
+    g.gl.GetIntegerv(GL_ALIASED_POINT_SIZE_RANGE, point);
+    if (point[1] < fd::kGrainScale)
+        init_fail(gp::kErrGl, "points of %d px at most", point[1]);
     g.fill = make_prog(g, kFsFill);
     g.tex = make_prog(g, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
     g.expo = make_prog(g, kFsExpo);
@@ -1768,6 +1854,7 @@ void up(Gpu& g)
     }
     g.expol = make_prog(g, kFsExpoLean);
     g.tonel = make_prog(g, kFsToneLean);
+    g.grain = make_prog(g, kFsGrain, kVsGrain);
     g.ground = make_prog(g, kFsGround);
     g.reground = make_prog(g, kFsReground);
     g.unground = make_prog(g, kFsUnground);
@@ -1838,7 +1925,7 @@ void up(Gpu& g)
                           &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
-    if (g.expo.ex < 0 || g.tone.ex < 0 || g.tone.lum < 0)
+    if (g.expo.ex < 0 || g.tone.ex < 0 || g.tone.lum < 0 || g.grain.cp < 0 || g.grain.st0 < 0)
         init_fail(gp::kErrGl, "program locations");
     if constexpr (!fd::board::kGlFragHigh) {
         for (const Prog* p : {&g.texin, &g.expoin, &g.tonein, &g.coverin})

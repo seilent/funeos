@@ -25,6 +25,13 @@ enum class Blend : uint8_t { Copy, Over, Ground };
 
 enum class Seam : uint8_t { None, Left, Right };
 
+struct GrainPic {
+    uint32_t mode = 0;
+    uint16_t w = 0, h = 0;
+
+    bool operator==(const GrainPic& o) const { return mode == o.mode && w == o.w && h == o.h; }
+};
+
 struct Op {
     OpKind kind = OpKind::Fill;
     uint16_t id = 0;
@@ -54,6 +61,7 @@ struct Op {
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;
+    GrainPic grain;
 
     bool same(const Op& o) const;
 };

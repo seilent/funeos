@@ -4456,7 +4456,7 @@ bool Op::same(const Op& o) const
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
            solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
-           inner == o.inner && ox == o.ox && oy == o.oy;
+           inner == o.inner && ox == o.ox && oy == o.oy && grain == o.grain;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }

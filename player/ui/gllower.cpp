@@ -776,6 +776,16 @@ struct Lower {
         return true;
     }
 
+    void grain(const Op& o, const GlSrc& src, const GlRect& sub)
+    {
+        GlDraw& g = c.draws[c.count - 1];
+        if (!o.grain.mode || into || gl_lane(g.fmt) < 0 || g.filter != GlFilter::Nearest || src.step != 1 ||
+            !gl_upright(g.m))
+            return;
+        g.mode = o.grain.mode;
+        g.sub[2] = GlRect{sub.x0 - src.tx + (int)src.x0, sub.y0 - src.ty + (int)src.y0, o.grain.w, o.grain.h};
+    }
+
     void pane(const GlSrc& src, const GlRect& sub)
     {
         int gi = (int)c.count - 1;
@@ -1342,6 +1352,7 @@ struct Lower {
             if (folds == 1) {
                 if (cells(o, src, sub, fw))
                     continue;
+                grain(o, src, sub);
                 g->sub[1] = tap;
                 pane(src, sub);
                 fuse_over(c, tw, th, composed_at);

@@ -68062,9 +68062,9 @@ void App::draw_overlay(int64_t now, Presenter& p)
             return;
         }
 #ifdef FD_GL
-        bool own = !menu_master_;
+        bool own = !menu_master_, snap = pull_snap_.named && pull_page_ == pull_snap_.under;
 #else
-        bool own = true;
+        bool own = true, snap = false;
 #endif
         bool whole = over_dirty_ || !own || layer1_gen_ != over_gen_;
         Rect parts[PullDown::kDirty] = {kScreen}, d, pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(fonts_, now);
@@ -68075,7 +68075,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
             at = at.unite(pull_lit_r_);
         Rect moved = same_rect(at, pull_lit_r_) ? Rect{} : at.unite(pull_lit_r_);
         uint32_t pv = page_quad_ver();
-        if (pv != pull_page_ && !page_log_.span(pull_page_, pv, pg))
+        if (pv != pull_page_ && (snap || !page_log_.span(pull_page_, pv, pg)))
             pg = kScreen;
         pg = pg.unite(words_take());
         Rect pn = pull_panel_moved();

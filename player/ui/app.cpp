@@ -23307,6 +23307,7 @@ SettingsInfo App::settings_info() const
              (i.card || (!storage_ && (logs_in_web() || sys_->logs_area())));
     i.card_why = card_why();
     i.logs_busy = sys_ && sys_->logs_copying();
+    i.logs_s = i.logs_busy ? logs_s_ : 0;
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
     i.usb_web = web_usb_on();
@@ -42401,6 +42402,14 @@ void App::tick_at(int64_t now, bool frame_only)
         ((over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_) ||
          (link_ && link_->about_linked())))
         about_card(now);
+    if (!sys_ || !sys_->logs_copying()) {
+        logs_from_ = -1;
+        logs_s_ = 0;
+    } else if (logs_from_ < 0) {
+        logs_from_ = now;
+    } else if (bool idle = false; over_ == Over::None && !off_ && !finger_ && (!motion_term(&idle) || idle)) {
+        logs_s_ = (int)((now - logs_from_) / 1000);
+    }
     if (shown(PageId::Settings))
         settings_.set_info(settings_info(), now);
     power_tick(now);
@@ -43102,6 +43111,8 @@ int64_t App::wake_step() const
         take(now_ + 1000);
     if (style_on() && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
+    if (shown(PageId::Settings) && logs_from_ >= 0 && !off_)
+        take(now_ + 1000 - (now_ - logs_from_) % 1000);
     if (shown(PageId::Settings) && sleep_at_ > now_)
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
     if ((over_ == Over::PullDown || (pull_rests() && over_ == Over::None && !off_ && !style_on() && page_settled())) &&

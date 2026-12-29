@@ -142,6 +142,8 @@ void RecoveryRun::start(Job j, const char* line, std::function<void()> fn)
     menu_rows_ = page_.rows();
     menu_focus_ = page_.focus();
     page_.working(line);
+    work_ = line;
+    from_ = -1;
     finished_ = false;
     worker_ = std::thread([this, fn = std::move(fn)] {
         fn();
@@ -163,9 +165,24 @@ void RecoveryRun::tick(int64_t now)
         page_.set_row(older_row_, menu_rows_[(size_t)older_row_].value, menu_rows_[(size_t)older_row_].asks);
         older_row_ = -1;
     }
-    if (const char* line = step_.exchange(nullptr); line && job_ == Job::Logs)
+    if (const char* line = step_.exchange(nullptr); line && job_ == Job::Logs) {
         page_.working(line);
-    if (!worker_.joinable() || !finished_.load())
+        work_ = line;
+        from_ = -1;
+    }
+    if (worker_.joinable() && !finished_.load()) {
+        if (from_ < 0) {
+            from_ = now;
+            secs_ = 0;
+        }
+        if (int64_t s = (now - from_) / 1000; s > secs_) {
+            secs_ = s;
+            size_t at = std::min(work_.find(','), work_.size());
+            page_.working(work_.substr(0, at) + " " + std::to_string(s) + " s" + work_.substr(at));
+        }
+        return;
+    }
+    if (!worker_.joinable())
         return;
     worker_.join();
     Job j = job_;

@@ -61,6 +61,7 @@ struct SettingsInfo {
     bool news = false, logs = false, go_back = false, go_checking = false;
     std::string go_why;
     bool logs_busy = false;
+    int logs_s = 0;
     uint32_t held = 0;
     CardWhy card_why = CardWhy::None;
     int battery = -1, used_level = -1;
@@ -103,9 +104,9 @@ struct SettingsInfo {
                fetch_full == o.fetch_full && fetch_area == o.fetch_area && usb_debug_held == o.usb_debug_held &&
                usb_host == o.usb_host && web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
-               logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
-               card_why == o.card_why && battery == o.battery && used == o.used && used_before == o.used_before &&
-               used_level == o.used_level && used_over == o.used_over &&
+               logs == o.logs && logs_busy == o.logs_busy && logs_s == o.logs_s && held == o.held &&
+               firmware == o.firmware && card_why == o.card_why && battery == o.battery && used == o.used &&
+               used_before == o.used_before && used_level == o.used_level && used_over == o.used_over &&
                services == o.services && scrob[0] == o.scrob[0] && scrob[1] == o.scrob[1] &&
                go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105

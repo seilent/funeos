@@ -671,7 +671,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && info_.card && info_.backups)
         row(Key::ImportSettings, "import settings", "", true);
     if (!host && info_.logs) {
-        row(Key::CopyLogs, "copy logs", info_.logs_busy ? "copying" : "", true);
+        row(Key::CopyLogs, "copy logs",
+            !info_.logs_busy   ? ""
+            : info_.logs_s > 0 ? "copying " + std::to_string(info_.logs_s) + " s"
+                               : "copying",
+            true);
     }
     if (board::kCompanionCleared && prefs_.bt_radio)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
@@ -729,7 +733,7 @@ void SettingsPage::row_words(SRow& r) const
     else if (r.key == Key::Dsee)
         r.words.push_back("stopped");
     else if (r.key == Key::CopyLogs)
-        r.words.push_back("copying");
+        r.words.push_back("copying 888 s");
     else if (r.key == Key::CardState) {
         r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
         r.words.push_back("ejected");

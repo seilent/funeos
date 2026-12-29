@@ -41,6 +41,7 @@ public:
     void tick(int64_t now);
     bool finish(int64_t now, bool lost);
     bool busy() const { return done_ != nullptr || worker_.joinable(); }
+    int64_t wake_at() const { return worker_.joinable() && from_ >= 0 ? from_ + (secs_ + 1) * 1000 : -1; }
 
 private:
     enum class Job : uint8_t { None, BuiltIn, Install, Logs, Safe };
@@ -60,7 +61,8 @@ private:
     std::atomic<bool> finished_{false};
     std::atomic<const char*> step_{nullptr};
     UpdData result_ = UpdData::Failed;
-    std::string line_, menu_line_, why_, older_v_, top_line_, top_confirm_;
+    std::string line_, menu_line_, why_, older_v_, top_line_, top_confirm_, work_;
+    int64_t from_ = -1, secs_ = 0;
     bool top_player_ = false, top_own_ = false;
     int menu_focus_ = 0, older_row_ = -1;
     std::vector<RecoveryPage::Row> menu_rows_;

@@ -5704,7 +5704,8 @@ int run_recovery(Fonts& fonts)
         if ((!running || (gone && !(ir ? ir->busy() : rr.busy()))) && !pages.busy())
             break;
         int timeout = lit && !gone && shown.animating(nms) ? p.frame_wait(nms, drawn) : -1;
-        for (int64_t at : {shown.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : pages.wake_at(nms)})
+        for (int64_t at : {shown.wake_at(nms), in.deadline(), ir ? ir->wake_at(nms) : pages.wake_at(nms),
+                           ir ? (int64_t)-1 : rr.wake_at()})
             if (at >= 0) {
                 int d = (int)std::clamp<int64_t>(at - nms, 0, 60000);
                 timeout = timeout < 0 ? d : std::min(timeout, d);

@@ -1952,7 +1952,7 @@ bool AdjustHud::moving(int64_t now) const
         alpha256(press_k(now)) != drawn_sign_ || alpha256(exit_press_.lit(now)) != drawn_exit_)
         return true;
     for (int i = 0; i < 2; i++)
-        if (pop(i, now) != drawn_pop_[i])
+        if ((pop_at_[i] >= 0 && now < pop_at_[i] + ms(tok::motion_toggle)) || pop(i, now) != drawn_pop_[i])
             return true;
     return false;
 }

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <sys/stat.h>
 
+#include "mbedtls/chachapoly.h"
 #include "mbedtls/ctr_drbg.h"
 #include "mbedtls/ecp.h"
 #include "mbedtls/entropy.h"
@@ -355,13 +356,13 @@ std::vector<std::string> WebCool::recent() const
 
 void WebCap::refill(int64_t t)
 {
-    budget_ = std::min<int64_t>(budget_ + std::max<int64_t>(t - last_, 0), (int64_t)kWebCapGuesses * kWebCapRefillMs);
+    budget_ = std::min<int64_t>(budget_ + std::max<int64_t>(t - last_, 0), (int64_t)max_ * refill_);
     last_ = t;
 }
 
 size_t WebCap::guesses(int64_t t)
 {
-    while (!seen_.empty() && t - seen_.front() >= kWebCapWindowMs)
+    while (!seen_.empty() && t - seen_.front() >= window_)
         seen_.pop_front();
     return seen_.size();
 }
@@ -369,16 +370,16 @@ size_t WebCap::guesses(int64_t t)
 int64_t WebCap::until(int64_t t)
 {
     refill(t);
-    return budget_ >= kWebCapRefillMs ? 0 : t + kWebCapRefillMs - budget_;
+    return budget_ >= refill_ ? 0 : t + refill_ - budget_;
 }
 
 int64_t WebCap::guess(int64_t t)
 {
     refill(t);
-    budget_ -= kWebCapRefillMs;
+    budget_ -= refill_;
     guesses(t);
     seen_.push_back(t);
-    if (seen_.size() > 4 * kWebCapGuesses)
+    if (seen_.size() > 4 * max_)
         seen_.pop_front();
     return until(t);
 }
@@ -1106,6 +1107,37 @@ bool web_mac(const WebKey& k, uint32_t ctr, const std::string& frame, uint8_t* o
     if (ok)
         memcpy(out, full, proto::webMacBytes);
     link_wipe(full, sizeof full);
+    return ok;
+}
+
+bool web_aead_seal(const WebKey& k, uint64_t n, const void* ad, size_t an, const void* in, size_t len, uint8_t* out)
+{
+    uint8_t nonce[12] = {};
+    for (int i = 0; i < 8; i++)
+        nonce[4 + i] = (uint8_t)(n >> (8 * i));
+    mbedtls_chachapoly_context c;
+    mbedtls_chachapoly_init(&c);
+    bool ok = mbedtls_chachapoly_setkey(&c, k.data()) == 0 &&
+              mbedtls_chachapoly_encrypt_and_tag(&c, len, nonce, (const uint8_t*)ad, an, (const uint8_t*)in, out,
+                                                 out + len) == 0;
+    mbedtls_chachapoly_free(&c);
+    return ok;
+}
+
+bool web_aead_open(const WebKey& k, uint64_t n, const void* ad, size_t an, const void* in, size_t len, uint8_t* out)
+{
+    if (len < kWebAeadTag)
+        return false;
+    uint8_t nonce[12] = {};
+    for (int i = 0; i < 8; i++)
+        nonce[4 + i] = (uint8_t)(n >> (8 * i));
+    const uint8_t* p = (const uint8_t*)in;
+    size_t body = len - kWebAeadTag;
+    mbedtls_chachapoly_context c;
+    mbedtls_chachapoly_init(&c);
+    bool ok = mbedtls_chachapoly_setkey(&c, k.data()) == 0 &&
+              mbedtls_chachapoly_auth_decrypt(&c, body, nonce, (const uint8_t*)ad, an, p + body, p, out) == 0;
+    mbedtls_chachapoly_free(&c);
     return ok;
 }
 

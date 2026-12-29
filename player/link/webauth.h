@@ -123,6 +123,10 @@ private:
 
 class WebCap {
 public:
+    WebCap(size_t max = kWebCapGuesses, int64_t refill = kWebCapRefillMs, int64_t window = kWebCapWindowMs)
+        : max_(max), refill_(refill), window_(window), budget_((int64_t)max * refill)
+    {
+    }
     int64_t until(int64_t t);
     int64_t guess(int64_t t);
     size_t guesses(int64_t t);
@@ -130,8 +134,10 @@ public:
 private:
     void refill(int64_t t);
 
+    size_t max_;
+    int64_t refill_, window_;
     std::deque<int64_t> seen_;
-    int64_t budget_ = (int64_t)kWebCapGuesses * kWebCapRefillMs, last_ = 0;
+    int64_t budget_, last_ = 0;
 };
 
 class WebSeal : public LinkSeal {
@@ -162,6 +168,7 @@ private:
 };
 
 constexpr size_t kWebHashBytes = 104;
+constexpr size_t kWebAeadTag = 16;
 
 class WebHash {
 public:
@@ -273,6 +280,8 @@ std::string web_transcript(const std::string& context, const std::string& id_p, 
 bool web_spake(const std::string& context, WebOp& op, const WebKey* y);
 bool web_proof(const WebKey& t, const uint8_t* nonce, uint64_t boot, uint8_t* out);
 bool web_mac(const WebKey& k, uint32_t ctr, const std::string& frame, uint8_t* out);
+bool web_aead_seal(const WebKey& k, uint64_t n, const void* ad, size_t an, const void* in, size_t len, uint8_t* out);
+bool web_aead_open(const WebKey& k, uint64_t n, const void* ad, size_t an, const void* in, size_t len, uint8_t* out);
 bool web_sas(const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd, uint32_t& out);
 bool web_pad(const uint8_t* shared, const WebKey& pb, const WebKey& pd, const WebPairNonce& nb, const WebPairNonce& nd,
              WebPad& out);

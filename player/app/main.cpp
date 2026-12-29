@@ -110,6 +110,7 @@
 #include "../sys/backlight.h"
 #include "../sys/batrec.h"
 #include "../sys/cpuboost.h"
+#include "../sys/darkrest.h"
 #include "../sys/fatdir.h"
 #include "../sys/gpufloor.h"
 #include "../sys/jackwatch.h"
@@ -24180,6 +24181,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     bool dark = sys && sys->pl_dark();
     uint32_t mtp_seen = 0;
+    MemRest mem_rest;
+#ifdef FD_ALSA
+    mem_rest.open(board::kDarkMemNode, board::kDarkMemHz);
+#endif
     p.sleep(false);
     if (!dark)
         light.on();
@@ -25525,6 +25530,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_ALSA
     gpu_floor.open(board::kGpuFloorNode, board::kGpuFloorHz, board::kGpuFloorRestHz, board::kGpuDriftHz);
 #endif
+    if constexpr (kDarkRestOn) {
+        app.set_light_hook([&mem_rest] { mem_rest.wake(); });
+        player.set_start_hook([&mem_rest] { mem_rest.start(); });
+    }
     Gamma panel_gamma;
     auto wb_gains = [](int step) {
         int g = 1000 - (1000 - kWbFloor) * std::clamp(step, 0, kWbSteps) / kWbSteps;
@@ -25659,6 +25668,35 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         return f;
     };
 #endif
+    auto dark_facts = [&] {
+        DarkFacts f;
+        f.dark = !app.screen_on() && !lit;
+        f.plays = player.playing();
+        if (engine) {
+            f.load = engine->fill_load();
+            f.key = engine->dec_key();
+        }
+        if (!f.dark)
+            return f;
+        bool lent = sys && (sys->usb_mtp_busy() || sys->sd_state() == SdState::Exported);
+        f.hold = sleep_loop && sleep_loop->busy()                 ? "the sleep"
+                 : engine && engine->live_active()                ? "live sound"
+                 : !f.plays                                       ? nullptr
+                 : app.wifi_busy()                                ? "wi-fi"
+                 : library.scanning()                             ? "a library scan"
+                 : sys && (sys->update_busy() || sys->card_run()) ? "an update or card work"
+                 : lent                                           ? "usb storage"
+                                                                  : nullptr;
+        if (!f.hold && engine && f.plays) {
+            if (!engine->dac_route() && engine->pipe_codec() == fa::PipeCodec::Ldac)
+                f.hold = "ldac";
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
+            if (engine->dac_route() && wired && wired->alt())
+                f.hold = "coax";
+#endif
+        }
+        return f;
+    };
     prof::set_main();
     prof_on();
     bool scan_was = false;
@@ -25820,10 +25858,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 limit(boost.next_at());
         if (gpu_floor.next_at() >= 0)
             limit(gpu_floor.next_at());
-#ifdef FD_BOARD_DX160
-        if (p.dark_next() >= 0)
-            limit(p.dark_next());
-#endif
+        if (mem_rest.next_at() >= 0)
+            limit(mem_rest.next_at());
 #ifdef FD_SCREEN_OFF_IDLE
         if (low && low->next_at() >= 0)
             limit(low->next_at());
@@ -27071,6 +27107,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (low)
                     low->stop();
 #endif
+                mem_rest.up("the power off");
                 if (dark)
                     lit = false;
                 pdown.enter(app, sys->recovery_wanted(), nms, lit, light_at);
@@ -27602,6 +27639,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             light_at = draw_frame(-1, true) / 1000000 + kLightDelayMs;
             tell_light();
             lit = true;
+            mem_rest.lit();
         } else if (still) {
             want_frame = false;
             if (frame && !anim && step_armed)
@@ -27639,9 +27677,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             tell_light();
             dark = false;
         }
-#ifdef FD_BOARD_DX160
-        p.dark_tick(now_ns() / 1000000, !app.screen_on() && !lit && !player.playing(), player.sink_open());
-#endif
+        if constexpr (kDarkRestOn)
+            mem_rest.tick(now_ns() / 1000000, dark_facts());
 #ifdef FD_SCREEN_OFF_IDLE
         if (low)
             low->tick(idle_facts(), now_ns() / 1000000);
@@ -27760,6 +27797,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (low)
         low->stop();
 #endif
+    mem_rest.up("the end");
     if constexpr (board::kCpuBoost) {
         player.set_start_hook(nullptr);
         boost.stop();

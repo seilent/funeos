@@ -224,6 +224,7 @@ lib gfx/glscene.cpp gl
 lib gfx/kernels.cpp gl
 lib sys/cpuboost.cpp cpuboost
 lib sys/gpufloor.cpp gpufloor
+lib sys/darkrest.cpp darkrest
 lib sys/panelgamma.cpp panelgamma
 lib sys/partro.cpp
 lib sys/abdata.cpp bcb

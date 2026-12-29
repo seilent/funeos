@@ -2879,6 +2879,7 @@ public:
     bool rt_heavy() const;
     bool rt_slides() const { return phase_ == Phase::Np && np_.slide_busy(); }
     void set_rt_give(std::function<void()> f) { rt_give_ = std::move(f); }
+    void set_light_hook(std::function<void()> f) { light_hook_ = std::move(f); }
     void render_power(Canvas& c);
     bool rescue_wanted() const { return rescue_; }
     const std::string& rescue_line() const { return rescue_line_; }
@@ -7040,7 +7041,7 @@ private:
     Rect layer_bounds_;
     std::shared_ptr<const Snapshot> pending_;
     std::shared_ptr<const Folders> pending_folders_;
-    std::function<void()> rt_give_;
+    std::function<void()> rt_give_, light_hook_;
 
     Player* player_ = nullptr;
     GlyphCache glyphs_;

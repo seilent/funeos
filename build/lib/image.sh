@@ -1264,6 +1264,14 @@ gpu_floor_line() {
     echo "$n $v"
 }
 
+dark_rest_line() {
+    local n
+    n=$("$repo/build/lib/trait.sh" "$b" kDarkMemNode) || die "no kDarkMemNode in the $b board facts"
+    [[ -n $n ]] || return 0
+    [[ $n =~ ^/sys/class/devfreq/[A-Za-z0-9_-][A-Za-z0-9.,_-]*$ ]] || die "kDarkMemNode '$n', want a devfreq node"
+    echo "$n"
+}
+
 text() {
     local mode=$1 p=$2 g=$dir/gen/$2
     mkdir -p "$(dirname "$g")"
@@ -1420,6 +1428,8 @@ stage_rootfs() {
     esac
     gf=$(gpu_floor_line) || exit 1
     [[ -z $gf ]] || echo "$gf" | text 644 etc/funeos/gpufloor
+    dr=$(dark_rest_line) || exit 1
+    [[ -z $dr ]] || echo "$dr" | text 644 etc/funeos/darkrest
     md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
     ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" | text 644 etc/funeos/version
@@ -1869,6 +1879,14 @@ EOF
         echo "fw-$b: gpufloor $gf"
     else
         [[ ! -e $t/rn/etc/funeos/gpufloor ]] || die "etc/funeos/gpufloor in the image, and the $b board facts name no node"
+    fi
+    dr=$(dark_rest_line) || exit 1
+    if [[ -n $dr ]]; then
+        [[ $(cat "$t/rn/etc/funeos/darkrest") == "$dr" && $(wc -l < "$t/rn/etc/funeos/darkrest") == 1 ]] ||
+            die "etc/funeos/darkrest is not the one line of kDarkMemNode"
+        echo "fw-$b: darkrest $dr"
+    else
+        [[ ! -e $t/rn/etc/funeos/darkrest ]] || die "etc/funeos/darkrest in the image, and the $b board facts name no node"
     fi
     hook_verify_extra
     python3 "$repo/build/lib/rootset.py" "$t/rn" - "$b" - "$dir/$b.files"

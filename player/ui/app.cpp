@@ -47490,6 +47490,8 @@ void App::wake(int64_t now)
 {
     if (!off_)
         return;
+    if (light_hook_)
+        light_hook_();
     off_ = false;
     const bool lit = std::exchange(black_pending_, false);
     exit_hold_ = false;

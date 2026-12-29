@@ -117,6 +117,9 @@ gpr=
 read -r gpd gpt 2> /dev/null < "$r/etc/funeos/gpufloor"
 case $gpd in /sys/class/devfreq/*/* | /sys/class/devfreq/.*) gpd= ;; /sys/class/devfreq/?*) ;; *) gpd= ;; esac
 case $gpt in ''|*[!0-9]*) gpd= ;; esac
+drn=
+read -r drn 2> /dev/null < "$r/etc/funeos/darkrest"
+case $drn in /sys/class/devfreq/*/* | /sys/class/devfreq/.*) drn= ;; /sys/class/devfreq/?*) ;; *) drn= ;; esac
 child=
 devsaid=0
 dok=1
@@ -1398,6 +1401,28 @@ gpu_floor() {
     ( gpu_put < /dev/null > /dev/null 2>&1 3>&- & )
 }
 
+dark_floor() {
+    local m= f= h= x
+    [ -n "$drn" ] || return 0
+    read -r m 2> /dev/null < "$r$drn/max_freq"
+    read -r f 2> /dev/null < "$r$drn/available_frequencies"
+    set -f
+    for x in $f; do
+        case $x in *[!0-9]*) continue ;; esac
+        if [ -z "$h" ] || [ "$x" -gt "$h" ]; then
+            h=$x
+        fi
+    done
+    set +f
+    [ -n "$h" ] && [ "$m" = "$h" ] && return 0
+    if [ -n "$h" ] && echo "$h" 2> /dev/null > "$r$drn/max_freq"; then
+        x=
+        read -r x 2> /dev/null < "$r$drn/max_freq"
+        [ "$x" = "$h" ] && { say "memory clock limit $h to $drn/max_freq, found ${m:-unread}"; return 0; }
+    fi
+    say "memory clock limit ${h:-unread} not written to $drn/max_freq, found ${m:-unread}"
+}
+
 charger_read() {
     "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -n 90 | sed -n "s/.*value  i=$1 ====  *//p" | tail -n 1
 }
@@ -1939,6 +1964,7 @@ on_term() {
         done
     fi
     gpu_floor
+    dark_floor
     charge_on term
     [ $rmode = 0 ] || lun_clear
     say term
@@ -5666,6 +5692,7 @@ launch() {
         if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else nolog; fi
         lp_found
         lp_undo
+        dark_floor
         cpu_floor
         gpu_floor
         codec_trim
@@ -5709,6 +5736,7 @@ launch() {
         crash_take "$status" $((n + 1)) "$c"
         log_keep
         lp_undo
+        dark_floor
         cpu_floor
         [ $fam != m500 ] || echo 0 2> /dev/null > "$r/proc/sys/walt/sched_boost" || say "scheduler boost not ended"
         gpu_floor
@@ -6045,6 +6073,7 @@ cmd_stop() {
     fi
     dlm_stop
     lp_undo || { echo "funeos.sh: screen off idle undo did not finish" >&2; exit 1; }
+    dark_floor
     exit 0
 }
 

@@ -323,6 +323,7 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     t_own_ = t_rows();
     lyr_ = LyrRun{};
     lyr_ask_ = lyr_look_ = -1;
+    lyr_wish_ = kNone;
     t_pair_ = false;
     pl_owed_ = 0;
     landed_ = prov_on_ = primed_ = prov_cut_ = false;
@@ -725,6 +726,7 @@ void Style::prepare(int64_t now)
     bool keep = !f.waits && f.screen == (int)dest().screen && f.key == dest().key;
     pos64 place = f.scroll;
     lyric_wait(now);
+    lyric_quit(now);
     queue_step(now);
     int ks = busy() ? move_.to : front_;
     bool listed = !lib_waits && key(ks, dest());
@@ -767,8 +769,8 @@ void Style::prepare(int64_t now)
     if (track != shown_.track || phone_song != shown_.phone_song) {
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
-        bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np;
-        bool here = drawn_ && ((busy() && lined) || top == Screen::Home || top == Screen::Np);
+        bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np || lyric_side(f);
+        bool here = drawn_ && ((busy() && lined) || top == Screen::Home || top == Screen::Np || top == Screen::Lyrics);
         if (primed_ && skip && (here || lock_still())) {
             static_assert(kNpSlots == 3, "the pending slot is the one neither from nor to");
             int to = tm_.at >= 0 ? 3 - tm_.from - tm_.to : tm_.to >= 0 ? tm_.to : (line_slot_ + 1) % kNpSlots;
@@ -1136,7 +1138,7 @@ void Style::prepare(int64_t now)
     idle_step(now);
     late_step(now);
     Screen top = stack_.back().screen;
-    bool rests = drawn_ ? top == Screen::Home || top == Screen::Np : lock_still();
+    bool rests = drawn_ ? top == Screen::Home || top == Screen::Np || top == Screen::Lyrics : lock_still();
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!rests || !posted_))
         track_land(now);
     bool folds = drawn_ && top == Screen::Np && fold_side(front_);
@@ -1162,7 +1164,7 @@ void Style::prepare(int64_t now)
             tm_.held_row = row_cell;
         }
         const bool copied = art_copied(tm_.asked);
-        if (whole && (art || waited(tm_.asked)) && copied) {
+        if (whole && (art || waited(tm_.asked)) && copied && lyric_even(now)) {
             if (tm_.held > -2 && log_frames_on())
                 log_info("funeos: style move track waited %lld for cell %d id %u, row cell %d id %u, shown %d\n",
                          (long long)(now - tm_.asked), tm_.held, tm_.held < 0 ? kNone : cells_[tm_.held].id,
@@ -2681,9 +2683,9 @@ int Style::page_foot(const Side& sd) const
 
 int Style::rows_foot(const Side& sd) const
 {
-    if (lyric_side(sd))
+    if (lyric_side(sd) && !sd.narrow)
         return kScreen.y0;
-    bool art = art_list(sd), narrow = sd.narrow && (sd.screen == (int)Screen::Home || sd.screen == (int)Screen::Np);
+    bool art = art_list(sd), narrow = sd.narrow && (home_head(sd) || sd.screen == (int)Screen::Np);
     if (narrow || dev_page(sd) || artist_side(sd))
         return kScreen.y1;
     if (sd.screen == (int)Screen::Home)
@@ -3335,13 +3337,14 @@ bool Style::menu_hold(int64_t now)
 
 void Style::go_album(uint32_t album, int64_t now)
 {
-    if (!menu_up(now) || sides_[front_].screen != (int)Screen::Np)
+    bool lines = lyric_side(sides_[front_]);
+    if (!menu_up(now) || (!lines && sides_[front_].screen != (int)Screen::Np))
         return;
-    Rect art = np_art();
+    Rect art = lines ? hero_art() : np_art();
     narrow_front();
     menu_out(now);
     push_move(Screen::Album, album, now, art, false);
-    move_.cell = kCellNp;
+    move_.cell = lines ? kCellAlbum : kCellNp;
     move_.sq = true;
 }
 
@@ -3421,7 +3424,8 @@ bool Style::warm_ready(int64_t now) const
 {
     const Entry& top = stack_.back();
     return drawn_ && !busy() && view_pulls() && !bar_open() && !pic_.on && !mp_.on && !menu_up(now) &&
-           !fold_.on && !pr_.on && !pr_.arm && !down_ && pull_.n > 0 && tm_.to < 0 && rv_.to < 0 && !rm_.on &&
+           !lyric_side(sides_[front_]) && !fold_.on && !pr_.on && !pr_.arm && !down_ && pull_.n > 0 && tm_.to < 0 &&
+           rv_.to < 0 && !rm_.on &&
            !pm_.on && !(top.shared && top.page == PageId::SvcLogin) && !motion_term(now, false);
 }
 
@@ -5093,7 +5097,7 @@ int Style::come_lat(int64_t now) const
 void Style::ask(Kind k, int64_t now)
 {
     if (lyr_.on && lyric_side(sides_[front_]))
-        lyric_pay();
+        lyric_pay(now);
     sk_.at = -1;
     hold_clear();
     if (scrub_on_)
@@ -5588,6 +5592,9 @@ void Style::shrink()
                (head_side(b) || (b.screen == (int)Screen::Album && b.item == shown_.album))) {
         to = np_art();
         land = np_cell_[0];
+    } else if (b.screen == (int)Screen::Album && lyric_side(a) && b.item == shown_.album) {
+        to = hero_art();
+        land = hero_cell_[0];
     } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
         for (int k = 0, both = 2 * kRecentCells; k < 2 * both && to.empty(); k++) {
             int i = k % kRecentCells;
@@ -5972,7 +5979,8 @@ int Style::drag_ids(uint16_t* out) const
     if (pic_.on)
         add((uint16_t)(kStyL0 + pic_.side));
     for (int s : {to, front_}) {
-        add((uint16_t)(kStyL0 + s));
+        if (!lyric_side(sides_[s]))
+            add((uint16_t)(kStyL0 + s));
         add((uint16_t)(kStyP0 + s));
     }
     add(kStyText2);
@@ -5992,7 +6000,8 @@ bool Style::text2_waits() const
                                               (col_.from >= 0 && whole < col_.text_ver[1 - col_.slot]));
     bool form = form_.kind != Form::None && form_.kind != Form::Menu && form_.drawn &&
                 (form_.in_at < 0 || form_.swap);
-    return press || sign || cols || form;
+    bool word = busy() && wt_.shown && whole < wt_.text;
+    return press || sign || cols || form || word;
 }
 
 int Style::depth_of(PageId id) const
@@ -7573,6 +7582,10 @@ void Style::swipe_step(const Now& nw, int64_t now)
     uint32_t v = 0;
     int cell = -1;
     bool whole = side_whole(move_.to, id, v) && grow_ready(nw, cell) && art_copied(move_.asked);
+    if (whole && lyric_side(sides_[move_.to]) && !lyric_ready()) {
+        seq_++;
+        return;
+    }
     if (whole && sw_.side == SwipeSide::Rows && copy_rows_ && !waited(move_.asked) &&
         copy_rows_((uint16_t)(kStyL0 + move_.to)) > kQueueCopy) {
         seq_++;
@@ -7727,8 +7740,8 @@ Act Style::event(const Event& e, int64_t now)
             Event p = std_event(e);
             Target t = queue_aimed(hit(p.px_x >> kFxBits, p.px_y >> kFxBits));
             down_note(sd, t);
-            if (lyric_side(sd) && (t.hit == Hit::Hero || edge_.state() != Gesture::State::Idle))
-                lyric_pay();
+            if (lyric_side(sd) && !lyr_.out && (t.hit == Hit::Hero || edge_.state() != Gesture::State::Idle))
+                lyric_pay(now);
             if (t.hit == Hit::Column && form_down_ == Form::None && !band_low_ && curve_.on) {
                 int x = p.px_x >> kFxBits, px = x, py = 0;
                 bool point = t.n < (int)curve_.bands.size();
@@ -7757,6 +7770,13 @@ Act Style::event(const Event& e, int64_t now)
         if (mp_.arm && (std_event(e).px_x >> kFxBits) >= px_of(tok::rail_x0))
             mp_.due = e.ms == replay_at_ ? std::max(now, e.ms + kPressRest) : now + ms_of(tok::input_keyHoldMs);
         rd_.armed = rd_.on = false;
+        if (!busy() && lyric_side(sd) && form_down_ == Form::None) {
+            rd_.armed = tm_.to < 0 && rv_.at < 0 && now_.seekable && !now_.seek && !low_band(e.y) &&
+                        edge_band(e.x) == Gesture::Edge::Right;
+            rd_.y = std_event(e).px_y >> kFxBits;
+            if (rd_.armed)
+                drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
+        }
         if (!busy() && np_side(sd) && form_down_ == Form::None) {
             Event p = std_event(e);
             Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
@@ -7898,7 +7918,7 @@ Act Style::event(const Event& e, int64_t now)
             map_start(e.y, e.ms, now);
         } else if (st == Gesture::State::Vertical && scrub_on_ && !busy()) {
             scrub_move(e.y, now);
-        } else if (st == Gesture::State::Vertical && scrolls(sides_[front_])) {
+        } else if (st == Gesture::State::Vertical && !rd_.on && scrolls(sides_[front_])) {
             dev_did(DevDid::Drag, DevZone::Scroll, now);
             bool lets = !was && eq_held();
             find_shut_ = find_shut_ || (kb_find_ && search_side(sides_[front_]));
@@ -9055,9 +9075,9 @@ void Style::next_step(int64_t now)
     bool calm = drawn_ && primed_ && !busy() && tm_.to < 0 && rv_.to < 0 && late_.slot < 0;
     calm_at_ = !calm ? -1 : calm_at_ < 0 ? now : calm_at_;
     next_wake_ = -1;
-    if (!calm || lyric_rests())
+    if (!calm)
         return;
-    if (!hero_due_.empty()) {
+    if (!hero_due_.empty() && !lyric_rests()) {
         if (now > calm_at_) {
             bump(pl_[kPlText2], std::exchange(hero_due_, Rect{}));
             wt_.text = pl_[kPlText2].ver;
@@ -9067,11 +9087,11 @@ void Style::next_step(int64_t now)
         return;
     }
     const Side& sd = sides_[front_];
-    bool np = np_side(sd), home = sd.screen == (int)Screen::Home;
-    if ((!np && !home) || down_ || scroll_.moving() || pr_.on || fold_.on || menu_up(now) || !after_.valid ||
+    bool np = np_side(sd), home = sd.screen == (int)Screen::Home, lines = lyric_side(sd) && !lyr_.out;
+    if ((!np && !home && !lines) || down_ || scroll_.moving() || pr_.on || fold_.on || menu_up(now) || !after_.valid ||
         !now_.valid || now_.phone)
         return;
-    int slot = (line_slot_ + 1) % kNpSlots, all = np ? kSlotAll : kSlotAll & ~kSlotRows;
+    int slot = (line_slot_ + 1) % kNpSlots, all = np ? kSlotAll : lines ? kSlotHero : kSlotAll & ~kSlotRows;
     slot = slot == home_hold_.slot ? (slot + 1) % kNpSlots : slot;
     if (next_.slot != slot || !same_drawn(slots_[slot].now, after_)) {
         next_ = NextSlot{slot, 0, 0, calm_at_ + kRestMs - kGapMs};
@@ -9579,7 +9599,7 @@ void Style::queue_tiles()
 bool Style::queue_keeps() const
 {
     int c = np_cell_[0];
-    return queue_side(sides_[front_]) && now_.valid && !now_.phone && !prov_on_ && !dark_ && art_calm() &&
+    return head_side(sides_[front_]) && now_.valid && !now_.phone && !prov_on_ && !dark_ && art_calm() &&
            (c < 0 || !cells_[c].track || cells_[c].id != now_.track);
 }
 

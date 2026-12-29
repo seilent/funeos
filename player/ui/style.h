@@ -825,6 +825,7 @@ constexpr Rect dev_hot_rect(int i, bool thin)
     return {0, y, kPortraitW, y + 2 * kTextSlotH};
 }
 constexpr Rect dev_hot_rows(int i) { return {0, dev_hot_rect(i, false).y0, kPortraitW, np_slot(i).y1}; }
+constexpr int kLyrTimeBase = 364;
 constexpr int kTAreas = kNpSlots + kDevHot, kTHot = kNpSlots, kTLyr = kTAreas + 1;
 static_assert(kTAreas <= DamageLog::kParts, "every owner of StyT rows has its own part of a change");
 static_assert(!board::kStyleUi || dev_hot_rows(0).y0 >= np_words(0).y1,
@@ -3155,6 +3156,7 @@ private:
     static bool queue_side(const Side& sd) { return sd.screen == (int)Screen::Queue; }
     static bool lyric_side(const Side& sd) { return sd.screen == (int)Screen::Lyrics; }
     static bool head_side(const Side& sd) { return queue_side(sd) || lyric_side(sd); }
+    static bool home_head(const Side& sd) { return sd.screen == (int)Screen::Home || lyric_side(sd); }
     static bool queue_list(const Side& sd) { return sd.screen == (int)Screen::Playlist || queue_side(sd); }
     static bool hero_side(const Side& sd) { return sd.screen == (int)Screen::Album || queue_list(sd); }
     int hero_end(const Side& sd) const { return list_top(sd) - (queue_side(sd) ? kCtlH : 0); }
@@ -3730,14 +3732,16 @@ private:
     struct LyrText {
         uint32_t track = kNone, rev = 0;
         int32_t offset = 0;
-        bool timed = false;
+        bool timed = false, look = false;
         std::vector<LyrLine> lines;
     };
     struct LyrCell {
         int text = -1, line = 0, row = 0;
         uint32_t ver = 0;
-        int64_t in = -1;
-        bool miss = false, late = false;
+        int64_t in = -1, at = -1;
+        int rank = 0;
+        double rail = 0;
+        bool miss = false, late = false, lean = false;
     };
     struct LyrLight {
         int line = -1;
@@ -3752,9 +3756,12 @@ private:
     };
     struct LyrRun {
         bool on = false, pressed = false, hand = false, far = false, done = false, pays = false, times = false,
-             paid = false, away = false, pair = false;
+             paid = false, away = false, out = false, fills = false, under = false, quit = false,
+             tired = false, pair = false, gone = false;
         int cur = 0, last = -1, ref = 0, was_ref = 0, ms = 1, lit = -1, goal = -1, tap = -1;
-        double y = 0, from = 0, was_y = 0;
+        int old_ref = 0, old_lit = -1;
+        double y = 0, from = 0, was_y = 0, old_y = 0;
+        int64_t out_at = -1, look_at = -1, into = 0, old_into = 0;
         int64_t at = -1, still = 0, goal_at = -1, tap_at = -1, pair_at = -1, edge_at = -1;
         int tick = 0;
         bool edges = false;
@@ -3772,7 +3779,8 @@ private:
     void lyric_claim();
     void lyric_give();
     void lyric_yield();
-    void lyric_pay();
+    void lyric_pay(int64_t now);
+    void lyric_return(int64_t now);
     void lyric_load(int64_t now);
     void lyric_times();
     void lyric_line(int k);
@@ -3804,6 +3812,26 @@ private:
     void lyric_bump(const std::bitset<kTRows>& cells);
     void lyric_press(int64_t now);
     void lyric_open(int64_t now);
+    void lyric_swap(int64_t now);
+    int64_t lyric_lean_at(const LyrCell& c) const;
+    bool lyric_begun(int64_t now, bool still) const;
+    void lyric_turn(int64_t now);
+    void lyric_end();
+    void lyric_look(int64_t now);
+    void lyric_own();
+    bool lyric_devs() const;
+    void lyric_lend(int64_t now);
+    bool lyric_quits(int64_t now) const;
+    void lyric_quit(int64_t now);
+    bool lyric_hides(int64_t now) const;
+    bool lyric_lies(int64_t now) const { return lyric_hides(now) || (lk_.on && !lock_moves()); }
+    int lyric_slot() const { return tm_.to >= 0 ? tm_.to : line_slot_; }
+    double lyric_share(int64_t now) const;
+    double lyric_bend(const LyrAt& at, int64_t now) const;
+    double lyric_lean(const LyrAt& at, int64_t now) const;
+    int lyric_ranks(LyrAt* row, int n) const;
+    void lyric_head(Frame& f, uint16_t first, int side, int64_t now) const;
+    void lyric_lines(Frame& f, uint16_t first, int64_t now) const;
     void lyric_wait(int64_t now);
     bool lyric_even(int64_t now);
     void lyric_step(int64_t now);
@@ -3815,15 +3843,16 @@ private:
     Act lyric_tap(const Target& t, int64_t now);
     double lyric_tapped(int64_t now) const;
     Rect lyric_rect(int line) const;
+    bool lyric_turns() const;
     bool lyric_moves(int64_t now) const;
     bool lyric_runs(int64_t now) const;
     int64_t lyric_wake(int64_t now) const;
     std::string lyric_time() const;
-    void lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, double part, int64_t now) const;
-    void lyric_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    void lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, int64_t now) const;
+    void lyric_ops(Frame& f, uint16_t first, int page) const;
     double lyric_clock(int64_t now) const;
-    int lyric_ranks(LyrAt* row, int n) const;
     int lyric_in_ms(int64_t now) const;
+    void lyric_loads(Frame& f, uint16_t id, int x, int y, Rect view) const;
     void lyric_run_ops(Frame& f, uint16_t first, int64_t now) const;
     void paint_lyric(Canvas& c) const;
     bool t_owns(int area, Rect r) const;
@@ -4400,6 +4429,7 @@ private:
     LyrFeed lyf_;
     LyrRun lyr_;
     int64_t lyr_ask_ = -1, lyr_look_ = -1;
+    uint32_t lyr_wish_ = kNone;
     Side sides_[2];
     int front_ = 0;
     pos64 home_pos_ = -1;

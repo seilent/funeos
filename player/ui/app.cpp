@@ -27879,7 +27879,7 @@ void App::style_menu_feed()
         style::Screen page = style_.page();
         style::Verbs set;
         bool queue = page == style::Screen::Queue;
-        if ((page == style::Screen::Np || queue) && cur.valid) {
+        if ((page == style::Screen::Np || page == style::Screen::Lyrics || queue) && cur.valid) {
             if (web_track()) {
                 row(MR::Shuffle, on(web_np_.shuffle));
                 row(MR::Repeat, on(web_np_.repeat));
@@ -28274,7 +28274,7 @@ void App::style_key(const Event& e, int64_t now)
         case Ev::PlayDouble:
             if (own)
                 return;
-            if (style_.page() == style::Screen::Np) {
+            if (style_.page() == style::Screen::Np || style_.page() == style::Screen::Lyrics) {
                 if (style_.top_move() != style::Move::Leaving)
                     style_.cancel_touch();
                 style_left(style_.leave(now), now);
@@ -45388,7 +45388,7 @@ int64_t App::wake_step() const
     if (status_shown() || over_ == Over::PullDown)
         wake(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
     if constexpr (board::kStyleUi)
-        if (style_on() && style_.page() == style::Screen::Np)
+        if (style_on() && (style_.page() == style::Screen::Np || style_.page() == style::Screen::Lyrics))
             take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs + kBatterySlackMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
@@ -71718,7 +71718,8 @@ bool App::own_np() const
 {
     if constexpr (board::kStyleUi)
         if (style_on())
-            return style_.page() == style::Screen::Np && !phone_track_ && !rx_leave_;
+            return (style_.page() == style::Screen::Np || style_.page() == style::Screen::Lyrics) && !phone_track_ &&
+                   !rx_leave_;
     return np_phase(phase_) && !np_.variant();
 }
 

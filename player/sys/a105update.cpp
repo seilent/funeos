@@ -552,6 +552,20 @@ std::string nwa_loader(const UpdEnv& env)
     return nwa_command(b) ? "" : "layout: the loader does not take the boot command";
 }
 
+bool nwa_kept(const UpdEnv& env)
+{
+    uint8_t sha[32];
+    std::string why;
+    int fd = nwa_sony_open(env, sha, why);
+    if (fd >= 0) {
+        close(fd);
+        return true;
+    }
+    struct stat st;
+    return lstat((dir_of(nwa_sony_file(env)) + "/installer").c_str(), &st) == 0 && S_ISREG(st.st_mode) &&
+           st.st_uid == geteuid() && !(st.st_mode & 077);
+}
+
 std::string nwa_layout(const UpdEnv& env)
 {
     if constexpr (kRk)
@@ -564,7 +578,7 @@ std::string nwa_layout(const UpdEnv& env)
     bool boot = fd >= 0 && pread(fd, m, sizeof m, 0) == (ssize_t)sizeof m && memcmp(m, "ANDROID!", 8) == 0;
     if (fd >= 0)
         close(fd);
-    if (!boot)
+    if (!boot && !(kNw && nwa_kept(env)))
         return "layout: recovery does not read as a boot image";
     if constexpr (kNw)
         return nwa_loader(env);

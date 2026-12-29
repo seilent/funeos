@@ -1582,8 +1582,11 @@ std::string sony_keep(const UpdEnv& env, const std::string& root, const UpdWrite
     bool ok = fd >= 0 && read_at(fd, 0, b.data(), b.size());
     if (fd >= 0)
         ::close(fd);
-    if (!ok)
-        return "recovery not read";
+    if (!ok) {
+        if (mark_read(env).empty())
+            return "recovery not read";
+        std::fill(b.begin(), b.end(), 0);
+    }
     const bool sony = sony_updater(b);
     const std::string own = sony ? "" : own_installer(root, b), old = sony || !own.empty() ? own : mark_read(env);
     if (!old.empty()) {

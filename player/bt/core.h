@@ -699,6 +699,7 @@ private:
     void apply_pcm(BtPcm& c, const BtProps& p, int64_t now);
     void apply_player(BtPlayer& pl, const BtProps& p, int64_t now);
     void check_device(BtDevice& d, int64_t now);
+    bool disconnecting(const std::string& path) const;
     void peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     void write_volume(int64_t now);
     void level_again(const std::string& device, int64_t now, bool fresh);

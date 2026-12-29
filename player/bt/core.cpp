@@ -219,7 +219,7 @@ std::string BtCore::headset_on() const
 {
     if (m_.role == BtRole::Headphones)
         for (const BtDevice& d : m_.devices)
-            if (d.connected && role_peer(d))
+            if (d.connected && role_peer(d) && !disconnecting(d.path))
                 return d.path;
     return "";
 }
@@ -4814,7 +4814,7 @@ void BtCore::audio_soon(const BtDevice& d, int64_t now)
     if (hosted_)
         return;
     if (m_.role != BtRole::Headphones || !m_.output_bt || none_role() || !ready_ || sw_.active || gated() ||
-        suspending() || !d.connected || audio_up(d.path))
+        suspending() || !d.connected || audio_up(d.path) || disconnecting(d.path))
         return;
     if (d.by_call && run_.active && run_.target == d.path)
         return;
@@ -5624,6 +5624,14 @@ void BtCore::connect(const std::string& path, int64_t now, bool turn)
     set_connecting();
 }
 
+bool BtCore::disconnecting(const std::string& path) const
+{
+    for (auto& u : disconnects_)
+        if (u.second == path)
+            return true;
+    return false;
+}
+
 void BtCore::disconnect(const std::string& path)
 {
     if (BtDevice* d = dev(path)) {
@@ -5635,6 +5643,17 @@ void BtCore::disconnect(const std::string& path)
             again_ = Again();
         if (sw_.target == path)
             sw_.target.clear();
+        if (search_resume_ == path)
+            search_resume_.clear();
+        if (next_headset_ == path)
+            next_headset_.clear();
+        if (kept_ == Kept::Connect && kept_path_ == path) {
+            kept_ = Kept::None;
+            kept_path_.clear();
+        }
+        d->checked = true;
+        if (run_.active && run_.target == path)
+            run_clear();
         if (uint32_t id = call(kBluez, path, "org.bluez.Device1", "Disconnect"))
             disconnects_[id] = path;
     }
@@ -6663,6 +6682,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
                 menu_close();
             post(BtEvent::Paired, d.path);
             ev_.back().window = BtWindow::Both;
+            ev_.back().waits = disconnecting(d.path);
             return;
         }
         BtWindow w = bonding ? BtWindow::Receiver : d.source_paired ? BtWindow::Source : m_.window;
@@ -6679,7 +6699,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         if (w == BtWindow::Receiver)
             pick_bond(d, now);
         post(BtEvent::Paired, d.path);
-        if (w == BtWindow::Source && !none_role())
+        if (w == BtWindow::Source && !none_role() && !disconnecting(d.path))
             connect(d.path, now);
         return;
     }
@@ -6737,6 +6757,7 @@ void BtCore::headset_bond(BtDevice& d, bool menu)
     e.path = d.path;
     e.headset = true;
     e.window = menu ? BtWindow::Both : BtWindow::None;
+    e.waits = disconnecting(d.path);
     ev_.push_back(e);
     log_event("funeos: bluetooth headphones %s bonded in the pairing window\n",
               bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());

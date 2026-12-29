@@ -79495,7 +79495,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
             bt_page_.leave_search(e.path, now);
         bt_page_.focus_device(paired ? e.path : "", now);
         pair_link(now);
-        if (paired && e.headset)
+        if (paired && e.headset && !e.waits)
             bt_post(BtCommand::Connect, e.path);
         return;
     }
@@ -79507,7 +79507,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
                 toast_.show(now, bt_name(e.path), "paired");
             pair_watch_ = e.path;
         }
-        bt_post(BtCommand::Connect, e.path);
+        if (!e.waits)
+            bt_post(BtCommand::Connect, e.path);
         return;
     }
     if (e.type == BtEvent::Rebind || (e.type == BtEvent::Companion && e.value == "rebind")) {

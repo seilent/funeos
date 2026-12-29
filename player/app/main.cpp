@@ -26953,12 +26953,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             motiondump_done(pd);
 #endif
         }
-        if (late.audio(now_ns() / 1000000))
+        if (late.audio(now_ns() / 1000000)) {
+            int64_t t = now_ns();
             start_audio();
+            log_info("funeos: audio start took %lld us\n", (long long)((now_ns() - t) / 1000));
+        }
         bool entered = !first && (app.phase() != Phase::HomeEnter || !app.screen_on());
         if (entered && !home_done) {
             home_done = true;
-            after_home(now_ns() / 1000000);
+            int64_t t = now_ns();
+            after_home(t / 1000000);
+            log_info("funeos: work after home's entrance took %lld us\n", (long long)((now_ns() - t) / 1000));
         }
         if (entered && late.radios(now_ns() / 1000000)) {
             start_radios();

@@ -358,14 +358,6 @@ const char* const kA30NoSetFirst =
 const char* const kA30SetBadFirst = "The backup in {0} cannot restore this player ({1}). {2}.";
 const char* const kA30BootDownload =
     "The player is in download mode. Unplug it and hold Power until the logo appears. Then connect the cable.";
-const char* const kA30NotStarted = "The player did not start funeOS. If it is dark, hold Power until the logo "
-                                   "appears. If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
-const char* const kA30NotStartedFinish = "The player did not start funeOS. If it is dark, hold Power until the "
-                                         "logo appears. If it shows FORMAT, choose it. If it stays dark, {0}.";
-const char* const kA30NotStartedSony =
-    "The player did not start Sony's firmware. If it stays dark, hold Power until the logo appears, then {0}.";
-const char* const kA30NotStartedEarlier = "The player did not start its earlier firmware. If it stays dark, hold Power "
-                                          "until the logo appears, then {0}.";
 const char* const kA30StartedFuneos = "funeOS started on the player.";
 const char* const kA30StartedVersion = "funeOS {0} started on the player.";
 const char* const kA30StartedSony =
@@ -531,6 +523,15 @@ const char* const kA30Updated =
     "funeOS is updated. The player is turning off. To start it, hold Power until the logo appears.";
 const char* const kA30OnPlayer =
     "funeOS {0} is on the player. If the player is dark, hold Power until the logo appears.";
+const char* const kA30OnPlayerFirst =
+    "funeOS {0} is on the player. If the player is dark, hold Power until the logo appears. If it shows FORMAT, choose "
+    "it.";
+const char* const kA30SonyOnPlayer =
+    "Sony's firmware is back on the player. If the player is dark, hold Power until the logo appears. The backup it "
+    "came from is in {0}.";
+const char* const kA30EarlierOnPlayer =
+    "The player's earlier firmware is back. If the player is dark, hold Power until the logo appears. The backup it "
+    "came from is in {0}.";
 const char* const kA30PutOn =
     "funeOS {0} is installed. The player is turning off. To start it, hold Power until the logo appears.";
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "

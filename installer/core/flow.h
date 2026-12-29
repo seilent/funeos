@@ -654,7 +654,7 @@ private:
     std::vector<A30Known> a30_known_;
     A30Known a30_tie_;
     FlowResult a30_done_;
-    std::string a30_dir_, a30_inf_, a30_battery_said_;
+    std::string a30_dir_, a30_after_, a30_inf_, a30_battery_said_;
     bool a30_cuts_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false, a30_let_go_ = false;
     bool a30_offered_ = false, a30_staged_ = false, a30_sony_ask_ = false, a30_older_ = false, a30_start_ = false;
     bool a30_ours_ask_ = false;

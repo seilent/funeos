@@ -1765,33 +1765,26 @@ Flow::Step Flow::a30_boot(const Seen& s)
         mine = s.kind == own || mode || (sony && set != &kA30Board && s.kind == UnitKind::A30Sony &&
                                          s.dev.pid != kA30SonyPid);
     }
+    std::string v = j_.get("release");
+    v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
     if (mine) {
         a30_boot_at_ = 0;
         if (!j_.add("seen", sony ? "sony" : "funeos"))
             return journal_failed();
-        std::string v = j_.get("release");
-        v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
         if (!sony && j_.has("over"))
             return done("done", fill(kA30StartedVersion, {v}) + a30_note_words(j_));
-        return done("done", sony ? fill(earlier ? kA30StartedEarlier : kA30StartedSony, {a30_dir_})
+        return done("done", sony ? fill(earlier ? kA30StartedEarlier : kA30StartedSony, {a30_dir_}) + a30_after_
                                  : std::string(kA30StartedFuneos) + a30_note_words(j_));
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
-        if (j_.flow() == "a30-update" || j_.has("set_up")) {
-            std::string v = j_.get("release");
-            v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
-            io_.log.line("a30 no funeOS seen on USB in the wait after the update");
-            return done("done", fill(kA30OnPlayer, {v}) + a30_note_words(j_));
-        }
-        std::string words;
+        bool update = j_.flow() == "a30-update" || j_.has("set_up");
+        io_.log.line(sony     ? "a30 no firmware of Sony's seen on USB in the wait after the restore"
+                     : update ? "a30 no funeOS seen on USB in the wait after the update"
+                              : "a30 no funeOS seen on USB in the wait after the install");
         if (sony)
-            words = fill(earlier ? kA30NotStartedEarlier : kA30NotStartedSony, {io_.ui.restore_sony(true)});
-        else if (a30_class_.empty())
-            words = fill(kA30NotStartedFinish, {io_.ui.install_funeos()});
-        else
-            words = fill(kA30NotStarted, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
-        return told(Outcome::Failed, "not_started", words, state_name());
+            return done("done", fill(earlier ? kA30EarlierOnPlayer : kA30SonyOnPlayer, {a30_dir_}) + a30_after_);
+        return done("done", fill(update ? kA30OnPlayer : kA30OnPlayerFirst, {v}) + a30_note_words(j_));
     }
     wait_line(s.kind == UnitKind::A30Download ? kA30BootDownload : a30_done_.text);
     return again();
@@ -3664,9 +3657,10 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!j_.add("done", unix_text()))
         return journal_failed();
     a30_dir_ = st.dir;
+    a30_after_ = (no_updater ? std::string(" ") + kA30UpdaterGone : "") +
+                 (stock_logo.empty() ? std::string(" ") + kA30LogoStays : "");
     return done("done", (row ? fill(kA30Restored, {st.dir}) : fill(kA30RestoredEarlier, {st.dir}) + " " + kA30Off) +
-                            (no_updater ? std::string(" ") + kA30UpdaterGone : "") +
-                            (stock_logo.empty() ? std::string(" ") + kA30LogoStays : ""));
+                            a30_after_);
 }
 
 std::string Flow::a30_state() const

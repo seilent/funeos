@@ -1545,10 +1545,10 @@ bool Engine::source(std::string& why)
         return false;
     }
     uint32_t floor = (uint32_t)r_.floor;
-    bool back = r_.source & kRecOlder;
+    bool back = r_.source & kRecOlder, begun = kNw && r_.state == RecState::Writing;
     if constexpr (kNw || kRk) {
         if constexpr (kNw) {
-            std::string m = nwa_model(env_);
+            std::string m = begun ? "" : nwa_model(env_);
             if (!m.empty()) {
                 log("model: " + m);
                 why = "model";
@@ -1584,12 +1584,13 @@ bool Engine::source(std::string& why)
     if (!back && cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
         floor = std::max(floor, env_.own_seq);
     UptSig sg;
-    if (upt_sig(copy_ + ".sig", sha, r_.file_size, head_.seq, floor, sg) != UptError::Ok || sg.sign == UptSign::Older) {
+    UptError se = begun ? UptError::Ok : upt_sig(copy_ + ".sig", sha, r_.file_size, head_.seq, floor, sg);
+    if (se != UptError::Ok || (!begun && sg.sign == UptSign::Older)) {
         log("statement seq " + std::to_string(sg.seq) + ", floor " + std::to_string(floor));
         why = "seq";
         return false;
     }
-    if (sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env_.test_ok)) {
+    if (!begun && (sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env_.test_ok))) {
         log(std::string("statement ") + sign_word(sg.sign) + ", own seq " + std::to_string(env_.own_seq));
         why = "badsig";
         return false;
@@ -1606,14 +1607,15 @@ bool Engine::source(std::string& why)
         }
     }
     if constexpr (kNw) {
-        std::string w = nwa_tee(env_, head_, h_.feed);
+        std::string w = begun ? "" : nwa_tee(env_, head_, h_.feed);
         if (!w.empty()) {
             log(w);
             why = "tee";
             return false;
         }
     }
-    log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign) +
+    log("container checked, seq " + std::to_string(head_.seq) + ", " +
+        (begun ? "the record's, statement, model and tee as before the first write" : sign_word(sg.sign)) +
         (kAb ? ", dtbo from entry " + head_.e[dtbo_].name : std::string()));
     return true;
 }

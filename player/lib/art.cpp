@@ -1847,6 +1847,14 @@ ArtStatus decode_backdrop(const uint8_t* p, size_t n, int w, int h, Arena& arena
 
 template ArtStatus decode_backdrop(const uint8_t*, size_t, int, int, Arena&, ImageT<X888, Rows>&, std::string*);
 
+static void rgb_row(const unsigned char* rgb, std::vector<uint32_t>& px)
+{
+    for (uint32_t& v : px) {
+        v = (uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2];
+        rgb += 3;
+    }
+}
+
 void ArtService::bd_start(Backdrop* img, Image* rows)
 {
     const size_t n = (size_t)bd_w_ * bd_h_;
@@ -8221,10 +8229,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
             also.ctx = &shown;
             also.put = [](void* p, int y, const unsigned char* rgb) {
                 Shown& d = *(Shown*)p;
-                for (uint32_t& v : d.px) {
-                    v = (uint32_t)rgb[0] << 16 | (uint32_t)rgb[1] << 8 | rgb[2];
-                    rgb += 3;
-                }
+                rgb_row(rgb, d.px);
                 d.s->bd_row(d.img, d.rows, y, d.px.data());
             };
         }
@@ -9522,7 +9527,19 @@ ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint3
     RenderPoll poll{lay_render_cut, this};
     std::vector<uint8_t> out;
     RenderStats stats;
-    Render rr = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, &stats, &why);
+    struct Shown {
+        const std::function<bool(int, const uint32_t*)>& row;
+        std::vector<uint32_t> px;
+        bool cut;
+    } shown{row, std::vector<uint32_t>((size_t)bd_w_), false};
+    RenderRows also;
+    also.ctx = &shown;
+    also.put = [](void* p, int y, const unsigned char* rgb) {
+        Shown& d = *(Shown*)p;
+        rgb_row(rgb, d.px);
+        d.cut = d.cut || !d.row(y, d.px.data());
+    };
+    Render rr = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, &stats, &why, also);
     ::close(fd);
     if (rr == Render::Cut)
         return lay_cut_.load() ? RowCode::Cut : RowCode::Held;
@@ -9539,21 +9556,10 @@ ArtService::RowCode ArtService::photo_rows(const char* kind, uint64_t key, uint3
     fly_bytes_ = out.size();
     log_info("funeos: lay %016llx render arena peak %zu KiB, %zu B\n", (unsigned long long)key, stats.peak >> 10,
              out.size());
-    arena_.reset();
-    bool kept = writable_ && store_.write_render(dr, out);
-    if (writable_ && !kept)
-        fprintf(stderr, "funeos: lay %016llx render not written: %s\n", (unsigned long long)key,
-                strerror(errno ? errno : EIO));
-    RowCode rc;
-    if (!kept) {
-        bd_mem_e_ = dr;
-        bd_mem_ = std::move(out);
-        rc = code(run(-1, bd_mem_.data(), bd_mem_.size()));
-    } else {
-        rc = code(run(-1, out.data(), out.size()));
-    }
-    fly_bytes_ = 0;
-    return rc;
+    bd_late_e_ = dr;
+    bd_late_card_ = true;
+    bd_late_ = std::move(out);
+    return shown.cut ? RowCode::Cut : RowCode::Ok;
 }
 
 void ArtService::lay_post(LayDone d)
@@ -9614,7 +9620,7 @@ void ArtService::lay_job(LayAsk& a)
                 return true;
             },
             true, heap);
-        size_t peak = arena_.peak();
+        size_t peak = std::max(arena_.peak(), bd_late_.empty() ? (size_t)0 : lay_render_peak_.load());
         arena_.reset();
         lay_peak_ = peak + heap;
         d.ok = r == RowCode::Ok;
@@ -9628,6 +9634,11 @@ void ArtService::lay_job(LayAsk& a)
     }
     d.dst = std::move(a.dst);
     lay_post(std::move(d));
+    if (!bd_late_.empty()) {
+        wake();
+        bd_late_write();
+        fly_bytes_ = 0;
+    }
 }
 
 void ArtService::lay(LayAsk a)

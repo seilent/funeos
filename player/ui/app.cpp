@@ -30306,6 +30306,7 @@ bool App::style_ask(DialogKind k)
     case DialogKind::TagLeave:
     case DialogKind::Delete:
     case DialogKind::ClearFavs:
+    case DialogKind::ClearQueue:
     case DialogKind::ClearHistory:
     case DialogKind::Usb:
     case DialogKind::PairCode:

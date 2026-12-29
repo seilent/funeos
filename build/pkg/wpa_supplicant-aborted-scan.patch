@@ -1,0 +1,17 @@
+--- a/wpa_supplicant/events.c
++++ b/wpa_supplicant/events.c
+@@ -2649,6 +2649,14 @@
+ 	if (data && data->scan_info.aborted) {
+ 		wpa_dbg(wpa_s, MSG_DEBUG,
+ 			"Scan was aborted - do not use the incomplete scan results to trigger new operations");
++		if (own_request && !wpa_s->disconnected &&
++		    wpa_s->wpa_state < WPA_AUTHENTICATING &&
++		    !radio_work_pending(wpa_s, "connect") &&
++		    !radio_work_pending(wpa_s, "sme-connect")) {
++			wpa_dbg(wpa_s, MSG_INFO, "Scan stopped by the driver, next one in %d s",
++				wpa_s->scan_interval);
++			wpa_supplicant_req_new_scan(wpa_s, wpa_s->scan_interval, 0);
++		}
+ 		goto scan_work_done;
+ 	}
+ 

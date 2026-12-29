@@ -7,16 +7,19 @@ url=https://w1.fi/releases/wpa_supplicant-$ver.tar.gz
 sha=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
 tar=$cache/wpa_supplicant-$ver.tar.gz
 refused=$repo/build/pkg/wpa_supplicant-refused-join.patch
+aborted=$repo/build/pkg/wpa_supplicant-aborted-scan.patch
 export SOURCE_DATE_EPOCH=1786060800
 
 nl=$("$repo/build/pkg/libnl.sh")
-if ! pkg_start wpa_supplicant "$sha" "$(cat "$nl/.stamp")" "$(sha256sum < "$refused")"; then
+if ! pkg_start wpa_supplicant "$sha" "$(cat "$nl/.stamp")" "$(sha256sum < "$refused")" "$(sha256sum < "$aborted")"; then
     echo "$dst"
     exit 0
 fi
 pkg_fetch "$url" "$tar" "$sha"
 pkg_unpack "$tar"
-patch -d "$src" -p1 -F0 -s --no-backup-if-mismatch < "$refused" || { echo "$me: $refused does not apply" >&2; exit 1; }
+for p in "$refused" "$aborted"; do
+    patch -d "$src" -p1 -F0 -s --no-backup-if-mismatch < "$p" || { echo "$me: $p does not apply" >&2; exit 1; }
+done
 cd "$src/wpa_supplicant"
 grep -qx '#define DEFAULT_BSS_MAX_COUNT 1000' config.h ||
     { echo "$me: no DEFAULT_BSS_MAX_COUNT 1000 in $src/wpa_supplicant/config.h (funeos-wifi bss_wpa)" >&2; exit 1; }

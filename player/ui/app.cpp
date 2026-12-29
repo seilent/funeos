@@ -20041,7 +20041,10 @@ Painted App::LockSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     int s = id - kLockLyric0;
     if (s < 0 || s > 1 || !app->lock_.lyric_on(s) || v != app->lock_.lyric_ver(s))
         return Painted::Gone;
-    return app->lock_.lyric_paint(c, s, ox, oy, a) ? Painted::Done : Painted::Owed;
+    uint32_t misses = app->fonts_.fallback_misses(), deferred = app->fonts_.deferrals();
+    bool done = app->lock_.lyric_paint(c, s, ox, oy, a) && app->fonts_.fallback_misses() == misses &&
+                app->fonts_.deferrals() == deferred;
+    return done ? Painted::Done : Painted::Owed;
 }
 
 int App::LockHooks::warm(uint16_t* ids, int cap)

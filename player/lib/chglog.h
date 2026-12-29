@@ -26,6 +26,7 @@ constexpr const char* kLogDir = "log";
 constexpr const char* kLogPend = "chglog.pend";
 constexpr const char* kLogSeen = "chglog.seen";
 constexpr const char* kLogOwed = "chglog.owed";
+constexpr const char* kLogMoves = "chglog.moves";
 constexpr uint8_t kLogKinds = 14;
 constexpr size_t kLogEntryMax = 6144, kLogNameMax = 1024, kLogMetaMax = 256, kLogValueMax = 4096;
 
@@ -153,6 +154,9 @@ private:
     void recon_end(Recon& r);
     bool inherits(LogKind kind);
     void owed_put(const Recon& r, bool pending);
+    void pending_job(const ScopeRef& s);
+    void moves_read(const ScopeRef& s);
+    void moves_put(const ScopeRef& s);
 
     Ident& ident_;
     Persist* persist_ = nullptr;

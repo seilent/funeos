@@ -5331,7 +5331,7 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         w.last = v;
         return;
     }
-    if (source && peak < own && now - w.probe_at < kBtVolumeSettleMs) {
+    if (source && peak < own && (now - w.probe_at < kBtVolumeSettleMs || (w.below && peak == own - 1))) {
         if (!w.again) {
             w.again = true;
             w.pending = pcm_level(c);
@@ -5432,6 +5432,10 @@ void BtCore::level_heard(const std::string& device, const BtProps& p)
         levels_[device] = (int)std::min(v, 127u);
     else
         levels_.erase(device);
+    for (auto& c : m_.pcms)
+        if (c.device == device && c.transport == "A2DP-source" && levels_.count(device) &&
+            levels_[device] == pcm_v(c, pcm_level(c)))
+            writes_[c.path].below = false;
 }
 
 bool BtCore::level_stands(const BtPcm& c) const
@@ -5508,6 +5512,7 @@ void BtCore::write_volume(int64_t now)
         if (!sink && !c.volume_ready && !w.probed && answers(c, now) && w.last[0] > 0) {
             w.probed = true;
             w.again = false;
+            w.below = true;
             w.probe_at = now;
             for (uint8_t& b : w.last)
                 b--;

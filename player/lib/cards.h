@@ -100,6 +100,8 @@ private:
     bool move_in(const std::string& from, const std::string& to, bool spot);
     std::string orphan_name() const;
     void remove(const std::string& dir);
+    std::string of_cid(const std::string& cid, const std::string& but) const;
+    bool take_marks(const std::string& dir, const CardId& c);
 
     std::string data_, root_, spot_;
     Persist* persist_ = nullptr;

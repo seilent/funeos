@@ -92,6 +92,29 @@ void rm_flat(const std::string& dir)
     fsync_dir(dir_of(dir));
 }
 
+const char* const kCardMarks[] = {"pins.bin", "history.bin", "plays.bin", "lyroff.bin",
+                                  kBooksFile, kReadsFile,    "order.bin", "through.txt"};
+
+void strip(const std::string& dir)
+{
+    bool any = false;
+    for (const std::string& f : names_in(dir, false)) {
+        bool mark = std::find(std::begin(kCardMarks), std::end(kCardMarks), f) != std::end(kCardMarks);
+        any = any || mark;
+        if (!mark && f != kCardIdFile)
+            ::unlink((dir + "/" + f).c_str());
+    }
+    if (any)
+        fsync_dir(dir);
+    else
+        rm_flat(dir);
+}
+
+bool cid_ok(const std::string& cid)
+{
+    return cid.size() == 32 && cid.find_first_not_of('0') != std::string::npos;
+}
+
 bool line_of(const std::string& text, const char* key, std::string& out)
 {
     std::string k = std::string(key) + " ";
@@ -738,8 +761,54 @@ void CardStore::finish_tmp()
     }
 }
 
+std::string CardStore::of_cid(const std::string& cid, const std::string& but) const
+{
+    std::string out;
+    uint64_t used = 0;
+    for (const std::string& e : entries()) {
+        std::string d = root_ + "/" + e;
+        CardId o;
+        if (d == but || !read(d, o) || o.fs.empty() || o.cid != cid)
+            continue;
+        if (out.empty() || o.used > used) {
+            out = d;
+            used = o.used;
+        }
+    }
+    return out;
+}
+
+bool CardStore::take_marks(const std::string& dir, const CardId& c)
+{
+    if (!cid_ok(c.cid) || exists(dir + "/" + kCardIdFile))
+        return false;
+    if (persist_ && drop_seq_)
+        persist_->wait_done(drop_seq_);
+    std::string from = of_cid(c.cid, dir);
+    if (from.empty() || exists(from + "/" + kLibFile) || !mkdirs(dir, dir_mode(board::kDataMode)))
+        return false;
+    bool moved = false, all = true;
+    for (const char* f : kCardMarks) {
+        std::string a = from + "/" + f, b = dir + "/" + f;
+        if (!exists(a))
+            continue;
+        if (::rename(a.c_str(), b.c_str()) == 0) {
+            moved = true;
+        } else {
+            all = false;
+            fprintf(stderr, "funeos: cards: move %s: %s\n", a.c_str(), strerror(errno));
+        }
+    }
+    fsync_dir(dir);
+    if (all)
+        rm_flat(from);
+    log_event("funeos: cards: marks of %s taken by %s, the same card after its format\n", from.c_str(), dir.c_str());
+    return moved;
+}
+
 bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string& card_root)
 {
+    bool marks = take_marks(dir, c);
     auto into = [&](const std::string& from, bool spot) {
         if (exists(dir))
             return move_in(from, dir, spot);
@@ -756,7 +825,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
         fsync_dir(root_);
         return moved;
     };
-    bool got = false, any = false;
+    bool got = marks, any = false;
     for (const char* f : kCardFiles)
         any = any || exists(data_ + "/" + f);
     if (any) {
@@ -866,12 +935,23 @@ void CardStore::prune(const std::string& keep)
 
 void CardStore::drop(const CardId& c)
 {
-    std::string d = find(c);
+    bool known = cid_ok(c.cid);
+    std::string d = c.fs.empty() && known ? of_cid(c.cid, "") : find(c);
     CardId have;
-    if (!exists(d) || (!c.fs.empty() && !(read(d, have) && card_same(have, c))))
+    if (d.empty() || !exists(d) || (!c.fs.empty() && !(read(d, have) && card_same(have, c))))
         return;
-    remove(d);
-    log_event("funeos: cards: %s dropped, the card was formatted\n", d.c_str());
+    if (!known) {
+        remove(d);
+        log_event("funeos: cards: %s dropped, the card was formatted\n", d.c_str());
+        return;
+    }
+    if (persist_)
+        drop_seq_ = persist_->call([d] { strip(d); });
+    else
+        strip(d);
+    if (removed)
+        removed(base_of(d));
+    log_event("funeos: cards: %s keeps its marks only, the card was formatted\n", d.c_str());
 }
 
 void CardStore::tidy()

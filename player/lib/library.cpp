@@ -1067,8 +1067,9 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         std::lock_guard<std::mutex> l(mu_);
         if (gen != card_gen_)
             return false;
+        bool untold = ready_ && ready_card_.gen == gen && ready_card_.adopted;
         ready_ = s;
-        ready_card_ = CardView{gen, gen, dir_, false, adopted, indexed};
+        ready_card_ = CardView{gen, gen, dir_, false, adopted || untold, indexed};
         not_read_ = all_not_read();
         card_scanned_ = card_scanned_ && !adopted;
         hand_moves();
@@ -2005,8 +2006,9 @@ void Library::run()
                 }
             }
             if (fresh) {
+                bool untold = ready_ && ready_card_.gen == gen && ready_card_.adopted;
                 ready_ = view;
-                ready_card_ = CardView{gen, gen, dir_, false, false, true};
+                ready_card_ = CardView{gen, gen, dir_, false, untold, true};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
                 keys_ = std::move(ks);

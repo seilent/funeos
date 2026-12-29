@@ -1823,7 +1823,6 @@ void Marks::load_plays()
             memcpy(plays_.data(), body, (size_t)n * 8);
     } else if (!heard.empty()) {
         plays_.assign(heard.begin(), heard.begin() + (ptrdiff_t)std::min(heard.size(), kPlaysCap));
-        save_plays();
     }
     plays_rev_++;
 }

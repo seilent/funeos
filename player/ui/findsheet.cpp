@@ -39,8 +39,8 @@ std::string App::find_word(const RowItem& it) { return it.sub.empty() ? it.title
 
 bool App::find_can() const
 {
-    if (!board::kHasWifi || !find_view_.can || !np_front() || np_.variant() || phone_.active || web_track() ||
-        mini_ || storage_ || saver_behind() || !lyrics_read() || lyrics_.unread || lyrics_.timed ||
+    if (!board::kHasWifi || !find_view_.can || !np_front() || np_.variant() || (phone_.active && !mixed()) ||
+        web_track() || mini_ || storage_ || saver_behind() || !lyrics_read() || lyrics_.unread || lyrics_.timed ||
         !lyrics_.plain.empty() || player_->book())
         return false;
     std::shared_ptr<const Snapshot> lib = player_->library();
@@ -228,7 +228,7 @@ void App::find_accept(const RowItem& it, int64_t now)
 
 bool App::find_stays() const
 {
-    return np_front() && !phone_.active && player_ && player_->track() != kNone &&
+    return np_front() && (!phone_.active || mixed()) && player_ && player_->track() != kNone &&
            offset_id(player_->track()) == find_id_;
 }
 

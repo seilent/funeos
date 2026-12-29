@@ -1044,6 +1044,9 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     folderrise=style:folders:1000:0:flac+live:moves:folderrise:still:accentoff:teal
     foldernp=style:folders:1000:0:flac:moves:foldernp:still:accentoff:$hold_scheme
     listnp=style:playlist:1000:0:moves:listnp:still:accentoff:black:$hold_scheme
+    lowlist=style:playlist:1000:0:moves:lowlist:still:accentoff:black:$hold_scheme
+    lowsongs=style:songs:1000:0:moves:lowsongs:still:accentoff:black:$hold_scheme
+    lowalbum=style:album:1000:1:moves:lowalbum:still:accentoff:black:$hold_scheme
     keynp=style:genres:1000:1:play:moves:keynp:still:accentoff:$hold_scheme
     toastnp=style:genres:1000:1:play:moves:toastnp:still:accentoff:$hold_scheme
     volnp=style:np:1000:1:play:moves:volnp:still:accentoff:black:$hold_scheme

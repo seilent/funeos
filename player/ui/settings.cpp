@@ -2225,14 +2225,14 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     if (info.unit_low)
         out.push_back({Key::UnitStorage, "internal storage", "low", true});
     if (!info.go_back && !info.go_why.empty())
-        out.push_back({Key::GoBack, "go back", info.go_why, true});
+        out.push_back({Key::GoBack, "previous version", info.go_why, true});
     if (info.news)
         out.push_back({Key::WhatsNew, "what's new", ""});
     if (info.sys && (!board::no_image_install(board::kUpdateKind) || board::card_image(board::kUpdateKind) ||
                      board::kPlayerPkg))
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
     if (info.go_back)
-        out.push_back({Key::GoBack, info.go_checking ? "checking" : "go back", ""});
+        out.push_back({Key::GoBack, info.go_checking ? "checking" : "previous version", ""});
     if (info.package)
         out.push_back({Key::BuiltIn, "built in player", ""});
     return out;

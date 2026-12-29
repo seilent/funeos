@@ -1130,6 +1130,8 @@ void handle(const Event& e)
     case Ev::Show:
         st(e.page).text = e.text;
         st(e.page).gate = e.gate;
+        if (e.page == Page::Download && !st(Page::Checks).status.empty())
+            st(e.page).status = st(Page::Checks).status;
         if (has_picture(e.page, e.gate))
             st(e.page).status.clear();
         apply(e.page);

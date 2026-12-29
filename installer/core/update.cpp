@@ -93,6 +93,7 @@ void Flow::own_unread()
         return;
     own_told_ = true;
     note(kUpNoDebug);
+    gate_ = Gate::None;
 }
 
 bool Flow::own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w)
@@ -113,6 +114,7 @@ bool Flow::own_version(const FuneosRead& f, const Release& r, const char* needs,
     }
     if (v != Against::Same) {
         note(fill(kUpFromTo, {version_words(f), r.version}));
+        gate_ = Gate::None;
         return true;
     }
     if (io_.ui.ask(Ask::Again, fill(kUpAgain, {r.version, needs})))

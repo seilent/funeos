@@ -1693,7 +1693,7 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
-    if (install && !finish && !a30_erase_ && !a30_erase(kA30EraseAsk, w))
+    if (install && !finish && !own_read_ && !a30_erase_ && !a30_erase(kA30EraseAsk, w))
         return false;
     a30_ready_ = true;
     return true;

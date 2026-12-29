@@ -447,10 +447,11 @@ std::string board_heads(const UpdEnv& env, const std::string& path, UptHeader& h
         return nwa_heads(env, text, seq, feed, seen, nullptr);
 }
 
-std::string arm_heads(const UpdEnv& env, const std::string& file, UptHeader& h, const std::string& text, bool texted)
+std::string arm_heads(const UpdEnv& env, const std::string& file, UptHeader& h, const std::string& text, bool texted,
+                      const std::function<void()>& feed)
 {
     uint64_t at = 0;
-    std::string w = texted ? board_heads(env, file, h, text, at, {}, {}) : "heads entry not read";
+    std::string w = texted ? board_heads(env, file, h, text, at, feed, {}) : "heads entry not read";
     if (w.empty() && at != env.image_seq)
         w = "the unit's parts are seq " + std::to_string(at) + ", the running image " + std::to_string(env.image_seq);
     return w.empty() ? "" : "heads: " + w;
@@ -727,6 +728,7 @@ int nwa_sony_open(const UpdEnv& env, uint8_t* sha, std::string& why)
         if (read) {
             m.update(buf.data(), kChunk);
             h.add(buf.data(), kChunk);
+            upt_worked();
         }
     }
     if (ok && read && read_text(path + ".md5").substr(0, 32) == m.hex()) {
@@ -803,12 +805,13 @@ std::string nwa_fit(const UpdEnv& env, const std::string& path, const UptHeader&
     return w;
 }
 
-bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev)
+bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev,
+                    const std::function<void()>& feed)
 {
     const std::string menu = env.run_dir + kMenuMark;
     if (kRk && unlink(menu.c_str()) != 0 && errno != ENOENT)
         return false;
-    if (!part_put(writer.fd, writer.at, dev, writer.size, writer.sha, {}, env.io, kRk ? kMiscSector : 0))
+    if (!part_put(writer.fd, writer.at, dev, writer.size, writer.sha, feed, env.io, kRk ? kMiscSector : 0))
         return false;
     if (kRk && !write_atomic(menu, "\n", 1))
         fprintf(stderr, "funeos-update: %s not written\n", menu.c_str());
@@ -873,9 +876,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     }
     UpdRecord r;
     UptHeader h;
+    const std::function<void()> step = [] { upt_worked(); };
     std::string inside;
     uint64_t body = kAb ? sig::fw_body(fd, (uint64_t)st.st_size, inside) : (uint64_t)st.st_size;
-    UptError u = upt_scan(fd, body, h, r.file_sha);
+    UptError u = upt_scan(fd, body, h, r.file_sha, nullptr, [] { upt_worked(kUptScanCost); });
     std::string heads;
     bool texted = !kAb && u == UptError::Ok && entry_text(fd, h.e[upt_index("heads")], heads);
     close(fd);
@@ -925,7 +929,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!m.empty())
             return "model: " + m;
         if constexpr (kRk) {
-            std::string w = !back          ? arm_heads(env, file, h, heads, texted)
+            std::string w = !back          ? arm_heads(env, file, h, heads, texted, step)
                             : !texted      ? "heads entry not read"
                             : env.recovery ? rk_own(file, h, heads, *writer)
                                            : rk_back(file, h, heads, writer->fw);
@@ -951,7 +955,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if (kAb && !part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
         return "boot not read";
     if constexpr (kRk) {
-        if (!part_sha(slot_part(env, "boot", fs), r.e[kRecBoot].size, r.boot_before, {}, env.io))
+        if (!part_sha(slot_part(env, "boot", fs), r.e[kRecBoot].size, r.boot_before, step, env.io))
             return "boot not read";
     }
     uint64_t n = 0;
@@ -966,9 +970,9 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if constexpr (kNw) {
         std::string w = nwa_own(h, heads, texted);
         if (w.empty() && !back)
-            w = arm_heads(env, file, h, heads, texted);
+            w = arm_heads(env, file, h, heads, texted, step);
         if (w.empty())
-            w = nwa_tee(env, h, {});
+            w = nwa_tee(env, h, step);
         if (!w.empty())
             return w;
     }
@@ -1007,10 +1011,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (writer->size > part_bytes(env, p9))
             return "writer above its partition";
         uint8_t got[32];
-        bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
+        bool kept = part_sha(p9, writer->size, got, step, env.io) && memcmp(got, writer->sha, 32) == 0;
         if (!kept && env.recovery)
             return "recovery read twice, not the same";
-        if (!kept && !upd_writer_put(env, *writer, p9))
+        if (!kept && !upd_writer_put(env, *writer, p9, step))
             return "recovery not written";
     }
     if constexpr (kRk || kNw) {

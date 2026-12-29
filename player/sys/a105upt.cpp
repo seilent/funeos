@@ -22,7 +22,6 @@ namespace {
 constexpr size_t kChunk = 1u << 20;
 constexpr size_t kBeatSync = 8u << 20;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
-constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 
 bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -374,12 +373,14 @@ uint64_t file_size(const std::string& p)
     return stat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) ? (uint64_t)st.st_size : 0;
 }
 
-std::atomic<int> kept{-1};
+std::atomic<uint32_t> work_all{0}, work_done{0};
 
-void keep_step(uint64_t done, uint64_t all)
+bool landed(int out, uint64_t at, uint64_t n)
 {
-    if (all > kChunk)
-        kept.store(done < all ? (int)(done * 100 / all) : 99);
+    return n == 0 ||
+           sync_file_range(out, (off_t)at, (off_t)n,
+                           SYNC_FILE_RANGE_WAIT_BEFORE | SYNC_FILE_RANGE_WRITE | SYNC_FILE_RANGE_WAIT_AFTER) == 0 ||
+           errno == ENOSYS;
 }
 
 bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& io, uint64_t left = UINT64_MAX)
@@ -393,12 +394,8 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
                   : -1;
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
-    uint64_t done = 0, all = 0;
-    if constexpr (kNw) {
-        all = std::min(file_size(from), left);
-        keep_step(done, all);
-    }
     size_t unsynced = 0;
+    uint64_t at = 0, last = 0;
     while (ok) {
         if (io.cancel && io.cancel->load()) {
             ok = false;
@@ -413,8 +410,14 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
         }
         left -= (uint64_t)n;
         ok = write(out, buf.data(), (size_t)n) == n;
-        if constexpr (kNw)
-            keep_step(done += (uint64_t)n, all);
+        if constexpr (kUptCounts) {
+            ok = ok && landed(out, at - last, last) &&
+                 (sync_file_range(out, (off_t)at, (off_t)n, SYNC_FILE_RANGE_WRITE) == 0 || errno == ENOSYS);
+            if (last)
+                upt_worked(kUptCopyCost);
+            at += (uint64_t)n;
+            last = (uint64_t)n;
+        }
         if (!io.beat)
             continue;
         unsynced += (size_t)n;
@@ -425,7 +428,9 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
         io.beat();
     }
     close(in);
-    ok = ok && io.sync(out) == 0;
+    ok = ok && landed(out, at - last, last) && io.sync(out) == 0;
+    if (last)
+        upt_worked(kUptCopyCost);
     if (io.beat)
         io.beat();
     if (out >= 0)
@@ -438,14 +443,24 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
 
 }
 
-#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-int upt_kept(bool clear)
+int upt_kept()
 {
-    if (clear)
-        kept.store(-1);
-    return kept.load();
+    uint32_t all = work_all.load(), done = work_done.load();
+    return all == 0 ? -1 : (int)std::min<uint64_t>((uint64_t)done * 100 / all, 99);
 }
-#endif
+
+void upt_work(uint32_t mb)
+{
+    work_all = 0;
+    work_done = 0;
+    work_all = mb;
+}
+
+void upt_worked(uint32_t mb)
+{
+    if (work_all.load() > 0)
+        work_done += mb;
+}
 
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
 {

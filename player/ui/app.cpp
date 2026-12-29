@@ -25735,7 +25735,7 @@ std::string App::sys_line() const { return !po_ && storage_settled() ? "" : sys_
 
 std::string App::sys_words() const
 {
-    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+    if constexpr (kUptCounts) {
         int kept = po_ && po_update_ ? upt_kept() : -1;
         if (kept >= 0)
             return "starting update " + std::to_string(kept) + "%";
@@ -42045,7 +42045,7 @@ void App::tick_at(int64_t now, bool frame_only)
     if (!light) {
         whole_at_ = now;
         power_sync(now);
-        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+        if constexpr (kUptCounts) {
             static int drawn = -1;
             int kept = po_ && po_update_ ? upt_kept() : drawn;
             if (kept != drawn) {
@@ -43218,7 +43218,7 @@ int64_t App::wake_step() const
         take(screen_off_from() + (int64_t)off_after_s() * 1000);
     if (!off_ && !po_)
         take(code_end(now_));
-    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
+    if constexpr (kUptCounts)
         if (po_ && po_update_)
             take(now_ + 1000);
     if (saver_armed()) {

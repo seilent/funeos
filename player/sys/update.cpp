@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
+#include <chrono>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,7 @@
 #include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/ifaces.h"
+#include "../core/logevent.h"
 #include "../lib/cards.h"
 #include "../lib/hex.h"
 #include "../lib/inflate.h"
@@ -1697,7 +1699,7 @@ bool image_armed(const UpdEnv& env)
 }
 
 std::string image_arm(const std::string& root, const std::string& file, uint32_t seq, const UpdEnv* env, bool older,
-                      const std::string& version, int* lock)
+                      const std::string& version, int* lock, const std::function<std::string(uint32_t)>& before)
 {
     std::string why = "no image install on this board";
     if constexpr (board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec) {
@@ -1720,7 +1722,7 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
             why = sony_keep(e, root, &w);
 #endif
         if (why.empty()) {
-            why = upd_arm(e, RecKind::Update, file, {}, &w, older);
+            why = upd_arm(e, RecKind::Update, file, before, &w, older);
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
             mark_done(e, w);
 #endif
@@ -1920,6 +1922,9 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
     return arm_refused("no image install on this board");
 }
 
+constexpr uint32_t kArmRestMb =
+    kUptCopyCost + (board::kUpdateKind == board::UpdateKind::NwRec ? 32 + 15 + 8 : 4 * 36 + 2 * 32);
+
 ImageArmer::~ImageArmer()
 {
     stop();
@@ -1934,7 +1939,7 @@ void ImageArmer::stop()
 }
 
 bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
-                       std::function<std::string()> copy, bool older, const std::string& version)
+                       std::function<std::string()> copy, bool older, const std::string& version, uint64_t bytes)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -1943,19 +1948,31 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
     if (lock_ >= 0)
         ::close(std::exchange(lock_, -1));
     done_ = false;
-    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
-        upt_kept(true);
+    if constexpr (kUptCounts) {
+        uint32_t mb = (uint32_t)((bytes + (1u << 20) - 1) >> 20);
+        upt_work(mb == 0 ? 0 : mb * ((copy ? kUptCopyCost : 0) + kUptScanCost + 1) + kArmRestMb);
+    }
     copying_ = (bool)copy;
     th_ = std::thread([this, root, file, image_seq, env, copy, older, version] {
         lower_priority(10, true);
+        using Clock = std::chrono::steady_clock;
+        auto ms = [](Clock::time_point a, Clock::time_point b) {
+            return (long long)std::chrono::duration_cast<std::chrono::milliseconds>(b - a).count();
+        };
+        Clock::time_point began = Clock::now(), copied = began, kept_at = began, checked = began;
         std::string sony;
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
         sony = sony_keep(env ? *env : upd_env(), root);
 #endif
+        kept_at = Clock::now();
         std::string kept = copy && sony.empty() ? copy() : "";
+        copied = checked = Clock::now();
         copying_ = false;
         if (sony.empty() && kept.empty()) {
-            why_ = image_arm(root, file, image_seq, env, older, version, &lock_);
+            why_ = image_arm(root, file, image_seq, env, older, version, &lock_, [&checked](uint32_t) {
+                checked = Clock::now();
+                return std::string();
+            });
         } else {
             why_ = !sony.empty() ? sony : "copy " + kept;
             if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
@@ -1966,6 +1983,11 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
             }
             fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why_.c_str());
         }
+        if constexpr (kUptCounts)
+            log_event("funeos: image arm took %lld ms: saved recovery %lld, copy %lld, check %lld, "
+                      "installer %lld\n",
+                      ms(began, Clock::now()), ms(began, kept_at), ms(kept_at, copied), ms(copied, checked),
+                      ms(checked, Clock::now()));
         done_ = true;
     });
     return true;

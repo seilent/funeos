@@ -124,7 +124,8 @@ std::string nwa_sony_file(const UpdEnv& env);
 int nwa_sony_open(const UpdEnv& env, uint8_t* sha, std::string& why);
 std::string nwa_sony_back(const UpdEnv& env);
 std::string upd_player_off(const char* tag);
-bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev);
+bool upd_writer_put(const UpdEnv& env, const UpdWriter& writer, const std::string& dev,
+                    const std::function<void()>& feed = {});
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string(uint32_t)>& before = {}, const UpdWriter* writer = nullptr,
                     bool older = false);

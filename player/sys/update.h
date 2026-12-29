@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../board/board.h"
 #include "../sig/sig.h"
 #include "../ui/tokens.h"
 #include "fwlist.h"
@@ -46,7 +47,8 @@ uint32_t image_seq(const std::string& root);
 std::string image_gate(uint32_t seq);
 bool image_left(const std::string& data, uint32_t floor);
 std::string image_arm(const std::string& root, const std::string& file, uint32_t seq, const UpdEnv* env, bool older,
-                      const std::string& version, int* lock = nullptr);
+                      const std::string& version, int* lock = nullptr,
+                      const std::function<std::string(uint32_t)>& before = {});
 bool image_armed(const UpdEnv& env);
 constexpr const char* kArmAsk = "funeos.armgo";
 constexpr const char* kArmNo = "funeos.armno";
@@ -196,13 +198,20 @@ private:
     bool ok_ = false;
 };
 
-int upt_kept(bool clear = false);
+constexpr bool kUptCounts =
+    board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec;
+constexpr uint32_t kUptCopyCost = 2, kUptScanCost = 2;
+
+int upt_kept();
+void upt_work(uint32_t mb);
+void upt_worked(uint32_t mb = 1);
 
 class ImageArmer {
 public:
     ~ImageArmer();
     bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr,
-               std::function<std::string()> copy = {}, bool older = false, const std::string& version = "");
+               std::function<std::string()> copy = {}, bool older = false, const std::string& version = "",
+               uint64_t bytes = 0);
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool arming() const { return th_.joinable(); }

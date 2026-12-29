@@ -13,7 +13,6 @@ link/logpull.cpp 1 warn
 link/server.cpp 15 warn
 link/svclink.cpp 1 warn
 net/wpactl.cpp 1 warn
-sys/a105upt.cpp 1 warn
 sys/a105upt.h 5 warn
 sys/sleeprun.cpp 3 warn
 sys/sleeprun.h 3 warn

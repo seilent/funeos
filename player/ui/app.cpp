@@ -14700,8 +14700,10 @@ void App::dialog_act(const std::string& item, int64_t now)
             power_off_item(now);
             return;
         case style::PowerRow::Usb:
-            if (sys_ && sys_->usb_listed())
+            if (sys_ && sys_->usb_listed()) {
                 usb_pending_ = true;
+                usb_auto_ = false;
+            }
             return;
         case style::PowerRow::Recovery:
             if (board::kRescueMenu)
@@ -14833,6 +14835,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         toast_.show(now, "low battery", std::to_string(e.capacity) + "%");
         break;
     case SysEvent::UsbDialog:
+        usb_auto_ = usb_auto_ || !usb_pending_;
         usb_pending_ = !usb_dialog_open() || over_closing_;
         usb_dac_pick_ = false;
         usb_settle_at_ = -1;
@@ -44132,8 +44135,8 @@ const char* App::service_term() const
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
     if (usb_dac_leave_ && shown(PageId::UsbDac))
         return "usb_dac_leave_ && shown(PageId::UsbDac)";
-    if ((usb_pending_ || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
-        return "(usb_pending_ || update_pending_ || row_return_.kind || format_aski...";
+    if ((usb_due() || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
+        return "(usb_due() || update_pending_ || row_return_.kind || format_aski...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
         return "apps_free() && apps_errors_.empty() && apps_waiting()";
     return nullptr;
@@ -44250,7 +44253,7 @@ const char* App::animating_term(bool pan) const
     if (over_ == Over::Picker &&
         (picker_.stale(now_) || pick_old_ || toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return "over_ == Over::Picker && (picker_.stale(now_) || toast_.moving(now_...";
-    if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
+    if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_due() ||
                                     storage_wanted() != storage_))
         return "over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != ...";
     if (over_ == Over::Sheet && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
@@ -66262,7 +66265,7 @@ void App::frame_services(int64_t now)
         if (usb_dialog_open() && !over_closing_)
             close_overlay(now);
     }
-    if (usb_pending_ && slot_free() && page_settled()) {
+    if (usb_due() && slot_free() && page_settled()) {
         usb_pending_ = false;
         std::vector<std::string> items = {"usb storage"};
         if (board::kMtp)

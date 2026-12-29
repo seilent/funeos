@@ -5130,6 +5130,7 @@ private:
                 menu_.thumb_fade().fading(now)) ||
                (over_ == Over::Jump && jump_.thumb_fade().fading(now));
     }
+    bool usb_due() const { return usb_pending_ && !(usb_auto_ && first_waits()); }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     bool style_draws() const
     {
@@ -8793,7 +8794,8 @@ private:
     RowReturn row_return_;
     int clock_part_ = -1, clock_typed_ = -1;
     int row_lp_ = -1;
-    bool usb_pending_ = false, update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
+    bool usb_pending_ = false, usb_auto_ = false;
+    bool update_pending_ = false, storage_ = false, storage_down_ = false, format_mounted_ = false;
     bool check_play_ = false, upt_push_ = false, upt_pushed_ = false, upt_ready_ = false, line_seen_ = false;
     StoreForm storage_form_ = StoreForm::Usb;
     bool format_refocus_ = false;

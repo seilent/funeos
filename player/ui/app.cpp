@@ -41653,13 +41653,23 @@ bool App::saver_light(int64_t now) const
            (prefs().saver_mode != SaverMode::Charge || (sys_ ? sys_->powered() : host_powered_));
 }
 
+bool App::over_runs(int64_t now) const
+{
+    if (mini_ || seek_holds_ || ramp_.on() || hold_at_ >= 0 || wake_.t0 >= 0 || bd_stage_.img || saver_.visible(now))
+        return false;
+    return over_ == Over::Volume     ? vol_.moving(now)
+           : over_ == Over::PullDown ? pull_.moving(now)
+                                     : over_card(over_) && over_moving_;
+}
+
 bool App::tick_light(int64_t now, bool sv) const
 {
+    bool over = over_runs(now);
     bool runs = np_runs(now) && !lyrics_follow_due() && !mv_up() && var_at_ < 0 &&
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
     bool soon = sv ? !whole_ask_ && whole_at_ > 0 && now < whole_due_ : now - whole_at_ < kTickWholeMs - period_ms();
-    return (move_.live() || runs || sv) && soon && over_ == Over::None &&
+    return (move_.live() || runs || sv || over) && soon && (over || over_ == Over::None) &&
            !mini_ && !off_ && !po_ && !storage_ && !lock_shown_ && (sv || !saver_.visible(now)) &&
            !style_on() && !finger_ && !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ &&
            !np_commit_ && !(player_ && player_->postponed());
@@ -42131,6 +42141,8 @@ void App::tick_at(int64_t now, bool frame_only)
             apply_artists(now);
         apply_lists(now);
         card_run_tick();
+    } else if (vol_.visible(now)) {
+        vol_prep(now);
     }
     if (!style_on()) {
         uint32_t g0 = layer0_gen_;
@@ -43119,8 +43131,8 @@ int64_t App::wake_step() const
     };
     if (bool calm = saver_light(now_); tick_owed_ || (whole_ask_ && calm))
         take(std::max(now_ + 1, calm ? (whole_ask_ ? 0 : whole_due_ + 2 * period_ms())
-                                : move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs
-                                                                : 0));
+                                : move_.live() || np_runs(now_) || over_runs(now_) ? whole_at_ + kTickWholeMs
+                                                                                   : 0));
     if (player_ && player_->playing() &&
         (!player_->event_wakes() || (!off_ && (style_on() || lock_shown_ || saver_.visible(now_) ||
                                                (phase_ == Phase::Np && np_.lyrics_shown()) ||

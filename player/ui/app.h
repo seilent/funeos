@@ -7348,6 +7348,7 @@ private:
     bool saver_lean(int64_t now) const;
     bool words_lean(int64_t now) const;
     bool np_runs(int64_t now) const;
+    bool over_runs(int64_t now) const;
     bool saver_light(int64_t now) const;
     bool tick_light(int64_t now, bool sv) const;
     int64_t step_time(int64_t now);

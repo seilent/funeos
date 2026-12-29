@@ -1593,7 +1593,7 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
 
 bool shot_state(const std::string& name)
 {
-    std::string hand = fill(kHandOff, {"run the installer again", ""});
+    std::string hand = fill(kHandOff, {"run the installer again"});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
     std::string before = std::string(kShotDx160) + "\\before-20261219-091500";
@@ -1682,7 +1682,7 @@ bool shot_state(const std::string& name)
         {"recovery", Page::Recovery, Gate::Wait, fill(kPartsCopying, {"28"}), ""},
         {"handoff", Page::Handoff, Gate::None, hand, handed},
         {"handoff-reinstall", Page::Handoff, Gate::None,
-         fill(kHandOff, {"run the installer again", std::string(" ") + kHandOffReinstall}), handed},
+         fill(kHandOffReinstall, {"run the installer again"}), handed},
         {"stop", Page::Stop, Gate::None, kStopNotYet,
          "Nothing on the player was changed."},
         {"restore", Page::Restore, Gate::None, "", ""},

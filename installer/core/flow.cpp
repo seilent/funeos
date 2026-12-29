@@ -1866,10 +1866,11 @@ Flow::Step Flow::rec_later(Adb& a)
     sh_cat(a, "/proc/cmdline", cmdline);
     Orientation f = Orientation::funeos_on(cmdline_value(cmdline, "androidboot.slot_suffix"));
     bool mine = rec_mine(v, f) && v.seq_ok && v.seq == rel_->seq;
+    bool split = false;
+    std::string why;
+    bool read = live_split(a, split, why);
     if (!mine) {
-        bool split = false;
-        std::string why;
-        if (!live_split(a, split, why))
+        if (!read)
             return io_.ui.cancelled() ? cancelled()
                                       : told(Outcome::Failed, "error",
                                              "The player's partition table did not read (" + why + ").", state_name());
@@ -1884,7 +1885,8 @@ Flow::Step Flow::rec_later(Adb& a)
     }
     start_flow("install");
     settle();
-    if (!j_.add("run", run_id_ + " " + unix_text()) || (!mine && !j_.add("to_fastboot")))
+    if (!j_.add("run", run_id_ + " " + unix_text()) || (!mine && !j_.add("to_fastboot")) ||
+        (split && !j_.add("split")))
         return journal_failed();
     return now();
 }
@@ -3943,7 +3945,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 
 std::string Flow::hand_page() const
 {
-    return fill(kHandOff, {rerun_word(true), j_.flow() == "reinstall" ? std::string(" ") + kHandOffReinstall : ""});
+    return fill(j_.flow() == "install" && !j_.has("split") ? kHandOff : kHandOffReinstall, {rerun_word(true)});
 }
 
 std::string Flow::save_gpt(Adb& a, std::string& why)

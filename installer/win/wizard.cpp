@@ -1718,6 +1718,9 @@ bool shot_state(const std::string& name)
         {"a30-restored", Page::Restoring, Gate::Wait, fill(kA30Restored, {a30_set}) + " " + kA30CableIn, ""},
         {"a30-restored-updater", Page::Restoring, Gate::Wait,
          fill(kA30Restored, {a30_set}) + " " + kA30UpdaterGone + " " + kA30CableIn, ""},
+        {"a30-restored-logo-updater", Page::Restoring, Gate::Wait,
+         fill(kA30Restored, {long_a30 + "\\20261208-101500"}) + " " + kA30LogoStays + " " + kA30UpdaterGone + " " +
+             kA30CableIn, ""},
         {"a30-stop-read", Page::Stop, Gate::None, fill(kA30ReadFailed, {"firmware", "the read: status error"}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-read-cut", Page::Stop, Gate::None,

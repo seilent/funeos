@@ -710,12 +710,49 @@ bool file_bytes(const std::string& path, uint64_t at, uint64_t n, std::vector<ui
     return ok;
 }
 
+std::string mem_sha(const std::vector<uint8_t>& b)
+{
+    uint8_t h[32];
+    sig::sha256(b.data(), b.size(), h);
+    return hex(h, sizeof h);
+}
+
 bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::string& sha, std::vector<uint8_t>& out)
 {
-    bool ok = file_bytes(path, at, n, out);
-    uint8_t h[32];
-    sig::sha256(out.data(), out.size(), h);
-    return ok && hex(h, sizeof h) == sha;
+    return file_bytes(path, at, n, out) && mem_sha(out) == sha;
+}
+
+struct StockLogo {
+    const char* head;
+    const char* sha;
+    uint64_t bytes;
+    uint8_t stop[2];
+};
+
+constexpr uint64_t kLogoPicture = 1024;
+constexpr StockLogo kStockLogos[] = {
+    {"9ec2c05f68d6486eaf9020e656c1c842bcb4f589e4870b9f85c05cc4bedbbaf9",
+     "115525599ea8a5649a050a685ae3dba29ed6d9d25fbaa5689c84e2140d26cf5c", 286720, {0xff, 0x1f}},
+    {"3d5d4ed119aded6a26f96ced1fc0b9b5916545834abe9b3a88dde3661534a9e3",
+     "97e9768da60620f27546c7bc097aa7b7a75b08fed91c4e02dc2251c9cc2b7b4d", 278528, {0xfc, 0x7f}},
+};
+
+const StockLogo* stock_logo_of(const std::vector<uint8_t>& head)
+{
+    const std::string sha = mem_sha(head);
+    for (const StockLogo& l : kStockLogos)
+        if (sha == l.head)
+            return &l;
+    return nullptr;
+}
+
+bool own_logo(const std::string& path)
+{
+    std::vector<uint8_t> b;
+    if (!file_bytes(path, 0, kLogoPicture, b))
+        return false;
+    const StockLogo* l = stock_logo_of(b);
+    return l && !file_part(path, 0, l->bytes, l->sha, b);
 }
 
 bool own_writer(uint64_t size, const std::function<bool(uint64_t, std::vector<uint8_t>&)>& read)
@@ -765,8 +802,12 @@ std::string set_check(const std::string& dir, const std::string& list, const Mod
     }
     const std::string logo = kLogo[0];
     if (recovery && list_row(text, logo + ".img", sha, n) && n == s.row(logo)->size &&
-        sha256_file(path_join(dir, logo + ".img")) == sha)
-        st.saved.push_back({logo, sha});
+        sha256_file(path_join(dir, logo + ".img")) == sha) {
+        if (own_logo(path_join(dir, logo + ".img")))
+            log.line("a30 " + path_join(dir, logo + ".img") + ": not Sony's boot logo, left out");
+        else
+            st.saved.push_back({logo, sha});
+    }
     if (!list_row(text, kWindows, sha, n) || !read_file(path_join(dir, kWindows), rows) || rows.size() != n)
         return "the " + list + " in that folder has no complete entry for " + kWindows;
     uint8_t h[32];
@@ -1024,13 +1065,6 @@ bool fat32_kept(const std::vector<uint8_t>& b, uint64_t sectors)
            le32(b.data() + 32) == sectors;
 }
 
-std::string mem_sha(const std::vector<uint8_t>& b)
-{
-    uint8_t h[32];
-    sig::sha256(b.data(), b.size(), h);
-    return hex(h, sizeof h);
-}
-
 A30Source release_source(const ModelSet& s, const A30Stage& st, const std::string& part)
 {
     A30Source src;
@@ -1106,33 +1140,31 @@ A30Source fat_source(const std::vector<uint8_t>& img)
 bool logo_source(const ModelSet& s, const A30Stage& st, const std::string& part, const std::vector<uint8_t>& now,
                  A30Source& src)
 {
-    constexpr uint64_t kPicture = 1024, kStream = 676;
+    constexpr uint64_t kStream = 676;
     std::vector<uint8_t> img;
     src = saved_source(s, st, part);
     if (!file_part(src.path, 0, src.size, src.sha, img))
         return false;
-    const std::vector<uint8_t> head(img.begin(), img.begin() + kPicture);
-    const std::string sha = mem_sha(head);
-    const bool a30 = sha == "9ec2c05f68d6486eaf9020e656c1c842bcb4f589e4870b9f85c05cc4bedbbaf9",
-               a50 = sha == "3d5d4ed119aded6a26f96ced1fc0b9b5916545834abe9b3a88dde3661534a9e3";
+    const std::vector<uint8_t> head(img.begin(), img.begin() + kLogoPicture);
+    const StockLogo* stock = stock_logo_of(head);
     std::vector<std::pair<uint64_t, std::vector<uint8_t>>> parts;
     auto add = [&](uint64_t at, uint64_t end) {
         parts.push_back({at, {img.begin() + (long)at, img.begin() + (long)end}});
     };
-    if ((a30 || a50) && now == head) {
+    if (stock && now == head) {
         std::vector<uint8_t> stop(kSector, 0);
-        stop[0] = a30 ? 0xff : 0xfc;
-        stop[1] = a30 ? 0x1f : 0x7f;
-        parts.push_back({kPicture, stop});
-        add(kPicture + kSector, img.size());
-        add(kPicture, kPicture + kSector);
+        stop[0] = stock->stop[0];
+        stop[1] = stock->stop[1];
+        parts.push_back({kLogoPicture, stop});
+        add(kLogoPicture + kSector, img.size());
+        add(kLogoPicture, kLogoPicture + kSector);
     } else {
-        std::vector<uint8_t> table(img.begin() + kSector, img.begin() + kPicture);
+        std::vector<uint8_t> table(img.begin() + kSector, img.begin() + kLogoPicture);
         std::fill(table.begin() + (long)(kStream - kSector), table.end(), 0);
         parts.push_back({kSector, table});
-        add(kPicture, img.size());
+        add(kLogoPicture, img.size());
         add(0, kSector);
-        add(kSector, kPicture);
+        add(kSector, kLogoPicture);
     }
     src.windows.clear();
     for (const auto& x : parts)
@@ -3501,7 +3533,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     }
     const std::string logo = kLogo[0], stock_logo = sum_of(st.saved, logo);
     if (stock_logo.empty())
-        io_.log.line("a30 restore: the backup holds no whole logo.img, so the player's logo stays");
+        io_.log.line("a30 restore: the backup holds no whole logo.img of Sony's, so the player's logo stays");
     else if (!pass(kLogo, std::size(kLogo), third))
         return w;
     else if (sum_of(third, logo + " " + std::to_string(set.row(logo)->size)) != stock_logo) {

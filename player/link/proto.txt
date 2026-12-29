@@ -410,6 +410,20 @@ enum LOW_POWER 0 off
 enum LOW_POWER 1 linked
 enum LOW_POWER 2 resting
 enum FEATURE2 0 lowPower
+enum FEATURE2 1 syncRun
+enum SYNC_MODE 0 fill
+enum SYNC_MODE 1 same
+enum SYNC_MODE 2 match
+enum SYNC_WINDOW 0 none
+enum SYNC_WINDOW 1 ready
+enum SYNC_WINDOW 2 starting
+enum SYNC_WINDOW 3 searching
+enum SYNC_WINDOW 4 waiting
+enum SYNC_WINDOW 5 running
+enum SYNC_WINDOW 6 done
+enum SYNC_WINDOW 7 failed
+enum SYNC_WINDOW 8 noWifi
+enum SYNC_WINDOW 9 stopped
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -461,6 +475,7 @@ tag HELLO.reply 41 features2 u64 one
 tag HELLO.reply 42 updateInside bool one
 tag HELLO.reply 43 bookMax u32 one
 tag HELLO.reply 44 imageLeft str one
+tag HELLO.reply 45 devSync bool one
 tag HELLO.reply 46 noNet bool one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
@@ -551,6 +566,7 @@ tag STATE 79 lowPower LOW_POWER one
 tag STATE 80 waitMs u32 one
 tag STATE 81 ahead QueueItem list
 tag STATE 82 playMs u32 one
+tag STATE 84 syncRun SyncRun one
 tag STATE 85 volRev u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
@@ -1384,6 +1400,42 @@ tag SYNC_GET.reply 7 sha bytes one
 msg SYNC_DONE 0x96 both push
 tag SYNC_DONE 1 counts bytes one
 tag SYNC_DONE 2 run u32 one
+msg SYNC_INFO 0x98 app req
+tag SYNC_INFO 1 watch bool one
+tag SYNC_INFO.reply 1 grouped bool one
+tag SYNC_INFO.reply 2 goes bool one
+tag SYNC_INFO.reply 3 held bool one
+tag SYNC_INFO.reply 4 now str one
+tag SYNC_INFO.reply 5 mode SYNC_MODE one
+tag SYNC_INFO.reply 6 from str one
+tag SYNC_INFO.reply 7 removes bool one
+tag SYNC_INFO.reply 8 differ u32 one
+tag SYNC_INFO.reply 9 line SyncLine list
+tag SYNC_INFO.reply 10 kind SyncKind list
+tag SYNC_INFO.reply 11 no str one
+tag SYNC_INFO.reply 12 noRev u32 one
+msg SYNC_CFG 0x99 app req
+tag SYNC_CFG 1 mode SYNC_MODE one
+tag SYNC_CFG 2 removes bool one
+tag SYNC_CFG 3 add str list
+tag SYNC_CFG 4 drop str list
+tag SYNC_CFG 5 was SYNC_MODE one
+msg SYNC_VIEW 0x9a dev push
+tag SYNC_VIEW 1 grouped bool one
+tag SYNC_VIEW 2 goes bool one
+tag SYNC_VIEW 3 held bool one
+tag SYNC_VIEW 4 now str one
+tag SYNC_VIEW 5 mode SYNC_MODE one
+tag SYNC_VIEW 6 from str one
+tag SYNC_VIEW 7 removes bool one
+tag SYNC_VIEW 8 differ u32 one
+tag SYNC_VIEW 9 line SyncLine list
+tag SYNC_VIEW 10 kind SyncKind list
+tag SYNC_VIEW 11 no str one
+tag SYNC_VIEW 12 noRev u32 one
+msg SYNC_RUN 0x9b app req
+tag SYNC_RUN 1 start bool one
+tag SYNC_RUN.reply 1 run SyncRun one
 tag error 1 code u8 one
 tag error 2 text str one
 tag error 3 refused str list
@@ -1601,3 +1653,11 @@ tag TagSong 2 track u16 one
 tag TagSong 3 title str one
 tag TagSong 4 artist str one
 tag TagSong 5 ms u32 one
+tag SyncLine 1 name str one
+tag SyncLine 2 text str one
+tag SyncKind 1 key str one
+tag SyncKind 2 title str one
+tag SyncKind 3 on bool one
+tag SyncRun 1 state SYNC_WINDOW one
+tag SyncRun 2 leftS u32 one
+tag SyncRun 3 paused bool one

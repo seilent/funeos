@@ -68,7 +68,7 @@ struct Sum {
     }
 };
 
-std::string words_of(const Sum& mine, const Sum& theirs, const char* there)
+std::string words_of(const Sum& mine, const Sum& theirs, const char* there, bool web)
 {
     std::vector<std::string> v;
     auto part = [&v](uint32_t n, const char* what) {
@@ -86,8 +86,8 @@ std::string words_of(const Sum& mine, const Sum& theirs, const char* there)
     }
     std::string s = v[0];
     for (size_t i = 1; i < v.size(); i++)
-        s += ", " + v[i];
-    return v.size() == 1 ? s + " here" : "here: " + s;
+        s += (web && i + 1 == v.size() ? " and " : ", ") + v[i];
+    return web ? s + " on this player" : v.size() == 1 ? s + " here" : "here: " + s;
 }
 
 std::string wait_word(const std::string& why)
@@ -149,6 +149,10 @@ const char* no_word(SyncNo n)
         return "too many cards";
     case SyncNo::NoStamp:
         return "no date set";
+    case SyncNo::NotSaved:
+        return "changes not saved";
+    case SyncNo::Match:
+        return "mode changed";
     }
     return "";
 }
@@ -277,7 +281,7 @@ const SyncMemberView* App::sync_offers(bool differ) const
     return first;
 }
 
-std::string App::sync_offer_word() const
+std::string App::sync_offer_word(bool web) const
 {
     uint32_t gone = 0, all = 0;
     bool first = false;
@@ -286,7 +290,8 @@ std::string App::sync_offer_word() const
         all += m.offer.all();
         first = first || (m.offer.gen && m.offer.first);
     }
-    return first || gone != all ? std::to_string(all) + " to review" : std::to_string(gone) + " to remove here";
+    return first || gone != all ? std::to_string(all) + " to review"
+                                : std::to_string(gone) + " to remove " + (web ? "on this player" : "here");
 }
 
 std::string App::sync_busy() const
@@ -298,7 +303,7 @@ std::string App::sync_busy() const
     return "";
 }
 
-std::string App::sync_now_word() const
+std::string App::sync_now_word(bool web) const
 {
     switch (sync_stat()) {
     case SyncStat::Starting:
@@ -337,7 +342,7 @@ std::string App::sync_now_word() const
         break;
     }
     if (sync_offers(false))
-        return sync_offer_word();
+        return sync_offer_word(web);
     Sum mine, theirs;
     bool left = false;
     for (const SyncMemberView& m : sync_v_.members)
@@ -348,11 +353,11 @@ std::string App::sync_now_word() const
         }
     if (const uint32_t n = mine.add + mine.replace + mine.remove)
         return std::to_string(n) + " to sync";
-    const std::string s = words_of(mine, theirs, " to remove on others");
+    const std::string s = words_of(mine, theirs, " to remove on others", web);
     return !s.empty() ? s : left ? "not all copied" : "up to date";
 }
 
-std::string App::sync_member_word(const SyncMemberView& m) const
+std::string App::sync_member_word(const SyncMemberView& m, bool web) const
 {
     if (m.stranger)
         return "no longer paired";
@@ -379,7 +384,7 @@ std::string App::sync_member_word(const SyncMemberView& m) const
     Sum mine, theirs;
     mine.take(m.mine);
     theirs.take(m.theirs);
-    const std::string s = words_of(mine, theirs, " to remove there"), left = sync_left_words(m);
+    const std::string s = words_of(mine, theirs, " to remove there", web), left = sync_left_words(m);
     return s.empty() ? (left.empty() ? "up to date" : left) : left.empty() ? s : s + ", " + left;
 }
 
@@ -466,7 +471,7 @@ void App::sync_rows()
     sync_page_.set_rows(r, now_);
 }
 
-std::vector<App::RowItem> App::sync_info() const
+std::vector<App::RowItem> App::sync_info(bool web) const
 {
     std::vector<RowItem> out;
     const SyncView& v = sync_v_;
@@ -495,7 +500,7 @@ std::vector<App::RowItem> App::sync_info() const
     }
     for (const SyncMemberView& m : v.members)
         if (!m.me)
-            line(m, sync_member_word(m));
+            line(m, sync_member_word(m, web));
     return out;
 }
 
@@ -1094,11 +1099,14 @@ bool App::sync_shut(int64_t now)
 SyncServe App::sync_want() const
 {
     SyncServe s;
-    s.open = sync_send_ && sync_open() && prefs().wifi_radio && !storage_;
+    const bool page = sync_open() && prefs().wifi_radio;
+    const bool web = sync_web_ && sync_in_ && web_open() && link_sync_web();
+    s.open = sync_send_ && !storage_ && (page || web || sync_till_ >= 0);
     if (!s.open)
         return s;
-    s.visible = at_top(PageId::Sync) && (over_ == Over::None || over_closing_ || sync_over());
-    s.front = at_top(PageId::Sync);
+    s.page = page;
+    s.visible = page && at_top(PageId::Sync) && (over_ == Over::None || over_closing_ || sync_over());
+    s.front = page && at_top(PageId::Sync);
     s.name = bt_own_name(bt_);
     const WifiModel& m = wifi_page_.model();
     if (m.connected) {
@@ -1120,6 +1128,8 @@ void App::set_sync_view(SyncView v, int64_t now)
     SyncView was = std::exchange(sync_v_, std::move(v));
     const SyncView& s = sync_v_;
     sync_stale_ = true;
+    if (s.ready && s.keys.empty() && s.net.empty())
+        sync_in_ = s.grouped;
     if (s.pair.gen != was.pair.gen && s.pair.end != SyncPairEnd::None && !std::exchange(sync_no_, false) && sync_open())
         sync_say(pair_word(s.pair.end, sync_pair_name()), now);
     if (s.no_gen != was.no_gen && s.no != SyncNo::None)
@@ -1155,8 +1165,236 @@ bool App::sync_leave(int64_t now)
     return page_out(PageId::Sync, "sync_leave", now);
 }
 
+bool App::link_sync_copies() const
+{
+    return std::any_of(sync_v_.members.begin(), sync_v_.members.end(), [](const SyncMemberView& m) {
+        return m.phase == SyncPhase::Taking || m.phase == SyncPhase::Giving;
+    });
+}
+
+LinkSyncView App::link_sync() const
+{
+    namespace md = proto::val::SYNC_MODE;
+    LinkSyncView o;
+    const SyncView& v = sync_v_;
+    o.grouped = v.grouped;
+    o.goes = sync_goes();
+    o.removes = v.own.removes;
+    o.mode = v.mode == SyncMode::Fill ? md::fill : v.mode == SyncMode::Sync ? md::same : md::match;
+    o.now = sync_in_ ? sync_now_word(true) : "not paired";
+    o.no = v.unsaved ? "changes not saved" : no_word(v.no);
+    o.no_rev = v.no_gen | (uint32_t)v.unsaved << 31;
+    o.from = sync_source();
+    for (const SyncMemberView& m : v.members) {
+        const SyncCounts& c = m.mine;
+        o.differ += m.differ.count;
+        o.held = o.held || (!m.me && m.linked && m.counted &&
+                            (c.songs_lost() || c.marks_remove || c.fetched_remove));
+    }
+    if (!v.grouped)
+        return o;
+    for (RowItem& r : sync_info(true)) {
+        for (const SyncMemberView& m : v.members)
+            if (!m.me && !m.linked && m.seen > 0 && key_text(m.key) == r.path)
+                r.value += ", last seen " + sync_date(m.seen);
+        o.lines.push_back({std::move(r.title), std::move(r.value)});
+    }
+    for (const KindRow& k : kSyncKinds) {
+        const std::string key = std::string("kind:") + k.word;
+        o.kinds.push_back({key, k.title, !sync_kind_out(key)});
+    }
+    return o;
+}
+
+void App::link_sync_watch(bool on) { sync_web_ = on || (sync_web_ && web_open() && link_sync_copies()); }
+
+LinkResult App::link_sync_go()
+{
+    if (!sync_send_)
+        return LinkResult(proto::err::off);
+    if (!sync_goes())
+        return LinkResult(proto::err::busy);
+    sync_order(SyncAct::Now);
+    return LinkResult();
+}
+
+LinkResult App::link_sync_cfg(const LinkBody& b)
+{
+    namespace md = proto::val::SYNC_MODE;
+    if (!sync_send_)
+        return LinkResult(proto::err::off);
+    if (!sync_v_.ready || !sync_v_.grouped)
+        return LinkResult(proto::err::busy, "try again");
+    const uint64_t mode = b.u("mode", md::fill), was = b.u("was", md::match + 1);
+    if (mode == md::match)
+        return LinkResult(proto::err::refused);
+    if (mode > md::match || (b.has("mode") && was > md::match))
+        return LinkResult(proto::err::badValue);
+    const uint64_t shown = sync_v_.mode == SyncMode::Fill   ? md::fill
+                           : sync_v_.mode == SyncMode::Sync ? md::same
+                                                            : md::match;
+    if (b.has("mode") && was != shown)
+        return LinkResult(proto::err::staleRev, "mode changed");
+    if (b.has("mode") && shown == md::match)
+        return LinkResult(proto::err::refused, "mode changed");
+    SyncOrder c;
+    std::vector<std::string> all;
+    c.act = SyncAct::Set;
+    for (bool on : {true, false})
+        for (const LinkField* f : b.all(on ? "add" : "drop")) {
+            if (std::find(all.begin(), all.end(), f->s) != all.end() ||
+                std::none_of(std::begin(kSyncKinds), std::end(kSyncKinds),
+                             [f](const KindRow& r) { return f->s == std::string("kind:") + r.word; }))
+                return LinkResult(proto::err::badValue);
+            all.push_back(f->s);
+            if (sync_kind_out(f->s) == on)
+                (on ? c.backs : c.outs).push_back(f->s);
+        }
+    c.has_mode = b.has("mode") && mode != shown;
+    c.mode = mode == md::same ? SyncMode::Sync : SyncMode::Fill;
+    c.on = b.u("removes") != 0;
+    c.has_removes = b.has("removes") && c.on != sync_v_.own.removes;
+    if (c.has_mode || c.has_removes || !c.outs.empty() || !c.backs.empty())
+        sync_send_->order(std::move(c));
+    return LinkResult();
+}
+
+bool App::sync_radio() const
+{
+    return sync_till_ >= 0 && sync_radio_ && prefs().bt_radio && !prefs().airplane;
+}
+
+bool App::sync_date_off() const
+{
+    return sync_v_.ahead || std::any_of(sync_v_.members.begin(), sync_v_.members.end(), [](const SyncMemberView& m) {
+               return m.linked && m.clash == SyncClash::Mine;
+           });
+}
+
+bool App::sync_others_rest() const
+{
+    return sync_v_.waits.empty() &&
+           std::none_of(sync_v_.members.begin(), sync_v_.members.end(), [](const SyncMemberView& m) {
+               return !m.me && m.linked && m.clash == SyncClash::None &&
+                      (compares(m) || m.phase == SyncPhase::Taking || m.phase == SyncPhase::Giving || !m.waits.empty());
+           });
+}
+
+LinkResult App::link_sync_window(bool on, const std::string& phone, int64_t now)
+{
+    if (!on) {
+        if (sync_till_ >= 0)
+            sync_window_end(proto::val::SYNC_WINDOW::done);
+        return LinkResult();
+    }
+    if (!sync_send_)
+        return LinkResult(proto::err::off);
+    if (sync_till_ >= 0)
+        return LinkResult();
+    if (!sync_in_)
+        return LinkResult(proto::err::off, "not paired");
+    if (!wifi_send_ || wifi_page_.model().saved_count <= 0)
+        return LinkResult(proto::err::offline, "no wi-fi network saved");
+    if (dap_audible())
+        return LinkResult(proto::err::busy, "playing");
+    if (page_low())
+        return LinkResult(proto::err::busy, "battery low");
+    if (storage_ || (sys_ && sys_->formatting()) || prefs().airplane || !prefs().bt_radio)
+        return LinkResult(proto::err::busy, "sync could not start");
+    if (link_sync_paused())
+        return LinkResult(proto::err::busy, "try again in a few minutes");
+    sync_till_ = boot_now() + kSyncWindowMs;
+    sync_calm_ = -1;
+    sync_radio_ = !prefs().wifi_radio;
+    log_event("funeos: device sync started from the phone, wi-fi switch %s\n", sync_radio_ ? "off" : "on");
+    sync_say("sync started from " + (phone.empty() ? std::string("the phone") : phone), now);
+    post_wifi_block();
+    return LinkResult();
+}
+
+bool App::sync_done() const
+{
+    const SyncStat s = sync_stat();
+    size_t free = 0, done = 0;
+    for (const SyncMemberView& m : sync_v_.members)
+        if (!m.me && m.linked && m.clash == SyncClash::None) {
+            free++;
+            done += m.phase == SyncPhase::Counted || m.phase == SyncPhase::Same;
+        }
+    return s == SyncStat::Counts || (s == SyncStat::Clash && sync_others_rest() && free && done == free);
+}
+
+void App::sync_window_end(uint8_t state)
+{
+    namespace w = proto::val::SYNC_WINDOW;
+    if (state == w::done && !sync_done())
+        state = w::stopped;
+    sync_till_ = sync_calm_ = -1;
+    sync_radio_ = false;
+    sync_rest_ = boot_now() + kSyncWindowMs;
+    sync_end_ = state;
+    log_event("funeos: device sync from the phone ended, state %u\n", state);
+    post_wifi_block();
+}
+
+void App::sync_window_tick(int64_t now)
+{
+    namespace w = proto::val::SYNC_WINDOW;
+    if (sync_till_ < 0)
+        return;
+    const SyncStat s = sync_stat();
+    const bool rest = s == SyncStat::Counts || s == SyncStat::Alone ||
+                      (s == SyncStat::Clash && sync_others_rest());
+    sync_calm_ = !rest ? -1 : sync_calm_ < 0 ? now : sync_calm_;
+    sync_radio_ = sync_radio_ && !prefs().wifi_radio;
+    const bool calm = rest && now - sync_calm_ >= kSyncCalmMs &&
+                      boot_now() >= sync_till_ - kSyncWindowMs + kSyncOpenMs;
+    const bool ended = (!prefs().wifi_radio && !sync_radio()) || prefs().airplane || !prefs().bt_radio;
+    const bool cut = storage_ || page_low() || (sys_ && sys_->formatting()) ||
+                     (board::kRadioNoCoex && dap_audible()) || sync_date_off() || s == SyncStat::Unread ||
+                     s == SyncStat::Newer || (s == SyncStat::Failed && sync_v_.members.empty());
+    if (calm || cut || ended || boot_now() >= sync_till_)
+        sync_window_end(!cut && (ended || sync_done()) ? w::done : w::failed);
+}
+
+uint8_t App::link_sync_run() const
+{
+    namespace w = proto::val::SYNC_WINDOW;
+    if (!sync_send_ || !sync_in_)
+        return w::none;
+    if (!sync_v_.keys.empty())
+        return w::failed;
+    if (sync_till_ < 0)
+        return boot_now() < sync_rest_ ? sync_end_ : w::ready;
+    switch (sync_stat()) {
+    case SyncStat::Starting:
+        return w::starting;
+    case SyncStat::NoNetwork:
+        return w::noWifi;
+    case SyncStat::Away:
+        return w::searching;
+    case SyncStat::Waits:
+        return w::waiting;
+    case SyncStat::Failed:
+    case SyncStat::Unread:
+    case SyncStat::Newer:
+        return w::failed;
+    case SyncStat::Clash:
+        return sync_date_off() ? w::failed : w::running;
+    default:
+        return w::running;
+    }
+}
+
+uint32_t App::link_sync_left() const
+{
+    const int64_t at = sync_till_ >= 0 ? sync_till_ : sync_rest_, now = boot_now();
+    return at > now ? (uint32_t)((at - now + 999) / 1000) : 0;
+}
+
 void App::sync_tick(int64_t now)
 {
+    sync_window_tick(now);
     if (!sync_send_ || !sync_open()) {
         sync_ask_wait_ = false;
         return;

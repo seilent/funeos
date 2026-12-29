@@ -103,8 +103,8 @@ struct SyncDoor : SyncSend {
     void serve(const SyncServe& s)
     {
         consent.page(s.front);
-        if (s.on == sent.on && s.open == sent.open && s.visible == sent.visible && s.ip == sent.ip &&
-            s.dev == sent.dev && s.to_area == sent.to_area && s.name == sent.name && s.board == sent.board && s.unit == sent.unit)
+        if (s.on == sent.on && s.open == sent.open && s.page == sent.page && s.visible == sent.visible &&
+            s.ip == sent.ip && s.dev == sent.dev && s.to_area == sent.to_area && s.name == sent.name && s.board == sent.board && s.unit == sent.unit)
             return;
         sent = s;
         SyncOrder c;

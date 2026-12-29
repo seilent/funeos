@@ -827,7 +827,22 @@ public:
     void web_press_back(int64_t now);
     void web_press_trash(bool empty, int64_t now);
     void web_hooks(const std::string& text, int64_t now);
-    void set_sync(SyncSend* s) { sync_send_ = s; }
+    void set_sync(SyncSend* s, bool grouped = false)
+    {
+        sync_send_ = s;
+        sync_in_ = grouped;
+    }
+    bool link_sync_ok() const { return sync_send_ != nullptr; }
+    bool link_sync_web() const { return sync_send_ && prefs().wifi_radio && !web_usb_on(); }
+    LinkSyncView link_sync() const;
+    void link_sync_watch(bool on);
+    LinkResult link_sync_go();
+    LinkResult link_sync_cfg(const LinkBody& b);
+    LinkResult link_sync_window(bool on, const std::string& phone, int64_t now);
+    uint8_t link_sync_run() const;
+    uint32_t link_sync_left() const;
+    bool link_sync_paused() const { return sync_till_ < 0 && boot_now() < sync_rest_; }
+    bool link_sync_copies() const;
     SyncServe sync_want() const;
     void set_sync_view(SyncView v, int64_t now);
     void sync_open_page(int64_t now);
@@ -3943,17 +3958,17 @@ private:
     int sync_mode_at() const;
     bool sync_kind_out(const std::string& what) const;
     SyncStat sync_stat() const;
-    std::string sync_now_word() const;
-    std::string sync_member_word(const SyncMemberView& m) const;
+    std::string sync_now_word(bool web = false) const;
+    std::string sync_member_word(const SyncMemberView& m, bool web = false) const;
     std::string sync_card_word() const;
     bool sync_pairs() const;
     void sync_rows();
-    std::vector<RowItem> sync_info() const;
+    std::vector<RowItem> sync_info(bool web = false) const;
     const SyncMemberView* sync_offers(bool differ) const;
     std::vector<RowItem> sync_changes() const;
     std::vector<RowItem> sync_differ() const;
     void sync_pick(SyncAct act, const RowItem& it);
-    std::string sync_offer_word() const;
+    std::string sync_offer_word(bool web) const;
     std::string sync_busy() const;
     bool sync_named() const
     {
@@ -3989,6 +4004,12 @@ private:
     bool take_setting(const std::string& key, const std::string& value, int64_t now, std::string& why);
     bool take_eq_key(const std::string& key, const std::string& value, int64_t now, std::string& why);
     void sync_tick(int64_t now);
+    void sync_window_tick(int64_t now);
+    void sync_window_end(uint8_t state);
+    bool sync_done() const;
+    bool sync_radio() const;
+    bool sync_date_off() const;
+    bool sync_others_rest() const;
     void sync_marks_on();
     void sync_look();
     void sync_restore(int64_t now);
@@ -9478,6 +9499,9 @@ private:
     WebKey sync_key_{};
     WebKey sync_later_{}, sync_differ_{};
     std::string sync_busy_;
+    bool sync_in_ = false, sync_web_ = false, sync_radio_ = false;
+    uint8_t sync_end_ = 0;
+    int64_t sync_till_ = -1, sync_rest_ = -1, sync_calm_ = -1;
     SyncOld sync_old_;
     bool sync_back_shown_ = false;
     std::shared_ptr<SettingsOwed> set_owed_;

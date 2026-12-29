@@ -158,6 +158,24 @@ struct LinkTime {
 
 using LinkClock = std::function<LinkTime()>;
 
+struct LinkSyncLine {
+    std::string name, text;
+};
+
+struct LinkSyncKind {
+    std::string key, title;
+    bool on = true;
+};
+
+struct LinkSyncView {
+    bool grouped = false, goes = false, held = false, removes = false;
+    uint8_t mode = 0;
+    uint32_t differ = 0, no_rev = 0;
+    std::string now, from, no;
+    std::vector<LinkSyncLine> lines;
+    std::vector<LinkSyncKind> kinds;
+};
+
 struct LinkSig {
     uint64_t track = 0;
     std::string title, artist, album, phone_name, isrc, phone_address, service;
@@ -184,7 +202,7 @@ struct LinkSig {
     uint32_t pcm_rate = 0, apps = 0;
     int pcm_format = 0, scrob_mode = 0;
     bool pcm_dop = false, adb_off = false, gpu_off = false, unit_low = false;
-    uint8_t scrob_parked = 0;
+    uint8_t scrob_parked = 0, sync_run = 0;
     int64_t about_free = -1, about_total = -1;
 
     bool same(const LinkSig& o) const
@@ -208,7 +226,8 @@ struct LinkSig {
                folders == o.folders && svc_fav == o.svc_fav && pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
                apps == o.apps && scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode &&
-               about_free == o.about_free && about_total == o.about_total && card_queue == o.card_queue;
+               about_free == o.about_free && about_total == o.about_total && card_queue == o.card_queue &&
+               sync_run == o.sync_run;
     }
 
     bool urgent(const LinkSig& o) const
@@ -218,7 +237,7 @@ struct LinkSig {
                volume != o.volume || max_volume != o.max_volume || volume_pct != o.volume_pct ||
                step_pct != o.step_pct || max_pct != o.max_pct || queue_rev != o.queue_rev || slots != o.slots ||
                sleep_at != o.sleep_at || sleep_end != o.sleep_end || speed != o.speed || card != o.card ||
-               receiver != o.receiver || img_hold != o.img_hold || upd_hold != o.upd_hold ||
+               receiver != o.receiver || img_hold != o.img_hold || upd_hold != o.upd_hold || sync_run != o.sync_run ||
                buffering != o.buffering || phone_file != o.phone_file || phone_address != o.phone_address;
     }
 
@@ -508,7 +527,9 @@ private:
         std::shared_ptr<WebOp> op;
         LinkCommand c;
         uint32_t scrob_seq = 0;
-        bool scrob_on = false;
+        bool scrob_on = false, sync_on = false;
+        int64_t sync_at = 0;
+        std::vector<uint8_t> sync_sent;
 
         ~WebPeer()
         {
@@ -546,7 +567,7 @@ private:
         LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
         bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, book = false, book_area = false, phone = false, pull = false,
-             token_said_del = false, token_said_scrob = false, token_said_pl = false;
+             token_said_del = false, token_said_scrob = false, token_said_pl = false, token_said_sync = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
         bool ready = false, copy_wait = false, copy_owed = false, bye_owed = false, sent_log_owner = false;
@@ -758,6 +779,13 @@ private:
     void scrob_reply(Peer& p, const LinkCommand& c, int64_t now);
     void scrob_tick(int64_t now, bool flush);
     LinkWriter scrob_body(const LinkScrobState& st, int64_t now) const;
+    LinkWriter sync_body() const;
+    LinkWriter sync_run_rec() const;
+    void sync_info(Peer& p, LinkCommand& c, int64_t now);
+    void sync_cfg(Peer& p, LinkCommand& c, int64_t now);
+    void sync_run(Peer& p, LinkCommand& c, int64_t now);
+    void sync_tick(int64_t now);
+    bool sync_bit(const Peer& p) const;
     bool scrob_bit(const Peer& p) const
     {
         return comp(p) && scrob_ && feature(proto::feature::scrobWifi) && p.s->app_bit(proto::feature::scrobWifi);

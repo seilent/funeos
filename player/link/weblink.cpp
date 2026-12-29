@@ -155,6 +155,7 @@ void LinkServer::web_hello(Peer& p, LinkHello& reply)
     reply.logs = logs_offered();
     reply.web_internal = area_ != nullptr;
     reply.web_no_net = !board::kHasWifi;
+    reply.web_sync = app_.link_sync_web();
 }
 
 bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
@@ -216,6 +217,15 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
         return true;
     case m::WEB_SCROB_OUT:
         scrob_out(p, c, now);
+        return true;
+    case m::SYNC_INFO:
+        sync_info(p, c, now);
+        return true;
+    case m::SYNC_CFG:
+        sync_cfg(p, c, now);
+        return true;
+    case m::SYNC_RUN:
+        sync_run(p, c, now);
         return true;
     case m::CARD_GET:
         card_get(p, c, now);
@@ -2614,6 +2624,8 @@ void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
     case m::TAG_SET:
     case m::TAG_FIND:
     case m::TAG_SONGS:
+    case m::SYNC_CFG:
+    case m::SYNC_RUN:
         p.web->used = now;
         return;
     case m::WEB_PLAYED:
@@ -3057,8 +3069,89 @@ void LinkServer::scrob_tick(int64_t now, bool flush)
             sent(*p);
 }
 
+LinkWriter LinkServer::sync_body() const
+{
+    namespace t = proto::tag::SYNC_VIEW;
+    namespace g = proto::tag::SYNC_INFO_reply;
+    namespace sl = proto::tag::SyncLine;
+    namespace sk = proto::tag::SyncKind;
+    static_assert(t::grouped == g::grouped && t::goes == g::goes && t::held == g::held && t::now == g::now &&
+                  t::mode == g::mode && t::from == g::from && t::removes == g::removes && t::differ == g::differ &&
+                  t::line == g::line && t::kind == g::kind && t::no == g::no && t::noRev == g::noRev);
+    LinkSyncView v = app_.link_sync();
+    LinkWriter w;
+    w.flag(t::grouped, v.grouped).flag(t::goes, v.goes).flag(t::held, v.held).str(t::now, v.now).u8(t::mode, v.mode);
+    if (!v.from.empty())
+        w.str(t::from, v.from);
+    w.flag(t::removes, v.removes).u32(t::differ, v.differ);
+    for (const LinkSyncLine& l : v.lines) {
+        LinkWriter x;
+        x.str(sl::name, l.name).str(sl::text, l.text);
+        w.rec(t::line, x);
+    }
+    for (const LinkSyncKind& k : v.kinds) {
+        LinkWriter x;
+        x.str(sk::key, k.key).str(sk::title, k.title).flag(sk::on, k.on);
+        w.rec(t::kind, x);
+    }
+    w.str(t::no, v.no).u32(t::noRev, v.no_rev);
+    return w;
+}
+
+void LinkServer::sync_info(Peer& p, LinkCommand& c, int64_t now)
+{
+    if (!app_.link_sync_web()) {
+        p.s->fail(c, proto::err::off, link_err_text(proto::err::off), now);
+        return;
+    }
+    p.web->sync_on = c.body.u("watch") != 0;
+    LinkWriter w = sync_body();
+    p.web->sync_at = now;
+    p.web->sync_sent = w.data();
+    p.s->reply(c, w, now);
+}
+
+void LinkServer::sync_cfg(Peer& p, LinkCommand& c, int64_t now)
+{
+    LinkResult r = app_.link_sync_cfg(c.body);
+    log_info("funeos: web sync settings, %s\n", r.code ? link_err_text(r.code) : "ok");
+    if (r.code)
+        p.s->fail(c, r.code, r.text ? r.text : link_err_text(r.code), now);
+    else
+        p.s->reply(c, LinkWriter(), now);
+}
+
+void LinkServer::sync_tick(int64_t now)
+{
+    auto watches = [](const Peer& p) { return p.web && p.web->sync_on && !p.s->closed() && !p.s->ending(); };
+    bool any = false;
+    for (const auto& p : peers_)
+        any = any || watches(*p);
+    app_.link_sync_watch(any);
+    LinkWriter w;
+    bool made = false;
+    for (const auto& p : peers_) {
+        if (!watches(*p))
+            continue;
+        if (now - p->web->sync_at >= proto::pushGateMs && !p->s->web_pending()) {
+            if (!made)
+                w = sync_body();
+            made = true;
+            p->web->sync_at = now;
+            if (app_.link_sync_copies())
+                p->web->used = now;
+            if (w.data() != p->web->sync_sent && p->s->push(proto::msg::SYNC_VIEW, w, now))
+                p->web->sync_sent = w.data();
+        }
+        int64_t at = std::max(p->web->sync_at, now - proto::pushGateMs + 1) + proto::pushGateMs;
+        if (next_at_ < 0 || at < next_at_)
+            next_at_ = at;
+    }
+}
+
 void LinkServer::web_poll(int64_t now)
 {
+    sync_tick(now);
     if (cards_) {
         mtp_follow(now);
         area_lists(now);

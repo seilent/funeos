@@ -1218,7 +1218,8 @@ void DevTree::Surf::menu_id(App& a, const char* sc, int i, Id& id)
     const std::vector<std::string>& items = m.items();
     auto base = [&a, &m](int j, Id& o) {
         o.part(j < m.lead() ? "lead" : "row");
-        o.key(menu_word(a, j));
+        if (j >= m.lead() || !secret(a))
+            o.key(menu_word(a, j));
     };
     base(i, id);
     ordinal(id, i, (int)items.size(), sc, base);

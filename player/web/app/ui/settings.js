@@ -15,6 +15,11 @@ const LOGS_OPEN = 'On a Wi-Fi you share with others, someone could read them dur
 const LOGS_FAILED = 'The logs were not downloaded. You can try again in a minute.';
 const LOGS_BUSY = 'The logs are being copied already. You can try again in a minute.';
 const LOGS_KEEP_MS = 60000;
+const SYNC_PAIR = 'Open Device sync on each player to pair.';
+const SYNC_HELD = 'Some changes are made when Device sync is open on the player.';
+const SYNC_SAME = 'Removed on one, removed on all';
+const SYNC_AGAIN_MS = 5000;
+const SYNC_MODES = [['fill', 'Add only'], ['same', 'Same on all']];
 
 const THEMES = [['system', 'follow system'], ['dark', 'dark'], ['light', 'light']];
 const GROUPS = [['software', 'software'], ['device', 'device']];
@@ -201,7 +206,12 @@ export class Settings {
       this.redraw();
     });
     app.eq.on(() => this.redraw());
-    app.on('authed', () => this.scrobGet());
+    app.on('authed', () => {
+      this.syncOn = false;
+      this.scrobGet();
+      this.redraw();
+    });
+    app.on('SYNC_VIEW', (b) => this.syncSet(b));
     app.on('WEB_SCROB', (b) => this.scrobSet(b));
     app.on('lost', () => {
       this.reset();
@@ -222,6 +232,10 @@ export class Settings {
     this.lfm = { want: false, asking: false, link: '', gen: 0, err: '' };
     this.lb = { busy: false, err: '', shown: false };
     this.logs = { busy: false, done: false, mb: '', err: '' };
+    this.sync = null;
+    this.syncOn = false;
+    this.syncErr = '';
+    this.syncNo = '';
     if (this.lbInput)
       this.lbInput.value = '';
     this.drop();
@@ -230,6 +244,7 @@ export class Settings {
   drop() {
     this.staged = new Map();
     this.eqStaged = new Map();
+    this.syncStaged = new Map();
     this.themeStaged = undefined;
     this.scaleStaged = undefined;
     this.slidesStaged = undefined;
@@ -241,6 +256,7 @@ export class Settings {
   }
 
   leave() {
+    this.syncWatch(false);
     this.host = null;
   }
 
@@ -280,6 +296,8 @@ export class Settings {
       device.push(['eq', 'eq']);
     if (this.app.hello && this.app.hello.logs)
       device.push(['logs', 'logs']);
+    if (this.app.hello && this.app.hello.devSync)
+      device.push(['sync', 'device sync']);
     return { software: [['theme', 'theme'], ...(themes.scaleAuto() ? [['general', 'general']] : [])], device };
   }
 
@@ -322,6 +340,7 @@ export class Settings {
     const body = list ? null : el('div', 'sbody' + (shown !== this.shown ? ' change' : ''));
     this.shown = shown;
     this.body = body;
+    this.syncWatch(cur === 'sync');
     add(host, nav, phone ? null : el('div', 'sdiv'), body, this.buttons());
     if (nav)
       scrollbar(host, nav, { beside: -9, step: ROW });
@@ -337,6 +356,8 @@ export class Settings {
         this.scrobbling(body);
       else if (cur === 'logs')
         this.logsPane(body);
+      else if (cur === 'sync')
+        this.syncPane(body);
       else if (cur)
         this.form(body, this.pivots.find((p) => p && p.name === cur));
       else
@@ -359,7 +380,7 @@ export class Settings {
   }
 
   pending() {
-    return this.staged.size > 0 || this.eqStaged.size > 0 || this.themeStaged !== undefined ||
+    return this.staged.size > 0 || this.eqStaged.size > 0 || this.syncStaged.size > 0 || this.themeStaged !== undefined ||
       this.scaleStaged !== undefined || this.slidesStaged !== undefined;
   }
 
@@ -403,6 +424,7 @@ export class Settings {
     const scale = this.scaleStaged;
     const slides = this.slidesStaged;
     const gen = this.gen;
+    this.syncSend();
     this.drop();
     for (const [k, v] of sent)
       this.sending.set(k, v);
@@ -821,6 +843,110 @@ export class Settings {
         box.appendChild(el('div', 'err f-sb10', err));
       body.appendChild(box);
     }
+  }
+
+  syncWatch(watch) {
+    if (watch === this.syncOn)
+      return;
+    this.syncOn = watch;
+    this.syncErr = '';
+    const gen = this.gen;
+    this.app.request('SYNC_INFO', { watch }).then((b) => {
+      if (gen === this.gen && this.syncOn)
+        this.syncSet(b);
+    }, (e) => {
+      if (gen !== this.gen || !this.syncOn)
+        return;
+      this.syncErr = sentence(this.app.why(e));
+      this.redraw();
+      setTimeout(() => {
+        if (gen !== this.gen || !this.syncOn || !this.syncErr)
+          return;
+        this.syncOn = false;
+        this.redraw();
+      }, SYNC_AGAIN_MS);
+    });
+  }
+
+  syncSet(b) {
+    if (!this.sync || b.noRev < this.sync.noRev)
+      this.syncNo = '';
+    else if (b.noRev !== this.sync.noRev)
+      this.syncNo = sentence(b.no);
+    this.sync = b;
+    this.syncErr = '';
+    this.redraw();
+  }
+
+  syncValue(key) {
+    if (this.syncStaged.has(key))
+      return this.syncStaged.get(key);
+    const k = (this.sync.kind || []).find((x) => x.key === key);
+    return k ? k.on : this.sync[key];
+  }
+
+  syncStage(key, value) {
+    this.syncStaged.delete(key);
+    if (this.syncValue(key) !== value)
+      this.syncStaged.set(key, value);
+    this.redraw();
+  }
+
+  syncSend() {
+    if (!this.syncStaged.size)
+      return;
+    const f = { add: [], drop: [] };
+    for (const [key, v] of this.syncStaged)
+      if (key === 'mode' || key === 'removes')
+        f[key] = v;
+      else
+        f[v ? 'add' : 'drop'].push(key);
+    if (f.mode)
+      f.was = this.sync.mode;
+    this.syncNo = '';
+    this.app.request('SYNC_CFG', f).catch((e) => this.app.fail('Device sync', e));
+  }
+
+  syncPane(body) {
+    const s = this.sync;
+    if (!s || this.syncErr) {
+      body.appendChild(el('div', 'sval f-sb10', this.syncErr || 'Loading'));
+      return;
+    }
+    const named = (s.line || []).some((l) => s.now.startsWith(l.name + ' '));
+    const box = add(el('div', 'srowbox'), el('div', 'slabel f-sb14', 'Status'),
+      el('div', 'sval f-sb10', named ? s.now : sentence(s.now)));
+    for (const l of s.line || [])
+      box.appendChild(el('div', 'sval f-sb10', l.name + ': ' + l.text));
+    if (s.differ)
+      box.appendChild(el('div', 'sval f-sb10', 'Different versions: ' + s.differ));
+    if (this.syncNo)
+      box.appendChild(el('div', 'err f-sb10', this.syncNo));
+    if (s.held || !s.grouped)
+      box.appendChild(el('div', 'note f-sb10', s.held ? SYNC_HELD : SYNC_PAIR));
+    body.appendChild(box);
+    if (!s.grouped)
+      return;
+    box.appendChild(this.scrobButton('Sync now', 'sync:now', () => this.app.request('SYNC_RUN', { start: true })
+      .catch(() => this.app.fail('Device sync', { why: 'did not start' })), !s.goes));
+    const mode = this.syncValue('mode');
+    const modes = el('div', 'opts');
+    if (s.mode === 'match')
+      modes.appendChild(el('div', 'sval f-sb10', s.from ? 'Match ' + s.from : 'Match this player'));
+    for (const [k, label] of s.mode === 'match' ? [] : SYNC_MODES)
+      modes.appendChild(choice('radio', label, k === mode, () => this.syncStage('mode', k), false, 'sync:' + k));
+    const moded = add(el('div', 'srowbox'), el('div', 'slabel f-sb14', 'Mode'), modes);
+    if (mode === 'same' && this.syncValue('removes'))
+      moded.appendChild(el('div', 'note f-sb10', SYNC_SAME));
+    body.appendChild(moded);
+    const check = (key, label) => choice('check', label, !!this.syncValue(key),
+      () => this.syncStage(key, !this.syncValue(key)), false, 'sync:' + key);
+    if (mode !== 'fill')
+      body.appendChild(add(el('div', 'srowbox tog'), check('removes', 'Also remove on this player')));
+    const kinds = el('div', 'opts');
+    for (const k of s.kind || [])
+      kinds.appendChild(check(k.key, sentence(k.title)));
+    body.appendChild(add(el('div', 'srowbox'), el('div', 'slabel f-sb14', 'What to sync'), kinds));
   }
 
   logsPane(body) {

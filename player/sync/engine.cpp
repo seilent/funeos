@@ -487,6 +487,35 @@ void SyncEngine::on_order(const SyncOrder& c, int64_t now)
             refuse(SyncNo::OutsFull);
         }
         break;
+    case SyncAct::Set: {
+        if (c.has_mode && record_->group().mode == SyncMode::Primary) {
+            refuse(SyncNo::Match);
+            break;
+        }
+        if (!stamp(at))
+            break;
+        auto lift = [&](const std::string& x) { return s.lift(x, at); };
+        auto out = [&](const std::string& x) { return s.exclude(x); };
+        if (!std::all_of(c.backs.begin(), c.backs.end(), lift) || !std::all_of(c.outs.begin(), c.outs.end(), out)) {
+            refuse(SyncNo::OutsFull);
+            break;
+        }
+        if (c.has_removes && c.on && !std::exchange(first_.asks, true)) {
+            if (!save_first()) {
+                first_.asks = false;
+                refuse(SyncNo::NotSaved);
+                break;
+            }
+        }
+        if (c.has_mode || (c.has_removes && c.on))
+            said_ = 0;
+        s.removes = c.has_removes ? c.on : s.removes;
+        record_->set_own(s);
+        if (c.has_mode)
+            record_->set_mode(c.mode, WebKey{}, at);
+        own_changed();
+        break;
+    }
     case SyncAct::ClearLifted:
         if (stamp(at)) {
             s.clear_lifted(at);

@@ -535,6 +535,8 @@ void SyncPump::serve_now(const SyncServe& s, int64_t now)
         near_.clear();
         rests_.clear();
     }
+    if (pair_ && serve_.page && !s.page)
+        pair_over(SyncPairEnd::Lost, !pair_->pressed(), now);
     serve_ = s;
     if (moved) {
         net_.clear();

@@ -65,6 +65,9 @@ LinkOp link_web_op(uint8_t type)
     case m::TAG_SET:
     case m::TAG_FIND:
     case m::TAG_SONGS:
+    case m::SYNC_INFO:
+    case m::SYNC_CFG:
+    case m::SYNC_RUN:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -114,6 +117,9 @@ bool link_comp_op(uint8_t type)
     case m::SYNC_LIST:
     case m::SYNC_GET:
     case m::SYNC_DONE:
+    case m::SYNC_INFO:
+    case m::SYNC_CFG:
+    case m::SYNC_VIEW:
         return false;
     default:
         return true;

@@ -1278,6 +1278,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"device sync", "mode: match *", "Device sync mode: match {b}"},
     {"device sync", "mode: *", "Device sync mode: {b}"},
     {"device sync", "* joined", "{b} joined"},
+    {"device sync", "sync started from *", "Sync started from {b}"},
     {"device sync", "* declined", "{b} declined"},
     {"device sync", "* is paired with others", "{b} is paired with others"},
     {"device sync", "*", "Device sync: {b}"},
@@ -43677,6 +43678,8 @@ int64_t App::wake_step() const
         take(std::max({last_input_, web_opened_at_, web_m_.used}) + kWebIdleMs);
     if (sync_send_ && sync_open())
         take(std::max(std::max(last_input_, sync_opened_at_) + kWebIdleMs, now_ + 1000));
+    if (sync_till_ >= 0)
+        take(now_ + 1000);
     if (web_send_ && web_reopen_)
         take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
     if ((flip_ready() && np_open_armed()) || rx_leave_due() || ((off_ || po_) && rx_ask_due()) ||
@@ -46092,7 +46095,7 @@ PullDown::Info App::pulldown_info(int64_t now, const PullDown::Info* stood) cons
 {
     PullDown::Info i;
     i.bt_on = prefs().bt_radio;
-    i.wifi_on = prefs().wifi_radio;
+    i.wifi_on = prefs().wifi_radio || sync_radio();
     i.wifi = wifi_glyph_;
     if (board::kHasFullScale && player_ && player_->has_full_scale())
         i.gain = gain_word(prefs().output_gain);
@@ -46710,6 +46713,10 @@ void App::pulldown_act(int item, int64_t now)
         if (!wifi_send_) {
             pull_close(now);
             toast_.show(now, "wi-fi", "unavailable");
+            return;
+        }
+        if (sync_radio()) {
+            sync_window_end(proto::val::SYNC_WINDOW::done);
             return;
         }
         if (hold_refused(PKey::WifiRadio, now))
@@ -70590,7 +70597,7 @@ void App::wifi_park(bool on)
 
 void App::post_wifi_block()
 {
-    bool blocked = storage_ || !prefs().wifi_radio || wifi_parked_;
+    bool blocked = storage_ || (!prefs().wifi_radio && !sync_radio()) || wifi_parked_;
     if (!wifi_send_ || blocked == wifi_blocked_)
         return;
     wifi_blocked_ = blocked;
@@ -80306,6 +80313,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
                                                     : c::error;
     }
     s.card_queue = !link_play_busy();
+    s.sync_run = link_sync_run();
     s.output = dac_held()    ? proto::val::OUTPUT::usbDac
                : phone       ? proto::val::OUTPUT::phoneReceiver
                : bt_sending_ ? proto::val::OUTPUT::btHeadset

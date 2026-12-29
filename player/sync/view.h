@@ -45,7 +45,7 @@ struct SyncDiffer {
 enum class SyncPairEnd : uint8_t { None, Cancelled, Lost, Late, Failed, OtherGroup, Full, Clocks, Refused, Busy, Newer, Older };
 
 struct SyncServe {
-    bool on = false, open = false, visible = false, front = false, grouped = false, to_area = false;
+    bool on = false, open = false, page = false, visible = false, front = false, grouped = false, to_area = false;
     std::string ip, dev, name, board;
     uint64_t unit = 0;
     SyncGroupId group{};
@@ -121,7 +121,7 @@ struct SyncPairView {
     uint32_t gen = 0;
 };
 
-enum class SyncNo : uint8_t { None, GroupFull, OutsFull, CardsFull, NoStamp };
+enum class SyncNo : uint8_t { None, GroupFull, OutsFull, CardsFull, NoStamp, NotSaved, Match };
 
 struct SyncView {
     bool ready = false, serving = false, grouped = false, whole = false, full = false, lost = false, unsaved = false, ahead = false, joined_here = false;
@@ -160,7 +160,8 @@ enum class SyncAct : uint8_t {
     Take,
     Keep,
     UseTheirs,
-    SendMine
+    SendMine,
+    Set
 };
 
 struct SyncOrder {
@@ -172,7 +173,8 @@ struct SyncOrder {
     uint64_t storage = 0, pair = 0;
     uint32_t digits = 0;
     bool busy = false;
-    bool on = false;
+    bool on = false, has_mode = false, has_removes = false;
+    std::vector<std::string> outs, backs;
 };
 
 class SyncSend {

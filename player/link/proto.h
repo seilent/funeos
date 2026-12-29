@@ -464,8 +464,22 @@ inline constexpr EnumValue kEnums[] = {
     {"LOW_POWER", 1, "linked"},
     {"LOW_POWER", 2, "resting"},
     {"FEATURE2", 0, "lowPower"},
+    {"FEATURE2", 1, "syncRun"},
+    {"SYNC_MODE", 0, "fill"},
+    {"SYNC_MODE", 1, "same"},
+    {"SYNC_MODE", 2, "match"},
+    {"SYNC_WINDOW", 0, "none"},
+    {"SYNC_WINDOW", 1, "ready"},
+    {"SYNC_WINDOW", 2, "starting"},
+    {"SYNC_WINDOW", 3, "searching"},
+    {"SYNC_WINDOW", 4, "waiting"},
+    {"SYNC_WINDOW", 5, "running"},
+    {"SYNC_WINDOW", 6, "done"},
+    {"SYNC_WINDOW", 7, "failed"},
+    {"SYNC_WINDOW", 8, "noWifi"},
+    {"SYNC_WINDOW", 9, "stopped"},
 };
-inline constexpr int kEnumCount = 242;
+inline constexpr int kEnumCount = 256;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -588,8 +602,12 @@ inline constexpr Msg kMsgs[] = {
     {"SYNC_LIST", 0x94, "both", "req"},
     {"SYNC_GET", 0x95, "both", "req"},
     {"SYNC_DONE", 0x96, "both", "push"},
+    {"SYNC_INFO", 0x98, "app", "req"},
+    {"SYNC_CFG", 0x99, "app", "req"},
+    {"SYNC_VIEW", 0x9a, "dev", "push"},
+    {"SYNC_RUN", 0x9b, "app", "req"},
 };
-inline constexpr int kMsgCount = 120;
+inline constexpr int kMsgCount = 124;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -642,6 +660,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 42, "updateInside", "bool", Kind::Bool, false},
     {"HELLO.reply", 43, "bookMax", "u32", Kind::U32, false},
     {"HELLO.reply", 44, "imageLeft", "str", Kind::Str, false},
+    {"HELLO.reply", 45, "devSync", "bool", Kind::Bool, false},
     {"HELLO.reply", 46, "noNet", "bool", Kind::Bool, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
@@ -729,6 +748,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 80, "waitMs", "u32", Kind::U32, false},
     {"STATE", 81, "ahead", "QueueItem", Kind::Rec, true},
     {"STATE", 82, "playMs", "u32", Kind::U32, false},
+    {"STATE", 84, "syncRun", "SyncRun", Kind::Rec, false},
     {"STATE", 85, "volRev", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
@@ -1446,6 +1466,38 @@ inline constexpr Tag kTags[] = {
     {"SYNC_GET.reply", 7, "sha", "bytes", Kind::Bytes, false},
     {"SYNC_DONE", 1, "counts", "bytes", Kind::Bytes, false},
     {"SYNC_DONE", 2, "run", "u32", Kind::U32, false},
+    {"SYNC_INFO", 1, "watch", "bool", Kind::Bool, false},
+    {"SYNC_INFO.reply", 1, "grouped", "bool", Kind::Bool, false},
+    {"SYNC_INFO.reply", 2, "goes", "bool", Kind::Bool, false},
+    {"SYNC_INFO.reply", 3, "held", "bool", Kind::Bool, false},
+    {"SYNC_INFO.reply", 4, "now", "str", Kind::Str, false},
+    {"SYNC_INFO.reply", 5, "mode", "SYNC_MODE", Kind::Enum, false},
+    {"SYNC_INFO.reply", 6, "from", "str", Kind::Str, false},
+    {"SYNC_INFO.reply", 7, "removes", "bool", Kind::Bool, false},
+    {"SYNC_INFO.reply", 8, "differ", "u32", Kind::U32, false},
+    {"SYNC_INFO.reply", 9, "line", "SyncLine", Kind::Rec, true},
+    {"SYNC_INFO.reply", 10, "kind", "SyncKind", Kind::Rec, true},
+    {"SYNC_INFO.reply", 11, "no", "str", Kind::Str, false},
+    {"SYNC_INFO.reply", 12, "noRev", "u32", Kind::U32, false},
+    {"SYNC_CFG", 1, "mode", "SYNC_MODE", Kind::Enum, false},
+    {"SYNC_CFG", 2, "removes", "bool", Kind::Bool, false},
+    {"SYNC_CFG", 3, "add", "str", Kind::Str, true},
+    {"SYNC_CFG", 4, "drop", "str", Kind::Str, true},
+    {"SYNC_CFG", 5, "was", "SYNC_MODE", Kind::Enum, false},
+    {"SYNC_VIEW", 1, "grouped", "bool", Kind::Bool, false},
+    {"SYNC_VIEW", 2, "goes", "bool", Kind::Bool, false},
+    {"SYNC_VIEW", 3, "held", "bool", Kind::Bool, false},
+    {"SYNC_VIEW", 4, "now", "str", Kind::Str, false},
+    {"SYNC_VIEW", 5, "mode", "SYNC_MODE", Kind::Enum, false},
+    {"SYNC_VIEW", 6, "from", "str", Kind::Str, false},
+    {"SYNC_VIEW", 7, "removes", "bool", Kind::Bool, false},
+    {"SYNC_VIEW", 8, "differ", "u32", Kind::U32, false},
+    {"SYNC_VIEW", 9, "line", "SyncLine", Kind::Rec, true},
+    {"SYNC_VIEW", 10, "kind", "SyncKind", Kind::Rec, true},
+    {"SYNC_VIEW", 11, "no", "str", Kind::Str, false},
+    {"SYNC_VIEW", 12, "noRev", "u32", Kind::U32, false},
+    {"SYNC_RUN", 1, "start", "bool", Kind::Bool, false},
+    {"SYNC_RUN.reply", 1, "run", "SyncRun", Kind::Rec, false},
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false},
     {"error", 3, "refused", "str", Kind::Str, true},
@@ -1663,8 +1715,16 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 3, "title", "str", Kind::Str, false},
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
+    {"SyncLine", 1, "name", "str", Kind::Str, false},
+    {"SyncLine", 2, "text", "str", Kind::Str, false},
+    {"SyncKind", 1, "key", "str", Kind::Str, false},
+    {"SyncKind", 2, "title", "str", Kind::Str, false},
+    {"SyncKind", 3, "on", "bool", Kind::Bool, false},
+    {"SyncRun", 1, "state", "SYNC_WINDOW", Kind::Enum, false},
+    {"SyncRun", 2, "leftS", "u32", Kind::U32, false},
+    {"SyncRun", 3, "paused", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 1071;
+inline constexpr int kTagCount = 1113;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
@@ -1964,6 +2024,10 @@ inline constexpr uint8_t SYNC_GROUP = 0x93;
 inline constexpr uint8_t SYNC_LIST = 0x94;
 inline constexpr uint8_t SYNC_GET = 0x95;
 inline constexpr uint8_t SYNC_DONE = 0x96;
+inline constexpr uint8_t SYNC_INFO = 0x98;
+inline constexpr uint8_t SYNC_CFG = 0x99;
+inline constexpr uint8_t SYNC_VIEW = 0x9a;
+inline constexpr uint8_t SYNC_RUN = 0x9b;
 }
 
 namespace val {
@@ -2296,6 +2360,24 @@ inline constexpr uint8_t resting = 2;
 }
 namespace FEATURE2 {
 inline constexpr uint8_t lowPower = 0;
+inline constexpr uint8_t syncRun = 1;
+}
+namespace SYNC_MODE {
+inline constexpr uint8_t fill = 0;
+inline constexpr uint8_t same = 1;
+inline constexpr uint8_t match = 2;
+}
+namespace SYNC_WINDOW {
+inline constexpr uint8_t none = 0;
+inline constexpr uint8_t ready = 1;
+inline constexpr uint8_t starting = 2;
+inline constexpr uint8_t searching = 3;
+inline constexpr uint8_t waiting = 4;
+inline constexpr uint8_t running = 5;
+inline constexpr uint8_t done = 6;
+inline constexpr uint8_t failed = 7;
+inline constexpr uint8_t noWifi = 8;
+inline constexpr uint8_t stopped = 9;
 }
 }
 
@@ -2353,6 +2435,7 @@ inline constexpr uint8_t features2 = 41;
 inline constexpr uint8_t updateInside = 42;
 inline constexpr uint8_t bookMax = 43;
 inline constexpr uint8_t imageLeft = 44;
+inline constexpr uint8_t devSync = 45;
 inline constexpr uint8_t noNet = 46;
 }
 namespace BYE {
@@ -2444,6 +2527,7 @@ inline constexpr uint8_t lowPower = 79;
 inline constexpr uint8_t waitMs = 80;
 inline constexpr uint8_t ahead = 81;
 inline constexpr uint8_t playMs = 82;
+inline constexpr uint8_t syncRun = 84;
 inline constexpr uint8_t volRev = 85;
 }
 namespace SCHEMA {
@@ -3512,6 +3596,50 @@ namespace SYNC_DONE {
 inline constexpr uint8_t counts = 1;
 inline constexpr uint8_t run = 2;
 }
+namespace SYNC_INFO {
+inline constexpr uint8_t watch = 1;
+}
+namespace SYNC_INFO_reply {
+inline constexpr uint8_t grouped = 1;
+inline constexpr uint8_t goes = 2;
+inline constexpr uint8_t held = 3;
+inline constexpr uint8_t now = 4;
+inline constexpr uint8_t mode = 5;
+inline constexpr uint8_t from = 6;
+inline constexpr uint8_t removes = 7;
+inline constexpr uint8_t differ = 8;
+inline constexpr uint8_t line = 9;
+inline constexpr uint8_t kind = 10;
+inline constexpr uint8_t no = 11;
+inline constexpr uint8_t noRev = 12;
+}
+namespace SYNC_CFG {
+inline constexpr uint8_t mode = 1;
+inline constexpr uint8_t removes = 2;
+inline constexpr uint8_t add = 3;
+inline constexpr uint8_t drop = 4;
+inline constexpr uint8_t was = 5;
+}
+namespace SYNC_VIEW {
+inline constexpr uint8_t grouped = 1;
+inline constexpr uint8_t goes = 2;
+inline constexpr uint8_t held = 3;
+inline constexpr uint8_t now = 4;
+inline constexpr uint8_t mode = 5;
+inline constexpr uint8_t from = 6;
+inline constexpr uint8_t removes = 7;
+inline constexpr uint8_t differ = 8;
+inline constexpr uint8_t line = 9;
+inline constexpr uint8_t kind = 10;
+inline constexpr uint8_t no = 11;
+inline constexpr uint8_t noRev = 12;
+}
+namespace SYNC_RUN {
+inline constexpr uint8_t start = 1;
+}
+namespace SYNC_RUN_reply {
+inline constexpr uint8_t run = 1;
+}
 namespace error {
 inline constexpr uint8_t code = 1;
 inline constexpr uint8_t text = 2;
@@ -3790,6 +3918,20 @@ inline constexpr uint8_t track = 2;
 inline constexpr uint8_t title = 3;
 inline constexpr uint8_t artist = 4;
 inline constexpr uint8_t ms = 5;
+}
+namespace SyncLine {
+inline constexpr uint8_t name = 1;
+inline constexpr uint8_t text = 2;
+}
+namespace SyncKind {
+inline constexpr uint8_t key = 1;
+inline constexpr uint8_t title = 2;
+inline constexpr uint8_t on = 3;
+}
+namespace SyncRun {
+inline constexpr uint8_t state = 1;
+inline constexpr uint8_t leftS = 2;
+inline constexpr uint8_t paused = 3;
 }
 }
 

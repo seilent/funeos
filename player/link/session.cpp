@@ -137,6 +137,9 @@ int group_of(uint8_t type)
     case m::WEB_SCROB_OUT:
     case m::WEB_SCROB:
     case m::PHOTO_GET:
+    case m::SYNC_INFO:
+    case m::SYNC_CFG:
+    case m::SYNC_VIEW:
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:
@@ -910,6 +913,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.flag(t::internal, true);
         if (hello_.web_no_net)
             w.flag(t::noNet, true);
+        if (hello_.web_sync)
+            w.flag(t::devSync, true);
     }
     if (hello_.logs)
         w.flag(t::logs, true);

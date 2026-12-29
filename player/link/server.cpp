@@ -36,6 +36,8 @@ namespace fd {
 
 namespace {
 
+constexpr uint8_t kLinkSyncPaused = 0x80;
+
 class PeerPort : public PhonePort {
 public:
     explicit PeerPort(LinkSession& s) : s_(s) {}
@@ -182,7 +184,8 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     LinkHello h = hello_;
     if (p->cls != LinkClass::web) {
         h.idle_ms = kLinkIdleMs;
-        h.features2 = 1ull << proto::val::FEATURE2::lowPower;
+        h.features2 = 1ull << proto::val::FEATURE2::lowPower |
+                      (uint64_t)app_.link_sync_ok() << proto::val::FEATURE2::syncRun;
     } else {
         h.image_left.clear();
     }
@@ -750,6 +753,14 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     bool owed = p.state_owed && !app_.web_card_playing(), own = log_owner(p);
     if (!own)
         sig.play_log = 0;
+    if (!sync_bit(p)) {
+        sig.sync_run = 0;
+    } else if (app_.link_sync_paused()) {
+        sig.sync_run |= kLinkSyncPaused;
+        const int64_t at = now + (int64_t)app_.link_sync_left() * 1000;
+        if (next_at_ < 0 || at < next_at_)
+            next_at_ = at;
+    }
     if (p.cls != LinkClass::web && !sig.service.empty()) {
         sig.lyrics = -1;
         sig.lyrics_crc = 0;
@@ -879,6 +890,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     LinkWriter w = b->w;
     if (comp(p))
         w.u32(proto::tag::STATE::volRev, level(p, now).rev);
+    if (sync_bit(p))
+        w.rec(proto::tag::STATE::syncRun, sync_run_rec());
     std::vector<Ahead> ahead;
     int64_t plays = 0;
     if (p.low.on) {
@@ -1740,6 +1753,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return bind_ask(*p, c, now);
     if (c.type == m::SCROB_AUTH)
         return scrob_auth(*p, c, now);
+    if (c.type == m::SYNC_RUN)
+        return sync_run(*p, c, now);
     if (library(*p, c, now))
         return;
     if (play_log(*p, c, now))
@@ -3642,6 +3657,41 @@ LinkResult LinkServer::bind_check(Peer& p, const char* name, bool& said)
         fprintf(stderr, "funeos: companion %s refused, not the bound phone\n", name);
     }
     return LinkResult(proto::err::refused, "not allowed");
+}
+
+bool LinkServer::sync_bit(const Peer& p) const
+{
+    return comp(p) && p.s->app_bit2(proto::val::FEATURE2::syncRun) && app_.link_bind_bonded(p.device);
+}
+
+LinkWriter LinkServer::sync_run_rec() const
+{
+    namespace t = proto::tag::SyncRun;
+    LinkWriter w;
+    w.u8(t::state, app_.link_sync_run()).u32(t::leftS, app_.link_sync_left()).flag(t::paused, app_.link_sync_paused());
+    return w;
+}
+
+void LinkServer::sync_run(Peer& p, LinkCommand& c, int64_t now)
+{
+    const bool start = c.body.u("start") != 0;
+    LinkResult r;
+    if (p.web)
+        r = start ? app_.link_sync_go() : LinkResult(proto::err::badValue);
+    else if (p.refused || !p.s->app_bit2(proto::val::FEATURE2::syncRun))
+        r = LinkResult(proto::err::refused);
+    else if (r = bind_check(p, "SYNC_RUN", p.token_said_sync); !r.code)
+        r = app_.link_sync_window(start, app_.link_phone_name(p.device), now);
+    log_info("funeos: companion SYNC_RUN seq %u, %s, %s\n", c.seq, start ? "start" : "stop",
+             r.code ? link_err_text(r.code) : "ok");
+    if (r.code) {
+        p.s->fail(c, r.code, r.text ? r.text : link_err_text(r.code), now);
+        return;
+    }
+    LinkWriter w;
+    if (!p.web)
+        w.rec(proto::tag::SYNC_RUN_reply::run, sync_run_rec());
+    p.s->reply(c, w, now);
 }
 
 void LinkServer::bind_ask(Peer& p, LinkCommand& c, int64_t now)

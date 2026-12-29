@@ -23843,6 +23843,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #if FD_NET
     std::unique_ptr<NetService> net;
+    struct {
+        std::mutex mu;
+        std::string ip;
+        uint32_t gen = 0;
+        bool on = false;
+    } net_gate;
+    net_gate.on = boot_prefs.wifi_radio;
 #endif
     std::unique_ptr<Wifi> wifi;
     bool wifi_lit = true;
@@ -23872,7 +23879,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (sys_on)
         net = std::make_unique<NetService>(no);
     if (net)
-        wo.link = [n = net.get()](const std::string& ip, uint32_t gen) { n->set_link(ip, gen); };
+        wo.link = [n = net.get(), &g = net_gate](const std::string& ip, uint32_t gen) {
+            std::lock_guard<std::mutex> l(g.mu);
+            g.ip = ip;
+            g.gen = gen;
+            n->set_link(g.on ? ip : std::string(), gen);
+        };
 #endif
     if (board::kHasWifi && sys_on) {
         wifi = std::make_unique<Wifi>(wo);
@@ -24736,7 +24748,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::string song_path;
     SyncDoor sync_door;
     if (net && kSyncUi && (kSyncShown || FD_DEV_FLAG(dev_dir, "sync")))
-        app.set_sync(&sync_door);
+        app.set_sync(&sync_door, access((dirs.data + "/sync/group").c_str(), F_OK) == 0);
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
@@ -26613,6 +26625,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         [[maybe_unused]] bool sync_front = false;
 #if FD_NET
+        if (const bool on = app.prefs().wifi_radio; net && on != net_gate.on) {
+            std::lock_guard<std::mutex> l(net_gate.mu);
+            net_gate.on = on;
+            net->set_link(on ? net_gate.ip : std::string(), net_gate.gen);
+        }
         SyncServe sync_want = app.sync_want();
         sync_front = sync_want.front;
         sync_door.failed = sync_door.failed && sync_want.open;

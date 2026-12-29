@@ -154,6 +154,7 @@ void LinkServer::web_hello(Peer& p, LinkHello& reply)
     reply.web_usb_setup = web_usb_open(p);
     reply.logs = logs_offered();
     reply.web_internal = area_ != nullptr;
+    reply.web_no_net = !board::kHasWifi;
 }
 
 bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)

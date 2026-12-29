@@ -424,9 +424,11 @@ export class Tags {
       if (f.step === 'form') {
         box.classList.add('zf');
         box.classList.toggle('all', f.album);
-        const look = el('button', 'btn big f-b8 press lf', 'look up');
-        look.onclick = () => this.look(f);
-        btns.insertBefore(look, save);
+        if (!(this.app.hello && this.app.hello.noNet)) {
+          const look = el('button', 'btn big f-b8 press lf', 'look up');
+          look.onclick = () => this.look(f);
+          btns.insertBefore(look, save);
+        }
         if (f.left)
           box.appendChild(el('div', 'txt f-sb10', songs(f.left) + ' not supported'));
         f.err = el('div', 'err f-sb10', f.why || '');

@@ -901,6 +901,8 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
             w.flag(t::webUsbSetup, true);
         if (hello_.web_internal)
             w.flag(t::internal, true);
+        if (hello_.web_no_net)
+            w.flag(t::noNet, true);
     }
     if (hello_.logs)
         w.flag(t::logs, true);

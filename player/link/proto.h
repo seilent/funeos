@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "76"},
+    {"minor", "79"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -724,6 +724,7 @@ inline constexpr Tag kTags[] = {
     {"STATE", 80, "waitMs", "u32", Kind::U32, false},
     {"STATE", 81, "ahead", "QueueItem", Kind::Rec, true},
     {"STATE", 82, "playMs", "u32", Kind::U32, false},
+    {"STATE", 85, "volRev", "u32", Kind::U32, false},
     {"SCHEMA", 1, "pivot", "str", Kind::Str, false},
     {"SCHEMA", 2, "offset", "u32", Kind::U32, false},
     {"SCHEMA", 3, "total", "u32", Kind::U32, false},
@@ -787,6 +788,7 @@ inline constexpr Tag kTags[] = {
     {"VOLUME", 2, "step", "i32", Kind::I32, false},
     {"VOLUME", 3, "percent", "u8", Kind::U8, false},
     {"VOLUME", 4, "cmdId", "u64", Kind::U64, false},
+    {"VOLUME", 5, "volRev", "u32", Kind::U32, false},
     {"SET", 1, "text", "str", Kind::Str, false},
     {"SET", 2, "cmdId", "u64", Kind::U64, false},
     {"SET.reply", 1, "rev", "u32", Kind::U32, false},
@@ -1620,12 +1622,12 @@ inline constexpr Tag kTags[] = {
     {"TagSong", 4, "artist", "str", Kind::Str, false},
     {"TagSong", 5, "ms", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 1032;
+inline constexpr int kTagCount = 1034;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 76;
+inline constexpr int64_t minor = 79;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2395,6 +2397,7 @@ inline constexpr uint8_t lowPower = 79;
 inline constexpr uint8_t waitMs = 80;
 inline constexpr uint8_t ahead = 81;
 inline constexpr uint8_t playMs = 82;
+inline constexpr uint8_t volRev = 85;
 }
 namespace SCHEMA {
 inline constexpr uint8_t pivot = 1;
@@ -2474,6 +2477,7 @@ inline constexpr uint8_t set = 1;
 inline constexpr uint8_t step = 2;
 inline constexpr uint8_t percent = 3;
 inline constexpr uint8_t cmdId = 4;
+inline constexpr uint8_t volRev = 5;
 }
 namespace SET {
 inline constexpr uint8_t text = 1;

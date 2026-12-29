@@ -1949,6 +1949,18 @@ public:
     uint32_t link_track_at(uint32_t slot) const { return player_ ? player_->track_at(slot) : kNone; }
     uint32_t link_key_at(uint32_t slot) const { return player_ ? player_->key_at(slot) : 0; }
     uint32_t link_fade_ms(uint32_t slot, uint32_t next) const { return player_ ? player_->fade_ms(slot, next) : 0; }
+    uint32_t link_level() const
+    {
+        return player_ ? (uint32_t)player_->volume() << 8 | (uint32_t)player_->shown_percent() : 0;
+    }
+    bool link_raises(const LinkCommand& c) const
+    {
+        if (!player_ || player_->volume_fixed())
+            return false;
+        return c.body.has("set")       ? c.body.u("set") > (uint64_t)player_->volume()
+               : c.body.has("percent") ? c.body.u("percent") > (uint64_t)player_->shown_percent()
+                                       : c.body.i("step") > 0;
+    }
     uint32_t link_queue_slot() const { return player_ ? player_->slot() : kNone; }
     const std::vector<uint64_t>* link_history() const { return marks_ ? &marks_->history() : nullptr; }
     uint32_t link_history_rev() const { return marks_ ? marks_->rev() : 0; }

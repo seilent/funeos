@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 76
+const minor 79
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -551,6 +551,7 @@ tag STATE 79 lowPower LOW_POWER one
 tag STATE 80 waitMs u32 one
 tag STATE 81 ahead QueueItem list
 tag STATE 82 playMs u32 one
+tag STATE 85 volRev u32 one
 msg SCHEMA 0x11 dev push
 tag SCHEMA 1 pivot str one
 tag SCHEMA 2 offset u32 one
@@ -622,6 +623,7 @@ tag VOLUME 1 set u16 one
 tag VOLUME 2 step i32 one
 tag VOLUME 3 percent u8 one
 tag VOLUME 4 cmdId u64 one
+tag VOLUME 5 volRev u32 one
 msg SET 0x22 app req
 tag SET 1 text str one
 tag SET 2 cmdId u64 one

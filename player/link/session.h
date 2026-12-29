@@ -134,6 +134,7 @@ public:
     uint32_t interval(int64_t now) const;
     int64_t hold_until(int64_t now, int64_t work_ms) const;
     int64_t worked() const { return work_at_; }
+    int64_t heard() const { return last_rx_; }
     bool idle() const;
 
     bool push(uint8_t type, const LinkWriter& body, int64_t now);

@@ -877,6 +877,8 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         }
     }
     LinkWriter w = b->w;
+    if (comp(p))
+        w.u32(proto::tag::STATE::volRev, level(p, now).rev);
     std::vector<Ahead> ahead;
     int64_t plays = 0;
     if (p.low.on) {
@@ -1112,6 +1114,57 @@ void LinkServer::forget(const std::string& device)
 {
     cmds_.erase(std::remove_if(cmds_.begin(), cmds_.end(), [&](const CmdPhone& d) { return d.device == device; }),
                 cmds_.end());
+    levels_.erase(std::remove_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.device == device; }),
+                  levels_.end());
+}
+
+LinkServer::Level& LinkServer::level(const Peer& p, int64_t now)
+{
+    if (!level_rev_)
+        level_rev_ = (uint32_t)hello_.boot_id << 16;
+    uint32_t is = app_.link_level();
+    auto at = std::find_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.device == p.device; });
+    if (at != levels_.end()) {
+        std::rotate(at, at + 1, levels_.end());
+        Level& l = levels_.back();
+        if (l.level != is) {
+            l.level = is;
+            l.rev = ++level_rev_;
+            l.at = now;
+        }
+        return l;
+    }
+    if (levels_.size() >= kLinkCmdPhones)
+        levels_.erase(levels_.begin());
+    Level l;
+    l.device = p.device;
+    l.level = is;
+    l.rev = ++level_rev_;
+    levels_.push_back(std::move(l));
+    return levels_.back();
+}
+
+void LinkServer::level_hello(const Peer& p, int64_t now)
+{
+    Level& l = level(p, now);
+    for (const auto& o : peers_)
+        if (o.get() != &p && o->hello && o->device == p.device)
+            l.heard = std::max(l.heard, o->s->heard());
+    l.late = l.at > l.heard ? now + kLinkLateMs : INT64_MIN / 2;
+}
+
+LinkResult LinkServer::take_volume(Peer& p, const LinkCommand& c, int64_t now)
+{
+    Level& l = level(p, now);
+    bool old = c.body.has("volRev") ? c.body.u("volRev") != l.rev : now < l.late || now - l.at < kLinkLevelMs;
+    if (old && app_.link_raises(c)) {
+        p.state_owed = true;
+        wake();
+        return LinkResult(proto::err::expired, link_err_text(proto::err::expired));
+    }
+    LinkResult r = app_.link_command(c, now);
+    l.level = app_.link_level();
+    return r;
 }
 
 bool LinkServer::cmd_again(Peer& p, LinkCommand& c, int64_t now)
@@ -1321,6 +1374,9 @@ void LinkServer::poll(int64_t now)
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
+            for (Level& v : levels_)
+                if (was && (*it)->hello && v.device == (*it)->device)
+                    v.heard = std::max(v.heard, (*it)->s->heard());
             if (logs_.gen == (*it)->gen)
                 logs_end("its session closed", now);
 #if FD_NET
@@ -1693,7 +1749,9 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return;
     uint64_t cmd = c.type == m::TRANSPORT ? c.body.u("cmd") : 0;
     bool book = cmd == proto::val::TRANSPORT_CMD::skip || cmd == proto::val::TRANSPORT_CMD::speed;
-    LinkResult r = p->refused || (book && !books_bit(*p)) ? LinkResult(proto::err::refused) : app_.link_command(c, now);
+    LinkResult r = p->refused || (book && !books_bit(*p)) ? LinkResult(proto::err::refused)
+                   : c.type == m::VOLUME && comp(*p)      ? take_volume(*p, c, now)
+                                                          : app_.link_command(c, now);
     const char* name = c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME";
     if (r.text == kLinkReceiver || r.text == kLinkUsbDac)
         printf("funeos: companion %s refused, %s\n", name, r.text);
@@ -1735,6 +1793,8 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     }
     if (comp(p) && !dev)
         app_.link_hello_bind(p.device, now);
+    if (comp(p))
+        level_hello(p, now);
     size_t kept = 0;
     for (auto it = peers_.rbegin(); it != peers_.rend(); ++it) {
         Peer& o = **it;

@@ -79,6 +79,7 @@ constexpr int64_t kLinkAheadMs = 900000;
 constexpr size_t kLinkStateTail = proto::tlvHeaderBytes + 8;
 constexpr size_t kLinkCmdsKept = 32;
 constexpr size_t kLinkCmdPhones = 4;
+constexpr int64_t kLinkLateMs = 2500, kLinkLevelMs = 1500;
 constexpr size_t kLinkCmdBytes = 1024;
 constexpr int64_t kLinkArtStallMs = 10000;
 constexpr int64_t kLinkLatelyMs = 120000;
@@ -995,6 +996,14 @@ private:
         std::string device;
         std::deque<CmdSeen> seen;
     };
+    struct Level {
+        std::string device;
+        uint32_t level = 0, rev = 0;
+        int64_t at = INT64_MIN / 2, heard = INT64_MIN / 2, late = INT64_MIN / 2;
+    };
+    Level& level(const Peer& p, int64_t now);
+    void level_hello(const Peer& p, int64_t now);
+    LinkResult take_volume(Peer& p, const LinkCommand& c, int64_t now);
     bool cmd_again(Peer& p, LinkCommand& c, int64_t now);
     bool cmd_full(Peer& p, const LinkCommand& c, int64_t now);
     CmdSeen* cmd_open(uint32_t gen, const LinkCommand& c);
@@ -1139,6 +1148,8 @@ private:
     std::map<std::string, Latch> latch_;
     std::map<std::string, int64_t> latch_gap_;
     std::vector<CmdPhone> cmds_;
+    std::vector<Level> levels_;
+    uint32_t level_rev_ = 0;
     LinkQpSig qp_sig_;
     std::weak_ptr<const Snapshot> lib_;
     std::weak_ptr<const PlaylistSet> lists_;

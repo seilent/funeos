@@ -353,6 +353,7 @@ static_assert(!board::kStyleUi ||
 
 constexpr int kNpSlots = 3, kNpSlotH = 416;
 constexpr int kUpWay = 1004;
+constexpr Rect kLockWords{0, 0, kPortraitW, 200};
 constexpr int kNpLinesTop = px_of(tok::rail_npTitleBaseline) - px_of(tok::rail_npTitleLine);
 constexpr int kFaceEnd = kNextTop - px_of(tok::rail_recentDrop);
 constexpr int kFaceBase = px_of(tok::rail_textBaseline) - kTextSlotDy, kFaceCovers = 10;
@@ -944,6 +945,7 @@ enum class DevZone : uint8_t {
     Left,
     Right,
     Low,
+    Lock,
     Out
 };
 
@@ -1260,7 +1262,8 @@ public:
     }
     void set_shown(bool shown, int64_t)
     {
-        drawn_ = shown;
+        up_ = shown;
+        drawn_ = shown && !lk_.on;
         posted_ = posted_ && shown;
         if (!shown) {
             tab_drop();
@@ -1269,6 +1272,13 @@ public:
                 narrow_drop();
         }
     }
+    void set_lock(bool on, const std::string& clock, const std::string& date, int64_t now);
+    void lock_touch(const Event& e, int64_t now);
+    void lock_open();
+    bool locked() const { return lk_.on; }
+    bool lock_moves() const { return lk_.on && (lk_.hold || lk_.at >= 0 || lk_.d > 0); }
+    bool lock_goes() const { return lk_.on && (lk_.due || lk_.gone); }
+    bool take_unlocked() { return std::exchange(unlocked_, false); }
     void prepare(int64_t now);
     void prepare_cut(int64_t now);
     bool unready() const { return busy() || pl_owed_; }
@@ -1349,7 +1359,7 @@ public:
     bool hold(const std::string& title, const std::string& artist, int64_t now);
     bool hold_ready(int64_t now) const
     {
-        return drawn_ && !pr_.on && !quiet(now) && asks_[(size_t)Tab::Hold].at < 0 && !tab_stays(Tab::Hold);
+        return up_ && !pr_.on && !quiet(now) && asks_[(size_t)Tab::Hold].at < 0 && !tab_stays(Tab::Hold);
     }
     void hold_tab(bool locked, int64_t now);
     bool play_menu(int64_t now);
@@ -1377,7 +1387,7 @@ public:
     {
         return pr_.on && pr_.stop == 2 && pr_.close < 0 && pr_.set < 0 && (!pr_.drag || pr_.f <= 0);
     }
-    bool drawn() const { return drawn_; }
+    bool drawn() const { return up_; }
     bool power_free(int64_t now) const { return (pr_.on && !pr_.ask) || pull_free(now); }
     bool asking() const { return pr_.ask; }
     void ask_refused();
@@ -1385,7 +1395,7 @@ public:
     {
         if (valuing())
             return true;
-        return !pr_.on && (!drawn_ || (pull_.n > 0 &&
+        return !pr_.on && (!up_ || (pull_.n > 0 &&
                                          (busy() || sheet_on() || bar_open() || col_open() || menu_up(now) ||
                                           fold_.on || sw_.on)));
     }
@@ -1498,7 +1508,7 @@ public:
     bool due() const { return seq_ != posted_seq_; }
     void posted()
     {
-        posted_ = drawn_;
+        posted_ = up_;
         posted_seq_ = seq_;
         if (!swas_.shown)
             scrub_since_ = -1;
@@ -1523,6 +1533,9 @@ public:
     bool idle_shown(bool shown) const { return shown && rest_at_ >= 0 && !busy() && idles(); }
     void screen_off(int64_t now)
     {
+        lk_.hold = lk_.gone = lk_.pic = lk_.due = unlocked_ = false;
+        lk_.d = 0;
+        lk_.at = lk_.end = -1;
         land(now);
         text_left_ = art_left_ = false;
         turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = level_at_ = -1;
@@ -1586,6 +1599,8 @@ public:
         edge_.reset();
         map_end(frame_now_);
         value_lift(frame_now_);
+        if (lk_.hold)
+            lock_run(false, frame_now_);
         if (std::exchange(sw_.hold, false)) {
             sw_.v = 0;
             swipe_run(sw_.given, frame_now_);
@@ -1656,6 +1671,18 @@ private:
         double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0;
         int64_t at = -1, end = -1, moved = -1, born = -1, asked = -1;
         Velocity vel;
+    };
+    struct LockRun {
+        bool on = false, hold = false, gone = false, pic = false, due = false;
+        std::string clock, date;
+        double base = 0, d = 0, to = 0;
+        int y0 = 0;
+        int64_t at = -1, end = -1, moved = -1;
+        Velocity vel;
+    };
+    struct LockAt {
+        int dx = 0, dy = 0;
+        Rect view;
     };
     struct Pl {
         uint32_t ver = 1, whole = 0, keyed = 0;
@@ -1997,7 +2024,7 @@ private:
         int pick = -1, pick_lo = 0;
         int64_t pick_at = -1, pick_out = -1;
         uint32_t pick_ver = 0;
-        uint32_t head_ver = 0;
+        uint32_t head_ver = 0, head_from = 0;
         bool low = false, rise = false, given = false;
         bool aside = false, slid = false, first = false, bed = false, bar = false;
         BarPull pull;
@@ -3075,6 +3102,19 @@ private:
     void word_quad(Frame& f, uint16_t id, const WordEnd& e, Rect src, const Fly& at, int a, Rect view) const;
     void word_line(Frame& f, uint16_t first, const PageMove::Word& w, const Fly& at, Rect view) const;
     void up_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    bool lock_still() const { return lk_.on && up_ && !lock_moves(); }
+    void lock_run(bool on, int64_t now);
+    void lock_step(int64_t now);
+    double lock_d(int64_t now) const;
+    fx lock_part(double from, double to) const;
+    Rect lock_goal() const;
+    bool lock_flies() const;
+    void lock_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    void lock_page(Frame& f, uint16_t first, int64_t now, bool live, double front, const PushRow* old, int no,
+                   int under) const;
+    void lock_status(Frame& f, uint16_t first, Rect view) const;
+    void lock_cover(Frame& f, uint16_t first, fx x, fx y, fx w, Rect view, int64_t now) const;
+    void paint_lock(Canvas& c) const;
     void push_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit = Hit::None,
                    bool carry = false);
@@ -3457,6 +3497,8 @@ private:
     }
     bool flown(int side, Rect at) const
     {
+        if (lk_.on)
+            return lk_.pic && side == front_ && same_rect(at, lock_goal());
         return running() && move_.pic &&
                same_rect(at, side == grow_from() ? move_.rest : move_.dst) && !cells_[flight_cell()].lost;
     }
@@ -3533,7 +3575,7 @@ private:
     void rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     void form_ops(Frame& f, uint16_t first, int64_t now) const;
     void track_ops(Frame& f, uint16_t first, int64_t now) const;
-    void track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) const;
+    void track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now, const LockAt* lock = nullptr) const;
     void track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view, int64_t now) const;
     bool list_turns(const Side& sd) const;
     void list_ask(int64_t now);
@@ -3629,6 +3671,8 @@ private:
     uint32_t shared_gen_ = 0, lib_gen_ = 0, songs_gen_ = 0;
     PageMove move_;
     SwipeRun sw_;
+    LockRun lk_;
+    bool up_ = false, unlocked_ = false;
     bool soft_back_ = false, soft_home_ = false, haste_ = false;
     std::string in_by_;
     int ahead_ = 0;
@@ -3957,6 +4001,13 @@ struct NoStyle {
     const Now& now() const;
     void art_ready();
     void set_shown(bool shown, int64_t now);
+    void set_lock(bool on, const std::string& clock, const std::string& date, int64_t now);
+    void lock_touch(const Event& e, int64_t now);
+    void lock_open();
+    bool locked() const;
+    bool lock_moves() const;
+    bool lock_goes() const;
+    bool take_unlocked();
     void prepare(int64_t now);
     void prepare_cut(int64_t now);
     bool unready() const;

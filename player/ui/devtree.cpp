@@ -44,7 +44,7 @@ static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlot
 const char* const kZoneNames[] = {"none",    "page",     "scroll",    "shared",   "keys",   "choices",  "pull",
                                   "bright",  "device",   "card",      "pullout",  "pulldrag", "pullband", "ask",
                                   "askout",  "tab",      "value",     "level",    "seek",   "letters",  "map",
-                                  "left",    "right",    "low",       "out"};
+                                  "left",    "right",    "low",       "lock",     "out"};
 const char* const kHitNames[] = {"none", "item", "hero", "recent", "row", "header", "menu",   "field", "verb",
                                  "next", "column", "tile", "pin",  "choice", "heard", "device", "nine"};
 static_assert(sizeof(kZoneNames) / sizeof(*kZoneNames) == (size_t)style::DevZone::Out + 1, "one name per style zone");
@@ -2280,10 +2280,11 @@ bool DevTree::Surf::styled(App& a)
         return false;
     switch (route(a)) {
     case Route::Off:
-    case Route::Lock:
     case Route::Guard:
     case Route::Saver:
         return false;
+    case Route::Lock:
+        return !a.zune_view();
     case Route::Over:
         return a.style_draws() || a.style_shuts();
     default:

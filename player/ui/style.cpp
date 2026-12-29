@@ -613,6 +613,7 @@ void Style::prepare(int64_t now)
         line_at_ = line_fade_ = -1;
     if (running() && now >= move_.end && move_.kind != Kind::Out)
         land(now);
+    lock_step(now);
     if (sw_.on && sw_.goal < 0 && sw_.at >= 0 && now >= sw_.end) {
         sw_ = SwipeRun{};
         seq_++;
@@ -698,7 +699,8 @@ void Style::prepare(int64_t now)
         Screen top = stack_.back().screen;
         bool skip = !(tapped && track == prov_.track) && !prov_cut_;
         bool lined = f.screen == (int)Screen::Home || f.screen == (int)Screen::Np || rx_side(f);
-        if (primed_ && drawn_ && skip && ((busy() && lined) || top == Screen::Home || top == Screen::Np)) {
+        bool here = drawn_ && ((busy() && lined) || top == Screen::Home || top == Screen::Np);
+        if (primed_ && skip && (here || lock_still())) {
             static_assert(kNpSlots == 3, "the pending slot is the one neither from nor to");
             int to = tm_.at >= 0 ? 3 - tm_.from - tm_.to : tm_.to >= 0 ? tm_.to : (line_slot_ + 1) % kNpSlots;
             if (tm_.to < 0 && rv_.to >= 0)
@@ -944,7 +946,7 @@ void Style::prepare(int64_t now)
     bool playing = quiet(now) && primed_ ? shown_.playing : want_ >= 0 ? want_ == 1 : nw.playing;
     if (moved || playing != shown_.playing)
         seq_++;
-    bool turn = primed_ && drawn_ && playing != shown_.playing;
+    bool turn = primed_ && up_ && playing != shown_.playing;
     if (playing != shown_.playing) {
         turn_from_ = turn_dy(now);
         turn_at_ = turn ? now - kFirstMs : -1;
@@ -970,7 +972,7 @@ void Style::prepare(int64_t now)
     if (lit_at_ >= 0 && posted_) {
         auto fresh = [&](uint16_t id) { return pl_[pl_of(id)].whole == pl_[pl_of(id)].ver; };
         if (fresh((uint16_t)(kStyP0 + front_)) && fresh((uint16_t)(kStyL0 + front_)) && fresh(kStyT) &&
-            fresh(kStyText2)) {
+            fresh(kStyText2) && (!lk_.on || fresh(kStyD))) {
             lit_at_ = -1;
             seq_++;
         }
@@ -1051,13 +1053,14 @@ void Style::prepare(int64_t now)
     idle_step(now);
     late_step(now);
     Screen top = stack_.back().screen;
-    if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!drawn_ || !posted_ || (top != Screen::Home && top != Screen::Np)))
+    bool rests = drawn_ ? top == Screen::Home || top == Screen::Np : lock_still();
+    if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!rests || !posted_))
         track_land(now);
-    bool folds = top == Screen::Np && fold_side(front_);
+    bool folds = drawn_ && top == Screen::Np && fold_side(front_);
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && folds)
         fold_close(now);
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && !menu_up(now) && rv_.to < 0 && !folds) {
-        bool on_np = top == Screen::Np;
+        bool on_np = drawn_ && top == Screen::Np;
         uint16_t id = on_np ? kStyT : kStyText2, lid = (uint16_t)(kStyL0 + front_);
         uint32_t v = pl_[pl_of(id)].ver;
         const Now& tn = slots_[tm_.to].now;
@@ -1140,7 +1143,7 @@ void Style::prepare(int64_t now)
     const Now& cn = tm_.at >= 0 ? slots_[tm_.to].now : nw;
     bool card = !cn.valid && !card_.picture.empty();
     uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone, cn.valid ? cn.prev : kNone};
-    bool hero_card = card && shows(Screen::Home);
+    bool hero_card = card && (lk_.on || shows(Screen::Home));
     cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card,
                home_hold_.cell >= 0 ? home_hold_.cell : tm_.to >= 0 ? tm_.hero_from : -1, false);
     bool flies = move_.pic || (busy() && sides_[move_.to].screen == (int)Screen::Np);
@@ -2220,7 +2223,7 @@ void Style::sign_word()
 
 bool Style::view_held(int64_t now) const
 {
-    bool waits = view_.open && !view_.closing && !view_.fold && !pr_.ask && (view_.rail || !viewing());
+    bool waits = !lk_.on && view_.open && !view_.closing && !view_.fold && !pr_.ask && (view_.rail || !viewing());
     return waits || (viewing() && busy() && !sw_.hold) || sheet_held();
 }
 
@@ -2731,7 +2734,7 @@ void Style::press_step(int64_t now)
 #if FD_DEVCTL
 void Style::mark_step(int64_t now)
 {
-    if (!mark_on_ || !drawn_)
+    if (!mark_on_ || !up_)
         return;
     int h = board::kHoldSpan.bottom - board::kHoldSpan.top;
     board::Span span{mark_y_ - h / 2, mark_y_ - h / 2 + h};
@@ -2806,7 +2809,7 @@ void Style::form_drop()
 
 void Style::form_show(Form k, board::Span span, int64_t now)
 {
-    if (!drawn_) {
+    if (!up_) {
         form_drop();
         form_.kind = k;
         form_.span = span;
@@ -4392,13 +4395,15 @@ bool Style::part_waits() const
 {
     if (drawn_ && rows_wait(frame_now_))
         return true;
-    if (!drawn_ || scroll_.moving() || drag_.state() == Gesture::State::Vertical)
-        return false;
     const Pl& d = pl_[kPlD];
     bool form = form_.kind != Form::None && form_.drawn && (form_.in_at < 0 || form_.swap);
     bool pull = pr_.on && pr_.laid && !pr_.sc.moving() && d.whole < d.ver;
-    bool covers = (rv_.to >= 0 && rv_.at < 0) || covers_wait();
     bool tab = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.wait >= 0; });
+    if (lk_.on && up_)
+        return form || pull || tab || d.whole < d.ver;
+    if (!drawn_ || scroll_.moving() || drag_.state() == Gesture::State::Vertical)
+        return false;
+    bool covers = (rv_.to >= 0 && rv_.at < 0) || covers_wait();
     return form || pull || covers || tab || (kb_.on && kb_.at < 0) || text2_waits() ||
            curve_waits() || text_left_ || art_left_ || rows_short(sides_[front_]);
 }
@@ -4414,7 +4419,7 @@ bool Style::wait_ids(uint16_t* out, int& n) const
     n = 0;
     const Pl& d = pl_[kPlD];
     if (busy() || (tm_.to >= 0 && tm_.at < 0) || (form_.kind == Form::Menu && form_.drawn && form_.in_at < 0) ||
-        (pr_.on && pr_.laid && !pr_.sc.moving() && d.whole < d.ver) ||
+        (pr_.on && pr_.laid && !pr_.sc.moving() && d.whole < d.ver) || (lk_.on && d.whole < d.ver) ||
         rows_wait(frame_now_))
         return true;
     bool tab = std::any_of(std::begin(asks_), std::end(asks_), [](const TabAsk& a) { return a.wait >= 0; });
@@ -4673,6 +4678,7 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
     form = form || tab_moves(now);
     bool follows = sw_.on && (sw_.at >= 0 || sw_.asked >= 0 || (sw_.goal >= 0 && !sw_.seen) ||
                               runs(sw_.moved, now, kSwipeStill));
+    follows = follows || (lk_.on && (lk_.at >= 0 || lk_.due || runs(lk_.moved, now, kSwipeStill)));
     if ((running() && !sw_.on && now < move_.end) || follows || (tm_.at >= 0 && now < tm_.end) ||
         (rv_.at >= 0 && now < rv_.end) || cover_runs(now) || form || recent_moving(now) || pins_moving(now))
         return "style move";
@@ -5331,7 +5337,7 @@ int Style::rest_ids(uint16_t* out) const
     out[2] = kStyT;
     out[3] = kStyText2;
     int n = 4;
-    if (pr_.laid)
+    if (pr_.laid || lk_.on)
         out[n++] = kStyD;
     return n;
 }
@@ -5515,6 +5521,13 @@ void Style::push_shared(PageId id, int64_t now)
         vent_ = Entry{};
         vback_.clear();
         view_.open = false;
+    }
+    if (now < 0 && viewing()) {
+        vent_ = Entry{};
+        vback_.clear();
+        view_.open = false;
+        kb_ = KbSlide{};
+        kb_ride_ = kb_gone_ = false;
     }
     if (now < 0 || viewing()) {
         settle();
@@ -6534,6 +6547,125 @@ std::vector<PageId> Style::swipe_take(int64_t now)
     return out;
 }
 
+void Style::set_lock(bool on, const std::string& clock, const std::string& date, int64_t now)
+{
+    bool turns = on != lk_.on;
+    if (!turns && (!on || (clock == lk_.clock && date == lk_.date)))
+        return;
+    if (turns) {
+        if (on) {
+            cancel_touch();
+            tab_drop();
+            pull_drop();
+            narrow_drop();
+            rows_land(now);
+            track_land(now);
+        }
+        lk_ = LockRun{};
+        lk_.on = on;
+        unlocked_ = false;
+        drawn_ = up_ && !on;
+        log_info("funeos: style lock %s at %lld\n", on ? "on" : "off", (long long)now);
+    }
+    if (on) {
+        lk_.clock = clock;
+        lk_.date = date;
+    }
+    Pl& p = pl_[kPlD];
+    bump(p, kLockWords);
+    if (on && (turns || !up_))
+        p.keyed = p.ver;
+}
+
+void Style::lock_touch(const Event& e, int64_t now)
+{
+    Event p = std_event(e);
+    int y = p.px_y >> kFxBits;
+    if (e.kind == Ev::TouchDown) {
+        if ((p.px_x >> kFxBits) >= px_of(tok::rail_x0))
+            return;
+        rows_land(now);
+        track_land(now);
+        lk_.base = lk_.d = lock_d(now);
+        lk_.pic = lock_flies();
+        lk_.hold = true;
+        lk_.gone = false;
+        lk_.at = lk_.end = -1;
+        lk_.y0 = y;
+        lk_.vel.clear();
+        lk_.vel.add(e.ms, fx_int(-y));
+        lk_.moved = now;
+        seq_++;
+        return;
+    }
+    if (!lk_.hold)
+        return;
+    lk_.d = std::clamp(lk_.base + lk_.y0 - y, 0.0, (double)kUpWay);
+    lk_.vel.add(e.ms, fx_int(-y));
+    lk_.moved = now;
+    seq_++;
+    if (e.kind != Ev::TouchUp)
+        return;
+    double v = (double)lk_.vel.per_s() / kOne;
+    double over = e.bare_lift ? v * (double)(e.ms - lk_.vel.moved_at()) / 1000 : 0;
+    bool on = lk_.d + over >= px_of(fx_mul(tok::gesture_swipe, tok::u)) && v > -kSwipeTurn;
+    log_info("funeos: style lock lift at %lld, %d in, %d px a s, on %d\n", (long long)now, (int)lk_.d, (int)v, (int)on);
+    lock_run(on, now);
+}
+
+void Style::lock_open()
+{
+    if (!lock_still())
+        return;
+    lk_.due = true;
+    seq_++;
+}
+
+void Style::lock_run(bool on, int64_t now)
+{
+    lk_.hold = lk_.due = false;
+    lk_.gone = on;
+    lk_.to = on ? kUpWay : 0;
+    lk_.at = lk_.end = -1;
+    seq_++;
+    if (!on && lk_.d <= 0)
+        return;
+    lk_.at = now;
+    lk_.end = now + ms_of(on ? tok::rail_pageMs : tok::rail_panelMs);
+}
+
+void Style::lock_step(int64_t now)
+{
+    if (lk_.due && !lk_.hold && !pr_.on) {
+        rows_land(now);
+        track_land(now);
+        lk_.pic = lock_flies();
+        lock_run(true, now);
+    }
+    if (!lk_.on || lk_.at < 0 || now < lk_.end)
+        return;
+    lk_.d = lk_.to;
+    lk_.at = lk_.end = -1;
+    unlocked_ = lk_.gone;
+    lk_.pic = lk_.pic && lk_.gone;
+    seq_++;
+    log_info("funeos: style lock %s at %lld\n", lk_.gone ? "open" : "stays", (long long)now);
+}
+
+double Style::lock_d(int64_t now) const
+{
+    if (lk_.at < 0)
+        return lk_.d;
+    int span = (int)(lk_.end - lk_.at), t = (int)std::clamp<int64_t>(now - lk_.at, 0, span);
+    return lk_.d + (lk_.to - lk_.d) * (double)curve(Curve::Level, fx_div(fx_int(t), fx_int(span))) / kOne;
+}
+
+fx Style::lock_part(double from, double to) const
+{
+    double u = std::clamp((lock_d(frame_now_) / kUpWay - from) / (to - from), 0.0, 1.0);
+    return curve(Curve::Soft, (fx)std::lround(u * kOne));
+}
+
 void Style::swipe_step(const Now& nw, int64_t now)
 {
     if (sw_.goal < 0 || !busy())
@@ -6621,6 +6753,16 @@ Act Style::event(const Event& e, int64_t now)
         ans_y_ = -1;
         map_end(now);
         value_lift(now);
+    }
+    if (lk_.on) {
+        if (e.kind == Ev::TouchDown) {
+            pull_given_ = false;
+            down_x_ = e.x;
+            down_y_ = band_y_ = e.y;
+            down_at_ = now;
+            hold_clear();
+        }
+        return pr_.on && !pull_given_ ? pull_event(e, now) : Act::None;
     }
     if (view_held(now) || dead_) {
         if (!dead_ && (down_ || sw_.hold))
@@ -7846,7 +7988,7 @@ bool Style::slot_live(int i) const
 bool Style::hero_shown() const
 {
     auto home = [&](int s) { return s >= 0 && sides_[s].screen == (int)Screen::Home; };
-    return home(front_) || home(narrow_) || pr_.on || pr_.arm || stack_.back().screen == Screen::Home ||
+    return lk_.on || home(front_) || home(narrow_) || pr_.on || pr_.arm || stack_.back().screen == Screen::Home ||
            (busy() && (wipes() || home(move_.from) || home(move_.to)));
 }
 
@@ -8428,6 +8570,8 @@ void Style::rows_land(int64_t now)
 
 int Style::fill_a(int64_t now) const
 {
+    if (lk_.on)
+        return sides_[front_].screen == (int)Screen::Np ? fx_round(fx_mul(fx_int(256), lock_part(0, 1))) : 0;
     if (!running())
         return sides_[front_].screen == (int)Screen::Np ? 256 : 0;
     bool to = sides_[move_.to].screen == (int)Screen::Np, from = sides_[move_.from].screen == (int)Screen::Np;
@@ -8754,7 +8898,9 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
         st->paint_scrub(o);
         st->paint_col_text(o);
     } else if (id == kStyD) {
-        if (st->pr_.ask)
+        if (st->lk_.on)
+            st->paint_lock(o);
+        else if (st->pr_.ask)
             st->paint_quest(o);
         else
             st->paint_pull_list(o);

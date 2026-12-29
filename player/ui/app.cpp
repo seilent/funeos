@@ -13310,11 +13310,11 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         c.blit(boot_preview_, 0, 0);
         return;
     }
-    if (lock_shown_ && !under && !saver_.shown()) {
+    if (lock_shown_ && !under && !saver_.shown() && !style_on()) {
         lock_.render(c, now);
         return;
     }
-    if (kbd_.active() && !(pure && over_ == Over::Keyboard)) {
+    if (kbd_.active() && !(lock_shown_ && style_on()) && !(pure && over_ == Over::Keyboard)) {
         kbd_.render(c, fonts_, hide_focus);
         Rect r;
         if (under && kbd_.secret(r))
@@ -19543,6 +19543,8 @@ Rect App::lock_raster(int64_t now)
 
 void App::lock_warm(int64_t now)
 {
+    if (style_on())
+        return;
     lock_text();
     lock_.set_ground(np_.backdrop_ref());
     lock_.show(now);
@@ -19561,7 +19563,7 @@ void App::lock_warm_set()
 {
     uint16_t ids[4];
     int n = 0;
-    if (lock_shown_ || lock_warm_) {
+    if ((lock_shown_ || lock_warm_) && !style_on()) {
         ids[n++] = kLockSheet;
         ids[n++] = kLockPage;
         for (int s = 0; s < 2; s++)
@@ -19579,6 +19581,11 @@ void App::lock_show(int64_t now, bool keep, bool same)
     }
     lock_armed_ = false;
     lock_shown_ = true;
+    lock_said_ = 0;
+    if (style_on()) {
+        style_lock_feed(now);
+        return;
+    }
     lock_text();
     lock_.set_ground(np_.backdrop_ref());
     lock_.show(now, !keep);
@@ -19613,6 +19620,8 @@ void App::lock_end()
     lock_name_current();
     lock_.rest();
     lock_warm_set();
+    if (style_on())
+        return;
     menu_stale_ = peek_stale_ = staled("lock_end");
     peek_short_ = false;
     saver_cover_drop();
@@ -19815,7 +19824,7 @@ bool App::lock_event(const Event& e, int64_t now)
     }
     if (touch) {
         swipe_watched_ = true;
-        if (e.kind == Ev::TouchDown) {
+        if (e.kind == Ev::TouchDown && !style_on()) {
             if (saver_.visible(now))
                 land_saver();
             lock_layers(now);
@@ -19864,6 +19873,92 @@ bool App::lock_event(const Event& e, int64_t now)
         return true;
     default:
         return true;
+    }
+}
+
+std::string App::date_text() const
+{
+    static const char* const kDay[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"};
+    static const char* const kMonth[] = {"January", "February", "March",     "April",   "May",      "June",
+                                         "July",    "August",   "September", "October", "November", "December"};
+    if (clock_text().empty())
+        return "";
+    std::tm w = wall_tm(wall_ ? wall_() : (int64_t)time(nullptr));
+    return std::string(kDay[w.tm_wday % 7]) + ", " + kMonth[w.tm_mon % 12] + " " + std::to_string(w.tm_mday);
+}
+
+void App::style_lock_feed(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        bool on = !po_ && (lock_shown_ || lock_pending());
+        style_.set_lock(on, on ? clock_text() : std::string(), on ? date_text() : std::string(), now);
+    }
+}
+
+bool App::style_page_runs() const
+{
+    if constexpr (board::kStyleUi)
+        return style_.page_rest() && !(lock_shown_ && !style_.lock_moves()) &&
+               page_animating(style_.page_top(), now_, false);
+    else
+        return false;
+}
+
+std::string App::ask_words(bool coded) const
+{
+    std::string s = ask_.title;
+    if (size_t at = s.find_first_of("0123456789"); coded && at != std::string::npos)
+        s = s.substr(0, s.find_last_not_of(' ', at - 1) + 1) + (s.back() == '?' ? "?" : "");
+    return s;
+}
+
+void App::style_lock_say(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        bool pin = over_ == Over::None && kbd_.active() && kbd_.request().target == KbTarget::BtPin;
+        bool asks = over_locked() && over_ == Over::Dialog && !over_closing_;
+        uint32_t seq = asks ? ask_.gen : pin ? style_kb_seq_ : 0;
+        if (!style_.locked() || !seq || seq == lock_said_ || !style_parts_shown() || style_.pull_up() ||
+            style_.lock_moves() || style_.lock_goes())
+            return;
+        lock_said_ = seq;
+        bool pair = asks && ask_.kind == DialogKind::PairCode, coded = pair || ask_.kind == DialogKind::WebPair;
+        style_.notice(style::cased(pin || (pair && pair_show_) ? "pair new device?" : ask_words(coded)), now);
+    }
+}
+
+void App::style_lock_event(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+        if (style_.pull_up() && !style_.lock_moves()) {
+            if (touch)
+                style_touch(e, now);
+            else
+                style_key(e, now);
+            return;
+        }
+        if (touch) {
+            swipe_watched_ = true;
+            touch_down_ = touch_down_ && e.kind != Ev::TouchUp;
+            style_.lock_touch(e, now);
+            return;
+        }
+        switch (e.kind) {
+        case Ev::PlayHold:
+            style_.release(board::kKeyPlay, now);
+            return;
+        case Ev::PlayDouble:
+        case Ev::PowerHoldShort:
+            return;
+        case Ev::PowerHold:
+            if (style_.power_free(now))
+                open_power_menu(now);
+            return;
+        default:
+            style_key(e, now);
+            return;
+        }
     }
 }
 
@@ -25475,7 +25570,9 @@ void App::style_feed(int64_t now)
             (style_.keys_shown(now) ||
              (style_.bands_owed() && !page_animating(style_.page_top(), now, false))))
             style_shared_feed();
+        style_lock_feed(now);
         style_.set_shown(style_parts_shown(), now);
+        style_lock_say(now);
         if (style_shuts() && now > over_start_) {
             if (row_fades())
                 row_fade_.at += now - over_start_;
@@ -25522,8 +25619,13 @@ void App::style_feed(int64_t now)
             }
         }
         style_.prepare(now);
+        if (style_.take_unlocked() && lock_shown_) {
+            lock_end();
+            style_lock_feed(now);
+            style_.set_shown(style_parts_shown(), now);
+        }
         for (const Event& h : style_.take_replay())
-            if (!zune_view())
+            if (!zune_view() && !lock_shown_)
                 style_touch(h, now);
         if (style_.take_pull_hold())
             style_pull_hold(now);
@@ -25974,7 +26076,7 @@ constexpr int64_t kPlayAnswerMs = 1000, kPlayFarMs = 2000;
 void App::style_key(const Event& e, int64_t now)
 {
     if constexpr (board::kStyleUi) {
-        bool own = e.src == Src::Board;
+        bool own = e.src == Src::Board, page = !lock_shown_;
         auto key_of = [](Ev k) {
             return k == Ev::Prev || k == Ev::PrevHold || k == Ev::PrevHoldEnd || k == Ev::PrevDown ? board::kKeyPrev
                                                                                                     : board::kKeyNext;
@@ -26013,12 +26115,12 @@ void App::style_key(const Event& e, int64_t now)
                 style_.release(board::kKeyPlay, now);
             return;
         }
-        if (own && style_fold_keys(e, key_of(e.kind), now))
+        if (own && page && style_fold_keys(e, key_of(e.kind), now))
             return;
-        bool menu = style_.menu_keys(now);
+        bool menu = page && style_.menu_keys(now);
         if (own && style_.pull_keys(now) && style_pull_key(e, key_of(e.kind), now))
             return;
-        if (own && style_value_key(e, key_of(e.kind), now))
+        if (own && page && style_value_key(e, key_of(e.kind), now))
             return;
         if (own && (e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::Prev || e.kind == Ev::Next))
             style_.release(key_of(e.kind), now);
@@ -26030,7 +26132,7 @@ void App::style_key(const Event& e, int64_t now)
         if (own && (e.kind == Ev::Prev || e.kind == Ev::Next) && style_.menu_took(key_of(e.kind)))
             return;
         if (own && e.kind == Ev::PlayUp) {
-            int act = style_.menu_play(now);
+            int act = page ? style_.menu_play(now) : -1;
             style_.release(board::kKeyPlay, now);
             if (act > 0)
                 style_menu_act(now);
@@ -26054,7 +26156,7 @@ void App::style_key(const Event& e, int64_t now)
         }
         if (own && e.kind == Ev::PlayDown && style_.menu_down(now))
             return;
-        bool plays = e.kind == Ev::Play && !dac_held() && !(style_draws() && over_ == Over::Dialog);
+        bool plays = e.kind == Ev::Play && !dac_held() && !(page && style_draws() && over_ == Over::Dialog);
         if (plays)
             style_.play_want(now + (web_track() || phone_front() ? kPlayFarMs : kPlayAnswerMs), now);
         if (phone_key(e)) {
@@ -26137,7 +26239,7 @@ void App::style_key(const Event& e, int64_t now)
             return;
         case Ev::VolUp:
         case Ev::VolDown:
-            if ((own && style_step_key(e.kind == Ev::VolUp ? 1 : -1, now)) || !player_)
+            if ((own && page && style_step_key(e.kind == Ev::VolUp ? 1 : -1, now)) || !player_)
                 return;
             step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
             style_.volume(e.kind == Ev::VolUp ? 1 : -1, vol_pct(), now);
@@ -26152,7 +26254,7 @@ void App::style_key(const Event& e, int64_t now)
                 return;
             }
             style_menu_feed();
-            if (style_seek_key_ < 0 && !style_draws() && !style_balance() && !style_eq_held() &&
+            if (page && style_seek_key_ < 0 && !style_draws() && !style_balance() && !style_eq_held() &&
                 style_.play_menu(now)) {
                 band_drop();
                 if (std::exchange(shared_touch_, false))
@@ -26443,6 +26545,9 @@ void App::style_power_act(style::PowerRow r, int64_t now)
         dialog_act(style::kPowerItem[(int)r], now);
         if (asks && over_ == Over::Dialog && dialog_ == DialogKind::Power)
             dialog_ = was;
+        bool asked = r == style::PowerRow::PowerOff || r == style::PowerRow::Usb || r == style::PowerRow::Restart;
+        if (asked && lock_shown_ && (usb_pending_ || over_locked()))
+            style_.lock_open();
     }
 }
 
@@ -27775,7 +27880,7 @@ int App::style_secrets(Rect* out) const
 {
     int n = 0;
     if constexpr (board::kStyleUi) {
-        bool locked = lock_shown_ && (over_moving_ || lock_.drawn_offset() > 0);
+        bool locked = lock_shown_ && (over_moving_ || style_.lock_moves());
         int keys = kbd_.dressed() && !lock_shown_ ? style_.keys_drawn() : 0;
         Rect row, press, k[2];
         bool typed = kbd_.dressed() && (kbd_.secret_parts(row, press) || keys_secret_ || keys_wipe_);
@@ -27965,10 +28070,8 @@ void App::style_ask_feed(style::View& v) const
             snprintf(t, sizeof t, "%06u", pair_passkey_);
             code = t;
         }
-        std::string title = ask_.title;
-        bool coded = ask_.kind == DialogKind::WebPair || (ask_.kind == DialogKind::PairCode && !code.empty());
-        if (size_t at = title.find_first_of("0123456789"); coded && at != std::string::npos)
-            title = title.substr(0, title.find_last_not_of(' ', at - 1) + 1) + (title.back() == '?' ? "?" : "");
+        std::string title =
+            ask_words(ask_.kind == DialogKind::WebPair || (ask_.kind == DialogKind::PairCode && !code.empty()));
         std::vector<bool> given(dialog_items_.size());
         bool names = ask_.kind == DialogKind::DeleteSong || ask_.kind == DialogKind::DeleteAlbum ||
                      ask_.kind == DialogKind::Delete || ask_.kind == DialogKind::PairCode;
@@ -28011,7 +28114,7 @@ void App::style_ask_feed(style::View& v) const
 
 bool App::style_ask_key(const Event& e, int64_t now)
 {
-    if (!style_draws() || over_ != Over::Dialog || e.src != Src::Board || ask_touch() ||
+    if (!style_draws() || over_locked() || over_ != Over::Dialog || e.src != Src::Board || ask_touch() ||
         (int)dialog_items_.size() - ask_.lead != 1)
         return false;
     if (ask_.shown < 0 || e.pressed() < ask_.shown + kSvcGuardMs) {
@@ -28385,6 +28488,7 @@ void App::style_system(int64_t now, bool cut)
     if constexpr (board::kStyleUi) {
         if (!style_on())
             return;
+        style_lock_feed(now);
         bool tops = at_top(PageId::System), free = over_ == Over::None && !style_.pull_up();
         if (po_)
             style_.tabs_off();
@@ -31445,7 +31549,7 @@ void App::cancel_touch()
     if constexpr (board::kStyleUi)
         if (style_on())
             style_.cancel_touch();
-    if (lock_shown_ && lock_.committing() && !lock_.dragging())
+    if (lock_shown_ && !style_on() && lock_.committing() && !lock_.dragging())
         lock_end();
     else
         lock_.rest();
@@ -37507,6 +37611,11 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if constexpr (board::kStyleUi)
+        if (style_on() && lock_shown_ && !zune_view()) {
+            style_lock_event(e, now);
+            return;
+        }
+    if constexpr (board::kStyleUi)
         if (style_on() && !zune_view() && !lock_shown_) {
             if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
                 style_touch(e, now);
@@ -37541,7 +37650,7 @@ void App::handle(Event e, int64_t now)
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_view()) {
             if (lock_shown_)
-                lock_event(e, now);
+                style_lock_event(e, now);
             else if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
                 style_touch(e, now);
             else
@@ -38297,7 +38406,8 @@ void App::warm_tick(int64_t now)
     }
     bool lyr = !phone_track_ && !web_track() && lyrics_.track == cur && !lyrics_.pending && !lyr_hidden_ &&
                !(lyrics_.lines.empty() && lyrics_.plain.empty()) &&
-               ((phase_ == Phase::Np && !np_.variant() && (np_.lyrics_shown() || !saver_.visible(now))) || lock_shown_);
+               ((phase_ == Phase::Np && !np_.variant() && (np_.lyrics_shown() || !saver_.visible(now))) ||
+                (lock_shown_ && !style_on()));
     if (lyr) {
         bool shown = np_.lyrics_shown() || lyrics_target() || lock_shown_;
         int line = lyrics_.lines.empty() ? -1 : lrc_at(lyrics_.lines, player_->position_ms());
@@ -39880,7 +39990,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     np_.follow_song(now);
     want_lyrics();
-    if (!style_on() || lock_shown_ || lock_pending()) {
+    if (!style_on()) {
         backdrop_tick(now);
     }
     if (!style_on()) {
@@ -40350,7 +40460,7 @@ void App::tick_at(int64_t now, bool frame_only)
         saver_strips(now);
         sv_np_copy(now);
     }
-    if (lock_shown_) {
+    if (lock_shown_ && !style_on()) {
         lock_text();
         lock_.set_ground(np_.backdrop_ref());
         lock_check();
@@ -40877,7 +40987,7 @@ int64_t App::wake_step() const
         if (saver_drop_at_ >= 0)
             take(saver_drop_at_);
     }
-    if (lock_shown_ && !off_) {
+    if (lock_shown_ && !off_ && !style_on()) {
         take(now_ + 1000);
         take(saver_line_due());
     }
@@ -41547,7 +41657,8 @@ bool App::cover_view() const
         return false;
     if (saver_.shown() && !bd_want_)
         return !saver_dropped_ && !saver_.mv();
-    if ((lock_shown_ || (off_ && lock_armed_ && cover_shown_ && !storage_ && !board::kSaverGroundCut)) && !bd_want_)
+    bool lock = lock_shown_ || (off_ && lock_armed_ && cover_shown_ && !storage_ && !board::kSaverGroundCut);
+    if (lock && !bd_want_ && !style_on())
         return true;
     if (phase_ == Phase::Np || phase_ == Phase::NpEnter)
         return np_.lyrics_shown();
@@ -43990,8 +44101,8 @@ const char* App::style_term(bool pan) const
             (at_top(PageId::Bt) && bt_page_.pivot() == BtPage::Eq && bt_page_.eq_pane().stale()) ||
             (at_top(PageId::UsbDac) && usb_dac_page_.pivot() == UsbDacPage::Eq && usb_dac_page_.eq_pane().stale()))
             return "an eq page is stale in a style";
-        if (style_.page_rest() && page_animating(style_.page_top(), now_, false))
-            return "style_.page_rest() && page_animating(style_.page_top(), now_, false)";
+        if (style_page_runs())
+            return "style_page_runs()";
         return page_full_ || style_.due() ? "style" : nullptr;
     } else {
         return nullptr;
@@ -44121,7 +44232,7 @@ const char* App::animating_term(bool pan) const
                toast_drawn_ != toast_.visible(now_))
                    ? "saver_.visible(now_): saver_.moving(now_) || saver_.stale(now_, pan..."
                    : nullptr;
-    if (lock_shown_)
+    if (lock_shown_ && !style_on())
         return lock_due() ? "lock_shown_: lock_due()" : nullptr;
     if (std::optional<const char*> t = storage_term(pan))
         return *t;
@@ -44274,7 +44385,7 @@ const char* App::motion_term(bool* idle) const
                : !saver_.drifting(now_)                                        ? nullptr
                : drift_pulls()                                                 ? "saver change"
                                                                                : kTermDrift;
-    if (lock_shown_)
+    if (lock_shown_ && !style_on())
         return (lock_.moving(now_) || lock_.committing() || lock_.offset(now_) != lock_.drawn_offset() ||
                 lock_.sheet_alpha(now_) != lock_.drawn_alpha())
                    ? "lock"
@@ -66151,7 +66262,7 @@ void App::style_page(int64_t now, Presenter& p)
     usb_dac_edge(now);
     Rect d;
     if constexpr (board::kStyleUi) {
-        if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
+        if ((style_.page_rest() && page_full_) || style_page_runs())
             style_.bump_page();
     }
     style_show(now, p, d);
@@ -66399,7 +66510,7 @@ void App::frame_at(int64_t now, Presenter& p)
         draw_saver(now, p);
         return;
     }
-    if (lock_shown_) {
+    if (lock_shown_ && !style_on()) {
         draw_lock(now, p);
         return;
     }

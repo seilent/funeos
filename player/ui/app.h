@@ -4102,6 +4102,12 @@ private:
     void lock_layers(int64_t now);
     void lock_touch(const Event& in, int64_t now);
     bool lock_event(const Event& e, int64_t now);
+    void style_lock_event(const Event& e, int64_t now);
+    void style_lock_feed(int64_t now);
+    void style_lock_say(int64_t now);
+    bool style_page_runs() const;
+    std::string ask_words(bool coded) const;
+    std::string date_text() const;
     bool lock_due() const;
     uint32_t lock_version(int i) const;
     bool lock_switch() const;
@@ -5136,7 +5142,7 @@ private:
     }
     bool style_rail_out(int64_t now);
     bool zune_view() const { return (over_ != Over::None || kbd_.active()) && !style_draws() && !style_shuts(); }
-    bool zune_over() const { return zune_view() || lock_shown_; }
+    bool zune_over() const { return zune_view() || (lock_shown_ && !style_on()); }
     bool style_parts_shown() const
     {
         return !off_ && !zune_over() && (!boot_logo_shown() || style_shuts());
@@ -6569,6 +6575,7 @@ private:
     int64_t np_return_ms_ = kNpReturnMs, np_free_at_ = -1;
     bool np_held_ = false;
     LockPage lock_;
+    uint32_t lock_said_ = 0;
     bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0, qp_req_seq_ = 0,
              row_req_seq_ = 0;

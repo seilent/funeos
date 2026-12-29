@@ -1290,6 +1290,17 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     askcode=style:home:1000:0:moves:askcode:still:accentoff:$hold_scheme
     sysmove=style:home:1000:0:moves:sysmove:still:accentoff:black:$hold_scheme
     asklocked=style:home:1000:0:moves:asklocked:still:accentoff:black:$hold_scheme
+    lockhome=style:home:1000:1:play:recent9:pins5:moves:lockhome:still:accentoff:black:$hold_scheme
+    locknp=style:np:1000:1:play:upnext:moves:locknp:still:accentoff:black:$hold_scheme
+    lockalbums=style:albums:1000:1:play:moves:lockalbums:still:accentoff:black:$hold_scheme
+    locknext=style:home:1000:1:play:moves:locknext:still:accentoff:black:$hold_scheme
+    locktitles=style:home:1000:1:play:moves:locktitles:still:accentoff:black:$hold_scheme
+    locknone=style:home:1000:0:moves:locknone:still:accentoff:black:$hold_scheme
+    lockphone=style:home:1000:0:moves:lockphone:still:accentoff:black:$hold_scheme
+    lockpower=style:home:1000:1:play:moves:lockpower:still:accentoff:black:$hold_scheme
+    locksys=style:home:1000:1:play:moves:locksys:still:accentoff:black:$hold_scheme
+    lockask=style:home:1000:1:play:moves:lockask:still:accentoff:black:$hold_scheme
+    lockusb=style:home:1000:1:play:moves:lockusb:still:accentoff:black:$hold_scheme
     openplay=style:albums:1000:0:moves:openplay:still:accentoff:black:$hold_scheme
     asksheet=style:home:1000:0:moves:asksheet:still:accentoff:$hold_scheme
     kbtap=style:home:1000:0:moves:kbtap:still:accentoff:$hold_scheme

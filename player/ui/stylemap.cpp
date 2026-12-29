@@ -974,6 +974,9 @@ fx Style::map_turn(bool last, int64_t now) const
 fx Style::map_g(int64_t now, int& side) const
 {
     side = front_;
+    if (lk_.on)
+        return set_side(sides_[front_]) ? lock_part(1 - (double)ms_of(tok::rail_answerMs) / ms_of(tok::rail_pageMs), 1)
+                                        : 0;
     if (!running() || wipes())
         return set_side(sides_[front_]) ? kOne : 0;
     side = set_side(sides_[move_.to]) ? move_.to : move_.from;

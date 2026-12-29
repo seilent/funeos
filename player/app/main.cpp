@@ -1842,6 +1842,27 @@ const std::vector<MotionCase>& motion_cases()
          join({{motion_path(3400, 360, 700, 360, 700, 0)}, motion_segs(4600, 200, 1250, 200, 480, 8, true, true),
                motion_segs(11000, 200, 1250, 200, 480, 8, true, true),
                motion_segs(14600, 200, 1250, 200, 480, 8, true, true)})},
+        {"lockhome", 10000, {S::Home, 1, true},
+         join({motion_segs(2400, 360, 1200, 360, 1160, 8, true, true),
+               {motion_path(3600, 360, 1100, 360, 640, 6)},
+               motion_segs(6800, 360, 1210, 360, 206, 100, true, true)})},
+        {"locknp", 8200, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
+         join({{motion_path(2400, 360, 1100, 360, 640, 6)}, motion_segs(5000, 360, 1210, 360, 206, 100, true, true)})},
+        {"lockalbums", 8200, {S::Albums, 1, true},
+         join({{motion_path(2400, 360, 1100, 360, 640, 6)}, motion_segs(5000, 360, 1210, 360, 206, 100, true, true)})},
+        {"locknext", 11600, {S::Home, 1, true},
+         join({{{2600, {}, kKey, Ev::Next}, {4200, {}, kKey, Ev::Prev}}, vol_up(5800), vol_up(6000)})},
+        {"locktitles", 7600, {S::Home, 1, true}, {}},
+        {"locknone", 5200, {S::Home, 0}, motion_segs(2400, 360, 1210, 360, 206, 100, true, true)},
+        {"lockphone", 5600, {S::Home, 0}, motion_segs(3000, 360, 1210, 360, 206, 100, true, true)},
+        {"lockpower", 6600, {S::Home, 1, true},
+         {{2400, {}, kKey, Ev::PowerHold}, motion_path(4800, 100, 900, 100, 900, 0)}},
+        {"locksys", 12600, {S::Home, 1, true}, {}},
+        {"lockask", 8000, {S::Home, 1, true},
+         join({{{2800, {}, kKey, Ev::PowerHold}, motion_path(4400, 100, 900, 100, 900, 0)},
+               {motion_path(5400, 360, 1100, 360, 640, 6)}})},
+        {"lockusb", 7800, {S::Home, 1, true},
+         join({{{2400, {}, kKey, Ev::PowerHold}}, turn(3600, true), turn(4000, true), play_tap(4800)})},
         {"openplay", 6800, {S::Albums, 0}, {}},
         {"asksheet", 20600, {S::Home, 0},
          {set_open,
@@ -19514,6 +19535,67 @@ std::string fonts_dir();
                         ask_tap(end + 16800, kNo);
                     }
                 }
+                if (name.compare(0, 4, "lock") == 0) {
+                    auto off_at = [&app, &acts](int at) {
+                        acts.push_back({at, [&app](int t) { app.screen_off(t); }});
+                        acts.push_back({at + 600, [&app](int t) { app.wake(t); }});
+                    };
+                    acts.push_back({500, [&app, &shot_prefs](int t) {
+                                        Prefs pr = shot_prefs.get();
+                                        pr.screen_lock = true;
+                                        shot_prefs.set(pr, t);
+                                        app.shot_apply_prefs(pr, t);
+                                    }});
+                    off_at(end + 600);
+                    if (name == "lockhome")
+                        off_at(end + 5000);
+                    if (name == "locknp" || name == "lockalbums")
+                        off_at(end + 3600);
+                    if (name == "locknext")
+                        acts.push_back(
+                            {end + 7600, [&app](int t) { app.shot_toast(t, "added to favorites", "A song"); }});
+                    if (name == "locksys" || name == "lockask" || name == "lockusb") {
+                        app.set_sys(&shot_sys);
+                        shot_sys.offered = name != "locksys";
+                    }
+                    if (name == "locksys") {
+                        off_at(end + 5600);
+                        off_at(end + 8400);
+                        for (int at : {2400, 5900})
+                            acts.push_back({end + at, [&shot_sys](int) { shot_sys.exp = true; }});
+                        for (int at : {4200, 7400})
+                            acts.push_back({end + at, [&shot_sys](int) { shot_sys.exp = false; }});
+                        acts.push_back({end + 10000, [&shot_sys](int) { shot_sys.wanted = true; }});
+                        acts.push_back({end + 11200, [&shot_sys](int) { shot_sys.wanted = false; }});
+                    }
+                    if (name == "lockusb") {
+                        SleepFacts sf;
+                        sf.flag = false;
+                        app.set_sleep_facts(sf);
+                    }
+                    if (name == "lockask")
+                        acts.push_back({end + 2000, [&app](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+                    if (name == "lockphone") {
+                        app.set_bt(&shot_bt_send);
+                        acts.push_back({10, [&app](int t) { app.bt_model(shot_bt({"active"}, t), t); }});
+                    }
+                    uint32_t tracks = name == "locktitles" && snap ? snap->tracks() : 0, wide = 0, other = 0, bare = 0;
+                    for (uint32_t i = 0; i < tracks; i++) {
+                        const LibTrack& tr = snap->track(i);
+                        std::string title = snap->str(tr.title);
+                        if (title.size() > std::string(snap->str(snap->track(wide).title)).size())
+                            wide = i;
+                        if (!other && (unsigned char)title[0] >= 0xE3)
+                            other = i;
+                        if (!bare && !snap->album(tr.album).art_kind)
+                            bare = i;
+                    }
+                    int step = 0;
+                    for (uint32_t i : {wide, other, bare})
+                        if (tracks)
+                            acts.push_back({end + 2400 + 1600 * step++,
+                                            [&player, i](int) { player.play({i}, 0, PlayIntent::InOrder); }});
+                }
                 if (name == "asksheet") {
                     app.set_sys(&shot_sys);
                     app.set_dev_keyboard(true);
@@ -19899,7 +19981,20 @@ std::string fonts_dir();
                         "2600, a tap on the lock at 3400, the lock pulled up at 4600 and NO at 7000; a second code at "
                         "8000, off at 9000 and on at 9600, the code taken back at 10200 and the lock up at 11000; off "
                         "at 12400 and on at 13000, a third code at 13600, the lock up at 14600 and NO at 16800, 18000 "
-                        "ms; openplay: the shared play of the first album at 1800 as a service row asks it, a "
+                        "ms; the lock cases, SCREEN LOCK on, the screen off at 600 and on at 1200; lockhome (Home): a "
+                        "short pull let go at 2400, a flick at 3600, off at 5000 and on at 5600, pulled up slowly at "
+                        "6800, 10000 ms; locknp (Now Playing) and lockalbums (Albums): a flick at 2400, off at 3600 "
+                        "and on at 4200, pulled up slowly at 5000, 8200 ms; locknext: NEXT at 2600, PREV at 4200, "
+                        "VOL+ at 5800 and 6000 and a notice at 7600, 11600 ms; locktitles: the longest title at 2400, "
+                        "one in another script at 4000 and one with no cover at 5600, 7600 ms; locknone: nothing "
+                        "playing, pulled up slowly at 2400, 5200 ms; lockphone: a phone's song, pulled up slowly at "
+                        "3000, 5600 ms; lockpower: the power key held at 2400 and a tap beside at 4800, 6600 ms; "
+                        "locksys, with the shots' system: USB storage at 2400 and out at 4200, the screen off at "
+                        "5600, USB storage at 5900, on at 6200, out at 7400, off at 8400 and on at 9000, power off "
+                        "asked at 10000 and taken back at 11200, 12600 ms; lockask: the USB question at 2000, the "
+                        "power key held at 2800, a tap beside at 4400 and a flick at 5400, 8000 ms; lockusb: the "
+                        "power key held at 2400 and its USB row by the keys at 4800, 7800 ms; "
+                        "openplay: the shared play of the first album at 1800 as a service row asks it, a "
                         "pairing code at 3600 and NO at 5400, 6800 ms; asksheet, with the shots' system: FORMAT at "
                         "3400, its other row at 4800, a tap beside the ask at 6400, an edge back at 7800, DATE AND "
                         "TIME at 9700, the hour's keys at 11800, 1 and 2, an edge back at 14000, YES at 15600 and the "
@@ -20359,7 +20454,7 @@ std::string fonts_dir();
             }
         } else if (ask == "askstorage") {
             acts.push_back({at, [&shot_sys](int) { shot_sys.exp = true; }});
-            int wait = kind == "style" ? 1400 : 500;
+            int wait = kind == "style" ? 2200 : 500;
             item(at + wait, pick, answer ? 500 + up : -1);
             at += wait + up;
             if (answer)
@@ -20406,7 +20501,7 @@ std::string fonts_dir();
             for (int i = 0; i < 4; i++)
                 key_tap(at + i * 200, i + 1);
             key_tap(at + 800, Keyboard::Done);
-            at += 800 + up;
+            at += 800 + up + (switch_ui && kind == "style" ? 1500 : 0);
         } else if (answer && !pick.empty()) {
             item(at, pick, 50);
             at += up;

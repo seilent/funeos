@@ -322,6 +322,14 @@ constexpr int kPushGap = 120, kPushSpan = px_of(tok::rail_x0) + kPushGap, kPushN
               kPushInk = 4, kPushCut = 12, kPushLast = 100, kPushStep = 8;
 constexpr int kUpTop = 1420, kUpLow = 216, kUpFoot = 1250, kUpOut = 170, kUpLag = 40, kUpDrop = 280;
 constexpr int kUpFace = 560, kUpWords = 480, kUpPart = 230, kUpBar = 400, kUpRing = 444;
+constexpr int kLockTop = px_of(tok::rail_lockHeroTop), kLockSide = px_of(tok::rail_lockCover),
+              kLockTextX = px_of(tok::rail_contentX0) + kLockSide + px_of(tok::rail_homeTextX) -
+                           px_of(tok::rail_contentX0) - px_of(tok::rail_homeCover);
+constexpr TextStyle kLockClock{Weight::StyleExtraBold, px_of(tok::rail_lockClock)};
+constexpr TextStyle kLockDate{Weight::StyleRegular, px_of(tok::rail_lockDate)};
+constexpr int kLockClockUp = px_of(tok::rail_lockClock), kLockDateDrop = 40,
+              kLockCut = kLockClockUp + kLockDateDrop / 4;
+constexpr double kLockStatus = 0.7;
 constexpr double kUpTile = (double)kPushSpan * ms_of(tok::rail_answerMs) / ms_of(tok::rail_pageMs);
 static_assert(kOpUnder > kOpNarrow && kOpUnder + 4 <= kOpPull, "carried words take the ids before the pull's");
 constexpr int kVeilA = fx_round(fx_mul(fx_int(256), tok::rail_veilA));
@@ -421,6 +429,15 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
         bool rests = pr_.stop == 2 && pr_.set < 0 && pr_.close < 0 && pr_.quit == -1;
         code_built_ = rests && !code_built_ ? 1 : 2;
         code_at_ = {kScreen.x0, qu_.code, kPortraitW, qu_.code + kDigitH};
+    }
+    if (lk_.on) {
+        bool moved = lock_d(now) > 0;
+        sign_built_ = moved && sign_built_ ? 2 : 0;
+        kb_built_ = moved && kb_built_ ? 2 : 0;
+        code_built_ = moved && code_built_ ? 2 : 0;
+        lock_ops(f, first, now, live);
+        rail_ops(f, first, now, live);
+        return;
     }
     if (move_.kind == Kind::In && !running()) {
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpRise))) {
@@ -1418,6 +1435,9 @@ static_assert(kHeadW > 0 && kHeadW <= kHeadPitch && net_slot(1).x1 <= kPortraitW
                   px_of(tok::rail_statusBaseline) < kHeadTop + 40,
               "both copies of the quick menu's status head and the clock sit in StyD side by side under its device "
               "rows");
+static_assert(!board::kStyleUi || (kLockWords.y1 <= head_slot(0).y0 && kLockTop + kLockSide <= kPortraitH &&
+                                   kLockClockUp + kLockDateDrop + px_of(tok::rail_lockDate) <= kLockWords.y1),
+              "the lock's clock and date take the quick menu's device rows in StyD, which the lock never shows");
 constexpr int kTouchRail = 1, kTouchBar = 2, kTouchColumn = 3, kTouchHeld = 4, kTouchList = 5, kTouchDone = 6;
 constexpr int kStateIds = 4, kInkIds = 1 + 2 * kStateIds, kTileIds = 2 + 2 * kInkIds, kBarIds = kTileIds * kPullRows,
               kListIds = kBarIds + 8, kDevIds = kListIds + 9, kPowerIds = kDevIds + 2 * (kTextRowsFit + 1),
@@ -1438,6 +1458,8 @@ int pull_ease(int from, int to, int64_t t, int ms, Curve c)
 bool Style::pull_free(int64_t now) const
 {
     const Entry& top = stack_.back();
+    if (lk_.on)
+        return lock_still() && !busy() && !pr_.on && pull_.n > 0;
     if (!drawn_ || busy() || !view_pulls() || sheet_on() || bar_open() || col_open() || menu_up(now) || fold_.on ||
         pr_.on || sw_.on || pull_.n <= 0)
         return false;
@@ -1517,7 +1539,7 @@ void Style::pull_ride(int to, double v, int64_t now)
 Style::PullPose Style::pull_pose(int side, int64_t now) const
 {
     PullPose p;
-    if (!pr_.on || running() || menu_run() || side != front_)
+    if (!pr_.on || running() || menu_run() || side != front_ || lk_.on)
         return p;
     int rx0 = px_of(tok::rail_x0), e = pull_edge(now);
     p.d = rx0 - std::clamp(e, kPullX0, rx0);
@@ -1536,7 +1558,7 @@ Style::PullCard Style::pull_card(int64_t now) const
 {
     PullCard c;
     int e = pull_edge(now);
-    if (!pr_.on || pr_.ask || running() || menu_run() || e >= kPullX0)
+    if (!pr_.on || pr_.ask || running() || menu_run() || e >= kPullX0 || lk_.on)
         return c;
     const Side& sd = sides_[front_];
     PullPose pose = pull_pose(front_, now);
@@ -2550,6 +2572,8 @@ void Style::pull_end()
 
 void Style::pull_side(int64_t now)
 {
+    if (lk_.on)
+        return;
     int e = pull_edge(now);
     bool still = e <= kPullX0 && pr_.close < 0 && !busy() && pull_fits(sides_[front_]) && tm_.to < 0 && rv_.to < 0 &&
                  !seek_runs(now);
@@ -2584,8 +2608,13 @@ void Style::pull_lay()
     head_battery_ = battery_word();
     head_power_ = shown_.status.power;
     Pl& p = pl_[kPlD];
-    bump(p, kScreen);
-    p.keyed = p.ver;
+    if (lk_.on) {
+        bump(p, {kScreen.x0, head_slot(0).y0, kPortraitW, kClockSlot.y1});
+        pr_.head_from = p.ver;
+    } else {
+        bump(p, kScreen);
+        p.keyed = p.ver;
+    }
     log_info("funeos: style pull list asked, %d rows, v %u\n", (int)pshow_.dev.size(), (unsigned)p.ver);
 }
 
@@ -4272,7 +4301,7 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
         vol_number(f, id, fx_int(kPullTextX) + w64 * (kOne / 128), (kHeadTop + kHeadOut) / 2, 0,
                    fx_round(fx_mul(fx_int(256), loud)), view, now);
     }
-    if (!pr_.laid || !p.whole)
+    if (!pr_.laid || !p.whole || p.whole < pr_.head_from)
         return;
     if (int cx = px_of(tok::rail_contentX0), cw = kMarkSlot.x0 - kClockSlot.x0; e < cx + cw)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kListIds + 7))) {
@@ -5730,6 +5759,238 @@ void Style::up_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     }
 }
 
+Rect Style::lock_goal() const
+{
+    return sides_[front_].screen == (int)Screen::Np ? np_art() : hero_art();
+}
+
+bool Style::lock_flies() const
+{
+    const Side& sd = sides_[front_];
+    bool home = sd.screen == (int)Screen::Home, np = sd.screen == (int)Screen::Np && !sd.narrow, ring = false;
+    if (!shown_.now.valid || (!home && !np) || (home && px64(sd.scroll) != 0) || cells_[hero_cell_[0]].lost ||
+        !cell_shows(hero_cell_[0]) || (shown_.now.phone && !shown_.now.phone_key))
+        return false;
+    return np || !playing_cover(front_, ring).empty();
+}
+
+void Style::lock_ops(Frame& f, uint16_t first, int64_t now, bool live) const
+{
+    int rail = px_of(tok::rail_x0), x0 = px_of(tok::rail_contentX0), edge = rail;
+    double u = lock_d(now) / kUpWay, front = kUpTop - (kUpTop - kUpLow) * u;
+    auto part = [](double v) { return std::clamp(v, 0.0, 1.0); };
+    bool pic = u > 0 && lk_.pic, np = sides_[front_].screen == (int)Screen::Np;
+    double top = kLockTop, wide = kLockSide, q = 0;
+    if (pic && np) {
+        Rect d = np_art();
+        int foot = kLockTop + kLockSide;
+        q = part((foot + 2 - front) / (foot - d.y1));
+        wide += (d.x1 - d.x0 - kLockSide) * q;
+        top = q < 1 ? std::min<double>(kLockTop, front - 2 - wide) : d.y0;
+    } else if (pic) {
+        Rect d = hero_art();
+        q = part((330 - front) / 114);
+        top = std::min<double>(kLockTop, front > 330 ? front - kLockSide - 2 : 328 - kLockSide);
+        top += (d.y0 - top) * q;
+        wide += (d.x1 - d.x0 - kLockSide) * q;
+    }
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHide))) {
+        o->src = kScreen;
+        o->rgb = roles_.dark;
+    }
+    if (pr_.on)
+        edge = std::max(pull_edge(now), kPullX0);
+    Rect view{kScreen.x0, kScreen.y0, edge, kScreen.y1};
+    PushRow old[2];
+    int clock = px_of(tok::rail_lockClockBaseline);
+    auto away = [&](int foot) {
+        int low = std::clamp(foot, kUpLow, kUpFoot);
+        if (!pic || foot >= kLockTop)
+            return kPushSpan * part((low + kUpOut - front) / kUpOut);
+        double s = std::min(foot + kUpOut, kLockTop);
+        return kPushSpan * part((s - top) / std::max(1.0, s - foot));
+    };
+    const Pl& words = pl_[kPlD];
+    auto line = [&](int i, const TextStyle& st, const std::string& s, int base, int own) {
+        int up = fonts_.ascent(st.px), down = fonts_.descent(st.px), w = (fonts_.width64(st, s.c_str()) + 63) / 64;
+        old[i].y0 = base - up;
+        old[i].y1 = base + down;
+        old[i].x1 = s.empty() ? 0 : x0 + w;
+        old[i].d = away(old[i].y1);
+        int dx = (int)std::lround(old[i].d), dy = base - own;
+        Rect src{0, std::max(own - up, i ? kLockCut : kLockWords.y0), w + 4,
+                 std::min(own + down, i ? kLockWords.y1 : kLockCut)};
+        Rect at = Rect{x0 - dx, src.y0 + dy, x0 - dx + src.x1, src.y1 + dy}.intersect(view);
+        Op* o = s.empty() || at.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + kOpUnder + i));
+        if (!o)
+            return;
+        o->layer = kStyD;
+        o->version = words.ver;
+        o->stand = words.stand();
+        o->src = src;
+        o->xf = Xform::at(fx_int(x0 - dx), fx_int(dy));
+        o->clip = at;
+    };
+    line(0, kLockClock, lk_.clock, clock, kLockClockUp);
+    line(1, kLockDate, lk_.date, clock + kLockDateDrop, kLockClockUp + kLockDateDrop);
+    int under = line_box(0, 1, px_of(tok::rail_homeArtistBaseline), kHeroSub.px, 0).y1 - hero_art().y0;
+    bool carried = pic && !np;
+    int gone = carried ? 0 : (int)std::lround(away(kLockTop + under));
+    int slid = pr_.on ? (rail - edge) * (rail - kLockTextX) / (rail - kPullX0) : 0;
+    HeroSrc hs = hero_src();
+    Rect slot = hero_slot(hs.slot);
+    const Pl& hero = pl_[pl_of(kStyText2)];
+    auto hero_words = [&](int id, int y0, int y1, int x, int y) {
+        Rect src{slot.x0, slot.y0 + y0, slot.x1, slot.y0 + y1}, at{x, y, x + src.x1 - src.x0, y + y1 - y0};
+        at = at.intersect(view);
+        Op* o = at.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + id));
+        if (!o)
+            return;
+        o->layer = kStyText2;
+        o->version = hero.ver;
+        o->stand = hero.stand();
+        o->src = src;
+        o->xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
+        o->clip = at;
+    };
+    if (!carried && tm_.at < 0)
+        hero_words(kOpHeroText, 0, under, kLockTextX - gone + slid, kLockTop);
+    int high = (int)std::lround(top);
+    if (u > 0)
+        lock_page(f, first, now, live, front, old, 2, carried ? high - hero_art().y0 : 0);
+    lock_status(f, first, view);
+    int left = pic ? 0 : (int)std::lround(away(kLockTop + kLockSide));
+    if (left < kPushSpan) {
+        fx x = fx_int(x0 - left), y = (fx)std::lround(top * kOne), w = (fx)std::lround(wide * kOne);
+        lock_cover(f, first, x, y, w, view, now);
+    }
+    if (carried) {
+        int x = (int)std::lround(kLockTextX + (px_of(tok::rail_homeTextX) - kLockTextX) * q);
+        hero_words(kOpHeroText, 0, under, x, high);
+    }
+    if (tm_.at < 0)
+        return;
+    Rect art{x0, kLockTop, x0 + kLockSide, kLockTop + kLockSide};
+    track_cover(f, first, hero_cell_[0], art, view, now);
+    LockAt at{kLockTextX - px_of(tok::rail_homeTextX) + slid, kLockTop - hero_art().y0,
+              Rect{kScreen.x0, kLockTop, edge, kLockTop + under}};
+    f.add(OpKind::Group, (uint16_t)(first + kOpLines));
+    track_lines(f, first, 0, now, &at);
+    f.add(OpKind::End, 0);
+}
+
+void Style::lock_cover(Frame& f, uint16_t first, fx x, fx y, fx w, Rect view, int64_t now) const
+{
+    HeroSrc hs = hero_src();
+    Rect at{fx_round(x), fx_round(y), fx_round(x + w), fx_round(y + w)};
+    if (at.intersect(view).empty())
+        return;
+    if (hs.now->phone && !hs.now->phone_key) {
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHeroCell))) {
+            o->src = at;
+            o->rgb = roles_.card;
+            o->clip = view;
+        }
+    } else {
+        bool own = fx_round(w) > kHeroSide && np_cell_[0] >= 0 && cells_[np_cell_[0]].id == cells_[hs.cell].id;
+        int cell = own && cell_shows(np_cell_[0]) ? np_cell_[0] : hs.cell;
+        int n = f.n;
+        cell_ops(f, (uint16_t)(first + kOpHeroCell), cell, at, view, 256);
+        if (f.n > n && f.ops[n].kind == OpKind::Quad) {
+            Op& o = f.ops[n];
+            Rect s = cell_box(cell);
+            fx k = fx_div(w, fx_int(s.x1 - s.x0));
+            o.xf = Xform::at(x - fx_mul(k, fx_int(s.x0)), y - fx_mul(k, fx_int(s.y0)));
+            o.xf.scale = k;
+            o.sample = Sample::Linear;
+            o.clip = view.intersect(at);
+        }
+    }
+    if (int a = veil(now))
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHeroVeil))) {
+            o->src = veil_box(at, a);
+            o->rgb = roles_.dark;
+            o->a = kVeilA;
+            o->clip = view;
+        }
+}
+
+void Style::lock_page(Frame& f, uint16_t first, int64_t now, bool live, double front, const PushRow* old, int no,
+                      int under) const
+{
+    int rail = px_of(tok::rail_x0), side = front_;
+    bool home = sides_[side].screen == (int)Screen::Home, np = sides_[side].screen == (int)Screen::Np;
+    bool words = lk_.pic && !np;
+    double u = (kUpTop - front) / (kUpTop - kUpLow);
+    auto part = [](double v) { return std::clamp(v, 0.0, 1.0); };
+    PushRow is[kPushRows];
+    PushRun run{-1, true};
+    int ni = push_rows(side, 0, is);
+    Rect face = hero_art();
+    double lead = lk_.pic ? 0 : rail * (1 - part((kUpFace - front) / kUpPart));
+    double text = rail * (1 - part((kUpWords - front) / kUpPart));
+    int bar = words ? kUpBar : 450;
+    double line = rail * (1 - part((bar - front) / (bar - kUpLow)));
+    for (int i = 0; i < no && !lk_.pic; i++)
+        if (old[i].x1 > 0 && old[i].y0 < face.y1 && old[i].y1 > face.y0)
+            lead = std::max(lead, old[i].x1 - face.x0 + px_of(tok::rail_homeTextX) - face.x1 - old[i].d);
+    for (int i = 0; i < ni; i++) {
+        bool hero = home && !i;
+        is[i].d = hero   ? kPushSpan - rail * (1 - part((450 - front) / (450 - kUpLow)))
+                  : home ? 1.1 * std::max(0.0, front + kUpLag * (i - 1) - 416)
+                         : 1.1 * (front - kUpLow + kUpLag * i * (1 - u));
+        is[i].low = !hero;
+    }
+    run.parts = home;
+    double reach[] = {lead, std::max(text, lead), std::max({line, text, lead})};
+    for (int k = 0; k < 3; k++)
+        run.part[k] = kPushSpan - std::min<double>(reach[k], rail);
+    for (int k = 0; k < 2 && words && home; k++) {
+        WordEnd e;
+        WordLine w;
+        if (home_word(k, e, w))
+            run.hole[run.holes++] = e.at;
+        run.under = under;
+    }
+    if (Op* o = f.add(OpKind::Group, (uint16_t)(first + swipe_id(1))))
+        o->clip = {kScreen.x0, kScreen.y0, rail, kScreen.y1};
+    int n0 = f.n;
+    scaled_ = pushes_ = true;
+    side_ops(f, first, side, kScreen, now, live);
+    scaled_ = pushes_ = false;
+    if (kb_side(sides_[side]))
+        kb_band(f, first, kScreen);
+    push_side(f, first, n0, side, is, ni, run);
+    f.add(OpKind::End, 0);
+}
+
+void Style::lock_status(Frame& f, uint16_t first, Rect view) const
+{
+    int rail = px_of(tok::rail_x0), head = px_of(tok::rail_statusH), mid = rail / 2;
+    int clock = fx_round(fx_mul(fx_int(256), lock_part(kLockStatus, 1)));
+    auto part = [&](int id, int x0, int x1, int a) {
+        Rect at = Rect{x0, kScreen.y0, x1, head}.intersect(view);
+        Op* o = a <= 0 || at.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + id));
+        if (!o)
+            return;
+        o->layer = (uint16_t)(kStyP0 + front_);
+        o->version = pl_[front_].ver;
+        o->stand = pl_[front_].stand();
+        o->src = at;
+        o->a = a;
+    };
+    part(kOpPage, mid, rail, 256);
+    part(kOpLabelIn, kScreen.x0, mid, clock);
+}
+
+void Style::paint_lock(Canvas& c) const
+{
+    if (c.clip().intersect(kLockWords).empty())
+        return;
+    draw_line(c, kLockClock, lk_.clock, 0, kLockClockUp, roles_.light, false);
+    draw_line(c, kLockDate, lk_.date, 0, kLockClockUp + kLockDateDrop, roles_.text2, false);
+}
+
 void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     PushRow old[kPushRows], is[kPushRows];
@@ -7055,7 +7316,7 @@ bool Style::track_squares() const
 {
     const Now &was = slots_[tm_.from].now, &is = slots_[tm_.to].now;
     bool a = was.phone && !was.phone_key, b = is.phone && !is.phone_key;
-    return sides_[front_].screen == (int)Screen::Np ? a && (b || cl_.look == Look::Square) : a || b;
+    return !lk_.on && sides_[front_].screen == (int)Screen::Np ? a && (b || cl_.look == Look::Square) : a || b;
 }
 
 Rect Style::strip_cut(Rect art, int64_t t, bool prev)
@@ -7102,7 +7363,7 @@ void Style::track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view,
     const Slot& is = slots_[tm_.to];
     if (track_squares())
         return;
-    bool own = sides_[front_].screen == (int)Screen::Np && cl_.known;
+    bool own = !lk_.on && sides_[front_].screen == (int)Screen::Np && cl_.known;
     Rect c = strip_cut(art, t - ms_of(tok::rail_stripLag), tm_.prev), in = c.intersect(view);
     strip_key(f, first, art, view, t, tm_.prev, tm_.key);
     if (c.empty())
@@ -7129,13 +7390,14 @@ void Style::track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view,
             }
 }
 
-void Style::track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) const
+void Style::track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now, const LockAt* lock) const
 {
-    bool on_np = sides_[front_].screen == (int)Screen::Np;
+    bool on_np = !lock && sides_[front_].screen == (int)Screen::Np;
     int64_t t = std::min(now, tm_.end) - tm_.at;
-    int tx = px_of(tok::rail_homeTextX), dy = on_np ? 0 : hero_dy(sides_[front_]);
-    Rect art = hero_art(), view = hero_view(front_, now);
-    auto at = [&](Rect a) { return Rect{a.x0, a.y0 + dy, a.x1, a.y1 + dy}.intersect(view); };
+    int tx = px_of(tok::rail_homeTextX), dx = lock ? lock->dx : 0;
+    int dy = lock ? lock->dy : on_np ? 0 : hero_dy(sides_[front_]);
+    Rect art = hero_art(), view = lock ? lock->view : hero_view(front_, now);
+    auto at = [&](Rect a) { return Rect{a.x0 + dx, a.y0 + dy, a.x1 + dx, a.y1 + dy}.intersect(view); };
     LinePart from[kLineRoles], to[kLineRoles];
     LineWipe w[kLineRoles];
     line_wipes(on_np, from, to, w);
@@ -7163,7 +7425,7 @@ void Style::track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) c
                 o->version = pl.ver;
                 o->stand = pl.stand();
                 o->src = {s.x0 - sx, s.y0 + sy, s.x1 - sx, s.y1 + sy};
-                o->xf = Xform::at(fx_int(sx + p[i].dx), fx_int(dy - sy + p[i].dy));
+                o->xf = Xform::at(fx_int(sx + dx + p[i].dx), fx_int(dy - sy + p[i].dy));
                 o->clip = clip;
                 if (on_np)
                     o->rgb = np_ink(sl, p[i].box);
@@ -7185,7 +7447,8 @@ void Style::track_lines(Frame& f, uint16_t first, uint16_t times, int64_t now) c
     };
     lines(first, slots_[tm_.from], tm_.from, from, true);
     lines((uint16_t)(first + kLineRoles), slots_[tm_.to], tm_.to, to, false);
-    line_times(f, times, on_np, counting(now), on_np ? -pull_pose(front_, now).d : dy, view, roles_.text2);
+    if (!lock)
+        line_times(f, times, on_np, counting(now), on_np ? -pull_pose(front_, now).d : dy, view, roles_.text2);
 }
 
 int Style::turn_dy(int64_t now) const
@@ -9226,7 +9489,7 @@ void Style::level_turn(int64_t now)
 
 void Style::tab_ask(TabWords t, board::Span rows, int64_t now)
 {
-    if (!drawn_)
+    if (!up_)
         return;
     asks_[(size_t)t.kind] = {std::move(t), rows, now, -1, false};
     seq_++;
@@ -9435,7 +9698,7 @@ int64_t Style::tab_wake(int64_t now) const
 void Style::tab_fades(Frame& f, uint16_t id, Rect c) const
 {
     constexpr int kNear = 16, kRoom = 48;
-    if (c.empty() || running() || pr_.on || !f.add(OpKind::Group, id))
+    if (c.empty() || running() || pr_.on || lk_.on || !f.add(OpKind::Group, id))
         return;
     Rect lines[kSwipeLines];
     uint16_t n = 0;
@@ -9787,7 +10050,7 @@ void Style::release(int key, int64_t now)
 
 void Style::play_want(int64_t until, int64_t now)
 {
-    if (!drawn_ || !now_.valid || quiet(now))
+    if (!up_ || !now_.valid || quiet(now))
         return;
     want_ = want_ < 0 ? !shown_.playing : !want_;
     want_to_ = until;
@@ -9969,7 +10232,7 @@ void Style::paint_tab(Canvas& c) const
 bool Style::toast(const std::string& title, const std::string& artist, int key, int64_t now)
 {
     const Entry& to = dest();
-    if (quiet(now) || !drawn_ || to.screen == Screen::Home || to.screen == Screen::Np ||
+    if (quiet(now) || !drawn_ || lk_.on || to.screen == Screen::Home || to.screen == Screen::Np ||
         (to.shared && (to.page == PageId::Bt || to.page == PageId::UsbDac)))
         return false;
     if (swap_ && (key == board::kKeyPrev || key == board::kKeyNext))
@@ -9990,7 +10253,7 @@ bool Style::toast(const std::string& title, const std::string& artist, int key, 
 
 void Style::notice(const std::string& line, int64_t now)
 {
-    if (quiet(now) || !drawn_)
+    if (quiet(now) || !up_)
         return;
     TabWords t;
     t.kind = Tab::Notice;
@@ -10018,7 +10281,7 @@ bool Style::hold(const std::string& title, const std::string& artist, int64_t no
 {
     if (tab_holds() || quiet(now))
         return false;
-    if (drawn_) {
+    if (up_) {
         hold_title_ = title;
         hold_artist_ = artist;
     }
@@ -10036,7 +10299,7 @@ void Style::hold_tab(bool locked, int64_t now)
     if (mark_on_)
         return;
 #endif
-    if (!drawn_)
+    if (!up_)
         return;
     if (!locked && form_next_.kind == Form::Hold) {
         form_clear(Form::Hold);
@@ -10055,7 +10318,7 @@ void Style::hold_tab(bool locked, int64_t now)
 
 void Style::hold_fades(Frame& f, uint16_t id, Rect card, int a) const
 {
-    if (a <= 0 || running() || pr_.on || !f.add(OpKind::Group, id))
+    if (a <= 0 || running() || pr_.on || lk_.on || !f.add(OpKind::Group, id))
         return;
     Rect lines[kSwipeLines];
     uint16_t n = 0;
@@ -11632,6 +11895,8 @@ int Style::line_set(int side, bool band, Rect* b, int* ink, bool* arts, int n, i
 
 int Style::line_left(const board::KeySpan& s, bool both, int h, bool band) const
 {
+    if (lk_.on)
+        return px_of(tok::rail_contentX0);
     Rect b[kLineBoxes];
     int ink[kLineBoxes] = {};
     bool arts[kLineBoxes] = {};
@@ -13567,9 +13832,13 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
         e.y = units(y);
         return e;
     };
-    if (!drawn_ || busy() || view_held(now))
+    if (lk_.on ? !up_ || (!pr_.on && !lock_still()) : !drawn_ || busy() || view_held(now))
         return;
-    if (keys_rest(now))
+    if (lk_.on && !pr_.on) {
+        zone(DevZone::Lock, {kScreen.x0, kScreen.y0, rail, y1}, false);
+        return;
+    }
+    if (!lk_.on && keys_rest(now))
         zone(DevZone::Keys, {px_of(tok::rail_contentX0), keys_.top, rail, y1}, true, kClsUnclassed);
     if (menu_up(now)) {
         for (int i = 0; i < wh_.rows.n; i++)

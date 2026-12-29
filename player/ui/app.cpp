@@ -50957,7 +50957,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (!kOpenAfterPost || !std::exchange(a.mv_.sent_late, false) || !a.window_open())
             a.np_pane_up(n, budget);
         a.np_band_put(n, budget, slack);
-        if (kOpenAfterPost && !a.backend_.cpu_run())
+        if (kNpAfterPost && !a.backend_.cpu_run() &&
+            (kOpenAfterPost || !(a.backend_.holding() || a.mv_.np_missed)))
             return;
         int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
                                           a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
@@ -51030,7 +51031,7 @@ int App::MoveHooks::due(uint16_t* ids, int cap) const
 
 bool App::MoveHooks::fills() const
 {
-    if (kOpenAfterPost && a.move_.kind() == MoveKind::T7)
+    if (kNpAfterPost && a.move_.kind() == MoveKind::T7)
         return a.mv_.np_later || (!a.np_pend_ && a.np_.by_ops());
     return a.mv_.np_later || a.opens_late() || a.hub_copy_late();
 }
@@ -61166,7 +61167,7 @@ bool App::np_slice(int64_t at, bool all)
         return true;
     if (!t8) {
 #ifdef FD_GL
-        m.np_later = kOpenAfterPost && room && !rest && !m.np_missed && !backend_.cpu_run();
+        m.np_later = kNpAfterPost && room && !rest && !m.np_missed && !backend_.cpu_run();
         if (m.np_later)
             return true;
 #endif

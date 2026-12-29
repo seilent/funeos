@@ -99,6 +99,7 @@ constexpr int kCopyClasses = board::kGlOwnAhead > 0 ? 1 : 0;
 constexpr bool kOpenAfterPost = kCopyClasses > 0;
 constexpr bool kPageTouch = board::kMem.ledger;
 constexpr int kGpuCopySide = 64;
+constexpr bool kNpAfterPost = board::kGlUpSpans == 0;
 constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses + kCopyClasses;
 
 using GpuClassMask = uint64_t;

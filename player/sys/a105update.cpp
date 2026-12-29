@@ -1018,7 +1018,10 @@ std::string upd_disarm(const UpdEnv& env)
         return std::string("misc: ") + ab_error_name(e) + (w.empty() ? "" : ", " + w);
     }
     UpdRecord r;
-    if (rec_decode(s, r) != RecRead::Mine || r.kind != RecKind::Update)
+    RecRead got = rec_decode(s, r);
+    if (got == RecRead::None)
+        return nwa_once(env, false);
+    if (got != RecRead::Mine || r.kind != RecKind::Update)
         return "";
     if (r.state != RecState::Armed)
         return "the install has begun";

@@ -74058,6 +74058,7 @@ bool App::list_look_bump()
     ListView* v = !set && rest_bound() ? rest_list(rest_id_) : nullptr;
     int count = v && v->model() ? v->model()->count() : -1;
     const RestLook &was = list_look_, &to = rest_look_;
+    bool same = list_seen_ && list_shown_ == list_ver_ && !list_owed_n_ && !(list_saw_ != to);
     if ((count < 0 && !set) || was.ring != to.ring)
         return false;
     Rect spans[4];
@@ -74083,7 +74084,22 @@ bool App::list_look_bump()
         list_owed_n_ = 0;
         list_ver_++;
     }
+    list_same_ = same ? list_ver_ : 0;
     return true;
+}
+
+void App::list_see(PageId id, int64_t now, bool gpu)
+{
+    auto see = [&](auto& v) {
+        list_seen_ = gpu && !list_lack_ && !list_rings_ && !list_pic_.drawn && !v.focus_moving(now);
+        list_saw_ = {v.focus_row(), v.focus_row(), v.focus_col()};
+    };
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
+    list_seen_ = false;
+    if (id == PageId::Settings)
+        see(settings_);
+    else if (v)
+        see(*v);
 }
 
 void App::rest_bind(PageId id, size_t depth, uint64_t key)
@@ -74872,6 +74888,9 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     }
     if (!qv || lead || (list && !pic && list_from(g, qv).by == ListBy::None)) {
         rest_wait_ = true;
+        tick_nones_ += moved && list_same_ == list_ver_ && !list_late_ && !lead && qv == rest_ver_ &&
+                       qv == rest_shown_ && !rest_due_ && !page_full_ && !toast && !press && !fading &&
+                       !letter && !slid && !band && !beats && !thumb_off && !nav_due(now) && !backend_.due();
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
@@ -74993,6 +75012,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     rest_shown_ = qv;
     if (list) {
         list_shown_ = list_ver_;
+        list_seen_ = false;
         list_step_rect_ = {};
         list_step_stamp_ = 0;
     }
@@ -77202,6 +77222,7 @@ void App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
                     (kPlain ? run.first || run.still : u.row == live && (run.first || run.still));
         int k = u.k;
         if (k < 0 && !need && u.row == live && run.fast) {
+            list_lack_ = true;
             row_late(u.row, -1);
             continue;
         }
@@ -77229,6 +77250,7 @@ void App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
         q.clip = {};
         bool whole = backend_.layer_whole(press_id(k), q.ver);
         if (!whole && !need) {
+            list_lack_ = true;
             if (u.row == live)
                 row_late(u.row, press_id(k));
             continue;
@@ -77251,6 +77273,7 @@ void App::row_steps(PageId id, V& v, int64_t now, const ListGeom& g, const RestL
 void App::list_steps(PageId id, int64_t now, const ListGeom& g)
 {
     list_steps_.clear();
+    list_lack_ = false;
     bool set = id == PageId::Settings, jump = over_ == Over::Jump;
     ListView* v = set ? nullptr : rest_list(id);
     if (!set && (!v || !v->model()))
@@ -77305,8 +77328,10 @@ void App::list_steps(PageId id, int64_t now, const ListGeom& g)
         int k = step_held(key, used);
         if (k >= 0)
             used[k] = true;
-        else if (on && run.fast)
+        else if (on && run.fast) {
+            list_lack_ = true;
             return;
+        }
         whole[n++] = {r, k, box, clip, key};
     };
     for (int i = 0; i < kWholeRows && moved; i++) {
@@ -77368,8 +77393,10 @@ void App::list_steps(PageId id, int64_t now, const ListGeom& g)
         if (w.k >= 0)
             used[w.k] = false;
         int k = list_layer(w.row, w.box, g.view, live, w.key, base, used, -1);
-        if (!backend_.layer_whole(press_id(k), press_part_[k].ver))
+        if (!backend_.layer_whole(press_id(k), press_part_[k].ver)) {
+            list_lack_ = true;
             continue;
+        }
         list_steps_.push_back({0, -1, 256, w.clip});
         list_steps_.push_back({2, k, 256, w.clip});
     }
@@ -77738,7 +77765,9 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     bool letter = letter_due(now), slid = strip_at(id, now) != strip_at_;
     if (!moved && !stepped && !letter && !slid && !rest_due_ && !full && t == m.thumb && !toast && !press &&
         list_rest_ver_ == rest_shown_ && !nav_due(now)) {
-        tick_nones_ += !backend_.due() && !list_wait_;
+        bool stands = list_seen_ && !list_late_ && list_look_end_ >= 0 && !list_look_owe_ && !list_owed_n_ &&
+                      list_ver_ == list_shown_ && rest_ver_ == rest_shown_ && !(list_saw_ != rest_look_);
+        tick_nones_ += !backend_.due() && (!list_wait_ || stands);
         return true;
     }
     if (m.off != off) {
@@ -77820,6 +77849,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     rest_shown_ = list_rest_ver_;
     list_shown_ = list_run_ver_;
     list_ran_ = list_run_;
+    list_see(id, now, s == fd::Shown::Gpu);
     list_step_stamp_ = stamp;
     list_step_rect_ = steps;
     letter_drawn_ = letter_look(now);

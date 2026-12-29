@@ -8798,13 +8798,15 @@ private:
     uint32_t list_rows_gen_ = 0;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0, list_table_ver_ = 0;
     const ListView* list_table_of_ = nullptr;
-    RestLook list_look_;
+    RestLook list_look_, list_saw_;
+    uint32_t list_same_ = 0;
+    void list_see(PageId id, int64_t now, bool gpu);
     uint32_t list_seq_ = 0;
     uint64_t list_show_seq_ = 0, list_open_seq_ = 0;
     bool list_own_ = false;
     uint32_t landed_faces_ = 0;
     bool list_run_ = false, list_ran_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false,
-         list_owe_ = false, list_rings_ = false;
+         list_owe_ = false, list_rings_ = false, list_lack_ = false, list_seen_ = false;
     bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, list_still_ = false, rest_cuts_ = false;
     Rect rest_clip_, list_rows_;
     struct RestRowsAt {

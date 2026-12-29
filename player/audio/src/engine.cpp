@@ -138,10 +138,10 @@ inline double live_cost(uint32_t rate)
     constexpr uint32_t top = 96000;
     constexpr double at = 44100;
     auto taps = [](uint32_t in, uint32_t out) {
-        return double(std::min(kRsMaxTaps, std::max(kRsTaps, (kRsTaps * in / out + 7) & ~7u)));
+        return double(std::min(kRsShortMax, std::max(kRsTaps, (kRsTaps * in / out + 7) & ~7u)));
     };
-    double servo = c.pipe[0] * std::min(rate, top) / at;
-    double stage = rate == top ? 0 : c.pipe[1] * taps(top, rate) * rate / (taps(top, 44100) * at);
+    double servo = c.pipe[0] * kRsTaps / kRsLinkTaps * std::min(rate, top) / at;
+    double stage = rate == top ? 0 : c.pipe[1] * taps(top, rate) * rate / (double(kRsLinkTaps) * top);
     return c.phone + (servo + stage);
 }
 

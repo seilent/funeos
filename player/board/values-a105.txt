@@ -146,8 +146,8 @@ trait kRtGrant 1
 trait kBootLogo 0
 trait kBootLogoOwn 0
 trait kStyleUi 1
-trait kStyleListed 0
-trait kStyleTail 0
+trait kStyleListed 1
+trait kStyleTail 1
 trait kStyleScheme Red
 trait kStyleDynamic 0
 trait kRescue 0
@@ -383,7 +383,7 @@ trait kGpuCountsHomeGlow 4
 trait kGpuCountsHomeItem 16
 trait kGpuCountsHomeSub 16
 trait kGpuCountsPress {2,2,2}
-trait kGpuCountsStyle {0,0,0}
+trait kGpuCountsStyle {2,1,2}
 trait kSetupDisk "/dev/mmcblk2"
 trait kGlId 1030
 trait kSetupForm Split

@@ -1306,13 +1306,40 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         else
             refuse(pick_.title + " not installed", "file damaged", now);
         return;
-    case Job::FlashK:
-        if (d.rc == 0) {
+    case Job::FlashK: {
+        const char* no = "safe version not installed";
+        bool battery = verb_id_ == "plbattery";
+        if (d.rc == 0 && battery) {
+            exit_ = kRescueFlash;
+        } else if (d.rc == 0) {
+            if (!verb(Job::FlashK, rescue_row("plbattery"), {}, title_, now))
+                refuse(no, toast_sub_, now);
+        } else {
+            std::string line;
+            if (battery)
+                rescue_toast("plbattery", "safe version", d, line, last);
+            refuse(no, last, now);
+        }
+        return;
+    }
+    case Job::Stock: {
+        std::string name = view_.stock_name, line, sub;
+        if (d.known && d.rc == 0 && !d.bound && verb_id_ == "fwchain") {
             exit_ = kRescueFlash;
             return;
         }
-        refuse("safe version not installed", last, now);
+        if (verb_id_ == "fwchain") {
+            sub = d.bound ? "the check took too long" : "file damaged";
+        } else if (d.known && d.rc == 0 && !d.bound) {
+            if (verb(Job::Stock, rescue_row("fwchain"), {env_.card + "/" + name}, title_, now))
+                return;
+            sub = toast_sub_;
+        } else {
+            rescue_toast("plbattery", name, d, line, sub);
+        }
+        refuse(name + " not installed", sub, now);
         return;
+    }
     case Job::KeepRoot:
         if (d.rc == 0 && !then_.empty() && pick_.root && then_ == pick_.path) {
             std::string to;
@@ -1572,6 +1599,10 @@ void Rescue::pick(const std::string& id, int64_t now)
         return;
     }
     case RescueKind::Exit:
+        if (id == "stock") {
+            verb(Job::Stock, rescue_row("plbattery"), {}, "installing " + view_.stock_name, now);
+            return;
+        }
         exit_ = r->code;
         return;
     case RescueKind::Page:

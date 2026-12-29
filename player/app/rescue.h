@@ -124,6 +124,7 @@ private:
         Flash,
         KeepK,
         MoveUpdate,
+        Stock,
         Write,
         RestoreK,
         Read,

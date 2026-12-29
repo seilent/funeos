@@ -59,39 +59,6 @@ fsck_feed() {
     return 0
 }
 
-fsck_limit() {
-    say "e2fsck /dev/$1 still running after 120 s, killed"
-    kill -9 "$2"
-}
-
-fsck() {
-    local f i=0 rc a b st x
-    "$r/sbin/e2fsck" -p "$r/dev/$1" < /dev/null > /dev/null 2>&1 &
-    f=$!
-    while kill -0 $f 2> /dev/null && [ $i -lt $((${2:?} / 2)) ]; do
-        fsck_feed $i
-        sleep 2
-        i=$((i + 1))
-    done
-    if kill -0 $f 2> /dev/null; then
-        fsck_limit "$1" $f
-        i=0
-        while read -r a b st x 2> /dev/null < "$r/proc/$f/stat" && [ "$st" != Z ]; do
-            if [ $i -ge 50 ]; then
-                say "e2fsck /dev/$1 still in state $st 10 s after its limit, not waited for"
-                return 1
-            fi
-            sleep 0.2
-            i=$((i + 1))
-        done
-    fi
-    wait $f
-    rc=$?
-    [ $rc -lt 4 ] && return 0
-    say "e2fsck /dev/$1 exit $rc"
-    return 1
-}
-
 e2_show() {
     [ -z "$lit" ] || echo "${lit#* }" 2> /dev/null > "$r/sys/class/${lit% *}/brightness"
     bounded_run 5 say /dev/null : "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$1" \

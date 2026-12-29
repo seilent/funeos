@@ -485,6 +485,15 @@ struct TagSave::Run {
         return futimens(song.fd, t) == 0 && fsync(song.fd) == 0;
     }
     bool shorter(uint64_t n) { return ftruncate(song.fd, (off_t)n) == 0 && fsync(song.fd) == 0 && fsync(redo.fd) == 0; }
+    uint32_t sum() const
+    {
+        uint32_t c = 0;
+        for (const Piece& p : r.pieces) {
+            uint64_t at[3] = {p.at, p.len, p.crc};
+            c = crc32((const uint8_t*)at, sizeof at, c);
+        }
+        return c ? c : 1;
+    }
     void forget(int fd, const TagRange& x)
     {
         posix_fadvise(fd, (off_t)x.at, (off_t)((x.len + kBlock - 1) / kBlock * kBlock), POSIX_FADV_DONTNEED);
@@ -796,6 +805,7 @@ TagSaved TagSave::step()
     if (s != TagSaved::More) {
         if (r_) {
             left_ = s != TagSaved::Done && r_->redo;
+            crc_ = s == TagSaved::Done ? r_->sum() : 0;
             r_->mine = false;
         }
         r_.reset();

@@ -22100,6 +22100,21 @@ DelWhy App::tag_start(std::vector<TagAsk> songs, bool area, LogBy by)
     if (!area && cid)
         plan.card = [id, cid] { return cid() == id; };
     plan.shut = fa::gone_stream;
+    uint64_t card = log_ && !area ? log_->card() : 0;
+    if (card)
+        plan.saved = [log = log_, card, by, root = plan.root](const std::string& rel, uint32_t crc) {
+            struct stat st;
+            if (lstat((root + "/" + rel).c_str(), &st) != 0)
+                return;
+            LogItem it;
+            it.size = (uint64_t)st.st_size;
+            it.mtime = (int64_t)st.st_mtime;
+            it.crc = crc;
+            it.name = rel;
+            LogProv pv;
+            pv.by_kind = by;
+            log->change(card, LogKind::File, hash64(rel), it, pv);
+        };
     uint64_t most = 0;
     for (const TagAsk& a : plan.songs)
         most = std::max(most, a.size);

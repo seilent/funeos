@@ -46,6 +46,7 @@ public:
     bool song_open() const;
     bool song_written() const;
     bool left() const { return left_; }
+    uint32_t crc() const { return crc_; }
     bool moves() const;
     uint64_t done() const;
     uint64_t total() const;
@@ -55,6 +56,7 @@ public:
 private:
     std::unique_ptr<Run> r_;
     bool left_ = false;
+    uint32_t crc_ = 0;
 };
 
 int tag_finish(const std::string& root, const std::function<bool()>& stop = nullptr,

@@ -18,6 +18,7 @@ struct TagPlan {
     std::function<bool()> card;
     std::function<void()> wake;
     std::function<void(const std::string& path, bool on)> shut;
+    std::function<void(const std::string& rel, uint32_t crc)> saved;
 };
 
 struct TagView {

@@ -128,6 +128,8 @@ struct TagJob::Run {
                                                          &TagView::unfinished,
                                                          &TagView::failed};
         count(kCount[(int)t]);
+        if (t == TagSaved::Done && plan.saved)
+            plan.saved(song().rel, s->crc());
         if (t == TagSaved::Done || t == TagSaved::Failed || t == TagSaved::Unfinished) {
             std::lock_guard<std::mutex> l(mu);
             paths.push_back(plan.root + "/" + song().rel);

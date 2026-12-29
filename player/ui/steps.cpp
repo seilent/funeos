@@ -68,6 +68,8 @@ std::string row_upper(std::string s)
     return s;
 }
 
+std::string wait_word(int s) { return s < 5 ? "connecting" : "connecting " + std::to_string(s) + " s"; }
+
 std::string row_minutes(int s)
 {
     return s <= 0 ? "off" : s < 60 ? std::to_string(s) + " s" : std::to_string((s + 30) / 60) + " min";

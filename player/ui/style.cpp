@@ -3879,7 +3879,12 @@ void Style::dev_step(int64_t now)
     auto wide = [&](const std::string& s) {
         return (fonts_.width64({Weight::StyleRegular, px_of(tok::rail_textValue)}, s.c_str()) + 63) / 64;
     };
+    auto counts = [](const std::string& s) { return s.compare(0, 10, "Connecting") == 0; };
     for (DevRun& r : next) {
+        if (r.turn < 0 && r.state != r.dev.state && counts(r.state) && counts(r.dev.state)) {
+            r.state = r.dev.state;
+            moved = true;
+        }
         if (r.turn < 0 && r.state != r.dev.state) {
             r.turn = now;
             r.wide = std::max(wide(r.state), wide(r.dev.state));

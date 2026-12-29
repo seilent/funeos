@@ -23278,6 +23278,23 @@ void App::usb_dac_act(UsbDacPage::Act a, int64_t now)
     }
 }
 
+bool App::waits_rest() const
+{
+    bool idle = false;
+    return over_ == Over::None && !off_ && !finger_ && (!motion_term(&idle) || idle);
+}
+
+void App::waited(Wait& w, const std::string& key, int64_t now) const
+{
+    if (key != w.key) {
+        w.key = key;
+        w.from = key.empty() ? -1 : now;
+        w.s = 0;
+    } else if (w.from >= 0 && (now - w.from) / 1000 != w.s && waits_rest()) {
+        w.s = (int)((now - w.from) / 1000);
+    }
+}
+
 SettingsInfo App::settings_info() const
 {
     SettingsInfo i;
@@ -23307,7 +23324,7 @@ SettingsInfo App::settings_info() const
              (i.card || (!storage_ && (logs_in_web() || sys_->logs_area())));
     i.card_why = card_why();
     i.logs_busy = sys_ && sys_->logs_copying();
-    i.logs_s = i.logs_busy ? logs_s_ : 0;
+    i.logs_s = i.logs_busy ? logs_wait_.s : 0;
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
     i.usb_web = web_usb_on();
@@ -28478,7 +28495,7 @@ void App::style_bt_rows(style::SetModel& m) const
                 r.under = b.key == (int)BtPage::RailKey::To || b.key == (int)BtPage::RailKey::From;
                 r.value_cut = p == BtPage::Search;
                 if (b.key == (int)BtPage::RailKey::Device)
-                    r.room = style::cased("could not pair");
+                    r.room = style::cased("connecting 88 s");
                 r.picks = b.key == (int)BtPage::RailKey::Codec;
                 if (p == BtPage::Settings && !r.picks)
                     style_switch(r, r.value == "on");
@@ -42402,14 +42419,12 @@ void App::tick_at(int64_t now, bool frame_only)
         ((over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_) ||
          (link_ && link_->about_linked())))
         about_card(now);
-    if (!sys_ || !sys_->logs_copying()) {
-        logs_from_ = -1;
-        logs_s_ = 0;
-    } else if (logs_from_ < 0) {
-        logs_from_ = now;
-    } else if (bool idle = false; over_ == Over::None && !off_ && !finger_ && (!motion_term(&idle) || idle)) {
-        logs_s_ = (int)((now - logs_from_) / 1000);
-    }
+    static const std::string copying = "logs", none;
+    waited(logs_wait_, sys_ && sys_->logs_copying() ? copying : none, now);
+    waited(wifi_wait_, wifi_page_.waits(), now);
+    wifi_page_.set_wait(held(PageId::Wifi) ? wifi_wait_.s : 0, now);
+    waited(bt_wait_, bt_page_.waits(), now);
+    bt_page_.set_wait(held(PageId::Bt) ? bt_wait_.s : 0, now);
     if (shown(PageId::Settings))
         settings_.set_info(settings_info(), now);
     power_tick(now);
@@ -43111,8 +43126,14 @@ int64_t App::wake_step() const
         take(now_ + 1000);
     if (style_on() && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
-    if (shown(PageId::Settings) && logs_from_ >= 0 && !off_)
-        take(now_ + 1000 - (now_ - logs_from_) % 1000);
+    if (!off_) {
+        if (shown(PageId::Settings) && logs_wait_.from >= 0)
+            take(logs_wait_.next(now_));
+        if (shown(PageId::Wifi) && wifi_wait_.from >= 0)
+            take(wifi_wait_.next(now_));
+        if (shown(PageId::Bt) && bt_wait_.from >= 0)
+            take(bt_wait_.next(now_));
+    }
     if (shown(PageId::Settings) && sleep_at_ > now_)
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
     if ((over_ == Over::PullDown || (pull_rests() && over_ == Over::None && !off_ && !style_on() && page_settled())) &&

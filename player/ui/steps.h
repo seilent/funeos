@@ -10,6 +10,7 @@ std::vector<int> token_steps(const char* list);
 int step_in(const std::vector<int>& steps, int value, int delta, bool wrap = false);
 std::string row_upper(std::string s);
 std::string row_minutes(int s);
+std::string wait_word(int s);
 std::string percent_word(int v);
 
 }

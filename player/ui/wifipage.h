@@ -10,6 +10,7 @@
 #include "keyboard.h"
 #include "list.h"
 #include "rows.h"
+#include "steps.h"
 
 namespace fd {
 
@@ -37,6 +38,8 @@ public:
     void start();
     void set_send(WifiSend* s) { send_ = s; }
     void set_model(const WifiModel& m, int64_t now);
+    const std::string& waits() const;
+    void set_wait(int s, int64_t now);
     const WifiModel& model() const { return m_; }
     void open(int64_t now, bool ask = true);
     void scan();
@@ -183,6 +186,7 @@ private:
     Thumb thumb(int64_t now);
     Rect content_rect() const;
     std::string state_of(const WifiNet& n) const;
+    std::string wait_word_ = wait_word(0);
     void hidden_tick();
     void hidden_post(const WifiCommand& c);
 

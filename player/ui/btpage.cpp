@@ -268,7 +268,7 @@ std::string BtPage::source_state(const BtDevice& d) const
         return "no audio output";
     if (phone_.active || link)
         return link_state(d, phone_.active && !quiet_, "A2DP-sink");
-    return d.path == m_.connect_target ? "connecting" : d.path == m_.connect_failed ? "could not connect" : "";
+    return d.path == m_.connect_target ? wait_word_ : d.path == m_.connect_failed ? "could not connect" : "";
 }
 
 std::string BtPage::sink_state(const BtDevice& d, bool audio) const
@@ -279,7 +279,7 @@ std::string BtPage::sink_state(const BtDevice& d, bool audio) const
     if (open)
         return link_state(d, true, "A2DP-source");
     if (d.path == m_.connect_target)
-        return "connecting";
+        return wait_word_;
     if (d.connected && audio)
         return link_state(d, false, "A2DP-source");
     bool next = d.connected || failed || (d.path == m_.last_headset && !bt_connected(m_));
@@ -317,7 +317,7 @@ std::vector<BtPage::HRow> BtPage::device_rows() const
         h.audio = h.audio || (board::kHosted && h.connected);
         h.connecting = turning(d) || bonding || (peer && d.path == m_.connect_target);
         if (h.connecting)
-            h.state = "connecting";
+            h.state = wait_word_;
         else if (m_.switching && m_.role_switch)
             h.state = "";
         else if (starting() && !m_.stopped && d.path == main_phone())
@@ -351,7 +351,7 @@ std::vector<BtPage::HRow> BtPage::search_rows() const
         h.name = device_name(d);
         h.found = true;
         h.ask = d.ask && !board::kHosted;
-        h.state = d.path == target              ? "connecting"
+        h.state = d.path == target              ? wait_word_
                   : d.path == m_.pair_timed_out ? "timed out"
                   : m_.pin_needed.count(d.path) ? "pin needed"
                   : d.path == m_.pair_failed    ? "could not pair"
@@ -403,6 +403,28 @@ std::vector<BtPage::HRow> BtPage::home_rows()
     h.name = "pair a device";
     v.push_back(h);
     return v;
+}
+
+const std::string& BtPage::waits() const
+{
+    static const std::string none;
+    return !turn_.empty()                                       ? turn_
+           : m_.switching && m_.role_switch && !aim_.empty()    ? aim_
+           : !m_.bonding.empty()                                ? m_.bonding
+           : !m_.connect_target.empty()                         ? m_.connect_target
+           : !tap_.empty()                                      ? tap_
+           : !m_.pair_target.empty()                            ? m_.pair_target
+           : ask_.token                                         ? none
+                                                                : ask_.path;
+}
+
+void BtPage::set_wait(int s, int64_t now)
+{
+    std::string w = wait_word(s);
+    if (w == wait_word_ || list_.glow_live(now))
+        return;
+    wait_word_ = std::move(w);
+    build(now);
 }
 
 void BtPage::build(int64_t now)
@@ -998,7 +1020,7 @@ std::vector<BtPage::RailRow> BtPage::rail_rows(int pivot) const
     bool live = !m_.switching && !starting();
     if (pivot == Search && pivot_ == Search && !ask_.path.empty()) {
         bool open = ask_.token != 0;
-        out.push_back({ask_.name, open ? "" : "connecting", ask_.path, (int)RailKey::Device, false, true});
+        out.push_back({ask_.name, open ? "" : wait_word_, ask_.path, (int)RailKey::Device, false, true});
         if (open) {
             out.push_back({ask_.again ? "pair it again?" : "pair it?", "", "", (int)RailKey::Ask});
             out.push_back({"yes", "", ask_.path, (int)RailKey::Answer, live, false, false, "no"});

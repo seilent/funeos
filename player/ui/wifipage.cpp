@@ -204,9 +204,9 @@ std::string WifiPage::state_of(const WifiNet& n) const
 {
     bool mine = m_.join_ssid == n.ssid && m_.join_sec == n.sec;
     if (m_.connected && n.saved >= 0 && n.saved == m_.current)
-        return !m_.ip.empty() ? "connected" : m_.no_address ? "no ip address" : "connecting";
+        return !m_.ip.empty() ? "connected" : m_.no_address ? "no ip address" : wait_word_;
     if (mine && m_.join == WifiJoin::Connecting)
-        return "connecting";
+        return wait_word_;
     if (mine && m_.join == WifiJoin::WrongKey)
         return "wrong password";
     if (mine && m_.join == WifiJoin::Failed)
@@ -289,6 +289,23 @@ bool WifiPage::focus_on(int pivot, uint64_t id, int64_t now)
         return false;
     list_.set_focus(row, 0, now, false);
     return true;
+}
+
+const std::string& WifiPage::waits() const
+{
+    static const std::string none;
+    if (m_.join == WifiJoin::Connecting)
+        return m_.join_ssid;
+    return m_.connected && m_.ip.empty() && !m_.no_address ? m_.ssid : none;
+}
+
+void WifiPage::set_wait(int s, int64_t now)
+{
+    std::string w = wait_word(s);
+    if (w == wait_word_ || list_.glow_live(now))
+        return;
+    wait_word_ = std::move(w);
+    build(now);
 }
 
 void WifiPage::build(int64_t now)
@@ -415,7 +432,7 @@ WifiPage::Act WifiPage::row_action(int row)
         post(c);
         return Act::None;
     }
-    if (w.sec == WifiSec::Unsupported || w.state == "connecting")
+    if (w.sec == WifiSec::Unsupported || w.state == wait_word_)
         return Act::None;
     if (w.saved >= 0) {
         c.type = WifiCommand::Select;
@@ -440,7 +457,7 @@ bool WifiPage::row_kb(int row, KbTarget& kb) const
         kb = KbTarget::WifiSsid;
         return true;
     }
-    if (w.connected || pivot_ == Saved || w.sec == WifiSec::Unsupported || w.state == "connecting" ||
+    if (w.connected || pivot_ == Saved || w.sec == WifiSec::Unsupported || w.state == wait_word_ ||
         !(w.state == "wrong password" || (w.saved < 0 && w.sec == WifiSec::Psk)))
         return false;
     kb = KbTarget::WifiPassword;

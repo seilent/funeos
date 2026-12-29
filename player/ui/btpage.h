@@ -16,6 +16,7 @@
 #include "list.h"
 #include "pairpage.h"
 #include "rows.h"
+#include "steps.h"
 
 namespace fd {
 
@@ -155,6 +156,8 @@ public:
     bool still(int64_t now) const;
     bool held(int64_t now, HeldRows* out) const;
     int64_t wake_at() const;
+    const std::string& waits() const;
+    void set_wait(int s, int64_t now);
     bool pressed_item() const;
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     const Chrome& chrome() const { return chrome_; }
@@ -312,6 +315,7 @@ private:
     void ring_spot();
     std::string source_state(const BtDevice& d) const;
     std::string sink_state(const BtDevice& d, bool audio) const;
+    std::string wait_word_ = wait_word(0);
     void post(BtCommand::Type t, const std::string& path = "", const std::string& value = "", int n = 0);
     Act row_action(const HRow& h, bool ring, int64_t now);
     Act row_action(int row, bool ring, int64_t now);

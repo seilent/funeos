@@ -14,6 +14,7 @@
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../lib/cards.h"
+#include "../lib/instwords.h"
 #include "../lib/util.h"
 #include "a105update.h"
 #include "a105upt.h"
@@ -1194,7 +1195,7 @@ bool Sys::armed_poll()
             return false;
         std::string why = image_armed(*stage_env(sd_.paths())) ? update_blocked() : "no armed image";
         if (why.empty() && (arm_.arming() || power_wait_))
-            why = "another install is starting";
+            why = instwords::kBusy;
         if (why.empty() && !battery_ok())
             why = "battery under " + std::to_string(update_battery_min()) + "%";
         log_event("funeos: armed image, %s\n", why.empty() ? "the player ends for it" : why.c_str());

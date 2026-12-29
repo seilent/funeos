@@ -19,6 +19,7 @@
 #include "../bt/spawn.h"
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
+#include "../lib/instwords.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/a105upt.h"
@@ -292,7 +293,7 @@ int arm(int argc, char** argv)
     a.insert(a.end(), argv + 2, argv + argc);
     a.push_back(nullptr);
     execv(kPlayer, a.data());
-    printf("arm refused: %s not started: %s\n", kPlayer, strerror(errno));
+    printf("%s%s not started: %s\n", fd::instwords::refused(fd::instwords::kArm).c_str(), kPlayer, strerror(errno));
     return 1;
 }
 

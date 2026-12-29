@@ -15,6 +15,7 @@
 #include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
+#include "../lib/instwords.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 
@@ -1090,7 +1091,7 @@ int pick(int argc)
         return damaged("floor");
     if (u.trust.empty())
         return unread("trust");
-    return done(kRun, "run " + named(st));
+    return done(kRun, fd::instwords::kPickRun + named(st));
 }
 
 struct Job {

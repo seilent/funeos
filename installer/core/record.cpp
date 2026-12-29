@@ -9,10 +9,8 @@ namespace fd::inst {
 
 namespace {
 
-constexpr uint8_t kRecMagic[8] = {'F', 'N', 'U', 'P', 'D', '1', 0, 0};
-constexpr uint8_t kRecVersion = 1, kKindInstall = 3, kStateArmed = 1, kSourceCard = 2;
-constexpr size_t kRecEntries = 4, kRecName = 16, kRecFile = 64, kRecCrcAt = 444;
-constexpr const char* kRecNames[kRecEntries] = {"system", "dtbo", "vbmeta", "boot"};
+constexpr size_t kRecEntries = kA105RecNames.size();
+static_assert(kRecVersion == 1, "the installer reads records by kRecordV1");
 
 void put64(uint8_t* p, uint64_t v)
 {
@@ -26,37 +24,40 @@ void put_text(uint8_t* p, size_t n, const std::string& s) { memcpy(p, s.data(), 
 
 std::string install_sector(const A105Release& r, const std::string& model, int target, uint64_t floor)
 {
-    const UptEntry* e[kRecEntries] = {r.entry("system"), r.dtbo_for(model), r.entry("vbmeta"), r.entry("boot")};
-    for (const UptEntry* x : e)
-        if (!x)
+    const UptEntry* e[kRecEntries] = {};
+    for (size_t i = 0; i < kRecEntries; i++) {
+        const std::string name = kA105RecNames[i];
+        e[i] = name == "dtbo" ? r.dtbo_for(model) : r.entry(name);
+        if (!e[i])
             return "";
+    }
     if (target != 0 && target != 1)
         return "";
     uint8_t s[kMiscSector] = {};
-    put_text(s, kBcbCommand, kBcbRecovery);
+    put_text(s, kBcbCommandSize, kBcbRecovery);
     uint8_t* p = s + kRecordAt;
     memcpy(p, kRecMagic, sizeof kRecMagic);
-    p[8] = kRecVersion;
-    p[9] = kKindInstall;
-    p[10] = kStateArmed;
-    p[13] = (uint8_t)target;
-    p[14] = kSourceCard;
-    p[15] = (uint8_t)kRecEntries;
-    put64(p + 16, r.size);
-    memcpy(p + 24, r.sha, 32);
-    put64(p + 56, r.seq);
-    put64(p + 64, floor);
-    memcpy(p + 72, e[kRecEntries - 1]->sha, 32);
+    p[recat::kVersion] = kRecVersion;
+    p[recat::kKind] = (uint8_t)RecKind::Install;
+    p[recat::kState] = (uint8_t)RecState::Armed;
+    p[recat::kTarget] = (uint8_t)target;
+    p[recat::kSource] = kRecCard;
+    p[recat::kEntries] = (uint8_t)kRecEntries;
+    put64(p + recat::kFileSize, r.size);
+    memcpy(p + recat::kFileSha, r.sha, 32);
+    put64(p + recat::kSeq, r.seq);
+    put64(p + recat::kFloor, floor);
+    memcpy(p + recat::kBootBefore, e[kRecEntries - 1]->sha, 32);
     for (size_t i = 0; i < kRecEntries; i++) {
-        uint8_t* q = p + 104 + 56 * i;
-        put_text(q, kRecName, kRecNames[i]);
-        put64(q + 16, e[i]->size);
-        memcpy(q + 24, e[i]->sha, 32);
+        uint8_t* q = p + recat::kEntry + recat::kEntrySize * i;
+        put_text(q, kRecName, kA105RecNames[i]);
+        put64(q + recat::kEntryBytes, e[i]->size);
+        memcpy(q + recat::kEntrySha, e[i]->sha, 32);
     }
-    put_text(p + 328, kRecFile, kA105Board.file);
-    uint32_t c = crc32(p, kRecCrcAt);
+    put_text(p + recat::kFile, kRecFile, kA105Board.file);
+    uint32_t c = crc32(p, recat::kCrc);
     for (int i = 0; i < 4; i++)
-        p[kRecCrcAt + i] = (uint8_t)(c >> (8 * i));
+        p[recat::kCrc + i] = (uint8_t)(c >> (8 * i));
     return std::string((const char*)s, sizeof s);
 }
 

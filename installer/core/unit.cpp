@@ -6,6 +6,7 @@
 #include <iterator>
 #include <sstream>
 
+#include "../../player/lib/instwords.h"
 #include "adb.h"
 #include "fastboot.h"
 #include "gates.h"
@@ -387,7 +388,9 @@ void funeos_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.orientation = o.text();
     else
         st.notes.push_back("no slot on the funeOS cmdline");
-    std::string install = !cmdline_has(cmdline, "skip_initramfs") ? shell(adb, "cat /tmp/funeos/funeos.install") : "";
+    std::string install;
+    if (!cmdline_has(cmdline, "skip_initramfs"))
+        install = shell(adb, std::string("cat /tmp/funeos/") + instwords::kInstallFile);
     if (!install.empty()) {
         st.state = "funeos-recovery-install";
         st.mode = "funeOS recovery, install";
@@ -958,7 +961,7 @@ FuneosRead funeos_read(Adb& a, const std::string& root)
         else if (key == "exe")
             slot = v.size() >= sizeof kSlotPlayer - 1 && v.compare(v.size() - (sizeof kSlotPlayer - 1),
                                                                   std::string::npos, kSlotPlayer) == 0;
-        else if (key == "pick" && v == "run" && seq_of(seq)) {
+        else if (key == "pick" && v + " " == instwords::kPickRun && seq_of(seq)) {
             f.player = version;
             f.player_seq = seq_of(seq);
         }

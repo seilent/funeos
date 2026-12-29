@@ -533,14 +533,6 @@ bool upt_drop_on_ok(const std::string& word, const std::string& dir)
     return (unlink((kept + ".sig").c_str()) == 0 || errno == ENOENT) && gone;
 }
 
-bool upt_arm_final(const std::string& why)
-{
-    for (const char* p : {"tee entry ", "model: ", "layout: ", "heads: "})
-        if (why.rfind(p, 0) == 0)
-            return true;
-    return false;
-}
-
 std::string upt_result_title(const std::string& word)
 {
     return word.rfind("arm model:", 0) == 0 ? "update refused" : "update failed";

@@ -8,6 +8,7 @@
 #include "ops.h"
 #include "os.h"
 
+#include "../../player/lib/instwords.h"
 #include "../../player/lib/md5.h"
 
 namespace fd::inst {
@@ -90,7 +91,7 @@ Flow::Step Flow::r1_step(const Seen& s)
         RecView v = rec_view(a);
         if (!v.read)
             return fail(misc_words(v));
-        if (v.record && v.kind == "install")
+        if (v.record && v.kind == instwords::kInstall)
             return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);
         return again();
@@ -172,7 +173,7 @@ Flow::Step Flow::r2_step(const Seen& s)
         RecView v = rec_view(a);
         if (!v.read)
             return fail(misc_words(v));
-        if (v.record && v.kind == "install")
+        if (v.record && v.kind == instwords::kInstall)
             return stop("not_installed", kStopNotYet);
         if (!screen_asked_) {
             std::string out;
@@ -432,7 +433,7 @@ Flow::Step Flow::r3_step(const Seen& s)
         RecView v = rec_view(a);
         if (!v.read)
             return fail(misc_words(v));
-        if (v.record && v.kind == "install")
+        if (v.record && v.kind == instwords::kInstall)
             return stop("not_installed", kStopNotYet);
         show(Gate::RecMenu);
         return again();

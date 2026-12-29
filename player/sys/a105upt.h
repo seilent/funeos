@@ -70,6 +70,5 @@ std::string upt_confirm_text(const UptInfo& info);
 std::string upt_same_title(const UptInfo& info);
 std::string upt_same_text(const UptInfo& info);
 bool upt_drop_on_ok(const std::string& word, const std::string& dir);
-bool upt_arm_final(const std::string& why);
 
 }

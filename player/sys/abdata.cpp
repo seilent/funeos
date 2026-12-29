@@ -12,6 +12,7 @@
 #include <sys/ioctl.h>
 #include <sys/stat.h>
 
+#include "../lib/instwords.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "avb.h"
@@ -28,7 +29,6 @@ uint8_t* slot_bytes(uint8_t* raw, int slot) { return raw + 8 + 4 * slot; }
 bool io_all(ssize_t got, size_t n) { return got >= 0 && (size_t)got == n; }
 
 constexpr size_t kAlign = 4096;
-constexpr uint8_t kRecMagic[8] = {'F', 'N', 'U', 'P', 'D', '1', 0, 0};
 constexpr const char* kResult = "funeos res=";
 constexpr const char* kWhy = "funeos why=";
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
@@ -351,11 +351,11 @@ const char* ab_error_name(AbError e)
     case AbError::Io:
         return "io error";
     case AbError::Magic:
-        return "bad magic";
+        return instwords::kBadMagic;
     case AbError::Version:
-        return "unsupported version";
+        return instwords::kBadVersion;
     case AbError::Crc:
-        return "bad crc";
+        return instwords::kBadCrc;
     case AbError::Slot:
         return "no such slot";
     case AbError::Unbootable:
@@ -370,9 +370,9 @@ const char* bcb_text(BcbCommand c)
 {
     switch (c) {
     case BcbCommand::Recovery:
-        return "boot-recovery";
+        return kBcbRecovery;
     case BcbCommand::Bootloader:
-        return "bootonce-bootloader";
+        return kBcbBootloader;
     case BcbCommand::Clear:
         break;
     }
@@ -538,34 +538,34 @@ void rec_encode(const UpdRecord& r, uint8_t* sector)
     uint8_t* p = sector + kRecordAt;
     memset(p, 0, kRecordSize);
     memcpy(p, kRecMagic, sizeof(kRecMagic));
-    p[8] = r.version;
-    p[9] = (uint8_t)r.kind;
-    p[10] = (uint8_t)r.state;
-    p[11] = (uint8_t)r.stage;
-    p[12] = r.count;
-    p[13] = r.target;
-    p[14] = r.source;
-    p[15] = (uint8_t)kRecEntries;
-    put64(p + 16, r.file_size);
-    memcpy(p + 24, r.file_sha, 32);
-    put64(p + 56, r.seq);
-    put64(p + 64, r.floor);
-    memcpy(p + 72, r.boot_before, 32);
+    p[recat::kVersion] = r.version;
+    p[recat::kKind] = (uint8_t)r.kind;
+    p[recat::kState] = (uint8_t)r.state;
+    p[recat::kStage] = (uint8_t)r.stage;
+    p[recat::kCount] = r.count;
+    p[recat::kTarget] = r.target;
+    p[recat::kSource] = r.source;
+    p[recat::kEntries] = (uint8_t)kRecEntries;
+    put64(p + recat::kFileSize, r.file_size);
+    memcpy(p + recat::kFileSha, r.file_sha, 32);
+    put64(p + recat::kSeq, r.seq);
+    put64(p + recat::kFloor, r.floor);
+    memcpy(p + recat::kBootBefore, r.boot_before, 32);
     for (size_t i = 0; i < kRecEntries; i++) {
-        uint8_t* e = p + 104 + 56 * i;
+        uint8_t* e = p + recat::kEntry + recat::kEntrySize * i;
         put_text(e, kRecName, r.e[i].name);
-        put64(e + 16, r.e[i].size);
-        memcpy(e + 24, r.e[i].sha, 32);
+        put64(e + recat::kEntryBytes, r.e[i].size);
+        memcpy(e + recat::kEntrySha, r.e[i].sha, 32);
     }
-    put_text(p + 328, kRecFile, r.file);
-    memcpy(p + 392, r.reserved, kRecReserved);
-    put32(p + 444, crc32(p, 444));
+    put_text(p + recat::kFile, kRecFile, r.file);
+    memcpy(p + recat::kReserved, r.reserved, kRecReserved);
+    put32(p + recat::kCrc, crc32(p, recat::kCrc));
 }
 
 bool rec_magic(const uint8_t* sector)
 {
     const uint8_t* p = sector + kRecordAt;
-    return memcmp(p, kRecMagic, sizeof(kRecMagic)) == 0 && p[8] != 0;
+    return memcmp(p, kRecMagic, sizeof(kRecMagic)) == 0 && p[recat::kVersion] != 0;
 }
 
 RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
@@ -574,30 +574,32 @@ RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
     const uint8_t* p = sector + kRecordAt;
     if (!rec_magic(sector))
         return RecRead::None;
-    out.version = p[8];
-    if (p[8] != kRecVersion)
+    out.version = p[recat::kVersion];
+    if (p[recat::kVersion] != kRecVersion)
         return RecRead::Unknown;
-    if (le32(p + 444) != crc32(p, 444))
+    if (le32(p + recat::kCrc) != crc32(p, recat::kCrc))
         return RecRead::None;
-    out.kind = (RecKind)p[9];
-    out.state = (RecState)p[10];
-    out.stage = (RecStage)p[11];
-    out.count = p[12];
-    out.target = p[13];
-    out.source = p[14];
-    out.file_size = le64(p + 16);
-    memcpy(out.file_sha, p + 24, 32);
-    out.seq = le64(p + 56);
-    out.floor = le64(p + 64);
-    memcpy(out.boot_before, p + 72, 32);
-    memcpy(out.reserved, p + 392, kRecReserved);
-    bool ok = p[9] >= 1 && p[9] <= 3 && (p[10] == 1 || p[10] == 2) && p[11] <= kRecLast && p[13] <= 1 &&
-              p[15] == kRecEntries && get_text(p + 328, kRecFile, out.file) && fw_name_ok(out.file);
+    out.kind = (RecKind)p[recat::kKind];
+    out.state = (RecState)p[recat::kState];
+    out.stage = (RecStage)p[recat::kStage];
+    out.count = p[recat::kCount];
+    out.target = p[recat::kTarget];
+    out.source = p[recat::kSource];
+    out.file_size = le64(p + recat::kFileSize);
+    memcpy(out.file_sha, p + recat::kFileSha, 32);
+    out.seq = le64(p + recat::kSeq);
+    out.floor = le64(p + recat::kFloor);
+    memcpy(out.boot_before, p + recat::kBootBefore, 32);
+    memcpy(out.reserved, p + recat::kReserved, kRecReserved);
+    bool ok = out.kind >= RecKind::Update && out.kind <= RecKind::Install &&
+              (out.state == RecState::Armed || out.state == RecState::Writing) && p[recat::kStage] <= kRecLast &&
+              out.target <= 1 && p[recat::kEntries] == kRecEntries &&
+              get_text(p + recat::kFile, kRecFile, out.file) && fw_name_ok(out.file);
     for (size_t i = 0; ok && i < kRecEntries; i++) {
-        const uint8_t* e = p + 104 + 56 * i;
+        const uint8_t* e = p + recat::kEntry + recat::kEntrySize * i;
         ok = get_text(e, kRecName, out.e[i].name) && out.e[i].name == board::kRecNames[i];
-        out.e[i].size = le64(e + 16);
-        memcpy(out.e[i].sha, e + 24, 32);
+        out.e[i].size = le64(e + recat::kEntryBytes);
+        memcpy(out.e[i].sha, e + recat::kEntrySha, 32);
     }
     return ok ? RecRead::Mine : RecRead::Unknown;
 }
@@ -870,10 +872,10 @@ int stock_copy(const StockCopyIo& c)
     };
     auto all = [&say](const std::string& what, int rc) {
         for (const char* k : kKinds)
-            say(std::string("stockcopy ") + k + " " + what);
+            say(std::string(instwords::kStockCopy) + k + " " + what);
         return rc;
     };
-    auto refuse = [&all](const std::string& why) { return all("refused " + why, 2); };
+    auto refuse = [&all](const std::string& why) { return all(instwords::kCopyRefused + why, 2); };
     int f = -1;
     std::string model;
     StockRows rows;
@@ -949,7 +951,7 @@ int stock_copy(const StockCopyIo& c)
     }
     int rc = 0;
     for (const CopyPair& p : pairs) {
-        std::string line = "stockcopy " + p.kind + " ";
+        std::string line = instwords::kStockCopy + p.kind + " ";
         int fd = c.io.open(p.dst.c_str(), O_RDONLY | O_CLOEXEC | c.io.direct);
         Md5 m;
         AbError r = fd < 0 ? AbError::Io : scan(fd, 0, p.size, c.io, [&](const uint8_t* d, size_t n) {
@@ -964,11 +966,11 @@ int stock_copy(const StockCopyIo& c)
         } else if (r != AbError::Ok) {
             e = CopyEnd::Io;
         } else if (m.hex() == p.full) {
-            say(line + "ok");
+            say(line + instwords::kCopyOk);
             continue;
         } else if (mounted(c.mounts, p.dst)) {
             bool ok = mark_head(p, c);
-            say(line + (ok ? "refused mounted" : "failed io"));
+            say(line + (ok ? instwords::kCopyMounted : "failed io"));
             rc = std::max(rc, ok ? 2 : 4);
             continue;
         } else {
@@ -976,7 +978,7 @@ int stock_copy(const StockCopyIo& c)
             if (e == CopyEnd::Differs)
                 e = copy_once(p, c);
         }
-        say(line + (e == CopyEnd::Copied    ? "copied"
+        say(line + (e == CopyEnd::Copied    ? instwords::kCopied
                     : e == CopyEnd::Differs ? "failed read back differs"
                     : e == CopyEnd::Stopped ? "stopped"
                                             : "failed io"));

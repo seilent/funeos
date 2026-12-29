@@ -6,6 +6,7 @@
 #include <sys/mount.h>
 #include <vector>
 
+#include "../lib/instwords.h"
 #include "abdata.h"
 
 namespace fd {
@@ -15,7 +16,7 @@ constexpr int kInstallLowBattery = 10;
 constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
 constexpr const char* kUpdModel = "/data/funeos/model";
-constexpr const char* kInstallState = "funeos.install";
+constexpr const char* kInstallState = instwords::kInstallFile;
 constexpr const char* kMenuMark = "/funeos.menu";
 constexpr const char* kUpdComputer = "plug it into a computer";
 constexpr const char* kUpdDone = "done";

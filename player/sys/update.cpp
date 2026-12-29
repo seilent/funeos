@@ -26,6 +26,7 @@
 #include "../lib/cards.h"
 #include "../lib/hex.h"
 #include "../lib/inflate.h"
+#include "../lib/instwords.h"
 #include "../lib/md5.h"
 #include "../lib/rkboot.h"
 #include "../lib/util.h"
@@ -1702,8 +1703,8 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
         e.version = version;
         int d = -1;
         if (!install_lock(e.data_dir, d)) {
-            fprintf(stderr, "funeos: image arm %s, another install is starting\n", file.c_str());
-            return "another install is starting";
+            fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), instwords::kBusy);
+            return instwords::kBusy;
         }
         UpdWriter w;
         int hold = -1;
@@ -1726,7 +1727,7 @@ std::string image_arm(const std::string& root, const std::string& file, uint32_t
         if (hold >= 0)
             ::close(hold);
         if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
-            if (upt_arm_final(why)) {
+            if (instwords::final_refusal(why)) {
                 unlink(file.c_str());
                 unlink((file + ".sig").c_str());
             }
@@ -1745,9 +1746,9 @@ namespace {
 
 constexpr int64_t kArmPickMs = 10000, kArmGoMs = 60000;
 
-int arm_refused(const std::string& why, const char* form = "arm")
+int arm_refused(const std::string& why, const char* form = instwords::kArm)
 {
-    printf("%s refused: %s\n", form, why.c_str());
+    printf("%s%s\n", instwords::refused(form).c_str(), why.c_str());
     return 1;
 }
 
@@ -1755,14 +1756,14 @@ bool arm_ending(const UpdEnv& env) { return access((env.run_dir + "/funeos.recov
 
 std::string arm_undo(const UpdEnv& env)
 {
-    return arm_ending(env) ? "the player is ending for its install" : upd_disarm(env);
+    return arm_ending(env) ? instwords::kEnding : upd_disarm(env);
 }
 
 std::string arm_drop(const UpdEnv& env)
 {
     int d = -1;
     if (!install_lock(env.data_dir, d))
-        return "another install is starting";
+        return instwords::kBusy;
     std::string why = arm_undo(env);
     if (d >= 0)
         ::close(d);
@@ -1773,11 +1774,11 @@ int arm_go(const UpdEnv& env)
 {
     int d = -1;
     if (!install_lock(env.data_dir, d))
-        return arm_refused("another install is starting", "go");
+        return arm_refused(instwords::kBusy, instwords::kGo);
     if (arm_ending(env))
-        return arm_refused("the player is ending for its install", "go");
+        return arm_refused(instwords::kEnding, instwords::kGo);
     if (!image_armed(env))
-        return arm_refused("no armed image", "go");
+        return arm_refused("no armed image", instwords::kGo);
     std::string out;
     bool cut = false;
     int rc = spawn_for({"/bin/sh", "/usr/bin/funeos.sh", "armed"}, kArmGoMs, nullptr, out, cut);
@@ -1789,7 +1790,7 @@ int arm_go(const UpdEnv& env)
     std::string why = trim(out), left = arm_undo(env);
     if (why.empty())
         why = cut ? "the player did not answer" : "funeos.sh exit " + std::to_string(rc);
-    return arm_refused(left.empty() ? why : why + ", not taken back: " + left, "go");
+    return arm_refused(left.empty() ? why : why + ", " + instwords::kNotBack + ": " + left, instwords::kGo);
 }
 
 std::string arm_place(const std::string& dir, const std::string& file)
@@ -1821,7 +1822,7 @@ bool arm_floor(uint32_t image, uint32_t& floor)
         std::string l = out.substr(0, out.find('\n'));
         if (l == "none" || l.rfind("off pin ", 0) == 0)
             return true;
-        size_t a = l.rfind("run ", 0) == 0 ? l.find(' ', 4) : std::string::npos;
+        size_t a = l.rfind(instwords::kPickRun, 0) == 0 ? l.find(' ', strlen(instwords::kPickRun)) : std::string::npos;
         size_t b = a == std::string::npos ? a : l.find(' ', a + 1);
         std::string n = b == std::string::npos ? "" : l.substr(a + 1, b - a - 1);
         if (n.empty() || n.size() > 10 || n.find_first_not_of("0123456789") != std::string::npos ||
@@ -1855,18 +1856,18 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
         if (ready) {
             if (why.empty() && !board::kArmProven)
                 why = "not proven on this player";
-            printf("%s\n", why.empty() ? "ready" : ("no: " + why).c_str());
+            printf("%s\n", why.empty() ? instwords::kReady : ("no: " + why).c_str());
             return why.empty() ? 0 : 1;
         }
         if (!why.empty())
-            return arm_refused(why, go ? "go" : drop ? "drop" : "arm");
+            return arm_refused(why, go ? instwords::kGo : drop ? instwords::kDrop : instwords::kArm);
         UpdEnv env = upd_env();
         if (go)
             return arm_go(env);
         if (drop) {
             why = arm_drop(env);
             if (!why.empty())
-                return arm_refused(why, "drop");
+                return arm_refused(why, instwords::kDrop);
             printf("dropped\n");
             return 0;
         }
@@ -1876,7 +1877,7 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
         if (image_armed(env))
             why = arm_drop(env);
         if (!why.empty())
-            return arm_refused("the earlier image was not taken back: " + why);
+            return arm_refused(std::string("the earlier image was ") + instwords::kNotBack + ": " + why);
         why = arm_place(env.data_dir, file);
         if (why.empty() && !(sync_file(file) && sync_file(file + ".sig") && fsync_dir(env.data_dir)))
             why = "the file is not saved";
@@ -1900,7 +1901,7 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
         why = upt_confirm(info);
         bool back = info.sign == UptSign::Older;
         if (why.empty() && back && !older)
-            why = "older";
+            why = instwords::kOlder;
         if (why.empty() && (!upt_stamp(file, now) || !(now == stamp)))
             why = "file changed since the check";
         if (!why.empty())
@@ -1910,7 +1911,7 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
         why = image_arm("", file, seq, &env, back, info.version);
         if (!why.empty())
             return arm_refused(why);
-        printf("armed %s %u\n", info.version.c_str(), info.seq);
+        printf("%s\n", instwords::armed(info.version, info.seq).c_str());
         return 0;
     }
     return arm_refused("no image install on this board");
@@ -1955,7 +1956,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
         } else {
             why_ = !sony.empty() ? sony : "copy " + kept;
             if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
-                if (upt_arm_final(why_)) {
+                if (instwords::final_refusal(why_)) {
                     unlink(file.c_str());
                     unlink((file + ".sig").c_str());
                 }

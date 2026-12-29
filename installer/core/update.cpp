@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <sstream>
 
+#include "../../player/lib/instwords.h"
 #include "adb.h"
 #include "fastboot.h"
 #include "flow.h"
@@ -22,22 +24,13 @@ constexpr int kUpTriesMin = 5;
 constexpr uint64_t kOwnArmMs = 1200000, kOwnGoMs = 90000, kOwnBusyMs = 300000, kUpPulledMs = 10000;
 constexpr int kOwnAsks = 3;
 constexpr const char* kOwnTool = "/usr/bin/funeos-writer arm ";
-constexpr const char* kOwnBusy = "another install is starting";
-constexpr const char* const kOwnLeft[] = {"not taken back", kOwnBusy,
-                                         "the player is ending for its install"};
-constexpr const char* const kOwnFinal[] = {"tee entry ", "model: ", "layout: ", "heads: "};
+constexpr const char* const kOwnLeft[] = {instwords::kNotBack, instwords::kBusy, instwords::kEnding};
 constexpr const char* kUpBattery = "/sys/class/power_supply/max1704x_battery/capacity";
 
 bool install_left(const std::string& why)
 {
     return std::any_of(std::begin(kOwnLeft), std::end(kOwnLeft),
                        [&](const char* w) { return why.find(w) != std::string::npos; });
-}
-
-bool install_final(const std::string& why)
-{
-    return std::any_of(std::begin(kOwnFinal), std::end(kOwnFinal),
-                       [&](const char* w) { return why.rfind(w, 0) == 0; });
 }
 
 std::string mb_up(uint64_t n) { return std::to_string((n + kUpMb - 1) / kUpMb); }
@@ -62,10 +55,10 @@ int own_tries(const std::string& shown)
 {
     for (const std::string& l : lines_of(shown)) {
         std::string t = trimmed(l);
-        size_t at = t.find(" tries ");
+        size_t at = t.find(instwords::kTries);
         uint64_t n = 0;
-        if (t.rfind("slot ", 0) == 0 && t.find(" own ") != std::string::npos && at != std::string::npos &&
-            fb_number(head_word(t.substr(at + 7)), n))
+        if (instwords::own_slot(t) && at != std::string::npos &&
+            fb_number(head_word(t.substr(at + strlen(instwords::kTries))), n))
             return (int)std::min<uint64_t>(n, 100);
     }
     return -1;
@@ -271,7 +264,7 @@ Flow::Step Flow::up_funeos(const Seen& s, bool over)
     RecView v = rec_view(a);
     if (!v.read)
         return fail(misc_words(v));
-    bool ours = v.record && v.kind == "update" && v.state == "armed" && v.sha == rel_->sha_hex;
+    bool ours = v.record && v.kind == instwords::kUpdate && v.state == instwords::kArmed && v.sha == rel_->sha_hex;
     if (ours && (!up_armed() || j_.get("armed") == boot)) {
         io_.log.line("update: the player holds this update, armed");
         if (!unit_lock(a, w))
@@ -284,8 +277,8 @@ Flow::Step Flow::up_funeos(const Seen& s, bool over)
         io_.log.line("update: seq " + std::to_string(f.seq) + " after the restart, record " +
                      (v.record ? v.kind + " " + v.state : std::string("none")) + ", result " +
                      (v.result.empty() ? "none" : journal_shown(v.result)));
-        std::string noted = first_row(sh_text(a, "sed -n '/^funeos-abrefill: /p' " + run_file("funeos.log") +
-                                                     " | tail -n 3 | tr '\\n' ' '"));
+        std::string noted = first_row(sh_text(a, std::string("sed -n '/^") + instwords::kRefill + "/p' " +
+                                                     run_file("funeos.log") + " | tail -n 3 | tr '\\n' ' '"));
         if (!noted.empty())
             io_.log.line("update: " + journal_shown(noted));
         return up_stop(kUpStuck, fill(kUpNotDone, {rel_->version, version_words(f), upper_first(rerun_word())}), "");
@@ -455,7 +448,7 @@ Flow::Step Flow::up_restart(Adb& a, const Seen& s, const std::string& boot, cons
     }, kUpArmIdleMs, "", kUpArmMs);
     bool read = ran && adb_unwrap(text, out, rc);
     std::string step, why;
-    const std::string mark = "funeos-abrefill: arm refused: ";
+    const std::string mark = instwords::refill_refused();
     for (const std::string& l : lines_of(read ? out : text)) {
         std::string t = trimmed(l);
         if (t.rfind("step ", 0) == 0)
@@ -495,7 +488,7 @@ Flow::Step Flow::up_restart(Adb& a, const Seen& s, const std::string& boot, cons
         return reconnect();
     if (step == "busy")
         return bounded_wait("busy", kUpRecordMs, kUpWriting, fill(kUpOther, {rerun_word()}));
-    if (why == "older")
+    if (why == instwords::kOlder)
         return stop("older", older_words(fune_, *rel_, true));
     return up_stop(kUpStuck, fill(kUpRefused, {journal_shown(why), upper_first(rerun_word())}), "");
 }
@@ -507,7 +500,7 @@ Flow::Own Flow::own_ready(Adb& a, const Seen& s, const Release& r, const UptBoar
     bool dx = unit_board(s.kind) == Board::DX160;
     if (!sh(a, std::string(kOwnTool) + "--ready 2> /dev/null", out, rc, kUpReadMs))
         return Own::Unread;
-    if (rc != 0 || last_row(out) != "ready")
+    if (rc != 0 || last_row(out) != instwords::kReady)
         return Own::No;
     const char* disk = dx ? "mmcblk1" : "mmcblk0";
     std::string id = sh_text(a, std::string("cat /sys/block/") + disk + "/device/cid");
@@ -674,8 +667,8 @@ Flow::Step Flow::own_install(Adb& a, const Seen& s, const std::string& boot)
     int rc = -1;
     if (!a.run(std::string(kOwnTool) + "--drop 2> /dev/null", out, rc, kOwnGoMs, kAdbTextMax, kOwnGoMs))
         return own_cut(a, s);
-    std::string why = refusal_of(out, rc, "drop refused: ");
-    if (rc != 0 && why.find(kOwnBusy) != std::string::npos)
+    std::string why = refusal_of(out, rc, instwords::refused(instwords::kDrop));
+    if (rc != 0 && why.find(instwords::kBusy) != std::string::npos)
         return bounded_wait("own", kOwnBusyMs, kUpWriting, fill(kOwnRefused, {why, upper_first(rerun_word())}));
     if (rc != 0) {
         ow_.sent = true;
@@ -721,8 +714,8 @@ Flow::Step Flow::own_undo(Adb& a)
         if (!a.run(tool + "--drop 2> /dev/null", out, rc, kOwnGoMs, kAdbTextMax, kOwnGoMs))
             break;
         ow_.sent = rc != 0 || !removed;
-        why = refusal_of(out, rc, "drop refused: ");
-        if (rc == 0 || why.find(kOwnBusy) == std::string::npos || io_.clock.now_ms() >= end)
+        why = refusal_of(out, rc, instwords::refused(instwords::kDrop));
+        if (rc == 0 || why.find(instwords::kBusy) == std::string::npos || io_.clock.now_ms() >= end)
             break;
         nap(kUpPollMs);
     }
@@ -735,7 +728,8 @@ Flow::Step Flow::own_arm(Adb& a, const Seen& s, const std::string& boot)
 {
     const Release& r = *ow_.rel;
     const std::string file = std::string(kUpDir) + "/" + ow_.board->file, tool = kOwnTool, quiet = " 2> /dev/null";
-    const std::string rm = "rm -f " + quoted(file) + " " + quoted(file + ".sig"), no = "go refused: ";
+    const std::string rm = "rm -f " + quoted(file) + " " + quoted(file + ".sig");
+    const std::string no = instwords::refused(instwords::kGo);
     std::string out;
     int rc = -1;
     wait_line(kOwnChecks);
@@ -746,12 +740,12 @@ Flow::Step Flow::own_arm(Adb& a, const Seen& s, const std::string& boot)
         return io_.ui.cancelled() ? own_undo(a) : own_cut(a, s);
     std::string last = last_row(out);
     io_.log.line("own install: rc " + std::to_string(rc) + ", " + journal_shown(last));
-    if (rc != 0 || last != "armed " + r.version + " " + std::to_string(r.seq)) {
-        std::string why = refusal_of(out, rc, "arm refused: ");
+    if (rc != 0 || last != instwords::armed(r.version, r.seq)) {
+        std::string why = refusal_of(out, rc, instwords::refused(instwords::kArm));
         ow_.sent = rc == 0 || install_left(why);
         if (!ow_.sent)
             sh_ok(a, rm);
-        return ow_.off && !ow_.sent && install_final(why) ? own_leave(why) : own_refused(why);
+        return ow_.off && !ow_.sent && instwords::final_refusal(why) ? own_leave(why) : own_refused(why);
     }
     if (io_.ui.cancelled())
         return own_undo(a);

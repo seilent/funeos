@@ -15,6 +15,7 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../lib/instwords.h"
 #include "../lib/md5.h"
 #include "../sig/sig.h"
 #include "mbedtls/sha1.h"
@@ -670,7 +671,7 @@ std::string kernel_pass(int ctl, const std::string& part, const std::string& pat
 int say_all(const AvbRelock& r, const AvbSay& say, const std::string& word)
 {
     for (const std::string& p : r.parts)
-        say("avb " + p + " " + word);
+        say(instwords::kAvb + p + " " + word);
     return 1;
 }
 
@@ -686,8 +687,8 @@ int relock_parts(const AvbRelock& r, int ctl, const AvbSay& say, volatile sig_at
     std::string md5 = head_md5(head);
     if (!r.vbmeta_md5.empty() && md5 != r.vbmeta_md5)
         return say_all(r, say, "vbmeta md5 " + md5 + ", the row has " + r.vbmeta_md5);
-    say(r.model.empty() ? "avb anchor none" : "avb model " + r.model + " slot " + (r.slot.empty() ? "none" : r.slot));
-    say("avb vbmeta " + md5);
+    say(r.model.empty() ? instwords::kAvbNoAnchor : instwords::avb_model(r.model, r.slot.empty() ? "none" : r.slot));
+    say(instwords::kAvbVbmeta + md5);
     std::vector<Desc> all;
     why = parse(head, all);
     if (why.empty() && be32(head + 120))
@@ -702,13 +703,13 @@ int relock_parts(const AvbRelock& r, int ctl, const AvbSay& say, volatile sig_at
         bool tree = p == "system" || p == "vendor";
         const Desc* d = find(all, tree ? kTagTree : kTagHash, p);
         if (stop && *stop) {
-            say("avb " + p + " unread stopped");
+            say(instwords::kAvb + p + " unread stopped");
             rc = 1;
             continue;
         }
         if (!tree) {
             std::string w = part_word(d ? hash_check(r.paths[i], *d, r.io) : "no " + p + " hash in vbmeta");
-            say("avb " + p + " " + w);
+            say(instwords::kAvb + p + " " + w);
             rc |= w != "ok";
             continue;
         }
@@ -723,14 +724,14 @@ int relock_parts(const AvbRelock& r, int ctl, const AvbSay& say, volatile sig_at
         if (held)
             why = tree_check(r.paths[i], *d, r.io, stop, &leaves);
         std::string w = part_word(why), k;
-        say("avb " + p + " " + w);
+        say(instwords::kAvb + p + " " + w);
         if (leaves.compared)
-            say("avb zero " + p + " " + std::to_string(leaves.nonzero));
+            say(instwords::kAvbZero + p + " " + std::to_string(leaves.nonzero));
         if (held) {
             k = !r.kernel || w != "ok" ? "none"
                 : ctl < 0              ? "unread no control"
                                        : kernel_pass(ctl, p, r.paths[i], *d, p == "system", stop);
-            say("avb kernel " + p + " " + k);
+            say(instwords::kAvbKernel + p + " " + k);
         }
         rc |= w != "ok" || (held && k != "ok" && k != "none");
     }

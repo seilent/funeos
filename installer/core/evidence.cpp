@@ -5,11 +5,11 @@
 #include <system_error>
 #include <vector>
 
+#include "../../player/lib/instwords.h"
+
 namespace fd::inst {
 
 namespace {
-
-const char* const kForm = "avb form relock ";
 
 struct RelockLines {
     int lines = 0, kernels = 0, zeros = 0;
@@ -23,7 +23,7 @@ bool verdict_word(const std::string& w) { return w != "ok" && w.rfind("unread ",
 
 bool relock_line(const std::string& l, const std::string& p, RelockLines& g)
 {
-    std::string own = "avb " + p + " ", kernel = "avb kernel " + p + " ";
+    std::string own = instwords::kAvb + p + " ", kernel = instwords::kAvbKernel + p + " ";
     if (l.rfind(own, 0) == 0) {
         g.lines++;
         g.word = l.substr(own.size());
@@ -36,7 +36,7 @@ bool relock_line(const std::string& l, const std::string& p, RelockLines& g)
         g.verdict = g.verdict || (g.kernel != "none" && verdict_word(g.kernel));
         return true;
     }
-    if (tree_part(p) && l.rfind("avb zero " + p + " ", 0) == 0) {
+    if (tree_part(p) && l.rfind(instwords::kAvbZero + p + " ", 0) == 0) {
         g.zeros++;
         return true;
     }
@@ -68,39 +68,40 @@ void relock_form(Adb& a, const StockModel& m, const Orientation& o, const std::v
     bool ran = a.run(cmd + " 2>&1", out, rc, kMd5BigMs, kAdbTextMax, 0, stop);
     std::vector<std::string> avb;
     for (const std::string& l : lines_of(out))
-        if (l.rfind("avb ", 0) == 0) {
+        if (l.rfind(instwords::kAvb, 0) == 0) {
             avb.push_back(l);
             c.reads.push_back(l);
         }
-    std::string first = avb.empty() ? "" : avb[0], form = std::string(kForm) + "1";
+    std::string first = avb.empty() ? "" : avb[0], form = std::string(instwords::kAvbForm) + "1";
     bool any_form = false;
     for (const std::string& l : avb)
         any_form = any_form || l.rfind("avb form", 0) == 0;
-    if (ran && ((rc == 64 && avb.empty()) || (rc == 1 && first == "avb anchor none" && !any_form))) {
+    if (ran && ((rc == 64 && avb.empty()) || (rc == 1 && first == instwords::kAvbNoAnchor && !any_form))) {
         c.reads.push_back("avbcheck relock: no form, exit " + std::to_string(rc));
         c.old_form = true;
         c.mismatch = parts[0];
         return;
     }
-    if (first.rfind(kForm, 0) == 0 && first != form) {
-        c.reads.push_back("avbcheck relock: form " + first.substr(strlen(kForm)) + " not taken");
+    if (first.rfind(instwords::kAvbForm, 0) == 0 && first != form) {
+        c.reads.push_back("avbcheck relock: form " + first.substr(strlen(instwords::kAvbForm)) + " not taken");
         c.mismatch = parts[0];
         return;
     }
     const StockRelock* vb = m.relock_row("vbmeta");
-    std::string model = "avb model " + m.id + " slot " + o.s_slot(), vbmeta = "avb vbmeta " + (vb ? vb->md5 : "");
+    std::string model = instwords::avb_model(m.id, o.s_slot());
+    std::string vbmeta = instwords::kAvbVbmeta + (vb ? vb->md5 : std::string());
     std::vector<RelockLines> got(parts.size());
     int models = 0, vbmetas = 0;
     bool model_ok = false, vbmeta_ok = false;
     std::string extra;
     for (size_t i = 1; i < avb.size(); i++) {
         const std::string& l = avb[i];
-        if (l.rfind("avb model ", 0) == 0) {
+        if (l.rfind(instwords::kAvbModel, 0) == 0) {
             models++;
             model_ok = l == model;
             continue;
         }
-        if (l.rfind("avb vbmeta ", 0) == 0) {
+        if (l.rfind(instwords::kAvbVbmeta, 0) == 0) {
             vbmetas++;
             vbmeta_ok = l == vbmeta;
             continue;
@@ -254,7 +255,7 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         c.why = o.s_part("m4_os") + ": " + mwhy;
     bool vendor_ok = v == m.vendor.md5;
     if (c.read_ok && !vendor_ok && !with_system) {
-        std::string out, want = "avb model " + m.id + " slot " + o.s_slot();
+        std::string out, want = instwords::avb_model(m.id, o.s_slot());
         int rc = -1, models = 0;
         bool ran = a.run("funeos-abrefill avbcheck 2>&1", out, rc, kMd5BigMs, kAdbTextMax, 0, stop), said = false,
              named = false, passed = false;
@@ -263,14 +264,14 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
             c.why = "funeos-abrefill avbcheck: " + a.error();
         }
         for (const std::string& l : lines_of(out)) {
-            if (l.rfind("avb ", 0) != 0)
+            if (l.rfind(instwords::kAvb, 0) != 0)
                 continue;
             c.reads.push_back(l);
             said = true;
-            if (l.rfind("avb model ", 0) == 0)
+            if (l.rfind(instwords::kAvbModel, 0) == 0)
                 models++;
             named = named || l == want;
-            passed = passed || l == "avb vendor ok";
+            passed = passed || l == std::string(instwords::kAvbVendor) + instwords::kAvbOk;
         }
         named = named && models == 1;
         if (!said || !ran || rc != 0)

@@ -8,6 +8,7 @@
 #include <sstream>
 #include <system_error>
 
+#include "../../player/lib/instwords.h"
 #include "../../player/lib/md5.h"
 #include "../../player/sig/sig.h"
 #include "../../player/sys/cardlayout.h"
@@ -99,17 +100,27 @@ std::string tool_line(const std::string& out)
 {
     for (const std::string& l : lines_of(out)) {
         std::string t = trimmed(l);
-        if (t.rfind("funeos-abrefill: ", 0) == 0)
+        if (t.rfind(instwords::kRefill, 0) == 0)
             return t;
     }
     return "";
 }
 
-constexpr const char* kRecordBadMagic = "funeos-abrefill: a/b data: bad magic";
-constexpr const char* kRecordBadCrc = "funeos-abrefill: a/b data: bad crc";
-constexpr const char* kRecordBadPattern = "'^funeos-abrefill: a/b data: (bad magic|bad crc)$'";
+bool record_rewritten(const std::string& line)
+{
+    return line == instwords::ab_error(instwords::kBadMagic) || line == instwords::ab_error(instwords::kBadCrc);
+}
 
-bool record_rewritten(const std::string& line) { return line == kRecordBadMagic || line == kRecordBadCrc; }
+std::string rewritten_pattern()
+{
+    return "'^" + instwords::ab_error("(") + instwords::kBadMagic + "|" + instwords::kBadCrc + ")$'";
+}
+
+std::string busy_pattern()
+{
+    return std::string("'^") + instwords::kRecordV1 + "([a-z]+ " + instwords::kWriting + "|" + instwords::kUpdate +
+           "|" + instwords::kReflash + ") '";
+}
 
 std::string show_reason(const std::string& out)
 {
@@ -186,7 +197,8 @@ bool entry_bytes(const A105Release& r, const UptEntry& e, std::string& out)
 bool put_backup(Adb& a, const std::vector<std::string>& lines)
 {
     std::string b = run_file("funeos.backup");
-    std::string cmd = "grep -q '^hold' " + run_file("funeos.install") + " && printf '%s\\n'";
+    std::string cmd = std::string("grep -q '^") + instwords::kHold + "' " + run_file(instwords::kInstallFile);
+    cmd += " && printf '%s\\n'";
     for (const std::string& l : lines)
         cmd += " " + quoted(l);
     return sh_ok(a, cmd + " > " + b + ".tmp && mv " + b + ".tmp " + b);
@@ -245,10 +257,11 @@ std::string copy_refused(const std::string& sc)
 {
     for (const std::string& l : lines_of(sc)) {
         std::string t = trimmed(l);
-        if (t.rfind("stockcopy ", 0) != 0)
+        if (t.rfind(instwords::kStockCopy, 0) != 0)
             continue;
-        std::string rest = t.substr(10), what = head_word(rest), how = trimmed(rest.substr(what.size()));
-        if (how != "ok" && how != "copied" && how != "refused mounted")
+        std::string rest = t.substr(strlen(instwords::kStockCopy)), what = head_word(rest);
+        std::string how = trimmed(rest.substr(what.size()));
+        if (how != instwords::kCopyOk && how != instwords::kCopied && how != instwords::kCopyMounted)
             return what + " " + how;
     }
     return "";
@@ -256,7 +269,7 @@ std::string copy_refused(const std::string& sc)
 
 bool refused_form(const std::string& refused)
 {
-    return trimmed(refused.substr(head_word(refused).size())).rfind("refused ", 0) == 0;
+    return trimmed(refused.substr(head_word(refused).size())).rfind(instwords::kCopyRefused, 0) == 0;
 }
 
 bool gpt_original(const std::string& primary)
@@ -1845,11 +1858,11 @@ Flow::Step Flow::rec_later(Adb& a)
     RecView v = rec_view(a);
     if (!v.read)
         return told(Outcome::Stopped, "show_unread", misc_words(v), state_name());
-    if (v.record && v.kind == "install" && v.install.empty()) {
+    if (v.record && v.kind == instwords::kInstall && v.install.empty()) {
         wait_line("funeOS is starting.");
         return again();
     }
-    if (v.install.rfind("exit", 0) == 0) {
+    if (v.install.rfind(instwords::kExit, 0) == 0) {
         wait_line(kAfterWrites);
         return again();
     }
@@ -1861,7 +1874,8 @@ Flow::Step Flow::rec_later(Adb& a)
         wait_line(kInstalling);
         return again();
     }
-    if (v.record && v.kind == "install" && v.state == "armed" && v.sha != rel_->sha_hex && last_close(j_) == "handed")
+    if (v.record && v.kind == instwords::kInstall && v.state == instwords::kArmed && v.sha != rel_->sha_hex &&
+        last_close(j_) == "handed")
         return done("handed", hand_page());
     std::string cmdline;
     sh_cat(a, "/proc/cmdline", cmdline);
@@ -1897,7 +1911,7 @@ Flow::Step Flow::rec_restore(Adb& a)
     RecView v = rec_view(a);
     if (!v.read)
         return told(Outcome::Stopped, "show_unread", misc_words(v), state_name());
-    if (v.record && v.kind == "install")
+    if (v.record && v.kind == instwords::kInstall)
         return told(Outcome::Stopped, "not_installed", kStopNotYet, state_name());
     kind_ = want_ == "ra" ? "r2" : want_;
     j_.start(kind_, run_id_, io_.clock.unix_s());
@@ -3305,14 +3319,16 @@ Flow::Step Flow::to_fastboot(Adb& a)
     if (!unit_lock(a, w))
         return w;
     const std::string shown = run_file("funeos.show"), writing = run_file("funeos.writing");
-    const std::string install = run_file("funeos.install"), shown_err = run_file("funeos.showerr");
-    const std::string bad_record = std::string(kRecordBadPattern) + " " + shown_err;
+    const std::string install = run_file(instwords::kInstallFile), shown_err = run_file("funeos.showerr");
+    const std::string bad_record = rewritten_pattern() + " " + shown_err;
     std::string out, cmd = "rm -f " + shown + " " + shown_err + "; echo step writing && test ! -e " + writing +
-                           " && echo step install && ! grep -E '^(writing|finishing)' " + install +
+                           " && echo step install && ! grep -E '^(" + instwords::kWriting + "|" +
+                           instwords::kFinishing + ")' " + install +
                            " && echo step show && { funeos-abrefill show > " + shown + " 2> " + shown_err +
                            "; r=$?; cat " + shown_err + "; test $r -eq 0 || grep -qE " + bad_record + "; }" +
-                           " && echo step slots && { grep -q '^slot ' " + shown + " || grep -qE " + bad_record + "; }" +
-                           " && echo step record && ! grep -E '^record v1 ([a-z]+ writing|update|reflash) ' " + shown +
+                           " && echo step slots && { grep -q '^" + instwords::kSlot + "' " + shown +
+                           " || grep -qE " + bad_record + "; }" +
+                           " && echo step record && ! grep -E " + busy_pattern() + " " + shown +
                            " && echo step bootloader && funeos-abrefill bootloader 2>&1 && reboot";
     std::string text;
     int rc = -1;
@@ -3622,13 +3638,15 @@ Flow::RecView Flow::rec_view(Adb& a)
     v.why = tool_line(v.text);
     for (const std::string& l : lines_of(v.text)) {
         std::string t = trimmed(l);
-        if (t == "bcb" || t.rfind("bcb ", 0) == 0) {
+        if (t == trimmed(instwords::kBcb) || t.rfind(instwords::kBcb, 0) == 0) {
             v.read = true;
-            v.bcb = trimmed(t.substr(3));
+            v.bcb = trimmed(t.substr(trimmed(instwords::kBcb).size()));
         }
-        if (t.rfind("result ", 0) == 0)
-            v.result = t.substr(7) == "none" ? "" : t.substr(7);
-        if (t.rfind("record v1 ", 0) != 0)
+        if (t.rfind(instwords::kResult, 0) == 0)
+            v.result = t.substr(strlen(instwords::kResult));
+        if (v.result == instwords::kNone)
+            v.result.clear();
+        if (t.rfind(instwords::kRecordV1, 0) != 0)
             continue;
         std::istringstream in(t);
         std::vector<std::string> w;
@@ -3640,15 +3658,15 @@ Flow::RecView Flow::rec_view(Adb& a)
         v.kind = w[2];
         v.state = w[3];
         for (size_t i = 4; i + 1 < w.size(); i++) {
-            if (w[i] == "target")
+            if (w[i] == instwords::kTarget)
                 v.target = w[i + 1];
-            if (w[i] == "sha256")
+            if (w[i] == instwords::kSha)
                 v.sha = w[i + 1];
         }
     }
     if (v.read && !v.why.empty())
         io_.log.line("show: " + v.why);
-    v.install = first_line(sh_text(a, "cat " + run_file("funeos.install")));
+    v.install = first_line(sh_text(a, "cat " + run_file(instwords::kInstallFile)));
     v.writing = sh_ok(a, "test -e " + run_file("funeos.writing"));
     v.kept = sh_ok(a, "test -e " + run_file("funeos.kept"));
     v.seq_ok = fb_number(sh_text(a, "cat /etc/funeos/seq"), v.seq);
@@ -3657,14 +3675,16 @@ Flow::RecView Flow::rec_view(Adb& a)
 
 bool Flow::rec_busy(const RecView& v) const
 {
-    bool other = v.record && (v.kind == "update" || v.kind == "reflash" || v.state == "writing");
-    return other || v.writing || v.install.rfind("writing", 0) == 0 || v.install == "finishing";
+    bool other = v.record && (v.kind == instwords::kUpdate || v.kind == instwords::kReflash ||
+                              v.state == instwords::kWriting);
+    return other || v.writing || v.install.rfind(instwords::kWriting, 0) == 0 ||
+           v.install == instwords::kFinishing;
 }
 
 bool Flow::rec_mine(const RecView& v, const Orientation& f) const
 {
-    return v.record && v.kind == "install" && v.state == "armed" && f.valid() && slot_index(v.target) == f.f() &&
-           v.sha == rel_->sha_hex;
+    return v.record && v.kind == instwords::kInstall && v.state == instwords::kArmed && f.valid() &&
+           slot_index(v.target) == f.f() && v.sha == rel_->sha_hex;
 }
 
 bool Flow::live_split(Adb& a, bool& split, std::string& why)
@@ -3687,11 +3707,11 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
     RecView v = rec_view(a);
     if (!v.read)
         return fail(misc_words(v));
-    if (v.record && v.kind == "install" && v.install.empty()) {
+    if (v.record && v.kind == instwords::kInstall && v.install.empty()) {
         wait_line("funeOS is starting.");
         return again();
     }
-    if (v.install.rfind("exit", 0) == 0) {
+    if (v.install.rfind(instwords::kExit, 0) == 0) {
         none_line(kAfterWrites);
         wait_line(kAfterWrites);
         return again();
@@ -3766,7 +3786,7 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
             note("The funeOS recovery on the player is another version, so the install may not finish.");
         }
     }
-    if (v.bcb == "bootonce-bootloader") {
+    if (v.bcb == kBcbBootloader) {
         none_line(kToLoader);
         return bounded_wait("leave", kGoneMs, kToLoader,
                             "The player did not restart into its bootloader within 15 s of its recovery menu choice.");
@@ -3907,10 +3927,10 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     std::string want = j_.get("parts").rfind("skip", 0) == 0 ? "skip" : "done";
     std::string out;
     int rc = -1;
-    if (!sh(a, "cat " + run_file("funeos.install"), out, rc))
+    if (!sh(a, "cat " + run_file(instwords::kInstallFile), out, rc))
         return fail("funeOS on the player did not report the install (" + a.error() + ").");
     std::string line = rc == 0 ? first_line(out) : "";
-    if (line.rfind("exit", 0) == 0) {
+    if (line.rfind(instwords::kExit, 0) == 0) {
         none_line(kAfterWrites);
         wait_line(kAfterWrites);
         return again();
@@ -3919,7 +3939,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         return bounded_wait("install", kStartMs, "funeOS is starting.",
                             "The funeOS recovery did not report the install in 40 s.");
     wait_done("install");
-    if (line == "hold") {
+    if (line == instwords::kHold) {
         std::string b = run_file("funeos.backup"), why;
         if (!put_text(a, b, {want}, &why))
             return fail("The backup choice did not reach the player (" + b + ": " + why + ").");
@@ -4078,7 +4098,7 @@ Flow::Step Flow::parts_run(Adb& a, const Orientation& o, PartSet set)
     auto ended = [&] {
         std::string bk, st;
         return (sh_cat(a, backup, bk) && first_line(bk) == "skip") ||
-               (sh_cat(a, run_file("funeos.install"), st) && first_line(st) != "hold");
+               (sh_cat(a, run_file(instwords::kInstallFile), st) && first_line(st) != instwords::kHold);
     };
     auto skipped = [&] {
         j_.add("parts", "skipped_on_unit");
@@ -4268,22 +4288,22 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     bool slots = false, own = false;
     for (const std::string& l : lines_of(v.text)) {
         std::string t = trimmed(l);
-        if (t.rfind("slot ", 0) != 0)
+        if (t.rfind(instwords::kSlot, 0) != 0)
             continue;
         slots = true;
-        if (t.find(" own ") == std::string::npos)
+        if (!instwords::own_slot(t))
             continue;
         own = true;
-        size_t at = t.find(" tries ");
+        size_t at = t.find(instwords::kTries);
         if (at == std::string::npos)
             continue;
-        std::string w = head_word(t.substr(at + 7));
+        std::string w = head_word(t.substr(at + strlen(instwords::kTries)));
         int n = 0;
         auto r = std::from_chars(w.data(), w.data() + w.size(), n);
         tries = r.ec == std::errc() && r.ptr == w.data() + w.size() && n >= 0 ? n : -1;
     }
     std::string why = tool_line(v.text);
-    if (!slots && why == "funeos-abrefill: a/b data: unsupported version")
+    if (!slots && why == instwords::ab_error(instwords::kBadVersion))
         return fail("The player's boot record has a version that cannot be read (" + why +
                     "), so the install cannot read funeOS's boot tries.");
     bool record_bad = !slots && record_rewritten(why);

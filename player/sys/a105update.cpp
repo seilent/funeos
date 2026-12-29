@@ -22,6 +22,7 @@
 #include "../lib/md5.h"
 #include "../lib/nwa.h"
 #include "../lib/nwaset.h"
+#include "../lib/instwords.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
@@ -74,6 +75,16 @@ constexpr size_t upt_index(const char* name)
 constexpr size_t kRecBoot = rec_index(kNw ? "bootimg" : "boot"),
                  kRecSystem = rec_index(kAb ? "system" : kNw ? "android" : "backup");
 static_assert(kRecBoot < kRecEntries && kRecSystem < kRecEntries, "the record names the boot and system parts");
+
+constexpr bool installer_names()
+{
+    for (size_t i = 0; i < kRecEntries; i++)
+        if (i >= kA105RecNames.size() || !same(board::kRecNames[i], kA105RecNames[i]))
+            return false;
+    return kRecEntries == kA105RecNames.size();
+}
+
+static_assert(!kAb || installer_names(), "the installer writes a record with the parts the player reads");
 static_assert(!kNw || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries &&
                        upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
                        upt_index("tee") < kUptBoard.entries && upt_index("heads") < kUptBoard.entries),
@@ -864,7 +875,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         uint32_t top = std::max(env.own_seq, env.image_seq);
         bool again = kRk && env.recovery;
         if (!again && top == UINT32_MAX)
-            return "older";
+            return instwords::kOlder;
         floor = again ? top : top + 1;
     }
     UptSig sg;
@@ -873,7 +884,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if (sg.sign == UptSign::Unsigned)
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
-        return "older";
+        return instwords::kOlder;
     if (!env.version.empty() && sg.version != env.version)
         return "another version";
     if (upt_computer_only(sg.seq))
@@ -1337,12 +1348,12 @@ UpdEnd Engine::install_boot()
     if (r_.state == RecState::Writing && r_.count > kUpdBoots)
         return install_exit("tries");
     if (r_.state == RecState::Writing) {
-        say("writing 1 of " + std::to_string(kRecEntries));
+        say(std::string(instwords::kWriting) + " 1 of " + std::to_string(kRecEntries));
         return UpdEnd::Install;
     }
     if (!a.successful && a.tries <= kInstallTries)
         return install_exit(std::to_string(a.tries) + " boot tries left");
-    say(r_.reserved[0] & kRecHoldDone ? "card checking" : "hold");
+    say(r_.reserved[0] & kRecHoldDone ? "card checking" : instwords::kHold);
     return UpdEnd::Install;
 }
 
@@ -1355,7 +1366,7 @@ UpdEnd Engine::install_exit(const std::string& why)
         return x == UpdExit::Failed ? UpdEnd::Stop : refuse(why + ", " + w);
     }
     log("exit, " + why + ", record cleared, funeos slot unbootable");
-    say("exit " + why);
+    say(std::string(instwords::kExit) + " " + why);
     show("restarting");
     stop("exit");
     return UpdEnd::Reboot;
@@ -1940,14 +1951,14 @@ UpdEnd Engine::pick()
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         show("writing 1 of " + std::to_string(kRecEntries), true);
-        say("writing 1 of " + std::to_string(kRecEntries));
+        say(std::string(instwords::kWriting) + " 1 of " + std::to_string(kRecEntries));
         if (!write_system(kRecSystem))
             return install_exit("write");
         if (stop(board::kRecNames[kRecSystem]))
             return UpdEnd::Reboot;
     }
     r_.state = RecState::Writing;
-    say("finishing");
+    say(instwords::kFinishing);
     return finish();
 }
 

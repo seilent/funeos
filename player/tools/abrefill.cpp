@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../lib/instwords.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
@@ -105,7 +106,7 @@ int relock(int n, char** a)
         if (printf("%s\n", line.c_str()) < 0 || fflush(stdout) != 0)
             g_stop = 1;
     };
-    say("avb form relock 1");
+    say(std::string(fd::instwords::kAvbForm) + "1");
     std::string model, table = fd::kStockTable, vbmeta, why;
     int i = 0;
     for (; i + 1 < n; i += 2) {
@@ -194,11 +195,11 @@ int avbcheck(int n, char** a)
         p.model = model;
     }
     if (!p.model.empty())
-        printf("avb model %s slot %s\n", p.model.c_str(), p.slot.empty() ? "none" : p.slot.c_str());
+        printf("%s\n", fd::instwords::avb_model(p.model, p.slot.empty() ? "none" : p.slot).c_str());
     else if (n > 0)
-        printf("avb anchor none\n");
-    printf("avb vendor %s\navb dtbo %s\n", p.vendor.c_str(), p.dtbo.c_str());
-    return p.vendor == "ok" ? 0 : 1;
+        printf("%s\n", fd::instwords::kAvbNoAnchor);
+    printf("%s%s\navb dtbo %s\n", fd::instwords::kAvbVendor, p.vendor.c_str(), p.dtbo.c_str());
+    return p.vendor == fd::instwords::kAvbOk ? 0 : 1;
 }
 
 int bootscreen(int n, char** a)
@@ -280,7 +281,7 @@ int setup_gpt(const char* name, const char* sums)
 
 int fail(const char* what, fd::AbError e)
 {
-    fprintf(stderr, "funeos-abrefill: %s: %s\n", what, fd::ab_error_name(e));
+    fprintf(stderr, "%s%s: %s\n", fd::instwords::kRefill, what, fd::ab_error_name(e));
     return 1;
 }
 
@@ -293,8 +294,9 @@ std::string player_off(uint32_t image, uint32_t target)
 
 void show_sector(const uint8_t* s)
 {
+    using namespace fd::instwords;
     std::string w = fd::bcb_result(s);
-    printf("result %s\n", w.empty() ? "none" : w.c_str());
+    printf("%s%s\n", kResult, w.empty() ? kNone : w.c_str());
     fd::UpdRecord r;
     fd::RecRead rd = fd::rec_decode(s, r);
     if (rd == fd::RecRead::None) {
@@ -308,16 +310,16 @@ void show_sector(const uint8_t* s)
     char sha[65];
     for (int i = 0; i < 32; i++)
         snprintf(sha + 2 * i, 3, "%02x", r.file_sha[i]);
-    printf("record v%u %s %s stage %s count %u target %c source%s%s%s seq %llu floor %llu file %s size %llu "
-           "sha256 %s\n",
+    printf("%s%u %s %s stage %s count %u %s %c source%s%s%s seq %llu floor %llu file %s size %llu %s %s\n", kRecord,
            r.version,
-           r.kind == fd::RecKind::Update    ? "update"
-           : r.kind == fd::RecKind::Reflash ? "reflash"
-                                            : "install",
-           r.state == fd::RecState::Armed ? "armed" : "writing", fd::rec_stage_name(r.stage), r.count, 'a' + r.target,
+           r.kind == fd::RecKind::Update    ? kUpdate
+           : r.kind == fd::RecKind::Reflash ? kReflash
+                                            : kInstall,
+           r.state == fd::RecState::Armed ? kArmed : kWriting, fd::rec_stage_name(r.stage), r.count, kTarget,
+           'a' + r.target,
            r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "",
            r.source & fd::kRecOlder ? " older" : "", (unsigned long long)r.seq,
-           (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size, sha);
+           (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size, kSha, sha);
 }
 
 }
@@ -409,7 +411,7 @@ int main(int argc, char** argv)
                 std::string why = fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash,
                                               argv[i + 1], before, nullptr, older);
                 if (!why.empty()) {
-                    fprintf(stderr, "funeos-abrefill: arm refused: %s\n", why.c_str());
+                    fprintf(stderr, "%s%s\n", fd::instwords::refill_refused().c_str(), why.c_str());
                     return 1;
                 }
                 printf("funeos-abrefill: armed %s %s\n", kind.c_str(), argv[i + 1]);
@@ -450,7 +452,7 @@ int main(int argc, char** argv)
             for (char& c : bcb)
                 if (c < 0x20 || c > 0x7e)
                     c = '.';
-            printf("bcb %s\n", bcb.c_str());
+            printf("%s%s\n", fd::instwords::kBcb, bcb.c_str());
             show_sector(sector);
         };
         uint8_t raw[fd::kAbSize];
@@ -458,16 +460,16 @@ int main(int argc, char** argv)
         if (e != fd::AbError::Ok) {
             sector_lines();
             fflush(stdout);
-            return fail("a/b data", e);
+            return fail(fd::instwords::kAbData, e);
         }
         for (int s = 0; s < 2; s++) {
             fd::AbSlot a = fd::ab_slot(raw, s);
             const char* role = !have_cfg                         ? "unknown"
-                               : s == cfg.own                        ? "own"
+                               : s == cfg.own                        ? fd::instwords::kOwn
                                : cfg.other == fd::SlotRole::Funeos ? "funeos"
                                                                      : "stock";
-            printf("slot %c %s priority %u tries %u successful %u verified %u\n", 'a' + s, role, a.priority, a.tries,
-                   a.successful, a.verified);
+            printf("%s%c %s priority %u%s%u successful %u verified %u\n", fd::instwords::kSlot, 'a' + s, role,
+                   a.priority, fd::instwords::kTries, a.tries, a.successful, a.verified);
         }
         sector_lines();
         return 0;
@@ -490,12 +492,12 @@ int main(int argc, char** argv)
         uint8_t raw[fd::kAbSize];
         fd::AbError r = fd::ab_read(misc, raw);
         if (r != fd::AbError::Ok)
-            return fail("a/b data", r);
+            return fail(fd::instwords::kAbData, r);
         if (!fd::stock_bootable(raw, 1 - cfg.own)) {
             fprintf(stderr, "funeos-abrefill: unbootable refused, the other slot is not bootable\n");
             return 1;
         }
     }
     fd::AbError e = fd::ab_write(misc, cfg.own, edit);
-    return e == fd::AbError::Ok ? 0 : fail("a/b data", e);
+    return e == fd::AbError::Ok ? 0 : fail(fd::instwords::kAbData, e);
 }

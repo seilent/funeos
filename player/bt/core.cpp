@@ -5368,13 +5368,18 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         bool step = far && w.met && w.held > ours && w.held - ours <= kBtPickupV && peak > w.held &&
                     peak - w.held <= kBtPickupV;
         hold = (far && !step) || (up && !w.met && (early || fresh || peak == w.stored));
-        if (peak == w.held && now - w.at < kBtVolumeSettleMs)
+        bool same = w.held >= 0 && std::abs(peak - w.held) <= (up ? 0 : kBtTakenV);
+        if (same && now - w.at < kBtVolumeSettleMs && (up || w.pending >= 0 || w.id != 0)) {
+            if (!up)
+                w.last = volume_bytes(c, pcm_level(c));
             return;
-        w.holds = hold && peak == w.held ? w.holds + 1 : 0;
+        }
+        w.holds = hold && same ? w.holds + 1 : 0;
+        hold = hold && (up || w.holds < kBtHeldWrites);
         w.held = hold ? peak : -1;
         w.met = w.met || !early;
         w.picked = !hold && w.met;
-        if (w.holds >= kBtHeldWrites)
+        if (hold && w.holds >= kBtHeldWrites)
             return;
     }
     if (hold) {
@@ -5445,6 +5450,7 @@ bool BtCore::level_proven(const BtPcm& c) const
 
 void BtCore::set_volume(int n, int64_t now, int cap, int num)
 {
+    bool moved = n != m_.volume || num != m_.number;
     m_.volume = std::clamp(n, 0, 255);
     m_.volume_cap = std::clamp(cap, 1, 255);
     m_.number = std::clamp(num, 0, 100);
@@ -5456,6 +5462,10 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num)
         writes_[c.path].retry = false;
         writes_[c.path].knob = true;
         writes_[c.path].louder = 0;
+        if (moved) {
+            writes_[c.path].held = -1;
+            writes_[c.path].holds = 0;
+        }
     }
     write_volume(now);
 }

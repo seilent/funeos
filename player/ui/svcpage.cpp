@@ -8,6 +8,7 @@
 #include "../svc/proto.h"
 #include "accent.h"
 #include "hub.h"
+#include "nowplaying.h"
 #include "size.h"
 
 namespace fd {
@@ -342,6 +343,8 @@ void SvcRows::fill(int row, Row& out) const
         out.primary = r->title;
         if (!album)
             out.secondary = r->subtitle;
+        else if (r->length_ms >= 1000)
+            out.trailing = format_time(r->length_ms);
         break;
     }
     case SvcRowKind::Artist:

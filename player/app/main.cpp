@@ -2940,6 +2940,8 @@ struct ShotSvc : SvcSend {
                 v.push_back(song(i, artists[2]));
                 if (how == "albumnotrack")
                     v.back().kind = SvcRowKind::Info;
+                else if (node[0] == 'a')
+                    v.back().length_ms = (uint32_t)(171 + i * 37 % 120) * 1000;
             }
         } else if (node.compare(0, 7, "artist:") == 0) {
             for (int i = 0; i < 3; i++)

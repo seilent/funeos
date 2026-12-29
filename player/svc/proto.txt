@@ -295,6 +295,7 @@ tag Row 7 node str one 128
 tag Row 8 artistArt str one 64
 tag Row 9 artist str one 128
 tag Row 10 number u16 one
+tag Row 11 lengthMs u32 one
 tag SEARCH 1 query str one 256
 tag SEARCH 2 offset u32 one
 tag SEARCH 3 count u16 one 200

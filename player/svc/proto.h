@@ -330,6 +330,7 @@ inline constexpr Tag kTags[] = {
     {"Row", 8, "artistArt", "str", Kind::Str, false, 64u, 0},
     {"Row", 9, "artist", "str", Kind::Str, false, 128u, 0},
     {"Row", 10, "number", "u16", Kind::U16, false},
+    {"Row", 11, "lengthMs", "u32", Kind::U32, false},
     {"SEARCH", 1, "query", "str", Kind::Str, false, 256u, 0},
     {"SEARCH", 2, "offset", "u32", Kind::U32, false},
     {"SEARCH", 3, "count", "u16", Kind::U16, false, 200u, 0},
@@ -536,7 +537,7 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 267;
+inline constexpr int kTagCount = 268;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
@@ -922,6 +923,7 @@ inline constexpr uint8_t node = 7;
 inline constexpr uint8_t artistArt = 8;
 inline constexpr uint8_t artist = 9;
 inline constexpr uint8_t number = 10;
+inline constexpr uint8_t lengthMs = 11;
 }
 namespace SEARCH {
 inline constexpr uint8_t query = 1;

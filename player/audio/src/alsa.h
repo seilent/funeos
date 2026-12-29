@@ -112,6 +112,7 @@ private:
     int write_pcm(const void* data, uint32_t frames);
     uint32_t queue() const;
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
+    bool queued(uint64_t& q, timespec& ts);
 
     unsigned card_, device_;
     bool slot_, usb_, coax_;

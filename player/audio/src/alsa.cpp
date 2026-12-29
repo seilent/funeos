@@ -19,6 +19,7 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kEngineDownAbove = 384000;
+constexpr int64_t kDrainTailNs = 20000000;
 
 }
 
@@ -561,14 +562,22 @@ int AlsaSink::write(const void* data, uint32_t frames)
     return put_err_;
 }
 
-bool AlsaSink::position(uint32_t& delay, timespec& ts)
+bool AlsaSink::queued(uint64_t& q, timespec& ts)
 {
     if (!pcm_ || stopped_)
         return false;
     unsigned int avail = 0;
     if (pcm_get_htimestamp(pcm_, &avail, &ts) != 0)
         return false;
-    uint64_t q = avail >= pcm_info_.buffer ? 0 : pcm_info_.buffer - avail;
+    q = avail >= pcm_info_.buffer ? 0 : pcm_info_.buffer - avail;
+    return true;
+}
+
+bool AlsaSink::position(uint32_t& delay, timespec& ts)
+{
+    uint64_t q = 0;
+    if (!queued(q, ts))
+        return false;
     if (!stage_.active() && !bound_ && pcm_rate_ == rate_) {
         delay = uint32_t(q);
         return true;
@@ -662,15 +671,28 @@ void AlsaSink::drain()
     }
     long period_us = long(1000000.0 * pcm_info_.period / pcm_rate_);
     long limit_us = long(2000000.0 * pcm_info_.buffer / pcm_rate_) + 200000;
+    const long nap_ns = (period_us / 2 + 1) * 1000;
     for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
-        if (!position(delay, ts) || delay == 0)
+        uint64_t q = 0;
+        if (!queued(q, ts) || q == 0)
             break;
-        timespec s{0, (period_us / 2 + 1) * 1000};
+        timespec s{0, nap_ns};
+        if (fd::board::kPcmDrainState && q < pcm_written_) {
+            timespec now{};
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            int64_t left = (int64_t(ts.tv_sec) - now.tv_sec) * 1000000000 + ts.tv_nsec - now.tv_nsec +
+                           int64_t(q * 1000000000 / pcm_rate_) + kDrainTailNs;
+            if (left <= 0)
+                break;
+            s.tv_nsec = long(std::min<int64_t>(left, nap_ns));
+        }
         nanosleep(&s, nullptr);
     }
     pcm_stop(pcm_);
-    if constexpr (fd::board::kPcmDrainState)
+    if constexpr (fd::board::kPcmDrainState) {
+        pcm_written_ = 0;
         stopped_ = true;
+    }
 }
 
 bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)

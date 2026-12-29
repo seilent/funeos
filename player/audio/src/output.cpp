@@ -2995,7 +2995,7 @@ void Engine::output_loop()
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             sink_->drain();
             drain_end = t0 ? mono_ns() : 0;
-            if (t0)
+            if (t0 && !(fd::board::kPcmDrainState && lng))
                 timed(EngineEvent::Drained, t0, drain_end);
             update_position();
             mix_sync(MixFade, FadeHold);
@@ -4168,7 +4168,10 @@ void Engine::output_loop()
                 return true;
             }
             lpa_idle_set(false);
+            int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
             sink_->drain();
+            if (t0)
+                timed(EngineEvent::Drained, t0, mono_ns());
             return false;
         }
         if (sink_->tail())

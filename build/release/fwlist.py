@@ -24,6 +24,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}")
 PIN = re.compile(r"[0-9a-f]{32}")
 NO_UTC = "1970-01-01T00:00:00Z"
 FEED = "player-1"
+MIN_INSTALLER = "minInstaller"
 NOTE_LINES, NOTE_TEXT = 3, 40
 NOTE = re.compile(r"[\x20-\x7e]{1,%d}" % NOTE_TEXT)
 PLSHOW = ("key", "board", "version", "seq", "pin", "pinver", "size", "sha", "notes_size", "notes_sha")
@@ -116,8 +117,12 @@ def utc(path):
     return t[:-1]
 
 
+def tool(v):
+    return isinstance(v, str) and re.fullmatch(r"[0-9.]+", v) and v.count(".") == 2 and fwseq("v" + v) != 0
+
+
 def site(path):
-    boards, keys = {}, []
+    boards, keys, installer = {}, [], None
     for n, line in enumerate(read(path).decode().splitlines(), 1):
         w = line.split()
         if len(w) >= 2 and (w[1] == "listed" and len(w) <= 3 or w[1] == "held" and len(w) >= 3) and \
@@ -130,11 +135,15 @@ def site(path):
             boards[w[0]] = (w[1], since)
         elif len(w) == 2 and w[0] == "key" and re.fullmatch(r"[0-9a-f]{16}", w[1]):
             keys.append(w[1])
+        elif len(w) == 2 and w[0] == "installer":
+            if installer or not tool(w[1]):
+                fail(f"{path}:{n}: installer {w[1]}, want one version of the installer, N.N.N with no v")
+            installer = w[1]
         else:
-            fail(f"{path}:{n} is not a board or key line: {line!r}")
+            fail(f"{path}:{n} is not a board, key or installer line: {line!r}")
     if not any(s == "listed" for s, _ in boards.values()):
         fail(f"{path} lists no board")
-    return boards, keys
+    return boards, keys, installer
 
 
 def sizes(path):
@@ -298,7 +307,7 @@ def channels(dirs):
 
 
 def build(a):
-    boards, _ = site(a.site)
+    boards, _, _ = site(a.site)
     have = sizes(a.list)
     dirs = []
     if os.path.isdir(a.fw):
@@ -320,7 +329,7 @@ def build(a):
 def player(a):
     if not stamp(a.built):
         fail(f"built {a.built!r} is not a UTC stamp of a real date")
-    boards, _ = site(a.site)
+    boards, _, installer = site(a.site)
     have = sizes(a.list)
     dirs = []
     fw, pl = os.path.join(a.tree, "fw"), os.path.join(a.tree, "player")
@@ -347,6 +356,8 @@ def player(a):
     rel.sort(key=lambda e: -e["seq"])
     early.sort(key=lambda e: -e["seq"])
     o = {"format": FEED, "built": a.built, "release": rel, "early": early}
+    if installer:
+        o[MIN_INSTALLER] = installer
     data = (json.dumps(o, indent=2) + "\n").encode()
     reader(data, "the list", FEED)
     tmp = a.out + ".tmp"
@@ -354,7 +365,7 @@ def player(a):
         f.write(data)
     os.replace(tmp, a.out)
     print(f"fwlist.py: {a.out} built {a.built} release {' '.join(e['version'] for e in rel) or '-'} "
-          f"early {' '.join(e['version'] for e in early) or '-'}")
+          f"early {' '.join(e['version'] for e in early) or '-'}" + (f" installer {installer}" if installer else ""))
 
 
 def jint(v):
@@ -373,6 +384,8 @@ def reader(data, what, form=1):
     feed = form == FEED
     if feed and not stamp(o.get("built")):
         fail(f"{what} built {o.get('built')!r} is not a UTC stamp of a real date")
+    if feed and MIN_INSTALLER in o and not tool(o[MIN_INSTALLER]):
+        fail(f"{what} {MIN_INSTALLER} {o[MIN_INSTALLER]!r} is no version of the installer, N.N.N with no v")
     seen, lines = set(), set()
     for ch in ("release", "early"):
         for e in o.get(ch) if feed and isinstance(o.get(ch), list) else []:

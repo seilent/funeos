@@ -33,7 +33,8 @@ namespace fd::inst {
 
 namespace {
 
-constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2, kShotMs = 1500, kListMs = 1000;
+constexpr UINT kEventMsg = WM_APP + 1, kApplyMsg = WM_APP + 2, kShotMs = 1500, kListMs = 1000, kOutdatedMs = 5000,
+               kLeaveMs = 500;
 constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
@@ -87,7 +88,7 @@ const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PRE
                                 IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING,
                                 IDD_PLAYER,  IDD_UNIT};
 
-enum class Ev { Show, Note, Ask, Choose, Pick, Unit, End, Report, Driver, Boards };
+enum class Ev { Show, Note, Ask, Choose, Pick, Unit, End, Report, Driver, Boards, Outdated };
 
 struct Event {
     Ev kind = Ev::Show;
@@ -439,6 +440,8 @@ DWORD WINAPI work(void* lister)
             e->text += (i > 1 ? "\n" : "") + env.a105.lines[i];
         post(e);
     }
+    if (!env.feed.outdated.empty())
+        ui.say(env.feed.outdated);
     for (const std::string& w : env.warnings)
         ui.say(w);
     FlowIo io{*env.usb, clock, log, env.key, *env.stock, ui};
@@ -543,6 +546,42 @@ DWORD WINAPI list_work(void* arg)
         post(e);
     }
     return 0;
+}
+
+struct Outdated {
+    ReleaseIn in;
+    HWND sink = nullptr;
+};
+
+DWORD WINAPI outdated_work(void* arg)
+{
+    std::unique_ptr<Outdated> o((Outdated*)arg);
+    Log log(system_clock());
+    std::string text = installer_outdated(o->in, log);
+    if (text.empty())
+        return 0;
+    Event* e = new Event;
+    e->kind = Ev::Outdated;
+    e->text = text;
+    if (!PostMessageW(o->sink, kEventMsg, 0, (LPARAM)e))
+        delete e;
+    return 0;
+}
+
+HANDLE outdated_start()
+{
+    if (g->shot != Page::Count || !g->args.release_dir.empty())
+        return nullptr;
+    Outdated* o = new Outdated;
+    o->in.version = g->args.version;
+    o->in.stall_ms = kOutdatedMs;
+    if (!g->args.feed.empty())
+        o->in.feed = g->args.feed;
+    o->sink = g->sink;
+    HANDLE t = CreateThread(nullptr, 0, outdated_work, o, 0, nullptr);
+    if (!t)
+        delete o;
+    return t;
 }
 
 void list_end()
@@ -1283,6 +1322,11 @@ void handle(const Event& e)
         plugged_row(e.players);
         buttons(g->shown);
         break;
+    case Ev::Outdated:
+        st(Page::Welcome).status = e.text;
+        if (HWND h = g->pages[(int)Page::Welcome])
+            set_text(h, IDC_STATUS, e.text);
+        break;
     }
 }
 
@@ -1527,6 +1571,7 @@ void init_page(HWND h, Page p)
     SendDlgItemMessageW(h, IDC_PROGRESS, PBM_SETMARQUEE, TRUE, 0);
     if (p == Page::Welcome) {
         set_text(h, IDC_TEXT, kIntro);
+        set_text(h, IDC_STATUS, st(p).status);
         CheckRadioButton(h, IDC_INSTALL, IDC_LOGS, IDC_INSTALL);
     } else if (p == Page::Restore) {
         set_text(h, IDC_R4, kRestoreSonyLabel);
@@ -1636,6 +1681,7 @@ bool shot_state(const std::string& name)
         std::vector<std::string> players;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
+        {"welcome-outdated", Page::Welcome, Gate::None, "", fill(kInstallerOutdated, {kDownloadUrl})},
         {"player", Page::Player, Gate::None, "", "", false, false, false, {}, {}, shipped_players()},
         {"unit", Page::Unit, Gate::None, kA30UnitAsk, "", false, false, false, {}, {},
          {"NW-A30 series, serial ending 0123, last used 2026-12-13 for an install",
@@ -2060,6 +2106,7 @@ int wizard_main(const WizardArgs& args)
     h.nStartPage = app.shot == Page::Count ? 0 : (UINT)app.shot;
     h.ppsp = psp;
     h.pfnCallback = sheet_proc;
+    HANDLE outdated = app.sink ? outdated_start() : nullptr;
     INT_PTR rc = app.sink ? PropertySheetW(&h) : -1;
     list_end();
     for (HANDLE t : {app.worker, app.driver})
@@ -2076,7 +2123,12 @@ int wizard_main(const WizardArgs& args)
     if (SUCCEEDED(co))
         CoUninitialize();
     g = nullptr;
-    return rc < 0 ? 1 : app.shot_rc;
+    int code = rc < 0 ? 1 : app.shot_rc;
+    if (outdated && WaitForSingleObject(outdated, kLeaveMs) == WAIT_TIMEOUT)
+        ExitProcess((UINT)code);
+    if (outdated)
+        CloseHandle(outdated);
+    return code;
 }
 
 }

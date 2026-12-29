@@ -171,6 +171,11 @@ site_read() {
             keyids+=("$b")
             continue
         fi
+        if [[ $a == installer ]]; then
+            [[ $b =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && $(fwseq "v$b") != 0 ]] ||
+                die "$sitetxt: installer $b, want a version of the installer, N.N.N with no v"
+            continue
+        fi
         [[ $a =~ ^[a-z0-9]+$ && -z ${status[$a]:-} ]] || die "$sitetxt: board $a"
         case $b in
             listed) listed+=("$a") ;;

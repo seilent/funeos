@@ -81,6 +81,7 @@ extern const char* const kPinRefused;
 extern const char* const kPinMissing;
 extern const char* const kPinNotInFolder;
 extern const char* const kNotDownloaded;
+extern const char* const kInstallerOutdated;
 extern const char* const kPutsVersion;
 extern const char* const kUpFromTo;
 extern const char* const kUpNews;

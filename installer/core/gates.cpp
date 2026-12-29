@@ -167,6 +167,7 @@ const char* const kPinMissing = "funeOS {0}, the version this install started wi
                                 "to get it.";
 const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. {2}";
 const char* const kNotDownloaded = "funeOS did not download ({0}). {1}";
+const char* const kInstallerOutdated = "This installer is out of date: the new version is at {0}.";
 const char* const kPutsVersion = "The player gets funeOS {0}.";
 const char* const kUpFromTo = "Updating funeOS {0} to {1}.";
 const char* const kUpNews = "What's new:";

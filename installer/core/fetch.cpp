@@ -47,7 +47,7 @@ constexpr const char* kRecordFile = "feed.txt";
 constexpr const char* kCancelled = "The download was cancelled.";
 constexpr const char* kNames = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
 constexpr size_t kListSig = sig::kIdLen + sig::kSigLen, kChannelMax = 32;
-constexpr uint64_t kListMax = 64 * 1024, kStallMs = 60000, kSayMs = 2000, kMb = 1000000;
+constexpr uint64_t kListMax = 64 * 1024, kSayMs = 2000, kMb = 1000000;
 constexpr int64_t kAheadS = 86400;
 
 struct Entry {
@@ -60,7 +60,7 @@ struct Entry {
 };
 
 struct Feed {
-    std::string origin, key, built;
+    std::string origin, key, built, min_installer;
     std::vector<Entry> release, all;
 };
 
@@ -331,7 +331,7 @@ bool fetch_text(const ReleaseIn& in, const std::string& url, uint64_t cap, const
     out.clear();
     bool over = false;
     HttpGot g;
-    bool ok = http_get(url, agent(in), kStallMs, [&](const uint8_t* p, size_t n) {
+    bool ok = http_get(url, agent(in), in.stall_ms, [&](const uint8_t* p, size_t n) {
         over = out.size() + n > cap;
         if (!over)
             out.append((const char*)p, n);
@@ -360,7 +360,7 @@ bool fetch_file(const ReleaseIn& in, const std::string& url, const std::string& 
     uint64_t got = 0;
     bool over = false, wrote = true;
     HttpGot g;
-    bool ok = http_get(url, agent(in), kStallMs, [&](const uint8_t* p, size_t n) {
+    bool ok = http_get(url, agent(in), in.stall_ms, [&](const uint8_t* p, size_t n) {
         got += n;
         over = got > cap;
         wrote = !over && fwrite(p, 1, n, f) == n;
@@ -566,7 +566,9 @@ std::string built_check(const std::string& data, const Feed& f, Log& log)
     return "";
 }
 
-std::string read_feed(const std::string& data, const ReleaseIn& in, bool dev, Feed& f, Log& log)
+uint32_t tool_seq(const std::string& v) { return sig::fwseq(v[0] == 'v' ? v : "v" + v); }
+
+std::string feed_list(const ReleaseIn& in, bool dev, Feed& f, Log& log)
 {
     f.origin = origin_of(in.feed, dev);
     if (f.origin.empty())
@@ -596,11 +598,26 @@ std::string read_feed(const std::string& data, const ReleaseIn& in, bool dev, Fe
         log.line("the release list does not read: " + why);
         return "the release list does not read";
     }
-    why = built_check(data, f, log);
-    if (why.empty())
-        log.line("release list " + in.feed + ": " + std::to_string(body.size()) + " bytes, key " + f.key + ", built " +
-                 f.built);
-    return why;
+    const Node* min = top.at("minInstaller");
+    if (min && (!text_of(min, f.min_installer) || !tool_seq(f.min_installer))) {
+        log.line("the release list's minInstaller is no version: '" + journal_shown(min->text) + "'");
+        f.min_installer.clear();
+    }
+    log.line("release list " + in.feed + ": " + std::to_string(body.size()) + " bytes, key " + f.key + ", built " +
+             f.built);
+    return "";
+}
+
+std::string read_feed(const std::string& data, const ReleaseIn& in, bool dev, Feed& f, Log& log)
+{
+    std::string why = feed_list(in, dev, f, log);
+    return why.empty() ? built_check(data, f, log) : why;
+}
+
+std::string outdated(const Feed& f, const ReleaseIn& in)
+{
+    uint32_t own = tool_seq(in.version), min = tool_seq(f.min_installer);
+    return own && own < min ? fill(kInstallerOutdated, {kDownloadUrl}) : "";
 }
 
 template <class Has> const Entry* pick(const Feed& f, Has has)
@@ -698,6 +715,12 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
     return "";
 }
 
+std::string installer_outdated(const ReleaseIn& in, Log& log)
+{
+    Feed f;
+    return tool_seq(in.version) && feed_list(in, !release_build(), f, log).empty() ? outdated(f, in) : "";
+}
+
 std::string feed_newest(const std::string& data, const ReleaseIn& in, const std::string& board, FeedNewest& out,
                         Log& log)
 {
@@ -727,6 +750,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
     Feed feed;
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
     const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
+    sony.outdated = why.empty() ? outdated(feed, in) : "";
     out.offered = pair && (e != nullptr || !list.empty());
     for (size_t i = 0; i < kFeedCount; i++) {
         const Entry* best = why.empty() ? pick(feed, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;

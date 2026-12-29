@@ -750,6 +750,8 @@ int flow(const std::string& data, const Args& args)
         return 3;
     }
     std::string why = run_start(data, rel, install, pick, env, log);
+    if (!env.feed.outdated.empty())
+        printf("%s\n", env.feed.outdated.c_str());
     if (env.a105.cancelled) {
         log.line("cancelled: " + why);
         printf("\n%s: %s\nNothing on the player was changed.\n", outcome_name(Outcome::Cancelled), why.c_str());

@@ -9,11 +9,13 @@
 namespace fd::inst {
 
 constexpr const char* kFeedUrl = "https://funeos.com/player/index.json";
+constexpr const char* kDownloadUrl = "https://funeos.com/download";
 
 struct ReleaseIn {
     std::string dir, feed = kFeedUrl, version = "dev", rerun, retry;
     std::function<bool()> cancelled;
     std::function<void(const std::string&)> say;
+    uint64_t stall_ms = 60000;
 };
 
 constexpr const char* kNotListed = "the release list does not name it";
@@ -46,6 +48,7 @@ inline size_t feed_index(const std::string& board)
 struct SonyFeed {
     FeedImage latest[kFeedCount];
     std::vector<FeedImage> all;
+    std::string outdated;
 
     const FeedImage* of(const UptBoard& b) const
     {
@@ -54,6 +57,7 @@ struct SonyFeed {
     }
 };
 
+std::string installer_outdated(const ReleaseIn& in, Log& log);
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
                        Log& log);
 std::string feed_newest(const std::string& data, const ReleaseIn& in, const std::string& board, FeedNewest& out,

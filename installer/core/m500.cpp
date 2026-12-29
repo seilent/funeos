@@ -1503,7 +1503,7 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
     if (!j_.add("seen", word))
         return journal_failed();
     std::string state = held.empty() ? "" : state_name();
-    if (!j_.add("apply_failed", st.start ? "funeos" : "part"))
+    if (held.empty() && !j_.add("apply_failed", st.start ? "funeos" : "part"))
         return journal_failed();
     if (held.empty())
         state = st.start ? kM500StateEarlier : state_name();

@@ -1442,6 +1442,7 @@ public:
     void set_card_gen(std::function<uint32_t()> f) { card_gen_ = std::move(f); }
     void set_mount_seq(std::function<MountSeq()> f) { mount_seq_ = std::move(f); }
     bool mount_shown() const { return storage_ && storage_form_ == StoreForm::Mounting; }
+    bool band_shown() const { return mount_shown() || formatting_shown(); }
     const std::string& mount_text() const { return mount_band_.step.text; }
     const BusyBand& mount_band() const { return mount_band_; }
     const Frame& band_frame() const { return band_fr_; }

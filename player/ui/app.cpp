@@ -24805,7 +24805,7 @@ void App::render_storage(Canvas& c)
     render_form(c, sys_header(), sys_line().c_str());
     if (storage_settled())
         return;
-    if (storage_form_ == StoreForm::Mounting) {
+    if (band_shown()) {
         draw_mount_band(c, now_, true);
         return;
     }
@@ -24849,6 +24849,8 @@ std::string App::mount_line() const
 
 BandStep App::mount_step() const
 {
+    if (storage_form_ == StoreForm::Formatting)
+        return {};
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
     if (r.step == RunStep::Repair)
         return {r.known ? "checking " + std::to_string(r.k) + " of " + std::to_string(r.n) : "checking"};
@@ -24862,7 +24864,8 @@ BandStep App::mount_step() const
 int App::mount_part(uint64_t w) const
 {
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
-    if (r.step != RunStep::Repair || !r.known || !r.total)
+    if (storage_form_ == StoreForm::Formatting || r.step != RunStep::Repair || !r.known || !r.total ||
+        (r.n == 1 && r.total == 1))
         return -1;
     return (int)std::min(w * std::min(r.done, r.total) / r.total, w * 99 / 100);
 }
@@ -25017,7 +25020,7 @@ Rect App::draw_mount_band(Canvas& c, int64_t now, bool whole)
 
 bool App::mount_due(int64_t now, bool pan) const
 {
-    return mount_shown() && band_due(mount_band_, now, mount_fill(), mount_step(), pan);
+    return band_shown() && band_due(mount_band_, now, mount_fill(), mount_step(), pan);
 }
 
 namespace {
@@ -25109,7 +25112,7 @@ void App::sys_step(int64_t now)
         sys_line_key_ = std::move(line);
         sys_line_ver_++;
     }
-    if (mount_shown() && !storage_settled())
+    if (band_shown() && !storage_settled())
         band_step(mount_band_, now, mount_step());
     std::string row = std::to_string((int)storage_form_) + '\n' + (mount_shown() ? mount_band_.step.text : "");
     if (fresh || row != sys_row_key_) {
@@ -25144,7 +25147,7 @@ void App::sys_ops(Frame& f, int64_t now)
         }
         return;
     }
-    bool moving = !po_ && ((mount_shown() && !storage_settled()) || toast_.moving(now));
+    bool moving = !po_ && ((band_shown() && !storage_settled()) || toast_.moving(now));
     f.reset(palette(ui_scheme()).bg, po_ ? "power" : "storage", (int)phase_, (int)over_,
             page_full_ ? (moving ? kFrameFull : kFrameFull | kFrameRest) : 0u);
     sys_step(now);
@@ -25166,7 +25169,7 @@ void App::sys_ops(Frame& f, int64_t now)
     }
     if (po_)
         return;
-    if (mount_shown() && !storage_settled())
+    if (band_shown() && !storage_settled())
         band_ops(f, mount_band_, now, mount_fill(), sys_top());
     if (sys_row_on())
         if (Op* o = f.add(OpKind::Quad, kSysOpRow)) {
@@ -44453,7 +44456,7 @@ const char* App::motion_term(bool* idle) const
                : lock_.lyric_fading(now_) ? kTermWords
                                           : nullptr;
     if (storage_ && page_settled() && !style_on())
-        return (mount_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
+        return (band_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())
             if (const char* t = style_.motion_term(now_, style_parts_shown(), idle))

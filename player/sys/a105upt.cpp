@@ -419,7 +419,7 @@ std::string upt_keep_text(const std::string& why)
 
 std::string upt_confirm_text(const UptInfo& info)
 {
-    if (board::card_stage(board::kUpdateKind) && info.why.empty())
+    if (board::card_stage(board::kUpdateKind) && info.why == "no statement")
         return std::string(board::kUpdateFile) + ".sig not found";
     if (info.why == "statement key")
         return std::string(board::kUpdateFile) + " is signed with an unknown key";

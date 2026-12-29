@@ -19,7 +19,7 @@ namespace fd {
 
 constexpr size_t kBatteryLogCap = 128 * 1024;
 constexpr int64_t kBatteryLogMs = 300000, kBatteryLevelGapMs = 60000, kBatteryCheckMs = 1000;
-constexpr int64_t kBatterySleptMs = 60000;
+constexpr int64_t kBatterySleptMs = 60000, kSocSleptMs = 500, kSocWarmMs = 120000;
 
 struct BatteryClock {
     int64_t wall = 0, up_ms = 0, awake_ms = 0;
@@ -47,6 +47,7 @@ public:
     {
         BatteryClock c = clock_();
         int64_t slept = c.up_ms - c.awake_ms;
+        rested(c);
         BatterySample was = last_;
         was.capacity = s.capacity;
         const char* why = nullptr;
@@ -74,12 +75,21 @@ public:
     void mark(const char* why, const BatterySample& s)
     {
         BatteryClock c = clock_();
+        rested(c);
         count(s, c);
         last_ = s;
         write_(why, line(why, s, c));
     }
 
 private:
+    void rested(const BatteryClock& c)
+    {
+        int64_t slept = c.up_ms - c.awake_ms;
+        if (slept - soc_slept_ >= kSocSleptMs)
+            soc_from_ = c.awake_ms + kSocWarmMs;
+        soc_slept_ = slept;
+    }
+
     struct Files {
         std::string supply, mv, ma, temp, soc;
         bool found = false;
@@ -175,9 +185,10 @@ private:
                            bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) +
                            " wifi" + bit(s.wifi);
         std::string end = " saver " + std::to_string(s.saver);
-        return [f = files_, head = std::move(head), tail = std::move(tail), end = std::move(end)] {
+        return [f = files_, head = std::move(head), tail = std::move(tail), end = std::move(end),
+                warm = c.awake_ms >= soc_from_] {
             std::string mid = reads(*f);
-            return head + mid + tail + soc(*f) + end;
+            return head + mid + tail + (warm ? soc(*f) : "") + end;
         };
     }
 
@@ -188,7 +199,7 @@ private:
     BatteryUses uses_;
     BatteryClock said_;
     BatterySample last_;
-    int64_t at_ = -1, check_ = 0, slept_ms_ = 0;
+    int64_t at_ = -1, check_ = 0, slept_ms_ = 0, soc_slept_ = 0, soc_from_ = 0;
     bool seen_ = false;
 };
 

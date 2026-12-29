@@ -308,6 +308,15 @@ bool seq_after(uint32_t a, uint32_t b)
     return a && d && d < 0x800000;
 }
 
+uint32_t Engine::ring_ms() const
+{
+    uint32_t bps = ring_bps_.load(std::memory_order_acquire), was = turn_bps_.load(std::memory_order_acquire);
+    uint32_t tail = ring_.tail(), used = ring_.head() - tail, old = 0;
+    if (was)
+        old = std::min(used, uint32_t(std::max(0, int32_t(turn_at_.load(std::memory_order_relaxed) - tail))));
+    return bps ? uint32_t((old ? uint64_t(old) * 1000 / was : 0) + uint64_t(used - old) * 1000 / bps) : 0;
+}
+
 int64_t Engine::clock_ns(clockid_t id)
 {
     if (int64_t (*fn)(clockid_t) = clock_fn_.load(std::memory_order_relaxed))
@@ -837,6 +846,8 @@ void Engine::output_loop()
     uint64_t tr_base = 0;
     uint32_t tr_q[3] = {}, tr_ms = 0;
 
+    int64_t xn_at = 0, xn_cpu = 0;
+
     auto rs_store = [&]() { out_rs_.store(rs_req << 16 | rs_done, std::memory_order_release); };
     auto pay_owed = [&]() {
         if (!took_owed)
@@ -851,6 +862,7 @@ void Engine::output_loop()
         settle_watch_.store(rs_psv, std::memory_order_relaxed);
         rs_hw = UINT64_MAX;
         pcm_run = false;
+        xn_at = 0;
         rs_store();
         pay_owed();
     };
@@ -865,6 +877,7 @@ void Engine::output_loop()
     };
     auto rs_stop = [&]() {
         pcm_run = false;
+        xn_at = 0;
         rs_settle();
     };
     auto rs_seen = [&](uint64_t hw) {
@@ -2199,7 +2212,18 @@ void Engine::output_loop()
             }
         }
         if (!lng || !open) {
+            int64_t xn_from = mono_ns(), xn_last = xn_at, xn_c = xn_cpu;
+            uint32_t xn_was = sink_->xruns();
             int r = open && late_prep && !pay_prep() ? kWritePrepareFailed : sink_->write(p, frames);
+            xn_at = mono_ns();
+            timespec xn_t{};
+            clock_gettime(CLOCK_THREAD_CPUTIME_ID, &xn_t);
+            xn_cpu = int64_t(xn_t.tv_sec) * 1000000000 + xn_t.tv_nsec;
+            if (uint32_t n = sink_->xruns(); n != xn_was && xn_last && !live) {
+                const uint32_t w[5] = {n, ring_ms(), uint32_t((xn_from - xn_last) / 1000000),
+                                       uint32_t((xn_at - xn_last) / 1000000), uint32_t((xn_cpu - xn_c) / 1000000)};
+                xrun_words_.store(w);
+            }
             uint32_t took = frames;
             if (open && live && sink_->dac())
                 dl_skip += frames - (r > 0 ? std::min(uint32_t(r), frames) : 0);

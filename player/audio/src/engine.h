@@ -279,6 +279,10 @@ struct FullGenProbe {
     int first_nice = 0, last_nice = 0;
 };
 
+struct XrunNote {
+    uint32_t count = 0, ring_ms = 0, before_ms = 0, gap_ms = 0, cpu_ms = 0;
+};
+
 struct FadeProbe {
     uint32_t rate = 0, written = 0, start = 0, ms = 0;
     bool started = false;
@@ -713,6 +717,7 @@ public:
         return started_ && n != kNoNice;
     }
     uint32_t xruns() const { return xruns_.load(); }
+    uint32_t xrun_note(XrunNote& n) const;
     uint32_t playing_gen() const { return play_gen_.load(); }
     uint32_t playing_track() const { return play_track_.load(); }
     uint64_t position() const { return play_pos().frame; }
@@ -889,6 +894,7 @@ private:
     void lpa_idle_set(bool on);
     SeqWords<5> rb_words_;
     SeqWords<4> fade_words_;
+    SeqWords<5> xrun_words_;
     uint32_t rb_done_ = 0;
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};
     std::atomic<bool> screen_off_{false};

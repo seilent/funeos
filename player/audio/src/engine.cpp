@@ -744,15 +744,6 @@ bool Engine::start_filled() const
     return full_ms_.load(std::memory_order_acquire) || !ui_floor_.load(std::memory_order_acquire);
 }
 
-uint32_t Engine::ring_ms() const
-{
-    uint32_t bps = ring_bps_.load(std::memory_order_acquire), was = turn_bps_.load(std::memory_order_acquire);
-    uint32_t tail = ring_.tail(), used = ring_.head() - tail, old = 0;
-    if (was)
-        old = std::min(used, uint32_t(std::max(0, int32_t(turn_at_.load(std::memory_order_relaxed) - tail))));
-    return bps ? uint32_t((old ? uint64_t(old) * 1000 / was : 0) + uint64_t(used - old) * 1000 / bps) : 0;
-}
-
 int64_t Engine::rt_cpu() const
 {
     int64_t sum = 0;
@@ -1429,6 +1420,14 @@ uint32_t Engine::full_gen_probe(FullGenProbe& p) const
         p.last_nice = int(v[8] & 255) - 128;
         return s0;
     }
+}
+
+uint32_t Engine::xrun_note(XrunNote& n) const
+{
+    uint32_t w[5];
+    uint32_t s = xrun_words_.load(w);
+    n = {w[0], w[1], w[2], w[3], w[4]};
+    return s;
 }
 
 uint32_t Engine::fade_probe(FadeProbe& p) const

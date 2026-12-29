@@ -25095,7 +25095,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
     uint32_t late_seen[4] = {};
     uint32_t catchups_seen = 0;
-    uint32_t fullgen_seen = 0;
+    uint32_t fullgen_seen = 0, xrun_note_seen = 0;
     uint32_t refills_seen = 0;
     uint32_t starts_seen = 0;
     size_t streams_seen = 0;
@@ -25629,6 +25629,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
                     printf("funeos: xruns %u\n", xruns_seen);
+                }
+                if (fa::XrunNote xn; engine) {
+                    uint32_t s = engine->xrun_note(xn);
+                    if (s != xrun_note_seen) {
+                        xrun_note_seen = s;
+                        printf("funeos: sound stop %u, %u ms decoded ahead, %u ms since the last write, %u of them "
+                               "before this one, output cpu %u ms\n",
+                               xn.count, xn.ring_ms, xn.gap_ms, xn.before_ms, xn.cpu_ms);
+                    }
                 }
                 for (int t = 0; engine && t < 4; t++) {
                     uint32_t late = engine->wait_stats(fa::EngineThread(t)).late;

@@ -4780,8 +4780,9 @@ void Style::two_covers()
     const Side& o = sides_[1 - np];
     if (!move_.pic || sides_[np].screen != (int)Screen::Np)
         return;
-    bool hero = o.screen == (int)Screen::Album || o.screen == (int)Screen::Playlist;
-    bool row = art_list(o) && o.screen != (int)Screen::Songs && o.rings && o.ring_row >= 0;
+    bool hero = o.screen == (int)Screen::Album ||
+                (o.screen == (int)Screen::Playlist && same_rect(move_.rest, hero_art()));
+    bool row = art_list(o) && o.screen != (int)Screen::Songs && !queue_list(o) && o.rings && o.ring_row >= 0;
     int song = np_flight(), album = hero ? kCellAlbum : row ? o.cell[o.ring_row % kArtSlots] : -1;
     const Cell& c = cells_[song];
     if (album < 0 || !c.track || c.key || !cell_shows(song) || !cell_shows(album) || !tiles_.own_art(c.id))
@@ -5550,7 +5551,8 @@ void Style::open_play(uint32_t id, int64_t now, uint32_t track)
     else if (s == Screen::Playlist && prov_on_ && sd.lib.snap && sd.lib.lists && sd.item < sd.lib.lists->lists.size() &&
              prov_.album == list_album(*sd.lib.snap, sd.lib.lists->lists[sd.item]))
         from = hero;
-    else if (!library && s == Screen::Songs && row >= first_row(sd) && row < rows_shown(sd))
+    else if (!library && (s == Screen::Songs || (s == Screen::Playlist && prov_on_ && !play_ask_.shuffle)) &&
+             row >= first_row(sd) && row < rows_shown(sd))
         from = row_art(sd, row);
     else if (!library && s == Screen::Home)
         from = recent_whole(play_ask_.pin, Thing::Song, play_ask_.item, now);

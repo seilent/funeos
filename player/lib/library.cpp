@@ -2034,7 +2034,8 @@ void Library::run()
         }
         if (done)
             log_info("funeos: scan artist keys %zu kept, %zu left, %zu old in %lld ms\n", kept, left, old, keys_ms);
-        if (done && now_card && !quitting && st.error != "cancelled" && diff.card && log_seam.reconcile) {
+        if (done && now_card && !quitting && st.error != "cancelled" && diff.card && log_seam.reconcile &&
+            (!log_seam.area || diff.card != log_seam.area())) {
             struct statvfs v;
             diff.now = next;
             diff.before = cur;

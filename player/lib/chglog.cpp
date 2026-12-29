@@ -2096,6 +2096,11 @@ void ChgLog::mount(const std::string& root, const std::string& dir, const CardPi
     s->files = root + "/" + kCardDir + "/" + kLogDir + "/";
     s->usable = pin.id && pin.state != CardIdState::IoError && !dir.empty();
     std::lock_guard<std::mutex> l(mu_);
+    if (s->id && area_ && area_->id == s->id) {
+        fprintf(stderr, "funeos: chglog: the card has the id of the internal storage, no log on it\n");
+        s->id = 0;
+        s->usable = false;
+    }
     if (card_) {
         part(card_);
         card_->gone = true;
@@ -2119,6 +2124,12 @@ void ChgLog::mount_area(const std::string& root, const std::string& dir, uint64_
     s->area = true;
     s->usable = id && !root.empty() && !dir.empty();
     std::lock_guard<std::mutex> l(mu_);
+    if (id && card_ && card_->id == id) {
+        fprintf(stderr, "funeos: chglog: the card has the id of the internal storage, no log on it\n");
+        part(card_);
+        card_->gone = true;
+        card_.reset();
+    }
     if (area_) {
         part(area_);
         area_->gone = true;
@@ -3694,20 +3705,29 @@ uint8_t file_type(const std::string& name)
 
 }
 
+static size_t album_folder(const std::string& name)
+{
+    size_t at = name.find('\n');
+    at = at == std::string::npos ? at : name.find("\n", at + 1);
+    return at == std::string::npos || name.compare(at + 1, 1, "/") != 0 ? std::string::npos : at + 2;
+}
+
 std::string log_rel(const std::string& name)
 {
     if (area_rel(name))
         return name.substr(kAreaPrefixLen);
-    size_t at = name.find(std::string("\n/") + kAreaPrefix);
-    return at == std::string::npos ? name : name.substr(0, at + 2) + name.substr(at + 2 + kAreaPrefixLen);
+    size_t at = album_folder(name);
+    return at == std::string::npos || name.compare(at, kAreaPrefixLen, kAreaPrefix) != 0
+               ? name
+               : name.substr(0, at) + name.substr(at + kAreaPrefixLen);
 }
 
 std::string log_view(const std::string& name) { return kAreaPrefix + name; }
 
 std::string log_view_album(const std::string& name)
 {
-    size_t at = name.find("\n/");
-    return at == std::string::npos ? name : name.substr(0, at + 2) + kAreaPrefix + name.substr(at + 2);
+    size_t at = album_folder(name);
+    return at == std::string::npos ? name : name.substr(0, at) + kAreaPrefix + name.substr(at);
 }
 
 uint64_t album_log_key(const Snapshot& s, uint32_t album) { return hash64(log_rel(album_name(s, album))); }
@@ -4023,7 +4043,10 @@ void ChgLog::moves_read(const ScopeRef& s)
         return;
     s->moves_in = true;
     std::vector<uint8_t> b;
-    if (!read_file(s->dir + "/" + kLogMoves, b, kMovesMax))
+    struct stat st;
+    const std::string path = s->dir + "/" + kLogMoves;
+    s->moves_out = stat(path.c_str(), &st) == 0 && st.st_size > (off_t)kMovesMax;
+    if (s->moves_out || !read_file(path, b, kMovesMax))
         return;
     s->moves_out = true;
     s->moves = moves_of(b, s->id);
@@ -4043,7 +4066,8 @@ void ChgLog::moves_put(const ScopeRef& s)
     bool ok = true;
     if (!all.empty()) {
         std::vector<uint8_t> b = moves_bytes(all, s->id);
-        ok = write_atomic(path, b.data(), b.size(), "", board::kDataMode);
+        errno = EFBIG;
+        ok = b.size() <= kMovesMax && write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     } else if (s->moves_out) {
         ok = ::unlink(path.c_str()) == 0 || errno == ENOENT;
     }

@@ -171,7 +171,7 @@ SyncKeys::~SyncKeys() { link_wipe(priv_.data(), priv_.size()); }
 bool SyncKeys::fail(const std::string& file, const std::string& what)
 {
     fprintf(stderr, "funeos: sync store %s: %s\n", file.c_str(), what.c_str());
-    if (ready_ || why_.empty())
+    if (ready_ || why_.empty() || what == kSyncNewer)
         why_ = what == kSyncNewer ? what : file + " " + what;
     ready_ = false;
     return false;

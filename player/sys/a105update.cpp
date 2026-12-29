@@ -1020,6 +1020,7 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
             return Early::Rearm;
         }
         why = "writing record, re-armed";
+        word = "held";
         return rearm(Early::Rearm);
     }
     uint8_t boot[32];

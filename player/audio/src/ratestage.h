@@ -16,6 +16,8 @@ uint32_t q27_out(const int32_t* q27, uint32_t frames, OutFormat f, int32_t gain,
 
 using StagePut = bool (*)(void* ctx, const uint8_t* bytes, uint32_t frames);
 
+uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts);
+
 class RateStage {
 public:
     explicit RateStage(uint32_t coef_cap = kStageCoefCap);

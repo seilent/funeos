@@ -163,6 +163,11 @@ public:
     bool lpa() const override { return fd::board::kLpaLong; }
     bool own_dac() const override { return true; }
     bool native_rate(const PcmFormat& f) const override { return run_rate(f.rate) != 0; }
+    uint32_t down_ratio(const PcmFormat& in, uint32_t top) override
+    {
+        uint32_t t = in.channels > 2 || (in.pad & kLiveFlag) ? 0 : down_rate(in, 2, top, 3);
+        return t ? in.rate / t : 1;
+    }
     int poll_fd() const override { return open_ ? efd_ : -1; }
     int64_t deep_wait_ns(int64_t period_ns) override;
     uint32_t tail() const override { return stage_.delay(); }

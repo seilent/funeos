@@ -109,22 +109,6 @@ bool AlsaSink::held()
     return true;
 }
 
-uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const
-{
-    if (!top || in.rate <= top || (in.pad & kDopFlag) || channels != 2)
-        return 0;
-    for (uint32_t s = 1; s <= shifts; s++) {
-        uint32_t t = in.rate >> s;
-        if (t << s != in.rate || t > top)
-            continue;
-        bool std_rate = false;
-        for (uint32_t c : kStdRates)
-            std_rate = std_rate || c == t;
-        return std_rate && RateStage::fits(in.rate, t) ? t : 0;
-    }
-    return 0;
-}
-
 uint32_t AlsaSink::down_ratio(const PcmFormat& in, uint32_t top)
 {
     if (!loader_ || in.channels > 2 || (in.pad & kLiveFlag))

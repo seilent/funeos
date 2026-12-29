@@ -100,7 +100,6 @@ private:
     uint32_t rate_min() const { return coax_ ? fd::board::kCoaxRateMin : fd::board::kPcmRateMin; }
     bool holder() const;
     bool held();
-    uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     uint32_t twice(const PcmFormat& f) const;
     bool refused(uint32_t rate) const;

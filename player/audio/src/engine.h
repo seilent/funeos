@@ -635,6 +635,8 @@ public:
     uint32_t resumes() const { return resume_seq_.load(); }
     uint32_t take_catchup_low_ms() { return catchup_low_ms_.exchange(UINT32_MAX); }
     uint32_t refills() const { return refill_word_.load(std::memory_order_acquire); }
+    uint32_t fill_load() const { return fill_load_.load(std::memory_order_relaxed); }
+    uint32_t dec_key() const { return need_dec_.load(std::memory_order_relaxed); }
     UiGate ui_rt_ok() const;
     uint32_t ui_floor() const { return ui_floor_.load(std::memory_order_acquire); }
     uint32_t restart_pair() const { return out_rs_.load(std::memory_order_acquire); }
@@ -915,6 +917,7 @@ private:
     std::atomic<uint32_t> catchups_{0};
     std::atomic<uint32_t> catchup_low_ms_{UINT32_MAX};
     std::atomic<uint32_t> refill_word_{0};
+    std::atomic<uint32_t> fill_load_{0};
     std::atomic<uint32_t> ui_floor_{0};
     std::atomic<uint32_t> start_done_{0};
     std::atomic<uint32_t> req_seq_{0}, req_done_{0}, req_floor_{0};

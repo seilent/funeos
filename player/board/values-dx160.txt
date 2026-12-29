@@ -132,6 +132,10 @@ trait kGpuFloorNode "/sys/class/devfreq/ffa30000.rogue-g6110"
 trait kGpuFloorHz 576000000
 trait kGpuFloorRestHz 200000000
 trait kGpuDriftHz 400000000
+trait kDarkMemNode "/sys/class/devfreq/dmc"
+trait kDarkMemHz 192000000
+trait kDarkRestMs 10000
+trait kDarkLoadPct 50
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kMvGpu 1
@@ -531,6 +535,7 @@ pred ap80 0
 pred bcb 1
 pred bgal 1
 pred cpuboost 1
+pred darkrest 1
 pred drm_presenter 1
 pred dx160 1
 pred fsck 1

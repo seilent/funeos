@@ -62,6 +62,7 @@ constexpr int kStartCostPct = 0;
 constexpr bool kStartPace = false;
 constexpr int kStartEase = 0;
 constexpr bool kOutPace = false;
+constexpr unsigned kDarkLoadPct = 0;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;
 constexpr bool kDacBridge = false;

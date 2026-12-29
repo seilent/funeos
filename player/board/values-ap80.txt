@@ -132,6 +132,10 @@ trait kGpuFloorNode ""
 trait kGpuFloorHz 0
 trait kGpuFloorRestHz 0
 trait kGpuDriftHz 0
+trait kDarkMemNode ""
+trait kDarkMemHz 0
+trait kDarkRestMs 0
+trait kDarkLoadPct 0
 trait kRowsOut 0
 trait kMvSmooth 0
 trait kMvGpu 0
@@ -484,6 +488,7 @@ pred ap80 1
 pred bcb 0
 pred bgal 0
 pred cpuboost 0
+pred darkrest 0
 pred drm_presenter 0
 pred dx160 0
 pred fsck 1

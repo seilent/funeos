@@ -54,6 +54,7 @@ constexpr uint64_t kRingFillMs = 6000;
 constexpr uint64_t kRingFillMin = 1 << 20;
 constexpr uint64_t kStallMarkMs = 300;
 constexpr uint64_t kUnstallMs = 5000;
+constexpr uint32_t kFillLeastMs = 1000, kFillLowMs = 500, kFillLow = 0xffff;
 constexpr int64_t kPrimeHead = 64 * 1024;
 constexpr int64_t kGateSlack = 64 * 1024;
 constexpr bool kLiveThread = fd::board::kBtCleared || fd::board::kUsbDac;
@@ -2089,7 +2090,15 @@ void Engine::decode_loop()
     uint32_t refill_n = 0;
     uint32_t hold_seen = 0;
     int64_t hold_until = 0;
-    bool refill = true;
+    bool refill = true, fill_low = false, fill_high = false, fill_old = false;
+    int64_t fill_t0 = 0;
+    uint64_t fill_rate = 0;
+    uint32_t fill_put = 0, fill_key = 0, fill_n = 0;
+    auto put_load = [&](uint32_t pct) {
+        fill_load_.store(++fill_n << 16 | pct, std::memory_order_relaxed);
+        if (pct > fd::board::kDarkLoadPct)
+            note_event();
+    };
     uint32_t turn_at = 0;
     uint32_t flush_at = 0;
     uint32_t fx_old = 0;
@@ -2649,7 +2658,9 @@ void Engine::decode_loop()
         gap_end = false;
         gap_due = false;
         refill = true;
-        refill_t0 = 0;
+        refill_t0 = fill_t0 = 0;
+        fill_low = fill_high = false;
+        fill_old = true;
         flush_at = ring_.head();
         full_ms_.store(0, std::memory_order_relaxed);
         set_nice(-5);
@@ -4122,6 +4133,24 @@ void Engine::decode_loop()
                 room_wait(need, rate, batch);
             continue;
         }
+        if constexpr (fd::board::kDarkLoadPct > 0) {
+            fill_old = fill_old && !ring_.passed(flush_at);
+            if (!batch) {
+                fill_t0 = 0;
+                fill_low = fill_high = false;
+            } else if (!refill) {
+                fill_t0 = mono_ns();
+                fill_put = ring_put_;
+                fill_rate = rate;
+                fill_key = need_dec_.load(std::memory_order_relaxed);
+                fill_low = false;
+            } else if (ring_ms() >= kFillLowMs) {
+                fill_high = !fill_old;
+            } else if (fill_high && !fill_low) {
+                fill_low = true;
+                put_load(kFillLow);
+            }
+        }
         refill = true;
         if (batch && slow_ok && nice == 10 && !dec->held() && dec->next_ns() > 0)
             set_nice(-5);
@@ -4131,6 +4160,13 @@ void Engine::decode_loop()
                 dec_w_.worked();
             } else {
                 refill = false;
+                if (fill_t0) {
+                    uint64_t music = uint64_t(ring_put_ - fill_put) * 1000 / rate, took = mono_ns() - fill_t0;
+                    if (music >= kFillLeastMs && rate == fill_rate &&
+                        need_dec_.load(std::memory_order_relaxed) == fill_key)
+                        put_load(uint32_t(std::min<uint64_t>(took / 10000 / music, kFillLow - 1)));
+                    fill_t0 = 0;
+                }
                 bool full = pace.full(ring_.passed(pace.at));
                 if (full)
                     eased = false;

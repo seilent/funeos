@@ -149,6 +149,10 @@ constexpr uint32_t kDriftKhz = 0;
 constexpr uint32_t kBoostDriftKhz = 0;
 constexpr const char* kBoostPlaceNode = "";
 constexpr uint64_t kGpuDriftHz = 0;
+constexpr const char* kDarkMemNode = "";
+constexpr uint64_t kDarkMemHz = 0;
+constexpr int kDarkRestMs = 0;
+constexpr unsigned kDarkLoadPct = 0;
 constexpr const char* kChargeLimitPref = "4200";
 constexpr const char* kChargeLimitWord = "4.20 v";
 constexpr int kChargeFastMa = 500, kChargeSlowMa = 300, kChargeUnit = 1;
@@ -296,6 +300,13 @@ static_assert(!fd::board::kBoostDriftKhz || (fd::board::kBoostDriftFree && fd::b
 static_assert(!fd::board::kGpuDriftHz ||
                   (fd::board::kBoostDriftFree && fd::board::kGpuDriftHz < fd::board::kGpuFloorHz),
               "a gpu clock of its own for drifting text is below the one for motion");
+static_assert((*fd::board::kDarkMemNode != '\0') == (fd::board::kDarkMemHz > 0) &&
+                  (*fd::board::kDarkMemNode != '\0') == (fd::board::kDarkRestMs > 0) &&
+                  (*fd::board::kDarkMemNode != '\0') == (fd::board::kDarkLoadPct > 0),
+              "a memory clock for the dark names its node, its rate, its wait and its decode load");
+static_assert(!*fd::board::kDarkMemNode ||
+                  (!fd::board::kScreenOffIdle && (!fd::board::kCpuBoost || fd::board::kBoostMotionOnly)),
+              "a memory clock for the dark takes the start hook of a boost or an idle that does not use it");
 #ifdef FD_SCREEN_OFF_IDLE
 static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOffIdle");
 #ifdef FD_LPA_FALLS

@@ -135,6 +135,10 @@ trait kGpuFloorNode "/sys/class/devfreq/5900000.qcom,kgsl-3d0"
 trait kGpuFloorHz 785000000
 trait kGpuFloorRestHz 320000000
 trait kGpuDriftHz 0
+trait kDarkMemNode ""
+trait kDarkMemHz 0
+trait kDarkRestMs 0
+trait kDarkLoadPct 0
 trait kRowsOut 0
 trait kMvSmooth 1
 trait kMvGpu 0
@@ -533,6 +537,7 @@ pred ap80 0
 pred bcb 0
 pred bgal 1
 pred cpuboost 1
+pred darkrest 0
 pred drm_presenter 1
 pred dx160 0
 pred fsck 1

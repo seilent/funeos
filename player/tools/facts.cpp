@@ -550,6 +550,7 @@ int values()
     FD_TRAIT(kBoostKhz)
     FD_TRAIT(kBoostWakeNode) FD_TRAIT(kBoostPlaceNode)
     FD_TRAIT(kGpuFloorNode) FD_TRAIT(kGpuFloorHz) FD_TRAIT(kGpuFloorRestHz) FD_TRAIT(kGpuDriftHz)
+    FD_TRAIT(kDarkMemNode) FD_TRAIT(kDarkMemHz) FD_TRAIT(kDarkRestMs) FD_TRAIT(kDarkLoadPct)
     FD_TRAIT(kRowsOut)
     FD_TRAIT(kMvSmooth) FD_TRAIT(kMvGpu) FD_TRAIT(kMvMixRows) FD_TRAIT(kMvGroundMax)
     FD_TRAIT(kUiRt) FD_TRAIT(kOutPace) FD_TRAIT(kWordResident) FD_TRAIT(kWordColor) FD_TRAIT(kWordNamed)
@@ -694,6 +695,7 @@ int values()
                 board::kUpdateKind == board::UpdateKind::RkRec);
     pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));
     pred("cpuboost", board::kCpuBoost);
+    pred("darkrest", *board::kDarkMemNode);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
     pred("dx160", !strcmp(board::kName, "dx160"));
     pred("fsck", *board::kFsckExfat);
@@ -763,6 +765,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kCpuBoost", board::kCpuBoost);
     text("kGpuFloorNode", board::kGpuFloorNode);
     num("kGpuFloorRestHz", static_cast<long long>(board::kGpuFloorRestHz));
+    text("kDarkMemNode", board::kDarkMemNode);
     flag("kUiRt", board::kUiRt);
     flag("kRtGrant", board::kRtGrant);
     text("kJackKind", name(board::kJackKind));

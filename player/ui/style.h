@@ -241,7 +241,7 @@ constexpr Rect power_cell(bool plug)
     return {x, kBatteryCell.y0, x + kPowerCellW, kBatteryCell.y1};
 }
 
-enum class PullRow : uint8_t { Bluetooth, Shuffle, Bedtime };
+enum class PullRow : uint8_t { Bluetooth, Shuffle, Bedtime, Speed };
 constexpr int kPullRows = 3, kPullWords = kPullRows + 1, kPullBright = kPullRows;
 enum class PowerRow : uint8_t { ScreenOff, Suspend, PowerOff, Usb, Recovery, Restart };
 constexpr const char* kPowerItem[] = {"screen off", "sleep", "power off", "usb", "recovery", "reboot"};
@@ -255,8 +255,8 @@ constexpr int power_row(std::string_view item)
             return i;
     return -1;
 }
-constexpr int kPullOn = 0, kPullOff = 1, kPullEnd = 2, kPullMin = 3, kPullStates = 4, kPullPcts = 19,
-              kPullTens = 3;
+constexpr int kPullOn = 0, kPullOff = 1, kPullEnd = 2, kPullMin = 3, kPullStates = 4, kPullSpeed = 4, kPullPcts = 19,
+              kPullTens = 3, kPullSpeeds = 6;
 constexpr int kPullWordH = 40, kPullStateH = 32, kPullPctH = 32, kPullY = kIconY + kOnSide;
 constexpr int kPullStateY = kPullY + kPullWordH, kPullPctY = kPullStateY + kPullStateH,
               kPullMarkY1 = kPullPctY + kPullPctH, kPullCellRound = 16;
@@ -602,7 +602,7 @@ struct Now {
     int next_n = 0, heard_n = 0;
     int64_t pos_ms = 0, dur_ms = 0, at = 0;
     bool playing = false, seek = false, next_end = false, next_timed = false, seekable = false;
-    int seek_key = -1;
+    int seek_key = -1, speed = 100;
     bool phone = false;
     std::string phone_name;
     uint64_t phone_key = 0, phone_song = 0;
@@ -706,7 +706,7 @@ struct PullFeed {
     int n = 0;
     PullRow row[kPullRows] = {};
     bool on[kPullRows] = {};
-    int sleep = -1, bright = -1, powers = 0;
+    int sleep = -1, bright = -1, speed = 0, powers = 0;
     PowerRow power[kPowerRows] = {};
     bool sleep_end = false;
     std::vector<PullDev> dev;
@@ -715,7 +715,7 @@ struct PullFeed {
     bool operator==(const PullFeed& o) const
     {
         return n == o.n && std::equal(row, row + n, o.row) && std::equal(on, on + n, o.on) && sleep == o.sleep &&
-               bright == o.bright && sleep_end == o.sleep_end && powers == o.powers &&
+               bright == o.bright && speed == o.speed && sleep_end == o.sleep_end && powers == o.powers &&
                std::equal(power, power + powers, o.power);
     }
 };
@@ -1128,7 +1128,11 @@ constexpr Rect sign_rect(int i)
 static_assert(!board::kStyleUi || (all_inside(sign_rect, kSignCells, kMarkW, kMarkH) && sign_rect(0).y1 <= kCtlY),
               "the queue page's own two signs sit in StyMark over the last cells of the actions' icons");
 
-constexpr int kMarkParts = 20;
+constexpr int kSpeedX = 160;
+constexpr Rect kSpeedCells{kSpeedX, kVerbY, kCtlX, kVerbY + kPullWordH + kPullStateH};
+static_assert(kSpeedCells.y1 <= kMarkH, "the quick menu's speeds sit in StyMark left of the action icons");
+
+constexpr int kMarkParts = 21;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -1152,6 +1156,7 @@ constexpr Rect mark_part(int i)
         {time_rect(kTimeSlash).x1, kNumberY, kMarkW, kNumberY + kPullWordH},
         {kCtlX, kCtlY, kMarkW, kMarkH},
         {sign_rect(0).x0, kVerbY, kMarkW, kCtlY},
+        kSpeedCells,
     };
     static_assert(sizeof kPart / sizeof kPart[0] == (size_t)kMarkParts, "every part of StyMark is listed");
     return kPart[i];
@@ -3383,6 +3388,7 @@ private:
     void head_hide(bool hide, int64_t now);
     double head_share(int y0, int y1, int64_t now) const;
     void head_step_out(bool out, int64_t at, int64_t now);
+    Rect pull_name(PullRow r) const { return r == PullRow::Speed ? pull_speed_word_ : pull_word_[(int)r]; }
     bool bed_tile(int i) const { return i >= 0 && i < pshow_.n && !pr_.power && pshow_.row[i] == PullRow::Bedtime; }
     bool bed_runs(int i) const { return bed_tile(i) && tile_word(pshow_, i).k != kPullOff; }
     void bed_press(int64_t now);
@@ -4283,6 +4289,7 @@ private:
     bool pull_long_ = false, pull_reset_ = false, pull_given_ = false, warm_due_ = false;
     uint32_t side_p_ = 0, side_l_ = 0;
     int pull_act_ = -1, pull_lv_ = -1, pull_npct_ = 0, pull_dw64_ = 0, pull_word_base_ = 0, pull_state_base_ = 0;
+    Rect pull_speed_word_, pull_speed_[kPullSpeeds];
     Rect pull_word_[kPullWords], pull_state_[kPullStates], pull_digit_[kDigitCells], pull_ten_[kPullTens];
     Rect pull_pct_[kPullPcts];
     Rect power_word_[kPowerWords];

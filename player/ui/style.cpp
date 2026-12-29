@@ -719,7 +719,7 @@ void Style::prepare(int64_t now)
     uint32_t track = nw.valid ? nw.track : kNone, album = nw.valid ? nw.album : kNone;
     uint64_t phone_song = nw.valid ? nw.phone_song : 0;
     auto place_of_now = [&] {
-        int64_t at = std::max<int64_t>(0, nw.pos_ms + (nw.playing && !nw.seek ? now - nw.at : 0));
+        int64_t at = std::max<int64_t>(0, nw.pos_ms + (nw.playing && !nw.seek ? (now - nw.at) * nw.speed / 100 : 0));
         if (rd_.on)
             at = drag_ms(rd_.y);
         return nw.dur_ms > 0 ? std::min(at, nw.dur_ms) : at;
@@ -8417,7 +8417,7 @@ void Style::write_pull()
     };
     auto row = [&](const TextStyle& st, const char* s, int& x, int y, int h, int base, int cap) {
         int w = cell_w(st, s);
-        if (w > cap || x + w > (y == kPullStateY ? time_rect(kTimePairs).x0 : kMarkW)) {
+        if (w > cap || x + w > (y == kPullStateY ? time_rect(kTimePairs).x0 : y >= kVerbY ? kSpeedCells.x1 : kMarkW)) {
             fits = false;
             return Rect{};
         }
@@ -8486,6 +8486,13 @@ void Style::write_pull()
         pull_pct_v_[j] = steps[(size_t)j];
         pull_pct_[j] = row(sst, s.c_str(), x, kPullPctY, kPullPctH, pull_state_base_, room);
     }
+    x = kSpeedX;
+    pull_speed_word_ = row(wst, "Speed", x, kVerbY, kPullWordH, pull_word_base_, room);
+    x = kSpeedX;
+    static constexpr const char* kSpeed[] = {"0.75x", "1.0x", "1.25x", "1.5x", "1.75x", "2.0x"};
+    static_assert(std::size(kSpeed) == (size_t)kPullSpeeds && kSpeedSteps == kPullSpeeds, "every speed has its word");
+    for (int i = 0; i < kPullSpeeds; i++)
+        pull_speed_[i] = row(sst, kSpeed[i], x, kVerbY + kPullWordH, kPullStateH, pull_state_base_, room);
     pulls_ = ok && fits && fonts_.owed_epoch() == epoch;
     if (!pulls_) {
         pulls_failed_ = !fits || (!fonts_.owes() && fonts_.deferrals() == deferred);

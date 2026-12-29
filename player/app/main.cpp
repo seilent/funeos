@@ -1586,6 +1586,11 @@ const std::vector<MotionCase>& motion_cases()
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Row, 1}, 100)}},
         {"rowfoldplaylist", 3500, {S::Playlist, 0},
          {motion_press(600, {H::Row, 4}, 600), motion_press(2500, {H::Header, 0}, 100)}},
+        {"bookspeed", 10400, {S::Np, 1, true},
+         {motion_path(3000, 712, 240, 456, 240, 16), motion_path(4400, 560, play_y + 96, 560, play_y + 96, 0),
+          motion_path(5200, 560, play_y, 560, play_y, 0), motion_path(6000, 560, play_y, 560, play_y, 0),
+          motion_path(6800, 560, play_y, 560, play_y, 0), motion_path(7600, 560, play_y, 560, play_y, 0),
+          motion_path(8400, 560, play_y, 560, play_y, 0)}},
         {"rowfoldsong", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 2}, 600), vtap(2000, 2)}},
         {"rowfoldartist", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 2)}},
         {"rowfoldadd", 6000, {S::Songs, 0}, {motion_press(600, {H::Row, 0}, 600), vtap(2000, 1)}},
@@ -7607,7 +7612,9 @@ std::string fonts_dir();
     bool book_kana = kind == "bookpage" && f.size() > 2 && f[2] == "kana";
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
     bool style_books = kind == "style" && f.size() > 1 &&
-                       (f[1] == "audiobooks" || std::find(f.begin(), f.end(), "qbook") != f.end());
+                       (f[1] == "audiobooks" || std::any_of(f.begin(), f.end(), [](const std::string& w) {
+                            return w == "qbook" || w == "bookspeed";
+                        }));
     bool shelf_books =
         kind == "reader" && f.size() > 2 &&
         (f[2] == "grid" || f[2] == "contents" || f[2] == "booksheet" || f[2] == "sheet" || f[2] == "sheetcontents" ||
@@ -21401,6 +21408,17 @@ std::string fonts_dir();
                 if (name == "queueclear") {
                     ask_tap(end + 2200, kNo);
                     ask_tap(end + 5400, kYes);
+                }
+                if (name == "bookspeed") {
+                    std::vector<uint32_t> chapters;
+                    uint32_t book = shot_book(snap.get(), kShotLongBook, chapters);
+                    if (book == kNone) {
+                        fprintf(stderr, "funeos: %s: no book\n", name.c_str());
+                        return 1;
+                    }
+                    acts.push_back({end + 200, [&player, chapters, o = book_origin(album_key(*snap, book))](int) {
+                                        player.play(chapters, 1, PlayIntent::InOrder, o);
+                                    }});
                 }
                 if (name == "bookplace") {
                     uint32_t save = 0;

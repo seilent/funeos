@@ -2107,6 +2107,8 @@ int Style::pull_bt() const
 
 Style::PullWord Style::tile_word(const PullFeed& p, int i) const
 {
+    if (p.row[i] == PullRow::Speed)
+        return {kPullSpeed, p.speed};
     if (p.row[i] != PullRow::Bedtime)
         return {p.on[i] ? kPullOn : kPullOff, 0};
     return p.sleep_end ? PullWord{kPullEnd, 0} : p.sleep > 0 ? PullWord{kPullMin, p.sleep} : PullWord{};
@@ -2136,6 +2138,8 @@ fx Style::tile_level(const PullFeed& p, int i) const
         return most > 0 ? (fx)(std::min(left, most) * kOne / most) : 0;
     if (w.k == kPullMin)
         return pull_sleep_max_ > 0 ? fx_div(fx_int(std::min(w.min, pull_sleep_max_)), fx_int(pull_sleep_max_)) : 0;
+    if (w.k == kPullSpeed)
+        return w.min == 100 ? 0 : kOne;
     return w.k == kPullOn ? kOne : 0;
 }
 
@@ -3203,7 +3207,7 @@ void Style::pull_step(int64_t now)
             PullWord was = tile_word(pshow_, i), is = tile_word(pull_, i);
             if (was == is)
                 continue;
-            bool less = is.k == kPullOff || (is.k == kPullMin && was.k == kPullMin && is.min < was.min);
+            bool less = is.k == kPullOff || (is.k == was.k && is.min < was.min);
             fx level = pull_level_at(i, now);
             if (bed_tile(i) && is.k == kPullOff) {
                 level = fx_mul(level, kOne - bed_drain(now));
@@ -5301,7 +5305,9 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
             cell(id++, pull_digit_[ch - '0'], x, base, pull_state_base_, rgb, a, clip);
             x += pull_dw64_;
         }
-        cell(id, pull_state_[w.k], x, base, pull_state_base_, rgb, a, clip);
+        int step = (int)(std::find(kSpeedPct, kSpeedPct + kSpeedSteps, w.min) - kSpeedPct);
+        cell(id, w.k != kPullSpeed ? pull_state_[w.k] : step < kSpeedSteps ? pull_speed_[step] : Rect{}, x, base,
+             pull_state_base_, rgb, a, clip);
     };
     auto level = [&](int id, Rect r, uint32_t rgb, int fa, int a) {
         if (Op* o = r.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + id))) {
@@ -5355,7 +5361,7 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
             uint32_t to_sub = wc == ro.light ? ro.light : ro.on_accent;
             uint32_t sc = ink ? wc : key_ink(ro.toast_sub, to_sub, pr, ground);
             int at = id + 2 + ink * kInkIds;
-            Rect m = pull_word_[(int)pshow_.row[i]];
+            Rect m = pull_name(pshow_.row[i]);
             cell(at, m, x, wb, pull_word_base_, wc, alpha, clip);
             if (rolls)
                 state(at + 1, run.was, x, sb - run.up * step, sc, alpha, line);
@@ -10487,7 +10493,8 @@ int64_t Style::song_wake(int64_t now) const
         return -1;
     int span = home ? kHomeSpan : kPortraitH, px = fill_px(shown_.pos, shown_.len, span);
     int64_t next = px >= span ? -1 : ((2 * px + 1) * shown_.len + 2 * span - 1) / (2 * span);
-    return next < 0 ? -1 : std::max(now + 1, now_.at + next - now_.pos_ms);
+    int64_t left = (next - now_.pos_ms) * 100, up = left > 0 ? now_.speed - 1 : 0;
+    return next < 0 ? -1 : std::max(now + 1, now_.at + (left + up) / now_.speed);
 }
 
 int64_t Style::wake_at(int64_t now) const
@@ -15353,6 +15360,8 @@ uint16_t Style::dev_tile_cls(int i) const
         return shown_.now.phone ? kClsBt : 0;
     case PullRow::Bedtime:
         return kClsPower;
+    case PullRow::Speed:
+        return kClsData;
     }
     return kClsUnclassed;
 }

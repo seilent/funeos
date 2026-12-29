@@ -27270,6 +27270,7 @@ void App::style_feed(int64_t now)
         cur.track = cur.album = cur.prev = cur.next = kNone;
         cur.pos_ms = cur.at = 0;
         cur.playing = cur.phone = cur.seek = false;
+        cur.speed = 100;
         cur.seek_key = style_seek_key_;
         cur.phone_key = cur.phone_song = 0;
         cur.phone_no = 0;
@@ -27304,6 +27305,7 @@ void App::style_feed(int64_t now)
                 cur.dur_ms = key_seek_.dur;
             cur.at = now;
             cur.playing = player_->playing();
+            cur.speed = player_->book() ? (int)player_->applied_speed() : 100;
             cur.seek = seek;
         }
         cur.seekable = !phone && !seek && !ramp_.on() && cur.dur_ms > 0 && !hold_phone() && player_ &&
@@ -28449,6 +28451,9 @@ void App::style_pull_feed(int64_t now)
             const LibTrack& tr = snap->track(cur.track);
             if (!(tr.kind && lib_book(snap.get(), tr.album)))
                 row(style::PullRow::Shuffle, player_->shuffle());
+            else if (player_->book() && player_->stretches())
+                row(style::PullRow::Speed, player_->book_speed() != 100);
+            p.speed = (int)player_->book_speed();
         }
         row(style::PullRow::Bedtime, sleep_at_ >= 0 || (player_ && player_->end_armed()));
         p.sleep_end = player_ && player_->end_armed();
@@ -28549,6 +28554,12 @@ void App::style_pull_act(int64_t now)
         case style::PullRow::Shuffle:
             style_shuffle(now);
             return;
+        case style::PullRow::Speed: {
+            const uint16_t *end = kSpeedPct + kSpeedSteps, *next = std::upper_bound(kSpeedPct, end, p.speed);
+            if (!player_ || !player_->set_book_speed(next == end ? kSpeedPct[0] : *next))
+                toast_.show(now, "speed not changed", "");
+            return;
+        }
         case style::PullRow::Bedtime: {
             std::vector<int> steps = token_steps(tok::settings_sleepSteps);
             int left = p.sleep_end ? -1 : p.sleep;

@@ -266,7 +266,9 @@ void Menu::layout(Fonts& f)
             auto even = [&](int w64, size_t most_v, bool whole) {
                 if (w64 <= 0)
                     return false;
-                wrap_block(f, es, v, w64, {1, most_v, Break::Even, split ? w64 : 0, false, true, whole}, val_b_[u], 0);
+                wrap_block(f, es, v, w64,
+                           {1, most_v, Break::Even, split ? w64 : 0, false, true, whole, false, true, false, line},
+                           val_b_[u], 0);
                 return widest(val_b_[u]) <= w64;
             };
             wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);

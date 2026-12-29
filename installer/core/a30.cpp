@@ -2938,33 +2938,40 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     if (!a30_confirmed(w))
         return false;
     st.dir = path_join(folder_, sub);
-    if (!stamp_form(sub)) {
+    bool update = j_.flow() == "a30-update", ahead = update && kind_ == "a30-resume", named = stamp_form(sub);
+    if (!named)
         io_.log.line("a30 the installer's record names no backup: '" + journal_shown(sub) + "'");
+    if (!named && !ahead) {
         w = told(Outcome::Stopped, "rehash",
                  a30_class_.empty() ? std::string(kA30NoRecordCutNoBand)
                                     : fill(kA30NoRecordCut, {io_.ui.restore_sony(false), io_.ui.install_funeos()}),
                  state_name());
         return false;
     }
-    wait_line(fill(kA30Checking, {st.dir}));
+    if (named)
+        wait_line(fill(kA30Checking, {st.dir}));
     auto bad = [&](const std::string& cause) {
         io_.log.line("a30 the saved copy " + st.dir + ": " + cause);
         const char* cut = a30_class_.empty() ? kA30SetBadCutNoBand : kA30SetBadCut;
         w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? cut : kA30SetBad, {st.dir, cause}), state_name());
         return false;
     };
-    bool update = j_.flow() == "a30-update";
-    std::string named = j_.kept("heads");
+    std::string heads = j_.kept("heads");
     bool sony = std::any_of(set.heads.begin(), set.heads.end(),
-                            [&](const HeadRow& h) { return h.kind == "sony" && h.row == named; });
+                            [&](const HeadRow& h) { return h.kind == "sony" && h.row == heads; });
     Sums seen;
-    why = set_check(st.dir, list, set, st, io_.log);
+    why = named ? set_check(st.dir, list, set, st, io_.log) : "no name on record";
     if (why.empty())
         why = read_check(j_, set, st);
     if (why.empty() && !update && sony && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
         why = "its files match no known Sony firmware";
-    if (!why.empty())
+    if (!why.empty() && !ahead)
         return bad(why);
+    if (!why.empty()) {
+        io_.log.line("a30 the saved copy " + st.dir + ": " + why + "; the update goes on from the release alone");
+        st.saved.clear();
+        st.saved_windows.clear();
+    }
     st.r = a30_release(a30_set_);
     if (!st.r) {
         w = told(Outcome::Stopped, "release",
@@ -2972,7 +2979,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
                  state_name());
         return false;
     }
-    if (!j_.add("rehash", "ok")) {
+    if (!j_.add("rehash", st.saved.empty() ? "none" : "ok")) {
         w = journal_failed();
         return false;
     }
@@ -3210,7 +3217,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         Step w;
         if (r == A30Put::Failed && !a30_layout_same(m, w))
             return w;
-        if (j_.has("set_up"))
+        if (st.saved.empty() || j_.has("set_up"))
             return told(Outcome::Failed, "write", fill(write_stopped(a30_class_), {why}), state_name());
         std::reverse(back.begin(), back.end());
         return a30_back(m, st, back, why);
@@ -3368,7 +3375,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
         auto s = std::find_if(states.begin(), states.end(), [&](const PartState& x) { return x.part == p; });
         bool wrote = s != states.end() && s->step == "write" && s->word == "ok";
         bool open = s != states.end() && s->open;
-        if (!open && (wrote ? !rel : !sav))
+        if (!open && (wrote ? !rel : !sav && !st.saved.empty()))
             io_.log.line(std::string("a30 ") + p + " reads " +
                          (rel   ? "as the release"
                           : sav ? "as the saved copy"
@@ -3398,7 +3405,7 @@ Flow::Step Flow::a30_resume(Mtk& m)
         if (!j_.has("set_up") && !j_.add("set_up", kContents))
             return journal_failed();
     }
-    if (journal_rolling(j_) && !ext)
+    if (journal_rolling(j_) && !ext && !st.saved.empty())
         return a30_back(m, st, behind, "");
     return a30_forward(m, st, fore, blank);
 }

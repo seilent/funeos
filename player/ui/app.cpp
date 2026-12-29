@@ -40468,7 +40468,10 @@ int64_t App::wake_step() const
                       move_.live() || np_runs(now_) ? whole_at_ + kTickWholeMs
                       : saver_light(now_)                 ? whole_at_ + kTickWholeMs + period_ms()
                                                           : 0));
-    if (player_ && player_->playing() && (!off_ || !player_->event_wakes()))
+    if (player_ && player_->playing() &&
+        (!player_->event_wakes() || (!off_ && (style_on() || lock_shown_ || saver_.visible(now_) ||
+                                               (phase_ == Phase::Np && np_.lyrics_shown()) ||
+                                               (phase_ == Phase::Page && top() == PageId::Album && album_.book())))))
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
@@ -40811,7 +40814,11 @@ int64_t App::wake_step() const
     if (over_ != Over::None && page_np_at_ >= 0)
         take(page_np_at_);
     if ((over_ == Over::Volume || mini_) && player_ && player_->playing() && vol_.lingering(now_))
-        take(now_ + 1000 - player_->position_ms() % 1000);
+        take(player_->buffering() || player_->position_held()
+                 ? now_ + ms(tok::motion_progress)
+                 : now_ + std::max<int64_t>((1000 - player_->position_ms() % 1000) * 100 /
+                                                std::max<int64_t>(player_->applied_speed(), 1),
+                                            16));
     if (over_ == Over::Keyboard) {
         take(kbd_.wake_at(now_));
         take(toast_.wake_at(now_));

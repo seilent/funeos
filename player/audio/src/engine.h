@@ -11,6 +11,7 @@
 #include <vector>
 #include "../../board/board.h"
 #include "../../core/monocond.h"
+#include "beat.h"
 #include "eq.h"
 #include "format.h"
 #include "fxport.h"
@@ -762,6 +763,8 @@ public:
         return built_.pop(x) ? x : nullptr;
     }
     bool take_loud(LoudDone& d) { return loud_done_.pop(d); }
+    void set_beat_tap(bool on) { beat_on_.store(on, std::memory_order_relaxed); }
+    bool take_beat(BeatHop& h) { return beat_hops_.pop(h); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
     void mem_regions(const std::function<void(const std::string&, const void*, size_t)>& add);
@@ -964,6 +967,8 @@ private:
     SpscQueue<LiveGap, 64> live_gaps_;
     SpscQueue<Mp3Index*, 16> built_;
     SpscQueue<LoudDone, 16> loud_done_;
+    SpscQueue<BeatHop, 2048> beat_hops_;
+    std::atomic<bool> beat_on_{false};
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};

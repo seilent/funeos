@@ -1023,7 +1023,7 @@ audio() {
     [[ $target == all ]] && return
     afl=$aout/$target/fa.flags
     aobjs=()
-    for s in eq eqfit loud source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape ape_core dec_wv dec_dsd alac mp4 caf engine output \
+    for s in eq eqfit loud beat source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape ape_core dec_wv dec_dsd alac mp4 caf engine output \
         queue session state jack resample ratestage pipesink xfeed width tube stretch fxstage; do
         aobjs+=("$a/fa/$s.o")
     done

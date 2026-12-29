@@ -5,6 +5,7 @@
 #include "../audio/src/alac.h"
 #include "../audio/src/ape_core.h"
 #include "../audio/src/ape_core_neon.h"
+#include "../audio/src/beat.h"
 #include "../audio/src/caf.h"
 #include "../audio/src/chunks.h"
 #include "../audio/src/decoder.h"

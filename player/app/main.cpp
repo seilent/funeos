@@ -4980,7 +4980,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
             if (!line.blank)
                 printf("funeos: mvclip line %lld %s run %d span %d\n", (long long)line.ms, roles[(int)line.role],
                        line.run, line.span);
-        for (const auto& [k, ev] : Saver::mv_events(*pl))
+        for (const auto& [k, ev] : Saver::mv_events(*pl, app.saver().mv_live_beats()))
             printf("funeos: mvclip event %c %lld\n", k, (long long)ev);
         for (const Saver::MvTake& s : shots) {
             double lo = 1e9, hi = 0, turn = 0;

@@ -16105,6 +16105,19 @@ MvStyle App::mv_style_want()
     return prefs().mv_random ? mv_pick_ : prefs().mv_style;
 }
 
+void App::beat_tick(int64_t now)
+{
+    if (!player_)
+        return;
+    bool on = !off_ && !style_on() && lyrics_on() && lyrics_style() == LyricsStyle::MV && !phone_track_ && !web_track();
+    player_->set_beat_tap(on);
+    for (fa::BeatHop h; player_->take_beat(h);)
+        if (on)
+            saver_.beat_hop(h);
+    if (on && mv_session_)
+        saver_.beat_tick(player_->key(), now);
+}
+
 void App::mv_tick(int64_t now)
 {
     if (MvStyle s = mv_style_want();
@@ -43393,6 +43406,7 @@ void App::tick_at(int64_t now, bool frame_only)
         }
     }
     powered_was_ = powered;
+    beat_tick(now);
     if (!style_on()) {
         bool still = np_still(now);
         if (still && !np_was_still_) {

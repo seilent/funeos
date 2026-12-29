@@ -13129,8 +13129,36 @@ int64_t Saver::mv_gap_at(const MvPlan& p, const MvSpan& s)
     return s.b >= p.end || mv_shot_at(p, s).first - s.a >= ms(tok::motion_mvShotMin) ? s.a : -1;
 }
 
+static constexpr int64_t kMvBeatReach = 350, kMvBeatNear = 20;
+
+namespace {
+bool mv_flashes(const MvLook& k);
+}
+
+int64_t Saver::mv_gap_until(const MvPlan& p, const MvSpan& s)
+{
+    int64_t at = mv_gap_at(p, s), end = s.b >= p.end ? s.b : mv_shot_at(p, s).first;
+    return p.look->gap_read || at < 0 || end - at < 4 * kMvBeatReach ? at : at + kMvBeatReach;
+}
+
+int64_t Saver::mv_on_beat(const MvBeats& b, MvSnap how, int64_t at, int64_t until)
+{
+    auto it = std::find_if(b.rbegin(), b.rend(), [&](const MvBeat& x) { return x.from <= at; });
+    if (how == MvSnap::None || it == b.rend() || !it->grid.on())
+        return at;
+    const double off = it->grid.off((double)at);
+    if (how == MvSnap::Free)
+        return std::abs(off) <= kMvBeatReach ? at - std::llround(off) : at;
+    if (off >= 0 && off < kMvBeatNear)
+        return at;
+    int64_t next = at + std::llround(off > 0 ? it->grid.period - off : -off);
+    if (next <= until)
+        return next;
+    return how == MvSnap::Line && std::abs(it->grid.off((double)until)) < std::abs(off) ? until : at;
+}
+
 std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open,
-                                           std::vector<int8_t>& pins)
+                                           std::vector<int8_t>& pins, const MvBeats& beats)
 {
     pins.resize(p.lines.size(), -1);
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, step = tok::mvZoom / 65536.0,
@@ -13174,26 +13202,36 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             a = l->ms - hold;
         else if (j > 0 && l)
             a = l->ms - swap;
-        int64_t gap_at = -1;
+        int64_t gap_at = -1, gap_until = -1, until = j > 0 && l ? l->ms : -1;
         bool outro = false;
         for (const MvSpan& s : p.gaps) {
             if (s.a <= a && a <= s.b && s.b < p.end && j > 0) {
                 auto [at, entry] = mv_shot_at(p, s);
                 a = at;
+                until = s.b;
                 k = entry ? (l && l->half ? MvScene::Half : MvScene::Entry) : MvScene::White;
             } else if (int64_t start = mv_gap_at(p, s); a < s.a && s.a < b && start >= 0) {
                 gap_at = start;
+                gap_until = mv_gap_until(p, s);
                 outro = s.b >= p.end;
             }
         }
         if (!shots.empty()) {
+            until = a > shots.back().at ? until : -1;
             a = std::max(a, shots.back().at + 1);
             shots.back().end = std::min(shots.back().end, a);
         }
         shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2, (int)j});
         shots.back().row = l ? l->row : kMvNone;
-        if (gap_at >= 0)
+        if (until >= a && l != lead) {
+            shots.back().beat = MvSnap::Line;
+            shots.back().until = until;
+        }
+        if (gap_at >= 0) {
             shots.push_back({gap_at, b, outro ? MvScene::Outro : MvScene::Gap, false, 0, 0, 0, g / 2, g / 2, (int)j});
+            shots.back().beat = MvSnap::Gap;
+            shots.back().until = gap_until;
+        }
     }
     for (size_t i = 0; i + 1 < shots.size(); i++)
         shots[i].end = std::min(shots[i].end, shots[i + 1].at);
@@ -13216,6 +13254,8 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         t.at = at;
         t.kind = t.chorus ? MvScene::Face : MvScene::White;
         t.block = (int)b;
+        t.beat = MvSnap::Line;
+        t.until = p.blocks[b].ms;
         shots.insert(shots.begin() + (ptrdiff_t)++k, t);
     }
     const MvCam* cam = p.look->cam;
@@ -13236,6 +13276,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
             t.end = a + len * (k + 1) / n;
             t.kind = MvScene::White;
             t.block = -1;
+            t.beat = MvSnap::Free;
             shots.insert(shots.begin() + (ptrdiff_t)i + 1, t);
         }
         i += (size_t)(n - 1);
@@ -13327,6 +13368,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
                 o.at = c;
                 o.kind = MvScene::White;
                 o.block = -1;
+                o.beat = mv.every_ms ? MvSnap::None : MvSnap::Free;
                 if (mv.cut_step > 0)
                     o.step = mv.cut_step / 65536.0;
                 else
@@ -13351,15 +13393,29 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         if (shots[i].kind != MvScene::Gap && shots[i].kind != MvScene::Outro)
             continue;
         int64_t a = shots[i].at, len = shots[i].end - a, n = roomy ? (len + piece - 1) / piece : 1;
-        for (int64_t k = n - 1; k >= 1; k--)
+        for (int64_t k = n - 1; k >= 1; k--) {
             shots.insert(shots.begin() + (ptrdiff_t)i + 1,
                          {a + len * k / n, a + len * (k + 1) / n, MvScene::Floor, false, 0, 0, 0, g / 2, g / 2,
                           shots[i].sec});
+            shots[i + 1].beat = MvSnap::Free;
+        }
         if (n > 1) {
             shots[i].end = a + len / n;
             shots[i].dir = shots[i].kind == MvScene::Outro && w.ends[0] < w.ends[1] ? 1 : -1;
         }
         i += (size_t)std::max<int64_t>(0, n - 1);
+    }
+    const bool flashes = mv_flashes(*p.look);
+    int64_t was = shots.empty() ? 0 : shots[0].at;
+    for (size_t i = 1; !beats.empty() && i < shots.size(); i++) {
+        MvTake &a = shots[i - 1], &t = shots[i];
+        int64_t before = t.at - was;
+        was = t.at;
+        int64_t at = a.end == was ? mv_on_beat(beats, t.beat, was, t.until) : was;
+        bool brief = 4 * (at - a.at) < 3 * before || 4 * (t.end - at) < 3 * (t.end - was);
+        if (at == was || at <= a.at || at >= t.end || (brief && !(flashes && t.beat == MvSnap::Line)))
+            continue;
+        a.end = t.at = at;
     }
     int last = 0, entry_sign = 0, tilts = card && go > fall ? 1 : 0;
     for (MvTake& s : shots)
@@ -16282,12 +16338,19 @@ void Saver::mv_uncover(MvSlot& m, int64_t pos)
             mv_end_covered(q, pos, bare);
 }
 
-void Saver::mv_unlay(int64_t pos)
+void Saver::mv_unlay(int64_t pos, int64_t from)
 {
-    mv_layer_drop();
-    mv_uncover(mv_ahead_, pos);
+    from = std::max(from, pos);
+    auto later = [&](int phrase) {
+        return !mv_plan_ || phrase < 0 || (size_t)phrase >= mv_plan_->lines.size() ||
+               mv_plan_->lines[(size_t)phrase].show >= from;
+    };
+    if (mv_layer_ && (from == pos || later(mv_layer_->phrase)))
+        mv_layer_drop();
+    if (from == pos || later(mv_ahead_.phrase))
+        mv_uncover(mv_ahead_, pos);
     for (MvSlot& s : mv_slot_)
-        if (s.plan && s.plan == mv_plan_ && s.leave < 0 && s.phrase >= 0 && pos < mv_time(s).from)
+        if (s.plan && s.plan == mv_plan_ && s.leave < 0 && s.phrase >= 0 && from < mv_time(s).from)
             mv_uncover(s, pos);
 }
 
@@ -16488,10 +16551,74 @@ const std::vector<Saver::MvTake>& Saver::mv_takes(const std::shared_ptr<const Mv
     return none;
 }
 
+const Saver::MvBeats& Saver::mv_beats(const std::shared_ptr<const MvPlan>& p) const
+{
+    static const MvBeats none;
+    for (const MvTakes& e : mv_takes_)
+        if (e.plan == p)
+            return e.beats;
+    return none;
+}
+
 bool Saver::mv_takes_due(const MvTakes& e) const
 {
     return mv_plan_ && e.plan == mv_plan_ &&
-           (e.landed != mv_walk_.landed || e.open != mv_card_open(mv_plan_.get()) || e.gen != mv_gen_ || e.again);
+           (e.landed != mv_walk_.landed || e.open != mv_card_open(mv_plan_.get()) || e.gen != mv_gen_ || e.again ||
+            (beat_grid_.on() && e.beat != beat_gen_));
+}
+
+void Saver::beat_hop(const fa::BeatHop& h)
+{
+    fa::BeatSong* s = nullptr;
+    for (fa::BeatSong& x : beat_songs_)
+        s = x.track() == h.track ? &x : s;
+    if (!s) {
+        s = &beat_songs_[beat_songs_[0].track() == beat_track_ ? 1 : 0];
+        s->start(h.track);
+    }
+    s->hop(h);
+}
+
+void Saver::beat_set(const fa::BeatGrid& g)
+{
+    if (g.at == beat_grid_.at && g.period == beat_grid_.period)
+        return;
+    beat_grid_ = g;
+    beat_gen_++;
+}
+
+void Saver::beat_tick(uint32_t track, int64_t now)
+{
+    if (beat_job_ && beat_job_->done.load(std::memory_order_acquire)) {
+        const BeatJob& j = *beat_job_;
+        for (fa::BeatSong& s : beat_songs_)
+            s.put(j.w);
+        if (const fa::BeatGrid& g = j.w.state.grid(); j.moved)
+            log_info("funeos: mv beat %.2f a minute at %.0f ms, clear %.1f, %lld us, pos %lld\n", 60000 / g.period,
+                     g.at, j.w.state.clear(), (long long)(j.ns / 1000), (long long)mv_pos(now));
+        beat_job_.reset();
+    }
+    beat_track_ = track;
+    fa::BeatGrid g;
+    for (const fa::BeatSong& s : beat_songs_)
+        g = s.track() == track ? s.state().grid() : g;
+    beat_set(g);
+    for (int k = 0; k < 2 && !beat_job_; k++)
+        if (fa::BeatSong& s = beat_songs_[(beat_songs_[1].track() == track) != (k > 0)]; s.due()) {
+            auto j = std::make_shared<BeatJob>();
+            j->w = s.take();
+            beat_job_ = j;
+            fonts_.post_ahead(
+                [j] {
+                    int64_t t0 = prof::mono_ns();
+                    fa::BeatSong::Window& w = j->w;
+                    j->moved = w.state.window(w.from, w.low.data(), w.high.data(), (int)w.low.size());
+                    j->ns = prof::mono_ns() - t0;
+                    j->done.store(true, std::memory_order_release);
+                    return false;
+                },
+                0);
+        }
 }
 
 std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* ex) const
@@ -16506,14 +16633,14 @@ std::vector<Saver::MvPose> Saver::mv_path(const MvSlot& s, std::vector<MvExpo>* 
     for (int64_t k = 0; k <= n; k++)
         at.push_back(t0 + (t2 - t0) * k / n);
     if (ex) {
-        mv_expo_peaks(*s.plan, t0, t2, at);
+        mv_expo_peaks(*s.plan, mv_beats(s.plan), t0, t2, at);
         std::sort(at.begin(), at.end());
     }
     std::vector<MvPose> v;
     for (int64_t x : at) {
         v.push_back(mv_pose(*s.plan, mv_takes(s.plan), x));
         if (ex)
-            ex->push_back(mv_expo(*s.plan, x));
+            ex->push_back(mv_expo(*s.plan, mv_beats(s.plan), x));
     }
     return v;
 }
@@ -16560,7 +16687,7 @@ size_t Saver::mv_section_of(const MvPlan& p, int64_t ms)
     return it == p.sections.begin() ? 0 : (size_t)(it - p.sections.begin() - 1);
 }
 
-int64_t Saver::mv_section_end(const MvPlan& p, size_t j)
+int64_t Saver::mv_section_end(const MvPlan& p, const MvBeats& beats, size_t j)
 {
     if (j >= p.sections.size())
         return p.end;
@@ -16568,9 +16695,9 @@ int64_t Saver::mv_section_end(const MvPlan& p, size_t j)
     int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = b;
     for (const MvSpan& s : p.gaps)
         if (int64_t start = mv_gap_at(p, s); a < s.a && s.a < b && start >= 0)
-            cut = std::min(cut, start);
+            cut = std::min(cut, mv_on_beat(beats, MvSnap::Gap, start, mv_gap_until(p, s)));
     if (cut == b && j + 1 < p.sections.size() && j + 1 < p.chorus.size() && p.chorus[j + 1] && b >= up + hold)
-        cut = b - mv_cut_lead(*p.look, true);
+        cut = mv_on_beat(beats, MvSnap::Line, b - mv_cut_lead(*p.look, true), b);
     return std::max(a, cut);
 }
 
@@ -16770,16 +16897,26 @@ void Saver::mv_step(int64_t now)
         MvTakes* e = nullptr;
         for (MvTakes& t : mv_takes_)
             e = t.plan && t.plan == mv_plan_ ? &t : e;
+        const bool beat = e && j.beats.size() > e->beats.size();
+        const bool late = beat && pos >= j.beats.back().from - kMvBeatReach;
+        if (late)
+            e->late++;
         if (e && j.plan == mv_plan_ && j.walk.landed == mv_walk_.landed && j.open == mv_card_open(mv_plan_.get()) &&
-            j.gen == mv_gen_) {
+            j.gen == mv_gen_ && !late) {
+            const bool only = beat && !j.again && e->landed == j.walk.landed && e->open == j.open && e->gen == j.gen;
             std::vector<MvTake> shots = std::move(j.shots);
             int64_t from = -1;
             if (mv_up_at_ < 0 && e->shown && e->ground == j.ground) {
                 auto by = [](const MvTake& t, int64_t v) { return t.at < v; };
                 auto cut = std::lower_bound(shots.begin(), shots.end(), pos, by);
                 from = cut == shots.end() ? kNever : cut->at;
-                auto keep = std::lower_bound(e->shots.begin(), e->shots.end(), from, by);
+                auto keep = std::lower_bound(e->shots.begin(), e->shots.end(), beat ? pos : from, by);
                 std::vector<MvTake> both(e->shots.begin(), keep);
+                if (beat && !both.empty() && cut != shots.end()) {
+                    MvTake& t = both.back();
+                    t.fit = t.fit > 0 ? t.fit : t.end - t.at;
+                    t.end = cut->at;
+                }
                 both.insert(both.end(), cut, shots.end());
                 shots = std::move(both);
             }
@@ -16792,16 +16929,18 @@ void Saver::mv_step(int64_t now)
             e->ground = j.ground;
             e->again = ran != j.pins;
             e->pins = std::move(j.pins);
+            e->beats = std::move(j.beats);
+            e->beat = j.beat;
             mv_next_at_ = -1;
-            mv_unlay(pos);
+            mv_unlay(pos, only ? e->beats.back().from : pos);
             full_ = true;
         }
         mv_takes_job_.reset();
     }
     for (MvTakes& e : mv_takes_)
         if (!mv_takes_job_ && mv_takes_due(e)) {
-            e.again = false;
             auto j = std::make_shared<MvTakesJob>();
+            j->again = std::exchange(e.again, false);
             j->plan = e.plan;
             j->walk = mv_walk_;
             j->open = mv_card_open(e.plan.get());
@@ -16810,12 +16949,18 @@ void Saver::mv_step(int64_t now)
             if (e.ground == mv_key_)
                 j->pins = e.pins;
             drawn_sides(j->pins, e.plan, j->pins);
+            j->beats = e.beats;
+            j->beat = e.beat;
+            if (beat_grid_.on() && e.beat != beat_gen_) {
+                j->beats.push_back({std::max<int64_t>(0, pos) + kLeadMs * (1 + e.late), beat_grid_});
+                j->beat = beat_gen_;
+            }
             mv_takes_job_ = j;
             log_info("funeos: mv takes job at pos %lld\n", (long long)pos);
             fonts_.post_ahead(
                 [j] {
                     int64_t t0 = prof::mono_ns();
-                    j->shots = mv_shots(*j->plan, j->walk, j->open, j->pins);
+                    j->shots = mv_shots(*j->plan, j->walk, j->open, j->pins, j->beats);
                     j->ns = prof::mono_ns() - t0;
                     j->done.store(true, std::memory_order_release);
                     return false;
@@ -21645,7 +21790,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     }
     if (!rules.empty()) {
         auto first = std::find_if(g.begin(), g.end(), [](const MvGlyph& q) { return q.run == 0; });
-        MvRules r{mv_plan_, phrase, s.y + top, {}, 0, mv_section_end(*mv_plan_, mv_section_of(*mv_plan_, l.ms)),
+        MvRules r{mv_plan_, phrase, s.y + top, {}, 0,
+                  mv_section_end(*mv_plan_, mv_beats(mv_plan_), mv_section_of(*mv_plan_, l.ms)),
                   first == g.end() ? 0 : first->at};
         for (int k = 0; k < 2; k++)
             r.rule[k] = {rules[k].x0 + s.x, rules[k].y0 + s.y, rules[k].x1 + s.x, rules[k].y1 + s.y};
@@ -26215,7 +26361,9 @@ void Saver::mv_mix_step(int64_t now, int a)
             lead = mv_old_lead_ + (mv_halt_at_ >= 0 && was_mixing
                                        ? std::max<int64_t>(0, now - std::max(mv_halt_at_, mv_old_open_))
                                        : 0);
-    int mix = mv_plan_ && mv_turn_at_ < 0 ? mv_shot_mix(*mv_plan_, pos + lead, pivot, &next, &until) : -1;
+    int mix = mv_plan_ && mv_turn_at_ < 0
+                  ? mv_shot_mix(*mv_plan_, mv_beats(mv_plan_), pos + lead, pivot, &next, &until)
+                  : -1;
     bool carry = false;
     if (lead > 0 && mv_turn_at_ < 0 && pivot != mv_old_pivot_) {
         carry = mix >= 0 && mv_old_pivot_ >= 0 && pivot > mv_old_pivot_ && pivot < mv_old_end_;
@@ -26562,44 +26710,52 @@ bool mv_flashes(const MvLook& k)
     return false;
 }
 
-template <class F> void mv_expo_events(const Saver::MvPlan& p, int64_t from, int64_t to, F visit)
+template <class F>
+void mv_expo_events(const Saver::MvPlan& p, const Saver::MvBeats& beats, int64_t from, int64_t to, F visit)
 {
     if (!mv_flashes(*p.look))
         return;
     int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
             swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), before = 0, after = 0;
+    using Move = Saver::MvSnap;
+    const int64_t reach = beats.empty() ? 0 : kMvBeatReach;
+    auto on = [&](const Saver::MvLine& l, int64_t at) {
+        bool lead = p.first >= 0 && &l == &p.lines[(size_t)p.first];
+        return Saver::mv_on_beat(beats, lead ? Move::None : Move::Line, at, l.ms);
+    };
     for (const MvExpoKind& d : kExpo) {
         before = std::max<int64_t>(before, -mv_expo_lead(d));
-        after = std::max<int64_t>(after, ms(d.k[d.n - 1].at));
+        after = std::max<int64_t>(after, reach + ms(d.k[d.n - 1].at));
     }
     auto it = std::lower_bound(p.lines.begin(), p.lines.end(), from - after,
                                [](const Saver::MvLine& l, int64_t x) { return l.ms < x; });
     for (; it != p.lines.end() && it->ms - std::max(hold, swap) <= to + before; ++it) {
         if (it->entry && it->ms >= up + hold)
-            visit(kExpo[0], it->ms - hold);
+            visit(kExpo[0], on(*it, it->ms - hold));
         if (it->cut) {
             bool end = false;
             for (const Saver::MvSpan& g : p.gaps)
                 end = end || (g.b == it->ms && g.b < p.end);
-            visit(kExpo[end ? 3 : 2], it->ms - swap);
+            visit(kExpo[end ? 3 : 2], on(*it, it->ms - swap));
         }
     }
     for (const Saver::MvSpan& g : p.gaps)
         if (g.a > 0 && g.a + up >= from - after && g.a + up <= to + before && Saver::mv_gap_at(p, g) >= 0)
-            visit(kExpo[1], g.a + up);
+            visit(kExpo[1], Saver::mv_on_beat(beats, Move::Gap, g.a + up, Saver::mv_gap_until(p, g)));
 }
 
 }
 
-std::vector<std::pair<char, int64_t>> Saver::mv_events(const MvPlan& p)
+std::vector<std::pair<char, int64_t>> Saver::mv_events(const MvPlan& p, const MvBeats& b)
 {
     std::vector<std::pair<char, int64_t>> v;
-    mv_expo_events(p, -kNever, kNever, [&](const MvExpoKind& d, int64_t at) { v.push_back({"ESCG"[&d - kExpo], at}); });
+    mv_expo_events(p, b, -kNever, kNever,
+                   [&](const MvExpoKind& d, int64_t at) { v.push_back({"ESCG"[&d - kExpo], at}); });
     std::stable_sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
     return v;
 }
 
-Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)
+Saver::MvExpo Saver::mv_expo(const MvPlan& p, const MvBeats& b, int64_t pos, int calm)
 {
     auto gain = [](const MvExpoKey& k) { return (int)std::lround(k.gain / 256.0); };
     auto lift = [](const MvExpoKey& k) { return fx_round(k.lift); };
@@ -26611,7 +26767,7 @@ Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)
             llo = std::min(llo, lift(d.k[i]));
             lhi = std::max(lhi, lift(d.k[i]));
         }
-    mv_expo_events(p, pos, pos, [&](const MvExpoKind& d, int64_t at) {
+    mv_expo_events(p, b, pos, pos, [&](const MvExpoKind& d, int64_t at) {
         int64_t t = pos - at, x0 = mv_expo_lead(d);
         if (t < x0 || t >= ms(d.k[d.n - 1].at))
             return;
@@ -26639,12 +26795,12 @@ Saver::MvExpo Saver::mv_expo(const MvPlan& p, int64_t pos, int calm)
     return e;
 }
 
-int Saver::mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* next, int64_t* until)
+int Saver::mv_shot_mix(const MvPlan& p, const MvBeats& b, int64_t pos, int64_t& pivot, int64_t* next, int64_t* until)
 {
     int64_t mix = std::max<int64_t>(1, ms(tok::motion_mvShotMix)), end = INT64_MIN;
     std::pair<int64_t, int64_t> w[8];
     size_t n = 0;
-    mv_expo_events(p, pos, pos, [&](const MvExpoKind& d, int64_t at) {
+    mv_expo_events(p, b, pos, pos, [&](const MvExpoKind& d, int64_t at) {
         int64_t from = at + (&d == &kExpo[0]   ? ms(tok::motion_mvShotInE)
                              : &d == &kExpo[1] ? ms(tok::motion_mvShotInS)
                                                : 0);
@@ -26679,9 +26835,9 @@ int Saver::mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* ne
     return -1;
 }
 
-void Saver::mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out)
+void Saver::mv_expo_peaks(const MvPlan& p, const MvBeats& b, int64_t from, int64_t to, std::vector<int64_t>& out)
 {
-    mv_expo_events(p, from, to, [&](const MvExpoKind& d, int64_t at) {
+    mv_expo_events(p, b, from, to, [&](const MvExpoKind& d, int64_t at) {
         size_t hi = 0, lo = 0;
         for (size_t i = 1; i < d.n; i++) {
             hi = d.k[i].lift > d.k[hi].lift ? i : hi;
@@ -26706,7 +26862,7 @@ Saver::MvExpo Saver::mv_expo_at(int64_t now, int a) const
     }
     if (!mv_plan_ || pos < 0)
         return {};
-    return mv_expo(*mv_plan_, pos, k);
+    return mv_expo(*mv_plan_, mv_beats(mv_plan_), pos, k);
 }
 
 int64_t Saver::mv_card_lift(const MvPlan& p, int64_t open, int64_t landed, int64_t* lead)

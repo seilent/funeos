@@ -4197,6 +4197,7 @@ private:
     uint64_t mv_key() const;
     MvStyle mv_style_want();
     void mv_tick(int64_t now);
+    void beat_tick(int64_t now);
     void draw_mv(int64_t now, Presenter& p);
     enum class MvPage : uint8_t { Flat, Twin, Under };
     void mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as = MvPage::Flat);

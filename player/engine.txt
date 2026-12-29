@@ -9,6 +9,8 @@ audio/src/alac.h
 audio/src/ape_core.cpp
 audio/src/ape_core.h
 audio/src/ape_core_neon.h
+audio/src/beat.cpp
+audio/src/beat.h
 audio/src/caf.cpp
 audio/src/caf.h
 audio/src/chunks.cpp

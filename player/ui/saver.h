@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "../audio/src/beat.h"
 #include "../core/memledger.h"
 #include "../core/tween.h"
 #include "../gfx/backdrop.h"
@@ -348,6 +349,12 @@ public:
         int found = 0;
     };
     enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor, Face };
+    enum class MvSnap : uint8_t { None, Line, Gap, Free };
+    struct MvBeat {
+        int64_t from = 0;
+        fa::BeatGrid grid;
+    };
+    using MvBeats = std::vector<MvBeat>;
     struct MvGo {
         double z = 0, from = 1, tau = 0, rate = 0, vx = 0, vy = 0, tx = 0, ty = 0, ttau = 0, roll = 0, lean = 0,
                ltau = 0, out = 0, oz = 1, oy = 0, px = 0, py = 0;
@@ -372,6 +379,8 @@ public:
         bool close = false;
         double step = 0;
         MvGo go;
+        MvSnap beat = MvSnap::None;
+        int64_t until = 0;
     };
     struct MvPhrase {
         uint32_t b = 0, e = 0;
@@ -404,8 +413,9 @@ public:
     struct MvExpo {
         int gain = 256, lift = 0;
     };
-    static MvExpo mv_expo(const MvPlan& p, int64_t pos, int calm = 256);
-    static int mv_shot_mix(const MvPlan& p, int64_t pos, int64_t& pivot, int64_t* next = nullptr,
+    static int64_t mv_on_beat(const MvBeats& b, MvSnap how, int64_t at, int64_t until);
+    static MvExpo mv_expo(const MvPlan& p, const MvBeats& b, int64_t pos, int calm = 256);
+    static int mv_shot_mix(const MvPlan& p, const MvBeats& b, int64_t pos, int64_t& pivot, int64_t* next = nullptr,
                            int64_t* end = nullptr);
     static int mv_open(const MvPlan& p, int64_t open, int64_t pos, int64_t landed = -1, int in = 256, int on = 256);
     static int64_t mv_card_lift(const MvPlan& p, int64_t open, int64_t landed, int64_t* lead = nullptr);
@@ -415,10 +425,11 @@ public:
     int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
     static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open,
-                                        std::vector<int8_t>& pins);
+                                        std::vector<int8_t>& pins, const MvBeats& beats = {});
     static std::pair<int64_t, bool> mv_shot_at(const MvPlan& p, const MvSpan& s);
     static int64_t mv_gap_at(const MvPlan& p, const MvSpan& s);
-    static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
+    static int64_t mv_gap_until(const MvPlan& p, const MvSpan& s);
+    static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p, const MvBeats& b);
     static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f, int side);
     static void mv_unview(const MvPose& ps, double qx, double qy, double& px, double& py);
@@ -481,6 +492,9 @@ public:
     const MvPlan* mv_planned() const { return mv_plan_.get(); }
     const MvWalk& mv_walked() const { return mv_walk_; }
     const std::vector<MvTake>& mv_live_takes() const { return mv_takes(mv_plan_); }
+    const MvBeats& mv_live_beats() const { return mv_beats(mv_plan_); }
+    void beat_hop(const fa::BeatHop& h);
+    void beat_tick(uint32_t track, int64_t now);
     struct MvPick {
         uint32_t ink = 0, halo = 0;
         int halo_a = 0, white_a = 0;
@@ -797,7 +811,7 @@ public:
     size_t mv_bytes() const;
     size_t mv_text_bytes() const;
     static size_t mv_section_of(const MvPlan& p, int64_t ms);
-    static int64_t mv_section_end(const MvPlan& p, size_t j);
+    static int64_t mv_section_end(const MvPlan& p, const MvBeats& b, size_t j);
     uint32_t mv_drops() const { return mv_drop_; }
     uint32_t mv_fx_drops() const { return mv_fx_drop_; }
     int mv_ops_peak() const { return mv_ops_peak_; }
@@ -1760,7 +1774,7 @@ private:
     void mv_drop();
     void mv_late_line();
     void mv_drop_ground();
-    void mv_unlay(int64_t pos);
+    void mv_unlay(int64_t pos, int64_t from = -1);
     void mv_uncover(MvSlot& m, int64_t pos);
     void mv_end_covered(const MvSlot& m, int64_t pos, uint32_t mask);
     void mv_text_drop();
@@ -1876,7 +1890,7 @@ private:
     static std::vector<Rect> mv_boxes(const MvSlot& s, int run);
     std::vector<MvPose> mv_path(const MvSlot& s, std::vector<MvExpo>* ex = nullptr) const;
     const std::vector<MvTake>& mv_takes(const std::shared_ptr<const MvPlan>& p) const;
-    static void mv_expo_peaks(const MvPlan& p, int64_t from, int64_t to, std::vector<int64_t>& out);
+    static void mv_expo_peaks(const MvPlan& p, const MvBeats& b, int64_t from, int64_t to, std::vector<int64_t>& out);
     bool mv_take_pick(MvSlot& s);
     bool mv_lay_card(MvSlot& s);
     bool mv_lay_credits(MvSlot& s);
@@ -2129,6 +2143,8 @@ private:
         uint64_t ground = 0;
         std::vector<int8_t> pins;
         bool again = false;
+        MvBeats beats;
+        uint32_t beat = 0, late = 0;
     };
     struct MvTakesJob {
         std::shared_ptr<const MvPlan> plan;
@@ -2138,8 +2154,23 @@ private:
         uint64_t ground = 0;
         std::vector<MvTake> shots;
         std::vector<int8_t> pins;
+        MvBeats beats;
+        uint32_t beat = 0;
+        bool again = false;
         std::atomic<bool> done{false};
     };
+    struct BeatJob {
+        fa::BeatSong::Window w;
+        bool moved = false;
+        int64_t ns = 0;
+        std::atomic<bool> done{false};
+    };
+    fa::BeatSong beat_songs_[2];
+    std::shared_ptr<BeatJob> beat_job_;
+    fa::BeatGrid beat_grid_;
+    uint32_t beat_track_ = 0, beat_gen_ = 0;
+    void beat_set(const fa::BeatGrid& g);
+    const MvBeats& mv_beats(const std::shared_ptr<const MvPlan>& p) const;
     bool mv_takes_due(const MvTakes& e) const;
     MvTakes mv_takes_[2];
     std::shared_ptr<MvTakesJob> mv_takes_job_;

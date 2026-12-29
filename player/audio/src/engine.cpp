@@ -2427,6 +2427,7 @@ void Engine::decode_loop()
             wrote = true;
         }
     };
+    BeatTap beat_tap;
     auto put = [&](RecHeader* r, bool counted = false) {
         if (r->frames) {
             uint64_t rb = uint64_t(r->fmt.rate) * frame_bytes(r->fmt);
@@ -2440,6 +2441,10 @@ void Engine::decode_loop()
             }
             ring_rate = rb;
         }
+        if (beat_on_.load(std::memory_order_relaxed))
+            beat_tap.feed(*r, rec_payload(r), [&](const BeatHop& h) { beat_hops_.push(h); });
+        else
+            beat_tap.stop();
         split_ahead(dec_split_, r->fmt);
         ring_.commit(r);
         split_put(dec_split_);

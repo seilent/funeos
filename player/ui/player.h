@@ -347,7 +347,15 @@ public:
             post_refused_ = true;
         eng_->set_refill_batch(off);
         eng_->set_long_buffer(off);
+        if (off)
+            eng_->set_beat_tap(false);
     }
+    void set_beat_tap(bool on)
+    {
+        if (eng_)
+            eng_->set_beat_tap(on);
+    }
+    bool take_beat(fa::BeatHop& h) { return eng_ && eng_->take_beat(h); }
     void hold_fill(int64_t ms)
     {
         int64_t until = ms > 0 ? fa::mono_ns() + ms * 1000000 : 0;

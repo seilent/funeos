@@ -965,6 +965,7 @@ public:
     }
     int layer_keys(uint16_t layer, int* keys) const;
     Rect key_place(int key) const;
+    Rect key_part(int key, Rect r) const;
     int copy_rows(uint16_t layer, Rect rows = {}) const;
     int copy_in(uint16_t layer, Rect rows) const;
     void copy_stale(uint16_t layer, Rect drawn = {}, int least = 0);
@@ -1000,6 +1001,7 @@ public:
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_copy(const FrameSources& src, uint16_t layer, uint32_t version, bool slim = false);
+    bool master_copy(const FrameSources& src, uint16_t layer, uint32_t version, Rect rows);
     void warm_slim(bool on, bool go)
     {
         slim_on_ = on;
@@ -1417,7 +1419,7 @@ private:
     int64_t piece_owed(int key, uint32_t version) const;
     int master_key(uint16_t layer) const;
     int master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const;
-    bool rest_post(int slot, uint32_t layer, uint32_t version, bool slim = false);
+    bool rest_post(int slot, uint32_t layer, uint32_t version, bool slim = false, const Rect* rows = nullptr);
     bool slim_on_ = false;
     int64_t slim_left_ = 0;
     void edge_end(const char* why);

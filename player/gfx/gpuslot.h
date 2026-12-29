@@ -168,7 +168,7 @@ public:
         if (!bound(slot))
             return 0;
         const Slot& sl = slots_[slot - 1];
-        int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
+        int j = read_at(sl);
         if (j < 0 || !sl.b[j].dirty)
             return 0;
         const Rec& b = sl.b[j];
@@ -180,13 +180,12 @@ public:
         if (!bound(slot))
             return 0;
         const Slot& sl = slots_[slot - 1];
-        int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
+        int j = read_at(sl);
         if (j < 0 || !sl.b[j].dirty)
             return 0;
         const Rec& b = sl.b[j];
-        if (!b.stacked && std::none_of(b.rects, b.rects + b.nrects, [&](Rect o) { return !o.intersect(r).empty(); }))
-            return 0;
-        auto in = [&](int a, int e) { return std::max(0, std::min(r.y1, e) - std::max(r.y0, a)); };
+        auto [y0, y1] = stale_at(b, r);
+        auto in = [y0 = y0, y1 = y1](int a, int e) { return std::max(0, std::min(y1, e) - std::max(y0, a)); };
         return in(b.stale0, b.stale1) - in(b.done0, b.done1);
     }
     bool sampled(int slot, uint32_t done) const;
@@ -232,7 +231,7 @@ public:
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
     bool rest_copy(uint32_t seq, GlFrameCmd& c, int slot = 0, uint32_t layer = 0, uint32_t version = 0,
-                   bool slim = false);
+                   bool slim = false, const Rect* rows = nullptr);
     void copy_slim(int slot) { slim_ = slot; }
     bool rest_owed() const;
     void rest_bands(bool on) { bands_ = on; }
@@ -382,6 +381,7 @@ private:
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1, bool drawn = false);
     static bool rest_ok(const Slot& sl, int j, bool packed = false);
     static bool rest_band(const Slot& sl);
+    static int read_at(const Slot& sl) { return sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur; }
     template <class Slots> auto rest_pick(Slots& slots, int pass) const -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
@@ -399,9 +399,13 @@ private:
     static GlRect stale_rect(const Rec& b, int y0, int y1);
     static void stale_none(Rec& b);
     static void stale_cut(Rec& b, int y0, int y1);
+    static void stale_close(Rec& b);
+    static void stale_fit(Rec& b);
     using Parts = std::array<std::pair<int, int>, 2>;
     static Parts stale_part(const Rec& b, int y0, int y1);
     static int part_rows(const Rec& b, int y0, int y1);
+    static std::pair<int, int> stale_at(const Rec& b, Rect r);
+    static std::pair<int, int> stale_pass(const Rec& b, Rect r);
     template <class Meets> static Parts part_used(const Rec& b, Parts parts, const Meets& meets);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;

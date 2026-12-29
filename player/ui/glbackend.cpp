@@ -1520,10 +1520,17 @@ void GlBackend::near_copies()
 
 Rect GlBackend::key_place(int key) const
 {
-    if (gpu_key_def(key).kind != GpuKind::Master)
+    if (const GpuKeyDef& def = gpu_key_def(key); def.kind != GpuKind::Master || def.piece)
         return paint_[(size_t)key].e.r;
     const GpuLayer& l = master_[(size_t)key].l;
     return Rect{l.v.r.x0 + l.ox, l.v.r.y0 + l.oy, l.v.r.x1 + l.ox, l.v.r.y1 + l.oy};
+}
+
+Rect GlBackend::key_part(int key, Rect r) const
+{
+    const Rect at = key_place(key), in = at.intersect(r);
+    const int dx = 1 - at.x0, dy = 1 - at.y0;
+    return in.empty() ? Rect{} : Rect{in.x0 + dx, in.y0 + dy, in.x1 + dx, in.y1 + dy};
 }
 
 int GlBackend::copy_rows(uint16_t layer, Rect rows) const
@@ -1547,9 +1554,8 @@ int GlBackend::copy_in(uint16_t layer, Rect rows) const
     if constexpr (kCopyClasses > 0) {
         int keys[kGlPieces], n = layer_keys(layer, keys);
         for (int i = 0; i < n; i++) {
-            const Rect at = key_place(keys[i]), in = at.intersect(rows);
-            const Rect own{in.x0 - at.x0 + 1, in.y0 - at.y0 + 1, in.x1 - at.x0 + 1, in.y1 - at.y0 + 1};
-            left += in.empty() ? 0 : table_.stale_in(keys[i], own);
+            const Rect own = key_part(keys[i], rows);
+            left += own.empty() ? 0 : table_.stale_in(keys[i], own);
         }
     } else {
         (void)layer;
@@ -4327,7 +4333,7 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
     return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
 }
 
-bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version, bool slim)
+bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version, bool slim, const Rect* rows)
 {
     if constexpr (kCopyClasses > 0) {
         if (!p_ || !open_ || p_->gpu_off() || (posted_seq_ && (int32_t)(p_->gpu_done_seq() - posted_seq_) < 0) ||
@@ -4335,7 +4341,7 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version, bool slim)
             return false;
         for (size_t i = 0; i < pool_.size(); i++)
             if (pool_cls_[i] == kClsCopy) {
-                if (!p_->gpu_rest_copy(pool_[i].id, slot, layer, version, slim))
+                if (!p_->gpu_rest_copy(pool_[i].id, slot, layer, version, slim, rows))
                     return false;
                 pass_note(p_->last_flat_seq(), "rest copy", slot);
                 return true;
@@ -4345,6 +4351,7 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version, bool slim)
         (void)layer;
         (void)version;
         (void)slim;
+        (void)rows;
     }
     return false;
 }
@@ -4386,6 +4393,14 @@ bool GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t ve
     uint32_t id = 0;
     int k = master_copy_slot(src, layer, version, id);
     return k && rest_post(k, id, version, slim);
+}
+
+bool GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version, Rect rows)
+{
+    uint32_t id = 0;
+    int k = master_copy_slot(src, layer, version, id);
+    const Rect own = k ? key_part(master_key(layer), rows) : Rect{};
+    return !own.empty() && rest_post(k, id, version, false, &own);
 }
 
 bool GlBackend::master_copying(const FrameSources& src, uint16_t layer, uint32_t version) const

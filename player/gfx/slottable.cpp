@@ -720,13 +720,7 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
             b.done1 = meets ? std::max(b.done1, y1) : y1;
         }
     }
-    if (b.done0 < b.done1 && (b.stale0 >= b.done0 || b.stale1 <= b.done1)) {
-        if (b.stale0 >= b.done0)
-            b.stale0 = std::max(b.stale0, b.done1);
-        else
-            b.stale1 = std::min(b.stale1, b.done0);
-        b.done0 = b.done1 = 0;
-    }
+    stale_close(b);
     if (b.stale0 >= b.stale1)
         return stale_none(b);
     auto copied = [&](const Rect& r) {
@@ -734,6 +728,42 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
         return a >= e || (a >= b.done0 && e <= b.done1);
     };
     b.nrects = (int)(std::remove_if(b.rects, b.rects + b.nrects, copied) - b.rects);
+    if constexpr (board::kGlOwnAhead > 0)
+        if (!b.stacked)
+            stale_fit(b);
+}
+
+void SlotTable::stale_close(Rec& b)
+{
+    if (b.done0 >= b.done1 || (b.stale0 < b.done0 && b.stale1 > b.done1))
+        return;
+    if (b.stale0 >= b.done0)
+        b.stale0 = std::max(b.stale0, b.done1);
+    else
+        b.stale1 = std::min(b.stale1, b.done0);
+    b.done0 = b.done1 = 0;
+}
+
+void SlotTable::stale_fit(Rec& b)
+{
+    const bool hole = b.done0 < b.done1;
+    int top = b.stale1, end = b.stale0, up = b.stale0, down = b.stale1;
+    for (int i = 0; i < b.nrects; i++) {
+        const int a = std::max(b.rects[i].y0, b.stale0), e = std::min(b.rects[i].y1, b.stale1);
+        top = std::min(top, a);
+        end = std::max(end, e);
+        up = a < b.done0 ? std::max(up, std::min(e, b.done0)) : up;
+        down = e > b.done1 ? std::min(down, std::max(a, b.done1)) : down;
+    }
+    if (top >= end)
+        return stale_none(b);
+    b.stale0 = top;
+    b.stale1 = end;
+    if (hole) {
+        b.done0 = up;
+        b.done1 = down;
+        stale_close(b);
+    }
 }
 
 int SlotTable::part_rows(const Rec& b, int y0, int y1)
@@ -803,6 +833,41 @@ template <class Meets> SlotTable::Parts SlotTable::part_used(const Rec& b, Parts
         }
     }
     return parts;
+}
+
+std::pair<int, int> SlotTable::stale_at(const Rec& b, Rect r)
+{
+    if (b.stacked)
+        return {r.y0, r.y1};
+    int y0 = r.y1, y1 = r.y0;
+    for (int i = 0; i < b.nrects; i++)
+        if (Rect in = b.rects[i].intersect(r); !in.empty()) {
+            y0 = std::min(y0, in.y0);
+            y1 = std::max(y1, in.y1);
+        }
+    return {y0, y1};
+}
+
+std::pair<int, int> SlotTable::stale_pass(const Rec& b, Rect r)
+{
+    auto [a, e] = stale_at(b, r);
+    const bool hole = b.done0 < b.done1;
+    a = std::max(a, b.stale0);
+    e = std::min(e, b.stale1);
+    if (hole && a >= b.done0)
+        a = std::max(a, b.done1);
+    if (hole && e <= b.done1)
+        e = std::min(e, b.done0);
+    if (a >= e || a <= b.stale0 || e >= b.stale1)
+        return {a, e};
+    const bool part = b.kind & kSlotPart, above = part && hole && e <= b.done0, below = part && hole && a >= b.done1;
+    if (part && !above && !below)
+        return {a, e};
+    const int top = below ? b.done1 : b.stale0, end = above ? b.done0 : b.stale1;
+    const int most = std::max(board::kGlOwnAhead, e - a);
+    if (a - top <= end - e)
+        return {top, std::min(e, top + most)};
+    return {std::max(a, end - most), end};
 }
 
 void SlotTable::stale_keep(const Rec& b)
@@ -1542,11 +1607,18 @@ bool SlotTable::own_ready(uint32_t id) const
     return true;
 }
 
-bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version, bool slim)
+bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version, bool slim,
+                          const Rect* rows)
 {
     GlDraw& d = c.draws[0];
     c.count = 1;
     int hj = slot > 0 ? copy_at(slot, layer, version) : -1;
+    if (hj >= 0 && rows) {
+        const Slot& sl = slots_[(size_t)slot - 1];
+        hj = read_at(sl);
+        if (hj < 0 || !rest_ok(sl, hj, true) || sl.b[hj].layer != layer || sl.b[hj].version != version)
+            return false;
+    }
     if (slot > 0 && hj < 0)
         return false;
     Rec* pick = hj >= 0 ? &slots_[(size_t)slot - 1].b[hj] : nullptr;
@@ -1583,6 +1655,13 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
         return false;
     if (slim && pick && std::find(owed_.begin(), owed_.end(), pick->id) != owed_.end())
         return false;
+    rows = pick && pick->by_row && !pick->stacked &&
+                   std::find(owed_.begin(), owed_.end(), pick->id) == owed_.end()
+               ? rows
+               : nullptr;
+    const auto [r0, r1] = rows ? stale_pass(*pick, *rows) : std::pair<int, int>{};
+    if (rows && r0 >= r1)
+        return false;
     hand_from_ = seq;
     id = pick ? pick->id : id;
     bool part = pick && (pick->kind & kSlotPart) && pick->by_row && pick->stale0 < pick->stale1;
@@ -1599,6 +1678,17 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
     if (!pick) {
         Rec r = own_made(id, seq);
         copy_say("owed", seq, r, 0, r.h);
+        return true;
+    }
+    if (rows) {
+        d.op = GlOp::Own;
+        d.sub[0] = stale_rect(*pick, r0, r1);
+        d.dirty = 0;
+        pick->last = seq;
+        copy_say("asked", seq, *pick, r0, r1);
+        stale_cut(*pick, r0, r1);
+        pick->dirty = pick->stale0 < pick->stale1;
+        pick->ahead = pick->dirty ? pick->ahead : pick->rows;
         return true;
     }
     if (slim && pick->by_row && pick->stale0 >= pick->stale1)

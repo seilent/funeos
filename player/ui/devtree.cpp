@@ -1521,7 +1521,7 @@ void DevTree::Surf::toast()
     Scope scope(Fit::Page, "devtree.toast");
     const Toast& t = a.toast_;
     fx at = t.shown_pos(now), y0, y1;
-    if (at <= 0 || !t.track())
+    if (at <= 0)
         return;
     if (t.bottom()) {
         y1 = t.surface_y();
@@ -1531,9 +1531,11 @@ void DevTree::Surf::toast()
         y1 = y0 + t.strip_h();
     }
     Id id("toast");
-    id.part("track");
-    if (DevEl* e = emit(id, unit_rect(0, y0, canvas_w(), y1), 0, 0, {SToast}))
-        set_text(*e, a.toast_.title());
+    bool track = t.track();
+    id.part(track ? "track" : "note");
+    if (DevEl* e = emit(id, unit_rect(0, y0, canvas_w(), y1), 0, track ? 0 : kElNoPress,
+                        track ? Hit{SToast} : Hit{SPan, PanScreen}))
+        set_text(*e, track ? t.title() : t.artist() + " " + t.title());
 }
 
 void DevTree::Surf::page()

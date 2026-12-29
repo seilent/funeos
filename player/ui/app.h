@@ -5068,6 +5068,7 @@ private:
     void press_lat(int64_t now);
     void leave_drop();
     void leave_restart();
+    uint64_t leave_key(int64_t at);
     void leave_owe(Rect d, int64_t at, bool apart = false);
     bool leave_paint(Rect r, int64_t at);
     void leave_items(bool whole, bool capped);
@@ -6593,6 +6594,7 @@ private:
         int rows[2] = {16, 16};
         int64_t shown_at = -1, retry_at = -1, at = -1, step_ns = 0, item_ns = 0, band_max = 0, band_take = 0;
         int64_t take_ns = 0, take_area = 0, took_area = 0, land_ns = 0;
+        uint64_t key = 0;
         std::vector<uint8_t> land_was;
         bool on = true, whole = false, pd = false, cold = false;
     } leave_;
@@ -6602,7 +6604,7 @@ private:
     std::function<int64_t()> power_since_;
     std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;
-    bool shown_gpu_ = false, glass_gpu_ = false;
+    bool shown_gpu_ = false, glass_gpu_ = false, front_still_ = false;
     Rect shown_home_;
     int64_t lat_at_ = -1;
     uint64_t lat_seq_ = 0;

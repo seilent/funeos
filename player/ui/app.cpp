@@ -44577,8 +44577,15 @@ void App::leave_drop()
     leave_.form = -1;
     leave_.y = 0;
     leave_.shown_at = -1;
+    leave_.key = 0;
     leave_.owed.clear();
     leave_.glyph_r = {};
+}
+
+uint64_t App::leave_key(int64_t at)
+{
+    uint64_t h = stack_.empty() && qp_front_ ? front_sig_rest(at) : 0;
+    return h ? stamp_mix({h, (uint64_t)qp_view_ver()}) : 0;
 }
 
 void App::leave_restart()
@@ -44589,6 +44596,7 @@ void App::leave_restart()
     leave_.depth = stack_.size();
     leave_.turns = turns_;
     leave_.ver = leave_ver();
+    leave_.key = leave_key(now_);
     leave_.retries = 0;
     leave_.rows[0] = leave_.rows[1] = 16;
     leave_.take_rects = leave_.land_cols = 0;
@@ -44641,7 +44649,7 @@ bool App::leave_paint(Rect r, int64_t at)
     LayerBuf& lb = leave_buf();
     uint32_t& gen = buf_gen(lb);
     uint32_t was = gen;
-    bool owed = false;
+    bool owed = false, same = leave_.key && leave_key(at) == leave_.key;
     {
         DrawMarks keep(*this);
         if (stack_.empty()) {
@@ -44667,6 +44675,8 @@ bool App::leave_paint(Rect r, int64_t at)
     }
     bool clean = gen == was + 1;
     leave_.ver = gen;
+    if (!same || leave_key(at) != leave_.key)
+        leave_.key = 0;
     const Rect& g = leave_.glyph_r;
     if (owed) {
         leave_.glyph_r = g.unite(r);
@@ -44919,6 +44929,7 @@ void App::leave_freeze(int64_t now)
     DrawMarks keep(*this);
     leave_restart();
     leave_whole(at);
+    leave_.key = leave_key(at);
     leave_.whole = leave_.cold = true;
     leave_.ver = layer0_gen_;
     leave_keep_l0();
@@ -46786,11 +46797,13 @@ Rect App::draw_home(int64_t now, Presenter& p)
         shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
         qp_.unmark_done();
         toast_tailed_ = true;
+        bool plain = !(f.flags & kFrameFull) && f.n == parts && !toast_drawn_;
         full_ = false;
         bool clean = fonts_.owed_epoch() == owe && fonts_.fallback_misses() == misses && fonts_.deferrals() == deferred;
         front_shown_.seen = clean && (sh == fd::Shown::Gpu || (sh == fd::Shown::Cpu && !backend_.due()));
         if (front_shown_.seen)
             front_shown_.sig = front_sig_rest(now);
+        front_still_ = plain && front_shown_.seen;
         return sh == fd::Shown::Cpu ? shown_home_ : Rect{};
     }
     bool fl = home_scroll_.flinging() || home_scroll_.following();
@@ -68751,11 +68764,15 @@ void App::frame_at(int64_t now, Presenter& p)
             }
             {
                 prof::Scope pp(prof::Page);
-                shown_gpu_ = false;
+                shown_gpu_ = front_still_ = false;
                 d = draw_home(now, p);
             }
             if (phase_ == Phase::Home && (shown_gpu_ || !d.empty())) {
-                leave_owe(shown_gpu_ ? shown_home_ : d, now);
+                uint64_t key = leave_key(now);
+                if (!front_still_ || !key || key != leave_.key) {
+                    leave_owe(shown_gpu_ ? shown_home_ : d, now);
+                    leave_.key = qp_pending_ ? 0 : key;
+                }
                 leave_.shown_at = now;
                 press_lat(now);
             }

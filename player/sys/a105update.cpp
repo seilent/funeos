@@ -325,7 +325,7 @@ std::string conf_file(const std::string& at, uint64_t size, std::vector<uint8_t>
 std::string nwa_conf(const UpdEnv& env, std::vector<uint8_t>& out)
 {
     out.clear();
-    std::string dev = emmc_part("option2", env.sys_block, env.dev_dir), nvp = slot_part(env, "nvp", 0);
+    std::string dev = slot_part(env, "option2", 0), nvp = slot_part(env, "nvp", 0);
     if (dev.empty())
         return "no option2 partition";
     std::string at = env.run_dir + "/option2.XXXXXX";

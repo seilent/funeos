@@ -840,6 +840,9 @@ ask_list+=(kb:500:text:switchui:restlog)
 for ask_then in "" :answer; do
     ask_list+=("style:home:1000:0:recent9:askhistory$ask_then:restlog:teal")
 done
+for head_case in headup headdown headlockup headlockdown; do
+    ask_list+=("style:home:1000:0:$head_case:restlog:teal" "style:np:1000:1:$head_case:restlog:teal")
+done
 for sys_case in syspower sysupdate sysupdateloop syscard syscheck sysscan sysformat sysusb sysusbpower; do
     ask_list+=("style:home:1000:0:$sys_case:restlog:teal")
 done

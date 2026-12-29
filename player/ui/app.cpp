@@ -25369,6 +25369,7 @@ void App::style_feed(int64_t now)
         st.percent = prefs().battery_percent;
         st.charging = sys_ && sys_->charging();
         st.power = battery_.power;
+        style_vol_was_ = vol_pct();
         style_.set_dark(off_, now);
         if (!off_)
             style_.set_status(st);
@@ -27075,6 +27076,14 @@ void App::style_band_level(style::SetRow& r, const EqPane& q, int band, EqField 
     double hi = f == EqField::Freq ? tok::eq_freqMax / 65.536 : tok::eq_qMax / 655.36;
     r.n = 101;
     r.pos = std::clamp((int)std::lround(100 * std::log(std::max((double)v, lo) / lo) / std::log(hi / lo)), 0, 100);
+}
+
+void App::style_heard_volume(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        int pct = vol_pct(), was = std::exchange(style_vol_was_, pct);
+        style_.volume(was < 0 || pct == was ? 0 : pct < was ? -1 : 1, pct, now);
+    }
 }
 
 void App::style_set_feed()
@@ -75977,7 +75986,9 @@ void App::bt_event(const BtEvent& e, int64_t now)
                 player_->set_number(k, now);
             return;
         }
-        if (!off_)
+        if (!off_ && style_on() && !zune_view())
+            style_heard_volume(now);
+        else if (!off_)
             open_volume(now);
         return;
     }

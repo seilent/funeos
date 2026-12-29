@@ -3253,6 +3253,7 @@ private:
     void style_act(style::Act a, int64_t now);
     bool style_kind(Over k) const;
     void style_set_feed();
+    void style_heard_volume(int64_t now);
     void style_pages_feed(int64_t now);
     void style_wifi_rows(style::SetModel& m) const;
     void style_web_rows(style::SetModel& m) const;
@@ -8568,6 +8569,7 @@ private:
     uint32_t style_seq_ = 0, style_shut_seq_ = 0, style_layouts_ = 0, style_balance_seq_ = 0;
     std::string style_set_lead_;
     bool style_set_wifi_ = false;
+    int style_vol_was_ = -1;
     style::ColModel style_cols_;
     style::CurveModel style_curve_;
     uint32_t style_curve_rev_ = 0;

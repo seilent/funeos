@@ -20160,7 +20160,7 @@ std::string fonts_dir();
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT on, a speed300 field the slower CHARGE SPEED, a holdnone, holdpower, holdmost or holdall field what HOLD locks, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, an npbottom field NOW PLAYING BUTTONS BOTTOM, an npside field SIDE, an nphide field HIDE BUTTONS ON, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the receiver page taken first, "
+                        "a headup, headdown, headlockup or headlockdown field the volume changed on the headphones from 40 to 50 or 30, the last two under SCREEN LOCK, a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the receiver page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -20181,7 +20181,7 @@ std::string fonts_dir();
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
                                        "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
                                        "sysupdateloop", "syscard", "syscheck", "sysscan", "sysformat", "sysusb",
-                                       "sysusbpower"};
+                                       "sysusbpower", "headup", "headdown", "headlockup", "headlockdown"};
     auto ask_at = std::find_first_of(f.begin() + 1, f.end(), std::begin(asks), std::end(asks));
     bool switch_rx = std::find(f.begin() + 1, f.end(), "moves") == f.end() &&
                      std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
@@ -20190,7 +20190,9 @@ std::string fonts_dir();
     if (ask_at != f.end()) {
         std::string ask = *ask_at, pick;
         bool answer = std::find(f.begin() + 1, f.end(), "answer") != f.end();
-        bool lock = ask == "asklock" || ask == "asklockpin" || ask == "asklockclock" || ask == "asklockvol";
+        bool head = ask.compare(0, 4, "head") == 0;
+        bool lock = ask == "asklock" || ask == "asklockpin" || ask == "asklockclock" || ask == "asklockvol" ||
+                    ask == "headlockup" || ask == "headlockdown";
         bool store = ask == "askstoretap" || ask == "askstoredouble";
         bool sys_ask = ask == "asknotice" || ask == "askplayer" || ask == "askupdate" || ask == "askgoback" ||
                        ask == "askstorage" || store || ask.compare(0, 3, "sys") == 0;
@@ -20447,6 +20449,12 @@ std::string fonts_dir();
         } else if (ask == "askkeys") {
             acts.push_back({at, [&app](int t) { app.stream_model(shot_keys(""), t); }});
             pick = kNo;
+        } else if (head) {
+            app.set_bt(&shot_bt_send);
+            acts.push_back({0, [&app, &player](int t) {
+                                shot_model(app, {"active"}, t);
+                                player.set_number(40, t);
+                            }});
         } else if (ask == "askvol") {
             app.set_bt(&shot_bt_send);
             acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
@@ -20520,6 +20528,17 @@ std::string fonts_dir();
                 acts.push_back({at, [&player](int) { player.next(); }});
                 at += up;
             }
+        } else if (head) {
+            bool down = ask == "headdown" || ask == "headlockdown";
+            acts.push_back({at, [&app, &player, down](int t) {
+                                BtEvent e;
+                                e.type = BtEvent::Volume;
+                                player.set_number(down ? 30 : 50, t);
+                                app.bt_event(e, t);
+                                fprintf(stderr, "funeos: shot head volume %d, overlay %d\n", player.volume(),
+                                        (int)app.overlay());
+                            }});
+            at += 500;
         } else if (ask == "asklockvol") {
             key(at, Ev::VolUp);
             at += answer ? hud : 500;

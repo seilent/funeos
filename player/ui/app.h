@@ -3662,6 +3662,7 @@ private:
     const char* card_term() const;
     const char* library_term() const;
     bool drift_pulls() const;
+    bool words_busy() const;
     bool words_pull() const;
     const char* service_term() const;
     std::optional<const char*> storage_term(bool pan) const;
@@ -6559,9 +6560,9 @@ private:
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     int64_t whole_at_ = 0;
-    uint32_t mv_ticks_[2] = {}, fade_ticks_[2] = {}, sv_ticks_[3] = {};
+    uint32_t mv_ticks_[2] = {}, fade_ticks_[3] = {}, sv_ticks_[3] = {};
     int64_t sv_due_ = -1;
-    bool tick_owed_ = false, sv_lean_ = false;
+    bool tick_owed_ = false, sv_lean_ = false, np_lean_ = false, gpu_ahead_due_ = false;
     bool full_ = true;
     bool page_full_ = true;
     bool end_shown_ = false;
@@ -7340,6 +7341,7 @@ private:
     void tick_at(int64_t now, bool frame_only);
     void saver_lanes(int64_t now);
     bool saver_lean(int64_t now) const;
+    bool words_lean(int64_t now) const;
     bool np_runs(int64_t now) const;
     bool saver_light(int64_t now) const;
     bool tick_light(int64_t now, bool sv) const;
@@ -7957,7 +7959,6 @@ private:
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;
     int64_t gpu_ahead_at_ = -1;
-    bool gpu_ahead_due_ = false;
     bool menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;

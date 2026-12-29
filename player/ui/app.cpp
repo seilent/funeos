@@ -5239,7 +5239,7 @@ bool App::pan_ring_rest()
 
 void App::gpu_ahead_owe()
 {
-    if (gpu_ahead_due_ || sv_lean_ || !gpu_lag())
+    if (gpu_ahead_due_ || sv_lean_ || np_lean_ || !gpu_lag())
         return;
     gpu_ahead_due_ = true;
     if (animating())
@@ -41665,6 +41665,13 @@ bool App::saver_lean(int64_t now) const
            !(backend_.gpu_on() && backend_.warm_owed());
 }
 
+bool App::words_lean(int64_t now) const
+{
+    return phase_ == Phase::Np && np_.words_moving() && tick_light(now, false) && !np_.backdrop_runs(now) &&
+           !gpu_ahead_due_ && !lyr_exit_ && !lyr_fade_ && !np_.kept() && keep_view_at_ < 0 && np_page_from_ < 0 &&
+           warm_now_.empty() && !np_.line_owed() && !backend_.warm_owed() && !words_busy();
+}
+
 void App::saver_lanes(int64_t now)
 {
     saver_swap_tick(now);
@@ -41696,6 +41703,16 @@ void App::tick_at(int64_t now, bool frame_only)
         backend_.tick(true);
         fonts_.begin_frame(kGlyphCap);
         saver_lanes(now);
+        return;
+    }
+    np_lean_ = frame_only && words_lean(now);
+    if (np_lean_) {
+        tick_begin();
+        tick_owed_ = true;
+        fade_ticks_[2]++;
+        np_.follow_song(now);
+        backend_.tick(true);
+        fonts_.begin_frame(kGlyphCap);
         return;
     }
     np_form_step();
@@ -42031,9 +42048,9 @@ void App::tick_at(int64_t now, bool frame_only)
         mv_ticks_[light]++;
     } else if (np_runs(now)) {
         fade_ticks_[light]++;
-    } else if ((fade_ticks_[0] || fade_ticks_[1]) && !np_.lyrics_shown()) {
-        log_info("funeos: fade ticks: light %u whole %u\n", fade_ticks_[1], fade_ticks_[0]);
-        fade_ticks_[0] = fade_ticks_[1] = 0;
+    } else if ((fade_ticks_[0] || fade_ticks_[1] || fade_ticks_[2]) && !np_.lyrics_shown()) {
+        log_info("funeos: fade ticks: lean %u light %u whole %u\n", fade_ticks_[2], fade_ticks_[1], fade_ticks_[0]);
+        std::fill_n(fade_ticks_, 3, 0u);
     }
     if (saver_.shown() && !saver_.mv()) {
         sv_ticks_[light]++;
@@ -43065,6 +43082,8 @@ int64_t App::wake_step() const
         int64_t at = saver_step(), whole = whole_at_ + kTickWholeMs + period_ms();
         return at > now_ && (at - now_ <= kSaverDrawMs || at < whole) ? at : whole;
     }
+    if (np_lean_ && np_runs(now_) && np_.words_moving())
+        return std::max(now_ + 1, whole_at_ + kTickWholeMs);
     int64_t w = -1;
     auto take = [&](int64_t t) {
         if (t > now_ && (w < 0 || t < w))
@@ -46772,13 +46791,14 @@ bool App::drift_pulls() const
                                       svc_take_due() || service_term());
 }
 
-bool App::words_pull() const
+bool App::words_busy() const
 {
-    return board::kBoostDriftFree &&
-           (over_ != Over::None || finger_ || np_.sheet_more() || np_.column_waits(now_) ||
-            np_.line_soon(now_, kWordsPullMs) || backend_.warm_owed(WarmBy::NpLyr) || rx_ask_due() ||
-            svc_take_due() || service_term());
+    return over_ != Over::None || finger_ || np_.sheet_more() || np_.column_waits(now_) ||
+           np_.line_soon(now_, kWordsPullMs) || backend_.warm_owed(WarmBy::NpLyr) || rx_ask_due() || svc_take_due() ||
+           service_term();
 }
+
+bool App::words_pull() const { return board::kBoostDriftFree && words_busy(); }
 
 const char* App::motion_term(bool* idle) const
 {

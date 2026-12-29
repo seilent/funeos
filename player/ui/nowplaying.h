@@ -340,6 +340,7 @@ public:
     bool sheet_laid(int64_t now) const { return sheet_laid_at_ == now; }
     bool lyric_waits() const { return !lyr_spare_; }
     bool column_waits(int64_t now) const { return lyr_wait_at_ >= 0 && now - lyr_wait_at_ < kSheetHoldMs; }
+    bool line_owed() const { return lyr_wait_at_ >= 0 || lyr_short_; }
     bool sheet_more() const { return sheet_more_; }
     uint32_t sheet_ver() const { return sheet_ver_; }
     bool lyric_slow() const { return lyr_spare_ && words_moving(kWordsRestMs, true); }

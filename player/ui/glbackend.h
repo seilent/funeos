@@ -97,6 +97,7 @@ static_assert(!board::kStyleListed || board::kStyleTail, "a board that lists the
 constexpr int kClsCopy = kGpuClasses + kNpFlatClasses + kStyleClasses;
 constexpr int kCopyClasses = board::kGlOwnAhead > 0 ? 1 : 0;
 constexpr bool kOpenAfterPost = kCopyClasses > 0;
+constexpr bool kPageTouch = board::kMem.ledger;
 constexpr int kGpuCopySide = 64;
 constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses + kCopyClasses;
 

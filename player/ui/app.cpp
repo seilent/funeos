@@ -52067,7 +52067,7 @@ bool App::np_ops_gate() const
 
 bool App::np_touch_due() const
 {
-    return (!np_touched_ || (kOpenAfterPost && !page_touched_)) && pane_diffs() && !animating(false) &&
+    return (!np_touched_ || (kPageTouch && !page_touched_)) && pane_diffs() && !animating(false) &&
            fonts_.faces_ready();
 }
 

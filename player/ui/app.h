@@ -860,6 +860,7 @@ public:
     void set_bt(BtSend* s, bool page = true);
     void bt_model(const BtModel& m, int64_t now, bool pos_only = false);
     void bt_event(const BtEvent& e, int64_t now);
+    void forget_headset(const std::string& address, int64_t now);
     void set_link(LinkServer* s) { link_ = s; }
     LinkResult link_command(const LinkCommand& c, int64_t now);
     LinkSig link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,

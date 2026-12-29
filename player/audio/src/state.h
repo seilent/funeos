@@ -70,6 +70,16 @@ bool save_state(const std::string& dir, const PlayState& st, const char* name = 
 bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
 bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr, int* headset = nullptr,
                  bool* headset_kept = nullptr);
+struct HeadsetLevel {
+    std::string address;
+    int volume = 0;
+    bool moved = false;
+};
+
+constexpr size_t kHeadsetLevels = 64;
+
+std::string encode_levels(const std::vector<HeadsetLevel>& levels);
+std::vector<HeadsetLevel> load_levels(const std::string& dir);
 std::string encode_phone(int n, int gain);
 bool load_phone(const std::string& dir, int& n, int& gain);
 bool file_key(const std::string& path, FileKey& key);

@@ -193,6 +193,7 @@ struct BtSettings {
     bool rx_a2dp = false, hosted = false, radio = true;
     std::string companion_phone;
     std::vector<std::string> phones_a2dp;
+    std::map<std::string, int> levels;
 };
 
 inline BtSettings hosted_settings(BtSettings s)
@@ -292,7 +293,7 @@ public:
     void search(int64_t now);
     void pair(const std::string& dev, int64_t now, bool menu = false);
     void close_window();
-    void set_volume(int n, int64_t now, int cap, int num);
+    void set_volume(int n, int64_t now, int cap, int num, const std::string& headset);
     void set_codec(BtRole r, BtCodec c, int64_t now);
     void page_action(int64_t now);
     void player(const std::string& method, const std::string& path = "");
@@ -816,7 +817,7 @@ private:
     bool pairing(const std::string& path) const;
     std::string user_connect_;
     std::map<std::string, std::string> transports_, states_;
-    std::map<std::string, int> levels_;
+    std::map<std::string, int> levels_, levels_own_;
     BtTrack track_;
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;

@@ -298,7 +298,10 @@ public:
     void set_phone_number(int p, int64_t now);
     void step_phone(int detents, int64_t now);
     void set_phone_volume(int n, int64_t now);
-    void set_headset_volume(int n);
+    void set_headset_volume(int n, const std::string& address);
+    void own_headset(const std::string& address);
+    void keep_headset(int n, const std::string& address);
+    void forget_headset(const std::string& address);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
     void set_full_range(bool on, bool keep = false);
@@ -549,7 +552,9 @@ public:
     {
         return phone_vol_ < 0 ? shown_percent() : board::kVolumeCurve ? phone_num_ : volume_percent(phone_vol_);
     }
-    int headset_start() const;
+    int headset_level(const std::string& address) const;
+    int headset_start(const std::string& address) const;
+    const std::vector<fa::HeadsetLevel>& headset_levels() const { return levels_; }
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
     int volume_step_pct() const { return step_pct_; }
@@ -887,7 +892,9 @@ private:
     std::function<bool(int)> host_;
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
-    int headset_vol_ = -1;
+    int headset_vol_ = -1, level_top_ = fa::kMaxVolume;
+    std::vector<fa::HeadsetLevel> levels_;
+    std::string levels_wrote_;
     int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1, phone_fs_ = -1, saved_phone_ = -1;
     bool lane_follows_ = false;
     bool clamped_ = false;

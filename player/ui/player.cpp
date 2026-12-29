@@ -727,9 +727,13 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         }
         log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n", kSavedFullPercent);
     }
+    levels_ = fa::load_levels(dir_);
+    levels_wrote_ = fa::encode_levels(levels_);
+    if (!levels_.empty() && headset_vol_ >= 0)
+        levels_[0].volume = std::min(levels_[0].volume, headset_vol_);
     bool fixed = power_on > 0;
     if (fixed) {
-        v = scale_n(power_on, max_);
+        v = level_top_ = scale_n(power_on, max_);
         num = power_on;
     } else if (!saved) {
         v = fa::kSafeVolume;
@@ -3516,18 +3520,77 @@ void Player::set_phone_volume(int n, int64_t now)
     }
 }
 
-int Player::headset_start() const
+int Player::headset_level(const std::string& address) const
 {
+    for (const fa::HeadsetLevel& l : levels_)
+        if (l.address == address)
+            return l.moved ? l.volume : std::min(l.volume, level_top_);
+    return -1;
+}
+
+int Player::headset_start(const std::string& address) const
+{
+    int own = headset_level(address);
+    if (own >= 0)
+        return own;
     if (headset_vol_ < 0)
         return vol_;
     return std::min(headset_vol_, clamped_ ? saved_vol_ : vol_);
 }
 
-void Player::set_headset_volume(int n)
+void Player::set_headset_volume(int n, const std::string& address)
 {
-    if (n == headset_vol_)
+    bool first = address.empty() || (!levels_.empty() && levels_[0].address == address && levels_[0].volume == n);
+    if (!address.empty() && first)
+        levels_[0].moved = true;
+    if (n == headset_vol_ && first)
         return;
     headset_vol_ = n;
+    touched_ = now_;
+    if (first)
+        return;
+    forget_headset(address);
+    levels_.insert(levels_.begin(), {address, n, true});
+    if (levels_.size() > fa::kHeadsetLevels)
+        levels_.pop_back();
+}
+
+void Player::own_headset(const std::string& address)
+{
+    if (headset_vol_ < 0 || address.empty())
+        return;
+    for (fa::HeadsetLevel& l : levels_)
+        if (l.address == address) {
+            l.volume = std::min(l.volume, headset_vol_);
+            return;
+        }
+    if (levels_.empty())
+        levels_.push_back({address, headset_vol_, false});
+}
+
+void Player::keep_headset(int n, const std::string& address)
+{
+    if (address.empty())
+        return;
+    auto l = std::find_if(levels_.begin(), levels_.end(),
+                          [&](const fa::HeadsetLevel& x) { return x.address == address; });
+    if (l != levels_.end()) {
+        *l = {address, n, true};
+    } else {
+        if (levels_.size() >= fa::kHeadsetLevels)
+            levels_.pop_back();
+        levels_.push_back({address, n, true});
+    }
+    touched_ = now_;
+}
+
+void Player::forget_headset(const std::string& address)
+{
+    auto l = std::find_if(levels_.begin(), levels_.end(),
+                          [&](const fa::HeadsetLevel& x) { return x.address == address; });
+    if (l == levels_.end())
+        return;
+    levels_.erase(l);
     touched_ = now_;
 }
 
@@ -5372,6 +5435,11 @@ void Player::save_state(bool timed)
     if (!place_only)
         state_seq_ = persist_->write(dir_ + "/state.json", bytes(text), "", board::kDataMode);
     state_rest_ = std::move(rest_text);
+    std::string levels = fa::encode_levels(levels_);
+    if (levels != levels_wrote_) {
+        persist_->write(dir_ + "/bt.levels", bytes(levels), "", board::kDataMode);
+        levels_wrote_ = std::move(levels);
+    }
     if constexpr (board::kHybrid) {
         int v = saved_phone_ >= 0 ? saved_phone_ : phone_vol_, g = board::kHasFullScale ? fs_ : -1;
         if (v >= 0 && (v != phone_wrote_ || g != phone_fs_)) {

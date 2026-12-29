@@ -23513,7 +23513,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.settings.companion = pp.companion;
         bo.settings.companion_phone = bt_path(pp.companion_phone);
         bo.settings.radio = pp.bt_radio;
-        bo.settings.volume = bo.settings.role == BtRole::Headphones ? player.headset_start() : player.volume();
+        player.own_headset(pp.bt_last_headset);
+        bo.settings.volume =
+            bo.settings.role == BtRole::Headphones ? player.headset_start("") : player.volume();
+        for (const fa::HeadsetLevel& l : player.headset_levels())
+            bo.settings.levels[bt_path(l.address)] = player.headset_level(l.address);
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.number = player.percent();
         bo.settings.ldac_sink = board::kLdacSink && !FD_DEV_FLAG(dev_dir, "noldac");
@@ -25794,7 +25798,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (be.type == BtEvent::Volume)
                         app.volume_sync();
                     bt_link.on_event(be, nms);
-                    if (be.type != BtEvent::Volume || bt_link.bt_audio())
+                    if (be.type != BtEvent::Volume || (bt_link.bt_audio() && !be.waits))
                         app.bt_event(be, nms);
                 }
             } else if (fd == link_dev) {

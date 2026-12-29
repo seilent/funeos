@@ -1,6 +1,7 @@
 #include "state.h"
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -533,6 +534,39 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number, in
     if (headset_kept)
         *headset_kept = st.headset_kept;
     return true;
+}
+
+std::string encode_levels(const std::vector<HeadsetLevel>& levels)
+{
+    std::string out;
+    for (const HeadsetLevel& l : levels)
+        out += l.address + " " + std::to_string(std::clamp(l.volume, 0, 255)) + "\n";
+    return out;
+}
+
+std::vector<HeadsetLevel> load_levels(const std::string& dir)
+{
+    std::vector<HeadsetLevel> out;
+    std::string s;
+    if (!read_all(dir + "/bt.levels", s))
+        return out;
+    for (size_t at = 0, end; at < s.size() && out.size() < kHeadsetLevels; at = end + 1) {
+        end = std::min(s.find('\n', at), s.size());
+        std::string line = s.substr(at, end - at), a = line.substr(0, 17);
+        bool ok = line.size() > 18 && line.size() < 22 && line[17] == ' ';
+        for (size_t i = 0; ok && i < 17; i++)
+            ok = i % 3 == 2 ? a[i] == ':' : isxdigit((unsigned char)a[i]) != 0;
+        int v = 0;
+        for (size_t i = 18; ok && i < line.size(); i++) {
+            ok = line[i] >= '0' && line[i] <= '9';
+            v = v * 10 + (line[i] - '0');
+        }
+        for (const HeadsetLevel& l : out)
+            ok = ok && l.address != a;
+        if (ok && v <= 255)
+            out.push_back({a, v, false});
+    }
+    return out;
 }
 
 std::string encode_phone(int n, int gain)

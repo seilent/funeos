@@ -175,6 +175,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.last_headset_adapter = s.last_headset_adapter;
     m_.last_phone_name = s.last_phone_name;
     m_.volume = s.volume;
+    levels_own_ = s.levels;
     m_.volume_cap = std::clamp(s.volume_cap, 1, 255);
     m_.number = std::clamp(s.number, 0, 100);
     m_.live = s.live;
@@ -3078,7 +3079,10 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
                  {"source", "-p", "a2dp-sink", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd",
                   "--ldac-abr"});
     }
-    int v = r != BtRole::Receiver ? to_v(m_.volume)
+    int low = m_.volume;
+    for (auto& own : levels_own_)
+        low = std::min(low, own.second);
+    int v = r != BtRole::Receiver ? to_v(low)
             : board::kVolumeCurve ? num_to_v(m_.number)
                                   : to_v(m_.volume, m_.volume_cap);
     a.push_back("--io-rt-priority=9");
@@ -3846,6 +3850,8 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
             post(BtEvent::Removed, path);
             if (keyless_.erase(path))
                 ev_.back().keyless = true;
+            else
+                levels_own_.erase(path);
         }
         removing_.erase(path);
         unkept_.erase(path);
@@ -6974,7 +6980,11 @@ bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t
 
 int BtCore::pcm_level(const BtPcm& c) const
 {
-    return c.transport == "A2DP-source" || !board::kVolumeCurve ? m_.volume : m_.number;
+    if (c.transport == "A2DP-source") {
+        auto own = levels_own_.find(c.device);
+        return own != levels_own_.end() ? own->second : m_.volume;
+    }
+    return board::kVolumeCurve ? m_.number : m_.volume;
 }
 
 int BtCore::pcm_v(const BtPcm& c, int n) const
@@ -7071,7 +7081,7 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         }
         return;
     }
-    if (source && !settled && n > m_.volume &&
+    if (source && !settled && n > pcm_level(c) &&
         (!answers(c, now) || now < window_end(c) || (now - w.at < kBtEchoMs && peak - own > kBtPickupV))) {
         if (peak - own > 2 * kBtPickupV)
             level_unsure(c, w);
@@ -7119,10 +7129,11 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         write_volume(now);
         return;
     }
-    int& to = source || !board::kVolumeCurve ? m_.volume : m_.number;
-    if (n == to)
+    if (n == pcm_level(c))
         return;
-    to = n;
+    (source || !board::kVolumeCurve ? m_.volume : m_.number) = n;
+    if (source)
+        levels_own_[c.device] = n;
     if (!source && board::kVolumeCurve)
         m_.volume = scale_n(n, m_.volume_cap);
     dirty_ = true;
@@ -7179,15 +7190,17 @@ bool BtCore::level_proven(const BtPcm& c) const
     return level_stands(c) && (l->second < kBtFullV || pcm_v(c, pcm_level(c)) >= kBtFullV - 1);
 }
 
-void BtCore::set_volume(int n, int64_t now, int cap, int num)
+void BtCore::set_volume(int n, int64_t now, int cap, int num, const std::string& headset)
 {
     bool moved = n != m_.volume || num != m_.number;
     m_.volume = std::clamp(n, 0, 255);
     m_.volume_cap = std::clamp(cap, 1, 255);
     m_.number = std::clamp(num, 0, 100);
     dirty_ = true;
+    if (!headset.empty())
+        levels_own_[headset] = m_.volume;
     for (auto& c : m_.pcms) {
-        if (stray(c))
+        if (stray(c) || (!headset.empty() && c.device != headset && levels_own_.count(c.device)))
             continue;
         writes_[c.path].pending = pcm_level(c);
         writes_[c.path].retry = false;

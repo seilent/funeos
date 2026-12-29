@@ -33474,7 +33474,7 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
     }
     if (verb == "forget") {
         if (const BtDevice* d = bt_device(bt_, sheet_bt_path_))
-            eqs_.forget_headset(d->address, now);
+            forget_headset(d->address, now);
         bt_post(BtCommand::Forget, sheet_bt_path_);
         return;
     }
@@ -79137,7 +79137,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
     for (const BtDevice& n : m.devices)
         for (const BtDevice& o : bt_.devices)
             if (settled && !n.paired && o.paired && o.address == n.address)
-                eqs_.forget_headset(n.address, now);
+                forget_headset(n.address, now);
     bool rx = bt_.role == BtRole::Receiver;
     bt_ = m;
     if (rx && bt_.role == BtRole::Headphones) {
@@ -79417,13 +79417,20 @@ void App::phone_art(BtArtEvent e)
     lock_.art_changed();
 }
 
+void App::forget_headset(const std::string& address, int64_t now)
+{
+    eqs_.forget_headset(address, now);
+    if (player_)
+        player_->forget_headset(address);
+}
+
 void App::bt_event(const BtEvent& e, int64_t now)
 {
     System sys(*this);
     now = step_time(now);
     if (e.type == BtEvent::Removed) {
         if (!e.keyless)
-            eqs_.forget_headset(bt_address(e.path), now);
+            forget_headset(bt_address(e.path), now);
         return;
     }
     if (e.type == BtEvent::KeyMissing) {

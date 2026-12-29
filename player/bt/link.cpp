@@ -14,6 +14,7 @@
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../lib/util.h"
+#include "../ui/btstate.h"
 #include "../ui/player.h"
 #include "bt.h"
 
@@ -418,6 +419,7 @@ void BtLink::on_model(const BtModel& m, int64_t now)
             bt_n_ = -1;
         }
     }
+    pair_check(now);
     if (player_ && fresh) {
         last_volume_ = player_->volume();
         send_volume();
@@ -579,6 +581,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 reattach_path_.clear();
                 reattach_until_ = -1;
                 full_range();
+                pair_check(now);
+                paired_once_ = true;
                 update_audio(now);
                 pipe_->set_gain(again ? gain(now) : 0);
                 pipe_->set_delay(pcm_delay_ = 0);
@@ -643,6 +647,12 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             bt_->post(c);
         }
         break;
+    case BtEvent::Removed:
+        if (e.path == pair_ && !e.keyless)
+            pair_.clear();
+        if (e.path == src_device_ && !e.keyless)
+            src_device_.clear();
+        break;
     case BtEvent::Closed:
         if (e.path == live_path_) {
             if (engine_)
@@ -664,13 +674,20 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         break;
     case BtEvent::Volume:
+        if (!e.sink && !pair_.empty() && phone_of(e.path) != pair_) {
+            if (player_)
+                player_->keep_headset(e.volume, bt_address(phone_of(e.path)));
+            last_sent_ = -1;
+            e.waits = true;
+            break;
+        }
         if (!e.sink && player_ && route_ && !route_->alt() && (bt_audio() || back_n_ >= 0)) {
             back_n_ = last_sent_ = e.volume;
             if (!clamped_.empty())
                 bt_n_ = back_n_;
             last_num_ = peer_number();
             if (!bt_audio())
-                player_->set_headset_volume(e.volume);
+                player_->set_headset_volume(e.volume, bt_address(pair_));
             break;
         }
         if (!bt_audio() && !(e.sink && player_ && (two_levels() || !player_->playing()) &&
@@ -761,7 +778,41 @@ int BtLink::bt_level() const
 {
     if (m_.role != BtRole::Headphones || (route_ && route_->alt()))
         return level();
-    return back_n_ >= 0 ? back_n_ : player_->headset_start();
+    return back_n_ >= 0 ? back_n_ : player_->headset_start(bt_address(pair_));
+}
+
+std::string BtLink::pair() const
+{
+    if (m_.role != BtRole::Headphones)
+        return "";
+    if (!src_path_.empty() || !reattach_path_.empty())
+        return src_device_;
+    for (auto& c : m_.pcms)
+        if (c.transport == "A2DP-source" && !c.stray && !c.device.empty())
+            return c.device;
+    return "";
+}
+
+void BtLink::pair_check(int64_t now)
+{
+    std::string p = pair();
+    if (!player_ || player_->hosted_volume() || p == pair_ || bt_address(p).empty())
+        return;
+    pair_ = p;
+    last_sent_ = -1;
+    int n = player_->headset_level(bt_address(p));
+    if (n < 0) {
+        if (!paired_once_)
+            back_n_ = -1;
+        return;
+    }
+    log_event("funeos: bluetooth headphones %s start at N %d\n", bt_masked(bt_address(p)).c_str(), n);
+    clamped_.clear();
+    bt_n_ = -1;
+    if (route_ && route_->alt())
+        player_->set_volume(n, now);
+    else
+        back_n_ = n;
 }
 
 int BtLink::peer_volume() const
@@ -782,6 +833,7 @@ void BtLink::send_volume()
     last_num_ = peer_number();
     BtCommand c;
     c.type = BtCommand::Volume;
+    c.path = m_.role == BtRole::Headphones ? pair_ : "";
     c.n = last_sent_;
     c.num = last_num_;
     c.cap = sent_cap_ = player_->volume_cap();
@@ -1018,8 +1070,12 @@ void BtLink::poll(int64_t now)
     if (!player_)
         return;
     track_state(now);
-    if (route_ && route_->alt())
-        player_->set_headset_volume(player_->volume());
+    if (route_ && route_->alt()) {
+        bool known = false;
+        for (auto& d : m_.devices)
+            known = known || (d.path == pair_ && d.paired);
+        player_->set_headset_volume(player_->volume(), known ? bt_address(pair_) : "");
+    }
     if (connected_.empty()) {
         if ((m_.up && peer_volume() != last_sent_) || player_->volume_cap() != sent_cap_ ||
             (board::kVolumeCurve && peer_number() != last_num_))

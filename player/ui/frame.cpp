@@ -62,6 +62,20 @@ uint32_t tag(const Op& o) { return (uint32_t)o.kind << 16 | o.id; }
 
 Rect sampled(const Op& o, Rect r) { return xform_bounds(o.xf, o.sample == Sample::Linear ? r.grow(1) : r); }
 
+bool sampled_since(const Op& o, uint32_t from, const FrameSources& src, Rect& out)
+{
+    Rect all, seen, parts[DamageLog::kParts];
+    if (!src.damage(o.layer, from, o.version, all))
+        return false;
+    int n = src.damage_bands(o.layer, from, o.version, parts, DamageLog::kParts);
+    if (n < 0)
+        seen = all.intersect(o.src);
+    for (int i = 0; i < n; i++)
+        seen = seen.unite(parts[i].intersect(o.src.grow(o.sample == Sample::Linear)));
+    out = seen.empty() ? Rect{} : sampled(o, seen);
+    return true;
+}
+
 #ifdef FD_RESCUE
 constexpr bool turned(const Op&) { return false; }
 #else
@@ -5344,9 +5358,8 @@ Rect damage_walks(const Frame& prev, const Frame& next, const FrameSources& src,
             put(e.b);
         } else if (po.version != no.version) {
             Rect r;
-            if (no.kind == OpKind::Quad && no.bounds.empty() && src.damage(no.layer, po.version, no.version, r)) {
-                Rect b = sampled(no, r.intersect(no.src));
-                put(chain(next, b.intersect(no.clip), e.groups, e.depth));
+            if (no.kind == OpKind::Quad && no.bounds.empty() && sampled_since(no, po.version, src, r)) {
+                put(chain(next, r.intersect(no.clip), e.groups, e.depth));
             } else if (no.kind != OpKind::Fill || no.layer) {
                 put(p->b);
                 put(e.b);

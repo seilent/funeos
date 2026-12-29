@@ -7076,7 +7076,7 @@ void Style::flight_ops(Frame& f, uint16_t first, int64_t t, const Fly& at, Rect 
     if (move_.near >= 0 && t < ms) {
         int cut = fx_round(x) + fx_round(fx_mul(w, soft(t, ms)));
         for (int i = 0; i < 2; i++) {
-            Rect b = cell_rect(i ? move_.far : move_.near);
+            Rect b = cell_box(i ? move_.far : move_.near);
             fx k = fx_div(w, fx_int(b.x1 - b.x0));
             Rect clip{i ? fx_round(x) : kScreen.x0, kScreen.y0, i ? cut : kScreen.x1, view.y1};
             if (Op* o = clip.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + (i ? kOpHide : kOpFly)))) {
@@ -10066,6 +10066,8 @@ int64_t Style::wake_at(int64_t now) const
         w = w < 0 ? fw : std::min(w, fw);
     if (text_left_ || art_left_ || (curve_.on && cu_.due) || (art_holds_ && art_calm()))
         w = w < 0 ? now + 1 : std::min(w, now + 1);
+    if (first_ && woke_at_ + kFirstMost > now)
+        w = w < 0 ? woke_at_ + kFirstMost : std::min(w, woke_at_ + kFirstMost);
     if (constexpr int64_t kLitMs = 500, kStepMs = 16; lit_at_ >= 0 && posted_ && now < lit_at_ + kLitMs)
         w = w < 0 ? now + kStepMs : std::min(w, now + kStepMs);
     if (int64_t pw = pic_.last + ms_of(tok::rail_answerMs); pic_.on && pic_.stale && !cdrag_.on)

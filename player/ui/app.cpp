@@ -41430,6 +41430,13 @@ void App::wake_art(bool lock)
         tiles_.wake_ask(t, std_px(tok::lockArt));
     if (lock || (!style_on() && np_phase(phase_)))
         tiles_.wake_ask(t, np_art_px());
+    if constexpr (board::kStyleUi) {
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        if (style_on() && !lock && t != kNone && style_.page() == style::Screen::Np &&
+            tiles_.cover(t, np_art_px(), false, img, key) != CoverTile::Ready)
+            tiles_.wake_ask(t, style::kNpSide);
+    }
 }
 
 void App::dark_art()

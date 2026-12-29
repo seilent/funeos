@@ -334,6 +334,7 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
             return;
         art_ = Buffer(0, 0);
         mark_ = Buffer(0, 0);
+        small_ = {};
         for (Cell& cl : cells_)
             cl = Cell{};
         if constexpr (board::kMem.ledger)
@@ -472,7 +473,7 @@ Style::KeyPick& Style::key_pick_of(uint64_t art, const Image* img)
 
 void Style::key_step(int64_t now, const Now& nw)
 {
-    if (!dynamic_)
+    if (!dynamic_ || (dark_ && tint_shown_))
         return;
     const Image* img = nullptr;
     uint64_t art = 0;
@@ -482,7 +483,9 @@ void Style::key_step(int64_t now, const Now& nw)
         art = img ? nw.phone_key : 0;
     } else if (nw.valid) {
         bool lost = false;
-        CoverTile c = tiles_.cover(nw.track, std_px(tok::tileL), true, img, art, &lost);
+        CoverTile c = first_ ? tiles_.cover(nw.track, np_art_px(), false, img, art) : CoverTile::Wait;
+        if (c != CoverTile::Ready)
+            c = tiles_.cover(nw.track, std_px(tok::tileL), true, img, art, &lost);
         keep = c == CoverTile::Wait || lost;
         if (c != CoverTile::Ready)
             art = 0;
@@ -493,7 +496,7 @@ void Style::key_step(int64_t now, const Now& nw)
                       : art                                  ? key_pick_of(art, img).roles
                                                              : roles(scheme_, black_);
     if (!tint_shown_ || art != tint_art_) {
-        bool fade = tint_shown_;
+        bool fade = tint_shown_ && !waking(now);
         tint_from_ = tint_to_.key;
         tint_to_ = to;
         tint_art_ = art;
@@ -1171,6 +1174,12 @@ void Style::prepare(int64_t now)
     art_lags_ = !whole_(kStyArt, art_gen_);
     if (!art_lags_)
         art_whole_ = art_gen_;
+    if (small_.sharp && art_whole_ >= small_.sharp) {
+        cells_[small_.cell].ver = small_.sharp;
+        small_ = {};
+        art_owed_ = true;
+        seq_++;
+    }
     if (!art_lags_ && std::exchange(art_left_, false))
         seq_++;
     write_cells();
@@ -1254,6 +1263,10 @@ void Style::prepare(int64_t now)
     pull_step(now);
     vol_step(now);
     cover_late(now);
+    if (dark_) {
+        tiles_.cover_drop();
+        return;
+    }
     if (pick_ask())
         return;
     bool on_np = stack_.back().screen == Screen::Np;
@@ -1286,12 +1299,14 @@ void Style::prepare(int64_t now)
         }
         return;
     }
+    if (first_ && on_np && cells_[ask].art)
+        return;
     int j = 0, asks = flies ? 1 : kNpCells;
     for (; on_np && j < asks; j++) {
         if (np_cell_[j] < 0)
             continue;
         Cell& c = cells_[np_cell_[j]];
-        if (c.id == kNone || c.full || c.failed || c.bare)
+        if (c.id == kNone || c.full || c.failed || c.bare || np_cell_[j] == small_.host)
             continue;
         if (!c.src)
             c.src = tiles_.saver_key(c.id);
@@ -3479,7 +3494,7 @@ void Style::photos_step()
 {
     uint32_t rev = tiles_.photo_rev();
     const Side& sd = sides_[front_];
-    if (photo_seen_ == rev || busy())
+    if (photo_seen_ == rev || busy() || dark_)
         return;
     bool whole = true;
     int thumb = std_px(kGridTile);
@@ -3512,7 +3527,9 @@ int Style::cell_of(const HomeArt& h) const
 
 Rect Style::cell_box(int cell) const
 {
-    Rect r = cell_rect(cell);
+    Rect r = cell_rect(cell >= 0 && cell == small_.cell ? small_.host : cell);
+    if (cell >= 0 && cell == small_.cell)
+        return square(r.x0, r.y0, small_.side);
     if (cell < kCellHero && cells_[cell].low)
         return square(r.x0, r.y0, kHeroSide);
     return cell >= kCellPick && cell < kCellPool && !cells_[cell].card ? square(r.x0, r.y0, kRecentSide) : r;
@@ -4396,7 +4413,7 @@ void Style::side_cells(const Side& sd, std::bitset<kCells>& out) const
             out.set((size_t)c);
     };
     Screen sc = (Screen)sd.screen;
-    bool on_np = sc == Screen::Np || rx_side(sd), on_home = sc == Screen::Home, cuts = on_home && !pull_due();
+    bool on_np = sc == Screen::Np, on_home = sc == Screen::Home, cuts = on_home && !pull_due();
     auto all = [&](const Songs& s, bool pin) {
         for (int i = 0; i < (int)s.size(); i++)
             if (!cuts || !home_drawn(sd, cover_art(pin, i)).empty())
@@ -8141,6 +8158,8 @@ void Style::want(int cell, uint32_t id, bool track, uint64_t key, uint64_t photo
     Cell& cl = cells_[cell];
     if (cl.id == id && cl.track == track && cl.key == key && cl.photo == photo && !cl.card)
         return;
+    if (cell == small_.cell)
+        small_ = {};
     cl = Cell{id, key, track, true, false};
     cl.photo = photo;
     art_owed_ = true;
@@ -8151,6 +8170,8 @@ void Style::want_card(int cell)
     Cell& cl = cells_[cell];
     if (cl.card)
         return;
+    if (cell == small_.cell)
+        small_ = {};
     cl = Cell{};
     cl.owed = cl.card = true;
     art_owed_ = true;
@@ -8584,7 +8605,7 @@ void Style::cover_late(int64_t now)
     const Now& n = shown_.now;
     uint64_t song = n.phone ? n.phone_song : n.track;
     Look is = cover_look();
-    if (!cl_.known || cl_.song != song) {
+    if (!cl_.known || cl_.song != song || (waking(now) && cl_.at < 0)) {
         cl_ = CoverLate{};
         cl_.known = true;
         cl_.song = song;
@@ -8977,12 +8998,52 @@ bool Style::art_soon(int cell) const
     return n.valid && cells_[cell].track && cells_[cell].id == n.track;
 }
 
+bool Style::waking(int64_t now) const
+{
+    constexpr int kLightMs = 120;
+    return woke_at_ >= 0 && now - woke_at_ < kLightMs;
+}
+
+bool Style::cell_first(int i) const
+{
+    if (lk_.on)
+        return i == hero_cell_[0];
+    const Side& sd = sides_[busy() ? move_.to : front_];
+    if (sd.screen == (int)Screen::Np) {
+        const Now& n = slots_[line_slot_].now;
+        for (int k = 0; i >= kCellNext && k < std::min(set_rows(n), kNextRest); k++)
+            if (row_song(n, k) && cells_[i].id == n.ahead[k].track)
+                return true;
+        return i == np_cell_[0];
+    }
+    if (sd.screen == (int)Screen::Home)
+        return i == hero_cell_[0] || (i >= kCellRecent && i < kCellPool);
+    return i >= kCellAlbum && i < kCellNext;
+}
+
+int Style::small_host(int cell) const
+{
+    for (int c : {np_cell_[2], np_cell_[1], kCellNp, kCellNp + 1, kCellNp + 2})
+        if (c >= 0 && c != cell && !cell_shows(c) && c != tm_.np_from && !(face_on_ && c == face_cell_))
+            return c;
+    return -1;
+}
+
 void Style::write_cells()
 {
     art_holds_ = false;
-    if (!art_owed_)
+    if (!art_owed_ || dark_)
         return;
     art_owed_ = false;
+    if (first_ && frame_now_ - woke_at_ >= kFirstMost) {
+        first_ = false;
+        seq_++;
+    }
+    bool waits = false, left = false;
+    if (small_.cell >= 0 && small_.host == np_cell_[0]) {
+        cells_[small_.cell].art = false;
+        small_ = {};
+    }
     const bool calm = art_calm();
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
@@ -8996,13 +9057,21 @@ void Style::write_cells()
     };
     for (int i = 0; i < kCells; i++) {
         Cell& cl = cells_[i];
+        if (small_.cell >= 0 && i == small_.host) {
+            left = true;
+            continue;
+        }
         std::shared_ptr<const Image> full = cl.full          ? nullptr
                                             : cl.card        ? tiles_.card_slot()
                                             : i >= kCellHero ? nullptr
                                             : cl.photo       ? tiles_.photo_slot(cl.photo)
                                                              : tiles_.cover_slot(cl.id);
-        if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
+        if ((cl.art && !cl.soft && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
+        if (first_ && !cell_first(i)) {
+            left = true;
+            continue;
+        }
         if (!calm && i < kCellHero && !cl.photo && !cl.card && i != np_cell_[0] &&
             (tm_.to < 0 || i != tm_.np_from) && !art_soon(i)) {
             art_owed_ = art_holds_ = true;
@@ -9017,6 +9086,28 @@ void Style::write_cells()
                            : cl.photo       ? tiles_.photo(cl.photo, thumb)
                            : cl.track       ? tiles_.track(cl.id, thumb)
                                             : tiles_.get(cl.id, thumb);
+        std::shared_ptr<const Image> stand;
+        bool soft = false;
+        if (first_ && !img && !cl.card && !cl.key && cl.id != kNone) {
+            const Image* none = nullptr;
+            uint64_t key = 0;
+            waits = waits || (cl.track ? tiles_.cover(cl.id, thumb, false, none, key) == CoverTile::Wait
+                              : cl.photo ? !tiles_.photo_lost(cl.photo, thumb)
+                                         : !tiles_.lost(cl.id, false, thumb));
+        }
+        if (!img && cl.track && !cl.photo && !cl.card && !cl.key && cl.id != kNone && !cl.art && i < kCellHero) {
+            stand = tiles_.stand(cl.id, kNpSide);
+            img = stand.get();
+        } else if (!img && first_ && i == hero_cell_[0] && cl.track && !cl.key && cl.id != kNone) {
+            uint64_t key = 0;
+            soft = !cl.art && tiles_.cover(cl.id, np_art_px(), false, img, key) == CoverTile::Ready;
+            if (!soft)
+                img = nullptr;
+        }
+        if (!img && cl.soft) {
+            cl.soft = !tiles_.lost(cl.id, cl.track, thumb);
+            continue;
+        }
         if (!img) {
             bool was = cl.lost;
             if ((i >= kCellHero || cl.photo) && !cl.card && !cl.key)
@@ -9027,7 +9118,25 @@ void Style::write_cells()
             cl.owed = cl.art = false;
             continue;
         }
-        Rect r = cell_box(i), box = r;
+        int host = first_ && i == np_cell_[0] && !full && !stand && cl.track && !cl.key && img->w == img->h &&
+                           img->w < kNpSide
+                       ? small_host(i)
+                       : -1;
+        if (host >= 0) {
+            Rect at = cell_rect(host);
+            at = square(at.x0, at.y0, img->w);
+            c.set_clip(at);
+            c.blit(*img, at.x0, at.y0);
+            small_ = {i, host, img->w, 0};
+            cl.ver = art_gen_ + 1;
+            cl.owed = false;
+            cl.art = true;
+            parts[n++] = at;
+            if (n == DamageLog::kParts)
+                step();
+            continue;
+        }
+        Rect r = i == small_.cell ? cell_rect(i) : cell_box(i), box = r;
         if (rides && !cl.art && ((i >= kCellRow && i < kCellNext) || (i >= kCellRecent && i < kCellPool && !cl.card))) {
             int px = (r.x1 - r.x0) * (r.y1 - r.y0);
             if (rows < px || (art_lags_ && art_whole_)) {
@@ -9058,7 +9167,10 @@ void Style::write_cells()
         cl.ver = cl.art && !cl.owed ? cl.ver : art_gen_ + 1;
         cl.owed = false;
         cl.art = true;
+        cl.soft = soft;
         cl.full = cl.full || (full && !cl.rows);
+        if (i == small_.cell && cl.full)
+            small_.sharp = art_gen_ + 1;
         art_owed_ = art_owed_ || cl.rows;
         if (i >= kCellPick && i < kCellPool && !cl.card)
             log_info("funeos: style lent cell %d whole at %lld\n", i, (long long)frame_now_);
@@ -9068,6 +9180,12 @@ void Style::write_cells()
     }
     if (n)
         step();
+    if (first_ && !waits) {
+        first_ = false;
+        art_owed_ = true;
+        seq_++;
+    }
+    art_owed_ = art_owed_ || left;
 }
 
 int Style::twin_cell(int to) const
@@ -9091,7 +9209,9 @@ bool Style::copy_cell(int to)
             s.at(b.x0 + x, b.y0 + y) = s.at(a.x0 + x, a.y0 + y);
     c.owed = c.lost = false;
     c.art = c.full = true;
-    c.ver = art_gen_ + 1;
+    c.ver = to == small_.cell ? c.ver : art_gen_ + 1;
+    if (to == small_.cell)
+        small_.sharp = art_gen_ + 1;
     art_log_.add(art_gen_, art_gen_ + 1, b);
     art_gen_++;
     seq_++;

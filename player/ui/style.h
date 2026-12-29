@@ -1172,6 +1172,11 @@ public:
     void set_dark(bool on, int64_t now)
     {
         lit_at_ = on ? -1 : dark_ ? now : lit_at_;
+        if (on != dark_) {
+            woke_at_ = on ? -1 : now;
+            first_ = !on;
+            art_owed_ = true;
+        }
         dark_ = on;
     }
     void set_status(const Status& s) { status_ = s; }
@@ -1765,10 +1770,14 @@ private:
         uint32_t id = kNone;
         uint64_t key = 0;
         bool track = false, owed = false, art = false, full = false, lost = false, failed = false, bare = false,
-             card = false, low = false;
+             card = false, low = false, soft = false;
         uint64_t src = 0, photo = 0;
         int rows = 0;
         uint32_t ver = 0;
+    };
+    struct Small {
+        int cell = -1, host = -1, side = 0;
+        uint32_t sharp = 0;
     };
     struct Keys {
         uint32_t track = kNone, album = kNone;
@@ -3712,6 +3721,10 @@ private:
     void want(int cell, uint32_t id, bool track, uint64_t key = 0, uint64_t photo = 0);
     void want_card(int cell);
     void write_cells();
+    bool cell_first(int i) const;
+    int small_host(int cell) const;
+    bool waking(int64_t now) const;
+    static constexpr int kFirstMost = 500;
     bool copy_cell(int to);
     int twin_cell(int to) const;
     bool art_calm() const;
@@ -3841,8 +3854,8 @@ private:
     bool soft_back_ = false, soft_home_ = false, haste_ = false;
     std::string in_by_;
     int ahead_ = 0;
-    bool landed_ = false, drawn_ = false, posted_ = false, dark_ = false;
-    int64_t lit_at_ = -1;
+    bool landed_ = false, drawn_ = false, posted_ = false, dark_ = false, first_ = false;
+    int64_t lit_at_ = -1, woke_at_ = -1;
     Now prov_;
     uint32_t prov_from_ = kNone, prov_id_ = 0;
     bool prov_on_ = false, primed_ = false, prov_cut_ = false;
@@ -4065,6 +4078,7 @@ private:
     DamageLog art_log_;
     Cell cells_[kCells];
     bool art_owed_ = false, art_holds_ = false;
+    Small small_;
     uint32_t pl_owed_ = 0, photo_seen_ = 0;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;

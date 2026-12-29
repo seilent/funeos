@@ -63,7 +63,7 @@ screens|artistPhoto|artistPhoto|toggle|ARTIST PHOTO|off,on|OFF,ON||||
 power|screenOffSeconds|screenOffSeconds|steps|SCREEN OFF AFTER|0,10,30,60,120,300,600,1800|OFF,10 S,30 S,1 MIN,2 MIN,5 MIN,10 MIN,30 MIN||||
 power|sleep|-|draft|BEDTIME TIMER|0,15,30,45,60,90,120|OFF,15 MIN,30 MIN,45 MIN,60 MIN,90 MIN,120 MIN,120 MIN LEFT|0|999||
 power|idleShutdownMinutes|idleShutdownMinutes|steps|IDLE SHUTDOWN|0,5,10,30,60|OFF,5 MIN,10 MIN,30 MIN,60 MIN||||
-power|whenIdle|whenIdle|choice|WHEN IDLE|sleep,powerOff|SLEEP,POWER OFF||||boardOnly
+power|whenIdle|whenIdle|choice|IDLE BEHAVIOR|sleep,powerOff|SLEEP,POWER OFF||||boardOnly
 power|sleepAfterPause|sleepAfterPause|choice|SLEEP AFTER PAUSE|0,5,15|RIGHT AWAY,5 MIN,15 MIN||||boardOnly
 power|chargeLimit|chargeLimit|choice|CHARGE LIMIT|off,4200|OFF,4.20 V||||boardOnly
 power|chargeSpeed|chargeSpeed|choice|CHARGE SPEED|500,300|500 MA,300 MA||||boardOnly

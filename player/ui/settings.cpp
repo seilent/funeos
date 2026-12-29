@@ -587,7 +587,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host)
         row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (!host && board::kSleep && info_.sleep)
-        row(Key::WhenIdle, "when idle", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
+        row(Key::WhenIdle, "idle behavior", prefs_.when_idle == WhenIdle::Sleep ? "sleep" : "power off", false);
     if (!host && board::kSleep && !board::kPlayWakes && info_.sleep &&
         (editing_ && edit_key_ == Key::WhenIdle ? original_ : prefs_).when_idle == WhenIdle::Sleep)
         row(Key::SleepPause, "sleep after pause",

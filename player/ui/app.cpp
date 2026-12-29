@@ -549,6 +549,10 @@ App::App(Fonts& fonts, TileCache& tiles)
     qp_.set_art_fill(Backend::kArtKeep);
     if constexpr (board::kStyleUi) {
         style_.set_whole([this](uint16_t id, uint32_t v) {
+#ifndef FD_ALSA
+            if (shot_late_ && style_.side_next(id))
+                return false;
+#endif
             if constexpr (std::is_same_v<Backend, CpuBackend>)
                 return id != style::kStyD || backend_.layer_whole(id, v);
             else
@@ -8260,7 +8264,7 @@ void App::feature_tick(int64_t now)
         bool up = (!lists && (style_.holds(style::Screen::Playlists) || style_.holds(style::Screen::Playlist))) ||
                   (!books && style_.holds(style::Screen::Audiobooks));
         if (style_on() && up && !gated && page_settled() && over_ == Over::None)
-            style_left(style_.home(), now);
+            style_left(style_.home(true), now);
     }
     bool hub_top = !stack_.empty() && top() == PageId::Hub;
     bool hub_still = !hub_top || (phase_ == Phase::Page && over_ == Over::None && !over_moving_ && !over_closing_ &&
@@ -8518,6 +8522,8 @@ const char* App::page_name() const
         return "apps";
     case PageId::Rescan:
         return "rescan";
+    case PageId::System:
+        return "system";
     case PageId::Wb:
         return "wb";
     case PageId::Read:
@@ -8809,6 +8815,7 @@ const ThumbFade* App::page_fade(PageId id) const
         return &svc_login_.thumb_fade();
     case PageId::CompanionPair:
     case PageId::Rescan:
+    case PageId::System:
     case PageId::Read:
     case PageId::Wb:
         return nullptr;
@@ -8868,6 +8875,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return apps_page_.animating(now);
     case PageId::Rescan:
         return rescan_due(now, pan);
+    case PageId::System:
+        return false;
     case PageId::Wb:
         return wb_dirty_;
     case PageId::Read:
@@ -8939,6 +8948,7 @@ bool App::page_in_motion(PageId id, int64_t now) const
         return apps_page_.in_motion(now);
     case PageId::Rescan:
         return band_moving(rescan_band_, -1);
+    case PageId::System:
     case PageId::Read:
     case PageId::Wb:
         return false;
@@ -9008,6 +9018,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return apps_page_.idle(now);
     case PageId::Rescan:
         return !rescan_touch_;
+    case PageId::System:
+        return true;
     case PageId::Wb:
         return !wb_touch_ && !wb_field_;
     case PageId::Read:
@@ -13290,7 +13302,7 @@ void App::render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool
 void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered, bool chrome, bool under, bool pure)
 {
     fonts_.begin_frame(-1);
-    if (po_) {
+    if (po_ && !style_on()) {
         render_power(c);
         return;
     }
@@ -13327,7 +13339,7 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
             saver_.invalidate();
         return;
     }
-    if (storage_) {
+    if (storage_ && !style_on()) {
         render_storage(c);
         return;
     }
@@ -13833,6 +13845,7 @@ void App::enter_power_off(bool update, int64_t now)
     cancel_touch();
     po_ = true;
     full_redraw("enter_power_off");
+    style_system(now, true);
 }
 
 void App::leave_power_off()
@@ -13841,6 +13854,7 @@ void App::leave_power_off()
     if (over_ == Over::Volume)
         over_ = Over::None;
     full_redraw("leave_power_off");
+    style_system(now_, true);
     po_queue_.insert(po_queue_.end(), po_held_.begin(), po_held_.end());
     po_held_.clear();
 }
@@ -20318,7 +20332,7 @@ void App::switch_pos(bool held, int64_t now)
         return;
     if constexpr (board::kStyleUi) {
         bool locked = hold_lock(held) != 0;
-        if (sw_seen_ && watched && !run_shows() && locked != (hold_lock(sw_held_) != 0))
+        if (sw_seen_ && watched && !po_ && !run_shows() && locked != (hold_lock(sw_held_) != 0))
             style_.hold_tab(locked, now);
     }
     if (acts != sw_acts_) {
@@ -24622,12 +24636,12 @@ const char* App::sys_header() const
     return card ? "card" : "usb";
 }
 
-std::string App::sys_line() const
+std::string App::sys_line() const { return !po_ && storage_settled() ? "" : sys_words(); }
+
+std::string App::sys_words() const
 {
     if (po_)
         return po_update_ ? "starting update" : "powering off";
-    if (storage_settled())
-        return "";
     return storage_form_ == StoreForm::Mounting     ? mount_line()
            : storage_form_ == StoreForm::Usb        ? "a computer is using the card"
            : storage_form_ == StoreForm::Formatting ? "formatting"
@@ -24731,14 +24745,18 @@ BandStep App::mount_step() const
     return {"reading"};
 }
 
-int App::mount_fill() const
+int App::mount_part(uint64_t w) const
 {
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
     if (r.step != RunStep::Repair || !r.known || !r.total)
         return -1;
-    Rect b = mount_bar(sys_top());
-    uint64_t w = (uint64_t)(b.x1 - b.x0);
     return (int)std::min(w * std::min(r.done, r.total) / r.total, w * 99 / 100);
+}
+
+int App::mount_fill() const
+{
+    Rect b = mount_bar(sys_top());
+    return mount_part((uint64_t)(b.x1 - b.x0));
 }
 
 Rect App::mount_bar(fx top) const
@@ -25487,15 +25505,15 @@ void App::style_feed(int64_t now)
         if (uint32_t shows = toast_.shows(); shows != style_take_) {
             style_take_ = shows;
             style_raw_ = !off_ && !style_parts_shown();
-            bool was = std::exchange(style_form_on_, false);
+            bool was = std::exchange(style_form_on_, false), says = toast_.visible(now) && !po_;
             if (!style_raw_) {
-                if (toast_.visible(now) && !toast_.track() && toast_.artist() == kHoldLine) {
+                if (says && !toast_.track() && toast_.artist() == kHoldLine) {
                     style_form_on_ =
                         style_.hold(style::cased(toast_.title()), style::cased(toast_.artist()), now) || was;
-                } else if (toast_.visible(now) && !toast_.track()) {
+                } else if (says && !toast_.track()) {
                     style_.notice(notice_line(style_, toast_.artist(), toast_.title()), now);
                     style_form_on_ = true;
-                } else if (toast_.visible(now)) {
+                } else if (says) {
                     bool own = style_mark_key_ >= 0 && shows == style_mark_shows_;
                     style_form_on_ =
                         style_.toast(toast_.title(), toast_.artist(), own ? style_mark_key_ : board::kKeyNext, now);
@@ -25526,8 +25544,7 @@ void App::style_feed(int64_t now)
             overlay_settle(now);
         if (style_.take_sheet_due() && style_rows_kind())
             sheet_back(over_seq_, now);
-        if (!storage_)
-            style_warm();
+        style_warm();
         uint64_t held = tiles_.cover_held();
         long need = tiles_.cover_need_kb();
         if (held != style_cover_room_.id)
@@ -25989,6 +26006,12 @@ void App::style_key(const Event& e, int64_t now)
             default:
                 break;
             }
+        }
+        if (storage_ && (e.kind == Ev::PlayHold || e.kind == Ev::PlayDouble || e.kind == Ev::PowerHoldShort ||
+                         ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && !mount_shown()))) {
+            if (own && e.kind == Ev::PlayHold)
+                style_.release(board::kKeyPlay, now);
+            return;
         }
         if (own && style_fold_keys(e, key_of(e.kind), now))
             return;
@@ -26615,6 +26638,12 @@ void App::style_touch(const Event& e, int64_t now)
 void App::style_act(style::Act a, int64_t now)
 {
     if constexpr (board::kStyleUi) {
+        using A = style::Act;
+        if (storage_ && a != A::None && a != A::Back && a != A::Answer && a != A::Press &&
+            !(a == A::Pull && style_.power_set())) {
+            log_info("funeos: style act %d refused on the storage page\n", (int)a);
+            return;
+        }
         if (a == style::Act::Play)
             style_play(now);
         else if (a == style::Act::Verb)
@@ -26683,8 +26712,8 @@ bool App::style_kind(Over k) const
         if (k == Over::Keyboard)
             return style_kb(kb_next_);
         if (k == Over::Dialog)
-            return !storage_ && (style_ask(dialog_) || (dialog_ == DialogKind::Discard && kbd_.active() &&
-                                                        style_kb(kbd_.request().target)));
+            return style_ask(dialog_) ||
+                   (dialog_ == DialogKind::Discard && kbd_.active() && style_kb(kbd_.request().target));
         return sheet_.value || sheet_.row || sheet_.firmware || sheet_.playlists || sheet_.backups || sheet_.format ||
                sheet_.svc || sheet_.scrob || sheet_.wifi || sheet_.web || reboot_sheet_ || sheet_.band ||
                sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more;
@@ -27015,7 +27044,8 @@ void App::style_pages_feed(int64_t now)
         for (int i = 0; i < style::kListPageCount; i++) {
             PageId id = style::kListPages[i];
             style::SetModel& last = style_page_[i];
-            bool wait = !(follows && id == PageId::Bt) && ((pull && !entering(id)) || style_.rows_held(id));
+            bool wait = !(follows && id == PageId::Bt) && id != PageId::System &&
+                        ((pull && !entering(id)) || style_.rows_held(id));
             if (!style_.holds(id) || (last.gen && wait))
                 continue;
             style::SetModel m;
@@ -27026,6 +27056,8 @@ void App::style_pages_feed(int64_t now)
                 style_web_rows(m);
             } else if (id == PageId::Rescan) {
                 style_rescan_rows(m);
+            } else if (id == PageId::System) {
+                style_system_rows(m);
             } else if (id == PageId::Eq) {
                 style_eq_rows(m);
             } else if (id == PageId::Bt) {
@@ -27198,6 +27230,8 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
             style_eq_press(p.key, now);
         else if (at_top(PageId::Bt))
             style_bt_press(p, now);
+        else if (at_top(PageId::System) && !po_ && storage_form_ == StoreForm::Usb)
+            open_leave(UsbLeave::Manual, now);
         style_pressing_ = false;
     }
 }
@@ -27579,7 +27613,7 @@ void App::style_back(int64_t now)
             guard_leave(id, GuardGo::Leave, now);
             return;
         }
-        if (at_top(PageId::Rescan) && style_.back_head()) {
+        if (at_top(PageId::System) || (at_top(PageId::Rescan) && style_.back_head())) {
             log_info("funeos: style back refused %d\n", (int)id);
             return;
         }
@@ -28308,6 +28342,72 @@ void App::style_rescan_rows(style::SetModel& m)
     m.rows[0].push_back({"songs", "", "", 2});
     m.name = std::to_string(std::max(hub_.found(), 0));
     rescan_drawn_ = rescan_drawn_ || at_top(PageId::Rescan);
+}
+
+void App::style_system_rows(style::SetModel& m) const
+{
+    bool mounts = !po_ && storage_form_ == StoreForm::Mounting;
+    m.words = {sys_header()};
+    m.rows.resize(1);
+    m.busy = mounts || (!po_ && storage_form_ == StoreForm::Formatting);
+    style::SetRow line;
+    line.title = sys_words();
+    line.key = 1;
+    line.line = !m.busy;
+    BandStep s = mounts ? mount_step() : BandStep{};
+    if (!s.count && s.text != "reading")
+        line.value = s.text;
+    m.rows[0].push_back(std::move(line));
+    if (s.count) {
+        m.rows[0].push_back({"songs", "", "", 2});
+        m.name = std::to_string(std::max(hub_.found(), 0));
+    }
+    if (mounts)
+        m.fill = mount_part(1000);
+    if (!po_ && storage_form_ == StoreForm::Usb)
+        m.rows[0].push_back({"leave usb storage", "", "", 3, true});
+}
+
+bool App::style_rail_waits(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (!style_on() || !style_.pull_up() || (over_ != Over::None && !over_closing_))
+            return false;
+        if (over_ == Over::None)
+            style_.pull_close(now);
+        return style_.pull_up();
+    }
+    return false;
+}
+
+void App::style_system(int64_t now, bool cut)
+{
+    if constexpr (board::kStyleUi) {
+        if (!style_on())
+            return;
+        bool tops = at_top(PageId::System), free = over_ == Over::None && !style_.pull_up();
+        if (po_)
+            style_.tabs_off();
+        if (storage_ || po_) {
+            if (cut)
+                style_.pull_drop();
+            style_.push_shared(PageId::System, cut ? -1 : now);
+            style_.pull_away(now);
+        } else {
+            if (tops && free && !cut)
+                pop_page(now);
+            else if (!leaving(PageId::System))
+                style_.remove(PageId::System);
+        }
+        style_pages_feed(now);
+        if (!cut)
+            return;
+        backend_.tick(false);
+        if (storage_ || po_)
+            style_.prepare_cut(now);
+        else
+            style_.prepare(now);
+    }
 }
 
 void App::style_eq_rows(style::SetModel& m) const
@@ -31278,6 +31378,7 @@ bool App::pressed_item() const
     case PageId::Np:
     case PageId::CompanionPair:
     case PageId::Rescan:
+    case PageId::System:
     case PageId::Read:
     case PageId::Wb:
         return false;
@@ -36562,7 +36663,7 @@ bool App::hold_event(const Event& e, int64_t now)
         backend_.scheme_end();
     bool vol = e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold;
     if constexpr (board::kStyleUi)
-        if (style_on() && over_ == Over::None && !lock_shown_ && !storage_ && style_.page_moving(now) &&
+        if (style_on() && over_ == Over::None && !lock_shown_ && style_.page_moving(now) &&
             !style_.swipe_takes(e) && !player_key(e) && !continuation(e) && !vol && e.kind != Ev::PlayHold &&
             e.kind != Ev::PowerTap && e.kind != Ev::PowerHold && e.kind != Ev::PowerHoldShort) {
             if (e.kind == Ev::TouchDown)
@@ -36986,7 +37087,7 @@ void App::run_event(const Event& e, int64_t now)
         bool side = board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next);
         if (player_ && step)
             step_volume(vol_dir(e.kind), now);
-        if (player_ && (step || side))
+        if (player_ && (step || side) && !style_on())
             open_volume(now);
         if (e.kind == Ev::TouchUp)
             drop_unpress();
@@ -37406,7 +37507,7 @@ void App::handle(Event e, int64_t now)
         return;
     }
     if constexpr (board::kStyleUi)
-        if (style_on() && !zune_view() && !lock_shown_ && !storage_) {
+        if (style_on() && !zune_view() && !lock_shown_) {
             if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
                 style_touch(e, now);
             else
@@ -37438,7 +37539,7 @@ void App::handle(Event e, int64_t now)
         return;
     key_ends_drag(e);
     if constexpr (board::kStyleUi)
-        if (style_on() && !zune_view() && !storage_) {
+        if (style_on() && !zune_view()) {
             if (lock_shown_)
                 lock_event(e, now);
             else if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
@@ -40396,7 +40497,7 @@ void App::tick_at(int64_t now, bool frame_only)
     if constexpr (board::kStyleUi)
         if (style_on() && style_.next_due(now))
             style_next(now);
-    if (mode_pop_ && !style_view_up()) {
+    if (mode_pop_ && !style_view_up() && !at_top(PageId::System)) {
         mode_pop_ = false;
         if (at_top(PageId::Bt))
             mode_leave(now);
@@ -40839,7 +40940,7 @@ int64_t App::wake_step() const
         take(off_at_ + kWifiPageDarkMs);
     if (off_)
         return w;
-    if (mount_shown() && over_ == Over::None && mount_band_.fill >= 0) {
+    if (mount_shown() && over_ == Over::None && (style_on() ? mount_fill() : mount_band_.fill) >= 0) {
         int64_t step = std::max(1, ms(tok::motion_progress)), at = mount_band_.next;
         take(at > now_ ? at : now_ + step - (now_ - at) % step);
     }
@@ -43881,8 +43982,6 @@ const char* App::style_term(bool pan) const
             return t;
         if (const char* t = service_term())
             return t;
-        if (std::optional<const char*> t = storage_term(pan))
-            return *t;
         if (pending_lists_ && !pending_ && page_settled())
             return "pending_lists_ && !pending_ && page_settled()";
         if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
@@ -43926,7 +44025,7 @@ const char* App::animating_term(bool pan) const
                    ? "po_ && over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !..."
                    : nullptr;
     if (po_)
-        return page_full_ ? "po_: page_full_" : nullptr;
+        return page_full_ || style_due() ? "po_: page_full_" : nullptr;
     if (const char* t = run_term())
         return t;
     if (kJackOutputRow && !line_seen_ && player_ && player_->line_asked())
@@ -44181,7 +44280,7 @@ const char* App::motion_term(bool* idle) const
                    ? "lock"
                : lock_.lyric_fading(now_) ? kTermWords
                                           : nullptr;
-    if (storage_ && page_settled())
+    if (storage_ && page_settled() && !style_on())
         return (mount_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
     if constexpr (board::kStyleUi)
         if (style_on() && !zune_over())
@@ -59696,6 +59795,7 @@ uint32_t page_need(PageId id)
         return title;
     case PageId::Wb:
         return part_bit(kPgWhole);
+    case PageId::System:
     case PageId::Artist:
     case PageId::Np:
         return 0;
@@ -65890,10 +65990,11 @@ bool App::frame_storage(int64_t now)
     bool wanted = storage_wanted();
     bool first = !framed_, retake = false;
     framed_ = true;
-    if (wanted != storage_ && (page_settled() || first)) {
+    if (wanted != storage_ && (first || (page_settled() && !style_rail_waits(now)))) {
         if (wanted && kbd_.active()) {
             kbd_.close();
-            if (over_ == Over::Keyboard) {
+            bool asks = style_on() && over_ == Over::Dialog && dialog_ == DialogKind::Discard;
+            if (over_ == Over::Keyboard || asks) {
                 over_ = Over::None;
                 over_moving_ = over_closing_ = false;
             }
@@ -65909,12 +66010,15 @@ bool App::frame_storage(int64_t now)
             close_guard(now, false);
             bt_ask_close(now);
             np_.settle_presses();
+            if (style_draws() && over_ == Over::Sheet)
+                overlay_drop(now);
         }
         if (wanted && over_ == Over::PullDown) {
             pull_dismiss();
             over_ = Over::None;
         }
         land_saver();
+        bool cut = first || lock_shown_;
         if (wanted && lock_shown_)
             lock_hide();
         if (!wanted && storage_form_ == StoreForm::Formatting)
@@ -65937,6 +66041,7 @@ bool App::frame_storage(int64_t now)
         cancel_touch();
         full_redraw("frame_at");
         retake = true;
+        style_system(now, cut);
         if (wanted && over_ == Over::Dialog && !over_closing_ && style_draws()) {
             begin_overlay(Over::Dialog, now);
             ask_.gen = over_seq_;
@@ -65950,7 +66055,7 @@ bool App::frame_storage(int64_t now)
         full_redraw("frame_at_2");
         retake = true;
     }
-    if (format_refocus_ && !storage_) {
+    if (format_refocus_ && !storage_ && !held(PageId::System)) {
         format_refocus_ = false;
         if (at_top(PageId::Settings)) {
             settings_.set_info(settings_info(), now);
@@ -66045,24 +66150,11 @@ void App::style_page(int64_t now, Presenter& p)
     bt_scope_edge(now);
     usb_dac_edge(now);
     Rect d;
-    if (storage_) {
-        if (!style_rest_ids_.empty() || !style_move_ids_.empty()) {
-            style_warm_drop();
-            if (over_ == Over::None)
-                backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
-            if (over_ != Over::Keyboard && !keys_wipe_ && prep1_.kind != Over::Keyboard)
-                backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
-            if (!lock_shown_ && !lock_warm_)
-                backend_.warm_layers(WarmBy::Lock, fd::Warm::Rest, &lock_src_, nullptr, 0);
-        }
-        storage_frame(now, p, d);
-    } else {
-        if constexpr (board::kStyleUi) {
-            if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
-                style_.bump_page();
-        }
-        style_show(now, p, d);
+    if constexpr (board::kStyleUi) {
+        if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
+            style_.bump_page();
     }
+    style_show(now, p, d);
     if (!d.empty())
         p.present(d);
 }
@@ -66157,7 +66249,13 @@ void App::frame_at(int64_t now, Presenter& p)
         if (power_owed()) {
             full_ = front_dirty_ = false;
             Rect d;
-            sys_show(now, p, d);
+            if constexpr (board::kStyleUi)
+                if (style_on())
+                    style_.prepare_cut(now);
+            if (style_on())
+                style_show(now, p, d);
+            else
+                sys_show(now, p, d);
             if (!d.empty())
                 p.present(d);
         }
@@ -76950,7 +77048,7 @@ void App::go_home(int64_t now)
         if (style_on()) {
             if (go_home_guard(now))
                 return;
-            style_left(style_.home(), now);
+            style_left(style_.home(true), now);
             return;
         }
     if (stack_.empty()) {

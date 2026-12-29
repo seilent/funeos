@@ -694,14 +694,16 @@ struct SetModel {
     std::vector<DevTile> tiles;
     uint32_t gen = 0;
     std::string title, count, svc, name;
-    int key = 0, counted = -1;
+    int key = 0, counted = -1, fill = -1;
+    bool busy = false;
     uint32_t sheet = 0;
     int64_t start = 0;
     bool same(const SetModel& o) const
     {
         return pivots == o.pivots && words == o.words && states == o.states && rows == o.rows &&
                title == o.title && count == o.count && tiles == o.tiles && svc == o.svc &&
-               name == o.name && key == o.key && counted == o.counted && sheet == o.sheet && start == o.start;
+               name == o.name && key == o.key && counted == o.counted && fill == o.fill && busy == o.busy &&
+               sheet == o.sheet && start == o.start;
     }
 };
 
@@ -719,9 +721,9 @@ static_assert(!board::kStyleUi || (kSetHeadDy >= 0 && kSetHeadDy + kTextSlotH <=
               "a Settings section's name keeps its slot inside its head");
 constexpr uint32_t kRxPivot = 0, kRxEqPivot = 3;
 constexpr int kRxTrack = 3, kRxTop = kNextTop;
-inline constexpr PageId kListPages[] = {PageId::Wifi,   PageId::Web, PageId::CompanionPair,
-                                        PageId::Rescan, PageId::Eq,  PageId::Bt};
-constexpr int kListPageCount = 6;
+inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
+                                        PageId::Eq,   PageId::Bt,  PageId::System};
+constexpr int kListPageCount = 7;
 
 constexpr int page_slot(PageId id)
 {
@@ -1268,6 +1270,14 @@ public:
         }
     }
     void prepare(int64_t now);
+    void prepare_cut(int64_t now);
+    bool unready() const { return busy() || pl_owed_; }
+#ifndef FD_ALSA
+    bool side_next(uint16_t id) const
+    {
+        return busy() && (id == kStyP0 + move_.to || id == kStyL0 + move_.to);
+    }
+#endif
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const { return src_; }
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
@@ -1412,6 +1422,8 @@ public:
     void pull_bright(int dir, int pct, int64_t now);
     void pull_close(int64_t now);
     void pull_drop();
+    void pull_away(int64_t now);
+    void tabs_off();
     void go_album(uint32_t album, int64_t now);
     bool keys_shown(int64_t now) const;
     void form_out(int64_t now);
@@ -1449,7 +1461,7 @@ public:
     int dev_first() const;
     const DevTook& dev_took() const { return dev_took_; }
 #endif
-    std::vector<PageId> home();
+    std::vector<PageId> home(bool keep = false);
     std::vector<PageId> up_home(int64_t now);
     std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);
@@ -1962,7 +1974,7 @@ private:
     bool quest_lift(int64_t now, int64_t up);
     enum class CardSub { Count, Value, Hero };
     struct PullRun {
-        bool ask = false, bare = false, page_name = false;
+        bool ask = false, bye = false, bare = false, page_name = false;
         bool sub = false, sub_low = false;
         CardSub sub_as = CardSub::Count;
         uint32_t sub_ver = 0, sub_page = 0;
@@ -2166,7 +2178,8 @@ private:
     }
     static uint32_t first_item(PageId id)
     {
-        return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan
+        return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan ||
+                       id == PageId::System
                    ? 0
                    : kNone;
     }
@@ -2191,7 +2204,10 @@ private:
     void wrap_rows(SetModel& m) const;
     int set_dy(const Side& sd, int row, int64_t now) const;
     static bool sign_page(const Side& sd) { return sd.screen == (int)Screen::Shared && sd.page == PageId::SvcLogin; }
-    static bool busy_side(const Side& sd) { return page_side(sd, PageId::Rescan); }
+    bool busy_side(const Side& sd) const
+    {
+        return page_side(sd, PageId::Rescan) || (page_side(sd, PageId::System) && model(sd).busy);
+    }
     static bool rx_side(const Side& sd) { return page_side(sd, PageId::Bt) && sd.item == kRxPivot; }
     static bool eq_side(const Side& sd)
     {
@@ -3613,7 +3629,7 @@ private:
     uint32_t shared_gen_ = 0, lib_gen_ = 0, songs_gen_ = 0;
     PageMove move_;
     SwipeRun sw_;
-    bool soft_back_ = false, soft_home_ = false;
+    bool soft_back_ = false, soft_home_ = false, haste_ = false;
     std::string in_by_;
     int ahead_ = 0;
     bool landed_ = false, drawn_ = false, posted_ = false, dark_ = false;
@@ -3942,6 +3958,9 @@ struct NoStyle {
     void art_ready();
     void set_shown(bool shown, int64_t now);
     void prepare(int64_t now);
+    void prepare_cut(int64_t now);
+    bool unready() const;
+    bool side_next(uint16_t id) const;
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const;
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
@@ -4052,6 +4071,8 @@ struct NoStyle {
     void pull_bright(int dir, int pct, int64_t now);
     void pull_close(int64_t now);
     void pull_drop();
+    void pull_away(int64_t now);
+    void tabs_off();
     void go_album(uint32_t album, int64_t now);
     bool keys_shown(int64_t now) const;
     void form_out(int64_t now);
@@ -4081,7 +4102,7 @@ struct NoStyle {
     int dev_first() const;
     const DevTook& dev_took() const;
 #endif
-    std::vector<PageId> home();
+    std::vector<PageId> home(bool keep = false);
     std::vector<PageId> up_home(int64_t now);
     std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);

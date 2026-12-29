@@ -840,6 +840,9 @@ ask_list+=(kb:500:text:switchui:restlog)
 for ask_then in "" :answer; do
     ask_list+=("style:home:1000:0:recent9:askhistory$ask_then:restlog:teal")
 done
+for sys_case in syspower sysupdate sysupdateloop syscard syscheck sysscan sysformat sysusb sysusbpower; do
+    ask_list+=("style:home:1000:0:$sys_case:restlog:teal")
+done
 hold_scheme=teal
 [[ $board == a105 ]] && hold_scheme=red
 flip_look=teal
@@ -1285,6 +1288,7 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     askbtusb=style:home:1000:1:play:moves:askbtusb:still:accentoff:black:$hold_scheme
     asklong=style:home:1000:0:moves:asklong:still:accentoff:$hold_scheme
     askcode=style:home:1000:0:moves:askcode:still:accentoff:$hold_scheme
+    sysmove=style:home:1000:0:moves:sysmove:still:accentoff:black:$hold_scheme
     asklocked=style:home:1000:0:moves:asklocked:still:accentoff:black:$hold_scheme
     openplay=style:albums:1000:0:moves:openplay:still:accentoff:black:$hold_scheme
     asksheet=style:home:1000:0:moves:asksheet:still:accentoff:$hold_scheme

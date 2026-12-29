@@ -594,6 +594,8 @@ uint16_t DevTree::cls_page(int page, int act)
             return kClsBt;
         }
         return kClsUnclassed;
+    case PageId::System:
+        return kClsUsb;
     case PageId::Hub:
     case PageId::Artist:
     case PageId::Album:

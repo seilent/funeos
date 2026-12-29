@@ -1109,6 +1109,9 @@ public:
     const uint8_t* move_mask(bool arrive);
     bool move_arrived() const { return mv_.arrive_ok; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
+#ifndef FD_ALSA
+    void shot_layers_late(bool on) { shot_late_ = on; }
+#endif
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = staled("shot"); }
     void shot_home_scroll(pos64 p)
     {
@@ -2682,7 +2685,10 @@ public:
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
     bool page_snapped() const { return page_snap_ && page_snap_ == page_ver_ && page_gen_ == 4; }
-    bool power_owed() const { return po_ && over_ != Over::Volume && (page_full_ || backend_.due()); }
+    bool power_owed() const
+    {
+        return po_ && over_ != Over::Volume && (page_full_ || backend_.due() || style_due() || style_unready());
+    }
     bool holds_down() const { return backend_.holds_down(); }
     bool power_update() const { return po_update_; }
     bool rt_heavy() const;
@@ -3168,6 +3174,7 @@ private:
     bool form_line(Canvas& c, const char* line, int ox, int oy, int a);
     const char* sys_header() const;
     std::string sys_line() const;
+    std::string sys_words() const;
     bool storage_settled() const;
     Rect sys_head_box() const;
     const TextBlock& sys_block(std::string_view line) const;
@@ -3257,7 +3264,24 @@ private:
     bool style_list_top() const
     {
         return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
-               at_top(PageId::Bt);
+               at_top(PageId::Bt) || at_top(PageId::System);
+    }
+    void style_system(int64_t now, bool cut);
+    void style_system_rows(style::SetModel& m) const;
+    bool style_rail_waits(int64_t now);
+    bool style_due() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && style_.due();
+        else
+            return false;
+    }
+    bool style_unready() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && style_.unready();
+        else
+            return false;
     }
     static void style_switch(style::SetRow& r, bool on);
     bool style_flip_pick(SettingsPage::Act& a, int64_t now);
@@ -3395,6 +3419,7 @@ private:
     void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
+    int mount_part(uint64_t w) const;
     int mount_fill() const;
     Rect mount_bar(fx top) const;
     Rect mount_text_box(fx top) const;
@@ -5114,7 +5139,7 @@ private:
     bool zune_over() const { return zune_view() || lock_shown_; }
     bool style_parts_shown() const
     {
-        return !off_ && !po_ && !zune_over() && !storage_ && (!boot_logo_shown() || style_shuts());
+        return !off_ && !zune_over() && (!boot_logo_shown() || style_shuts());
     }
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
@@ -5140,7 +5165,7 @@ private:
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return phase_ == Phase::Home && !pan_moving_ && (storage_ || style_.settled(now_));
+                return phase_ == Phase::Home && !pan_moving_ && style_.settled(now_);
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();
@@ -6949,6 +6974,9 @@ private:
     std::vector<Rect> pan_tiles_, cut_rects_;
     const char* pan_why_ = nullptr;
     bool prebuild_on_ = true;
+#ifndef FD_ALSA
+    bool shot_late_ = false;
+#endif
     struct PanPress {
         int layer = 0, item = -1;
         int64_t drawn = 0;

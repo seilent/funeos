@@ -1446,7 +1446,8 @@ bool Style::pull_free(int64_t now) const
 
 bool Style::pull_band(const Event& e, int64_t now) const
 {
-    return edge_band(e.x) == Gesture::Edge::Right && (std_event(e).px_y >> kFxBits) < kPullY1 && pull_free(now);
+    return edge_band(e.x) == Gesture::Edge::Right && (std_event(e).px_y >> kFxBits) < kPullY1 && pull_free(now) &&
+           !tops(PageId::System);
 }
 
 bool Style::pull_keys(int64_t) const { return pr_.on && !pr_.ask && pr_.close < 0 && pr_.seen && !menu_run(); }
@@ -2527,6 +2528,17 @@ void Style::pull_drop()
     seq_++;
 }
 
+void Style::pull_away(int64_t now)
+{
+    if (!pr_.on)
+        return;
+    pr_.bye = pr_.ask;
+    pr_.queue.clear();
+    pull_close(now);
+    if (!pr_.on)
+        qu_ = qo_ = Quest{};
+}
+
 void Style::pull_end()
 {
     fold_freed();
@@ -3521,6 +3533,8 @@ void Style::quest_step(int64_t now)
 
 void Style::quest_run(int64_t now)
 {
+    if (pr_.bye)
+        return;
     bool whole = pl_[kPlD].whole >= qu_.ver, runs = pr_.quit != -1 || pr_.wipe != -1;
     bool beside = quest_next() && !qu_.full && !nq_.full, unseen = pr_.quit == -2 || pr_.wipe == -2;
     if (beside && (!runs || unseen)) {
@@ -4083,6 +4097,8 @@ bool Style::quest_lift(int64_t now, int64_t up)
 
 Act Style::quest_event(const Event& e, int64_t now)
 {
+    if (pr_.bye)
+        return Act::None;
     Event p = std_event(e);
     int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits, edge = pull_edge(now);
     if (e.kind != Ev::TouchDown && pr_.touch == kTouchHeld) {
@@ -7731,7 +7747,14 @@ void Style::busy_ops(Frame& f, uint16_t first, const Side& sd, Rect view, int64_
         o->rgb = roles_.track;
         o->clip = view;
     }
-    bar_ops(f, (uint16_t)(first + kOpBusyFill), track, track.intersect(view), t, false);
+    int part = model(sd).fill;
+    if (part < 0) {
+        bar_ops(f, (uint16_t)(first + kOpBusyFill), track, track.intersect(view), t, false);
+    } else if (Op* o = part ? f.add(OpKind::Fill, (uint16_t)(first + kOpBusyFill)) : nullptr) {
+        o->src = {track.x0, track.y0, track.x0 + (track.x1 - track.x0) * part / 1000, track.y1};
+        o->rgb = roles_.key;
+        o->clip = view;
+    }
     const std::string& n = model(sd).name;
     TextStyle st{Weight::StyleBold, px_of(tok::rail_code)};
     y = top_of(sd, 1) + px_of(tok::rail_textBaseline) - (kDigitH + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
@@ -9297,6 +9320,12 @@ void Style::tab_drop()
     lv_at_ = -1;
 }
 
+void Style::tabs_off()
+{
+    tab_drop();
+    form_drop();
+}
+
 void Style::tab_step(int64_t now)
 {
     TabRun& t = tb_;
@@ -9657,6 +9686,8 @@ int Style::tab_word_x0(int64_t now) const
 bool Style::bar_rests(int64_t now) const
 {
     int ms = ms_of(tok::rail_barMs), period = 2 * ms + ms_of(tok::rail_barRest);
+    if (busy_side(sides_[front_]) && model(sides_[front_]).fill >= 0)
+        return rest_at_ >= 0;
     return rest_at_ >= 0 &&
            ((stack_.back().screen == Screen::Np && !shown_.now.valid) || busy_side(sides_[front_])) &&
            (now - rest_at_) % period >= 2 * ms;

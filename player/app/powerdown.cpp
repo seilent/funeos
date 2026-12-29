@@ -5,6 +5,7 @@
 #include <poll.h>
 
 #include "../core/crash.h"
+#include "../core/logevent.h"
 #include "../core/markers.h"
 #include "../core/prof.h"
 #include "../gfx/present.h"
@@ -13,15 +14,23 @@
 
 namespace fd {
 
+namespace {
+
+constexpr int kStillFrames = 4, kPageFrames = 30;
+
+}
+
 uint32_t PowerDown::seq() const { return p_.posted_seq() + p_.pans(); }
 
 void PowerDown::frames(App& app)
 {
     int64_t start = prof::mono_ns() / 1000000, period = std::max<int64_t>(1, p_.period_us() / 1000);
+    int64_t most = kGpuBeginMs + (app.style_on() ? kPageFrames : kStillFrames) * period;
+    int n = 0;
     mk_.heartbeat();
     for (;;) {
         int64_t a = prof::mono_ns(), t = a / 1000000;
-        if (t - start > kGpuBeginMs + 4 * period) {
+        if (t - start > most) {
             fprintf(stderr, "funeos: power off: frames not settled in %lld ms, owed %d, ready %d\n",
                     (long long)(t - start), (int)app.power_owed(), (int)p_.ready());
             break;
@@ -30,8 +39,13 @@ void PowerDown::frames(App& app)
             p_.begin_frame(a, -1);
             app.frame(t, p_);
             p_.flip();
+            n++;
         }
-        if ((!app.power_owed() && p_.ready()) || crash::ended() || app.holds_down())
+        if (!app.power_owed() && p_.ready()) {
+            log_event("funeos: power off: page in place after %lld ms, %d frames\n", (long long)(t - start), n);
+            break;
+        }
+        if (crash::ended() || app.holds_down())
             break;
         poll(nullptr, 0, (int)period);
     }

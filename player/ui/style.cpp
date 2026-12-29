@@ -48,7 +48,7 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
-                                   PageId::Eq, PageId::Rescan};
+                                   PageId::Eq, PageId::Rescan, PageId::System};
 constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3, kPressRest = 200;
 constexpr int kCellRoom = 208 * 624;
@@ -556,6 +556,18 @@ void Style::rush_step(int64_t now)
         sw_.end -= by;
     }
     seq_++;
+}
+
+void Style::prepare_cut(int64_t now)
+{
+    haste_ = true;
+    prepare(now);
+    haste_ = false;
+    for (uint16_t id : {(uint16_t)(kStyP0 + front_), (uint16_t)(kStyL0 + front_)}) {
+        Pl& p = pl_[pl_of(id)];
+        p.keyed = p.ver;
+        p.whole = p.whole == p.ver ? p.whole : 0;
+    }
 }
 
 void Style::prepare(int64_t now)
@@ -1184,7 +1196,8 @@ void Style::prepare(int64_t now)
             word_find();
         if (!quest_wants())
             pull_close(now);
-        bool go = whole && grow_ready(nw, cell) && art_copied(move_.asked) && !pr_.on;
+        bool clear = !pr_.on || (move_.cut && pr_.ask && !pr_.bye);
+        bool go = clear && ((haste_ && move_.cut) || (whole && grow_ready(nw, cell) && art_copied(move_.asked)));
         if (move_.kind == Kind::In && !go)
             in_by_ = whole ? "cover " + std::to_string(cell) : "layer " + std::to_string(id);
         if (go) {
@@ -1414,7 +1427,7 @@ void Style::feed_page(PageId id, const SetModel& m)
                page_side(f, id) && f.item < was.rows.size() && f.item < to.rows.size()) {
         set_note(was.rows[f.item], to.rows[f.item], frame_now_);
     }
-    seq_ += was.name != to.name;
+    seq_ += was.name != to.name || was.fill != to.fill || was.busy != to.busy;
     for (int s = 0; s < 2 && was.name != to.name; s++)
         if (page_side(sides_[s], id) && rx_side(sides_[s]))
             bump(pl_[pl_of((uint16_t)(kStyL0 + s))], text_slot(0));
@@ -5407,9 +5420,17 @@ std::vector<PageId> Style::drop_from(size_t at)
     return out;
 }
 
-std::vector<PageId> Style::home()
+std::vector<PageId> Style::home(bool keep)
 {
     bool was = busy();
+    if (keep && !was && tops(PageId::System)) {
+        Entry top = stack_.back();
+        stack_.pop_back();
+        std::vector<PageId> out = drop_from(1);
+        stack_[0].scroll = 0;
+        stack_.push_back(top);
+        return out;
+    }
     settle();
     bool up = stack_.size() > 1;
     std::vector<PageId> out = drop_from(1);
@@ -6221,7 +6242,7 @@ void Style::ring_find(Side& sd)
 
 bool Style::edge_down(const Event& e) const
 {
-    if (viewing() ? !bands_ : (stack_.size() < 2 || (stack_.back().shared && !bands_)))
+    if (viewing() ? !bands_ : (stack_.size() < 2 || (stack_.back().shared && !bands_) || tops(PageId::System)))
         return false;
     Gesture::Edge b = edge_band(e.x);
     if (b == Gesture::Edge::Right && (std_event(e).px_y >> kFxBits) < kPullY1)

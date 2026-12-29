@@ -2283,7 +2283,6 @@ bool DevTree::Surf::styled(App& a)
     case Route::Lock:
     case Route::Guard:
     case Route::Saver:
-    case Route::Storage:
         return false;
     case Route::Over:
         return a.style_draws() || a.style_shuts();

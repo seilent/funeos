@@ -1327,6 +1327,7 @@ const std::vector<MotionCase>& motion_cases()
         {"setclockkbd", 11600, {S::Home, 0}, {set_open, {4800, {H::Field, 3}}, {5600, {H::Field, 3}}}},
         {"setbalancekbd", 11400, {S::Home, 0}, {set_open}},
         {"setrescan", 11000, {S::Home, 0}, {set_open}},
+        {"sysmove", 4600, {S::Home, 0}, {}},
         {"setrescanfail", 11000, {S::Home, 0}, {set_open}},
         {"seteq", 18200, {S::Home, 0},
          join({{set_open, {4800, {H::Row, 0}}, {6200, {H::Column, 1}}}, vol_up(7400),
@@ -19170,6 +19171,11 @@ std::string fonts_dir();
                                                     app.secrets(r));
                                         }});
                 }
+                if (name == "sysmove") {
+                    app.set_sys(&shot_sys);
+                    acts.push_back({end + 600, [&shot_sys](int) { shot_sys.exp = true; }});
+                    acts.push_back({end + 2600, [&shot_sys](int) { shot_sys.exp = false; }});
+                }
                 if (name == "setrescan" || name == "setrescanfail") {
                     bool good = name == "setrescan";
                     app.set_sys(&shot_sys);
@@ -19995,7 +20001,9 @@ std::string fonts_dir();
                                        "askweb", "askapp", "askapperror", "askkeys", "askvol", "asklock", "asklockpin",
                                        "askdiscard", "asklockclock", "asklockvol", "askhold", "askstorage", "askclose",
                                        "askclosetap", "askclosepin", "askclosepintap", "askstoretap", "askstoredouble",
-                                       "askhistory", "askpaircode", "asklongname"};
+                                       "askhistory", "askpaircode", "asklongname", "syspower", "sysupdate",
+                                       "sysupdateloop", "syscard", "syscheck", "sysscan", "sysformat", "sysusb",
+                                       "sysusbpower"};
     auto ask_at = std::find_first_of(f.begin() + 1, f.end(), std::begin(asks), std::end(asks));
     bool switch_rx = std::find(f.begin() + 1, f.end(), "moves") == f.end() &&
                      std::find(f.begin() + 1, f.end(), "switchrx") != f.end();
@@ -20007,7 +20015,7 @@ std::string fonts_dir();
         bool lock = ask == "asklock" || ask == "asklockpin" || ask == "asklockclock" || ask == "asklockvol";
         bool store = ask == "askstoretap" || ask == "askstoredouble";
         bool sys_ask = ask == "asknotice" || ask == "askplayer" || ask == "askupdate" || ask == "askgoback" ||
-                       ask == "askstorage" || store;
+                       ask == "askstorage" || store || ask.compare(0, 3, "sys") == 0;
         int at = std::max(end, 1600), up = 1000;
         int hud = (tok::motion_volumeOpenEnd >> kFxBits) + (tok::motion_volumeRestHold >> kFxBits) +
                   (tok::motion_volumeRestSlow >> kFxBits) + (tok::motion_volumeScrimOut >> kFxBits) + 500;
@@ -20141,8 +20149,50 @@ std::string fonts_dir();
             pick = "cancel";
         } else if (ask == "asknotice" || ask == "askstorage") {
             pick = "not now";
-        } else if (store) {
+        } else if (store || ask == "sysusb" || ask == "sysusbpower") {
             acts.push_back({at, [&shot_sys](int) { shot_sys.exp = true; }});
+            if (ask == "sysusbpower")
+                key(at + up, Ev::PowerHold);
+        } else if (ask == "syspower" || ask == "sysupdate") {
+            bool update = ask == "sysupdate";
+            acts.push_back({at, [&shot_sys, update](int) {
+                                shot_sys.recovery = update;
+                                shot_sys.wanted = true;
+                            }});
+        } else if (ask == "sysupdateloop") {
+            acts.push_back({at, [&app, &shot_sys, &p, &broken](int t) {
+#ifndef FD_ALSA
+                                app.shot_layers_late(true);
+#endif
+                                shot_sys.recovery = shot_sys.wanted = true;
+                                app.enter_power_off(true, t);
+                                for (int i = 0; i < 30 && app.power_owed(); i++) {
+                                    app.frame(t, p);
+                                    p.flip();
+                                }
+                                if (!app.power_owed())
+                                    return;
+                                fprintf(stderr, "funeos: shot update page: still owed after 30 frames and no tick\n");
+                                broken = true;
+                            }});
+        } else if (ask == "sysformat") {
+            acts.push_back({at, [&shot_sys](int) { shot_sys.fmt = true; }});
+        } else if (ask == "syscard" || ask == "syscheck" || ask == "sysscan") {
+            bool scan = ask == "sysscan", check = ask == "syscheck";
+            acts.push_back({at, [&app, &shot_sys, scan, check](int) {
+                                SdRun& r = shot_sys.rec;
+                                r.id = 1;
+                                r.trigger = check ? RunTrigger::CheckCard : RunTrigger::Insert;
+                                r.step = scan ? RunStep::Scanning : RunStep::Repair;
+                                r.known = !scan;
+                                r.phase = "d";
+                                r.k = 128;
+                                r.n = 256;
+                                r.done = 50;
+                                r.total = 100;
+                                r.live = true;
+                                app.set_scan(scan, 123456);
+                            }});
         } else if (ask == "askplayer") {
             SysEvent e{SysEvent::PlFinished};
             e.pl.kind = PlJob::Ready;
@@ -20309,8 +20359,9 @@ std::string fonts_dir();
             }
         } else if (ask == "askstorage") {
             acts.push_back({at, [&shot_sys](int) { shot_sys.exp = true; }});
-            item(at + 500, pick, answer ? 500 + up : -1);
-            at += 500 + up;
+            int wait = kind == "style" ? 1400 : 500;
+            item(at + wait, pick, answer ? 500 + up : -1);
+            at += wait + up;
             if (answer)
                 at += up;
         } else if (store) {
@@ -20323,11 +20374,19 @@ std::string fonts_dir();
             store_at(at);
             if (ask == "askstoretap") {
                 auto row_tap = [&app](Ev k, int t) {
+                    if (app.style_on()) {
+                        Rect b = app.shot_style_rect({style::Hit::Row, 1});
+                        app.event(std_event({k, t, fx_div(fx_int((b.x0 + b.x1) / 2), tok::u),
+                                             fx_div(fx_int((b.y0 + b.y1) / 2), tok::u)}), t);
+                        return;
+                    }
                     std::pair<fx, fx> row = app.storage_row();
                     app.event({k, t, canvas_w() / 2, (row.first + row.second) / 2}, t);
                 };
                 acts.push_back({at, [&app, &broken, row_tap](int t) {
                                     row_tap(Ev::TouchDown, t);
+                                    if (app.style_on())
+                                        return;
                                     fprintf(stderr, "funeos: shot ask leave row hit %d\n", (int)app.storage_pressed());
                                     if (!app.storage_pressed())
                                         broken = true;
@@ -20337,6 +20396,8 @@ std::string fonts_dir();
                 key(at, Ev::PlayDouble);
             }
             store_at(at + 200);
+            at += up;
+        } else if (ask == "sysusbpower") {
             at += up;
         } else if (ask == "asklock") {
             if (answer)

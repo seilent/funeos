@@ -730,6 +730,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "older";
     if (!env.version.empty() && sg.version != env.version)
         return "another version";
+    if (upt_computer_only(sg.seq))
+        return "older";
     bool back = older && sg.seq < floor;
     if (back)
         floor = sg.seq;

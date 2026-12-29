@@ -60,6 +60,7 @@ struct UptKeepIo {
     const std::atomic<bool>* cancel = nullptr;
 };
 
+bool upt_computer_only(uint64_t seq);
 std::string upt_confirm(const UptInfo& info);
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io = {});
 std::string upt_result_title(const std::string& word);

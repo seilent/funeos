@@ -279,6 +279,11 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
                 : !why.empty()            ? SlotMatch::Failed
                 : !kRk && seq == head.seq ? SlotMatch::Same
                                           : SlotMatch::Other;
+        } else if (s.sign == UptSign::Older && upt_computer_only(s.seq)) {
+            fprintf(stderr, "funeos: update check, image seq %llu has no install on the player\n",
+                    (unsigned long long)s.seq);
+            info->why = s.version + " can only be installed from a computer";
+            return UptCheck::Bad;
         } else if (s.sign == UptSign::Older) {
             const UpdEnv& ue = env ? *env : upd_env();
             if constexpr (kRk)
@@ -316,6 +321,13 @@ int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total)
     avail = (uint64_t)v.f_bavail * v.f_frsize;
     total = (uint64_t)v.f_blocks * v.f_frsize;
     return 0;
+}
+
+bool upt_computer_only(uint64_t seq)
+{
+    if constexpr (board::kImageInstallSeq > 0)
+        return seq < board::kImageInstallSeq;
+    return false;
 }
 
 std::string upt_confirm(const UptInfo& info) { return info.sign == UptSign::Unsigned ? "unsigned" : ""; }
@@ -407,6 +419,8 @@ std::string upt_keep_text(const std::string& why)
 
 std::string upt_confirm_text(const UptInfo& info)
 {
+    if (board::card_stage(board::kUpdateKind) && info.why.empty())
+        return std::string(board::kUpdateFile) + ".sig not found";
     if (info.why == "statement key")
         return std::string(board::kUpdateFile) + " is signed with an unknown key";
     if (info.why == upt_error_name(UptError::Seq))

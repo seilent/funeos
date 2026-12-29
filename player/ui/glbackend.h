@@ -964,6 +964,7 @@ public:
             ahead_once(key, true);
     }
     int layer_keys(uint16_t layer, int* keys) const;
+    Rect key_place(int key) const;
     int copy_rows(uint16_t layer, Rect rows = {}) const;
     int copy_in(uint16_t layer, Rect rows) const;
     void copy_stale(uint16_t layer, Rect drawn = {}, int least = 0);

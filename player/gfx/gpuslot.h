@@ -175,7 +175,7 @@ public:
         int end = stale_end(b);
         return std::max(0, end - b.stale0) - std::max(0, std::min(end, b.done1) - b.done0);
     }
-    int stale_in(int slot, int y0, int y1) const
+    int stale_in(int slot, Rect r) const
     {
         if (!bound(slot))
             return 0;
@@ -184,7 +184,9 @@ public:
         if (j < 0 || !sl.b[j].dirty)
             return 0;
         const Rec& b = sl.b[j];
-        auto in = [&](int a, int e) { return std::max(0, std::min(y1, e) - std::max(y0, a)); };
+        if (!b.stacked && std::none_of(b.rects, b.rects + b.nrects, [&](Rect o) { return !o.intersect(r).empty(); }))
+            return 0;
+        auto in = [&](int a, int e) { return std::max(0, std::min(r.y1, e) - std::max(r.y0, a)); };
         return in(b.stale0, b.stale1) - in(b.done0, b.done1);
     }
     bool sampled(int slot, uint32_t done) const;
@@ -393,12 +395,14 @@ private:
         return inks ? std::min(b.rows, b.ink) : b.rows;
     }
     static void stale_add(Rec& b, int y0, int y1, int x0 = 0, int x1 = INT32_MAX);
+    static void stale_join(Rec& b, Rect& in);
     static GlRect stale_rect(const Rec& b, int y0, int y1);
     static void stale_none(Rec& b);
     static void stale_cut(Rec& b, int y0, int y1);
     using Parts = std::array<std::pair<int, int>, 2>;
     static Parts stale_part(const Rec& b, int y0, int y1);
     static int part_rows(const Rec& b, int y0, int y1);
+    template <class Meets> static Parts part_used(const Rec& b, Parts parts, const Meets& meets);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;
     Rec* rect_buf(uint32_t id);

@@ -17,6 +17,13 @@ constexpr int64_t kTexelPs = 8500, kRowPs = std::max<int64_t>(board::kGlOpenRowN
 constexpr int64_t kRectNs = 100000, kRectBufPs = 2200, kRectTexelPs = 6200;
 constexpr int kRectWaits = 3, kRectRows = 16, kRectSlice = 128;
 
+bool tap_meets(const GlDraw& d, int k, int ox, int oy, const Rect& r)
+{
+    const GlRect& t = gl_tap(d, k);
+    const int ring = d.filter == GlFilter::Nearest && gl_upright(d.m) ? 0 : 1;
+    return !Rect{t.x0 - ox, t.y0 - oy, t.x1 - ox, t.y1 - oy}.grow(ring).intersect(r).empty();
+}
+
 template <class B> int own_cols(const B& b) { return b.stacked && b.cols > 0 ? b.cols : b.w; }
 
 template <class B> int own_rows(const B& b, int rows)
@@ -658,13 +665,29 @@ void SlotTable::stale_add(Rec& b, int y0, int y1, int x0, int x1)
             r = {r.x0, std::min(r.y0, y0), r.x1, std::max(r.y1, y1)};
             return;
         }
-    if (b.nrects == Rec::kStaleRects) {
-        b.nrects = 0;
-        x0 = y0 = 0;
-        x1 = b.w;
-        y1 = b.h;
-    }
-    b.rects[b.nrects++] = {x0, y0, x1, y1};
+    Rect in{x0, y0, x1, y1};
+    if (b.nrects == Rec::kStaleRects)
+        stale_join(b, in);
+    b.rects[b.nrects++] = in;
+}
+
+void SlotTable::stale_join(Rec& b, Rect& in)
+{
+    auto area = [](const Rect& r) { return (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0); };
+    auto at = [&](int i) -> Rect& { return i < b.nrects ? b.rects[i] : in; };
+    int p = 0, q = 1;
+    int64_t least = INT64_MAX;
+    for (int i = 0; i < b.nrects; i++)
+        for (int j = i + 1; j <= b.nrects; j++)
+            if (int64_t more = area(at(i).unite(at(j))) - area(at(i)) - area(at(j)); more < least) {
+                least = more;
+                p = i;
+                q = j;
+            }
+    b.rects[p] = at(p).unite(at(q));
+    if (q < b.nrects)
+        b.rects[q] = in;
+    in = b.rects[--b.nrects];
 }
 
 GlRect SlotTable::stale_rect(const Rec& b, int y0, int y1)
@@ -705,7 +728,12 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
         b.done0 = b.done1 = 0;
     }
     if (b.stale0 >= b.stale1)
-        stale_none(b);
+        return stale_none(b);
+    auto copied = [&](const Rect& r) {
+        const int a = std::max(r.y0, b.stale0), e = std::min(r.y1, b.stale1);
+        return a >= e || (a >= b.done0 && e <= b.done1);
+    };
+    b.nrects = (int)(std::remove_if(b.rects, b.rects + b.nrects, copied) - b.rects);
 }
 
 int SlotTable::part_rows(const Rec& b, int y0, int y1)
@@ -751,6 +779,30 @@ SlotTable::Parts SlotTable::stale_part(const Rec& b, int y0, int y1)
     if (!hole)
         return {{side(b.stale0, b.stale1), {0, 0}}};
     return {{side(b.stale0, b.done0), side(b.done1, b.stale1)}};
+}
+
+template <class Meets> SlotTable::Parts SlotTable::part_used(const Rec& b, Parts parts, const Meets& meets)
+{
+    if (!(b.kind & kSlotPart) || b.stacked)
+        return parts;
+    for (auto& [a, e] : parts) {
+        int y0 = e, y1 = a;
+        for (int i = 0; i < b.nrects; i++) {
+            const Rect r = b.rects[i].intersect(Rect{0, a, b.w, e});
+            if (r.empty() || ((r.x0 > 0 || r.x1 < b.w) && !meets(r)))
+                continue;
+            y0 = std::min(y0, r.y0);
+            y1 = std::max(y1, r.y1);
+        }
+        const bool ends = y0 == b.stale0 || y1 == b.stale1 || y1 == b.done0 || y0 == b.done1;
+        if (y0 >= y1)
+            a = e = 0;
+        else if (ends || b.done0 >= b.done1) {
+            a = y0;
+            e = y1;
+        }
+    }
+    return parts;
 }
 
 void SlotTable::stale_keep(const Rec& b)
@@ -1105,6 +1157,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     struct Part {
         const Rec* b;
         int y0, y1;
+        GlRect at;
     };
     Part parts[kGpuParts + 1];
     int np = 0;
@@ -1146,9 +1199,16 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                                 r0 = std::min(r0, (int)c.draws[i].sub[j].y0);
                                 r1 = std::max(r1, (int)c.draws[i].sub[j].y1);
                             }
-                    for (auto [a, e] : stale_part(*u, r0, r1)) {
+                    auto meets = [&](const Rect& r) {
+                        for (uint32_t i = d; i < c.count; i++)
+                            for (int j = 0; j < gl_srcs(c.draws[i].op); j++)
+                                if (used_[i][j] == u && tap_meets(c.draws[i], j, u->ox, u->oy, r))
+                                    return true;
+                        return false;
+                    };
+                    for (auto [a, e] : part_used(*u, stale_part(*u, r0, r1), meets)) {
                         if (e > a) {
-                            parts[np++] = {u, a, e};
+                            parts[np++] = {u, a, e, stale_rect(*u, a, e)};
                             copy_say("part", seq, *u, a, e);
                         }
                         stale_cut(*u, a, e);
@@ -1197,7 +1257,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         }
         for (int i = 0; i < np; i++) {
             emit(*parts[i].b, parts[i].y0, parts[i].y1, own_cols(*parts[i].b));
-            c.draws[c.count - 1].sub[0] = stale_rect(*parts[i].b, parts[i].y0, parts[i].y1);
+            c.draws[c.count - 1].sub[0] = parts[i].at;
             left -= own_rows(*parts[i].b, parts[i].y1 - parts[i].y0) + kFixed;
         }
         int word = kDueRows;
@@ -1277,6 +1337,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 int end = !band && e == most ? b->rows : e;
                 if (!band || (b->prefix && a <= b->ahead))
                     b->ahead = std::max(end, band ? b->ahead : 0);
+                const GlRect at = stale_rect(*b, a, e);
+                copy_say(late ? "late" : "ahead", seq, *b, a, e);
                 if (band || b->cols >= b->w)
                     stale_cut(*b, a, end);
                 if (j != both)
@@ -1284,7 +1346,6 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (band ? b->stale0 >= b->stale1
                          : (sl.kind & (kSlotOpen | kSlotFirst | kSlotLate)) && b->whole && b->ahead >= b->rows)
                     b->dirty = false;
-                copy_say(late ? "late" : "ahead", seq, *b, a, e);
                 if (log_info_on() && log_frames_on())
                     log_info("funeos: gl own slice seq %u key %d rows %d %d by %s, own room %d rows, in hand %.1f ms of "
                              "seq %u\n",
@@ -1294,7 +1355,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 hand_from_ = seq;
                 emit(*b, a, e, band ? b->w : b->cols);
                 if (band)
-                    c.draws[c.count - 1].sub[0] = stale_rect(*b, a, e);
+                    c.draws[c.count - 1].sub[0] = at;
                 open = (sl.kind & kSlotOpen) != 0;
                 left -= e - a + kFixed;
                 more = (first || open) && left > kFixed;
@@ -1379,7 +1440,14 @@ bool SlotTable::edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32
                             r1 = std::max(r1, (int)c.draws[i].sub[j].y1 + b.oy);
                         }
                 int all = 0;
-                for (auto [y0, y1] : stale_part(b, r0, r1))
+                auto meets = [&](const Rect& r) {
+                    for (uint32_t i = 0; i < c.count && i < kGlMaxDraws; i++)
+                        for (int j = 0; j < gl_srcs(c.draws[i].op); j++)
+                            if (c.draws[i].src[j] == src && tap_meets(c.draws[i], j, 0, 0, r))
+                                return true;
+                    return false;
+                };
+                for (auto [y0, y1] : part_used(b, stale_part(b, r0, r1), meets))
                     all += part_rows(b, y0, y1);
                 if (b.by_row && cuts < kGpuParts && rows + all <= board::kGlOwnAhead) {
                     rows += all;
@@ -1543,13 +1611,13 @@ bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer,
                                 : stale_rect(*pick, a, e);
         d.dirty = 0;
         pick->last = seq;
+        copy_say("slice", seq, *pick, a, e);
         if (pick->packed)
             stale_none(*pick);
         else
             stale_cut(*pick, a, e);
         pick->dirty = pick->stale0 < pick->stale1;
         pick->ahead = pick->dirty ? pick->ahead : pick->rows;
-        copy_say("slice", seq, *pick, a, e);
         return true;
     }
     bool hole = part && hj >= 0 && pick->done0 < pick->done1;

@@ -1518,13 +1518,21 @@ void GlBackend::near_copies()
     table_.own_near(keys, n);
 }
 
+Rect GlBackend::key_place(int key) const
+{
+    if (gpu_key_def(key).kind != GpuKind::Master)
+        return paint_[(size_t)key].e.r;
+    const GpuLayer& l = master_[(size_t)key].l;
+    return Rect{l.v.r.x0 + l.ox, l.v.r.y0 + l.oy, l.v.r.x1 + l.ox, l.v.r.y1 + l.oy};
+}
+
 int GlBackend::copy_rows(uint16_t layer, Rect rows) const
 {
     int most = 0;
     if constexpr (kCopyClasses > 0) {
         int keys[kGlPieces], n = layer_keys(layer, keys);
         for (int i = 0; i < n; i++)
-            if (rows.empty() || !paint_[(size_t)keys[i]].e.r.intersect(rows).empty())
+            if (rows.empty() || !key_place(keys[i]).intersect(rows).empty())
                 most = std::max(most, table_.stale_rows(keys[i]));
     } else {
         (void)layer;
@@ -1539,8 +1547,9 @@ int GlBackend::copy_in(uint16_t layer, Rect rows) const
     if constexpr (kCopyClasses > 0) {
         int keys[kGlPieces], n = layer_keys(layer, keys);
         for (int i = 0; i < n; i++) {
-            const Rect at = paint_[(size_t)keys[i]].e.r, in = at.intersect(rows);
-            left += in.empty() ? 0 : table_.stale_in(keys[i], in.y0 - at.y0 + 1, in.y1 - at.y0 + 1);
+            const Rect at = key_place(keys[i]), in = at.intersect(rows);
+            const Rect own{in.x0 - at.x0 + 1, in.y0 - at.y0 + 1, in.x1 - at.x0 + 1, in.y1 - at.y0 + 1};
+            left += in.empty() ? 0 : table_.stale_in(keys[i], own);
         }
     } else {
         (void)layer;

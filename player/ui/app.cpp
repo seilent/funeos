@@ -28068,6 +28068,10 @@ void App::shot_style(style::Screen s, uint32_t item, int scroll)
             style_.go(style::Screen::Np, kNone);
             style_feed(now_);
             style_.go(s, style::kQueueItem, scroll ? at : style_.queue_rest());
+        } else if (s == style::Screen::Lyrics) {
+            style_.go(style::Screen::Np, kNone);
+            style_feed(now_);
+            style_.go(s, kNone);
         } else if (s == style::Screen::Playlist) {
             std::shared_ptr<const PlaylistSet> all = style_lists();
             bool favs = shown_lists_ && all && all->lists.size() > shown_lists_->lists.size();

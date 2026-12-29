@@ -1253,6 +1253,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     heartlist=style:playlists:1000:0:moves:heartlist:still:accentoff:black:$hold_scheme
     heartfavs=style:playlists:1000:0:moves:heartfavs:still:accentoff:black:$hold_scheme
     heartlast=style:playlists:1000:0:moves:heartlast:still:accentoff:black:$hold_scheme
+    heartleave=style:playlists:1000:0:moves:heartleave:still:accentoff:black:$hold_scheme
     heartmenu=style:np:1000:1:play:moves:heartmenu:still:accentoff:black:$hold_scheme
     heartturn=style:np:1000:1:play:moves:heartturn:still:accentoff:black:$hold_scheme
     hearthold=style:np:1000:1:play:moves:hearthold:still:accentoff:black:$hold_scheme
@@ -1299,6 +1300,24 @@ for queue_case in queuehome queuenext queuejump queueremove queueup queueplaynex
     queueagain queueearly queueearlycold queueupmid; do
     stylemotion_list+=("$queue_case=style:queue:1000:1:play:pos110:clock:qn132at12:moves:$queue_case:still:accentoff:black:$hold_scheme")
 done
+for lyric_case in lyrin lyrquick lyrslide lyrlatein lyrask lyrpressnext lyrfind lyrfindnone lyrfindkeys; do
+    stylemotion_list+=("$lyric_case=style:np:1000:1:play:pos110:clock:upnext:moves:$lyric_case:still:accentoff:black:$hold_scheme")
+done
+for lyric_case in lyrback lyrlines lyrodd lyrwords lyrplain lyrsecond lyrja lyrhe lyrar lyrth lyrdrag lyrtap lyrnext \
+    lyrnone lyrlate lyrseek lyrseekprev lyrrail lyrvol lyrmenu lyrmenuword lyrpull lyrpullfar lyrup lyrhold \
+    lyrfull lyrsmall lyrmany lyrnextsecond lyrnexttwice lyrnextnext lyrnextback lyrbt lyrset lyrsetvol lyralbum \
+    lyrlater lyrofftwelve lyroffsixty lyrholdtop lyrholdlast lyrcue; do
+    stylemotion_list+=("$lyric_case=style:lyrics:1000:1:play:pos110:clock:upnext:moves:$lyric_case:still:accentoff:black:$hold_scheme")
+done
+if [[ $board == a105 ]]; then
+    stylemotion_list+=(lyrwait=style:lyrics:1000:1:play:pos110:clock:upnext:moves:lyrwait:still:accentoff:black:$hold_scheme
+        lyrmix=style:lyrics:1000:1:play:pos110:clock:upnext:moves:lyrmix:still:accentoff:black:$hold_scheme
+        lyrbackturn=style:lyrics:1000:1:play:pos110:clock:upnext:moves:lyrbackturn:still:accentoff:black:$hold_scheme
+        lyrwaitgo=style:np:1000:1:play:pos110:clock:upnext:moves:lyrwaitgo:still:accentoff:black:$hold_scheme
+        lyrmixfind=style:np:1000:1:play:pos110:clock:upnext:moves:lyrmixfind:still:accentoff:black:$hold_scheme)
+fi
+stylemotion_list+=(locklyrics=style:lyrics:1000:1:play:pos110:clock:upnext:moves:locklyrics:still:accentoff:black:$hold_scheme
+    locklyricslate=style:lyrics:1000:1:play:pos110:clock:upnext:moves:locklyricslate:still:accentoff:black:$hold_scheme)
 stylemotion_list+=(queueshort=style:queue:1000:1:play:pos110:clock:qn132at12:scroll9000:moves:queueshort:still:accentoff:black:$hold_scheme
     listtwo=style:playlist:1000:0:play:moves:listtwo:still:accentoff:black:$hold_scheme
     queuestays=style:queue:1000:1:play:pos110:clock:qn132at12:scroll560:moves:queuestays:still:accentoff:black:$hold_scheme

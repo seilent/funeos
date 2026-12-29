@@ -664,6 +664,7 @@ const std::vector<MotionCase>& motion_cases()
                      {motion_path(at + 8800, 100, 900, 100, 900, 0)}});
     };
     const MotionStart np_queue{S::Np, 1, true, false, false, false, false, 0, 110, true};
+    const MotionStart on_lyrics{S::Lyrics, 1, true, false, false, false, false, 0, 110, true, true};
     const MotionStart on_queue{S::Queue, 1, true, false, false, false, false, 0, 110, true};
     const MotionStart on_queue_far{S::Queue, 1, true, false, false, false, false, 9000, 110, true};
     const MotionStart on_queue_low{S::Queue, 1, true, false, false, false, false, 560, 110, true};
@@ -708,6 +709,92 @@ const std::vector<MotionCase>& motion_cases()
         {"queueearlycold", 2600, on_queue, {{600, {H::Row, 15}}, {950, {H::Header, 0}}}},
         {"queueearly", 2600, on_queue, {{600, {H::Row, 15}}, {950, {H::Header, 0}}}},
         {"listtwo", 3000, {S::Playlist, 0, true}, {{600, {H::Row, 3}}}},
+        {"lyrin", 4600, np110, {{600, {H::Hero, 0}}, {2800, {H::Hero, 0}}}},
+        {"lyrquick", 3600, np110, {{600, {H::Hero, 0}}, {900, {H::Hero, 0}}}},
+        {"lyrslide", 2400, np110, {motion_path(600, 300, 400, 300, 760, 12)}},
+        {"lyrback", 6000, on_lyrics,
+         join({motion_segs(600, 8, 800, 260, 800, 60, true, false),
+               motion_segs(1560, 260, 800, 120, 800, 20, false, true),
+               motion_segs(3000, 8, 800, 520, 800, 60, true, true)})},
+        {"lyrlines", 17000, on_lyrics, {}},
+        {"lyrodd", 10000, on_lyrics, {}},
+        {"lyrwords", 10000, on_lyrics, {}},
+        {"lyrplain", 4000, on_lyrics, motion_segs(600, 300, 1100, 300, 700, 60, true, true)},
+        {"lyrsecond", 8000, on_lyrics, {}},
+        {"lyrja", 12000, on_lyrics, {}},
+        {"lyrhe", 8000, on_lyrics, {}},
+        {"lyrar", 8000, on_lyrics, {}},
+        {"lyrth", 8000, on_lyrics, {}},
+        {"lyrdrag", 9000, on_lyrics, motion_segs(600, 300, 1100, 300, 560, 60, true, true)},
+        {"lyrtap", 5000, on_lyrics, {{600, {H::Row, 4}}}},
+        {"lyrnext", 5000, on_lyrics, {{600, {}, kKey, Ev::Next}}},
+        {"lyrnexttwice", 5000, on_lyrics, {{600, {}, kKey, Ev::Next}}},
+        {"lyrnextnext", 5000, on_lyrics, {{600, {}, kKey, Ev::Next}, {1050, {}, kKey, Ev::Next}}},
+        {"lyrnone", 9000, on_lyrics, {{600, {}, kKey, Ev::Next}, {5000, {}, kKey, Ev::Next}}},
+        {"lyrlate", 7000, on_lyrics, {{600, {}, kKey, Ev::Next}}},
+        {"lyrlatein", 6000, np110, {{600, {H::Hero, 0}}}},
+        {"lyrask", 5000, np110, {{600, {H::Hero, 0}}}},
+        {"lyrseek", 5000, on_lyrics,
+         {{600, {}, kKey, Ev::NextDown}, {1000, {}, kKey, Ev::NextHold}, {3000, {}, kKey, Ev::NextHoldEnd}}},
+        {"lyrseekprev", 5000, on_lyrics,
+         {{600, {}, kKey, Ev::PrevDown}, {1000, {}, kKey, Ev::PrevHold}, {3000, {}, kKey, Ev::PrevHoldEnd}}},
+        {"lyrrail", 5000, on_lyrics, motion_segs(600, 700, 1100, 700, 700, 60, true, true)},
+        {"lyrvol", 5000, on_lyrics, join({vol_up(600), vol_up(900), vol_down(1400)})},
+        {"lyrmenu", 5000, on_lyrics,
+         join({menu_open, {motion_path(3200, 300, 640, 300, 640, 0)}})},
+        {"lyrmenuword", 5000, on_lyrics,
+         join({menu_open, {motion_path(3200, 300, 640, 300, 640, 0)}})},
+        {"lyrpull", 5000, on_lyrics, {pull, motion_path(3000, 100, 900, 100, 900, 0)}},
+        {"lyrpullfar", 5000, on_lyrics, {pull_far, motion_path(3000, 40, 1200, 40, 1200, 0)}},
+        {"lyrup", 4000, on_lyrics, motion_segs(600, 360, 1272, 360, 520, 90, true, true)},
+        {"lyrhold", 11000, on_lyrics,
+         join({{motion_press(600, {H::Row, 3}, 700), {1900, {H::Verb, 0}}}, vol_up(2800), vol_up(3100), vol_up(3400),
+               vol_down(4000)})},
+        {"locklyrics", 8200, on_lyrics,
+         join({{motion_path(2400, 360, 1100, 360, 640, 6)}, motion_segs(5000, 360, 1210, 360, 206, 100, true, true)})},
+        {"locklyricslate", 21000, on_lyrics,
+         motion_segs(17500, 360, 1210, 360, 206, 100, true, true)},
+        {"lyrfull", 11000, on_lyrics, {}},
+        {"lyrsmall", 9000, on_lyrics, {}},
+        {"lyrmany", 13000, on_lyrics,
+         {motion_path(600, 300, 1100, 300, 500, 6), motion_path(1000, 300, 1100, 300, 500, 6),
+          motion_path(3400, 300, 600, 300, 1100, 6)}},
+        {"lyrnextsecond", 5000, on_lyrics, {{600, {}, kKey, Ev::Next}}},
+        {"lyrnextback", 3600, on_lyrics, {{600, {}, kKey, Ev::Next}, {800, {}, kEdge}}},
+        {"lyrbackturn", 5000, on_lyrics,
+         join({{{600, {}, kKey, Ev::Next}},
+               motion_segs(1030, 8, 800, 360, 800, 60, true, false),
+               motion_segs(1990, 360, 800, 8, 800, 40, false, true)})},
+        {"lyrpressnext", 4000, np110, {motion_press(600, {H::Hero, 0}, 1800), {1100, {}, kKey, Ev::Next}}},
+        {"lyrmix", 8500, on_lyrics,
+         {{3000, {}, kRaw, Ev::PlayDown}, {3400, {}, kRaw, Ev::PlayHold}, {3700, {}, kRaw, Ev::PlayUp}}},
+        {"lyrmixfind", 5000, np110, {{600, {H::Hero, 0}}}},
+        {"lyrbt", 5600, on_lyrics, {{3400, {}, kEdge}}},
+        {"lyrwait", 7000, on_lyrics, {{600, {}, kKey, Ev::Next}}},
+        {"lyrwaitgo", 6500, np110,
+         join({{{600, {}, kKey, Ev::Next}, {1700, {H::Hero, 0}}},
+               motion_segs(2900, 8, 800, 520, 800, 30, true, true)})},
+        {"lyrset", 4400, on_lyrics, {{2600, {}, kEdge}}},
+        {"lyrsetvol", 4400, on_lyrics, join({vol_up(500), {{2600, {}, kEdge}}})},
+        {"lyralbum", 6000, on_lyrics,
+         join({menu_open, turn(1500, true), turn(1700, true), turn(1900, true), turn(2100, true), play_tap(2400),
+               {{4600, {}, kEdge}}})},
+        {"lyrlater", 5000, on_lyrics, {{3000, {H::Hero, 0}}}},
+        {"lyrofftwelve", 6000, on_lyrics,
+         join({{motion_press(600, {H::Row, 6}, 700), {1900, {H::Verb, 0}}}, vol_up(2800), vol_down(3400),
+               vol_down(3700)})},
+        {"lyroffsixty", 6000, on_lyrics,
+         join({{motion_press(600, {H::Row, 87}, 700), {1900, {H::Verb, 0}}}, vol_down(2800), vol_up(3400)})},
+        {"lyrholdtop", 6000, on_lyrics,
+         {motion_press(600, {H::Row, 6}, 700), {1900, {H::Verb, 0}}, {4000, {}, kEdge}}},
+        {"lyrholdlast", 6000, on_lyrics,
+         {motion_press(600, {H::Row, 7}, 700), {1900, {H::Verb, 0}}, {4000, {}, kEdge}}},
+        {"lyrcue", 7000, on_lyrics,
+         join({{motion_press(600, {H::Row, 5}, 700), {1900, {H::Verb, 0}}}, vol_up(2800), vol_up(3000), vol_up(3200),
+               vol_up(3400), vol_up(3600), vol_up(3800), vol_down(4600)})},
+        {"lyrfind", 12000, np110, {{600, {H::Hero, 0}}}},
+        {"lyrfindnone", 8000, np110, {{600, {H::Hero, 0}}}},
+        {"lyrfindkeys", 12000, np110, {{600, {H::Hero, 0}}}},
         {"queueone", 5000, np_queue, join({queue_flick(600), {{2600, {H::Header, 0}}}})},
         {"queueend", 5000, np_queue, join({queue_flick(600), {{2600, {H::Header, 0}}}})},
         {"rest", 1000, {S::Home, 0}, {}},
@@ -1595,6 +1682,9 @@ const std::vector<MotionCase>& motion_cases()
          {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 1}, 600), vtap(3800, 2)}},
         {"heartlast", 9000, {S::Playlists, 0},
          {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), vtap(3800, 2)}},
+        {"heartleave", 8600, {S::Playlists, 0},
+         {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 1}, 600), vtap(3800, 2),
+          motion_path(5000, 716, 640, 428, 640, 13), {6000, {H::Row, 1}}}},
         {"heartalbum", 8000, {S::Albums, 0},
          {{600, {H::Row, 0}}, motion_press(2000, {H::Row, 0}, 600), vtap(3800, 1)}},
         {"heartmove", 4200, {S::Songs, 0}, {{600, {H::Row, 4}}, {2200, {}, kEdge}}},
@@ -2123,7 +2213,7 @@ const std::vector<MotionCase>& motion_cases()
         {"waitmenu", 27000, {S::Np, 1, false, false, false, false, false, 0, 0, false, true},
          join({{{600, {}, kKey, Ev::Play}}, vol_up(6100),
                {{19000, {}, kRaw, Ev::PlayDown}, {19400, {}, kRaw, Ev::PlayHold}, {23500, {}, kEdge}}})},
-        {"waitnextmenu", 7000, {S::Np, 1, true},
+        {"waitnextmenu", 7000, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
          {{600, {}, kKey, Ev::Next},
           {700, {}, kRaw, Ev::PlayDown},
           {1100, {}, kRaw, Ev::PlayHold},
@@ -4368,6 +4458,194 @@ struct ShotPhone {
 };
 
 #ifndef FD_ALSA
+constexpr int kRailCueFrom = 5000;
+
+struct RailLine {
+    int ms;
+    const char* text;
+    std::vector<int> words = {};
+};
+
+Lyrics rail_lyric(const std::string& how)
+{
+    static const std::vector<RailLine> boats = {
+        {108000, "I folded up the morning news"},
+        {111200, "and set it on the water"},
+        {114600, "a little boat with yesterday in it"},
+        {117800, "drifting past the harbour wall"},
+        {120800, "Carry it slowly, carry it on", {0, 420, 620, 1640, 1960, 2160}},
+        {124000, "round every stone where the light has gone"},
+        {127600, "and if it sinks before the bridge"},
+        {130800, "I'll fold another"},
+        {133200, "Tell me the river keeps a list"},
+        {136400, "of every name we let it take"},
+        {139600, "Paper boats, paper boats"},
+        {142600, "small enough to miss"},
+        {145600, "and light enough for home"},
+        {149000, "Past the mill and past the town"},
+    };
+    static const std::vector<RailLine> trains = {
+        {2300, "Windows full of other towns"},     {5400, "the last train hums along the field"},
+        {8800, "nobody asks me where I am from"},  {12000, "I count the lamps until they blur"},
+        {15200, "and sleep between the stations"}, {18600, "Morning finds the platform wet"},
+        {21800, "one coat, one bag, one name"},    {25000, "and every clock is early"},
+    };
+    static const std::vector<RailLine> odd = {
+        {108000, "I folded up the morning news and every page of it was rain",
+         {0, 200, 500, 700, 1000, 1500, 1900, 2100, 2500, 2700, 2900, 3000, 3100}},
+        {112400, "a boat"},
+        {112520, "and set it on the water"},
+        {114600, ""},
+        {116600, "Past the last red door"},
+        {118600, "Slowly on", {0, 1300}},
+    };
+    static const std::vector<RailLine> words = {
+        {108000, "I folded up the morning news", {0, 300, 800, 1200, 1500, 2200}},
+        {111200, "and set it on the water", {0, 300, 700, 1000, 1300, 1700}},
+        {114600, "a little boat with yesterday in it", {0, 200, 700, 1200, 1500, 2400, 2700}},
+        {117800, "drifting past the harbour wall", {0, 700, 1100, 1400, 2100}},
+        {120800, "Carry it slowly, carry it on", {0, 420, 620, 1640, 1960, 2160}},
+    };
+    static const std::vector<RailLine> sea = {
+        {108000, "朝の新聞を折って\n[ro:]asa no shinbun o otte"},
+        {111000, "水の上にそっと置いた\n[ro:]mizu no ue ni sotto oita"},
+        {114000, "昨日を乗せた小さな舟\n[ro:]kinou o noseta chiisana fune"},
+        {117000, "港の壁を過ぎていく\n[ro:]minato no kabe o sugite iku"},
+        {120000, "ゆっくり運んで\n[ro:]yukkuri hakonde"},
+        {123000, "光の消えた石のまわり\n[ro:]hikari no kieta ishi no mawari"},
+    };
+    static const std::vector<RailLine> dawn = {
+        {108000, "改札はまだ眠っている"},
+        {111000, "最後の鐘が鳴った"},
+        {113000, "夜明け前の改札を抜けて、まだ誰もいない海まで歩いていく。ポケットの中の切符は、もうどこへも行けないけれど。"},
+        {119000, "波だけが起きている"},
+        {122000, "靴を脱いで、数をかぞえた"},
+        {125000, "戻る電車はまだ来ない"},
+    };
+    static const std::vector<RailLine> rain = {
+        {2300, "屋根を打つ雨の音\n[ro:]yane o utsu ame no oto"},
+        {5400, "傘をたたんで待っている\n[ro:]kasa o tatande matteiru"},
+        {8800, "窓の灯りがひとつ消える\n[ro:]mado no akari ga hitotsu kieru"},
+        {12000, "明日は晴れるかな\n[ro:]ashita wa hareru kana"},
+        {15200, "坂道を川が流れる\n[ro:]sakamichi o kawa ga nagareru"},
+    };
+    static const std::vector<RailLine> full = {
+        {106000, "Every lamp along the quay is counting down the rain"},
+        {108500, "a paper boat goes under and another one comes in"},
+        {111000, "the ferryman is folding up the river for the night"},
+        {113500, "and all the names we gave away are written on its sides"},
+        {116000, "there is a town below the town where every clock is wet"},
+        {118500, "and nobody has ever missed the last train going home"},
+        {121000, "so carry me the slower way past every open door"},
+        {123500, "until the morning finds us both with nothing left to fold"},
+        {126000, "and only water in our hands and only light for bread"},
+    };
+    static const std::vector<RailLine> small = {
+        {108000, "朝の新聞を折って\n[ro:]asa no shinbun o otte\n[tr:]I fold the morning news\n[bg:]fold it again"},
+        {111500, "水の上にそっと置いた\n[ro:]mizu no ue ni sotto oita\n[tr:]and set it on the water\n[bg:]so softly"},
+        {115000, "昨日を乗せた小さな舟\n[ro:]kinou o noseta chiisana fune\n[tr:]a small boat with yesterday in it\n[bg:]oh"},
+        {118500, "港の壁を過ぎていく\n[ro:]minato no kabe o sugite iku\n[tr:]it passes the harbour wall\n[bg:]and on"},
+        {122000, "ゆっくり運んで\n[ro:]yukkuri hakonde\n[tr:]Carry it slowly\n[bg:]slowly"},
+    };
+    static const std::vector<RailLine> many = [] {
+        std::vector<RailLine> v;
+        for (int i = 0; i < 300; i++)
+            v.push_back({i * 600, boats[(size_t)i % boats.size()].text});
+        return v;
+    }();
+    static const std::vector<RailLine> cue = [] {
+        std::vector<RailLine> v = {{kRailCueFrom + 200, "One boat before the rain"},
+                                   {kRailCueFrom + 300, "and one behind the mill"}};
+        for (const RailLine& i : boats)
+            v.push_back({kRailCueFrom + i.ms, i.text});
+        return v;
+    }();
+    if (how == "none")
+        return {};
+    if (how == "pending")
+        return shot_lyric(how);
+    const std::vector<RailLine>* v = how == "boats"    ? &boats
+                                     : how == "trains" ? &trains
+                                     : how == "odd"    ? &odd
+                                     : how == "words"  ? &words
+                                     : how == "sea"    ? &sea
+                                     : how == "dawn"   ? &dawn
+                                     : how == "rain"   ? &rain
+                                     : how == "full"   ? &full
+                                     : how == "small"  ? &small
+                                     : how == "many"   ? &many
+                                     : how == "cue"    ? &cue
+                                                       : nullptr;
+    if (!v) {
+        Lyrics l = shot_lyric(how);
+        for (LrcLine& i : l.lines)
+            i.ms += 98000;
+        return l;
+    }
+    std::string gen;
+    auto stamp = [](int ms, char open, char close) {
+        char b[32];
+        snprintf(b, sizeof b, "%c%02d:%02d.%02d%c", open, ms / 60000, ms / 1000 % 60, ms / 10 % 100, close);
+        return std::string(b);
+    };
+    for (const RailLine& i : *v) {
+        std::string text = i.text, more;
+        if (size_t cut = text.find('\n'); cut != std::string::npos) {
+            more = text.substr(cut + 1);
+            text.resize(cut);
+        }
+        gen += stamp(i.ms, '[', ']');
+        size_t at = 0;
+        for (int w : i.words) {
+            size_t to = std::min(text.find(' ', at), text.size() - 1) + 1;
+            gen += stamp(i.ms + w, '<', '>') + text.substr(at, to - at);
+            at = to;
+        }
+        gen += text.substr(at) + "\n";
+        if (!more.empty())
+            gen += (more[0] == '[' ? "" : stamp(i.ms, '[', ']')) + more + "\n";
+    }
+    Lyrics l;
+    l.lines = lrc_parse((const uint8_t*)gen.data(), gen.size(), &l.plain);
+    l.span = how == "cue";
+    return l;
+}
+
+std::shared_ptr<const Snapshot> rail_cue_songs(const Snapshot& s, const std::string& data)
+{
+    std::vector<uint8_t> b = s.serialize();
+    LibHeader h;
+    memcpy(&h, b.data(), sizeof h);
+    for (uint32_t t : style_queue(s)) {
+        LibTrack one = s.track(t);
+        one.begin_ms = kRailCueFrom;
+        memcpy(b.data() + h.off_tracks + t * sizeof one, &one, sizeof one);
+    }
+    h.crc = crc32(b.data() + sizeof h, h.body_bytes);
+    memcpy(b.data(), &h, sizeof h);
+    std::string err;
+    int fd = ::open((data + "/" + kPathsFile).c_str(), O_RDONLY | O_CLOEXEC);
+    std::shared_ptr<const Snapshot> cut = Snapshot::from(std::move(b), fd, &err);
+    if (!cut)
+        fprintf(stderr, "funeos: shot style: no library of cue songs: %s\n", err.c_str());
+    return cut;
+}
+
+const char* rail_lyric_of(const std::string& name)
+{
+    static const std::pair<const char*, const char*> kinds[] = {
+        {"lyrodd", "odd"},   {"lyrwords", "words"}, {"lyrplain", "plain"}, {"lyrsecond", "sea"}, {"lyrja", "dawn"},
+        {"lyrhe", "he"},     {"lyrar", "ar"},       {"lyrth", "th"},       {"lyrask", "none"},   {"lyrlatein", "none"},
+        {"lyrfull", "full"}, {"lyrsmall", "small"}, {"lyrmany", "many"},   {"lyrcue", "cue"},    {"lyrfind", "none"},
+        {"lyrmixfind", "none"},     {"lyrnextsecond", "sea"},   {"lyroffsixty", "many"}, {"lyrholdtop", "trains"},
+        {"lyrmenuword", "words"},   {"lyrholdlast", "trains"},  {"lyrfindnone", "none"}, {"lyrfindkeys", "none"},
+    };
+    for (const auto& [word, kind] : kinds)
+        if (name == word)
+            return kind;
+    return name.compare(0, 3, "lyr") == 0 || name.compare(0, 10, "locklyrics") == 0 ? "boats" : nullptr;
+}
+
 const char* const kRevPool[] = {"夜", "空", "星", "海", "風", "雨", "花", "光", "君", "夢", "声", "色", "音", "街",
                                 "道", "雪", "月", "朝", "影", "火", "心", "春", "秋", "冬", "夏", "森", "川", "鳥",
                                 "愛", "涙", "白", "青", "赤", "黒", "遠", "近", "明", "暗", "時", "旅", "歌", "詩",
@@ -7686,6 +7964,10 @@ std::string fonts_dir();
         return 1;
     }
     std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
+#ifndef FD_ALSA
+    if (snap && kind == "style" && std::find(f.begin(), f.end(), "lyrcue") != f.end())
+        snap = rail_cue_songs(*snap, dirs.data);
+#endif
     if (books_hub) {
         std::string bo = dirs.data + "/booksonly";
         std::shared_ptr<const Snapshot> books;
@@ -19185,7 +19467,7 @@ std::string fonts_dir();
                 {"audiobooks", style::Screen::Audiobooks}, {"album", style::Screen::Album},
                 {"np", style::Screen::Np},              {"artist", style::Screen::ArtistAlbums},
                 {"genre", style::Screen::GenreAlbums},  {"playlist", style::Screen::Playlist},
-                {"queue", style::Screen::Queue},
+                {"queue", style::Screen::Queue},        {"lyrics", style::Screen::Lyrics},
                 {"search", style::Screen::Search},
             };
             std::string word = f.size() > 1 ? f[1] : "home";
@@ -21511,6 +21793,132 @@ std::string fonts_dir();
                             acts.push_back(
                                 {end + at, [&favs, at](int) { favs.set(at < 1000 ? 5 : 7, true, LogBy::Unit); }});
                 }
+                if (const char* kind = rail_lyric_of(name)) {
+                    auto late = std::make_shared<bool>(name == "lyrlatein");
+                    app.set_lyric_looks([late](uint32_t) { return *late; });
+                    auto load = [&app, &acts](int at, const std::string& how) {
+                        acts.push_back({at, [&app, how](int) { app.shot_lyrics_load(rail_lyric(how)); }});
+                    };
+                    int offset = name == "lyrofftwelve" ? 12000 : name == "lyroffsixty" ? -60000 : 0;
+                    if (offset)
+                        acts.push_back({555, [&app, &player, offset](int t) {
+                                            app.set_lyric_offset(player.track(), offset, false, t);
+                                        }});
+                    load(560, kind);
+                    if (name == "lyrnext" || name == "lyrnextback" || name == "lyrnexttwice" ||
+                        name == "lyrnextnext" || name == "lyrbackturn")
+                        load(end + 600, "trains");
+                    if (name == "lyrnextnext")
+                        load(end + 1050, "rain");
+                    if (name == "lyrwait" || name == "lyrwaitgo") {
+                        bool goes = name == "lyrwaitgo";
+                        int sounds = goes ? 4120 : 2620;
+                        load(end + 600, goes ? "trains" : "pending");
+                        acts.push_back({end + 620, [&player](int) { player.shot_buffering(true); }});
+                        acts.push_back({end + sounds, [&player](int) { player.shot_buffering(false); }});
+                        if (!goes)
+                            load(end + sounds, "trains");
+                    }
+                    if (name == "lyrnexttwice")
+                        load(end + 720, "boats");
+                    if (name == "lyrnextsecond")
+                        load(end + 600, "rain");
+                    if (name == "lyrpressnext")
+                        load(end + 1100, "trains");
+                    if (name == "lyrnone" || name == "lyrlate")
+                        load(end + 600, "none");
+                    if (name == "lyrlater")
+                        acts.push_back({end + 1500, [&shot_wall](int) { shot_wall += 900; }});
+                    if (name == "lyrset" || name == "lyrsetvol")
+                        acts.push_back({end + 900, [&app](int t) { app.shot_open_page(PageId::Settings, t); }});
+                    if (name == "lyrmix" || name == "lyrmixfind") {
+                        bool held = name == "lyrmix";
+                        Prefs pr = shot_prefs.get();
+                        pr.bt_radio = pr.bt_receiver = true;
+                        pr.bt_hybrid = !held;
+                        shot_prefs.set(pr, 0);
+                        app.set_prefs(&shot_prefs);
+                        app.set_bt(&shot_bt_send);
+                        app.force_bt_scope(true);
+                        acts.push_back({0, [&app](int t) { app.bt_model(shot_bt({"paused"}, t), t); }});
+                        acts.push_back({held ? end + 600 : 570, [&app, &player, held](int t) {
+                                            if (held)
+                                                player.pause();
+                                            app.bt_model(shot_bt({"active"}, t), t);
+                                        }});
+                        for (int at : {2800, 4000, 8000})
+                            if (held || at == 4000)
+                                acts.push_back({end + at, [&app](int) {
+                                                    fprintf(stderr,
+                                                            "funeos: shot style mixed %d, the player's song %d\n",
+                                                            (int)app.mixed(), (int)app.own_np());
+                                                }});
+                    }
+                    if (name == "lyrbt") {
+                        app.set_bt(&shot_bt_send);
+                        acts.push_back({500, [&app](int t) {
+                                            BtModel m = shot_bt({"headphones"}, t);
+                                            int lit = 0;
+                                            for (BtDevice& d : m.devices)
+                                                lit += d.connected = d.connected || lit < 2;
+                                            app.bt_model(m, t);
+                                        }});
+                        acts.push_back({end + 900, [&app](int t) { app.shot_open_page(PageId::Bt, t); }});
+                    }
+                    if (name.compare(0, 7, "lyrfind") == 0) {
+                        auto view = [&app, &acts](int at, uint32_t seq, FindState state) {
+                            acts.push_back({at, [&app, seq, state](int t) {
+                                                FindView v;
+                                                v.can = true;
+                                                v.seq = seq;
+                                                v.state = state;
+                                                if (state == FindState::Found || state == FindState::Saved)
+                                                    v.rows = {{"Paper Boats", "The Slow Ferries", 221000},
+                                                              {"Paper Boats (At the Mill)", "The Slow Ferries", 254000},
+                                                              {"Every Paper Boat We Folded Before the River Rose",
+                                                               "Lantern Quay and the Slow Ferries", 263000},
+                                                              {"紙の舟", "川べり", 197000},
+                                                              {"Paper Boat", "", 0}};
+                                                app.set_find_view(v, t);
+                                            }});
+                        };
+                        app.set_find_calls(
+                            {[](uint32_t, const std::string&, const std::string&) {}, [](size_t) {}, [] {}});
+                        view(0, 1, FindState::Off);
+                        ask_tap(end + 2600, "find lyrics");
+                        int at = end + 4400;
+                        if (name == "lyrfindkeys") {
+                            pick_tap(at, "title");
+                            kb_tap(at + 1400, 0x100 + 'h');
+                            kb_tap(at + 1700, 0x100 + 'i');
+                            kb_tap(at + 2300, Keyboard::Done);
+                            at += 3800;
+                        }
+                        pick_tap(at, "search");
+                        view(at + 1200, 2, name == "lyrfind"       ? FindState::Found
+                                           : name == "lyrfindnone" ? FindState::Nothing
+                                                                   : FindState::NoNetwork);
+                        if (name == "lyrfind") {
+                            pick_tap(at + 3000, "Paper Boats");
+                            load(at + 3900, "boats");
+                            view(at + 4000, 3, FindState::Saved);
+                        }
+                    }
+                    if (name == "lyrnone")
+                        load(end + 5000, "trains");
+                    if (name == "lyrlate" || name == "lyrlatein") {
+                        acts.push_back({end + 590, [late](int) { *late = true; }});
+                        load(end + 3200, name == "lyrlate" ? "trains" : "boats");
+                        acts.push_back({end + 3200, [late](int) { *late = false; }});
+                    }
+                    if (name == "lyrask" || name == "lyrmixfind")
+                        acts.push_back({0, [&app](int t) {
+                                            FindView v;
+                                            v.can = true;
+                                            v.seq = 1;
+                                            app.set_find_view(v, t);
+                                        }});
+                }
                 if (name == "queueclear") {
                     ask_tap(end + 2200, kNo);
                     ask_tap(end + 5400, kYes);
@@ -21646,7 +22054,7 @@ std::string fonts_dir();
                     off_at(end + 600);
                     if (name == "lockhome")
                         off_at(end + 5000);
-                    if (name == "locknp" || name == "lockalbums")
+                    if (name == "locknp" || name == "lockalbums" || name == "locklyrics")
                         off_at(end + 3600);
                     if (name == "locknext")
                         acts.push_back(

@@ -14178,6 +14178,7 @@ void App::power_suspend(int64_t now)
     } else if (route_holds_sleep()) {
         toast_.show(now, "jack in use", "unplug first");
     } else if (board::kSleep && sleep_facts_.flag) {
+        menu_sleep_ = true;
         screen_off(now);
         menu_sleep_ = off_;
     }
@@ -36722,6 +36723,13 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
     return SleepBlock::None;
 }
 
+void App::stay_awake(const char* why, int64_t now)
+{
+    stay_from_ = now;
+    if (stay_until() > now && prefs().when_idle == WhenIdle::Sleep)
+        log_event("funeos: %s, no sleep for %d min\n", why, prefs().sleep_pause);
+}
+
 bool App::sleep_log_due(SleepBlock b, int64_t now)
 {
     if (b != sleep_why_) {
@@ -41205,10 +41213,10 @@ void App::poll_player(int64_t now)
         if (std::exchange(end_off_, false))
             sleep_off_at_ = -1;
     }
-    if (playing || was_playing_)
-        stay_from_ = playing || player_->ended() ? -1 : now;
-    if (!playing && was_playing_ && stay_until() > now && prefs().when_idle == WhenIdle::Sleep)
-        log_event("funeos: paused, no sleep for %d min\n", prefs().sleep_pause);
+    if (playing)
+        stay_from_ = -1;
+    else if (was_playing_)
+        stay_awake(player_->ended() ? "queue ended" : "paused", now);
     was_playing_ = playing;
     uint32_t key = player_->track();
     bool keyed = key != start_key_, started = player_->starts() != starts_seen_, fire = keyed;
@@ -46104,6 +46112,8 @@ void App::screen_off(int64_t now)
     power_short_owed_ = power_short_up_ = -1;
     off_ = true;
     off_at_ = now;
+    if (!menu_sleep_ && !(player_ && player_->playing()))
+        stay_awake("screen off", now);
     sleep_again_ = 0;
     sleep_logged_ = false;
     sleep_why_ = SleepBlock::None;

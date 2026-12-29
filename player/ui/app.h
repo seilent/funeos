@@ -2866,6 +2866,7 @@ public:
         bool none = board::kPlayWakes || stay_from_ < 0 || prefs().off_keys == OffKeys::None;
         return none ? 0 : stay_from_ + (int64_t)prefs().sleep_pause * 60000;
     }
+    void stay_awake(const char* why, int64_t now);
     void note_off_input(int64_t now, bool acts)
     {
         if (off_) {

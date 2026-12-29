@@ -3984,18 +3984,36 @@ int64_t NowPlaying::ticks_due(int64_t now) const
     int64_t pos = 0, dur = 0;
     ticks_clock(now, pos, dur);
     pos = std::max<int64_t>(pos, 0);
+    bool own = player_ && !phone_shown() && !web_shown();
+    if (seeking_ || key_seeking() || buffering_shown() || no_output_shown() || (own && player_->position_held()) ||
+        (phone_shown() && phone_->position_at <= 0) || (dur > 0 && pos >= dur))
+        return now + kTickMs;
     int64_t d = 1000 - pos % 1000;
-    if (dur > 0 && pos < dur) {
+    if (dur > 0) {
         Rect bar = bar_rect();
         int64_t w = std::max(1, bar.x1 - bar.x0), fill = pos * w / dur;
         d = std::min(d, (dur - pos) % 1000 + 1);
         int64_t q = fill_step(dur, w), next = ((fill / q + 1) * q * dur + w - 1) / w;
-        d = std::min(d, std::max<int64_t>(next - pos, kTickMs));
+        int64_t line = std::max<int64_t>(next - pos, kTickMs);
+        if (line + kTickMs < d)
+            d = line;
     }
-    uint32_t sp = player_ && !phone_shown() && !web_shown() ? player_->applied_speed() : 100;
-    if (sp > 100)
-        d = d * 100 / sp;
+    uint32_t sp = own ? player_->applied_speed() : 100;
+    if (sp && sp != 100)
+        d = (d * 100 + sp - 1) / sp;
     return now + std::max<int64_t>(d, 1);
+}
+
+int64_t NowPlaying::tick_after(int64_t now)
+{
+    int64_t due = ticks_due(now), pos = 0, dur = 0;
+    ticks_clock(now, pos, dur);
+    if (due < 0 || pos != tick_pos_ || now > next_tick_ + kTickMs) {
+        tick_pos_ = pos;
+        tick_pos_at_ = now;
+    }
+    int64_t least = std::clamp<int64_t>(now - tick_pos_at_, 16, kTickMs);
+    return due < 0 ? now + kTickMs : std::clamp<int64_t>(due + 8, now + least, now + 2 * kTickMs);
 }
 
 NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const
@@ -4097,7 +4115,7 @@ void NowPlaying::draw_times(Canvas& c, int64_t now, int oy)
     prof::Scope pn(prof::NpTimes);
     paint_ticks(c, ticks_at(now), oy);
     nout_drawn_ = nout_at(now);
-    next_tick_ = now + kTickMs;
+    next_tick_ = tick_after(now);
 }
 
 bool NowPlaying::held_times(int64_t now, int64_t& pos, int64_t& dur) const
@@ -4475,7 +4493,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     if (hv) {
         paint_ticks(c, hv->ticks, 0);
         nout_drawn_ = nout_at(now);
-        next_tick_ = now + kTickMs;
+        next_tick_ = tick_after(now);
     } else {
         draw_times(c, now);
     }
@@ -6850,7 +6868,7 @@ void NowPlaying::step(int64_t now)
         (full || seek_dirty_ || nout_at(now) != nout_drawn_ || (ticking() && now >= next_tick_))) {
         Ticks k = ticks_at(now);
         nout_drawn_ = nout_at(now);
-        next_tick_ = now + kTickMs;
+        next_tick_ = tick_after(now);
         seek_dirty_ = false;
         if (!(k == ticks_)) {
             Rect parts[DamageLog::kParts];

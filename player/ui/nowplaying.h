@@ -524,6 +524,8 @@ public:
         if (words)
             return now + kWordsPageMs;
         int64_t line = lyric_due(pos, seen_at, now), tick = ticks_due(now);
+        if (tick >= 0)
+            tick = std::max(tick + 8, now + 16);
         int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;
         if (drag_.target != kNone && shown_.track == drag_.target && drag_.shown_at >= 0)
             hold = std::max(drag_.up_at + (tok::motion_npSlideTextDelay >> kFxBits), drag_.shown_at);
@@ -1707,6 +1709,7 @@ private:
     Ticks ticks_at(int64_t now) const;
     void ticks_clock(int64_t now, int64_t& pos, int64_t& dur) const;
     int64_t ticks_due(int64_t now) const;
+    int64_t tick_after(int64_t now);
     Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const;
     void paint_ticks(Canvas& c, const Ticks& k, int oy);
     int rem_x64(const Ticks& k);
@@ -1916,7 +1919,7 @@ private:
     uint32_t marks_ = 0, compares_ = 0;
     int64_t fade_logged_[4] = {-1, -1, -1, -1};
     int64_t ground_ = -1;
-    int64_t next_tick_ = -1;
+    int64_t next_tick_ = -1, tick_pos_ = -1, tick_pos_at_ = -1;
     bool lines_held_ = false, apart_ = false, skip_lines_ = false, strip_apart_ = false, skip_strip_ = false;
     bool touch_down_ = false, mark_down_ = false, lines_[2] = {};
     int line_ = kLineTitle;

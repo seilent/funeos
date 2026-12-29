@@ -60,11 +60,11 @@ trait kKeyVolUp 115
 trait kKeyVolDown 114
 trait kKeyMap Icons
 trait kNextKeyAbove 1
-trait kKeySpans {{115,202,307},{114,353,455},{163,547,608},{164,686,745},{165,826,887}}
+trait kKeySpans {{115,154,269},{114,317,433},{163,530,599},{164,683,752},{165,836,905}}
 trait kKnobSpan {}
-trait kHoldSpan {1017,1128}
+trait kHoldSpan {1046,1169}
 trait kHoldTravel 0
-trait kPowerSpan {44,119}
+trait kPowerSpan {0,64}
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500

@@ -69579,7 +69579,7 @@ void App::eq_peaks()
 
 void App::BtTap::post(const BtCommand& c)
 {
-    if (app->phone_refuse(c)) {
+    if (app->phone_refuse(c) || (c.turn && c.type == BtCommand::PhoneSelect && app->dac_held())) {
         if (c.turn) {
             BtCommand no;
             no.type = BtCommand::TurnNo;
@@ -78588,7 +78588,7 @@ void App::bt_ask_way(const std::string& path, int64_t now)
         bt_page_.leave_search(path, now);
         pair_menu(false, now);
     }
-    if (off_ || storage_)
+    if (off_ || storage_ || !page_settled() || over_ != Over::None)
         return;
     if (phase_ != Phase::Page || top() != PageId::Bt)
         open_bt_page(now);

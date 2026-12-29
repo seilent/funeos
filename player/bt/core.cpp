@@ -1331,8 +1331,9 @@ void BtCore::key_missing(const std::string& path, bool user)
     e.user = user;
     ev_.push_back(e);
     if (!user) {
-        m_.connect_failed = path;
-        if (!asked)
+        if (asked)
+            m_.connect_failed = path;
+        else
             m_.connect_fails++;
         dirty_ = true;
         return;
@@ -3766,7 +3767,8 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
         if (fresh) {
             if (const BtDevice* w = dev(c->device))
                 if (!hosted_ && w->paired && bt_both(*w) && way_known(*w)) {
-                    way_set(w->path, c->transport == "A2DP-source");
+                    if (hears_dev_ != w->path)
+                        way_set(w->path, c->transport == "A2DP-source");
                     if (wait_dev_ == w->path)
                         wait_dev_.clear();
                 }
@@ -3791,6 +3793,10 @@ void BtCore::on_added(const std::string& path, const std::string& iface, const B
             if (c->device == (m_.role == BtRole::Receiver ? m_.last_phone : allowed_headset_)) {
                 unhold(c->device);
                 dirty_ = true;
+                if (m_.role == BtRole::Headphones && !hosted_) {
+                    m_.last_headset = c->device;
+                    m_.last_headset_adapter = m_.address;
+                }
                 if (no_dev_ == c->device)
                     no_dev_.clear();
                 if (hears_dev_ == c->device)
@@ -4252,7 +4258,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             printf("funeos: bluetooth connect %s failed, %s %s\n",
                    bt_masked(d && !d->address.empty() ? d->address.c_str() : cn->second.c_str()).c_str(),
                    r.error.c_str(), bt_masked(r.message).c_str());
-            m_.connect_failed = cn->second;
+            if (by_hand(cn->second))
+                m_.connect_failed = cn->second;
             m_.connect_fails++;
             dirty_ = true;
         }

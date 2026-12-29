@@ -1075,11 +1075,12 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     const Drop* d = hv ? &hv->drop : kept_.text >= 0 ? &kept_.drop : nullptr;
     bool held = slide_held(t), sliding = drag_.live || drag_.d != 0 || slide_busy();
     auto view_key = [&](const Shown& s, const Drop& dr) {
-        std::string v = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
+        uint64_t v = mix(mix(mix(0, h(s.artist)), h(s.album_title)), h(s.title));
         for (int i = 0; i < laid_lines(); i++)
-            v += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
-        return v + '\x1f' + std::to_string(px(np_lay().title_y)) + '\x1f' + s.from + '\x1f' + drop_word(dr) + '\x1f' +
-               (variant_ ? '1' : '0');
+            v = mix(v, h(i ? s.later[(size_t)i - 1] : s.next));
+        v = mix(mix(mix(v, (uint32_t)px(np_lay().title_y)), h(s.from)), variant_);
+        drop_each(dr, [&](int n) { v = mix(v, (uint32_t)n); });
+        return v;
     };
     k.strip_apart = strip_apart_;
     uint64_t idle = strip_apart_ ? 0 : (uint32_t)alpha256(idle_alpha(t));
@@ -1111,10 +1112,9 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t, const PageKey* at_key) const
     }
     if (strip_apart_)
         k.status = 0;
-    std::string tk = d      ? view_key(hv ? hv->shown : kept_.shown, *d)
-                     : held ? view_key(held_, drop_ref(held_))
-                            : shown_key();
-    k.look = mix(mix(h(tk), (hv ? hv->rest.mark_on : held ? held_mark_ : mark_shown()) ? 1 : 0),
+    const Shown& said = d ? (hv ? hv->shown : kept_.shown) : held ? held_ : shown_;
+    k.look = mix(mix(view_key(said, d ? *d : drop_ref(said)),
+                     (hv ? hv->rest.mark_on : held ? held_mark_ : mark_shown()) ? 1 : 0),
                  (uint64_t)title_glow_.key());
     if (d)
         k.look = mix(k.look, (uint32_t)(hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy()));
@@ -7454,23 +7454,30 @@ std::string NowPlaying::drop_key(const Shown& t) const
     return drop_word(drop_ref(t));
 }
 
-std::string NowPlaying::drop_word(const Drop& d)
+template <class F> void NowPlaying::drop_each(const Drop& d, F put)
 {
-    std::string w = std::to_string(std::max(0, d.drop));
-    for (int v : {d.base[1], d.lift, d.down, d.art, d.side, d.title_dy, d.next_n, d.next_n ? d.next_y[0] : 0, d.cut,
-                  (int)d.album_cut})
-        w += ',' + std::to_string(v);
-    if (d.next_n > d.more_at)
-        w += ',' + std::to_string(d.more_cut) + ',' + std::to_string(d.more_gap);
-    auto block = [&w](const TextBlock& b) {
-        w += ',' + std::to_string(b.lines.size()) + (b.complete ? '+' : '-');
+    for (int v : {std::max(0, d.drop), d.base[1], d.lift, d.down, d.art, d.side, d.title_dy, d.next_n,
+                  d.next_n ? d.next_y[0] : 0, d.cut, (int)d.album_cut})
+        put(v);
+    if (d.next_n > d.more_at) {
+        put(d.more_cut);
+        put(d.more_gap);
+    }
+    auto block = [&](const TextBlock& b) {
+        put((int)b.lines.size() * 2 + b.complete);
         for (const std::pair<size_t, size_t>& l : b.lines)
-            w += ':' + std::to_string(l.second);
+            put((int)l.second);
     };
     for (const TextBlock& b : d.head)
         block(b);
     for (int i = 0; i < d.next_n; i++)
         block(d.next_b[i]);
+}
+
+std::string NowPlaying::drop_word(const Drop& d)
+{
+    std::string w;
+    drop_each(d, [&](int v) { w += std::to_string(v) + ','; });
     return w;
 }
 

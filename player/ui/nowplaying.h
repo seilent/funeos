@@ -2139,6 +2139,7 @@ private:
     void ring_states(bool* on, const char** names, bool* text) const;
     std::string shown_key() const;
     std::string drop_key(const Shown& t) const;
+    template <class F> static void drop_each(const Drop& d, F put);
     static std::string drop_word(const Drop& d);
     RestLook rest_look_;
     DamageLog rest_log_, ticks_log_;

@@ -3981,17 +3981,19 @@ void NowPlaying::mix_band(int64_t now)
 {
     if (!band_.f)
         return;
-    if (trim_due(now)) {
+    if (bd_hold_ < 0 && trim_due(now)) {
         mix_flush(now);
         return;
     }
     Scope scope(Fit::Kept, "np");
     band_.now = std::max(band_.now, now);
+    if (band_.row >= kPortraitH) {
+        mix_take(band_.now);
+        return;
+    }
     int rows = (kPortraitH + kMixBandCount - 1) / kMixBandCount, y1 = std::min(kPortraitH, band_.row + rows);
     paint_band(y1);
     band_.row = y1;
-    if (band_.row >= kPortraitH)
-        mix_take(band_.now);
 }
 
 void NowPlaying::mix_flush(int64_t now)
@@ -4006,6 +4008,8 @@ void NowPlaying::mix_flush(int64_t now)
 
 void NowPlaying::paint_band(int y1)
 {
+    if (band_.row >= y1)
+        return;
     Rect r{0, band_.row, kPortraitW, y1};
     if (band_.g) {
         Backdrop k = band_.cur;

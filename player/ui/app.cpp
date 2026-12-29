@@ -4221,7 +4221,7 @@ bool App::mix_bands_due(int64_t now)
 {
     if (!np_.mix_band_due())
         return false;
-    if (now - np_.mix_band_t1() >= kMixHoldFrames * period_ns_ / 1000000) {
+    if (!np_.backdrop_held() && now - np_.mix_band_t1() >= kMixHoldFrames * period_ns_ / 1000000) {
         np_.mix_flush(now);
         return false;
     }
@@ -11449,8 +11449,7 @@ void App::page_np(int64_t now)
         page_np_at_ = -1;
         return;
     }
-    if (backend_.gpu_on())
-        np_.hold_backdrop(now);
+    np_.hold_backdrop(now);
     np_.slide_step(now);
     np_.set_scrimmed(over_ == Over::Volume && vol_.scrimmed(now));
     NowPlaying::PageKey k = np_.page_key(now);
@@ -43181,6 +43180,8 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on() && word_room_due())
         take(now_ + 16);
+    if (np_.mix_band_due() && !(np_.backdrop_held() && touch_held()))
+        take(now_ + 16);
     if (!style_on())
         take(sprite_wake_);
     if (!style_on() &&
@@ -68995,6 +68996,8 @@ void App::frame_at(int64_t now, Presenter& p)
                 a.nav_gone();
         }
     } nav_end{*this, frame_seq_, false};
+    if (off_ || po_)
+        np_.free_backdrop(now);
     if (off_) {
         if (black_pending_ && !backend_.holds_down()) {
             Rect d;

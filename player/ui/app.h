@@ -9054,7 +9054,7 @@ private:
         int64_t dwell = -1, ns = 0;
         bool on = false, done = false;
     } bdwarm_;
-    static constexpr int kMixHoldFrames = 4;
+    static constexpr int kMixHoldFrames = 6;
     static constexpr int kMipBands = 6;
     static constexpr long kFoldKeepKb = (long)((size_t)kPortraitW * kPortraitH * sizeof(Pix) >> 10);
     int64_t mix_ns_ = 0;

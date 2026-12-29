@@ -786,6 +786,7 @@ public:
     bool backdrop_dimmed(int64_t now) const { return backdrop(now).dim > 0; }
     int64_t backdrop_at() const { return bd_fade_at_; }
     bool backdrop_runs(int64_t now) const { return bd_hold_ < 0 && backdrop_fading(now); }
+    bool backdrop_held() const { return bd_hold_ >= 0; }
     void hold_backdrop(int64_t now)
     {
         if (bd_hold_ < 0 && backdrop_fading(now))
@@ -802,7 +803,7 @@ public:
         if (band_.f) {
             if (band_.at >= 0)
                 band_.at += now - band_.t1;
-            band_.t1 = now;
+            band_.t1 = band_.now = now;
         }
     }
     bool backdrop_deferred() const { return bd_deferred_; }

@@ -26683,8 +26683,8 @@ bool App::style_kind(Over k) const
         if (k == Over::Keyboard)
             return style_kb(kb_next_);
         if (k == Over::Dialog)
-            return style_ask(dialog_) ||
-                   (dialog_ == DialogKind::Discard && kbd_.active() && style_kb(kbd_.request().target));
+            return !storage_ && (style_ask(dialog_) || (dialog_ == DialogKind::Discard && kbd_.active() &&
+                                                        style_kb(kbd_.request().target)));
         return sheet_.value || sheet_.row || sheet_.firmware || sheet_.playlists || sheet_.backups || sheet_.format ||
                sheet_.svc || sheet_.scrob || sheet_.wifi || sheet_.web || reboot_sheet_ || sheet_.band ||
                sheet_.import || sheet_.choice || sheet_.eq || sheet_.bt || sheet_.more;
@@ -65905,6 +65905,10 @@ bool App::frame_storage(int64_t now)
         cancel_touch();
         full_redraw("frame_at");
         retake = true;
+        if (wanted && over_ == Over::Dialog && !over_closing_ && style_draws()) {
+            begin_overlay(Over::Dialog, now);
+            ask_.gen = over_seq_;
+        }
     } else if (storage_ && storage_form() != storage_form_) {
         format_refocus_ |= storage_form_ == StoreForm::Formatting;
         storage_form_ = storage_form();

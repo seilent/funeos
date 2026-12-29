@@ -224,6 +224,14 @@ private:
 Percent* percent = nullptr;
 #endif
 
+bool writing(const fd::UpdEnv& env)
+{
+    uint8_t s[fd::kMiscSector];
+    fd::UpdRecord r;
+    return fd::sector_read(env.misc, s, env.io) == fd::AbError::Ok && fd::rec_decode(s, r) == fd::RecRead::Mine &&
+           r.state == fd::RecState::Writing;
+}
+
 bool held(const fd::UpdEnv& env)
 {
     uint8_t s[fd::kMiscSector];
@@ -459,7 +467,7 @@ int main(int argc, char** argv)
     h.power = [&fds] { return pressed(fds); };
     h.now_ms = now_ms;
     h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };
-    h.mount = [&data](uint8_t src, std::string& root) {
+    h.mount = [&data, &env](uint8_t src, std::string& root) {
         root = data;
         std::string dev = src == fd::kRecData ? fd::dumchar_part("contents") : "";
         if constexpr (kRk)
@@ -468,6 +476,16 @@ int main(int argc, char** argv)
         unsigned long ro = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC;
         if (!dev.empty() && mount(dev.c_str(), root.c_str(), "ext4", ro, "") == 0)
             return true;
+        if (!kRk && !dev.empty()) {
+            int e = errno;
+            if (writing(env)) {
+                say("funeos-writer: " + dev + " not mounted: " + strerror(e) + ", again without its journal");
+                if (mount(dev.c_str(), root.c_str(), "ext4", ro, "noload") == 0)
+                    return true;
+                e = errno;
+            }
+            errno = e;
+        }
         say("funeos-writer: contents " +
             (dev.empty() ? std::string("not found") : dev + " not mounted: " + strerror(errno)));
         return false;

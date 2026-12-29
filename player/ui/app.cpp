@@ -41662,6 +41662,18 @@ bool App::over_runs(int64_t now) const
                                      : over_card(over_) && over_moving_;
 }
 
+bool App::list_runs(int64_t now) const
+{
+    if (phase_ != Phase::Page || stack_.empty() || over_ != Over::None || move_.live() || style_on() || ramp_.on() ||
+        hold_at_ >= 0 || wake_.t0 >= 0 || bd_stage_.img || saver_.visible(now))
+        return false;
+    App& a = const_cast<App&>(*this);
+    if (top() == PageId::Settings)
+        return a.settings_.scroll().moving();
+    const ListView* v = a.rest_list(top());
+    return v && v->moving();
+}
+
 bool App::tick_light(int64_t now, bool sv) const
 {
     bool over = over_runs(now);
@@ -41669,7 +41681,7 @@ bool App::tick_light(int64_t now, bool sv) const
                 wake_.t0 < 0 && !np_.interacting(now) && !np_.variant_due() && !ramp_.on() && !bd_stage_.img &&
                 hold_at_ < 0 && !saver_.searching();
     bool soon = sv ? !whole_ask_ && whole_at_ > 0 && now < whole_due_ : now - whole_at_ < kTickWholeMs - period_ms();
-    return (move_.live() || runs || sv || over) && soon && (over || over_ == Over::None) &&
+    return (move_.live() || runs || sv || over || list_runs(now)) && soon && (over || over_ == Over::None) &&
            !mini_ && !off_ && !po_ && !storage_ && !lock_shown_ && (sv || !saver_.visible(now)) &&
            !style_on() && !finger_ && !touch_down_ && !holds_ && !held_play_ && !lp_armed_ && !np_pend_ && !np_wait_ &&
            !np_commit_ && !(player_ && player_->postponed());
@@ -42085,6 +42097,12 @@ void App::tick_at(int64_t now, bool frame_only)
             log_info("funeos: saver frames: short %u full %u\n", sv_frames_[1], sv_frames_[0]);
         std::fill_n(sv_ticks_, 3, 0u);
         std::fill_n(sv_frames_, 2, 0u);
+    }
+    if (list_runs(now)) {
+        list_ticks_[light]++;
+    } else if (list_ticks_[0] || list_ticks_[1]) {
+        log_info("funeos: list ticks: light %u whole %u\n", list_ticks_[1], list_ticks_[0]);
+        list_ticks_[0] = list_ticks_[1] = 0;
     }
     tick_owed_ = light;
     if (!light) {
@@ -43131,8 +43149,9 @@ int64_t App::wake_step() const
     };
     if (bool calm = saver_light(now_); tick_owed_ || (whole_ask_ && calm))
         take(std::max(now_ + 1, calm ? (whole_ask_ ? 0 : whole_due_ + 2 * period_ms())
-                                : move_.live() || np_runs(now_) || over_runs(now_) ? whole_at_ + kTickWholeMs
-                                                                                   : 0));
+                                : move_.live() || np_runs(now_) || over_runs(now_) || list_runs(now_)
+                                    ? whole_at_ + kTickWholeMs
+                                    : 0));
     if (player_ && player_->playing() &&
         (!player_->event_wakes() || (!off_ && (style_on() || lock_shown_ || saver_.visible(now_) ||
                                                (phase_ == Phase::Np && np_.lyrics_shown()) ||

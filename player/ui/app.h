@@ -6571,6 +6571,7 @@ private:
     bool full_ = true;
     bool page_full_ = true;
     bool end_shown_ = false;
+    uint32_t list_ticks_[2] = {};
     bool background_ = false, mini_ = false, mini_hide_ = false, mini_close_ = false, mini_down_ = false;
     fx mini_x_ = 0, mini_y_ = 0;
     fx layer_k_ = kOne;
@@ -7349,6 +7350,7 @@ private:
     bool words_lean(int64_t now) const;
     bool np_runs(int64_t now) const;
     bool over_runs(int64_t now) const;
+    bool list_runs(int64_t now) const;
     bool saver_light(int64_t now) const;
     bool tick_light(int64_t now, bool sv) const;
     int64_t step_time(int64_t now);

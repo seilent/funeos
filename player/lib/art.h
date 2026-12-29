@@ -135,7 +135,7 @@ struct ArtResult {
     uint64_t id = 0, key = 0;
     int px = 0;
     uint32_t gen = 0;
-    bool ok = false, ahead = false, stopped = false, bad = false, preload = false;
+    bool ok = false, ahead = false, stopped = false, bad = false, preload = false, kept = false;
     ArtStatus status = ArtStatus::Ok;
     ArtPath path = ArtPath::Decoded;
     Image img;
@@ -145,6 +145,7 @@ struct AheadJob {
     ArtSource src;
     int px = 0;
     ArtSource alt;
+    bool dark = false;
 };
 
 struct FileRead {
@@ -459,13 +460,13 @@ struct LayDone {
 
 constexpr int kMvGrid = tok::mvGrid >> kFxBits;
 
-enum class DecodeFor : uint8_t { Saver, Mv, Cover, Book };
-constexpr int kDecodeKinds = (int)DecodeFor::Book + 1;
+enum class DecodeFor : uint8_t { Saver, Mv, Cover, Book, Stand, StandSmall };
+constexpr int kDecodeKinds = (int)DecodeFor::StandSmall + 1;
 
 struct DecodeAsk {
     DecodeFor kind = DecodeFor::Saver;
     uint64_t id = 0;
-    ArtSource src;
+    ArtSource src, alt;
     std::vector<uint8_t> bytes;
     std::shared_ptr<const Snapshot> snap;
     uint32_t track = ~0u;
@@ -527,6 +528,7 @@ public:
     void drop(uint64_t id, int px);
     void ahead(const std::vector<AheadJob>& set);
     void ahead_suspend(bool on);
+    void dark_end();
     void hold_decodes(bool on);
     void memory_freed();
     void hold_sync(bool on);
@@ -767,7 +769,7 @@ private:
         bool pane = false;
         uint64_t key = 0;
         uint32_t gen = 0, pos = kNoPos;
-        bool pre = false, list = false, waited = false;
+        bool pre = false, list = false, waited = false, dark = false;
     };
     struct Parked {
         Job job;
@@ -915,6 +917,7 @@ private:
     void cover_job(CoverAsk& a);
     void decode_job(DecodeAsk& a);
     void saver_rows(DecodeAsk& a, DecodeDone& d);
+    void stand_rows(DecodeAsk& a, DecodeDone& d);
     struct MvLift {
         ArtService* svc = nullptr;
         size_t k = 0;
@@ -1153,7 +1156,7 @@ private:
     int run_px_ = 0;
     int64_t stop_at_ = 0;
     std::atomic<bool> run_promoted_{false};
-    bool run_first_ = false, run_posted_ = false, ahead_off_ = false;
+    bool run_first_ = false, run_posted_ = false, run_dark_ = false, ahead_off_ = false;
     uint64_t fly_id_ = 0;
     int fly_px_ = -1;
     bool fly_pre_ = false, fly_list_ = false, preload_ok_ = false, pre_fill_ = false, fill_owed_ = false;

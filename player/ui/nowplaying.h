@@ -2063,6 +2063,7 @@ private:
     struct Cover {
         const Image* img = nullptr;
         const Image* tile = nullptr;
+        std::shared_ptr<const Image> soft;
         int x = 0, w = 0;
         uint32_t track = kNone;
         uint64_t rev = 0;

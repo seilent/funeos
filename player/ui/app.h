@@ -4710,6 +4710,8 @@ private:
     void cover_set(std::shared_ptr<BdImage> img, uint64_t id, int64_t now, bool cut, int64_t at);
     void cover_stage_drop();
     void cover_tick(int64_t now);
+    void wake_art(bool lock);
+    void dark_art();
     void fold_tick(int64_t now);
     void ahead_tick(int64_t now);
     bool ahead_admit(size_t bytes);

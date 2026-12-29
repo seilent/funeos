@@ -165,7 +165,14 @@ bool stale_size_dir(const char* name)
     return px > 0 && !live_size(px);
 }
 
-constexpr uint32_t kAreaThumbs = 1u << 1 | 1u << 4 | 1u << 5;
+constexpr size_t kAreaThumbMost = 512u << 10;
+
+constexpr uint32_t area_thumbs()
+{
+    size_t np = (size_t)kThumbSizes[2] * kThumbSizes[2] * 4;
+    return 1u << 1 | 1u << 4 | 1u << 5 | (np <= kAreaThumbMost ? 1u << 2 : 0);
+}
+constexpr uint32_t kAreaThumbs = area_thumbs();
 constexpr uint32_t kBookThumbs = 1u << 0 | 1u << 4 | 1u << 5;
 constexpr uint64_t kAreaThumbCap = 256u << 20;
 constexpr int kept_from(bool area) { return area ? kThumbSizes[0] : kThumbMax; }
@@ -2350,7 +2357,8 @@ void ArtService::drop_ahead_locked()
 
 void ArtService::visible_locked()
 {
-    stop_ahead_locked();
+    if (!run_dark_)
+        stop_ahead_locked();
     visible_idle_ = false;
 }
 
@@ -2373,9 +2381,14 @@ bool ArtService::in_ahead_set(const Job& j) const
 
 void ArtService::ahead(const std::vector<AheadJob>& set)
 {
+    auto job = [](const AheadJob& a) {
+        Job j{a.src, a.px, a.alt};
+        j.dark = a.dark;
+        return j;
+    };
     if (sync_) {
         for (const AheadJob& a : set)
-            work({a.src, a.px, a.alt}, false, false, true);
+            work(job(a), false, false, true);
         return;
     }
     {
@@ -2387,7 +2400,7 @@ void ArtService::ahead(const std::vector<AheadJob>& set)
                      ahead_.end());
         for (const AheadJob& a : set)
             if (!queued_locked(a.src.id, a.px))
-                ahead_.push_back({a.src, a.px, a.alt});
+                ahead_.push_back(job(a));
     }
     cv_.notify_one();
 }
@@ -2432,6 +2445,14 @@ void ArtService::ahead_suspend(bool on)
     ahead_set_.clear();
     done_.erase(std::remove_if(done_.begin(), done_.end(), [](const ArtResult& r) { return r.ahead; }), done_.end());
     stop_ahead_locked();
+}
+
+void ArtService::dark_end()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    run_dark_ = false;
+    for (Job& j : ahead_)
+        j.dark = false;
 }
 
 void ArtService::promote(uint64_t id, int px)
@@ -8732,7 +8753,9 @@ void ArtService::decode(DecodeAsk a)
     {
         std::lock_guard<std::mutex> l(mu_);
         DecodeSlot& d = decodes_[k];
-        if (a.id)
+        if (a.id && a.kind >= DecodeFor::Stand && ahead_run_ && run_id_ == a.src.id)
+            visible_idle_ = false;
+        else if (a.id)
             visible_locked();
         if (d.fly && d.fly != a.id)
             decode_stop_[k] = true;
@@ -8793,8 +8816,8 @@ DecodeAsk ArtService::decode_take(int k)
 int ArtService::decode_pick(bool urgent, bool area) const
 {
     static constexpr DecodeFor kOrder[2][kDecodeKinds] = {
-        {DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Book, DecodeFor::Mv},
-        {DecodeFor::Mv, DecodeFor::Book, DecodeFor::Saver, DecodeFor::Cover}};
+        {DecodeFor::StandSmall, DecodeFor::Stand, DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Book, DecodeFor::Mv},
+        {DecodeFor::StandSmall, DecodeFor::Stand, DecodeFor::Mv, DecodeFor::Book, DecodeFor::Saver, DecodeFor::Cover}};
     for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
         if (d.pending && (!urgent || d.ask.urgent) && (!area || area_ask(d.ask) || area_src(d.ask.src)))
@@ -8813,6 +8836,8 @@ void ArtService::decode_job(DecodeAsk& a)
         mv_rows(a, d);
     else if (a.kind == DecodeFor::Book)
         book_rows(a, d);
+    else if (a.kind >= DecodeFor::Stand)
+        stand_rows(a, d);
     else
         saver_rows(a, d);
     {
@@ -8919,6 +8944,44 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
     if (t0 && d.ok)
         log_info("funeos: %s %016llx %dx%d built in %.1f ms, arena peak %zu KiB\n", what, (unsigned long long)a.id,
                  d.img->w, d.img->h, ms(mono_ns() - t0), d.arena_peak >> 10);
+}
+
+void ArtService::stand_rows(DecodeAsk& a, DecodeDone& d)
+{
+    int64_t t0 = timing_ns();
+    std::array<int, kThumbCount> order = kThumbSizes;
+    std::sort(order.begin(), order.end(), [&](int x, int y) {
+        bool up = x > a.w, other = y > a.w;
+        return up != other ? up : up ? x < y : x > y;
+    });
+    Image from;
+    int px = 0;
+    for (const ArtSource* s : {&a.src, &a.alt}) {
+        if (px || s->kind == ArtKind::None || (apart_ && !area_file(s->path)) ||
+            (s == &a.alt && !same_picture(a.src, a.alt, &decode_stop_[(size_t)a.kind])))
+            continue;
+        const std::string& root = thumb_root(*s);
+        if (thumb_kept(root, a.w, *s))
+            break;
+        for (int p : order)
+            if (!px && thumb_read(root, p, *s, from))
+                px = p;
+    }
+    d.none = !px;
+    if (!px || !arena_ready())
+        return;
+    auto img = std::make_shared<Image>();
+    SaverSink::start(img.get(), a.w, a.h);
+    PixSink sink{SaverSink::put, img.get()};
+    d.ok = bilinear(
+        arena_, [&](int x, int y) { return LiveF::unpack(from.at(x, y)) & 0xFFFFFF; }, from.w, from.h, a.w, a.h, sink);
+    arena_.reset();
+    if (!d.ok)
+        return;
+    d.img = std::move(img);
+    if (t0)
+        log_info("funeos: cover %016llx stands in at %d px from %d px in %.1f ms\n", (unsigned long long)a.src.id, a.w,
+                 px, ms(mono_ns() - t0));
 }
 
 void ArtService::mv_lift(void* p)
@@ -10049,24 +10112,42 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         std::lock_guard<std::mutex> l(mu_);
         return ms(mono_ns() - stop_at_);
     };
-    auto stop = [&] {
-        if (a0)
-            log_info("funeos: art ahead %016llx stopped %.1f ms after the ask, %.1f ms in\n",
-                     (unsigned long long)j.src.id, since_stop(), ms(mono_ns() - a0));
+    auto leave = [&](bool kept) {
         if (stopped(j))
             return;
         ArtResult r;
         r.id = j.src.id;
         r.px = j.px;
         r.ahead = r.stopped = true;
+        r.kept = kept;
         post(std::move(r));
+    };
+    auto stop = [&] {
+        if (a0)
+            log_info("funeos: art ahead %016llx stopped %.1f ms after the ask, %.1f ms in\n",
+                     (unsigned long long)j.src.id, since_stop(), ms(mono_ns() - a0));
+        leave(false);
+    };
+    auto stored = [&](const ArtSource& s) {
+        int px = area_file(s.path) ? std_px(kQpTile) : j.px;
+        if (!ahead || !j.dark || !thumb_kept(thumb_root(s), px, s))
+            return false;
+        if (a0)
+            log_info("funeos: art ahead %016llx is stored\n", (unsigned long long)j.src.id);
+        leave(true);
+        return true;
     };
     auto posted = [&] {
         if (a0)
             log_info("funeos: art ahead %016llx posted in %.1f ms\n", (unsigned long long)j.src.id, ms(mono_ns() - a0));
     };
     size_t queued = clocked && persist_ ? persist_->queued() : 0;
-    const char* what = fill ? "fill" : ahead ? "ahead" : j.pre ? "preload" : j.list ? "list" : "pinned";
+    const char* what = fill              ? "fill"
+                       : ahead && j.dark ? "dark"
+                       : ahead           ? "ahead"
+                       : j.pre           ? "preload"
+                       : j.list          ? "list"
+                                         : "pinned";
     auto slow_hit = [&](const ArtSource& s) {
         int64_t ns = clocked ? mono_ns() - t0 : 0;
         if (ns > kSlowJobNs)
@@ -10078,6 +10159,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         stop();
         return;
     }
+    if (thumbs && stored(j.src))
+        return;
     if (thumbs && try_hit(j.src, j, timed ? t0 : 0, !fill, ahead, own)) {
         posted();
         slow_hit(j.src);
@@ -10088,6 +10171,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     if (alt)
         mark_same(j.src, j.alt);
     const ArtSource& src = alt ? j.alt : j.src;
+    if (alt && stored(src))
+        return;
     if (alt && try_hit(src, j, timed ? t0 : 0, !fill, ahead, other)) {
         posted();
         slow_hit(src);
@@ -10630,8 +10715,9 @@ void ArtService::area_sweep_step()
         }
         area_room(&cap);
         if (cap && total > cap) {
+            const int np = std_px(kNpArt);
             std::sort(w.files.begin(), w.files.end(), [&](const AreaThumb& a, const AreaThumb& b) {
-                return std::make_pair(used[a.id], a.id) < std::make_pair(used[b.id], b.id);
+                return std::make_tuple(a.px != np, used[a.id], a.id) < std::make_tuple(b.px != np, used[b.id], b.id);
             });
             for (size_t i = 0; i < w.files.size() && total > cap / 10 * 9; i++) {
                 total -= w.files[i].size;
@@ -10954,6 +11040,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         ahead_.erase(it);
         run_id_ = j.src.id;
         run_px_ = j.px;
+        run_dark_ = j.dark;
         run_promoted_ = run_first_ = run_posted_ = false;
         ahead_stop_ = false;
         ahead_run_ = true;
@@ -11450,6 +11537,7 @@ void ArtService::run()
                     ahead = true;
                     run_id_ = j.src.id;
                     run_px_ = j.px;
+                    run_dark_ = j.dark;
                     run_promoted_ = run_first_ = run_posted_ = false;
                     ahead_stop_ = false;
                     ahead_run_ = true;

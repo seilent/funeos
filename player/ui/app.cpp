@@ -5460,7 +5460,8 @@ void App::gpu_ahead(Presenter& p)
             int64_t painted = backend_.painted(), pn = 0, cn = 0;
             backend_.take_scratch_ns(pn, cn);
             ahead_np_++;
-            sv_np_put(rest, rest, timed ? &np_room_ : nullptr);
+            if (!off_)
+                sv_np_put(rest, rest, timed ? &np_room_ : nullptr);
             np_fill(rest, rest, lyr_warm_n_ == 0, timed ? &np_room_ : nullptr);
             if (backend_.stats().upload > sent)
                 backend_.lyric_wait();
@@ -7255,8 +7256,11 @@ bool App::link_phone_known(const std::string& path) const
 void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
     list_landed(nullptr);
-    if (np_.shown_service() == id && np_.shown_art() == ref)
+    if (np_.shown_service() == id && np_.shown_art() == ref) {
         np_.invalidate("svc_art_ready");
+        if (off_)
+            dark_art();
+    }
     np_.cover_ready(id, ref);
     if constexpr (board::kStyleUi)
         style_.art_ready();
@@ -11908,12 +11912,12 @@ void App::lyrics_follow(int64_t now)
     if (lyr_hand_track_ != kNone && (np_.variant() || !player_ || player_->track() != lyr_hand_track_))
         lyr_hand_track_ = kNone;
     bool art = true;
-    if (phase_ == Phase::Np && np_.lyrics_shown() && player_)
+    if (!off_ && phase_ == Phase::Np && np_.lyrics_shown() && player_)
         art = tiles_.track(player_->track(), np_art_px()) || !tiles_.pending();
     if (!lyrics_follow_due())
         return;
     if (off_ || saver_.shown() || lock_shown_) {
-        lyr_exit_ = np_.lyrics_shown() && np_exit_held(lyr_exit_, lyr_exit_at_, now, "lyrics");
+        lyr_exit_ = !off_ && np_.lyrics_shown() && np_exit_held(lyr_exit_, lyr_exit_at_, now, "lyrics");
         if (lyr_exit_)
             return;
         np_.set_lyrics_mode(!np_.lyrics_mode());
@@ -21568,6 +21572,8 @@ void App::phone_out_tick(int64_t now)
     }
     np_.rows_changed();
     np_.invalidate("phone_now");
+    if (off_ && cover)
+        dark_art();
 }
 
 bool App::phone_refuse(const BtCommand& c)
@@ -41416,6 +41422,25 @@ void App::ask_art(uint32_t track)
     player_->hold_fill(kArtHoldMs);
 }
 
+void App::wake_art(bool lock)
+{
+    uint32_t t = phone_track_ ? kNone : seen_track();
+    tiles_.dark_end();
+    if (lock)
+        tiles_.wake_ask(t, std_px(tok::lockArt));
+    if (lock || (!style_on() && np_phase(phase_)))
+        tiles_.wake_ask(t, np_art_px());
+}
+
+void App::dark_art()
+{
+    uint32_t t = player_ && !phone_track_ ? player_->track() : kNone;
+    if (remote_track(t))
+        tiles_.track(t, np_art_px());
+    else if (t != kNone && !ahead_susp_)
+        tiles_.dark_ask(t, np_art_px());
+}
+
 void App::drop_art_ask()
 {
     if (!art_ask_ns_)
@@ -41511,6 +41536,10 @@ void App::poll_player(int64_t now)
         fire = !std::exchange(start_cut_, false);
     if (fire && !phone_track_)
         saver_start(now);
+    if (keyed)
+        tiles_.stand_drop(key);
+    if (fire && off_)
+        dark_art();
     if (!changed)
         np_moved(key);
     if (player_->remote_rev() != np_rows_) {
@@ -42295,6 +42324,8 @@ void App::tick_at(int64_t now, bool frame_only)
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
     }
+    if (off_ || !(lock_shown_ || style_on() || np_phase(phase_)))
+        tiles_.stand_drop();
     np_.follow_song(now);
     want_lyrics();
     if (bool away = area_only(); bd_src_ && std::exchange(away_told_, away) != away)
@@ -43275,7 +43306,7 @@ int64_t App::wake_step() const
     wake(gpu_ahead_wake());
     if (!off_ && sv_copy_)
         take(now_ + (sv_over() ? kSvCopyMs : 16));
-    if (!style_on() && (np_.kept() || keep_view_at_ >= 0))
+    if (!style_on() && ((!off_ && np_.kept()) || keep_view_at_ >= 0))
         take(now_ + (saver_draws() ? kSaverAheadMs : 16));
     if (np_stage_due())
         take(now_ + 1);
@@ -43670,7 +43701,8 @@ void App::backdrop_tick(int64_t now)
         }
         bd_key_of(artists, want, crc);
         std::string asked = sv.service + "\n" + sv.artist_art;
-        bool ask = !want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() && !svc_asked_.count(asked);
+        bool ask = !off_ && !want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() &&
+                   !svc_asked_.count(asked);
         if (ask && bd_src_->blocked(artist_key(artists[0])))
             bd_src_->recheck_blocks();
         else if (ask && svc_art_->artist(sv.service, sv.artist_art, artists[0]))
@@ -43932,6 +43964,8 @@ void App::bd_stage_tick(int64_t now)
         bd_copy_ticks_ = 0;
         return;
     }
+    if (off_)
+        gpu_ahead_owe();
     bool whole = bd_stage_whole();
     bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
     if (!whole && !cut && bd_stage_on()) {
@@ -43966,6 +44000,8 @@ void App::bd_stage_tick(int64_t now)
 
 void App::bd_ahead_tick(int64_t now)
 {
+    if (off_)
+        return;
     bool on = np_gpu_ahead() && bd_on_ && !phone_track_ && player_ && !player_->empty();
     std::shared_ptr<const Snapshot> lib = on ? player_->library() : nullptr;
     uint64_t want[2] = {};
@@ -46460,6 +46496,7 @@ void App::screen_off(int64_t now)
     land_saver();
     saver_touch_ = false;
     lock_armed_ = lock_on();
+    np_.land_kept(true, true);
     bool locked = lock_shown_;
     lock_shown_ = false;
     if (!locked)
@@ -46521,6 +46558,9 @@ void App::wake(int64_t now)
     if (prefs().np_hide)
         np_.unidle(now);
     np_.lyric_cut();
+    bd_dirty_ = true;
+    bool lock = lock_armed_ && lock_on() && !storage_;
+    wake_art(lock);
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)
             b->t0 += now - off_at_;
@@ -46535,7 +46575,7 @@ void App::wake(int64_t now)
     bool keep = lock_keep(), same = keep && lock_gen() == lock_gen_;
     lock_warm_ = false;
     page_redraw("wake");
-    if (lock_armed_ && lock_on() && !storage_)
+    if (lock)
         lock_show(now, keep, same);
     lock_warm_set();
     if (over_ != Over::None) {
@@ -52157,6 +52197,15 @@ void App::np_fill(int64_t& budget, int64_t allow, bool sheets, int64_t* room)
     uint16_t lyr[NowPlaying::kLyrSheets];
     uint32_t lv[NowPlaying::kLyrSheets];
     int nl = np_.lyric_keys(lyr, lv, NowPlaying::kLyrSheets);
+    if (off_) {
+        uint16_t layer = 0;
+        uint32_t ver = 0;
+        master(kTailNpBdRest, np_.rest_bd_ver());
+        for (int i : {0, 2})
+            if (np_.stage_layer(i, layer, ver))
+                master(layer, ver);
+        return;
+    }
     if (np_nav()) {
         static constexpr uint16_t kShownKeys[] = {kNpGlow, kTailNpTicks, kTailNpStatus};
         backend_.masters_ahead(np_rest_src_, budget);
@@ -52288,13 +52337,14 @@ bool App::np_rest_lag() const
         return false;
     if (over_ != Over::None)
         return np_pose_ && phase_ == Phase::Np;
+    if (off_)
+        return phase_ == Phase::Np && bd_stage_.img;
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() || (np_lyric_view() && np_keys_owed()) || bd_stage_owed() ||
-               (!off_ &&
-                ((np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) && !np_stage_hold() &&
-                  !np_snap_current(np_stage_.snapped) && !np_snap_near()) ||
-                 !np_band_owed_.empty()));
-    if (off_ || !np_home_ready())
+               (np_.by_ops() && !np_pose_ && !sv_over() && !np_.lyr_changing(now_) && !np_stage_hold() &&
+                !np_snap_current(np_stage_.snapped) && !np_snap_near()) ||
+               !np_band_owed_.empty();
+    if (!np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
     const HomeCheck& k = home_check_;

@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <list>
 #include <memory>
 #include <string>
@@ -210,6 +211,15 @@ public:
     static inline int shot_side = 0;
 #endif
     bool first(uint32_t track, int px);
+    void wake_ask(uint32_t track, int px);
+    std::shared_ptr<const Image> stand(uint32_t track, int px) const
+    {
+        const Slot& s = stand_[stand_at(px)];
+        return track == stand_track_ && s.ask.w == px ? s.img : nullptr;
+    }
+    void stand_drop(uint32_t keep = kNone);
+    void dark_ask(uint32_t track, int px);
+    void dark_end();
     bool take_first() { return std::exchange(first_done_, false); }
     struct LandedList {
         static constexpr int kCap = 16;
@@ -407,7 +417,7 @@ private:
     };
     struct Pending {
         ArtSource src, alt;
-        bool ahead = false;
+        bool ahead = false, dark = false;
         int px = 0;
         const void* pane = nullptr;
         uint32_t drawn = 0;
@@ -490,6 +500,9 @@ private:
     bool slot_take(Slot& s, DecodeFor kind);
     void slot_drop(Slot& s, DecodeFor kind);
     void slot_reset();
+    static constexpr DecodeFor kStands[] = {DecodeFor::Stand, DecodeFor::StandSmall};
+    static constexpr int stand_at(int px) { return px == std_px(tok::lockArt); }
+    void ahead_drop();
     const ArtSource* source(uint32_t album);
     bool stored_source(uint64_t key, uint32_t album, ArtSource& out);
     bool phone_ready(uint32_t track, int px, ArtSource& out);
@@ -550,8 +563,8 @@ private:
     size_t cap_ = board::kTilesFreeKb > 0 ? board::kTilesLow : board::kMem.tiles;
     size_t bytes_ = 0, room_charge_ = 0, maps_ = 0, pre_stop_share_ = 0;
     std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
-    Slot slot_, cover_slot_;
-    uint32_t cover_track_ = kNone;
+    Slot slot_, cover_slot_, stand_[std::size(kStands)];
+    uint32_t cover_track_ = kNone, stand_track_ = kNone;
     uint64_t cover_photo_ = 0;
     bool cover_card_ = false;
     std::string card_name_;
@@ -559,7 +572,6 @@ private:
     uint32_t dropped_ = 0, lost_ = 0;
     uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;
     uint64_t first_key_ = 0;
-    int first_px_ = 0;
     LandedList landed_;
     bool asking_ = false, first_done_ = false, mute_ = false;
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0,

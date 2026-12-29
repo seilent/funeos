@@ -119,6 +119,7 @@ TileCache::Pending& TileCache::Pendings::add(uint64_t k, const ArtSource& src, c
     else
         p.alt = ArtSource();
     p.ahead = ahead;
+    p.dark = false;
     p.px = px;
     p.pane = pane;
     p.drawn = 0;
@@ -967,13 +968,77 @@ bool TileCache::first(uint32_t track, int px)
     size_t i = prev && prev != first_key_ ? pending_.find(prev) : pending_.size();
     if (i < pending_.size()) {
         if (svc_)
-            svc_->drop(pending_[i].src.id, first_px_);
+            svc_->drop(pending_[i].src.id, pending_[i].px);
         dropped_++;
         lost_++;
         pending_.erase(i);
     }
-    first_px_ = px;
     return first_key_ != 0;
+}
+
+void TileCache::wake_ask(uint32_t track, int px)
+{
+    if (!svc_ || track == kNone)
+        return;
+    stand_drop(track);
+    int i = stand_at(px);
+    Slot& s = stand_[i];
+    ArtSource src, alt;
+    uint64_t k = !remote_track(track) && resolve(track, src, alt) && src.thumbs ? key(src, px) : 0;
+    auto e = k ? map_.find(k) : map_.end();
+    bool have = e != map_.end() && e->second.ok;
+    if (s.want && (s.want != k || have))
+        slot_drop(s, kStands[i]);
+    if (k && !have && !s.want) {
+        stand_track_ = track;
+        s.want = s.ask.id = k;
+        s.ask.kind = kStands[i];
+        s.ask.src = std::move(src);
+        s.ask.alt = std::move(alt);
+        s.ask.w = s.ask.h = px;
+        s.ask.urgent = true;
+        s.at = clock_ms(CLOCK_MONOTONIC);
+        slot_send(s, thumb_cost(px));
+    }
+    if (std::find(kThumbSizes.begin(), kThumbSizes.end(), px) == kThumbSizes.end())
+        return;
+    uint64_t was = first_key_;
+    asking_ = true;
+    this->track(track, px);
+    asking_ = false;
+    first_key_ = was;
+}
+
+void TileCache::stand_drop(uint32_t keep)
+{
+    if (stand_track_ == kNone || stand_track_ == keep)
+        return;
+    for (size_t i = 0; i < std::size(kStands); i++)
+        if (stand_[i].want)
+            slot_drop(stand_[i], kStands[i]);
+    stand_track_ = kNone;
+}
+
+void TileCache::dark_ask(uint32_t track, int px)
+{
+    ArtSource s, alt;
+    if (!svc_ || !resolve(track, s, alt) || !s.thumbs)
+        return;
+    uint64_t k = key(s, px);
+    if (map_.count(k) || pending_.count(k))
+        return;
+    ahead_drop();
+    pending_.add(k, s, &alt, true, px).dark = true;
+    std::vector<AheadJob> jobs{{s, px, alt, true}};
+    svc_->ahead(jobs);
+}
+
+void TileCache::dark_end()
+{
+    for (size_t i = 0; i < pending_.size(); i++)
+        pending_[i].dark = false;
+    if (svc_)
+        svc_->dark_end();
 }
 
 bool TileCache::album_for(const ArtSource& s, int px) const
@@ -1057,6 +1122,10 @@ void TileCache::mem_regions(std::vector<MemRegion>& out) const
     for (const std::shared_ptr<const Image>& i : {cover_slot_.img, cover_slot_.wait})
         if (i)
             mem_region(out, "tiles.cover", i->mem);
+    for (const Slot& s : stand_)
+        for (const std::shared_ptr<const Image>& i : {s.img, s.wait})
+            if (i)
+                mem_region(out, "tiles.stand", i->mem);
     if (snap_)
         snapshot_regions(*snap_, out);
 }
@@ -1069,6 +1138,9 @@ bool TileCache::pump()
     slot_take(slot_, DecodeFor::Saver);
     if (cover_slot_.asked)
         any = slot_take(cover_slot_, DecodeFor::Cover);
+    for (size_t i = 0; i < std::size(kStands); i++)
+        if (stand_[i].asked)
+            slot_take(stand_[i], kStands[i]);
     ArtResult r;
     while (svc_->take(r)) {
         if (r.ok && (r.img.w != r.px || r.img.h != r.px)) {
@@ -1093,7 +1165,7 @@ bool TileCache::pump()
         if (r.stopped) {
             if (ahead) {
                 pending_.erase(i);
-                stops_++;
+                stops_ += !r.kept;
             } else if (!r.ahead) {
                 auto st = panes_.find(p.pane);
                 if (st != panes_.end())
@@ -1517,8 +1589,17 @@ void TileCache::slot_send(Slot& s, size_t cost)
 
 bool TileCache::slot_settle()
 {
-    bool saver = slot_settle(slot_, kSlotCost, "saver slot");
-    return slot_settle(cover_slot_, thumb_cost(cover_slot_.ask.w), "style cover") || saver;
+    bool any = slot_settle(slot_, kSlotCost, "saver slot");
+    any = slot_settle(cover_slot_, thumb_cost(cover_slot_.ask.w), "style cover") || any;
+    for (size_t i = 0; i < std::size(kStands); i++) {
+        Slot& s = stand_[i];
+        auto e = s.want ? map_.find(s.want) : map_.end();
+        if ((e != map_.end() && e->second.ok) || (s.want && s.want == cover_slot_.want && cover_slot_.img))
+            slot_drop(s, kStands[i]);
+        else
+            any = slot_settle(s, thumb_cost(s.ask.w), "stand-in") || any;
+    }
+    return any;
 }
 
 bool TileCache::slot_settle(Slot& s, size_t cost, const char* what)
@@ -1704,6 +1785,7 @@ void TileCache::slot_reset()
     slot_.failed = 0;
     cover_drop();
     cover_slot_.failed = 0;
+    stand_drop();
 }
 
 void TileCache::hold_album(uint32_t track, uint64_t own, int px, std::vector<std::pair<uint64_t, uint64_t>>& to)
@@ -1760,7 +1842,7 @@ void TileCache::ahead_set(const std::vector<uint32_t>& tracks, int px)
             dropped_++;
             pending_.erase(i);
         } else {
-            jobs.push_back({pending_[i].src, px, pending_[i].alt});
+            jobs.push_back({pending_[i].src, px, pending_[i].alt, pending_[i].dark});
             i++;
         }
     }
@@ -1809,14 +1891,19 @@ bool TileCache::ahead_send(const std::vector<uint32_t>& tracks, int px, const st
     return false;
 }
 
+void TileCache::ahead_drop()
+{
+    for (size_t i = 0; i < pending_.size();)
+        if (pending_[i].ahead)
+            pending_.erase(i);
+        else
+            i++;
+}
+
 void TileCache::ahead_suspend(bool on)
 {
     if (on) {
-        for (size_t i = 0; i < pending_.size();)
-            if (pending_[i].ahead)
-                pending_.erase(i);
-            else
-                i++;
+        ahead_drop();
         dropped_++;
     }
     if (svc_)

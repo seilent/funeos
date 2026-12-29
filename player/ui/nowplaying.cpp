@@ -611,6 +611,9 @@ void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, i
         img = tiles_.track(track, tile);
     else
         tiles_.cover(track, tile, false, img, key);
+    std::shared_ptr<const Image> soft = shown && !img ? tiles_.stand(track, tile) : nullptr;
+    if (soft)
+        img = soft.get();
     if (img && img->w != side) {
         const Cover* k = std::find_if(cover_, cover_ + kCovers,
                                       [&](const Cover& o) { return o.tile == img && o.img && o.img->w == side; });
@@ -4613,6 +4616,9 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
             }
         } else if (aa > 0 && !art_blank()) {
             const Image* img = phone_shown() ? phone_art : tiles_.track(shown_.track, tile);
+            std::shared_ptr<const Image> soft = img || phone_shown() ? nullptr : tiles_.stand(shown_.track, tile);
+            if (soft)
+                img = soft.get();
             img = fit_art(kCovers, img, side, phone_art ? (uint64_t)art_->gen : tiles_.rev());
             if (img) {
                 art_drawn_ = img;
@@ -6829,6 +6835,10 @@ void NowPlaying::covers(int64_t now)
             c.art = phone_art ? art_->gen : 0;
         } else if (c.shown) {
             img = tiles_.track(c.track, side);
+            if (!img) {
+                c.soft = tiles_.stand(c.track, side);
+                img = c.soft.get();
+            }
         } else if (c.drawn) {
             tiles_.cover(c.track, side, false, img, key);
         } else if (c.ask) {
@@ -6846,6 +6856,8 @@ void NowPlaying::covers(int64_t now)
         c.img = kQuadDim ? img : fit_art(j, img, fit_side, c.art ? (uint64_t)c.art : tiles_.rev());
         c.w = c.img ? c.img->w : 0;
         c.wait = c.wait && !c.img;
+        if (c.soft.get() != img)
+            c.soft.reset();
         if (c.img != was[j].img || c.tile != was[j].tile || fit_key_[j] != fit || c.track != was[j].track ||
             c.art != was[j].art) {
             cover_ver_[j]++;
@@ -6930,6 +6942,7 @@ void NowPlaying::covers_drop()
         if (c.art || (!c.img && !c.tile))
             continue;
         c.img = c.tile = nullptr;
+        c.soft.reset();
         c.w = 0;
         cover_ver_[j]++;
         ops_gen_++;

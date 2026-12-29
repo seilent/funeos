@@ -213,8 +213,12 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
                               256);
         } else {
             const Image* img = track_ != 0xFFFFFFFFu ? tiles_.track(track_, side) : nullptr;
+            std::shared_ptr<const Image> soft = img ? nullptr : tiles_.stand(track_, side);
             if (img) {
                 c.blit(*img, ax, ay);
+            } else if (soft) {
+                c.blit(*soft, ax, ay);
+                owed = true;
             } else if (tile_) {
                 c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
                 owed = track_ != 0xFFFFFFFFu;

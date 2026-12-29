@@ -103,6 +103,7 @@ static_assert(kOpFace > kOpVerbs && kOpFaceCover > kOpFaceFold && kOpFaceCover +
 constexpr uint16_t kOpCtl = kOpHomeWord + kHomeWords;
 static_assert(kOpCtl < kOpLabelIn && kOpCtl >= kOpFaceCover + kFaceCovers && kOpCtl > kOpRing,
               "a page's row of controls takes the id between Home's labels and the moves");
+constexpr uint16_t kOpFindGone = kOpHeard;
 constexpr uint16_t kOpNine = 36;
 static_assert(kOpNine > kOpVerbs && kOpNine + kRecentCells <= kOpHomeFace,
               "the nine covers of Now Playing's empty square take ids between the actions' and Home's fades'");
@@ -169,6 +170,9 @@ constexpr TextStyle kNoticeLine{Weight::StyleRegular, px_of(tok::rail_noticeText
 constexpr TextStyle kHeaderWord{Weight::StyleBold, px_of(tok::rail_header)};
 constexpr TextStyle kHeaderCount{Weight::StyleRegular, px_of(tok::rail_headerCount)};
 constexpr TextStyle kTextValue{Weight::StyleRegular, px_of(tok::rail_textValue)};
+constexpr TextStyle kFindText{Weight::StyleMedium, px_of(tok::rail_fieldText)};
+constexpr const char* kWordClear = "Clear";
+constexpr const char* kWordFind = "Artist, album or song";
 constexpr TextStyle kSignStep{Weight::StyleRegular, px_of(tok::rail_signSteps)};
 constexpr TextStyle kEqGain{Weight::StyleMedium, px_of(tok::rail_eqGain)};
 constexpr TextStyle kEqFreq{Weight::StyleRegular, px_of(tok::rail_eqFreq)};
@@ -218,7 +222,9 @@ constexpr std::pair<Screen, int> kHubPivots[] = {
 
 std::string empty_word(Screen s)
 {
-    std::string w = s == Screen::Audiobooks ? Hub::empty_line(HubSet::Books, 0) : std::string();
+    std::string w = s == Screen::Audiobooks ? Hub::empty_line(HubSet::Books, 0)
+                    : s == Screen::Search   ? "No results"
+                                            : std::string();
     for (const std::pair<Screen, int>& p : kHubPivots)
         if (p.first == s)
             w = Hub::empty_line(HubSet::Music, p.second);
@@ -428,10 +434,10 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
     bool moves = running() && (sign_hot(move_.from) || sign_hot(move_.to));
     bool rests = !running() && (sign_hot(front_) || (narrow_ >= 0 && sign_hot(narrow_)));
     sign_built_ = moves ? 2 : rests ? 1 : 0;
-    auto shown = [&](bool (*of)(const Side&)) {
+    auto shown = [&](auto of) {
         return running() ? 2 * (of(sides_[move_.from]) || of(sides_[move_.to])) : (int)of(sides_[front_]);
     };
-    kb_built_ = kb_.on && (running() || kb_moving(now)) ? 2 : shown(kb_side);
+    kb_built_ = kb_.on && (running() || kb_moving(now)) ? 2 : shown([this](const Side& sd) { return kb_side(sd); });
     if (pr_.on && kb_built_)
         kb_built_ = 2;
     code_built_ = shown(code_side);
@@ -1133,11 +1139,11 @@ void Style::narrow_ops(Frame& f, uint16_t first, int a, fx k, int64_t now) const
         }
         for (int r = first_row(sd), n = fold ? r : rows_shown(sd); r < n; r++) {
             Rect s = row_slot(sd, r), rb = row_band(sd, r);
-            int nx = song_row(sd, r) ? 0 : dx;
+            int nx = cover_row(sd, r) ? dx : 0;
             if (s.empty())
                 continue;
             Rect clip = Rect{kScreen.x0, top_of(sd, r), kScreen.x1, top_of(sd, r + 1)}.intersect(view);
-            if ((!art || queue_list(sd) || song_row(sd, r)) && seek_hides(rb.y0, rb.y1, now))
+            if ((queue_list(sd) || !cover_row(sd, r)) && seek_hides(rb.y0, rb.y1, now))
                 clip.x1 = std::min(clip.x1, row_ink(sd, r, true) + g);
             if (int rw = row_times(sd) && menu_d(now) > 0 ? row_right(sd, r) : 0; rw > 0)
                 clip.x1 = std::min(clip.x1, edge_of(sd) - rw - px_of(tok::rail_trackTitleGap));
@@ -1606,8 +1612,10 @@ Style::PullCard Style::pull_card(int64_t now) const
         under = !sd.face_low;
     } else {
         under = false;
-        if (art_list(sd) && !artist_side(sd) && c.lead < rows_shown(sd)) {
-            c.lead += row_art(sd, c.lead).y0 < list_top(sd) && c.lead + 1 < rows_shown(sd);
+        if (art_list(sd) && !artist_side(sd) && (c.lead = cover_next(sd, c.lead)) < rows_shown(sd)) {
+            if (int next = cover_next(sd, c.lead + 1);
+                row_art(sd, c.lead).y0 < list_top(sd) && next < rows_shown(sd))
+                c.lead = next;
             art = row_art(sd, c.lead).y0;
         }
     }
@@ -1895,7 +1903,7 @@ void Style::card_back(Frame& f, uint16_t first, const PullCard& c, int64_t now) 
         bool ring = art && sd.rings && (id == kOpRing || (id >= kOpRingFills && id < kOpRingFills + 4));
         bool cover = row ? fill || o.layer == kStyArt : ring;
         if (cover)
-            cover = (ring ? sd.ring_row : k) >= c.lead && (ring ? sd.ring_row : k) < c.lead + kCardCovers;
+            cover = card_row(sd, c.lead, ring ? sd.ring_row : k);
         else
             cover = !deep && ((face && id == kOpFace) || (album && id == kOpAlbumCell));
         Rect b = op_bounds(o);
@@ -1967,6 +1975,14 @@ void Style::card_song(Frame& f, uint16_t first, const PullCard& c, int64_t now) 
         }
     if (moves)
         track_cover(f, first, c.home ? is : card_cell(is, hero_cell_[0], c.size), at, kScreen, now);
+}
+
+bool Style::card_row(const Side& sd, int lead, int row) const
+{
+    int at = lead;
+    for (int i = 1; i < kCardCovers && at < row; i++)
+        at = cover_next(sd, at + 1);
+    return at == row;
 }
 
 void Style::card_list(Frame& f, uint16_t first, const PullCard& c, int64_t now) const
@@ -2043,8 +2059,11 @@ void Style::card_list(Frame& f, uint16_t first, const PullCard& c, int64_t now) 
     if (!count.empty())
         under(card_to(count.x0 - pose.d, x0, c.go) + x - x0,
               head + card_to(kCardHead, px_of(tok::rail_artSubBaseline), c.go), kOne);
-    for (int i = covers ? std::min(n - c.lead, kCardCovers) - 1 : -1; i >= 0; i--) {
-        int k = c.lead + i, own = row_art(sd, k).y0, y = card_to(own, kCardY + in, c.ride);
+    int pile[kCardCovers], piled = 0;
+    for (int k = c.lead; covers && k < n && piled < kCardCovers; k = cover_next(sd, k + 1))
+        pile[piled++] = k;
+    for (int i = piled - 1; i >= 0; i--) {
+        int k = pile[i], own = row_art(sd, k).y0, y = card_to(own, kCardY + in, c.ride);
         Rect at = square(x0 + card_to(0, kCardFan * i, c.ride), y, kRowSide), view = kScreen;
         view.y0 = own < list_top(sd) ? list_top(sd) + y - own : kScreen.y0;
         if (int a = 256 - (kPullX0 - pull_edge(now)) * 2560 / kPullX0; sd.rings && sd.ring_row == k && a > 0)
@@ -4151,7 +4170,7 @@ void Style::quest_step(int64_t now)
         fold_close(now);
         return;
     }
-    if ((viewing() && vshow_.kb && kb_.on) || set_fold_.at != -1)
+    if (((viewing() ? vshow_.kb : search_side(sides_[front_])) && kb_.on) || set_fold_.at != -1)
         return;
     if (pr_.on && (pr_.charge >= 0 || pr_.swap >= 0 || pr_.bar_out >= 0))
         return;
@@ -5468,6 +5487,7 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
     Item it;
     for (int i = 0, k = page_boxes(sd, b), dy = artist_side(sd) ? face_dy(sd) : 0; i < k; i++)
         add({b[i].x0, b[i].y0 + dy, b[i].x1, b[i].y1 + dy});
+    add(find_ink(sd));
     add(header_box(sd));
     add(count_box(sd));
     add(empty_box(sd));
@@ -5485,7 +5505,9 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
         RowFit rf = row_fit(sd, it, vw * 64);
         int x0 = it.tracked ? px_of(tok::rail_contentX0) : rf.x, text = rf.x + wide(rf.title, rf.line);
         if (head_row(sd, k)) {
-            add(line_box(x0, text, top + px_of(tok::rail_recentLabelDrop), px_of(tok::rail_textValue), 0));
+            int low = top + px_of(tok::rail_recentLabelDrop), px = px_of(tok::rail_textValue);
+            add(line_box(x0, text, low, px, 0));
+            add(vw ? line_box(x1 - vw, x1, low, px, 0) : Rect{});
             continue;
         }
         const SetRow* q = set_row(sd, k);
@@ -5753,15 +5775,19 @@ int Style::lay_rows(int side, PushRow* out) const
             Rect r = line_box(0, 1, sign_base((int)i), kSignStep.px, px_of(tok::rail_homeSubLine));
             row(r.y1, r);
         }
+        if (search_side(sd))
+            row(list_top(sd), find_ink(sd));
         if (ctl_h(sd))
             row(ctl_top(sd) + kCtlH, square(0, ctl_top(sd) + (kCtlH - kCtlSide) / 2, kCtlSide));
-        int end = art_list(sd) || text_list(sd) ? rows_shown(sd) : 0, foot = pins(sd) ? notes_y1(sd) : kScreen.y1;
+        int end = art_list(sd) || text_list(sd) ? rows_shown(sd) : 0, foot = pins(sd) ? notes_y1(sd) : find_foot(sd);
         for (int k = first_row(sd); k < end; k++) {
             if (part_of(sd, k) == SetRow::Tail)
                 continue;
             int y = top_of(sd, k) + fold_dy(side, k, frame_now_), next = top_of(sd, row_next(sd, k));
             next += row_next(sd, k) < end ? fold_dy(side, row_next(sd, k), frame_now_) : 0;
             Rect r = line_box(0, 1, y + px_of(tok::rail_textBaseline), px_of(tok::rail_textTitle), 0);
+            if (find_head(sd, k))
+                r = line_box(0, 1, y + px_of(tok::rail_recentLabelDrop), px_of(tok::rail_textValue), 0);
             if (pick_side(sd))
                 r = pick_rect(sd, k * kPickAcross);
             else if (cover_row(sd, k))
@@ -5880,6 +5906,7 @@ int Style::page_inks(int side, Rect* out) const
     }
     for (int i = 0, k = page_boxes(sd, b, ends); i < k; i++)
         add({b[i].x0, b[i].y0 + dy, b[i].x1, b[i].y1 + dy}, ends[i]);
+    add(find_ink(sd));
     add(header_box(sd));
     add(count_box(sd));
     add(empty_box(sd));
@@ -6351,7 +6378,7 @@ void Style::up_find()
     int row = -1, cell = album && sd.item == shown_.album ? kCellAlbum : -1;
     Rect at = hero_art();
     Item it;
-    bool songs = sd.screen == (int)Screen::Songs || queue_list(sd);
+    bool songs = sd.screen == (int)Screen::Songs || queue_list(sd) || (search_side(sd) && !sd.rings);
     for (int k = first_row(sd); art_list(sd) && k < rows_shown(sd) && row < 0; k++)
         if (cover_row(sd, k) && list_item(sd, k, it) &&
             (songs ? it.track == shown_.now.track : sd.rings && sd.ring_row == k))
@@ -9886,17 +9913,40 @@ fx Style::kb_pose(int64_t now) const
     if (!kb_.on)
         return kOne;
     int ms = kb_ms();
+    if (kb_pull_ > 0)
+        return std::min(kOne, (fx)std::lround(kb_pull_ * kOne / kKeysShift));
     fx q = kb_.at < 0 ? 0 : soft(std::clamp<int64_t>(now - kb_.at, 0, ms), ms);
     return fx_lerp(kb_.from, kb_.in ? 0 : kOne, q);
 }
 
+void Style::kb_back(int64_t now)
+{
+    fx from = kb_pose(now);
+    kb_pull_ = 0;
+    kb_ = KbSlide{};
+    kb_.from = from;
+    kb_.in = kb_.on = true;
+    kb_.at = now;
+    seq_++;
+}
+
 void Style::kb_step(int64_t now)
 {
+    bool finds = search_side(sides_[front_]) && !viewing();
+    if (kb_pull_ > 0 && !(sw_.on && sw_.hold))
+        kb_back(now);
+    if (find_keys() || (!busy() && !sw_.on) || !search_side(sides_[front_]))
+        kb_find_ = find_keys();
+    find_shut_ = find_shut_ && kb_find_;
+    if (kb_find_ && finds && !busy() && down_ && !sw_.on && down_hit_ && down_t_.hit == Hit::Row &&
+        now - down_at_ >= kPressRest)
+        find_shut_ = true;
     bool rode = kb_ride_ && !busy();
     if (rode) {
         kb_ride_ = false;
         kb_ = KbSlide{};
-        if (viewing() && vshow_.kb && vent_.move != Move::Leaving && kb_side(sides_[front_])) {
+        if ((finds && find_keys()) ||
+            (viewing() && vshow_.kb && vent_.move != Move::Leaving && kb_side(sides_[front_]))) {
             kb_.in = kb_.on = true;
             kb_.at = now - kb_ms();
         }
@@ -9907,11 +9957,19 @@ void Style::kb_step(int64_t now)
         kb_gone_ = true;
     else if (!viewing() || (vent_.move == Move::Rest && !busy() && (!vshow_.kb || (view_.open && view_.kb))))
         kb_gone_ = false;
-    kb_ride_ = kb_ride_ || (busy() && !wipes() && (!kb_gone_ || shown) &&
-                            (kb_side(sides_[move_.from]) || kb_side(sides_[move_.to])));
-    bool in = kb_ride_ || (viewing() && vshow_.kb && !kb_gone_ && vent_.move != Move::Leaving);
+    auto rides = [&](const Side& sd) { return kb_view(sd) || (kb_side(sd) && (kb_.in || find_keys())); };
+    bool rider = busy() && (rides(sides_[move_.from]) || rides(sides_[move_.to]));
+    if (kb_ride_ && !viewing() && !rider) {
+        kb_ride_ = false;
+        kb_ = KbSlide{};
+        shown = false;
+    }
+    kb_ride_ = kb_ride_ || (rider && !wipes() && (!kb_gone_ || shown));
+    bool in = kb_ride_ || (viewing() && vshow_.kb && !kb_gone_ && vent_.move != Move::Leaving) ||
+              (find_keys() && finds && !busy());
     if (in != kb_.in) {
         fx from = kb_pose(now);
+        kb_pull_ = 0;
         kb_ = KbSlide{};
         kb_.from = from;
         kb_.in = in;
@@ -9922,7 +9980,7 @@ void Style::kb_step(int64_t now)
     }
     if (!kb_.on)
         return;
-    if (kb_.at < 0 && keys_.ready)
+    if (kb_.at < 0 && keys_.ready && (!drawn_ || kb_ride_ || kb_near(now)))
         kb_.at = now;
     if (kb_.at >= 0 && (!drawn_ || kb_ride_ || (rode && in)))
         kb_.at = std::min(kb_.at, now - kb_ms());
@@ -9935,6 +9993,18 @@ void Style::kb_step(int64_t now)
     log_info("funeos: style keys %s landed at %lld\n", in ? "in" : "out", (long long)now);
     if (!in)
         kb_ = KbSlide{};
+}
+
+bool Style::kb_near(int64_t now)
+{
+    kb_.asked = kb_.asked < 0 ? now : kb_.asked;
+    if (waited(kb_.asked) || !keys_near_)
+        return true;
+    if (!keys_near_()) {
+        kb_.held = now;
+        return false;
+    }
+    return kb_.held < 0 || now - kb_.held >= kCopyRest;
 }
 
 void Style::kb_ops(Frame& f, uint16_t first, int64_t now) const
@@ -9963,7 +10033,8 @@ void Style::kb_band(Frame& f, uint16_t first, Rect band) const
 {
     Rect r = Rect{kScreen.x0, keys_.top, px_of(tok::rail_x0), kScreen.y1}.intersect(band);
     if (kb_.on && kb_.at >= 0 && keys_.ready && keys_draw_ && !r.empty())
-        keys_draw_(f, (uint16_t)(first + kOpKeys), r, 0, 256, false);
+        keys_draw_(f, (uint16_t)(first + kOpKeys), r, fx_round(fx_mul(fx_int(kKeysShift), kb_pose(frame_now_))), 256,
+                   false);
 }
 
 Rect Style::code_secret() const
@@ -10366,7 +10437,7 @@ bool Style::answering(int64_t now) const
                  !runs(line_rise_, now, kin);
     if ((runs(line_at_, now, lms + ms_of(tok::rail_answerMs)) && !still) || bar_moving(now) || fields_moving(now) ||
         cols_moving(now) || set_moving(now) || (rd_.on && rd_.pull.at >= 0) || (pre_drag_ == 2 && pre_pull_.at >= 0) ||
-        runs(set_fold_.at, now, ms_of(tok::rail_panelMs)) ||
+        runs(set_fold_.at, now, ms_of(tok::rail_panelMs)) || fm_.at != -1 ||
         runs(scrub_out_, now, ms_of(tok::rail_answerMs)) ||
         (scrub_on_ && runs(scrub_in_, now, ms_of(tok::rail_answerMs))) || runs(tint_at_, now, kKeyFadeMs))
         return true;
@@ -11737,7 +11808,7 @@ void Style::album_cover(Frame& f, uint16_t first, int side) const
 
 void Style::cell_ops(Frame& f, uint16_t id, int cell, Rect dst, Rect clip, int a) const
 {
-    if (cells_[cell].lost)
+    if (cell < 0 || cells_[cell].lost)
         return;
     Op* o = f.add(cell_up(cell) ? OpKind::Quad : OpKind::Fill, id);
     if (!o)
@@ -11866,7 +11937,8 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         }
     };
     int times = first + (queue ? kOpQueueTimes : kOpRowTimes);
-    bool cuts = page_plain(side, now) && !pose.fit && !nx && !rides;
+    bool finds = fm_.at != -1 && side == front_ && search_side(sd);
+    bool cuts = page_plain(side, now) && !pose.fit && !nx && !rides && !finds;
     auto old = [&](Rect s) {
         bool is = from == layer && row_old(pl_[pl_of(layer)], s, art && !artist_side(sd));
         text_left_ = text_left_ || is;
@@ -11889,7 +11961,11 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         rb.y0 += fy;
         rb.y1 += fy;
         int rw = rides ? row_right(sd, k) : 0, rx = x1 - rd - rw;
-        bool hid = (!art || queue || song_row(sd, k)) && seek_hides(rb.y0, rb.y1, now);
+        int wx = finds ? find_dx(find_way(k)) : 0;
+        bool cross = finds && k < fm_.n && fm_.cross[k];
+        if (wx >= px_of(tok::rail_x0) || (cross && fm_.at < 0))
+            continue;
+        bool hid = (queue || !pic) && seek_hides(rb.y0, rb.y1, now);
         if (rw > 0 && !hid && !apart && !old(s))
             time((uint16_t)(times + k - first_r), s, rb, {rx, top, x1 - rd, bottom});
         for (int l = 0; l < row_quads(sd, k); l++) {
@@ -11903,10 +11979,26 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
             o->version = pl_[pl_of(from)].ver;
             o->stand = pl_[pl_of(from)].stand();
             o->src = s;
-            o->xf = Xform::at(fx_int((pic ? nx : 0) - s.x0), fx_int(top + line_dy(sd, k, l) - s.y0));
+            o->xf = Xform::at(fx_int((pic ? nx : 0) + wx - s.x0), fx_int(top + line_dy(sd, k, l) - s.y0));
             o->clip = Rect{kScreen.x0, top, kScreen.x1, bottom}.intersect(rows);
             if (word > 0 && k == press_.row)
                 o->a = 256 - word;
+            bool apart_count = finds && find_apart(k);
+            if (cross || apart_count) {
+                Op late = *o;
+                late.id = (uint16_t)(id + 1);
+                late.clip.x0 = find_split(sd);
+                o->clip.x1 = std::min(o->clip.x1, late.clip.x0 + wx);
+                if (apart_count) {
+                    int cx = find_dx(find_come(fm_.count[k])), cy = top - find_dy(k);
+                    late.xf = Xform::at(fx_int(cx - s.x0), fx_int(cy + line_dy(sd, k, l) - s.y0));
+                    late.clip = Rect{late.clip.x0 + cx, cy, kScreen.x1, cy + bottom - top}.intersect(rows);
+                } else {
+                    late.a = fx_round(fx_mul(fx_int(256), find_q(now)));
+                }
+                if (Op* n1 = late.a > 0 && !late.clip.empty() ? f.add(OpKind::Quad, late.id) : nullptr)
+                    *n1 = late;
+            }
             if (cuts) {
                 o->clip.x0 = (pic ? art_side_x(sd) : px_of(tok::rail_contentX0)) - kRowInk;
                 o->clip.x1 = std::max(o->clip.x0, std::min(o->clip.x1, row_end(sd, k, false)));
@@ -11919,14 +12011,15 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         if (!pic)
             continue;
         Rect ca = row_art(sd, k);
-        ca.y0 += fy;
-        ca.y1 += fy;
+        ca = {ca.x0 + wx, ca.y0 + fy, ca.x1 + wx, ca.y1 + fy};
         uint16_t cover = artist_side(sd) ? (uint16_t)(first + kOpFaceCover + pics++) : (uint16_t)(id + 1);
         if (flown(side, ca))
             leaves = k;
         else
             cell_ops(f, cover, sd.cell[k % kArtSlots], ca, view, 256);
     }
+    if (finds)
+        find_gone(f, (uint16_t)(first + kOpFindGone), sd, view.intersect(band));
     lean_ops(f, bent_at, bent, hinge);
     if (apart && f.add(OpKind::Group, (uint16_t)(first + kOpFaceTimes))) {
         uint16_t id = (uint16_t)(first + kOpFaceTimes);
@@ -11947,7 +12040,7 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
         thumb_ops(f, first, sd, rows.intersect(band));
         code_ops(f, first, sd, view.intersect(band));
     }
-    if (kb_side(sd))
+    if (kb_view(sd))
         kb_row_op(f, first, view.intersect(band));
     heard_ops(f, first, side, band, view, now);
     if (dev_side(sd))
@@ -11966,7 +12059,7 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t now)
     Rect was{mark_ring_.x0, mark_ring_.y0 + my, mark_ring_.x1, mark_ring_.y1 + my};
     bool gone = turns && mark_row_ >= li_.a && mark_row_ < li_.a + li_.na && li_.to[mark_row_ - li_.a] < 0;
     bool leaving = draws && mark_rings_ && !gone && meets(was.y0, was.y1);
-    bool shown = sd.rings && meets(sd.ring_box.y0 + ry, sd.ring_box.y1 + ry) &&
+    bool shown = sd.rings && !(finds && find_way(sd.ring_row) > 0) && meets(sd.ring_box.y0 + ry, sd.ring_box.y1 + ry) &&
                  !(leaves >= 0 && leaves == sd.ring_row);
     Rect box{sd.ring_box.x0, sd.ring_box.y0 + ry, sd.ring_box.x1, sd.ring_box.y1 + ry};
     if (draws && !leaving && !shown)
@@ -12849,7 +12942,8 @@ bool Style::label_at(int side, int row, Rect& box, Rect& at) const
     }
     bool art = art_list(sd);
     Item it;
-    if ((!art && !text_list(sd)) || row < first_row(sd) || row >= rows_shown(sd) || !list_item(sd, row, it))
+    if ((!art && !text_list(sd)) || row < first_row(sd) || row >= rows_shown(sd) || !list_item(sd, row, it) ||
+        find_head(sd, row))
         return false;
     Rect s = row_slot(sd, row);
     if (s.empty())
@@ -12902,18 +12996,28 @@ Rect Style::count_box(const Side& sd) const
     return line_box(x0, x1, px_of(tok::rail_headerBaseline), kHeaderCount.px, 0);
 }
 
-Rect Style::empty_box(const Side& sd) const
+std::string Style::none_word(const Side& sd) const
 {
     std::string word, count;
+    if (fed(sd) || list_size(sd) || !header(sd, word, count))
+        return {};
+    if (!search_side(sd))
+        return count.empty() ? count : empty_word((Screen)sd.screen);
+    bool lone = sd.find && sd.find->of.size() == 1;
+    return find_hits(sd, 0) && !lone ? empty_word(Screen::Search) : std::string();
+}
+
+Rect Style::empty_box(const Side& sd) const
+{
     if (sign_page(sd)) {
         int y0 = sd.sign && sd.sign->pending ? list_top(sd) : kScreen.y1 - pins(sd) * px_of(tok::rail_textPitch);
         return y0 < kScreen.y1 ? Rect{kScreen.x0, y0, px_of(tok::rail_x0), kScreen.y1} : Rect{};
     }
-    if (fed(sd) || !header(sd, word, count) || count.empty() || list_size(sd))
+    std::string empty = none_word(sd);
+    if (empty.empty())
         return {};
     bool art = art_list(sd);
     TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
-    std::string empty = empty_word((Screen)sd.screen);
     int x0 = px_of(tok::rail_contentX0), x1 = x0 + (fonts_.width64(none, empty.c_str()) + 63) / 64;
     int base = row_top(sd, 0) + px_of(art ? tok::rail_artTitleBaseline : tok::rail_textBaseline);
     return line_box(x0, x1, base, none.px, 0);
@@ -12922,12 +13026,12 @@ Rect Style::empty_box(const Side& sd) const
 Rect Style::row_band(const Side& sd, int k) const
 {
     int y = top_of(sd, k) + row_dy(sd, k);
-    return {kScreen.x0, y, kPortraitW, y + (art_list(sd) ? kArtSlotH : kTextSlotH)};
+    return {kScreen.x0, y, kPortraitW, y + (art_list(sd) && !find_head(sd, k) ? kArtSlotH : kTextSlotH)};
 }
 
 Style::RowFit Style::row_fit(const Side& sd, const Item& it, int right64) const
 {
-    bool art = art_list(sd) && !it.tracked, tracked = it.tracked;
+    bool art = art_list(sd) && !it.tracked && !it.head, tracked = it.tracked;
     int x1 = edge_of(sd), gap = px_of(queue_list(sd) ? tok::rail_timesGap : tok::rail_trackTitleGap);
     RowFit rf;
     if (queue_list(sd))
@@ -13082,7 +13186,7 @@ int Style::row_ink(const Side& sd, int row, bool band) const
         if (!list_item(sd, row, it)) {
             x = px_of(tok::rail_contentX0);
         } else {
-            bool art = art_list(sd) && !it.tracked;
+            bool art = art_list(sd) && !it.tracked && !it.head;
             right = queue_list(sd) || (!art && (!it.time.empty() || !it.value.empty()));
             RowFit rf = row_fit(sd, it, art ? 0 : right_w64(it));
             int w64 =
@@ -13171,6 +13275,11 @@ int Style::line_set(int side, bool band, Rect* b, int* ink, bool* arts, int n, i
                 for (int i = 0, count = recent_parts(pin, frame_now_, parts); i < count; i++)
                     art(part_rect(sd, parts[i]));
             }
+        }
+        if (search_side(sd)) {
+            t[0] = tr[0] = find_ink(sd);
+            e[0] = t[0].x1;
+            add(1);
         }
         if (page) {
             add(page_boxes(sd, t, e, tr));
@@ -14285,12 +14394,61 @@ void Style::paint_header(Canvas& c, const Side& sd) const
                            : draw_line(c, kHeaderCount, count, x1, base, r.text2, true);
     if (!sd.name_off)
         draw_line(c, kHeaderWord, header_fit(word, cw, x1), x0, base, r.light, false);
-    if (!count.empty() && !list_size(sd) && !fed(sd)) {
+    if (search_side(sd))
+        paint_find(c, sd);
+    if (std::string none_line = none_word(sd); !none_line.empty()) {
         bool art = art_list(sd);
         TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
         int y = row_top(sd, 0) + px_of(art ? tok::rail_artTitleBaseline : tok::rail_textBaseline);
-        draw_line(c, none, empty_word((Screen)sd.screen), x0, y, r.text2, false);
+        draw_line(c, none, none_line, x0, y, r.text2, false);
     }
+}
+
+int Style::find_text_x1(const Side& sd) const
+{
+    int x1 = edge_of(sd);
+    if (!sd.find || sd.find->text.empty())
+        return x1;
+    return x1 - (fonts_.width64(kTextValue, kWordClear) + 63) / 64 - px_of(tok::rail_trackTitleGap);
+}
+
+Rect Style::find_box(const Side& sd, int n) const
+{
+    int y = px_of(tok::rail_textTop), rail = px_of(tok::rail_x0);
+    if (!search_side(sd) || n < 0 || n > 1)
+        return {};
+    Rect r{kScreen.x0, y, rail, y + px_of(tok::rail_textPitch)};
+    if (n)
+        r.x0 = sd.find && !sd.find->text.empty() ? find_text_x1(sd) : rail;
+    return r;
+}
+
+Rect Style::find_ink(const Side& sd) const
+{
+    if (!search_side(sd))
+        return {};
+    int base = px_of(tok::rail_textTop) + px_of(tok::rail_textBaseline), px = kFindText.px;
+    return {px_of(tok::rail_contentX0), base - fonts_.ascent(px), edge_of(sd),
+            base + fonts_.descent(px) + px_of(tok::rail_fieldUnderline)};
+}
+
+void Style::paint_find(Canvas& c, const Side& sd) const
+{
+    const Roles& r = roles_;
+    int x0 = px_of(tok::rail_contentX0), x1 = edge_of(sd), right = find_text_x1(sd);
+    int base = px_of(tok::rail_textTop) + px_of(tok::rail_textBaseline), under = base + fonts_.descent(kFindText.px);
+    if (sd.find && !sd.find->text.empty()) {
+        Rect keep = c.clip();
+        draw_line(c, kTextValue, kWordClear, x1, base, r.text2, true);
+        c.set_clip(keep.intersect({x0, px_of(tok::rail_textTop), right, px_of(tok::rail_textTop) +
+                                                                            px_of(tok::rail_textPitch)}));
+        int w = (fonts_.width64(kFindText, sd.find->text.c_str()) + 63) / 64;
+        draw_line(c, kFindText, sd.find->text, std::min(x0, right - w), base, r.light, false);
+        c.set_clip(keep);
+    } else {
+        draw_line(c, kFindText, fit(kFindText, kWordFind, (right - x0) * 64), x0, base, r.text2, false);
+    }
+    c.fill({x0, under, x1, under + px_of(tok::rail_fieldUnderline)}, sd.find && sd.find->keys ? tint_to_.key : r.text2);
 }
 
 bool Style::album_text(const Side& sd, std::string& title, std::string& artist, std::string& third) const
@@ -14399,7 +14557,7 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
         draw_line(c, kHeaderWord, header_line(sd), px_of(tok::rail_contentX0), kHeadBase, r.light, false);
     Item it;
     int lo = 0, hi = 0;
-    rows_ahead(sd, first_row(sd), lo, hi);
+    rows_span(sd, first_row(sd), lo, hi);
     for (int row = lo; row < hi; row++) {
         if (artist_side(sd)) {
             paint_artist_row(c, sd, row);
@@ -14407,8 +14565,10 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
         }
         Rect s = row_slot(sd, row);
         if (!s.empty() && !c.clip().intersect(s).empty() && list_item(sd, row, it))
-            row_lines(c, sd, it, s.y0 - (art && !it.tracked ? kArtSlotDy : kTextSlotDy), 0, false);
+            row_lines(c, sd, it, s.y0 - (art && !it.tracked && !it.head ? kArtSlotDy : kTextSlotDy), 0, false);
     }
+    if (search_side(sd))
+        find_paint(c, sd);
     if (dev_side(sd))
         paint_devs(c, sd);
     if (set_fold_.at == -1 || !sd.keyed || !page_side(sd, set_fold_.page) || sd.item != set_fold_.item)
@@ -14427,7 +14587,7 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
     const Roles& r = roles_;
     auto ink = [&](uint32_t rgb) { return !press ? rgb : value_side(sd) ? r.key : r.on_key; };
     int x0 = px_of(tok::rail_contentX0) + dx, x1 = edge_of(sd) + dx;
-    if (art_list(sd) && !it.tracked) {
+    if (art_list(sd) && !it.tracked && !it.head) {
         RowFit rf = row_fit(sd, it, 0);
         int title = top + px_of(tok::rail_artTitleBaseline);
         if (queue_list(sd))
@@ -14853,7 +15013,7 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
                    : Rect{};
     case Hit::Row: {
         int fy = fold_dy((int)(&sd - sides_), t.n, frame_now_);
-        int y1 = pins(sd) && !pinned(sd, t.n) ? notes_y1(sd) : kScreen.y1;
+        int y1 = pins(sd) && !pinned(sd, t.n) ? notes_y1(sd) : find_foot(sd);
         return cut({kScreen.x0, top_of(sd, t.n) + fy, rail, top_of(sd, row_next(sd, t.n)) + fy},
                    {kScreen.x0, list_top(sd), rail, y1});
     }
@@ -14895,7 +15055,7 @@ Rect Style::target_rect(const Side& sd, Target t, Rect* whole) const
         return tile_at((r.x0 + r.x1) / 2, (r.y0 + r.y1) / 2, frame_now_) == t.n ? r : Rect{};
     }
     case Hit::Field:
-        return field_box(sd, t.n);
+        return search_side(sd) ? find_box(sd, t.n) : field_box(sd, t.n);
     case Hit::Choice:
         return value_spot(t.n);
     case Hit::Nine:
@@ -14962,6 +15122,8 @@ void Style::targets(const Side& sd, F&& f) const
         see({Hit::Header, 0});
         return;
     }
+    if (search_side(sd) && (see({Hit::Field, 1}) || see({Hit::Field, 0})))
+        return;
     if ((!art_list(sd) && !text_list(sd)) || see({Hit::Header, 0}))
         return;
     if (pick_side(sd)) {
@@ -15126,6 +15288,9 @@ uint16_t Style::dev_cls(const Side& sd, const Target& t, int& sheet) const
         sheet = t.n;
         return kClsUnclassed;
     case Hit::Field:
+        if (search_side(sd))
+            return 0;
+        [[fallthrough]];
     case Hit::Choice:
         sheet = t.n;
         return kClsUnclassed;

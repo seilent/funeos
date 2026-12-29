@@ -1184,6 +1184,15 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setaskhold=style:home:1000:0:moves:setaskhold:still:accentoff:$hold_scheme
     setcheck=style:home:1000:0:moves:setcheck:still:accentoff:$hold_scheme
     setkbd=style:home:1000:0:moves:setkbd:still:accentoff:$hold_scheme
+    findopen=style:music:1000:0:moves:findopen:still:accentoff:black:$hold_scheme
+    findtype=style:music:1000:0:moves:findtype:still:accentoff:black:$hold_scheme
+    findaway=style:music:1000:0:moves:findaway:still:accentoff:black:$hold_scheme
+    findalbum=style:music:1000:0:moves:findalbum:still:accentoff:black:$hold_scheme
+    findback=style:music:1000:0:moves:findback:still:accentoff:black:$hold_scheme
+    findquick=style:music:1000:0:moves:findquick:still:accentoff:black:$hold_scheme
+    findpull=style:music:1000:0:moves:findpull:still:accentoff:black:$hold_scheme
+    findclear=style:music:1000:0:moves:findclear:still:accentoff:black:$hold_scheme
+    findhold=style:music:1000:0:moves:findhold:still:accentoff:black:$hold_scheme
     setdiscard=style:home:1000:0:moves:setdiscard:still:accentoff:$hold_scheme
     setclockkbd=style:home:1000:0:moves:setclockkbd:still:accentoff:$hold_scheme
     setbalancekbd=style:home:1000:0:moves:setbalancekbd:still:accentoff:black:$hold_scheme

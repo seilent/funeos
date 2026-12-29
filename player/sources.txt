@@ -142,6 +142,7 @@ lib ui/style.cpp styleui
 lib ui/stylerail.cpp styleui
 lib ui/stylekey.cpp styleui
 lib ui/stylefold.cpp styleui
+lib ui/stylefind.cpp styleui
 lib ui/stylemap.cpp styleui
 lib ui/btpage.cpp
 lib ui/btstate.cpp

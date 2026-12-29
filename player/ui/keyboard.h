@@ -55,6 +55,7 @@ struct KbDress {
     KbPalette pal{};
     Rect row;
     int w = 0, fade = 0;
+    bool line = true;
     uint32_t (*ink)(uint32_t from, uint32_t to, fx t, uint32_t ground) = nullptr;
     std::string show, hide, unit, del, cancel, done, space, shift;
 };
@@ -107,6 +108,7 @@ public:
 
     void open(KbRequest r);
     void close(bool held = false);
+    void clear();
     void wipe();
     void set_canvas(fx w, fx h);
     void set_live_done(bool on) { live_done_ = on; }

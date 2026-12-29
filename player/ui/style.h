@@ -18,6 +18,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../lib/index.h"
+#include "../lib/search.h"
 #include "../lib/section.h"
 #include "../lib/shelf.h"
 #include "frame.h"
@@ -54,7 +55,8 @@ constexpr int kMenuCx = (kMenuX0 + 2 * px_of(tok::rail_x0) - px_of(tok::rail_con
 static_assert(kMenuX0 == px_of(tok::rail_volTabX0), "the open play menu rail is the volume tab's width");
 constexpr int kRailTiles = 10;
 constexpr int kPullX0 = px_of(tok::rail_pullX0), kPullX1 = kPullX0 - (px_of(tok::rail_x0) - px_of(tok::rail_contentX1)),
-              kPullY1 = (kPortraitH + 2) / 3, kSwipeStart = 12, kFirstMs = 16, kRowInk = 8;
+              kPullY1 = (kPortraitH + 2) / 3, kSwipeStart = 12, kFirstMs = 16, kRowInk = 8, kPressRest = 200,
+              kFindRest = 500, kFindArt = 100, kCopyRest = 12;
 static_assert(kPullX0 < kMenuX0 && kPullX1 > px_of(tok::rail_contentX0) && kPullY1 * 3 >= kPortraitH,
               "the pull's first stop lies left of the play menu's edge with a column left of it, and its band holds "
               "the screen's top third");
@@ -494,6 +496,7 @@ enum class Screen : uint8_t {
     GenreAlbums,
     Playlist,
     Queue,
+    Search,
     View
 };
 
@@ -566,6 +569,19 @@ struct Lib {
     }
     std::shared_ptr<const QueueSet> queue;
 };
+
+struct Found {
+    std::string text, of;
+    std::shared_ptr<const Snapshot> snap;
+    std::shared_ptr<const SearchHits> hits;
+    bool keys = false;
+    bool operator==(const Found& o) const
+    {
+        return text == o.text && of == o.of && snap == o.snap && hits == o.hits && keys == o.keys;
+    }
+};
+
+enum class FindAct : uint8_t { Open, Type, Clear, Shut };
 
 struct NextRow {
     uint32_t track = kNone;
@@ -985,7 +1001,8 @@ enum class Act : uint8_t {
     PullStep,
     Sign,
     Type,
-    Column
+    Column,
+    Find
 };
 enum class Band : uint8_t { None, Pending, Swipe, Page };
 enum class Hit : uint8_t {
@@ -1285,6 +1302,23 @@ public:
     bool take_sheet_due() { return std::exchange(sheet_late_, false); }
     void set_view(const View& v);
     void set_bar(const Bar& b) { bar_ = b; }
+    void set_found(std::shared_ptr<const Found> f)
+    {
+        if (f == find_)
+            return;
+        find_ = std::move(f);
+        seq_++;
+    }
+    bool finds() const
+    {
+        return std::any_of(stack_.begin(), stack_.end(), [](const Entry& e) { return e.screen == Screen::Search; });
+    }
+    FindAct find_act() const { return find_act_; }
+    bool find_tops() const { return page() == Screen::Search && top_move() != Move::Leaving; }
+    bool find_rests() const { return find_tops() && !busy() && search_side(sides_[front_]); }
+    bool take_find_shut() { return std::exchange(find_shut_, false); }
+    static bool find_row(int row);
+    std::vector<uint32_t> find_tracks(uint32_t row, uint32_t& start) const;
     void set_sign(const SignModel& m);
     void set_cols(const ColModel& m);
     void set_curve(const CurveModel& m);
@@ -1336,12 +1370,13 @@ public:
     void kb_dress(KbDress& d, int& keys, bool hint) const;
     bool keys_up() const
     {
-        return kb_.on || (view_.open && view_.kb) || (viewing() && vshow_.kb) || kb_side(sides_[0]) ||
+        return kb_.on || (view_.open && view_.kb) || (viewing() && vshow_.kb) || find_keys() || kb_side(sides_[0]) ||
                kb_side(sides_[1]);
     }
     bool keys_rest(int64_t now) const
     {
-        return viewing() && vshow_.kb && vent_.move == Move::Rest && !busy() && kb_side(sides_[front_]) &&
+        const Side& sd = sides_[front_];
+        return (viewing() ? vshow_.kb && vent_.move == Move::Rest : search_side(sd)) && !busy() && kb_side(sd) &&
                kb_.in && !kb_moving(now);
     }
     bool keys_at(int x, int y) const
@@ -1375,7 +1410,7 @@ public:
         return true;
     }
     bool viewing() const { return vent_.screen == Screen::View; }
-    bool view_pulls() const { return !viewing() || (vent_.move == Move::Rest && !vshow_.kb); }
+    bool view_pulls() const { return viewing() ? vent_.move == Move::Rest && !vshow_.kb : !kb_find_; }
     uint32_t take_view_in() { return std::exchange(view_in_, 0u); }
     uint32_t take_view_out() { return std::exchange(view_out_, 0u); }
     const Answer& answer() const { return answer_; }
@@ -1425,6 +1460,12 @@ public:
     void set_copied(std::function<bool(uint16_t, Rect)> c) { copied_ = std::move(c); }
     void set_copy_rows(std::function<int(uint16_t)> n) { copy_rows_ = std::move(n); }
     void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a) { copy_ask_ = std::move(a); }
+    void set_near(std::function<bool(uint16_t, uint32_t, bool)> n) { near_ = std::move(n); }
+    void set_keys_near(std::function<bool()> n) { keys_near_ = std::move(n); }
+    bool keys_come() const
+    {
+        return keys_.ready && ((busy() && !wipes() && kb_side(sides_[move_.to])) || (kb_.on && kb_.in && kb_.at < 0));
+    }
     bool covers_left() const { return !left_box().empty(); }
     bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p) { page_paint_ = std::move(p); }
@@ -2372,6 +2413,9 @@ private:
         uint32_t id = kNone;
         int number = 0;
     };
+    struct FindArtist {
+        uint32_t id = kNone, album = kNone, albums = 0;
+    };
     struct Side {
         int screen = -1;
         uint32_t item = kNone;
@@ -2392,9 +2436,11 @@ private:
         pos64 scroll = 0;
         int win = -1, end = -1, narrow = 0, got_win = -1, got_lo = 0, got_hi = 0;
         bool waits = false, keyed = false, keep = false;
-        uint64_t slot_id[kTextSlots] = {};
+        uint64_t slot_id[kTextSlots] = {}, find_id[kArtSlots] = {};
+        mutable std::vector<FindArtist> find_artists;
         std::shared_ptr<const View> view;
         std::shared_ptr<const SignModel> sign;
+        std::shared_ptr<const Found> find;
         bool hot = false, bare = false, name_off = false;
         uint32_t hot_ver = 0;
         mutable Boxes lines;
@@ -2608,11 +2654,21 @@ private:
         bool deep = false, said = false;
     };
     struct KbSlide {
-        int64_t at = -1;
+        int64_t at = -1, asked = -1, held = -1;
         fx from = kOne;
         bool in = false, on = false, done = false;
     };
-    static bool kb_side(const Side& sd) { return sd.screen == (int)Screen::View && sd.view && sd.view->kb; }
+    static bool kb_view(const Side& sd) { return sd.screen == (int)Screen::View && sd.view && sd.view->kb; }
+    bool kb_side(const Side& sd) const { return kb_view(sd) || (kb_find_ && search_side(sd)); }
+    bool find_keys() const { return find_ && find_->keys; }
+    bool find_typed() const
+    {
+        return kb_find_ && find_keys() && !viewing() && search_side(sides_[front_]) && !find_->text.empty();
+    }
+    int find_foot(const Side& sd) const
+    {
+        return search_side(sd) && kb_.on && (kb_side(sd) || &sd == &sides_[front_]) ? keys_.top : kScreen.y1;
+    }
     static bool pick_side(const Side& sd) { return sd.screen == (int)Screen::View && sd.view && sd.view->pick; }
     static int pick_count(const Side& sd) { return (int)sd.view->words.size(); }
     static bool value_side(const Side& sd)
@@ -2641,6 +2697,8 @@ private:
     }
     fx kb_pose(int64_t now) const;
     void kb_step(int64_t now);
+    bool kb_near(int64_t now);
+    void kb_back(int64_t now);
     void kb_ops(Frame& f, uint16_t first, int64_t now) const;
     void kb_row_op(Frame& f, uint16_t first, Rect band) const;
     void kb_band(Frame& f, uint16_t first, Rect band) const;
@@ -2783,6 +2841,73 @@ private:
     }
     int dev_thin() const { return narrow_ >= 0 && dev_page(sides_[narrow_]) ? narrow_ : -1; }
     void dev_ops(Frame& f, uint16_t first, const Side& sd, Rect band, Rect view, int64_t now) const;
+    struct FindRow {
+        int group = -1;
+        uint32_t i = 0;
+        bool head = false;
+    };
+    static constexpr int kFindGroups = 3;
+    static bool search_side(const Side& sd) { return sd.screen == (int)Screen::Search; }
+    static const std::vector<uint32_t>* find_hits(const Side& sd, int group);
+    static int find_count(const Side& sd, int group)
+    {
+        const std::vector<uint32_t>* v = find_hits(sd, group);
+        return v ? (int)v->size() : 0;
+    }
+    static FindRow find_at(const Side& sd, int row);
+    static int find_top(const Side& sd, int row);
+    static int find_rows(const Side& sd, int foot);
+    static bool find_head(const Side& sd, int row) { return search_side(sd) && find_at(sd, row).head; }
+    enum class FindPart : uint8_t { Whole, Word, Count, Fade };
+    struct FindRun {
+        Item it;
+        uint64_t id = 0;
+        int slot = -1, cell = -1, y0 = 0, y1 = 0, h = 0, cy = 0;
+        fx w0 = 0, w1 = 0, cw = 0;
+        FindPart part = FindPart::Whole;
+        bool pic = false, swap = false;
+    };
+    struct FindMove {
+        int64_t at = -1, asked = -1, held = -1;
+        uint32_t ver = 0;
+        int scroll = 0, n = 0, gone_n = 0, wait = 0;
+        int dy[kArtSlots] = {};
+        fx way[kArtSlots] = {}, count[kArtSlots] = {};
+        bool cross[kArtSlots] = {}, apart[kArtSlots] = {};
+        FindRun gone[kArtSlots];
+    };
+    bool find_take(int side);
+    static uint64_t find_key(const Side& sd, int row);
+    static int find_slot(const Side& sd, int row);
+    int find_fill(Side& sd, int lo, int hi, int to, Rect* in, int& n);
+    void find_fresh(int side);
+    void find_home();
+    bool find_old(const Side& sd) const { return search_side(sd) && sd.lib.snap != lib_.snap; }
+    int find_shown(const Side& sd, FindRun* out) const;
+    void find_plan(Side& sd, const FindRun* old, int olds);
+    void find_step(int64_t now);
+    bool find_near(const Pl& p, int64_t now);
+    bool find_narrow(const Side& sd) const;
+    int find_end(const Side& sd) const;
+    bool find_bare(const Side& sd) const;
+    const FindArtist& find_artist(const Side& sd, uint32_t id) const;
+    fx find_part(int64_t now, int from, int ms) const;
+    fx find_q(int64_t now) const;
+    fx find_goes(const FindRun& r) const;
+    int find_dy(int row) const;
+    fx find_way(int row) const;
+    fx find_come(fx way) const;
+    bool find_apart(int row) const { return fm_.at != -1 && row >= 0 && row < fm_.n && fm_.apart[row]; }
+    static int find_dx(fx way);
+    int find_gone_y(const FindRun& r, int scroll) const;
+    int find_split(const Side& sd) const;
+    void find_gone(Frame& f, uint16_t first, const Side& sd, Rect view) const;
+    void find_paint(Canvas& c, const Side& sd) const;
+    int find_text_x1(const Side& sd) const;
+    Rect find_box(const Side& sd, int n) const;
+    Rect find_ink(const Side& sd) const;
+    void paint_find(Canvas& c, const Side& sd) const;
+    std::string none_word(const Side& sd) const;
     static bool artist_side(const Side& sd) { return sd.screen == (int)Screen::ArtistAlbums; }
     static bool face_side(const Side& sd) { return artist_side(sd) && sd.face; }
     bool row_times(const Side& sd) const { return !art_list(sd) || queue_list(sd) || artist_side(sd); }
@@ -2791,8 +2916,9 @@ private:
         return artist_side(sd) && row >= 0 && row < (int)sd.artist_rows.size() &&
                sd.artist_rows[(size_t)row].number > 0;
     }
-    bool cover_row(const Side& sd, int row) const { return art_list(sd) && !song_row(sd, row); }
+    bool cover_row(const Side& sd, int row) const { return art_list(sd) && !song_row(sd, row) && !find_head(sd, row); }
     void rows_ahead(const Side& sd, int first, int& lo, int& hi) const;
+    void rows_span(const Side& sd, int first, int& lo, int& hi) const;
     void rows_got(const Side& sd, int& lo, int& hi) const;
     bool rows_short(const Side& sd) const;
     void rows_take(int side, int first, int lo, int hi);
@@ -3026,9 +3152,16 @@ private:
     {
         return pinned(sd, row) ? pin_top(sd, row) : row_top(sd, row) - px64(sd.scroll);
     }
+    int cover_next(const Side& sd, int row) const
+    {
+        while (row < rows_shown(sd) && !cover_row(sd, row))
+            row++;
+        return row;
+    }
+    bool card_row(const Side& sd, int lead, int row) const;
     Rect row_art(const Side& sd, int row) const
     {
-        if (song_row(sd, row))
+        if (song_row(sd, row) || find_head(sd, row))
             return {};
         return square(px_of(tok::rail_contentX0), top_of(sd, row) + px_of(tok::rail_artCoverTop),
                       queue_list(sd) ? kNextSide : kRowSide);
@@ -4103,6 +4236,10 @@ private:
     CoverLate cl_;
     ListPlan li_;
     bool scan_ = false;
+    std::shared_ptr<const Found> find_;
+    FindAct find_act_ = FindAct::Type;
+    FindMove fm_;
+    int64_t find_rest_ = -1;
     uint32_t row_hand_ = kNone;
     RailDrag rd_;
     SeekRun sk_;
@@ -4176,7 +4313,8 @@ private:
     SheetRun sheet_;
     bool sheet_late_ = false;
     int64_t rush_at_ = -1;
-    bool kb_ride_ = false, kb_gone_ = false;
+    bool kb_ride_ = false, kb_gone_ = false, kb_find_ = false, find_shut_ = false;
+    double kb_pull_ = 0;
     mutable Rect code_at_;
     void rush_step(int64_t now);
     View view_, vshow_;
@@ -4249,6 +4387,8 @@ private:
     std::function<bool(uint16_t, Rect)> copied_;
     std::function<int(uint16_t)> copy_rows_;
     std::function<bool(uint16_t, uint32_t, Rect)> copy_ask_;
+    std::function<bool(uint16_t, uint32_t, bool)> near_;
+    std::function<bool()> keys_near_;
     std::function<void(Canvas&, PageId, int)> page_paint_;
     Keys shown_;
     Buffer art_{0, 0};
@@ -4314,6 +4454,14 @@ struct NoStyle {
     bool take_sheet_due();
     void set_view(const View& v);
     void set_bar(const Bar& b);
+    void set_found(std::shared_ptr<const Found> f);
+    bool finds() const;
+    FindAct find_act() const;
+    bool find_tops() const;
+    bool find_rests() const;
+    bool take_find_shut();
+    static bool find_row(int row);
+    std::vector<uint32_t> find_tracks(uint32_t row, uint32_t& start) const;
     void set_sign(const SignModel& m);
     void set_cols(const ColModel& m);
     void set_curve(const CurveModel& m);
@@ -4385,6 +4533,9 @@ struct NoStyle {
     void set_copied(std::function<bool(uint16_t, Rect)> c);
     void set_copy_rows(std::function<int(uint16_t)> n);
     void set_copy_ask(std::function<bool(uint16_t, uint32_t, Rect)> a);
+    void set_near(std::function<bool(uint16_t, uint32_t, bool)> n);
+    void set_keys_near(std::function<bool()> n);
+    bool keys_come() const;
     bool covers_left() const;
     bool covers_next() const;
     void set_page_paint(std::function<void(Canvas&, PageId, int)> p);

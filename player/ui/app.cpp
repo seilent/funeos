@@ -587,6 +587,8 @@ App::App(Fonts& fonts, TileCache& tiles)
         style_.set_copy_ask([this](uint16_t id, uint32_t v, Rect r) {
             return backend_.master_copy(style_.src(), id, v, r);
         });
+        style_.set_near([this](uint16_t id, uint32_t v, bool ask) { return style_near(id, v, ask); });
+        style_.set_keys_near([this] { return style_keys_near(); });
         style_.set_page_paint([this](Canvas& c, PageId id, int edge) { shared_paint(c, id, edge); });
         style_.set_queue_read([this](int lo, int n) { return style_queue_read(lo, n); });
         style_.set_keys_draw(&over_src_, [this](Frame& f, uint16_t id, Rect r, int dx, int a, bool keys) {
@@ -27176,6 +27178,7 @@ void App::style_feed(int64_t now)
         style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap), snap ? style_grid_ : nullptr,
                         style_toc_});
         style_books_feed(snap);
+        style_find_feed(snap, now);
         style::Status& st = style_status_;
         put(st.clock, clock_text());
         st.battery = battery_.level;
@@ -29027,6 +29030,8 @@ void App::style_act(style::Act a, int64_t now)
             log_info("funeos: style act %d refused on the storage page\n", (int)a);
             return;
         }
+        if ((a == A::Play || a == A::Verb) && style_find_kb())
+            style_find_shut(now);
         if (a == style::Act::Play)
             style_play(now);
         else if (a == style::Act::Read)
@@ -29041,6 +29046,8 @@ void App::style_act(style::Act a, int64_t now)
             style_pull_row(now);
         else if (a == style::Act::PullStep)
             menu_pair_back(now);
+        else if (a == style::Act::Find)
+            style_find_act(now);
         else if (a == style::Act::Seek)
             style_seek(now);
         else if (a == style::Act::Next)
@@ -29935,8 +29942,9 @@ void App::style_view_feed()
 {
     if constexpr (board::kStyleUi) {
         style::View& v = style_view_;
-        bool drawn = style_draws();
-        bool kb = style_kbd(), balance = !drawn && style_balance();
+        bool finds = style_find_kb();
+        bool drawn = style_draws() && !(finds && style_kbd());
+        bool kb = drawn && style_kbd(), balance = !drawn && !finds && style_balance();
         if (balance && !style_balance_seq_)
             style_balance_seq_ = ++over_seq_;
         style_balance_seq_ = balance ? style_balance_seq_ : 0;
@@ -29952,7 +29960,7 @@ void App::style_view_feed()
         v.start = kb ? style_kb_start_ : over_start_;
         if (drawn && !over_closing_) {
             v.kb = kb;
-            v.under = over_ == Over::Dialog && kbd_.active() ? style_kb_seq_ : 0;
+            v.under = over_ == Over::Dialog && kbd_.active() && !finds ? style_kb_seq_ : 0;
             v.after = style_sheet_after_;
             v.pick = over_ == Over::Sheet && card_pictures() && !boot_names_.empty();
             v.steps = over_ == Over::Sheet && !kb &&
@@ -30224,6 +30232,7 @@ bool App::style_kb(KbTarget t)
     case KbTarget::BtPin:
     case KbTarget::TagText:
     case KbTarget::SyncAddress:
+    case KbTarget::Search:
         return true;
     default:
         return false;
@@ -30245,6 +30254,7 @@ void App::style_kb_dress(Keyboard& k, const KbRequest& r) const
             KbDress d;
             int keys = 0;
             style_.kb_dress(d, keys, !r.hint.empty());
+            d.line = r.target != KbTarget::Search;
             d.show = style::cased("show");
             d.hide = style::cased("hide");
             d.del = style::cased("delete");
@@ -30331,6 +30341,13 @@ bool App::style_kb_prep(KbRequest& r)
             return typed_request(style_.view_item_at(x, y), r);
         if (over_ != Over::None || !page_settled())
             return false;
+        if (style_.page() == style::Screen::Music ? t.hit == style::Hit::Row && style::Style::find_row(t.n)
+                                                  : style_.find_tops() && t.hit == style::Hit::Field) {
+            r = style_find_request();
+            if (style_.find_tops() && t.n)
+                r.initial.clear();
+            return true;
+        }
         if (style_balance() && style_.value_typed(x, y)) {
             int b = settings_.prefs().balance;
             r = balance_request(b > 0 ? 0 : b < 0 ? 1 : adj_side_);
@@ -31422,6 +31439,130 @@ void App::style_eq_end(bool keep, int64_t now)
     eq_changed(now);
 }
 
+void App::style_find_feed(const std::shared_ptr<const Snapshot>& snap, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (!style_.finds()) {
+            style_find_.clear();
+            style_find_seen_.clear();
+            style_find_due_ = -1;
+            style_found_.reset();
+            style_.set_found(nullptr);
+            style_find_step(now);
+            return;
+        }
+        style_find_step(now);
+        if (style_find_ != style_find_seen_) {
+            style_find_seen_ = style_find_;
+            style_find_due_ = now + ms(tok::input_searchDebounceMs);
+        }
+        style::Found f = style_found_ ? *style_found_ : style::Found{};
+        f.text = style_find_;
+        f.keys = style_find_kb() && over_ == Over::Keyboard && !over_closing_;
+        if (style_find_.empty()) {
+            bool keys = f.keys;
+            f = style::Found{};
+            f.keys = keys;
+            style_find_due_ = -1;
+        } else if (now >= style_find_due_ && (f.of != style_find_ || f.snap != snap)) {
+            if (std::shared_ptr<const SearchHits> hits = search_hits(style_find_)) {
+                f.of = style_find_;
+                f.snap = snap;
+                f.hits = std::move(hits);
+            }
+        }
+        if (style_find_due_ >= 0 && now >= style_find_due_)
+            style_find_due_ = -1;
+        if (!style_found_ || !(f == *style_found_))
+            style_found_ = std::make_shared<const style::Found>(std::move(f));
+        style_.set_found(style_found_);
+    }
+}
+
+void App::style_find_act(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        using A = style::FindAct;
+        A a = style_.find_act();
+        log_info("funeos: style find act %d keys %d at %lld\n", (int)a, (int)style_find_kb(), (long long)now);
+        if (a == A::Open) {
+            int row = style_.act_row();
+            style_find_.clear();
+            style_find_open(now);
+            style_.open(style::Screen::Search, kNone, now);
+            style_.rise_row(row);
+            return;
+        }
+        if (a == A::Shut) {
+            style_find_shut(now);
+            return;
+        }
+        if (a == A::Clear && style_find_kb())
+            kbd_.clear();
+        if (a == A::Clear)
+            style_find_.clear();
+        if (!style_find_kb())
+            style_find_open(now);
+    }
+}
+
+KbRequest App::style_find_request() const
+{
+    KbRequest r = search_request();
+    r.initial = style_find_;
+    return r;
+}
+
+void App::style_find_open(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        open_keyboard(style_find_request(), now);
+        log_info("funeos: style find keys open %d at %lld\n", (int)style_find_kb(), (long long)now);
+    }
+}
+
+void App::style_find_shut(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (!style_find_kb())
+            return;
+        style_find_ = kbd_.text();
+        bool up = over_ == Over::Keyboard;
+        kbd_.close(true);
+        if (up) {
+            over_closing_ = true;
+            overlay_settle(now);
+        }
+        log_info("funeos: style find keys shut at %lld\n", (long long)now);
+    }
+}
+
+void App::style_find_done(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (kbd_.text().empty())
+            style_left(style_.leave(now), now);
+        else
+            style_find_shut(now);
+    }
+}
+
+void App::style_find_step(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        bool shut = style_.take_find_shut();
+        if (!style_find_kb())
+            return;
+        if (shut || style_.page() != style::Screen::Search) {
+            style_find_shut(now);
+            return;
+        }
+        style_find_ = kbd_.text();
+        if (over_ == Over::Keyboard && over_moving_ && !over_closing_ && style_.find_rests())
+            overlay_settle(now);
+    }
+}
+
 void App::style_play(int64_t now)
 {
     if constexpr (board::kStyleUi) {
@@ -31473,6 +31614,8 @@ void App::style_play(int64_t now)
         } else if (a.screen == style::Screen::ArtistAlbums) {
             req.tracks = style_.artist_tracks(a.row, req.start);
             from = style_.set_ref(style::Thing::Artist, a.item);
+        } else if (a.screen == style::Screen::Search) {
+            req.tracks = style_.find_tracks(a.row, req.start);
         } else if (a.screen == style::Screen::Songs) {
             for (uint32_t k = 0; k < lib->music_tracks(); k++)
                 req.tracks.push_back(lib->song_order(k));
@@ -35675,7 +35818,7 @@ void App::resume_keyboard()
     kb_next_ = kbd_.request().target;
     if constexpr (board::kStyleUi)
         if (style_draws()) {
-            if (!style_.keys_rest(now_))
+            if (!style_find_kb() && !style_.keys_rest(now_))
                 return;
             log_info("funeos: style keyboard resumed %u at %lld\n", (unsigned)style_kb_seq_, (long long)now_);
         }
@@ -35720,6 +35863,10 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         over_dirty_ = true;
         return;
     case Keyboard::Act::Back:
+        if (style_find_kb()) {
+            style_find_done(now);
+            return;
+        }
         if (kbd_.request().target == KbTarget::Search) {
             search_due_ = -1;
             if (search_query_.empty() || search_clear_) {
@@ -35737,6 +35884,10 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         }
         return;
     case Keyboard::Act::Done: {
+        if (style_find_kb()) {
+            style_find_done(now);
+            return;
+        }
         KbTarget target = kbd_.request().target;
         std::string text = kbd_.text(), title = kbd_.request().title;
         bool edited = kbd_.edited();
@@ -36763,7 +36914,7 @@ void App::search_tick(int64_t now)
     }
     if (hits_drop_due())
         hits_hub_.set_search(Snapshot::empty(), nullptr, std::string(), now);
-    if (over_ != Over::Keyboard || !kbd_.active() || kbd_.request().target != KbTarget::Search)
+    if (over_ != Over::Keyboard || !kbd_.active() || kbd_.request().target != KbTarget::Search || style_find_kb())
         return;
     if (kbd_.text() != search_typed_) {
         search_typed_ = kbd_.text();
@@ -44678,7 +44829,9 @@ int64_t App::wake_step() const
         take(menu_.thumb_fade().wake_at(now_));
     if (over_ == Over::Jump && !off_)
         take(jump_.thumb_fade().wake_at(now_));
-    if (!style_on()) {
+    if (style_on()) {
+        take(style_find_due_);
+    } else {
         take(qp_.press_due(now_));
         take(jump_.press_due(now_));
         take(np_.press_due(now_));
@@ -69499,12 +69652,25 @@ bool App::sv_calm(int64_t now) const
            !np_.interacting(now) && over_ == Over::None && !toast_.moving(now) && !move_.live() && !animating(false);
 }
 
+bool App::style_near(uint16_t id, uint32_t ver, bool ask)
+{
+    if (backend_.copy_rows(id) <= kCopyNear)
+        return true;
+    if (ask)
+        backend_.page_copy(id, ver);
+    return false;
+}
+
+bool App::style_keys_near() { return style_near(kOvKeys, keys_version(), true); }
+
 void App::style_copies()
 {
     if constexpr (board::kStyleUi) {
         uint16_t id[4];
         bool sweep = style_.rows_wait(now_);
         backend_.copy_none();
+        if (style_.keys_come() && backend_.copy_rows(kOvKeys) > kCopyNear)
+            return backend_.copy_stale(kOvKeys, {}, kPageCopy);
         for (int i = 0, n = style_.copies(id, (int)std::size(id)); i < n; i++)
             if (bool art = id[i] == style::kStyArt; art ? style_.covers_next() : backend_.copy_rows(id[i]) > kCopyNear)
                 return backend_.copy_stale(id[i], {}, copy_least(art, sweep && (art || !style_.covers_left())));
@@ -69529,6 +69695,10 @@ void App::HudHooks::posted(uint32_t seq)
 }
 #else
 bool App::sv_calm(int64_t) const { return false; }
+
+bool App::style_near(uint16_t, uint32_t, bool) { return true; }
+
+bool App::style_keys_near() { return true; }
 
 void App::style_copies() {}
 

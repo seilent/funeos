@@ -83,7 +83,7 @@ void Style::set_base(SetRow& r) const
 bool Style::head_row(const Side& sd, int row) const
 {
     const SetRow* r = set_row(sd, row);
-    return r && r->key == kRowHead;
+    return (r && r->key == kRowHead) || find_head(sd, row);
 }
 
 int Style::map_y(int c) const

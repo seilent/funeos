@@ -1226,6 +1226,7 @@ public:
     }
     void shot_home_full() { full_ = true; }
     void shot_style(style::Screen s, uint32_t item, int scroll = 0);
+    void shot_style_find(const std::string& text) { style_find_ = text; }
     void shot_style_feed(int64_t now)
     {
         if (style_on())
@@ -3482,6 +3483,8 @@ private:
     void home_go(int64_t now);
     fd::Shown style_show(int64_t now, Presenter& p, Rect& d);
     void style_copies();
+    bool style_near(uint16_t id, uint32_t ver, bool ask);
+    bool style_keys_near();
     void style_feed(int64_t now);
     void style_after_feed(const std::vector<uint32_t>& up, const Snapshot* snap, int64_t fade);
     void style_heard_feed(const Snapshot* snap);
@@ -3549,6 +3552,17 @@ private:
     void style_page_press(const style::SetPress& p, int64_t now);
     void style_row_of(style::View& v) const;
     void style_books_feed(const std::shared_ptr<const Snapshot>& snap);
+    void style_find_feed(const std::shared_ptr<const Snapshot>& snap, int64_t now);
+    void style_find_act(int64_t now);
+    void style_find_open(int64_t now);
+    void style_find_shut(int64_t now);
+    void style_find_step(int64_t now);
+    void style_find_done(int64_t now);
+    KbRequest style_find_request() const;
+    bool style_find_kb() const
+    {
+        return style_on() && kbd_.active() && kbd_.request().target == KbTarget::Search;
+    }
     bool style_few();
     bool web_row_acts(SettingsPage::Key k) const;
     void style_view_feed();
@@ -6825,6 +6839,9 @@ private:
     uint32_t search_dropped_ = 0;
     std::string search_query_, search_typed_;
     int64_t search_due_ = -1;
+    std::string style_find_, style_find_seen_;
+    std::shared_ptr<const style::Found> style_found_;
+    int64_t style_find_due_ = -1;
     bool search_kbd_ = false, search_push_ = false, search_clear_ = false;
     std::vector<uint32_t> go_artists_;
     struct NpGo {

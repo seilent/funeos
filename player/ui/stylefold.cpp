@@ -324,7 +324,7 @@ int Style::fold_dy(int side, int row, int64_t now) const
         return list_dy(side, row, now);
     int d = face_pull(sides_[side]);
     if (!fold_side(side))
-        return -d;
+        return (side == front_ && search_side(sides_[side]) ? find_dy(row) : 0) - d;
     if (const Side& sd = sides_[side]; fold_home())
         return heard_side(sd) ? -fold_hs(sd, {kScreen.x0, row_top(sd, row), kScreen.x1, row_top(sd, row + 1)}) : 0;
     int k = fold_.v.held.n, s = fold_cut(now), h = fold_grown(now);

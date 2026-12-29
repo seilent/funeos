@@ -2096,6 +2096,18 @@ const std::vector<MotionCase>& motion_cases()
          {{600, {}, MotionAct::Drag, Ev::Play, -240}, {2200, {H::Row, 2}}, {3800, {}, kEdge}}},
         {"coverkey", 4600, {S::Home, 1, true}, {set_open, {2200, {}, kKey, Ev::PlayDouble}, {3400, {}, kEdge}}},
         {"pushlow", 4200, {S::Home, 1, true}, {{600, {}, MotionAct::Drag, Ev::Play, -300}, {2000, {H::Item, 3}}}},
+        {"findopen", 4400, {S::Music, 0}, {{600, {H::Row, 5}}, {3000, {}, kEdge}}},
+        {"findtype", 6400, {S::Music, 0}, {{600, {H::Row, 5}}}},
+        {"findaway", 9000, {S::Music, 0},
+         {{600, {H::Row, 5}}, motion_path(3400, 340, 640, 340, 260, 12), {5200, {H::Field, 0}}}},
+        {"findalbum", 6800, {S::Music, 0}, {{600, {H::Row, 5}}, {3400, {H::Row, 2}}, {5000, {}, kEdge}}},
+        {"findback", 6400, {S::Music, 0}, {{600, {H::Row, 5}}, {3400, {}, kEdge}, {4900, {}, kEdge}}},
+        {"findquick", 5400, {S::Music, 0}, {{600, {H::Row, 5}}, {3400, {H::Row, 2}}, {3560, {}, kEdge}}},
+        {"findpull", 6600, {S::Music, 0},
+         {{600, {H::Row, 5}}, motion_path(4400, 712, 240, 112, 240, 40), {5800, {}, kEdge}}},
+        {"findclear", 5400, {S::Music, 0}, {{600, {H::Row, 5}}, {3400, {H::Field, 1}}}},
+        {"findhold", 6400, {S::Music, 0},
+         {{600, {H::Row, 5}}, motion_press(3400, {H::Row, 1}, 900), motion_path(5200, 340, 240, 340, 240, 0)}},
         {"heardtap", 4600, {S::Music, 1, true}, {{600, {H::Heard, 1}}, {2400, {}, kEdge}}},
         {"heardscroll", 6200, {S::Music, 1, true},
          {{600, {}, MotionAct::Drag, Ev::Play, -560}, {2600, {H::Heard, 13}}, {4400, {}, kEdge}}},
@@ -19108,6 +19120,7 @@ std::string fonts_dir();
                 {"np", style::Screen::Np},              {"artist", style::Screen::ArtistAlbums},
                 {"genre", style::Screen::GenreAlbums},  {"playlist", style::Screen::Playlist},
                 {"queue", style::Screen::Queue},
+                {"search", style::Screen::Search},
             };
             std::string word = f.size() > 1 ? f[1] : "home";
             const auto* hit = std::find_if(std::begin(screens), std::end(screens),
@@ -19610,6 +19623,20 @@ std::string fonts_dir();
                             }});
             frame_hook = [&app](int t) { app.shot_style_feed(t); };
             end = 600 + num(2, 1000);
+            auto found = [&app, &acts](int at) {
+                acts.push_back({at, [&app](int t) {
+                                    for (int i = 0; i < 20000 && !app.search_idle(); i++)
+                                        usleep(1000);
+                                    app.search_poll(t);
+                                }});
+            };
+            for (const std::string& w : f)
+                if (w.compare(0, 5, "find+") == 0) {
+                    std::string text = w.substr(5);
+                    std::replace(text.begin(), text.end(), '+', ' ');
+                    acts.push_back({620, [&app, text](int) { app.shot_style_find(text); }});
+                    found(820);
+                }
             for (int at = 700; at < 2800 && std::find(f.begin() + 1, f.end(), "toend") != f.end(); at += 1100)
                 for (int k = 0; k <= 56; k++)
                     std_ev(at + 16 * k, k == 0 ? Ev::TouchDown : k == 56 ? Ev::TouchUp : Ev::TouchMove,
@@ -20708,6 +20735,21 @@ std::string fonts_dir();
                                         app.event(std_event({Ev::TouchUp, t, x, y}), t);
                                     }});
                 };
+                if (name.compare(0, 4, "find") == 0 && name != "findopen") {
+                    const std::string word = name == "findtype" ? "anne" : "lus";
+                    int at = end + 2000, gap = 200;
+                    for (char k : word) {
+                        kb_tap(at, 0x100 + k);
+                        found(at + 176);
+                        at += gap;
+                    }
+                    for (int i = 0; i < 3 && name == "findtype"; i++) {
+                        kb_tap(end + 4200 + 400 * i, Keyboard::Delete);
+                        found(end + 4376 + 400 * i);
+                    }
+                    if (name == "findaway" || name == "findpull")
+                        kb_tap(end + (name == "findaway" ? 7200 : 3200), Keyboard::Done);
+                }
                 auto verb_tap = [&app, &touch_at, mid](int at, std::string word) {
                     touch_at(
                         at,

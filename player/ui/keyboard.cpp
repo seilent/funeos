@@ -503,6 +503,13 @@ void Keyboard::close(bool held)
     req_.target = KbTarget::DevEcho;
 }
 
+void Keyboard::clear()
+{
+    cancel_touch();
+    text_.clear();
+    edits_++;
+}
+
 void Keyboard::wipe()
 {
     std::fill(fades_, fades_ + kFades, KeyFade{});
@@ -1626,6 +1633,8 @@ std::string Keyboard::shown_text() const
 
 void Keyboard::draw_row(Canvas& c, Fonts& f)
 {
+    if (!dress_.line)
+        return;
     KbPalette p = colors();
     Rect r = dress_.row;
     TextStyle ts{Weight::StyleMedium, ms(tok::rail_fieldText)}, vs{Weight::StyleRegular, ms(tok::rail_textValue)};
@@ -2298,7 +2307,7 @@ void Keyboard::keys_step(bool toast)
                 n.fade_p[i] = fades_[i].p;
             }
     });
-    n.field = field_rect();
+    n.field = dress_on_ && !dress_.line ? Rect{} : field_rect();
     for (int i = 0; i < kFades; i++)
         if (PressCell cell; press_cell(i, cell))
             n.press[i] = cell.pad;

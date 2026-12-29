@@ -354,7 +354,7 @@ constexpr bool kRecoveryCard = true;
 constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
 constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
 constexpr int kFsckId = 1064;
-constexpr long kFsckMemKb = 13312;
+constexpr long kFsckMemKb = 12288;
 constexpr UpdateKind kUpdateKind = UpdateKind::V1Ota;
 #define FD_IMAGE_NOTICE 1
 constexpr const char* kUpdateFile = "r1.upt";

@@ -389,7 +389,7 @@ trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
 trait kFsckId 1064
-trait kFsckMemKb 16384
+trait kFsckMemKb 15360
 trait kUpdateKind Ap80Iso
 trait kFxId 0
 trait kFxShare 0

@@ -822,7 +822,7 @@ for sr in "${srcrows[@]}"; do
     [[ $sf != @* ]] || srcrefs[${sf#@}]=1
 done
 for ss in "${!srcnames[@]}"; do
-    case $ss in lib | con_helper | web_srv | tools | svc_link | svc.* | rec_lib | rec_deny | rescue_src | rescue_lib) ;;
+    case $ss in lib | con_helper | web_srv | tools | svc_link | svc.* | rec_lib | rec_deny | rescue_src | rescue_lib | cold) ;;
         *) [[ -n ${srcrefs[$ss]:-} ]] ||
             { echo "build.sh: player/sources.txt set $ss is read by no build step and no @$ss" >&2; exit 1; } ;;
     esac
@@ -890,6 +890,10 @@ src_take rescue_src
 rescue_src=("${took[@]}")
 src_set rescue_lib
 rescue_lib=("${took[@]}")
+src_set cold
+cold=("${took[@]}")
+small=()
+case $board in v1 | r1 | ap80) small=(-ffunction-sections) ;; esac
 rescue_cap=1933046
 rescue_own=(gfx/canvas.cpp ui/accent.cpp ui/frame.cpp ui/rows.cpp)
 rescue_bin=0
@@ -1187,9 +1191,12 @@ compile() {
     pool object "$dir/obj/sig1_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         -DFD_SIG_NOMARK "$@" -c "$here/sig/sig.cpp"
     nobj+=("$dir/obj/sig1_sig.cpp.o" "${mobj0[@]}")
+    local last=() slow
     for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_only[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
+        slow=0
+        [[ ${#small[@]} != 0 && " $* " == *" ${small[*]} "* && " ${cold[*]} " == *" $s "* ]] && slow=1
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
         [[ $s == gfx/bidi.cpp ]] && extra=(-I"$fb_dir/lib")
         [[ $s == gfx/shape.cpp ]] && extra=(-I"$hb_dir/src")
@@ -1212,6 +1219,7 @@ compile() {
             extra+=(-ffunction-sections -fdata-sections)
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
+        ((slow)) && extra+=(-Os)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
         [[ " ${rescue_own[*]} " == *" $s "* && $rescue_bin == 1 ]] &&
             pool object "$dir/obj/rescue_${s//\//_}.o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_RESCUE -c "$here/$s"
@@ -1220,7 +1228,8 @@ compile() {
             pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
         fi
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == gfx/bgalsyms-bionic.cpp || $s == gfx/bgalsyms-m500.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
-            [[ " ${rescue_only[*]} " == *" $s "* ]] || objs+=("$o")
+            [[ " ${rescue_only[*]} " == *" $s "* ]] && continue
+        ((slow)) && last+=("$o") || objs+=("$o")
     done
     if [[ " ${lib[*]} " == *" net/scrobkey.cpp "* ]]; then
         local um
@@ -1248,7 +1257,7 @@ compile() {
         "${wld[@]}" -lpthread -lm
     local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 "${wld[@]}" -lpthread)
     [[ $board == pb && $dir != "$host" ]] && ld+=(-lasound)
-    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
+    pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${last[@]}" "${ld[@]}" $link
     local robj=() rlib=() rhost=() rmap=() rmain=$ob/app_rescue_main.cpp.o
     for s in "${rescue_src[@]}"; do
         if [[ " ${rescue_own[*]} " == *" $s "* ]]; then
@@ -1797,6 +1806,36 @@ gcc_a32g() {
     "$repo/build/a30/gcc.sh" "$cache/$tc_name/arm-buildroot-linux-gnueabihf/bin" "$sysroot" "${FUNEOS_GCC_COPY:--}"
 }
 
+cold_names='CanvasT|SurfaceT|[^0-9](5Frame|5Fonts|8GlowText|6Shaper|4Sink|6Engine|5Mixer|9Resampler|7PcmRing)[^a-z]'
+
+cold_guard() {
+    local bin=$1 d=$2 s o n locked has=() bad=()
+    locked=$(awk '/^\.(rt|saverstart) / {p = 1} /^\.text / {p = 0} p && $NF ~ /\.o$/ && $(NF - 1) != "0x0" {print $NF}' "$d/funeos.map")
+    [[ $locked == *.o* ]] || { echo "build.sh: $d/funeos.map shows no locked part, so the cold files are not checked" >&2; exit 1; }
+    for s in "${cold[@]}"; do
+        [[ -f $here/$s && $s != ui/* && $s != gfx/* && $s != read/* && $s != audio/* && $s != app/main.cpp ]] ||
+            { bad+=("$s is no file, or a file that draws or plays"); continue; }
+        o=$d/obj/${s//\//_}.o
+        [[ -f $o ]] || continue
+        has+=("$o")
+        n=$("$bin/$tc_host-nm" "$o") || exit 1
+        n=$(grep -oE "[^ ]*($cold_names)[^ ]*" <<< "$n" | sed -n 1p) || n=
+        [[ -z $n ]] || bad+=("$s has $n")
+        [[ $'\n'$locked$'\n' != *$'\n'"$o"$'\n'* ]] || bad+=("$s has a part in the locked sections")
+    done
+    n=$(comm -12 <("$bin/$tc_host-nm" "$d/obj/app_main.cpp.o" "$d"/obj/ui_*.cpp.o | awk '$1 == "U" {print $2}' | sort -u) \
+        <("$bin/$tc_host-nm" "${has[@]}" | awk '$2 == "T" {print $3}' | sort -u) | "$bin/$tc_host-c++filt" -p |
+        sed 's/\[abi:[a-z0-9]*\]//' | sort -u)
+    [[ $n == *fd::* ]] || { echo "build.sh: no call from app/main.cpp or ui/ into the cold files is seen, so they are not checked" >&2; exit 1; }
+    while read -r s; do
+        bad+=("app/main.cpp or ui/ calls $s, not in player/coldcalls.txt")
+    done < <(comm -23 <(echo "$n") <(sort -u "$here/coldcalls.txt"))
+    ((${#bad[@]} == 0)) && return 0
+    printf 'build.sh: cold in player/sources.txt is built small, not fast: %s\n' "${bad[@]}" >&2
+    echo "build.sh: a file that draws, plays, or runs at the start or on every pass leaves cold; a call that does none of it goes into player/coldcalls.txt" >&2
+    exit 1
+}
+
 rescue_guards() {
     local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=() cap=
     declare -A allow=()
@@ -1875,10 +1914,11 @@ build_dev() {
     else
         dbus_for "$bt_out/sysroot/usr"
         compile "$bin/$tc_host-g++" "$d" "-Wl,-T,$here/audio/src/rt.ld -Wl,-Map,$d/funeos.map" \
-            "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}"
+            "${tc_cpu[@]}" -static -DFD_ALSA -ffile-prefix-map="$repo"=. -ffile-prefix-map="$cache"=cache "${dbus_inc[@]}" "${small[@]}"
         ((lsmode)) || python3 "$here/audio/tools/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
+        ((${#small[@]} == 0)) || cold_guard "$bin" "$d"
         ((rescue_bin)) && rescue_guards "$bin" "$d"
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \

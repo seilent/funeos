@@ -65241,10 +65241,10 @@ bool App::pull_snap_gate() const
 {
     const ThumbFade* fade = phase_ == Phase::Page && !stack_.empty() ? page_fade(top()) : nullptr;
     PaintedExt e;
-    if ((phase_ != Phase::Home && phase_ != Phase::Page) || !page_settled() || over_ != Over::None ||
-        toast_.visible(now_) || lock_shown_ || saver_.shown() || saver_.visible(now_) || kbd_.active() || storage_ ||
-        animating(false) || (fade && fade->fading(now_)) || !over_src_.extent(kOvPage, e) || e.secret ||
-        e.nowindow || e.wiped)
+    if ((phase_ != Phase::Home && phase_ != Phase::Page) || !page_settled() || pan_drag_ ||
+        over_ != Over::None || toast_.visible(now_) || lock_shown_ || saver_.shown() || saver_.visible(now_) ||
+        kbd_.active() || storage_ || animating(false) || (fade && fade->fading(now_)) ||
+        !over_src_.extent(kOvPage, e) || e.secret || e.nowindow || e.wiped)
         return false;
     return true;
 }

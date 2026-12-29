@@ -64995,10 +64995,10 @@ void App::vol_ops(int64_t now, Presenter& p)
     constexpr int mx = kPortraitW / 2, my = kPortraitH / 2;
     Rect mark = words_take().empty() ? Rect{} : Rect{mx, my, mx + 1, my + 1};
     o.extra = page_full_ ? kScreen : mark;
-    page_full_ = false;
     Frame& f = (drew && mv_behind()) || (saver_behind() && mv_wake()) ? mv_sheet(over_fr_, now) : over_fr_;
     o.plain = &f != &over_fr_ ? &over_fr_ : nullptr;
     fd::Shown shown = show(f, hud_src(false), p, now, h, o);
+    page_full_ = shown == fd::Shown::Held && same_rect(o.extra, kScreen);
     if (mini_ && shown != fd::Shown::Held)
         toast_drawn_ = drawn;
     if (drew)
@@ -66158,6 +66158,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 over_show_ = true;
             else if (over_ != Over::PullDown)
                 over_dirty_ = true;
+            page_full_ = page_full_ || (stood && over_ == Over::Volume);
         }
         draw_overlay(now, p);
         return;

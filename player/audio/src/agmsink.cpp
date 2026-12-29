@@ -9,6 +9,8 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <fcntl.h>
+#include <iterator>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
@@ -20,9 +22,8 @@ namespace fa {
 namespace {
 
 constexpr uint32_t kSession = 100;
-constexpr uint32_t kRate = 48000, kChannels = 2, kBits = 16;
+constexpr uint32_t kChannels = 2, kBits = 32;
 constexpr uint32_t kFrameBytes = kChannels * kBits / 8;
-constexpr uint64_t kByteRate = uint64_t(kRate) * kFrameBytes;
 constexpr const char* kIntf = "MI2S-LPAIF_VA-RX-PRIMARY";
 constexpr uint32_t kKeyStream = 0xA1000000, kKeyDevice = 0xA2000000, kKeyVolume = 0xA4000000, kKeyRate = 0xA5000000,
                    kKeyBits = 0xA6000000, kKeyInstance = 0xAB000000, kKeyGain = 0xD2000000;
@@ -36,6 +37,19 @@ constexpr uint32_t kMaxAifs = 64;
 constexpr size_t kCtlStack = 1 << 20;
 constexpr uint64_t kArmed = 0xfffffffffffffffeull;
 constexpr uint32_t kStageCap = 160 * kRsMaxTaps;
+
+uint32_t run_rate(uint32_t rate)
+{
+    uint32_t best = 0;
+    for (uint32_t r : fd::board::kPcmRateList) {
+        if (r != rate && !Resampler::fits(rate, r, kStageCap))
+            continue;
+        if (r >= rate)
+            return r;
+        best = r;
+    }
+    return best;
+}
 
 enum class Op : uint32_t { Open, Start, Close, Quit };
 
@@ -112,7 +126,7 @@ int pcm_out(uint32_t aif, uint32_t miid)
 {
     uint8_t b[12 + 16 + kChannels];
     uint32_t fh[3] = {AGM_DATA_FORMAT_FIXED_POINT, kMediaPcm, 16 + kChannels};
-    int16_t pc[8] = {int16_t(kBits), 1, int16_t(kBits), 15, 1, 3, 0, int16_t(kChannels)};
+    int16_t pc[8] = {int16_t(kBits), 1, int16_t(kBits), int16_t(kBits - 1), 1, 3, 0, int16_t(kChannels)};
     memcpy(b, fh, sizeof fh);
     memcpy(b + 12, pc, sizeof pc);
     b[28] = 1;
@@ -147,7 +161,7 @@ public:
     uint32_t xruns() const override { return xruns_; }
     bool lpa() const override { return fd::board::kLpaLong; }
     bool own_dac() const override { return true; }
-    bool native_rate(const PcmFormat& f) const override { return Resampler::fits(f.rate, kRate, kStageCap); }
+    bool native_rate(const PcmFormat& f) const override { return run_rate(f.rate) != 0; }
     int poll_fd() const override { return open_ ? efd_ : -1; }
     int64_t deep_wait_ns(int64_t period_ns) override;
     uint32_t tail() const override { return stage_.delay(); }
@@ -179,6 +193,7 @@ private:
     int do_open();
     void do_close();
     int put_gain();
+    void tell_dac();
     bool read_index(uint32_t& index) const;
     bool start();
     void refresh();
@@ -186,6 +201,7 @@ private:
     void copy_in(const uint8_t* p, uint32_t bytes);
     void arm(bool on);
     int put_frames(const uint8_t* p, uint32_t frames);
+    uint64_t byte_rate() const { return uint64_t(rate_) * kFrameBytes; }
 
     RateStage stage_;
     int efd_ = -1, req_fd_ = -1, done_fd_ = -1, greq_fd_ = -1, gdone_fd_ = -1;
@@ -204,7 +220,7 @@ private:
     uint32_t ring_bytes_ = 0, mark_bytes_ = 0;
     uint8_t tags_[4096] = {};
     bool open_ = false, started_ = false, broken_ = false, refused_ = false;
-    uint32_t period_bytes_ = 0, start_bytes_ = 0, in_rate_ = kRate;
+    uint32_t period_bytes_ = 0, start_bytes_ = 0, in_rate_ = 48000, rate_ = 48000;
     uint64_t wpos_ = 0, rpos_ = 0;
     uint32_t last_index_ = 0;
     int64_t last_ns_ = 0;
@@ -277,9 +293,10 @@ void* AgmSink::ctl_main(void* self)
         int rc = 0;
         if (op == Op::Open)
             rc = s->do_open();
-        else if (op == Op::Start)
+        else if (op == Op::Start) {
+            s->tell_dac();
             rc = agm_session_start(s->handle_);
-        else if (op == Op::Close)
+        } else if (op == Op::Close)
             s->do_close();
         s->rc_.store(rc, std::memory_order_release);
         v = 1;
@@ -310,6 +327,25 @@ int AgmSink::put_gain()
     if (rc)
         fail("volume gain", rc);
     return rc;
+}
+
+void AgmSink::tell_dac()
+{
+    if (!*fd::board::kDacRateFile)
+        return;
+    constexpr uint32_t kCodes[] = {32000, 44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
+    const uint32_t* c = std::find(std::begin(kCodes), std::end(kCodes), rate_);
+    if (c == std::end(kCodes))
+        return;
+    char w[24];
+    int n = snprintf(w, sizeof w, "w 1000b %x", unsigned(c - kCodes));
+    int f = ::open(fd::board::kDacRateFile, O_WRONLY | O_CLOEXEC);
+    bool ok = f >= 0 && ::write(f, w, size_t(n)) == n;
+    int e = errno;
+    if (f >= 0)
+        ::close(f);
+    if (!ok)
+        fprintf(stderr, "funeos: dac rate %u not written: %s\n", rate_, strerror(e));
 }
 
 bool AgmSink::set_fine_gain(uint32_t q13)
@@ -374,11 +410,12 @@ int AgmSink::do_open()
 {
     if (!agm_up())
         return -ENODEV;
+    tell_dac();
     uint64_t ring = uint64_t(want_period_) * want_count_ * kFrameBytes;
-    agm_media_config mc{kRate, kChannels, AGM_FORMAT_PCM_S16_LE, AGM_DATA_FORMAT_FIXED_POINT};
+    agm_media_config mc{rate_, kChannels, AGM_FORMAT_PCM_S32_LE, AGM_DATA_FORMAT_FIXED_POINT};
     uint8_t md[128];
     const Kv dg[] = {{kKeyDevice, kDeviceHeadphone}};
-    const Kv dc[] = {{kKeyRate, kRate}, {kKeyBits, kBits}, {kKeyGain, 0}};
+    const Kv dc[] = {{kKeyRate, rate_}, {kKeyBits, kBits}, {kKeyGain, 0}};
     const Kv sg[] = {{kKeyStream, kStreamUll}, {kKeyInstance, kInstance}};
     const Kv sc[] = {{kKeyVolume, 0}};
     const char* step = nullptr;
@@ -514,15 +551,17 @@ bool AgmSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     close();
     refused_ = broken_ = false;
     last_err_ = 0;
-    bool staged_exact = req.exact && in.rate != kRate;
-    if ((in.pad & kDopFlag) || in.channels > kChannels || !Resampler::fits(in.rate, kRate, kStageCap) ||
+    uint32_t rate = in.pad & kDopFlag || in.channels > kChannels ? 0 : run_rate(in.rate);
+    bool staged_exact = req.exact && in.rate != rate;
+    if (!rate ||
         (staged_exact && (!req.period || !req.count))) {
         refused_ = true;
         return false;
     }
-    if (in.rate == kRate) {
+    rate_ = rate;
+    if (in.rate == rate_) {
         stage_.off();
-    } else if (!stage_.setup(in.rate, kRate)) {
+    } else if (!stage_.setup(in.rate, rate_)) {
         if (!stage_.lock_err()) {
             refused_ = true;
             return false;
@@ -531,9 +570,9 @@ bool AgmSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         fprintf(stderr, "funeos: agm rate stage lock failed: %s\n", strerror(last_err_));
         return false;
     }
-    SinkGeometry g = sink_geometry(kRate, req, 32, 0, 2, 0);
+    SinkGeometry g = sink_geometry(rate_, req, 32, 0, 2, 0);
     if (staged_exact) {
-        uint64_t out = (uint64_t(req.period) * req.count * kRate + in.rate - 1) / in.rate;
+        uint64_t out = (uint64_t(req.period) * req.count * rate_ + in.rate - 1) / in.rate;
         g = SinkGeometry{req.period, uint32_t((out + req.period - 1) / req.period) + 1};
     }
     if (uint64_t(g.period) * g.count * kFrameBytes > UINT32_MAX / 2) {
@@ -550,7 +589,7 @@ bool AgmSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     }
     uint32_t buffer = g.period * g.count;
     uint32_t start = req.start_one ? g.period
-                     : req.start   ? uint32_t(std::min<uint64_t>(uint64_t(req.start) * kRate / in.rate, buffer))
+                     : req.start   ? uint32_t(std::min<uint64_t>(uint64_t(req.start) * rate_ / in.rate, buffer))
                                    : buffer;
     open_ = true;
     started_ = false;
@@ -560,10 +599,10 @@ bool AgmSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     last_index_ = 0;
     in_rate_ = in.rate;
     arm(false);
-    info.format = OutFormat::S16;
+    info.format = OutFormat::S32;
     info.channels = kChannels;
-    info.period = req.exact ? req.period : uint32_t(uint64_t(g.period) * in.rate / kRate);
-    info.buffer = req.exact ? req.period * req.count : uint32_t(uint64_t(buffer) * in.rate / kRate);
+    info.period = req.exact ? req.period : uint32_t(uint64_t(g.period) * in.rate / rate_);
+    info.buffer = req.exact ? req.period * req.count : uint32_t(uint64_t(buffer) * in.rate / rate_);
     return true;
 }
 
@@ -612,7 +651,7 @@ void AgmSink::refresh()
     uint64_t d = (uint64_t(index) + ring_bytes_ - last_index_) % ring_bytes_;
     int64_t el = now - last_ns_;
     if (el > 0) {
-        uint64_t expect = uint64_t(el) * kByteRate / 1000000000;
+        uint64_t expect = uint64_t(el) * byte_rate() / 1000000000;
         if (expect > d + ring_bytes_ / 2)
             d += (expect - d + ring_bytes_ / 2) / ring_bytes_ * ring_bytes_;
     }
@@ -679,8 +718,8 @@ int AgmSink::put_frames(const uint8_t* p, uint32_t frames)
             if (quit_ && quit_->load(std::memory_order_relaxed))
                 break;
             uint64_t need = uint64_t(std::min(frames - done, period_bytes_ / kFrameBytes)) * kFrameBytes;
-            long ns = long(std::clamp<uint64_t>(need * 1000000000 / kByteRate, 1000000,
-                                                uint64_t(period_bytes_) * 1000000000 / kByteRate));
+            long ns = long(std::clamp<uint64_t>(need * 1000000000 / byte_rate(), 1000000,
+                                                uint64_t(period_bytes_) * 1000000000 / byte_rate()));
             timespec s{0, ns};
             nanosleep(&s, nullptr);
             continue;
@@ -715,9 +754,9 @@ int AgmSink::write(const void* data, uint32_t frames)
     uint32_t used = 0;
     put_left_ = 0;
     put_err_ = 0;
-    if (stage_.run(data, frames, OutFormat::S16, put, this, &used))
+    if (stage_.run(data, frames, OutFormat::S32, put, this, &used))
         return int(frames);
-    uint32_t back = uint32_t(uint64_t(put_left_) * in_rate_ / kRate);
+    uint32_t back = uint32_t(uint64_t(put_left_) * in_rate_ / rate_);
     if (used > back)
         return int(used - back);
     return put_err_;
@@ -729,7 +768,7 @@ bool AgmSink::position(uint32_t& delay, timespec& ts)
         return false;
     refresh();
     uint64_t q = (wpos_ > rpos_ ? wpos_ - rpos_ : 0) / kFrameBytes;
-    delay = stage_.active() ? uint32_t(q * in_rate_ / kRate) + stage_.delay() : uint32_t(q);
+    delay = stage_.active() ? uint32_t(q * in_rate_ / rate_) + stage_.delay() : uint32_t(q);
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return true;
 }
@@ -743,7 +782,7 @@ int64_t AgmSink::deep_wait_ns(int64_t period_ns)
     if (ahead <= mark_bytes_)
         return period_ns;
     arm(true);
-    return std::max(period_ns, int64_t((ahead - mark_bytes_) * 1000000000 / kByteRate));
+    return std::max(period_ns, int64_t((ahead - mark_bytes_) * 1000000000 / byte_rate()));
 }
 
 bool AgmSink::flush()
@@ -767,7 +806,7 @@ void AgmSink::push_tail()
     if (!open_ || broken_)
         return;
     if (stage_.active())
-        stage_.flush(OutFormat::S16, put, this);
+        stage_.flush(OutFormat::S32, put, this);
     if (!started_ && wpos_ > rpos_)
         start();
 }
@@ -779,8 +818,8 @@ void AgmSink::drain()
     push_tail();
     if (!started_)
         return;
-    long period_us = long(uint64_t(period_bytes_) * 1000000 / kByteRate);
-    long limit_us = long(uint64_t(ring_bytes_) * 2000000 / kByteRate) + 200000;
+    long period_us = long(uint64_t(period_bytes_) * 1000000 / byte_rate());
+    long limit_us = long(uint64_t(ring_bytes_) * 2000000 / byte_rate()) + 200000;
     for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
         refresh();
         if (wpos_ <= rpos_)

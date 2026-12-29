@@ -94,6 +94,7 @@ trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
 trait kFilterFile "/sys/devices/platform/sa_sound_setting/digital_filter"
+trait kDacRateFile "/sys/bus/i2c/devices/0-0030/reg_val"
 trait kFilterWords {"fast_rolloff_low_latency","fast_rolloff_phase_compensated","slow_rolloff_low_latency","slow_rolloff_phase_compensated"}
 trait kCtlDop ""
 trait kCtlDre ""
@@ -233,7 +234,7 @@ trait kSleepWithRoute 0
 trait kLpaLong 1
 trait kLpaIdleWake 0
 trait kLpaBufferMs 20000
-trait kLpaRingBytes 16777216
+trait kLpaRingBytes 15400960
 trait kLpaPeriodBytes 8192
 trait kLpaRingMinBytes 0
 trait kLpaShallowBytes 65536
@@ -332,13 +333,13 @@ trait kReceiverPeriods 4
 trait kReceiverStart 0
 trait kHybrid 0
 trait kVolumeRamp 0
-trait kPcmRateMin 0
-trait kPcmRateMax 0
+trait kPcmRateMin 48000
+trait kPcmRateMax 192000
 trait kInternalCardId ""
 trait kCompanionCleared 1
 trait kPcmRateGaps {0}
 trait kMixRateMax 192000
-trait kPcmRateList {0}
+trait kPcmRateList {48000,96000,192000}
 trait kPhoneRingKb 5120
 trait kStreamPoolChunks 80
 trait kStreamMoovKb 16384

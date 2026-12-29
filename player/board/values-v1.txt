@@ -91,6 +91,7 @@ trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter "Digital Filter"
 trait kFilterFile ""
+trait kDacRateFile ""
 trait kFilterWords {}
 trait kCtlDop "DOP_EN"
 trait kCtlDre "DRE_EN"

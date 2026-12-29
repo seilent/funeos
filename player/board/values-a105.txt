@@ -94,6 +94,7 @@ trait kCodecKernel ""
 trait kCodecTables {{"/vendor/usr/share/audio_dac/ov_1293.tbl","/proc/icx_audio_cxd3778gf_data/ovt",15738},{"/vendor/usr/share/audio_dac/tc_1293.tbl","/proc/icx_audio_cxd3778gf_data/tct",968}}
 trait kCtlFilter ""
 trait kFilterFile ""
+trait kDacRateFile ""
 trait kFilterWords {}
 trait kCtlDop ""
 trait kCtlDre ""

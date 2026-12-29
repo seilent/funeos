@@ -126,6 +126,7 @@ constexpr const char* kUsbRoleRead = "";
 constexpr bool kGadgetLinkBound = true;
 constexpr const char* kUsbRoleSet = "";
 constexpr const char* kFilterFile = "";
+constexpr const char* kDacRateFile = "";
 constexpr const char* kJackSwitch2 = "";
 constexpr int kOutputPortPcm2 = -1;
 constexpr int kPortLevelMs = 0;

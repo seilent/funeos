@@ -1692,6 +1692,7 @@ bool shot_state(const std::string& name)
         {"restore-a105-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105, Board::DX160}},
         {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
         {"update-download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), kA30NoDebug},
+        {"update-download-refused", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), kOwnDownload},
         {"download-open", Page::Writing, Gate::Wait, fill(kA30Reading, {"12", "26"}), kA30LetGo},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},

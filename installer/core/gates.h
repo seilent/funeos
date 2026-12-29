@@ -99,6 +99,7 @@ extern const char* const kOwnTurnOn;
 extern const char* const kOwnStaysOn;
 extern const char* const kOwnOther;
 extern const char* const kOwnRefused;
+extern const char* const kOwnDownload;
 extern const char* const kOwnNotDone;
 extern const char* const kOwnUnseen;
 extern const char* const kOwnStateArmed;

@@ -25,12 +25,19 @@ constexpr const char* kOwnTool = "/usr/bin/funeos-writer arm ";
 constexpr const char* kOwnBusy = "another install is starting";
 constexpr const char* const kOwnLeft[] = {"not taken back", kOwnBusy,
                                          "the player is ending for its install"};
+constexpr const char* const kOwnFinal[] = {"tee entry ", "model: ", "layout: ", "heads: "};
 constexpr const char* kUpBattery = "/sys/class/power_supply/max1704x_battery/capacity";
 
 bool install_left(const std::string& why)
 {
     return std::any_of(std::begin(kOwnLeft), std::end(kOwnLeft),
                        [&](const char* w) { return why.find(w) != std::string::npos; });
+}
+
+bool install_final(const std::string& why)
+{
+    return std::any_of(std::begin(kOwnFinal), std::end(kOwnFinal),
+                       [&](const char* w) { return why.rfind(w, 0) == 0; });
 }
 
 std::string mb_up(uint64_t n) { return std::to_string((n + kUpMb - 1) / kUpMb); }
@@ -694,6 +701,15 @@ Flow::Step Flow::own_refused(const std::string& why)
                 state_name());
 }
 
+Flow::Step Flow::own_leave(const std::string& why)
+{
+    io_.log.line("own install: refused for good, " + journal_shown(why) + "; the run goes on in download mode");
+    ow_ = OwnRun();
+    own_read_ = true;
+    note(kOwnDownload);
+    return again();
+}
+
 Flow::Step Flow::own_undo(Adb& a)
 {
     const std::string file = std::string(kUpDir) + "/" + ow_.board->file, tool = kOwnTool;
@@ -735,7 +751,7 @@ Flow::Step Flow::own_arm(Adb& a, const Seen& s, const std::string& boot)
         ow_.sent = rc == 0 || install_left(why);
         if (!ow_.sent)
             sh_ok(a, rm);
-        return own_refused(why);
+        return ow_.off && !ow_.sent && install_final(why) ? own_leave(why) : own_refused(why);
     }
     if (io_.ui.cancelled())
         return own_undo(a);

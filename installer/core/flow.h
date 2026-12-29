@@ -617,6 +617,7 @@ private:
     Step own_install(Adb& a, const Seen& s, const std::string& boot);
     Step own_undo(Adb& a);
     Step own_refused(const std::string& why);
+    Step own_leave(const std::string& why);
     Step own_arm(Adb& a, const Seen& s, const std::string& boot);
     bool own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w);
     bool up_tried() const;

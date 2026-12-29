@@ -189,6 +189,7 @@ const char* const kOwnTurnOn =
 const char* const kOwnStaysOn = "The player did not turn off. Turn it off and on again, then {0}.";
 const char* const kOwnOther = "This is another player. Connect the first one again.";
 const char* const kOwnRefused = "The update did not start on the player ({0}). {1} to try again.";
+const char* const kOwnDownload = "The player cannot install this update by itself, so download mode is used.";
 const char* const kOwnNotDone = "funeOS {0} was not installed. The player still has funeOS {1}. {2} to try again.";
 const char* const kOwnUnseen = "funeOS has not started yet. If the player is off, turn it on, then {0}.";
 const char* const kOwnStateArmed = "funeOS can still be installed when the player starts.";

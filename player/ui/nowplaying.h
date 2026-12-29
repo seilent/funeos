@@ -1604,6 +1604,7 @@ private:
         int line = 0, x = 0, y = 0, a = 0, scale = 1;
         fx part = 0;
         bool big = false;
+        uint8_t lit = 0;
         Rect src, clip;
     };
     struct SheetRow {

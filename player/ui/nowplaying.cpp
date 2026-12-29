@@ -2844,6 +2844,7 @@ void NowPlaying::lyric_draws(int64_t now)
                 dy = spans_[0].dy;
                 rest.y0 = std::max(y0, clip.y0);
             }
+            d.lit = whole ? 1 : 2;
             for (size_t j = 0; !whole && j < spans_.size(); j++)
                 put(Rect{spans_[j].x0, std::max(y0, clip.y0), spans_[j].x1, std::min(y1, clip.y1)}, spans_[j].a,
                     spans_[j].dy);
@@ -2873,6 +2874,7 @@ void NowPlaying::lyric_draws(int64_t now)
             d.ver = s.ver;
             d.line = f.line;
             d.big = true;
+            d.lit = 2;
             d.src = c.box;
             d.scale = kGlowCut;
             d.part = dy & (kOne - 1);
@@ -7438,9 +7440,11 @@ bool NowPlaying::interacting(int64_t now) const
 
 void NowPlaying::lyric_ops(Frame& f, uint16_t first, Rect in, int alpha) const
 {
-    uint16_t id = (uint16_t)(first + kLyrQuadAt);
+    uint16_t still = (uint16_t)(first + kLyrQuadAt), lit = (uint16_t)(still + kLyrQuads);
+    uint16_t rows = (uint16_t)(still + std::count_if(lyr_draws_.begin(), lyr_draws_.end(),
+                                                     [](const LyrDraw& d) { return !d.lit; }));
     for (const LyrDraw& d : lyr_draws_) {
-        uint16_t at = id++;
+        uint16_t at = d.lit == 2 ? --lit : d.lit ? rows++ : still++;
         Rect clip = d.clip.intersect(in);
         int a = d.a * alpha >> 8;
         if (Op* o = clip.empty() || a <= 0 ? nullptr : f.add(OpKind::Quad, at)) {

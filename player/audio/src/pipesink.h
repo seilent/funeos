@@ -71,7 +71,7 @@ private:
     bool used_ = false;
     uint32_t applied_ = 0;
     PipeTarget cur_;
-    Resampler rs_{kRsCoefCap, false, false, true};
+    Resampler rs_{kRsCoefCap, false, true, true, RsForm::Link};
     int32_t* q27_ = nullptr;
     int32_t* res_ = nullptr;
     uint8_t* bytes_ = nullptr;

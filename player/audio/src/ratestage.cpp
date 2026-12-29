@@ -52,7 +52,7 @@ uint32_t q27_out(const int32_t* q27, uint32_t frames, OutFormat f, int32_t gain,
     return n * 4;
 }
 
-RateStage::RateStage(uint32_t coef_cap) : rs_(coef_cap, true)
+RateStage::RateStage(uint32_t coef_cap) : rs_(coef_cap, true, false, false, RsForm::Full)
 {
     q27_ = new int32_t[kStageChunk * 2];
     res_ = new int32_t[kStageOut * 2];

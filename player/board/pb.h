@@ -158,7 +158,7 @@ constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr int kVolumeIndexDb2[] = {-255};
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
-constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
+constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {3.6, 7, 7.9, 9.3, 10.1},
                           {10.4, 10.4, 10.4, 10.4, 10.4}, 60, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr uint32_t kApeExtraMax = 96000;

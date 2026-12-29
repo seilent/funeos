@@ -5,7 +5,14 @@
 namespace fa {
 
 constexpr uint32_t kRsTaps = 32;
-constexpr uint32_t kRsMaxTaps = 288;
+constexpr uint32_t kRsShortMax = 288;
+constexpr uint32_t kRsMaxTaps = 576;
+constexpr uint32_t kRsLinkTaps = 48;
+constexpr uint32_t kRsLowTaps = 128;
+constexpr uint32_t kRsHalfTaps = 19;
+constexpr uint32_t kRsHalfChunk = 512;
+constexpr uint32_t kRsHalves = 2;
+constexpr uint32_t kRsHalfRoom = kRsHalfTaps + kRsHalfChunk;
 constexpr uint32_t kRsServoTaps = 16;
 constexpr uint32_t kRsMaxPhases = 1024;
 constexpr uint32_t kRsServoPhases = 1024;
@@ -21,9 +28,12 @@ struct FilterRow {
     int32_t coef[2 * kFilterTaps] = {};
 };
 
+enum class RsForm : uint8_t { Short, Link, Full };
+
 class Resampler {
 public:
-    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false, bool sig = false, bool later = false);
+    explicit Resampler(uint32_t coef_cap = kRsCoefCap, bool half = false, bool sig = false, bool later = false,
+                       RsForm form = RsForm::Short);
     ~Resampler();
     Resampler(const Resampler&) = delete;
     Resampler& operator=(const Resampler&) = delete;
@@ -60,18 +70,28 @@ public:
     uint32_t in_rate() const { return in_rate_; }
     uint32_t out_rate() const { return out_rate_; }
     uint32_t taps() const { return taps_; }
-    uint32_t buffered() const { return have_ > pos_ ? have_ - pos_ : 0; }
+    uint32_t buffered() const
+    {
+        uint32_t n = have_ > pos_ ? have_ - pos_ : 0;
+        for (uint32_t s = halves_; s--;)
+            n = 2 * n + half_have_[s] - kRsHalfTaps / 2;
+        return n;
+    }
     int32_t held() const { return int32_t(have_ - pos_); }
     int32_t drift() const { return drift_; }
     const int32_t* coef() const { return coef_; }
     size_t coef_bytes() const { return size_t(cap_) * sizeof(int32_t); }
     uint32_t cap() const { return cap_; }
     const int32_t* buf() const { return buf_; }
-    size_t buf_bytes() const { return size_t(kRsBufFrames) * 2 * sizeof(int32_t); }
+    size_t buf_bytes() const { return buf_frames() * 2 * sizeof(int32_t); }
 
 private:
-    void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc);
+    void design(uint32_t phases, uint32_t taps, uint32_t rows, double fc, double beta = 0);
     void compact();
+    size_t buf_frames() const { return kRsBufFrames + (form_ == RsForm::Link ? kRsHalves * kRsHalfRoom : 0); }
+    int32_t* half_room(uint32_t s) { return buf_ + size_t(kRsBufFrames + s * kRsHalfRoom + half_have_[s]) * 2; }
+    uint32_t halve(uint32_t s, uint32_t n);
+    void put(const int32_t* in, uint32_t frames);
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t produce_half(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t produce_twice(int32_t* out, uint32_t cap, uint32_t end);
@@ -79,7 +99,7 @@ private:
 
     int32_t* coef_ = nullptr;
     int32_t* buf_ = nullptr;
-    int32_t mix_[kRsMaxTaps];
+    int32_t mix_[kRsServoTaps];
     uint32_t phases_ = 0, taps_ = 0, ahead_ = 0;
     uint32_t in_rate_ = 0, out_rate_ = 0;
     uint32_t step_q_ = 0, step_r_ = 0, den_ = 1;
@@ -87,6 +107,9 @@ private:
     int32_t drift_ = 0;
     uint32_t cap_ = 0;
     bool half_rows_ = false, sig_ = false;
+    RsForm form_ = RsForm::Short;
+    uint32_t halves_ = 0;
+    uint32_t half_have_[kRsHalves] = {};
     bool active_ = false, servo_ = false, fold_ = false, half_ = false, twice_ = false;
 };
 

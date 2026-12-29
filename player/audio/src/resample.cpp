@@ -1,6 +1,7 @@
 #include "resample.h"
 #include "eq.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -14,6 +15,20 @@ namespace {
 
 constexpr double kPi = 3.14159265358979323846;
 constexpr double kCut = 0.92;
+constexpr uint32_t kWideMin = 44100, kWideMax = 64000;
+struct RsWindow {
+    uint32_t taps;
+    double beta, cut;
+};
+constexpr RsWindow kLinkRows[] = {{104, 9, 0.95}, {kRsLinkTaps, 9, 0.96}};
+constexpr RsWindow kFullRows[] = {{kRsLowTaps, 8, 0.96}, {72, 9.5, 1}};
+constexpr int32_t kHalfRow[] = {330440768, -83705882, 28135041, -7640220, 1205749};
+constexpr auto kBessel = [] {
+    std::array<double, 20> q{};
+    for (size_t k = 0; k < q.size(); k++)
+        q[k] = 0.25 / double((k + 1) * (k + 1));
+    return q;
+}();
 constexpr uint32_t kHalfMinOut = 352800;
 
 uint32_t gcd(uint32_t a, uint32_t b)
@@ -24,6 +39,16 @@ uint32_t gcd(uint32_t a, uint32_t b)
         b = t;
     }
     return a;
+}
+
+double bessel0(double x2)
+{
+    double s = 1, t = 1;
+    for (double q : kBessel) {
+        t *= x2 * q;
+        s += t;
+    }
+    return s;
 }
 
 int32_t clamp32(int64_t v)
@@ -85,6 +110,8 @@ int32_t half_row(const int32_t* c, const int32_t* x)
 
 #if defined(__ARM_NEON)
 
+constexpr bool kPairRows = true;
+
 void fold_pair(const int32_t* c, const int32_t* f, const int32_t* b, uint32_t n, int64_t& l, int64_t& r)
 {
     int64x2_t s0 = vdupq_n_s64(0), s1 = s0;
@@ -118,6 +145,8 @@ void dot_pair(const int32_t* c, const int32_t* x, uint32_t n, int64_t& l, int64_
 }
 
 #else
+
+constexpr bool kPairRows = false;
 
 void fold_pair(const int32_t* c, const int32_t* f, const int32_t* b, uint32_t n, int64_t& l, int64_t& r)
 {
@@ -160,12 +189,13 @@ void plan(uint32_t in_rate, uint32_t out_rate, uint32_t& l, uint32_t& m, uint32_
         l /= r;
         m /= r;
     }
-    taps = std::min(kRsMaxTaps, std::max(kRsTaps, (kRsTaps * in_rate / out_rate + 7) & ~7u));
+    taps = std::min(kRsShortMax, std::max(kRsTaps, (kRsTaps * in_rate / out_rate + 7) & ~7u));
 }
 
 }
 
-Resampler::Resampler(uint32_t coef_cap, bool half, bool sig, bool later) : cap_(coef_cap), half_rows_(half), sig_(sig)
+Resampler::Resampler(uint32_t coef_cap, bool half, bool sig, bool later, RsForm form)
+    : cap_(coef_cap), half_rows_(half), sig_(sig), form_(form)
 {
     if (!later)
         alloc();
@@ -176,7 +206,7 @@ void Resampler::alloc()
     if (!coef_)
         coef_ = static_cast<int32_t*>(calloc(cap_, sizeof(int32_t)));
     if (!buf_)
-        buf_ = static_cast<int32_t*>(calloc(size_t(kRsBufFrames) * 2, sizeof(int32_t)));
+        buf_ = static_cast<int32_t*>(calloc(1, buf_bytes()));
 }
 
 Resampler::~Resampler()
@@ -185,8 +215,9 @@ Resampler::~Resampler()
     free(buf_);
 }
 
-void Resampler::design(uint32_t phases, uint32_t taps, uint32_t rows, double fc)
+void Resampler::design(uint32_t phases, uint32_t taps, uint32_t rows, double fc, double beta)
 {
+    const double beta2 = beta * beta, whole = bessel0(beta2);
     const double a1 = 0.48829, a2 = 0.14128, a3 = 0.01168, a0 = 1.0 - a1 - a2 - a3;
     double half = double(taps / 2 - 1);
     double s_p = sin(kPi * fc * half), c_p = cos(kPi * fc * half);
@@ -203,6 +234,8 @@ void Resampler::design(uint32_t phases, uint32_t taps, uint32_t rows, double fc)
             double u = double(p) / phases + half - double(k);
             double sinc = std::fabs(u) < 1e-9 ? 1.0 : s / (kPi * fc * u);
             double w = a0 + a1 * wc + a2 * (2 * wc * wc - 1) + a3 * (4 * wc * wc * wc - 3 * wc);
+            if (beta > 0)
+                w = bessel0(beta2 * std::max(0.0, 1 - 4 * u * u / (double(taps) * taps))) / whole;
             if (std::fabs(u) >= taps / 2.0)
                 w = 0;
             row[k] = fc * sinc * w;
@@ -254,16 +287,33 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     drift_ = 0;
     in_rate_ = in_rate;
     out_rate_ = out_rate;
+    halves_ = 0;
     if (!in_rate || !out_rate || in_rate == out_rate) {
         active_ = false;
         reset();
         return in_rate && out_rate;
     }
     uint32_t l = 0, m = 0, taps = 0;
+    if (form_ == RsForm::Link && out_rate <= kWideMax)
+        for (; halves_ < kRsHalves && in_rate % 2 == 0 && in_rate / 2 > out_rate / 5 * 9; halves_++)
+            in_rate /= 2;
     plan(in_rate, out_rate, l, m, taps);
     if (l > kRsMaxPhases || size_t(l) * taps > cap_) {
+        halves_ = 0;
         active_ = false;
         return false;
+    }
+    const uint32_t low = std::min(in_rate, out_rate);
+    double cut = kCut, beta = 0;
+    if (form_ != RsForm::Short && low <= kWideMax) {
+        const RsWindow& w = (form_ == RsForm::Link ? kLinkRows : kFullRows)[low >= kWideMin];
+        uint32_t n = (uint32_t(uint64_t(w.taps) * in_rate / low) + 7) & ~7u;
+        n = std::min(std::min(n, kRsMaxTaps), (cap_ / l) & ~7u);
+        if (n > taps) {
+            taps = n;
+            cut = w.cut;
+            beta = w.beta;
+        }
     }
     phases_ = l;
     taps_ = taps;
@@ -272,7 +322,7 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
     step_q_ = m / l;
     step_r_ = m % l;
     bool hb = half_rows_ && in_rate == 2 * out_rate && out_rate >= kHalfMinOut;
-    design(l, taps_, l, (hb ? 1.0 : kCut) * double(std::min(in_rate, out_rate)) / double(in_rate));
+    design(l, taps_, l, (hb ? 1.0 : cut) * double(low) / double(in_rate), hb ? 0 : beta);
     fold_ = l == 1 && !coef_[taps_ - 1];
     for (uint32_t k = 0; fold_ && k < taps_ / 2 - 1; k++)
         fold_ = coef_[k] == coef_[taps_ - 2 - k];
@@ -348,6 +398,11 @@ void Resampler::reset()
     uint32_t pre = taps_ ? back() : 0;
     memset(buf_, 0, size_t(pre) * 2 * sizeof(int32_t));
     pos_ = have_ = pre;
+    for (uint32_t s = 0; s < halves_; s++) {
+        half_have_[s] = 0;
+        memset(half_room(s), 0, size_t(kRsHalfTaps / 2) * 2 * sizeof(int32_t));
+        half_have_[s] = kRsHalfTaps / 2;
+    }
 }
 
 void Resampler::compact()
@@ -360,13 +415,51 @@ void Resampler::compact()
     pos_ -= s;
 }
 
+uint32_t Resampler::halve(uint32_t s, uint32_t n)
+{
+    const uint32_t have = half_have_[s] + n;
+    half_have_[s] = 0;
+    int32_t* b = half_room(s);
+    int32_t* out = s + 1 < halves_ ? half_room(s + 1) : buf_ + size_t(have_) * 2;
+    uint32_t at = 0, made = 0;
+    for (; at + kRsHalfTaps <= have; at += 2, made++)
+        for (uint32_t c = 0; c < 2; c++) {
+            const int32_t* x = b + size_t(at) * 2 + c;
+            int64_t a = (int64_t(x[18]) + 1) * (1 << 29);
+            a += int64_t(kHalfRow[0]) * (x[16] + x[20]);
+            a += int64_t(kHalfRow[1]) * (x[12] + x[24]);
+            a += int64_t(kHalfRow[2]) * (x[8] + x[28]);
+            a += int64_t(kHalfRow[3]) * (x[4] + x[32]);
+            a += int64_t(kHalfRow[4]) * (x[0] + x[36]);
+            *out++ = clamp32(a >> 30);
+        }
+    half_have_[s] = have - at;
+    memmove(b, b + size_t(at) * 2, size_t(have - at) * 2 * sizeof(int32_t));
+    return made;
+}
+
+void Resampler::put(const int32_t* in, uint32_t frames)
+{
+    memcpy(halves_ ? half_room(0) : buf_ + size_t(have_) * 2, in, size_t(frames) * 2 * sizeof(int32_t));
+    for (uint32_t s = 0; s < halves_; s++)
+        frames = halve(s, frames);
+    have_ += frames;
+}
+
 uint32_t Resampler::flush(int32_t* out, uint32_t cap)
 {
     if (!active_)
         return 0;
     uint32_t pad = ahead_;
-    if (have_ + pad > kRsBufFrames)
+    if (have_ + pad + kRsHalfTaps > kRsBufFrames)
         compact();
+    for (uint32_t s = 0; s < halves_; s++) {
+        uint32_t n = kRsHalfTaps / 2;
+        memset(half_room(s), 0, size_t(n) * 2 * sizeof(int32_t));
+        for (uint32_t k = s; k < halves_; k++)
+            n = halve(k, n);
+        have_ += n;
+    }
     uint32_t end = have_;
     memset(buf_ + size_t(have_) * 2, 0, size_t(pad) * 2 * sizeof(int32_t));
     have_ += pad;
@@ -488,8 +581,16 @@ uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
             for (uint32_t k = 0; k < t; k++)
                 mix_[k] = c0[k] + int32_t((int64_t(c1[k] - c0[k]) * mu) >> kRsServoShift);
         }
-        int32_t l = fold_ ? (half_ ? fold<2>(c, x, back) : fold<1>(c, x, back)) : dot(c, x, t);
-        int32_t r = fold_ ? (half_ ? fold<2>(c, x + 1, back) : fold<1>(c, x + 1, back)) : dot(c, x + 1, t);
+        int32_t l, r;
+        if (kPairRows && form_ != RsForm::Short) {
+            int64_t al = int64_t(1) << 29, ar = al;
+            dot_pair(c, x, t, al, ar);
+            l = clamp32(al >> 30);
+            r = clamp32(ar >> 30);
+        } else {
+            l = fold_ ? (half_ ? fold<2>(c, x, back) : fold<1>(c, x, back)) : dot(c, x, t);
+            r = fold_ ? (half_ ? fold<2>(c, x + 1, back) : fold<1>(c, x + 1, back)) : dot(c, x + 1, t);
+        }
         out[2 * made] = sig_ ? clamp_sig(l) : l;
         out[2 * made + 1] = sig_ ? clamp_sig(r) : r;
         made++;
@@ -515,8 +616,9 @@ uint32_t Resampler::run(const int32_t* in, uint32_t frames, int32_t* out, uint32
     uint32_t made = 0, took = 0;
     while (took < frames && made < cap) {
         uint32_t n = std::min(frames - took, kRsBufFrames - have_);
-        memcpy(buf_ + size_t(have_) * 2, in + size_t(took) * 2, size_t(n) * 2 * sizeof(int32_t));
-        have_ += n;
+        if (halves_)
+            n = std::min(n, kRsHalfChunk);
+        put(in + size_t(took) * 2, n);
         took += n;
         made += produce(out + size_t(made) * 2, cap - made, UINT32_MAX);
         compact();

@@ -138,7 +138,7 @@ trait kGpuDriftHz 0
 trait kRowsOut 1
 trait kMvSmooth 0
 trait kMvGpu 0
-trait kMvMixRows 0
+trait kMvMixRows 64
 trait kMvGroundMax 1280
 trait kUiRt 0
 trait kOutPace 0

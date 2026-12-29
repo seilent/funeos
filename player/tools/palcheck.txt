@@ -136,12 +136,13 @@ ui/keyboard.cpp|plate(2, 1, sheet_.ring[l.place], px(pl.side), kWhite);|1
 ui/list.cpp|ok = (l.e ? f.draw(bc, run, x64, y, kWhite, 256, bz)|1
 ui/list.cpp|: f.draw(bc, l.st, l.s.c_str(), x64, y, kWhite, 256, bz)) &&|1
 ui/list.cpp|c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite, a);|1
-ui/lock.cpp|px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha));|1
-ui/lock.cpp|power_band().y0 + px(kNpStatus.height) / 2, 256, kWhite);|1
-ui/lock.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite,|1
-ui/lock.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
-ui/lock.cpp|ok = fonts_.draw(c, runs_[i], x64, base[i], kWhite, al[i]) && ok;|1
 ui/lock.cpp|px(tok::lockLyricBaseline) + oy, kWhite, a);|1
+ui/lock.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite, a);|1
+ui/lock.cpp|c.fill(r, tok::color_tile);|1
+ui/lock.cpp|c.blend(r, tok::color_tile, a);|1
+ui/lock.cpp|px(tok::saverClockBaseline) + oy, kWhite, alpha256(role::saverClock.alpha) * a / 256);|1
+ui/lock.cpp|power_band().y0 + px(kNpStatus.height) / 2 + oy, a, kWhite);|1
+ui/lock.cpp|ok = fonts_.draw(c, l.runs[i], to64(tok::lockTextX) + 64 * ox, l.base[i] + oy, kWhite, al[i] * a / 256) &&|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1

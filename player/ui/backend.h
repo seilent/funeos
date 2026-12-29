@@ -38,7 +38,7 @@ constexpr uint16_t kSetupOpPage = 253 + Frame::kOps, kSetupOpScrim = kSetupOpPag
                    kSetupOpToastScrim = kSetupOpPage + 3, kSetupOpToast = kSetupOpPage + 4;
 constexpr uint16_t kNavBand = 364, kNavGlyphs = 365;
 constexpr uint16_t kWord0 = 313, kWordIds = 20;
-constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
+constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295, kLockGround0 = 297, kLockGrounds = 2;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 constexpr uint16_t kListInk = 437, kListArt = 438, kListArts = 2, kJumpLetter = kListArt + kListArts;
 constexpr uint16_t kSaverText = 199, kSaverTexts = 6;

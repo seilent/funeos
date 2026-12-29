@@ -358,7 +358,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {kNpStrip0, kNpStripIds},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 4},  {349, 11},
+                                                            {274, 11}, {285, 8},  {293, 6},  {349, 11},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
                                                             {kListArt, kListArts}, {kJumpLetter, 1},
@@ -506,7 +506,8 @@ static_assert(layer_ids(LayerBlock::QpPage).first == kQpPage0 &&
                   layer_ids(LayerBlock::QpPage).count == kQpPageIds,
               "the Quickplay page layers sit in the QpPage block");
 static_assert(layer_ids(LayerBlock::Lock).first == kLockSheet && layer_in(LayerBlock::Lock, kLockPage) &&
-                  layer_in(LayerBlock::Lock, kLockLyric0 + 1),
+                  layer_in(LayerBlock::Lock, kLockLyric0 + 1) && kLockGround0 == kLockLyric0 + 2 &&
+                  layer_in(LayerBlock::Lock, kLockGround0 + kLockGrounds - 1),
               "the lock layers sit in the Lock block");
 static_assert(layer_ids(LayerBlock::Hud).first == op_ids(OpFamily::Hud).first &&
                   layer_ids(LayerBlock::Hud).count == op_ids(OpFamily::Hud).count,
@@ -2701,7 +2702,7 @@ public:
     bool lock_armed() const { return lock_armed_; }
     const LockPage& lock() const { return lock_; }
     int lock_offset() const { return lock_.offset(now_); }
-    bool lock_stale() const { return lock_sheet_ || lock_under_; }
+    bool lock_stale() const { return lock_.owed() || lock_lost() || lock_under_; }
     uint32_t lock_sheets() const { return lock_sheets_; }
     uint32_t lock_unders() const { return lock_unders_; }
     bool cover_kept() const { return cover_img_ != nullptr; }
@@ -4286,7 +4287,16 @@ private:
     bool lock_keep() const;
     void lock_warm(int64_t now);
     void lock_warm_set();
-    Rect lock_raster(int64_t now);
+    Rect lock_raster();
+    void lock_paint(const Rect* parts, int n);
+    bool lock_lost() const { return kPageOwn && layer1_gen_ != lock_l1_; }
+    void lock_named(uint32_t page, uint32_t sheet);
+    bool lock_newest() const;
+    bool lock_ground_open(bool now = false);
+    bool lock_ground_take(bool cut = false, bool now = false);
+    bool lock_ground_whole() const;
+    int lock_ground_a(int64_t now) const;
+    bool lock_whole(uint16_t id, uint32_t version) const;
     void lock_hide();
     void lock_end();
     void lock_text();
@@ -4312,18 +4322,23 @@ private:
         App* app = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+    };
+    struct LockGround {
+        std::shared_ptr<const Image> img;
+        uint32_t ver = 0;
     };
     struct LockHooks : FrameHooks {
         App& a;
         explicit LockHooks(App& app) : a(app) {}
         int warm(uint16_t* ids, int cap) override;
     };
-    static constexpr uint16_t kLockOpPage = op_ids(OpFamily::Np).first, kLockOpSheet = kLockOpPage + 1,
-                              kLockOpLyric = kLockOpPage + 2, kLockOpToast = kLockOpPage + 3;
+    static constexpr uint16_t kLockOpPage = op_ids(OpFamily::Np).first, kLockOpFill = kLockOpPage + 1,
+                              kLockOpGround = kLockOpPage + 2, kLockOpSheet = kLockOpPage + 3,
+                              kLockOpLyric = kLockOpSheet + LockPage::kInks, kLockOpToast = kLockOpLyric + 1;
     static_assert(kLockOpToast + 2 < op_ids(OpFamily::Np).end(), "the lock ops and the toast ops fit the np op block");
-    void lock_paint(int64_t now, Rect r, Rect changed);
     bool lock_lyric_due(int64_t now) const;
     void lock_ops(int64_t now, int off, int a);
     bool lock_post(Presenter& p, int64_t now);
@@ -6854,15 +6869,20 @@ private:
     bool np_held_ = false;
     LockPage lock_;
     uint32_t lock_said_ = 0;
-    bool lock_armed_ = false, lock_shown_ = false, lock_sheet_ = false, lock_under_ = false;
+    bool lock_armed_ = false, lock_shown_ = false, lock_under_ = false;
     uint64_t frame_seq_ = 0, lock_seq_ = 0, full_gen_ = 0, lock_gen_ = 0, lock_sig_ = 0, qp_req_seq_ = 0,
              row_req_seq_ = 0;
-    uint32_t lock_sheets_ = 0, lock_unders_ = 0, lock_ver_ = 0, lock_lyric_ver_ = 0;
+    uint32_t lock_sheets_ = 0, lock_unders_ = 0, lock_ver_ = 1u << 30, lock_lyric_ver_ = 0;
     int lock_lyric_slot_ = -1, lock_lyric_a_ = -1;
-    bool lock_warm_ = false, lock_warm_due_ = false, lock_old_ = false, lock_rest_ = false, lock_valid_[2] = {};
+    bool lock_warm_ = false, lock_warm_due_ = false, lock_old_ = false, lock_rest_ = false, lock_held_ = false,
+         lock_valid_[2] = {};
     uint64_t lock_warm_seq_ = 0;
-    uint32_t lock_l0_ = 0, lock_l1_ = 0, lock_want_[2] = {}, lock_named_[2] = {};
-    Rect lock_owe_;
+    uint32_t lock_l0_ = 0, lock_l1_ = 0, lock_want_[2] = {}, lock_named_[2] = {}, lock_text_gen_ = 0,
+             lock_ground_ver_ = 0;
+    LockGround lock_ground_[kLockGrounds];
+    int lock_gi_ = 0;
+    Rect lock_owe_, lock_ink_[LockPage::kInks];
+    int lock_inks_ = 0;
     DamageLog lock_log_;
     LockSrc lock_src_;
     Frame lock_fr_;

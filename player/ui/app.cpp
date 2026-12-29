@@ -4773,7 +4773,7 @@ void App::draw_pan(int64_t now, Presenter& p)
 void App::gpu_cpu_layers()
 {
     over_dirty_ = over_dirty_ || over_ != Over::None;
-    lock_sheet_ = lock_under_ = true;
+    lock_under_ = true;
     saver_.invalidate();
     lock_.invalidate();
     backend_.full_redraw();
@@ -20239,35 +20239,118 @@ void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail)
 
 bool App::lock_pending() const { return off_ && lock_armed_ && lock_on() && !storage_; }
 
-bool App::lock_keep() const { return lock_warm_ && frame_seq_ == lock_warm_seq_ && layer1_gen_ == lock_l1_; }
+bool App::lock_keep() const { return lock_warm_ && frame_seq_ == lock_warm_seq_; }
 
-Rect App::lock_raster(int64_t now)
+Rect App::lock_raster()
 {
-    Rect d = lock_.damage();
-    if (lock_sheet_) {
-        lock_paint(now, kScreen, d);
-        lock_sheet_ = false;
-        lock_sheets_++;
-        return kScreen;
-    }
-    if (!d.empty())
-        lock_paint(now, d, d);
+    prof::Scope pl(prof::Layer1);
+    const bool lost = lock_lost();
+    lock_sheets_ += lost || lock_.full();
+    if (lock_.full())
+        lock_owe_ = kScreen;
+    Rect parts[LockPage::kInks], d;
+    fonts_.begin_frame(-1);
+    int n = lock_.take(parts);
+    lock_text_gen_ = lock_.text_gen();
+    if (lost)
+        lock_paint(&kScreen, 1);
+    else if (kPageOwn && n > 0)
+        lock_paint(parts, n);
+    fonts_.begin_frame(kGlyphCap);
+    if (!n)
+        return {};
+    for (int i = 0; i < n; i++)
+        d = d.unite(parts[i]);
+    lock_log_.add(lock_ver_, lock_ver_ + 1, parts, n);
+    lock_ver_++;
     return d;
 }
+
+void App::lock_paint(const Rect* parts, int n)
+{
+    menu_scratch();
+    lock_l1_ = layer1_gen_;
+    Canvas c = layer_canvas(layer_[1]);
+    for (int i = 0; i < n; i++) {
+        c.set_clip(parts[i]);
+        c.ground(parts[i], tok::key_layer);
+        lock_.paint(c, 0, 0, 256);
+    }
+}
+
+void App::lock_named(uint32_t page, uint32_t sheet)
+{
+    lock_named_[0] = page;
+    lock_named_[1] = sheet;
+    lock_valid_[0] = lock_valid_[1] = true;
+    if (sheet == lock_ver_)
+        lock_inks_ = lock_.inks(lock_ink_);
+}
+
+bool App::lock_newest() const { return lock_text_gen_ == lock_.text_gen() && lock_version(1) == lock_ver_; }
+
+bool App::lock_ground_open(bool now)
+{
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+    LockGround& at = lock_ground_[lock_gi_];
+    const bool cut = at.img && at.img != (b ? b->plain : nullptr);
+    if (cut) {
+        at = {};
+        lock_owe_ = kScreen;
+        room_freed();
+    }
+    return lock_ground_take(true, now) || cut;
+}
+
+bool App::lock_ground_take(bool cut, bool now)
+{
+    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+    std::shared_ptr<const Image> g = b ? b->plain : nullptr;
+    LockGround &at = lock_ground_[lock_gi_], &next = lock_ground_[lock_gi_ ^ 1];
+    const bool stands = g == at.img;
+    bool moved = next.img != (stands ? nullptr : g);
+    if (moved) {
+        const bool held = next.img != nullptr;
+        next = {};
+        if (!stands && g) {
+            next.img = g;
+            next.ver = ++lock_ground_ver_;
+        }
+        if (held)
+            room_freed();
+    }
+    if (!stands && (!g || now || lock_ground_whole()) && (cut || lock_newest())) {
+        const bool held = at.img != nullptr;
+        at = {};
+        if (held)
+            room_freed();
+        lock_gi_ ^= g ? 1 : 0;
+        lock_owe_ = kScreen;
+        moved = true;
+    }
+    lock_.set_ground(lock_ground_[lock_gi_].img);
+    return moved;
+}
+
+bool App::lock_ground_whole() const
+{
+    const int i = lock_gi_ ^ 1;
+    return lock_ground_[i].img && lock_whole((uint16_t)(kLockGround0 + i), lock_ground_[i].ver);
+}
+
+int App::lock_ground_a(int64_t) const { return lock_ground_[lock_gi_].img ? 256 : 0; }
 
 void App::lock_warm(int64_t now)
 {
     if (style_on())
         return;
     lock_text();
-    lock_.set_ground(np_.backdrop_ref());
+    lock_ground_open();
     lock_.show(now);
-    lock_sheet_ = lock_under_ = true;
-    lock_raster(now);
+    lock_under_ = true;
     render_page_under(now);
-    lock_named_[0] = layer0_gen_;
-    lock_named_[1] = lock_ver_;
-    lock_valid_[0] = lock_valid_[1] = true;
+    lock_raster();
+    lock_named(layer0_gen_, lock_ver_);
     lock_warm_ = true;
     lock_warm_seq_ = frame_seq_;
     lock_warm_set();
@@ -20275,10 +20358,20 @@ void App::lock_warm(int64_t now)
 
 void App::lock_warm_set()
 {
-    uint16_t ids[4];
+    uint16_t ids[4 + kLockGrounds];
     int n = 0;
-    if ((lock_shown_ || lock_warm_) && !style_on()) {
+    const bool on = (lock_shown_ || lock_warm_) && !style_on();
+    if (on)
         ids[n++] = kLockSheet;
+    for (int i = 0; i < kLockGrounds; i++) {
+        if (!on && (style_on() || !lock_pending()) && lock_ground_[i].img) {
+            lock_ground_[i] = {};
+            room_freed();
+        }
+        if (lock_ground_[i].img)
+            ids[n++] = (uint16_t)(kLockGround0 + i);
+    }
+    if (on) {
         ids[n++] = kLockPage;
         for (int s = 0; s < 2; s++)
             if (lock_.lyric_on(s))
@@ -20295,16 +20388,18 @@ void App::lock_show(int64_t now, bool keep, bool same)
     }
     lock_armed_ = false;
     lock_shown_ = true;
+    lock_held_ = false;
     lock_said_ = 0;
     if (style_on()) {
         style_lock_feed(now);
         return;
     }
     lock_text();
-    lock_.set_ground(np_.backdrop_ref());
+    if (lock_text_gen_ != lock_.text_gen())
+        lock_valid_[1] = false;
+    lock_ground_open(true);
     lock_.show(now, !keep);
     lock_seq_ = frame_seq_;
-    lock_sheet_ = !keep;
     lock_under_ = lock_under_ || !keep;
     if (!keep) {
         lock_sig_ = lock_sig();
@@ -20312,7 +20407,7 @@ void App::lock_show(int64_t now, bool keep, bool same)
     } else if (same) {
         lock_gen_ = lock_gen();
     }
-    lock_raster(now);
+    lock_raster();
     lock_owe_ = kScreen;
     lock_rest_ = true;
     lock_warm_set();
@@ -20410,11 +20505,8 @@ uint64_t App::lock_gen() const
 void App::lock_check()
 {
     uint64_t s = lock_sig(), g = lock_gen();
-    if (s != lock_sig_)
-        lock_sheet_ = lock_under_ = true;
-    if (g != lock_gen_ || layer0_gen_ != lock_l0_)
+    if (s != lock_sig_ || g != lock_gen_ || layer0_gen_ != lock_l0_)
         lock_under_ = true;
-    lock_sheet_ = lock_sheet_ || layer1_gen_ != lock_l1_;
     lock_sig_ = s;
     lock_gen_ = g;
 }
@@ -20485,16 +20577,16 @@ void App::render_page_under(int64_t now)
 
 void App::lock_layers(int64_t now)
 {
-    if (lock_seq_ != frame_seq_)
-        lock_sheet_ = lock_under_ = true;
-    lock_seq_ = frame_seq_;
-    if (turning()) {
-        turn_land(now);
-        lock_sheet_ = lock_under_ = true;
+    if (lock_seq_ != frame_seq_ || turning()) {
+        lock_owe_ = kScreen;
+        lock_under_ = true;
     }
+    lock_seq_ = frame_seq_;
+    if (turning())
+        turn_land(now);
     lock_check();
-    if (lock_sheet_)
-        lock_raster(now);
+    if (lock_lost())
+        lock_owe_ = lock_raster().unite(lock_owe_);
     if (lock_under_)
         render_page_under(now);
     lock_warm_set();
@@ -20678,21 +20770,23 @@ void App::style_lock_event(const Event& e, int64_t now)
 
 bool App::lock_due() const
 {
-    if (lock_sheet_ || lock_under_ || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_ ||
-        !lock_owe_.empty() || lock_switch())
+    if (lock_under_ || lock_lost() || lock_seq_ != frame_seq_ || lock_sig() != lock_sig_ || lock_gen() != lock_gen_ ||
+        !lock_owe_.empty() || lock_switch() || (lock_ground_whole() && lock_newest()))
         return true;
     if ((!lock_.dragging() && (lock_.moving(now_) || lock_.committing())) ||
         lock_.offset(now_) != lock_.drawn_offset() || lock_.sheet_alpha(now_) != lock_.drawn_alpha() ||
-        !lock_.damage().empty() || lock_.lyric_fading(now_) || lock_lyric_due(now_))
+        lock_.owed() || lock_.lyric_fading(now_) || lock_lyric_due(now_))
         return true;
     return toast_.moving(now_) || toast_drawn_ != toast_.visible(now_);
 }
+
+bool App::lock_whole(uint16_t id, uint32_t version) const { return backend_.layer_whole(id, version); }
 
 uint32_t App::lock_version(int i) const
 {
     uint16_t id = i ? kLockSheet : kLockPage;
     uint32_t v = i ? lock_ver_ : layer0_gen_;
-    bool older = lock_valid_[i] && !backend_.layer_whole(id, v) && backend_.layer_whole(id, lock_named_[i]);
+    bool older = lock_valid_[i] && !lock_whole(id, v) && lock_whole(id, lock_named_[i]);
     return older ? lock_named_[i] : v;
 }
 
@@ -20706,17 +20800,19 @@ void App::lock_name_current()
 
 bool App::LockSrc::layer(uint16_t id, LayerRef& r) const
 {
-    if (id != kLockSheet && id != kLockPage)
+    const int i = id - kLockGround0;
+    const Image* g = i >= 0 && i < kLockGrounds ? app->lock_ground_[i].img.get() : nullptr;
+    const bool sheet = id == kLockSheet && kPageOwn && !app->lock_lost(),
+               page = id == kLockPage && !app->lock_under_ && app->layer0_gen_ == app->lock_l0_;
+    if (!g && !sheet && !page)
         return false;
-    if ((id == kLockSheet && app->layer1_gen_ != app->lock_l1_) ||
-        (id == kLockPage && (app->lock_under_ || app->layer0_gen_ != app->lock_l0_)))
-        return false;
-    r.s = app->layer_[id == kLockSheet ? 1 : 0].surface();
+    r.s = g ? Surface{const_cast<Pix*>(g->mem.data()), g->w, g->w, g->h} : app->layer_[sheet ? 1 : 0].surface();
+    r.mask = sheet ? mask_of(app->layer_[1]) : nullptr;
     r.key = tok::key_layer;
-    r.fmt = LayerFmt::Opaque;
+    r.fmt = sheet ? LayerFmt::Masked : LayerFmt::Opaque;
     r.keyed = false;
-    r.gen = id == kLockSheet ? app->lock_ver_ : app->layer0_gen_;
-    r.bind = LayerBind::Live;
+    r.gen = g ? app->lock_ground_[i].ver : sheet ? app->lock_ver_ : app->layer0_gen_;
+    r.bind = g ? LayerBind::Still : LayerBind::Live;
     return true;
 }
 
@@ -20725,8 +20821,19 @@ bool App::LockSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
     return id == kLockSheet && app->lock_log_.span(v0, v1, r);
 }
 
+int App::LockSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    return id == kLockSheet ? app->lock_log_.bands(v0, v1, out, cap, true) : -1;
+}
+
 bool App::LockSrc::extent(uint16_t id, PaintedExt& e) const
 {
+    if (id == kLockSheet) {
+        e.r = kScreen;
+        e.version = app->lock_ver_;
+        e.bind = PaintedBind::Twin;
+        return !kPageOwn;
+    }
     int s = id - kLockLyric0;
     if (s < 0 || s > 1 || !app->lock_.lyric_on(s))
         return false;
@@ -20738,6 +20845,12 @@ bool App::LockSrc::extent(uint16_t id, PaintedExt& e) const
 
 Painted App::LockSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
+    if (id == kLockSheet) {
+        if (v != app->lock_ver_ && v != app->lock_want_[1])
+            return Painted::Gone;
+        app->lock_.paint(c, ox, oy, a);
+        return Painted::Done;
+    }
     int s = id - kLockLyric0;
     if (s < 0 || s > 1 || !app->lock_.lyric_on(s) || v != app->lock_.lyric_ver(s))
         return Painted::Gone;
@@ -20751,21 +20864,6 @@ int App::LockHooks::warm(uint16_t* ids, int cap)
         if (a.lock_.lyric_on(s))
             ids[n++] = (uint16_t)(kLockLyric0 + s);
     return n;
-}
-
-void App::lock_paint(int64_t now, Rect r, Rect changed)
-{
-    prof::Scope pl(prof::Layer1);
-    fonts_.begin_frame(-1);
-    menu_scratch();
-    lock_l1_ = layer1_gen_;
-    Canvas lc(layer_[1].surface());
-    lock_.render(lc, now, r, true);
-    fonts_.begin_frame(kGlyphCap);
-    if (changed.empty())
-        return;
-    lock_log_.add(lock_ver_, lock_ver_ + 1, changed);
-    lock_ver_++;
 }
 
 bool App::lock_lyric_due(int64_t now) const
@@ -20791,18 +20889,37 @@ void App::lock_ops(int64_t now, int off, int a)
             if (a >= 256)
                 o->clip = Rect{0, kPortraitH - off, kPortraitW, kPortraitH};
         }
-    if (Op* o = f.add(OpKind::Quad, kLockOpSheet)) {
-        o->layer = kLockSheet;
-        o->version = lock_want_[1];
-        o->src = kScreen;
-        o->xf = Xform::at(0, -fx_int(off));
-        o->a = a;
-        if (off > 0 && a >= 256) {
-            o->blend = Blend::Copy;
-            o->part = true;
-            o->covers = true;
+    const int g = lock_ground_a(now), ga = g * a / 256;
+    if (g < 256)
+        if (Op* o = f.add(OpKind::Fill, kLockOpFill)) {
+            o->rgb = palette(dark_scheme()).bg;
+            o->src = Rect{0, -off, kPortraitW, kPortraitH - off};
+            o->a = a * (256 - g) * 256 / (256 * 256 - a * g);
         }
-    }
+    if (g > 0)
+        if (Op* o = f.add(OpKind::Quad, kLockOpGround)) {
+            o->layer = (uint16_t)(kLockGround0 + lock_gi_);
+            o->version = lock_ground_[lock_gi_].ver;
+            o->src = kScreen;
+            o->xf = Xform::at(0, -fx_int(off));
+            o->a = ga;
+            if (ga >= 256) {
+                o->blend = Blend::Copy;
+                o->part = true;
+                o->covers = true;
+            }
+        }
+    Rect ink[LockPage::kInks];
+    int inks = lock_want_[1] == lock_ver_ ? lock_.inks(ink) : lock_inks_;
+    const Rect* at = lock_want_[1] == lock_ver_ ? ink : lock_ink_;
+    for (int i = 0; i < inks; i++)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(kLockOpSheet + i))) {
+            o->layer = kLockSheet;
+            o->version = lock_want_[1];
+            o->src = at[i];
+            o->xf = Xform::at(0, -fx_int(off));
+            o->a = a;
+        }
     int s = lock_.lyric_slot(now);
     if (lock_.lyric_on(s))
         if (Op* o = f.add(OpKind::Quad, kLockOpLyric)) {
@@ -20829,15 +20946,16 @@ bool App::lock_post(Presenter& p, int64_t now)
     fonts_.begin_frame(kGlyphCap);
     if (shown == fd::Shown::Cpu)
         p.present(d);
-    lock_owe_ = shown == fd::Shown::Held || backend_.due() ? d : Rect{};
-    if (shown == fd::Shown::Held)
+    lock_held_ = shown == fd::Shown::Held;
+    lock_owe_ = lock_held_ || backend_.due() ? d : Rect{};
+    if (lock_held_)
         return false;
     lock_rest_ = false;
     if (shown != fd::Shown::None) {
         bool cpu = shown == fd::Shown::Cpu;
-        lock_named_[0] = cpu ? layer0_gen_ : lock_want_[0];
-        lock_named_[1] = cpu ? lock_ver_ : lock_want_[1];
-        lock_valid_[0] = lock_valid_[1] = true;
+        if (cpu && lock_want_[1] != lock_ver_)
+            lock_owe_ = kScreen;
+        lock_named(cpu ? layer0_gen_ : lock_want_[0], cpu ? lock_ver_ : lock_want_[1]);
         lock_old_ = lock_named_[1] != lock_ver_;
     }
     toast_drawn_ = drawn;
@@ -20850,8 +20968,10 @@ bool App::lock_post(Presenter& p, int64_t now)
 
 void App::draw_lock(int64_t now, Presenter& p)
 {
-    if (lock_seq_ + 1 != frame_seq_ || turning())
-        lock_sheet_ = lock_under_ = true;
+    if (lock_seq_ + 1 != frame_seq_ || turning()) {
+        lock_owe_ = kScreen;
+        lock_under_ = true;
+    }
     lock_seq_ = frame_seq_;
     if (turning())
         turn_land(now);
@@ -20859,7 +20979,9 @@ void App::draw_lock(int64_t now, Presenter& p)
     int64_t at = p.show_at(now);
     int off = lock_.offset(at), a = lock_.sheet_alpha(at);
     bool shifted = off > 0 || lock_.drawn_offset() > 0 || (lock_.moving(at) && !lock_.dragging());
-    Rect r = lock_raster(now);
+    Rect r = (lock_held_ || lock_version(1) != lock_ver_) && !lock_.dirty() && !lock_lost() ? Rect{} : lock_raster();
+    if (lock_ground_take())
+        lock_warm_set();
     if (lock_version(1) != lock_ver_) {
         r = Rect{};
         lock_old_ = true;
@@ -42814,9 +42936,10 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (lock_shown_ && !style_on()) {
         lock_text();
-        lock_.set_ground(np_.backdrop_ref());
         lock_check();
     }
+    if ((lock_shown_ || lock_warm_) && !style_on() && (off_ ? lock_ground_open() : lock_ground_take()))
+        lock_warm_set();
     if (status_shown() || style_on())
         status_refresh(now);
     int64_t off_ms = (int64_t)off_after_s() * 1000;

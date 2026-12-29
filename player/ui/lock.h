@@ -20,6 +20,7 @@ namespace fd {
 
 class LockPage {
 public:
+    enum Part { kInkClock, kInkArt, kInkText, kInks };
     LockPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
     void show(int64_t now, bool whole = true);
     void set_phone_art(const PhoneArt* a, const BtPhone* p)
@@ -29,7 +30,7 @@ public:
     }
     void set_track(uint32_t track, const std::string& title, const std::string& artist, const std::string& album_title,
                    bool bluetooth, bool tile = true);
-    void set_ground(const std::shared_ptr<const BdImage>& b);
+    void set_ground(const std::shared_ptr<const Image>& g) { src_ = g; }
     void set_clock(const std::string& c);
     void set_power(PowerSign p) { power_ = p; }
     void set_lyric(const std::string& line, Dir level, bool right, int64_t now);
@@ -48,9 +49,13 @@ public:
     const std::string& clock() const { return clock_; }
     const std::string& lyric() const { return line_[cur_].s; }
     bool grounded() const { return !src_.expired(); }
-    void render(Canvas& c, int64_t now, Rect r = kScreen, bool sheet = false);
-    Rect damage() const;
-    Rect band() const;
+    void render(Canvas& c, int64_t now);
+    bool full() const { return full_; }
+    bool dirty() const;
+    bool owed() const { return retry_ || dirty(); }
+    int take(Rect* out);
+    int inks(Rect* out) const;
+    void paint(Canvas& c, int ox, int oy, int a);
     static Rect clock_band();
     static Rect power_band();
     Rect lyric_rect() const;
@@ -89,23 +94,34 @@ private:
         bool right = false, laid = false;
         GlyphRun run;
     };
+    struct Look {
+        Rect box[kInks];
+        std::string clock;
+        int clock_x64 = 0;
+        PowerSign power = PowerSign::None;
+        GlyphRun runs[3];
+        int base[3] = {};
+    };
     void lay(Line& l);
+    void lay_clock(Look& l);
+    void lay_art(Look& l) const;
+    bool lay_names(Look& l);
+    bool draw(Canvas& c, const Look& l, int ox, int oy, int a);
+    void draw_art(Canvas& c, int ox, int oy, int a);
     fx lyric_alpha(int64_t now) const;
-    void ground(Canvas& c, Rect r);
 
     Fonts& fonts_;
     TileCache& tiles_;
     GlyphCache& glyphs_;
     const PhoneArt* art_ = nullptr;
     const BtPhone* phone_ = nullptr;
-    std::weak_ptr<const BdImage> src_;
-    bool src_set_ = false, src_held_ = false;
+    std::weak_ptr<const Image> src_;
     uint32_t track_ = 0xFFFFFFFFu;
-    PowerSign power_ = PowerSign::None, power_drawn_ = PowerSign::None;
+    PowerSign power_ = PowerSign::None;
     bool bluetooth_ = false, tile_ = true;
-    std::string title_, artist_, album_title_, clock_, clock_drawn_;
+    std::string title_, artist_, album_title_, clock_;
     Line line_[2];
-    GlyphRun runs_[3];
+    Look look_;
     uint32_t line_ver_[2] = {};
     int cur_ = 0;
     int64_t lyric_at_ = -1000000;

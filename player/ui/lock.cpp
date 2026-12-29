@@ -45,16 +45,6 @@ void LockPage::set_track(uint32_t track, const std::string& title, const std::st
     text_gen_++;
 }
 
-void LockPage::set_ground(const std::shared_ptr<const BdImage>& b)
-{
-    if (src_set_ && !src_.owner_before(b) && !b.owner_before(src_))
-        return;
-    src_ = b;
-    src_set_ = true;
-    src_held_ = b != nullptr;
-    full_ = true;
-}
-
 void LockPage::set_clock(const std::string& c) { clock_ = c; }
 
 void LockPage::set_lyric(const std::string& line, Dir level, bool right, int64_t now)
@@ -110,16 +100,6 @@ Rect LockPage::power_band()
     return Rect{0, top, kPortraitW, top + px(kNpStatus.height) + 1}.intersect(kScreen);
 }
 
-Rect LockPage::band() const
-{
-    Scope scope(Fit::Kept, "lock");
-    int lp = lyric_role().style().px, tp = role::lockTitle.style().px, ap = role::lockAlbum.style().px;
-    fx title = tok::lockArtY + tok::lockTitleDrop, album = title + tok::lockArtistPitch + tok::lockAlbumPitch;
-    int top = std::min({px(tok::lockLyricBaseline) - 2 * lp, px(tok::lockArtY), px(title) - tp});
-    int bottom = std::max(px(tok::lockArtY) + std_px(tok::lockArt), px(album) + ap);
-    return Rect{0, top, kPortraitW, bottom}.intersect(kScreen);
-}
-
 Rect LockPage::lyric_rect() const
 {
     Scope scope(Fit::Kept, "lock");
@@ -158,123 +138,208 @@ bool LockPage::lyric_paint(Canvas& c, int slot, int ox, int oy, int a)
     return ok && line.laid;
 }
 
-Rect LockPage::damage() const
+bool LockPage::dirty() const
 {
-    if (full_ || (src_held_ && src_.expired()))
-        return kScreen;
-    Rect d;
-    if (text_dirty_ || art_dirty_ || retry_)
-        d = band();
-    if (clock_ != clock_drawn_ || retry_)
-        d = d.unite(clock_band());
-    if (power_ != power_drawn_)
-        d = d.unite(power_band());
-    return d.empty() ? Rect{} : Rect{0, d.y0, kPortraitW, d.y1};
+    return full_ || text_dirty_ || art_dirty_ || clock_ != look_.clock || power_ != look_.power;
 }
 
-void LockPage::ground(Canvas& c, Rect r)
+int LockPage::take(Rect* out)
 {
-    std::shared_ptr<const BdImage> b = src_.lock();
-    const Image* g = b ? b->plain.get() : nullptr;
-    if (g)
-        c.blit(*g, 0, 0);
-    else
-        c.fill(r, palette(dark_scheme()).bg);
-}
-
-void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
-{
+    if (!owed())
+        return 0;
     Scope scope(Fit::Kept, "lock");
-    r = r.intersect(kScreen);
-    if (r.empty())
-        return;
-    auto inside = [&](Rect b) { return b.empty() || (b.y0 >= r.y0 && b.y1 <= r.y1); };
-    Rect keep = c.clip();
-    c.set_clip(r);
-    ground(c, r);
-    bool ok = true;
-    TextStyle cs = role::saverClock.style();
-    int right64 = to64(tok::canvasW - tok::edge);
-    if (!clock_.empty() && !clock_band().intersect(r).empty())
-        ok = fonts_.draw(c, cs, clock_.c_str(), right64 - fonts_.width64(cs, clock_.c_str()),
-                         px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha));
-    if (!power_band().intersect(r).empty())
-        draw_power(c, glyphs_, power_, px(kNpStatus.height), px(tok::canvasW - tok::edge),
-                   power_band().y0 + px(kNpStatus.height) / 2, 256, kWhite);
-    Rect content = band();
-    bool owed = false;
-    if (!content.intersect(r).empty()) {
-        int side = std_px(tok::lockArt), ax = px(tok::edge), ay = px(tok::lockArtY);
-        if (bluetooth_) {
-            if (art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
-                c.blit(art_->saver, ax, ay);
-            else
-                draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite,
-                              256);
-        } else {
-            const Image* img = track_ != 0xFFFFFFFFu ? tiles_.track(track_, side) : nullptr;
-            std::shared_ptr<const Image> soft = img ? nullptr : tiles_.stand(track_, side);
-            if (img) {
-                c.blit(*img, ax, ay);
-            } else if (soft) {
-                c.blit(*soft, ax, ay);
-                owed = true;
-            } else if (tile_) {
-                c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);
-                owed = track_ != 0xFFFFFFFFu;
+    const bool all = full_ || retry_, clock = all || clock_ != look_.clock || power_ != look_.power,
+               text = all || text_dirty_, art = text || art_dirty_;
+    const bool on[kInks] = {clock, art, text};
+    Rect was[kInks];
+    std::copy(look_.box, look_.box + kInks, was);
+    full_ = text_dirty_ = art_dirty_ = retry_ = false;
+    if (clock)
+        lay_clock(look_);
+    if (art) {
+        lay_art(look_);
+        art_owed_ = false;
+    }
+    if (text)
+        retry_ = !lay_names(look_);
+    int n = 0;
+    for (int k = 0; k < kInks; k++)
+        if (Rect r = was[k].unite(look_.box[k]); on[k] && !r.empty())
+            out[n++] = r;
+    return n;
+}
+
+int LockPage::inks(Rect* out) const
+{
+    int n = 0;
+    for (Rect b : look_.box) {
+        for (int i = 0; i < n && !b.empty();) {
+            if (b.intersect(out[i]).empty()) {
+                i++;
+                continue;
             }
+            b = b.unite(out[i]);
+            out[i] = out[--n];
+            i = 0;
         }
-        const Rect names{px(tok::lockTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
-        c.set_clip(names.intersect(r));
-        int x64 = to64(tok::lockTextX), room64 = to64(tok::canvasW - tok::edge) - x64;
-        constexpr fx title = tok::lockArtY + tok::lockTitleDrop, artist = title + tok::lockArtistPitch;
-        int base[3] = {px(title), px(artist), px(artist + tok::lockAlbumPitch)};
-        const TextStyle st[3] = {role::lockTitle.style(), role::lockArtist.style(), role::lockAlbum.style()};
-        const std::string* s[3] = {&title_, &artist_, &album_title_};
+        if (!b.empty())
+            out[n++] = b;
+    }
+    return n;
+}
+
+void LockPage::lay_clock(Look& l)
+{
+    l.clock = clock_;
+    l.power = power_;
+    l.box[kInkClock] = {};
+    if (!l.clock.empty()) {
+        TextStyle st = role::saverClock.style();
+        l.clock_x64 = to64(tok::canvasW - tok::edge) - fonts_.width64(st, l.clock.c_str());
+        Rect ink;
+        l.box[kInkClock] = fonts_.line_box(st, l.clock.c_str(), l.clock_x64, px(tok::saverClockBaseline), ink)
+                               ? (ink.empty() ? ink : ink.grow(1).intersect(kScreen))
+                               : clock_band();
+    }
+    if (l.power != PowerSign::None) {
+        int size = px(kNpStatus.height), right = px(tok::canvasW - tok::edge), half = size / 2 + 2,
+            cy = power_band().y0 + size / 2;
+        l.box[kInkClock] = l.box[kInkClock].unite(
+            Rect{right - size - 2, cy - half, right + half, cy + half}.intersect(kScreen));
+    }
+}
+
+void LockPage::lay_art(Look& l) const
+{
+    int side = std_px(tok::lockArt), ax = px(tok::edge), ay = px(tok::lockArtY);
+    bool on = bluetooth_ || tile_ || track_ != 0xFFFFFFFFu;
+    l.box[kInkArt] = on ? Rect{ax, ay, ax + side, ay + side}.intersect(kScreen) : Rect{};
+}
+
+bool LockPage::lay_names(Look& l)
+{
+    int x64 = to64(tok::lockTextX), room64 = to64(tok::canvasW - tok::edge) - x64;
+    const Rect names{px(tok::lockTextX), 0, px(tok::canvasW - tok::edge), kPortraitH};
+    constexpr fx title = tok::lockArtY + tok::lockTitleDrop, artist = title + tok::lockArtistPitch;
+    const TextStyle st[3] = {role::lockTitle.style(), role::lockArtist.style(), role::lockAlbum.style()};
+    const std::string* s[3] = {&title_, &artist_, &album_title_};
+    int* base = l.base;
+    base[0] = px(title);
+    base[1] = px(artist);
+    base[2] = px(artist + tok::lockAlbumPitch);
+    bool ok = true;
+    for (int i = 0; i < 3; i++)
+        fonts_.run_into(l.runs[i], st[i], one_line(fonts_, st[i], *s[i], room64), Dir::Auto);
+    for (int i = 1; i >= 0; i--) {
+        int gap = kPortraitH;
+        if (l.runs[i].complete && l.runs[i + 1].complete)
+            ok = fonts_.ink_gap(l.runs[i], x64, base[i], l.runs[i + 1], x64, base[i + 1], names.x0, names.x1, gap) &&
+                 ok;
+        for (int k = 0; k <= i; k++)
+            base[k] -= std::max(0, fx_round(tok::markClearPx) - gap);
+    }
+    int top = 0, bottom = 0;
+    if (l.runs[0].complete && fonts_.ink_rows(l.runs[0], x64, names.x0, names.x1, top, bottom)) {
+        int foot = px(tok::lockLyricBaseline) + fonts_.descent(lyric_role().style().px),
+            low = std::max(0, foot + fx_round(tok::markClearPx) - base[0] - top);
+        for (int k = 0; k < 3; k++)
+            base[k] += low;
+    }
+    Rect box;
+    for (int i = 0; i < 3; i++) {
+        if (s[i]->empty())
+            continue;
+        Rect ink;
+        int p = l.runs[i].st.px;
+        if (!l.runs[i].complete || !fonts_.line_box(l.runs[i], x64, base[i], ink))
+            box = box.unite(Rect{names.x0, base[i] - 2 * p, names.x1, base[i] + p});
+        else if (!ink.empty())
+            box = box.unite(ink.grow(1));
+    }
+    l.box[kInkText] = box.intersect(names).intersect(kScreen);
+    return ok;
+}
+
+void LockPage::draw_art(Canvas& c, int ox, int oy, int a)
+{
+    int side = std_px(tok::lockArt), ax = px(tok::edge) + ox, ay = px(tok::lockArtY) + oy;
+    if (bluetooth_) {
+        if (art_ && phone_ && art_->matches(*phone_) && art_->saver.w == side)
+            c.blit(art_->saver, ax, ay, a);
+        else
+            draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite, a);
+        return;
+    }
+    const Image* img = track_ != 0xFFFFFFFFu ? tiles_.track(track_, side) : nullptr;
+    std::shared_ptr<const Image> soft = img ? nullptr : tiles_.stand(track_, side);
+    if (img) {
+        c.blit(*img, ax, ay, a);
+    } else if (soft) {
+        c.blit(*soft, ax, ay, a);
+        art_owed_ = true;
+    } else if (tile_) {
+        Rect r{ax, ay, ax + side, ay + side};
+        if (a >= 256)
+            c.fill(r, tok::color_tile);
+        else
+            c.blend(r, tok::color_tile, a);
+        art_owed_ = art_owed_ || track_ != 0xFFFFFFFFu;
+    }
+}
+
+bool LockPage::draw(Canvas& c, const Look& l, int ox, int oy, int a)
+{
+    const Rect keep = c.clip();
+    auto seen = [&](Part k) {
+        const Rect& b = l.box[k];
+        return !b.empty() && !Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}.intersect(keep).empty();
+    };
+    bool ok = true;
+    if (seen(kInkClock)) {
+        if (!l.clock.empty())
+            ok = fonts_.draw(c, role::saverClock.style(), l.clock.c_str(), l.clock_x64 + 64 * ox,
+                             px(tok::saverClockBaseline) + oy, kWhite, alpha256(role::saverClock.alpha) * a / 256);
+        draw_power(c, glyphs_, l.power, px(kNpStatus.height), px(tok::canvasW - tok::edge) + ox,
+                   power_band().y0 + px(kNpStatus.height) / 2 + oy, a, kWhite);
+    }
+    if (seen(kInkArt))
+        draw_art(c, ox, oy, a);
+    if (seen(kInkText)) {
         const int al[3] = {alpha256(role::lockTitle.alpha), alpha256(role::lockArtist.alpha),
                            alpha256(role::lockAlbum.alpha)};
+        const Rect names{px(tok::lockTextX) + ox, oy, px(tok::canvasW - tok::edge) + ox, kPortraitH + oy};
+        c.set_clip(names.intersect(keep));
         for (int i = 0; i < 3; i++)
-            fonts_.run_into(runs_[i], st[i], one_line(fonts_, st[i], *s[i], room64), Dir::Auto);
-        for (int i = 1; i >= 0; i--) {
-            int gap = kPortraitH;
-            if (runs_[i].complete && runs_[i + 1].complete)
-                ok = fonts_.ink_gap(runs_[i], x64, base[i], runs_[i + 1], x64, base[i + 1], names.x0, names.x1, gap) &&
-                     ok;
-            for (int k = 0; k <= i; k++)
-                base[k] -= std::max(0, fx_round(tok::markClearPx) - gap);
-        }
-        int top = 0, bottom = 0;
-        if (runs_[0].complete && fonts_.ink_rows(runs_[0], x64, names.x0, names.x1, top, bottom)) {
-            int foot = px(tok::lockLyricBaseline) + fonts_.descent(lyric_role().style().px),
-                low = std::max(0, foot + fx_round(tok::markClearPx) - base[0] - top);
-            for (int& b : base)
-                b += low;
-        }
-        for (int i = 0; i < 3; i++)
-            ok = fonts_.draw(c, runs_[i], x64, base[i], kWhite, al[i]) && ok;
-        if (!sheet) {
-            c.set_clip(r);
-            ok = lyric_paint(c, lyric_slot(now), 0, 0, lyric_a(now)) && ok;
-        }
+            ok = fonts_.draw(c, l.runs[i], to64(tok::lockTextX) + 64 * ox, l.base[i] + oy, kWhite, al[i] * a / 256) &&
+                 ok;
+        c.set_clip(keep);
     }
-    c.set_clip(keep);
-    if (!sheet)
-        return;
-    bool content_in = inside(content), clock_in = inside(clock_band());
-    if (content_in) {
-        text_dirty_ = art_dirty_ = false;
-        art_owed_ = owed;
-    }
-    if (clock_in)
-        clock_drawn_ = clock_;
-    if (inside(power_band()))
-        power_drawn_ = power_;
-    if (content_in && clock_in)
-        retry_ = !ok;
-    else if (!ok)
+    return ok;
+}
+
+void LockPage::paint(Canvas& c, int ox, int oy, int a)
+{
+    Scope scope(Fit::Kept, "lock");
+    int cap = fonts_.budget(), press = fonts_.press_budget();
+    fonts_.begin_frame(-1);
+    if (!draw(c, look_, ox, oy, a))
         retry_ = true;
-    if (r.y0 == 0 && r.y1 == kPortraitH)
-        full_ = false;
+    fonts_.set_budget(cap, press);
+}
+
+void LockPage::render(Canvas& c, int64_t now)
+{
+    Scope scope(Fit::Kept, "lock");
+    if (std::shared_ptr<const Image> g = src_.lock())
+        c.blit(*g, 0, 0);
+    else
+        c.fill(kScreen, palette(dark_scheme()).bg);
+    Look l;
+    lay_clock(l);
+    lay_art(l);
+    lay_names(l);
+    draw(c, l, 0, 0, 256);
+    lyric_paint(c, lyric_slot(now), 0, 0, lyric_a(now));
 }
 
 void LockPage::warm(const std::string& title, const std::string& artist, const std::string& album,

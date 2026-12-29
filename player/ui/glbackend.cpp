@@ -2327,7 +2327,23 @@ void GlBackend::rest_step(const RestTick& tick)
         if (owed < 0)
             owed = sets_owed();
         table_.rest_bands(!owed);
+        if constexpr (kCopyClasses > 0) {
+            auto first = [&]() -> uint32_t {
+                for (int cls : {kClsWord, kClsScreen})
+                    for (size_t i = 0, n = 0; i < pool_.size() && n < 2; i++) {
+                        if (pool_cls_[i] != cls || (cls == kClsScreen && owner_[i] != 0))
+                            continue;
+                        n++;
+                        if (table_.own_ready(pool_[i].id))
+                            return pool_[i].id;
+                    }
+                return 0;
+            };
+            table_.own_only(posted_seq_ && table_.owed_left() > 0 ? first() : 0);
+        }
         rest_post(0, 0, 0);
+        if constexpr (kCopyClasses > 0)
+            table_.own_only(0);
     }
     if constexpr (board::kGlOwnCopy && kStyleClasses > 0) {
         bool starts = !posted_seq_ && edge_quiet_ && !edge_holds_ && open_;

@@ -12,7 +12,7 @@ namespace {
 
 constexpr std::pair<int, int> kStaleAll{0, INT32_MAX};
 constexpr int kDueRows = 240;
-constexpr int64_t kHandNs = 10000000;
+constexpr int64_t kHandNs = 10000000, kOwedNs = 600000;
 constexpr int64_t kTexelPs = 8500, kRowPs = std::max<int64_t>(board::kGlOpenRowNs, 1) * 1000;
 constexpr int64_t kRectNs = 100000, kRectBufPs = 2200, kRectTexelPs = 6200;
 constexpr int kRectWaits = 3, kRectRows = 16, kRectSlice = 128;
@@ -1352,17 +1352,40 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         const bool rect = !rects_.empty() &&
                           rect_commit(seq, c, draws, open_rows_ - left + whole + (own ? y1 - y0 + kFixed : 0),
                                       share > 0 || opened || !room);
+        auto make = [&](size_t at) {
+            uint32_t id = owed_[at];
+            owed_.erase(owed_.begin() + (std::ptrdiff_t)at);
+            owed_rest_++;
+            hand_from_ = seq;
+            GlDraw& o = c.draws[c.count++];
+            o = GlDraw{};
+            o.op = GlOp::Quad;
+            o.src[0] = id;
+            o.sub[0] = GlRect{0, 0, 1, 1};
+            o.dirty = 1;
+            Rec r = own_made(id, seq);
+            copy_say("owed", seq, r, 0, r.h);
+        };
+        const Rec* page = opened && !pane && opened->cur >= 0 ? &opened->b[opened->cur] : nullptr;
+        const size_t first_at = page && page->whole && page->dirty && page->last != seq
+                                    ? (size_t)(std::find(owed_.begin(), owed_.end(), page->id) - owed_.begin())
+                                    : owed_.size();
+        const bool owes = first_at < owed_.size();
+        const bool fits = owes && screen_ && spare_ < INT64_MAX && room && !own && np == 0 && whole == 0 && !rect &&
+                          word == kDueRows && c.count < kGlMaxDraws &&
+                          spare_ >= (int64_t)page->w * page->h * kTexelPs / 1000 + kOwedNs;
+        if (fits)
+            make(first_at);
         if (share > 0)
             left = word_step_ ? 0 : std::max(left, share + kFixed);
         constexpr int64_t kSliceNs = 3000000;
-        constexpr int kTightFrames = 3;
         bool tight = opened && !stale && share == 0 && tight_ < kTightFrames &&
                      (spare_ < kSliceNs || whole > 0 || word_step_);
-        tight_ = tight ? tight_ + 1 : 0;
+        tight_ = owes && !fits ? std::min(tight_ + 1, kTightFrames) : tight ? tight_ + 1 : 0;
         if (tight && log_info_on() && log_frames_on())
             log_info("funeos: gl own wait seq %u key %d, room %.1f ms, whole %d, word %d\n", seq, once, spare_ / 1e6,
                      whole, (int)word_step_);
-        bool more = !own && room && !rect && !tight, open = false, by_hand = false;
+        bool more = !own && room && !rect && !tight && !fits, open = false, by_hand = false;
         bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
                     (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;
         const bool opens = std::any_of(slots_.begin(), slots_.end(),
@@ -1428,20 +1451,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 more = (first || open) && left > kFixed;
             }
         }
-        if (int at = hand && more && quiet_ && !whole ? owed_near(seq) : -1; at >= 0) {
-            uint32_t id = owed_[(size_t)at];
-            owed_.erase(owed_.begin() + at);
-            owed_rest_++;
-            hand_from_ = seq;
-            GlDraw& o = c.draws[c.count++];
-            o = GlDraw{};
-            o.op = GlOp::Quad;
-            o.src[0] = id;
-            o.sub[0] = GlRect{0, 0, 1, 1};
-            o.dirty = 1;
-            Rec r = own_made(id, seq);
-            copy_say("owed", seq, r, 0, r.h);
-        }
+        if (int at = hand && more && quiet_ && !whole ? owed_near(seq) : -1; at >= 0)
+            make((size_t)at);
     }
     if (opened)
         kind_set(*opened, kSlotOpen, false);

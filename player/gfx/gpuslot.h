@@ -101,7 +101,7 @@ struct GpuRows {
 constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8, kSlotPart = 16, kSlotFirst = 32,
                   kSlotLate = 64, kSlotRects = 128;
 constexpr int kGpuCopyRows = 320, kGpuParts = 8;
-constexpr int kOwedEvery = 4;
+constexpr int kOwedEvery = 4, kTightFrames = 3;
 
 struct GpuOwnRect {
     uint32_t id = 0;
@@ -159,8 +159,10 @@ public:
         if (cur(slot) < 0)
             return 0;
         const Rec& b = slots_[slot - 1].b[cur(slot)];
-        if (!b.dirty || !b.by_row || std::find(owed_.begin(), owed_.end(), b.id) != owed_.end())
+        if (!b.dirty || !b.by_row)
             return 0;
+        if (std::find(owed_.begin(), owed_.end(), b.id) != owed_.end())
+            return tight_ < kTightFrames ? b.h : 0;
         return b.prefix && b.cols > 0 ? b.rows - b.ahead : b.stale1 - b.stale0 - (b.done1 - b.done0);
     }
     int stale_rows(int slot) const

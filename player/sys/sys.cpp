@@ -1299,7 +1299,8 @@ bool Sys::update_run()
 bool Sys::at_rest() const
 {
     SdState s = sd_.state();
-    if ((s != SdState::Mounted && s != SdState::CardOut) || sd_.pending() || sd_.clearing() || sd_.card_run())
+    bool still = s == SdState::Mounted || s == SdState::CardOut || (s == SdState::Unmounted && sd_.held_out());
+    if (!still || sd_.pending() || sd_.clearing() || sd_.card_run())
         return false;
     if (checking() || sd_.repairing() || formatting() || power_pending() || update_checking() || update_busy())
         return false;

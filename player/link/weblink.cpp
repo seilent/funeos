@@ -3101,7 +3101,7 @@ void LinkServer::web_wake(int64_t now)
         int64_t at = follow_ ? now + 50 : std::max(moves_at_, now + 1000);
         next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
     }
-    if (area_follow_ || !area_own_.empty() || !area_moves_.empty()) {
+    if (area_follow_ || !area_own_.empty() || (!area_moves_.empty() && !app_.link_card_away())) {
         int64_t at = area_follow_ || !area_own_.empty() ? now + 50 : std::max(area_at_, now + 1000);
         next_at_ = next_at_ < 0 ? at : std::min(next_at_, at);
     }

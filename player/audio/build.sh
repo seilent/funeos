@@ -25,7 +25,7 @@ case $board in
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, dx160, a30, a40, a50, r4 or m500" >&2; exit 2 ;;
 esac
 
-fa_srcs=(eq eqfit loud source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output
+fa_srcs=(eq eqfit loud source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape ape_core dec_wv dec_dsd alac mp4 caf engine output
     queue session state jack resample ratestage pipesink xfeed width tube stretch fxstage)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)
@@ -36,30 +36,6 @@ headers=(
 )
 drflac_rev=806ee9ada8
 drflac_sha=b8078eeb5d523502eb7964508cd7ec8450bc79d383bec90aa17fd9e2fefd9c24
-demac_rev=a6b7321d9f8b2ec4d4b810391d5eb377b25d850d
-demac_copying_sha=a45932c79317d15116eadbf1c9c6fc59117ec3c4621db3a876066defa723963b
-demac_files=(
-    "crc.c b99e43635d495aba13484df7b7cff59186d0167d873ffa0db9506488036ce413"
-    "decoder.c 623cd16fbada395dfecc04b3c6fa7059809bd9bb1de8b00e0808ac06b30127dd"
-    "decoder.h f2cb503e4e34abd57bc7f2054517a82626fc09c57e8c8262a70eaf7b9d3fea7e"
-    "demac.h d8024e950fd369a822a984bbf1c269d98da66746fa309b5f853d5c14f479120d"
-    "demac_config.h 546e04dff692b405f41cd0f0b05c584d730f427de3bd9a9186d51cde97fe4bac"
-    "entropy.c 0ce2927d0e1105a9418c830f156013d181bea46fe5b4900d9940367e8399fabb"
-    "entropy.h 6ea8f2bd66601f7d280db908d52a0102360b69e71e22d4144f5702025892827d"
-    "filter.c f80a0b918d249be23b2a7a36d70f4386e076c088b8cd43c8937c55e4e048c5b5"
-    "filter.h fc204b87ee16bae05d23e2bbef25f6f955df7e29073de2e2ec1c1fd4d8ce7863"
-    "filter_1280_15.c 98f8197bb3d26b0c3aa23767430b43a27441495ac28942e5477a4665e5fa975f"
-    "filter_16_11.c 78a4fe10db045d4f7d368be9c11cc952bbce9b01dd461476703b99c1432d2dfb"
-    "filter_256_13.c f813ea4f0d9b26b510e65694ac997806587e406e3d1c609b38a551ef3db195e5"
-    "filter_32_10.c fd53bb236d3e0dd910276037251cc067bb7b6b1cd82b5c047bb2151d05dbc685"
-    "filter_64_11.c 241d1856e34710944f8fae59daba1dde2a17d28ed396bd003664793bfc40e68b"
-    "parser.c 9f37090809e24e0effc0daf0e9c802b5bc3a3f9ae3b2b16c0f7c0a80c829c5b6"
-    "parser.h e905d68ed38b75825fd6fdc38dbc5450738d5d853181e3a3dd03128db4dd039c"
-    "predictor.c 608eb4b773dfd9ffbfb9ee52a5daa858ea47f50bbf05b46c9c9c4a73ea285cab"
-    "predictor.h 09055c5e93ae3fc93ba7dc2b88a985529d035e4800a5ad6d22dcd00c10cc97f4"
-    "vector_math_generic.h f09c4b5ed34db0dafb59a3c3e1aa6022d719c52956a9f272d9af457a63432562"
-    "vector_math16_mmx.h e084a1b81bcbaca2bc48b948dd4e7b1f86b59395f9e6f6d1626eac162f604504"
-)
 mad_deb=libmad_0.15.1b-11.debian.tar.xz
 mad_deb_sha=be94f0bcce7efddef02c876d9a49d47004f1f78c5428fb020c8ab491ddc881f3
 mad_patches=(md_size.diff length-check.patch)
@@ -115,7 +91,6 @@ unpack() {
     rmdir "$cache/src/$name.part"
 }
 
-demac=$cache/src/demac-$demac_rev
 drflac=$cache/inc/dr_flac-$drflac_rev
 mad_key=$(echo "$mad_deb_sha ${mad_patches[*]}" | sha256sum | cut -c1-12)
 mad=$cache/src/libmad-0.15.1b-$mad_key
@@ -136,12 +111,6 @@ if ((lsmode == 0)); then
     done
     mkdir -p "$drflac"
     lib_fetch "dr_flac.h-$drflac_rev" "$drflac/dr_flac.h" "$drflac_sha"
-    mkdir -p "$demac"
-    for d in "${demac_files[@]}"; do
-        read -r name sha <<<"$d"
-        lib_fetch demac "$demac/$name" "$sha" "$name"
-    done
-    lib_fetch demac-copying "$demac/COPYING" "$demac_copying_sha"
     for d in "${tarballs[@]}"; do
         read -r name sha suf <<<"$d"
         [[ $board == pb && $name == tinyalsa-* ]] && continue
@@ -166,7 +135,6 @@ if ((lsmode == 0)); then
     rm -rf "$lic"
     mkdir -p "$lic"
     cp "$mad/COPYING" "$lic/libmad.txt"
-    cp "$demac/COPYING" "$lic/libdemac.txt"
     cp "$fdk/NOTICE" "$lic/fdk-aac.txt"
     cp "$alac/../LICENSE" "$lic/alac.txt"
     cp "$ogg/COPYING" "$lic/libogg.txt"
@@ -296,34 +264,6 @@ build() {
     for s in ALACBitUtilities.c ag_dec.c dp_dec.c matrix_dec.c EndianPortable.c; do
         list+=("$cc|$alac/$s|$obj/alac/$s.o|-std=gnu23 -w -DTARGET_RT_LITTLE_ENDIAN=1 -I$alac")
     done
-    local dgen=$out/$target/gen/demac
-    if ((lsmode == 0)); then
-        mkdir -p "$dgen"
-        sed -e 's/for (symbol = 0; (uint32_t)counts\[symbol+1\] \* rc->help <= rc->low;/for (symbol = 0; symbol < MODEL_ELEMENTS - 1 \&\& (uint32_t)counts[symbol+1] * rc->help <= rc->low;/' \
-            -e 's/uint32_t lim = 1 << (rice->k + 4);/uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;/' \
-            "$demac/entropy.c" > "$dgen/entropy.c.tmp"
-        grep -q 'symbol < MODEL_ELEMENTS - 1 && (uint32_t)counts\[symbol+1\]' "$dgen/entropy.c.tmp" &&
-            grep -q 'uint32_t lim = rice->k < 28 ? 1u << (rice->k + 4) : 0x80000000u;' "$dgen/entropy.c.tmp" ||
-            { echo "build.sh: entropy.c patch failed" >&2; exit 1; }
-        cmp -s "$dgen/entropy.c.tmp" "$dgen/entropy.c" 2>/dev/null && rm "$dgen/entropy.c.tmp" || mv "$dgen/entropy.c.tmp" "$dgen/entropy.c"
-    fi
-    list+=("$cc|$dgen/entropy.c|$obj/demac/entropy.o|-std=gnu23 -w -fwrapv -I$demac")
-    local dneon=0 dsrc dinc
-    [[ $target == a64* || $target == a32* ]] && dneon=1
-    if ((lsmode == 0 && dneon)); then
-        sed -e 's/^#include "vector_math_generic\.h"$/#include "ape_neon.h"/' "$demac/filter.c" > "$dgen/filter.c.tmp"
-        [[ $(grep -c '^#include "ape_neon\.h"$' "$dgen/filter.c.tmp") == 2 ]] ||
-            { echo "build.sh: filter.c patch failed" >&2; exit 1; }
-        cmp -s "$dgen/filter.c.tmp" "$dgen/filter.c" 2>/dev/null && rm "$dgen/filter.c.tmp" || mv "$dgen/filter.c.tmp" "$dgen/filter.c"
-        for s in filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11; do
-            cmp -s "$demac/$s.c" "$dgen/$s.c" 2>/dev/null || cp "$demac/$s.c" "$dgen/$s.c"
-        done
-    fi
-    for s in crc decoder filter_1280_15 filter_16_11 filter_256_13 filter_32_10 filter_64_11 parser predictor; do
-        dsrc=$demac dinc=
-        [[ $s == filter_* ]] && ((dneon)) && dsrc=$dgen dinc=" -I$here/src"
-        list+=("$cc|$dsrc/$s.c|$obj/demac/$s.o|-std=gnu23 -w -fwrapv -I$demac$dinc")
-    done
     for s in common_utils decorr_utils entropy_utils open_utils read_words unpack unpack_floats unpack_seek \
         unpack_utils tags unpack_dsd; do
         list+=("$cc|$wavpack/src/$s.c|$obj/wavpack/$s.o|-std=gnu23 -w -fwrapv -DENABLE_DSD -I$wavpack/include")
@@ -370,7 +310,7 @@ build() {
     for s in info internal opusfile stream; do
         list+=("$cc|$opusfile/src/$s.c|$obj/opusfile/$s.o|-std=gnu23 -w -DOP_FIXED_POINT -DOP_DISABLE_FLOAT_API -DOP_DISABLE_HTTP -DOP_HAVE_LRINTF -I$opusfile/include -I$opus/include $ogginc")
     done
-    local inc="-I$here/src -I$fgen -I$cache/inc -I$demac -I$wavpack/include -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
+    local inc="-I$here/src -I$fgen -I$cache/inc -I$wavpack/include -I$mad -I$alac ${fdk_inc[*]} -I$tremor -I$opusfile/include -I$opus/include $ogginc"
     local fadef="-DFPM_64BIT -DSIZEOF_INT=4 -DSIZEOF_LONG=$sizeof_long -DSIZEOF_LONG_LONG=8" faf
     read -r -a faf <<<"$fadef $inc"
     if ((lsmode == 0)); then
@@ -439,9 +379,9 @@ build() {
     done
     drain
 
-    local libobjs=("$obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack") fa_objs
+    local libobjs=("$obj/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,wavpack") fa_objs
     ((lsmode)) || mapfile -t libobjs < <(find "$obj/fdk" "$obj/mad" "$obj/alac" "$obj/ogg" "$obj/tremor" "$obj/opus" \
-        "$obj/opusfile" "$obj/demac" "$obj/wavpack" -name '*.o' | sort)
+        "$obj/opusfile" "$obj/wavpack" -name '*.o' | sort)
     fa_objs=()
     for s in "${fa_srcs[@]}"; do
         fa_objs+=("$obj/fa/$s.o")

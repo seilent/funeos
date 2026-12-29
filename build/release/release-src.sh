@@ -150,15 +150,6 @@ mtp=("$tmp"/mtp/*-funeos-src.tar.gz)
 ((${#mtp[@]} == 1)) || die "player/mtp/build.sh src wrote no source tarball"
 cp "${mtp[0]}" "$dst/"
 
-rev=$(sed -n 's/^demac_rev=//p' "$repo/player/audio/build.sh")
-demac=$cache/src/demac-$rev
-[[ $rev =~ ^[0-9a-f]{40}$ && -f $demac/COPYING ]] || die "no $demac, run player/audio/build.sh"
-for f in "$demac"/*; do
-    pincheck "$f" "$(basename "$f")"
-done
-tar -C "$cache/src" --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w,a+rX --format=gnu \
-    --transform "s|^demac-$rev|libdemac-${rev:0:8}|" -cf - "demac-$rev" | gzip -n > "$dst/libdemac-${rev:0:8}.tar.gz"
-
 qr_rev=$(sed -n 's/^qr_rev=//p' "$repo/player/build.sh")
 [[ $qr_rev =~ ^[0-9a-f]{40}$ ]] || die "no qr_rev in player/build.sh"
 drflac_rev=$(sed -n 's/^drflac_rev=//p' "$repo/player/audio/build.sh")

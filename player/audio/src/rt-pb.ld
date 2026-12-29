@@ -82,7 +82,6 @@ SECTIONS
     .nolock : ALIGN(4096)
     {
         __nolock_start = .;
-        */demac/decoder.o(.bss.filterbuf*)
         *(.bss._ZN2fd5crash7g_pathsE)
         . = ALIGN(4096);
         __nolock_end = .;

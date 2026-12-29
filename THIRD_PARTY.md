@@ -9,7 +9,6 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | libmad, patched (Debian `md_size.diff`, `length-check.patch`) | 0.15.1b | GPL-2.0-or-later | https://deb.debian.org/debian/pool/main/libm/libmad/ | `libmad-0.15.1b.tar.gz` (Debian `libmad_0.15.1b.orig.tar.gz`), `libmad_0.15.1b-11.debian.tar.xz` |
-| libdemac (Rockbox), patched (`player/audio/build.sh`) | `a6b7321d` | GPL-2.0-or-later | https://github.com/Rockbox/rockbox/tree/a6b7321d9f8b2ec4d4b810391d5eb377b25d850d/lib/rbcodec/codecs/demac/libdemac | `libdemac-a6b7321d.tar.gz` (the 21 files `player/audio/build.sh` pins) |
 | FDK AAC | 2.0.3 | Software License for The Fraunhofer FDK AAC Codec Library for Android | https://github.com/mstorsjo/fdk-aac | `fdk-aac-2.0.3.tar.gz` |
 | ALAC, patched (`player/audio/build.sh`) | `c38887c5` | Apache-2.0 | https://github.com/macosforge/alac | `alac-c38887c5c5e64a4b31108733bd79ca9b2496d987.tar.gz` |
 | libogg | 1.3.5 | BSD-3-Clause | https://xiph.org/ogg/ | `libogg-1.3.5.tar.gz` |
@@ -519,7 +518,7 @@ These parts of the images are not built here.
 
 Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `musl.txt`, `libjpeg-turbo.txt`,
 `libjpeg-turbo-ijg.txt`, `libspng.txt`, `zlib.txt`, `bs2b.txt`, `qrcodegen.txt`, `exfat-upcase.txt`, `stb_truetype.txt`,
-`dr_libs.txt`, `fribidi.txt`, `harfbuzz.txt`, `unicode.txt`, `libmad.txt`, `libdemac.txt`, `fdk-aac.txt`, `alac.txt`,
+`dr_libs.txt`, `fribidi.txt`, `harfbuzz.txt`, `unicode.txt`, `libmad.txt`, `fdk-aac.txt`, `alac.txt`,
 `libogg.txt`, `tremor.txt`, `opus.txt`, `opusfile.txt`, `wavpack.txt`, `tinyalsa.txt`, `bluez.txt`, `bluez-lgpl.txt`,
 `bluez-alsa.txt`, `alsa-lib.txt`, `alsa-utils.txt`, `dbus.txt`, `glib.txt`, `pcre2.txt`, `libffi.txt`, `sbc.txt`,
 `libopenaptx.txt`, `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,

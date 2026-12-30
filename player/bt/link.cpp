@@ -210,10 +210,10 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
     if (player_)
         back_n_ = bt_level();
     src_path_.clear();
-    full_range();
     bool live = engine_ && engine_->live_owner() && !(player_ && player_->playing());
     if (player_ && !quiet)
         player_->pause();
+    full_range();
     route(false, now, why);
     held_ = false;
     if (engine_) {

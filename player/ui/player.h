@@ -836,6 +836,8 @@ private:
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
     int headset_vol_ = -1;
+    int jack_vol_ = -1, jack_fs_ = fa::kFullScaleHigh;
+    int link_vol_ = -1, link_at_ = -1;
     int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1, phone_fs_ = -1, saved_phone_ = -1;
     bool lane_follows_ = false;
     bool clamped_ = false;

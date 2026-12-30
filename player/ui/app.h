@@ -3438,6 +3438,7 @@ private:
         style::ColorScheme scheme = board::kStyleScheme;
         uint32_t bg = 0, shows = 0;
         uint64_t shown = 0;
+        int64_t left = 0;
         const char* by = "cut";
         std::string artist, title;
         bool toast = false, track = false, typed = false;

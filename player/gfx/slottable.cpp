@@ -1611,7 +1611,7 @@ bool SlotTable::rest_band(const Slot& sl)
 
 bool SlotTable::rest_owed() const
 {
-    return rest_pick(slots_, 0) != nullptr || owed_pick() >= 0 || rest_pick(slots_, 1) != nullptr ||
+    return !drops_.empty() || rest_pick(slots_, 0) != nullptr || owed_pick() >= 0 || rest_pick(slots_, 1) != nullptr ||
            std::any_of(slots_.begin(), slots_.end(), rest_band) || !rects_.empty();
 }
 
@@ -1626,9 +1626,54 @@ bool SlotTable::own_ready(uint32_t id) const
     return true;
 }
 
+void SlotTable::own_more(const std::vector<uint32_t>& ids)
+{
+    for (uint32_t id : ids)
+        if (std::find(owed_.begin(), owed_.end(), id) == owed_.end())
+            owed_.push_back(id);
+}
+
+void SlotTable::own_drop(std::vector<uint32_t> ids)
+{
+    drops_ = std::move(ids);
+    owed_.erase(std::remove_if(owed_.begin(), owed_.end(),
+                               [&](uint32_t id) {
+                                   return std::find(drops_.begin(), drops_.end(), id) != drops_.end();
+                               }),
+                owed_.end());
+}
+
+void SlotTable::drop_send(uint32_t seq, GlFrameCmd& c)
+{
+    c.count = 0;
+    while (!drops_.empty() && c.count < kGlMaxDraws) {
+        uint32_t id = drops_.back();
+        drops_.pop_back();
+        GlDraw& o = c.draws[c.count++];
+        o = GlDraw{};
+        o.op = GlOp::Own;
+        o.mode = kGlOwnDrop;
+        o.src[0] = id;
+        o.sub[0] = GlRect{0, 0, 1, 1};
+        for (Slot& sl : slots_)
+            for (int j = 0; sl.on && !(sl.kind & kSlotRects) && j < sl.n; j++)
+                if (Rec& b = sl.b[j]; b.id == id && b.whole && j != sl.writing && j != sl.band) {
+                    b.dirty = false;
+                    b.ahead = b.rows;
+                    stale_none(b);
+                }
+    }
+    hand_from_ = seq;
+    log_info("funeos: gl own drop seq %u: %u layers, %zu left\n", seq, c.count, drops_.size());
+}
+
 bool SlotTable::rest_copy(uint32_t seq, GlFrameCmd& c, int slot, uint32_t layer, uint32_t version, bool slim,
                           const Rect* rows)
 {
+    if (!slot && !only_ && !drops_.empty()) {
+        drop_send(seq, c);
+        return true;
+    }
     GlDraw& d = c.draws[0];
     c.count = 1;
     int hj = slot > 0 ? copy_at(slot, layer, version) : -1;

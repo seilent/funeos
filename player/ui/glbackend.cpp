@@ -470,12 +470,10 @@ bool GlBackend::open()
     table_.open(live, kinds);
     if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
         constexpr int64_t kOwedLight = 1 << 20;
-        std::vector<uint32_t> owed;
+        std::vector<uint32_t> owed = own_ids(own_style_, false);
         std::vector<GpuLight> light;
+        own_kept_ = own_style_;
         for (size_t i = 0; i < pool_.size(); i++) {
-            int c = pool_cls_[i];
-            if (c >= 0 && c < (int)classes_.size() && (!classes_[(size_t)c].group || c == kClsNpSnap))
-                owed.push_back(pool_[i].id);
             if (int64_t px = (int64_t)pool_[i].w * pool_[i].h; px <= kOwedLight)
                 light.push_back({pool_[i].id, px});
         }
@@ -491,6 +489,50 @@ bool GlBackend::open()
             bind(k, 1);
     p_->gpu_attach(&table_);
     return true;
+}
+
+std::vector<uint32_t> GlBackend::own_ids(bool style, bool fresh) const
+{
+    std::vector<uint32_t> ids;
+    for (size_t i = 0; i < pool_.size(); i++) {
+        int c = pool_cls_[i];
+        if (c >= 0 && c < (int)classes_.size() && (!classes_[(size_t)c].group || c == kClsNpSnap) &&
+            gpu_own_class(c, style) && !(fresh && gpu_own_class(c, !style)))
+            ids.push_back(pool_[i].id);
+    }
+    return ids;
+}
+
+void GlBackend::own_drop(bool on)
+{
+    std::vector<uint32_t> ids;
+    for (size_t i = 0; i < pool_.size(); i++)
+        if (int c = pool_cls_[i]; c >= 0 && c != kClsCopy && !gpu_own_class(c, on))
+            ids.push_back(pool_[i].id);
+    table_.own_drop(std::move(ids));
+}
+
+void GlBackend::own_leave(bool on)
+{
+    if constexpr (kOwnByStyle)
+        if (std::exchange(own_kept_, on) != on && open_)
+            own_drop(on);
+}
+
+bool GlBackend::own_leaving() const { return kOwnByStyle && open_ && !p_->gpu_off() && table_.drops_owed(); }
+
+void GlBackend::own_style(bool on)
+{
+    if constexpr (kOwnByStyle) {
+        if (own_style_ == on && own_kept_ == on)
+            return;
+        own_style_ = own_kept_ = on;
+        if (!open_)
+            return;
+        own_drop(on);
+        table_.own_more(own_ids(on, true));
+        owed_from_ = owed_armed_ ? prof::mono_ns() : -1;
+    }
 }
 
 bool GlBackend::up() { return p_ && p_->gpu_up() && open(); }
@@ -1366,7 +1408,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
         bool own = d.layer ? d.layer == layer : !gpu_text_key(layer);
         own = own && (!gpu_book_row(k) || (layer >= kReadPage0 && layer < kReadPage0 + kReadPages));
         return d.kind == kind && !d.piece && own && (!bufs || d.bufs == bufs) && s.w >= w && s.h >= h &&
-               (cover || !s.fold);
+               (cover || !s.fold) && (!kOwnByStyle || own_style_ || !gpu_style_class(d.cls));
     };
     auto misfit = [&] {
         int near = 0, any = 0;
@@ -2317,6 +2359,8 @@ void GlBackend::rest_step(const RestTick& tick)
         shrink();
         warm_spans();
     }
+    if (own_leaving())
+        rest_post(0, 0, 0);
     const bool was_open = open_;
     int owed = log_info_on() ? (int)warm_said() : -1;
     edge_quiet_ = !(tick.input || tick.finger || tick.down || tick.press);

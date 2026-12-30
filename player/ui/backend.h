@@ -230,6 +230,9 @@ public:
     static constexpr bool master_copy(const FrameSources&, uint16_t, uint32_t, bool = false) { return false; }
     static constexpr bool master_copy(const FrameSources&, uint16_t, uint32_t, Rect) { return false; }
     static constexpr void warm_slim(bool, bool) {}
+    static constexpr void own_style(bool) {}
+    static constexpr void own_leave(bool) {}
+    static constexpr bool own_leaving() { return false; }
     static constexpr void copy_slim(uint16_t) {}
     static constexpr int64_t cells_most() { return 0; }
     static constexpr uint32_t cells_done() { return 0; }

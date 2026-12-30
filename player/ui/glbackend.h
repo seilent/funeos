@@ -99,6 +99,18 @@ constexpr int kCopyClasses = board::kGlOwnAhead > 0 ? 1 : 0;
 constexpr bool kOpenAfterPost = kCopyClasses > 0;
 constexpr bool kPageTouch = board::kMem.ledger;
 constexpr int kGpuCopySide = 64;
+constexpr bool kOwnByStyle = board::kGlOwnCopy && kStyleClasses > 0;
+constexpr bool gpu_style_class(int cls)
+{
+    return kStyleClasses > 0 && cls >= kClsStyArt && cls < kClsStyArt + kStyleClasses;
+}
+constexpr bool gpu_own_class(int cls, bool style)
+{
+    if (!kOwnByStyle || !style)
+        return !kOwnByStyle || !gpu_style_class(cls);
+    return gpu_style_class(cls) || cls == kClsScreen || cls == kClsToast || cls == kClsToastGlow ||
+           cls == kClsTileGlow || cls == kClsPress;
+}
 constexpr bool kNpAfterPost = board::kGlUpSpans == 0;
 constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses + kCopyClasses;
 
@@ -1043,6 +1055,9 @@ public:
     bool layer_near(uint16_t layer) const;
     bool warm_drag(int64_t end);
     void rest_step(const RestTick& tick);
+    void own_style(bool on);
+    void own_leave(bool on);
+    bool own_leaving() const;
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
     bool warm_miss(uint16_t layer) const;
@@ -1456,6 +1471,8 @@ private:
     bool passes(uint16_t id) const { return !pass_ || std::find(pass_, pass_ + pass_n_, id) != pass_ + pass_n_; }
     bool warm_said();
     bool own_owed() const;
+    std::vector<uint32_t> own_ids(bool style, bool fresh) const;
+    void own_drop(bool on);
     int sets_owed(bool landing = true) const;
     void warm_spans();
     void span_ahead(const uint16_t* keys, int n, int64_t cap);
@@ -1618,7 +1635,7 @@ private:
     const std::function<bool()>* stop_ = nullptr;
     bool strict_ = false, tick_over_ = false, roomy_ = false;
     int64_t room_at_ = 0;
-    bool owed_armed_ = false;
+    bool owed_armed_ = false, own_style_ = false, own_kept_ = false;
     Src src_;
     Run run_;
     GpuPaths paths_;

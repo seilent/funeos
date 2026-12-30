@@ -131,6 +131,7 @@ public:
         stale_.clear();
         owed_.clear();
         light_.clear();
+        drops_.clear();
         rects_.clear();
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
@@ -143,6 +144,9 @@ public:
         owed_go_ = false;
         owed_rest_ = owed_forced_ = owed_skips_ = 0;
     }
+    void own_more(const std::vector<uint32_t>& ids);
+    void own_drop(std::vector<uint32_t> ids);
+    bool drops_owed() const { return !drops_.empty(); }
     void own_go() { owed_go_ = true; }
     bool own_ready(uint32_t id) const;
     void own_only(uint32_t id) { only_ = id; }
@@ -422,10 +426,11 @@ private:
     void rect_say(uint32_t seq, const Rec& b, Rect r) const;
     void rect_send(uint32_t seq, GlFrameCmd& c, Rec& b, Rect r, bool after);
     bool rect_take(uint32_t seq, GlFrameCmd& c, int rows, bool late, bool after);
+    void drop_send(uint32_t seq, GlFrameCmd& c);
     bool rect_commit(uint32_t seq, GlFrameCmd& c, uint32_t draws, int used, bool busy);
 
     std::vector<Slot> slots_;
-    std::vector<uint32_t> last_, owed_;
+    std::vector<uint32_t> last_, owed_, drops_;
     std::vector<GpuLight> light_;
     std::vector<std::pair<int, int>> stale_;
     std::vector<GpuOwnRect> rects_;

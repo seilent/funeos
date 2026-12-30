@@ -381,8 +381,9 @@ void GpuDevice::gpu_service()
                     dropped_.push_back(c.draws[d].src[k]);
             if constexpr (board::kGlOwnAhead > 0)
                 for (uint32_t d = 0; d < c.count; d++)
-                    if (const GlRect& r = c.draws[d].sub[0]; c.draws[d].op == GlOp::Own)
-                        dropped_own_.push_back({c.draws[d].src[0], Rect{r.x0, r.y0, r.x1, r.y1}});
+                    if (const GlDraw& o = c.draws[d]; o.op == GlOp::Own && o.mode != kGlOwnDrop)
+                        dropped_own_.push_back(
+                            {o.src[0], Rect{o.sub[0].x0, o.sub[0].y0, o.sub[0].x1, o.sub[0].y1}});
             if constexpr (board::kGlUpSpans > 0)
                 if (spans)
                     gpu_spans_lost(li);

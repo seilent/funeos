@@ -76,7 +76,7 @@ constexpr int64_t kSvcAskMs = 60000;
 constexpr int64_t kReadDotsMs = 500;
 constexpr int64_t kReadSettleMs = 2000, kReadSaveMs = 10000, kReadPagesMs = 500,
                   kReadGiveMs = 1000;
-constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300;
+constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300, kOwnLeaveMs = 100;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
@@ -9969,9 +9969,11 @@ void App::run_step(int64_t now)
             }
             if (!std::exchange(srun_.ended, true)) {
                 srun_.shown = frame_seq_;
+                srun_.left = now;
+                backend_.own_leave(!style_on());
                 return;
             }
-            if (frame_seq_ > srun_.shown)
+            if (frame_seq_ > srun_.shown && (!backend_.own_leaving() || now - srun_.left >= kOwnLeaveMs))
                 style_cut(now);
             return;
         }
@@ -10037,6 +10039,7 @@ void App::run_land(const char* by, int64_t now)
             }
             run_free();
         }
+        backend_.own_style(style_on());
         if (pages)
             run_pages(r, false, now);
         run_shown(r, now);
@@ -10119,6 +10122,7 @@ void App::style_cut(int64_t now)
                 scheme_switch(srun_.ground);
         } else {
             run_free();
+            backend_.own_style(style_on());
         }
         srun_.leg = StyleLeg::In;
         srun_.cut = now;
@@ -10239,6 +10243,7 @@ void App::style_swap(bool warm, int64_t now)
             backend_.warm(fd::Warm::Press, nullptr, 0);
             leave_pages(0, stack_.size(), now);
             style_.choose(style_want_.style, style_want_.scheme, style_want_.black);
+            backend_.own_style(style_on());
             stack_.clear();
             home_under(now);
             phase_ = Phase::Home;
@@ -10260,6 +10265,7 @@ void App::style_swap(bool warm, int64_t now)
             style_left(left, now);
             style_warm_drop();
             style_.choose(style::UiStyle::Base, style_want_.scheme, style_want_.black);
+            backend_.own_style(style_on());
             tiles_.cover_drop();
             style_cover_room_ = RoomWait{};
             if (warm)
@@ -21567,6 +21573,7 @@ void App::set_prefs(PrefStore* p)
         style_want_ = {prefs().ui_style, prefs().color_scheme, prefs().background == Background::Black};
         if (!started_) {
             style_.choose(prefs().ui_style, prefs().color_scheme, style_want_.black);
+            backend_.own_style(style_on());
             if (key_down_)
                 key_down_(style_on());
         }

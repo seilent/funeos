@@ -1802,6 +1802,19 @@ void up(Gpu& g)
     warm(g);
 }
 
+void own_free(Gpu& g, Buf& b)
+{
+    if (b.own_fbo && g.gl.DeleteFramebuffers)
+        g.gl.DeleteFramebuffers(1, &b.own_fbo);
+    if (b.own) {
+        for (GLuint& t : g.unit_tex)
+            if (t == b.own)
+                t = 0;
+        g.gl.DeleteTextures(1, &b.own);
+    }
+    b.own = b.own_fbo = 0;
+}
+
 void gl_drop(Gpu& g, Buf& b)
 {
     for (Buf& t : b.pics)
@@ -1814,14 +1827,7 @@ void gl_drop(Gpu& g, Buf& b)
             munmap(b.img, (size_t)b.w * b.h * 4);
             b.img = nullptr;
         }
-    if (b.own_fbo && g.gl.DeleteFramebuffers)
-        g.gl.DeleteFramebuffers(1, &b.own_fbo);
-    if (b.own) {
-        for (GLuint& t : g.unit_tex)
-            if (t == b.own)
-                t = 0;
-        g.gl.DeleteTextures(1, &b.own);
-    }
+    own_free(g, b);
     if (b.fbo && g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &b.fbo);
     if (b.tex) {
@@ -2767,12 +2773,21 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             }
         if constexpr (fd::board::kGlOwnAhead > 0) {
             OwnList ahead;
+            uint32_t freed = 0;
+            double from = mono_us();
             for (uint32_t i = 0; i < c.count; i++) {
                 const GlDraw& d = c.draws[i];
                 if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned || made.count(d.src[0]))
                     continue;
+                if (d.mode == fd::kGlOwnDrop) {
+                    own_free(g, g.bufs[d.src[0]]);
+                    freed++;
+                    continue;
+                }
                 (d.mode ? g.after : ahead).push_back({d.src[0], d.sub[0]});
             }
+            if (freed)
+                say("own drop seq %u: %u in %.0f us", f.seq, freed, mono_us() - from);
             rows_copy(g, ahead, "ahead", f.seq);
         }
         for (uint32_t id : fresh) {

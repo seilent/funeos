@@ -5270,7 +5270,8 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
         for (int ink = 0; ink < 2; ink++) {
             Rect clip = ink ? in : out, line = clip.intersect({left, top + th, rx0, top + th + ah});
             uint32_t wc = ink ? lit_ink(ro.light) : key_ink(ro.light, ro.on_accent, pr, ground);
-            uint32_t sc = ink ? lit_ink(ro.toast_sub) : key_ink(ro.toast_sub, ro.on_accent, pr, ground);
+            uint32_t to_sub = wc == ro.light ? ro.light : ro.on_accent;
+            uint32_t sc = ink ? wc : key_ink(ro.toast_sub, to_sub, pr, ground);
             int at = id + 2 + ink * kInkIds;
             Rect m = pull_word_[(int)pshow_.row[i]];
             cell(at, m, x, wb, pull_word_base_, wc, alpha, clip);

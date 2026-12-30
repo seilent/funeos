@@ -1746,6 +1746,7 @@ menu_keep() {
     [ $mkeep = 0 ] && [ ! -e "$lock/stop" ] || return 0
     [ ! -e "$t/funeos.poweroff" ] && [ ! -e "$t/funeos.recovery" ] || return 0
     mkeep=1
+    rec_proven || return 0
     ! menu_live || return 0
     (
         echo 0 2> /dev/null > "$r/proc/self/oom_score_adj"
@@ -2651,6 +2652,14 @@ rec_ok() {
     [ $fam = m500 ] || { [ $fam = dx160 ] && [ -f "$t/funeos.menu" ]; }
 }
 
+rec_proven() {
+    [ $fam != dx160 ] || bounded "$r/usr/bin/funeos-writer" proven
+}
+
+rec_auto() {
+    rec_ok && rec_proven
+}
+
 rec_word() {
     [ $fam != dx160 ] || { run_dir && echo recovery 2> /dev/null > "$t/funeos.rebootcmd"; }
 }
@@ -2689,7 +2698,12 @@ rec_package() {
     dead_logs held && dlogs=1
     rm -f "$gls" "$glb"
     put "$crashes" 0 && put "$memx" 0 || say "$1, counts not reset"
-    rec_menu package package:recovery "$1" "$2"
+    if rec_auto; then
+        rec_menu package package:recovery "$1" "$2"
+    else
+        say "$1, no recovery menu"
+        [ $fam != dx160 ] || set -- "$1" "$2" full
+    fi
     [ "$3" = full ] || crash_dead "$1, recovery menu not opened" "$2"
     say "$1, no recovery request, the player update goes first"
     echo $blv 2> /dev/null > "$bl"
@@ -2719,7 +2733,7 @@ crashnet() {
         e=package
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q" "" $e
-    if rec_ok; then
+    if rec_auto; then
         if devbin && devtrust; then
             say "$w, dev binary, no recovery"
             [ "$2" = graphics ] || return 0
@@ -5619,7 +5633,7 @@ launch() {
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
             [ $fam != dx160 ] || menu_wait
-            if rec_ok; then
+            if rec_auto; then
                 crashnet "$(num "$gls")" graphics
                 continue
             elif { [ $fam = mt8590 ] || [ $fam = dx160 ]; } && slot player; then

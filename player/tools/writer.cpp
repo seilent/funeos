@@ -45,7 +45,7 @@ static_assert(fd::kWriterIface == 1 && fd::kRecVersion == 1);
 int usage()
 {
     fprintf(stderr, "usage: funeos-writer run|early%s|arm --ready|arm FILE [--older]|arm --go|arm --drop\n",
-            kRk ? "|install [--older] FILE|keep" : "|once|sony-back|bootscreen show|fune|stock");
+            kRk ? "|install [--older] FILE|keep|proven" : "|once|sony-back|bootscreen show|fune|stock");
     return 64;
 }
 
@@ -406,6 +406,8 @@ int main(int argc, char** argv)
             return install(argv[argc - 1], older);
         if (argc == 2 && strcmp(argv[1], "keep") == 0)
             return keep();
+        if (argc == 2 && strcmp(argv[1], "proven") == 0)
+            return fd::board::kMenuProven ? 0 : 1;
     }
     bool once = !kRk && argc == 2 && strcmp(argv[1], "once") == 0;
     if (!once && (argc != 2 || strcmp(argv[1], "run") != 0))

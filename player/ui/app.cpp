@@ -61186,7 +61186,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_col1 = {x1, 0, x1 + side, kPortraitH};
     m.np_col2 = {x2, 0, end, kPortraitH};
     int reach = qp_.border_reach();
-    m.np_src = {std::max(0, x1 - reach), 0, std::min(kPortraitW, end + reach), kPortraitH};
+    m.np_src = {std::max(0, std::min(x1 - reach, std_px(tok::qpTextX))), 0, std::min(kPortraitW, end + reach),
+                kPortraitH};
     m.np_qp_hinge = x1 + whole(tok::motion_t8QpHinge);
     m.np_qp_d = std::max(1, whole(tok::motion_t8QpD));
     m.np_qp_eye = eye(tok::motion_t8QpEye);

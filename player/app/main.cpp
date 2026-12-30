@@ -22434,12 +22434,15 @@ int run_pool()
     if constexpr (GpuAlloc::kCpuCopies > 1)
         printf("cpu written buffers count %d copies, the file and its texture\n", GpuAlloc::kCpuCopies);
     if constexpr (board::kGlBufKb > 0) {
-        uint64_t fk = gpu_file_bytes(cls) >> 10, dk = (uint64_t)board::kGlBufKb;
-        printf("buffer files %llu KiB, two sets %llu KiB, tmpfs %llu KiB\n", (unsigned long long)fk,
-               (unsigned long long)(2 * fk), (unsigned long long)dk);
-        if (2 * fk > dk) {
+        uint64_t fk = gpu_file_bytes(cls) >> 10, dk = (uint64_t)board::kGlBufKb, books = 0;
+        for (const GpuSlotSize& k : cls)
+            books += (uint64_t)k.book * gpu_dumb_bytes(gpu_alloc_w(k), gpu_alloc_h(k));
+        const uint64_t two = 2 * fk - (books >> 10);
+        printf("buffer files %llu KiB, two sets %llu KiB%s, tmpfs %llu KiB\n", (unsigned long long)fk,
+               (unsigned long long)two, books ? " with a book open in one" : "", (unsigned long long)dk);
+        if (two > dk) {
             fprintf(stderr, "funeos: gl buffer files %llu KiB, two sets %llu KiB, are over the %llu KiB tmpfs\n",
-                    (unsigned long long)fk, (unsigned long long)(2 * fk), (unsigned long long)dk);
+                    (unsigned long long)fk, (unsigned long long)two, (unsigned long long)dk);
             return 1;
         }
     }

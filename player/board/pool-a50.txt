@@ -50,5 +50,5 @@ home item canvases 8 of 388x182 and 8 of 366x60 at 1 byte a pixel, 724 KiB
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 96392 KiB, two sets 192784 KiB, tmpfs 193540 KiB
-pool 198060 KiB bound 207636 KiB
+buffer files 97040 KiB, two sets 186520 KiB with a book open in one, tmpfs 193540 KiB
+pool 199356 KiB bound 207636 KiB

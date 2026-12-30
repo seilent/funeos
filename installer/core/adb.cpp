@@ -2,12 +2,15 @@
 
 #include <algorithm>
 
+#include "unit.h"
+
 namespace fd::inst {
 
 namespace {
 
 constexpr size_t kSyncHead = 8, kDentSize = 20, kSyncPathMax = 1024;
 constexpr uint64_t kSliceMs = 1000;
+constexpr unsigned kRestMs = 20;
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -109,6 +112,15 @@ UsbError Adb::open(const UsbDevice& d)
     version_ = 0;
     maxdata_ = 4096;
     stream_ = false;
+    if (unit_board(unit_kind(d)) == Board::M500) {
+        t_.stay_awake();
+        uint8_t b[kAdbTextMax];
+        size_t got = 1, rest = 0;
+        while (got && rest < kAdbPayloadMax && t_.bulk_in(in_, b, sizeof b, got, kRestMs) == UsbError::Ok)
+            rest += got;
+        if (rest)
+            log_.say("adb %zu bytes of an earlier connection dropped", rest);
+    }
     log_.say("adb open %s %04x:%04x serial %s", d.id.c_str(), d.vid, d.pid, d.serial.c_str());
     return UsbError::Ok;
 }

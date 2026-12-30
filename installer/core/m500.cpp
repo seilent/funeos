@@ -169,6 +169,14 @@ bool first_install(const Journal& j, const std::string& kind)
     return kind == "m500-install" && j.get("rootfs_inode").empty();
 }
 
+void link_power_off(Adb& a, Log& log)
+{
+    std::string out, f = quoted(kM500LinkPower);
+    int rc = -1;
+    if (sh(a, "if [ -e " + f + " ]; then echo 0 > " + f + " && cat " + f + "; else echo none; fi", out, rc))
+        log.line("m500 usb link power management: " + journal_shown(trimmed(out)) + ", exit " + std::to_string(rc));
+}
+
 bool window_off(Adb& a, Log& log)
 {
     std::string out;
@@ -1315,6 +1323,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     };
     std::string sig_sha = sha256_file(r.sig), out, why;
     int rc = -1;
+    link_power_off(a, io_.log);
     std::string cmd = "mkdir -p " + quoted(dir) + " && chmod 700 " + quoted(dir) + " && rm -f " + quoted(apply) + " " +
                       quoted(apply + ".tmp") + " " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") +
                       " " + quoted(dir + "/tries") + " " + quoted(dir + "/tries.tmp");

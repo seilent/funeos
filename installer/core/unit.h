@@ -36,6 +36,7 @@ constexpr const char *kM500Serial = "fune_m500_", *kM500OldSerial = "m500init";
 constexpr const char* kM500UpdateDir = "/mnt/ud/funeos/update";
 constexpr const char* kM500Ready = "grep -q ' /mnt/ud ' /proc/mounts && echo ready";
 constexpr const char* kM500Start = "/mnt/ud/rootfs/start";
+constexpr const char* kM500LinkPower = "/sys/bus/platform/devices/4e00000.ssusb/enable_l1_suspend";
 constexpr const char* kM500Seq = "/mnt/ud/rootfs/etc/funeos/seq";
 constexpr const char* kM500BoardFile = "/mnt/ud/rootfs/etc/funeos/board";
 constexpr const char* kM500Rootfs = "/mnt/ud/rootfs";

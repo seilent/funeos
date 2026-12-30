@@ -369,7 +369,8 @@ void UacRelay::run()
             look = now;
             if (idle_since < 0)
                 idle_since = now;
-            nap(!host_.load() ? 200 : now - idle_since >= 1000 ? 100 : 10, dev_.wait_fd());
+            int fd = dev_.wait_fd();
+            nap(!host_.load() ? 200 : now - idle_since < 1000 ? 10 : fd < 0 ? 20 : 100, fd);
             continue;
         }
         idle_since = -1;

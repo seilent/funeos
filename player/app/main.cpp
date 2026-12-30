@@ -25791,6 +25791,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (host_power->drain(nms))
                     app.set_powered(host_power->powered());
             } else if (relay_watched && fd == relay.event_fd()) {
+                if constexpr (board::kCpuBoost && !board::kBoostMotionOnly)
+                    boost.tick(nms, true);
                 uac.on_event(nms);
             } else if (wifi && fd == wifi->event_fd()) {
                 WifiModel m;

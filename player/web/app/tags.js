@@ -254,6 +254,7 @@ export class Tags {
     f.hits = null;
     f.line = 'loading';
     f.again = false;
+    f.wait = true;
     this.draw(f);
     let hits = null;
     let error = null;
@@ -264,6 +265,7 @@ export class Tags {
     }
     if (this.form !== f || f.mark !== mark)
       return;
+    f.wait = false;
     f.hits = hits;
     f.line = error ? this.app.why(error) : 'nothing found';
     f.again = !!error;
@@ -271,6 +273,9 @@ export class Tags {
   }
 
   back(f) {
+    if (f.wait)
+      this.app.request('TAG_FIND', {}).catch(() => {});
+    f.wait = false;
     f.mark = null;
     f.step = 'form';
     this.draw(f);
@@ -288,6 +293,7 @@ export class Tags {
       f.hits = null;
       f.line = 'loading';
       f.again = false;
+      f.wait = true;
       this.draw(f);
       try {
         for (let total = 1; list.length < total;) {
@@ -302,11 +308,13 @@ export class Tags {
       } catch (e) {
         if (this.form !== f || f.mark !== mark)
           return;
+        f.wait = false;
         f.line = this.app.why(e);
         f.again = true;
         this.draw(f);
         return;
       }
+      f.wait = false;
     }
     for (const [n, v] of Object.entries(got))
       if (v || clears.includes(n))
@@ -375,7 +383,7 @@ export class Tags {
       list.firstChild.focus();
       return;
     }
-    add(box, el('div', 'txt f-sb10', f.line), add(btns, back));
+    add(box, el('div', 'txt f-sb10' + (f.wait ? ' wait' : ''), f.line), add(btns, back));
     back.focus();
   }
 

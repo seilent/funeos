@@ -13,8 +13,8 @@
 
 namespace fd {
 
-constexpr int64_t kTagFindGapMs = 1000;
-constexpr size_t kTagFindWait = 4;
+constexpr int64_t kTagFindGapMs = 2000, kTagFindBusyMs = 20000, kTagFindHoldMs = 60000;
+constexpr size_t kTagFindWait = 4, kTagFindAsks = 9;
 
 struct TagFindOptions : HandOptions {
     std::string version;
@@ -47,7 +47,8 @@ public:
 private:
     struct Ask {
         uint64_t id = 0;
-        bool screen = false, loose = false;
+        bool screen = false, loose = false, busy = false;
+        size_t asked = 0;
         TagQuery q;
         std::string key;
         TagHitsFn hits;
@@ -58,7 +59,8 @@ private:
     void end(Ask& a, TagFound s, std::vector<TagHit> hits = {}, std::vector<TagSong> songs = {});
     void finish(TagFound s, std::vector<TagHit> hits = {}, std::vector<TagSong> songs = {});
     void remove(size_t i);
-    void got(const NetDone& d, NetSink& sink);
+    bool busy(const NetDone& d, int64_t now);
+    void got(int64_t now, const NetDone& d, NetSink& sink);
     void step(int64_t now, const HandFacts& f);
     void show(TagFound s, std::vector<TagHit> hits);
 
@@ -70,7 +72,7 @@ private:
     std::deque<std::pair<uint64_t, std::function<void()>>> ended_;
     TagFindView view_;
     uint64_t ids_ = 0, app_id_ = 0;
-    int64_t sent_at_ = -1;
+    int64_t sent_at_ = -1, busy_from_ = -1, again_at_ = -1;
     bool kick_ = false;
 };
 

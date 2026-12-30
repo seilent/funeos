@@ -19,7 +19,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt qp:150 qp:1000 qp:1000:
     artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge:0:songs albumx:500 fling:songs:150
     fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t2:300:history t2:600:history t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
     tags:500:song tags:500:bottom tags:500:field tags:500:number tags:500:album tags:500:empty tags:500:loading
-    tags:500:find tags:500:results tags:500:nothing tags:500:nonet
+    tags:500:find tags:500:results tags:500:nothing tags:500:nonet tags:500:failed
     tags:500:saving tags:500:savingalbum tags:500:leave tags:500:song:accentoff
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
@@ -1500,6 +1500,7 @@ stylemotion_list+=(pullnp=style:np:1000:1:play:moves:pullnp:still:accentoff:$hol
     tagsresults=style:album:1000:1:moves:tagsresults:still:accentoff:black:$hold_scheme
     tagsnothing=style:album:1000:1:moves:tagsnothing:still:accentoff:black:$hold_scheme
     tagsnonet=style:album:1000:1:moves:tagsnonet:still:accentoff:black:$hold_scheme
+    tagsfailed=style:album:1000:1:moves:tagsfailed:still:accentoff:black:$hold_scheme
     tagssaving=style:album:1000:1:moves:tagssaving:still:accentoff:black:$hold_scheme
     tagssavingalbum=style:album:1000:1:moves:tagssavingalbum:still:accentoff:black:$hold_scheme
     tagsleave=style:album:1000:1:moves:tagsleave:still:accentoff:black:$hold_scheme

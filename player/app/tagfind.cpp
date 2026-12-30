@@ -19,6 +19,7 @@ constexpr uint64_t kTagFindCap = 1024 * 1024;
 constexpr uint64_t kTagFindParse = 128 * 1024;
 constexpr size_t kTagFindText = 1024, kTagFindRead = 25, kTagFindHits = 10, kTagFindSongs = 500;
 constexpr int64_t kTagFindNearMs = 8000, kTagFindNumMax = 9999;
+constexpr int kStatusBusy = 503;
 
 std::string tag_text(const std::string& s)
 {
@@ -475,12 +476,16 @@ void TagFind::remove(size_t i)
     if (i)
         return;
     net_.begin();
-    if (asks_.empty())
-        net_.keep(false);
+    if (!asks_.empty())
+        return;
+    busy_from_ = -1;
+    net_.keep(false);
 }
 
 void TagFind::finish(TagFound s, std::vector<TagHit> hits, std::vector<TagSong> songs)
 {
+    if (s != TagFound::Failed)
+        busy_from_ = -1;
     end(asks_.front(), s, std::move(hits), std::move(songs));
     remove(0);
 }
@@ -527,10 +532,26 @@ void TagFind::app_stop()
     show(TagFound::Off, {});
 }
 
-void TagFind::got(const NetDone& d, NetSink& sink)
+bool TagFind::busy(const NetDone& d, int64_t now)
+{
+    if (d.result != NetResult::Ok || d.resp.status != kStatusBusy)
+        return false;
+    if (busy_from_ < 0)
+        busy_from_ = now;
+    again_at_ = now + std::max(api_wait_s(d.resp, false) * 1000, kTagFindGapMs);
+    if (used_)
+        used_(std::min(again_at_, now + kTagFindHoldMs));
+    Ask& a = asks_.front();
+    a.busy = true;
+    return a.asked < kTagFindAsks && again_at_ - busy_from_ <= kTagFindBusyMs;
+}
+
+void TagFind::got(int64_t now, const NetDone& d, NetSink& sink)
 {
     TagAnswer& r = static_cast<TagAnswer&>(sink);
     Ask& a = asks_.front();
+    if (busy(d, now))
+        return;
     if (d.result == NetResult::NoNetwork || d.result == NetResult::Cancelled) {
         finish(TagFound::NoNetwork);
         return;
@@ -569,7 +590,7 @@ void TagFind::step(int64_t now, const HandFacts& f)
     case HandNet::Go::Ready:
         break;
     case HandNet::Go::Late:
-        finish(free_at_ && now < free_at_() ? TagFound::Failed : TagFound::NoNetwork);
+        finish(asks_.front().busy || (free_at_ && now < free_at_()) ? TagFound::Failed : TagFound::NoNetwork);
         return;
     case HandNet::Go::NoLink:
         finish(TagFound::NoNetwork);
@@ -577,9 +598,13 @@ void TagFind::step(int64_t now, const HandFacts& f)
     default:
         return;
     }
-    if ((sent_at_ >= 0 && now - sent_at_ < kTagFindGapMs) || (free_at_ && now < free_at_()))
+    Ask& a = asks_.front();
+    if (again_at_ - now > kTagFindBusyMs || (a.asked && busy_from_ >= 0 && now - busy_from_ > kTagFindBusyMs)) {
+        finish(TagFound::Failed);
         return;
-    const Ask& a = asks_.front();
+    }
+    if (now < again_at_ || (sent_at_ >= 0 && now - sent_at_ < kTagFindGapMs) || (free_at_ && now < free_at_()))
+        return;
     HttpRequest r;
     std::shared_ptr<TagAnswer> sink;
     if (a.songs) {
@@ -598,6 +623,7 @@ void TagFind::step(int64_t now, const HandFacts& f)
     switch (net_.send(now, std::move(r), std::move(sink), kTagFindParse)) {
     case HandNet::Go::Ready:
         sent_at_ = now;
+        a.asked++;
         if (used_)
             used_(now + kTagFindGapMs);
         return;
@@ -615,7 +641,7 @@ void TagFind::tick(int64_t now, const HandFacts& f)
     NetDone d;
     std::shared_ptr<NetSink> sink;
     while (net_.take(now, d, sink))
-        got(d, *sink);
+        got(now, d, *sink);
     net_.seen(now, f);
     bool off = net_.off(f);
     for (size_t i = 0; i < asks_.size();) {

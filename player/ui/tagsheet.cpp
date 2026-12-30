@@ -13,7 +13,8 @@ namespace fd {
 
 namespace {
 
-constexpr size_t kTagText = 1024, kTagSongs = 500;
+constexpr size_t kTagText = 1024, kTagSongs = 500, kLoadDots = 3;
+constexpr int64_t kLoadDotMs = 500;
 
 struct Field {
     const char* name;
@@ -106,6 +107,8 @@ struct App::TagEdit {
     std::string title, field;
     TagView view;
     TagFindView found;
+    int64_t dot_at = -1;
+    size_t dots = 0;
     int64_t ms = 0;
     std::array<int64_t, 4> place{};
     uint32_t left() const
@@ -226,12 +229,12 @@ std::vector<App::RowItem> App::tag_hits() const
 {
     const TagEdit& e = *tag_edit_.p;
     std::vector<RowItem> out;
-    const char* line = e.found.state == TagFound::Loading   ? "loading"
-                       : e.found.state == TagFound::Nothing ? "nothing found"
-                       : e.found.state == TagFound::Failed  ? "unavailable"
-                                                            : nullptr;
-    if (line)
-        out.push_back({SettingsPage::Key::None, EqField::Type, line, "", "", true});
+    if (e.found.state == TagFound::Loading)
+        out.push_back({SettingsPage::Key::None, EqField::Type, "loading" + std::string(e.dots, '.'), "", "", true});
+    if (e.found.state == TagFound::Nothing)
+        out.push_back({SettingsPage::Key::None, EqField::Type, "nothing found", "", "", true});
+    if (e.found.state == TagFound::Failed)
+        out.push_back({SettingsPage::Key::None, EqField::Type, "unavailable", "", kLook});
     if (e.found.state == TagFound::NoNetwork)
         out.push_back({SettingsPage::Key::None, EqField::Type, "no network", "", kLook});
     for (size_t i = 0; e.found.state == TagFound::Found && i < e.found.hits.size(); i++) {
@@ -259,6 +262,8 @@ void App::tag_search(int64_t now)
     q.ms = e.ms;
     q.songs = e.album ? (uint32_t)e.forms.size() : 0;
     e.found.state = TagFound::Loading;
+    e.dot_at = now;
+    e.dots = 0;
     e.found.hits.clear();
     bool again = std::exchange(e.finding, true);
     tag_find_calls_.search(q);
@@ -317,10 +322,16 @@ void App::tag_pick(size_t i, int64_t now)
 
 void App::set_tag_find(const TagFindView& v, int64_t now)
 {
-    if (v.seq == tag_find_seq_)
-        return;
-    tag_find_seq_ = v.seq;
     TagEdit* e = tag_edit_.p.get();
+    if (v.seq == tag_find_seq_) {
+        if (e && e->finding && e->found.state == TagFound::Loading && now - e->dot_at >= kLoadDotMs) {
+            e->dot_at = now;
+            e->dots = (e->dots + 1) % (kLoadDots + 1);
+            row_tick(now);
+        }
+        return;
+    }
+    tag_find_seq_ = v.seq;
     if (!e || !e->finding || !sheet_.tags || over_ != Over::Sheet || over_closing_)
         return;
     if (v.state == TagFound::Off) {
@@ -633,6 +644,7 @@ void App::shot_tags(const std::string& how, int64_t now)
     static const std::pair<const char*, TagFound> finds[] = {{"find", TagFound::Loading},
                                                              {"results", TagFound::Found},
                                                              {"nothing", TagFound::Nothing},
+                                                             {"failed", TagFound::Failed},
                                                              {"nonet", TagFound::NoNetwork}};
     if (!tag_find_calls_.search)
         tag_find_calls_ = {[](const TagQuery&) {}, [] {}};

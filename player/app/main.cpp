@@ -1408,6 +1408,7 @@ const std::vector<MotionCase>& motion_cases()
         {"tagsresults", 3000, {S::Album, 1}, {}},
         {"tagsnothing", 3000, {S::Album, 1}, {}},
         {"tagsnonet", 3000, {S::Album, 1}, {}},
+        {"tagsfailed", 3000, {S::Album, 1}, {}},
         {"tagssaving", 3000, {S::Album, 1}, {}},
         {"tagssavingalbum", 3000, {S::Album, 1}, {}},
         {"tagsleave", 4200, {S::Album, 1}, {{2200, {}, kEdge}}},
@@ -22694,8 +22695,8 @@ std::string fonts_dir();
                         "from album row 1's page: Add to playlist at 2000, a drag up the lists at 3200 and one of them "
                         "at 5000, 7200 ms; morealbum and moresong: Delete at 2000 and No at 4600, 6400 ms; tagssong, "
                         "tagsalbum, tagsempty, tagsloading, tagsfind, "
-                        "tagsresults, tagsnothing, tagsnonet, tagssaving, tagssavingalbum and tagsleave: the tag form "
-                        "opened by the app at 600, the last with an edge swipe at 2200, 3000 and 4200 ms; morepin: "
+                        "tagsresults, tagsnothing, tagsnonet, tagsfailed, tagssaving, tagssavingalbum and tagsleave: the "
+                        "tag form opened by the app at 600, the last with an edge swipe at 2200, 3000 and 4200 ms; morepin: "
                         "Pin at 2000, 5200 ms; morelist, from playlist N: Rename at 2000, an edge swipe at 4600, the "
                         "actions again at 6200, Delete at 7600 and No at 9200, 10400 ms; morebook: a tap on "
                         "Audiobooks row 0 at 600, its actions at 2200 and Start over at 3800, 6400 ms; setback, at the "

@@ -41,3 +41,8 @@
 :root[data-form="phone"] .zf .btns { gap: 10px; }
 :root[data-form="phone"] .lk .res { max-height: 360px; }
 :root[data-form="phone"] .zf .xh .n, :root[data-form="phone"] .zf .xr .n { width: 47px; margin-right: 5px; }
+.dlg .wait::after { content: '...'; animation: tag-wait 2s steps(4, jump-none) infinite; display: inline-block; }
+@keyframes tag-wait { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@media (prefers-reduced-motion: reduce) {
+  .dlg .wait::after { animation: none; }
+}

@@ -243,8 +243,10 @@ void LinkServer::tag_find(Peer& p, LinkCommand& c, int64_t now)
     q.album_title = c.body.str("albumTitle");
     q.ms = (int64_t)c.body.u("ms");
     q.songs = (uint32_t)c.body.u("songs");
-    if (trim(q.album ? q.album_title : q.title).empty() || q.title.size() > kTagTextMax ||
-        q.artist.size() > kTagTextMax || q.album_title.size() > kTagTextMax) {
+    bool none = trim(q.album ? q.album_title : q.title).empty();
+    if (none && !tag_find_free(p, c, now))
+        return;
+    if (none || q.title.size() > kTagTextMax || q.artist.size() > kTagTextMax || q.album_title.size() > kTagTextMax) {
         p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }

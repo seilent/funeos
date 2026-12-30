@@ -7,11 +7,13 @@ namespace fa {
 
 constexpr uint32_t kPoolChunk = 64u << 10;
 
-enum class ChunkOwner : uint8_t { Svc, Phone };
+enum class ChunkOwner : uint8_t { Svc, Phone, Radio };
+constexpr int kChunkOwners = 3;
+constexpr uint32_t kRadioChunks = 4;
 
 class ChunkPool {
 public:
-    ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap, bool required = false);
+    ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap, uint32_t radio_cap, bool required = false);
     ~ChunkPool();
     ChunkPool(const ChunkPool&) = delete;
     ChunkPool& operator=(const ChunkPool&) = delete;
@@ -29,7 +31,7 @@ public:
     uint32_t mapped(ChunkOwner o) const;
     uint32_t locked() const;
     uint32_t locked_peak() const;
-    void counts(uint32_t& reserved, uint32_t owner_reserved[2], uint32_t owner_mapped[2]) const;
+    void counts(uint32_t& reserved, uint32_t owner_reserved[kChunkOwners], uint32_t owner_mapped[kChunkOwners]) const;
 
     static void keep_freed(bool on);
 
@@ -41,7 +43,7 @@ private:
 
     mutable std::mutex mu_;
     uint32_t cap_, reserved_ = 0, locked_ = 0, locked_peak_ = 0;
-    Owner owners_[2];
+    Owner owners_[kChunkOwners];
     std::vector<uint8_t*> unlocked_chunks_;
     bool told_ = false;
     bool required_;

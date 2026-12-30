@@ -21,6 +21,7 @@ namespace {
 constexpr uint32_t kDecoderDelay = 529;
 constexpr size_t kInBuf = 64 * 1024;
 constexpr size_t kStreamIn = 8 * 1024;
+constexpr int64_t kEndlessIn = 2 * 1024;
 constexpr uint32_t kTocSlack = 8;
 constexpr uint32_t kTocSteps = 256;
 
@@ -51,7 +52,9 @@ public:
     {
         src_ = src;
         StreamSource* ss = dynamic_cast<StreamSource*>(src);
-        place_ = ss && !ss->timed();
+        small_ = ss && !ss->timed();
+        endless_ = ss && ss->endless();
+        place_ = small_ && !endless_;
         local_ = !ss;
         restart(data_start_);
         if (!next_frame(true)) {
@@ -90,7 +93,7 @@ public:
             have_synth_ = true;
             synth_pos_ = 0;
         }
-        if (xing_ && frames_) {
+        if (xing_ && frames_ && !endless_) {
             uint64_t decoded = uint64_t(frames_) * spf_;
             if (have_lame_) {
                 skip_total_ = enc_delay_ + kDecoderDelay;
@@ -158,7 +161,7 @@ public:
 
     bool seek(uint64_t frame) override
     {
-        if (length_ && frame > length_)
+        if (endless_ || (length_ && frame > length_))
             return false;
         uint64_t t = frame + skip_total_;
         uint64_t k = t / spf_;
@@ -343,8 +346,9 @@ private:
             in_base_ += stream_.next_frame - in_.data();
             memmove(in_.data(), stream_.next_frame, keep);
         }
-        size_t cap = place_ ? kStreamIn : kInBuf;
-        int64_t r = src_->read(in_.data() + keep, int64_t(cap > keep ? cap - keep : 0));
+        size_t cap = small_ ? kStreamIn : kInBuf;
+        int64_t want = int64_t(cap > keep ? cap - keep : 0);
+        int64_t r = src_->read(in_.data() + keep, endless_ ? std::min(want, kEndlessIn) : want);
         if (r <= 0) {
             eof_ = true;
             read_err_ = r < 0;
@@ -668,7 +672,7 @@ private:
     uint64_t skip_total_ = 0;
     uint64_t skip_left_ = 0;
     uint64_t out_left_ = UINT64_MAX;
-    bool place_ = false, toc_ok_ = false, avg_exact_ = false, xvbr_ = false;
+    bool place_ = false, small_ = false, endless_ = false, toc_ok_ = false, avg_exact_ = false, xvbr_ = false;
     uint64_t slack_ = 0;
     int measured_ = 0;
     int64_t first_at_ = 0, xing_len_ = 0;

@@ -24106,11 +24106,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     signal(SIGPIPE, SIG_IGN);
     setvbuf(stdout, nullptr, _IOLBF, 0);
 #if FD_NET
-    const uint32_t svc_chunks = kRemoteChunksMax;
+    const uint32_t svc_chunks = kRemoteChunksMax, radio_chunks = fa::kRadioChunks;
 #else
-    const uint32_t svc_chunks = 0;
+    const uint32_t svc_chunks = 0, radio_chunks = 0;
 #endif
-    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks, board::kRtGrant);
+    fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks, radio_chunks, board::kRtGrant);
     fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
         log_flags_refresh();

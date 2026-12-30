@@ -86,6 +86,8 @@ public:
     virtual void want_at(int64_t off, int64_t n, Waker* w) = 0;
     virtual bool in_window(int64_t off) const = 0;
     virtual bool timed() const = 0;
+    virtual bool endless() const { return false; }
+    virtual uint64_t held_ms() const { return 0; }
     virtual uint64_t ahead() const = 0;
     virtual bool full() const = 0;
     virtual uint32_t rate() const = 0;

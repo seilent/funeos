@@ -28,10 +28,12 @@ Kept& kept()
 
 }
 
-ChunkPool::ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap, bool required) : cap_(cap), required_(required)
+ChunkPool::ChunkPool(uint32_t cap, uint32_t svc_cap, uint32_t phone_cap, uint32_t radio_cap, bool required)
+    : cap_(cap), required_(required)
 {
     owners_[(int)ChunkOwner::Svc].cap = svc_cap;
     owners_[(int)ChunkOwner::Phone].cap = phone_cap;
+    owners_[(int)ChunkOwner::Radio].cap = radio_cap;
 }
 
 ChunkPool::~ChunkPool()
@@ -154,7 +156,10 @@ uint32_t ChunkPool::reserved(ChunkOwner o) const
 uint32_t ChunkPool::mapped() const
 {
     std::lock_guard<std::mutex> g(mu_);
-    return owners_[0].mapped + owners_[1].mapped;
+    uint32_t n = 0;
+    for (const Owner& o : owners_)
+        n += o.mapped;
+    return n;
 }
 
 uint32_t ChunkPool::mapped(ChunkOwner o) const
@@ -175,11 +180,12 @@ uint32_t ChunkPool::locked_peak() const
     return locked_peak_;
 }
 
-void ChunkPool::counts(uint32_t& reserved, uint32_t owner_reserved[2], uint32_t owner_mapped[2]) const
+void ChunkPool::counts(uint32_t& reserved, uint32_t owner_reserved[kChunkOwners],
+                       uint32_t owner_mapped[kChunkOwners]) const
 {
     std::lock_guard<std::mutex> g(mu_);
     reserved = reserved_;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < kChunkOwners; i++) {
         owner_reserved[i] = owners_[i].reserved;
         owner_mapped[i] = owners_[i].mapped;
     }

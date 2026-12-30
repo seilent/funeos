@@ -22,12 +22,13 @@ public:
     {
         src_ = src;
         StreamSource* ss = dynamic_cast<StreamSource*>(src);
-        if (!ss || !ss->timed() || !ss->length_frames()) {
+        endless_ = ss && ss->endless();
+        if (!ss || (!endless_ && (!ss->timed() || !ss->length_frames()))) {
             err = "format not declared";
             return false;
         }
-        uint64_t start = ss->start_frame(), delay = ss->delay_frames();
-        length_ = ss->length_frames();
+        uint64_t start = endless_ ? 0 : ss->start_frame(), delay = endless_ ? 0 : ss->delay_frames();
+        length_ = endless_ ? 0 : ss->length_frames();
         aac_ = make_aac_core();
         if (aac_->open_adts() != AacStep::Ok) {
             err = "aac open failed";
@@ -48,12 +49,12 @@ public:
         fmt_.channels = uint8_t(ai.channels);
         fmt_.bits = 16;
         fmt_.bytes = kLossyBytes;
-        if (delay >= length_ || delay > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
+        if ((!endless_ && delay >= length_) || delay > uint64_t(kTimedSlackMs) * fmt_.rate / 1000) {
             err = "adts delay out of range";
             return false;
         }
         skip_left_ = start ? 0 : delay;
-        out_left_ = length_ > start ? length_ - start : 0;
+        out_left_ = endless_ ? UINT64_MAX : length_ > start ? length_ - start : 0;
         return true;
     }
 
@@ -125,6 +126,11 @@ private:
                 if (aac_->drain(pcm, cap, frames) != AacStep::Ok) {
                     err_ = "aac frame failed";
                     return false;
+                }
+                if (!frames && endless_ && pend_frames_) {
+                    pend_frames_ = pend_pos_ = 0;
+                    out_left_ = 0;
+                    return true;
                 }
                 if (!frames) {
                     err_ = "adts stream ends early";
@@ -200,6 +206,7 @@ private:
     uint64_t out_left_ = 0;
     bool failed_ = false;
     bool ended_ = false;
+    bool endless_ = false;
 };
 
 }

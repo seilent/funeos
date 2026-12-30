@@ -57,6 +57,7 @@ constexpr uint64_t kUnstallMs = 5000;
 constexpr uint32_t kFillLeastMs = 1000, kFillLowMs = 500, kFillLow = 0xffff;
 constexpr int64_t kPrimeHead = 64 * 1024;
 constexpr int64_t kGateSlack = 64 * 1024;
+constexpr int64_t kEndlessSlack = 2 << 10;
 constexpr bool kLiveThread = fd::board::kBtCleared || fd::board::kUsbDac;
 
 class FnWaiter : public StreamWaiter {
@@ -2576,7 +2577,7 @@ void Engine::decode_loop()
         }
         return true;
     };
-    auto stall_tick = [&]() {
+    auto stall_tick = [&](bool endless) {
         int64_t now = mono_ns();
         if (!stalled) {
             if (ring_.used_bytes() && ring_ms() >= kStallMarkMs)
@@ -2608,7 +2609,7 @@ void Engine::decode_loop()
             }
             return;
         }
-        if (paused_.load()) {
+        if (paused_.load() || endless) {
             stall_t0 = now;
             return;
         }
@@ -2625,12 +2626,13 @@ void Engine::decode_loop()
             return 0;
         return ring_.capacity() - uint32_t(mark) + 1;
     };
-    auto stream_wait = [&](auto ready) {
+    auto stream_wait = [&](bool endless, auto ready) {
         conv_pass();
         uint32_t room = stall_room();
         ring_.want_room(room);
         source_dry_.store(true, std::memory_order_relaxed);
-        dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(),
+        bool calm = endless && (stalled || room || paused_.load());
+        dec_w_.wait(WakeCmd | WakeData | WakeRoom, calm ? second_backstop() : mono_ns() + stream_step_ns(),
                     [&]() { return ready() || conv_due() || (room && ring_.has_room(room)); });
         source_dry_.store(false, std::memory_order_relaxed);
         ring_.want_room(0);
@@ -2641,9 +2643,9 @@ void Engine::decode_loop()
                 return false;
             if (src.ready_at(off, n) != Ready::Wait)
                 return true;
-            stall_tick();
+            stall_tick(src.endless());
             src.want_at(off, n, &dec_w_);
-            stream_wait([&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
+            stream_wait(src.endless(), [&]() { return cmd_ready() || src.ready_at(off, n) != Ready::Wait; });
         }
     }, cmd_ready);
     auto fg_publish = [&]() {
@@ -3439,7 +3441,7 @@ void Engine::decode_loop()
                 stop_here();
                 return;
             }
-            uint64_t want = in_len(i, in_dec(at, at_rate));
+            uint64_t want = cs && cs->endless() ? 0 : in_len(i, in_dec(at, at_rate));
             uint64_t to = at_ms(queue[i].begin_ms) + want;
             if (dec && (to || reuse) && !(primed && !took && !want) && !dec->seek(to)) {
                 if (cs && cs->aborted()) {
@@ -3775,7 +3777,7 @@ void Engine::decode_loop()
                     if (deferred)
                         preload_next();
                 } else if (here && !(cs && cs->ready(1) != Ready::Failed &&
-                                     (cs->aborted() || dec->error() == kTimedChanged))) {
+                                     (cs->endless() || cs->aborted() || dec->error() == kTimedChanged))) {
                     fprintf(stderr, "funeos: decode %s: seek failed\n", fd::bt_masked(queue[cur].path).c_str());
                     dry_up(key_of(cur));
                     event(EngineEvent::DecodeFailed, key_of(cur));
@@ -3886,7 +3888,7 @@ void Engine::decode_loop()
         if (stalled && !ra->current_stream() && tail_holds())
             unstall();
         if (stalled && !ra->current_stream())
-            stall_tick();
+            stall_tick(false);
         if (gap_due) {
             if (!write_gap()) {
                 room_wait(ring_.room_need(0), ring_rate, batch_on());
@@ -4009,23 +4011,26 @@ void Engine::decode_loop()
             uint64_t len = dec->length();
             int64_t sz = cs->size();
             uint64_t want = std::max<uint64_t>(frames, uint64_t(rec) * speed / kStretchUnity);
-            int64_t need_b = len && sz > 0 ? int64_t(want * uint64_t(sz) / len) + kGateSlack : kGateSlack;
+            int64_t slack = cs->endless() ? kEndlessSlack : kGateSlack;
+            int64_t need_b = len && sz > 0 ? int64_t(want * uint64_t(sz) / len) + slack : slack;
+            if (uint64_t held = cs->endless() && f.rate ? cs->held_ms() : 0)
+                need_b += int64_t(cs->ahead() * want / held * 1000 / f.rate);
             Ready rd = cs->ready(need_b);
             if (stalled && rd != Ready::Wait && rd != Ready::Moved && rd != Ready::Changed) {
                 uint64_t br = sz > 0 && len && f.rate ? uint64_t(sz) * f.rate / len : 0;
-                uint64_t held_ms = ring_ms() + (br ? cs->ahead() * 1000 / br : 0);
+                uint64_t held_ms = ring_ms() + (br ? cs->ahead() * 1000 / br : cs->held_ms());
                 bool end = sz >= 0 && cs->tell() + int64_t(cs->ahead()) >= sz;
                 bool under = br && cs->rate() && cs->rate() < br;
                 bool more = !cs->full() || ring_.has_room(ring_.room_need(rec * fb));
                 if ((end || !more || (held_ms >= kUnstallMs && !under)) && tail_holds())
                     unstall();
                 else
-                    stall_tick();
+                    stall_tick(cs->endless());
             }
             if (rd == Ready::Wait) {
-                stall_tick();
+                stall_tick(cs->endless());
                 cs->want_at(cs->tell(), need_b, &dec_w_);
-                stream_wait([&]() { return cmd_ready() || cs->ready(need_b) != Ready::Wait; });
+                stream_wait(cs->endless(), [&]() { return cmd_ready() || cs->ready(need_b) != Ready::Wait; });
                 continue;
             }
             if (fx_late) {
@@ -4319,6 +4324,10 @@ void Engine::decode_loop()
             pace.from = -1;
         if (n <= 0 && cs && cs->aborted()) {
             reopen_cur = true;
+            continue;
+        }
+        if (n <= 0 && cs && cs->endless() && !cs->failed() && wrote) {
+            open_track(cur, 0, 0, false);
             continue;
         }
         if (n <= 0) {

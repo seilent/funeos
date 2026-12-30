@@ -113,7 +113,7 @@ inline int state_fill(App& app, char* buf, size_t cap)
         over = "keyboard";
         break;
     case Over::PullDown:
-        over = "pulldown";
+        over = app.pulldown().editing() ? "pulledit" : "pulldown";
         break;
     case Over::Guard:
         over = "guard";

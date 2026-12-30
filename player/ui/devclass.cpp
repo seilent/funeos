@@ -463,6 +463,10 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
 
 uint16_t DevTree::cls_pull(int item)
 {
+    if (item > PullDown::Cell && item < PullDown::kItems)
+        item = PullDown::Cell;
+    else if (item > PullDown::Place && item < PullDown::TabFunction)
+        item = PullDown::Place;
     switch ((PullDown::Item)item) {
     case PullDown::Bluetooth:
         return kClsBt;
@@ -493,7 +497,14 @@ uint16_t DevTree::cls_pull(int item)
     case PullDown::Play:
     case PullDown::Next:
     case PullDown::Track:
+    case PullDown::Place:
+    case PullDown::TabFunction:
+    case PullDown::TabIcon:
         return 0;
+    case PullDown::Open:
+        return kClsBt | kClsNet;
+    case PullDown::Cell:
+        return kClsData;
     case PullDown::kItems:
         return kClsUnclassed;
     }

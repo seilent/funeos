@@ -19446,15 +19446,50 @@ std::string fonts_dir();
         acts.push_back({at + 60, [&app, x, y = ys[2]](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
         bool series = closes && item == "series";
         at += 60 + (series ? 500 : num(1, 500));
+        if (how == "edit" || how == "editout") {
+            int place = item.empty() ? 0 : atoi(item.c_str());
+            fx cx = tok::edge + place * (tok::kb_keyW + tok::qpGutter) + tok::kb_keyW / 2;
+            fx cy = tok::qpFirstBaseline + tok::qpContentDrop + tok::kb_keyW / 2;
+            const int turn = (int)((tok::motion_panelOutFade + tok::motion_panelFade) >> kFxBits) + 50;
+            if (f.back() == "series")
+                at += 500 - num(1, 500);
+            int from = at + (int)(tok::input_keyHoldMs >> kFxBits);
+            auto tap = [&](int it) {
+                for (Ev k : {Ev::TouchDown, Ev::TouchUp})
+                    acts.push_back({at + (k == Ev::TouchUp ? 50 : 0), [&app, it, k](int t) {
+                                        fx x = 0, y = 0;
+                                        if (app.pulldown().center(it, x, y))
+                                            app.event({k, t, x, y}, t);
+                                    }});
+                at += 400;
+            };
+            acts.push_back({at, [&app, cx, cy](int t) { app.event({Ev::TouchDown, t, cx, cy}, t); }});
+            acts.push_back({from + 60, [&app, cx, cy](int t) { app.event({Ev::TouchUp, t, cx, cy}, t); }});
+            at = from + turn;
+            for (size_t i = 4; i < f.size(); i++) {
+                if (f[i] == "icon")
+                    tap(PullDown::TabIcon);
+                else if (f[i].compare(0, 4, "cell") == 0)
+                    tap(PullDown::Cell + atoi(f[i].c_str() + 4));
+                else if (f[i].compare(0, 5, "place") == 0)
+                    tap(PullDown::Place + atoi(f[i].c_str() + 5));
+            }
+            if (how == "editout") {
+                acts.push_back({at, [&app](int t) { app.event({Ev::KnobDouble, t}, t); }});
+                at += turn;
+            }
+            if (f.back() == "series")
+                at = from + num(1, 500);
+        }
         if (how == "press" || how == "cancel" || acted || how == "wifidown") {
             static const char* const names[] = {"dim", "bright", "brightness", "prev", "play", "next", "track"};
-            static_assert(sizeof names / sizeof *names == PullDown::kItems - PullDown::Dimmer,
+            static_assert(sizeof names / sizeof *names == PullDown::kPanelItems - PullDown::Dimmer,
                           "a name per pull down item under the tiles");
             int it = item == "bt" ? (int)PullDown::Bluetooth : -1;
             for (const PullTile& k : kPullTiles)
                 if (item == k.id)
                     it = (int)k.fn;
-            for (int i = PullDown::Dimmer; i < PullDown::kItems; i++)
+            for (int i = PullDown::Dimmer; i < PullDown::kPanelItems; i++)
                 if (item == names[i - PullDown::Dimmer])
                     it = i;
             if (it < 0) {
@@ -23693,7 +23728,7 @@ std::string fonts_dir();
                 outside += ex.at(x, y) != lo.at(x, y);
                 clipped += ti.at(x, y) != lo.at(x, y);
             }
-        if (shown || outside || (!clipped && app.pulldown().opacity(end) > 0)) {
+        if (shown || outside || (!clipped && app.pulldown().opacity(end) > 0 && !app.pulldown().turning(end))) {
             fprintf(stderr,
                     "funeos: %s: pull down boxes: %d px off a full compose, %d px of ink outside a box, %d px clipped "
                     "by boxes 1 px smaller\n",

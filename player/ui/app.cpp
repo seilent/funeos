@@ -36182,7 +36182,11 @@ void App::close_overlay(int64_t now)
             mv_reshow(now);
         page_state(now, false, false);
     }
-    if (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Adjust) {
+    if (over_ == Over::PullDown) {
+        pull_close(now);
+        return;
+    }
+    if (over_ == Over::Volume || over_ == Over::Adjust) {
         overlay_back(now);
         return;
     }
@@ -39344,6 +39348,14 @@ void App::end_hold(int hb, int64_t now)
         ramp_.release(now);
 }
 
+void App::pull_back(int64_t now)
+{
+    if (pull_.editing())
+        pull_edit_end(now);
+    else
+        pull_close(now);
+}
+
 void App::pull_close(int64_t now)
 {
     over_stand(now);
@@ -39355,7 +39367,7 @@ void App::overlay_back(int64_t now)
     if (over_ == Over::Adjust)
         adjust_back(now);
     else if (over_ == Over::PullDown)
-        pull_close(now);
+        pull_back(now);
     else if (over_ == Over::Volume)
         vol_close(now);
     else if (over_ == Over::Keyboard)
@@ -44614,9 +44626,11 @@ void App::tick_at(int64_t now, bool frame_only)
         if (over_ == Over::PullDown) {
             if (!off_)
                 status_refresh(now);
+            if (pull_.edit_due(now) && (off_ || (pull_drawn_.low == 0 && (pull_.turn_row() || pull_drawn_.row == 0))))
+                pull_.edit_swap();
             const PullDown::Info& o = pull_.info();
             PullDown::Info i = pulldown_info(now, off_ ? &o : nullptr);
-            if (holds() && (i.artist != o.artist || i.title != o.title)) {
+            if (!i.edit.on && !o.edit.on && holds() && (i.artist != o.artist || i.title != o.title)) {
                 std::vector<WarmText> l;
                 PullDown::warm_track(i.artist, i.title, false, l);
                 if ((hold_at_ >= 0 && now >= hold_at_ + kHoldCapMs) || text_ready(l)) {
@@ -44638,6 +44652,10 @@ void App::tick_at(int64_t now, bool frame_only)
                 hold_posted_ = false;
             }
             if (!(i == pull_.info())) {
+                if (i.edit.on && o.edit.on && i.offered != o.offered) {
+                    pull_.cancel(now);
+                    touch_down_ = false;
+                }
                 pull_.set(i);
                 pull_rest_take(pull_.info(), now);
             }
@@ -48028,18 +48046,33 @@ PullDown::Info App::pulldown_info(int64_t now, const PullDown::Info* stood) cons
     i.has_light = !board::kHosted;
     i.status = np_.status_look();
     i.tiles = prefs().pull;
-    for (PullFn f : i.tiles.fn) {
-        if (f == PullFn::None || !pull_tile_listed(f))
-            continue;
-        i.offered |= 1u << (int)f;
-        if (pull_lit(f))
-            i.lit |= 1u << (int)f;
+    if (over_ == Over::PullDown)
+        i.edit = pull_.edit();
+    if (i.edit.on) {
+        i.artist.clear();
+        i.title.clear();
+        i.np = i.playing = false;
+        i.brightness = 0;
+        i.dimmer = i.brighter = true;
+        i.status = {};
     }
+    for (int k = 0; k < (int)PullFn::Count; k++) {
+        PullFn f = (PullFn)k;
+        if ((!i.edit.on && i.tiles.place(f) < 0) || !pull_tile_listed(f) ||
+            (i.edit.on && f == PullFn::Gain && i.gain.empty()))
+            continue;
+        i.offered |= 1u << k;
+        if (pull_lit(f))
+            i.lit |= 1u << k;
+    }
+    if (i.edit.on)
+        i.tiles = pull_placed(i.tiles, i.offered);
     i.repeat_one = (i.lit >> PullDown::Repeat & 1) && player_->repeat() == fa::Repeat::One;
     i.disliked = (i.lit >> PullDown::Favorite & 1) && np_.heart() == Heart::Disliked;
     if (stood) {
         i.sleep = stood->sleep;
-        i.status = stood->status;
+        if (!i.edit.on)
+            i.status = stood->status;
     }
     return i;
 }
@@ -48052,7 +48085,7 @@ bool App::pull_song() const
 
 bool App::pull_hearts() const
 {
-    return over_ == Over::PullDown && !pull_.closing() && prefs().pull.place(PullFn::Favorite) >= 0;
+    return over_ == Over::PullDown && !pull_.closing() && !pull_.editing() && prefs().pull.place(PullFn::Favorite) >= 0;
 }
 
 bool App::pull_lit(PullFn f) const
@@ -48100,8 +48133,8 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
     pull_ops(f, ref, now);
     Rect strip = ref.status_box();
     uint16_t layer = 0;
-    int n = 0;
-    for (int i = 0; i < f.n; i++) {
+    int n = ref.info().edit.on || ref.turning(now) ? f.n : 0;
+    for (int i = n; i < f.n; i++) {
         Op& o = f.ops[i];
         if (o.id == kOverPanel) {
             layer = o.layer;
@@ -48325,6 +48358,9 @@ void App::open_pulldown(int64_t now)
     }
     if (!pull_rests())
         status_refresh(now);
+    if (pull_.edit().on)
+        pull_.dismiss();
+    pull_edit_warm();
     pull_.set(pulldown_info(now));
     pull_.open(now);
     pull_drawn_ = {-kOne, -kOne};
@@ -48718,11 +48754,8 @@ void App::pulldown_act(int item, int64_t now)
     }
 }
 
-void App::pull_hold(int item, int64_t now)
+void App::pull_radio(int item, int64_t now)
 {
-    pull_lp_at_ = -1;
-    if (item != PullDown::Bluetooth && item != PullDown::Wifi)
-        return;
     pull_.reset_presses();
     pull_drop_ = touch_live_;
     cancel_touch();
@@ -48750,6 +48783,72 @@ void App::pull_hold(int item, int64_t now)
     }
 }
 
+void App::pull_hold(int place, int64_t now)
+{
+    pull_lp_at_ = -1;
+    pull_drop_ = touch_live_;
+    cancel_touch();
+    pull_.cancel(now);
+    touch_down_ = false;
+    over_stand(now);
+    pull_.edit_turn(true, place, now);
+}
+
+void App::pull_edit_warm()
+{
+    std::vector<WarmText> l;
+    PullDown::warm_edit(l);
+    warm_list(std::move(l), Need::Warm);
+}
+
+void App::pull_edit_end(int64_t now)
+{
+    pull_drop_ = touch_live_;
+    cancel_touch();
+    pull_.cancel(now);
+    touch_down_ = false;
+    over_stand(now);
+    pull_.edit_turn(false, 0, now);
+}
+
+void App::pull_edit_set(const PullTiles& t, int64_t now)
+{
+    Prefs p = base_prefs();
+    p.pull = pull_stored(t, pull_.info().offered, base_prefs().pull);
+    if (p.pull == base_prefs().pull)
+        return;
+    apply_prefs(p, now);
+    settings_.set_prefs(prefs(), now);
+}
+
+void App::pull_edit_act(int item, int64_t now)
+{
+    PullTiles t = pull_.info().tiles;
+    const int at = pull_.info().edit.place;
+    const PullFn fn = PullDown::placed(pull_.info(), at);
+    if (item < PullDown::TabFunction) {
+        pull_.edit_place(item - PullDown::Place);
+    } else if (item == PullDown::TabFunction) {
+        pull_.edit_tab(false, now);
+    } else if (item == PullDown::TabIcon) {
+        if (fn != PullFn::None)
+            pull_.edit_tab(true, now);
+    } else if (item == PullDown::Open) {
+        pull_radio(fn == PullFn::Wifi ? PullDown::Wifi : PullDown::Bluetooth, now);
+        return;
+    } else if (pull_.info().edit.icons) {
+        if (fn == PullFn::None)
+            return;
+        int i = pull_.cell_icon(item - PullDown::Cell);
+        t.icon[(size_t)at] = (int8_t)(i == pull_tile(fn).icon ? -1 : i);
+        pull_edit_set(t, now);
+    } else {
+        pull_edit_set(pull_picked(t, at, pull_.cell_fn(item - PullDown::Cell)), now);
+    }
+    if (over_ == Over::PullDown)
+        pull_.set(pulldown_info(now));
+}
+
 void App::pulldown_event(const Event& e, int64_t now)
 {
     if (pull_.closing()) {
@@ -48761,16 +48860,25 @@ void App::pulldown_event(const Event& e, int64_t now)
     }
     switch (e.kind) {
     case Ev::TouchDown: {
+        if (pull_.turning(now) && !pull_.edit_ready())
+            return;
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
         home_start_.press(e.x, e.y, e.ms, false);
         touch_item_ = pull_.hit(e.x, e.y);
-        pull_lp_item_ = touch_item_;
-        pull_lp_at_ = pull_lp_item_ == PullDown::Bluetooth || pull_lp_item_ == PullDown::Wifi ? e.ms : -1;
+        pull_lp_item_ = pull_.editing() ? -1 : pull_.place_at(e.x, e.y);
+        pull_lp_at_ = pull_lp_item_ >= 0 ? e.ms : -1;
         if (touch_item_ >= 0) {
             pull_.touch_down(touch_item_, now);
-            pull_prepare(touch_item_, now);
+            if (touch_item_ == PullDown::Open)
+                pull_prepare(PullDown::placed(pull_.info(), pull_.info().edit.place) == PullFn::Wifi
+                                 ? PullDown::Wifi
+                                 : PullDown::Bluetooth,
+                             now);
+            else if (touch_item_ < PullDown::kPanelItems && touch_item_ != PullDown::Bluetooth &&
+                     touch_item_ != PullDown::Wifi)
+                pull_prepare(touch_item_, now);
         }
         return;
     }
@@ -48781,7 +48889,7 @@ void App::pulldown_event(const Event& e, int64_t now)
         pull_.slop_cancel(now);
         touch_down_ = false;
         if (touch_y_ - e.y > std_u(tok::touchSlop))
-            pull_close(now);
+            pull_back(now);
         return;
     case Ev::TouchUp: {
         if (!touch_down_)
@@ -48798,11 +48906,15 @@ void App::pulldown_event(const Event& e, int64_t now)
             return;
         }
         if (touch_item_ < 0) {
-            pull_close(now);
+            if (!pull_.editing() || to_px(e.y) < fx_int(pull_.edit_top()))
+                pull_back(now);
             return;
         }
         pull_.tap(now);
-        pulldown_act(touch_item_, now);
+        if (touch_item_ >= PullDown::Place)
+            pull_edit_act(touch_item_, now);
+        else
+            pulldown_act(touch_item_, now);
         return;
     }
     default:
@@ -49176,7 +49288,7 @@ const char* App::animating_term(bool pan) const
                    : nullptr;
     if (over_ == Over::PullDown)
         return (over_dirty_ || over_owed_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
-               pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha)
+               !(pull_.look(now_) == pull_drawn_))
                    ? "over_ == Over::PullDown: over_dirty_ || over_owed_ || !pull_.visibl..."
                    : nullptr;
     if (over_ == Over::Adjust)
@@ -49363,7 +49475,7 @@ const char* App::motion_term(bool* idle) const
         return "volume";
     if (po_)
         return nullptr;
-    if (over_ == Over::PullDown && (pull_.moving(now_) || pull_.look(now_).dy != pull_drawn_.dy))
+    if (over_ == Over::PullDown && (pull_.moving(now_) || !(pull_.look(now_) == pull_drawn_)))
         return "pulldown";
     if (over_ == Over::Adjust && adj_hud_.moving(now_))
         return "adjust";
@@ -59542,7 +59654,8 @@ bool App::press_held()
     case PressFrom::Sheet:
         return over_ == Over::Sheet && touch_down_ && menu_.pressed() >= 0 && menu_.pressed() == press_item_;
     case PressFrom::Pull:
-        return over_ == Over::PullDown && touch_down_ && touch_item_ == press_item_;
+        return over_ == Over::PullDown && touch_down_ &&
+               (touch_item_ == press_item_ || touch_item_ == PullDown::Open);
     case PressFrom::Np:
         return phase_ == Phase::Np && over_ == Over::None && lp_armed_ && np_.title_pressed();
     case PressFrom::Edge:
@@ -68651,13 +68764,16 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         kbd_.fan_ops(f, kbd_.fan_look(now), kOverFan, kOvFan, kOvRing);
 }
 
-void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
+void App::pull_ops(Frame& f, PullDown& pd, int64_t now, Rect lit)
 {
     Scope scope(Fit::Kept, "pull");
+    bool by_id = panel_draws();
+    uint32_t v = pull_panel_ver(by_id);
     PanelLook l = pd.look(now);
     f.reset(palette(over_scheme()).bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
     jump_cut_ = false;
-    const bool bare = mv_under();
+    int scrim = alpha256(fx_mul(l.alpha, fx_lerp(tok::scrim_overlay_alpha, kOne, l.solid)));
+    const bool bare = mv_under() || scrim == 256;
     if (Op* o = bare ? nullptr : f.add(OpKind::Quad, kOverPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
@@ -68665,7 +68781,6 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     }
     if (!bare)
         words_ops(f);
-    int scrim = alpha256(fx_mul(l.alpha, tok::scrim_overlay_alpha));
     if (Op* o = f.add(OpKind::Fill, kOverScrim)) {
         o->src = kScreen;
         o->rgb = tok::color_black;
@@ -68674,10 +68789,11 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     int dy = px(l.dy);
     Xform xf = Xform::at(0, -fx_int(dy));
     int a = alpha256(l.alpha);
-    bool by_id = panel_draws();
-    uint32_t v = pull_panel_ver(by_id);
+    const int low = alpha256(fx_mul(l.alpha, l.low)), row = alpha256(fx_mul(l.alpha, l.row));
+    const int split = PullDown::edit_split();
+    const bool parted = pd.info().edit.on || pd.turning(now);
     Rect items[PullDown::kRects], parts[kPullParts];
-    int m = pd.item_rects(fonts_, glyphs_, items), n = pull_same_shape(by_id, v) ? 0 : -1;
+    int m = parted ? 0 : pd.item_rects(fonts_, glyphs_, items), n = !parted && pull_same_shape(by_id, v) ? 0 : -1;
     for (int i = 0; i < m && n >= 0; i++)
         n = cut_onto(parts, n, kPullParts, items[i], lit);
     Rect strip = pd.status_box();
@@ -68687,7 +68803,16 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
         parts[0] = body;
         parts[1] = head;
         np = 2;
-        if (bare && !lit.empty()) {
+        if (parted) {
+            const Rect t = pd.turn_stand();
+            parts[0].y0 = split;
+            parts[1] = {0, t.y0, t.x0, split};
+            parts[2] = {t.x1, t.y0, kPortraitW, split};
+            parts[3] = head;
+            parts[4] = {0, strip.y1, kPortraitW, t.y0};
+            parts[5] = t;
+            np = 6;
+        } else if (bare && !lit.empty()) {
             static_assert(kPullParts >= 8, "the panel round a pressed tile is eight parts at most");
             np = cut_onto(parts, cut_onto(parts, 0, kPullParts, body, lit), kPullParts, head, lit);
         }
@@ -68703,10 +68828,13 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
         return o;
     };
     for (int i = 0; i < np; i++)
-        if (Op* o = panel(i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel, parts[i]))
+        if (Op* o = panel(i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel, parts[i])) {
             o->xf = xf;
-    Rect hole = n < 0 && !bare ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
-    if (Op* o = hole.empty() ? nullptr : f.add(OpKind::Quad, kOverBandPage)) {
+            if (parted && i < 4)
+                o->a = i ? row : low;
+        }
+    Rect hole = n < 0 && (!bare || scrim == 256) ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
+    if (Op* o = hole.empty() || bare ? nullptr : f.add(OpKind::Quad, kOverBandPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
         o->src = hole;
@@ -68722,9 +68850,10 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
         o->version = pull_lit_ver_;
         o->src = lit;
         o->xf = xf;
-        o->a = a;
+        o->a = !parted || same_rect(lit.intersect(pd.turn_stand()), lit) ? a : lit.y1 <= split ? row : low;
     }
-    panel(kOverStatus, strip);
+    if (Op* o = panel(kOverStatus, strip); o && parted)
+        o->a = row;
 }
 
 Canvas App::pull_lit_canvas(Rect at)
@@ -69364,7 +69493,10 @@ uint32_t App::pull_panel_ver(bool by_id)
     return by_id ? pull_named_ : over_ver_;
 }
 
-bool App::pull_same_shape(bool by_id, uint32_t v) const { return !by_id || (int32_t)(v - pull_shape_) >= 0; }
+bool App::pull_same_shape(bool by_id, uint32_t v) const
+{
+    return !by_id || ((int32_t)(v - pull_shape_) >= 0 && pull_rest_.info().same_form(pull_.info()));
+}
 
 Rect App::pull_panel_moved()
 {
@@ -70763,6 +70895,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         bool own = true, snap = false;
 #endif
         bool whole = over_dirty_ || !own || layer1_gen_ != over_gen_;
+        static_assert(PullDown::kEditRects <= DamageLog::kParts, "each changed tile of the editor is a part of its own");
         Rect parts[PullDown::kDirty] = {kScreen}, d, pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(fonts_, now);
         int np = whole ? 1 : pull_.dirty(now, parts);
         for (int i = 0; i < np; i++)
@@ -70775,8 +70908,11 @@ void App::draw_overlay(int64_t now, Presenter& p)
             pg = kScreen;
         pg = pg.unite(words_take());
         Rect pn = pull_panel_moved();
+        pull_.edit_start(now);
         PanelLook l = pull_.look(now);
-        bool slid = over_dirty_ || over_show_ || over_owed_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
+        if (l.solid == kOne && l == pull_drawn_)
+            pg = {};
+        bool slid = over_dirty_ || over_show_ || over_owed_ || !(l == pull_drawn_);
         if (d.empty() && lit.empty() && moved.empty() && !slid && pg.empty() && pn.empty()) {
             tick_nones_ += !backend_.due();
             return;
@@ -70804,7 +70940,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         pull_drawn_ = l;
         over_panel_ = kScreen;
         pull_ops(over_fr_, pull_, now, pull_lit_r_);
-        over_show(p, now, slid ? kScreen : d.unite(lit).unite(pg).unite(moved).unite(pn));
+        if (!over_show(p, now, slid ? kScreen : d.unite(lit).unite(pg).unite(moved).unite(pn)) && !over_owed_)
+            pull_.edit_shown();
         pull_lit_ahead(now);
         pull_page_ = pv;
         over_dirty_ = false;
@@ -71638,8 +71775,9 @@ void App::ask_room(int64_t now)
         adjust_close(false, now);
     else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(false, true, now);
-    else if (!shut && !edit && (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Jump ||
-                                over_ == Over::Sheet))
+    else if (!shut && !edit && over_ == Over::PullDown)
+        pull_close(now);
+    else if (!shut && !edit && (over_ == Over::Volume || over_ == Over::Jump || over_ == Over::Sheet))
         overlay_back(now);
 }
 

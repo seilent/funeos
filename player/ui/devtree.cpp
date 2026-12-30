@@ -36,7 +36,7 @@ const char* const kDetailRings[] = {"play", "add", "shuffle"};
 static_assert(sizeof(kNavNames) / sizeof(*kNavNames) == NavBar::kSlots, "one name per nav slot");
 static_assert(sizeof(kButtonNames) / sizeof(*kButtonNames) == kNavButtons, "one name per nav button");
 static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Find + 1, "one name per volume part");
-static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems - PullDown::Dimmer,
+static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kPanelItems - PullDown::Dimmer,
               "one name per pulldown item under the tiles");
 static_assert(sizeof(kAdjNames) / sizeof(*kAdjNames) == AdjustHud::Down1 + 1, "one name per adjust part");
 static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlots, "one name per picker band slot");
@@ -50,9 +50,22 @@ const char* const kHitNames[] = {"none", "item", "hero", "recent", "row", "heade
 static_assert(sizeof(kZoneNames) / sizeof(*kZoneNames) == (size_t)style::DevZone::Out + 1, "one name per style zone");
 static_assert(sizeof(kHitNames) / sizeof(*kHitNames) == (size_t)style::Hit::Nine + 1, "one name per style hit");
 
-const char* pull_name(int item)
+std::string pull_name(const PullDown& p, int item)
 {
-    return item < PullDown::Dimmer ? pull_tile((PullFn)item).id : kPullNames[item - PullDown::Dimmer];
+    if (item < PullDown::Dimmer)
+        return pull_tile((PullFn)item).id;
+    if (item < PullDown::kPanelItems)
+        return kPullNames[item - PullDown::Dimmer];
+    if (item < PullDown::TabFunction)
+        return "place" + std::to_string(item - PullDown::Place);
+    if (item < PullDown::Cell)
+        return item == PullDown::TabFunction ? "function" : item == PullDown::TabIcon ? "icon" : "open";
+    if (p.info().edit.icons) {
+        int i = p.cell_icon(item - PullDown::Cell);
+        return i < 0 ? "pic-value" : std::string("pic-") + kPullIcons[(size_t)i].word;
+    }
+    PullFn f = p.cell_fn(item - PullDown::Cell);
+    return std::string("fn-") + (f == PullFn::None ? "none" : pull_tile(f).id);
 }
 
 struct Id {
@@ -1453,8 +1466,11 @@ void DevTree::Surf::pull()
         return;
     Scope scope(Fit::Kept, "devtree.pull");
     for (int i = 0; i < PullDown::kItems; i++) {
+        if (!p.lists(i))
+            continue;
+        const std::string name = pull_name(p, i);
         Id id("pull");
-        id.part(pull_name(i));
+        id.part(name.c_str());
         uint16_t c = cls_pull(i);
         if (i == PullDown::Prev || i == PullDown::Play || i == PullDown::Next)
             c |= transport_cls(app);
@@ -1465,7 +1481,7 @@ void DevTree::Surf::pull()
         set_text(*e, i == PullDown::Gain    ? std::string_view(f.gain)
                      : i == PullDown::Sleep ? std::string_view(f.sleep)
                      : i == PullDown::Track ? std::string_view(f.title)
-                                            : std::string_view(pull_name(i)));
+                                            : std::string_view(name));
     }
 }
 
@@ -1998,7 +2014,7 @@ bool DevTree::Surf::over_press(App& a, Id& id)
         if (!a.touch_down_ || a.touch_item_ < 0 || a.touch_item_ >= PullDown::kItems)
             return false;
         id.add("pull");
-        id.part(pull_name(a.touch_item_));
+        id.part(pull_name(a.pull_, a.touch_item_).c_str());
         return true;
     case Over::Adjust:
         if (!a.adj_down_)

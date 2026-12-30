@@ -5522,7 +5522,7 @@ private:
                                            kbd_.fan_owed() || kbd_.fan_behind() ||
                                            ((!kbd_fan_ || kbd_.forms_up(now)) && keys_version() != keys_named_));
     }
-    void pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit = {});
+    void pull_ops(Frame& f, PullDown& pd, int64_t now, Rect lit = {});
     void pull_lit_draw(Rect at, int64_t now);
     void pull_lit_ahead(int64_t now);
     bool pull_lit_take(Rect at, int64_t now);
@@ -5601,7 +5601,13 @@ private:
     void pull_dismiss();
     void drop_pulldown(int64_t land = -1);
     void pulldown_act(int item, int64_t now);
-    void pull_hold(int item, int64_t now);
+    void pull_hold(int place, int64_t now);
+    void pull_radio(int item, int64_t now);
+    void pull_back(int64_t now);
+    void pull_edit_warm();
+    void pull_edit_end(int64_t now);
+    void pull_edit_set(const PullTiles& t, int64_t now);
+    void pull_edit_act(int item, int64_t now);
     void pd_page(PageId id, int64_t now);
     PageId jump_mode() const;
     bool jump_blocked(PageId to) const;

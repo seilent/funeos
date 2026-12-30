@@ -734,6 +734,8 @@ pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pul
     pulldown:500:hometap:sleep:1500 pulldown:500:hometap:sleep:1500:left
     pulldown:500:tiles:eq+crossfeed+shuffle+favorite pulldown:500:tiles:repeat+lockvolume+crossfeed+shuffle::on
     pulldown:500:tiles:lockvolume+search+settings+usbdac pulldown:500:tiles:sleep+bluetooth+none+repeat:moon+phone)
+pd_list+=(pulldown:500:edit:2 pulldown:500:edit:2:icon pulldown:500:edit:0 pulldown:500:edit:3 pulldown:500:edit:0:icon:cell9
+    pulldown:500:edit:3:cell4:place1:cell5 pulldown:500:editout:1:cell6:place2:icon:cell6)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:tiles:gain+wifi+favorite+eq:bolt+speaker
     pulldown:500:tiles:airplane+bluetooth+wifi+sleep pulldown:500:tiles:airplane+bluetooth+wifi+sleep::on
     pulldown:500:tiles:airplane+bluetooth+wifi+sleep::on:bt)

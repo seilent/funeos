@@ -6,6 +6,7 @@
 #include "../core/curves.h"
 #include "../board/board.h"
 #include "../gfx/compose.h"
+#include "accent.h"
 #include "rows.h"
 #include "size.h"
 
@@ -75,6 +76,35 @@ bool bare_icon(const PullTiles& t, PullFn f)
     return (f == PullFn::Bluetooth || f == PullFn::Wifi) && t.icon_of(f) == pull_tile(f).icon;
 }
 
+int grid_cols()
+{
+    return std::max(kCols, (int)((canvas_w() - 2 * tok::edge + tok::qpGutter) / (tok::kb_keyW + tok::qpGutter)));
+}
+
+int grid_rows(int cells) { return (cells + grid_cols() - 1) / grid_cols(); }
+
+fx rows_h(int rows) { return rows * tok::kb_keyW + (rows - 1) * tok::qpGutter; }
+
+const char* tab_word(int item)
+{
+    return item == PullDown::TabFunction ? "function" : item == PullDown::TabIcon ? "icon" : "open";
+}
+
+TextStyle tab_style()
+{
+    TextStyle s = role::listPrimary.style();
+    s.tcase = Case::Upper;
+    return s;
+}
+
+void frame_of(Canvas& c, Rect r, int b, uint32_t rgb)
+{
+    c.fill({r.x0, r.y0, r.x1, r.y0 + b}, rgb);
+    c.fill({r.x0, r.y1 - b, r.x1, r.y1}, rgb);
+    c.fill({r.x0, r.y0 + b, r.x0 + b, r.y1 - b}, rgb);
+    c.fill({r.x1 - b, r.y0 + b, r.x1, r.y1 - b}, rgb);
+}
+
 template <class Put> void tile_glyphs(const PullTiles& t, Put put)
 {
     for (PullFn f : t.fn) {
@@ -124,6 +154,7 @@ void PullDown::open(int64_t now)
     fade_at_ = -1;
     shown_ = true;
     drawn_ok_ = false;
+    edit_drop();
     press_.reset();
 }
 
@@ -139,22 +170,140 @@ PanelLook PullDown::look(int64_t now) const
 {
     if (!shown_)
         return panel_hidden();
-    if (fade_at_ >= 0)
-        return panel_close(now - fade_at_, out_from_);
-    return panel_open(now - in_at_, in_from_);
+    PanelLook l = fade_at_ >= 0 ? panel_close(now - fade_at_, out_from_) : panel_open(now - in_at_, in_from_);
+    const int out = ms(tok::motion_panelOutFade), in = ms(tok::motion_panelFade);
+    const fx half = fx_div(fx_int(out), fx_int(out + in)), end = turn_to_ ? kOne : 0;
+    fx t = kOne;
+    switch (turn_) {
+    case Turn::None:
+        l.solid = edit_.on ? kOne : 0;
+        return l;
+    case Turn::Out:
+        t = progress(now - turn_at_, out);
+        l.low = fx_mul(low_from_, kOne - t);
+        l.row = turn_row_ ? fx_lerp(row_from_, kOne, t) : fx_mul(row_from_, kOne - t);
+        l.solid = fx_lerp(solid_from_, end, fx_mul(t, half));
+        return l;
+    case Turn::Wait:
+        l.low = 0;
+        l.row = turn_row_ ? kOne : 0;
+        l.solid = fx_lerp(solid_from_, end, half);
+        return l;
+    case Turn::In:
+        t = turn_fresh_ ? 0 : progress(now - turn_at_, in);
+        l.low = fx_lerp(low_from_, kOne, curve(Curve::EaseOut, t));
+        l.row = fx_lerp(row_from_, kOne, curve(Curve::EaseOut, t));
+        l.solid = fx_lerp(solid_from_, end, turn_half_ ? half + fx_mul(t, kOne - half) : t);
+        return l;
+    }
+    return l;
+}
+
+bool PullDown::turning(int64_t now) const
+{
+    return shown_ && turn_ != Turn::None &&
+           (turn_ != Turn::In || turn_fresh_ || now < turn_at_ + ms(tok::motion_panelFade));
+}
+
+void PullDown::set(const Info& i)
+{
+    if (edit_.on && info_.edit.on && i.edit.on && i.offered != info_.offered) {
+        const PullFn f = placed(info_, edit_.place);
+        int at = -1;
+        for (int k = 0; f != PullFn::None && k < kPullPlaces; k++)
+            if (placed(i, k) == f)
+                at = k;
+        edit_.place = at < 0 ? edit_.place : (int8_t)at;
+        edit_.icons = edit_.icons && at >= 0;
+        if (turn_row_)
+            turn_place_ = edit_.place;
+    }
+    info_ = i;
+    if (edit_.on && i.edit.on)
+        info_.edit = edit_;
+}
+
+void PullDown::edit_turn(bool on, int place, int64_t now)
+{
+    if (editing() == on)
+        return;
+    PanelLook l = look(now);
+    turn_to_ = on;
+    turn_icons_ = turn_row_ = turn_half_ = turn_fresh_ = false;
+    turn_place_ = on ? (int8_t)place : edit_.on ? edit_.place : turn_place_;
+    turn_at_ = now;
+    low_from_ = l.low;
+    row_from_ = l.row;
+    solid_from_ = l.solid;
+    turn_ = edit_.on == on ? Turn::In : Turn::Out;
+}
+
+void PullDown::edit_tab(bool icons, int64_t now)
+{
+    if (edit_.icons == icons || (turning(now) && !(turn_row_ && turn_ == Turn::In)))
+        return;
+    PanelLook l = look(now);
+    turn_to_ = turn_row_ = true;
+    turn_half_ = turn_fresh_ = false;
+    turn_icons_ = icons;
+    turn_place_ = edit_.place;
+    press_.back = {};
+    turn_at_ = now;
+    low_from_ = l.low;
+    row_from_ = l.row;
+    solid_from_ = l.solid;
+    turn_ = Turn::Out;
+}
+
+Rect PullDown::turn_stand() const
+{
+    Scope scope(Fit::Kept, "pull");
+    const Rect r = edit_cell(Place + (turn_ == Turn::None ? edit_.place : turn_place_));
+    return {r.x0, r.y0, r.x1, edit_split()};
+}
+
+bool PullDown::edit_due(int64_t now) const
+{
+    return turn_ == Turn::Out && !closing() && now >= turn_at_ + ms(tok::motion_panelOutFade);
+}
+
+void PullDown::edit_swap()
+{
+    edit_ = {turn_to_, turn_icons_ && placed(info_, turn_place_) != PullFn::None, turn_place_};
+    turn_ = Turn::Wait;
+    press_.reset();
+}
+
+void PullDown::edit_shown()
+{
+    if (turn_ != Turn::Wait)
+        return;
+    turn_ = Turn::In;
+    turn_half_ = turn_fresh_ = true;
+    low_from_ = 0;
+    row_from_ = turn_row_ ? kOne : 0;
+}
+
+void PullDown::edit_start(int64_t now)
+{
+    if (turn_fresh_)
+        turn_at_ = now;
+    turn_fresh_ = false;
+    if (turn_ == Turn::In && !turning(now))
+        turn_ = Turn::None;
 }
 
 bool PullDown::moving(int64_t now) const
 {
     if (!shown_)
         return false;
-    return now < in_at_ + panel_open_ms() || (fade_at_ >= 0 && now < fade_at_ + panel_close_ms()) ||
+    return now < in_at_ + panel_open_ms() || (fade_at_ >= 0 && now < fade_at_ + panel_close_ms()) || turning(now) ||
            press_.stale(now);
 }
 
 Rect PullDown::damage(int64_t now) const
 {
-    if (shown_ && (now < in_at_ + panel_open_ms() || fade_at_ >= 0))
+    if (shown_ && (now < in_at_ + panel_open_ms() || fade_at_ >= 0 || turning(now)))
         return kScreen;
     return dirty(now).unite(lit_dirty(now));
 }
@@ -176,10 +325,12 @@ int PullDown::dirty(int64_t, Rect* out) const
         out[0] = kScreen;
         return 1;
     }
+    if (info_.edit.on)
+        return edit_dirty(out);
     int n = 0;
     if (!(drawn_.status == info_.status))
         out[n++] = status_box();
-    for (int i = 0; i < kItems; i++)
+    for (int i = 0; i < kPanelItems; i++)
         if ((i == Track || has(i)) && value_changed(i))
             out[n++] = box_of(i).intersect(kScreen);
     return n;
@@ -396,6 +547,8 @@ bool PullDown::offered(int item) const
 
 bool PullDown::has(int item) const
 {
+    if (info_.edit.on || item >= Place)
+        return face(item, info_).there;
     if (item < Dimmer)
         return offered(item) && info_.tiles.place((PullFn)item) >= 0;
     switch (item) {
@@ -471,6 +624,8 @@ void PullDown::track_texts(Fonts& f, GlowText (&t)[2], Rect& text) const
 
 Rect PullDown::cell(int item) const
 {
+    if (item >= Place)
+        return edit_cell(item);
     fx top = grid_top(), w = tok::kb_keyW;
     fx row2 = top + w + tok::qpGutter;
     if (item < Dimmer) {
@@ -497,6 +652,8 @@ Rect PullDown::cell(int item) const
 
 Rect PullDown::box_of(int item) const
 {
+    if (item >= Place)
+        return edit_cell(item);
     switch (item) {
     case Prev:
     case Next:
@@ -603,6 +760,17 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
     }
 }
 
+void PullDown::draw_parts(Canvas& c, GlyphCache& g, std::array<const char*, 3> part, int cx, int cy, fx lit, int a)
+{
+    int gpx = px(tok::overlayGlyph);
+    for (const char* n : part)
+        if (n)
+            draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
+    for (const char* n : part)
+        if (n)
+            draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, a);
+}
+
 void PullDown::draw_icon(Canvas& c, Fonts& f, GlyphCache& g, int item, Rect t, fx lit)
 {
     const char* word = corner_word(f, pull_tile((PullFn)item), t);
@@ -613,17 +781,230 @@ void PullDown::draw_icon(Canvas& c, Fonts& f, GlyphCache& g, int item, Rect t, f
     std::array<const char*, 3> part = kPullIcons[(size_t)info_.tiles.icon_of((PullFn)item)].part;
     if (item == Favorite && own_icon(item) && info_.disliked)
         part[0] = "heartBroken";
-    for (const char* n : part)
-        if (n)
-            draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
-    for (const char* n : part)
-        if (n)
-            draw_centered(c, g.glyph(n, gpx), cx, cy, kWhite, a);
+    draw_parts(c, g, part, cx, cy, lit, a);
     if (item == Repeat && own_icon(item) && info_.repeat_one)
         draw_centered(c, g.glyph("one", gpx), cx - gpx * 11 / 160, cy, kWhite, a);
     if (gap)
         corner(c, f, std::string(word, gap).c_str(), {t.x0, t.y0, t.x1, t.y1 - pitch}, 256);
     corner(c, f, gap ? gap + 1 : word, t, 256);
+}
+
+bool PullDown::valued(const Info& i, PullFn f)
+{
+    return f == PullFn::Sleep || (f == PullFn::Gain && !i.gain.empty());
+}
+
+bool PullDown::fn_on(const Info& i, int fn, bool own)
+{
+    switch (fn) {
+    case Bluetooth:
+        return i.bt_on;
+    case Wifi:
+        return i.wifi_on;
+    case Favorite:
+        return (i.lit >> Favorite & 1) && (own || !i.disliked);
+    default:
+        return i.lit >> fn & 1;
+    }
+}
+
+PullFn PullDown::fn_at(const Info& i, int cell)
+{
+    for (int f = 0; f < (int)PullFn::Count; f++)
+        if ((i.offered >> f & 1) && cell-- == 0)
+            return (PullFn)f;
+    return PullFn::None;
+}
+
+int PullDown::cells(const Info& i)
+{
+    if (i.edit.icons)
+        return (int)std::size(kPullIcons) + valued(i, placed(i, i.edit.place));
+    int n = 1;
+    for (int f = 0; f < (int)PullFn::Count; f++)
+        n += i.offered >> f & 1;
+    return n;
+}
+
+PullFn PullDown::cell_fn(int cell) const { return fn_at(info_, cell); }
+
+int PullDown::cell_icon(int cell) const
+{
+    return cell < (int)std::size(kPullIcons) ? cell : -1;
+}
+
+PullDown::Face PullDown::face(int item, const Info& i)
+{
+    Face k;
+    if (!i.edit.on || item < Place)
+        return k;
+    const PullFn now = placed(i, i.edit.place);
+    if (item < Cell) {
+        k.there = item != Open || now == PullFn::Bluetooth || now == PullFn::Wifi;
+        k.framed = item == TabFunction ? !i.edit.icons : item == TabIcon ? i.edit.icons : item - Place == i.edit.place;
+        k.low = item == TabIcon ? now == PullFn::None : item < TabFunction && !k.framed;
+        if (item >= TabFunction)
+            return k;
+    } else if (item - Cell >= cells(i)) {
+        return k;
+    }
+    k.there = true;
+    if (item >= Cell && i.edit.icons) {
+        int at = item - Cell < (int)std::size(kPullIcons) ? item - Cell : -1;
+        k.fn = -2;
+        k.icon = (int8_t)at;
+        k.framed = at == i.tiles.icon_of(now);
+        k.on = true;
+        if (at < 0)
+            k.value = now == PullFn::Gain ? i.gain : i.sleep;
+        return k;
+    }
+    PullFn f = item < TabFunction ? placed(i, item - Place) : fn_at(i, item - Cell);
+    if (item >= Cell)
+        k.framed = f == now;
+    k.fn = (int8_t)f;
+    k.empty = f == PullFn::None && item < TabFunction;
+    if (f == PullFn::None)
+        return k;
+    k.icon = (int8_t)(item < TabFunction ? i.tiles.icon_of(f) : pull_tile(f).icon);
+    bool own = k.icon == pull_tile(f).icon;
+    k.on = fn_on(i, (int)f, own);
+    if (k.icon < 0)
+        k.value = f == PullFn::Gain ? i.gain : i.sleep;
+    if (f == PullFn::Wifi && own)
+        k.level = i.wifi_on ? i.wifi : -1;
+    k.form = own && ((f == PullFn::Repeat && i.repeat_one) || (f == PullFn::Favorite && i.disliked));
+    return k;
+}
+
+int PullDown::edit_dirty(Rect* out) const
+{
+    int n = 0;
+    for (int i = Place; i < kItems; i++) {
+        if (face(i, drawn_) == face(i, info_))
+            continue;
+        Rect r = edit_cell(i);
+        if (n == kEditRects)
+            out[n - 1] = out[n - 1].unite(r);
+        else
+            out[n++] = r;
+    }
+    return n;
+}
+
+int PullDown::edit_split()
+{
+    Scope scope(Fit::Kept, "pull");
+    return px(tok::qpFirstBaseline + tok::qpContentDrop + tok::kb_keyW) + 1;
+}
+
+int PullDown::edit_top() const
+{
+    Scope scope(Fit::Kept, "pull");
+    return px(grid_top());
+}
+
+int PullDown::place_at(fx x, fx y) const
+{
+    int px_x = fx_round(to_px(x)), px_y = fx_round(to_px(y));
+    Scope scope(Fit::Kept, "pull");
+    for (int i = 0; i < kPullPlaces; i++) {
+        Rect r = edit_cell(Place + i);
+        if (px_x >= r.x0 && px_x < r.x1 && px_y >= r.y0 && px_y < r.y1)
+            return i;
+    }
+    return -1;
+}
+
+fx PullDown::tabs_top() const
+{
+    fx y = grid_top() + tok::kb_keyW;
+    fx room = canvas_h() - tok::edge / 2 - y - 2 * tok::gutter - role::listPrimary.size;
+    return y + (rows_h(grid_rows(kPullCells)) <= room ? tok::gutter : tok::gutter / 2);
+}
+
+Rect PullDown::edit_cell(int item) const
+{
+    const fx w = tok::kb_keyW, pitch = w + tok::qpGutter, top = grid_top(), tabs = tabs_top();
+    const fx grid = 2 * tabs - top - w + role::listPrimary.size;
+    if (item < TabFunction)
+        return box(col_x(item - Place), top, col_x(item - Place) + w, top + w);
+    if (item == TabFunction)
+        return box(tok::edge, top + w, tok::edge + pitch * 3 / 2, grid);
+    if (item == TabIcon)
+        return box(tok::edge + pitch * 3 / 2, top + w, tok::edge + pitch * 5 / 2, grid);
+    if (item == Open)
+        return box(canvas_w() - tok::edge - w, top + w, canvas_w() - tok::edge, grid);
+    int rows = grid_rows(cells(info_)), at = item - Cell;
+    fx h = std::min<fx>(w, (canvas_h() - tok::edge / 2 - grid - (rows - 1) * tok::qpGutter) / rows);
+    fx x = col_x(at % grid_cols()), y = grid + at / grid_cols() * (h + tok::qpGutter);
+    return box(x, y, x + w, y + h);
+}
+
+void PullDown::draw_face(Canvas& c, Fonts& f, GlyphCache& g, Rect t, const Face& k, fx lit, PressGlow* glow)
+{
+    const int al = k.low ? alpha256(tok::alpha_low) : 256, cx = (t.x0 + t.x1) / 2, gpx = px(tok::overlayGlyph);
+    if (k.empty) {
+        if (!k.framed)
+            frame_of(c, t, 1, tok::color_tile);
+        draw_parts(c, g, {"plus"}, cx, (t.y0 + t.y1) / 2, lit, alpha256(k.framed ? tok::alpha_full : tok::alpha_low));
+    } else {
+        c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, 256);
+        const PullTile* tile = k.fn >= 0 ? &pull_tile((PullFn)k.fn) : nullptr;
+        const bool own = tile && k.icon == tile->icon;
+        const bool bare = own && (k.fn == Bluetooth || k.fn == Wifi);
+        const char* word = !tile ? (k.fn == (int)PullFn::None ? "none" : "") : bare ? "" : corner_word(f, *tile, t);
+        const char* gap = *word ? corner_break(f, word, t) : nullptr;
+        const int pitch = gap ? role::sectionLabel.style().px : 0;
+        const int cy = (k.fn == -2 ? (t.y0 + t.y1) / 2 : t.y1 - px(tok::kb_keyW) / 2) - pitch;
+        const int a = mul_a(alpha256(k.on ? tok::alpha_full : tok::alpha_low), k.low ? tok::alpha_low : kOne);
+        if (!k.value.empty()) {
+            centered(c, f, k.value.c_str(), {t.x0, cy - (t.y1 - t.y0) / 2, t.x1, cy + (t.y1 - t.y0) / 2}, al, glow);
+        } else if (k.fn == Wifi && own) {
+            for (const char* n : {"wifiDot", "wifiArc1", "wifiArc2"})
+                draw_glyph_press(c, g, n, gpx, cx, cy, lit, 256);
+            draw_wifi(c, g, gpx, cx, cy, k.level, a);
+        } else if (k.icon >= 0) {
+            std::array<const char*, 3> part = kPullIcons[(size_t)k.icon].part;
+            if (k.fn == Favorite && k.form)
+                part[0] = "heartBroken";
+            draw_parts(c, g, part, cx, cy, lit, a);
+            if (k.fn == Repeat && k.form)
+                draw_centered(c, g.glyph("one", gpx), cx - gpx * 11 / 160, cy, kWhite, a);
+        }
+        if (gap)
+            corner(c, f, std::string(word, gap).c_str(), {t.x0, t.y0, t.x1, t.y1 - pitch}, al);
+        if (*word)
+            corner(c, f, gap ? gap + 1 : word, t, al);
+    }
+    if (k.framed)
+        frame_of(c, t, px(tok::focus_border), accent_off() ? kWhite : accent(Scheme::Dark));
+}
+
+void PullDown::draw_edit(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press)
+{
+    for (int i = Place; i < kItems; i++) {
+        Face k = face(i, info_);
+        Rect t = edit_cell(i);
+        if (!k.there || !clip(c, t, d))
+            continue;
+        fx lit = press ? press_.look(i, now) : 0;
+        PressGlow* glow = press ? glow_of(i, lit, now) : nullptr;
+        if (i < TabFunction || i >= Cell) {
+            draw_face(c, f, g, t, k, lit, glow);
+            continue;
+        }
+        TextStyle s = tab_style();
+        int x64 = to64(tok::edge), base = px(tabs_top()) + f.ascent(s.px);
+        if (i == TabIcon)
+            x64 += f.width64(s, tab_word(TabFunction)) + to64(tok::gutter) * 2;
+        else if (i == Open)
+            x64 = to64(canvas_w() - tok::edge) - f.width64(s, tab_word(Open));
+        if (glow && !k.low)
+            glow->draw(c, f, {{s, tab_word(i), x64, base}}, 1, t, {}, 0);
+        f.draw(c, s, tab_word(i), x64, base, kWhite,
+               alpha256(i == Open || k.framed ? tok::alpha_full : tok::alpha_low));
+    }
 }
 
 void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press)
@@ -681,6 +1062,16 @@ void PullDown::warm_labels(const PullTiles& tiles, std::vector<WarmText>& out)
             warm_add(out, role::sectionLabel.style(), pull_tile(f).label);
 }
 
+void PullDown::warm_edit(std::vector<WarmText>& out)
+{
+    Scope scope(Fit::Kept, "pull");
+    for (const PullTile& k : kPullTiles)
+        warm_add(out, role::sectionLabel.style(), k.label);
+    warm_add(out, role::sectionLabel.style(), "none");
+    for (int i : {TabFunction, TabIcon, Open})
+        warm_add(out, tab_style(), tab_word(i));
+}
+
 void PullDown::icons(std::vector<Icon>& out, const PullTiles& tiles)
 {
     Scope scope(Fit::Kept, "pull");
@@ -693,6 +1084,10 @@ void PullDown::icons(std::vector<Icon>& out, const PullTiles& tiles)
     for (const char* n : {"play", "pause"})
         out.push_back({n, ring / 2});
     tile_glyphs(tiles, [&](const char* n) { out.push_back({n, gpx}); });
+    for (const PullIcon& k : kPullIcons)
+        for (const char* n : k.part)
+            if (n)
+                out.push_back({n, gpx});
 }
 
 void PullDown::press_icons(std::vector<Icon>& out, const PullTiles& tiles)
@@ -708,6 +1103,10 @@ void PullDown::press_icons(std::vector<Icon>& out, const PullTiles& tiles)
     tile_glyphs(tiles, [&](const char* n) {
         out.push_back({n, gpx, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
     });
+    for (const PullIcon& k : kPullIcons)
+        for (const char* n : k.part)
+            if (n)
+                out.push_back({n, gpx, px(tok::pressGlowDilate), kOne, px(tok::pressGlow)});
 }
 
 void PullDown::mark_drawn()
@@ -727,7 +1126,11 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, b
     TextStyle ls = role::overlayLabel.style();
     int ex = 0, eb = 0;
     if (clip(c, exit_box(f, ex, eb), d))
-        f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));
+        f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(info_.edit.on ? tok::alpha_full : tok::overlayDim));
+    if (info_.edit.on) {
+        draw_edit(c, f, g, now, d, press);
+        return;
+    }
     const StatusLook& s = info_.status;
     if (clip(c, status_box(), d))
         draw_status(c, f, g, s.battery, s.play, 256, s.bt, s.clock, s.percent, s.wifi,

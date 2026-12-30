@@ -1694,6 +1694,8 @@ bool Keyboard::fade_step(int64_t now, bool whole)
         return false;
     if (down_ >= 0 && std::none_of(fades_, fades_ + kFades, [&](const KeyFade& k) { return k.code == down_; }))
         fade_in(down_, now);
+    fade_late_ = whole ? -1 : fade_late_ < 0 ? now : fade_late_;
+    whole = whole || now - fade_late_ >= dress_.fade;
     for (KeyFade& k : fades_) {
         if (k.code < 0)
             continue;

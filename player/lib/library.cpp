@@ -1851,6 +1851,7 @@ void Library::run()
                 std::lock_guard<std::mutex> l(mu_);
                 area_scanning_ = false;
                 area_want_ = area_full_ = area_sourceless_ = true;
+                area_reparse_ = area_reparse_ || so.reparse;
                 area_remode_ = area_remode_ || remode;
                 continue;
             }

@@ -49,7 +49,9 @@ enum class SdNote {
     ErrorsCheck,
     ErrorsComputer,
     ReadOnlyCheck,
-    CardForeign
+    CardForeign,
+    BatteryHot,
+    BatteryHeld
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;

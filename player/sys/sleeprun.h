@@ -79,6 +79,7 @@ enum class SleepBlock : uint8_t {
     Route,
     Loud,
     Display,
+    Hot,
     Input
 };
 

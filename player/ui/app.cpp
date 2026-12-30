@@ -1266,6 +1266,9 @@ constexpr NoticeRow kNoticeRows[] = {
     {"card read only", "check card in settings", "Card read only, check it in Settings"},
     {"card read only", "check it on a computer", "Card read only, check it on a computer"},
     {"idle shutdown", "powering off in 1 min", "Powering off in 1 min"},
+    {"powered off", "battery was too hot", "Powered off, battery was too hot"},
+    {"battery still reads too hot", "automatic power off disabled",
+     "Battery still reads too hot, automatic power off disabled"},
     {"web ui", "changing files", "Web UI changing files"},
     {"web ui", "* is changing files", "{b} is changing files"},
     {"web ui", "internal storage low", "Web UI: internal storage low"},
@@ -12380,7 +12383,7 @@ bool App::quiet_waits(const PlArm& a) const
 
 bool App::quiet_idle(int64_t now) const
 {
-    return sys_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() &&
+    return sys_ && !po_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() &&
            !quiet_waits(arm_);
 }
 
@@ -12390,7 +12393,7 @@ bool App::go_waits(bool transfer) const
            (transfer && ((link_ && link_->latched()) || upd_art_->copying())) || sys_->exported() ||
            sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run() || sys_->poweroff_wanted() ||
            update_hold() || (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ ||
-           upt_ready_ || rescue_;
+           upt_ready_ || rescue_ || po_;
 }
 
 void App::pl_drop(const std::string& name, bool copy)
@@ -12815,7 +12818,7 @@ void App::pl_tick(int64_t now)
     if (pl_prompt_due_ && !pl_prompt_.package && !upt_go_.empty() && !notice_now())
         upt_go_.clear();
 #endif
-    if (pl_prompt_due_ && !off_ && over_ == Over::None && page_settled() && !kbd_.active() && !rescue_) {
+    if (pl_prompt_due_ && !off_ && !po_ && over_ == Over::None && page_settled() && !kbd_.active() && !rescue_) {
         pl_prompt_due_ = false;
         if (!pl_prompt_.package)
             fw_list_ = pl_list_;
@@ -14438,14 +14441,14 @@ bool App::open_leave(UsbLeave why, int64_t now)
     return true;
 }
 
-void App::power_off_item(int64_t now)
+void App::power_off_item(int64_t now, bool confirmed)
 {
     if (!sys_) {
         fprintf(stderr, "funeos: power off needs the sys layer\n");
         return;
     }
     read_keep(now, true);
-    PowerOff r = sys_->power_off(false);
+    PowerOff r = sys_->power_off(confirmed);
     if (r == PowerOff::NeedConfirm)
         open_leave(UsbLeave::PowerOff, now);
     else if (r == PowerOff::Refused && sys_->formatting())
@@ -14478,27 +14481,31 @@ void App::hold_power_off(const Event& e, int64_t now)
     undo_lyrics_hold(e.ms);
     wake(now);
     run_land("the power key's hold", now);
-    if (!(sys_ && sys_->formatting())) {
-        if (over_motion())
-            overlay_land(now);
-        if (turning())
-            turn_land(now);
-        else if (pan_settling() && over_ == Over::None)
-            pan_land(now);
-        close_guard(now, false);
-        if (over_ == Over::Dialog)
-            dialog_cancel(now);
-        if (boot_logo_shown())
-            boot_end(false, now);
-        if (over_ == Over::PullDown)
-            drop_pulldown();
-        if (over_ == Over::Volume)
-            vol_.dismiss();
-        close_for_power_off(now);
-        if (saver_.shown())
-            hide_saver(now, Hide::Fade);
-    }
+    if (!(sys_ && sys_->formatting()))
+        land_for_power_off(now);
     power_off_item(now);
+}
+
+void App::land_for_power_off(int64_t now)
+{
+    if (over_motion())
+        overlay_land(now);
+    if (turning())
+        turn_land(now);
+    else if (pan_settling() && over_ == Over::None)
+        pan_land(now);
+    close_guard(now, false);
+    if (over_ == Over::Dialog)
+        dialog_cancel(now);
+    if (boot_logo_shown())
+        boot_end(false, now);
+    if (over_ == Over::PullDown)
+        drop_pulldown();
+    if (over_ == Over::Volume)
+        vol_.dismiss();
+    close_for_power_off(now);
+    if (saver_.shown())
+        hide_saver(now, Hide::Fade);
 }
 
 void App::close_for_power_off(int64_t now)
@@ -14519,10 +14526,11 @@ void App::close_for_power_off(int64_t now)
     over_moving_ = over_closing_ = false;
 }
 
-void App::enter_power_off(bool update, int64_t now)
+void App::enter_power_off(bool update, int64_t now, Heat heat)
 {
-    bool fresh = !po_ || update != po_update_ || over_ != Over::None;
+    bool fresh = !po_ || update != po_update_ || heat != po_heat_ || over_ != Over::None;
     po_update_ = update;
+    po_heat_ = heat;
     if (!fresh)
         return;
     now_ = now;
@@ -14538,6 +14546,9 @@ void App::enter_power_off(bool update, int64_t now)
 void App::leave_power_off()
 {
     po_ = false;
+    po_heat_ = Heat::None;
+    if (kHeat && player_)
+        player_->set_hot(false);
     if (over_ == Over::Volume)
         over_ = Over::None;
     full_redraw("leave_power_off");
@@ -14549,10 +14560,77 @@ void App::leave_power_off()
 void App::power_sync(int64_t now)
 {
     bool want = sys_ && (sys_->power_pending() || sys_->poweroff_wanted());
-    if (want && !po_)
+    Heat heat = kHeat && sys_ && !want ? sys_->heat() : Heat::None;
+    if (want && !power_ends())
         enter_power_off(sys_->recovery_wanted(), now);
+    else if (heat != Heat::None)
+        heat_page(heat, now);
     else if (!want && po_)
         leave_power_off();
+}
+
+void App::heat_page(Heat heat, int64_t now)
+{
+    bool plays = phone_.active && (phone_.playing() || !phone_.player);
+    if (heat != po_heat_) {
+        if (player_)
+            player_->set_hot(true);
+        wake(now);
+        if (!po_) {
+            po_phone_ = check_play_ = false;
+            play_owed_ = 0;
+            if (phone_.active && !plays)
+                bt_post(BtCommand::Player, "", "Pause");
+            run_land("a hot battery", now);
+            land_for_power_off(now);
+        }
+        if (po_heat_ == Heat::None)
+            heat_usb_dac(now);
+        po_at_ = now;
+        enter_power_off(false, now, heat);
+    }
+    if (bool stored = sys_->exported(); std::exchange(po_stored_, stored) != stored && !off_) {
+        full_redraw("heat_page");
+        style_system(now, true);
+    }
+    if (std::exchange(po_phone_, plays) != plays && plays)
+        bt_post(BtCommand::Player, "", "Pause");
+}
+
+void App::heat_usb_dac(int64_t now)
+{
+    bridge_refuse();
+    if (!style_on() && top() == PageId::UsbDac) {
+        pop_page(now);
+        turn_land(now);
+    }
+    if (held(PageId::UsbDac)) {
+        usb_dac_page_.eq_pane().confirm();
+        drop_page(PageId::UsbDac, now);
+    }
+    usb_dac_leave_ = false;
+    usb_dac_edge(now);
+}
+
+bool App::heat_event(const Event& e, int64_t now)
+{
+    if (press_end(e.kind)) {
+        if (hold_bit(e.kind))
+            end_arrives(e, now);
+        return true;
+    }
+    last_input_ = now;
+    if (e.kind == Ev::PowerHold) {
+        power_off_item(now, true);
+    } else if (off_) {
+        wake(now);
+        style_system(now, true);
+    } else if (e.kind == Ev::PowerTap) {
+        screen_off(now);
+    } else {
+        return false;
+    }
+    return true;
 }
 
 void App::open_eq_delete(int64_t now)
@@ -15524,12 +15602,29 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "card has errors", "repair it on a computer");
         return;
     }
+    if (n == SdNote::BatteryHot) {
+        toast_.show(now, "powered off", "battery was too hot");
+        return;
+    }
+    if (n == SdNote::BatteryHeld) {
+        toast_.show(now, "battery still reads too hot", "automatic power off disabled");
+        return;
+    }
     if (n == SdNote::JoinOver) {
         toast_.show(now, "internal storage not shown", "over " + std::to_string(kJoinMax) + " songs with the card");
         return;
     }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
+}
+
+void App::format_drop()
+{
+    if (player_) {
+        play_drop(kLinkQueueCleared);
+        player_->clear(false);
+    }
+    lyrics_offset_changed();
 }
 
 void App::sys_event(const SysEvent& e, int64_t now)
@@ -15540,18 +15635,20 @@ void App::sys_event(const SysEvent& e, int64_t now)
     power_sync(now);
     if (po_ && (e.type == SysEvent::Toast || e.type == SysEvent::LowBattery || e.type == SysEvent::UpdateFailed ||
                 e.type == SysEvent::VendorFailed)) {
+        bool toast = e.type == SysEvent::Toast;
+        if (toast && e.note == SdNote::Formatted && !e.ok)
+            format_drop();
+        auto same = [&](const SysEvent& h) { return h.type == e.type && h.note == e.note; };
+        if (toast && std::any_of(po_held_.begin(), po_held_.end(), same))
+            return;
         po_held_.push_back(e);
+        po_held_.back().ok = e.ok || toast;
         return;
     }
     switch (e.type) {
     case SysEvent::Toast:
-        if (e.note == SdNote::Formatted) {
-            if (player_) {
-                play_drop(kLinkQueueCleared);
-                player_->clear(false);
-            }
-            lyrics_offset_changed();
-        }
+        if (e.note == SdNote::Formatted && !e.ok)
+            format_drop();
         show_note(e.note, now);
         break;
     case SysEvent::LowBattery:
@@ -15671,6 +15768,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::UsbHostEnd:
         log_event("funeos: usb output off, the usb dac is out\n");
         toast_.show(now, "usb output off", "dac unplugged");
+        break;
+    case SysEvent::Heat:
         break;
     case SysEvent::PlEnded:
         pl_ends_.push_back(e.quiet);
@@ -21925,6 +22024,8 @@ void App::bridge_ask(int64_t now)
 
 bool App::enter_usb_dac(int64_t now)
 {
+    if (kHeat && po_heat_ != Heat::None)
+        return false;
     if (usb_dac_on() || leaving(PageId::UsbDac))
         return true;
     if (sys_ && sys_->charge_file())
@@ -25998,6 +26099,8 @@ bool App::form_line(Canvas& c, const char* line, int ox, int oy, int a)
 
 const char* App::sys_header() const
 {
+    if (kHeat && po_heat_ != Heat::None)
+        return "battery too hot";
     if (po_)
         return po_update_ ? "update" : "power";
     bool card = storage_form_ == StoreForm::Formatting || storage_form_ == StoreForm::WorkingCard ||
@@ -26005,7 +26108,12 @@ const char* App::sys_header() const
     return card ? "card" : "usb";
 }
 
-std::string App::sys_line() const { return !po_ && storage_settled() ? "" : sys_words(); }
+std::string App::sys_line() const
+{
+    if (kHeat && po_heat_ != Heat::None)
+        return std::string(sys_header()) + ", " + sys_words();
+    return !po_ && storage_settled() ? "" : sys_words();
+}
 
 std::string App::sys_words() const
 {
@@ -26014,6 +26122,10 @@ std::string App::sys_words() const
         if (kept >= 0)
             return "starting update " + std::to_string(kept) + "%";
     }
+    if (kHeat && po_heat_ != Heat::None)
+        return po_heat_ == Heat::Off ? "powering off in 10 s"
+               : sys_->exported()    ? "eject the card on the computer, then unplug the cable"
+                                     : "unplug the cable and let it cool down";
     if (po_)
         return po_update_ ? "starting update" : "powering off";
     return storage_form_ == StoreForm::Mounting     ? mount_line()
@@ -37162,7 +37274,7 @@ const char* sleep_block_name(SleepBlock b)
                                         "bluetooth", "link",   "storage", "copy",     "format",   "usbaudio",
                                         "update",    "cable",  "wifi",    "scan",     "fade",     "keyboard",
                                         "alarm",     "check",  "refill",  "route",    "loudness", "display",
-                                        "input"};
+                                        "hot",       "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
@@ -37287,6 +37399,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Update;
     if (route_holds_sleep())
         return SleepBlock::Route;
+    if (kHeat && sys_ && sys_->warm())
+        return SleepBlock::Hot;
     if (f.cable)
         return SleepBlock::Cable;
     if (wifi_kept(now))
@@ -37336,6 +37450,8 @@ bool App::sleep_log_due(SleepBlock b, int64_t now)
 
 void App::slept(int64_t d)
 {
+    if (kHeat && sys_)
+        sys_->woke();
     if (sleep_at_ >= 0)
         sleep_at_ -= d;
     if (sleep_off_at_ >= 0)
@@ -39702,6 +39818,8 @@ void App::run_event(const Event& e, int64_t now)
 {
     if (po_) {
         now_ = now;
+        if (kHeat && po_heat_ != Heat::None && heat_event(e, now))
+            return;
         bool step = e.kind == Ev::VolUp || e.kind == Ev::VolDown ||
                     (over_ == Over::Volume && (e.kind == Ev::KnobCw || e.kind == Ev::KnobCcw));
         bool side = board::kPrevNextVol && (e.kind == Ev::Prev || e.kind == Ev::Next);
@@ -42116,7 +42234,7 @@ void App::tick_at(int64_t now, bool frame_only)
             vol_mv_end();
         pane_seen(now);
     }
-    if (off_ && ((kJackOutputRow && player_ && player_->line_asked()) || bridge_ask_ == LineAsk::Due)) {
+    if (off_ && !po_ && ((kJackOutputRow && player_ && player_->line_asked()) || bridge_ask_ == LineAsk::Due)) {
         wake(now);
         input_by_ = "line out";
     }
@@ -43143,6 +43261,8 @@ void App::tick_at(int64_t now, bool frame_only)
     int64_t off_ms = (int64_t)off_after_s() * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
         screen_off(now);
+    if (kHeat && po_heat_ == Heat::Cable && !off_ && now >= heat_dark_at())
+        screen_off(now);
     if (now - card_read_at_ >= 1000 &&
         ((over_ == Over::Sheet && sheet_.row && sheet_.row_key == SettingsPage::Key::About && !over_closing_) ||
          (link_ && link_->about_linked())))
@@ -43184,11 +43304,11 @@ void App::tick_at(int64_t now, bool frame_only)
     if (notice_again_ && over_ == Over::Sheet && sheet_.firmware)
         close_row_sheet(!style_draws(), now);
 #endif
-    if (fw_pending_ && over_ == Over::None && page_settled()) {
+    if (fw_pending_ && !po_ && over_ == Over::None && page_settled()) {
         fw_pending_ = false;
         open_fw_sheet(now);
     }
-    if (fw_asking_ && over_ == Over::None && page_settled()) {
+    if (fw_asking_ && !po_ && over_ == Over::None && page_settled()) {
         fw_asking_ = false;
         fw_pick_ = fw_next_;
         fw_ask(fw_pick_, fw_keep_, now);
@@ -43656,6 +43776,8 @@ int64_t App::wake_step() const
         take(nav_rep_at_);
     if (!off_ && !po_ && off_after_s() > 0 && !screen_hold(now_))
         take(screen_off_from() + (int64_t)off_after_s() * 1000);
+    if (kHeat && po_heat_ == Heat::Cable && !off_)
+        take(heat_dark_at());
     if (!off_ && !po_)
         take(code_end(now_));
     if constexpr (kUptCounts)
@@ -70381,7 +70503,9 @@ App::RxDo App::rx_ask_rows(bool take, LinkResult& r) const
 {
     r = LinkResult();
     if (po_) {
-        r = LinkResult(proto::err::busy, po_update_ ? kLinkStartingUpdate : kLinkPoweringOff);
+        r = LinkResult(proto::err::busy, po_update_                ? kLinkStartingUpdate
+                                         : po_heat_ == Heat::Cable ? sys_header()
+                                                                   : kLinkPoweringOff);
         return RxDo::Answer;
     }
     bool rx = receiver_link(), hp = bt_.role == BtRole::Headphones, sink = held(PageId::Bt);

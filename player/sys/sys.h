@@ -66,7 +66,7 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
                 FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled, LogsCopied, UsbAudioIn,
-                UsbAudioOut, UsbHostEnd } type;
+                UsbAudioOut, UsbHostEnd, Heat } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
@@ -81,6 +81,7 @@ struct SysEvent {
 };
 
 enum class PowerOff { Started, NeedConfirm, Refused };
+enum class Heat : uint8_t { None, Cable, Off };
 
 class Sys : private SdHooks {
 public:
@@ -326,6 +327,13 @@ public:
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
     int64_t charge_look_ms();
     bool battery_ok() const;
+    Heat heat() const { return heat_; }
+    bool warm() const { return batt_.warm(); }
+    void woke()
+    {
+        if (batt_.woke())
+            next_ = 0;
+    }
     void dispatch(const Uevent& e);
     void lost();
     bool charge_available() const
@@ -459,6 +467,11 @@ private:
     void mtp_card();
     void mtp_events(int64_t now);
     void read_hold();
+    void heat_start(int64_t now);
+    void heat_tick(int64_t now);
+    void heat_off(int64_t now);
+    bool heat_clear();
+    bool heat_mark(int c, int early);
 #ifdef FD_IMAGE_NOTICE
     void read_notice_mark();
 #endif
@@ -483,7 +496,8 @@ private:
     std::deque<Uevent> pending_;
     std::deque<SysEvent> ev_;
     static constexpr int64_t kCheckMs = 1000, kCheckDarkMs = 2000, kCheckWaitMs = 3000, kStirMs = 5000,
-                             kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000, kChargeLookMs = 3600000;
+                             kHostEndMs = 3000, kUsbNodeMs = 2000, kChargeWaitMs = 30000, kHeatOutMs = 5000,
+                             kHeatOffMs = 10000, kHeatFormatMs = 60000, kHeatEarlyMs = 300000, kChargeLookMs = 3600000;
     int64_t dark_check(int64_t now) const;
     bool at_rest() const;
     int64_t next_ = 0, check_at_ = 0, usb_at_ = 0;
@@ -500,6 +514,11 @@ private:
     int usb_card_ = -1;
     int64_t charge_at_ = 0;
     int64_t host_end_at_ = 0, usb_node_at_ = 0;
+    int64_t heat_out_at_ = -1, heat_off_at_ = 0, heat_began_ = 0;
+    static constexpr int kHeatEarly = 2;
+    int heat_early_ = 0;
+    bool heat_held_ = false, heat_tell_ = false;
+    Heat heat_ = Heat::None;
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;

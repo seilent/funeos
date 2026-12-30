@@ -283,6 +283,8 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 1
 trait kBatteryGauge 0
+trait kHeatFile ""
+trait kHeatVoid {}
 trait kChargeCare "/sys/class/power_supply/battery/device/fully_weakly"
 trait kChargeCareOn "weakly"
 trait kChargeCareOff "fully"

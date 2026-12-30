@@ -78,6 +78,9 @@ public:
     virtual bool power_pending() const { return false; }
     virtual bool poweroff_wanted() const { return false; }
     virtual bool recovery_wanted() const { return false; }
+    virtual Heat heat() const { return Heat::None; }
+    virtual bool warm() const { return false; }
+    virtual void woke() {}
     virtual int battery() const = 0;
     virtual bool charging() const = 0;
     virtual bool charging_shown() const { return charging(); }
@@ -281,6 +284,9 @@ public:
     bool power_pending() const override { return s_.power_pending(); }
     bool poweroff_wanted() const override { return s_.poweroff_wanted(); }
     bool recovery_wanted() const override { return s_.recovery_wanted(); }
+    Heat heat() const override { return s_.heat(); }
+    bool warm() const override { return s_.warm(); }
+    void woke() override { s_.woke(); }
     int battery() const override { return s_.battery_capacity(); }
     bool charging() const override { return s_.charging(); }
     bool charging_shown() const override { return s_.charging_shown(); }

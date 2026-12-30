@@ -254,6 +254,8 @@ constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/bq25898-charger/online";
 constexpr bool kExtNeedsCharging = false;
 constexpr bool kBatteryGauge = true;
+constexpr const char* kHeatFile = "/sys/class/power_supply/max1704x_battery/temp";
+constexpr std::array<int, 3> kHeatVoid{{1016, 500, 50}};
 constexpr const char* kSetupDisk = "/dev/mmcblk2";
 constexpr const char* kAxpReg = "";
 constexpr int kKeyOffBoundMs = 10000;

@@ -284,6 +284,8 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kBatteryGauge 1
+trait kHeatFile "/sys/class/power_supply/max1704x_battery/temp"
+trait kHeatVoid {1016,500,50}
 trait kChargeCare "/sys/bus/i2c/devices/0-006b/charge_voltage_limit"
 trait kChargeCareOn "4080000"
 trait kChargeCareOff "0"

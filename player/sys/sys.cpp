@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
@@ -85,6 +86,10 @@ const char* note_name(SdNote n)
         return "card ejected";
     case SdNote::JoinOver:
         return "internal storage not joined, over the joined tracks bound";
+    case SdNote::BatteryHot:
+        return "powered off, battery was too hot";
+    case SdNote::BatteryHeld:
+        return "battery still reads too hot, automatic power off disabled";
     }
     return "?";
 }
@@ -268,6 +273,7 @@ void Sys::start(int64_t now)
         mtp_.make_area();
     if (board::kernel().gadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
+    heat_start(now);
     tick(now);
 }
 
@@ -1420,7 +1426,11 @@ void Sys::tick(int64_t now)
     }
     mtp_events(now);
     collect();
+    heat_tick(now);
     next_ = std::min(check_at_, usb_at_);
+    for (int64_t at : {heat_out_at_ + kHeatOutMs, heat_off_at_})
+        if (kHeat && at > now)
+            next_ = std::min(next_, at);
     if (host_end_at_)
         next_ = std::min(next_, host_end_at_);
     if (sd_.pending() || power_wait_ || usb_.mtp_waiting() || usb_.bridge_waits() || batt_.waiting() ||
@@ -1430,6 +1440,105 @@ void Sys::tick(int64_t now)
         next_ = now + 50;
     if (board::mtp())
         next_ = std::min(next_, mtp_.next_at(now));
+}
+
+void Sys::heat_start(int64_t now)
+{
+    if constexpr (!kHeat)
+        return;
+    heat_began_ = now;
+    std::string p = data_ + "/heat.off", was = read_mark(p);
+    if (!exists(p))
+        return;
+    long long boot = 0;
+    int c = kNoHeat, early = 0;
+    if (sscanf(was.c_str(), "%d %lld %d", &c, &boot, &early) == 3 && early >= kHeatEarly) {
+        heat_held_ = true;
+        batt_.heat_hold();
+        log_event("funeos: battery too hot at %d starts in a row, no power off for it until it reads under %.1f C\n",
+                  kHeatEarly, kHeatLimit / 10.0);
+        heat_tell_ = early == kHeatEarly;
+        return;
+    }
+    heat_early_ = early;
+    if (!heat_clear())
+        return;
+    log_event("funeos: battery too hot at the last power off, %s\n", was.c_str());
+    note(SdNote::BatteryHot);
+}
+
+bool Sys::heat_clear()
+{
+    std::string p = data_ + "/heat.off";
+    bool ok = ::unlink(p.c_str()) == 0;
+    if (!ok)
+        fprintf(stderr, "funeos: %s not removed: %s\n", p.c_str(), strerror(errno));
+    return ok;
+}
+
+bool Sys::heat_mark(int c, int early)
+{
+    std::string p = data_ + "/heat.off", boot = trim(read_small(data_ + "/bootcount"));
+    std::string s = std::to_string(c) + " " + (boot.empty() ? "0" : boot) + " " + std::to_string(early) + "\n";
+    bool ok = write_atomic(p, s.data(), s.size(), "", board::kDataMode);
+    if (!ok)
+        fprintf(stderr, "funeos: %s not written\n", p.c_str());
+    return ok;
+}
+
+void Sys::heat_tick(int64_t now)
+{
+    if constexpr (!kHeat)
+        return;
+    if (heat_held_ && !batt_.heat_held()) {
+        heat_held_ = false;
+        if (heat_clear() && heat_tell_)
+            note(SdNote::BatteryHot);
+        heat_tell_ = false;
+        log_event("funeos: battery %.1f C, power off for heat is on again\n", batt_.heat() / 10.0);
+    } else if (heat_tell_ && batt_.heat() != kNoHeat) {
+        heat_tell_ = false;
+        if (heat_mark(batt_.heat(), kHeatEarly + 1))
+            note(SdNote::BatteryHeld);
+    }
+    Heat was = heat_;
+    bool warm = batt_.warm();
+    if (!warm || (cable() && !batt_.onbatt()))
+        heat_out_at_ = -1;
+    else if (heat_out_at_ < 0)
+        heat_out_at_ = now;
+    if (!batt_.hot()) {
+        heat_ = Heat::None;
+    } else if (heat_out_at_ < 0 || now - heat_out_at_ < kHeatOutMs) {
+        heat_ = Heat::Cable;
+    } else if (heat_ != Heat::Off) {
+        heat_ = Heat::Off;
+        heat_off_at_ = now + kHeatOffMs;
+    } else if (now >= heat_off_at_ && !(formatting() && now < heat_off_at_ + kHeatFormatMs)) {
+        if (cable_now() && !batt_.onbatt()) {
+            heat_ = Heat::Cable;
+            heat_out_at_ = -1;
+        } else if (!power_wait_) {
+            heat_off(now);
+        }
+    }
+    if (heat_ == was)
+        return;
+    double c = batt_.heat() / 10.0;
+    if (heat_ == Heat::None)
+        log_event("funeos: battery %.1f C, no longer too hot\n", c);
+    else
+        log_event("funeos: battery %.1f C over %lld s, limit %.1f, %s\n", c, (long long)(kHeatMs / 1000),
+                  kHeatLimit / 10.0, heat_ == Heat::Off ? "power off in 10 s" : "cable in, waits for the unplug");
+    SysEvent e{SysEvent::Heat};
+    e.ok = was == Heat::None;
+    push(e);
+}
+
+void Sys::heat_off(int64_t now)
+{
+    heat_mark(batt_.heat(), now - heat_began_ < kHeatEarlyMs ? heat_early_ + 1 : 0);
+    power_off_now(true);
 }
 
 bool Sys::usb_storage(bool from_dialog)

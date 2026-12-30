@@ -25692,7 +25692,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         line_watch.alive();
         app.wake_at(now);
 #ifdef FD_SCREEN_OFF_IDLE
-        if (sleep_run && sleep_run->woken() && running && !powered_off && !app.power_shown())
+        if (sleep_run && sleep_run->woken() && running && !powered_off && !app.power_ends())
             sleep_loop->step(nms, sf, player.playing());
         for (int i = 0; low && engine && i < n; i++)
             if (ev[i].data.fd == engine->event_fd()) {
@@ -26902,8 +26902,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
 #endif
             SysEvent se;
-            while (sys->take(se))
+            while (sys->take(se)) {
+                if (batrec && se.type == SysEvent::Heat && se.ok)
+                    batrec->mark("hot", battery_sample());
                 app.sys_event(se, nms);
+            }
             if (sys->poweroff_wanted()) {
 #ifdef FD_SCREEN_OFF_IDLE
                 if (low)
@@ -26988,7 +26991,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             rest_still = still;
         }
-        if (sleep_run && !(lean && !sleep_loop->busy()) && running && !powered_off && !app.power_shown()) {
+        if (sleep_run && !(lean && !sleep_loop->busy()) && running && !powered_off && !app.power_ends()) {
             if (nms >= sleep_flag_at) {
                 bool dev = access(sleep_flag.c_str(), F_OK) == 0;
                 sf.flag = board::kIdleSleep || dev;

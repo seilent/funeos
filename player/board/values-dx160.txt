@@ -281,6 +281,8 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 0
 trait kBatteryGauge 1
+trait kHeatFile ""
+trait kHeatVoid {}
 trait kChargeCare ""
 trait kChargeCareOn ""
 trait kChargeCareOff ""

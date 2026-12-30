@@ -23,7 +23,8 @@ namespace {
 
 constexpr size_t kBatteryStack = 65536;
 constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000;
-constexpr int kLowLevel = 16;
+constexpr int kLowLevel = 16, kHeatPolls = 4;
+constexpr int64_t kSettleMs = 30000, kHeatGapMs = 60000, kHeatSleptMs = 1000;
 
 size_t text(const std::string& path, char* b, size_t n)
 {
@@ -74,10 +75,13 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
     if (*board::kAcOnline)
         p.ac = root + board::kAcOnline;
     p.usb = root + board::kUsbOnline;
+    if (kHeat)
+        p.heat = root + board::kHeatFile;
 #if FD_DEVCTL
     p.dev_capacity = dev_dir + "/capacity";
     p.dev_onbatt = dev_dir + "/onbatt";
     p.dev_lowbatt = dev_dir + "/lowbatt";
+    p.dev_heat = dev_dir + "/batttemp";
 #else
     (void)dev_dir;
 #endif
@@ -119,6 +123,15 @@ void Battery::read_level(const BatteryPaths& p, Facts& f)
     f.lowbatt = number(p.dev_lowbatt, 0);
 }
 
+void Battery::read_heat(const BatteryPaths& p, Facts& f)
+{
+    char b[16], *end = b;
+    size_t n = text(access(p.dev_heat.c_str(), F_OK) == 0 ? p.dev_heat : p.heat, b, sizeof b);
+    long v = strtol(b, &end, 10);
+    if (n && n <= 6 && end == b + n)
+        f.heat = (int)v;
+}
+
 int Battery::paced(int raw)
 {
     int64_t now = clock_ms(CLOCK_BOOTTIME);
@@ -156,6 +169,7 @@ void Battery::set(const Facts& f)
     usb_ = f.usb;
     lowbatt_ = f.lowbatt;
     mv_ = f.mv;
+    onbatt_ = f.onbatt;
     status_ = f.status;
     show_status();
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
@@ -230,6 +244,8 @@ void Battery::run(Shared& s)
         if (all)
             read_level(s.p, f);
         read_cable(s.p, f);
+        if (kHeat && all)
+            read_heat(s.p, f);
         l.lock();
         s.busy = false;
         if (all) {
@@ -261,6 +277,8 @@ void Battery::check(bool poll)
         if (++quiet_ == kBatteryQuietChecks) {
             set(Facts{});
             low_n_ = 0;
+            heat_from_ = -1;
+            heat_ask_ = false;
             fprintf(stderr, "funeos: battery gave no reading for %d s, its level is unknown\n", quiet_);
         }
     }
@@ -275,6 +293,17 @@ void Battery::changed()
 {
     ask(true);
     hurry_ = true;
+}
+
+bool Battery::woke()
+{
+    int64_t boot = clock_ms(CLOCK_BOOTTIME);
+    if (!kHeat || !s_ || boot - std::max(heat_at_, heat_asked_) < kHeatGapMs)
+        return false;
+    heat_asked_ = boot;
+    heat_ask_ = true;
+    changed();
+    return true;
 }
 
 void Battery::drain(bool on)
@@ -313,16 +342,53 @@ bool Battery::land(int64_t now)
         return true;
     }
     set(f);
-    if (poll_ && (int32_t)(seen_ - poll_at_) >= 0) {
+    bool polled = poll_ && (int32_t)(seen_ - poll_at_) >= 0;
+    if constexpr (kHeat)
+        if (std::exchange(heat_ask_, false) || polled)
+            heat_poll(f.heat, now);
+    if (polled) {
         poll_ = false;
         count(now);
     }
     return true;
 }
 
+void Battery::heat_poll(int v, int64_t now)
+{
+    if constexpr (!kHeat)
+        return;
+    int64_t boot = clock_ms(CLOCK_BOOTTIME), slept = boot - clock_ms(CLOCK_MONOTONIC);
+    bool late = boot - heat_at_ > kHeatGapMs, gap = late || slept - heat_slept_ >= kHeatSleptMs;
+    const auto& no = board::kHeatVoid;
+    if (v == kNoHeat || std::find(no.begin(), no.end(), v) != no.end()) {
+        if (!std::exchange(heat_said_, true))
+            fprintf(stderr, "funeos: battery heat no reading, %s\n", v == kNoHeat ? "none" : std::to_string(v).c_str());
+        if (late)
+            heat_from_ = -1;
+        return;
+    }
+    heat_at_ = boot;
+    heat_slept_ = slept;
+    heat_ = hot_ || (heat_from_ >= 0 && !gap) ? std::max(heat_, v) : v;
+    heat_held_ = heat_held_ && v >= kHeatLimit;
+    if (heat_held_ || now - start_ < kSettleMs || (hot_ ? v > kHeatCool : v < kHeatLimit)) {
+        heat_from_ = -1;
+        return;
+    }
+    if (gap || heat_from_ < 0) {
+        heat_from_ = now;
+        heat_n_ = 0;
+    }
+    if (++heat_n_ < kHeatPolls || now - heat_from_ < kHeatMs)
+        return;
+    hot_ = !hot_;
+    heat_from_ = -1;
+    heat_ = hot_ ? heat_ : v;
+}
+
 void Battery::count(int64_t now)
 {
-    if (now - start_ < 30000)
+    if (now - start_ < kSettleMs)
         return;
     if (ext_ || cap_ < 0) {
         low_n_ = 0;

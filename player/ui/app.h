@@ -207,6 +207,7 @@ constexpr int64_t kPreloadIdleMs = 5000;
 constexpr int kPreloadGapMs = 50;
 constexpr int kEdgeIdleGapMs = 16;
 constexpr int64_t kSleepAlarmFloorMs = 15000, kSleepSaidMs = 30000, kWakePressMs = 1500;
+constexpr int64_t kHeatLitMs = 10000;
 constexpr int64_t kEqWaitMs = 3000;
 constexpr int64_t kPageHoldTailMs = 30000;
 constexpr int64_t kPageHoldGiveUpMs = 45000;
@@ -2561,6 +2562,7 @@ public:
     bool sync_back() const;
     int sync_bring_back();
     void sys_event(const SysEvent& e, int64_t now);
+    void format_drop();
     bool storage_shown() const { return storage_; }
     std::pair<fx, fx> storage_row() const;
     bool storage_pressed() const { return storage_down_; }
@@ -2822,8 +2824,9 @@ public:
     bool screen_on() const { return !off_; }
     int64_t screen_off_at() const { return off_at_; }
     bool black_owed() const { return off_ && (black_pending_ || black_posted_); }
-    void enter_power_off(bool update, int64_t now);
+    void enter_power_off(bool update, int64_t now, Heat heat = Heat::None);
     bool power_shown() const { return po_; }
+    bool power_ends() const { return po_ && po_heat_ == Heat::None; }
     bool page_snapped() const { return page_snap_ && page_snap_ == page_ver_ && page_gen_ == 4; }
     bool power_owed() const
     {
@@ -3726,7 +3729,7 @@ private:
     bool card_queue_ok(Player::Act a = Player::Act::Here, PrevTo to = PrevTo::ByTime) const;
     uint32_t card_queue_due() const;
     void storage_event(const Event& e, int64_t now);
-    void power_off_item(int64_t now);
+    void power_off_item(int64_t now, bool confirmed = false);
     void power_suspend(int64_t now);
     void power_recovery();
     bool power_menu_on() const;
@@ -3738,7 +3741,12 @@ private:
 #endif
     bool reboot_sheet_open() const;
     void hold_power_off(const Event& e, int64_t now);
+    void land_for_power_off(int64_t now);
     void close_for_power_off(int64_t now);
+    void heat_page(Heat heat, int64_t now);
+    void heat_usb_dac(int64_t now);
+    bool heat_event(const Event& e, int64_t now);
+    int64_t heat_dark_at() const { return std::max(last_input_, po_at_) + kHeatLitMs; }
     void power_sync(int64_t now);
     void leave_power_off();
     void power_tick(int64_t now);
@@ -9330,7 +9338,9 @@ private:
     bool format_refocus_ = false;
     FormatFs format_pick_ = FormatFs::Fat32;
     bool format_large_ = false, format_small_ = false, format_asking_ = false, format_back_ = false;
-    bool po_ = false, po_update_ = false;
+    bool po_ = false, po_update_ = false, po_phone_ = false, po_stored_ = false;
+    Heat po_heat_ = Heat::None;
+    int64_t po_at_ = 0;
     std::vector<SysEvent> po_held_, po_queue_;
     std::string format_card_;
     PrefStore* prefs_ = nullptr;

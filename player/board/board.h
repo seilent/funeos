@@ -127,6 +127,8 @@ constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
+constexpr const char* kHeatFile = "";
+constexpr std::array<int, 0> kHeatVoid{};
 constexpr const char* kUsbVerdict = "";
 constexpr const char* kUsbConnect = "";
 constexpr bool kLineNeedsJack = false;
@@ -229,6 +231,8 @@ static_assert(!fd::board::kPortLevelMs || fd::board::kVolumeLaw == fd::board::Vo
 static_assert(!*fd::board::kChargeStop || (fd::board::kChargeStopMv > fd::board::kChargeStartMv &&
                                            fd::board::kChargeStartMv > 0 && *fd::board::kChargerStatus),
               "a charge switch has its two voltages and a status that follows it");
+static_assert((*fd::board::kHeatFile != '\0') == !fd::board::kHeatVoid.empty(),
+              "a battery temperature file has the values that are no reading");
 static_assert(!*fd::board::kChargeRegs || (*fd::board::kChargeNow && *fd::board::kChargerStatus),
               "a charger set by register has its measured current and its status");
 static_assert(!fd::board::kLineNeedsJack || (fd::board::kOutputPortLine >= 0 &&

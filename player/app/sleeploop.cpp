@@ -80,7 +80,7 @@ void SleepLoop::held(int64_t now, SleepBlock b)
 void SleepLoop::menu_entry(int64_t now, bool playing)
 {
     SleepBlock b = app_.sleep_ready(now, true);
-    bool kept = b == SleepBlock::Wait || b == SleepBlock::Start ||
+    bool kept = b == SleepBlock::Wait || b == SleepBlock::Start || b == SleepBlock::Hot ||
                 (board::kSleepAuto &&
                  (b == SleepBlock::Display || b == SleepBlock::Wifi || b == SleepBlock::Scan));
     if (b == SleepBlock::None) {

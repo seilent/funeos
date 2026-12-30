@@ -1361,10 +1361,10 @@ void Player::line_phone_rest()
 
 bool Player::line_stopped(bool next)
 {
-    if (!line_jack() || !stopped() || session_.yielded())
+    if ((!line_jack() && !hot_) || !stopped() || session_.yielded())
         return false;
     int s = next ? q_.next_slot() : q_.prev_slot();
-    if (s < 0 || !line_hold())
+    if (s < 0 || !start_holds())
         return false;
     push_start((uint32_t)s, true, -1, false);
     return true;
@@ -2229,7 +2229,7 @@ void Player::through_add(Append& a)
     } else if (eng_ && session_.ended() && session_.current_key() == a.tail) {
         if (!session_.yielded() && !eng_->sole_owner() && !eng_->output_held() && !(start_hold_ && start_hold_())) {
             start_drop("new");
-            session_.play_slot(first, 0, line_hold());
+            session_.play_slot(first, 0, start_holds());
         } else {
             q_.select_slot(first);
         }
@@ -3088,7 +3088,7 @@ void Player::toggle()
             resume();
         return;
     }
-    if (q_.empty() || (!playing() && !card_ready() && !area_act(Act::Play)))
+    if (q_.empty() || (!playing() && (hot_ || (!card_ready() && !area_act(Act::Play)))))
         return;
     if (eng_ && !playing() && headset_ && sending_ && now_ - jack_at_ < kJackWaitMs && is_phone(q_.current_row())) {
         jack_play_ = !jack_play_;
@@ -3113,6 +3113,13 @@ void Player::toggle()
     else
         shown_ = playing() ? fa::Session::Status::Paused : fa::Session::Status::Playing;
     save_state();
+}
+
+void Player::set_hot(bool on)
+{
+    hot_ = on;
+    if (on)
+        pause("heat");
 }
 
 void Player::yield_to_live()
@@ -4914,7 +4921,7 @@ void Player::push_start(uint32_t slot, bool paused, int64_t up, bool post, const
     cut_end_ = false;
     held_fails_.clear();
     fail_reset();
-    paused = paused || line_hold();
+    paused = paused || start_holds();
     BindStamp st;
     st.at = fa::Engine::clock_ns(CLOCK_BOOTTIME) / 1000;
     if (b && b->ready_us >= 0) {

@@ -281,6 +281,7 @@ public:
     void pause(const char* by = "app");
     const char* paused_by() const { return playing() ? "playing" : stopped() ? "stopped" : paused_by_; }
     void resume();
+    void set_hot(bool on);
     void yield_to_live();
     Skip next();
     void prev(PrevTo to = PrevTo::ByTime);
@@ -739,6 +740,7 @@ private:
     void push_live_gain();
     bool line_jack() const { return kJackOutputRow && line_ && !usb_ && (!eng_ || eng_->next_dac()); }
     bool line_hold();
+    bool start_holds() { return hot_ || line_hold(); }
     void line_dry();
     void line_unmute()
     {
@@ -960,7 +962,7 @@ private:
     int wired_vol_ = -1;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false,
-         line_in_ = true, line_dry_ = false, line_watched_ = false;
+         line_in_ = true, line_dry_ = false, line_watched_ = false, hot_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false, cut_end_ = false;

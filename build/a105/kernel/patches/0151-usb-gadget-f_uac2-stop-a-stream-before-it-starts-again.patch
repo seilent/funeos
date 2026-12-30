@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 15:00:00 +0900
+Subject: [PATCH] usb: gadget: f_uac2: stop a stream before it starts again
+
+Local change, no upstream commit.
+
+A host may set alternate setting 1 while it is set already. The start then
+queued the requests that were still queued and allocated a second feedback
+request, which broke the endpoint's request list. The stream is stopped
+first now; the stop does nothing when no stream runs.
+---
+diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -1450,17 +1450,15 @@ afunc_set_alt(struct usb_function *fn, u
+ 	if (intf == uac2->as_out_intf) {
+ 		uac2->as_out_alt = alt;
+ 
++		u_audio_stop_capture(&uac2->g_audio);
+ 		if (alt)
+ 			ret = u_audio_start_capture(&uac2->g_audio);
+-		else
+-			u_audio_stop_capture(&uac2->g_audio);
+ 	} else if (intf == uac2->as_in_intf) {
+ 		uac2->as_in_alt = alt;
+ 
++		u_audio_stop_playback(&uac2->g_audio);
+ 		if (alt)
+ 			ret = u_audio_start_playback(&uac2->g_audio);
+-		else
+-			u_audio_stop_playback(&uac2->g_audio);
+ 	} else {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+ 		return -EINVAL;

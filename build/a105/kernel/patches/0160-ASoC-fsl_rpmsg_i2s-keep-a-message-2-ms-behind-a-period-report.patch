@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 15:55:00 +0900
+Subject: [PATCH] ASoC: fsl_rpmsg_i2s: keep a message 2 ms behind a period report
+
+The M4 firmware maps DDR as cacheable while it refills its local audio
+buffer, the message rings included. When two messages arrive in one refill,
+the receive interrupt of the second one reads the ring index of the first
+one from the cache and finds nothing. The message is only read when the next
+one arrives. TX_TERMINATE is sent right behind a TX_PERIOD_DONE when a
+stream stops, so a stop could wait for the full 1 s timeout.
+
+A message is now sent at least 2 ms after a TX_PERIOD_DONE or an
+RX_PERIOD_DONE. A TX_PERIOD_DONE of the stopped stream that is still
+waiting is dropped at the stop, where the M4 clears its period count. One of
+the next stream waits until TX_TERMINATE is sent, as the M4 would clear it
+too. An open clears one that no start followed.
+
+Local change, no upstream commit.
+---
+ sound/soc/fsl/fsl_rpmsg_i2s.c |   18 ++++++++++++++----
+ sound/soc/fsl/fsl_rpmsg_i2s.h |    2 ++
+ sound/soc/fsl/imx-pcm-rpmsg.c |    3 +++
+ 3 files changed, 19 insertions(+), 4 deletions(-)
+
+--- a/sound/soc/fsl/fsl_rpmsg_i2s.c
++++ b/sound/soc/fsl/fsl_rpmsg_i2s.c
+@@ -34,6 +34,8 @@
+ static int i2s_send_message(struct i2s_rpmsg *msg,
+ 			       struct i2s_info *info)
+ {
++	bool period_done = msg->send_msg.header.type == I2S_TYPE_C;
++	s64 gap;
+ 	int err = 0;
+ 
+ 	mutex_lock(&info->tx_lock);
+@@ -43,9 +45,14 @@
+ 		return -EINVAL;
+ 	}
+ 
++	gap = PERIOD_DONE_GAP_US -
++	      ktime_us_delta(ktime_get(), info->period_done_sent);
++	if (gap > 0)
++		usleep_range(gap, gap + 200);
++
+ 	dev_dbg(&info->rpdev->dev, "send cmd %d\n", msg->send_msg.header.cmd);
+ 
+-	if (!(msg->send_msg.header.type == I2S_TYPE_C))
++	if (!period_done)
+ 		reinit_completion(&info->cmd_complete);
+ 
+ 	err = rpmsg_send(info->rpdev->ept, (void *)&msg->send_msg,
+@@ -56,8 +63,9 @@
+ 		return err;
+ 	}
+ 
+-	if (!(msg->send_msg.header.type == I2S_TYPE_C)) {
+-		/* wait response from rpmsg */
++	if (period_done) {
++		info->period_done_sent = ktime_get();
++	} else {
+ 		err = wait_for_completion_timeout(&info->cmd_complete,
+ 					  msecs_to_jiffies(RPMSG_TIMEOUT));
+ 		if (!err) {
+@@ -197,14 +205,16 @@
+ 	struct work_of_rpmsg *work_of_rpmsg;
+ 	struct i2s_info *i2s_info;
+ 	bool is_period_done = false;
++	bool stop;
+ 	unsigned long flags;
+ 	struct i2s_rpmsg msg;
+ 
+ 	work_of_rpmsg = container_of(work, struct work_of_rpmsg, work);
+ 	i2s_info = work_of_rpmsg->i2s_info;
++	stop = work_of_rpmsg->msg.send_msg.header.cmd == I2S_TX_TERMINATE;
+ 
+ 	spin_lock_irqsave(&i2s_info->lock[0], flags);
+-	if (i2s_info->period_done_msg_enabled[0]) {
++	if (i2s_info->period_done_msg_enabled[0] && !stop) {
+ 		memcpy(&msg, &i2s_info->period_done_msg[0], sizeof(struct i2s_rpmsg_s));
+ 		i2s_info->period_done_msg_enabled[0] = false;
+ 		spin_unlock_irqrestore(&i2s_info->lock[0], flags);
+--- a/sound/soc/fsl/fsl_rpmsg_i2s.h
++++ b/sound/soc/fsl/fsl_rpmsg_i2s.h
+@@ -282,6 +282,7 @@
+ #include <linux/clk.h>
+ 
+ #define RPMSG_TIMEOUT 1000
++#define PERIOD_DONE_GAP_US 2000
+ 
+ /* AUDIO PLL1/PLL2 enable in rpmsg-i2s.c */
+ #define ENABLE_AUDIO_PLL
+@@ -401,6 +402,7 @@
+ 	struct i2s_rpmsg         rpmsg[I2S_CMD_MAX_NUM];
+ 	struct i2s_rpmsg         period_done_msg[2];
+ 	bool                     period_done_msg_enabled[2];
++	ktime_t                  period_done_sent;
+ 	bool                     buffer_full[2];
+ 	bool                     suspend[2];
+ 
+--- a/sound/soc/fsl/imx-pcm-rpmsg.c
++++ b/sound/soc/fsl/imx-pcm-rpmsg.c
+@@ -201,6 +201,7 @@
+ 		i2s_info->rpmsg[cmd].send_msg.param.buffer_tail = 0;
+ 		i2s_info->rpmsg[cmd].recv_msg.param.buffer_tail = 0;
+ 		i2s_info->rpmsg[I2S_TX_POINTER].recv_msg.param.buffer_offset = 0;
++		i2s_info->period_done_msg_enabled[0] = false;
+ 	} else {
+ 		cmd = I2S_RX_PERIOD_DONE + I2S_TYPE_A_NUM;
+ 		i2s_info->rpmsg[cmd].send_msg.param.buffer_tail = 0;
+@@ -535,7 +536,9 @@
+ 		spin_lock_irqsave(&i2s_info->lock[0], flags);
+ 		i2s_info->rpmsg[cmd].recv_msg.param.buffer_tail = 0;
+ 		tx_fenced = true;
++		i2s_info->period_done_msg_enabled[0] = false;
+ 		spin_unlock_irqrestore(&i2s_info->lock[0], flags);
++		wake_unlock(&i2s_info->rpmsg_lock);
+ 		i2s_info->rpmsg[I2S_TX_POINTER].recv_msg.param.buffer_offset = 0;
+ 	} else {
+ 		cmd = I2S_RX_PERIOD_DONE + I2S_TYPE_A_NUM;

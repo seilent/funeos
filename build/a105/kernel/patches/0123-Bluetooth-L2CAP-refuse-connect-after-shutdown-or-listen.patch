@@ -4,7 +4,7 @@ Date: Sat, 12 Dec 2026 04:23:10 +0900
 Subject: [PATCH] Bluetooth: L2CAP: refuse connect after shutdown or listen
 CVE: none
 Dropped: none
-Changes: local, three parts: the SOCK_ZAPPED test at the top of l2cap_sock_connect is mainline's form (read at mainline 801fb950cae), its commit not identified from the files on hand; l2cap_chan_connect's state switch and its dst, dst_type, psm and dcid writes run under the channel lock, dropped before the link is made, and the chan->state retest stays under the channel lock beside the conn and FLAG_DEL test; l2cap_sock_listen refuses a channel whose psm differs from its sport or whose dst is set; no upstream form on hand for the last two; the switch's four comments go with the lines they described
+Changes: local, three parts: the SOCK_ZAPPED test at the top of l2cap_sock_connect is upstream commit 3af70b39fa2d ("Bluetooth: check for zapped sk before connecting"); l2cap_chan_connect's state switch and its dst, dst_type, psm and dcid writes run under the channel lock, dropped before the link is made, and the chan->state retest stays under the channel lock beside the conn and FLAG_DEL test; l2cap_sock_listen refuses a channel whose psm differs from its sport or whose dst is set; no upstream form on hand for the last two; the switch's four comments go with the lines they described
 Needs: 0122, whose l2cap_sock.c is the base and whose ZAPPED test the listen test follows; 0120, whose l2cap_core.c is the base; 0109, whose test the retest sits beside; 0115, whose listen holds the channel lock
 
 l2cap_sock_connect tests SOCK_ZAPPED under the socket lock and returns

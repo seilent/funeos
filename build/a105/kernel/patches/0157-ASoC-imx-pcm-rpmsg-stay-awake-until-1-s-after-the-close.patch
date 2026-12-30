@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 11:05:00 +0900
+Subject: [PATCH] ASoC: imx-pcm-rpmsg: stay awake until 1 s after the close
+
+The 1 s wake lock of a stop started before the M4 had answered TERMINATE and
+CLOSE. An M4 that takes up to 1 s for an answer used that time up, and the
+system could suspend at the end of the close. The lock now starts again when
+the close is done.
+
+A message the M4 does not answer in 1 s takes the same lock for 10 s. A
+suspend whose own message is not answered is stopped by it. A start drops
+the lock as before.
+
+Local change, no upstream commit.
+---
+ sound/soc/fsl/fsl_rpmsg_i2s.c |    2 ++
+ sound/soc/fsl/imx-pcm-rpmsg.c |    4 ++++
+ 2 files changed, 6 insertions(+)
+
+--- a/sound/soc/fsl/fsl_rpmsg_i2s.c
++++ b/sound/soc/fsl/fsl_rpmsg_i2s.c
+@@ -64,6 +64,8 @@
+ 			dev_err(&info->rpdev->dev,
+ 					"rpmsg_send cmd %d timeout!\n",
+ 					msg->send_msg.header.cmd);
++			wake_lock_timeout(&info->lpa_flag_lock,
++					  msecs_to_jiffies(10000));
+ 			mutex_unlock(&info->tx_lock);
+ 			return -ETIMEDOUT;
+ 		}
+--- a/sound/soc/fsl/imx-pcm-rpmsg.c
++++ b/sound/soc/fsl/imx-pcm-rpmsg.c
+@@ -264,6 +264,10 @@
+ 	flush_workqueue(i2s_info->rpmsg_wq);
+ 	i2s_info->send_message(rpmsg, i2s_info);
+ 
++	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
++		wake_lock_timeout(&i2s_info->lpa_flag_lock,
++				  msecs_to_jiffies(1000));
++
+ 	del_timer(&i2s_info->stream_timer[substream->stream]);
+ 	wake_unlock(&i2s_info->rpmsg_lock);
+ 

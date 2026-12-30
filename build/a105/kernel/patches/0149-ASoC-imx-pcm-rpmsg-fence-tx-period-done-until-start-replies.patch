@@ -1,0 +1,155 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 05:45:00 +0900
+Subject: [PATCH] ASoC: imx-pcm-rpmsg: fence TX period done until start replies
+
+A playback TERMINATE queue zeroes the TX receive tail and raises a
+fence in one lock[0] section; a START queue does the same and counts
+the START in that section. A TX period done with a 1.2 header that
+comes while the fence is up is dropped before the tail write and
+counted. The worker counts each TX_START once its wait ends, on a
+reply, a timeout or a failed send, and the fence comes down when every
+START queued is counted. One line gives the drops when the fence comes
+down.
+
+A period done of the stopped stream that lands after the next START no
+longer moves the new stream's pointer, so a restart after a drop and
+prepare plays with no false underrun.
+
+Local change, no upstream commit.
+---
+ sound/soc/fsl/fsl_rpmsg_i2s.c |    5 ++++-
+ sound/soc/fsl/imx-pcm-rpmsg.c |   43 +++++++++++++++++++++++++++++++++++++++++
+ sound/soc/fsl/imx-pcm.h       |    7 +++++++
+ 3 files changed, 54 insertions(+), 1 deletion(-)
+
+diff -ruN a/sound/soc/fsl/fsl_rpmsg_i2s.c b/sound/soc/fsl/fsl_rpmsg_i2s.c
+--- a/sound/soc/fsl/fsl_rpmsg_i2s.c
++++ b/sound/soc/fsl/fsl_rpmsg_i2s.c
+@@ -224,8 +224,11 @@
+ 		work_of_rpmsg->msg.send_msg.header.cmd == I2S_RX_PERIOD_DONE))
+ 		is_period_done = true;
+ 
+-	if (!is_period_done)
++	if (!is_period_done) {
+ 		i2s_send_message(&work_of_rpmsg->msg, i2s_info);
++		if (work_of_rpmsg->msg.send_msg.header.cmd == I2S_TX_START)
++			imx_rpmsg_tx_start_done(i2s_info);
++	}
+ 
+ 	spin_lock_irqsave(&i2s_info->wq_lock, flags);
+ 	i2s_info->work_read_index++;
+diff -ruN a/sound/soc/fsl/imx-pcm-rpmsg.c b/sound/soc/fsl/imx-pcm-rpmsg.c
+--- a/sound/soc/fsl/imx-pcm-rpmsg.c
++++ b/sound/soc/fsl/imx-pcm-rpmsg.c
+@@ -30,7 +30,11 @@
+ 
+ struct i2s_info *i2s_info_g;
+ static bool tx_closed;
++static bool tx_fenced;
+ static unsigned int tx_inflight;
++static unsigned int tx_starts_queued;
++static unsigned int tx_starts_done;
++static unsigned int tx_fence_drops;
+ static DECLARE_WAIT_QUEUE_HEAD(tx_idle);
+ 
+ static struct snd_pcm_hardware imx_rpmsg_pcm_hardware = {
+@@ -392,6 +396,7 @@
+ 	struct fsl_rpmsg_i2s *rpmsg_i2s = dev_get_drvdata(cpu_dai->dev);
+ 	struct i2s_info      *i2s_info =  &rpmsg_i2s->i2s_info;
+ 	struct i2s_rpmsg     *rpmsg;
++	int cmd;
+ 	unsigned long flags;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK)
+@@ -409,6 +414,14 @@
+ 		int index = i2s_info->work_write_index;
+ 		memcpy(&i2s_info->work_list[index].msg, rpmsg,
+ 						sizeof(struct i2s_rpmsg_s));
++		if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
++			cmd = I2S_TX_PERIOD_DONE + I2S_TYPE_A_NUM;
++			spin_lock(&i2s_info->lock[0]);
++			i2s_info->rpmsg[cmd].recv_msg.param.buffer_tail = 0;
++			tx_fenced = true;
++			tx_starts_queued++;
++			spin_unlock(&i2s_info->lock[0]);
++		}
+ 		queue_work(i2s_info->rpmsg_wq, &i2s_info->work_list[index].work);
+ 		i2s_info->work_write_index++;
+ 		i2s_info->work_write_index %= WORK_MAX_NUM;
+@@ -515,7 +528,10 @@
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+ 		cmd = I2S_TX_PERIOD_DONE + I2S_TYPE_A_NUM;
+ 		i2s_info->rpmsg[cmd].send_msg.param.buffer_tail = 0;
++		spin_lock_irqsave(&i2s_info->lock[0], flags);
+ 		i2s_info->rpmsg[cmd].recv_msg.param.buffer_tail = 0;
++		tx_fenced = true;
++		spin_unlock_irqrestore(&i2s_info->lock[0], flags);
+ 		i2s_info->rpmsg[I2S_TX_POINTER].recv_msg.param.buffer_offset = 0;
+ 	} else {
+ 		cmd = I2S_RX_PERIOD_DONE + I2S_TYPE_A_NUM;
+@@ -806,6 +822,26 @@
+ }
+ EXPORT_SYMBOL_GPL(imx_rpmsg_platform_register);
+ 
++void imx_rpmsg_tx_start_done(struct i2s_info *i2s_info)
++{
++	unsigned int drops = 0;
++	unsigned long flags;
++
++	spin_lock_irqsave(&i2s_info->lock[0], flags);
++	if (tx_starts_done != tx_starts_queued &&
++	    ++tx_starts_done == tx_starts_queued) {
++		tx_fenced = false;
++		drops = tx_fence_drops;
++		tx_fence_drops = 0;
++	}
++	spin_unlock_irqrestore(&i2s_info->lock[0], flags);
++
++	if (drops)
++		pr_info("%s: dropped %u TX_PERIOD_DONE while fenced\n",
++			__func__, drops);
++}
++EXPORT_SYMBOL_GPL(imx_rpmsg_tx_start_done);
++
+ static void imx_rpmsg_tx_hold(struct snd_pcm_substream *substream,
+ 			      unsigned int buffer_tail)
+ {
+@@ -848,6 +884,13 @@
+ 			spin_lock_irqsave(&i2s_info_g->lock[0], flags);
+ 			rpmsg = &i2s_info_g->rpmsg[I2S_TX_PERIOD_DONE + I2S_TYPE_A_NUM];
+ 
++			if (tx_fenced && msg->header.major == 1 &&
++			    msg->header.minor == 2) {
++				tx_fence_drops++;
++				spin_unlock_irqrestore(&i2s_info_g->lock[0], flags);
++				return 0;
++			}
++
+ 			if (msg->header.major == 1 && msg->header.minor == 2)
+ 				rpmsg->recv_msg.param.buffer_tail =
+ 							msg->param.buffer_tail;
+diff -ruN a/sound/soc/fsl/imx-pcm.h b/sound/soc/fsl/imx-pcm.h
+--- a/sound/soc/fsl/imx-pcm.h
++++ b/sound/soc/fsl/imx-pcm.h
+@@ -43,13 +43,20 @@
+ 	struct snd_dmaengine_dai_dma_data *dma_params_tx;
+ };
+ 
++struct i2s_info;
++
+ #if IS_ENABLED(CONFIG_SND_SOC_IMX_PCM_RPMSG)
+ int imx_rpmsg_platform_register(struct device *dev);
++void imx_rpmsg_tx_start_done(struct i2s_info *i2s_info);
+ #else
+ static inline int imx_rpmsg_platform_register(struct device *dev)
+ {
+ 	return -ENODEV;
+ }
++
++static inline void imx_rpmsg_tx_start_done(struct i2s_info *i2s_info)
++{
++}
+ #endif
+ 
+ #if IS_ENABLED(CONFIG_SND_SOC_IMX_PCM_DMA)

@@ -143,3 +143,14 @@
 0144-bq25898-charge-voltage-and-current-limits.patch
 0145-drm-imx-boot-logo-until-the-first-frame.patch
 0153-Input-gpio_keys-report-the-press-that-wakes-the-system.patch
+0149-ASoC-imx-pcm-rpmsg-fence-tx-period-done-until-start-replies.patch
+0150-qcacld-driver-start-without-large-contiguous-memory.patch
+0151-usb-gadget-f_uac2-stop-a-stream-before-it-starts-again.patch
+0152-usb-gadget-f_uac2-24-and-16-bit-capture-formats.patch
+0154-ASoC-cxd3778gf-mute-the-headphone-stage-when-nothing-plays.patch
+0155-alsa-usb-audio-pauses-after-control-messages.patch
+0156-cxd3778gf-no-wake-lock-after-the-stream-is-closed.patch
+0157-ASoC-imx-pcm-rpmsg-stay-awake-until-1-s-after-the-close.patch
+0158-Input-gpio_keys-hold-suspend-for-1-s-after-a-key.patch
+0160-ASoC-fsl_rpmsg_i2s-keep-a-message-2-ms-behind-a-period-report.patch
+0161-Bluetooth-L2CAP-Answer-a-connection-request-pending-until-the-encryption-key-size-is-read.patch

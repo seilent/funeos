@@ -1,0 +1,267 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 15:05:00 +0900
+Subject: [PATCH] usb: gadget: f_uac2: 24 and 16 bit capture formats beside 32 bit
+
+Local change, no upstream commit.
+
+With the new attribute c_narrow the streaming interface from the host has
+two more alternate settings, with 24 and 16 bit samples. The sound card
+keeps its one format: u_audio widens the samples to 32 bits when a packet
+arrives.
+---
+diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
+--- a/drivers/usb/gadget/function/f_uac2.c
++++ b/drivers/usb/gadget/function/f_uac2.c
+@@ -321,6 +321,11 @@ static struct usb_interface_descriptor s
+ 	.bInterfaceProtocol = UAC_VERSION_2,
+ };
+ 
++static const u8 narrow_ssize[] = { 3, 2 };
++
++static struct usb_interface_descriptor std_as_out_narrow_desc[ARRAY_SIZE(narrow_ssize)];
++static struct uac2_format_type_i_descriptor as_out_narrow_fmt_desc[ARRAY_SIZE(narrow_ssize)];
++
+ /* Audio Stream OUT Intface Desc */
+ static struct uac2_as_header_descriptor as_out_hdr_desc = {
+ 	.bLength = sizeof as_out_hdr_desc,
+@@ -526,6 +531,8 @@ static struct uac2_iso_endpoint_descript
+ 	.wLockDelay = 0,
+ };
+ 
++#define AUDIO_HEADERS	64
++
+ static struct usb_descriptor_header *fs_audio_desc[] = {
+ 	(struct usb_descriptor_header *)&iad_desc,
+ 	(struct usb_descriptor_header *)&std_ac_if_desc,
+@@ -558,7 +565,7 @@ static struct usb_descriptor_header *fs_
+ 	(struct usb_descriptor_header *)&as_in_fmt1_desc,
+ 	(struct usb_descriptor_header *)&fs_epin_desc,
+ 	(struct usb_descriptor_header *)&as_iso_in_desc,
+-	NULL,
++	[AUDIO_HEADERS - 1] = NULL,
+ };
+ 
+ static struct usb_descriptor_header *hs_audio_desc[] = {
+@@ -593,7 +600,7 @@ static struct usb_descriptor_header *hs_
+ 	(struct usb_descriptor_header *)&as_in_fmt1_desc,
+ 	(struct usb_descriptor_header *)&hs_epin_desc,
+ 	(struct usb_descriptor_header *)&as_iso_in_desc,
+-	NULL,
++	[AUDIO_HEADERS - 1] = NULL,
+ };
+ 
+ static struct usb_descriptor_header *ss_audio_desc[] = {
+@@ -632,7 +639,7 @@ static struct usb_descriptor_header *ss_
+ 	(struct usb_descriptor_header *)&ss_epin_desc,
+ 	(struct usb_descriptor_header *)&ss_epin_desc_comp,
+ 	(struct usb_descriptor_header *)&as_iso_in_desc,
+-	NULL,
++	[AUDIO_HEADERS - 1] = NULL,
+ };
+ 
+ struct cntrl_cur_lay2 {
+@@ -812,7 +819,7 @@ static void setup_headers(struct f_uac2_
+ 	struct usb_endpoint_descriptor *epin_desc;
+ 	struct usb_endpoint_descriptor *epin_fback_desc;
+ 	struct usb_endpoint_descriptor *ep_int_desc;
+-	int i;
++	int i, j;
+ 
+ 	switch (speed) {
+ 	case USB_SPEED_FULL:
+@@ -886,6 +893,21 @@ static void setup_headers(struct f_uac2_
+ 			if (epin_fback_desc_comp)
+ 				headers[i++] = USBDHDR(epin_fback_desc_comp);
+ 		}
++
++		for (j = 0; opts->c_narrow && j < ARRAY_SIZE(narrow_ssize); j++) {
++			headers[i++] = USBDHDR(&std_as_out_narrow_desc[j]);
++			headers[i++] = USBDHDR(&as_out_hdr_desc);
++			headers[i++] = USBDHDR(&as_out_narrow_fmt_desc[j]);
++			headers[i++] = USBDHDR(epout_desc);
++			if (epout_desc_comp)
++				headers[i++] = USBDHDR(epout_desc_comp);
++			headers[i++] = USBDHDR(&as_iso_out_desc);
++			if (EPOUT_FBACK_IN_EN(opts)) {
++				headers[i++] = USBDHDR(epin_fback_desc);
++				if (epin_fback_desc_comp)
++					headers[i++] = USBDHDR(epin_fback_desc_comp);
++			}
++		}
+ 	}
+ 
+ 	if (EPIN_EN(opts)) {
+@@ -997,6 +1019,8 @@ static int afunc_validate_opts(struct g_
+ 		msg = "incorrect playback sample size";
+ 	else if ((opts->c_ssize < 1) || (opts->c_ssize > 4))
+ 		msg = "incorrect capture sample size";
++	else if (opts->c_narrow && opts->c_ssize != 4)
++		msg = "narrow capture formats need a sample size of 4";
+ 	else if (!opts->p_srates[0])
+ 		msg = "incorrect playback sampling rate";
+ 	else if (!opts->c_srates[0])
+@@ -1039,7 +1063,7 @@ afunc_bind(struct usb_configuration *cfg
+ 	struct device *dev = &gadget->dev;
+ 	struct f_uac2_opts *uac2_opts = g_audio_to_uac2_opts(agdev);
+ 	struct usb_string *us;
+-	int ret;
++	int i, ret;
+ 
+ 	ret = afunc_validate_opts(agdev, dev);
+ 	if (ret)
+@@ -1162,6 +1186,14 @@ afunc_bind(struct usb_configuration *cfg
+ 			ss_epout_desc.bmAttributes =
+ 			  USB_ENDPOINT_XFER_ISOC | USB_ENDPOINT_SYNC_ADAPTIVE;
+ 		}
++
++		for (i = 0; i < ARRAY_SIZE(narrow_ssize); i++) {
++			std_as_out_narrow_desc[i] = std_as_out_if1_desc;
++			std_as_out_narrow_desc[i].bAlternateSetting = i + 2;
++			as_out_narrow_fmt_desc[i] = as_out_fmt1_desc;
++			as_out_narrow_fmt_desc[i].bSubslotSize = narrow_ssize[i];
++			as_out_narrow_fmt_desc[i].bBitResolution = narrow_ssize[i] * 8;
++		}
+ 	}
+ 
+ 	if (EPIN_EN(uac2_opts)) {
+@@ -1424,8 +1456,8 @@ afunc_set_alt(struct usb_function *fn, u
+ 	struct device *dev = &gadget->dev;
+ 	int ret = 0;
+ 
+-	/* No i/f has more than 2 alt settings */
+-	if (alt > 1) {
++	if (alt > (intf == uac2->as_out_intf && g_audio_to_uac2_opts(agdev)->c_narrow ?
++		   1 + ARRAY_SIZE(narrow_ssize) : 1)) {
+ 		dev_err(dev, "%s:%d Error!\n", __func__, __LINE__);
+ 		return -EINVAL;
+ 	}
+@@ -1451,6 +1483,7 @@ afunc_set_alt(struct usb_function *fn, u
+ 		uac2->as_out_alt = alt;
+ 
+ 		u_audio_stop_capture(&uac2->g_audio);
++		agdev->c_wire_ssize = alt > 1 ? narrow_ssize[alt - 2] : 0;
+ 		if (alt)
+ 			ret = u_audio_start_capture(&uac2->g_audio);
+ 	} else if (intf == uac2->as_in_intf) {
+@@ -2085,6 +2118,7 @@ UAC2_RATE_ATTRIBUTE(c_srate);
+ UAC2_ATTRIBUTE_SYNC(c_sync);
+ UAC2_ATTRIBUTE(u32, c_ssize);
+ UAC2_ATTRIBUTE(u8, c_hs_bint);
++UAC2_ATTRIBUTE(bool, c_narrow);
+ UAC2_ATTRIBUTE(u32, req_number);
+ 
+ UAC2_ATTRIBUTE(bool, p_mute_present);
+@@ -2110,6 +2144,7 @@ static struct configfs_attribute *f_uac2
+ 	&f_uac2_opts_attr_c_srate,
+ 	&f_uac2_opts_attr_c_ssize,
+ 	&f_uac2_opts_attr_c_hs_bint,
++	&f_uac2_opts_attr_c_narrow,
+ 	&f_uac2_opts_attr_c_sync,
+ 	&f_uac2_opts_attr_req_number,
+ 	&f_uac2_opts_attr_fb_max,
+diff --git a/drivers/usb/gadget/function/u_audio.c b/drivers/usb/gadget/function/u_audio.c
+--- a/drivers/usb/gadget/function/u_audio.c
++++ b/drivers/usb/gadget/function/u_audio.c
+@@ -20,6 +20,7 @@
+ #include <sound/control.h>
+ #include <sound/tlv.h>
+ #include <linux/usb/audio.h>
++#include "u_audio_widen.h"
+ 
+ #include "u_audio.h"
+ 
+@@ -155,7 +156,7 @@ static void u_audio_iso_complete(struct
+ 	struct snd_pcm_runtime *runtime;
+ 	struct uac_rtd_params *prm = req->context;
+ 	struct snd_uac_chip *uac = prm->uac;
+-	unsigned int frames, p_pktsize;
++	unsigned int frames, p_pktsize, bytes, wire;
+ 	unsigned long long pitched_rate_mil, p_pktsize_residue_mil,
+ 			residue_frames_mil, div_result;
+ 
+@@ -240,6 +241,8 @@ static void u_audio_iso_complete(struct
+ 	}
+ 
+ 	hw_ptr = prm->hw_ptr;
++	bytes = req->actual;
++	wire = uac->audio_dev->c_wire_ssize;
+ 
+ 	/* Pack USB load in ALSA ring buffer */
+ 	pending = runtime->dma_bytes - hw_ptr;
+@@ -253,6 +256,9 @@ static void u_audio_iso_complete(struct
+ 			memcpy(req->buf, runtime->dma_area + hw_ptr,
+ 			       req->actual);
+ 		}
++	} else if (wire) {
++		bytes = u_audio_widen((__le32 *)runtime->dma_area, runtime->dma_bytes, hw_ptr,
++				      req->buf, req->actual, wire, runtime->channels);
+ 	} else {
+ 		if (unlikely(pending < req->actual)) {
+ 			memcpy(runtime->dma_area + hw_ptr, req->buf, pending);
+@@ -265,11 +271,11 @@ static void u_audio_iso_complete(struct
+ 	}
+ 
+ 	/* update hw_ptr after data is copied to memory */
+-	prm->hw_ptr = (hw_ptr + req->actual) % runtime->dma_bytes;
++	prm->hw_ptr = (hw_ptr + bytes) % runtime->dma_bytes;
+ 	hw_ptr = prm->hw_ptr;
+ 	snd_pcm_stream_unlock(substream);
+ 
+-	if ((hw_ptr % snd_pcm_lib_period_bytes(substream)) < req->actual)
++	if ((hw_ptr % snd_pcm_lib_period_bytes(substream)) < bytes)
+ 		snd_pcm_period_elapsed(substream);
+ 
+ exit:
+diff --git a/drivers/usb/gadget/function/u_audio.h b/drivers/usb/gadget/function/u_audio.h
+--- a/drivers/usb/gadget/function/u_audio.h
++++ b/drivers/usb/gadget/function/u_audio.h
+@@ -79,6 +79,8 @@ struct g_audio {
+ 	struct snd_uac_chip *uac;
+ 
+ 	struct uac_params params;
++
++	int c_wire_ssize;
+ };
+ 
+ static inline struct g_audio *func_to_g_audio(struct usb_function *f)
+diff --git a/drivers/usb/gadget/function/u_audio_widen.h b/drivers/usb/gadget/function/u_audio_widen.h
+new file mode 100644
+--- /dev/null
++++ b/drivers/usb/gadget/function/u_audio_widen.h
+@@ -0,0 +1,24 @@
++/* SPDX-License-Identifier: GPL-2.0 */
++#ifndef __U_AUDIO_WIDEN_H
++#define __U_AUDIO_WIDEN_H
++
++static inline unsigned int u_audio_widen(__le32 *ring, unsigned int ring_bytes, unsigned int at,
++					 const u8 *in, unsigned int bytes, unsigned int width,
++					 unsigned int channels)
++{
++	unsigned int n = bytes / (width * channels) * channels;
++	unsigned int size = ring_bytes / 4, pos = at / 4, i;
++
++	for (i = 0; i < n; i++, in += width) {
++		u32 v = (u32)in[width - 1] << 24 | (u32)in[width - 2] << 16;
++
++		if (width == 3)
++			v |= (u32)in[0] << 8;
++		ring[pos] = cpu_to_le32(v);
++		if (++pos == size)
++			pos = 0;
++	}
++	return n * 4;
++}
++
++#endif
+diff --git a/drivers/usb/gadget/function/u_uac2.h b/drivers/usb/gadget/function/u_uac2.h
+--- a/drivers/usb/gadget/function/u_uac2.h
++++ b/drivers/usb/gadget/function/u_uac2.h
+@@ -48,6 +48,7 @@ struct f_uac2_opts {
+ 	int				c_ssize;
+ 	int				c_sync;
+ 	u8				c_hs_bint;
++	bool				c_narrow;
+ 
+ 	bool			p_mute_present;
+ 	bool			p_volume_present;

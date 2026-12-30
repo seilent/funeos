@@ -17,6 +17,11 @@ a NULL gadget reports bitrate 0 and bad NTB lines are rate limited. The
 read only parameter ntb_bounds marks this parser.
 The wrap call reads netdev once, since another core can clear it.
 
+Parts of it are Linux commits 2b74b0a04d3e and 028296e480c7 (bounds of
+ncm_unwrap_ntb), 5b24c28cfe13 (the count of the notify request),
+550eef0c3530 (the NDP signature), c6ec929595c7 (ncm_bitrate) and
+6334b8e4553c (disable disconnects whenever netdev is set).
+
 --- a/drivers/usb/gadget/function/f_ncm.c
 +++ b/drivers/usb/gadget/function/f_ncm.c
 @@ -58,6 +58,7 @@

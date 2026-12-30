@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Tue, 29 Dec 2026 08:00:00 +0900
+Subject: [PATCH] ASoC: cxd3778gf: mute the headphone stage when nothing plays
+
+Local change, no upstream commit.
+
+The headphone stage stayed open with its volume set after the last stream
+closed. It is now muted 3 seconds after the last close, volume first and the
+PWM output 20 ms later, and opened again when a stream starts, before its
+first sample. Noise cancelling and the speaker keep the stage as before. The
+module parameter idle_mute_ms sets the wait, 0 turns the mute off.
+---
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf.c
+@@ -1812,6 +1812,7 @@
+ 		return(0);
+ 
+ 	cxd3778gf_set_icx_master_slave_change();
++	cxd3778gf_idle_mute_settle();
+ 
+ 	return(0);
+ }
+@@ -1826,6 +1827,7 @@
+ 		return 0;
+ 
+ 	cxd3778gf_set_std_master_slave_change();
++	cxd3778gf_idle_mute_settle();
+ 
+ 	return 0;
+ }
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.c
+@@ -74,6 +74,9 @@
+ 
+ static void do_pcm_event_work(struct work_struct * work);
+ static void do_hp_det_event_work(struct work_struct * work);
++static void do_idle_mute_work(struct work_struct * work);
++static void idle_mute_off(void);
++static void idle_mute_later(void);
+ 
+ static int suspend_core(bool plug_det_mode);
+ static int resume_core(struct cxd3778gf_control_data *cdata,
+@@ -289,6 +292,12 @@
+ 
+ static struct cxd3778gf_status back_up;
+ 
++static unsigned int idle_mute_ms = 3000;
++module_param(idle_mute_ms, uint, S_IWUSR | S_IRUGO);
++static DECLARE_DELAYED_WORK(idle_mute_work, do_idle_mute_work);
++static int idle_muted = FALSE;
++static int idle_unsettled = FALSE;
++
+ /**************************/
+ /*@ initialize / finalize */
+ /**************************/
+@@ -458,6 +467,7 @@
+ 	print_trace("%s()\n",__FUNCTION__);
+ 
+ 	cancel_work_sync(&cdata->resume_work);
++	cancel_delayed_work_sync(&idle_mute_work);
+ 	cancel_delayed_work_sync(&cdata->pcm_event_work);
+ 	cancel_delayed_work_sync(&cdata->hp_det_event_work);
+ 	cancel_timed_mute();
+@@ -579,6 +589,8 @@
+ 
+ 	mutex_unlock(global_mutex);
+ 
++	cancel_delayed_work_sync(&idle_mute_work);
++
+ 	return(0);
+ }
+ 
+@@ -603,6 +615,7 @@
+ 
+ 	mutex_lock(&early_suspend_mutex);
+ 
++	flush_delayed_work(&idle_mute_work);
+ 	flush_delayed_work(&cdata->pcm_event_work);
+ 	flush_delayed_work(&cdata->hp_det_event_work);
+ 	flush_timed_mute();
+@@ -849,6 +862,9 @@
+ 
+ 	resume_core(cdata, PLUG_DET_MODE_DISABLE);
+ 
++	if(icx_playback || std_playback)
++		idle_mute_off();
++
+ 	if(present.output_device==OUTPUT_DEVICE_SPEAKER){
+ 		/* if mute is off, speaker is alrady used. */
+ 		if(present.analog_playback_mute==ON){
+@@ -926,11 +942,72 @@
+ 		&& present.std_playback_active==0)
+ 			cxd3778gf_register_write(CXD3778GF_CODEC_SR_PLAY3,0x01);
+ 
++	if(icx_playback || std_playback)
++		idle_mute_later();
++
+ 	mutex_unlock(global_mutex);
+ 
+ 	return(0);
+ }
+ 
++static int idle_mute_wanted(void)
++{
++	return(idle_mute_ms
++		&& present.output_device==OUTPUT_DEVICE_HEADPHONE
++		&& present.icx_playback_active==0
++		&& present.std_playback_active==0
++		&& present.noise_cancel_mode==NOISE_CANCEL_MODE_OFF
++		&& present.analog_playback_mute==ON);
++}
++
++static void idle_mute_later(void)
++{
++	if(idle_mute_wanted() && !idle_muted)
++		mod_delayed_work(system_wq, &idle_mute_work, msecs_to_jiffies(idle_mute_ms));
++}
++
++static void idle_mute_off(void)
++{
++	cancel_delayed_work(&idle_mute_work);
++
++	if(!idle_muted)
++		return;
++
++	cxd3778gf_set_idle_mute(&present,OFF);
++	idle_muted=FALSE;
++	idle_unsettled=TRUE;
++}
++
++void cxd3778gf_idle_mute_settle(void)
++{
++	int wait;
++
++	mutex_lock(global_mutex);
++	wait=idle_unsettled;
++	mutex_unlock(global_mutex);
++
++	if(!wait)
++		return;
++
++	msleep(20);
++
++	mutex_lock(global_mutex);
++	idle_unsettled=FALSE;
++	mutex_unlock(global_mutex);
++}
++
++static void do_idle_mute_work(struct work_struct * work)
++{
++	mutex_lock(global_mutex);
++
++	if(initialized && core_active && !idle_muted && idle_mute_wanted()){
++		cxd3778gf_set_idle_mute(&present,ON);
++		idle_muted=TRUE;
++	}
++
++	mutex_unlock(global_mutex);
++}
++
+ int cxd3778gf_set_icx_pcm_setting(void)
+ {
+ 	print_trace("%s(%u)\n",__FUNCTION__);
+@@ -1389,6 +1466,9 @@
+ 
+ 		cxd3778gf_set_output_device_mute(&present,ON,TRUE);
+ 	}
++	if(value!=NOISE_CANCEL_MODE_OFF)
++		idle_mute_off();
++
+ 	/********************/
+ 
+ 	present.noise_cancel_mode = value;
+@@ -2246,6 +2326,9 @@
+ 		return(0);
+ 	}
+ 
++	if(value==OFF)
++		idle_mute_off();
++
+ 	/********************/
+ 
+ 	if(present.output_device==OUTPUT_DEVICE_SPEAKER
+@@ -3219,6 +3302,8 @@
+ 
+ 	cxd3778gf_set_output_device_mute(&present,OFF,TRUE);
+ 
++	idle_mute_later();
++
+ 	mutex_unlock(global_mutex);
+ 
+ 	return(0);
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_control.h
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_control.h
+@@ -38,6 +38,7 @@
+ 		      int std_playback,
+ 		      int capture);
+ int cxd3778gf_shutdown(int icx_playback, int std_playback, int capture);
++void cxd3778gf_idle_mute_settle(void);
+ 
+ int cxd3778gf_set_icx_pcm_setting(void);
+ int cxd3778gf_set_icx_dsd_setting(void);
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_volume.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_volume.c
+@@ -90,6 +90,7 @@
+ #define ICX_TIMED_MUTE 0x00000200
+ #define UNCG_MUTE      0x00000400
+ #define DSD_TIMED_MUTE 0x00000800
++#define IDLE_MUTE      0x00001000
+ 
+ static unsigned int sdout_vol_mute = INPUT_MUTE;
+ static unsigned int sdin1_vol_mute = 0x00;
+@@ -581,6 +582,36 @@
+ 
+ 	return(0);
+ }
++
++int cxd3778gf_set_idle_mute(struct cxd3778gf_status * now, int mute)
++{
++	int effect;
++
++	print_trace("%s(%d)\n",__FUNCTION__,mute);
++
++	if(mute){
++		hpout_vol_mute |= IDLE_MUTE;
++		cxd3778gf_register_write(CXD3778GF_PHV_L, 0x00);
++		cxd3778gf_register_write(CXD3778GF_PHV_R, 0x00);
++		msleep(20);
++		pwm_out_mute |= IDLE_MUTE;
++		set_pwm_out_mute(ON);
++
++		return(0);
++	}
++
++	pwm_out_mute &= ~IDLE_MUTE;
++	if(!pwm_out_mute)
++		set_pwm_out_mute(OFF);
++
++	hpout_vol_mute &= ~IDLE_MUTE;
++	if(!hpout_vol_mute){
++		effect = now->sound_effect && now->sample_rate <= 192000;
++		set_phv_volume_adjust(now, effect, get_table_index(now), now->master_volume);
++	}
++
++	return(0);
++}
+ 
+ int cxd3778gf_set_uncg_mute(struct cxd3778gf_status * now, int mute)
+ {
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf_volume.h
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf_volume.h
+@@ -62,6 +62,7 @@
+ 
+ /* for no pcm */
+ int cxd3778gf_set_no_pcm_mute(int mute);
++int cxd3778gf_set_idle_mute(struct cxd3778gf_status * now, int mute);
+ 
+ /* for uncg */
+ int cxd3778gf_set_uncg_mute(struct cxd3778gf_status * now, int mute);

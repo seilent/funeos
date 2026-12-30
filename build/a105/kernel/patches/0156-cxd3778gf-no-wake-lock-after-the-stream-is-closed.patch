@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 23:08:00 +0900
+Subject: [PATCH] cxd3778gf: no wake lock after the stream is closed
+
+Closing a stream took a 10 s wake lock, so the player could not suspend
+for 10 s after it. The close has finished its register writes when it
+returns, and the PCM driver holds its own 1 s lock from the stop, so the
+close needs no lock. The lock at the open stays.
+
+Local change, no upstream commit.
+---
+ sound/soc/codecs/cxd3778gf/cxd3778gf.c |   13 -------------
+ 1 file changed, 13 deletions(-)
+
+diff -ruN a/sound/soc/codecs/cxd3778gf/cxd3778gf.c b/sound/soc/codecs/cxd3778gf/cxd3778gf.c
+--- a/sound/soc/codecs/cxd3778gf/cxd3778gf.c
++++ b/sound/soc/codecs/cxd3778gf/cxd3778gf.c
+@@ -1577,7 +1577,6 @@
+ 	struct snd_soc_dai       * dai
+ )
+ {
+-	struct cxd3778gf_driver_data * driver_data;
+ 	int playback;
+ 	int capture;
+ 
+@@ -1585,9 +1584,6 @@
+ 
+ 	if(!initialized)
+ 		return;
+-
+-	driver_data=dev_get_drvdata(dai->dev);
+-	wake_lock_timeout(&driver_data->wake_lock, HZ * CXD3778GF_WAKE_LOCK_TIME);
+ 
+ 	playback=FALSE;
+ 	capture=FALSE;
+@@ -1610,7 +1606,6 @@
+ 	struct snd_soc_dai       * dai
+ )
+ {
+-	struct cxd3778gf_driver_data * driver_data;
+ 	int playback;
+ 	int capture;
+ 
+@@ -1618,9 +1613,6 @@
+ 
+ 	if(!initialized)
+ 		return;
+-
+-	driver_data=dev_get_drvdata(dai->dev);
+-	wake_lock_timeout(&driver_data->wake_lock, HZ * CXD3778GF_WAKE_LOCK_TIME);
+ 
+ 	playback=FALSE;
+ 	capture=FALSE;
+@@ -1643,7 +1635,6 @@
+ 	struct snd_soc_dai       *dai
+ )
+ {
+-	struct cxd3778gf_driver_data *driver_data;
+ 	int playback;
+ 	int capture;
+ 
+@@ -1651,10 +1642,6 @@
+ 
+ 	if (!initialized)
+ 		return;
+-
+-	driver_data = dev_get_drvdata(dai->dev);
+-	wake_lock_timeout(&driver_data->wake_lock,
+-				HZ * CXD3778GF_WAKE_LOCK_TIME);
+ 
+ 	playback = FALSE;
+ 	capture = FALSE;

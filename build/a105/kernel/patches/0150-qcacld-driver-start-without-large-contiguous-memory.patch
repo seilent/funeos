@@ -1,0 +1,299 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Mon, 28 Dec 2026 05:00:00 +0900
+Subject: [PATCH] qcacld-2.0: driver start without large contiguous memory
+
+The MAC context, the PE sessions, the NV table, the DFS state, the
+traffic histogram and the 2 MB firmware crash dump area are allocated
+with vmalloc. Each took 64 kB to 2 MB of contiguous memory at every
+driver load.
+
+Packet buffers over 32 kB, used for SDIO bundles, are allocated with
+GFP_KERNEL and __GFP_RETRY_MAYFAIL where the caller can sleep, so memory
+can be reclaimed and compacted for them.
+
+Local change, no upstream commit.
+---
+ .../qcacld-2.0_sony/CORE/HDD/src/wlan_hdd_main.c   |    5 +++--
+ .../qcacld-2.0_sony/CORE/MAC/src/pe/lim/limApi.c   |    8 ++++----
+ .../CORE/SERVICES/COMMON/adf/adf_nbuf.c            |    7 ++++++-
+ .../qcacld-2.0_sony/CORE/SERVICES/DFS/src/dfs.c    |   11 ++++++-----
+ .../CORE/SERVICES/HIF/sdio/linux/if_ath_sdio.c     |   10 +++-------
+ .../CORE/SYS/legacy/src/system/src/macInitApi.c    |   13 +++++++------
+ .../qcacld-2.0_sony/CORE/VOSS/src/vos_nvitem.c     |    5 +++--
+ 7 files changed, 32 insertions(+), 27 deletions(-)
+
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/HDD/src/wlan_hdd_main.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/HDD/src/wlan_hdd_main.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/HDD/src/wlan_hdd_main.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/HDD/src/wlan_hdd_main.c
+@@ -66,6 +66,7 @@
+ #endif
+ #include <linux/etherdevice.h>
+ #include <linux/firmware.h>
++#include <linux/vmalloc.h>
+ #include <wcnss_api.h>
+ #include <wlan_hdd_tx_rx.h>
+ #include <wniApi.h>
+@@ -16227,7 +16228,7 @@ static void hdd_bus_bw_compute_cbk(void
+  */
+ int wlan_hdd_init_tx_rx_histogram(hdd_context_t *pHddCtx)
+ {
+-	pHddCtx->hdd_txrx_hist = vos_mem_malloc(
++	pHddCtx->hdd_txrx_hist = vzalloc(
+ 		 (sizeof(struct hdd_tx_rx_histogram) * NUM_TX_RX_HISTOGRAM));
+ 	if (pHddCtx->hdd_txrx_hist == NULL) {
+ 		hddLog(VOS_TRACE_LEVEL_FATAL,
+@@ -16246,7 +16247,7 @@ int wlan_hdd_init_tx_rx_histogram(hdd_co
+ void wlan_hdd_deinit_tx_rx_histogram(hdd_context_t *pHddCtx)
+ {
+ 	if (pHddCtx->hdd_txrx_hist) {
+-		vos_mem_free(pHddCtx->hdd_txrx_hist);
++		vfree(pHddCtx->hdd_txrx_hist);
+ 		pHddCtx->hdd_txrx_hist = NULL;
+ 	}
+ }
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/MAC/src/pe/lim/limApi.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/MAC/src/pe/lim/limApi.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/MAC/src/pe/lim/limApi.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/MAC/src/pe/lim/limApi.c
+@@ -77,6 +77,7 @@
+ #include "wlan_qct_tl.h"
+ #include "sysStartup.h"
+ #include "pktlog_ac_fmt.h"
++#include <linux/vmalloc.h>
+ 
+ static tp_pe_packetdump_cb gpe_packetdump_cb;
+ 
+@@ -928,8 +929,7 @@ tSirRetStatus peOpen(tpAniSirGlobal pMac
+         return eSIR_FAILURE;
+     }
+ 
+-    pMac->lim.gpSession = vos_mem_malloc(sizeof(tPESession)*
+-                                          pMac->lim.maxBssId);
++    pMac->lim.gpSession = vmalloc(sizeof(tPESession) * pMac->lim.maxBssId);
+     if (NULL == pMac->lim.gpSession) {
+         limLog(pMac, LOGE, FL("memory allocate failed!"));
+         status = eSIR_FAILURE;
+@@ -977,7 +977,7 @@ pe_open_lock_fail:
+     vos_mem_free(pMac->pmm.gPmmTim.pTim);
+     pMac->pmm.gPmmTim.pTim = NULL;
+ pe_open_ptim_fail:
+-    vos_mem_free(pMac->lim.gpSession);
++    vfree(pMac->lim.gpSession);
+     pMac->lim.gpSession = NULL;
+ pe_open_psession_fail:
+     vos_mem_free(pMac->lim.limTimers.gpLimCnfWaitTimer);
+@@ -1028,7 +1028,7 @@ tSirRetStatus peClose(tpAniSirGlobal pMa
+     vos_mem_free(pMac->lim.limTimers.gpLimCnfWaitTimer);
+     pMac->lim.limTimers.gpLimCnfWaitTimer = NULL;
+     lim_free_oem_data_req(pMac);
+-    vos_mem_free(pMac->lim.gpSession);
++    vfree(pMac->lim.gpSession);
+     pMac->lim.gpSession = NULL;
+     vos_mem_free(pMac->pmm.gPmmTim.pTim);
+     pMac->pmm.gPmmTim.pTim = NULL;
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/COMMON/adf/adf_nbuf.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/COMMON/adf/adf_nbuf.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/COMMON/adf/adf_nbuf.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/COMMON/adf/adf_nbuf.c
+@@ -202,11 +202,16 @@ __adf_nbuf_alloc(adf_os_device_t osdev,
+ {
+     struct sk_buff *skb;
+     unsigned long offset;
++    gfp_t gfp = GFP_ATOMIC;
+ 
+     if(align)
+         size += (align - 1);
+ 
+-    skb = dev_alloc_skb(size);
++    if (size > (PAGE_SIZE << PAGE_ALLOC_COSTLY_ORDER) &&
++        !in_interrupt() && !irqs_disabled() && !in_atomic())
++        gfp = GFP_KERNEL | __GFP_RETRY_MAYFAIL;
++
++    skb = __dev_alloc_skb(size, gfp);
+ 
+     if (skb)
+        goto skb_cb;
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/DFS/src/dfs.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/DFS/src/dfs.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/DFS/src/dfs.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/DFS/src/dfs.c
+@@ -56,6 +56,7 @@
+ 
+ 
+ #include <osdep.h>
++#include <linux/vmalloc.h>
+ #include "sys/queue.h"
+ 
+ //#include "if_athioctl.h"
+@@ -342,7 +343,7 @@ dfs_attach(struct ieee80211com *ic)
+        return 1;
+     }
+ 
+-    dfs = (struct ath_dfs *)OS_MALLOC(NULL, sizeof(struct ath_dfs), GFP_ATOMIC);
++    dfs = vmalloc(sizeof(struct ath_dfs));
+ 
+ 
+     if (dfs == NULL) {
+@@ -397,7 +398,7 @@ dfs_attach(struct ieee80211com *ic)
+                    sizeof(struct dfs_event)*DFS_MAX_EVENTS,
+                    GFP_ATOMIC);
+     if (dfs->events == NULL) {
+-        OS_FREE(dfs);
++        vfree(dfs);
+         ic->ic_dfs = NULL;
+         DFS_PRINTK("%s: events allocation failed\n", __func__);
+         return 1;
+@@ -410,7 +411,7 @@ dfs_attach(struct ieee80211com *ic)
+     if (dfs->pulses == NULL) {
+             OS_FREE(dfs->events);
+             dfs->events = NULL;
+-            OS_FREE(dfs);
++            vfree(dfs);
+             ic->ic_dfs = NULL;
+             DFS_PRINTK("%s: pulse buffer allocation failed\n", __func__);
+             return 1;
+@@ -566,7 +567,7 @@ bad1:
+     }
+ 
+     if (ic->ic_dfs) {
+-        OS_FREE(ic->ic_dfs);
++        vfree(ic->ic_dfs);
+         ic->ic_dfs = NULL;
+     }
+     return 1;
+@@ -701,7 +702,7 @@ dfs_detach(struct ieee80211com *ic)
+                 dfs->events = NULL;
+         }
+        dfs_nol_timer_cleanup(dfs);
+-   OS_FREE(dfs);
++   vfree(dfs);
+ 
+    /* XXX? */
+         ic->ic_dfs = NULL;
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/HIF/sdio/linux/if_ath_sdio.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/HIF/sdio/linux/if_ath_sdio.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/HIF/sdio/linux/if_ath_sdio.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/SERVICES/HIF/sdio/linux/if_ath_sdio.c
+@@ -31,6 +31,7 @@
+ 
+ #include <osdep.h>
+ #include <linux/slab.h>
++#include <linux/vmalloc.h>
+ #include <linux/interrupt.h>
+ #include <linux/if_arp.h>
+ #include <linux/mmc/card.h>
+@@ -115,23 +116,18 @@ static inline void hif_release_ramdump_m
+ static inline void *hif_get_virt_ramdump_mem(unsigned long *size)
+ {
+ 	size_t length = 0;
+-	int flags = GFP_KERNEL;
+ 
+ 	length = DRAM_SIZE + IRAM_SIZE + AXI_SIZE + REG_SIZE;
+ 
+ 	if (size != NULL)
+ 		*size = (unsigned long)length;
+ 
+-	if (in_interrupt() || irqs_disabled() || in_atomic())
+-		flags = GFP_ATOMIC;
+-
+-	return kzalloc(length, flags);
++	return vzalloc(length);
+ }
+ 
+ static inline void hif_release_ramdump_mem(unsigned long *address)
+ {
+-	if (address != NULL)
+-		kfree(address);
++	vfree(address);
+ }
+ #endif
+ #endif
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/SYS/legacy/src/system/src/macInitApi.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/SYS/legacy/src/system/src/macInitApi.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/SYS/legacy/src/system/src/macInitApi.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/SYS/legacy/src/system/src/macInitApi.c
+@@ -38,6 +38,7 @@
+  *
+  */
+ /* Standard include files */
++#include <linux/vmalloc.h>
+ #include "cfgApi.h"         // cfgCleanup
+ #include "limApi.h"         // limCleanup
+ #include "sirTypes.h"
+@@ -169,7 +170,7 @@ tSirRetStatus macOpen(tHalHandle *pHalHa
+      */
+ 
+     /* Allocate p_mac */
+-    p_mac = vos_mem_malloc(sizeof(tAniSirGlobal));
++    p_mac = vmalloc(sizeof(tAniSirGlobal));
+     if (NULL == p_mac)
+         return eSIR_FAILURE;
+ 
+@@ -187,13 +188,13 @@ tSirRetStatus macOpen(tHalHandle *pHalHa
+     {
+         /* Call various PE (and other layer init here) */
+         if (eSIR_SUCCESS != logInit(p_mac)) {
+-            vos_mem_free(p_mac);
++            vfree(p_mac);
+             return eSIR_FAILURE;
+         }
+ 
+         /* Call routine to initialize CFG data structures */
+         if (eSIR_SUCCESS != cfgInit(p_mac)) {
+-            vos_mem_free(p_mac);
++            vfree(p_mac);
+             return eSIR_FAILURE;
+         }
+ 
+@@ -214,7 +215,7 @@ tSirRetStatus macOpen(tHalHandle *pHalHa
+ 
+     if (eSIR_SUCCESS != status) {
+         sysLog(p_mac, LOGE, FL("macOpen failure\n"));
+-        vos_mem_free(p_mac);
++        vfree(p_mac);
+         return status;
+     }
+ 
+@@ -241,7 +242,7 @@ tSirRetStatus macOpen(tHalHandle *pHalHa
+        }
+ 
+        peClose(p_mac);
+-       vos_mem_free(p_mac);
++       vfree(p_mac);
+        return eSIR_FAILURE;
+     }
+ 
+@@ -292,7 +293,7 @@ tSirRetStatus macClose(tHalHandle hHal)
+     }
+ 
+     // Finally, de-allocate the global MAC datastructure:
+-    vos_mem_free( pMac );
++    vfree(pMac);
+ 
+     return eSIR_SUCCESS;
+ }
+diff --git a/drivers/net/wireless/qcacld-2.0_sony/CORE/VOSS/src/vos_nvitem.c b/drivers/net/wireless/qcacld-2.0_sony/CORE/VOSS/src/vos_nvitem.c
+--- a/drivers/net/wireless/qcacld-2.0_sony/CORE/VOSS/src/vos_nvitem.c
++++ b/drivers/net/wireless/qcacld-2.0_sony/CORE/VOSS/src/vos_nvitem.c
+@@ -49,6 +49,7 @@
+ #include "vos_sched.h"
+ #include "sme_Api.h"
+ #include "wlan_hdd_main.h"
++#include <linux/vmalloc.h>
+ #include <net/cfg80211.h>
+ #include "regdomain.h"
+ #include "regdomain_common.h"
+@@ -829,7 +830,7 @@ static void vos_update_reg_info(hdd_cont
+ VOS_STATUS vos_nv_open(void)
+ {
+     /* Allocate memory to global NV table */
+-    pnvEFSTable = (nvEFSTable_t *)vos_mem_malloc(sizeof(nvEFSTable_t));
++    pnvEFSTable = vzalloc(sizeof(nvEFSTable_t));
+     if ( NULL == pnvEFSTable )
+     {
+         VOS_TRACE(VOS_MODULE_ID_VOSS, VOS_TRACE_LEVEL_ERROR,
+@@ -845,7 +846,7 @@ VOS_STATUS vos_nv_open(void)
+ 
+ VOS_STATUS vos_nv_close(void)
+ {
+-    vos_mem_free(pnvEFSTable);
++    vfree(pnvEFSTable);
+     pnvEFSTable=NULL;
+     return VOS_STATUS_SUCCESS;
+ }

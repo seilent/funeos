@@ -1,8 +1,8 @@
-dir work/nw-a105/kbuild/r38
-rev r38
+dir work/nw-a105/kbuild/r40
+rev r40
 release 4.14.78-g69dd21e
-Image c2547eb71612f778b8567bbc81e8574e
-Module.symvers f3646327afb76d32abe93f51564b5bd0
+Image fe7e59d9f8ececdb2b10ed6a74c39c26
+Module.symvers b6b0076c4f8b0eab3d73aa6e7b9d1d18
 config d3147b7e7c78f2a619cf986e5b8eaf0b
 dtb/sony-imx8mm-icx1293-0.dtb 4169e6ae54c1230b960a2d9cd3e37e2a
 dtb/sony-imx8mm-icx1293-1.dtb f6eef24b64df659aaf74fa455b433f6f
@@ -10,7 +10,7 @@ dtb/sony-imx8mm-icx1293-2.dtb f83718f9e3de682c5e0234c6c2e431e4
 dtb/sony-imx8mm-icx1293-3.dtb 6aab58ed11e8f8f764bea83c08f199c7
 dtb/sony-imx8mm-icx1293-4.dtb 6aab58ed11e8f8f764bea83c08f199c7
 dtb/sony-imx8mm-icx1293-5.dtb 0ba1f37c4edda05d3fe8d10890d5ef59
-lib/modules/4.14.78-g69dd21e/wlan.ko ff34350056bce866c7039b7963902b03
-lib/modules/4.14.78-g69dd21e/u_audio.ko 81e9f7c6aecab800d7028520d9f39005
-lib/modules/4.14.78-g69dd21e/usb_f_uac2.ko 3121497b62bcbf4f4ddc1891f3fa695a
+lib/modules/4.14.78-g69dd21e/wlan.ko 75217b848540038c7e83c1e85d7aca27
+lib/modules/4.14.78-g69dd21e/u_audio.ko ece188dff1f440a15126a8c6c637f40a
+lib/modules/4.14.78-g69dd21e/usb_f_uac2.ko 34946f0af294c36fed80f3a097e61d60
 lib/modules/4.14.78-g69dd21e/modules.dep 9a6907c5b97795f4faaf354109b0b4d1

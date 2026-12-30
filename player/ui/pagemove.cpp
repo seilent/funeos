@@ -248,8 +248,7 @@ constexpr Key kT7RingS[] = {{67, F(0.89)}, {150, F(0.93)}, {367, F(1.0)}};
 constexpr Key kT7RingR[] = {{0, F(44)},       {84, F(44)},      {100, F(37.81)}, {117, F(33.90)},
                             {134, F(28.36)},  {150, F(23.07)},  {167, F(11.48)}, {184, 0}};
 
-constexpr int kT8OutFaint = 183, kT8OutFaintEnd = 200;
-constexpr fx kT8OutFaintA = F(0.3);
+constexpr int kT8OutGone = 159;
 constexpr Key kT8Turn[] = {{0, F(-78.46)},   {67, F(-57.32)},  {83, F(-50.95)},  {100, F(-44.77)}, {117, F(-40.54)},
                            {133, F(-33.90)}, {150, F(-31.79)}, {167, F(-27.13)}, {183, F(-23.07)}, {200, F(-21.57)},
                            {217, F(-18.19)}, {233, F(-14.07)}, {250, F(-8.11)},  {283, 0}};
@@ -314,7 +313,6 @@ constexpr Key kT8RingS[] = {{0, F(1.0)},     {17, F(0.91)},   {33, F(0.92)},   {
                             {83, F(0.882)},  {100, F(0.862)}, {117, F(0.833)}, {133, F(0.814)}};
 constexpr Key kT8RingR[] = {{33, 0},        {50, F(11.8)}, {67, F(20.7)},  {83, F(27.1)},
                             {100, F(31.4)}, {117, F(35)},  {133, F(38)}};
-constexpr int kT8RingGone = 167;
 constexpr Key kT8HomePeekX[] = {{17, F(47.3)},  {33, F(44.4)},  {50, F(41.3)},  {67, F(38.3)},  {83, F(35.5)},
                                 {100, F(32.6)}, {117, F(29.8)}, {133, F(27.2)}, {150, F(24.5)}, {167, F(21.9)},
                                 {183, F(19.5)}, {200, F(17.0)}, {217, F(14.6)}, {233, F(12.4)}, {250, F(10.2)},
@@ -931,11 +929,10 @@ void PageMove::t8_legs(const MoveEnds& e)
         for (int i = 0; i < n; i++)
             out.push_back({k[i].t, fx_mul(k[i].v, e.px_u)});
     };
-    int out = ms(tok::motion_t8OutEnd), in = out + ms(tok::motion_npDark);
+    int in = ms(tok::motion_t8OutEnd) + ms(tok::motion_npDark);
     ramp(Part::NpOut, Prop::R, 0, tok::motion_t8OutAngle, ms(tok::motion_t8OutDelay), ms(tok::motion_t8Out),
          Curve::PowIn15);
-    ramp(Part::NpOut, Prop::A, kOne, kT8OutFaintA, kT8OutFaint, kT8OutFaintEnd - kT8OutFaint, Curve::Linear);
-    append(Leg{Part::NpOut, Prop::A, kT8OutFaintA, 0, out, 0, Curve::Linear});
+    step(Part::NpOut, Prop::A, kOne, 0, kT8OutGone);
     step(Part::NpStatus, Prop::A, 0, 0, 0);
     std::vector<Key> k;
     px(kT8RingX, nkeys(kT8RingX), k);
@@ -944,7 +941,7 @@ void PageMove::t8_legs(const MoveEnds& e)
     keys(Part::NpRing, Prop::Y, k.data(), (int)k.size());
     keys(Part::NpRing, Prop::S, kT8RingS, nkeys(kT8RingS));
     keys(Part::NpRing, Prop::R, kT8RingR, nkeys(kT8RingR));
-    step(Part::NpRing, Prop::A, kOne, 0, kT8RingGone);
+    step(Part::NpRing, Prop::A, kOne, 0, kT8OutGone);
     if (e.np_cut) {
         for (Part p : {Part::NpUnder, Part::NpUHeader, Part::NpURow0, Part::NpURow1, Part::NpURow2, Part::NpURow3,
                        Part::NpURows, Part::NpUArtist, Part::Sub, Part::NpPeek})

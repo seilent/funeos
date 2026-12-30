@@ -699,5 +699,9 @@ version 2.1, the licensors of this Program grant you additional
 permission to convey the resulting work.  You must follow the terms of
 those licenses for those parts, and you must convey the Corresponding
 Source of the parts of the resulting work that are covered by this
-License.  This permission covers only the parts of the work that are
-funeOS's own code.
+License.  The same permission holds for linking or combining it with
+Sony's sound effect library (`libSoundServiceFw.so`), as found in the
+NW-A50 series firmware, and with Sony's audio library
+(`audio.primary.icx1293.so`), as found in the NW-A105 firmware.  This
+permission covers only the parts of the work that are funeOS's own
+code.

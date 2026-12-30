@@ -577,6 +577,7 @@ hook_verify_extra() {
         grep -qx "dhcp:x:$did:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no dhcp at kDhcpId ${did:-unread}"
     grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
+    fx_verify . "$t/rn$("$repo/build/lib/trait.sh" "$b" kFxLib)"
     if package web; then
         wid=$("$repo/build/lib/trait.sh" "$b" kWebId)
         [[ $wid =~ ^[1-9][0-9]*$ ]] && grep -qx "web:x:$wid:$wid:web:/:/bin/false" "$t/rn/etc/passwd" &&
@@ -649,9 +650,9 @@ hook_verify_extra() {
         ((rc <= 1)) || die "the scan of $t/rn for $f failed, grep rc $rc${p:+, and ${p%%$'\n'*} names it}"
         [[ -z $p ]] || die "${p%%$'\n'*} names $f"
     done
-    bad=$(python3 - "$t/rn" "$("$repo/build/lib/trait.sh" "$b" kGlLibDir)" <<'EOF'
+    bad=$(python3 - "$t/rn" "$("$repo/build/lib/trait.sh" "$b" kGlLibDir)" "$("$repo/build/lib/trait.sh" "$b" kFxLib)" <<'EOF'
 import os, re, subprocess, sys
-root, gldir = sys.argv[1], sys.argv[2].strip("/")
+root, gldir, fxlib = sys.argv[1], sys.argv[2].strip("/"), sys.argv[3].strip("/")
 base = ["lib/arm-linux-gnueabihf", "usr/lib/arm-linux-gnueabihf", "lib", "usr/lib"]
 
 
@@ -730,7 +731,7 @@ for top, dirs, files in os.walk(root):
     for n in files:
         full = os.path.join(top, n)
         rel = os.path.relpath(full, root)
-        if os.path.islink(full) or not os.path.isfile(full):
+        if rel == fxlib or os.path.islink(full) or not os.path.isfile(full):
             continue
         with open(full, "rb") as f:
             h = f.read(18)
@@ -778,5 +779,5 @@ EOF
         "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \
-        "with /system/lib)"
+        "with /system/lib) but kFxLib's, which funeos-fx loads itself"
 }

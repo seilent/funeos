@@ -429,6 +429,9 @@ These parts of the images are not built here.
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`
+- NW-A105: Sony's audio library `audio.primary.icx1293.so`, its DSEE HX files `DseeAi_ICX1295.bin` and
+  `DseeAi_ICX1295.dcfg` and its Vinyl Processor file `vinylcoeff.csv` stay on the unit's own vendor partition and load
+  from there; no image holds them
 - DX160: iBasso's 4.4.103 kernel and dtb from each iBasso firmware the installer supports (1.05.162 and 1.09.350),
   with no source offer, the dtb with one patch: a `bt-wake-host-pull` pin group that pulls the Bluetooth host wake pin
   (gpio3 7) down (`build/dx160/hooks.sh`)
@@ -454,6 +457,10 @@ These parts of the images are not built here.
   - with no license text: the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`,
     `ROMv2_lm_patch_1_1_hdr.bin`), the codec tables `ov_1291.tbl` and `tc_1291.tbl`, the Wi-Fi firmware
     `WIFI_RAM_CODE_8590` and MediaTek's Wi-Fi power table `MT6625L_SingleSKU_000.dat`
+- NW-A30, NW-A40 and NW-A50 series: Sony's sound effect library `libSoundServiceFw.so`, its DSEE HX files
+  `DseeAi_HP_ICX1291.bin` and `DseeAi_HP_ICX1291.dcfg` and its Vinyl Processor file `vinylcoeff.csv`, from Sony's NW-A50
+  1.02 system, in `/usr/lib/funeos/fx`, each as found and pinned by sha256 in `build/a30/stockfiles.txt`, with no
+  license text
 - NW-A40 series: Sony's NW-A40 1.10 kernel and its TEE, as found; the kernel and its GPL modules are listed with their
   sources in Sony NW-A40 Series Kernel above, and the TEE has no license text
 - NW-A40 series: the NW-A40 1.10 kernel modules `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko`, as

@@ -146,6 +146,10 @@ fsck_id() {
     "$repo/build/lib/trait.sh" "$b" kFsckId || true
 }
 
+fx_id() {
+    "$repo/build/lib/trait.sh" "$b" kFxId || true
+}
+
 field() {
     awk -v n="$2" -v k="$3" '$0 == "img_name=" n {f = 1; next} f && index($0, "img_name=") == 1 {exit} f && index($0, k "=") == 1 {print substr($0, length(k) + 2); exit}' "$1"
 }
@@ -1172,6 +1176,9 @@ stage_inputs() {
     if package web; then
         want+=("$o/$arch/funeos-web" "$o/web/manifest")
     fi
+    fxid=$(fx_id)
+    [[ $fxid =~ ^[0-9]+$ ]] || die "no kFxId in the $b board facts"
+    ((fxid == 0)) || want+=("$o/$arch/funeos-fx")
     for f in "${want[@]}"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
@@ -1219,14 +1226,30 @@ stage_inputs() {
                 [[ $fsckid =~ ^[0-9]+$ ]] || die "no kFsckId in the $b board facts"
                 (( fsckid > 0 )) || die "kFsckId $fsckid in the $b board facts, the fsck account needs an id above 0"
                 ;;
-            *) die "$recipe names account $a, want mtp, gl, web, dhcp or fsck" ;;
+            fx) ((fxid > 0)) || die "$recipe names account fx, kFxId is 0 in the $b board facts" ;;
+            *) die "$recipe names account $a, want mtp, gl, web, dhcp, fsck or fx" ;;
         esac
     done
+    [[ $fxid == 0 || " ${accts[*]} " == *" fx "* ]] || die "$recipe has no fx account, the sound effects helper runs as it"
     [[ -z $ckexf || " ${accts[*]} " == *" fsck "* ]] || die "$recipe has no fsck account, ${ckexf#/} runs as it"
     [[ $(dhcp_id) == 0 || " ${accts[*]} " == *" dhcp "* ]] ||
         die "$recipe has no dhcp account, the web ui over usb runs udhcpd as it"
     [[ -z $(for a in "${accts[@]}"; do account "$a"; done | LC_ALL=C sort | uniq -d) ]] ||
         die "the ids of the accounts ${accts[*]} are not distinct"
+}
+
+fx_verify() {
+    local pre=$1 lib=${2:-} n r w
+    n=$(fx_id)
+    r=$("$repo/build/lib/trait.sh" "$b" kFxRoot) || die "no kFxRoot in the $b board facts"
+    [[ $n =~ ^[1-9][0-9]*$ ]] && grep -qx "fx:x:$n:$n:fx:/:/bin/false" "$t/rn/etc/passwd" &&
+        grep -qx "fx:x:$n:" "$t/rn/etc/group" || die "etc/passwd and etc/group hold no fx at kFxId ${n:-unread}"
+    w=$(grep -E -- " $pre${r//./\\.}(/|$)" "$t/list" | awk '{print $1, $2, $NF}' | LC_ALL=C sort) || true
+    [[ $w == "-rwxr-xr-x 0/0 $pre$r/funeos-fx"$'\n'"drwxr-xr-x 0/0 $pre$r" ]] ||
+        die "$r holds more or other than funeos-fx at 0:0 755: ${w//$'\n'/ }"
+    [[ -z $lib || $(sha256sum < "$lib" | cut -c1-64) == $("$repo/build/lib/trait.sh" "$b" kFxSha) ]] ||
+        die "${lib#"$t/rn"} is not sha256 kFxSha"
+    echo "fw-$b: $r holds funeos-fx alone, 0:0 755, user and group fx $n"
 }
 
 fall_check() {
@@ -1286,7 +1309,8 @@ account() {
         web) echo "$web" ;;
         dhcp) echo "$dhcp" ;;
         fsck) echo "$fsckid" ;;
-        *) die "$recipe names account $1, want mtp, gl, web, dhcp or fsck" ;;
+        fx) echo "$fxid" ;;
+        *) die "$recipe names account $1, want mtp, gl, web, dhcp, fsck or fx" ;;
     esac
 }
 
@@ -1386,6 +1410,10 @@ stage_rootfs() {
                 add 644 "$o/fonts/$f" "${wr#/}/fonts/$f" player
             done
         fi
+    fi
+    if ((fxid)); then
+        p=$("$repo/build/lib/trait.sh" "$b" kFxRoot) && [[ $p == /?* ]] || die "no kFxRoot in the $b board facts"
+        add 755 "$o/$arch/funeos-fx" "${p#/}/funeos-fx" player
     fi
     if package wifi; then
         add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg

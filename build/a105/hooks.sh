@@ -605,6 +605,7 @@ hook_verify_extra() {
     grep -qx "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "dhcp:x:$dhcp:" "$t/rn/etc/group" &&
         grep -qx 'dhcp:\*:0:0:99999:7:::' "$t/rn/etc/shadow" || die "no dhcp $dhcp user, group and locked shadow line"
     echo "fw-a105: user and group dhcp $dhcp, its password locked"
+    fx_verify squashfs-root
     [[ $(grep -c . "$t/rn/etc/funeos/ab.conf") == 1 && $(cat "$t/rn/etc/funeos/ab.conf") == other=stock ]] ||
         die "etc/funeos/ab.conf is not the one line other=stock"
     echo "fw-a105: ab.conf other=stock"
@@ -623,6 +624,21 @@ hook_verify_extra() {
         [[ $(debugfs -R "cat /$a" "$stock/vendor.img" 2> /dev/null | md5sum | cut -d' ' -f1) == "$m" ]] ||
             die "/vendor/$a in $stock/vendor.img is not md5 $m"
     done < "$vfw"
+    a=$("$repo/build/lib/trait.sh" "$b" kFxLib)
+    m=$("$repo/build/lib/trait.sh" "$b" kFxSha)
+    [[ $a == /vendor/* && $(debugfs -R "cat ${a#/vendor}" "$stock/vendor.img" 2> /dev/null | sha256sum | cut -d' ' -f1) == "$m" ]] ||
+        die "$a in $stock/vendor.img is not sha256 kFxSha $m"
+    a=$("$repo/build/lib/trait.sh" "$b" kFxTables)
+    p=$("$repo/build/lib/trait.sh" "$b" kFxVinyl)
+    while read -r a m; do
+        [[ $a == /vendor/* && $(debugfs -R "cat ${a#/vendor}" "$stock/vendor.img" 2> /dev/null | sha256sum | cut -d' ' -f1) == "$m" ]] ||
+            die "$a in $stock/vendor.img is not sha256 $m"
+    done << EOF
+$a.bin dfc87d4b071c8b6a295690daefc2df889e827c393ae0411d54bcd14d5d3956f4
+$a.dcfg ab7841e844f83d9a7dc5dc63c757b8d3d4a43940a20bf061e39a4b3d73cce4f7
+$p 3817b64c64c71c7e356b4fcdf9f988a1875ddcb898cd2f7e2704b3b10fe851c6
+EOF
+    echo "fw-a105: kFxLib, kFxTables and kFxVinyl sha256 checked in the stock vendor.img"
     echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, targets md5 checked in the stock vendor.img"
     local w o v n=0 f=$t/ext4.img ok=(has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg ea_inode mmp
         inline_data encrypt metadata_csum_seed large_dir sparse_super large_file uninit_bg dir_nlink extra_isize huge_file

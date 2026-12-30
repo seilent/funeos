@@ -83,7 +83,7 @@ OWN = {
     "a30": {
         "machine": 40, "class": 1, "arch": "arm", "roots": A30_ROOTS, "runtime": A30_RUNTIME,
         "markers": A30_MARKERS | {"etc/funeos/devroot"}, "outside": A30_RUNTIME, "init": ("init", ["init"]),
-        "flags": (), "dynamic": ("lib/", "system/", "usr/bin/funeos-gl"),
+        "flags": (), "dynamic": ("lib/", "system/", "usr/bin/funeos-gl", "usr/lib/funeos/fx/libSoundServiceFw.so"),
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/funeos/ownroot", "etc/passwd",
                   "etc/group", "etc/shadow"],
         "links": {"system/lib/modules": "/lib/modules"},

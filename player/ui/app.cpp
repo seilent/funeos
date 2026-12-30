@@ -82208,7 +82208,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         bool phone = e.sink && vol_phone();
         if (e.sink && player_ && player_->mix_scope() && !phone)
             return;
-        int k = over_ == Over::Volume ? vol_.keep() : -1;
+        int k = over_ == Over::Volume && !web_track() ? vol_.keep() : -1;
         if (k >= 0 && player_) {
             if (phone && player_->phone_number() != k)
                 player_->set_phone_number(k, now);

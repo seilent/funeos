@@ -133,9 +133,11 @@ void BtLink::route(bool alt, int64_t now, const char* why)
         return;
     int was = player_ ? player_->volume() : -1;
     int bt = alt && player_ ? bt_level() : -1;
-    if (!alt && player_)
-        player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_}),
-                            now, true);
+    if (!alt && player_) {
+        int raise = std::max(0, full_scale_n(player_->full_scale()) - full_scale_n(jack_fs_));
+        int jack = jack_n_ < 0 ? fa::kSafeVolume : std::max(0, jack_n_ - raise);
+        player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack}), now, true);
+    }
     log_event("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",
               (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
               player_ && player_->playing() ? "playing" : "paused");
@@ -844,8 +846,10 @@ void BtLink::poll(int64_t now)
     own_was_ = own;
     if (own_kept_)
         refused_check(now);
-    if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0)
+    if (player_ && route_ && !route_->alt() && src_path_.empty() && reattach_until_ < 0) {
         jack_n_ = player_->volume();
+        jack_fs_ = player_->full_scale();
+    }
     if (uint32_t s = pipe_ ? pipe_->xruns() : 0; s != stalls_seen_) {
         if (s > stalls_seen_ && !src_path_.empty() && (stall_said_ < 0 || now - stall_said_ >= kBtStallSayMs)) {
             printf("funeos: bluetooth pipe stalled at %lld ms, bluealsad took no frames, %u pushes timed out, "

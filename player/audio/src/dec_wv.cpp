@@ -29,6 +29,10 @@ std::atomic<uint32_t> g_wv_need_kb{0}, g_wv_resident_kb{0};
 long wv_room(long own)
 {
     long anon = 0, swap = 0, live = fd::mem::anon_swap_kb("/proc/self", &anon, &swap) ? anon + swap : 0;
+    if (long cover = fd::mem::g_cover_kb.load(); cover > 0)
+        if (fd::mem::available_kb("/proc/meminfo") >=
+            fd::board::kMemFloorKb + fd::board::kAheadMarginKb + long(g_wv_need_kb.load()))
+            live -= cover;
     const fd::board::MemPlay& play = fd::board::kMemPlay;
     long room = fd::board::kMem.gate_total_kb -
                 std::max(live - long(g_wv_resident_kb.load()) - own, play.plateau_kb + play.excursion_kb) -

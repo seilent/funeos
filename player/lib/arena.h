@@ -54,6 +54,10 @@ public:
     }
     bool admitted() const { return !room_ || want_ <= used_ || room_() >= want_ - used_; }
     bool pressed() const { return limit_ != kNoLimit; }
+    bool holds() const
+    {
+        return pressed() ? !room_ || limit_ <= used_ + kRoomStep || room_() >= limit_ - used_ - kRoomStep : admitted();
+    }
     size_t want() const { return want_; }
     void want_more(size_t n) { want_ += want_ ? n : 0; }
     void reset();

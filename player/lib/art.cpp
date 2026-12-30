@@ -901,7 +901,7 @@ ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, K&&
             *why = "progressive coefficients over the cap, " + what + " over " + std::to_string(kBandMs) + " ms";
         return ArtStatus::Capped;
     };
-    if (!arena.admitted())
+    if (!arena.holds())
         return held();
     const int64_t t0 = thread_ms();
     ArtStatus st = ArtStatus::Ok;
@@ -970,7 +970,7 @@ ArtStatus jpeg_bands(Stream& s, Arena& arena, BandJob& j, I&& init, F&& row, K&&
         }
         if (thread_ms() + (n - ran) * pass > j.prog->until)
             return slow(std::to_string(n) + " bands of " + std::to_string(pass) + " ms");
-        if (!arena.admitted())
+        if (!arena.holds())
             return held();
         p.to = next(p.from);
         st = band_pass(s, j, p, load, px, row, why);
@@ -1018,7 +1018,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why, BandJob& 
         const bool cut = prog.hit || prog.halted;
         bool capped = !cut && over_cap(err), ours = !cut && !capped && memory_error(err);
         bool pressed = arena.pressed() && (capped || ours);
-        job.over = capped && !pressed && job.num;
+        job.over = capped && job.num;
         out.halted = prog.halted;
         if (why)
             *why = cut ? "stopped" : pressed ? "no memory room"
@@ -1061,7 +1061,7 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why, BandJob& 
     job.drop = unread_scans(c);
     job.w = w;
     job.h = h;
-    if (job.drop.n && !arena.pressed() && coef_bytes(c) / kTryParts > arena.cap()) {
+    if (job.drop.n && coef_bytes(c) / kTryParts > arena.cap()) {
         jpeg_destroy_decompress(&c);
         job.over = true;
         return ArtStatus::Capped;
@@ -1105,7 +1105,9 @@ ArtStatus jpeg_wide(Stream& s, Arena& arena, Thumbs& out, std::string* why, Band
         s, arena, job,
         [&] { return acc.init(arena, job.w, job.h, thumb_top(out.want)) && z.init(arena, acc, out.want); },
         [&](int y, const uint32_t* px) { acc.row(y, px); }, [](BandKeep&, bool) {}, why);
-    out.slow = job.slow;
+    const bool wait = arena.pressed() && (st == ArtStatus::Capped || st == ArtStatus::Memory);
+    st = wait ? ArtStatus::Held : st;
+    out.slow = job.slow && !wait;
     out.halted = prog.halted;
     return st != ArtStatus::Ok ? st : build_sizes(acc, z, out) ? ArtStatus::Ok : ArtStatus::Stopped;
 }
@@ -2757,7 +2759,12 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
         return false;
     }
     arena_span_ = {arena_.base(), arena_.mapped()};
-    arena_.set_room([this] { return gate_left(); });
+    arena_.set_room([this] {
+        long over = 0;
+        size_t left = gate_left(room_first_, &over);
+        mem::g_cover_kb = std::max(mem::g_cover_kb.load(), (int)std::min(over, (long)(kArtArena >> 10)));
+        return left;
+    });
     arena_.set_made([this](size_t n) { pledge_ -= std::min(pledge_, n); });
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-art");
@@ -2840,7 +2847,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
         return false;
     if (fly_px_ == px && fly_id_ == s.id && !fly_pre_) {
         fly_list_ = fly_list_ && pane;
-        fly_stop_ = false;
+        fly_stop_ = work_stop_ = false;
         work_first_ = work_first_ || first;
         work_drop_ = false;
         return false;
@@ -3166,6 +3173,7 @@ void ArtService::drop(uint64_t id, int px)
 {
     std::lock_guard<std::mutex> l(mu_);
     work_drop_ = work_drop_ || (work_px_ == px && work_id_ == id);
+    work_stop_ = work_stop_ || work_drop_;
     if (first_on_ && first_.src.id == id && first_.px == px) {
         first_on_ = false;
     } else {
@@ -9559,7 +9567,7 @@ bool ArtService::take_cover(CoverDone& out)
     return true;
 }
 
-size_t ArtService::gate_left()
+size_t ArtService::gate_left(bool first, long* over)
 {
     std::function<bool(long&, long&)> mem;
     long gate;
@@ -9575,7 +9583,13 @@ size_t ArtService::gate_left()
     if constexpr (board::kRoomByFree)
         if (avail >= 0)
             left = std::min(left, avail - board::kAheadFloorKb);
-    size_t n = left > 0 ? (size_t)left << 10 : 0;
+    left = std::max(left, 0L);
+    long more = first && board::kMemFloorKb > 0 && !board::kRoomByFree ? avail - board::kAheadFloorKb - left : 0;
+    if (more > 0)
+        left += more;
+    if (over)
+        *over = std::max(more, 0L);
+    size_t n = (size_t)left << 10;
     return n > pledge_ ? n - pledge_ : 0;
 }
 
@@ -9594,13 +9608,13 @@ bool ArtService::parked_due() const { return parked_any() && mono_ns() >= parked
 ArtService::Parked ArtService::parked_take()
 {
     auto best = parked_.end();
-    for (auto it = parked_.begin(); it != parked_.end(); ++it) {
-        if (!parked_may(*it))
-            continue;
-        if (best == parked_.end() || it->need < best->need ||
-            (it->need == best->need && it->first && !best->first))
+    auto before = [this](const Parked& a, const Parked& b) {
+        return a.first != b.first ? a.first != parked_turn_ : a.need < b.need;
+    };
+    for (auto it = parked_.begin(); it != parked_.end(); ++it)
+        if (parked_may(*it) && (best == parked_.end() || before(*it, *best)))
             best = it;
-    }
+    parked_turn_ = best->first;
     Parked p = std::move(*best);
     parked_.erase(best);
     return p;
@@ -9611,6 +9625,7 @@ void ArtService::work_mark(const Job& j)
     work_id_ = j.src.id;
     work_px_ = j.px;
     work_first_ = work_drop_ = false;
+    work_stop_ = false;
 }
 
 void ArtService::park(Job j, bool fill, bool first, size_t need)
@@ -9632,7 +9647,8 @@ void ArtService::park(Job j, bool fill, bool first, size_t need)
         auto same = [&](const Job& q) { return q.src.id == j.src.id && q.px == j.px; };
         if (fill ? held_ : work_drop_ || (first_on_ && same(first_)) || std::any_of(jobs_.begin(), jobs_.end(), same))
             return;
-        Parked p{std::move(j), fill, first || (!fill && work_first_), need};
+        first = first || (!fill && work_first_);
+        Parked p{std::move(j), fill, first, need};
         if (fly_stop_ && p.job.list) {
             shed = post_stopped(p);
         } else {
@@ -9659,7 +9675,7 @@ void ArtService::park(Job j, bool fill, bool first, size_t need)
         wake();
     if (tell)
         log_event("funeos: art %016llx waits for memory, needs %zu kB of %zu kB left\n", (unsigned long long)id,
-                  need >> 10, gate_left() >> 10);
+                  need >> 10, gate_left(first) >> 10);
 }
 
 void ArtService::memory_freed()
@@ -11216,6 +11232,15 @@ bool ArtService::photo_turn(const Job& j)
 
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
+    room_first_ = first && !fill;
+    struct RoomEnd {
+        bool& on;
+        ~RoomEnd()
+        {
+            on = false;
+            mem::g_cover_kb = 0;
+        }
+    } room_end{room_first_};
     bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs;
     if constexpr (board::kStyleUi)
         if (j.src.photo)
@@ -11372,7 +11397,7 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
     for (int i = 0; area && i < kThumbCount; i++)
         if ((th.want >> i & 1) && thumb_kept(area_thumbs_, kThumbSizes[i], src))
             th.want &= ~(1u << i);
-    th.stop = ahead ? &ahead_stop_ : j.list && !fill ? &fly_stop_ : nullptr;
+    th.stop = ahead ? &ahead_stop_ : fill ? nullptr : first ? &work_stop_ : j.list ? &fly_stop_ : nullptr;
     th.turn = first && !ahead && j.src.id != turned_ ? &photo_due_ : nullptr;
     th.halt = apart_ ? &quit_ : &holding_;
     th.on_size = opts_.on_size;
@@ -11419,7 +11444,8 @@ void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
         stop();
         return;
     }
-    if (st == ArtStatus::Stopped && th.turn && !(th.stop && th.stop->load()) && photo_turn(j)) {
+    if (st == ArtStatus::Stopped && (th.turn || th.stop == &work_stop_) && !(th.stop && th.stop->load()) &&
+        photo_turn(j)) {
         slow(true);
         return;
     }
@@ -12107,6 +12133,9 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
             soft_id_ = 0;
         j = std::move(first_);
         first_on_ = photo_first_ = false;
+        fly_id_ = j.src.id;
+        fly_px_ = j.px;
+        fly_list_ = false;
         work_mark(j);
     } else if (t == AreaTask::Job) {
         auto it = std::find_if(jobs_.rbegin(), jobs_.rend(), mine);
@@ -12215,7 +12244,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         area_flush();
     else if (t == AreaTask::Wide)
         wide_job(wg);
-    else if (waited && waited > gate_left())
+    else if (waited && waited > gate_left(first))
         park(std::move(j), fill, first, waited);
     else
         work(j, fill, first, t == AreaTask::Ahead);
@@ -12601,6 +12630,9 @@ void ArtService::run()
                 j = std::move(first_);
                 first_on_ = photo_first_ = false;
                 first = true;
+                fly_id_ = j.src.id;
+                fly_px_ = j.px;
+                fly_list_ = false;
                 work_mark(j);
             } else if (bd_up && !bd_want_ahead_) {
                 take_backdrop_ask();
@@ -12950,7 +12982,7 @@ void ArtService::run()
             pre_next_ = mono_ns() + pre_gap_ns_;
             continue;
         }
-        if (waited && waited > gate_left()) {
+        if (waited && waited > gate_left(first)) {
             rest_at = rest;
             park(std::move(j), fill, first, waited);
             continue;

@@ -940,7 +940,7 @@ private:
                          std::atomic<bool>* stop = nullptr);
     ArtStatus decode_photo(const ArtSource& s, Thumbs& out, std::string* why);
     bool cover_room(const char* what, uint64_t id, long need, long* seen = nullptr, bool dev = false);
-    size_t gate_left();
+    size_t gate_left(bool first, long* over = nullptr);
     void park(Job j, bool fill, bool first, size_t need);
     bool parked_may(const Parked& p) const;
     bool parked_any() const;
@@ -1223,6 +1223,8 @@ private:
     uint64_t work_id_ = 0;
     int work_px_ = -1;
     bool work_first_ = false, work_drop_ = false;
+    bool room_first_ = false, parked_turn_ = false;
+    std::atomic<bool> work_stop_{false};
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;

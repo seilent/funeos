@@ -37,6 +37,7 @@ constexpr uint32_t kMaxAifs = 64;
 constexpr size_t kCtlStack = 1 << 20;
 constexpr uint64_t kArmed = 0xfffffffffffffffeull;
 constexpr uint32_t kStageCap = 640 * kRsLowTaps;
+constexpr int64_t kStillNs = 10000000000;
 
 uint32_t run_rate(uint32_t rate)
 {
@@ -698,7 +699,8 @@ void AgmSink::arm(bool on)
 
 int AgmSink::put_frames(const uint8_t* p, uint32_t frames)
 {
-    uint32_t done = 0;
+    uint32_t done = 0, seen = last_index_;
+    int64_t still = 0;
     while (done < frames) {
         refresh();
         if (started_ && rpos_ > wpos_) {
@@ -717,11 +719,20 @@ int AgmSink::put_frames(const uint8_t* p, uint32_t frames)
             }
             if (quit_ && quit_->load(std::memory_order_relaxed))
                 break;
+            if (last_index_ != seen) {
+                seen = last_index_;
+                still = 0;
+            }
+            if (still > kStillNs) {
+                last_err_ = ETIMEDOUT;
+                break;
+            }
             uint64_t need = uint64_t(std::min(frames - done, period_bytes_ / kFrameBytes)) * kFrameBytes;
             long ns = long(std::clamp<uint64_t>(need * 1000000000 / byte_rate(), 1000000,
                                                 uint64_t(period_bytes_) * 1000000000 / byte_rate()));
             timespec s{0, ns};
             nanosleep(&s, nullptr);
+            still += ns;
             continue;
         }
         uint32_t n = std::min(room, frames - done);

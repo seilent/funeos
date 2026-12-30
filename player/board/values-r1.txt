@@ -283,6 +283,7 @@ trait kExtNeedsCharging 0
 trait kBatteryGauge 1
 trait kHeatFile "/sys/class/power_supply/axp_battery/temp"
 trait kHeatVoid {650}
+trait kHeatScale {}
 trait kChargeCare ""
 trait kChargeCareOn ""
 trait kChargeCareOff ""

@@ -283,6 +283,7 @@ trait kExtNeedsCharging 0
 trait kBatteryGauge 1
 trait kHeatFile ""
 trait kHeatVoid {}
+trait kHeatScale {}
 trait kChargeCare ""
 trait kChargeCareOn ""
 trait kChargeCareOff ""

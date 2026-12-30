@@ -283,8 +283,9 @@ trait kAxpReg ""
 trait kAxpVoltage ""
 trait kExtNeedsCharging 1
 trait kBatteryGauge 0
-trait kHeatFile ""
-trait kHeatVoid {}
+trait kHeatFile "/sys/class/power_supply/battery/device/battery_temp_raw"
+trait kHeatVoid {0}
+trait kHeatScale {{41205,250},{30998,350},{26590,400},{24940,420},{22664,450},{19286,500},{16353,550},{13844,600}}
 trait kChargeCare "/sys/class/power_supply/battery/device/fully_weakly"
 trait kChargeCareOn "weakly"
 trait kChargeCareOff "fully"

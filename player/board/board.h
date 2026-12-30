@@ -129,6 +129,7 @@ constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
 constexpr const char* kHeatFile = "";
 constexpr std::array<int, 0> kHeatVoid{};
+constexpr std::array<std::array<int, 2>, 0> kHeatScale{};
 constexpr const char* kUsbVerdict = "";
 constexpr const char* kUsbConnect = "";
 constexpr bool kLineNeedsJack = false;

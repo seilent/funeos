@@ -24,7 +24,7 @@ namespace {
 constexpr size_t kBatteryStack = 65536;
 constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000;
 constexpr int kLowLevel = 16, kHeatPolls = 4;
-constexpr int64_t kSettleMs = 30000, kHeatGapMs = 60000, kHeatSleptMs = 1000;
+constexpr int64_t kSettleMs = 30000, kHeatGapMs = board::kHeatScale.empty() ? 60000 : 90000, kHeatSleptMs = 1000;
 
 size_t text(const std::string& path, char* b, size_t n)
 {
@@ -51,6 +51,18 @@ int number(const std::string& path, int def)
     if (!n || n > 6 || strspn(b, "0123456789") != n)
         return def;
     return atoi(b);
+}
+
+int heat_tenths(int raw)
+{
+    if constexpr (board::kHeatScale.size() > 1) {
+        const auto& t = board::kHeatScale;
+        size_t i = 1;
+        while (i + 1 < t.size() && raw < t[i][0])
+            i++;
+        return t[i][1] + (int)((int64_t)(t[i][0] - raw) * (t[i][1] - t[i - 1][1]) / (t[i - 1][0] - t[i][0]));
+    }
+    return raw;
 }
 
 }
@@ -353,20 +365,22 @@ bool Battery::land(int64_t now)
     return true;
 }
 
-void Battery::heat_poll(int v, int64_t now)
+void Battery::heat_poll(int raw, int64_t now)
 {
     if constexpr (!kHeat)
         return;
     int64_t boot = clock_ms(CLOCK_BOOTTIME), slept = boot - clock_ms(CLOCK_MONOTONIC);
     bool late = boot - heat_at_ > kHeatGapMs, gap = late || slept - heat_slept_ >= kHeatSleptMs;
     const auto& no = board::kHeatVoid;
-    if (v == kNoHeat || std::find(no.begin(), no.end(), v) != no.end()) {
+    if (raw == kNoHeat || std::find(no.begin(), no.end(), raw) != no.end()) {
         if (!std::exchange(heat_said_, true))
-            fprintf(stderr, "funeos: battery heat no reading, %s\n", v == kNoHeat ? "none" : std::to_string(v).c_str());
+            fprintf(stderr, "funeos: battery heat no reading, %s\n",
+                    raw == kNoHeat ? "none" : std::to_string(raw).c_str());
         if (late)
             heat_from_ = -1;
         return;
     }
+    int v = heat_tenths(raw);
     heat_at_ = boot;
     heat_slept_ = slept;
     heat_ = hot_ || (heat_from_ >= 0 && !gap) ? std::max(heat_, v) : v;
@@ -377,9 +391,11 @@ void Battery::heat_poll(int v, int64_t now)
     }
     if (gap || heat_from_ < 0) {
         heat_from_ = now;
-        heat_n_ = 0;
+        heat_n_ = heat_kinds_ = 0;
     }
-    if (++heat_n_ < kHeatPolls || now - heat_from_ < kHeatMs)
+    if (heat_kinds_ < kHeatKinds && std::count(heat_raw_.begin(), heat_raw_.begin() + heat_kinds_, raw) == 0)
+        heat_raw_[(size_t)heat_kinds_++] = raw;
+    if (++heat_n_ < kHeatPolls || heat_kinds_ < kHeatKinds || now - heat_from_ < kHeatMs)
         return;
     hot_ = !hot_;
     heat_from_ = -1;

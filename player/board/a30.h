@@ -276,6 +276,10 @@ constexpr const char* kAcOnline = "/sys/class/power_supply/dc/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
 constexpr bool kExtNeedsCharging = true;
 constexpr bool kBatteryGauge = false;
+constexpr const char* kHeatFile = "/sys/class/power_supply/battery/device/battery_temp_raw";
+constexpr std::array<int, 1> kHeatVoid{0};
+constexpr std::array<std::array<int, 2>, 8> kHeatScale{{{{41205, 250}}, {{30998, 350}}, {{26590, 400}}, {{24940, 420}},
+                                                      {{22664, 450}}, {{19286, 500}}, {{16353, 550}}, {{13844, 600}}}};
 constexpr const char* kAxpReg = "";
 constexpr const char* kChargeCare = "/sys/class/power_supply/battery/device/fully_weakly";
 constexpr const char* kChargeCareOn = "weakly";

@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cstdint>
 #include <deque>
@@ -14,7 +15,8 @@ namespace fd {
 constexpr int kBatteryQuietChecks = 30;
 constexpr bool kHeat = *board::kHeatFile != '\0';
 constexpr int kNoHeat = INT_MIN, kHeatLimit = 600, kHeatCool = 550;
-constexpr int64_t kHeatMs = 40000;
+constexpr int kHeatKinds = board::kHeatScale.empty() ? 1 : 3;
+constexpr int64_t kHeatMs = board::kHeatScale.empty() ? 40000 : 130000;
 
 inline bool status_charging(const std::string& status) { return status == "Charging" || status == "Full"; }
 
@@ -98,7 +100,8 @@ private:
     int64_t heat_from_ = -1, heat_at_ = 0, heat_asked_ = 0, heat_slept_ = 0;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
     int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
-    int heat_ = kNoHeat, heat_n_ = 0;
+    int heat_ = kNoHeat, heat_n_ = 0, heat_kinds_ = 0;
+    std::array<int, kHeatKinds> heat_raw_{};
     bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false, drain_ = false;
     bool onbatt_ = false, hot_ = false, heat_ask_ = false, heat_said_ = false, heat_held_ = false;
 };

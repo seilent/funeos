@@ -945,7 +945,7 @@ rescue_lib=("${took[@]}")
 src_set cold
 cold=("${took[@]}")
 small=()
-case $board in v1 | r1 | ap80) small=(-ffunction-sections) ;; esac
+case $board in v1 | r1 | ap80) small=(-ffunction-sections -mplt) ;; esac
 rescue_cap=1933046
 rescue_own=(gfx/canvas.cpp ui/accent.cpp ui/frame.cpp ui/rows.cpp)
 rescue_bin=0

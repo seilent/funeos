@@ -139,6 +139,8 @@ void App::settings_return(int64_t now)
     }
 }
 
+#if FD_SYNC
+
 std::shared_ptr<Took> App::sync_own(const SyncPass& p, int64_t now, std::string& why, bool& held)
 {
     const LogEntry& e = p.entry;
@@ -371,5 +373,7 @@ int App::sync_bring_back()
     log_event("funeos: sync: %u rows, pins, offsets and places restored\n", n);
     return (int)n;
 }
+
+#endif
 
 }

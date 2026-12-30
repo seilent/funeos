@@ -508,9 +508,10 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave
     webui:500:leave:no webui:500:pair webui:500:pairreset webui:500:rownolabel webui:500:erasenolabel
     webui:500:toastnolabel webui:500:erasing webui:500:trash)
-[[ $board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == a40 || $board == a50 ||
-    $board == dx160 || $board == m500 ]] && for w in none near two counts clash three broken removals add alone asking \
-    info infolong players playerslong member what mode card unread pair forget leave copy matchlong date; do
+[[ ${FUNEOS_SYNC:-0} == 1 && ($board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == a40 ||
+    $board == a50 || $board == dx160 || $board == m500) ]] && for w in none near two counts clash three broken \
+    removals add alone asking info infolong players playerslong member what mode card unread pair forget leave copy \
+    matchlong date; do
     shot_list+=("sync:500:$w")
 done
 [[ $board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == dx160 ]] &&
@@ -891,8 +892,10 @@ done
 [[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal
     style:home:5000:0:pagetap:stats:teal)
 ask_list=()
+sync_case=
+[[ ${FUNEOS_SYNC:-0} == 1 && $board != ap80 && $board != pb && $board != r4 ]] && sync_case=asksync
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
-    asksync askpaircode asklongname askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock \
+    $sync_case askpaircode asklongname askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock \
     asklockvol askhold askstorage; do
     for ask_then in "" :answer; do
         ask_list+=("style:home:1000:0:$ask_case$ask_then:restlog:teal"
@@ -1540,8 +1543,6 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     rowfoldvol=style:albums:1000:0:moves:rowfoldvol:still:accentoff:black:red
     setwifi=style:home:1000:0:moves:setwifi:still:accentoff:$hold_scheme
     setweb=style:home:1000:0:moves:setweb:still:accentoff:$hold_scheme
-    setsync=style:home:1000:0:moves:setsync:still:accentoff:black:$hold_scheme
-    setsyncb=style:home:1000:0:moves:setsyncb:still:accentoff:black:$hold_scheme
     setpair=style:home:1000:0:moves:setpair:still:accentoff:$hold_scheme
     setsignin=style:home:1000:0:moves:setsignin:still:accentoff:$hold_scheme
     scrobrows=style:home:1000:0:moves:scrobrows:still:accentoff:$hold_scheme
@@ -1553,8 +1554,13 @@ stylemotion_list+=(stackdeep=style:music:1000:1:play:moves:stackdeep:still:accen
     scrobsignteal=style:home:1000:0:moves:scrobsign:still:accentoff:teal
     scrobsignblack=style:home:1000:0:moves:scrobsign:still:accentoff:black:$hold_scheme
     scrobsigndyn=style:home:1000:0:moves:scrobsign:still:accentoff:dynamic:$hold_scheme)
-[[ $board == m500 ]] && stylemotion_list+=(setsync=style:home:1000:0:moves:setsync:still:accentoff:black:teal
-    rowfoldvol=style:albums:1000:0:scroll128:moves:rowfoldvol:still:accentoff:black:teal)
+[[ ${FUNEOS_SYNC:-0} == 1 && $board == a105 ]] &&
+    stylemotion_list+=(setsync=style:home:1000:0:moves:setsync:still:accentoff:black:$hold_scheme
+        setsyncb=style:home:1000:0:moves:setsyncb:still:accentoff:black:$hold_scheme)
+[[ ${FUNEOS_SYNC:-0} == 1 && $board == m500 ]] &&
+    stylemotion_list+=(setsync=style:home:1000:0:moves:setsync:still:accentoff:black:teal)
+[[ $board == m500 ]] &&
+    stylemotion_list+=(rowfoldvol=style:albums:1000:0:scroll128:moves:rowfoldvol:still:accentoff:black:teal)
 stylemotion_list+=(homeswitch=style:home:1000:1:play:moves:homeswitch:still:accentoff:$hold_scheme
     setswitch=style:home:1000:0:moves:setswitch:still:accentoff:$hold_scheme
     switchnp=style:np:1000:1:play:moves:switchnp:still:accentoff:$hold_scheme

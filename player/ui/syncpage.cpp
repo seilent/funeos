@@ -14,6 +14,8 @@
 
 namespace fd {
 
+#if FD_SYNC
+
 namespace {
 
 constexpr const char* kDeviceSync = "device sync";
@@ -1472,5 +1474,68 @@ void App::style_sync_rows(style::SetModel& m) const
         }
     }
 }
+
+#else
+
+std::vector<App::RowItem> App::sync_items() const { return {}; }
+
+int App::sync_mark() const { return -1; }
+
+bool App::link_sync_copies() const { return false; }
+
+void App::sync_rows() {}
+
+void App::sync_act(LedPage::Act, int64_t) {}
+
+bool App::sync_hold(int64_t) { return false; }
+
+void App::sync_turn(SyncSheet, int64_t) {}
+
+void App::sync_accept(const RowItem&, int64_t) {}
+
+void App::sync_typed(const std::string&, int64_t) {}
+
+void App::sync_answer(bool) {}
+
+bool App::sync_pair_up() const { return false; }
+
+SyncServe App::sync_want() const { return {}; }
+
+void App::set_sync_view(SyncView, int64_t) {}
+
+void App::sync_open_page(int64_t) {}
+
+LinkSyncView App::link_sync() const
+{
+    LinkSyncView o;
+    o.mode = proto::val::SYNC_MODE::fill;
+    o.now = "not paired";
+    return o;
+}
+
+void App::link_sync_watch(bool) {}
+
+LinkResult App::link_sync_go() { return LinkResult(proto::err::off); }
+
+LinkResult App::link_sync_cfg(const LinkBody&) { return LinkResult(proto::err::off); }
+
+LinkResult App::link_sync_window(bool on, const std::string&, int64_t)
+{
+    return on ? LinkResult(proto::err::off) : LinkResult();
+}
+
+bool App::sync_radio() const { return false; }
+
+void App::sync_window_end(uint8_t) {}
+
+uint8_t App::link_sync_run() const { return proto::val::SYNC_WINDOW::none; }
+
+uint32_t App::link_sync_left() const { return 0; }
+
+void App::sync_tick(int64_t) {}
+
+void App::style_sync_rows(style::SetModel&) const {}
+
+#endif
 
 }

@@ -9625,7 +9625,9 @@ private:
     bool sync_in_ = false, sync_web_ = false, sync_radio_ = false;
     uint8_t sync_end_ = 0;
     int64_t sync_till_ = -1, sync_rest_ = -1, sync_calm_ = -1;
+#if FD_SYNC
     SyncOld sync_old_;
+#endif
     bool sync_back_shown_ = false;
     std::shared_ptr<SettingsOwed> set_owed_;
     SyncDialog sync_ask_ = SyncDialog::Pair;

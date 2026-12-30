@@ -18157,7 +18157,7 @@ std::string fonts_dir();
                                              {"matchlong", "match this player", nullptr, SK::SyncMode}};
         std::string how = f.size() > 2 ? f[2] : "two";
         auto w = std::find_if(std::begin(words), std::end(words), [&how](const SyncWord& x) { return how == x.word; });
-        broken = broken || w == std::end(words);
+        broken = broken || !kSyncUi || w == std::end(words);
         SyncView sv = shot_sync(how == "info"                                                         ? "clash"
                                 : how == "unread"                                                     ? "broken"
                                 : how == "alone"                                                      ? "none"
@@ -20503,6 +20503,7 @@ std::string fonts_dir();
                 }
                 if (name == "setwifi" || name == "setweb" || name == "setsync" || name == "setsyncb" || name == "setpair" ||
                     name == "setsignin") {
+                    broken = broken || (!kSyncUi && name.rfind("setsync", 0) == 0);
                     app.set_wifi(&shot_wifi_send);
                     app.set_web(&shot_web_send);
                     acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
@@ -22041,6 +22042,7 @@ std::string fonts_dir();
             at += 400;
             pick = kNo;
         } else if (ask == "asksync") {
+            broken = broken || !kSyncUi;
             SyncView sv = shot_sync("near");
             app.set_sync(&shot_sync_send);
             acts.push_back({at, [&app, sv](int t) {
@@ -23584,7 +23586,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 return 0;
             return card_up.load() && rd.raw_ok_.load() ? card_tree_look(root, cancel, ways, on_list) : -1;
         };
-#if FD_NET
+#if FD_NET && FD_SYNC
     std::mutex song_mu;
     uint64_t song_now = 0;
 #endif
@@ -24914,11 +24916,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
 #if FD_NET
-    std::atomic<uint32_t> sync_songs{0};
+#if FD_SYNC
     std::string song_path;
+    std::atomic<uint32_t> sync_songs{0};
     SyncDoor sync_door;
     if (net && kSyncUi && (kSyncShown || FD_DEV_FLAG(dev_dir, "sync")))
         app.set_sync(&sync_door, access((dirs.data + "/sync/group").c_str(), F_OK) == 0);
+#endif
     auto scrob_dev = [&]() {
         if (!scrob)
             return;
@@ -25317,7 +25321,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sys->logs_stop();
         if (batrec)
             batrec->mark("off", battery_sample());
-#if FD_NET
+#if FD_NET && FD_SYNC
         sync_door.stop();
 #endif
         persist.stop();
@@ -25833,7 +25837,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (std::any_of(std::begin(cares), std::end(cares), [](const auto& c) { return c && c->waits(); }))
             limit(nms + kSwapJobMs);
 #endif
-#if FD_NET
+#if FD_NET && FD_SYNC
         if (sync_door.land && sync_door.land->waits())
             limit(nms + kSyncJobMs);
 #endif
@@ -26395,7 +26399,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (web && fd == web->ctl_fd()) {
                 web->ctl_read(nms);
 #endif
-#if FD_NET
+#if FD_NET && FD_SYNC
             } else if (sync_door.engine && fd == sync_door.fd) {
                 sync_door.drain();
 #endif
@@ -26851,6 +26855,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             net_gate.on = on;
             net->set_link(on ? net_gate.ip : std::string(), net_gate.gen);
         }
+#if FD_SYNC
         SyncServe sync_want = app.sync_want();
         sync_front = sync_want.front;
         sync_door.failed = sync_door.failed && sync_want.open;
@@ -26941,6 +26946,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
             song_path = std::move(path);
         }
+#endif
 #endif
 #if FD_WEB
         swap_scans += std::exchange(swap_scanned, library.scanning()) && !swap_scanned;
@@ -27838,7 +27844,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (web)
         web->shutdown(now_ns() / 1000000);
 #endif
-#if FD_NET
+#if FD_NET && FD_SYNC
     sync_door.stop();
 #endif
     companion.bye(installing ? proto::val::BYE_REASON::install : proto::val::BYE_REASON::shutdown, now_ns() / 1000000);

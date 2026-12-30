@@ -36,6 +36,7 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 [[ ${FUNEOS_R4_DEVROOT:-0} == 0 ]] || die "FUNEOS_R4_DEVROOT '$FUNEOS_R4_DEVROOT' builds a dev root image, not a release"
 [[ -z ${FUNEOS_SIG_TESTKEY:-} ]] || die "FUNEOS_SIG_TESTKEY '$FUNEOS_SIG_TESTKEY' is for test builds only"
 [[ ${FUNEOS_DEVCTL:-0} == 0 ]] || die "FUNEOS_DEVCTL '$FUNEOS_DEVCTL' builds the dev control, not a release"
+[[ ${FUNEOS_SYNC:-0} == 0 ]] || die "FUNEOS_SYNC '$FUNEOS_SYNC' builds device sync in, not a release"
 [[ -z ${FUNEOS_LASTFM_PROPS:-} ]] || die "FUNEOS_LASTFM_PROPS is for dev builds only"
 . "$repo/build/lib/lfmkeys.sh"
 export FUNEOS_LASTFM_NEED=1
@@ -44,8 +45,8 @@ lfm_wipe
 unset FUNEOS_PLAYER_OUT
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds the stock paths the recipes name}
 ledger=$HOME/keystores/ledger/signed.txt siteconf=$HOME/.config/funeos/site.conf kept=
-export FUNEOS_VERSION=$version FUNEOS_DEVCTL=0 FUNEOS_BUILD_UTC=$utc SOURCE_DATE_EPOCH=$utc FUNEOS_WORK=$repo/work
-export FUNEOS_KERNEL_OUT=$repo-kernel-out TMPDIR=$repo-tmp FUNEOS_PODMAN_ROOT=$repo-podman
+export FUNEOS_VERSION=$version FUNEOS_DEVCTL=0 FUNEOS_SYNC=0 FUNEOS_BUILD_UTC=$utc SOURCE_DATE_EPOCH=$utc
+export FUNEOS_WORK=$repo/work FUNEOS_KERNEL_OUT=$repo-kernel-out TMPDIR=$repo-tmp FUNEOS_PODMAN_ROOT=$repo-podman
 mkdir -p "$repo/work" "$TMPDIR"
 . "$repo/player/dev/boards.sh"
 boards=() kinds=() upts=() paths=() kern=0 kbuilds=()

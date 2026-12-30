@@ -154,6 +154,9 @@ if [[ -z $devctl ]]; then
 fi
 [[ $devctl == 0 || $devctl == 1 ]] || { echo "build.sh: FUNEOS_DEVCTL $devctl, want 0 or 1" >&2; exit 2; }
 [[ $devctl == 1 && $con == 1 ]] && { echo "build.sh: FUNEOS_DEVCTL=1 with FUNEOS_CON=1" >&2; exit 2; }
+sync=${FUNEOS_SYNC:-0}
+[[ $sync == 0 || $sync == 1 ]] || { echo "build.sh: FUNEOS_SYNC $sync, want 0 or 1" >&2; exit 2; }
+((sync == 0)) || board_flags+=(-DFD_SYNC=1)
 hooks=${FUNEOS_WEB_HOOKS:-0}
 [[ $hooks == 0 || $hooks == 1 ]] || { echo "build.sh: FUNEOS_WEB_HOOKS $hooks, want 0 or 1" >&2; exit 2; }
 [[ $hooks == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&

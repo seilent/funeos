@@ -5898,6 +5898,7 @@ void ArtService::lrc_job(LrcJob& j)
         today_ = fetch_day(j.wall);
         tabs().set_guess(j.guess);
     }
+#if FD_SYNC
     if (j.in) {
         if (apart_) {
             stat_area();
@@ -5910,6 +5911,7 @@ void ArtService::lrc_job(LrcJob& j)
         wake();
         return;
     }
+#endif
     if (j.kind == LrcJob::Skip) {
         skip_job(j, d);
         std::lock_guard<std::mutex> l(mu_);

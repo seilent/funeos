@@ -44,6 +44,7 @@
 #include "inflate.h"
 #include "jpegio.h"
 #include "library.h"
+#include "lrcform.h"
 #include "md5.h"
 #include "persist.h"
 #include "render.h"
@@ -5753,19 +5754,15 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
     PathRec pr;
     if (t < s.tracks() && track_sub(s.track(t))) {
         const LibTrack& tr = s.track(t);
-        std::vector<std::string> plain;
-        std::vector<LrcLine> lines;
-        bool cut = false;
-        if (read_file(beside, b, kLrcCap))
-            lines = lrc_parse(b.data(), b.size(), &plain, &cut);
-        if (cut)
+        LyricsBeside own = lyrics_beside(beside, walk, id);
+        if (own.cut)
             lrc_cut_log(id);
-        if (std::any_of(lines.begin(), lines.end(), [&tr](const LrcLine& l) {
+        if (std::any_of(own.lines.begin(), own.lines.end(), [&tr](const LrcLine& l) {
                 return l.ms >= tr.begin_ms && (tr.end_ms == 0 || l.ms < tr.end_ms);
             }))
-            return {std::move(lines), {}, LrcSource::Beside, true};
-        if (!plain.empty())
-            found = {{}, std::move(plain), LrcSource::Beside, true};
+            return {std::move(own.lines), {}, LrcSource::Beside, true};
+        if (!own.plain.empty())
+            found = {{}, std::move(own.plain), LrcSource::Beside, true};
         if (s.path(t, pr) &&
             read_file(lrc_store_path(store_dir(area_rel(pr.path)), track_key(pr.path, track_sub(tr))), b, kLrcCap))
             take(b.data(), b.size(), LrcSource::Store);
@@ -5773,7 +5770,12 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
             prov();
         return found;
     }
-    if (read_file(beside, b, kLrcCap) && take(b.data(), b.size(), LrcSource::Beside))
+    LyricsBeside own = lyrics_beside(beside, walk, id);
+    if (own.cut)
+        lrc_cut_log(id);
+    if (!own.lines.empty() || !own.plain.empty())
+        found = {std::move(own.lines), std::move(own.plain), LrcSource::Beside};
+    if (own.words || (walk && !found.lines.empty()))
         return found;
     if (t >= s.tracks() || !s.path(t, pr))
         return found;
@@ -5804,15 +5806,22 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         posix_fadvise(fd, 0, 0, POSIX_FADV_DONTNEED);
     if (fd >= 0)
         ::close(fd);
-    bool hit = false;
-    for (size_t i = 0; i < values.size() && !hit; i++)
-        hit = take((const uint8_t*)values[i].data(), values[i].size(), LrcSource::Tag);
+    bool hit = !found.lines.empty(), words = false;
+    for (size_t i = 0; i < values.size() && !words; i++) {
+        LyricsFound was = std::move(found);
+        found = {{}, was.plain, was.source};
+        bool lines = take((const uint8_t*)values[i].data(), values[i].size(), LrcSource::Tag);
+        words = lines && lyric_words(found.lines);
+        if (hit && !words)
+            found = std::move(was);
+        hit = hit || lines;
+    }
     if (!hit && has && read_file(kept, b, kLrcCap))
         take(b.data(), b.size(), LrcSource::Store);
     if (found.source == LrcSource::Store)
         prov();
     found.isrc = std::move(isrc);
-    found.unread = err != 0;
+    found.unread = err != 0 && (found.source != LrcSource::Beside || found.lines.empty());
     return found;
 }
 
@@ -6234,8 +6243,12 @@ bool ArtService::seen_skip(uint32_t h, uint64_t key, const std::string& beside, 
 {
     LrcSeenAs as = seen_.get(h);
     struct stat st;
-    if (as == LrcSeenAs::Beside)
-        return stat(beside.c_str(), &st) == 0 && st.st_size > 0;
+    if (as == LrcSeenAs::Beside) {
+        for (int k = 0; k < kLyricExts; k++)
+            if (stat(lyric_path(beside, k).c_str(), &st) == 0 && st.st_size > 0)
+                return true;
+        return false;
+    }
     FetchRec m;
     return as == LrcSeenAs::Own ||
            (as == LrcSeenAs::Open && tabs().on && tabs().marks.get((uint8_t)FetchKind::Lyrics, key, 0, m) &&
@@ -11847,10 +11860,11 @@ void ArtService::read_job(Read& rd)
             fr.track = rd.snap->track(rd.track).id;
         fr.status = fr.lines.empty() ? 0 : 1;
     } else if (rd.lrc) {
-        fr.status = read_file(fr.path, fr.bytes, kLrcCap) ? 1 : 0;
-        fr.lines = lrc_parse(fr.bytes.data(), fr.bytes.size(), &fr.plain);
-        fr.source = fr.lines.empty() && fr.plain.empty() ? LrcSource::None : LrcSource::Beside;
-        fr.bytes.clear();
+        LyricsBeside own = lyrics_beside(fr.path, false, 0);
+        fr.lines = std::move(own.lines);
+        fr.plain = std::move(own.plain);
+        fr.status = fr.lines.empty() && fr.plain.empty() ? 0 : 1;
+        fr.source = fr.status ? LrcSource::Beside : LrcSource::None;
     } else {
         fr.status = read_or_tmp(fr.path, fr.bytes, kListReadMax);
         if (fr.status > 0)

@@ -69,6 +69,7 @@ lib lib/library.cpp
 lib lib/inflate.cpp
 lib lib/uptdata.cpp
 lib lib/lrc.cpp
+lib lib/lrcform.cpp
 lib lib/lrcstore.cpp
 lib lib/fetchtab.cpp
 lib lib/bootlogo.cpp

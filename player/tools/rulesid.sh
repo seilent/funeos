@@ -23,6 +23,7 @@ out=(
     folders.cpp folders.h
     hex.h hidden.h hold.h ident.cpp ident.h inflate.cpp inflate.h instwords.h jmemarena.c jpegio.h
     listenlog.cpp listenlog.h listensum.cpp listensum.h logseam.h lrc.cpp lrc.h
+    lrcform.cpp lrcform.h
     lrcstore.cpp lrcstore.h lyricfind.h md5.h memres.cpp memres.h nwa.h nwaset.h persist.cpp persist.h playlog.cpp
     playlog.h
     remote.cpp remote.h render.cpp render.h rkboot.h rksha1.h rules.cpp rules.txt seal.cpp seal.h search.cpp search.h

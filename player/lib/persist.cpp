@@ -15,6 +15,7 @@
 
 #include "../core/logevent.h"
 #include "../core/plat.h"
+#include "lrcform.h"
 #include "m3u.h"
 #include "scan.h"
 #include "tags.h"
@@ -202,7 +203,7 @@ bool persist_leftover(const std::string& n)
     if (n.empty() || n[0] == '.' || format_of(n.c_str()) != Format::None)
         return false;
     const char* ext = n.size() > 4 ? n.c_str() + n.size() - 4 : "";
-    return art_rank(n.c_str()) > 0 || strcasecmp(ext, ".lrc") == 0 || strcasecmp(ext, ".cue") == 0;
+    return art_rank(n.c_str()) > 0 || lyric_ext(n) >= 0 || strcasecmp(ext, ".cue") == 0;
 }
 
 int rename_excl(int dir, const char* from, const char* to)

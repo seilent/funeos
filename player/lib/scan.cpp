@@ -21,6 +21,7 @@
 #include "cue.h"
 #include "library.h"
 #include "lrc.h"
+#include "lrcform.h"
 #include "lrcstore.h"
 #include "persist.h"
 #include "playlists.h"
@@ -559,8 +560,6 @@ bool walk_uses(const std::string& n)
            (n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0) || is_playlist(n.c_str()) ||
            !lone_tmp(n).empty() || eq_file_kind(n.c_str()) || epub_name(n);
 }
-
-bool is_lrc(const std::string& n) { return n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".lrc") == 0; }
 
 struct StageSpan {
     int64_t cpu = 0, wall = 0;
@@ -1872,7 +1871,7 @@ bool Scan::walk()
                     art.size = t.size;
                 }
                 bool cue = n.size() > 4 && strcasecmp(n.c_str() + n.size() - 4, ".cue") == 0;
-                if (cue || is_lrc(n))
+                if (cue || lyric_ext(n) >= 0)
                     st_.side.push_back({rel.empty() ? n : rel + "/" + n, t.size, t.mtime});
                 if (format_of(n.c_str()) != Format::None)
                     files.push_back(&t);
@@ -2543,7 +2542,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         if (o_.confirm && found_ && old_)
             found_->store((int)old_->tracks(), std::memory_order_relaxed);
         cap_.keep = [side = !o_.confirm](const std::string& n, uint8_t kind) {
-            return kind == kEntDir || walk_uses(n) || (side && is_lrc(n));
+            return kind == kEntDir || walk_uses(n) || (side && lyric_ext(n) >= 0);
         };
         pass_a_.capture = &cap_;
         pass_a_.list_only = !o_.confirm;

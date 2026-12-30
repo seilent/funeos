@@ -69,6 +69,7 @@
 #include "../lib/library.h"
 #include "../lib/logseam.h"
 #include "../lib/lrc.h"
+#include "../lib/lrcform.h"
 #include "../lib/lrcstore.h"
 #include "../lib/m3u.h"
 #include "../lib/md5.h"

@@ -1,6 +1,7 @@
 #include "tags.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <cmath>
 #include <cstring>
@@ -179,6 +180,7 @@ struct Fields {
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
+    size_t synced = 0;
     std::string isrc;
     bool opus = false;
     std::vector<IdChap> chaps;
@@ -292,17 +294,18 @@ void chapter_list(Fields& f, Tags& t)
 
 constexpr size_t kLyricRaw = kTagLyricCap + 512;
 constexpr size_t kLyricBytes = 4 * kTagLyricCap;
+constexpr size_t kSyltRaw = kTextCap - 16;
 
 size_t lyric_raw(int enc) { return enc == 1 || enc == 2 ? 2 * kLyricRaw : kLyricRaw; }
 
-void lyric(Fields& f, int k, std::string v)
+void lyric(Fields& f, int k, std::string v, bool synced = false)
 {
     size_t kept = 0;
     for (const std::vector<std::string>& l : f.lyrics)
         for (const std::string& x : l)
             kept += x.size();
     if (f.lyrics_on && !v.empty() && v.size() <= kTagLyricCap && kept + v.size() <= kLyricBytes)
-        f.lyrics[k].push_back(std::move(v));
+        f.lyrics[k].insert(synced ? f.lyrics[k].begin() + (std::ptrdiff_t)f.synced++ : f.lyrics[k].end(), std::move(v));
 }
 
 size_t lyrics_key(const char* k, size_t n)
@@ -722,19 +725,116 @@ size_t id3_extra(int ver, uint16_t flags)
     return ver == 4 ? (flags & 0x40 ? 1 : 0) + (flags & 0x01 ? 4 : 0) : 0;
 }
 
-void id3_lyrics(Fields& f, std::vector<uint8_t>& b, int ver, uint16_t flags, bool tag_unsync)
+bool sylt_piece(const uint8_t* p, size_t n, int enc, bool& big, std::string& out, size_t& used)
+{
+    size_t end = 0, wide = enc == 1 || enc == 2 ? 2 : 1;
+    while (end + wide <= n && (p[end] || (wide == 2 && p[end + 1])))
+        end += wide;
+    if (end + wide > n)
+        return false;
+    used = end + wide;
+    if (wide == 1) {
+        const char* t = (const char*)p;
+        out = utf8_valid(t, end) ? std::string(t, end) : latin1_to_utf8(t, end);
+        return true;
+    }
+    size_t mark = enc == 1 && end >= 2 && ((p[0] == 0xFE && p[1] == 0xFF) || (p[0] == 0xFF && p[1] == 0xFE)) ? 2 : 0;
+    if (mark)
+        big = p[0] == 0xFE;
+    out = utf16_to_utf8(p + mark, end - mark, enc == 2 || big);
+    return true;
+}
+
+std::string sylt_lrc(const uint8_t* p, size_t n, int enc)
+{
+    constexpr uint32_t kLast = 100u * 3600 * 1000;
+    std::string out, line, t;
+    bool runs = false, open = false, turns = false;
+    size_t texts = 0, long_ones = 0, letters = 0;
+    for (int pass = 0; pass < 2; pass++) {
+        bool big = false;
+        size_t at = 0, used = 0;
+        if (!sylt_piece(p, n, enc, big, t, used))
+            return {};
+        at += used;
+        while (at < n && sylt_piece(p + at, n - at, enc, big, t, used) && n - at - used >= 4) {
+            uint32_t ms = be32(p + at + used);
+            at += used + 4;
+            bool blank = t.find_first_not_of(" \t\r\n") == std::string::npos;
+            if (!pass) {
+                auto brk = [](char c) { return c == '\r' || c == '\n'; };
+                if (blank) {
+                    bool turn = std::any_of(t.begin(), t.end(), brk);
+                    turns = turns || turn;
+                    open = open && !turn;
+                    continue;
+                }
+                std::string_view v = trim_view(t);
+                turns = turns || brk(t[0]) || brk(t.back());
+                runs = runs || (open && !brk(t[0]));
+                open = !brk(t.back());
+                texts++;
+                long_ones += v.find_first_of(" \t\r\n") != std::string_view::npos;
+                letters += (size_t)std::count_if(v.begin(), v.end(), [](char c) { return (c & 0xC0) != 0x80; });
+                continue;
+            }
+            if (ms >= kLast)
+                continue;
+            char b[48];
+            snprintf(b, sizeof b, "%02u:%02u.%03u", ms / 60000, ms / 1000 % 60, ms % 1000);
+            for (size_t a = 0; a <= t.size();) {
+                size_t e = std::min(t.find_first_of("\r\n", a), t.size());
+                bool text = t.find_first_not_of(" \t", a) < e, next = runs ? a > 0 : text || (blank && !a);
+                if (out.size() + line.size() > kTagLyricCap - 2) {
+                    fprintf(stderr, "funeos: synced lyrics in the tag pass 64 KiB, the lines past it are dropped\n");
+                    return out;
+                }
+                if (!line.empty() && next) {
+                    out += line + "\n";
+                    line.clear();
+                }
+                if (runs ? line.empty() && text : next)
+                    line = std::string("[") + b + "]";
+                if (runs && (text || (!line.empty() && t.empty())))
+                    line += std::string("<") + b + ">";
+                if (!runs && text && t[a] == '[')
+                    line += ' ';
+                if (text || (runs && !line.empty()))
+                    line.append(t, a, e - a);
+                a = e + 1;
+            }
+        }
+        runs = runs && turns && long_ones * 2 < texts && letters <= 7 * texts;
+    }
+    return line.empty() || out.size() + line.size() > kTagLyricCap - 2 ? out : out + line + "\n";
+}
+
+void id3_lyrics(Fields& f, std::vector<uint8_t>& b, int ver, uint16_t flags, bool tag_unsync, bool synced)
 {
     size_t at = id3_extra(ver, flags);
     if (ver == 4 && ((flags & 0x02) || tag_unsync))
         unsync_decode(b, std::min(at, b.size()));
-    if (b.size() < at + 4)
+    if (b.size() < at + (synced ? 6 : 4))
         return;
     int enc = b[at];
     size_t p = at + 4, used = 0;
+    if (synced) {
+        int form = b[at + 4], kind = b[at + 5];
+        static std::atomic<bool> told{false};
+        if (form != 2 && !told.exchange(true))
+            fprintf(stderr, "funeos: synced lyrics in the tag count in MPEG frames, not used\n");
+        if (form != 2)
+            return;
+        if (enc <= 3 && kind <= 2)
+            lyric(f, 0, sylt_lrc(b.data() + at + 6, b.size() - at - 6, enc), true);
+        return;
+    }
     id3_text(b.data() + p, b.size() - p, enc, &used);
     p += used;
     lyric(f, 0, id3_text(b.data() + p, b.size() - p, enc));
 }
+
+bool sylt_id(const std::string& id) { return id == "SYLT" || id == "SLT"; }
 
 void id3_frame(Fields& f, const std::string& id, std::vector<uint8_t>& b, int ver, uint16_t flags, bool tag_unsync)
 {
@@ -853,7 +953,8 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
         size_t extra = id3_extra(ver, flags);
         bool chap = !r.lyrics && id == "CHAP";
         bool isrc = (id == "TSRC" || id == "TRC") && len <= kTextCap;
-        bool want = r.lyrics ? id == "USLT" || id == "ULT" || isrc
+        bool synced = sylt_id(id);
+        bool want = r.lyrics ? id == "USLT" || id == "ULT" || synced || isrc
                              : chap || ((id[0] == 'T' || id == "CTOC") && len <= kTextCap);
         if (!want || (flags & 0xC0) || len <= extra) {
             if (!u.skip(len))
@@ -871,7 +972,7 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
         buf.resize(extra + 1);
         if (!u.read(buf.data(), buf.size()))
             return;
-        if (len > lyric_raw(buf[extra]) + extra) {
+        if (len > (synced ? kSyltRaw : lyric_raw(buf[extra])) + extra) {
             if (!u.skip(len - buf.size()))
                 return;
             continue;
@@ -879,7 +980,7 @@ void id3_unsync_frames(const Reader& r, uint64_t pos, uint64_t end, int ver, boo
         buf.resize(len);
         if (!u.read(buf.data() + extra + 1, len - extra - 1))
             return;
-        id3_lyrics(f, buf, ver, flags, false);
+        id3_lyrics(f, buf, ver, flags, false, synced);
     }
 }
 
@@ -925,13 +1026,13 @@ uint64_t parse_id3v2(const Reader& r, uint64_t base, Fields& f, Tags& t, int& be
         bool compressed = ver == 3 ? (flags & 0xC0) != 0 : ver == 4 ? (flags & 0x0C) != 0 : false;
         if (compressed)
             continue;
-        if (r.lyrics && (id == "USLT" || id == "ULT")) {
+        if (bool synced = sylt_id(id); r.lyrics && (synced || id == "USLT" || id == "ULT")) {
             size_t extra = id3_extra(ver, flags);
             uint8_t enc;
             bool fu = ver == 4 && ((flags & 0x02) || (h[5] & 0x80));
-            if (len > extra && r.get(data + extra, &enc, 1) && len <= lyric_raw(enc) * (fu ? 2 : 1) + extra &&
-                r.block(data, len, buf))
-                id3_lyrics(f, buf, ver, flags, h[5] & 0x80);
+            if (len > extra && r.get(data + extra, &enc, 1) &&
+                len <= (synced ? kSyltRaw : lyric_raw(enc)) * (fu ? 2 : 1) + extra && r.block(data, len, buf))
+                id3_lyrics(f, buf, ver, flags, h[5] & 0x80, synced);
             continue;
         }
         if (r.lyrics && (id == "TSRC" || id == "TRC")) {

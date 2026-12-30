@@ -26,6 +26,7 @@
 #include "ident.h"
 #include "library.h"
 #include "lrc.h"
+#include "lrcform.h"
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
@@ -3746,7 +3747,7 @@ uint8_t file_type(const std::string& name)
     std::string b = base_of(name);
     if (format_of(b.c_str()) != Format::None)
         return kTypeAudio;
-    if (ends_ci(b, ".lrc"))
+    if (lyric_ext(b) >= 0)
         return kTypeLrc;
     if (ends_ci(b, ".cue"))
         return kTypeSide;
@@ -4707,8 +4708,11 @@ bool ChgLog::recon_step(Recon& r)
             if (!all && !in_dirs(n.path))
                 continue;
             std::string lrc = lrc_path(n.path);
-            if (lstat((r.s->root + "/" + lrc).c_str(), &st) == 0 && S_ISREG(st.st_mode))
-                r.side.push_back({lrc, (int64_t)st.st_size, (int64_t)st.st_mtime});
+            for (int k = 0; k < kLyricExts; k++) {
+                std::string own = lyric_path(lrc, k);
+                if (lstat((r.s->root + "/" + own).c_str(), &st) == 0 && S_ISREG(st.st_mode))
+                    r.side.push_back({own, (int64_t)st.st_size, (int64_t)st.st_mtime});
+            }
             std::string cue = lrc.substr(0, lrc.size() - 4) + ".cue";
             if (n.cue && !r.covered && lstat((r.s->root + "/" + cue).c_str(), &st) == 0 && S_ISREG(st.st_mode))
                 r.side.push_back({cue, (int64_t)st.st_size, (int64_t)st.st_mtime});
@@ -4779,7 +4783,7 @@ bool ChgLog::recon_step(Recon& r)
             if (!(r.at & 63) && stop())
                 return false;
             const SideFile& sf = r.side[r.at];
-            if (r.lrc_listed || !ends_ci(sf.path, ".lrc"))
+            if (r.lrc_listed || lyric_ext(sf.path) < 0)
                 enter_file(hash64(sf.path), sf.path, sf.size, sf.mtime, kTypeSide);
         }
         if (r.at < r.side.size())

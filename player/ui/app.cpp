@@ -30,6 +30,7 @@
 #include "../gfx/wrap.h"
 #include "../lib/chglog.h"
 #include "../lib/library.h"
+#include "../lib/lrcform.h"
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
 #include "../lib/sizeword.h"
@@ -10991,12 +10992,14 @@ void App::want_lyrics()
         lyrics_src_->fetch_lyrics(lyrics_.path, player_->library(), t);
         return;
     }
-    std::vector<uint8_t> raw;
     std::shared_ptr<const Snapshot> lib = player_->library();
     lyrics_.span = lib && t < lib->tracks() && track_sub(lib->track(t));
     lyrics_.unread = storage_ || (sys_ && !sys_->mounted());
-    if (!lyrics_.unread && read_file(lyrics_.path, raw, kLrcCap))
-        lyrics_.src = lrc_parse(raw.data(), raw.size(), &lyrics_.plain);
+    if (!lyrics_.unread) {
+        LyricsBeside own = lyrics_beside(lyrics_.path, false, 0);
+        lyrics_.src = std::move(own.lines);
+        lyrics_.plain = std::move(own.plain);
+    }
     if (!lyrics_.src.empty() || !lyrics_.plain.empty())
         lyrics_.source = LrcSource::Beside;
     lyrics_text();

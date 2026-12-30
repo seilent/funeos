@@ -620,7 +620,7 @@ void Wifi::scan()
         return;
     }
     std::string r;
-    bool ok = request("SCAN", r) && trim(r) == "OK";
+    bool ok = request(m_.connected ? "SCAN TYPE=ONLY" : "SCAN", r) && trim(r) == "OK";
     if (ok) {
         scan_wanted_ = false;
         m_.scan = WifiScan::Scanning;

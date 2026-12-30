@@ -29,6 +29,38 @@ uint32_t cp_before(std::string_view s, size_t b)
     return utf8_next(p, e);
 }
 
+namespace {
+
+bool thai_letter(uint32_t c) { return thai_of(c) >= 0x0E01 && thai_of(c) <= 0x0E2E; }
+
+size_t thai_base(std::string_view s, size_t p)
+{
+    uint32_t b = thai_of(cp_before(s, p));
+    return b >= 0x0E48 && b <= 0x0E4B ? p - 3 : p;
+}
+
+bool thai_led(std::string_view s, size_t p, int letters)
+{
+    for (int n = 0; n < letters && thai_letter(cp_before(s, p)); n++) {
+        p -= 3;
+        if (thai_of(cp_before(s, p)) == 0x0E40)
+            return true;
+    }
+    return false;
+}
+
+bool thai_open(std::string_view s, size_t p)
+{
+    p = thai_base(s, p);
+    uint32_t b = cp_before(s, p);
+    if (b != 0x0E47)
+        return thai_of(b) == 0x0E31 || b == 0x0EBB || b == 0x0E37;
+    p -= 3;
+    return cp_before(s, p) != 0x0E01 || thai_lead(cp_before(s, p - 3));
+}
+
+} // namespace
+
 bool thai_held(std::string_view s, size_t p, uint32_t c)
 {
     if (!in_range(c, kThaiRange) && !in_range(c, kLaoRange))
@@ -36,19 +68,22 @@ bool thai_held(std::string_view s, size_t p, uint32_t c)
     uint32_t b = cp_before(s, p);
     if (thai_lead(b) || (thai_tail(c) && b > ' ' && b != 0x3000 && c != b))
         return true;
-    if (thai_of(c) != 0x0E27)
-        return false;
-    if (thai_of(b) >= 0x0E48 && thai_of(b) <= 0x0E4B)
-        b = cp_before(s, p - 3);
-    return thai_of(b) == 0x0E31 || b == 0x0EBB;
+    size_t q = thai_base(s, p);
+    b = cp_before(s, q);
+    if (thai_of(c) == 0x0E27)
+        return thai_of(b) == 0x0E31 || b == 0x0EBB;
+    if (c == 0x0E2D)
+        return b == 0x0E37 || thai_led(s, q, 1);
+    return ((c == 0x0E22 && b == 0x0E35) || (c == 0x0EAD && b == 0x0EB7)) && thai_led(s, q - 3, 2);
 }
 
 bool thai_tied(std::string_view s, size_t p, uint32_t c)
 {
-    uint32_t t = thai_of(c);
+    uint32_t t = thai_of(c), b = cp_before(s, p);
     bool sonorant = t == 0x0E07 || t == 0x0E0D || t == 0x0E19 || t == 0x0E21 || t == 0x0E22 || t == 0x0E23 ||
                     t == 0x0E25 || t == 0x0E27;
-    return thai_held(s, p, c) || (sonorant && thai_of(cp_before(s, p)) == 0x0E2B);
+    return thai_held(s, p, c) || (sonorant && thai_of(b) == 0x0E2B) || (thai_letter(c) && thai_open(s, p)) ||
+           (t == 0x0E46 && b > ' ' && b != c);
 }
 
 uint32_t bidi_first_strong(std::string_view s, Dir& d)

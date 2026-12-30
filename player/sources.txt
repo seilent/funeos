@@ -284,6 +284,7 @@ lib svc/bundle.cpp net
 lib svc/floor.cpp net
 lib svc/install.cpp net
 lib lib/seal.cpp net
+lib lib/feedlist.cpp net
 lib net/api.cpp net
 lib net/fetchnames.cpp net
 lib net/scrob.cpp net

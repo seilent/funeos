@@ -8,7 +8,6 @@
 #include <sstream>
 #include <vector>
 
-#include "../../player/core/json.h"
 #include "../../player/net/http.h"
 #include "backup.h"
 #include "clock.h"
@@ -47,9 +46,8 @@ using sig::Key;
 
 constexpr const char* kRecordFile = "feed.txt";
 constexpr const char* kCancelled = "The download was cancelled.";
-constexpr const char* kNames = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
-constexpr size_t kListSig = sig::kIdLen + sig::kSigLen, kChannelMax = 32;
-constexpr uint64_t kListMax = 64 * 1024, kSayMs = 2000, kMb = 1000000;
+constexpr size_t kListSig = sig::kIdLen + sig::kSigLen;
+constexpr uint64_t kSayMs = 2000, kMb = 1000000;
 constexpr int64_t kAheadS = 86400;
 constexpr uint64_t kWaitS[] = {5, 10, 20, 30}, kCountS = 5, kSilentS = 10, kTickMs = 250;
 constexpr uint64_t kBusyMs = 600000, kLostMs = 180000;
@@ -87,21 +85,6 @@ struct Get {
 
 enum class Held { Missing, Ok, Refused, Mislabeled };
 
-struct Node {
-    JsonTok t = JsonTok::Null;
-    std::string text;
-    std::vector<std::string> keys;
-    std::vector<Node> kids;
-
-    const Node* at(const char* key) const
-    {
-        for (size_t i = 0; i < keys.size(); i++)
-            if (keys[i] == key)
-                return &kids[i];
-        return nullptr;
-    }
-};
-
 struct Progress {
     const ReleaseIn& in;
     std::string version;
@@ -134,197 +117,32 @@ const Key* feed_key(const uint8_t* id)
 
 bool cancelled(const ReleaseIn& in) { return in.cancelled && in.cancelled(); }
 
-bool hex_form(const std::string& s, size_t n)
+std::vector<Entry> entries_of(const std::vector<FeedRow>& rows)
 {
-    return s.size() == n && s.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
-bool build_name(const std::string& v)
-{
-    return !v.empty() && v.size() <= sig::kVersionMax && v.find_first_not_of(kNames) == std::string::npos &&
-           v.find_first_not_of('.') != std::string::npos;
-}
-
-int64_t stamp_s(const std::string& v)
-{
-    static const char form[] = "dddd-dd-ddTdd:dd:ddZ";
-    if (v.size() != sizeof form - 1)
-        return -1;
-    for (size_t i = 0; i < v.size(); i++)
-        if (form[i] == 'd' ? v[i] < '0' || v[i] > '9' : v[i] != form[i])
-            return -1;
-    auto num = [&](size_t at, size_t n) { return (int64_t)std::stoll(v.substr(at, n)); };
-    int64_t y = num(0, 4), m = num(5, 2), d = num(8, 2);
-    y -= m <= 2;
-    int64_t era = y / 400, yoe = y - era * 400, doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
-    int64_t days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
-    int64_t t = days * 86400 + num(11, 2) * 3600 + num(14, 2) * 60 + num(17, 2);
-    return t >= 0 && utc_text(t) == v ? t : -1;
-}
-
-bool whole(const Node* n, uint64_t max, uint64_t& v)
-{
-    if (!n || n->t != JsonTok::Number || n->text.empty() || n->text.size() > 19 ||
-        n->text.find_first_not_of("0123456789") != std::string::npos)
-        return false;
-    v = std::stoull(n->text);
-    return v <= max;
-}
-
-bool text_of(const Node* n, std::string& v)
-{
-    if (!n || n->t != JsonTok::String)
-        return false;
-    v = n->text;
-    return true;
-}
-
-bool notes_ok(const Node* n)
-{
-    if (!n || n->t != JsonTok::ArrBegin || n->kids.empty() || n->kids.size() > sig::kChangeLines)
-        return false;
-    for (const Node& l : n->kids) {
-        if (l.t != JsonTok::String || l.text.empty() || l.text.size() > sig::kChangeText || l.text.front() == ' ' ||
-            l.text.back() == ' ')
-            return false;
-        for (char c : l.text)
-            if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
-                return false;
-    }
-    return true;
-}
-
-bool board_key(const std::string& k)
-{
-    if (k.empty() || k.size() > sig::kPlBoardMax)
-        return false;
-    for (char c : k)
-        if ((unsigned char)c < 0x21 || (unsigned char)c > 0x7e)
-            return false;
-    return true;
-}
-
-const char* tree(JsonReader& r, JsonTok t, Node& n)
-{
-    n.t = t;
-    if (t == JsonTok::String || t == JsonTok::Number) {
-        n.text = r.text();
-        return nullptr;
-    }
-    if (t == JsonTok::True || t == JsonTok::False || t == JsonTok::Null)
-        return nullptr;
-    if (t != JsonTok::ObjBegin && t != JsonTok::ArrBegin)
-        return *r.error() ? r.error() : "a value is missing";
-    for (;;) {
-        JsonTok k = r.next();
-        if (k == JsonTok::ObjEnd || k == JsonTok::ArrEnd)
-            return nullptr;
-        if (t == JsonTok::ObjBegin) {
-            if (k != JsonTok::Key)
-                return *r.error() ? r.error() : "want a key";
-            if (std::find(n.keys.begin(), n.keys.end(), r.text()) != n.keys.end())
-                return "one key twice";
-            n.keys.push_back(r.text());
-            k = r.next();
+    std::vector<Entry> out;
+    for (const FeedRow& r : rows) {
+        if (out.empty() || out.back().version != r.version) {
+            out.emplace_back();
+            out.back().version = r.version;
+            out.back().published = r.published;
+            out.back().seq = r.seq;
+            out.back().image = r.image;
         }
-        n.kids.emplace_back();
-        if (const char* why = tree(r, k, n.kids.back()))
-            return why;
-    }
-}
-
-std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>& players,
-                        std::vector<uint64_t>& images)
-{
-    std::string kind;
-    uint64_t seq = 0;
-    if (n.t != JsonTok::ObjBegin || !text_of(n.at("version"), e.version) || !whole(n.at("seq"), 0xffffffffull, seq) ||
-        !text_of(n.at("kind"), kind) || (kind != "image" && kind != "player"))
-        return "an entry without its version, seq or kind";
-    std::string v = journal_shown(e.version);
-    e.seq = (uint32_t)seq;
-    e.image = kind == "image";
-    if (!seq && !(dev && e.image && build_name(e.version)))
-        return "seq 0 for " + v;
-    if (seq && sig::fwseq(e.version) != seq)
-        return "seq " + std::to_string(seq) + " for " + v;
-    text_of(n.at("published"), e.published);
-    if (!notes_ok(n.at("notes")))
-        return "the notes of " + v;
-    std::vector<std::string> notes;
-    for (const Node& l : n.at("notes")->kids)
-        notes.push_back(l.text);
-    const Node* b = n.at("boards");
-    if (!b || b->t != JsonTok::ObjBegin)
-        return "the boards of " + v;
-    for (size_t i = 0; i < b->kids.size(); i++) {
-        const Node& f = b->kids[i];
-        uint64_t size = 0, sig_size = 0;
-        std::string sha, sig_sha, image, pin;
-        bool ok = board_key(b->keys[i]) && f.t == JsonTok::ObjBegin && whole(f.at("size"), INT64_MAX, size) &&
-                  text_of(f.at("sha256"), sha) && hex_form(sha, 64) && whole(f.at("sigSize"), INT64_MAX, sig_size) &&
-                  text_of(f.at("sigSha256"), sig_sha) && hex_form(sig_sha, 64);
-        if (ok && !e.image) {
-            uint32_t is = text_of(f.at("image"), image) ? sig::fwseq(image) : 0;
-            ok = text_of(f.at("pin"), pin) && hex_form(pin, 32) && is && is < seq && is / 1000000 == seq / 1000000;
-        }
-        if (!ok)
-            return "the board " + journal_shown(b->keys[i]) + " of " + v;
-        FeedImage row{b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq, e.image, pin, image, notes};
+        Entry& e = out.back();
+        FeedImage row{r, ""};
         e.rows.push_back(row);
-        if (b->keys[i] == kA105Board.board) {
+        if (r.board == kA105Board.board) {
             e.a105 = true;
-            e.size = size;
-            e.sha = sha;
-            e.sig_size = sig_size;
-            e.sig_sha = sig_sha;
+            e.size = r.size;
+            e.sha = r.sha;
+            e.sig_size = r.sig_size;
+            e.sig_sha = r.sig_sha;
         }
-        size_t at = feed_index(b->keys[i]);
+        size_t at = feed_index(r.board);
         if (at < kFeedCount)
             e.sony[at] = row;
     }
-    (e.image ? images : players).push_back(seq / 1000000);
-    return "";
-}
-
-std::string list_rules(const Node& top, bool dev, Feed& f)
-{
-    std::string format;
-    if (top.t != JsonTok::ObjBegin || !text_of(top.at("format"), format) || format != "player-1")
-        return "its format is not player-1";
-    if (!text_of(top.at("built"), f.built) || stamp_s(f.built) < 0)
-        return "its built time";
-    std::vector<uint64_t> players, images;
-    std::vector<std::string> seen;
-    size_t count[2] = {};
-    for (int early = 0; early < 2; early++) {
-        const Node* list = top.at(early ? "early" : "release");
-        if (!list)
-            continue;
-        if (list->t != JsonTok::ArrBegin)
-            return std::string(early ? "early" : "release") + " is not a list";
-        count[early] = list->kids.size();
-        for (const Node& item : list->kids) {
-            Entry e;
-            std::string why = entry_rules(item, dev, e, players, images);
-            if (!why.empty())
-                return why;
-            if (std::find(seen.begin(), seen.end(), e.version) != seen.end())
-                return journal_shown(e.version) + " twice";
-            seen.push_back(e.version);
-            f.all.push_back(e);
-            if (!early)
-                f.release.push_back(e);
-        }
-    }
-    std::sort(players.begin(), players.end());
-    players.erase(std::unique(players.begin(), players.end()), players.end());
-    if (count[0] > kChannelMax + players.size() || count[1] > 1 + players.size())
-        return "more entries than a list holds";
-    for (uint64_t line : players)
-        if (std::find(images.begin(), images.end(), line) == images.end())
-            return "a player update with no image of its line";
-    return "";
+    return out;
 }
 
 std::string agent(const ReleaseIn& in) { return "funeos-install/" + in.version; }
@@ -710,21 +528,18 @@ std::string feed_list(const ReleaseIn& in, bool dev, Feed& f, Log& log)
                           (const uint8_t*)sig.data() + sig::kIdLen) != sig::Verdict::Ok)
         return "the release list's signature does not verify";
     f.key = hex(k->id, sig::kIdLen);
-    Node top;
-    JsonReader r(kListMax);
-    r.feed(body.data(), body.size());
-    r.finish();
-    const char* bad = tree(r, r.next(), top);
-    if (!bad && r.next() != JsonTok::End)
-        bad = r.error();
-    why = bad ? std::string(bad) : list_rules(top, dev, f);
+    FeedList list;
+    why = feed_parse(body, dev, list, journal_shown);
+    f.built = list.built;
+    f.release = entries_of(list.release);
+    f.all = entries_of(list.all);
     if (!why.empty()) {
         log.line("the release list does not read: " + why);
         return "the release list does not read";
     }
-    const Node* min = top.at("minInstaller");
-    if (min && (!text_of(min, f.min_installer) || !tool_seq(f.min_installer))) {
-        log.line("the release list's minInstaller is no version: '" + journal_shown(min->text) + "'");
+    f.min_installer = list.min_installer;
+    if (list.min_listed && !tool_seq(f.min_installer)) {
+        log.line("the release list's minInstaller is no version: '" + journal_shown(f.min_installer) + "'");
         f.min_installer.clear();
     }
     log.line("release list " + in.feed + ": " + std::to_string(body.size()) + " bytes, key " + f.key + ", built " +

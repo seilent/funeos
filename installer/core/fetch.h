@@ -3,6 +3,7 @@
 #include <string>
 #include <vector>
 
+#include "../../player/lib/feedlist.h"
 #include "log.h"
 #include "release.h"
 
@@ -21,13 +22,8 @@ struct ReleaseIn {
 
 constexpr const char* kNotListed = "the release list does not name it";
 
-struct FeedImage {
-    std::string board, version, sha, sig_sha, base;
-    uint64_t size = 0, sig_size = 0;
-    uint32_t seq = 0;
-    bool image = true;
-    std::string pin, pin_version;
-    std::vector<std::string> notes;
+struct FeedImage : FeedRow {
+    std::string base;
 };
 
 struct FeedNewest {

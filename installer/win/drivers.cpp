@@ -686,7 +686,7 @@ bool drivers_elevate(void* owner, const DriverDev& dev, bool here, std::string& 
         HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
         SHELLEXECUTEINFOW sei = {};
         sei.cbSize = sizeof sei;
-        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC;
+        sei.fMask = SEE_MASK_NOCLOSEPROCESS | SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC | SEE_MASK_NOZONECHECKS;
         sei.hwnd = (HWND)owner;
         sei.lpVerb = L"runas";
         sei.lpFile = exe.data();

@@ -85,6 +85,7 @@ enum class Heat : uint8_t { None, Cable, Off };
 
 class Sys : private SdHooks {
 public:
+    ~Sys();
     Sys(const std::string& root, const std::string& run_dir, const std::string& dev_dir, const std::string& data_dir,
         SysOps& ops, SysReaders& r, ChargeOps* charge = nullptr, SpeedOps* speed = nullptr);
     bool open();
@@ -257,7 +258,7 @@ public:
     PowerOff power_off(bool confirmed);
     void power_off_now(bool battery);
     bool poweroff_wanted() const { return poweroff_; }
-    bool power_pending() const { return power_wait_ || (board::card_stage(board::kUpdateKind) && arm_.arming()); }
+    bool power_pending() const { return power_wait_ || (board::card_image(board::kUpdateKind) && arm_.arming()); }
     bool update_check(const std::string& path = "");
     bool update_checking() const { return upt_.running() || fw_.running() || pl_.running(); }
     bool upt_running() const { return upt_.running(); }
@@ -309,12 +310,11 @@ public:
     bool image_arm(const std::string& file, std::function<std::string()> copy = {});
     bool image_arm_take(std::string& why) { return arm_.take(why); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
-    void set_keep_beat(std::function<void()> f) { keep_beat_ = std::move(f); }
 #ifdef FD_BOARD_A105
     void set_upd_env(const UpdEnv* env) { upd_env_ = env; }
 #endif
     bool update_run();
-    bool recovery_wanted() const { return recovery_ || (board::card_stage(board::kUpdateKind) && arm_.arming()); }
+    bool recovery_wanted() const { return recovery_ || (board::card_image(board::kUpdateKind) && arm_.arming()); }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
     bool charging() const { return !drained() && (batt_.charging() || charge_full()); }
@@ -380,7 +380,7 @@ private:
     }
     void power_go()
     {
-        if constexpr (board::card_stage(board::kUpdateKind)) {
+        if constexpr (board::card_image(board::kUpdateKind)) {
             if (arm_.arming()) {
                 copy_cancel_ = true;
                 power_wait_ = true;
@@ -391,6 +391,8 @@ private:
         poweroff_ = true;
     }
     void image_end();
+    bool image_kept();
+    void copy_cancelled();
     bool armed_poll();
     static bool exists(const std::string& p);
     bool drained() const { return usb_.bridged() || regs_.back_due(); }
@@ -548,7 +550,6 @@ private:
     uint32_t upt_floor_ = sig::running_seq();
     bool upt_ok_ = false, upt_data_ = false;
     const UpdEnv* upd_env_ = nullptr;
-    std::function<void()> keep_beat_;
 };
 
 }

@@ -198,8 +198,7 @@ private:
     bool ok_ = false;
 };
 
-constexpr bool kUptCounts =
-    board::kUpdateKind == board::UpdateKind::NwRec || board::kUpdateKind == board::UpdateKind::RkRec;
+constexpr bool kUptCounts = board::card_image(board::kUpdateKind);
 constexpr uint32_t kUptCopyCost = 2, kUptScanCost = 2;
 
 int upt_kept();
@@ -212,6 +211,7 @@ public:
     bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr,
                std::function<std::string()> copy = {}, bool older = false, const std::string& version = "",
                uint64_t bytes = 0);
+    bool keep(std::function<std::string()> job, uint64_t bytes);
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool arming() const { return th_.joinable(); }
@@ -219,6 +219,8 @@ public:
     bool take(std::string& why);
 
 private:
+    bool ready();
+
     std::thread th_;
     std::atomic<bool> done_{false}, copying_{false};
     std::string why_;

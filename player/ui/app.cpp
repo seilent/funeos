@@ -15695,7 +15695,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
         upd_info_ = e.upt;
         break;
     case SysEvent::UpdateCancelled:
-        if constexpr (board::card_stage(board::kUpdateKind)) {
+        if constexpr (board::card_image(board::kUpdateKind)) {
             if (e.upt.why == "copy cancelled")
                 upd_confirmed_ = false;
         }
@@ -15793,7 +15793,7 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
         fw_norec_ = upt_pushed_ = false;
-        if constexpr (board::card_stage(board::kUpdateKind))
+        if constexpr (board::card_image(board::kUpdateKind))
             upd_confirmed_ = false;
         if (board::kPlayerPkg && e.update == UpdateNote::Result && e.upt.other == "player updated" && sys_) {
             pl_ok_ = pl_start_ = true;

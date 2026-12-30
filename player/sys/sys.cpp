@@ -124,7 +124,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
     usb_.set_hold([this] {
-        return formatting() || sd_.run_busy() || (board::card_stage(board::kUpdateKind) && arm_.arming());
+        return formatting() || sd_.run_busy() || (board::card_image(board::kUpdateKind) && arm_.arming());
     });
     fw_build_ = trim(read_small(root + "/etc/funeos/build"));
     if (!fw_hex32(fw_build_))
@@ -140,6 +140,8 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     usb_.set_unit_id(usbnet_.unit_id());
     read_hold();
 }
+
+Sys::~Sys() { copy_cancel_ = true; }
 
 bool Sys::open() { return sock_.open(); }
 
@@ -385,7 +387,7 @@ int Sys::format(FormatFs fs)
         if (kphase_ != KPhase::None || keep_.running())
             return EBUSY;
     }
-    if constexpr (board::card_stage(board::kUpdateKind)) {
+    if constexpr (board::card_image(board::kUpdateKind)) {
         if (arm_.arming())
             return EBUSY;
     }
@@ -1068,10 +1070,7 @@ void Sys::poll_update()
             if (!power_wait_)
                 image_end();
         } else if (why == "copy cancelled" && power_wait_) {
-            log_event("funeos: update copy cancelled\n");
-            SysEvent ce{SysEvent::UpdateCancelled};
-            ce.upt.why = why;
-            push(ce);
+            copy_cancelled();
         } else if (why.rfind("copy ", 0) == 0) {
             UptInfo ci;
             ci.other = upt_keep_text(why.substr(5));
@@ -1081,6 +1080,25 @@ void Sys::poll_update()
             ai.other = upt_result_text("arm " + why);
             ai.title = upt_result_title("arm " + why);
             update_note(UpdateNote::Result, ("arm, " + why).c_str(), ai);
+        }
+    } else if constexpr (board::card_image(board::kUpdateKind)) {
+        std::string why;
+        if (image_arm_take(why) && why.empty()) {
+            if (!power_wait_) {
+                image_kept();
+            } else {
+                if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
+                    ::unlink((data_ + "/update/" + kInitApply).c_str());
+                copy_cancelled();
+            }
+        } else if (why == "cancelled" && power_wait_) {
+            copy_cancelled();
+        } else if (!why.empty()) {
+            UptInfo ki;
+            ki.other = why == "record not written" ? upt_result_text("arm")
+                       : why == "file not read"    ? init_result_text("file")
+                                                   : upt_keep_text(why);
+            update_note(UpdateNote::Result, ("data copy, " + why).c_str(), ki);
         }
     }
     UptCheck r;
@@ -1188,7 +1206,7 @@ bool Sys::update_check(const std::string& path)
     const UpdEnv* env = upd_env_;
     if constexpr (board::card_stage(board::kUpdateKind))
         env = stage_env(sd_.paths());
-    if (card_changing() || card_run() || (board::card_stage(board::kUpdateKind) && arm_.arming()) ||
+    if (card_changing() || card_run() || (board::card_image(board::kUpdateKind) && arm_.arming()) ||
         !upt_.start(upt_root_, board::card_image(board::kUpdateKind) ? image_floor() : upt_floor_, env, at))
         return false;
     upt_want_ = at;
@@ -1199,7 +1217,7 @@ std::string Sys::update_blocked() const
 {
     if (sd_.state() == SdState::Exported)
         return "usb storage is on";
-    if (board::card_stage(board::kUpdateKind) && formatting())
+    if (board::card_image(board::kUpdateKind) && formatting())
         return "the card is being formatted";
     if (card_changing() || card_run())
         return "the card is being changed or checked";
@@ -1211,6 +1229,29 @@ void Sys::image_end()
     sd_.abort();
     keep_.cancel();
     recovery_ = poweroff_ = true;
+}
+
+bool Sys::image_kept()
+{
+    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        if (!set_run_note("funeos.older", upt_info_.sign == UptSign::Older ? "older" : "") ||
+            !set_run_note("funeos.armver", upt_info_.version)) {
+            UptInfo info;
+            info.other = upt_result_text("arm");
+            update_note(UpdateNote::Result, "arm notes not written", info);
+            return false;
+        }
+    }
+    image_end();
+    return true;
+}
+
+void Sys::copy_cancelled()
+{
+    log_event("funeos: update copy cancelled\n");
+    SysEvent e{SysEvent::UpdateCancelled};
+    e.upt.why = "copy cancelled";
+    push(e);
 }
 
 bool Sys::armed_poll()
@@ -1256,36 +1297,28 @@ bool Sys::update_run()
     }
     if (upt_info_.sign == UptSign::Older)
         image_left();
-#ifdef FD_BOARD_A105
-    UptKeepIo keep;
-    keep.beat = keep_beat_;
-    std::string why = upt_data_ ? "" : upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep);
-    if (!why.empty()) {
-        UptInfo info;
-        info.other = upt_keep_text(why);
-        update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
-        return false;
-    }
-    if (!set_run_note("funeos.older", upt_info_.sign == UptSign::Older ? "older" : "") ||
-        !set_run_note("funeos.armver", upt_info_.version)) {
+    if constexpr (board::card_image(board::kUpdateKind) && !board::card_stage(board::kUpdateKind)) {
+        constexpr bool init = board::kUpdateKind == board::UpdateKind::InitUpt;
+        if (!init && upt_data_) {
+            upt_work(0);
+            return image_kept();
+        }
+        copy_cancel_ = false;
+        std::string dir = init ? data_ + "/update" : sd_.paths().fix_side + "/update";
+        auto job = [this, dir, from = upt_path_, picked = upt_info_]() -> std::string {
+            UptKeepIo io;
+            io.cancel = &copy_cancel_;
+            if constexpr (init)
+                return init_arm(dir, from, picked, io);
+            else
+                return upt_keep(from, dir, io);
+        };
+        if (arm_.keep(job, upt_data_ ? 0 : (uint64_t)upt_stamp_.size))
+            return true;
         UptInfo info;
         info.other = upt_result_text("arm");
-        update_note(UpdateNote::Result, "arm notes not written", info);
+        update_note(UpdateNote::Result, "arm busy", info);
         return false;
-    }
-#endif
-    if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
-        UptKeepIo keep;
-        keep.beat = keep_beat_;
-        std::string why = init_arm(data_ + "/update", upt_path_, upt_info_, keep);
-        if (!why.empty()) {
-            UptInfo info;
-            info.other = why == "record not written" ? upt_result_text("arm")
-                         : why == "file not read"    ? init_result_text("file")
-                                                     : upt_keep_text(why);
-            update_note(UpdateNote::Result, ("arm, " + why).c_str(), info);
-            return false;
-        }
     }
     if constexpr (board::card_stage(board::kUpdateKind)) {
         std::string dir = stage_env(sd_.paths())->data_dir;
@@ -1359,7 +1392,7 @@ void Sys::tick(int64_t now)
     r_.poll();
     if (sd_.pending())
         sd_.poll();
-    if (power_wait_ && !sd_.clearing() && !(board::card_stage(board::kUpdateKind) && arm_.arming())) {
+    if (power_wait_ && !sd_.clearing() && !(board::card_image(board::kUpdateKind) && arm_.arming())) {
         power_wait_ = false;
         if (sd_.state() != SdState::Exported) {
             sd_.abort();

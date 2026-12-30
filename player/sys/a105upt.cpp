@@ -20,7 +20,6 @@ namespace fd {
 namespace {
 
 constexpr size_t kChunk = 1u << 20;
-constexpr size_t kBeatSync = 8u << 20;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 
 bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
@@ -394,7 +393,6 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
                   : -1;
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
-    size_t unsynced = 0;
     uint64_t at = 0, last = 0;
     while (ok) {
         if (io.cancel && io.cancel->load()) {
@@ -418,21 +416,11 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
             at += (uint64_t)n;
             last = (uint64_t)n;
         }
-        if (!io.beat)
-            continue;
-        unsynced += (size_t)n;
-        if (ok && unsynced >= kBeatSync) {
-            ok = io.sync(out) == 0;
-            unsynced = 0;
-        }
-        io.beat();
     }
     close(in);
     ok = ok && landed(out, at - last, last) && io.sync(out) == 0;
     if (last)
         upt_worked(kUptCopyCost);
-    if (io.beat)
-        io.beat();
     if (out >= 0)
         close(out);
     ok = ok && io.rename(part.c_str(), to.c_str()) == 0;

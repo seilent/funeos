@@ -1943,8 +1943,7 @@ void ImageArmer::stop()
         th_.join();
 }
 
-bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
-                       std::function<std::string()> copy, bool older, const std::string& version, uint64_t bytes)
+bool ImageArmer::ready()
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -1953,6 +1952,34 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
     if (lock_ >= 0)
         ::close(std::exchange(lock_, -1));
     done_ = false;
+    return true;
+}
+
+bool ImageArmer::keep(std::function<std::string()> job, uint64_t bytes)
+{
+    if (!ready())
+        return false;
+    if constexpr (kUptCounts)
+        upt_work((uint32_t)((bytes + (1u << 20) - 1) >> 20) * kUptCopyCost);
+    copying_ = true;
+    th_ = std::thread([this, job] {
+        lower_priority(10, true);
+        auto began = std::chrono::steady_clock::now();
+        why_ = job();
+        auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - began);
+        log_event("funeos: update copy took %lld ms, %s\n", (long long)took.count(),
+                  why_.empty() ? "saved" : why_.c_str());
+        copying_ = false;
+        done_ = true;
+    });
+    return true;
+}
+
+bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
+                       std::function<std::string()> copy, bool older, const std::string& version, uint64_t bytes)
+{
+    if (!ready())
+        return false;
     if constexpr (kUptCounts) {
         uint32_t mb = (uint32_t)((bytes + (1u << 20) - 1) >> 20);
         upt_work(mb == 0 ? 0 : mb * ((copy ? kUptCopyCost : 0) + kUptScanCost + 1) + kArmRestMb);

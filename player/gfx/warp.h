@@ -80,7 +80,7 @@ struct PartRuns {
     PartRows* tab = nullptr;
     WarpTally* tally = nullptr;
     const uint32_t* under = nullptr;
-    bool zeros = false, prefetch = true, zero_pairs = true;
+    bool zeros = false, prefetch = true, zero_pairs = true, skip_over = false;
 };
 
 inline int64_t turn_lift(fx c, fx sn, int cam_px, int hinge_px, int d_px, int cz)

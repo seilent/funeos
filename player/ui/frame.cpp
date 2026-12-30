@@ -765,6 +765,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             if (sc.rest.size() < (size_t)t.s.w)
                 sc.rest.resize((size_t)t.s.w);
             runs.skip = cut;
+            runs.skip_over = cut != skip;
             runs.rest = sc.rest.data();
         } else if (b && sc.split && !b->solid.empty()) {
             if (sc.solid.size() < (size_t)t.s.w)
@@ -772,7 +773,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.solid = b->solid.data();
             runs.sol = sc.solid.data();
         }
-        if (b && !cut && sc.runs && !b->nrun.empty() && sc.leave_idx.size() >= (size_t)t.s.w) {
+        if (b && !skip && sc.runs && !b->nrun.empty() && sc.leave_idx.size() >= (size_t)t.s.w) {
             runs.runs = b->runs.data();
             runs.nrun = b->nrun.data();
             runs.full = b->full.data();

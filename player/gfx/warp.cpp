@@ -621,7 +621,7 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
     const ColSpan* solid = runs && mask && !skip && runs->sol ? runs->solid : nullptr;
     TurnCol* rest = skip ? runs->rest : nullptr;
     TurnCol* sol = solid ? runs->sol : nullptr;
-    const uint8_t* nrun = runs && mask && !skip && runs->runs && runs->walk ? runs->nrun : nullptr;
+    const uint8_t* nrun = runs && mask && (!skip || runs->skip_over) && runs->runs && runs->walk ? runs->nrun : nullptr;
     TurnCol* walk = nrun ? runs->walk : nullptr;
     TurnCol* cur = nrun ? runs->cur : nullptr;
     uint8_t* idx = nrun ? runs->idx : nullptr;
@@ -800,7 +800,8 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
             }
             cur[x] = o;
             bounds++;
-            if (run_rows(cur[x], rl[i].y0 - ir, rl[i].y1 - ir))
+            if (run_rows(cur[x], rl[i].y0 - ir, rl[i].y1 - ir) &&
+                !(skip && cur[x].y0 >= skip[x].y0 && cur[x].y0 + cur[x].n <= skip[x].y1))
                 return;
         }
     };

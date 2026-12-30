@@ -1765,7 +1765,7 @@ void NetService::lookup_end(Lookup* l, int rc, uint32_t addr, const std::string&
     auto cbs = std::move(l->cbs);
     std::string name = l->name;
     lookups_.erase(l->id);
-    if (rc)
+    if (rc && !(sntp_late_ && name == o_.sntp_host))
         line("dns %s: %s", name.c_str(), why.c_str());
     for (auto& cb : cbs)
         cb(rc, addr, why);
@@ -1786,6 +1786,7 @@ void NetService::sntp_reset()
     sntp_retry_at_ = -1;
     sntp_miss_at_ = -1;
     sntp_retries_ = 0;
+    sntp_late_ = 0;
 }
 
 void NetService::sntp_send()
@@ -1853,12 +1854,20 @@ void NetService::sntp_end(bool ok, const std::string& why)
     sntp_got_ = sntp_got_ || ok;
     if (!ok && (why == "no random bytes" || why == "dns no random bytes")) {
         sntp_retry_at_ = mono_ms() + kNetRandWaitMs;
-    } else if (!ok && (why == "no answer" || why == "send" || why == "recv" || why.compare(0, 4, "dns ") == 0)) {
+    } else if (!ok) {
+        bool miss = why == "no answer" || why == "send" || why == "recv" || why.compare(0, 4, "dns ") == 0;
         int64_t now = mono_ms();
         if (sntp_miss_at_ < 0)
             sntp_miss_at_ = now;
-        if (sntp_retries_ < o_.sntp_retry_ms.size())
-            sntp_retry_at_ = std::max(now, sntp_miss_at_ + o_.sntp_retry_ms[sntp_retries_++]);
+        if (miss && sntp_late_ == 0 && sntp_retries_ < o_.sntp_retry_ms.size()) {
+            sntp_retry_at_ = std::max(now, sntp_miss_at_ + o_.sntp_retry_ms[sntp_retries_]);
+        } else if (!o_.sntp_late_ms.empty()) {
+            if (sntp_late_ == 0)
+                line("no internet time at try %zu: %s", sntp_retries_ + 1, why.c_str());
+            sntp_retry_at_ = now + o_.sntp_late_ms[std::min(sntp_late_, o_.sntp_late_ms.size() - 1)];
+            sntp_late_++;
+        }
+        sntp_retries_++;
     }
     std::lock_guard<std::mutex> l(smu_);
     if (ok) {

@@ -97,7 +97,7 @@ struct NetOptions {
     int dns_port = 53, dns_try_ms = 2000, dns_tries = 2;
     std::string sntp_host = "pool.ntp.org";
     int sntp_port = 123, sntp_ms = 3000;
-    std::vector<int> sntp_retry_ms = {5000, 15000};
+    std::vector<int> sntp_retry_ms = {5000, 15000}, sntp_late_ms = {30000, 60000, 300000};
     int idle_keep_ms = 30000, cap = kNetSlots, nice = 0;
     NetClock* clock = nullptr;
     WifiSend* wifi = nullptr;
@@ -236,7 +236,7 @@ private:
     uint32_t sntp_ev_ = 0;
     uint64_t sntp_x_ = 0;
     int64_t sntp_until_ = -1, sntp_retry_at_ = -1, sntp_miss_at_ = -1;
-    size_t sntp_retries_ = 0;
+    size_t sntp_retries_ = 0, sntp_late_ = 0;
     bool sntp_done_ = false, sntp_got_ = false;
 };
 

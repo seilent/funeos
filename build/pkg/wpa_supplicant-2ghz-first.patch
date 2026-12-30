@@ -1,0 +1,61 @@
+With WPA_2GHZ_FIRST in its environment wpa_supplicant joins a saved network on 2.4 GHz where the pick is a 5 GHz access point,
+for players that hear 5 GHz much weaker than 2.4 GHz. Not taken: a 2.4 GHz access point whose join has just failed, and one
+below -80 dBm that is weaker than the 5 GHz one. A network already joined is not left for it.
+
+--- a/wpa_supplicant/events.c
++++ b/wpa_supplicant/events.c
+@@ -1740,6 +1740,37 @@
+ }
+ 
+ 
++static struct wpa_bss * wpa_supplicant_2ghz_bss(struct wpa_supplicant *wpa_s,
++						unsigned int from,
++						struct wpa_ssid *group,
++						struct wpa_ssid **selected_ssid,
++						int only_first_ssid, int level)
++{
++	unsigned int i;
++
++	if (!getenv("WPA_2GHZ_FIRST") || wpa_s->wpa_state == WPA_COMPLETED)
++		return NULL;
++
++	for (i = from; i < wpa_s->last_scan_res_used; i++) {
++		struct wpa_bss *bss = wpa_s->last_scan_res[i];
++		struct wpa_ssid *ssid;
++
++		if (IS_5GHZ(bss->freq) ||
++		    (bss->level < -80 && bss->level < level) ||
++		    wpa_bssid_ignore_is_listed(wpa_s, bss->bssid))
++			continue;
++		ssid = wpa_scan_res_match(wpa_s, i, bss, group,
++					  only_first_ssid, 0, false);
++		if (ssid) {
++			*selected_ssid = ssid;
++			return bss;
++		}
++	}
++
++	return NULL;
++}
++
++
+ struct wpa_bss *
+ wpa_supplicant_select_bss(struct wpa_supplicant *wpa_s,
+ 			  struct wpa_ssid *group,
+@@ -1783,6 +1814,16 @@
+ 		wpa_s->owe_transition_select = 0;
+ 		if (!*selected_ssid)
+ 			continue;
++		if (IS_5GHZ(bss->freq)) {
++			struct wpa_bss *low;
++
++			low = wpa_supplicant_2ghz_bss(wpa_s, i + 1, group,
++						      selected_ssid,
++						      only_first_ssid,
++						      bss->level);
++			if (low)
++				bss = low;
++		}
+ 		wpa_dbg(wpa_s, MSG_DEBUG, "   selected %sBSS " MACSTR
+ 			" ssid='%s'",
+ 			bss == wpa_s->current_bss ? "current ": "",

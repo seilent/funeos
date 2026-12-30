@@ -8,16 +8,18 @@ sha=08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6
 tar=$cache/wpa_supplicant-$ver.tar.gz
 refused=$repo/build/pkg/wpa_supplicant-refused-join.patch
 aborted=$repo/build/pkg/wpa_supplicant-aborted-scan.patch
+first=$repo/build/pkg/wpa_supplicant-2ghz-first.patch
 export SOURCE_DATE_EPOCH=1786060800
 
 nl=$("$repo/build/pkg/libnl.sh")
-if ! pkg_start wpa_supplicant "$sha" "$(cat "$nl/.stamp")" "$(sha256sum < "$refused")" "$(sha256sum < "$aborted")"; then
+if ! pkg_start wpa_supplicant "$sha" "$(cat "$nl/.stamp")" "$(sha256sum < "$refused")" "$(sha256sum < "$aborted")" \
+    "$(sha256sum < "$first")"; then
     echo "$dst"
     exit 0
 fi
 pkg_fetch "$url" "$tar" "$sha"
 pkg_unpack "$tar"
-for p in "$refused" "$aborted"; do
+for p in "$refused" "$aborted" "$first"; do
     patch -d "$src" -p1 -F0 -s --no-backup-if-mismatch < "$p" || { echo "$me: $p does not apply" >&2; exit 1; }
 done
 cd "$src/wpa_supplicant"

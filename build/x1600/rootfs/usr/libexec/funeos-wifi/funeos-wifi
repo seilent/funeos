@@ -617,7 +617,10 @@ cmd_up() {
     if ! pid_of wpa_supplicant > /dev/null; then
         rm -f "$run/ctrl/wlan0" "$conf.tmp" "$conf".tmp-*
         case $board in
-            a30 | a40 | a50) sleep 0.3 ;;
+            a30 | a40 | a50)
+                sleep 0.3
+                export WPA_2GHZ_FIRST=1
+                ;;
         esac
         start wpa_supplicant "$bin/wpa_supplicant" -t -Dnl80211 -iwlan0 -c "$conf"
     fi

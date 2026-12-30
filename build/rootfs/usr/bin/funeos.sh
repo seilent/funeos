@@ -2486,7 +2486,7 @@ gate_ro() {
 }
 
 recovery_gate() {
-    local v= x dev n f rc=0 seq=0 lty lnode lrec gmenu=${1:-} seen=$upok
+    local v= x dev n f rc=0 seq=0 lty lnode lrec gmenu=1 seen=$upok
     upok=
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
@@ -2522,8 +2522,8 @@ recovery_gate() {
     done
     if [ -z "$f" ]; then
         gate_back
-        [ -z "${gmenu:-}" ] || { gwhy="no card image"; return 1; }
-        crash_dead "crash net: no card image" "crashed 3 times in a row"
+        gwhy="no card image"
+        return 1
     fi
     for n in $rnames; do
         f=$v/$n
@@ -2540,7 +2540,7 @@ recovery_gate() {
         esac
         return 1
     done
-    say "crash net: card images checked"
+    say "recovery gate: card images checked"
 }
 
 arm() {
@@ -2764,7 +2764,7 @@ crashnet() {
         say "$w, crash net, no rescue"
         crash_dead "$q" "$l"
     fi
-    if [ $fam = ap80 ]; then
+    if [ $fam = ap80 ] || { [ $fam = none ] && [ $e = crash ]; }; then
         if rescue_ok; then
             resc=$e
             [ $e != package ] || rwhy=$l
@@ -5180,7 +5180,7 @@ rexit() {
                 gone_wait
                 put_n 0
                 case $e in memory | package) put "$memx" 0 ;; esac
-                if [ $fam = ap80 ] && { [ $back = 1 ] || ! recovery_gate menu; }; then
+                if [ $fam = ap80 ] && { [ $back = 1 ] || ! recovery_gate; }; then
                     usame=
                     resc=recovery rwhy=
                     return 0
@@ -5368,7 +5368,7 @@ want_drop() {
 }
 
 launch() {
-    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm ia
+    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul ia
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -5582,29 +5582,10 @@ launch() {
             crashnet $n
             continue
         elif [ $n -ge 3 ]; then
-            gm=
-            rescue_ok && gm=menu
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
-            elif slot player; then
-                crashnet $n
-            elif [ -n "$build" ] && [ "$(cat "$d/crashnet.build" 2> /dev/null)" = "$build" ]; then
-                [ -n "$gm" ] || crash_dead "crash net: mark names this build" "crashed 3 times in a row"
-                say "n $n, crash net: mark names this build, rescue"
-                resc=crash rwhy="a reinstall was already tried"
-            elif ! recovery_gate $gm; then
-                [ -n "$gm" ] || quit "crash net"
-                resc=crash
-            elif [ -z "$build" ] || ! { put "$d/crashnet.build" "$build" && sync; }; then
-                gate_back
-                [ -n "$gm" ] || crash_dead "crash net mark not written" "crash record not saved"
-                resc=crash rwhy="crash record not saved"
-            elif put_n 0; then
-                say "n $n, recovery"
-                recovery
             else
-                gate_msg "runs not written" "start count not saved"
-                quit "crash net"
+                crashnet $n
             fi
         elif [ $mx -ge 3 ]; then
             crashnet $mx memory || { [ $fam != m500 ] && [ $fam != dx160 ]; } || continue

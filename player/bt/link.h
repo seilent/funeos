@@ -156,7 +156,7 @@ private:
     int bt_n_ = -1;
     int back_n_ = -1;
     std::string pair_;
-    int jack_n_ = -1;
+    int jack_n_ = -1, jack_fs_ = fa::kFullScaleHigh;
     bool bt_prev_ = false;
     bool last_absolute_ = false, live_seen_ = false, live_shut_ = false, live_lane_ = false,
          wired_ = false, blocked_ = false;

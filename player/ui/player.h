@@ -999,7 +999,7 @@ private:
     DsdOutput dsd_output_ = DsdOutput::Dop;
     int port_sent_ = -1, jack_port_ = board::kOutputPortPcm;
     bool usb_ = false;
-    int wired_vol_ = -1;
+    int wired_vol_ = -1, wired_fs_ = fa::kFullScaleHigh;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false,
          line_in_ = true, line_dry_ = false, line_watched_ = false, hot_ = false;

@@ -1289,7 +1289,11 @@ void Player::set_usb_out(bool in, int64_t now)
     if (in) {
         wired_vol_ = headset() ? -1 : vol_;
         wired_own_ = own_vol_;
+        wired_fs_ = fs_;
     } else {
+        int raise = std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_));
+        wired_own_ = wired_own_ < 0 ? -1 : std::max(0, wired_own_ - raise);
+        wired_vol_ = wired_vol_ < 0 ? -1 : std::max(0, wired_vol_ - raise);
         own_vol_ = std::min(own_vol_, wired_own_);
         own_num_ = own_vol_ < 0 ? 0 : number_of(own_vol_, own_num_);
     }

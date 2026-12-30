@@ -25,6 +25,7 @@ public:
     SetupPage& operator=(const SetupPage&) = delete;
     void choose(std::vector<std::string> values, std::vector<std::string> items, int pick);
     void working(const std::string& line);
+    void count(int64_t now);
     void error(const std::string& why, int64_t now);
     void choice(const std::string& why, int64_t now);
     void open_sheet(int64_t now);
@@ -64,7 +65,8 @@ private:
     bool closing_ = false, down_ = false, dirty_ = true;
     int64_t over_at_ = 0;
     fx down_x_ = 0, down_y_ = 0;
-    std::string line_, title_;
+    std::string line_, title_, word_;
+    int64_t since_ = -1, secs_ = 0;
     std::vector<std::string> values_, items_, menu_items_;
     int pick_ = 0, focus_ = 0, prev_focus_ = -1, lead_ = 0;
     Tween mix_;

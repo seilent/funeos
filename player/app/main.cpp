@@ -6368,6 +6368,8 @@ template <class P> struct PageLoop {
                 worker.join();
                 busy = false;
                 settled(nms);
+            } else if (busy) {
+                page.count(nms);
             }
 #ifdef FD_GL
             p.gpu_files();

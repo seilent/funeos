@@ -47,9 +47,26 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
 void SetupPage::working(const std::string& line)
 {
     form_ = Form::Working;
-    line_ = line;
+    line_ = word_ = line;
+    since_ = -1;
+    secs_ = 0;
     over_ = next_ = Over::None;
     toast_.hide();
+    dirty_ = page_dirty_ = true;
+    lay();
+}
+
+void SetupPage::count(int64_t now)
+{
+    if (form_ != Form::Working)
+        return;
+    if (since_ < 0)
+        since_ = now;
+    int64_t s = std::max<int64_t>(0, now - since_) / 1000;
+    if (s == secs_)
+        return;
+    secs_ = s;
+    line_ = word_ + " " + std::to_string(s) + " s";
     dirty_ = page_dirty_ = true;
     lay();
 }

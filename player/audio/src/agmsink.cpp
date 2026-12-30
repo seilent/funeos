@@ -167,6 +167,7 @@ public:
     int64_t deep_wait_ns(int64_t period_ns) override;
     uint32_t tail() const override { return stage_.delay(); }
     void push_tail() override;
+    bool started() const override { return started_; }
     bool broken() const override { return broken_; }
     int stream_state() const override { return open_ ? (started_ ? kStateRunning : kStatePrepared) : -1; }
     int last_errno() const override { return last_err_; }

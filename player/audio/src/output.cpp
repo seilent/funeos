@@ -564,7 +564,7 @@ void Engine::output_loop()
     static const char* const kStuckWhy[] = {"", "the start window", "the move window", "a short take", "an error",
                                            "a failed prepare", "no step on the long buffer",
                                            "an xrun on the long buffer", "a poll error"};
-    bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false;
+    bool stuck = false, dl_own = false, dl_moved = false, dl_base = false, dl_pend = false, dl_went = false;
     uint32_t stuck_why = StuckNone, owed = 0, dl_fill = 0, dl_skip = 0, dl_drop0 = 0, loss_seq = 0;
     bool first_due = false, first_based = false, open_parked = false;
     uint64_t first_base = 0;
@@ -643,7 +643,7 @@ void Engine::output_loop()
     auto dl_arm = [&]() {
         dl_set = dl_from = dl_now();
         dl_first = -1;
-        dl_moved = dl_pend = false;
+        dl_moved = dl_pend = dl_went = false;
         dl_base = true;
         dl_fill = dl_skip = 0;
         dl_drop0 = sink_->dropped();
@@ -917,7 +917,7 @@ void Engine::output_loop()
         if (!lng)
             owed += lost;
         dl_fill = 0;
-        dl_pend = false;
+        dl_pend = dl_went = false;
     };
     sink_->bind_recover([](void* p, uint32_t lost) { (*static_cast<decltype(rs_recover)*>(p))(lost); }, &rs_recover);
 
@@ -2233,9 +2233,9 @@ void Engine::output_loop()
                 if (took < frames && !sink_->stalled())
                     stuck_mark(r == kWritePrepareFailed ? StuckPrepare : r < 0 ? StuckError : StuckShort);
             }
-            if (dl_own && dl_fill < start_frames && dl_fill + took >= start_frames)
-                dl_pend = true;
             dl_fill += took;
+            if (dl_own && !dl_went && dl_fill >= start_frames && sink_->started())
+                dl_pend = dl_went = true;
             sent += frames;
             note_start();
             return took;

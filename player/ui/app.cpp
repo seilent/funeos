@@ -42940,10 +42940,27 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (saver_.shown() && !saver_.mv()) {
         sv_ticks_[light]++;
+        if (!light && log_info_on()) {
+            sv_by_[(size_t)(wake_by_ == WakeBy::Frame && !saver_light(now) ? WakeBy::Busy : wake_by_)]++;
+            if (wake_by_ == WakeBy::Time)
+                sv_lines_[wake_line_]++;
+        }
     } else if (sv_ticks_[0] || sv_ticks_[1] || sv_ticks_[2]) {
         log_info("funeos: saver ticks: lean %u light %u whole %u\n", sv_ticks_[2], sv_ticks_[1], sv_ticks_[0]);
         if (kSaverGpu)
             log_info("funeos: saver frames: short %u full %u\n", sv_frames_[1], sv_frames_[0]);
+        if (log_info_on()) {
+            auto by = [&](WakeBy w) { return sv_by_[(size_t)w]; };
+            std::string lines;
+            for (const auto& [line, times] : sv_lines_)
+                lines += " " + std::to_string(line) + ":" + std::to_string(times);
+            log_info("funeos: saver whole by: due %u busy %u pair %u time %u second %u font %u art %u sound %u other %u, "
+                     "time by line%s\n",
+                     by(WakeBy::Frame), by(WakeBy::Busy), by(WakeBy::Pair), by(WakeBy::Time), by(WakeBy::Second),
+                     by(WakeBy::Font), by(WakeBy::Art), by(WakeBy::Sound), by(WakeBy::Other), lines.c_str());
+        }
+        std::fill_n(sv_by_, std::size(sv_by_), 0u);
+        sv_lines_.clear();
         std::fill_n(sv_ticks_, 3, 0u);
         std::fill_n(sv_frames_, 2, 0u);
     }

@@ -103,6 +103,7 @@ namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust, Picker };
+enum class WakeBy : uint8_t { Frame, Pair, Time, Second, Font, Art, Sound, Other, Busy, Count };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 8, kIdleHome = 16, kIdlePage = 32,
                   kIdleNp = 64, kIdleSaver = 128;
@@ -2860,6 +2861,11 @@ public:
     bool lean_ahead(int64_t now, int64_t polled) const;
     int64_t poll_at(int64_t polled) const;
     void ask_whole() { whole_ask_ = true; }
+    void note_wake(WakeBy by, int line)
+    {
+        wake_by_ = by;
+        wake_line_ = line;
+    }
     bool leaned() const { return sv_lean_; }
     int64_t wake_at() const;
     int64_t last_input() const { return last_input_; }
@@ -6826,6 +6832,10 @@ private:
     int64_t whole_at_ = 0;
     mutable int64_t whole_due_ = 0;
     uint32_t mv_ticks_[2] = {}, fade_ticks_[3] = {}, sv_ticks_[3] = {}, sv_frames_[2] = {};
+    uint32_t sv_by_[(size_t)WakeBy::Count] = {};
+    std::map<int, uint32_t> sv_lines_;
+    WakeBy wake_by_ = WakeBy::Frame;
+    int wake_line_ = 0;
     int64_t sv_due_ = -1;
     bool tick_owed_ = false, sv_lean_ = false, np_lean_ = false, gpu_ahead_due_ = false, whole_ask_ = false;
     bool full_ = true;

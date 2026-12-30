@@ -25761,10 +25761,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (hold_cut)
             app.touch_lost(nms);
 #endif
-        int timeout = -1;
-        auto limit = [&](int64_t at_ms) {
+        int timeout = -1, timeout_line = 0;
+        auto limit = [&](int64_t at_ms, int line = __builtin_LINE()) {
             int d = (int)std::clamp<int64_t>(at_ms - nms, 0, 60000);
-            timeout = timeout < 0 ? d : std::min(timeout, d);
+            if (timeout < 0 || d < timeout) {
+                timeout = d;
+                timeout_line = line;
+            }
         };
         if (!evs.empty())
             limit(nms);
@@ -26694,6 +26697,22 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
         bool frame_only = frame_alone();
+        if (log_info_on()) {
+            WakeBy by = frame_only ? WakeBy::Frame : n > 0 ? WakeBy::Pair : WakeBy::Time;
+            for (int i = 0; i < n; i++) {
+                int fd = ev[i].data.fd;
+                if (fd == tfd || fd == p.event_fd())
+                    continue;
+                by = fd == hfd                ? WakeBy::Second
+                     : fd == fonts.event_fd() ? WakeBy::Font
+                     : fd == art.event_fd()   ? WakeBy::Art
+                     : fd == player.build_fd() || (engine && fd == engine->event_fd())
+                         ? WakeBy::Sound
+                         : WakeBy::Other;
+                break;
+            }
+            app.note_wake(by, timeout_line);
+        }
         if constexpr (board::kBoostMovesOnly) {
             int64_t ahead = app.lyric_boost_at(), start = app.saver_boost_at();
             if ((ahead >= 0 && nms >= ahead) || (start >= 0 && nms >= start))

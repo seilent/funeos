@@ -456,7 +456,7 @@ std::string fmt(const board::EqCost& v)
 std::string fmt(const board::WvCost& v)
 {
     return "{base=" + fmt(v.base) + ",term=" + fmt(v.term) + ",dsd=" + fmt(v.dsd) + ",dop=" + fmt(v.dop) + ",line=" +
-           fmt(v.line) + "}";
+           fmt(v.line) + ",flt=" + fmt(v.flt) + "}";
 }
 
 std::string fmt(const board::MemPlay& v)

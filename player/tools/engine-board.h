@@ -70,7 +70,7 @@ constexpr int kVolumeIndexDb2[] = {-255};
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeRamp = true;
 constexpr bool kVolumeWalk = false;
-constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
+constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58, 0.02};
 constexpr double kFxShare = 0;
 constexpr double kFxDcShare = 0;
 constexpr double kFxVinylShare = 0;

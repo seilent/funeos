@@ -116,12 +116,10 @@ struct WvIo {
         uint64_t cap = uint64_t(samples) * ((flags & MONO_FLAG) ? 1 : 2) * 4 + kWvSlack;
         if (samples > kWvMaxBlock || (first && samples > f_samples))
             return refuse("wavpack block over the hold");
-        if (first && ((flags ^ f_flags) & (DSD_FLAG | MONO_FLAG)))
+        if (first && ((flags ^ f_flags) & (DSD_FLAG | MONO_FLAG | FLOAT_DATA)))
             return refuse("wavpack block format changed");
         if ((flags & (INITIAL_BLOCK | FINAL_BLOCK)) != (INITIAL_BLOCK | FINAL_BLOCK))
             return refuse("wavpack over 2 channels");
-        if (flags & FLOAT_DATA)
-            return refuse("wavpack is float pcm");
         if (size > cap || (first && size > f_cap))
             return refuse("wavpack block cap");
         if (!claim(size))
@@ -327,7 +325,7 @@ public:
         }
         char msg[80] = {};
         io_.opening = true;
-        wpc_ = WavpackOpenFileInputEx64(&g_wv_reader, &io_, nullptr, msg, OPEN_DSD_NATIVE, 0);
+        wpc_ = WavpackOpenFileInputEx64(&g_wv_reader, &io_, nullptr, msg, OPEN_DSD_NATIVE | OPEN_NORMALIZE, 0);
         io_.opening = false;
         if (io_.latched) {
             err = io_.why;
@@ -343,10 +341,6 @@ public:
         }
         if (WavpackGetNumErrors(wpc_)) {
             err = "wavpack block crc";
-            return false;
-        }
-        if (WavpackGetMode(wpc_) & MODE_FLOAT) {
-            err = "wavpack is float pcm";
             return false;
         }
         int ch = WavpackGetNumChannels(wpc_);
@@ -365,6 +359,11 @@ public:
         block_ = io_.f_samples;
         end_ = block_;
         dsd_ = io_.f_flags & DSD_FLAG;
+        float_ = !dsd_ && (io_.f_flags & FLOAT_DATA);
+        if (float_ && bps_ != 4) {
+            err = "wavpack float of " + std::to_string(bps_) + " bytes";
+            return false;
+        }
         uint64_t rate = uint64_t(WavpackGetSampleRate(wpc_)) * 8;
         if (dsd_) {
             if (rate > UINT32_MAX || !dsd_rate_ratio(uint32_t(rate))) {
@@ -381,7 +380,7 @@ public:
             fmt_.rate = WavpackGetSampleRate(wpc_);
             fmt_.channels = uint8_t(ch);
             fmt_.bytes = bps_ <= 2 ? 2 : 4;
-            fmt_.bits = uint8_t(std::clamp(WavpackGetBitsPerSample(wpc_), 1, bps_ * 8));
+            fmt_.bits = uint8_t(float_ ? 32 : std::clamp(WavpackGetBitsPerSample(wpc_), 1, bps_ * 8));
             length_ = total_;
             fb_ = frame_bytes(fmt_);
         }
@@ -513,9 +512,10 @@ private:
                                          : eq_fixed(pipe_, codec_, fmt_.rate, dsd_class(fmt_)) + dec;
             eq_load_ = (fmt_.pad & kDopFlag) ? 0 : std::max(eq_load_, dec);
         } else {
-            load = eq_fixed(pipe_, codec_, fmt_.rate, 0) + (w.base + w.term * terms_) * fmt_.rate / 1000 * ch_;
+            double fixed = w.base + (float_ ? w.flt : 0);
+            load = eq_fixed(pipe_, codec_, fmt_.rate, 0) + (fixed + w.term * terms_) * fmt_.rate / 1000 * ch_;
             tmax_ = std::max(tmax_, terms_);
-            eq_load_ = std::max(0.0, (w.base + w.term * tmax_) * fmt_.rate / 1000 * ch_);
+            eq_load_ = std::max(0.0, (fixed + w.term * tmax_) * fmt_.rate / 1000 * ch_);
         }
         if (load <= w.line)
             return true;
@@ -657,6 +657,10 @@ private:
             int sh = bps_ == 1 ? 8 : 0;
             for (size_t i = 0; i < count; i++)
                 o[i] = int16_t(uint32_t(s[i]) << sh);
+        } else if (float_) {
+            int32_t* o = reinterpret_cast<int32_t*>(hold_.data()) + size_t(cnt_) * ch_;
+            for (size_t i = 0; i < count; i++)
+                o[i] = f32_s32(uint32_t(s[i]));
         } else {
             int32_t* o = reinterpret_cast<int32_t*>(hold_.data()) + size_t(cnt_) * ch_;
             int sh = bps_ == 3 ? 8 : 0;
@@ -680,7 +684,7 @@ private:
     uint32_t terms_ = 0, tmax_ = 0, mode_ = 0, dsd_rate_ = 0;
     double eq_load_ = 0;
     int bps_ = 0;
-    bool failed_ = false, eof_ = false, pipe_ = false;
+    bool failed_ = false, eof_ = false, pipe_ = false, float_ = false;
     PipeCodec codec_ = PipeCodec::Ldac;
 };
 

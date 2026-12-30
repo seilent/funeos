@@ -187,7 +187,7 @@ trait kVolumeIndexDb2 {-255}
 trait kVolumeCurve 1
 trait kVolumeFloorDb2 -132
 trait kEqCost {band=0.0074,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={3.6,7,7.9,9.3,10.1},codec={3.97,17.27,20.71,14.98,13.13},budget=60,phone=6.4,pipe_budget=60,dsd_budget=80}
-trait kWvCost {base=-0.0014,term=0.0047,dsd={1.49,7.85,29.4},dop=3.19,line=58}
+trait kWvCost {base=-0.0014,term=0.0047,dsd={1.49,7.85,29.4},dop=3.19,line=58,flt=0.02}
 trait kApeExtraMax 96000
 trait kApeInsaneMax 0
 trait kRingBytes 2097152

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <limits>
 
 namespace fa {
 
@@ -44,6 +45,30 @@ inline uint32_t frame_bytes(const PcmFormat& f)
 inline uint8_t pcm_bytes(int bits)
 {
     return bits <= 16 ? 2 : 4;
+}
+
+inline int32_t float_s32(bool minus, bool nan, int over, uint32_t top)
+{
+    if (nan)
+        return 0;
+    if (over >= 0)
+        return minus ? std::numeric_limits<int32_t>::min() : std::numeric_limits<int32_t>::max();
+    int32_t v = over > -32 ? int32_t(top >> (-1 - over)) : 0;
+    return minus ? -v : v;
+}
+
+inline int32_t f32_s32(uint32_t b)
+{
+    int e = int(b >> 23 & 255);
+    uint32_t m = b & 0x7fffff;
+    return float_s32(b >> 31, e == 255 && m, e - 127, (m | 0x800000) << 7);
+}
+
+inline int32_t f64_s32(uint64_t b)
+{
+    int e = int(b >> 52 & 2047);
+    uint64_t m = b & 0xfffffffffffff;
+    return float_s32(b >> 63, e == 2047 && m, e - 1023, uint32_t((m | 0x10000000000000) >> 22));
 }
 
 inline uint8_t ape_bytes(int bits)

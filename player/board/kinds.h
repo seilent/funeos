@@ -43,7 +43,7 @@ struct EqCost {
 };
 
 struct WvCost {
-    double base, term, dsd[3], dop, line;
+    double base, term, dsd[3], dop, line, flt = 0;
 };
 
 struct MemPlay {

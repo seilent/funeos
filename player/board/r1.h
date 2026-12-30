@@ -163,7 +163,7 @@ constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -132;
 constexpr EqCost kEqCost{0.0074, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {3.6, 7, 7.9, 9.3, 10.1},
                           {3.97, 17.27, 20.71, 14.98, 13.13}, 60, 6.4, 60, 80};
-constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
+constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58, 0.02};
 constexpr uint32_t kApeExtraMax = 96000;
 constexpr uint32_t kApeInsaneMax = 0;
 constexpr uint32_t kRingBytes = 2097152;

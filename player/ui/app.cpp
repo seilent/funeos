@@ -12460,6 +12460,7 @@ void App::start_dark(int64_t now)
     sleep_again_ = 0;
     black_pending_ = pl_dark_ = true;
     black_held_ = black_posted_ = false;
+    lock_armed_ = lock_on();
     if (player_)
         player_->set_screen_off(true);
     log_event("funeos: screen off at start after a quiet install\n");
@@ -47601,8 +47602,13 @@ void App::wake(int64_t now)
     bool keep = lock_keep(), same = keep && lock_gen() == lock_gen_;
     lock_warm_ = false;
     page_redraw("wake");
-    if (lock)
+    if (lock) {
+        if (phase_ == Phase::HomeEnter) {
+            phase_ = Phase::Home;
+            motion_end(now);
+        }
         lock_show(now, keep, same);
+    }
     lock_warm_set();
     if (over_ != Over::None) {
         over_dirty_ = true;

@@ -480,6 +480,7 @@ DevCtl::Seen DevCtl::look() const
     s.top = app_.top();
     s.depth = app_.depth();
     s.over = app_.overlay();
+    s.edit = s.over == Over::PullDown && app_.pulldown().editing();
     s.qp = app_.quickplay_front();
     s.saver = app_.saver_shown();
     s.lyrics = app_.now_playing().lyrics_shown();
@@ -597,8 +598,8 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
         put(DevRk::Page, now, (int32_t)s.depth, 0, 0, app_.page_name());
     if (s.phase != seen_.phase)
         put(DevRk::Phase, now, 0, 0, 0, phase_name(s.phase));
-    if (s.over != seen_.over)
-        put(DevRk::Overlay, now, 0, 0, 0, over_word(s.over));
+    if (s.over != seen_.over || s.edit != seen_.edit)
+        put(DevRk::Overlay, now, 0, 0, 0, s.edit ? "pulledit" : over_word(s.over));
     if (s.ask != seen_.ask)
         put(DevRk::Ask, now, 0, 0, 0, s.ask ? s.ask : "none");
     if (s.qp != seen_.qp)

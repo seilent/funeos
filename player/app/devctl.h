@@ -99,7 +99,8 @@ private:
         PageId top = PageId::Hub;
         size_t depth = 0;
         Over over = Over::None;
-        bool qp = false, saver = false, lyrics = false, mv = false, screen = false, hold = false, playing = false;
+        bool edit = false, qp = false, saver = false, lyrics = false, mv = false, screen = false, hold = false;
+        bool playing = false;
         const char* ask = nullptr;
     };
     struct Lease {

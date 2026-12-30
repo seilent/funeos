@@ -2023,6 +2023,12 @@ private:
         int next = -1, fill0 = -1, shift = 0, held = -2, held_row = -1;
         uint32_t key = 0, late = 0;
     };
+    struct WipeTail {
+        int64_t at = -1, end = -1;
+        int cell = -1, slot = -1, start[3] = {-1, -1, -1};
+        uint32_t id = 0, key = 0, track = 0;
+        bool prev = false;
+    };
     struct RowsMove {
         int64_t asked = -1, at = -1, end = -1;
         int to = -1, next = -1;
@@ -3195,6 +3201,7 @@ private:
     void queue_run_ops(Frame& f, uint16_t first, int64_t now) const;
     bool head_pair() const;
     bool hero_pair() const;
+    void wipe_keep(int64_t now);
     void head_find();
     void head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const;
     void head_fly(Frame& f, uint16_t first, double q1, double q2, int words, Rect view, int64_t now) const;
@@ -3680,11 +3687,13 @@ private:
     bool list_word(int side, const std::string& text, WordEnd& e, WordLine& w) const;
     void word_find();
     bool home_word(int part, WordEnd& e, WordLine& w) const;
-    bool np_word(int part, WordEnd& e, WordLine& w) const;
+    bool np_word(int part, WordEnd& e, WordLine& w, int slot = -1) const;
     Rect word_box(const TextStyle& st, const std::string& line, int x, int base) const;
     void word_add(const WordEnd& list, const WordEnd& page, bool fades);
     void up_find();
     void push_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view) const;
+    bool wipe_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view, bool over) const;
+    void draw_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view) const;
     void word_quad(Frame& f, uint16_t id, const WordEnd& e, Rect src, const Fly& at, int a, Rect view) const;
     void word_line(Frame& f, uint16_t first, const PageMove::Word& w, const Fly& at, Rect view) const;
     void up_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
@@ -4550,6 +4559,7 @@ private:
     Rect hero_due_;
     int64_t calm_at_ = -1, next_wake_ = -1;
     TrackMove tm_;
+    WipeTail wipe_;
     RowsMove rv_;
     RowsPlan rp_;
     CoverLate cl_;

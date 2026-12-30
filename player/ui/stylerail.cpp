@@ -6518,9 +6518,10 @@ Rect Style::word_box(const TextStyle& st, const std::string& line, int x, int ba
     return line_box(x, x + (fonts_.width64(st, line.c_str()) + 63) / 64, base, st.px, 0);
 }
 
-bool Style::np_word(int part, WordEnd& e, WordLine& w) const
+bool Style::np_word(int part, WordEnd& e, WordLine& w, int slot) const
 {
-    const Slot& sl = slots_[line_slot_];
+    slot = slot < 0 ? line_slot_ : slot;
+    const Slot& sl = slots_[slot];
     const std::string& text = part == 0 ? sl.now.title : part == 1 ? sl.now.artist : sl.now.album_title;
     if (!sl.now.valid || text.empty())
         return false;
@@ -6528,7 +6529,7 @@ bool Style::np_word(int part, WordEnd& e, WordLine& w) const
     fx base = part == 0   ? tok::rail_npTitleBaseline
               : part == 1 ? tok::rail_npArtistBaseline
                           : tok::rail_npAlbumBaseline;
-    int dy = np_slot(line_slot_).y0 - kNpLinesTop;
+    int dy = np_slot(slot).y0 - kNpLinesTop;
     w.text = text;
     w.bold = !part;
     int x = np_line(st, text, w.line, part == 2 ? np_times_x(sl) : px_of(tok::rail_contentX1));
@@ -6556,6 +6557,59 @@ bool Style::hero_pair() const
 {
     return move_.pic && move_.hit == Hit::Hero && sides_[grow_from()].screen == (int)Screen::Home &&
            sides_[1 - grow_from()].screen == (int)Screen::Np;
+}
+
+void Style::wipe_keep(int64_t now)
+{
+    wipe_ = WipeTail{};
+    if (tm_.at < 0 || now >= tm_.end || tm_.to < 0 || sides_[front_].screen != (int)Screen::Np || track_squares() ||
+        !cell_shows(tm_.np_from))
+        return;
+    LinePart from[kLineRoles], to[kLineRoles];
+    LineWipe w[kLineRoles];
+    line_wipes(true, from, to, w);
+    wipe_.at = tm_.at;
+    wipe_.end = tm_.end;
+    wipe_.cell = tm_.np_from;
+    wipe_.id = cells_[tm_.np_from].id;
+    wipe_.slot = tm_.from;
+    wipe_.track = slots_[tm_.from].now.track;
+    wipe_.key = tm_.key;
+    wipe_.prev = tm_.prev;
+    for (int k = 0; k < 3; k++)
+        wipe_.start[k] = w[k].head < 0 ? -1 : w[w[k].head].start;
+}
+
+bool Style::wipe_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view, bool over) const
+{
+    int half = ms_of(tok::rail_wipeMs) / 2;
+    int64_t u = frame_now_ - wipe_.at - (k < 3 ? wipe_.start[k] : 0);
+    if (wipe_.at < 0 || frame_now_ >= wipe_.end || k > 2 || wipe_.start[k] < 0 || u >= 2 * half ||
+        over != (u >= half))
+        return false;
+    const WordEnd& is = move_.word[k].end[1];
+    WordEnd was;
+    WordLine w;
+    bool old = slots_[wipe_.slot].now.track == wipe_.track && np_word(k, was, w, wipe_.slot);
+    fx z = fx_div(at.w, fx_int(std::max(1, is.src.y1 - is.src.y0)));
+    int wide = std::max(is.src.x1 - is.src.x0, old ? was.src.x1 - was.src.x0 : 0);
+    if (!f.add(OpKind::Group, (uint16_t)(first + kOpLines + k)))
+        return false;
+    if (old && !over)
+        word_quad(f, 0, was, was.src,
+                  {at.x - fx_mul(z, fx_int(was.src.x0)), at.y - fx_mul(z, fx_int(was.src.y0)), z, at.p}, 256, view);
+    int x0 = fx_round(at.x), x1 = fx_round(at.x + fx_mul(z, fx_int(wide)));
+    fx q = curve(Curve::Wipe, fx_div(fx_int((int)std::clamp<int64_t>(u < half ? u : u - half, 0, half)), fx_int(half)));
+    int edge = fx_round(fx_mul(fx_int(x1 - x0), q));
+    Rect box{x0, fx_round(at.y), x1, fx_round(at.y + at.w)};
+    (wipe_.prev == (u < half) ? box.x0 : box.x1) = wipe_.prev ? x1 - edge : x0 + edge;
+    if (Op* o = u > 0 && !box.empty() ? f.add(OpKind::Fill, 1) : nullptr) {
+        o->src = box;
+        o->rgb = wipe_.key;
+        o->clip = view;
+    }
+    f.add(OpKind::End, 0);
+    return true;
 }
 
 void Style::head_find()
@@ -6721,6 +6775,13 @@ void Style::up_find()
 }
 
 void Style::push_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view) const
+{
+    if (!wipe_word(f, first, k, at, view, false))
+        draw_word(f, first, k, at, view);
+    wipe_word(f, first, k, at, view, true);
+}
+
+void Style::draw_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view) const
 {
     const PageMove::Word& w = move_.word[k];
     if (!k && !w.turns && w.wide[0] > 0) {
@@ -7742,6 +7803,27 @@ void Style::flight_ops(Frame& f, uint16_t first, int64_t t, const Fly& at, Rect 
                 o->gain = gain;
                 o->clip = clip;
             }
+        }
+    } else if (int64_t u = frame_now_ - wipe_.at; wipe_.at >= 0 && u < ms + ms_of(tok::rail_stripLag) && t < ms &&
+               shows && cell_shows(wipe_.cell) && cells_[wipe_.cell].id == wipe_.id) {
+        int side = fx_round(w), x0 = fx_round(x), y0 = fx_round(y);
+        Rect all{x0, y0, x0 + side, y0 + side}, in = strip_cut(all, u - ms_of(tok::rail_stripLag), wipe_.prev);
+        for (int i = 0; i < 2; i++) {
+            Rect b = cell_box(i ? fc : wipe_.cell);
+            fx k = fx_div(w, fx_int(b.x1 - b.x0));
+            Op* o = i && in.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + (i ? kOpStripCover : kOpFly)));
+            if (!o)
+                continue;
+            o->layer = kStyArt;
+            o->version = art_take(i ? fc : wipe_.cell);
+            o->src = b;
+            o->xf = Xform::at(x - fx_mul(k, fx_int(b.x0)), y - fx_mul(k, fx_int(b.y0)));
+            o->xf.scale = k;
+            o->sample = Sample::Linear;
+            o->gain = gain;
+            o->clip = i ? in.intersect(view) : view;
+            if (!i)
+                strip_key(f, first, all, view, u, wipe_.prev, wipe_.key);
         }
     } else if (Op* o = t < ms && !cells_[fc].lost
                            ? f.add(shows ? OpKind::Quad : OpKind::Fill, (uint16_t)(first + kOpFly))

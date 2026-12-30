@@ -8987,6 +8987,7 @@ void Style::track_ask(int to, int64_t now)
 
 void Style::track_land(int64_t now)
 {
+    wipe_keep(now);
     if (tm_.at >= 0)
         log_info("funeos: style move track landed at %lld\n", (long long)now);
     if (tm_.at >= 0 && press_.next && press_.carry && !press_waits())

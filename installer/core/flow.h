@@ -236,6 +236,7 @@ public:
         return seen(t_.control_out(type, request, value, index, data, n, timeout_ms));
     }
     UsbError reset() override { return seen(t_.reset()); }
+    void stay_awake() override { t_.stay_awake(); }
     void close() override { t_.close(); }
 
 private:

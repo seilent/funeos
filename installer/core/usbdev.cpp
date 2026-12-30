@@ -1,8 +1,11 @@
 #include "usb.h"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <iterator>
+#include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
@@ -18,6 +21,8 @@
 namespace fd::inst {
 
 namespace {
+
+constexpr unsigned kAwakeMs = 1000;
 
 UsbError err(int r)
 {
@@ -326,10 +331,30 @@ public:
         return err(libusb_reset_device(h_));
     }
 
+    void stay_awake() override
+    {
+        if (!h_ || awake_.joinable())
+            return;
+        rest_ = false;
+        awake_ = std::thread([this, h = h_] {
+            unsigned char b[2];
+            while (!rest_) {
+                int r = libusb_control_transfer(h, LIBUSB_ENDPOINT_IN, LIBUSB_REQUEST_GET_STATUS, 0, 0, b, sizeof b, kAwakeMs);
+                if (r == LIBUSB_ERROR_NO_DEVICE)
+                    return;
+                if (r < 0)
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        });
+    }
+
     void close() override
     {
         if (!h_)
             return;
+        rest_ = true;
+        if (awake_.joinable())
+            awake_.join();
         for (uint8_t i : claimed_)
             libusb_release_interface(h_, i);
         claimed_.clear();
@@ -341,6 +366,8 @@ private:
     libusb_context* ctx_;
     libusb_device_handle* h_ = nullptr;
     std::vector<uint8_t> claimed_;
+    std::atomic<bool> rest_{false};
+    std::thread awake_;
 };
 
 }

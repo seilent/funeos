@@ -81,6 +81,7 @@ public:
     virtual UsbError control_out(uint8_t type, uint8_t request, uint16_t value, uint16_t index, const void* data,
                                  size_t n, unsigned timeout_ms) = 0;
     virtual UsbError reset() { return UsbError::NotFound; }
+    virtual void stay_awake() {}
     virtual void close() = 0;
 
     std::vector<UsbEvent> events()

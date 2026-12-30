@@ -391,6 +391,7 @@ DWORD WINAPI work(void* lister)
     rel.version = g->args.version;
     rel.rerun = ui.rerun(true);
     rel.retry = ui.retry(true);
+    rel.again = true;
     rel.cancelled = [&ui] { return ui.cancelled(); };
     rel.say = [](const std::string& line) {
         Event* e = new Event;

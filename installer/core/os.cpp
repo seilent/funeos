@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <vector>
 
 #ifdef _WIN32
@@ -33,7 +34,6 @@
 
 #include <chrono>
 #include <condition_variable>
-#include <memory>
 #include <mutex>
 #include <thread>
 
@@ -43,10 +43,11 @@
 #include "mbedtls/ssl.h"
 #include "mbedtls/x509_crt.h"
 
-#include "../../player/net/http.h"
 #include "../../player/net/url.h"
 #include "release.h"
 #endif
+
+#include "../../player/net/http.h"
 
 namespace fd::inst {
 
@@ -432,6 +433,17 @@ FILE* open_new(const std::string& path, bool owner_only)
     return f;
 }
 #endif
+
+bool empty_file(FILE* f)
+{
+    if (fflush(f) != 0 || fseek(f, 0, SEEK_SET) != 0)
+        return false;
+#ifdef _WIN32
+    return _chsize_s(_fileno(f), 0) == 0;
+#else
+    return ftruncate(fileno(f), 0) == 0;
+#endif
+}
 
 #ifdef _WIN32
 namespace {
@@ -1003,6 +1015,23 @@ std::string os_error(bool crt)
 
 namespace {
 
+constexpr int kTickMs = 250;
+
+bool body_fits(const HttpAsk& ask, const std::string& range, HttpGot& got)
+{
+    int64_t start = -1, end = -1, total = -1;
+    bool rest = got.status == 206 && ask.from && http_content_range(range, start, end, total) &&
+                (uint64_t)start == ask.from && (total < 0 || end + 1 == total) &&
+                (got.tag.empty() || got.tag == ask.tag);
+    got.start = rest ? ask.from : 0;
+    return rest || got.status == 200;
+}
+
+std::string body_tag(const std::string& etag, const std::string& modified)
+{
+    return !etag.empty() && etag.compare(0, 2, "W/") != 0 ? etag : modified;
+}
+
 void status_got(int code, const std::string& url, HttpGot& got)
 {
     got.why = code == 407                 ? std::string("the proxy asks for a sign in")
@@ -1082,9 +1111,40 @@ std::string http_error(DWORD e)
     return "WinHTTP error " + std::to_string(e);
 }
 
-bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, uint64_t stall_ms,
-                 const HttpSink& sink, const std::function<bool()>& cancelled, HttpGot& got)
+bool http_lost(DWORD e)
 {
+    return e == ERROR_WINHTTP_TIMEOUT || e == ERROR_WINHTTP_NAME_NOT_RESOLVED || e == ERROR_WINHTTP_CANNOT_CONNECT ||
+           e == ERROR_WINHTTP_CONNECTION_ERROR || e == ERROR_WINHTTP_INVALID_SERVER_RESPONSE ||
+           e == ERROR_WINHTTP_RESEND_REQUEST;
+}
+
+struct Pull {
+    HMODULE m = nullptr;
+    HANDLE ready = CreateEventW(nullptr, FALSE, FALSE, nullptr), take = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    std::string url, agent;
+    uint64_t stall_ms = 0;
+    HttpAsk ask;
+    HttpGot got;
+    std::vector<uint8_t> buf = std::vector<uint8_t>(1u << 16);
+    DWORD n = 0;
+    bool wanted = true, done = false, ok = false;
+    volatile LONG gone = 0;
+
+    ~Pull()
+    {
+        for (HANDLE h : {ready, take})
+            if (h)
+                CloseHandle(h);
+        if (m)
+            FreeLibrary(m);
+    }
+};
+
+bool winhttp_get(Pull& p)
+{
+    HMODULE m = p.m;
+    const std::string &url = p.url, &agent = p.agent;
+    HttpGot& got = p.got;
     auto open = (decltype(&WinHttpOpen))(void*)GetProcAddress(m, "WinHttpOpen");
     auto crack = (decltype(&WinHttpCrackUrl))(void*)GetProcAddress(m, "WinHttpCrackUrl");
     auto connect = (decltype(&WinHttpConnect))(void*)GetProcAddress(m, "WinHttpConnect");
@@ -1108,8 +1168,11 @@ bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, ui
     u.dwSchemeLength = u.dwHostNameLength = u.dwUrlPathLength = u.dwExtraInfoLength = (DWORD)-1;
     HINTERNET s = nullptr, c = nullptr, r = nullptr;
     DWORD never = WINHTTP_OPTION_REDIRECT_POLICY_NEVER, code = 0, len = sizeof code;
-    int t = (int)stall_ms;
+    int t = (int)p.stall_ms;
     const char* step = nullptr;
+    std::wstring extra;
+    if (p.ask.from)
+        extra = wide("Range: bytes=" + std::to_string(p.ask.from) + "-\r\nIf-Range: " + p.ask.tag);
     if (!crack(w.c_str(), 0, 0, &u))
         step = "WinHttpCrackUrl";
     else if (!(s = open(a.c_str(), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS,
@@ -1123,7 +1186,8 @@ bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, ui
                            nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES,
                            u.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)))
         step = "WinHttpOpenRequest";
-    else if (!send(r, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
+    else if (!send(r, extra.empty() ? WINHTTP_NO_ADDITIONAL_HEADERS : extra.c_str(), (DWORD)extra.size(),
+                   WINHTTP_NO_REQUEST_DATA, 0, 0, 0))
         step = "WinHttpSendRequest";
     else if (!receive(r, nullptr))
         step = "WinHttpReceiveResponse";
@@ -1132,24 +1196,38 @@ bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, ui
         step = "WinHttpQueryHeaders";
     DWORD e = step ? GetLastError() : 0;
     got.status = (int)code;
-    bool ok = !step && code == 200;
-    std::vector<uint8_t> buf(1u << 16);
+    auto field = [&](DWORD which) {
+        wchar_t v[256];
+        DWORD size = sizeof v;
+        bool has = !step && headers(r, which, WINHTTP_HEADER_NAME_BY_INDEX, v, &size, WINHTTP_NO_HEADER_INDEX);
+        return has ? narrow(v) : std::string();
+    };
+    got.after = field(WINHTTP_QUERY_RETRY_AFTER);
+    got.tag = body_tag(field(WINHTTP_QUERY_ETAG), field(WINHTTP_QUERY_LAST_MODIFIED));
+    std::string length = field(WINHTTP_QUERY_CONTENT_LENGTH);
+    got.sized = !length.empty();
+    got.fits = !step && body_fits(p.ask, field(WINHTTP_QUERY_CONTENT_RANGE), got);
+    bool ok = got.fits, cut = false;
     while (ok) {
-        DWORD n = 0;
-        if (cancelled && cancelled()) {
+        if (p.gone) {
             ok = false;
             break;
         }
-        if (!read(r, buf.data(), (DWORD)buf.size(), &n)) {
+        if (!read(r, p.buf.data(), (DWORD)p.buf.size(), &p.n)) {
             e = GetLastError();
             step = "WinHttpReadData";
             ok = false;
             break;
         }
-        if (n == 0)
+        if (p.n == 0) {
+            cut = !length.empty() && length != std::to_string(got.bytes);
+            ok = !cut;
             break;
-        got.bytes += n;
-        ok = sink(buf.data(), n);
+        }
+        got.bytes += p.n;
+        SetEvent(p.ready);
+        WaitForSingleObject(p.take, INFINITE);
+        ok = p.wanted;
     }
     for (HINTERNET h : {r, c, s})
         if (h)
@@ -1157,27 +1235,68 @@ bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, ui
     if (step) {
         got.why = http_error(e);
         got.detail = std::string(step) + " " + url + ": error " + std::to_string(e);
-    } else if (code != 200) {
+        got.lost = got.fits || http_lost(e);
+    } else if (cut) {
+        got.why = "the connection broke";
+        got.detail = "read " + url + ": " + std::to_string(got.bytes) + " of " + length + " bytes";
+        got.lost = true;
+    } else if (!got.fits) {
         status_got((int)code, url, got);
     }
     return ok;
 }
 
+DWORD WINAPI pull_work(void* arg)
+{
+    std::unique_ptr<std::shared_ptr<Pull>> own((std::shared_ptr<Pull>*)arg);
+    Pull& p = **own;
+    p.ok = winhttp_get(p);
+    p.done = true;
+    SetEvent(p.ready);
+    return 0;
 }
 
-bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
-              const std::function<bool()>& cancelled, HttpGot& got)
+}
+
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpAsk& ask,
+              const HttpSink& sink, const std::function<bool()>& cancelled, HttpGot& got)
 {
     got = HttpGot();
-    HMODULE m = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
-    if (!m) {
+    auto p = std::make_shared<Pull>();
+    p->url = url;
+    p->agent = agent;
+    p->stall_ms = stall_ms;
+    p->ask = ask;
+    p->m = LoadLibraryExW(L"winhttp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!p->m) {
         got.why = "WinHTTP did not load";
         got.detail = "LoadLibraryExW winhttp.dll: error " + std::to_string(GetLastError());
         return false;
     }
-    bool ok = winhttp_get(m, url, agent, stall_ms, sink, cancelled, got);
-    FreeLibrary(m);
-    return ok;
+    auto own = std::make_unique<std::shared_ptr<Pull>>(p);
+    HANDLE t = p->ready && p->take ? CreateThread(nullptr, 0, pull_work, own.get(), 0, nullptr) : nullptr;
+    if (!t) {
+        got.why = "the download did not start";
+        got.detail = "CreateThread: error " + std::to_string(GetLastError());
+        return false;
+    }
+    own.release();
+    CloseHandle(t);
+    for (;;) {
+        if (WaitForSingleObject(p->ready, kTickMs) == WAIT_OBJECT_0) {
+            got = p->got;
+            if (p->done)
+                return p->ok;
+            p->wanted = sink(p->buf.data(), p->n);
+            SetEvent(p->take);
+        }
+        if (cancelled && cancelled()) {
+            InterlockedExchange(&p->gone, 1);
+            SetEvent(p->take);
+            got = HttpGot();
+            return false;
+        }
+    }
 }
 #else
 namespace {
@@ -1185,7 +1304,6 @@ namespace {
 constexpr const char* kCaFiles[] = {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
                                     "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"};
 constexpr uint64_t kCaMax = 4ull << 20;
-constexpr int kTickMs = 250;
 
 struct Wire {
     int fd = -1, err = 0;
@@ -1307,6 +1425,7 @@ void wire_fail(const Wire& w, int r, const std::string& step, const std::string&
                  (w.stalled ? "nothing in " + std::to_string(w.stall_ms / 1000) + " s"
                   : w.err   ? std::string(strerror(w.err))
                             : tls_text(r));
+    got.lost = w.stalled || w.err || got.status || r == MBEDTLS_ERR_SSL_CONN_EOF;
 }
 
 bool ca_load(mbedtls_x509_crt& ca, HttpGot& got)
@@ -1373,12 +1492,14 @@ bool wire_lookup(const Url& u, const std::string& url, Wire& w, addrinfo*& list,
             look->abandoned = true;
             got.why = "the server name did not resolve";
             got.detail = "getaddrinfo " + url + ": no answer in " + std::to_string(w.stall_ms / 1000) + " s";
+            got.lost = true;
             return false;
         }
     }
     if (look->g != 0) {
         got.why = "the server name did not resolve";
         got.detail = "getaddrinfo " + url + ": " + (look->g == EAI_SYSTEM ? strerror(look->err) : gai_strerror(look->g));
+        got.lost = true;
         return false;
     }
     list = look->list;
@@ -1423,6 +1544,7 @@ bool wire_open(const Url& u, const std::string& url, Wire& w, HttpGot& got)
                      (w.err      ? std::string(strerror(w.err))
                       : w.stalled ? "no answer in " + std::to_string(w.stall_ms / 1000) + " s"
                                   : std::string("no address"));
+        got.lost = true;
     }
     return false;
 }
@@ -1484,8 +1606,8 @@ bool tls_open(const Url& u, Tls& t, Wire& w, const std::string& url, HttpGot& go
 
 }
 
-bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
-              const std::function<bool()>& cancelled, HttpGot& got)
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpAsk& ask,
+              const HttpSink& sink, const std::function<bool()>& cancelled, HttpGot& got)
 {
     got = HttpGot();
     Url u;
@@ -1506,8 +1628,10 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
     bool tls = u.tls();
     if ((tls && !ca_load(t.ca, got)) || !wire_open(u, url, w, got) || (tls && !tls_open(u, t, w, url, got)))
         return false;
-    std::string req =
-        http_request("GET", u.authority(), u.target, {{"User-Agent", agent}, {"Connection", "close"}}, -1, -1, -1);
+    HttpHeaders extra = {{"User-Agent", agent}, {"Connection", "close"}};
+    if (ask.from)
+        extra.push_back({"If-Range", ask.tag});
+    std::string req = http_request("GET", u.authority(), u.target, extra, ask.from ? (int64_t)ask.from : -1, -1, -1);
     for (size_t at = 0; at < req.size();) {
         const unsigned char* p = (const unsigned char*)req.data() + at;
         int n = tls ? mbedtls_ssl_write(&t.ssl, p, req.size() - at) : wire_send(&w, p, req.size() - at);
@@ -1542,6 +1666,7 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
             if (!done) {
                 got.why = "the connection broke";
                 got.detail = "read " + url + ": " + (notified ? hp.error() : "closed with no close_notify");
+                got.lost = true;
                 ok = false;
             }
             break;
@@ -1552,8 +1677,15 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
             HttpParser::Ev e = hp.feed(buf.data() + at, (size_t)n - at, buf.size(), used, body, body_n);
             at += used;
             if (e == HttpParser::Ev::Head) {
+                auto field = [&](const char* name) {
+                    const std::string* v = hp.response().header(name);
+                    return v ? *v : std::string();
+                };
                 got.status = hp.response().status;
-                ok = got.status == 200;
+                got.sized = hp.response().length >= 0 || hp.response().header("transfer-encoding");
+                got.after = field("retry-after");
+                got.tag = body_tag(field("etag"), field("last-modified"));
+                ok = got.fits = body_fits(ask, field("content-range"), got);
             } else if (e == HttpParser::Ev::Body) {
                 got.bytes += body_n;
                 ok = sink(body, body_n);
@@ -1562,6 +1694,7 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
             } else if (e == HttpParser::Ev::Error) {
                 got.why = "the connection broke";
                 got.detail = "HTTP " + url + ": " + hp.error();
+                got.lost = true;
                 ok = false;
             } else {
                 break;
@@ -1570,7 +1703,7 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
     }
     if (tls && ok && done)
         mbedtls_ssl_close_notify(&t.ssl);
-    if (got.why.empty() && got.status && got.status != 200)
+    if (got.why.empty() && got.status && !got.fits)
         status_got(got.status, url, got);
     return ok && done;
 }

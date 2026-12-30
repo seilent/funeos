@@ -15,7 +15,8 @@ struct ReleaseIn {
     std::string dir, feed = kFeedUrl, version = "dev", rerun, retry;
     std::function<bool()> cancelled;
     std::function<void(const std::string&)> say;
-    uint64_t stall_ms = 60000;
+    uint64_t stall_ms = 30000;
+    bool again = false;
 };
 
 constexpr const char* kNotListed = "the release list does not name it";

@@ -167,6 +167,11 @@ const char* const kPinMissing = "funeOS {0}, the version this install started wi
                                 "to get it.";
 const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. {2}";
 const char* const kNotDownloaded = "funeOS did not download ({0}). {1}";
+const char* const kServerBusy = "the server is busy";
+const char* const kBusyAgain = "The server is busy. Trying again in {0} seconds.";
+const char* const kLostAgain = "The connection was lost. Trying again in {0} seconds.";
+const char* const kTryingAgain = "Trying again.";
+const char* const kNoAnswer = "No answer from the server for {0} seconds.";
 const char* const kInstallerOutdated = "This installer is out of date: the new version is at {0}.";
 const char* const kPutsVersion = "The player gets funeOS {0}.";
 const char* const kUpFromTo = "Updating funeOS {0} to {1}.";

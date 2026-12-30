@@ -733,6 +733,7 @@ int flow(const std::string& data, const Args& args)
     rel.version = FUNEOS_INSTALL_VERSION;
     rel.rerun = ui.rerun(true);
     rel.retry = ui.retry(true);
+    rel.again = true;
     rel.cancelled = [] { return g_stop.load() != 0; };
     rel.say = [](const std::string& line) {
         printf("%s\n", line.c_str());

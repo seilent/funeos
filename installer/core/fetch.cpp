@@ -4,10 +4,12 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <sstream>
 #include <vector>
 
 #include "../../player/core/json.h"
+#include "../../player/net/http.h"
 #include "backup.h"
 #include "clock.h"
 #include "gates.h"
@@ -49,6 +51,8 @@ constexpr const char* kNames = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuv
 constexpr size_t kListSig = sig::kIdLen + sig::kSigLen, kChannelMax = 32;
 constexpr uint64_t kListMax = 64 * 1024, kSayMs = 2000, kMb = 1000000;
 constexpr int64_t kAheadS = 86400;
+constexpr uint64_t kWaitS[] = {5, 10, 20, 30}, kCountS = 5, kSilentS = 10, kTickMs = 250;
+constexpr uint64_t kBusyMs = 600000, kLostMs = 180000;
 
 struct Entry {
     std::string version, published, sha, sig_sha;
@@ -325,20 +329,104 @@ std::string list_rules(const Node& top, bool dev, Feed& f)
 
 std::string agent(const ReleaseIn& in) { return "funeos-install/" + in.version; }
 
+uint64_t asked_s(const std::string& after)
+{
+    int64_t at = 0;
+    if (!after.empty() && after.find_first_not_of("0123456789") == std::string::npos) {
+        size_t zeros = std::min(after.find_first_not_of('0'), after.size() - 1);
+        return after.size() - zeros > 6 ? 1000000 : std::stoull(after.substr(zeros));
+    }
+    int64_t s = http_date(after, at) ? at - system_clock().unix_s() : 0;
+    return s > 0 ? (uint64_t)s : 0;
+}
+
+struct Tries {
+    const ReleaseIn& in;
+    const std::string& url;
+    Log& log;
+    uint64_t since = system_clock().now_ms(), heard = since, silent = 0, mark = 0, broke = 0;
+    size_t step = 0;
+    bool answered = false, fell = false;
+
+    std::function<bool()> stop()
+    {
+        heard = system_clock().now_ms();
+        silent = 0;
+        return [this] {
+            uint64_t s = (system_clock().now_ms() - heard) / 1000 / kSilentS * kSilentS;
+            if (in.again && in.say && s > silent)
+                in.say(fill(kNoAnswer, {std::to_string(s)}));
+            silent = s;
+            return cancelled(in);
+        };
+    }
+
+    bool again(HttpGot& g, uint64_t got)
+    {
+        bool busy = g.status == 429 || g.status == 503;
+        answered = answered || g.status;
+        if (busy)
+            g.why = kServerBusy;
+        if (!in.again || cancelled(in) || !(busy || (g.lost && answered)))
+            return false;
+        uint64_t now = system_clock().now_ms(), asked = busy ? asked_s(g.after) : 0;
+        if (got < mark && !fell) {
+            fell = true;
+            mark = 0;
+        }
+        if (got >= mark + kMb) {
+            since = now;
+            mark = got;
+            broke = step = 0;
+        }
+        broke = busy ? 0 : broke ? broke : now;
+        uint64_t wait = asked ? std::max(asked, kWaitS[0]) : kWaitS[std::min(step, std::size(kWaitS) - 1)];
+        step++;
+        uint64_t end = now + wait * 1000;
+        bool goes = end <= since + kBusyMs && (busy || end <= broke + kLostMs);
+        log.line("download " + url + ": " + g.why + " (" + g.detail + "), " +
+                 (goes ? "tried again in " + std::to_string(wait) + " s" : "not tried again"));
+        return goes && waited(busy ? kBusyAgain : kLostAgain, end, wait);
+    }
+
+    bool waited(const char* text, uint64_t end, uint64_t shown)
+    {
+        for (uint64_t said = 0;;) {
+            uint64_t now = system_clock().now_ms();
+            if (cancelled(in))
+                return false;
+            if (now >= end) {
+                if (in.say)
+                    in.say(kTryingAgain);
+                return true;
+            }
+            shown = std::min(shown, ((end - now + 999) / 1000 + kCountS - 1) / kCountS * kCountS);
+            if (in.say && shown != said)
+                in.say(fill(text, {std::to_string(shown)}));
+            said = shown;
+            system_clock().sleep_ms(std::min<uint64_t>(end - now, kTickMs));
+        }
+    }
+};
+
 bool fetch_text(const ReleaseIn& in, const std::string& url, uint64_t cap, const std::string& what, std::string& out,
                 Log& log, std::string& why)
 {
-    out.clear();
-    bool over = false;
+    bool over = false, ok = false;
     HttpGot g;
-    bool ok = http_get(url, agent(in), in.stall_ms, [&](const uint8_t* p, size_t n) {
-        over = out.size() + n > cap;
-        if (!over)
-            out.append((const char*)p, n);
-        return !over;
-    }, in.cancelled, g);
-    if (!g.note.empty())
-        log.line("download " + url + ": " + g.note);
+    Tries t{in, url, log};
+    do {
+        out.clear();
+        ok = http_get(url, agent(in), in.stall_ms, HttpAsk(), [&](const uint8_t* p, size_t n) {
+            t.heard = system_clock().now_ms();
+            over = out.size() + n > cap;
+            if (!over)
+                out.append((const char*)p, n);
+            return !over;
+        }, t.stop(), g);
+        if (!g.note.empty())
+            log.line("download " + url + ": " + g.note);
+    } while (!ok && !over && t.again(g, 0));
     why = cancelled(in) ? kCancelled : over ? what + " is over " + std::to_string(cap) + " bytes" : g.why;
     if (!ok)
         log.line("download " + url + ": " + why + (g.detail.empty() ? "" : " (" + g.detail + ")"));
@@ -349,33 +437,69 @@ bool fetch_file(const ReleaseIn& in, const std::string& url, const std::string& 
                 uint64_t size, uint64_t cap, const std::string& sha, Progress& pr, Log& log, std::string& why)
 {
     std::string part = path + ".part";
-    remove_file(part);
-    FILE* f = open_new(part);
-    if (!f) {
+    FILE* f = nullptr;
+    std::optional<sig::Sha256> h;
+    uint64_t got = 0;
+    auto start = [&] {
+        bool clear = f ? empty_file(f) : remove_file(part) && (f = open_new(part)) != nullptr;
+        h.emplace();
+        pr.done -= got;
+        got = 0;
+        return clear;
+    };
+    if (!start()) {
         why = part + " did not open";
         log.line("download " + url + ": " + why);
         return false;
     }
-    sig::Sha256 h;
-    uint64_t got = 0;
-    bool over = false, wrote = true;
+    bool over = false, wrote = true, ok = false;
     HttpGot g;
-    bool ok = http_get(url, agent(in), in.stall_ms, [&](const uint8_t* p, size_t n) {
-        got += n;
-        over = got > cap;
-        wrote = !over && fwrite(p, 1, n, f) == n;
-        if (wrote) {
-            h.add(p, n);
-            pr.add(n);
+    HttpAsk ask;
+    Tries t{in, url, log};
+    t.answered = pr.done > 0;
+    for (;;) {
+        bool first = true;
+        ok = http_get(url, agent(in), in.stall_ms, ask, [&](const uint8_t* p, size_t n) {
+            t.heard = system_clock().now_ms();
+            if (first && got && !g.start)
+                wrote = start();
+            first = false;
+            got += n;
+            over = got > cap;
+            wrote = wrote && !over && fwrite(p, 1, n, f) == n;
+            if (wrote) {
+                h->add(p, n);
+                pr.add(n);
+            }
+            return wrote;
+        }, t.stop(), g);
+        if (!g.note.empty())
+            log.line("download " + url + ": " + g.note);
+        if (ok && !g.sized && size && got < size) {
+            ok = false;
+            g.lost = true;
+            g.why = "the connection broke";
+            g.detail = std::to_string(got) + " of " + std::to_string(size) + " bytes";
         }
-        return wrote;
-    }, in.cancelled, g);
-    if (!g.note.empty())
-        log.line("download " + url + ": " + g.note);
-    bool flushed = flush_file(f);
-    fclose(f);
+        if (ok || over || !wrote)
+            break;
+        bool other = ask.from && (g.status == 416 || (g.status == 206 && !g.fits));
+        if (!other && !t.again(g, got))
+            break;
+        if (g.fits && !(g.status == 206 && g.tag.empty()))
+            ask.tag = g.tag;
+        if (got && (other || ask.tag.empty() || (g.status == 200 && first)) && !start()) {
+            wrote = false;
+            break;
+        }
+        ask.from = got;
+        log.line("download " + url + ": from byte " + std::to_string(got) + (other ? ", " + g.detail : ""));
+    }
+    bool flushed = f && flush_file(f);
+    if (f)
+        fclose(f);
     uint8_t d[32];
-    h.end(d);
+    h->end(d);
     if (cancelled(in))
         why = kCancelled;
     else if (over)

@@ -45,17 +45,24 @@ bool running_as_root();
 bool running_elevated();
 std::string os_error(bool crt = false);
 
+struct HttpAsk {
+    uint64_t from = 0;
+    std::string tag;
+};
+
 struct HttpGot {
     int status = 0;
-    uint64_t bytes = 0;
-    std::string why, detail, note;
+    bool fits = false, sized = false, lost = false;
+    uint64_t start = 0, bytes = 0;
+    std::string why, detail, note, tag, after;
 };
 
 using HttpSink = std::function<bool(const uint8_t*, size_t)>;
 
 FILE* open_new(const std::string& path, bool owner_only = false);
-bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
-              const std::function<bool()>& cancelled, HttpGot& got);
+bool empty_file(FILE* f);
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpAsk& ask,
+              const HttpSink& sink, const std::function<bool()>& cancelled, HttpGot& got);
 
 #ifdef _WIN32
 std::string token_type();

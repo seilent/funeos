@@ -492,7 +492,8 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json sys/cardlayout sys/ext4 sys/fatid)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard)
+    local play=(core/json net/http sys/cardlayout sys/ext4 sys/fatid)
     if ((lsmode == 0)); then
         sources
         gen "$dir"

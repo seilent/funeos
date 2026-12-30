@@ -13,6 +13,12 @@
 #include "../../board/board.h"
 #include "dsdrate.h"
 
+#ifdef __ELF__
+#define FA_EQS __attribute__((section(".text.fa_eqs")))
+#else
+#define FA_EQS
+#endif
+
 namespace fa {
 
 const uint32_t kEqRateList[kEqRates] = {8000,  11025, 12000,  16000,  22050,  24000,  32000,  44100,  48000,
@@ -1116,12 +1122,12 @@ int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load)
     return std::min((kEqSetBands + kBassBands) * kEqParts, int(kEqParts * room / (c.band * rate / 1000)));
 }
 
-__attribute__((section(".text.fa_eqs"))) const EqPipe* eq_pipe(const EqRateRow& row, uint32_t link)
+FA_EQS const EqPipe* eq_pipe(const EqRateRow& row, uint32_t link)
 {
     return row.pipe && row.pipe->post.rate == link ? row.pipe : nullptr;
 }
 
-__attribute__((section(".text.fa_eqs"))) int eq_parts(const EqRateRow& row, uint32_t link)
+FA_EQS int eq_parts(const EqRateRow& row, uint32_t link)
 {
     const EqPipe* e = eq_pipe(row, link);
     if (!e)
@@ -2271,8 +2277,7 @@ void fa_hbs_up7(const int32_t* h, const int32_t* q, int32_t* out, uint32_t ins);
 }
 #endif
 
-__attribute__((section(".text.fa_eqs"))) static void split_down(const int32_t* h, const int32_t* x, int32_t* y,
-                                                                 uint32_t outs)
+FA_EQS static void split_down(const int32_t* h, const int32_t* x, int32_t* y, uint32_t outs)
 {
 #if defined(__mips__)
     fa_hbs_down7(h, x, y, outs);
@@ -2287,8 +2292,7 @@ __attribute__((section(".text.fa_eqs"))) static void split_down(const int32_t* h
 #endif
 }
 
-__attribute__((section(".text.fa_eqs"))) static void split_up(const int32_t* h, const int32_t* q, int32_t* out,
-                                                               uint32_t ins)
+FA_EQS static void split_up(const int32_t* h, const int32_t* q, int32_t* out, uint32_t ins)
 {
 #if defined(__mips__)
     fa_hbs_up7(h, q, out, ins);
@@ -2303,8 +2307,7 @@ __attribute__((section(".text.fa_eqs"))) static void split_up(const int32_t* h, 
 #endif
 }
 
-__attribute__((section(".text.fa_eqs"))) static void split_run(const EqSplit& sp, EqState& st, EqSplitState& ss,
-                                                                int32_t* buf, uint32_t frames)
+FA_EQS static void split_run(const EqSplit& sp, EqState& st, EqSplitState& ss, int32_t* buf, uint32_t frames)
 {
     while (frames) {
         uint32_t L = std::min(frames, kSplitChunk);
@@ -2355,7 +2358,7 @@ void eq_reset(EqSplitState& st)
     eq_split_start(st);
 }
 
-__attribute__((section(".text.fa_eqs"))) void eq_split_start(EqSplitState& st)
+FA_EQS void eq_split_start(EqSplitState& st)
 {
     memset(st.hd, 0, sizeof st.hd);
     memset(st.hu, 0, sizeof st.hu);
@@ -2364,22 +2367,22 @@ __attribute__((section(".text.fa_eqs"))) void eq_split_start(EqSplitState& st)
     st.carry = 0;
 }
 
-__attribute__((section(".text.fa_eqs"))) bool eq_split_rate(uint32_t rate)
+FA_EQS bool eq_split_rate(uint32_t rate)
 {
     return fd::board::kPcmRateMax >= 352800 && (rate == 352800 || rate == 384000);
 }
 
-__attribute__((section(".text.fa_eqs"))) uint32_t eq_split_bit(uint32_t rate)
+FA_EQS uint32_t eq_split_bit(uint32_t rate)
 {
     return !eq_split_rate(rate) ? 0 : rate == 352800 ? 1 : 2;
 }
 
-__attribute__((section(".text.fa_eqs"))) const EqSplit* eq_split(const EqRateRow& row, uint32_t channels)
+FA_EQS const EqSplit* eq_split(const EqRateRow& row, uint32_t channels)
 {
     return channels == 2 ? row.split : nullptr;
 }
 
-__attribute__((section(".text.fa_eqs"))) int32_t eq_preamp(const EqRateRow& row, uint32_t channels)
+FA_EQS int32_t eq_preamp(const EqRateRow& row, uint32_t channels)
 {
     const EqSplit* sp = eq_split(row, channels);
     return sp ? sp->preamp_q : row.preamp_q;

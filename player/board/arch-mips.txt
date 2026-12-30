@@ -1,6 +1,7 @@
 arch mips
 macro __ANDROID_API__ -
 macro __ARM_NEON -
+macro __ELF__ 1
 macro __MIPSEL__ 1
 macro __SANITIZE_ADDRESS__ -
 macro __SANITIZE_THREAD__ -

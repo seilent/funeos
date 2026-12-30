@@ -111,7 +111,7 @@ public:
     bool saving(const std::string& source) const;
     bool there(const std::string& source) const;
     ListTook take_rows(const std::shared_ptr<ListIn>& in, std::string& why);
-    bool shift(const PlaylistSet& shown, const std::string& source, int d);
+    int shift(const PlaylistSet& shown, const std::string& source, int d);
     void set_card(const std::string& id, uint32_t gen) { waits_.set_card(id, gen); }
     void poll(const std::string& card_id, uint32_t card_gen, bool holding, bool at_rest, bool card_ok);
     ListLoss take_lost() { return waits_.take_lost(); }
@@ -147,6 +147,7 @@ private:
     std::string root_of(const std::string& source) const;
     std::string file_of(const std::string& source) const;
     std::string order_root() const;
+    std::string order_key() const;
     bool here(const Move& m) const;
     void init(Edit& e, const std::string& source) const;
     Edit* load(const std::string& source);
@@ -155,6 +156,8 @@ private:
     void unlink(const Edit& e);
     void settle(Edit& e);
     void leave_taken(const PlaylistSet* scanned);
+    bool find_order();
+    void drop_order();
     void own_order(const PlaylistSet& shown);
     void order_name(const std::string& from, const std::string& to);
     void save_order();

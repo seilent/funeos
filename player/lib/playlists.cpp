@@ -473,13 +473,15 @@ void place_lists(PlaylistSet& set, std::vector<std::string> order)
     sort_lists(set);
 }
 
-std::vector<std::string> read_list_order(const std::string& root, const TreeFs* fs)
+std::vector<std::string> read_list_order(const std::string& root, const TreeFs* fs, int* got)
 {
     std::vector<uint8_t> raw;
     std::string path = root + "/" + kListOrderFile;
     int st = fs ? fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax);
     if (st < 0)
         fprintf(stderr, "funeos: playlist order: %s\n", strerror(-st));
+    if (got)
+        *got = st;
     std::vector<std::string> order;
     std::unordered_set<std::string> seen;
     std::string text = st > 0 ? m3u_text(raw, true) : "";

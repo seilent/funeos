@@ -3470,6 +3470,8 @@ int SdMachine::format(FormatFs fs)
     fmt_hcid_ = !cid.empty() && ident_cid_ == cid ? cid : "";
     fmt_hash_ = fmt_hcid_.empty() || ident_.hash.empty() ? "-" : ident_.hash;
     fmt_ident_ = ident_on_ && ident_cid_ == cid && (!cid.empty() || state_ == SdState::Mounted);
+    if (ident_cid_ != cid)
+        have_vol_ = false;
     char serial[12] = "-";
     if (state_ == SdState::Mounted && ident_on_ && !fmt_hcid_.empty() && ident_.has_serial)
         snprintf(serial, sizeof serial, "%08x", ident_.serial);

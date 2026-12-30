@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
+#include <climits>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -1118,6 +1119,22 @@ void DevCtl::serve(int fd, char* line, int64_t now)
         }
         return say(fd, "err usage");
     }
+#if FD_NET
+    if (!strcmp(w[0], "update")) {
+        long above = -1;
+        if (!update)
+            return say(fd, "err off");
+        if (c == 2 && !strcmp(w[1], "state")) {
+            fill(out, kDevReserve, n, " %s\n", update_note().c_str());
+            return answer(fd, n);
+        }
+        bool look = c >= 2 && !strcmp(w[1], "look");
+        if ((c == 2 && (look || !strcmp(w[1], "get") || !strcmp(w[1], "stop"))) ||
+            (c == 4 && look && !strcmp(w[2], "above") && num(w[3], 0, INT_MAX, above)))
+            return say(fd, update(w[1], above, now) ? "ok" : "err busy");
+        return say(fd, "err usage");
+    }
+#endif
     if (!strcmp(w[0], "quiet")) {
         long ms = 0;
         if (c == 3 && !strcmp(w[1], "on") && num(w[2], 1, kDevWaitMaxMs, ms)) {

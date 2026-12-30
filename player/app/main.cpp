@@ -81,6 +81,7 @@
 #include "scrobsend.h"
 #include "scrobsign.h"
 #include "tagfind.h"
+#include "updfetch.h"
 #include "../sig/sig.h"
 #include "../svc/admit.h"
 #include "../svc/builtin.h"
@@ -26013,12 +26014,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
     if (svc)
         companion.set_svc(&link_svc);
-    uint32_t ring_scrob = 0, ring_fetch = 0, ring_find = 0, ring_tags = 0;
+    uint32_t ring_scrob = 0, ring_fetch = 0, ring_find = 0, ring_tags = 0, ring_upd = 0;
     std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
     std::unique_ptr<ScrobSignIn> sign;
     std::unique_ptr<LyricFind> find;
     std::unique_ptr<TagFind> tag_find;
+    std::unique_ptr<UpdFetch> updf;
     std::unique_ptr<ScrobWeb> sign_web;
     if (net) {
         ScrobOptions so;
@@ -26029,9 +26031,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         so.log = &cardlog;
         so.hosted = board::kHosted;
         if (engine)
-            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
+            so.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags, &ring_upd](uint32_t ms) {
                 ring_scrob = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags, ring_upd}));
             };
         so.hold = [n = net.get()](bool on) { n->hold(kNetHoldScrob, on); };
         so.woke = [&fetch](int64_t at) {
@@ -26065,9 +26067,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fo.dev = dev_dir;
         fo.dir = dirs.data + "/" + kFetchDir;
         if (engine)
-            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
+            fo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags, &ring_upd](uint32_t ms) {
                 ring_fetch = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags, ring_upd}));
             };
         fo.room = [&app] { return app.gate_room(); };
         fo.names = fetch_names;
@@ -26088,9 +26090,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fio.art = &art;
         fio.hold = [n = net.get()](bool on) { n->hold(kNetHoldFind, on); };
         if (engine)
-            fio.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
+            fio.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags, &ring_upd](uint32_t ms) {
                 ring_find = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags, ring_upd}));
             };
         fio.room = [&app] { return app.gate_room(); };
         find = std::make_unique<LyricFind>(fio);
@@ -26104,9 +26106,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         tfo.net = net.get();
         tfo.hold = [n = net.get()](bool on) { n->hold(kNetHoldTags, on); };
         if (engine)
-            tfo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags](uint32_t ms) {
+            tfo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags, &ring_upd](uint32_t ms) {
                 ring_tags = ms;
-                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags}));
+                e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags, ring_upd}));
             };
         tfo.room = [&app] { return app.gate_room(); };
         tfo.free_at = [f = fetch.get()] { return f->host_free(kMbHost); };
@@ -26116,6 +26118,35 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_tag_find_calls({[l = tag_find.get()](const TagQuery& q) { l->app_search(q); },
                                 [l = tag_find.get()] { l->app_stop(); }});
         companion.set_tag_finder(tag_find.get());
+        if (sys && art_up) {
+            UpdFetchOptions ufo;
+            ufo.net = net.get();
+            ufo.art = &art;
+            ufo.open = board::image_intake(board::kUpdateKind, sys->card_writer().empty());
+            ufo.hold = [n = net.get()](bool on) { n->hold(kNetHoldUpdate, on); };
+            if (engine)
+                ufo.raise = [e = engine.get(), &ring_scrob, &ring_fetch, &ring_find, &ring_tags,
+                             &ring_upd](uint32_t ms) {
+                    ring_upd = ms;
+                    e->raise_ring(std::max({ring_scrob, ring_fetch, ring_find, ring_tags, ring_upd}));
+                };
+            ufo.room = [&app] { return app.gate_room(); };
+            ufo.left = [s = sys.get()] { return s->image_left_seq(); };
+            ufo.ready = [&app](const UpdDone& d) {
+                app.link_update_ready(now_ns() / 1000000, false, d.name, "", d.version, d.seq);
+            };
+            updf = std::make_unique<UpdFetch>(ufo);
+            watch(updf->event_fd());
+#if FD_DEVCTL
+            devctl.update = [u = updf.get()](const char* verb, long above, int64_t now) {
+                return !strcmp(verb, "get")    ? u->start(now)
+                       : !strcmp(verb, "stop") ? u->stop(now)
+                       : above >= 0            ? u->look_above(now, (uint32_t)above)
+                                               : u->look(now);
+            };
+            devctl.update_note = [u = updf.get()] { return u->note(); };
+#endif
+        }
         companion.set_fetch_done([&fetch, &find](const LrcDone& d) {
             if (find)
                 find->lrc_done(d);
@@ -26266,8 +26297,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     };
     scrob_dev();
     bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, tags_woke = false;
+    bool upd_woke = false;
     bool scrob_viewed = false;
-    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0, tags_next = 0;
+    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0, tags_next = 0, upd_next = -1;
     ScrobSignFacts sign_facts;
     auto net_time_set = [&](int64_t at) {
         int64_t ws = net_clock.wall_target((int64_t)time(nullptr));
@@ -26619,6 +26651,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         player.save_now(true);
 #if FD_NET
         companion.web_heard_all();
+        if (updf)
+            updf->quit();
 #endif
         app.listen_quit();
         rd.stopped = true;
@@ -27152,6 +27186,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(find->due(nms));
         if (tag_find && tag_find->due(nms) >= 0)
             limit(tag_find->due(nms));
+        if (updf && updf->due(nms) >= 0)
+            limit(updf->due(nms));
 #endif
 #if FD_WEB
         if (web && web->next_at(nms) >= 0)
@@ -27657,6 +27693,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 companion.art_done(nms);
 #if FD_NET
+                upd_woke = upd_woke || (updf && updf->busy());
             } else if (svc && svc->owns(fd)) {
             } else if (scrob && fd == scrob->event_fd()) {
                 scrob->drain();
@@ -27676,6 +27713,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (tag_find && fd == tag_find->event_fd()) {
                 tag_find->drain();
                 tags_woke = true;
+            } else if (updf && fd == updf->event_fd()) {
+                updf->drain();
+                upd_woke = true;
 #endif
             } else if (sys && fd == sys->fd()) {
                 sys->on_uevent();
@@ -27901,7 +27941,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             app.set_idle_hold(uac.live() ||
                               (sys && (sys->external_power() || (sys->usb_audio() && sys->usb_configured()))));
 #if FD_NET
-            app.set_download_hold(svc && svc->download_hold(nms));
+            app.set_download_hold((svc && svc->download_hold(nms)) || (updf && updf->holding()));
 #endif
             app.set_quiet_hold(uac.live());
             if (sys && sys->mtp_seen() != mtp_seen) {
@@ -28359,6 +28399,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             int64_t d = tag_find->due(nms);
             tags_next = d >= 0 ? d : nms + kFetchPollMs;
         }
+        if (updf && (upd_woke || updf->kicked() || (upd_next >= 0 && nms >= upd_next))) {
+            upd_woke = false;
+            bool ring = !engine || !player.playing() || engine->ring_raised();
+            updf->tick(nms, upd_facts(app, net.get(), sys.get(), nms, ring));
+            upd_next = updf->due(nms);
+        }
         svc_rests = !svc || rests(svc->next_at(nms));
 #endif
         prof::src_end(ps);
@@ -28602,7 +28648,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
             sf.installing = svc && svc->installing();
             sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind |
-                                                  kNetHoldTags | kNetHoldWeb | kNetHoldSync | kNetHoldRadio));
+                                                  kNetHoldTags | kNetHoldWeb | kNetHoldSync | kNetHoldUpdate |
+                                                  kNetHoldRadio));
             sf.net_busy = sf.net_busy || (scrob && scrob->inflight());
 #endif
             sleep_loop->step(nms, sf, player.playing());
@@ -29226,6 +29273,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         player.save_now(true);
 #if FD_NET
         companion.web_heard_all();
+        if (updf)
+            updf->quit();
 #endif
         app.listen_quit();
         if (engine)

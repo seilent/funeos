@@ -48,6 +48,8 @@ public:
     bool off(const HandFacts& f) const;
     Go ready(int64_t now, const HandFacts& f, bool busy = false);
     Go send(int64_t now, HttpRequest&& r, std::shared_ptr<NetSink> sink, uint64_t bytes);
+    Go load(int64_t now, HttpRequest&& r, std::shared_ptr<NetSink> sink, uint64_t bytes);
+    bool asked() const { return req_ != 0; }
     int event_fd() const { return box_->fd; }
     void drain();
 

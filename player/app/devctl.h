@@ -60,6 +60,10 @@ public:
     std::function<int()> volume, period;
     std::function<bool(const std::string&)> radio_play;
     std::function<std::string()> radio_note;
+#if FD_NET
+    std::function<bool(const char* verb, long above, int64_t now)> update;
+    std::function<std::string()> update_note;
+#endif
 
     bool flag();
     bool armed() const { return armed_; }

@@ -38,6 +38,7 @@ constexpr uint32_t kNetHoldSign = 32;
 constexpr uint32_t kNetHoldFind = 64;
 constexpr uint32_t kNetHoldTags = 128;
 constexpr uint32_t kNetHoldSync = 256;
+constexpr uint32_t kNetHoldUpdate = 512;
 constexpr uint32_t kNetHoldRadio = 1024;
 
 struct HttpRequest {

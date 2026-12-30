@@ -149,13 +149,18 @@ HandNet::Go HandNet::ready(int64_t now, const HandFacts& f, bool busy)
 
 HandNet::Go HandNet::send(int64_t now, HttpRequest&& r, std::shared_ptr<NetSink> sink, uint64_t bytes)
 {
-    long need = (long)((bytes + (uint64_t)kFetchTlsBytes) >> 10) + 1;
-    if (o_.room && o_.room() < need)
-        return now - from_ >= kFindLinkMs ? Go::NoRoom : Go::Wait;
     r.cls = NetClass::Api;
     r.prio = kPrioCatalog;
     r.max_idle_ms = kFetchConnIdleMs;
     r.total_ms = kFindRequestMs;
+    return load(now, std::move(r), std::move(sink), bytes);
+}
+
+HandNet::Go HandNet::load(int64_t now, HttpRequest&& r, std::shared_ptr<NetSink> sink, uint64_t bytes)
+{
+    long need = (long)((bytes + (uint64_t)kFetchTlsBytes) >> 10) + 1;
+    if (o_.room && o_.room() < need)
+        return now - from_ >= kFindLinkMs ? Go::NoRoom : Go::Wait;
     r.log_hops = true;
     sink_ = std::move(sink);
     std::shared_ptr<Inbox> box = box_;

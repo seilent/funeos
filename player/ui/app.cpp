@@ -12647,8 +12647,8 @@ bool App::quiet_waits(const PlArm& a) const
 
 bool App::quiet_idle(int64_t now) const
 {
-    return sys_ && !po_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() &&
-           !quiet_waits(arm_);
+    return sys_ && !po_ && !download_hold_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs &&
+           sys_->battery_ok() && !quiet_waits(arm_);
 }
 
 int64_t App::quiet_until() const
@@ -12662,7 +12662,7 @@ int64_t App::quiet_until() const
 bool App::go_waits(bool transfer) const
 {
     return !sys_ || !card_mounted() || !upd_art_ || !sys_->battery_ok() || quiet_waits(go_) ||
-           (transfer && ((link_ && link_->latched()) || upd_art_->copying())) || sys_->exported() ||
+           (transfer && ((link_ && link_->latched()) || upd_art_->copying() || download_hold_)) || sys_->exported() ||
            sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run() || sys_->poweroff_wanted() ||
            update_hold() || (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ ||
            upt_ready_ || rescue_ || po_;

@@ -297,6 +297,7 @@ lib app/handnet.cpp net
 lib app/radio.cpp net
 lib app/lyricfind.cpp net
 lib app/tagfind.cpp net
+lib app/updfetch.cpp net
 lib app/fetchart.cpp net
 lib link/webauth.cpp web
 lib link/weblink.cpp web

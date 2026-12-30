@@ -1129,7 +1129,7 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             return answer(fd, n);
         }
         bool look = c >= 2 && !strcmp(w[1], "look");
-        if ((c == 2 && (look || !strcmp(w[1], "get") || !strcmp(w[1], "stop"))) ||
+        if ((c == 2 && (look || !strcmp(w[1], "get") || !strcmp(w[1], "stop") || !strcmp(w[1], "day"))) ||
             (c == 4 && look && !strcmp(w[2], "above") && num(w[3], 0, INT_MAX, above)))
             return say(fd, update(w[1], above, now) ? "ok" : "err busy");
         return say(fd, "err usage");

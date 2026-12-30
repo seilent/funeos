@@ -167,7 +167,8 @@ UpdFacts upd_facts(const App& app, const NetService* net, const Sys* sys, int64_
 }
 
 UpdFetch::UpdFetch(const UpdFetchOptions& o)
-    : art_(o.art), service_(o.net), open_(o.open), left_(o.left), ready_(o.ready), net_("update", o)
+    : art_(o.art), service_(o.net), open_(o.open), left_(o.left), ready_(o.ready), looked_(o.looked),
+      net_("update", o), day_s_(o.looked_s)
 {
 }
 
@@ -183,6 +184,8 @@ void UpdFetch::drop_sink()
 
 void UpdFetch::quit()
 {
+    if (day_)
+        day_drop(true);
     drop_sink();
     net_.begin();
     net_.keep(false);
@@ -192,9 +195,13 @@ void UpdFetch::quit()
 
 void UpdFetch::to(Step s, UpdPhase p, UpdWhy w, int64_t now)
 {
+    step_ = s;
+    if (day_ && p != UpdPhase::Newer) {
+        kick_ = true;
+        return;
+    }
     if (p != view_.phase)
         from_ = now;
-    step_ = s;
     view_.phase = p;
     view_.why = w;
     kick_ = true;
@@ -216,10 +223,62 @@ void UpdFetch::end(UpdPhase p, UpdWhy w, int64_t now)
                   (unsigned long long)view_.done, (unsigned long long)row_.size, upd_why_name(w));
     } else {
         log_event("funeos: update look ended, %s\n", upd_why_name(w));
+        if (day_) {
+            day_done(p, w, now);
+            return;
+        }
+        if (w == UpdWhy::UpToDate)
+            day_done(p, w, now);
         row_ = FeedRow();
         sig_.clear();
     }
     to(Step::None, p, w, now);
+}
+
+void UpdFetch::newer(int64_t now)
+{
+    net_.keep(false);
+    view_.version = row_.version;
+    view_.notes = row_.notes;
+    view_.size = row_.size;
+    log_event("funeos: update look, %s is out, %llu bytes\n", row_.version.c_str(), (unsigned long long)row_.size);
+    day_done(UpdPhase::Newer, UpdWhy::None, now);
+    to(Step::None, UpdPhase::Newer, UpdWhy::None, now);
+}
+
+void UpdFetch::day_drop(bool back)
+{
+    day_ = false;
+    if (back) {
+        row_ = std::move(old_row_);
+        sig_ = std::move(old_sig_);
+        low_ = old_low_;
+    }
+    old_row_ = FeedRow();
+    old_sig_.clear();
+}
+
+void UpdFetch::day_done(UpdPhase p, UpdWhy w, int64_t now)
+{
+    bool told = p == UpdPhase::Newer || w == UpdWhy::UpToDate || w == UpdWhy::Server || w == UpdWhy::List ||
+                w == UpdWhy::Signature;
+    if (told && service_->clock().tls_known()) {
+        day_s_ = service_->clock().tls_now();
+        if (looked_)
+            looked_(day_s_);
+    }
+    day_at_ = now + kUpdDayAgainMs;
+    if (!day_)
+        return;
+    day_drop(p != UpdPhase::Newer && w != UpdWhy::UpToDate);
+    if (w == UpdWhy::UpToDate) {
+        view_ = UpdView();
+        row_ = FeedRow();
+        sig_.clear();
+    }
+    if (p != UpdPhase::Newer)
+        step_ = Step::None;
+    kick_ = true;
 }
 
 void UpdFetch::pause(UpdWhy w, int64_t now)
@@ -242,9 +301,15 @@ bool UpdFetch::look_from(int64_t now, uint32_t above, bool low)
 {
     if (busy() || !open_)
         return false;
+    if (day_) {
+        old_row_ = std::move(row_);
+        old_sig_ = std::move(sig_);
+        old_low_ = low_;
+    } else {
+        view_ = UpdView();
+    }
     row_ = FeedRow();
     sig_.clear();
-    view_ = UpdView();
     above_ = above;
     low_ = low;
     net_.begin();
@@ -254,10 +319,43 @@ bool UpdFetch::look_from(int64_t now, uint32_t above, bool low)
 
 bool UpdFetch::look(int64_t now)
 {
+    if (day_) {
+        day_drop(false);
+        view_ = UpdView();
+        to(step_, UpdPhase::Looking, UpdWhy::None, now);
+        return true;
+    }
     uint32_t floor = art_->update_floor();
     if (!busy() && !open_)
         to(Step::None, UpdPhase::Failed, UpdWhy::Closed, now);
     return look_from(now, floor ? floor - 1 : 0, false);
+}
+
+void UpdFetch::look_day(int64_t now)
+{
+    if (day_at_ < 0)
+        day_at_ = now + kUpdDayWaitMs;
+    if (now < day_at_ || busy() || !open_)
+        return;
+    day_at_ = now + kUpdDayWaitMs;
+    if (!service_->clock().tls_known())
+        return;
+    int64_t t = service_->clock().tls_now();
+    if (t < day_s_) {
+        day_s_ = t;
+        if (looked_)
+            looked_(t);
+    }
+    if (day_s_ > 0 && t - day_s_ < kUpdDayS)
+        return;
+    uint32_t floor = art_->update_floor();
+#if FD_DEVCTL
+    if (!floor && !day_dev_)
+        return;
+#endif
+    log_event("funeos: update look of the day\n");
+    day_ = true;
+    look_from(now, floor ? floor - 1 : 0, false);
 }
 
 #if FD_DEVCTL
@@ -280,8 +378,18 @@ std::string UpdFetch::note() const
 
 bool UpdFetch::start(int64_t now)
 {
-    if (busy() || sig_.empty())
+    const bool cut = day_;
+    if (cut) {
+        net_.begin();
+        ask_ = 0;
+        step_ = Step::None;
+        day_drop(true);
+    }
+    if (busy() || sig_.empty()) {
+        if (cut)
+            net_.keep(false);
         return false;
+    }
     off_ = best_ = 0;
     tries_ = 0;
     moved_at_ = begun_ = now;
@@ -350,12 +458,7 @@ void UpdFetch::stored(const UpdDone& d, const UpdFacts& f, int64_t now)
             return;
         }
         net_.begin();
-        net_.keep(false);
-        view_.version = row_.version;
-        view_.notes = row_.notes;
-        view_.size = row_.size;
-        log_event("funeos: update look, %s is out, %llu bytes\n", row_.version.c_str(), (unsigned long long)row_.size);
-        to(Step::None, UpdPhase::Newer, UpdWhy::None, now);
+        newer(now);
         return;
     }
     if (d.kind == UpdJob::Data) {
@@ -430,7 +533,22 @@ void UpdFetch::got_list(const std::string& text, int64_t now)
         return;
     }
     row_ = *r;
+    row_.notes.clear();
+    std::vector<const FeedRow*> since;
+    for (const FeedRow& x : list.release)
+        if (x.board == board::kName && x.seq > sig::running_seq() && x.seq <= r->seq)
+            since.push_back(&x);
+    std::sort(since.begin(), since.end(), [](const FeedRow* a, const FeedRow* b) { return a->seq > b->seq; });
+    for (const FeedRow* x : since)
+        for (const std::string& l : x->notes)
+            row_.notes.push_back(x->version + " " + l);
     net_.begin();
+    if (day_ && !old_sig_.empty() && old_row_.version == row_.version && old_row_.sig_sha == row_.sig_sha &&
+        old_row_.sha == row_.sha && old_row_.size == row_.size) {
+        sig_ = old_sig_;
+        newer(now);
+        return;
+    }
     to(Step::Sig, UpdPhase::Looking, UpdWhy::None, now);
 }
 
@@ -510,7 +628,8 @@ void UpdFetch::guard(const UpdFacts& f, int64_t now)
         return;
     bool load = step_ >= Step::Begin, late = load && now - moved_at_ >= kUpdGiveUpMs;
     UpdWhy w = f.hand.storage || (load && kUpdCard && f.format) ? UpdWhy::Storage
-               : net_.off(f.hand)                               ? UpdWhy::NoWifi
+               : net_.off(f.hand) || (day_ && !f.hand.up)       ? UpdWhy::NoWifi
+               : day_ && !f.awake                               ? UpdWhy::Stopped
                : load && !f.battery                             ? UpdWhy::Battery
                : load && kUpdCard && !f.card                    ? UpdWhy::NoCard
                : late                                           ? last_
@@ -673,7 +792,7 @@ void UpdFetch::tick(int64_t now, const UpdFacts& f)
     view_.percent = view_.phase == UpdPhase::Done ? 100
                     : view_.size                  ? (int)std::min<uint64_t>(at * 100 / view_.size, 99)
                                                   : 0;
-    view_.waited_s = busy() ? (int)((now - from_) / 1000) : 0;
+    view_.waited_s = busy() && !day_ ? (int)((now - from_) / 1000) : 0;
     view_.still_s = step_ == Step::Ask || step_ == Step::Load ? (int)((now - moved_at_) / 1000) : 0;
     view_.retry_s = step_ == Step::Pause ? (int)(std::max<int64_t>(next_at_ - now, 0) + 999) / 1000 : 0;
 }

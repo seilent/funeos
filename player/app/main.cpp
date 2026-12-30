@@ -26135,12 +26135,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             ufo.ready = [&app](const UpdDone& d) {
                 app.link_update_ready(now_ns() / 1000000, false, d.name, "", d.version, d.seq);
             };
+            const std::string look = dirs.data + "/upd.look";
+            if (std::vector<uint8_t> b; read_file(look, b, 24))
+                ufo.looked_s = atoll(std::string(b.begin(), b.end()).c_str());
+            ufo.looked = [&persist, look](int64_t s) {
+                std::string t = std::to_string(s);
+                persist.write(look, {t.begin(), t.end()}, "", board::kDataMode);
+            };
             updf = std::make_unique<UpdFetch>(ufo);
             watch(updf->event_fd());
 #if FD_DEVCTL
             devctl.update = [u = updf.get()](const char* verb, long above, int64_t now) {
                 return !strcmp(verb, "get")    ? u->start(now)
                        : !strcmp(verb, "stop") ? u->stop(now)
+                       : !strcmp(verb, "day")  ? u->day_dev()
                        : above >= 0            ? u->look_above(now, (uint32_t)above)
                                                : u->look(now);
             };
@@ -26297,7 +26305,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     };
     scrob_dev();
     bool scrob_woke = false, fetch_woke = false, sign_woke = false, find_woke = false, tags_woke = false;
-    bool upd_woke = false;
+    bool upd_woke = false, upd_told = false;
     bool scrob_viewed = false;
     int64_t scrob_next = 0, fetch_next = 0, sign_next = 0, find_next = 0, tags_next = 0, upd_next = -1;
     ScrobSignFacts sign_facts;
@@ -27188,6 +27196,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(tag_find->due(nms));
         if (updf && updf->due(nms) >= 0)
             limit(updf->due(nms));
+        if (std::exchange(upd_told, false))
+            limit(nms);
 #endif
 #if FD_WEB
         if (web && web->next_at(nms) >= 0)
@@ -28399,10 +28409,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             int64_t d = tag_find->due(nms);
             tags_next = d >= 0 ? d : nms + kFetchPollMs;
         }
+        const bool upd_awake = app.screen_on() || player.playing();
+        if (updf && upd_awake && net->link_up() && !net->netoff())
+            updf->look_day(nms);
         if (updf && (upd_woke || updf->kicked() || (upd_next >= 0 && nms >= upd_next))) {
             upd_woke = false;
             bool ring = !engine || !player.playing() || engine->ring_raised();
-            updf->tick(nms, upd_facts(app, net.get(), sys.get(), nms, ring));
+            UpdFacts uf = upd_facts(app, net.get(), sys.get(), nms, ring);
+            uf.awake = upd_awake;
+            const UpdPhase was = updf->view().phase;
+            updf->tick(nms, uf);
+            upd_told = updf->view().phase != was;
             upd_next = updf->due(nms);
         }
         svc_rests = !svc || rests(svc->next_at(nms));

@@ -72,7 +72,7 @@ int usage()
                     "         hold: Wi-Fi stays on for S seconds (1 to 43200), the player does not sleep meanwhile\n"
                     "         off S: Wi-Fi is off for S seconds and on again after them, from a sleep too\n"
                     "       funeos-devctl btmenu on|off|state | btmenu tap ADDRESS\n"
-                    "       funeos-devctl update look [above SEQ] | update get | update stop | update state\n"
+                    "       funeos-devctl update look [above SEQ] | update get | update stop | update day | update state\n"
                     "       funeos-devctl tap ID [MS] | longpress ID [MS] | reveal ID\n"
                     "       funeos-devctl swipe FROM TO MS [STEPS] [--back] [--key play|prev|next|volup|voldown AT]\n"
                     "         --back: one touch goes to TO and straight back, MS and STEPS each way\n"

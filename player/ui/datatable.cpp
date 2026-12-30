@@ -303,6 +303,7 @@ const std::vector<DataPath>& data_paths()
         {"update/", T},
         {"pkg.ck", T},
         {"upd.ck", T},
+        {"upd.look", T},
         {"home.bin", T},
         {"cards/*/library.bin", T},
         {"cards/*/paths.bin", T},

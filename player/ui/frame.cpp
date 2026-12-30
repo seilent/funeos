@@ -5319,6 +5319,31 @@ size_t FrameScratch::window_bytes() const
 
 namespace {
 
+bool fill_slid(const Op& p, const Op& n, Rect& strip)
+{
+    if (n.kind != OpKind::Fill || n.layer || n.over_of || !n.bounds.empty() || n.join || n.seam != Seam::None ||
+        toned(n) || !n.xf.plain() || !n.xf.still() || n.xf.swivel || n.xf.cam)
+        return false;
+    Op moved = p;
+    moved.src = n.src;
+    if (!moved.same(n))
+        return false;
+    const Rect in = p.src.intersect(n.src), all = p.src.unite(n.src);
+    if (in.empty() || (in.x0 != all.x0) + (in.y0 != all.y0) + (in.x1 != all.x1) + (in.y1 != all.y1) != 1)
+        return false;
+    strip = all;
+    if (in.x0 != all.x0)
+        strip.x1 = in.x0;
+    else if (in.y0 != all.y0)
+        strip.y1 = in.y0;
+    else if (in.x1 != all.x1)
+        strip.x0 = in.x1;
+    else
+        strip.y0 = in.y1;
+    strip = strip.intersect(n.clip);
+    return true;
+}
+
 Rect damage_walks(const Frame& prev, const Frame& next, const FrameSources& src, const Walk* pw, const Walk* nw,
                   DamageList* out)
 {
@@ -5353,7 +5378,9 @@ Rect damage_walks(const Frame& prev, const Frame& next, const FrameSources& src,
         rank_p[common++] = match[i];
         const Op& po = prev.ops[p->op];
         const Op& no = next.ops[e.op];
-        if (!po.same(no) || !chain_same(prev, *p, next, e)) {
+        if (Rect r; e.depth == 0 && fill_slid(po, no, r)) {
+            put(r);
+        } else if (!po.same(no) || !chain_same(prev, *p, next, e)) {
             put(p->b);
             put(e.b);
         } else if (po.version != no.version) {

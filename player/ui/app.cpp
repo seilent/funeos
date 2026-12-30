@@ -69,6 +69,7 @@ constexpr int64_t kIdleWarnMs = 60000;
 constexpr int64_t kPassAfterMs = 60000;
 constexpr int64_t kWifiPageDarkMs = 60000;
 constexpr int64_t kQuietIdleMs = 30000;
+constexpr int64_t kQuietStayMs = 10000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kPowerOweMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
@@ -12391,6 +12392,14 @@ bool App::quiet_idle(int64_t now) const
 {
     return sys_ && !po_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs && sys_->battery_ok() &&
            !quiet_waits(arm_);
+}
+
+int64_t App::quiet_until() const
+{
+    bool due = arm_.on && !go_.on && prefs().minor_updates && sys_ && sys_->battery_ok() && !quiet_waits(arm_) &&
+               card_mounted() && upd_art_ && !sys_->usb_mtp_up() && !(player_ && player_->playing()) && !quiet_hold_ &&
+               over_ == Over::None && !kbd_.active();
+    return due ? std::max(quiet_from_, last_input_) + kQuietIdleMs : 0;
 }
 
 bool App::go_waits(bool transfer) const
@@ -37370,6 +37379,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::Playing;
     if (!menu && !playing && now < stay_until())
         return SleepBlock::Wait;
+    if (int64_t due = menu ? 0 : quiet_until(); due && now < due + kQuietStayMs)
+        return SleepBlock::Update;
     if (board::kSleepAuto && !f.display_down)
         return SleepBlock::Display;
     if (lpa && !f.lpa_ready)
@@ -43904,8 +43915,13 @@ int64_t App::wake_step() const
         take(end - kIdleWarnMs);
         take(end);
     }
-    if (off_ && board::kSleep)
+    if (off_ && board::kSleep) {
         take(std::max(sleep_again_, stay_until()));
+        if (int64_t due = quiet_until()) {
+            take(due);
+            take(due + kQuietStayMs);
+        }
+    }
     if (off_ && pass_wait_)
         take(std::max(off_at_, last_input_) + kPassAfterMs);
     if (now_ < wifi_until_)

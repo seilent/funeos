@@ -3821,6 +3821,7 @@ private:
     void first_act(LedPage::Act a, int64_t now);
     void first_end(int64_t now);
     bool quiet_idle(int64_t now) const;
+    int64_t quiet_until() const;
     struct PlArm;
     bool quiet_waits(const PlArm& a) const;
     bool go_waits(bool transfer = true) const;

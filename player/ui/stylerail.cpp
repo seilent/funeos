@@ -336,7 +336,7 @@ constexpr double kTiltTone = 0.34, kPushBeside = 0.7;
 constexpr int kPushGap = 120, kPushSpan = px_of(tok::rail_x0) + kPushGap, kPushNear = 80, kPushWait = 160,
               kPushInk = 4, kPushCut = 12, kPushLast = 100, kPushStep = 8;
 constexpr double kFlyWait = 0.3, kBarIn = 0.8;
-constexpr int kBarOutMs = 120;
+constexpr int kBarOutMs = 120, kBlendW = 336;
 constexpr int kUpTop = 1420, kUpLow = 216, kUpFoot = 1250, kUpOut = 170, kUpLag = 40, kUpDrop = 280;
 constexpr int kRunTop = 1030, kRunTurn = 654, kRunLow = 460;
 constexpr int kUpFace = 560, kUpWords = 480, kUpPart = 230, kUpBar = 400, kUpRing = 444;
@@ -7760,6 +7760,22 @@ void Style::flight_ops(Frame& f, uint16_t first, int64_t t, const Fly& at, Rect 
             o->gain = gain;
         }
     }
+    int hero = hero_src().cell, over = kBlendW * kOne - w;
+    bool lands = (hero_pair() || head_pair()) && move_.near < 0 && t < ms;
+    if (lands && over > 0 && fc != hero && card_cell(fc, hero, kHeroSide) == hero)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpFlyRing))) {
+            Rect b = cell_box(hero);
+            fx k = fx_div(w, fx_int(b.x1 - b.x0));
+            o->layer = kStyArt;
+            o->version = art_take(hero);
+            o->src = b;
+            o->xf = Xform::at(x - fx_mul(k, fx_int(b.x0)), y - fx_mul(k, fx_int(b.y0)));
+            o->xf.scale = k;
+            o->sample = Sample::Linear;
+            o->gain = gain;
+            o->a = std::min(256, (int)((int64_t)over * 256 / ((kBlendW - kHeroSide) * kOne)));
+            o->clip = view;
+        }
     bool bare = grow_from() == move_.to && !flight_veiled() && sides_[move_.from].screen == (int)Screen::Np;
     bool own = sides_[grow_from()].screen == (int)Screen::Np;
     if (flight_veiled() || ((bare || own) && t < ms))

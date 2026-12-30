@@ -38,6 +38,7 @@ constexpr uint32_t kNetHoldSign = 32;
 constexpr uint32_t kNetHoldFind = 64;
 constexpr uint32_t kNetHoldTags = 128;
 constexpr uint32_t kNetHoldSync = 256;
+constexpr uint32_t kNetHoldRadio = 1024;
 
 struct HttpRequest {
     std::string method = "GET", url;
@@ -50,7 +51,7 @@ struct HttpRequest {
     int connect_ms = 10000, first_byte_ms = 15000, idle_ms = 15000, queue_ms = 0, total_ms = 0, max_idle_ms = 0;
     uint64_t body_cap = 512 * 1024;
     int redirects = 5;
-    bool anchor = false, bootstrap = false, same_host = false, log_hops = false, no_resend = false;
+    bool anchor = false, bootstrap = false, same_host = false, log_hops = false, no_resend = false, plain = false;
     std::vector<std::string> hosts;
 };
 

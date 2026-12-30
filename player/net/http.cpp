@@ -63,12 +63,13 @@ const std::string* HttpResponse::header(const std::string& name) const
     return nullptr;
 }
 
-void HttpParser::reset(bool head_request)
+void HttpParser::reset(bool head_request, bool icy)
 {
     st_ = St::Head;
     r_ = HttpResponse();
     line_.clear();
     head_req_ = head_request;
+    icy_ = icy;
     keep_ = started_ = false;
     left_ = 0;
     info_ = trailers_ = 0;
@@ -96,7 +97,11 @@ bool HttpParser::head_done()
         return true;
     };
     std::string l;
-    if (!next(l) || l.size() < 12 || l.compare(0, 7, "HTTP/1.") != 0 || (l[7] != '0' && l[7] != '1') || l[8] != ' ')
+    if (!next(l))
+        return false;
+    if (icy_ && l.compare(0, 4, "ICY ") == 0)
+        l.replace(0, 3, "HTTP/1.0");
+    if (l.size() < 12 || l.compare(0, 7, "HTTP/1.") != 0 || (l[7] != '0' && l[7] != '1') || l[8] != ' ')
         return false;
     r_.minor = l[7] - '0';
     for (int i = 9; i < 12; i++)

@@ -68,6 +68,16 @@ sockaddr_in sock_addr(uint32_t addr, int port)
 
 bool idempotent(const std::string& m) { return m == "GET" || m == "HEAD"; }
 
+bool plain_ok(const HttpRequest& r)
+{
+    if (r.cls != NetClass::Stream || r.method != "GET" || !r.body.empty() || r.body_read)
+        return false;
+    for (const auto& h : r.headers)
+        if (h.first != "Icy-MetaData")
+            return false;
+    return true;
+}
+
 bool same_origin(const Url& a, const Url& b) { return a.scheme == b.scheme && a.host == b.host && a.port == b.port; }
 
 void scrub(std::string& s)
@@ -149,6 +159,7 @@ struct NetService::Req {
     std::string suite, version;
     bool resumed = false, over_cap = false, wrote = false, resend_refused = false, peer_closed = false;
     bool dated = false;
+    bool tls() const { return raw ? rc.tls : u.tls(); }
     ~Req()
     {
         scrub(r.body);
@@ -597,8 +608,12 @@ void NetService::commands()
                 finish(r, NetResult::NoNetwork, off_ ? "netoff" : "no link");
                 break;
             }
-            if (!r->raw && (!url_parse(r->r.url, r->u) || !r->u.tls())) {
+            if (!r->raw && (!url_parse(r->r.url, r->u) || (!r->u.tls() && !r->r.plain))) {
                 finish(r, NetResult::BadReply, "not an https url");
+                break;
+            }
+            if (!r->raw && r->r.plain && !plain_ok(r->r)) {
+                finish(r, NetResult::BadReply, "a request that http is not for");
                 break;
             }
             if (!r->raw && !r->r.hosts.empty() && !url_in(r->u, r->r.hosts)) {
@@ -699,7 +714,7 @@ NetService::Req* NetService::pick(int slot)
     auto best = [&](auto pred) -> Req* {
         Req* b = nullptr;
         for (Req* r : queue_)
-            if (pred(r) && (tls_up_ || !(r->raw ? r->rc.tls : true)) && (!b || r->r.prio < b->r.prio))
+            if (pred(r) && (tls_up_ || !r->tls()) && (!b || r->r.prio < b->r.prio))
                 b = r;
         return b;
     };
@@ -729,7 +744,7 @@ NetService::Req* NetService::pick(int slot)
 
 bool NetService::tls_waits() const
 {
-    return !tls_up_ && std::any_of(queue_.begin(), queue_.end(), [](Req* q) { return q->raw ? q->rc.tls : true; });
+    return !tls_up_ && std::any_of(queue_.begin(), queue_.end(), [](Req* q) { return q->tls(); });
 }
 
 void NetService::seed(int64_t now)
@@ -788,7 +803,7 @@ void NetService::acquire(Req* r)
 {
     const std::string& host = r->raw ? r->rc.host : r->u.host;
     int port = r->raw ? r->rc.port : r->u.port;
-    bool tls = r->raw ? r->rc.tls : true;
+    bool tls = r->tls();
     r->st = Req::St::Conn;
     if (!r->raw) {
         for (auto& it : conns_) {
@@ -839,7 +854,7 @@ NetService::Conn* NetService::make_conn(Req* r)
     c->id = obj_++;
     c->host = r->raw ? r->rc.host : r->u.host;
     c->port = r->raw ? r->rc.port : r->u.port;
-    c->tls = r->raw ? r->rc.tls : true;
+    c->tls = r->tls();
     c->raw = r->raw;
     c->bootstrap = !r->raw && r->r.bootstrap;
     c->anchor = !r->raw && r->r.anchor && r->redirects == 0;
@@ -1060,7 +1075,7 @@ void NetService::conn_ready(Conn* c)
         r->out += q.body;
     r->body_left = q.body_read ? q.body_size : 0;
     r->out_at = 0;
-    r->parser.reset(q.method == "HEAD");
+    r->parser.reset(q.method == "HEAD", q.plain);
     r->headed = false;
     r->st = Req::St::Send;
     drive(r);
@@ -1194,7 +1209,7 @@ bool NetService::on_head(Req* r)
                 finish(r, NetResult::BadReply, "bad redirect");
                 return false;
             }
-            if (!n.tls()) {
+            if (!n.tls() && !r->r.plain) {
                 finish(r, NetResult::BadReply, "redirect to http refused");
                 return false;
             }
@@ -1437,6 +1452,15 @@ void NetService::restart(Req* r)
     r->bytes = 0;
     r->headed = false;
     r->in_at = r->in_n = 0;
+    if (r->tls() && !tls_up_) {
+        slots_[r->slot] = nullptr;
+        r->slot = -1;
+        r->st = Req::St::Queued;
+        r->until = -1;
+        r->queued_at = mono_ms();
+        queue_.push_back(r);
+        return;
+    }
     acquire(r);
 }
 

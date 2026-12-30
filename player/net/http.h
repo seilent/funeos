@@ -23,7 +23,7 @@ constexpr int kHttpInfoCap = 8;
 class HttpParser {
 public:
     enum class Ev : uint8_t { Need, Head, Body, Done, Error };
-    void reset(bool head_request);
+    void reset(bool head_request, bool icy = false);
     Ev feed(const uint8_t* p, size_t n, size_t max_body, size_t& used, const uint8_t*& body, size_t& body_n);
     Ev eof();
     const HttpResponse& response() const { return r_; }
@@ -38,7 +38,7 @@ private:
     St st_ = St::Head;
     HttpResponse r_;
     std::string line_;
-    bool head_req_ = false, keep_ = false, started_ = false;
+    bool head_req_ = false, icy_ = false, keep_ = false, started_ = false;
     uint64_t left_ = 0;
     int info_ = 0, trailers_ = 0;
     const char* error_ = "";

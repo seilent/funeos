@@ -5499,7 +5499,7 @@ private:
     void leave_restart();
     uint64_t leave_key(int64_t at);
     void leave_owe(Rect d, int64_t at, bool apart = false);
-    bool leave_paint(Rect r, int64_t at);
+    bool leave_paint(Rect r, int64_t at, bool keyed = true);
     void leave_items(bool whole, bool capped);
     void leave_tick(int64_t now);
     LayerRef leave_layer();

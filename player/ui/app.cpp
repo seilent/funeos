@@ -1161,6 +1161,7 @@ int64_t warm_retry_at(int throws, int64_t now)
 }
 
 constexpr int64_t kLeaveBandNs = 2000000;
+constexpr int kLeaveRowsMin = 16, kLeaveSoonMs = 4, kLeaveSoonFor = 2000;
 constexpr size_t kLeaveOwes = 8;
 constexpr int kLeaveRetries = 3;
 constexpr int kMenuRects = 33;
@@ -45766,7 +45767,7 @@ int64_t App::wake_step() const
         take(std::max({edge_idle_at_, last_input_ + kQuietMs, now_ + 1}));
     if (!style_on()) {
         if (leave_paint_due())
-            take(now_ + 16);
+            take(now_ + (now_ - last_input_ < kLeaveSoonFor ? kLeaveSoonMs : 16));
         else if (leave_rest() && !leave_.glyph_r.empty() && leave_.retries < kLeaveRetries)
             take(std::max(now_ + 16, leave_.retry_at));
     }
@@ -47782,7 +47783,7 @@ void App::leave_owe(Rect d, int64_t at, bool apart)
         v.push_back({d, at});
 }
 
-bool App::leave_paint(Rect r, int64_t at)
+bool App::leave_paint(Rect r, int64_t at, bool keyed)
 {
     r = r.intersect(kScreen);
     if (r.empty())
@@ -47791,7 +47792,7 @@ bool App::leave_paint(Rect r, int64_t at)
     LayerBuf& lb = leave_buf();
     uint32_t& gen = buf_gen(lb);
     uint32_t was = gen;
-    bool owed = false, same = leave_.key && leave_key(at) == leave_.key;
+    bool owed = false, same = !keyed || (leave_.key && leave_key(at) == leave_.key);
     {
         DrawMarks keep(*this);
         if (stack_.empty()) {
@@ -47817,7 +47818,7 @@ bool App::leave_paint(Rect r, int64_t at)
     }
     bool clean = gen == was + 1;
     leave_.ver = gen;
-    if (!same || leave_key(at) != leave_.key)
+    if (keyed && (!same || leave_key(at) != leave_.key))
         leave_.key = 0;
     const Rect& g = leave_.glyph_r;
     if (owed) {
@@ -47834,6 +47835,7 @@ void App::leave_items(bool whole, bool capped)
     auto clock = [this] { return leave_clock_ ? leave_clock_() : prof::mono_ns(); };
     int f = stack_.empty() ? 1 : 0;
     int64_t t0 = clock(), last = t0, d = 0;
+    bool bands = whole && !leave_.whole, same = bands && leave_.key && leave_key(now_) == leave_.key;
     while ((whole && !leave_.whole) || !leave_.owed.empty()) {
         if (capped && (d >= kLeaveBandNs || (input_waiting_ && input_waiting_())))
             break;
@@ -47860,7 +47862,7 @@ void App::leave_items(bool whole, bool capped)
                                        lr.mask + (size_t)y * lr.s.stride + lc.x1);
             leave_.land_ns += prof::mono_ns() - l0;
         }
-        bool clean = leave_paint(r, at);
+        bool clean = leave_paint(r, at, !band);
         int64_t e = clock(), ns = e - last;
         last = e;
         if (!clean) {
@@ -47895,12 +47897,14 @@ void App::leave_items(bool whole, bool capped)
         leave_.step_ns = std::max(leave_.step_ns, ns);
         int h = std::max(1, r.y1 - r.y0);
         if (leave_.fixed <= 0 && ns >= kLeaveBandNs)
-            leave_.rows[f] = std::max(1, h / 2);
+            leave_.rows[f] = std::max(kLeaveRowsMin, h / 2);
         else if (leave_.fixed <= 0 && ns < kLeaveBandNs / 2)
-            leave_.rows[f] = std::min(kPortraitH, h * 2);
+            leave_.rows[f] = std::clamp(h * 2, kLeaveRowsMin, kPortraitH);
         if (ns >= kLeaveBandNs)
             break;
     }
+    if (bands && (!same || leave_key(now_) != leave_.key))
+        leave_.key = 0;
     if (!capped)
         return;
     leave_.band_max = std::max(leave_.band_max, d);

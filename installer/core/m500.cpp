@@ -345,10 +345,11 @@ bool Flow::m5_release(Step& w)
         m5_.rel.given = head->given;
     if (!why.empty()) {
         io_.log.line(why);
-        w = told(Outcome::Failed, "release",
-                 head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
-                      : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
-                 state_name());
+        w = io_.ui.cancelled() ? cancelled()
+                               : told(Outcome::Failed, "release",
+                                      head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
+                                           : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
+                                      state_name());
         return false;
     }
     m5_.checked = true;

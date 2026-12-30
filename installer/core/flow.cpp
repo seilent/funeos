@@ -3067,14 +3067,18 @@ Flow::Step Flow::flash_f(Fastboot& fb, const Orientation& o)
         return fail("a105.upt changed since it was checked.");
     if (!j_.add("flash_F", "start " + rel.sha_hex))
         return journal_failed();
-    wait_line("Writing funeOS. Keep the cable in.");
+    auto said = [&](int n) { wait_line(fill(kM500Writing, {std::to_string(n), "5"})); };
     std::string zero(std::min<uint64_t>(kVbmetaZero, vbs), '\0');
     const std::pair<std::string, const std::string*> seq[] = {
         {o.f_part("vbmeta"), &zero}, {o.f_part("dtbo"), &dtd}, {o.f_part("boot"), &bod}, {o.f_part("system"), &syd}};
     Step st;
-    for (const auto& w : seq)
+    int step = 0;
+    for (const auto& w : seq) {
+        said(++step);
         if (!write(fb, w.first, *w.second, st))
             return st;
+    }
+    said(++step);
     if (!rearm(fb, o, st) || !write(fb, o.f_part("vbmeta"), vbd, st))
         return st;
     if (!f_vars(fb, o))

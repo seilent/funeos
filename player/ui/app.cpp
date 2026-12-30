@@ -34160,10 +34160,29 @@ bool App::bt_sheet(SheetAsk& a) const
     if (!bt_page_.device_target(a.id, a.t.title, both, out))
         return false;
     a.t.bt = true;
+    a.verbs = bt_verbs(a.id);
+    return !a.verbs.empty();
+}
+
+std::vector<std::string> App::bt_verbs(const std::string& path) const
+{
+    bool both = false, out = false;
+    if (!bt_page_.device_ways(path, both, out))
+        return {};
     if (both)
-        a.verbs.push_back(out ? kPlayFrom : kPlayTo);
-    a.verbs.push_back("forget");
-    return true;
+        return {out ? kPlayFrom : kPlayTo, "forget"};
+    return {"forget"};
+}
+
+void App::bt_verb(const std::string& path, const std::string& verb, int64_t now)
+{
+    if (verb == kPlayTo || verb == kPlayFrom) {
+        bt_page_.turn(path, verb == kPlayTo, now);
+        return;
+    }
+    if (const BtDevice* d = bt_device(bt_, path))
+        forget_headset(d->address, now);
+    bt_post(BtCommand::Forget, path);
 }
 
 bool App::sheet_target(SheetTarget& t)
@@ -35050,14 +35069,8 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
         svc_row_verb(verb, now, knob);
         return;
     }
-    if (sheet_.bt && (verb == kPlayTo || verb == kPlayFrom)) {
-        bt_page_.turn(sheet_bt_path_, verb == kPlayTo, now);
-        return;
-    }
-    if (verb == "forget") {
-        if (const BtDevice* d = bt_device(bt_, sheet_bt_path_))
-            forget_headset(d->address, now);
-        bt_post(BtCommand::Forget, sheet_bt_path_);
+    if (sheet_.bt) {
+        bt_verb(sheet_bt_path_, verb, now);
         return;
     }
     if (sheet_.entry && (verb == "remove" || verb == "move up" || verb == "move down")) {

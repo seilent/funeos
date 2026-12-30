@@ -1113,6 +1113,18 @@ bool BtPage::play_key()
     return true;
 }
 
+bool BtPage::device_ways(const std::string& path, bool& both, bool& out) const
+{
+    auto at = std::find_if(home_.begin(), home_.end(), [&](const HRow& h) {
+        return h.kind == HRow::Device && h.path == path && !h.found;
+    });
+    if (at == home_.end())
+        return false;
+    both = at->both;
+    out = at->out;
+    return true;
+}
+
 bool BtPage::device_target(std::string& path, std::string& name, bool& both, bool& out) const
 {
     if (pivot_ != Devices)

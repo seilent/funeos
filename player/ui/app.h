@@ -3592,6 +3592,8 @@ private:
     void bt_ask_way(const std::string& path, int64_t now);
     bool page_question(const BtEvent& e, int64_t now);
     bool bt_sheet(SheetAsk& a) const;
+    std::vector<std::string> bt_verbs(const std::string& path) const;
+    void bt_verb(const std::string& path, const std::string& verb, int64_t now);
     void bt_act(BtPage::Act a, int64_t now, bool by_key);
     bool style_eq_bt() const;
     EqPane& style_eq_pane() { return style_eq_bt() ? bt_page_.eq_pane() : eq_.eq_pane(); }

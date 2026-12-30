@@ -154,6 +154,7 @@ public:
     void gpu_word_room(int w, int h);
     bool gpu_word_short(int cols, int rows, int half) const;
     bool gpu_text_short(const uint32_t* ids, int n);
+    long gpu_files_left() const;
     bool gpu_book_room(const uint32_t* ids, int n);
     bool gpu_gave() const { return gpu_gave_.load(std::memory_order_acquire); }
     void gpu_gave_read();

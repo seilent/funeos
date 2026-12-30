@@ -641,6 +641,13 @@ bool GpuDevice::gpu_word_short(int cols, int rows, int half) const
     return of != pool_.end() && (size_t)gp::pic_pitch(gp::pic_steps(cols, rows), of->w) * (size_t)rows >= lack;
 }
 
+long GpuDevice::gpu_files_left() const
+{
+    struct statfs s = {};
+    bool known = !pool_.empty() && fstatfs(pool_[0].fd, &s) == 0;
+    return known ? (long)((uint64_t)s.f_bavail * (uint64_t)s.f_bsize >> 10) : -1;
+}
+
 bool GpuDevice::gpu_text_short(const uint32_t* ids, int n)
 {
     constexpr int64_t kAgainNs = 500000000;
@@ -654,16 +661,17 @@ bool GpuDevice::gpu_text_short(const uint32_t* ids, int n)
         if (std::find(ids, ids + n, b.id) != ids + n && fstat(b.fd, &st) == 0)
             need += size - std::min(size, (uint64_t)st.st_blocks * 512);
     }
+    const long files = (long)(need >> 10), left = need ? gpu_files_left() : 0;
     need = need * GpuAlloc::kCpuCopies >> 10;
     long ram = need ? mem::available_kb("/proc/meminfo") : -1;
-    if (ram < 0 || ram >= (long)need + kWordFloorKb) {
+    if ((ram < 0 || ram >= (long)need + kWordFloorKb) && left >= files) {
         words_.short_at = 0;
         return false;
     }
     if (!words_.short_at)
         log_event("funeos: gl word files: no memory for the saver's text in %d of them: %llu KiB more in all, %ld KiB "
-                  "available, %ld KiB stay free\n",
-                  n, (unsigned long long)need, ram, kWordFloorKb);
+                  "available, %ld KiB stay free, files %ld KiB of %ld KiB left\n",
+                  n, (unsigned long long)need, ram, kWordFloorKb, files, left);
     words_.short_at = now;
     return true;
 }
@@ -678,9 +686,7 @@ bool GpuDevice::gpu_book_room(const uint32_t* ids, int n)
             need += size - std::min(size, (uint64_t)st.st_blocks * 512);
     }
     long files = (long)(need >> 10), all = files * GpuAlloc::kCpuCopies, ram = mem::available_kb("/proc/meminfo");
-    struct statfs s = {};
-    bool known = !pool_.empty() && fstatfs(pool_[0].fd, &s) == 0;
-    long left = known ? (long)((uint64_t)s.f_bavail * (uint64_t)s.f_bsize >> 10) : -1;
+    long left = gpu_files_left();
     if ((ram < 0 || ram >= all + kWordFloorKb) && left >= files)
         return true;
     log_event("funeos: gl book pages: no room, %ld KiB asked, %ld KiB available, %ld KiB stay free, files %ld KiB of "
@@ -742,7 +748,7 @@ void GpuDevice::gpu_gives(GlClient& g)
 
 void GpuDevice::gpu_word_run()
 {
-    constexpr size_t kPage = kGpuPage / sizeof(uint32_t);
+    constexpr size_t kPage = kGpuPage / sizeof(uint32_t), kEdges = 3;
     size_t got[2] = {}, want[2] = {}, refused[2] = {};
     std::unique_lock<std::mutex> lk(words_.mu);
     for (;;) {
@@ -757,7 +763,8 @@ void GpuDevice::gpu_word_run()
             files += b.top > 0;
         long need = (long)(files * (want[0] - got[0] + want[1] - got[1]) * sizeof(uint32_t) >> 10);
         long ram = mem::available_kb("/proc/meminfo");
-        bool lack = ram >= 0 && ram < need + kWordFloorKb;
+        long left = gpu_files_left(), room = need + (long)(files * kEdges * kGpuPage >> 10);
+        bool lack = (ram >= 0 && ram < need + kWordFloorKb) || left < room;
         bool said = refused[0] || refused[1];
         for (int half = 0; half < 2; half++) {
             if (lack && want[half] > got[half])
@@ -770,8 +777,9 @@ void GpuDevice::gpu_word_run()
         if (lack) {
             if (!said)
                 log_event("funeos: gl word files: no memory for a word of %zu KiB and %zu KiB half size: %ld KiB more in "
-                          "all, %ld KiB available, %ld KiB stay free\n",
-                          want[0] * sizeof(uint32_t) >> 10, want[1] * sizeof(uint32_t) >> 10, need, ram, kWordFloorKb);
+                          "all, %ld KiB available, %ld KiB stay free, files %ld KiB of %ld KiB left\n",
+                          want[0] * sizeof(uint32_t) >> 10, want[1] * sizeof(uint32_t) >> 10, need, ram, kWordFloorKb,
+                          room, left);
             lk.lock();
             for (int half = 0; half < 2; half++)
                 if (words_.want[half] == want[half])

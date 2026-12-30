@@ -250,6 +250,7 @@ public:
     }
     bool card_ejected() const { return sd_.held_out(); }
     bool card_left() const { return card_left_; }
+    bool kernel_fix_left() const { return kfix_left_; }
     const std::string& card_named() const { return sd_.check_named(); }
     void on_child()
     {
@@ -531,7 +532,7 @@ private:
     LogCopier logs_;
     bool want_read_ = false, want_ = false, want_run_ = false;
     std::string fw_build_, fw_version_, data_, run_;
-    bool card_left_ = false;
+    bool card_left_ = false, kfix_left_ = false;
     uint32_t fw_seq_ = 0;
 #ifdef FD_IMAGE_NOTICE
     uint32_t notice_mark_ = 0;

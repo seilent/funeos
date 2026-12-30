@@ -221,6 +221,7 @@ public:
     virtual int check_card() = 0;
     virtual bool card_ejected() const { return false; }
     virtual bool card_left() const { return false; }
+    virtual bool kernel_fix_left() const { return false; }
     virtual std::string card_named() const { return {}; }
     virtual bool eject_card() { return false; }
     virtual bool remount_card() { return false; }
@@ -361,6 +362,7 @@ public:
     int check_card() override { return s_.check_card(); }
     bool card_ejected() const override { return s_.card_ejected(); }
     bool card_left() const override { return s_.card_left(); }
+    bool kernel_fix_left() const override { return s_.kernel_fix_left(); }
     std::string card_named() const override { return s_.card_named(); }
     bool eject_card() override { return s_.eject_card(); }
     bool remount_card() override { return s_.remount_card(); }

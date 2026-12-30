@@ -2347,6 +2347,8 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
 #endif
     if (info.adb_off)
         out.push_back({Key::Adb, "adb", "off", true});
+    if (info.kfix_off)
+        out.push_back({Key::KernelFix, "kernel fix", "off", true});
     if (info.unit_low)
         out.push_back({Key::UnitStorage, "internal storage", "low", true});
     if (!info.go_back && !info.go_why.empty())

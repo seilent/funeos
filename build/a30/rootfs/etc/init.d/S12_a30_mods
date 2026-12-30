@@ -35,6 +35,7 @@ swi() {
             ;;
     esac
     tell "${k##*/} $e"
+    grep -q "^funeos_swi " "$r/proc/modules" || true > "$r/tmp/funeos/funeos.swi.left"
 }
 
 unused_pcm() {

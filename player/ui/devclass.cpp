@@ -304,6 +304,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::WebChanges:
     case K::CardSpace:
     case K::Artists:
+    case K::KernelFix:
     case K::UnitStorage:
     case K::WhatsNew:
     case K::Wb:

@@ -57,7 +57,8 @@ struct SettingsInfo {
     bool boot_own = false;
     bool fetch_full = false, fetch_area = false, style_faces = false, styled = false;
     bool suspend = false, rescue = false, reboot = false, sleep_lost = false;
-    bool usb_debug_held = false, usb_host = false, web = false, sync = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
+    bool usb_debug_held = false, usb_host = false, web = false, sync = false, adb_off = false, kfix_off = false;
+    bool scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false, go_back = false, go_checking = false;
     std::string go_why;
     bool logs_busy = false;
@@ -103,7 +104,7 @@ struct SettingsInfo {
                card_free == o.card_free && card_total == o.card_total &&
                streaming == o.streaming && style_faces == o.style_faces && styled == o.styled &&
                fetch_full == o.fetch_full && fetch_area == o.fetch_area && usb_debug_held == o.usb_debug_held &&
-               usb_host == o.usb_host && web == o.web && sync == o.sync && adb_off == o.adb_off &&
+               usb_host == o.usb_host && web == o.web && sync == o.sync && adb_off == o.adb_off && kfix_off == o.kfix_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && logs_s == o.logs_s && held == o.held &&
                firmware == o.firmware && card_why == o.card_why && battery == o.battery && used == o.used &&
@@ -298,6 +299,7 @@ public:
         Gpu,
 #endif
         Adb,
+        KernelFix,
         Artists,
         Firmware,
         UnitStorage,

@@ -24360,6 +24360,7 @@ void App::about_info(SettingsInfo& i) const
             i.pcm_format = dop ? "DOP" : f == fa::OutFormat::S16 ? "S16_LE" : f == fa::OutFormat::S24 ? "S24_LE" : "S32_LE";
     }
     i.adb_off = sys_ && sys_->usb_adb_down();
+    i.kfix_off = sys_ && sys_->kernel_fix_left();
     i.package = pkg_;
     i.firmware = pkg_ && sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : "";
     i.unit_low = unit_low_;

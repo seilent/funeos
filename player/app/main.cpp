@@ -2248,9 +2248,10 @@ struct ShotSys : SysLink {
     bool mounted() const override { return !exp && !unread && !fmt && !rel && !out && !ejected; }
     bool card_ejected() const override { return ejected; }
     bool card_left() const override { return left; }
+    bool kernel_fix_left() const override { return kfix_left; }
     std::string card_named() const override { return named; }
     std::string card_foreign() const override { return foreign; }
-    bool ejected = false, left = false;
+    bool ejected = false, left = false, kfix_left = false;
     std::string foreign;
     std::string named;
     bool releasing() const override { return rel; }
@@ -10790,7 +10791,7 @@ std::string fonts_dir();
             if (how == "about" && m == "sysnews")
                 app.set_sys(&shot_sys);
             if (how == "about" && (m == "full" || m == "checking" || m == "long" || m == "gpuoff" || m == "adboff" ||
-                                   m == "package")) {
+                                   m == "kfixoff" || m == "package")) {
                 if (m == "long")
                     app.set_about("v0.2.0-96-g09282bc-dirty", "/usr/bin/funeos", dirs.root);
                 if (m == "package") {
@@ -10806,6 +10807,7 @@ std::string fonts_dir();
                 app.shot_gpu_off(m == "gpuoff");
 #endif
                 shot_sys.adb_down = m == "adboff";
+                shot_sys.kfix_left = m == "kfixoff";
                 app.set_sys(&shot_sys);
                 acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
                 acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});

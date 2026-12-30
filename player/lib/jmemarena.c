@@ -12,7 +12,7 @@
 #define FD_GROUP_COEFS (FD_GROUP * DCTSIZE2)
 #define FD_GROUP_BYTES (FD_GROUP_COEFS * (long)sizeof(JCOEF))
 #define FD_HEAD 6
-#define FD_RECORD (FD_HEAD + FD_GROUP * (8 + DCTSIZE2 * 3))
+#define FD_RECORD (FD_HEAD + FD_GROUP * (9 + DCTSIZE2 * 3))
 #define FD_RESERVE ((size_t)64 << 10)
 #define FD_SLACK 64
 #define FD_MIN_FREE_PART 8
@@ -48,33 +48,67 @@ static fd_store *store_of(backing_store_ptr info)
   return s;
 }
 
+static unsigned char *put_mask(unsigned char *p, uint64_t m)
+{
+  const uint32_t half[2] = { (uint32_t)m, (uint32_t)(m >> 32) };
+  unsigned char *at = p++;
+  unsigned set = 0;
+  for (int h = 0; h < 2; h++)
+    for (uint32_t v = half[h], i = h * 4; v; v >>= 8, i++)
+      if (v & 0xFF) {
+        set |= 1u << i;
+        *p++ = (unsigned char)v;
+      }
+  *at = (unsigned char)set;
+  return p;
+}
+
+static const unsigned char *get_mask(const unsigned char *p, uint64_t *m)
+{
+  uint32_t half[2] = { 0, 0 };
+  for (unsigned set = *p++; set; set &= set - 1) {
+    int i = __builtin_ctz(set);
+    half[i >> 2] |= (uint32_t)*p++ << (i & 3) * 8;
+  }
+  *m = (uint64_t)half[1] << 32 | half[0];
+  return p;
+}
+
 static size_t put_values(const JCOEF *c, unsigned char *o, uint64_t keep)
 {
   unsigned char *p = o;
   int any = 0;
   for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
-    unsigned char *mp = p;
+    unsigned char val[DCTSIZE2 * 3], *q = val;
     uint64_t m = 0;
-    p += 8;
     for (int k = 0; k < DCTSIZE2; k++) {
-      int v = c[k];
+      int v = c[jpeg_natural_order[k]];
       if (!v)
         continue;
       m |= (uint64_t)1 << k;
       if (!(keep >> k & 1))
         continue;
       if (v >= -127 && v <= 127) {
-        *p++ = (unsigned char)(signed char)v;
+        *q++ = (unsigned char)(signed char)v;
       } else {
-        *p++ = 0x80;
-        *p++ = (unsigned char)(v & 0xFF);
-        *p++ = (unsigned char)((v >> 8) & 0xFF);
+        *q++ = 0x80;
+        *q++ = (unsigned char)(v & 0xFF);
+        *q++ = (unsigned char)((v >> 8) & 0xFF);
       }
     }
-    memcpy(mp, &m, 8);
+    p = put_mask(p, m);
+    memcpy(p, val, (size_t)(q - val));
+    p += q - val;
     any |= m != 0;
   }
   return any ? (size_t)(p - o) : 0;
+}
+
+static const unsigned char *skip_values(const unsigned char *p, uint64_t m, uint64_t keep)
+{
+  for (int n = __builtin_popcountll(m & keep); n; n--)
+    p += *p == 0x80 ? 3 : 1;
+  return p;
 }
 
 static void get_values(const unsigned char *p, JCOEF *c, uint64_t keep)
@@ -82,18 +116,17 @@ static void get_values(const unsigned char *p, JCOEF *c, uint64_t keep)
   memset(c, 0, FD_GROUP_BYTES);
   for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
     uint64_t m;
-    memcpy(&m, p, 8);
-    p += 8;
+    p = get_mask(p, &m);
     while (m) {
-      int k = __builtin_ctzll(m);
+      int k = __builtin_ctzll(m), at = jpeg_natural_order[k];
       m &= m - 1;
       if (!(keep >> k & 1)) {
-        c[k] = 1;
+        c[at] = 1;
       } else if (*p == 0x80) {
-        c[k] = (JCOEF)(p[1] | p[2] << 8);
+        c[at] = (JCOEF)(p[1] | p[2] << 8);
         p += 3;
       } else {
-        c[k] = (signed char)*p++;
+        c[at] = (signed char)*p++;
       }
     }
   }
@@ -132,7 +165,12 @@ static uint64_t kept_coefs(j_common_ptr cinfo, long bytes)
     if (w * h * (long)sizeof(JBLOCK) == bytes)
       m |= used_coefs(p->DCT_scaled_size);
   }
-  return m ? m : ~(uint64_t)0;
+  if (!m)
+    return ~(uint64_t)0;
+  uint64_t z = 0;
+  for (int k = 0; k < DCTSIZE2; k++)
+    z |= (m >> jpeg_natural_order[k] & 1) << k;
+  return z;
 }
 
 static int whole_group(const fd_store *s, uint32_t g)
@@ -143,15 +181,16 @@ static int whole_group(const fd_store *s, uint32_t g)
 
 static size_t put_marks(const JCOEF *c, unsigned char *o)
 {
+  unsigned char *p = o;
   int any = 0;
   for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
     uint64_t m = 0;
     for (int k = 0; k < DCTSIZE2; k++)
-      m |= (uint64_t)(c[k] != 0) << k;
-    memcpy(o + b * 8, &m, 8);
+      m |= (uint64_t)(c[jpeg_natural_order[k]] != 0) << k;
+    p = put_mask(p, m);
     any |= m != 0;
   }
-  return any ? FD_GROUP * 8 : 0;
+  return any ? (size_t)(p - o) : 0;
 }
 
 static void get_marks(const unsigned char *p, JCOEF *c)
@@ -159,9 +198,9 @@ static void get_marks(const unsigned char *p, JCOEF *c)
   memset(c, 0, FD_GROUP_BYTES);
   for (int b = 0; b < FD_GROUP; b++, c += DCTSIZE2) {
     uint64_t m;
-    memcpy(&m, p + b * 8, 8);
+    p = get_mask(p, &m);
     for (; m; m &= m - 1)
-      c[__builtin_ctzll(m)] = 1;
+      c[jpeg_natural_order[__builtin_ctzll(m)]] = 1;
   }
 }
 
@@ -377,15 +416,20 @@ size_t fd_jstore_load(unsigned *rows, unsigned n)
       unsigned v = 0;
       if (!s->idx[g])
         continue;
+      const int whole = whole_group(s, g);
       p = pool.base + s->idx[g] - 1 + FD_HEAD;
+      fixed += FD_HEAD;
       for (int b = 0; b < FD_GROUP; b++) {
+        const unsigned char *q = p;
         uint64_t m;
-        memcpy(&m, p + b * 8, 8);
+        p = get_mask(p, &m);
+        fixed += (size_t)(p - q);
         v += (unsigned)__builtin_popcountll(m & s->keep) + (m & 1) * 2;
+        if (whole)
+          p = skip_values(p, m, s->keep);
       }
       long r = (long)g * FD_GROUP_BYTES / s->row_bytes;
       rows[r < (long)n ? r : (long)n - 1] += v;
-      fixed += FD_HEAD + FD_GROUP * 8;
     }
   }
   return fixed;

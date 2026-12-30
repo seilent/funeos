@@ -57,6 +57,7 @@ namespace {
 constexpr uint32_t kJpegSpaces = 1u << JCS_GRAYSCALE | 1u << JCS_YCbCr | 1u << JCS_RGB;
 constexpr uint32_t kArtMaxHeight = 1u << 16;
 constexpr int kBandMost = 8;
+constexpr int kBandForm = 2;
 constexpr int64_t kBandMs = 20000;
 constexpr size_t kWideMost = 4;
 constexpr size_t kWideOver = 64;
@@ -66,13 +67,14 @@ constexpr int64_t kWideHeldNs = 60000000000, kWideHeldMost = 960000000000;
 constexpr int kWidePx = 512;
 constexpr int kWideQuality = 95;
 constexpr unsigned kBandRim = 3;
+constexpr size_t kTryParts = 4;
 constexpr uint64_t cap_mix(uint64_t h, uint64_t v) { return (h ^ v) * 0x100000001b3ull; }
 constexpr uint64_t kDecoders = (uint64_t)LIBJPEG_TURBO_VERSION_NUMBER << 24 | SPNG_VERSION_MAJOR << 16 |
                                SPNG_VERSION_MINOR << 8 | SPNG_VERSION_PATCH;
 constexpr uint64_t kCapKey = cap_mix(
     cap_mix(cap_mix(cap_mix(cap_mix(cap_mix(0xcbf29ce484222325ull, kArtArena), kArtMaxWidth), kArtMaxHeight),
                     kJpegSpaces),
-            (uint64_t)kBandMost),
+            (uint64_t)(kBandMost << 8 | kBandForm)),
     kDecoders);
 constexpr size_t kSameMax = 16384;
 
@@ -511,10 +513,112 @@ bool build_sizes(const Accum& acc, const Sizes& z, Thumbs& out)
     return true;
 }
 
+constexpr size_t kScanHead = 24;
+constexpr size_t kScanHeads = 1024;
+constexpr int kSmoothCoefs = 10;
+
+struct ScanDrop {
+    int n = 0;
+    uint8_t id[MAX_COMPONENTS] = {}, at[MAX_COMPONENTS] = {};
+};
+
+struct ScanCut {
+    enum class At : uint8_t { Data, Mark, Len, Seg, Head };
+    const ScanDrop* drop = nullptr;
+    At at = At::Data;
+    bool off = false;
+    unsigned got = 0, left = 0;
+    uint8_t head[kScanHead];
+    uint8_t sent[MAX_COMPONENTS][kSmoothCoefs] = {};
+
+    void tell(j_decompress_ptr c) const
+    {
+        for (int i = 0; drop && c->coef_bits && i < drop->n; i++)
+            for (int k = 1; k < kSmoothCoefs; k++)
+                if (sent[i][k])
+                    c->coef_bits[drop->at[i]][k] = sent[i][k] - 1;
+    }
+
+    size_t run(const uint8_t* in, size_t n, uint8_t* out)
+    {
+        uint8_t* o = out;
+        const uint8_t* const end = in + n;
+        auto put = [&](const uint8_t* p, size_t k) {
+            if (!off)
+                memmove(o, p, k);
+            o += off ? 0 : k;
+        };
+        while (in < end) {
+            const uint8_t b = *in;
+            switch (at) {
+            case At::Data: {
+                const void* ff = memchr(in, 0xFF, (size_t)(end - in));
+                const uint8_t* to = ff ? (const uint8_t*)ff : end;
+                put(in, (size_t)(to - in));
+                in = to + (ff != nullptr);
+                at = ff ? At::Mark : At::Data;
+                continue;
+            }
+            case At::Mark:
+                if (b >= 0xC0 && b != 0xFF && (b < 0xD0 || b > 0xD7))
+                    off = false;
+                head[0] = 0xFF;
+                head[1] = b;
+                got = 2;
+                if (b == 0xFF)
+                    put(head, 1);
+                else if (b != 0xDA)
+                    put(head, 2);
+                at = b == 0xFF                               ? At::Mark
+                     : b < 0xC0 || (b >= 0xD0 && b <= 0xD9) ? At::Data
+                     : b == 0xDA                            ? At::Head
+                                                            : At::Len;
+                break;
+            case At::Len:
+                put(in, 1);
+                head[got++] = b;
+                if (got == 4) {
+                    left = std::max(head[2] << 8 | head[3], 2) - 2;
+                    at = left ? At::Seg : At::Data;
+                }
+                break;
+            case At::Seg: {
+                const size_t k = std::min((size_t)(end - in), (size_t)left);
+                put(in, k);
+                in += k;
+                left -= (unsigned)k;
+                at = left ? At::Seg : At::Data;
+                continue;
+            }
+            case At::Head: {
+                head[got++] = b;
+                const unsigned len = got < 4 ? 0 : head[2] << 8 | head[3];
+                if (got < 4 || (len >= 3 && len + 2 <= kScanHead && got < len + 2))
+                    break;
+                const bool whole = len + 2 == got;
+                const void* of = whole && len == 8 && head[4] == 1 && head[7] > 0
+                                     ? memchr(drop->id, head[5], (size_t)drop->n)
+                                     : nullptr;
+                off = of != nullptr;
+                for (int k = head[7]; of && k <= std::min<int>(head[8], kSmoothCoefs - 1); k++)
+                    sent[(const uint8_t*)of - drop->id][k] = (uint8_t)((head[9] & 15) + 1);
+                put(head, got);
+                left = whole ? 0 : std::max(len, 2u) - 2;
+                at = left ? At::Seg : At::Data;
+                break;
+            }
+            }
+            in++;
+        }
+        return (size_t)(o - out);
+    }
+};
+
 struct JSrc {
     jpeg_source_mgr pub;
     Stream* s;
     JOCTET* buf;
+    ScanCut cut;
 };
 
 void j_init(j_decompress_ptr) {}
@@ -522,7 +626,18 @@ void j_init(j_decompress_ptr) {}
 boolean j_fill(j_decompress_ptr c)
 {
     JSrc* src = (JSrc*)c->src;
-    size_t n = src->s->read(src->buf, kSrcBuf);
+    size_t n = 0;
+    if (!src->cut.drop)
+        n = src->s->read(src->buf, kSrcBuf);
+    else
+        while (n == 0) {
+            JOCTET* in = src->buf + kScanHead;
+            const size_t got = src->s->read(in, c->coef_bits ? kSrcBuf - kScanHead : kScanHeads);
+            if (got == 0)
+                break;
+            n = src->cut.run(in, got, src->buf);
+            src->cut.tell(c);
+        }
     if (n == 0) {
         WARNMS(c, JWRN_JPEG_EOF);
         src->buf[0] = 0xFF;
@@ -549,11 +664,13 @@ void j_skip(j_decompress_ptr c, long n)
 
 void j_term(j_decompress_ptr) {}
 
-void j_source(jpeg_decompress_struct& c, Stream& s)
+void j_source(jpeg_decompress_struct& c, Stream& s, const ScanDrop* drop = nullptr)
 {
     JSrc* src = (JSrc*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, sizeof(JSrc));
     src->buf = (JOCTET*)(*c.mem->alloc_small)((j_common_ptr)&c, JPOOL_PERMANENT, kSrcBuf);
     src->s = &s;
+    src->cut = {};
+    src->cut.drop = drop && drop->n ? drop : nullptr;
     src->pub.init_source = j_init;
     src->pub.fill_input_buffer = j_fill;
     src->pub.skip_input_data = j_skip;
@@ -639,8 +756,25 @@ size_t coef_bytes(jpeg_decompress_struct& c)
     return (size_t)std::min<uint64_t>(n, SIZE_MAX);
 }
 
+ScanDrop unread_scans(const jpeg_decompress_struct& c)
+{
+    ScanDrop d;
+    if (!c.progressive_mode)
+        return d;
+    for (int i = 0; i < c.num_components; i++) {
+        const int id = c.comp_info[i].component_id;
+        for (int k = 0; k < i; k++)
+            if (c.comp_info[k].component_id == id)
+                return {};
+        if (c.comp_info[i].DCT_scaled_size == 1)
+            d.id[d.n] = (uint8_t)id, d.at[d.n++] = (uint8_t)i;
+    }
+    return d;
+}
+
 struct BandJob {
     bool over = false, fancy = true, slow = false;
+    ScanDrop drop;
     unsigned num = 0;
     int64_t t0 = 0;
     int w = 0, h = 0, W = 0, H = 0;
@@ -701,7 +835,7 @@ ArtStatus band_pass(Stream& s, const BandJob& j, BandPass& p, std::vector<unsign
     jpeg_create_decompress(&c);
     created = true;
     c.progress = &j.prog->pub;
-    j_source(c, s);
+    j_source(c, s, &j.drop);
     jpeg_read_header(&c, TRUE);
     c.out_color_space = JCS_EXT_BGRX;
     c.dct_method = j.dct;
@@ -924,8 +1058,14 @@ ArtStatus jpeg(Stream& s, Arena& arena, Thumbs& out, std::string* why, BandJob& 
     if (!arena.admit((size_t)w * 4 + thumb_work(target), coef_bytes(c)))
         ERREXIT(&c, JERR_OUT_OF_MEMORY);
     job.num = c.scale_num;
+    job.drop = unread_scans(c);
     job.w = w;
     job.h = h;
+    if (job.drop.n && !arena.pressed() && coef_bytes(c) / kTryParts > arena.cap()) {
+        jpeg_destroy_decompress(&c);
+        job.over = true;
+        return ArtStatus::Capped;
+    }
     Accum acc;
     Sizes z;
     uint32_t* row = (uint32_t*)arena.alloc((size_t)w * 4);
@@ -1808,6 +1948,7 @@ Try jpeg_get(Stream& s, int want, Arena& arena, std::vector<uint8_t>& out, int& 
         to->job.base = base;
         to->job.more = more;
         to->job.num = c.scale_num;
+        to->job.drop = unread_scans(c);
         to->job.w = w;
         to->job.h = h;
         to->job.W = W;

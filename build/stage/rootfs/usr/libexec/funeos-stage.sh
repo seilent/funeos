@@ -180,6 +180,7 @@ e2_mend() {
             e2 0 "repairing storage" -fy $b
             [ -z "$e2cut" ] && [ "$e2rc" -lt 16 ] && [ $((e2rc & 8)) != 0 ] || break
         done
+        [ -n "$e2cut" ] || [ "$e2rc" -lt 4 ] || [ "$e2rc" -ge 8 ] || e2 0 "repairing storage" -fy $b
     fi
     if [ -n "$e2cut" ] || [ "$e2rc" -ge 4 ] || ! data_mount "$1"; then
         say "$2 not mounted after the repair, e2fsck exit $e2rc"

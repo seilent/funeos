@@ -3679,7 +3679,12 @@ bool Style::quest_read(const View& v, Quest& q) const
     int n = q.level ? 1 : q.acts ? std::min(all, kQuestTiles) : all;
     if ((v.ask < 0 && !v.rail) || v.kb || v.fields || all < 1 || n > kQuestTiles)
         return false;
-    q.title = wrap_lines(fonts_, kQuestTitle, text_shown(v.title, v.title_given), wide, q.acts ? 2 : SIZE_MAX);
+    std::string title = text_shown(v.title, v.title_given);
+    q.title = wrap_lines(fonts_, kQuestTitle, title, wide, SIZE_MAX);
+    if (q.acts && q.title.size() > 2) {
+        q.title[1] = fit(kQuestTitle, title.substr(title.find(q.title[1], q.title[0].size())), wide);
+        q.title.resize(2);
+    }
     auto put = [&](const std::string& s, bool given) {
         for (std::string& l : wrap_lines(fonts_, kTextValue, text_shown(s, given), wide, SIZE_MAX))
             q.info.push_back(std::move(l));

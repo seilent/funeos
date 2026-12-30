@@ -13355,7 +13355,7 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
                       true);
     }
     fold_ops(f, first, side, cut, now);
-    if (!live || held_still_ || busy() || rm_.on || pm_.on || rest_at_ < 0 || side != front_)
+    if (!live || held_still_ || busy() || rm_.on || pm_.on || rest_at_ < 0 || side != front_ || menu_full(now))
         return;
     int64_t t = now - rest_at_ - ms_of(tok::rail_sweepFirst);
     int every = ms_of(tok::rail_sweepEvery), sms = ms_of(tok::rail_sweepMs), count = 0;
@@ -13374,7 +13374,7 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
     if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpSweep))) {
         o->src = {a.x0, sy, a.x1, sy + px_of(tok::rail_sweepH)};
         o->rgb = r.light;
-        o->a = fx_round(fx_mul(fx_int(256), tok::rail_sweepA));
+        o->a = fx_round(fx_mul(fx_mul(fx_int(256), tok::rail_sweepA), kOne - menu_g(now)));
         o->clip = a;
     }
 }
@@ -14623,7 +14623,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     }
     bool loud = lfade > 0;
     map_ops(f, (uint16_t)(first + kRailMap), away, (loud ? 256 - lfade : 256) * stays / 256, now);
-    if (live && !held_still_ && rest_at_ >= 0 && !busy() && stack_.back().screen == Screen::Home) {
+    if (live && stays > 0 && !held_still_ && rest_at_ >= 0 && !busy() && stack_.back().screen == Screen::Home) {
         int ia = fx_round(fx_mul(fx_int(stays), tok::rail_idleA));
         int64_t travel = kScreen.y1 + px_of(tok::rail_idleBand3);
         for (int j = 0; j < kIdleBands; j++) {

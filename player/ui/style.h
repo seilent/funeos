@@ -1624,6 +1624,7 @@ public:
     void menu_out(int64_t now);
     bool menu_up(int64_t now) const;
     bool menu_keys(int64_t now) const;
+    bool menu_full(int64_t now) const { return menu_run() && menu_g(now) >= kOne; }
     int menu_row() const { return menu_act_; }
     const Now& menu_now() const;
     bool next_due(int64_t now) const;

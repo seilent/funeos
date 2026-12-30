@@ -5226,8 +5226,8 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
         return "style answer";
     if (kb_.at >= 0 && kb_moving(now))
         return "style keys";
-    if (shown && rest_at_ >= 0 && !busy() && (idles() || (!held_still_ && busy_side(sides_[front_]))) &&
-        !bar_rests(now)) {
+    if (shown && rest_at_ >= 0 && !busy() &&
+        ((idles() && !menu_full(now)) || (!held_still_ && busy_side(sides_[front_]))) && !bar_rests(now)) {
         if (idle)
             *idle = true;
         return "style idle";

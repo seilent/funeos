@@ -11613,7 +11613,12 @@ void Style::tab_value(int dir, const std::string& text, int64_t now)
         return;
     std::string s = cased(text);
     TextStyle st{Weight::StyleBold, px_of(tok::rail_volNumber)};
-    int w = (fonts_.width64(st, s.c_str()) + 63) / 64;
+    auto wide = [&] { return (fonts_.width64(st, s.c_str()) + 63) / 64; };
+    int w = wide();
+    while (w > kTabSlotW && st.px > kNpTitle.px) {
+        st.px--;
+        w = wide();
+    }
     if (w > kTabSlotW) {
         if (!std::exchange(tval_.said, true))
             fprintf(stderr, "funeos: style tab value not drawn, %d px of a %d px slot, %s\n", w, kTabSlotW, s.c_str());
@@ -11623,11 +11628,11 @@ void Style::tab_value(int dir, const std::string& text, int64_t now)
     if (!tab_shows(Tab::Value) || tval_.shown < 0) {
         tval_.from = -1;
         tval_.at = -1;
-        tab_slot_paint(0, s, w);
+        tab_slot_paint(0, s, w, st.px);
         tval_.shown = 0;
     } else if (s != tval_.text[(size_t)tval_.shown]) {
         int free = 1 - tval_.shown;
-        tab_slot_paint(free, s, w);
+        tab_slot_paint(free, s, w, st.px);
         tval_.from = tval_.shown;
         tval_.shown = free;
         tval_.at = now;
@@ -11653,11 +11658,12 @@ void Style::tab_end(bool drop, int64_t now)
     log_info("funeos: style tab value %s at %lld\n", drop ? "dropped" : "out", (long long)now);
 }
 
-void Style::tab_slot_paint(int i, const std::string& s, int w)
+void Style::tab_slot_paint(int i, const std::string& s, int w, int px)
 {
     mp_.sec[i] = -1;
     tval_.text[(size_t)i] = s;
     tval_.w[(size_t)i] = w;
+    tval_.px[(size_t)i] = px;
     bump_slot(tab_slot(i));
 }
 
@@ -11665,7 +11671,7 @@ void Style::paint_tab(Canvas& c) const
 {
     for (int i = 0; i < kTabSlots; i++) {
         bool section = mp_.sec[i] >= 0;
-        TextStyle st = section ? kHomeLabel : TextStyle{Weight::StyleBold, px_of(tok::rail_volNumber)};
+        TextStyle st = section ? kHomeLabel : TextStyle{Weight::StyleBold, tval_.px[(size_t)i]};
         int base = (kDigitH + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
         Rect s = tab_slot(i);
         if (!tval_.text[(size_t)i].empty() && !c.clip().intersect(s).empty())

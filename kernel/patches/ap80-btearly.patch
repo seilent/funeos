@@ -1,0 +1,87 @@
+From: Loic Poulain <loic.poulain@intel.com>
+Date: Mon, 4 Apr 2016 10:48:13 +0200
+Subject: [PATCH] Bluetooth: hci_ldisc: Fix null pointer derefence in case of
+ early data
+
+HCI_UART_PROTO_SET is set before the protocol is opened and assigned. Data
+the chip sent in between went to a NULL protocol. The new flag
+HCI_UART_PROTO_READY is set once the device is registered, and receive,
+write wakeup, flush and close look at it instead.
+
+CVE: none named by the source
+Upstream: 84cb3df02aea4b00405521e67c4c67c2d525c364 and
+ 56897b217a1d0a91c9920cb418d6b3fe922f590a
+Taken from: linux-4.4.y eec0a9e1ca410b02de831b1795848e360672a9bc and
+ 29d9c5714096a47ed8d2a1632e382c949b089563
+Dropped: none
+Changes: as one patch, the state the two commits end at. The flag is bit 3,
+ since the SDK's RTKH5 variant has HCI_UART_PROTO_SET at bit 2, and the
+ SDK's own clear of HCI_UART_PROTO_SET for that variant is now upstream's
+ for all
+---
+--- a/drivers/bluetooth/hci_ldisc.c
++++ b/drivers/bluetooth/hci_ldisc.c
+@@ -237,7 +237,7 @@
+ 	tty_ldisc_flush(tty);
+ 	tty_driver_flush_buffer(tty);
+ 
+-	if (test_bit(HCI_UART_PROTO_SET, &hu->flags))
++	if (test_bit(HCI_UART_PROTO_READY, &hu->flags))
+ 		hu->proto->flush(hu);
+ 
+ 	return 0;
+@@ -522,7 +522,7 @@
+ 
+ 	cancel_work_sync(&hu->write_work);
+ 
+-	if (test_and_clear_bit(HCI_UART_PROTO_SET, &hu->flags)) {
++	if (test_and_clear_bit(HCI_UART_PROTO_READY, &hu->flags)) {
+ 		if (hdev) {
+ 			if (test_bit(HCI_UART_REGISTERED, &hu->flags))
+ 				hci_unregister_dev(hdev);
+@@ -530,9 +530,7 @@
+ 		}
+ 		hu->proto->close(hu);
+ 	}
+-#ifdef CONFIG_BT_HCIUART_RTKH5
+ 	clear_bit(HCI_UART_PROTO_SET, &hu->flags);
+-#endif
+ 	kfree(hu);
+ }
+ 
+@@ -558,7 +556,7 @@
+ 	if (tty != hu->tty)
+ 		return;
+ 
+-	if (test_bit(HCI_UART_PROTO_SET, &hu->flags))
++	if (test_bit(HCI_UART_PROTO_READY, &hu->flags))
+ 		hci_uart_tx_wakeup(hu);
+ }
+ 
+@@ -582,7 +580,7 @@
+ 	if (!hu || tty != hu->tty)
+ 		return;
+ 
+-	if (!test_bit(HCI_UART_PROTO_SET, &hu->flags))
++	if (!test_bit(HCI_UART_PROTO_READY, &hu->flags))
+ 		return;
+ 
+ 	/* It does not need a lock here as it is already protected by a mutex in
+@@ -685,6 +683,7 @@
+ 		return err;
+ 	}
+ 
++	set_bit(HCI_UART_PROTO_READY, &hu->flags);
+ 	return 0;
+ }
+ 
+--- a/drivers/bluetooth/hci_uart.h
++++ b/drivers/bluetooth/hci_uart.h
+@@ -104,6 +104,7 @@
+ #define HCI_UART_PROTO_SET      0
+ #endif
+ #define HCI_UART_REGISTERED	1
++#define HCI_UART_PROTO_READY	3
+ 
+ /* TX states  */
+ #define HCI_UART_SENDING	1

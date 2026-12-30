@@ -8,6 +8,8 @@ tag=funeos-s10
 . "$r/usr/libexec/funeos-bounded.sh"
 . "$r/usr/libexec/funeos-dx160.sh"
 
+e2only=1
+
 miss() {
     local w
     w=$(miss_word)

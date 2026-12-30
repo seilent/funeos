@@ -8,6 +8,7 @@ mkfs_s=300
 . "$r/usr/libexec/funeos-bounded.sh"
 
 lit="backlight/panel0-backlight 102"
+e2only=1
 
 miss() {
     if [ "$(cat "$r/etc/funeos/testkey")" = 1 ] || [ -f "$r/etc/funeos/devroot" ]; then
@@ -92,7 +93,7 @@ data() {
             read -r m 2> /dev/null < "$r/data/.funeos-data"
             [ "$m" != r4 ] && [ -n "$w" ] && unformed && c=1
             "$r/bin/umount" "$r/data" || miss "/dev/block/$p not unmounted after the mark read"
-        elif [ -z "$w" ] || kill -0 "$bounded_pid" 2> /dev/null; then
+        elif [ -z "$w" ] || [ -n "$e2only" ] || kill -0 "$bounded_pid" 2> /dev/null; then
             miss "/dev/block/$p not mounted read only"
         fi
         "$r/usr/bin/funeos-early" setrw "$r/dev/block/$p" || miss "/dev/block/$p not set read write"

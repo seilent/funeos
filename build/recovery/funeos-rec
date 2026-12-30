@@ -19,6 +19,7 @@ case $board in
     m500) . "$r/usr/libexec/funeos-m500-clock.sh" && . "$r/usr/libexec/funeos-m500-storage.sh" ;;
     dx160)
         . "$r/usr/libexec/funeos-dx160.sh"
+        e2only=1
         flasher=$r/usr/bin/funeos-writer
         ;;
 esac
@@ -614,8 +615,7 @@ repair_storage() {
         0 | 1 | 2) ;;
         *)
             left="storage not repaired: e2fsck exit $rc"
-            if [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ]; then
-                [ $rc = 126 ] || [ $rc = 127 ] || unfixed_as "$next"
+            if [ $rc -ge 16 ] || [ $((rc & 12)) = 0 ] || [ "${1:-}" = boot ]; then
                 echo "$left"
                 return 1
             fi

@@ -831,7 +831,7 @@ void Rescue::refresh()
     view_.system = (rescue_board() == kRescueDx160 && !exists(env_.run + "/funeos.nosystem")) ||
                    (rescue_board() == kRescueM500 &&
                     access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0);
-    view_.unfixed = (rescue_board() & kRescueRec) && !data_.mounted
+    view_.unfixed = rescue_board() == kRescueM500 && !data_.mounted
                         ? trim(read_small(env_.run + "/funeos-rescue.unfixed"))
                         : "";
     view_.kept_two = data_.kept_two;

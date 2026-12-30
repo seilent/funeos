@@ -70,7 +70,7 @@ data_mark() {
             "$r/bin/umount" "$2" || why="/dev/$1 not unmounted after the mark read"
         else
             why="/dev/$1 not mounted read only"
-            kill -0 "$bounded_pid" 2> /dev/null || unread=1
+            [ -n "$e2only" ] || kill -0 "$bounded_pid" 2> /dev/null || unread=1
         fi
     else
         why="/dev/$1 not set read only"

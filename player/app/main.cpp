@@ -23610,13 +23610,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ao.rel_prefix = kAreaPrefix;
         library.set_area(ao);
         ident.area(board::kUserArea, dirs.data + "/" + kAreaDir);
-        library.before_area = [&songs_back, songs = 0](const std::function<bool()>& stop) mutable {
-            Recovered r = recover_lost(dir_of(board::kUserArea) + "/lost+found", board::kUserArea, stop);
-            songs += r.songs;
-            if (r.done)
-                songs_back = songs;
-            return r.done;
-        };
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
+            library.before_area = [&songs_back, songs = 0](const std::function<bool()>& stop) mutable {
+                Recovered r = recover_lost(dir_of(board::kUserArea) + "/lost+found", board::kUserArea, stop);
+                songs += r.songs;
+                if (r.done)
+                    songs_back = songs;
+                return r.done;
+            };
     }
 #ifdef FD_READER
     shelf_reader.keep = [&art](const ArtSource& s, const uint32_t* px) { return art.keep(s, px); };

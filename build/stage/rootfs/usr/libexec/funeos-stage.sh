@@ -181,17 +181,18 @@ e2_mend() {
             [ -z "$e2cut" ] && [ "$e2rc" -lt 16 ] && [ $((e2rc & 8)) != 0 ] || break
         done
     fi
-    if [ -n "$e2cut" ] || [ "$e2rc" -ge 16 ] || ! data_mount "$1"; then
+    if [ -n "$e2cut" ] || [ "$e2rc" -ge 4 ] || ! data_mount "$1"; then
         say "$2 not mounted after the repair, e2fsck exit $e2rc"
         return 1
     fi
-    [ "$e2rc" -lt 4 ] && say "$2 repaired" || say "$2 mounts, errors left"
+    say "$2 repaired"
     return 0
 }
 
 mark_again() {
     local d=$1 m=$2 k=$1/.funeos-data x f=
     shift 2
+    [ -z "$e2only" ] || return 1
     [ -n "$m" ] && [ ! -L "$k" ] && [ ! -s "$k" ] || return 1
     [ -n "$e2done" ] || [ -n "$(ls -A "$d/lost+found" 2> /dev/null)" ] || return 1
     for x in "$@"; do

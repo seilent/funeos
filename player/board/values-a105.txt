@@ -170,7 +170,7 @@ trait kRecoveryMenu 0
 trait kRescueKey -1
 trait kRescueKeyDev ""
 trait kLogCopy Datafw
-trait kMsgDrm 1
+trait kMsgDrm 0
 trait kHasWifi 1
 trait kRadioNoCoex 0
 trait kWifi24Only 0

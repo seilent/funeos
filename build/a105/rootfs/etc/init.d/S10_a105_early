@@ -10,6 +10,8 @@ tag=funeos-early
 
 . "$r/usr/libexec/funeos-stage.sh"
 
+e2only=1
+
 slot() {
     local w
     for w in $(cat "$r/proc/cmdline"); do
@@ -184,7 +186,7 @@ pick() {
     fi
     [ $mode = normal ] || "$r/bin/mount" -t tmpfs -o mode=755,size=64m,nodev,nosuid tmpfs "$r/data"
     echo $mode > "$t/funeos.mode"
-    [ -z "$why" ] || echo "$why" > "$t/funeos.datafail"
+    [ -z "$why" ] || [ -n "$e2only" ] || echo "$why" > "$t/funeos.datafail"
     say "data ${p:-none} $mode${why:+, $why}"
     if [ $mode = normal ]; then
         journal

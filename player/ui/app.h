@@ -3242,6 +3242,7 @@ private:
     bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
+    void enter_stand(int64_t now);
     void home_leave(int64_t now);
     void home_arrive(int64_t now);
     void home_warm_paint();
@@ -6819,7 +6820,7 @@ private:
     std::vector<Item> items_aside_;
     Phase phase_ = Phase::HomeEnter;
     int focus_ = 0;
-    int64_t phase_start_ = 0, home_at_ = 0;
+    int64_t phase_start_ = 0;
     int64_t phase_end_ = 0;
     int64_t now_ = 0;
     int64_t whole_at_ = 0;
@@ -9303,7 +9304,7 @@ private:
     uint32_t glow_ver_[2] = {};
     int glow_key_[2] = {-1, -1};
     int lit_drawn_ = -1;
-    uint64_t home_seq_ = 0;
+    uint64_t home_seq_ = 0, enter_seq_ = 0;
     std::vector<uint16_t> home_warm_;
     uint16_t pan_ids_[8] = {};
     std::vector<uint16_t> style_rest_ids_, style_move_ids_, style_drag_ids_;

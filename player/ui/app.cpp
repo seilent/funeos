@@ -76,7 +76,7 @@ constexpr int64_t kSvcAskMs = 60000;
 constexpr int64_t kReadDotsMs = 500;
 constexpr int64_t kReadSettleMs = 2000, kReadSaveMs = 10000, kReadPagesMs = 500,
                   kReadGiveMs = 1000;
-constexpr int64_t kEnterReadCapMs = 600, kSwitchGroundMs = 300, kOwnLeaveMs = 100;
+constexpr int64_t kEnterReadCapMs = 600, kEnterShowCapMs = 1000, kSwitchGroundMs = 300, kOwnLeaveMs = 100;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
@@ -6734,7 +6734,9 @@ void App::zone_to(bool has_zone, int32_t zone)
 void App::begin_home_enter(int64_t now, int stagger)
 {
     phase_ = Phase::HomeEnter;
-    phase_start_ = home_at_ = now;
+    phase_start_ = now;
+    enter_seq_ = frame_seq_ + 1;
+    drawn_.clear();
     int end = 0;
     for (size_t i = 0; i < items_.size(); i++) {
         items_[i].enter.run(now, 0, kOne, ms(tok::motion_homeEnter), Curve::Decel, (int)i * stagger);
@@ -6748,6 +6750,30 @@ void App::begin_home_enter(int64_t now, int stagger)
     pan_press_end();
     phase_end_ = now + end;
     full_ = true;
+}
+
+void App::enter_stand(int64_t now)
+{
+    uint64_t first = std::exchange(enter_seq_, 0);
+    if (!first || phase_ != Phase::HomeEnter)
+        return;
+    if (frame_seq_ > first && (home_seq_ + 1 != frame_seq_ ||
+                               (int64_t)(frame_seq_ - first) * period_ms() >= kEnterShowCapMs))
+        return;
+    int64_t at = now;
+    if (drawn_.empty()) {
+        enter_seq_ = first;
+    } else {
+        at = std::max(phase_start_, now - period_ms());
+        log_info("funeos: home enter shown, frame %lld of it is next, %lld ms after\n",
+                 (long long)(frame_seq_ - first + 1), (long long)(now - phase_start_));
+    }
+    int64_t d = at - phase_start_;
+    for (Item& it : items_)
+        it.enter.start += d;
+    peek_enter_.start += d;
+    phase_start_ += d;
+    phase_end_ += d;
 }
 
 void App::home_leave(int64_t now)
@@ -48309,6 +48335,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
             menu_stale_ = front_dirty_ = staled("land_press");
     }
     drawn_at_ = now;
+    enter_stand(now);
     home_scratch(now);
     Frame& f = backend_.next();
     if (qp_front_) {
@@ -48376,6 +48403,14 @@ Rect App::draw_home(int64_t now, Presenter& p)
     int pa = alpha256(peek_alpha(now)), ra = ring_alpha(now);
     std::vector<Rec> recs;
     home_recs(now, recs);
+    if (enter_seq_) {
+        pa = std::max(pa, 1);
+        ra = std::max(ra, 1);
+        for (Rec& r : recs) {
+            r.a = std::max(r.a, 1);
+            r.v = std::max(r.v, 1);
+        }
+    }
     home_ops(f, now, recs, pa, ra);
     tail_ops(f, now);
     ShowOpts o;
@@ -50208,6 +50243,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
         o->src = Rect{o->bounds.x0, o->bounds.y0 - home_view_px(), o->bounds.x1, o->bounds.y1 - home_view_px()};
         o->clip = kNoClip;
         o->a = alpha256(run_on() ? fx_mul(role::watermark.alpha, peek_enter_.at(now)) : role::watermark.alpha);
+        o->a = std::max(o->a, enter_seq_ ? 1 : 0);
         o->version = mark_ver_;
     }
     Rect rr = home_ring_rect(home_view_px());
@@ -59079,7 +59115,6 @@ void App::move_swap(int64_t at)
         move_.shift(Part::Content, held, at);
     if (stack_.empty()) {
         phase_ = Phase::HomeEnter;
-        home_at_ = at;
         qp_front_ = pan_moving_ = pan_drag_ = pan_finishing_ = false;
         pan_wait_drop("reset");
         pan_until_ = std::min(pan_until_, at);

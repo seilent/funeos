@@ -347,10 +347,12 @@ private:
         const Pane& p = notes ? np_ : rp_;
         return p.s.moving() || p.s.late() || (grip_notes_ == notes && dragging());
     }
-    bool held() const { return rp_.on && busy(false); }
+    bool held() const { return rp_.on ? busy(false) : np_.on && busy(true); }
     bool press_leaves() const { return apart_ && rp_.on && !live_notes_; }
     void place_view(bool fresh);
     void lay_rows();
+    void lay_notes_bar();
+    void lay_grip();
     void lay_stops(Fonts& f, const Styles& y);
     bool scrolled(const Pane& p, int was, int64_t now);
     void follow_focus(int64_t now);

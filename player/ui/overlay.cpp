@@ -405,6 +405,7 @@ void Menu::place(Fonts& f, int64_t now)
         pin_h += h[(size_t)i];
     auto unpin = [&](int rh) { return pin_ > 0 && (rh - pin_h) / pitch < std::min(2, n - pin_); };
     int foot = pitch - npad - nbox, lines_h = 0;
+    bool split = false;
     np_.h = 0;
     np_.top = dialog_top() + drop;
     if (form_ == Dialog && !nr_.empty()) {
@@ -418,7 +419,8 @@ void Menu::place(Fonts& f, int64_t now)
         fit += least;
         np_.h = np_.y[fit];
         lines_h = np_.h - (fit == nr_.size() || nr_[fit].line == 0 ? foot : 0);
-        if (fit < nr_.size() && nr_[fit].line > 0) {
+        split = fit < nr_.size() && nr_[fit].line > 0;
+        if (split) {
             if (least && (read_only_ || unpin(bottom_px_ - np_.top - np_.h)))
                 np_.h += foot;
             else if (room > np_.h)
@@ -573,7 +575,7 @@ void Menu::place(Fonts& f, int64_t now)
     lay_stops(f, sty);
     rp_.on = more && rp_.total() > rp_.h;
     scrolls_ = rp_.on || np_.on;
-    notes_gap_ = both() ? np_.h - lines_h : 0;
+    notes_gap_ = both() || (np_.on && split) ? np_.h - lines_h : 0;
     np_.h -= notes_gap_;
     if (opened || !live().on)
         live_notes_ = np_.on;
@@ -609,8 +611,11 @@ void Menu::place(Fonts& f, int64_t now)
             bar_ = thumb_of(top + pin_h, bottom_px_, view_h, total, above);
         }
     }
+    bool notes_bar = np_.on && !rp_.on;
+    if (notes_bar)
+        lay_notes_bar();
     want_on_ = false;
-    int at_now = rp_.on ? std::max(rp_.view(), 0) : first_;
+    int at_now = rp_.on ? std::max(rp_.view(), 0) : notes_bar ? std::max(np_.view(), 0) : first_;
     fade_.track(bar_, (off_was >= 0 && ran == rp_.on && at_now != off_was) || held(), now);
     if (!held())
         fade_.release(now);
@@ -700,6 +705,20 @@ void Menu::lay_rows()
     first_ = std::max(first_, pin_);
     shown_ = (int)rows_.size();
     bar_ = thumb_held(thumb_of(rp_.top, bottom_px_, rp_.h, rp_.total(), rp_.view()), rp_.s);
+}
+
+void Menu::lay_notes_bar()
+{
+    if (np_.on && !rp_.on)
+        bar_ = thumb_held(thumb_of(np_.top, np_.top + np_.h, np_.h, np_.total(), np_.view()), np_.s);
+}
+
+void Menu::lay_grip()
+{
+    if (grip_notes_)
+        lay_notes_bar();
+    else
+        lay_rows();
 }
 
 void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh, const RowInk& ink, int64_t now)
@@ -1034,9 +1053,11 @@ Menu::At Menu::at() const
 
 ThumbMap Menu::edge_map() const
 {
-    return rp_.on && !grip_notes_
-               ? thumb_map(px_pos(rp_.top), px_pos(bottom_px_), px_pos(rp_.h), px_pos(rp_.total()))
-               : ThumbMap{};
+    if (grip_notes_)
+        return np_.on && !rp_.on
+                   ? thumb_map(px_pos(np_.top), px_pos(np_.top + np_.h), px_pos(np_.h), px_pos(np_.total()))
+                   : ThumbMap{};
+    return rp_.on ? thumb_map(px_pos(rp_.top), px_pos(bottom_px_), px_pos(rp_.h), px_pos(rp_.total())) : ThumbMap{};
 }
 
 bool Menu::grab(fx x, fx y, int64_t at, int64_t now)
@@ -1082,7 +1103,7 @@ bool Menu::drag(fx x, fx y, fx x0, fx y0, int64_t at, int64_t now)
         edge_.press(x0, y0, edge_map(), p.s.pos(), false);
         if (edge_.begin(p.s, edge_map(), x, y, at)) {
             heading_ = y > y0 ? 1 : -1;
-            lay_rows();
+            lay_grip();
         } else {
             p.s.begin(y, at);
         }
@@ -1122,8 +1143,8 @@ bool Menu::release(fx y, int64_t at, int64_t now, bool stop)
             p.s.end_drag();
         else
             p.s.release(now, vel_);
-        if (laid_ && !grip_notes_ && (edge || p.view() != px))
-            lay_rows();
+        if (laid_ && (edge || p.view() != px))
+            lay_grip();
     }
     return caught || was == Touch::Drag || was == Touch::Off;
 }
@@ -1137,7 +1158,7 @@ void Menu::drop_touch(int64_t now)
     caught_ = false;
     edge_.drop();
     if (laid_ && edge)
-        lay_rows();
+        lay_grip();
 }
 
 bool Menu::advance(int64_t now)
@@ -1172,8 +1193,10 @@ bool Menu::scrolled(const Pane& p, int was, int64_t now)
 {
     if (p.view() == was)
         return false;
-    if (&p == &np_)
+    if (&p == &np_) {
+        lay_notes_bar();
         return true;
+    }
     lay_rows();
     follow_focus(now);
     return true;
@@ -1220,8 +1243,10 @@ bool Menu::pane_to(Pane& p, int to)
         return false;
     p.s.set(px_pos(to));
     heading_ = to > off ? 1 : -1;
-    if (&p == &np_)
+    if (&p == &np_) {
+        lay_notes_bar();
         return true;
+    }
     free_ = true;
     lay_rows();
     return true;

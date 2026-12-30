@@ -5736,6 +5736,10 @@ void ChgLog::recon_moves(Recon& r)
             return;
         if (!left)
             continue;
+        if (!met && !r.took(nk)) {
+            r.clean = r.clean && !r.unread(m.to);
+            continue;
+        }
         LogRec cur, to;
         LogEntry e, te;
         bool was = !met && lookup(card, LogKind::File, ok, cur) > 0 && !cur.tomb && log_parse(cur.entry, e);

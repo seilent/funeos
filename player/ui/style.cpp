@@ -4926,7 +4926,7 @@ bool Style::part_waits() const
     bool covers = (rv_.to >= 0 && rv_.at < 0) || covers_wait();
     bool word = wt_.turned && wt_.back < 0;
     return form || pull || covers || tab || word || (kb_.on && kb_.at < 0) || text2_waits() ||
-           curve_waits() || text_left_ || art_left_ || rows_short(sides_[front_]);
+           curve_waits() || text_left_ || art_left_ || fm_.at == -2 || rows_short(sides_[front_]);
 }
 
 bool Style::covers_wait() const
@@ -4960,7 +4960,7 @@ bool Style::wait_ids(uint16_t* out, int& n) const
         out[n++] = (uint16_t)(kStyL0 + front_);
         if (rv_.narrow && narrow_ >= 0)
             out[n++] = (uint16_t)(kStyL0 + narrow_);
-    } else if ((text_left_ || rows_short(sides_[front_])) && !lent) {
+    } else if ((text_left_ || fm_.at == -2 || rows_short(sides_[front_])) && !lent) {
         out[n++] = (uint16_t)(kStyL0 + front_);
     }
     if (rows || covers_wait() || art_left_)

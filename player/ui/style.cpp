@@ -5065,7 +5065,8 @@ bool Style::cover_ready(int c0, int c1, uint32_t id, bool track, int& cell, uint
         if (cl.id != id || cl.track != track || cl.photo != photo || cl.card || cl.owed)
             continue;
         cell = c;
-        return cl.art || cl.lost || cl.failed || cl.bare || (!art_owed_ && !tiles_.visible_pending());
+        return cl.art || cl.lost || cl.failed || cl.bare ||
+               ((!art_owed_ || art_holds_) && !tiles_.visible_pending());
     }
     return false;
 }
@@ -10188,7 +10189,7 @@ void Style::write_cells()
         if (rides && !cl.art && ((i >= kCellRow && i < kCellNext) || (i >= kCellRecent && i < kCellPool && !cl.card))) {
             int px = (r.x1 - r.x0) * (r.y1 - r.y0);
             if (rows < px || (art_lags_ && art_whole_)) {
-                art_owed_ = true;
+                art_owed_ = cl.owed = true;
                 seq_++;
                 continue;
             }

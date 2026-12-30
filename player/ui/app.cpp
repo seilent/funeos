@@ -81,7 +81,8 @@ constexpr int64_t kEnterReadCapMs = 600, kEnterShowCapMs = 1000, kSwitchGroundMs
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
-constexpr int64_t kMenuFreshMs = kBtFreshMs, kMenuLinkMs = 25000, kMenuKeepMs = 1000, kMenuMuteMs = 2000;
+constexpr int64_t kMenuFreshMs = kBtFreshMs, kMenuLinkMs = 25000, kMenuKeepMs = 1000, kMenuMuteMs = 2000,
+                  kMenuGoneMs = 10000;
 constexpr int kSpriteBands = 16;
 constexpr int kQpBand = ((kPortraitH + kSpriteBands - 1) / kSpriteBands + 1) & ~1;
 constexpr int kPanBands = 2;
@@ -27610,6 +27611,8 @@ void App::style_feed(int64_t now)
                 style_touch(h, now);
         if (style_.take_pull_hold())
             style_pull_hold(now);
+        if (std::string held = style_.take_pull_held(); !held.empty())
+            menu_held_open(held, now);
         if (style_.take_pull_reset())
             start_sleep(0, now);
         if (over_locked() && (over_moving_ || over_closing_))
@@ -28638,15 +28641,20 @@ void App::style_pull_feed(int64_t now)
         p.head_word = "Bluetooth";
         p.line.clear();
         menu_pair_step(now);
+        menu_held_step();
         p.keep = now < menu_keep_end_ ? menu_keep_ : std::string();
         if (menu_pair_.on)
             menu_pair_feed(p, now);
+        else if (!menu_held_.empty())
+            menu_held_feed(p);
         else if (style_.pull_due() && !pull_bt_up())
             p.dev.push_back(pull_bt_row());
         else if (style_.pull_due())
             for (const BtPage::HRow& h : bt_page_.known())
-                p.dev.push_back({h.path, h.name, style::cased(pull_known_state(h))});
-        if (!menu_pair_.on && style_.pull_due() && pull_bt_up()) {
+                if (!menu_goes(h.path, now))
+                    p.dev.push_back({h.path, h.name, style::cased(pull_known_state(h)), style::PullKind::Row, true,
+                                     !bt_verbs(h.path).empty()});
+        if (!menu_pair_.on && menu_held_.empty() && style_.pull_due() && pull_bt_up()) {
             if constexpr (!board::kHosted)
                 p.dev.push_back({style::kPullRx, "Receiver", rx_on() ? "On" : "Off"});
             p.dev.push_back({style::kPullPair, "Pair a device", ""});
@@ -28926,6 +28934,10 @@ void App::style_pull_row(int64_t now)
             menu_pair_tap(d, now);
             return;
         }
+        if (!menu_held_.empty()) {
+            menu_held_tap(d.path, now);
+            return;
+        }
         if (d.path == style::kPullPair) {
             menu_pair_open(now);
             return;
@@ -28959,6 +28971,89 @@ style::PullDev App::pull_bt_row() const
     return {"", "Bluetooth", state, style::PullKind::Row, off};
 }
 
+bool App::menu_goes(const std::string& path, int64_t now) const
+{
+    auto at = std::find_if(menu_gone_.begin(), menu_gone_.end(), [&](const auto& g) { return g.first == path; });
+    if (at == menu_gone_.end())
+        return false;
+    const BtDevice* d = bt_device(bt_, path);
+    return now < at->second || (d && d->shut);
+}
+
+void App::menu_unhide(const std::string& path)
+{
+    menu_gone_.erase(std::remove_if(menu_gone_.begin(), menu_gone_.end(),
+                                    [&](const auto& g) { return g.first == path; }),
+                     menu_gone_.end());
+}
+
+void App::menu_held_open(const std::string& path, int64_t now)
+{
+    if (menu_pair_.on)
+        return;
+    menu_verbs_ = bt_verbs(path);
+    for (const BtPage::HRow& h : bt_page_.known())
+        if (h.path == path && !menu_verbs_.empty()) {
+            menu_held_ = path;
+            menu_held_name_ = h.name;
+        }
+    log_info("funeos: style menu verbs at %lld, %d\n", (long long)now, (int)menu_verbs_.size());
+}
+
+void App::menu_held_step()
+{
+    if constexpr (board::kStyleUi) {
+        if (menu_held_.empty())
+            return;
+        std::vector<std::string> verbs = bt_verbs(menu_held_);
+        if (off_ || !style_on() || !style_.pull_full() || menu_pair_.on || !pull_bt_up() || verbs.empty())
+            menu_held_.clear();
+        else
+            menu_verbs_ = std::move(verbs);
+    }
+}
+
+void App::menu_held_feed(style::PullFeed& p) const
+{
+    if constexpr (board::kStyleUi) {
+        using style::PullKind;
+        p.mode = style::PullMode::Held;
+        p.keep = menu_held_;
+        std::string state;
+        for (const BtPage::HRow& h : bt_page_.known())
+            if (h.path == menu_held_)
+                state = style::cased(pull_known_state(h));
+        p.dev.push_back({menu_held_, menu_held_name_, state, PullKind::Row, false});
+        for (const std::string& v : menu_verbs_)
+            p.dev.push_back({v == "forget" ? style::kPullForget : style::kPullWay, style::cased(v), ""});
+    }
+}
+
+void App::menu_held_shut(int64_t now)
+{
+    menu_keep_ = std::exchange(menu_held_, {});
+    menu_keep_end_ = now + kMenuKeepMs;
+}
+
+void App::menu_held_tap(const std::string& path, int64_t now)
+{
+    bool forget = path == style::kPullForget;
+    if (!forget && path != style::kPullWay)
+        return;
+    std::string at = menu_held_;
+    for (const std::string& v : menu_verbs_)
+        if ((v == "forget") == forget) {
+            menu_held_shut(now);
+            if (forget) {
+                menu_keep_end_ = -1;
+                menu_unhide(at);
+                menu_gone_.push_back({at, now + kMenuGoneMs});
+            }
+            bt_verb(at, v, now);
+            return;
+        }
+}
+
 void App::menu_pair_open(int64_t now)
 {
     if (!bt_present_) {
@@ -28985,6 +29080,7 @@ void App::menu_pair_end(int64_t now)
 void App::menu_pair_wait(const std::string& path, int64_t now)
 {
     MenuPair& m = menu_pair_;
+    menu_unhide(path);
     if (!m.on)
         return;
     m.wait = path;
@@ -29141,7 +29237,9 @@ void App::menu_pair_answer(bool yes, int64_t now)
 
 void App::menu_pair_back(int64_t now)
 {
-    if (menu_pair_.token)
+    if (!menu_held_.empty())
+        menu_held_shut(now);
+    else if (menu_pair_.token)
         menu_pair_answer(false, now);
     else
         menu_pair_end(now);
@@ -72204,7 +72302,7 @@ std::string App::pair_menu_note() const
         found += !d.paired && bt_sink(d);
     std::string mode = "closed";
     if constexpr (board::kStyleUi) {
-        const char* const kMode[] = {"list", "pair", "ask"};
+        const char* const kMode[] = {"list", "pair", "ask", "held"};
         if (style_.pull_full())
             mode = kMode[(int)style_.pull_mode()];
     }

@@ -3749,6 +3749,13 @@ private:
     void menu_pair_feed(style::PullFeed& p, int64_t now);
     void menu_pair_tap(const style::PullDev& d, int64_t now);
     void menu_pair_back(int64_t now);
+    void menu_held_open(const std::string& path, int64_t now);
+    void menu_held_step();
+    void menu_held_feed(style::PullFeed& p) const;
+    void menu_held_shut(int64_t now);
+    void menu_held_tap(const std::string& path, int64_t now);
+    bool menu_goes(const std::string& path, int64_t now) const;
+    void menu_unhide(const std::string& path);
     void menu_pair_answer(bool yes, int64_t now);
     bool menu_question(const BtEvent& e, int64_t now);
     void menu_pair_wait(const std::string& path, int64_t now);
@@ -9943,6 +9950,9 @@ private:
         std::vector<style::PullDev> held;
     };
     MenuPair menu_pair_;
+    std::string menu_held_, menu_held_name_;
+    std::vector<std::string> menu_verbs_;
+    std::vector<std::pair<std::string, int64_t>> menu_gone_;
     std::string menu_keep_;
     int64_t menu_keep_end_ = -1;
     bool pair_wait_ = false, pair_yes_ = false, pair_cancel_ = false;

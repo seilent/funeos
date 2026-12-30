@@ -707,17 +707,20 @@ inline constexpr const char* kPullYes = "yes";
 inline constexpr const char* kPullNo = "no";
 inline constexpr const char* kPullAnswer = "answer";
 inline constexpr const char* kPullSearch = "search";
+inline constexpr const char* kPullWay = "way";
+inline constexpr const char* kPullForget = "forget";
 
-enum class PullMode : uint8_t { List, Pair, Ask };
+enum class PullMode : uint8_t { List, Pair, Ask, Held };
 enum class PullKind : uint8_t { Row, Small, Both, Head, Foot };
 
 struct PullDev {
     std::string path, name, state;
     PullKind kind = PullKind::Row;
-    bool taps = true;
+    bool taps = true, holds = false;
     bool operator==(const PullDev& o) const
     {
-        return path == o.path && name == o.name && state == o.state && kind == o.kind && taps == o.taps;
+        return path == o.path && name == o.name && state == o.state && kind == o.kind && taps == o.taps &&
+               holds == o.holds;
     }
 };
 
@@ -1669,6 +1672,7 @@ public:
     bool pull_full() const { return pr_.on && !pr_.ask && pr_.stop == 2 && pr_.close < 0; }
     PullMode pull_mode() const { return pr_.mode; }
     bool take_pull_hold() { return std::exchange(pull_long_, false); }
+    std::string take_pull_held() { return std::exchange(pull_held_, {}); }
     bool take_pull_reset() { return std::exchange(pull_reset_, false); }
     bool pull_reset(int64_t now);
     void pull_let(int64_t now);
@@ -2372,7 +2376,8 @@ private:
     };
     struct PullRun {
         PullMode mode = PullMode::List;
-        std::string head_word, foot;
+        std::string head_word, foot, stands;
+        pos64 list_at = 0;
         std::vector<PullLine> lines;
         PullText cells[kDevSlots], picked;
         uint32_t cell_ver[kDevSlots] = {};
@@ -3577,6 +3582,7 @@ private:
     }
     void pull_end();
     int pull_row_at(int y) const;
+    bool pull_row_in(int row, int64_t now) const;
     void pull_pick(int row, int64_t now);
     void pull_unpick(bool acts, int64_t now);
     int pull_pick_left(int64_t now) const;
@@ -3587,6 +3593,7 @@ private:
     std::vector<PullLine> pull_rows() const;
     void pull_stand();
     void pull_recast(PullMode was, int64_t now);
+    bool pull_stands(const PullLine& l) const;
     bool pull_pick_waits(int64_t now);
     void pull_leave(PullLine& l, int64_t at, int64_t now) const;
     int pull_foot_y() const;
@@ -4601,6 +4608,7 @@ private:
     int64_t replay_at_ = -1;
     PullFeed pull_, pshow_;
     PullDev pull_dev_;
+    std::string pull_held_;
     CtlFeed ctl_feed_;
     CtlRun ctl_;
     int ctl_act_ = -1;
@@ -4977,6 +4985,7 @@ struct NoStyle {
     bool pull_full() const;
     PullMode pull_mode() const;
     bool take_pull_hold();
+    std::string take_pull_held();
     bool take_pull_reset();
     bool pull_reset(int64_t now);
     void pull_let(int64_t now);

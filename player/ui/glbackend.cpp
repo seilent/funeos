@@ -5003,7 +5003,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         r.both = r.both || (!cur && !other);
     }
     bool fresh = r.have && held(key, id, r.ram),
-         fill = rest_paint_ && e.pair && r.left.empty() && pair_owed(key, r.ram);
+         fill = (rest_paint_ || page_wait_) && e.pair && r.left.empty() && pair_owed(key, r.ram);
     if (!r.have || r.dirty ||
         ((!(r.both || fill) || table_.pinned(key)) && (fresh || table_.pend_whole(key, id, r.ram))))
         return;

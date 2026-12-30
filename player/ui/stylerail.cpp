@@ -33,8 +33,9 @@ constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, 
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 5, kRailTurn = 8, kRailFill = 9, kRailOnKey = 10,
                    kRailSpans = 13, kRailOnAccent = 16, kRailTicks = 19, kRailTurnOnKey = 21, kRailTurnOnAccent = 22,
                    kRailProgress = 23, kRailOnLight = 24, kRailTurnOnLight = 27, kRailTickOnLight = 28,
-                   kRailWait = 30, kRailBlock = 37, kRailMap = 38;
-static_assert(kRailMap > kRailBlock, "Settings' map and its open choice take the rail's last two ids");
+                   kRailWait = 30, kRailBlock = 37, kRailMap = 38, kRailTickOnKey = 39;
+static_assert(kRailMap > kRailBlock && kRailTickOnKey > kRailMap,
+              "Settings' map and the ticks' copies on a bar's fill take the rail's last ids");
 static_assert(kRailBlock >= kRailTickOnLight + 2, "a pull's key block takes a rail id past the progress fill's");
 static_assert(kRailWait >= kRailTickOnLight + 2 && kRailWait + 6 <= kRailBlock,
               "a loading song's step takes the rail ids between the ticks' light copies and the pull's block");
@@ -13876,13 +13877,18 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             tick(s.top, s.bottom);
         }
     }
-    for (size_t i = 0; i < nt && std::max(pf, light_a) > 0; i++)
-        if (Rect c = ticks[i].intersect(pf > 0 ? prog : fill); !c.empty())
-            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailTickOnLight + i))) {
-                o->src = c;
-                o->rgb = r.light;
-                o->a = under * (pf > 0 ? pf : light_a) / 256 * stays / 256;
-            }
+    auto on_fill = [&](int id, const Rect& part, uint32_t ink, int a) {
+        for (size_t i = 0; i < nt && a > 0; i++)
+            if (Rect c = ticks[i].intersect(part); !c.empty())
+                if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + id + i))) {
+                    o->src = c;
+                    o->rgb = ink;
+                    o->a = under * a / 256 * stays / 256;
+                }
+    };
+    on_fill(kRailTickOnLight, prog, r.light, pf);
+    if (lit || pre)
+        on_fill(kRailTickOnKey, fill, fill_ink, ink_a);
     if (!one)
         f.add(OpKind::End, 0);
     if (mr)

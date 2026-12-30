@@ -62,7 +62,10 @@ fsck_feed() {
 e2_show() {
     [ -z "$lit" ] || echo "${lit#* }" 2> /dev/null > "$r/sys/class/${lit% *}/brightness"
     bounded_run 5 say /dev/null : "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$1" \
-        "keep the player on"
+        "keep the player on" || return 0
+    "$r/usr/bin/funeos-fbmsg" --count "$2" "$3" "$r/usr/share/funeos/fonts/selawk.ttf" 2 \
+        < /dev/null > /dev/null 2>&1 &
+    e2msg=$!
 }
 
 e2_work() {
@@ -121,6 +124,7 @@ e2() {
     local at=$1 line=$2 i=0 sent=0 still=0 was= p x
     shift 2
     e2cut=
+    e2msg=
     e2no=$(ls -lL "$dev" | sed 's/^[^ ]*  *[^ ]*  *[^ ]*  *[^ ]*  *\([0-9]*\), *\([0-9]*\) .*/\1:\2/')
     rm -f "$e2d/e2.rc" "$e2d/e2.pid"
     {
@@ -134,9 +138,10 @@ e2() {
         [ $((i % 10)) != 0 ] || fsck_feed $i
         if [ $((i % 50)) = 0 ] && ! e2_look; then
             e2rc=255
+            [ -z "$e2msg" ] || kill "$e2msg" 2> /dev/null
             return
         fi
-        [ $i != "$at" ] || e2_show "$line"
+        [ $i != "$at" ] || e2_show "$line" $p $((i / 5))
         sleep 0.2
         i=$((i + 1))
     done

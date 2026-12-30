@@ -41,6 +41,7 @@ uint8_t* mem = nullptr;
 stbtt_fontinfo font;
 int pages = 0;
 int screen_w = 0, screen_h = 0;
+int above = 1;
 bool rotated = fd::board::kFbRotated;
 
 constexpr int kChordKeys[] = {fd::board::kKeyPlay, fd::board::kKeyVolDown};
@@ -137,6 +138,20 @@ int show(int fb, int lines, char** text)
 }
 
 #ifdef FD_DRM
+void push(int y, int h)
+{
+#ifdef __aarch64__
+    h = std::min(h, screen_h - y);
+    const uint8_t* line = mem + (size_t)y * fix.line_length;
+    for (const uint8_t* end = line + (size_t)std::max(h, 0) * fix.line_length; line < end; line += 64)
+        asm volatile("dc cvac, %0" ::"r"(line) : "memory");
+    asm volatile("dsb sy" ::: "memory");
+#else
+    (void)y;
+    (void)h;
+#endif
+}
+
 void dots(int lines, int lit)
 {
     int px = screen_h / 18, step = px * 3 / 2, top = (screen_h - lines * step) / 2;
@@ -155,12 +170,7 @@ void dots(int lines, int lit)
             for (int i = 0; i < w; i++)
                 put(0, (int)(x + n * pitch) + ox + i, base + oy + y, n < lit ? g[y * w + i] : 0);
     stbtt_FreeBitmap(g, nullptr);
-#ifdef __aarch64__
-    const uint8_t* line = mem + (size_t)(base + oy) * fix.line_length;
-    for (const uint8_t* end = line + (size_t)h * fix.line_length; line < end; line += 64)
-        asm volatile("dc cvac, %0" ::"r"(line) : "memory");
-    asm volatile("dsb sy" ::: "memory");
-#endif
+    push(base + oy, h);
 }
 #endif
 
@@ -187,7 +197,7 @@ bool gone(long pid)
 
 void under_line(int fb, const std::string& s)
 {
-    int px = screen_h / 18, step = px * 3 / 2, top = (screen_h - step) / 2 + step;
+    int px = screen_h / 18, step = px * 3 / 2, top = (screen_h - above * step) / 2 + above * step;
     float scale = stbtt_ScaleForPixelHeight(&font, (float)px);
     int w = 0, adv, lsb, asc, desc, gap;
     for (char c : s) {
@@ -215,6 +225,10 @@ void under_line(int fb, const std::string& s)
         for (int y = 0; y < step; y++)
             for (int i = 0; i < screen_w; i++)
                 put(page, i, top + y, band[(size_t)y * screen_w + i]);
+#ifdef FD_DRM
+    if (fb < 0)
+        push(top, step);
+#endif
     if (fb < 0)
         return;
     int v = 0;
@@ -581,11 +595,12 @@ int main(int argc, char** argv)
 #endif
     int at = 1, chord = 0;
     long watch = 0, late = 0;
-    if (argc == 5 && !strcmp(argv[1], "--count")) {
+    if ((argc == 5 || argc == 6) && !strcmp(argv[1], "--count")) {
+        above = argc == 6 ? (int)strtol(argv[5], nullptr, 10) : 1;
         watch = strtol(argv[2], nullptr, 10);
         late = strtol(argv[3], nullptr, 10);
-        if (watch < 2 || late < 0 || late > 60) {
-            fputs("usage: funeos-fbmsg --count PID SECONDS FONT\n", stderr);
+        if (watch < 2 || late < 0 || late > 60 || above < 1 || above > 8) {
+            fputs("usage: funeos-fbmsg --count PID SECONDS FONT [LINES ABOVE]\n", stderr);
             return 2;
         }
 #ifdef FD_DRM
@@ -652,6 +667,7 @@ int main(int argc, char** argv)
         show(-1, (int)text.size(), text.data());
         if (!drm_commit(o))
             return 1;
+        above = (int)text.size();
         return drm_hold(o, moves ? (int)text.size() : 0);
     }
 #else

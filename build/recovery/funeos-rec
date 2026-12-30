@@ -576,7 +576,10 @@ repair_storage() {
     how=-p$force next=check
     [ "${1:-}" != all ] || how=-fy next=failed
     [ "${1:-}" = boot ] && bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" \
-        "$r/usr/share/funeos/fonts/selawk.ttf" "checking storage" "keep the player on"
+        "$r/usr/share/funeos/fonts/selawk.ttf" "checking storage" "keep the player on" && {
+        "$r/usr/bin/funeos-fbmsg" --count $$ 0 "$r/usr/share/funeos/fonts/selawk.ttf" 2 \
+            < /dev/null >> "$t/fbmsg.log" 2>&1 &
+    }
     : > "$t/fsck.log"
     other=
     case $(blkid "$node" 2> /dev/null) in

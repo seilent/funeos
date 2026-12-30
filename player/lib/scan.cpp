@@ -738,7 +738,7 @@ private:
     uint32_t shown_name(uint32_t row) const;
     void artist_rows();
     bool fills_artist(uint32_t j) const;
-    bool flac_reread(uint32_t j, Format fmt, const char* name) const;
+    bool tags_reread(uint32_t j, Format fmt, const char* name) const;
     LibParts serialize();
     void sample();
     bool unchanged() const;
@@ -959,10 +959,14 @@ bool Scan::fills_artist(uint32_t j) const
     return aa != kUnknownArtist && aa != kVariousArtists;
 }
 
-bool Scan::flac_reread(uint32_t j, Format fmt, const char* name) const
+bool Scan::tags_reread(uint32_t j, Format fmt, const char* name) const
 {
     const LibTrack& ot = old_->track(j);
-    if ((!rules_moved_ && !ot.reread) || fmt != Format::Flac || track_sub(ot))
+    if (!rules_moved_ && !ot.reread)
+        return false;
+    if (fmt == Format::Wav)
+        return ot.codec != (uint8_t)Codec::Wav || (!track_sub(ot) && !ot.dur_ms);
+    if (fmt != Format::Flac || track_sub(ot))
         return false;
     if (ot.codec != (uint8_t)Codec::Flac || !ot.dur_ms)
         return true;
@@ -1091,7 +1095,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
     bool same = old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) &&
                 old->size == (uint32_t)size && !fills_artist(old->track);
-    if (same && !flac_reread(old->track, fmt, name))
+    if (same && !tags_reread(old->track, fmt, name))
         return reuse(p, old->track, st_.reused);
     auto keep = [&](int err) {
         fprintf(stderr, "funeos: scan: %s: %s, its old record is kept\n", rel.c_str(), strerror(err));

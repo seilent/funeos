@@ -2021,20 +2021,27 @@ bool mp4(const Reader& r, Tags& t)
 bool wav(const Reader& r, Tags& t)
 {
     uint8_t h[12];
-    if (!r.get(0, h, 12) || memcmp(h, "RIFF", 4) != 0 || memcmp(h + 8, "WAVE", 4) != 0)
+    if (!r.get(0, h, 12) || (memcmp(h, "RIFF", 4) != 0 && memcmp(h, "RF64", 4) != 0) || memcmp(h + 8, "WAVE", 4) != 0)
         return false;
+    bool rf64 = h[1] == 'F';
     Fields f{r.lyrics};
     int best = 0;
-    uint64_t pos = 12, data_len = 0;
+    uint64_t pos = 12, data_len = 0, long_data = UINT32_MAX;
     uint32_t byte_rate = 0;
     std::vector<uint8_t> buf;
     for (int guard = 0; guard < 1024 && pos + 8 <= r.size; guard++) {
         uint8_t c[8];
         if (!r.get(pos, c, 8))
             break;
-        uint32_t len = le32(c + 4);
-        uint64_t body = pos + 8;
-        if (memcmp(c, "fmt ", 4) == 0 && len >= 16) {
+        uint64_t len = le32(c + 4), body = pos + 8;
+        bool data = memcmp(c, "data", 4) == 0;
+        if (rf64 && data && len == UINT32_MAX)
+            len = std::min(long_data, r.size - body);
+        if (rf64 && memcmp(c, "ds64", 4) == 0 && len >= 24) {
+            uint8_t d[8];
+            if (r.get(body + 8, d, 8))
+                long_data = (uint64_t)le32(d + 4) << 32 | le32(d);
+        } else if (memcmp(c, "fmt ", 4) == 0 && len >= 16) {
             uint8_t fm[16];
             if (r.get(body, fm, 16)) {
                 t.channels = channel_count(le16(fm + 2));
@@ -2042,8 +2049,8 @@ bool wav(const Reader& r, Tags& t)
                 byte_rate = le32(fm + 8);
                 t.depth = (uint8_t)le16(fm + 14);
             }
-        } else if (memcmp(c, "data", 4) == 0) {
-            data_len = std::min<uint64_t>(len, r.size - body);
+        } else if (data) {
+            data_len = std::min(len, r.size - body);
         } else if (memcmp(c, "LIST", 4) == 0 && len >= 4 && r.block(body, len, buf) && memcmp(buf.data(), "INFO", 4) == 0) {
             size_t q = 4;
             while (q + 8 <= buf.size()) {
@@ -2072,7 +2079,7 @@ bool wav(const Reader& r, Tags& t)
         pos = body + len + (len & 1);
     }
     if (byte_rate)
-        t.dur_ms = (uint32_t)(data_len * 1000 / byte_rate);
+        t.dur_ms = (uint32_t)std::min<uint64_t>(data_len * 1000 / byte_rate, UINT32_MAX);
     t.codec = Codec::Wav;
     finish(f, t);
     return true;

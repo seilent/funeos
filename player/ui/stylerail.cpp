@@ -5527,13 +5527,16 @@ void Style::pull_ops(Frame& f, uint16_t first, int64_t now, bool open) const
     f.add(OpKind::End, 0);
 }
 
-int Style::swipe_lines(int side, Rect band, Rect* out) const
+int Style::swipe_lines(int side, Rect band, Rect* out, int* inks) const
 {
     const Side& sd = sides_[side];
     int n = 0, row = -1, x1 = px_of(tok::rail_contentX1);
-    auto add = [&](Rect r) {
-        if (n < kSwipeLines && !r.empty() && r.y0 < band.y1 && r.y1 > band.y0)
-            out[n++] = r;
+    auto add = [&](Rect r, int ink = kScreen.x1) {
+        if (n >= kSwipeLines || r.empty() || r.y0 >= band.y1 || r.y1 <= band.y0)
+            return;
+        if (inks)
+            inks[n] = std::min(r.x1, ink);
+        out[n++] = r;
     };
     Rect b[kSetBoxes];
     int ends[kSetBoxes] = {};
@@ -5582,16 +5585,20 @@ int Style::swipe_lines(int side, Rect band, Rect* out) const
         for (int i = 0; i < (int)cols_.cols.size(); i++) {
             Rect r = col_rect(sd, i);
             int y = px_of(tok::rail_eqY1) - s;
-            add({r.x0, y, r.x1, y + fonts_.ascent(kEqFreq.px) + fonts_.descent(kEqFreq.px)});
+            add({r.x0, y, r.x1, y + fonts_.ascent(kEqFreq.px) + fonts_.descent(kEqFreq.px)}, r.x0);
         }
     }
     if (!stacks(sd))
         return n;
     bool art = art_list(sd);
     Item it;
-    for (int i = 0, k = page_boxes(sd, b), dy = artist_side(sd) ? face_dy(sd) : 0; i < k; i++)
-        add({b[i].x0, b[i].y0 + dy, b[i].x1, b[i].y1 + dy});
-    add(find_ink(sd));
+    for (int i = 0, k = page_boxes(sd, b, ends), dy = artist_side(sd) ? face_dy(sd) : 0; i < k; i++)
+        add({b[i].x0, b[i].y0 + dy, b[i].x1, b[i].y1 + dy}, ends[i]);
+    if (search_side(sd)) {
+        bool typed = sd.find && !sd.find->text.empty();
+        int most = find_text_x1(sd), x0 = px_of(tok::rail_contentX0);
+        add(find_ink(sd), std::min(most, x0 + wide(kFindText, typed ? sd.find->text : std::string(kWordFind))));
+    }
     add(header_box(sd));
     add(count_box(sd));
     add(empty_box(sd));
@@ -10957,7 +10964,8 @@ bool Style::tab_moves(int64_t now) const
 {
     return tl_.now.kind != Tab::None ||
            (tb_.now.kind != Tab::None && (tb_.turn >= 0 || tb_.out >= 0 || tb_.move >= 0 ||
-                                           runs(tb_.in, now, ms_of(tok::rail_panelMs))));
+                                           runs(tb_.in, now, ms_of(tok::rail_panelMs)) ||
+                                           runs(land_at_, now, ms_of(tok::rail_answerMs))));
 }
 
 fx Style::level_g(int64_t now) const
@@ -11186,23 +11194,45 @@ int64_t Style::tab_wake(int64_t now) const
     return std::max(at, now + 1);
 }
 
-void Style::tab_fades(Frame& f, uint16_t id, Rect c, bool whole) const
+void Style::tab_fades(Frame& f, uint16_t id, const TabRun& t, Rect c, bool whole, int64_t now) const
 {
     constexpr int kNear = 16, kRoom = 48, kTouch = 2;
-    if (c.empty() || running() || pr_.on || lk_.on || !f.add(OpKind::Group, id))
+    if (c.empty() || (running() && !list_runs()) || pr_.on || lk_.on || !f.add(OpKind::Group, id))
         return;
     Rect lines[kSwipeLines];
     int page = sides_[front_].screen;
     bool hero = page == (int)Screen::Playlist || page == (int)Screen::Album;
     Rect sum = hero ? sum_box(sides_[front_]) : Rect{};
+    int inks[kSwipeLines] = {};
+    int k = swipe_lines(front_, {kScreen.x0, c.y0 - kNear, kScreen.x1, c.y1 + kNear}, lines, inks);
+    auto within = [&](const Rect& r) { return r.y0 >= c.y0 && r.y1 <= c.y1; };
+    auto part = [&](const TabWords& w, int i, int tall) -> fx {
+        int x = px_of(tok::rail_x0) - tab_full(w, now), left = x - lines[i].x0, hid = inks[i] - x;
+        if (w.kind == Tab::Value || left <= 0 || 2 * left > 3 * tall || 4 * hid < tall)
+            return 0;
+        return fx_div(fx_int(std::clamp(inks[i] - c.x0, 0, hid)), fx_int(hid));
+    };
+    auto stump = [&](int i) {
+        int tall = 1, half = ms_of(tok::rail_wipeMs) / 2, ms = ms_of(tok::rail_answerMs);
+        for (int j = 0; j < k; j++)
+            if (within(lines[j]) && lines[j].x0 == lines[i].x0)
+                tall = std::max(tall, lines[j].y1 - lines[j].y0);
+        fx q = part(t.now, i, tall);
+        if (t.turn >= 0)
+            q = fx_lerp(q, part(t.to, i, tall),
+                        fx_div(fx_int((int)std::clamp<int64_t>(now - t.turn, 0, half)), fx_int(half)));
+        return fx_round(fx_mul(fx_int(256), runs(land_at_, now, ms) ? fx_mul(q, soft(now - land_at_, ms)) : q));
+    };
     uint16_t n = 0;
-    for (int i = 0, k = swipe_lines(front_, {kScreen.x0, c.y0 - kNear, kScreen.x1, c.y1 + kNear}, lines); i < k; i++) {
+    for (int i = 0; i < k; i++) {
         const Rect& r = lines[i];
         if (!sum.empty() && r.y0 == sum.y0 && r.y0 >= c.y1 - kTouch)
             continue;
-        bool under = !whole && r.y0 >= c.y0 && r.y1 <= c.y1;
+        if (running() && r.y1 > list_top(sides_[front_]))
+            continue;
+        bool under = !whole && within(r);
         int far = std::clamp(std::max(r.y0 - c.y1, c.y0 - r.y1), 0, kNear), in = std::clamp(r.x1 - c.x0, 0, kRoom);
-        int a = under ? 0 : 256 * (kNear - far) * in / (kNear * kRoom);
+        int a = under ? stump(i) : 256 * (kNear - far) * in / (kNear * kRoom);
         if (Op* o = a > 0 ? f.add(OpKind::Fill, n++) : nullptr) {
             o->src = r;
             o->rgb = roles_.dark;
@@ -11293,8 +11323,8 @@ void Style::tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int 
     if (c.empty() || (in && edge >= x0))
         return;
     if (!in)
-        tab_fades(f, (uint16_t)(first + (leaves ? kOpTabGoneFade : kOpMenuLine)), c,
-                  is.kind == Tab::Value && lyric_side(sides_[front_]));
+        tab_fades(f, (uint16_t)(first + (leaves ? kOpTabGoneFade : kOpMenuLine)), t, c,
+                  is.kind == Tab::Value && lyric_side(sides_[front_]), now);
     Rect clip = in ? Rect{edge, c.y0, x0, c.y1} : c;
     uint16_t id = (uint16_t)(first + 1);
     if (Op* o = f.add(OpKind::Group, (uint16_t)(first + (leaves ? kOpTabGone : kOpTab))))

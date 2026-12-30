@@ -3931,7 +3931,7 @@ private:
     void tab_drop();
     void tab_step(int64_t now);
     int64_t tab_wake(int64_t now) const;
-    void tab_fades(Frame& f, uint16_t id, Rect c, bool whole) const;
+    void tab_fades(Frame& f, uint16_t id, const TabRun& t, Rect c, bool whole, int64_t now) const;
     void tab_text(Frame& f, uint16_t id, const TabWords& t, int x0, Rect c, Rect clip, int a) const;
     void tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int edge) const;
     void vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rect clip, int64_t now) const;
@@ -3968,7 +3968,7 @@ private:
         return (art_list(sd) || text_list(sd)) && !fed(sd) && !sign_page(sd) && !cols_side(sd) && !pr_.bare &&
                sd.screen != (int)Screen::View;
     }
-    int swipe_lines(int side, Rect band, Rect* out) const;
+    int swipe_lines(int side, Rect band, Rect* out, int* inks = nullptr) const;
     void swipe_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     struct Tilt {
         double lean = 0, slide = 0;
@@ -4529,7 +4529,7 @@ private:
     uint32_t covers_owed() const;
     std::array<uint8_t, kSectionCount> scrub_sec_{};
     std::array<int, kSectionCount> scrub_row_{};
-    int64_t rest_at_ = -1, bar_t_ = -1;
+    int64_t rest_at_ = -1, bar_t_ = -1, land_at_ = -1;
     struct IdleBand {
         int64_t at = -1;
         int rise = 0, h = 0;

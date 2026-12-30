@@ -333,7 +333,7 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     tab_w_ = tab_g_ = 0;
     key_at_.fill(-1);
     key_down_.fill(false);
-    rest_at_ = bar_t_ = -1;
+    rest_at_ = bar_t_ = land_at_ = -1;
     press_ = Press{};
     hold_clear();
     fold_drop();
@@ -5424,7 +5424,7 @@ void Style::land(int64_t now)
         veil_from_ = 0;
         veil_at_ = now;
     }
-    bool stays = sw_.goal >= 0 && !sw_.taken;
+    bool stays = sw_.goal >= 0 && !sw_.taken, rows = move_.kind == Kind::Rows;
     settle();
     home_hold_ = HomeHold{};
     recent_end();
@@ -5448,6 +5448,7 @@ void Style::land(int64_t now)
         sd.shared = shared_gen_;
     }
     landed_ = true;
+    land_at_ = rows ? land_at_ : now;
     seq_++;
     log_info("funeos: style landed %d at %lld\n", (int)stack_.back().screen, (long long)now);
 }

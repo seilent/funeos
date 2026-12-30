@@ -1261,6 +1261,7 @@ bool LinkServer::card_command(Peer& p, LinkCommand& c, int64_t now)
         for (const LinkField* f : ids)
             q.ids.push_back((uint32_t)f->u);
         q.to = c.body.str("to");
+        q.sides = true;
         q.has_rev = c.body.has("rev");
         q.rev = (uint32_t)c.body.u("rev");
         q.peer = p.gen;
@@ -1426,6 +1427,7 @@ bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)
         if (!store(area))
             return fail(LinkResult(proto::err::notFound));
         q.origin = WebOrigin::Tracks;
+        q.sides = true;
         q.album = album;
     } else {
         const LinkBody& b = c.body;

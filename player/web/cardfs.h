@@ -161,7 +161,7 @@ struct WebOpReq {
     std::vector<std::string> busy, cached;
     std::vector<uint32_t> queue;
     std::shared_ptr<const Snapshot> snap;
-    bool album = false, keyed = false, dry = false;
+    bool album = false, keyed = false, dry = false, sides = false;
     uint64_t key = 0;
 };
 

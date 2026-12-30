@@ -18,6 +18,7 @@
 #include "../lib/art.h"
 #include "../lib/hidden.h"
 #include "../lib/index.h"
+#include "../lib/lrcform.h"
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
 #include "../lib/playlists.h"
@@ -1676,6 +1677,8 @@ bool count_tree(WebCardOps& o, int at, const std::string& name, uint64_t& bytes,
 
 namespace {
 
+using Sides = std::vector<std::pair<std::string, std::string>>;
+
 struct OpRun {
     WebCards::State& st;
     WebCardOps& o;
@@ -1723,6 +1726,11 @@ struct OpRun {
         job.writes = true;
         return q.dry;
     }
+    std::vector<std::string> sides(int parent, const std::string& name,
+                                   const std::function<bool(const std::string&)>& gone = nullptr);
+    void carried(int parent, int to, const std::string& up, const std::string& top, const Sides& done);
+    void uncarry(int parent, int to, const std::string& up, const std::string& top, const Sides& done);
+    int carry(int parent, int to, const std::string& up, const std::string& top, const Sides& all);
     uint8_t mkdir();
     uint8_t rename();
     uint8_t move();
@@ -1744,6 +1752,117 @@ bool trash_locked(const WebTrashEntry& e, const std::vector<std::string>& parts,
         return web_locked(parts, card);
     return parts.size() < 2 || fold_lower(parts[0]) != "playlists" || !writable_list(rel) ||
            std::any_of(parts.begin(), parts.end(), [](const std::string& p) { return p[0] == '.'; });
+}
+
+bool cue_name(const std::string& name)
+{
+    size_t dot = name.rfind('.');
+    return dot != std::string::npos && fold_lower(name.substr(dot)) == ".cue";
+}
+
+size_t side_at(const std::string& name, const std::string& song)
+{
+    size_t dot = name.rfind('.');
+    if (dot == std::string::npos)
+        return std::string::npos;
+    const std::string stem = song.substr(0, song.rfind('.')), own = fold_lower(name.substr(0, dot));
+    if (own == stem || (own == song && cue_name(name)))
+        return dot;
+    size_t cut = name.rfind('#', dot);
+    bool part = cut != std::string::npos && cut + 1 < dot && name.find_first_not_of("0123456789", cut + 1) == dot &&
+                fold_lower(name.substr(0, cut)) == stem;
+    return part && lyric_ext(name) >= 0 ? cut : std::string::npos;
+}
+
+std::string song_key(const std::string& name)
+{
+    return format_of(name.c_str()) == Format::None ? std::string() : fold_lower(name);
+}
+
+std::string song_stem(const std::string& name)
+{
+    const std::string song = song_key(name);
+    return song.substr(0, song.rfind('.'));
+}
+
+std::vector<std::string> OpRun::sides(int parent, const std::string& name,
+                                      const std::function<bool(const std::string&)>& gone)
+{
+    std::vector<std::string> out;
+    const std::string song = q.sides ? song_key(name) : std::string();
+    const std::vector<WebEntry>* es = song.empty() ? nullptr : w.entries(parent);
+    std::set<std::string> parts;
+    bool shared = false;
+    for (size_t i = 0; es && i < es->size(); i++) {
+        const WebEntry& x = (*es)[i];
+        unsigned char c0 = (unsigned char)x.name[0];
+        if (x.dir || x.name == name || (c0 < 0x80 && (char)(c0 >= 'A' && c0 <= 'Z' ? c0 + 32 : c0) != song[0]))
+            continue;
+        size_t at = side_at(x.name, song);
+        if (at == std::string::npos)
+            continue;
+        if (format_of(x.name.c_str()) != Format::None) {
+            shared = shared || !gone || !gone(x.name);
+        } else if (lyric_ext(x.name) >= 0 || cue_name(x.name)) {
+            out.push_back(x.name);
+            if (x.name[at] == '#')
+                parts.insert(fold_lower(x.name.substr(0, x.name.rfind('.'))));
+        }
+    }
+    if (shared)
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [&](const std::string& n) {
+                                     return n.size() != name.size() + 4 || n.compare(0, name.size(), name) != 0 ||
+                                            !cue_name(n);
+                                 }),
+                  out.end());
+    for (size_t i = 0; !parts.empty() && i < es->size(); i++) {
+        const std::string stem = (*es)[i].dir ? std::string() : song_stem((*es)[i].name);
+        if (stem.empty() || !parts.count(stem))
+            continue;
+        out.erase(std::remove_if(out.begin(), out.end(),
+                                 [&](const std::string& n) { return fold_lower(n.substr(0, n.rfind('.'))) == stem; }),
+                  out.end());
+    }
+    return out;
+}
+
+void OpRun::carried(int parent, int to, const std::string& up, const std::string& top, const Sides& done)
+{
+    for (const auto& s : done) {
+        w.removed(parent, s.first);
+        w.added(to, {s.second, false});
+        job.changed.push_back(abs_of(c, up + s.first));
+        job.changed.push_back(abs_of(c, top + s.second));
+        wrote = true;
+    }
+}
+
+void OpRun::uncarry(int parent, int to, const std::string& up, const std::string& top, const Sides& done)
+{
+    for (size_t i = done.size(); i-- > 0;) {
+        bool back = false;
+        int r = sync_rename(o, to, done[i].second, parent, done[i].first, &back, c.area);
+        if (back)
+            continue;
+        fprintf(stderr, "funeos: web move %s back: %s\n", (up + done[i].first).c_str(), strerror(r));
+        carried(parent, to, up, top, {done[i]});
+    }
+}
+
+int OpRun::carry(int parent, int to, const std::string& up, const std::string& top, const Sides& all)
+{
+    for (size_t i = 0; i < all.size(); i++) {
+        bool landed = false;
+        int r = sync_rename(o, parent, all[i].first, to, all[i].second, &landed, c.area);
+        if (!landed) {
+            fprintf(stderr, "funeos: web move %s: %s\n", (up + all[i].first).c_str(), strerror(r));
+            uncarry(parent, to, up, top, Sides(all.begin(), all.begin() + (long)i));
+            return r;
+        }
+        sync_note(r, "move", up + all[i].first);
+    }
+    return 0;
 }
 
 uint8_t OpRun::mkdir()
@@ -1803,8 +1922,34 @@ uint8_t OpRun::rename()
         job.count = 1;
         return 0;
     }
+    Sides with;
+    const std::string up = rel.substr(0, rel.size() - name.size());
+    const bool same = fold_lower(q.to) == fold_lower(name);
+    if (same ? w.has(parent, q.to) != nullptr : w.taken(parent, q.to) || !absent(o, parent, q.to))
+        return refuse(proto::err::exists, "exists");
+    std::vector<std::string> own = dir || song_stem(q.to).empty() ? std::vector<std::string>() : sides(parent, name);
+    const std::string song = song_key(name), bare = name.substr(0, name.rfind('.'));
+    std::stable_partition(own.begin(), own.end(),
+                          [&](const std::string& n) { return n.compare(0, side_at(n, song), bare) == 0; });
+    const bool cue = w.taken(parent, bare + ".cue");
+    for (const std::string& n : own) {
+        std::string next_name = q.to.substr(0, q.to.rfind('.')) + n.substr(side_at(n, song));
+        bool alike = fold_lower(next_name) == fold_lower(n);
+        if (next_name == n || (alike && !c.area) || (cue && fold_lower(n) == song + ".cue") ||
+            std::any_of(with.begin(), with.end(), [&](const auto& s) {
+                return c.area ? s.second == next_name : card_fold(s.second) == card_fold(next_name);
+            }))
+            continue;
+        if (in_use(q.busy, up + n) || in_use(q.busy, up + next_name))
+            return refuse(proto::err::busy, "in use");
+        if (!web_name_ok(next_name, vfat))
+            return refuse(proto::err::badValue, "a name the card does not take");
+        if ((!alike && w.taken(parent, next_name)) || !absent(o, parent, next_name))
+            return refuse(proto::err::exists, "exists: " + next_name);
+        with.push_back({n, next_name});
+    }
     bool landed = false;
-    if (fold_lower(q.to) == fold_lower(name)) {
+    if (same) {
         std::string tmp = q.to;
         while (web_units(tmp) + 4 > kWebNameUnits) {
             while (!tmp.empty() && ((uint8_t)tmp.back() & 0xc0) == 0x80)
@@ -1821,38 +1966,56 @@ uint8_t OpRun::rename()
             return refuse(proto::err::exists, "exists");
         if (dry())
             return 0;
-        int r = sync_rename(o, parent, name, parent, tmp, &landed, c.area);
-        if (!landed)
+        int r = carry(parent, parent, up, up, with);
+        if (r)
             return refuse(io_code(r), io_text(r));
+        r = sync_rename(o, parent, name, parent, tmp, &landed, c.area);
+        if (!landed) {
+            uncarry(parent, parent, up, up, with);
+            return refuse(io_code(r), io_text(r));
+        }
         sync_note(r, "rename", rel);
         r = sync_rename(o, parent, tmp, parent, q.to, &landed, c.area);
         if (!landed) {
             bool back = false;
             sync_rename(o, parent, tmp, parent, name, &back, c.area);
+            uncarry(parent, parent, up, up, with);
             if (!back) {
                 fprintf(stderr, "funeos: web rename %s left as %s: %s\n", rel.c_str(), tmp.c_str(), strerror(r));
-                std::string up = c.join(parts, parts.size() - 1);
                 w.removed(parent, name);
                 w.added(parent, {tmp, dir});
-                moved(rel, up.empty() ? tmp : up + "/" + tmp, dir);
+                moved(rel, up + tmp, dir);
             }
             return refuse(io_code(r), io_text(r));
         }
         sync_note(r, "rename", rel);
     } else {
-        if (w.taken(parent, q.to) || !absent(o, parent, q.to))
-            return refuse(proto::err::exists, "exists");
         if (dry())
             return 0;
-        int r = sync_rename(o, parent, name, parent, q.to, &landed, c.area);
-        if (!landed)
+        int r = carry(parent, parent, up, up, with);
+        if (r)
             return refuse(io_code(r), io_text(r));
+        r = sync_rename(o, parent, name, parent, q.to, &landed, c.area);
+        if (!landed) {
+            uncarry(parent, parent, up, up, with);
+            return refuse(io_code(r), io_text(r));
+        }
         sync_note(r, "rename", rel);
     }
+    carried(parent, parent, up, up, with);
     w.removed(parent, name);
     w.added(parent, {q.to, dir});
     moved(rel, to, dir);
     return 0;
+}
+
+std::vector<size_t> songs_first(const std::vector<std::string>& paths)
+{
+    std::vector<size_t> at(paths.size());
+    for (size_t i = 0; i < at.size(); i++)
+        at[i] = i;
+    std::stable_partition(at.begin(), at.end(), [&](size_t i) { return format_of(paths[i].c_str()) != Format::None; });
+    return at;
 }
 
 uint8_t OpRun::move()
@@ -1868,7 +2031,8 @@ uint8_t OpRun::move()
         return refuse(walk_code(err), strerror(err));
     std::string top = c.join(dest, dest.size());
     std::vector<bool> inner = nested(q.paths);
-    for (size_t i = 0; i < q.paths.size(); i++) {
+    std::set<std::string> along;
+    for (size_t i : songs_first(q.paths)) {
         namespace f = proto::val::CARD_OP_FAIL;
         const std::string& path = q.paths[i];
         std::vector<std::string> parts;
@@ -1876,6 +2040,8 @@ uint8_t OpRun::move()
             miss(path, f::badName);
             continue;
         }
+        if (along.count(c.join(parts, parts.size())))
+            continue;
         if (web_locked(parts, !c.area) || inner[i]) {
             miss(path, web_locked(parts, !c.area) ? f::locked : f::nested);
             continue;
@@ -1894,23 +2060,45 @@ uint8_t OpRun::move()
                   : vfat && web_alias_shape(name)              ? f::badName
                   : w.taken(to, name) || !absent(o, to, name)  ? f::exists
                                                                : -1;
+        Sides with;
+        const std::string up = rel.substr(0, rel.size() - name.size()), down = top.empty() ? top : top + "/";
+        std::string stuck = path;
+        for (const std::string& n : !e || e->dir ? std::vector<std::string>() : sides(parent, name)) {
+            along.insert(up + n);
+            with.push_back({n, n});
+            if (why >= 0)
+                continue;
+            why = in_use(q.busy, up + n)                ? f::busy
+                  : vfat && web_alias_shape(n)          ? f::badName
+                  : w.taken(to, n) || !absent(o, to, n) ? f::exists
+                                                        : -1;
+            if (why >= 0)
+                stuck = up + n;
+        }
         if (why >= 0) {
-            miss(path, (uint8_t)why);
+            miss(stuck, (uint8_t)why);
             continue;
         }
         if (dry())
             return 0;
         bool dir = e->dir, landed = false;
-        int r = sync_rename(o, parent, name, to, name, &landed, c.area);
+        int r = carry(parent, to, up, down, with);
+        if (r) {
+            miss(path, c.area && r == EEXIST ? f::exists : f::io);
+            continue;
+        }
+        r = sync_rename(o, parent, name, to, name, &landed, c.area);
         if (!landed) {
+            uncarry(parent, to, up, down, with);
             fprintf(stderr, "funeos: web move %s: %s\n", rel.c_str(), strerror(r));
             miss(path, c.area && r == EEXIST ? f::exists : f::io);
             continue;
         }
         sync_note(r, "move", rel);
+        carried(parent, to, up, down, with);
         w.removed(parent, name);
         w.added(to, {name, dir});
-        moved(rel, top.empty() ? name : top + "/" + name, dir);
+        moved(rel, down + name, dir);
     }
     return 0;
 }
@@ -1975,6 +2163,7 @@ uint8_t OpRun::trash(Trash& t)
         why = count_why(files);
         return false;
     };
+    std::set<std::string> planned, held;
     auto pair_cue = [&](Plan& p) {
         const std::string& n = p.m[0].name;
         size_t dot = n.rfind('.');
@@ -1982,7 +2171,12 @@ uint8_t OpRun::trash(Trash& t)
         bool cue = ext == ".cue";
         if (!cue && format_of(n.c_str()) == Format::None)
             return true;
+        const std::string up = p.m[0].rel.substr(0, p.m[0].rel.size() - n.size());
         const std::vector<WebEntry>* es = w.entries(p.m[0].parent);
+        if (cue && es && std::any_of(es->begin(), es->end(), [&](const WebEntry& x) {
+                return !x.dir && song_stem(x.name) == stem && planned.count(up + x.name);
+            }))
+            return true;
         for (size_t i = 0; es && i < es->size(); i++) {
             const WebEntry& x = (*es)[i];
             size_t xd = x.name.rfind('.');
@@ -1991,13 +2185,38 @@ uint8_t OpRun::trash(Trash& t)
             bool xcue = fold_lower(x.name.substr(xd)) == ".cue";
             if (cue ? xcue || format_of(x.name.c_str()) == Format::None : !xcue)
                 continue;
-            Member m{p.m[0].parent, x.name, p.m[0].rel.substr(0, p.m[0].rel.size() - n.size()) + x.name};
+            Member m{p.m[0].parent, x.name, up + x.name};
             why = f::cueSub;
             if (in_use(q.busy, m.rel) || !count_tree(o, m.parent, m.name, p.e.bytes, p.e.files, 1))
                 return false;
             p.m.push_back(m);
             p.e.paths.push_back(m.rel);
             return true;
+        }
+        return true;
+    };
+    auto belongings = [&](Plan& p) {
+        for (size_t k = 0, n = p.m.size(); k < n; k++) {
+            const Member of = p.m[k];
+            const std::string up = of.rel.substr(0, of.rel.size() - of.name.size());
+            auto gone = [&](const std::string& n) {
+                return planned.count(up + n) ||
+                       std::any_of(p.m.begin(), p.m.end(), [&](const Member& m) { return m.rel == up + n; });
+            };
+            for (const std::string& s : sides(of.parent, of.name, gone)) {
+                Member m{of.parent, s, up + s};
+                if (gone(s))
+                    continue;
+                why = lyric_ext(s) >= 0 ? f::busy : f::cueSub;
+                if (in_use(q.busy, m.rel))
+                    return false;
+                if (!count_tree(o, m.parent, m.name, p.e.bytes, p.e.files, 1)) {
+                    why = count_why(p.e.files);
+                    return false;
+                }
+                p.m.push_back(m);
+                p.e.paths.push_back(m.rel);
+            }
         }
         return true;
     };
@@ -2040,6 +2259,13 @@ uint8_t OpRun::trash(Trash& t)
         }
         return true;
     };
+    auto hold = [&](const Member& m) {
+        const WebEntry* e = m.parent < 0 ? nullptr : w.has(m.parent, m.name);
+        if (!e || e->dir)
+            return;
+        for (const std::string& s : sides(m.parent, m.name))
+            held.insert(m.rel.substr(0, m.rel.size() - m.name.size()) + s);
+    };
     auto add = [&](const std::vector<std::string>& paths, WebOrigin origin) {
         Plan p;
         p.path = paths.empty() ? std::string() : paths[0];
@@ -2050,28 +2276,35 @@ uint8_t OpRun::trash(Trash& t)
             if (!member(path, m, dir, p.e.bytes, p.e.files)) {
                 miss(p.path, why);
                 job.failed += p.asked - 1;
+                hold(m);
                 return;
             }
             p.m.push_back(m);
             p.e.paths.push_back(m.rel);
         }
-        if ((origin == WebOrigin::File && p.m.size() == 1 && !dir && !pair_cue(p)) || (q.album && !leftovers(p))) {
+        if ((origin == WebOrigin::File && p.m.size() == 1 && !dir && !pair_cue(p)) ||
+            (q.sides && !dir && !belongings(p)) || (q.album && !leftovers(p))) {
             miss(p.path, why);
             job.failed += p.asked - 1;
+            hold(p.m[0]);
             return;
         }
         p.e.dir = p.m.size() == 1 && dir;
         p.e.origin = origin;
         p.e.card = c.key;
+        for (const Member& m : p.m)
+            planned.insert(m.rel);
         plans.push_back(std::move(p));
     };
     if (q.origin == WebOrigin::File) {
         std::shared_ptr<const WebPathMap> map = st.map_for(q.snap.get());
         std::vector<bool> inner = nested(q.paths);
-        for (size_t i = 0; i < q.paths.size(); i++) {
+        for (size_t i : songs_first(q.paths)) {
+            std::vector<std::string> parts;
             if (inner[i])
                 miss(q.paths[i], f::nested);
-            else
+            else if (!c.split(q.paths[i], parts) || !(planned.count(c.join(parts, parts.size())) ||
+                                                      held.count(c.join(parts, parts.size()))))
                 add({q.paths[i]},
                     lib_track(map.get(), q.snap.get(), q.paths[i]) != kNone ? WebOrigin::Tracks : WebOrigin::File);
         }
@@ -2264,13 +2497,16 @@ uint8_t OpRun::restore(Trash& t)
                 want.push_back(k);
         bool free = !err && !want.empty();
         uint8_t why = err ? f::io : want.empty() ? f::notFound : f::exists;
+        size_t stuck = 0;
         for (size_t k : want) {
             std::vector<std::string> parts;
             int e2 = 0;
             bool shaped = c.split(e.paths[k], parts) && !parts.empty();
             if (shaped && trash_locked(e, parts, e.paths[k], !c.area && !e.dir)) {
-                if (free)
+                if (free) {
                     why = f::locked;
+                    stuck = k;
+                }
                 free = false;
                 continue;
             }
@@ -2279,13 +2515,15 @@ uint8_t OpRun::restore(Trash& t)
                            : (!c.area && w.taken(parent, parts.back())) || !absent(o, parent, parts.back())) {
                 if (free && parent < 0 && e2 != ENOTDIR)
                     why = walk_why(e2);
+                if (free)
+                    stuck = k;
                 free = false;
             }
         }
         if (!free) {
             if (sd >= 0 && sd != t.dir)
                 o.close(sd);
-            miss(e.paths[0], why);
+            miss(e.paths[stuck], why);
             continue;
         }
         if (dry()) {

@@ -26,8 +26,8 @@ const PATH_ROW = 20;
 const TYPES = {
   flac: 'FLAC audio', mp3: 'MP3 audio', m4a: 'AAC audio', aac: 'AAC audio', ogg: 'Ogg audio', opus: 'Opus audio',
   wav: 'WAV audio', aif: 'AIFF audio', aiff: 'AIFF audio', dsf: 'DSD audio', dff: 'DSD audio', ape: 'APE audio',
-  wv: 'WavPack audio', cue: 'Cue sheet', jpg: 'Image', jpeg: 'Image', png: 'Image', lrc: 'Lyrics', m3u8: 'Playlist',
-  m3u: 'Playlist', m4b: 'Audiobook', txt: 'Text',
+  wv: 'WavPack audio', cue: 'Cue sheet', jpg: 'Image', jpeg: 'Image', png: 'Image', lrc: 'Lyrics', ttml: 'Lyrics',
+  yrc: 'Lyrics', qrc: 'Lyrics', m3u8: 'Playlist', m3u: 'Playlist', m4b: 'Audiobook', txt: 'Text',
 };
 const DOWN = ['error', 'unfinished'];
 const STATES = { queued: 'queued', active: 'uploading', done: 'done', failed: 'failed', cancelled: 'cancelled' };
@@ -1411,7 +1411,9 @@ export class Device {
     }
     const r = rows[0];
     const why = (rep.failedWhy || [])[0] || 'exists';
-    this.info('restore', [rel(r.path) + ': ' + (card.word(WHY[why], area) || 'not restored') +
+    const p = (rep.failedPath || [])[0];
+    const path = p && p !== String(r.id) ? p : r.path;
+    this.info('restore', [rel(path) + ': ' + (card.word(WHY[why], area) || 'not restored') +
       '. The item stays in the trash.']);
   }
 

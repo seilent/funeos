@@ -165,7 +165,7 @@ function cardWhy(e) {
   if (e.code === L.E.staleRev)
     return 'the card changed: try again';
   if (e.code === L.E.exists)
-    return 'already there';
+    return (/^exists: .+/.test(e.why || '') ? e.why.slice(8) + ': ' : '') + 'already there';
   if (e.code === L.E.notFound)
     return 'not found';
   if (e.code === L.E.unknown)

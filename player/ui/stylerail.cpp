@@ -6495,10 +6495,11 @@ bool Style::home_word(int part, WordEnd& e, WordLine& w) const
     w.text = text;
     w.bold = !part;
     w.line = part ? hero_sub(text) : hero_title(text);
+    w.st = part ? kHeroSub : kHeroTitle;
     int base = part ? px_of(tok::rail_homeArtistBaseline) + (part - 1) * px_of(tok::rail_homeSubLine)
                     : px_of(tok::rail_homeTitleBaseline);
     int tx = px_of(tok::rail_homeTextX), dy = hero_slot(hs.slot).y0 - hero_art().y0;
-    e.at = word_box(part ? kHeroSub : kHeroTitle, w.line, tx, base);
+    e.at = word_box(w.st, w.line, tx, base);
     e.src = {e.at.x0 - tx, e.at.y0 + dy, e.at.x1 - tx, e.at.y1 + dy};
     e.layer = kStyText2;
     return !e.at.empty();

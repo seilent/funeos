@@ -507,6 +507,56 @@ static int aged(void)
 	return picks(CS43198_WHY_AGE, 0);
 }
 
+static void old_change(s64 gap)
+{
+	filled(96000);
+	in.now += in.cap + 1;
+	cs43198_trim_stop(&rec, 1, in.now - gap);
+}
+
+static int aged_change(void)
+{
+	old_change(5);
+	if (!picks(CS43198_WHY_TRIM, 0))
+		return 0;
+	in.rate = 48000;
+	return picks(CS43198_WHY_TRIM, CS43198_SET_DRE | CS43198_SET_SPEED);
+}
+
+static int aged_open(void)
+{
+	old_change(5);
+	cs43198_trim_open(&rec);
+	return picks(CS43198_WHY_AGE, 0);
+}
+
+static int opened_once(void)
+{
+	filled(96000);
+	cs43198_trim_open(&rec);
+	if (cs43198_prep_end(&rec, &in, pick(), 0, in.now))
+		return 0;
+	in.now += in.cap + 1;
+	cs43198_trim_stop(&rec, 1, in.now - 5);
+	return picks(CS43198_WHY_TRIM, 0);
+}
+
+static int aged_gap(void)
+{
+	old_change(CS43198_CHANGE_MS);
+	if (!picks(CS43198_WHY_TRIM, 0))
+		return 0;
+	in.now++;
+	return picks(CS43198_WHY_AGE, 0);
+}
+
+static int stopped_twice(void)
+{
+	old_change(CS43198_CHANGE_MS + 1);
+	cs43198_trim_stop(&rec, 0, in.now - 5);
+	return picks(CS43198_WHY_AGE, 0);
+}
+
 static int put_aged(void)
 {
 	filled(96000);
@@ -911,6 +961,11 @@ static const struct {
 	{ "a full scale change is full fs", fs_change },
 	{ "a side not muted is full level", levels },
 	{ "a record older than the cap is full age, at the cap trimmed", aged },
+	{ "a song change on an aged record trims, at another rate with its sets", aged_change },
+	{ "an open on an aged record is full age", aged_open },
+	{ "the change after an open's prepare trims on an aged record", opened_once },
+	{ "clocks stopped over 2 s on an aged record are full age, at 2 s trimmed", aged_gap },
+	{ "a second stop of stopped clocks keeps the first one's time", stopped_twice },
 	{ "a put on an aged record writes", put_aged },
 	{ "a put on a dropped record writes", put_dropped },
 	{ "a put with the trim off writes", put_off },
@@ -968,6 +1023,11 @@ static const struct {
 	{ CS43198_R_LEVEL, "no level check: a playing volume trims", levels },
 	{ CS43198_R_AGE, "no age check: an aged record trims", aged },
 	{ CS43198_R_AGE, "no age check: a put on an aged record writes nothing", put_aged },
+	{ CS43198_R_CHANGE, "no rule for a change: a song change on an aged record is full age", aged_change },
+	{ CS43198_R_OPENED, "no open check: an open on an aged record trims", aged_open },
+	{ CS43198_R_SEEN, "an open never taken off: the change after it is full age", opened_once },
+	{ CS43198_R_GAP, "no gap check: clocks stopped for long on an aged record trim", aged_gap },
+	{ CS43198_R_HELD, "a second stop takes the time: clocks stopped for long trim", stopped_twice },
 	{ CS43198_R_FAM, "no family check: a family change drops the 0x010006 set", across },
 	{ CS43198_R_RATE, "no rate check: a rate change picks no set", in_family },
 	{ CS43198_R_SPEED, "no 0x01000B set with the array: trim_floor bit 3 picks the arrays alone", floor3 },

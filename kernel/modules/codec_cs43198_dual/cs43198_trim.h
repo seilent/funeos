@@ -62,6 +62,11 @@ enum {
 	CS43198_R_RET0,
 	CS43198_R_START,
 	CS43198_R_CLK,
+	CS43198_R_CHANGE,
+	CS43198_R_OPENED,
+	CS43198_R_SEEN,
+	CS43198_R_GAP,
+	CS43198_R_HELD,
 };
 
 static int cs43198_mut;
@@ -71,6 +76,7 @@ static int cs43198_mut;
 #define CS43198_PWR_LIVE	0xae
 #define CS43198_VOL_MUTE	0xff
 #define CS43198_TRIM_AGE	30
+#define CS43198_CHANGE_MS	2000
 
 enum {
 	CS43198_STEP_CLK,
@@ -135,7 +141,9 @@ struct cs43198_rec {
 	int filter;
 	int fs;
 	int dre;
+	int opened;
 	s64 born;
+	s64 stopped;
 };
 
 struct cs43198_trim_in {
@@ -195,6 +203,24 @@ static inline int cs43198_trim_valid(const struct cs43198_rec *r, s64 now, s64 c
 	return CS43198_WHY_TRIM;
 }
 
+static inline void cs43198_trim_open(struct cs43198_rec *r)
+{
+	r->opened = 1;
+}
+
+static inline void cs43198_trim_stop(struct cs43198_rec *r, int clocked, s64 now)
+{
+	if (clocked || !CS43198_RULE(HELD))
+		r->stopped = now;
+}
+
+static inline int cs43198_trim_change(const struct cs43198_rec *r, s64 now)
+{
+	if (!CS43198_RULE(CHANGE) || (CS43198_RULE(OPENED) && r->opened))
+		return 0;
+	return !CS43198_RULE(GAP) || now - r->stopped <= CS43198_CHANGE_MS;
+}
+
 static inline int cs43198_trim_pick(const struct cs43198_rec *r, const struct cs43198_trim_in *in,
 				    unsigned int *sets)
 {
@@ -218,7 +244,7 @@ static inline int cs43198_trim_pick(const struct cs43198_rec *r, const struct cs
 		return CS43198_WHY_FS;
 	if (CS43198_RULE(LEVEL) && (in->vol[0] != CS43198_VOL_MUTE || in->vol[1] != CS43198_VOL_MUTE))
 		return CS43198_WHY_LEVEL;
-	if (v == CS43198_WHY_AGE)
+	if (v == CS43198_WHY_AGE && !cs43198_trim_change(r, in->now))
 		return CS43198_WHY_AGE;
 	if (CS43198_RULE(FAM) && cs43198_fam(in->rate) != r->fam)
 		s = CS43198_SET_CLK | CS43198_SET_DRE | CS43198_SET_SPEED;
@@ -332,6 +358,8 @@ static inline int cs43198_clocks_ok(const struct cs43198_trim_in *in, int held, 
 
 static inline int cs43198_prep_end(struct cs43198_rec *r, const struct cs43198_trim_in *in, int why, int err, s64 now)
 {
+	if (CS43198_RULE(SEEN))
+		r->opened = 0;
 	if (why == CS43198_WHY_TRIM)
 		return 0;
 	if (cs43198_prep_full(why))

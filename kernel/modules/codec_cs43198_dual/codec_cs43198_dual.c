@@ -617,6 +617,7 @@ void cs43198_clk_stop(void)
 	if (!c)
 		return;
 	mutex_lock(&c->reg_mutex);
+	cs43198_trim_stop(&c->rec, c->clocked, cs43198_now());
 	c->clocked = 0;
 	if (antipop_trace)
 		printk(KERN_INFO "[CS43198_DUAL] clk stop\n");
@@ -947,6 +948,7 @@ static int cs43198_dai_startup(struct snd_pcm_substream *substream, struct snd_s
 	mutex_lock(&cs43198->reg_mutex);
 	if (gpio_is_valid(pdata->reset_gpio) || gpio_is_valid(pdata->power_gpio))
 		drops += cs43198_trim_drop(&cs43198->rec);
+	cs43198_trim_open(&cs43198->rec);
 	__cs43198_latch_fs();
 	cs43198->powered = 1;
 	mutex_unlock(&cs43198->reg_mutex);

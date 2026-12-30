@@ -12523,6 +12523,7 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
 #endif
         if constexpr (board::card_image(board::kUpdateKind)) {
             upt_push_ = true;
+            upt_push_at_ = name.compare(0, 1, "/") == 0 ? name : "";
             return;
         }
         if constexpr (board::kUpdateKind != board::UpdateKind::V1Ota || !board::kRescue) {
@@ -13107,7 +13108,7 @@ void App::pl_tick(int64_t now)
 #endif
         fw_ask(fw_pick_, false, now);
     }
-    if (upt_push_ && !sys_->update_checking() && sys_->update_check()) {
+    if (upt_push_ && !sys_->update_checking() && sys_->update_check(upt_push_at_)) {
         upt_push_ = false;
         upt_pushed_ = true;
     }

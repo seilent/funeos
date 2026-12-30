@@ -1291,7 +1291,9 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
             at.push_back(data + "/" + board::kUpdateFile);
         for (size_t i = 0; i < at.size(); i++) {
             FwImage m;
-            if ((L.recovery_row && (!kUptJoint || i >= cards)) || !image_row(at[i], board, m) ||
+            bool runs = L.recovery_row && L.recovery.cls == FwClass::Signed && L.recovery.seq == floor &&
+                        board::kUpdateKind != board::UpdateKind::Ap80Iso;
+            if ((L.recovery_row && (!kUptJoint || i >= cards) && !runs) || !image_row(at[i], board, m) ||
                 (L.recovery_row && !image_before(m, L.recovery, floor)))
                 continue;
             L.recovery = m;

@@ -380,7 +380,7 @@ void LinkServer::art_done(int64_t now)
     while (art_->take_get(GetOwner::Link, gd))
         art_get_done(gd, now);
     UpdDone ud;
-    while (art_->take_update(ud))
+    while (art_->take_update(ud, UpdFrom::Phone))
         if (ud.book)
             book_done(ud, now);
         else if (ud.pkg)

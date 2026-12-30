@@ -4306,8 +4306,7 @@ uint64_t link_features(bool art, bool writer)
              1ull << f::srcMade | 1ull << f::lyricsExact;
     if (art && board::kCompanionCleared)
         m |= 1ull << f::artId;
-    constexpr bool none = board::no_image_install(board::kUpdateKind);
-    if (none || (board::card_stage(board::kUpdateKind) && !writer))
+    if (!board::image_intake(board::kUpdateKind, writer))
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (m >> f::update & 1)
         m |= 1ull << f::updWant;

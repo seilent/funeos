@@ -349,19 +349,29 @@ struct FwNotice {
 };
 #endif
 
+enum class UpdFrom : uint8_t { Phone, Net };
+
+constexpr bool upd_in(UpdFrom from)
+{
+    return board::staged_image(board::kUpdateKind) ||
+           (board::net_inside(board::kUpdateKind) && from == UpdFrom::Net);
+}
+
 struct UpdJob {
     enum Kind : uint8_t {
-        Begin, Data, End, Hold, Drop,
+        Begin, Data, End, Hold, Drop, Leave,
 #ifdef FD_IMAGE_NOTICE
         Notice,
 #endif
     };
     Kind kind = Begin;
+    UpdFrom from = UpdFrom::Phone;
     uint32_t id = 0, size = 0, offset = 0, min_seq = 0, refused_seq = 0;
     std::string md5, sha, sig, build, refused, name;
     std::vector<uint8_t> bytes;
     bool pkg = false, book = false, area = false, minor = false, go = false, copy_ok = false;
     uint64_t reserve = 0;
+    std::shared_ptr<void> held;
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice;
 #endif
@@ -369,9 +379,11 @@ struct UpdJob {
 
 struct UpdDone {
     UpdJob::Kind kind = UpdJob::Begin;
+    UpdFrom from = UpdFrom::Phone;
     uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
-    bool pkg = false, book = false, area = false, go = false, copy = false;
+    bool pkg = false, book = false, area = false, go = false, copy = false, taken = false;
+    uint64_t need = 0;
     std::string word, pin_version, name, sha, version, statement;
 #ifdef FD_IMAGE_NOTICE
     FwNotice notice;
@@ -381,7 +393,7 @@ struct UpdDone {
 constexpr int64_t kUpdStaleS = 7 * 86400, kBookStaleS = 86400;
 constexpr const char* kBookDir = "Books";
 constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
-constexpr int64_t kUpdCopyStallNs = 10000000000;
+constexpr int64_t kUpdCopyStallNs = 10000000000, kUpdOwnNs = 75000000000;
 
 struct BootJob {
     enum Kind : uint8_t { List, Convert, Keep, Drop, Clear, State };
@@ -634,7 +646,8 @@ public:
         std::lock_guard<std::mutex> l(mu_);
         upd_free_ = bytes;
     }
-    bool take_update(UpdDone& out);
+    bool take_update(UpdDone& out, UpdFrom from);
+    uint32_t update_read() const { return upd_read_.load(); }
     uint32_t set_update_hold(bool on);
     bool pkg_flight(std::string& version, uint32_t& seq);
     bool update_hold_acked(uint32_t mark) const { return upd_ack_.load() >= mark || !th_.joinable(); }
@@ -1158,23 +1171,25 @@ private:
     void upd_job(UpdJob& j);
     void fly_set();
     void upd_busy(const UpdJob& j);
+    bool upd_taken(UpdFrom from) const;
     UpdCode upd_begin(const UpdJob& j, UpdDone& d);
-    UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha);
+    UpdCode upd_sums(const std::string& path, std::string& md5, uint8_t* sha,
+                     bool in = board::staged_image(board::kUpdateKind), std::atomic<uint32_t>* count = nullptr);
     UpdCode upd_store(const std::string& sig, const std::string& md5, std::string& dst);
     UpdCode root_keep(const std::string& from, const std::string& md5, std::string& to, uint8_t* sha);
     bool upd_other() const;
     std::string upd_dst(const std::string& version, const std::string& sig) const;
     void sent_clean();
     void upd_recover();
-    std::string upd_dir() const
-    {
-        return board::staged_image(board::kUpdateKind) ? data_ + "/update" : card_dir_ + "/update";
-    }
+    std::string upd_dir(UpdFrom from) const { return (upd_in(from) ? data_ : card_dir_) + "/update"; }
+    std::string upd_dir() const { return upd_dir(upd_.from); }
     std::string upd_name(const std::string& path) const
     {
-        return board::staged_image(board::kUpdateKind) ? path : path.substr(card_root_.size() + 1);
+        return upd_in(upd_.from) ? path : path.substr(card_root_.size() + 1);
     }
     void upd_sweep();
+    void inside_sweep();
+    void ck_sweep(const std::string& ck, int64_t age);
     bool thumb_sweep_step();
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
     UpdCode pkg_sums(const std::string& path, uint8_t* sha, uint8_t* elf, bool& tail);
@@ -1423,9 +1438,12 @@ private:
     std::unordered_set<uint64_t> lrc_cut_ids_;
     std::atomic<uint32_t> lyric_jobs_{0}, lyric_done_{0};
     std::deque<UpdJob> upds_;
-    std::deque<UpdDone> upd_done_;
+    std::deque<UpdDone> upd_done_[2];
+    std::atomic<uint32_t> upd_read_{0};
     struct Upd {
         bool active = false, ck = false;
+        UpdFrom from = UpdFrom::Phone;
+        int64_t used = 0;
         uint32_t size = 0, len = 0, mount = 0;
         std::string md5, sha, sig, stored, bad;
         sig::FwStatement st;
@@ -1460,6 +1478,11 @@ private:
     mutable std::mutex copy_mu_;
     int64_t copy_at_ = -1;
     void copy_stamp(int64_t at);
+    bool own_dir(const Upd& u) const
+    {
+        return board::net_inside(board::kUpdateKind) && &u == &upd_ && u.from == UpdFrom::Net;
+    }
+    mode_t upd_mode(const Upd& u) const { return own_dir(u) ? (mode_t)board::kDataMode : 0644; }
     void upd_drop(const Upd& u);
     void upd_spoil(Upd& u);
     void part_keep(Upd& u);
@@ -1467,6 +1490,8 @@ private:
     std::string upd_base(const Upd& u) const;
     std::string upd_ck_path(const Upd& u) const
     {
+        if (own_dir(u))
+            return upd_dir(UpdFrom::Net) + "/upd.ck";
         return data_ + (&u == &pkg_ ? "/pkg.ck" : &u == &book_ ? "/book.ck" : "/upd.ck");
     }
     bool upd_ck(Upd& u, int fd);
@@ -1476,14 +1501,18 @@ private:
     int stage_open(const Upd& u, const std::string& path, int flags);
     static bool stage_job(const UpdJob& j)
     {
-        return board::staged_image(board::kUpdateKind) && !j.pkg && !j.book && j.kind != UpdJob::Drop;
+        return upd_in(j.from) && !j.pkg && !j.book && j.kind != UpdJob::Drop;
+    }
+    static size_t link_bytes(const UpdJob& j)
+    {
+        return j.kind == UpdJob::Data && j.from == UpdFrom::Phone ? j.bytes.size() : 0;
     }
     static bool held_job(const UpdJob& j) { return stage_job(j) || (j.book && j.area); }
     static constexpr bool kHeldJobs =
-        board::staged_image(board::kUpdateKind) || (board::kReader && *board::kUserArea != 0);
+        upd_in(UpdFrom::Net) || (board::kReader && *board::kUserArea != 0);
     bool stage_copy() const
     {
-        return copy_.on && ((board::staged_image(board::kUpdateKind) && copy_.to == &upd_) ||
+        return copy_.on && ((upd_in(upd_.from) && copy_.to == &upd_) ||
                             (copy_.to == &book_ && book_area_));
     }
     bool stage_due() const;

@@ -1186,6 +1186,11 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
     UptCheck r = check_fd(fd, cancel);
     if (r == UptCheck::Ok && info && have)
         r = upt_sign(fd, path, (uint64_t)st.st_size, floor, cancel, *info);
+    if (r == UptCheck::Ok && info && have && info->sign != UptSign::Unsigned) {
+        FwImage m;
+        info->changes_unread = !fw_changes_again(fd, m);
+        info->changes = m.changes;
+    }
     if constexpr (board::kUpdateKind == board::UpdateKind::V1Ota)
         if (r == UptCheck::Ok && info && have)
             r = ota_fits(fd, info->other);
@@ -1219,8 +1224,8 @@ UptCheck fw_check(const std::string& path, uint32_t floor, FwImage& m, const std
     }
     if (r == UptCheck::Ok && sum)
         r = check_fd(fd, cancel);
-    if (r == UptCheck::Ok && !fw_changes_again(fd, m))
-        m.lines_bad = true;
+    if (r == UptCheck::Ok)
+        m.lines_bad = !fw_changes_again(fd, m);
     if (r == UptCheck::Ok && (fstat(fd, &st) != 0 || (int64_t)st.st_size != m.size || (int64_t)st.st_mtime != m.mtime))
         r = UptCheck::Missing;
     close(fd);

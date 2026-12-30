@@ -7225,8 +7225,9 @@ private:
     bool upd_hold_ = false, upd_confirmed_ = false, upd_wait_ = false, upd_art_on_ = false;
     uint32_t upd_mark_ = 0;
     UptInfo upd_info_;
+    std::string upt_shown_;
     FwList fw_list_;
-    FwImage fw_pick_;
+    FwImage fw_pick_, fw_next_;
     std::string fw_checking_, rescue_line_;
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;

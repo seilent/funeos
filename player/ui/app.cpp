@@ -1069,8 +1069,11 @@ FwImage upt_image(const UptInfo& u)
     m.test = u.sign == UptSign::TestSigned;
     m.id = m.rescue = true;
     m.changes = u.changes;
+    m.lines_bad = u.changes_unread;
     return m;
 }
+
+std::string upt_tag(const UptInfo& u) { return u.version + " " + std::to_string(u.seq); }
 
 [[gnu::section(".saverstart.home_ring_rect")]]
 Rect home_ring_rect(int view, bool halo = true)
@@ -12547,6 +12550,16 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
     }
 }
 
+namespace {
+
+constexpr const char* kNoChanges = "list of changes unavailable";
+
+bool image_listed(const FwImage& m) { return !m.package && m.cls == FwClass::Signed && !m.damaged; }
+
+bool lines_stop(const FwImage& m, bool keep) { return m.lines_bad && (keep || !image_listed(m)); }
+
+}
+
 void App::pl_done(const PlDone& d, int64_t now)
 {
     const FwImage& m = d.img;
@@ -12578,7 +12591,7 @@ void App::pl_done(const PlDone& d, int64_t now)
     case PlJob::Image:
         if (!d.ok) {
             toast_.show(now, "update failed", base_of(m.name) + " failed the check");
-        } else if (m.lines_bad || fw_name(m.version, "", "") != m.version) {
+        } else if (lines_stop(m, false) || fw_name(m.version, "", "") != m.version) {
             toast_.show(now, m.title + " not installed", "file damaged");
         } else if (d.list.k_bad) {
             toast_.show(now, "the safe version is damaged", "");
@@ -12773,7 +12786,6 @@ void App::pl_tick(int64_t now)
         if (!pl_prompt_.package)
             fw_list_ = pl_list_;
         fw_pick_ = pl_prompt_;
-        fw_keep_ = false;
 #ifdef FD_IMAGE_NOTICE
         bool go = !fw_pick_.package && fw_pick_.id && fw_list_.record && fw_pick_.cls == FwClass::Signed &&
                   !fw_pick_.older && !fw_pick_.damaged && notice_same(fw_pick_.version, fw_pick_.changes);
@@ -12882,11 +12894,15 @@ void App::fw_notes(const FwImage& m)
     std::vector<std::string> lines;
     std::vector<bool> gaps, splits;
     std::vector<FwChange> cs;
-    if (m.package || (m.cls == FwClass::Signed && !m.damaged))
+    if (m.package || image_listed(m))
         cs = fw_changes_since(m.changes, version_);
     if (m.package && cs.empty())
         cs.push_back({m.version, {}});
     note_rows(cs, lines, gaps, splits, m.package ? "" : m.version, m.package);
+    if (image_listed(m) && (m.lines_bad || (m.changes.empty() && !m.older && !m.running && !m.test))) {
+        lines = {kNoChanges};
+        gaps = splits = {false};
+    }
     if (!lines.empty())
         menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
 }
@@ -12954,6 +12970,10 @@ void App::open_notice(int64_t now)
 void App::notice_install(int64_t now)
 {
     const std::string& v = notice_.st.version;
+    if (notice_shown_ != v) {
+        notice_again_ = true;
+        return;
+    }
     bool open = link_ && link_->ask_open();
     if (link_ && link_->upd_want(v, notice_.st.seq, notice_.statement, now))
         toast_.show(now, "getting " + v, "from your phone");
@@ -12998,7 +13018,7 @@ bool App::notice_same(const std::string& version, const std::string& changes) co
         return false;
     std::vector<FwChange> seen = fw_changes_since(notice_read_, version_);
     std::vector<FwChange> own = fw_changes_since(changes, version_);
-    return own.empty() || std::all_of(seen.begin(), seen.end(), [&](const FwChange& a) {
+    return !seen.empty() && std::all_of(seen.begin(), seen.end(), [&](const FwChange& a) {
         return std::any_of(own.begin(), own.end(),
                            [&](const FwChange& b) { return a.version == b.version && a.lines == b.lines; });
     });
@@ -15114,8 +15134,11 @@ void App::dialog_act(const std::string& item, int64_t now)
         return;
     }
     if (dialog_ == DialogKind::Update) {
-        if (item == kYes)
+        if (item == kYes && upt_shown_ == upt_tag(upd_info_))
             update_yes(now);
+        else if (item == kYes)
+            log_event("funeos: %s is not installed, the file was replaced while its question was open\n",
+                      upt_shown_.c_str());
         return;
     }
     if (dialog_ == DialogKind::Rebuild) {
@@ -15577,12 +15600,12 @@ void App::sys_event(const SysEvent& e, int64_t now)
                                                  : fw_pl_why(e.img.word, "for fune " + e.img.pin_version));
             break;
         }
-        if (!e.ok || e.img.lines_bad || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
+        if (!e.ok || lines_stop(e.img, fw_keep_) || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
             toast_.show(now, e.img.title + (fw_keep_ ? " not kept" : " not installed"),
                         e.upt.why == "cancelled" ? "card busy, pick it again" : "file damaged");
             break;
         }
-        fw_pick_ = e.img;
+        fw_next_ = e.img;
         fw_asking_ = true;
         break;
     case SysEvent::PlFinished:
@@ -25233,11 +25256,11 @@ void App::row_accept(int64_t now)
         }
         fw_keep_ = keep;
         if (m->known) {
-            fw_pick_ = *m;
+            fw_next_ = *m;
             fw_asking_ = true;
             return;
         }
-        if (fw_name(m->version, "", "") != m->version || m->lines_bad) {
+        if (fw_name(m->version, "", "") != m->version || lines_stop(*m, keep)) {
             toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "file damaged");
             return;
         }
@@ -29680,7 +29703,7 @@ void App::style_ask_feed(style::View& v) const
                      ask_.kind == DialogKind::Delete || ask_.kind == DialogKind::PairCode;
         std::vector<std::string> notes = menu_.note_lines();
         for (std::string& l : notes)
-            if (ask_.kind == DialogKind::AutoNotice)
+            if (ask_.kind == DialogKind::AutoNotice || l == kNoChanges)
                 l = cased_path(l);
         for (size_t i = 0; i < given.size(); i++)
             given[i] = (int)i < ask_.lead && (ask_.named || (names && i == 0));
@@ -43046,6 +43069,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (fw_asking_ && over_ == Over::None && page_settled()) {
         fw_asking_ = false;
+        fw_pick_ = fw_next_;
         fw_ask(fw_pick_, fw_keep_, now);
     }
     pl_tick(now);
@@ -43098,6 +43122,7 @@ void App::tick_at(int64_t now, bool frame_only)
             notice_seen(upd_info_.version, upd_info_.seq);
 #endif
         FwImage m = upt_image(upd_info_);
+        upt_shown_ = upt_tag(upd_info_);
         bool norec = fw_norec_;
         fw_norec_ = false;
         if (norec)

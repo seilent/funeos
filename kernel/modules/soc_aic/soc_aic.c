@@ -569,22 +569,18 @@ static void aic_hal_init(void)
 	aic_update(AICCR, AICCR_ERPL, 0);
 }
 
-// Waits for the transmit FIFO to drain, flushing it, and says so once after
-// 16 ms.
 static void aic_wait_tx_empty(bool flush)
 {
-	int tries = 15;
+	u64 t0 = local_clock_us();
+	u32 sr;
 
-	while (AICSR_TFL(aic_read(AICSR))) {
+	while (AICSR_TFL(sr = aic_read(AICSR)) && local_clock_us() - t0 < AIC_DRAIN_US) {
 		if (flush)
 			aic_update(AICCR, AICCR_TFLUSH, AICCR_TFLUSH);
-		udelay(1000);
-		if (!tries) {
-			printk("AIC: tx fifo not empty after 16 ms: %x\n", aic_read(AICSR));
-			tries = -1;
-		}
-		tries--;
+		usleep_range(1000, 1200);
 	}
+	if (AICSR_TFL(sr))
+		pr_err("AIC: tx fifo not empty after %u us: %x\n", AIC_DRAIN_US, sr);
 }
 
 static void aic_hal_start_playback(void)

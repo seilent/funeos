@@ -25241,6 +25241,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         player.own_headset(pp.bt_last_headset);
         bo.settings.volume =
             bo.settings.role == BtRole::Headphones ? player.headset_start("") : player.volume();
+        bo.settings.new_level = player.headset_start("");
         for (const fa::HeadsetLevel& l : player.headset_levels())
             bo.settings.levels[bt_path(l.address)] = player.headset_level(l.address);
         bo.settings.volume_cap = player.volume_cap();

@@ -188,7 +188,7 @@ struct BtSettings {
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string last_phone, last_headset, last_phone_name, last_headset_adapter;
-    int volume = 0, volume_cap = 255, number = 0;
+    int volume = 0, volume_cap = 255, number = 0, new_level = 0;
     bool live = false, companion = false, ldac_sink = false, fast = true, output_bt = true, report_ready = false;
     bool rx_a2dp = false, hosted = false, radio = true;
     std::string companion_phone;
@@ -818,6 +818,7 @@ private:
     std::string user_connect_;
     std::map<std::string, std::string> transports_, states_;
     std::map<std::string, int> levels_, levels_own_;
+    int new_level_ = 0;
     BtTrack track_;
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;

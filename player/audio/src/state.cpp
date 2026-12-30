@@ -425,7 +425,7 @@ bool decode_queue(std::shared_ptr<RowBlock> file, PlayState& st)
 
 std::string encode_state(const PlayState& st)
 {
-    char buf[320], vol[48] = "", num[32] = "", hs[48] = "", rate[32] = "", save[32] = "";
+    char buf[320], vol[48] = "", num[32] = "", hs[48] = "", jack[32] = "", rate[32] = "", save[32] = "";
     if (st.save)
         snprintf(save, sizeof save, ",\"save\":%u", st.save);
     if (st.volume >= 0 && st.gain >= 0)
@@ -436,12 +436,14 @@ std::string encode_state(const PlayState& st)
         snprintf(num, sizeof num, ",\"volumeNumber\":%d", st.number);
     if (st.headset_volume >= 0)
         snprintf(hs, sizeof hs, ",\"headsetVolume\":%d,\"headsetKept\":1", st.headset_volume);
+    if (st.jack_volume >= 0)
+        snprintf(jack, sizeof jack, ",\"jackVolume\":%d", st.jack_volume);
     if (st.rate)
         snprintf(rate, sizeof rate, ",\"rate\":%u", st.rate);
     snprintf(buf, sizeof buf,
-             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s%s%s}\n",
+             "{\"index\":%u,\"position\":%llu%s,\"shuffle\":%s,\"repeat\":\"%s\",\"status\":\"%s\",\"queueRev\":%u%s%s%s%s%s}\n",
              st.index, (unsigned long long)st.position, rate, st.shuffle ? "true" : "false", repeat_name(st.repeat),
-             st.playing ? "playing" : "paused", st.rev, vol, num, hs, save);
+             st.playing ? "playing" : "paused", st.rev, vol, num, hs, jack, save);
     return buf;
 }
 
@@ -464,6 +466,8 @@ bool decode_state(const std::string& t, PlayState& st, uint32_t& queue_rev)
     st.number = find_number(t, "volumeNumber", num) && num <= 100 ? int(num) : -1;
     uint64_t hs;
     st.headset_volume = find_number(t, "headsetVolume", hs) && hs <= 255 ? int(hs) : -1;
+    uint64_t jack;
+    st.jack_volume = find_number(t, "jackVolume", jack) && jack <= 255 ? int(jack) : -1;
     uint64_t kept;
     st.headset_kept = find_number(t, "headsetKept", kept) && kept == 1;
     st.rate = find_number(t, "rate", rate) && (rate == 1000 || (rate >= 8000 && rate <= 768000)) ? uint32_t(rate) : 0;
@@ -518,7 +522,8 @@ bool load_state(const std::string& dir, PlayState& st, const char* name)
     return true;
 }
 
-bool load_volume(const std::string& dir, int& volume, int& gain, int* number, int* headset, bool* headset_kept)
+bool load_volume(const std::string& dir, int& volume, int& gain, int* number, int* headset, bool* headset_kept,
+                 int* jack)
 {
     std::string s;
     PlayState st;
@@ -533,6 +538,8 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number, in
         *headset = st.headset_volume;
     if (headset_kept)
         *headset_kept = st.headset_kept;
+    if (jack)
+        *jack = st.jack_volume;
     return true;
 }
 

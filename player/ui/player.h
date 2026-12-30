@@ -940,6 +940,7 @@ private:
     std::string levels_wrote_;
     int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1, phone_fs_ = -1, saved_phone_ = -1;
     int own_vol_ = -1, own_num_ = 0, own_back_ = -1, phone_back_ = -1, wired_own_ = -1;
+    int jack_vol_ = -1;
     bool lane_follows_ = false;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);

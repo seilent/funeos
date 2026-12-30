@@ -176,6 +176,7 @@ BtCore::BtCore(BtPort& port, const BtSettings& s, std::function<int64_t(int64_t)
     m_.last_phone_name = s.last_phone_name;
     m_.volume = s.volume;
     levels_own_ = s.levels;
+    new_level_ = s.new_level;
     m_.volume_cap = std::clamp(s.volume_cap, 1, 255);
     m_.number = std::clamp(s.number, 0, 100);
     m_.live = s.live;
@@ -3079,7 +3080,7 @@ std::vector<std::string> BtCore::role_args(BtRole r) const
                  {"source", "-p", "a2dp-sink", "-c", "aptx", "-c", "aptx-hd", "-c", "ldac", "--a2dp-force-audio-cd",
                   "--ldac-abr"});
     }
-    int low = m_.volume;
+    int low = new_level_;
     for (auto& own : levels_own_)
         low = std::min(low, own.second);
     int v = r != BtRole::Receiver ? to_v(low)
@@ -6983,7 +6984,7 @@ int BtCore::pcm_level(const BtPcm& c) const
 {
     if (c.transport == "A2DP-source") {
         auto own = levels_own_.find(c.device);
-        return own != levels_own_.end() ? own->second : m_.volume;
+        return own != levels_own_.end() ? own->second : new_level_;
     }
     return board::kVolumeCurve ? m_.number : m_.volume;
 }

@@ -59,7 +59,7 @@ constexpr int64_t kStepAfterMs = 600000;
 constexpr int kGainCap = 1200;
 constexpr int64_t kLoudSaveMs = 60000;
 constexpr int64_t kJackWaitMs = 2000;
-constexpr int kSavedFullPercent = 30;
+constexpr int kHeadsetStartPercent = 30;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
 bool book_state(const fa::PlayState& st)
@@ -718,17 +718,20 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         vol_ = scale_n(num_, max_);
         return;
     }
-    int v = -1, at = -1, num = -1;
+    int v = -1, at = -1, num = -1, jack = -1;
     bool kept = false;
-    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_, &kept);
+    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_, &kept, &jack);
     if (headset_vol_ >= fa::kMaxVolume && !kept) {
-        headset_vol_ = percent_volume(kSavedFullPercent);
+        headset_vol_ = percent_volume(kHeadsetStartPercent);
         if (v >= fa::kMaxVolume) {
             v = headset_vol_;
             num = -1;
         }
-        log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n", kSavedFullPercent);
+        log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n",
+                  kHeadsetStartPercent);
     }
+    if (jack >= 0)
+        v = std::min(v, jack);
     levels_ = fa::load_levels(dir_);
     levels_wrote_ = fa::encode_levels(levels_);
     if (!levels_.empty() && headset_vol_ >= 0)
@@ -839,6 +842,8 @@ void Player::set_max_volume(int pct)
 void Player::set_full_range(bool on, bool keep)
 {
     bool was = headset();
+    if (!was && (on || keep))
+        jack_vol_ = clamped_ ? saved_vol_ : vol_;
     full_ = on;
     keep_ = keep;
     if (clamped_ && !keep) {
@@ -873,6 +878,7 @@ void Player::set_full_scale(int value)
             clamped_ = true;
         }
         own_vol_ = own_vol_ < 0 ? -1 : snap(std::max(0, own_vol_ - raise));
+        jack_vol_ = jack_vol_ < 0 ? -1 : std::max(0, jack_vol_ - raise);
         back_moved();
         if (phone_vol_ >= 0) {
             int kept = saved_phone_ >= 0 ? snap(std::max(0, saved_phone_ - raise)) : -1;
@@ -3681,11 +3687,7 @@ int Player::headset_level(const std::string& address) const
 int Player::headset_start(const std::string& address) const
 {
     int own = headset_level(address);
-    if (own >= 0)
-        return own;
-    if (headset_vol_ < 0)
-        return vol_;
-    return std::min(headset_vol_, clamped_ ? saved_vol_ : vol_);
+    return own >= 0 ? own : std::min(percent_volume(kHeadsetStartPercent), level_top_);
 }
 
 void Player::set_headset_volume(int n, const std::string& address)
@@ -5614,6 +5616,7 @@ void Player::save_state(bool timed)
     }
     st.volume = clamped_ ? saved_vol_ : vol_;
     st.headset_volume = headset_vol_;
+    st.jack_volume = headset() ? jack_vol_ : -1;
     if (board::kVolumeCurve)
         st.number = clamped_ ? saved_num_ : num_;
     if (own_back_ == vol_ && own_vol_ >= 0 && own_vol_ < vol_) {

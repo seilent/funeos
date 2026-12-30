@@ -219,10 +219,10 @@ void BtLink::route_back(int64_t now, const char* why, bool quiet)
     if (player_)
         back_n_ = bt_level();
     src_path_.clear();
-    full_range();
     bool live = engine_ && engine_->live_owner() && !(player_ && player_->playing());
     if (player_ && !quiet)
         player_->pause();
+    full_range();
     route(false, now, why);
     held_ = false;
     if (engine_) {
@@ -590,7 +590,6 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 reattach_until_ = -1;
                 full_range();
                 pair_check(now);
-                paired_once_ = true;
                 update_audio(now);
                 pipe_->set_gain(again ? gain(now) : 0);
                 pipe_->set_delay(pcm_delay_ = 0);
@@ -808,12 +807,7 @@ void BtLink::pair_check(int64_t now)
         return;
     pair_ = p;
     last_sent_ = -1;
-    int n = player_->headset_level(bt_address(p));
-    if (n < 0) {
-        if (!paired_once_)
-            back_n_ = -1;
-        return;
-    }
+    int n = player_->headset_start(bt_address(p));
     log_event("funeos: bluetooth headphones %s start at N %d\n", bt_masked(bt_address(p)).c_str(), n);
     clamped_.clear();
     bt_n_ = -1;

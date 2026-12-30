@@ -6624,7 +6624,7 @@ void Style::head_find()
     move_.words = 0;
     for (int k = 0; k < (lines ? 3 : 2); k++)
         if (np_word(k, a, wa) && home_word(k, b, wb))
-            word_add(a, b, k > 0 || wa.line != wb.line);
+            word_add(a, b, wa.line != wb.line);
     if (lines)
         return;
     bool count = album_text(page, title, artist, third) && hero_boxes("", "", third, r, ends);
@@ -6679,7 +6679,7 @@ void Style::word_find()
     for (int k = 1; k < 3 && move_.words && hero_pair(); k++) {
         a = b = WordEnd{};
         if (home_word(k, a, wa) && np_word(k, b, wb))
-            word_add(a, b, true);
+            word_add(a, b, wa.line != wb.line);
     }
 }
 
@@ -6724,7 +6724,7 @@ void Style::up_find()
         shrink();
         for (int k = 0; k < 3 && move_.pic; k++)
             if (home_word(k, a, wa) && np_word(k, b, wb))
-                word_add(a, b, !wa.bold || wa.line != wb.line);
+                word_add(a, b, wa.line != wb.line);
         return;
     }
     if (head_side(sd)) {
@@ -6789,12 +6789,15 @@ void Style::draw_word(Frame& f, uint16_t first, int k, const Fly& at, Rect view)
         return;
     }
     bool up = sw_.on && sw_.side == SwipeSide::Bottom, near = sw_.head && !sw_.seen && move_.kind == Kind::Push;
+    int own = !k || w.end[0].layer != kStyT;
     for (int n : {0, 1}) {
         int i = up ? 1 - n : n;
-        const WordEnd& e = w.end[i];
+        WordEnd e = w.end[i];
         if (e.src.empty() || (near && i))
             continue;
-        int a = near ? 256 : !w.fades ? 256 * i : fx_round(fx_mul(fx_int(512), i ? at.p : kOne - at.p));
+        if (k && !w.fades && e.layer == kStyT)
+            e.rgb = key_mix(roles_.text2, e.rgb, i ? at.p : kOne - at.p);
+        int a = near ? 256 : !w.fades ? 256 * (i == own) : fx_round(fx_mul(fx_int(512), i ? at.p : kOne - at.p));
         if (w.turns)
             a = i == (at.p * 2 >= kOne) ? 256 : 0;
         if (w.end[1 - i].src.empty())

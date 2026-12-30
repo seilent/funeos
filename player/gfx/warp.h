@@ -119,6 +119,22 @@ struct TurnRim {
 template <class F = LiveF, class L = LiveL>
 void turn_rim(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, Rect part, const SurfaceT<F, L>& dst,
               Rect clip, const TurnCol* cols, const TurnRim& rim, uint32_t ground, int a256);
+struct TurnView {
+    fx angle = 0;
+    int hinge = 0, d = 1, cam = 0, tx = 0, z = 0;
+};
+struct TurnTap {
+    static constexpr int kTaps = 14;
+    int16_t x = 0, src = 0, n = 0, h = 256, y0 = 0, y1 = 0, c0 = 256, c1 = 256;
+    int16_t quick = 0, q = 0, wide = 0, q0 = 0, q1 = 0;
+    int32_t pos = 0, base = 0, pace = 0;
+    uint32_t acc = 0, step = 0;
+    uint16_t w[kTaps] = {};
+};
+template <class F = LiveF, class L = LiveL>
+void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const SurfaceT<F, L>& dst, Rect clip,
+                 const TurnCol* cols, const TurnView& v, Rect rim, const uint32_t* under, int a256,
+                 std::vector<TurnTap>& taps, bool prefetch);
 Rect projected_bounds(Rect src, const Projection& pr);
 template <class F = LiveF, class L = LiveL>
 void project(const SurfaceT<F, L>& src, Rect src_rect, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr,

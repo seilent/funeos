@@ -1,6 +1,7 @@
 #include "warp.h"
 
 #include <algorithm>
+#include <climits>
 #include <cmath>
 
 #include "../core/curves.h"
@@ -1044,6 +1045,443 @@ void turn_rim(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, Re
     }
 }
 
+namespace {
+
+template <class F> struct TapSum;
+
+template <> struct TapSum<R565> {
+    using S = uint32_t;
+    static constexpr int kBits = 5;
+    static S up(uint16_t p) { return spread565(p); }
+    static S down(S s) { return (s + 0x02008010u) >> 5 & 0x07E0F81Fu; }
+    static uint16_t out(S s) { return (uint16_t)(s | s >> 16); }
+};
+
+template <> struct TapSum<X888> {
+    using S = uint64_t;
+    static constexpr int kBits = 8;
+    static S up(uint32_t p) { return (p & 0xFF00FF) | (uint64_t)(p & 0xFF00) << 24; }
+    static S down(S s) { return (s + 0x008000800080ull) >> 8 & 0x00FF00FF00FFull; }
+    static uint32_t out(S s) { return (uint32_t)(s & 0xFF00FF) | (uint32_t)(s >> 24 & 0xFF00); }
+};
+
+template <class T> constexpr bool kQuickPair = std::is_same_v<T, uint16_t>;
+
+constexpr int kFour = 4, kTwice = 5;
+constexpr int32_t kSlack = kOne * 3 / 10;
+
+int32_t quick_acc(const TurnTap& t, int y) { return t.base + y * t.pace; }
+
+void quick_rows(TurnTap& t, int r_top, int r_low, int low, int high)
+{
+    int a = std::max(low, t.y0 + (t.c0 < 256)), b = std::min(high, t.y1 - (t.c1 < 256));
+    while (a < b && quick_acc(t, a) >> kFxBits < r_top)
+        a++;
+    while (a < b && (quick_acc(t, b - 1) >> kFxBits) + 1 > r_low)
+        b--;
+    t.q0 = (int16_t)a;
+    t.q1 = (int16_t)b;
+}
+
+bool quick_join(TurnTap* t, int n, int gap, int x0, int x1)
+{
+    int lo = INT_MAX, hi = INT_MIN, a = INT_MIN, b = INT_MAX;
+    for (int i = 0; i < n; i++) {
+        if (!t[i].wide || t[i].x != t[0].x + i || (gap == 2 && t[i].q != 2))
+            return false;
+        lo = std::min(lo, t[i].pos - i * gap * kOne);
+        hi = std::max(hi, t[i].pos - i * gap * kOne);
+        a = std::max<int>(a, t[i].q0);
+        b = std::min<int>(b, t[i].q1);
+    }
+    const TurnTap& e = t[n - 1];
+    int mid = (lo + hi) / 2, at = gap == 2 ? mid >> kFxBits << 2 : (mid + kOne / 8) >> (kFxBits - 2);
+    if (a >= b || hi - lo > (n == 2 ? kOne / 2 : kSlack) || at < x0 * 4 || (at >> 2) + n * gap + (gap == 1) > x1 ||
+        std::abs(quick_acc(t[0], a) - quick_acc(e, a)) > kSlack ||
+        std::abs(quick_acc(t[0], b - 1) - quick_acc(e, b - 1)) > kSlack)
+        return false;
+    int32_t from = (quick_acc(t[0], a) + quick_acc(e, a)) / 2;
+    t->pace = (t->pace + e.pace) / 2;
+    t->base = from - a * t->pace;
+    t->quick = (int16_t)(at >> 2);
+    t->q = (int16_t)(gap == 2 ? kTwice : at & 3);
+    t->wide = (int16_t)n;
+    t->q0 = (int16_t)a;
+    t->q1 = (int16_t)b;
+    return true;
+}
+
+template <class T> constexpr uint32_t kHalves = std::is_same_v<T, uint16_t> ? 0xF7DEF7DEu : 0x00FEFEFEu;
+
+template <class T> inline uint32_t mean_low(uint32_t a, uint32_t b) { return (a & b) + (((a ^ b) & kHalves<T>) >> 1); }
+template <class T> inline uint32_t mean_high(uint32_t a, uint32_t b) { return (a | b) - (((a ^ b) & kHalves<T>) >> 1); }
+
+template <int Q, class T> [[gnu::always_inline]] inline uint32_t quick_shift(uint32_t a, uint32_t b)
+{
+    if constexpr (Q == 2)
+        return mean_low<T>(a, b);
+    else
+        return mean_low<T>(Q == 1 ? a : b, mean_high<T>(a, b));
+}
+
+struct __attribute__((packed, may_alias)) AnyPair {
+    uint32_t v;
+};
+
+template <int N, int Q, class T> [[gnu::always_inline]] inline void quick_row(const T* p, uint32_t& u, uint32_t& v)
+{
+    if constexpr (N == 1) {
+        u = p[0];
+        if constexpr (Q == kFour)
+            u = mean_high<T>(mean_low<T>(p[0], p[1]), mean_low<T>(p[2], p[3]));
+        else if constexpr (Q != 0)
+            u = quick_shift<Q, T>(p[0], p[1]);
+    } else {
+        uint32_t a = ((const AnyPair*)p)->v;
+        u = a;
+        if constexpr (Q == kTwice) {
+            uint32_t b = ((const AnyPair*)(p + 2))->v;
+            u = mean_low<T>((a & 0xFFFF) | b << 16, a >> 16 | (b & 0xFFFF0000));
+            return;
+        }
+        if constexpr (N == 4) {
+            uint32_t b = ((const AnyPair*)(p + 2))->v;
+            v = b;
+            if constexpr (Q != 0) {
+                u = quick_shift<Q, T>(a, a >> 16 | b << 16);
+                v = quick_shift<Q, T>(b, b >> 16 | (uint32_t)p[4] << 16);
+            }
+        } else if constexpr (Q != 0) {
+            u = quick_shift<Q, T>(a, a >> 16 | (uint32_t)p[2] << 16);
+        }
+    }
+}
+
+struct QuickCopy {
+    uint32_t operator()(uint32_t v, uint32_t) const { return v; }
+    static constexpr bool kReads = false;
+};
+
+template <class F, bool Known> struct QuickFade {
+    static constexpr uint32_t kA = 0x07E0F81F, kB = 0x07C0F83F;
+    static constexpr bool kReads = !Known;
+    uint32_t k, r, ga = 0x02008010u, gb = 0x04008010u, g;
+
+    QuickFade(int a, uint32_t g_) : k((uint32_t)a), r(0), g(g_)
+    {
+        if constexpr (std::is_same_v<F, R565>) {
+            k = (uint32_t)alpha5(a);
+            r = 32 - k;
+            g |= g << 16;
+            if constexpr (Known) {
+                ga += (g & kA) * r;
+                gb += (g >> 5 & kB) * r;
+            }
+        }
+    }
+    [[gnu::always_inline]] uint32_t operator()(uint32_t v, uint32_t d) const
+    {
+        if constexpr (!std::is_same_v<F, R565>) {
+            return F::blend(Known ? g : d, v, (int)k);
+        } else {
+            uint32_t x = (v & kA) * k + ga, y = (v >> 5 & kB) * k + gb;
+            if constexpr (!Known) {
+                x += (d & kA) * r;
+                y += (d >> 5 & kB) * r;
+            }
+            return (x >> 5 & kA) | (y & kB << 5);
+        }
+    }
+};
+
+template <int N, int Q, class T, class M>
+void quick_walk(T* d, size_t ds, const T* s, size_t ss, int n, int32_t acc, int32_t step, const M mix)
+{
+    int r = acc >> kFxBits;
+    const T* p = s + (size_t)r * ss;
+    uint32_t u0, v0 = 0, u1, v1 = 0;
+    quick_row<N, Q>(p, u0, v0);
+    quick_row<N, Q>(p + ss, u1, v1);
+    for (;; d += ds) {
+        uint32_t f = (uint32_t)acc >> (kFxBits - 2) & 3, u = u0, v = v0;
+        if (f == 2) {
+            u = mean_high<T>(u0, u1);
+            v = mean_high<T>(v0, v1);
+        } else if (f == 1) {
+            u = mean_high<T>(u0, mean_low<T>(u0, u1));
+            v = mean_high<T>(v0, mean_low<T>(v0, v1));
+        } else if (f) {
+            u = mean_high<T>(u1, mean_low<T>(u0, u1));
+            v = mean_high<T>(v1, mean_low<T>(v0, v1));
+        }
+        if constexpr (N == 1) {
+            *d = (T)mix(u, M::kReads ? *d : 0);
+        } else {
+            PixPair* o = (PixPair*)d;
+            o[0] = mix(u, M::kReads ? o[0] : 0);
+            if constexpr (N == 4)
+                o[1] = mix(v, M::kReads ? o[1] : 0);
+        }
+        if (--n == 0)
+            return;
+        acc += step;
+        int next = acc >> kFxBits;
+        if (next == r)
+            continue;
+        p += (size_t)(next - r) * ss;
+        if (next == r + 1) {
+            u0 = u1;
+            v0 = v1;
+        } else {
+            quick_row<N, Q>(p, u0, v0);
+        }
+        quick_row<N, Q>(p + ss, u1, v1);
+        r = next;
+    }
+}
+
+template <int N, class T, class M>
+void quick_down(T* d, size_t ds, const T* s, size_t ss, int n, const TurnTap& t, int32_t acc, const M& mix)
+{
+    if constexpr (N == 1)
+        if (t.q == kFour) {
+            quick_walk<N, kFour>(d, ds, s, ss, n, acc, t.pace, mix);
+            return;
+        }
+    if constexpr (N == 2)
+        if (t.q == kTwice) {
+            quick_walk<N, kTwice>(d, ds, s, ss, n, acc, t.pace, mix);
+            return;
+        }
+    if (t.q == 0)
+        quick_walk<N, 0>(d, ds, s, ss, n, acc, t.pace, mix);
+    else if (t.q == 1)
+        quick_walk<N, 1>(d, ds, s, ss, n, acc, t.pace, mix);
+    else if (t.q == 2)
+        quick_walk<N, 2>(d, ds, s, ss, n, acc, t.pace, mix);
+    else
+        quick_walk<N, 3>(d, ds, s, ss, n, acc, t.pace, mix);
+}
+
+int part_of(uint32_t r, uint32_t step) { return (int)(step >> 22 ? r / (step >> 8) : (r << 8) / step); }
+
+struct TurnSrc {
+    double c, sn, q, k, e, x0, hinge;
+
+    explicit TurnSrc(const TurnView& v)
+        : c(cos_deg(v.angle) / (double)kOne), sn(sin_deg(v.angle) / (double)kOne), q(sn / v.d),
+          k(-v.z * (1 - c) / v.d), e(v.cam - v.hinge), x0(v.tx + v.hinge), hinge(v.hinge)
+    {
+        sn *= -v.z;
+    }
+    double at(double x) const
+    {
+        double X = x - 0.5 - x0, den = c - (X - e) * q;
+        return den > 0 ? (X - k * (X - e) + sn) / den + hinge + 0.5 : -1e6;
+    }
+};
+
+}
+
+template <class F, class L>
+void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const SurfaceT<F, L>& dst, Rect clip,
+                 const TurnCol* cols, const TurnView& v, Rect rim, const uint32_t* under, int a,
+                 std::vector<TurnTap>& taps, bool prefetch)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    using T = typename F::T;
+    using Tap = TapSum<F>;
+    using S = typename Tap::S;
+    prof::Scope ps(prof::WarpCopy);
+    constexpr int kFull = 1 << Tap::kBits;
+    part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
+    clip = clip.intersect(dst.rect());
+    taps.clear();
+    if (part.empty() || clip.empty() || a <= 0)
+        return;
+    a = std::min(a, 256);
+    TurnSrc from(v);
+    uint32_t p0 = (uint32_t)part.y0 << kFxBits, p1 = (uint32_t)part.y1 << kFxBits;
+    bool top = part.y0 == rim.y0, bottom = part.y1 == rim.y1, left = part.x0 == rim.x0, right = part.x1 == rim.x1;
+    int low = clip.y1, high = clip.y0, known = INT_MIN;
+    double was = 0;
+    for (int x = clip.x0; x < clip.x1; x++) {
+        const TurnCol& k = cols[x];
+        if (k.n <= 0 || !k.step)
+            continue;
+        double u0 = known == x ? was : from.at(x), u1 = from.at(x + 1);
+        known = x + 1;
+        was = u1;
+        double a0 = std::max<double>(u0, part.x0), a1 = std::min<double>(u1, part.x1);
+        if (!(a1 > a0) || u0 < -1e5 || u1 < -1e5)
+            continue;
+        TurnTap t;
+        t.x = (int16_t)x;
+        double h0 = left ? a0 : u0, h1 = right ? a1 : u1;
+        if (h0 > u0 || h1 < u1)
+            t.h = (int16_t)std::min(256, (int)((h1 - h0) / (u1 - u0) * 256 + 0.5));
+        int s0 = (int)a0, s1 = (int)a1;
+        s1 = std::min(s1 + (s1 < a1), part.x1);
+        t.n = (int16_t)std::min(s1 - s0, TurnTap::kTaps);
+        t.src = (int16_t)(s0 - ox);
+        double each = kFull / (std::min<double>(a1, s0 + t.n) - a0);
+        for (int i = 0, sum = 0; i < t.n; i++) {
+            int now = i + 1 == t.n ? kFull : (int)((s0 + i + 1 - a0) * each + 0.5);
+            t.w[i] = (uint16_t)(now - sum);
+            sum = now;
+        }
+        int lo = run_from(p0, k.acc, k.step, k.n), hi = run_from(p1, k.acc, k.step, k.n);
+        if (t.h <= 0 || lo >= hi)
+            continue;
+        uint32_t half = k.step / 2, r0 = k.acc + (uint32_t)lo * k.step - p0, r1 = k.acc + (uint32_t)hi * k.step - p1;
+        t.y0 = (int16_t)(k.y0 + lo);
+        t.y1 = (int16_t)(k.y0 + hi);
+        if (top && r0 < k.step) {
+            bool out = r0 + half >= k.step;
+            t.c0 = (int16_t)part_of(r0 + half - (out ? k.step : 0), k.step);
+            t.y0 -= out;
+            lo -= out;
+        }
+        if (bottom && r1 < k.step) {
+            bool out = r1 < half;
+            t.c1 = (int16_t)part_of(half + (out ? 0 : k.step) - r1, k.step);
+            t.y1 += out;
+        }
+        t.step = k.step;
+        t.acc = k.acc + (uint32_t)lo * k.step - ((uint32_t)oy << kFxBits) - (uint32_t)kHalf;
+        t.pace = (int32_t)k.step;
+        t.base = (int32_t)(t.acc - (uint32_t)t.y0 * k.step) + kOne / 8;
+        low = std::min<int>(low, t.y0);
+        high = std::max<int>(high, t.y1);
+        if (t.h >= 256 && u1 - u0 < 5.2 && k.step > kOne * 6 / 10 && k.step < kOne * 16 / 10) {
+            t.pos = (int32_t)(((u0 + u1) / 2 - 0.5 - ox) * kOne);
+            int at = (t.pos + kOne / 8) >> (kFxBits - 2), q = at & 3;
+            at >>= 2;
+            if (u1 - u0 >= 1.6) {
+                q = u1 - u0 < 2.8 ? 2 : kFour;
+                at = (q == 2 ? t.pos : t.pos - kOne) >> kFxBits;
+            }
+            if (at >= part.x0 - ox && at + (q == kFour ? 3 : 1) < part.x1 - ox) {
+                t.quick = (int16_t)at;
+                t.q = (int16_t)q;
+                t.wide = 1;
+            }
+        }
+        taps.push_back(t);
+    }
+    low = std::max(low, clip.y0);
+    high = std::min(high, clip.y1);
+    const int r_top = part.y0 - oy, r_low = part.y1 - 1 - oy;
+    const size_t ds = dst.stride, ss = src.stride;
+    const T g = under ? F::pack(*under) : T{};
+    for (TurnTap& t : taps)
+        if (t.wide) {
+            quick_rows(t, r_top, r_low, low, high);
+            t.wide = t.q0 < t.q1;
+        }
+    for (size_t i = 0; kQuickPair<T> && ds % 2 == 0 && i + 1 < taps.size();) {
+        TurnTap* t = &taps[i];
+        bool even = !((uintptr_t)(dst.px + t->x) & 2);
+        if (even && i + 4 <= taps.size() && quick_join(t, 4, 1, part.x0 - ox, part.x1 - ox))
+            i += 4;
+        else if (even && (quick_join(t, 2, 1, part.x0 - ox, part.x1 - ox) ||
+                          quick_join(t, 2, 2, part.x0 - ox, part.x1 - ox)))
+            i += 2;
+        else
+            i++;
+    }
+    auto slow = [&](const TurnTap& t, int ya, int yb) {
+        int held = INT_MIN;
+        if (ya >= yb)
+            return;
+        const T* s = src.px + t.src;
+        auto row = [&](int r) {
+            const T* p = s + (size_t)std::clamp(r, r_top, r_low) * ss;
+            S sum = 0;
+            for (int i = 0; i < t.n; i++)
+                sum += Tap::up(p[i]) * t.w[i];
+            return Tap::down(sum);
+        };
+        S r0 = 0, r1 = 0;
+        int32_t acc = (int32_t)(t.acc + (uint32_t)(ya - t.y0) * t.step);
+        T* d = dst.px + (size_t)ya * ds + t.x;
+        for (int y = ya; y < yb; y++, d += ds, acc += (int32_t)t.step) {
+            int r = acc >> kFxBits;
+            if (r != held) {
+                r0 = r == held + 1 ? r1 : row(r);
+                r1 = row(r + 1);
+                held = r;
+            }
+            uint32_t f = (uint32_t)(acc & (kOne - 1)) >> (kFxBits - Tap::kBits);
+            T o = Tap::out(Tap::down(r0 * (kFull - f) + r1 * f));
+            int cov = t.h;
+            if (y == t.y0)
+                cov = cov * t.c0 >> 8;
+            if (y == t.y1 - 1)
+                cov = cov * t.c1 >> 8;
+            cov = cov * a >> 8;
+            *d = cov >= 256 ? o : F::blend(under && a < 256 ? g : *d, o, cov);
+        }
+    };
+    const size_t line = kLine / sizeof(T);
+    auto ahead = [&](size_t i, int sy, int ey) {
+        const TurnTap &t = taps[i], &e = taps[std::min(i + line, taps.size()) - 1];
+        int ya = std::max<int>(t.y0, sy), yb = std::min<int>(t.y1, ey), c0 = t.src, c1 = e.src;
+        for (int y = ya; y < yb; y++) {
+            const T* p = src.px + (size_t)std::clamp((int)(quick_acc(t, y) >> kFxBits), r_top, r_low) * ss;
+            for (int c = c0; c <= c1; c += (int)line)
+                __builtin_prefetch(p + c);
+            __builtin_prefetch(dst.px + (size_t)y * ds + (size_t)t.x, 1);
+        }
+    };
+    auto strips = [&](const auto mix) {
+        for (int sy = low; sy < high; sy += kStripRows) {
+            int ey = std::min(sy + kStripRows, high);
+            size_t warm = 0;
+            for (size_t i = 0; i < taps.size();) {
+                const TurnTap& t = taps[i];
+                if (prefetch && i >= warm) {
+                    warm = i + line;
+                    if (warm < taps.size())
+                        ahead(warm, sy, ey);
+                }
+                int n = std::max<int>(t.wide, 1), fa = std::max<int>(t.q0, sy), fb = std::min<int>(t.q1, ey);
+                bool quick = t.wide && fa < fb;
+                if (!quick || fa > sy || fb < ey)
+                    for (int j = 0; j < n; j++) {
+                        const TurnTap& u = taps[i + (size_t)j];
+                        int ya = std::max<int>(u.y0, sy), yb = std::min<int>(u.y1, ey);
+                        slow(u, ya, quick ? std::min(yb, fa) : yb);
+                        if (quick)
+                            slow(u, std::max(ya, fb), yb);
+                    }
+                i += (size_t)n;
+                if (!quick)
+                    continue;
+                T* d = dst.px + (size_t)fa * ds + t.x;
+                const T* s = src.px + t.quick;
+                if constexpr (kQuickPair<T>) {
+                    if (n == 4) {
+                        quick_down<4>(d, ds, s, ss, fb - fa, t, quick_acc(t, fa), mix);
+                        continue;
+                    }
+                    if (n == 2) {
+                        quick_down<2>(d, ds, s, ss, fb - fa, t, quick_acc(t, fa), mix);
+                        continue;
+                    }
+                }
+                quick_down<1>(d, ds, s, ss, fb - fa, t, quick_acc(t, fa), mix);
+            }
+        }
+    };
+    if (a >= 256)
+        strips(QuickCopy{});
+    else if (under)
+        strips(QuickFade<F, true>(a, g));
+    else
+        strips(QuickFade<F, false>(a, g));
+}
+
 Rect projected_bounds(Rect s, const Projection& pr)
 {
     fx c = cos_deg(pr.angle), sn = sin_deg(pr.angle);
@@ -1532,6 +1970,10 @@ template void turn_rim<R565, Rows>(const S16&, int, int, const uint8_t*, Rect, c
                                    const TurnRim&, uint32_t, int);
 template void turn_rim<X888, Rows>(const SR&, int, int, const uint8_t*, Rect, const SR&, Rect, const TurnCol*,
                                    const TurnRim&, uint32_t, int);
+template void turn_smooth<R565, Rows>(const S16&, int, int, Rect, const S16&, Rect, const TurnCol*, const TurnView&,
+                                      Rect, const uint32_t*, int, std::vector<TurnTap>&, bool);
+template void turn_smooth<X888, Rows>(const SR&, int, int, Rect, const SR&, Rect, const TurnCol*, const TurnView&,
+                                      Rect, const uint32_t*, int, std::vector<TurnTap>&, bool);
 template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);

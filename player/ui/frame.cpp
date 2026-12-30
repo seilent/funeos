@@ -631,6 +631,32 @@ bool ground_keyed(const LayerRef& l, uint32_t ground) { return LiveF::pack(l.key
 
 bool ground_trims(const LayerRef& l, uint32_t ground) { return !l.mask && !l.secret && ground_keyed(l, ground); }
 
+bool covered(FrameScratch& sc, const LayerRef& l, Rect s)
+{
+    if (!l.mask || s.empty())
+        return !s.empty();
+    for (const FrameScratch::Whole& w : sc.wholes)
+        if (l.gen && w.px == l.s.px && w.mask == l.mask && w.gen == l.gen && same_rect(w.box, s))
+            return true;
+    for (int y = s.y0; y < s.y1; y++) {
+        const uint8_t* m = l.mask + l.s.index(s.x0 - l.ox, y - l.oy);
+        if (*m != 255 || memcmp(m, m + 1, (size_t)(s.x1 - s.x0 - 1)) != 0)
+            return false;
+    }
+    sc.wholes[sc.whole_at++ % FrameScratch::kWholes] = {l.s.px, l.mask, l.gen, s};
+    return true;
+}
+
+const InkRec* smooth_tile(FrameScratch& sc, const Op& q, const LayerRef& l, Rect s)
+{
+    if (!q.smooth || !l.tiles || l.fmt != LayerFmt::Masked)
+        return nullptr;
+    for (const InkRec& r : l.tiles->v)
+        if (r.role == InkRole::Tile && same_rect(r.box.intersect(s), s))
+            return covered(sc, l, s) ? &r : nullptr;
+    return nullptr;
+}
+
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
                const ColSpan* skip, uint32_t ground, bool bare)
 {
@@ -681,6 +707,13 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         int x0 = t.s.w, x1 = 0;
         turn_reach(xf, s, c, x0, x1);
         const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
+        if (const InkRec* tile = skip ? nullptr : smooth_tile(sc, q, l, s)) {
+            turn_smooth(l.s, l.ox, l.oy, s, t.s, c, cols,
+                        TurnView{xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z}, tile->box,
+                        bare || known ? &ground : nullptr, q.a, sc.taps,
+                        sc.prefetch);
+            return true;
+        }
         WarpTally n;
         PartRuns runs;
         runs.tally = &n;
@@ -1168,6 +1201,13 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
                 continue;
             if (b && !run_rows(r, b->solid[(size_t)r.src].y0 - ir, b->solid[(size_t)r.src].y1 - ir))
                 continue;
+            if (o.smooth) {
+                auto out = [&](int at) { return at < 0 || at >= t.s.w || cols[at].src < s.x0 || cols[at].src >= s.x1; };
+                if (out(x - 1) || out(x + 1) || r.n < 3)
+                    continue;
+                r.y0++;
+                r.n -= 2;
+            }
             ColSpan& k = sc.skip[(size_t)x];
             int y0 = r.y0, y1 = r.y0 + r.n;
             if (k.y0 < k.y1 && y0 <= k.y1 && y1 >= k.y0) {
@@ -4456,7 +4496,8 @@ bool Op::same(const Op& o) const
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
            solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
-           inner == o.inner && ox == o.ox && oy == o.oy && grain == o.grain;
+           smooth == o.smooth && inner == o.inner && ox == o.ox && oy == o.oy &&
+           grain == o.grain;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -4505,7 +4546,7 @@ size_t FrameScratch::bytes() const
     n += twin.px.size() * sizeof(Pix) + twin.m.size();
     n += quad.px.size() * sizeof(Pix) + quad.m.size();
     n += kept_bytes() + window_bytes();
-    n += (held ? sizeof(HeldGroup) : 0) + veil.capacity();
+    n += (held ? sizeof(HeldGroup) : 0) + veil.capacity() + taps.capacity() * sizeof(TurnTap);
     if (plate)
         n += sizeof(HeldPlate) + (plate->px[0].capacity() + plate->px[1].capacity()) * sizeof(Pix) + plate->sc.bytes();
     if (mip)
@@ -4583,6 +4624,7 @@ void FrameScratch::release(bool keep_plate)
     std::vector<PartRow<uint16_t>>().swap(part_rows.r16);
     std::vector<PartRow<uint32_t>>().swap(part_rows.r32);
     std::vector<ColSpan>().swap(skip);
+    std::vector<TurnTap>().swap(taps);
     std::vector<int>().swap(map_x);
     std::vector<int>().swap(map_y);
     std::vector<int>().swap(map2_x);
@@ -5112,6 +5154,8 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
 }
 
 }
+
+bool tile_whole(FrameScratch& sc, const LayerRef& l, Rect s) { return covered(sc, l, s); }
 
 const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0, int y1)
 {

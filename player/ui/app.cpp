@@ -63671,6 +63671,8 @@ void App::np_ahead()
             int y0 = std::max(p.src.y0, 0), y1 = std::min(p.src.y1, r.s.h);
             if (p.part != i || p.layer != arrive || y0 >= y1 || y1 > rendered)
                 continue;
+            if (p.role == InkRole::Tile && tile_whole(sc, r, p.src.intersect(Rect{0, 0, r.s.w, r.s.h})))
+                continue;
             ink_cols_of(sc, r, y0, y1);
             if (sc.ink_frame == sc.frames)
                 return;
@@ -64713,7 +64715,7 @@ void App::pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id)
         o->a = a[p.band];
         o->xf = xf;
         o->part = true;
-        o->rims = m.np && p.role == InkRole::Tile;
+        o->rims = o->smooth = m.np && p.role == InkRole::Tile;
         o->clip = clip;
         o->copy = kPageOwn ? turns && lit && clear[i] : turns && (p.full || (clear[i] && !lit));
         o->known = o->copy && clear[i];
@@ -65399,6 +65401,7 @@ bool App::np_ops(Frame& f, int64_t at)
         if (Op* o = f.add(OpKind::Quad, id)) {
             o->under = under;
             o->rims = rims || id == kMoveNpPane;
+            o->smooth = rims;
             o->layer = layer;
             o->src = src;
             o->a = a256;

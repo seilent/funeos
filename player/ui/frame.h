@@ -57,7 +57,7 @@ struct Op {
     bool cut = false;
     bool known = false;
     Seam seam = Seam::None;
-    bool solid = false, luma = false, under = false, stands = false, rims = false;
+    bool solid = false, luma = false, under = false, stands = false, rims = false, smooth = false;
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;
@@ -554,6 +554,16 @@ struct FrameScratch {
     bool extents = true, spans = true, runs = true;
     std::vector<TurnCol> rest, solid, leave_walk, leave_cur, part_base;
     std::vector<uint8_t> leave_idx;
+    std::vector<TurnTap> taps;
+    struct Whole {
+        const Pix* px = nullptr;
+        const uint8_t* mask = nullptr;
+        uint32_t gen = 0;
+        Rect box{};
+    };
+    static constexpr size_t kWholes = 32;
+    Whole wholes[kWholes];
+    size_t whole_at = 0;
     PartRows part_rows;
     bool hoist = true, zero_pairs = true, leave_copy = false, leave_land = true;
     std::vector<ColSpan> skip;
@@ -637,6 +647,7 @@ int table_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1
 size_t table_bytes(const FrameScratch& sc);
 void table_drop(FrameScratch& sc);
 const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0 = 0, int y1 = 0);
+bool tile_whole(FrameScratch& sc, const LayerRef& l, Rect s);
 InkGroups* groups_of(FrameScratch& sc, const LayerRef& l);
 void groups_land(FrameScratch& sc, const LayerRef& l, uint32_t was, int y0, int y1);
 int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect* bands, int n, int y0, int y1);

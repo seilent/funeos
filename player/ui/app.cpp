@@ -82817,6 +82817,7 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
                : phone       ? proto::val::OUTPUT::phoneReceiver
                : bt_sending_ ? proto::val::OUTPUT::btHeadset
                              : proto::val::OUTPUT::wired;
+    s.out = link_out();
     s.eq_out = eq_output();
     fa::OutFormat fmt;
     if (player_ && player_->output(s.pcm_rate, fmt, s.pcm_dop))
@@ -82955,6 +82956,15 @@ std::string App::link_folder(const std::shared_ptr<const Snapshot>& lib, uint32_
         }
     }
     return link_dir_;
+}
+
+uint32_t App::link_out() const
+{
+    if (!player_)
+        return 0;
+    PlayOut o = player_->out();
+    uint64_t how = (uint64_t)o | (uint64_t)player_->volume_cap() << 8 | (uint64_t)player_->full_scale() << 16;
+    return (uint32_t)hash64(o == PlayOut::Bluetooth ? bt_headset_ : std::string(), how);
 }
 
 LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, bool card_cause, bool svc, bool kinds,

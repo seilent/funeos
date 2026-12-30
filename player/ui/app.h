@@ -2038,6 +2038,7 @@ public:
     {
         return player_ ? (uint32_t)player_->volume() << 8 | (uint32_t)player_->shown_percent() : 0;
     }
+    uint32_t link_out() const;
     bool link_raises(const LinkCommand& c) const
     {
         if (!player_ || player_->volume_fixed())

@@ -887,8 +887,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         }
     }
     LinkWriter w = b->w;
-    if (comp(p))
-        w.u32(proto::tag::STATE::volRev, level(p, now).rev);
+    w.u32(proto::tag::STATE::volRev, level(p, now).rev);
     if (sync_bit(p))
         w.rec(proto::tag::STATE::syncRun, sync_run_rec());
     std::vector<Ahead> ahead;
@@ -1130,27 +1129,32 @@ void LinkServer::forget(const std::string& device)
                   levels_.end());
 }
 
+uint32_t LinkServer::level_now(const Peer& p) const { return comp(p) ? app_.link_level() : 0; }
+
 LinkServer::Level& LinkServer::level(const Peer& p, int64_t now)
 {
     if (!level_rev_)
-        level_rev_ = (uint32_t)hello_.boot_id << 16;
-    uint32_t is = app_.link_level();
-    auto at = std::find_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.device == p.device; });
+        level_rev_ = ((uint32_t)hello_.boot_id << 16) + (uint32_t)(now / 1000);
+    uint32_t is = level_now(p), out = app_.link_out();
+    std::string who = comp(p) ? p.device : "web";
+    auto at = std::find_if(levels_.begin(), levels_.end(), [&](const Level& l) { return l.device == who; });
     if (at != levels_.end()) {
         std::rotate(at, at + 1, levels_.end());
         Level& l = levels_.back();
-        if (l.level != is) {
+        if (l.level != is || l.out != out) {
             l.level = is;
+            l.out = out;
             l.rev = ++level_rev_;
             l.at = now;
         }
         return l;
     }
-    if (levels_.size() >= kLinkCmdPhones)
+    if (levels_.size() > kLinkCmdPhones)
         levels_.erase(levels_.begin());
     Level l;
-    l.device = p.device;
+    l.device = std::move(who);
     l.level = is;
+    l.out = out;
     l.rev = ++level_rev_;
     levels_.push_back(std::move(l));
     return levels_.back();
@@ -1175,7 +1179,7 @@ LinkResult LinkServer::take_volume(Peer& p, const LinkCommand& c, int64_t now)
         return LinkResult(proto::err::expired, link_err_text(proto::err::expired));
     }
     LinkResult r = app_.link_command(c, now);
-    l.level = app_.link_level();
+    l.level = level_now(p);
     return r;
 }
 
@@ -1765,7 +1769,7 @@ void LinkServer::command(LinkCommand& c, int64_t now)
     uint64_t cmd = c.type == m::TRANSPORT ? c.body.u("cmd") : 0;
     bool book = cmd == proto::val::TRANSPORT_CMD::skip || cmd == proto::val::TRANSPORT_CMD::speed;
     LinkResult r = p->refused || (book && !books_bit(*p)) ? LinkResult(proto::err::refused)
-                   : c.type == m::VOLUME && comp(*p)      ? take_volume(*p, c, now)
+                   : c.type == m::VOLUME                  ? take_volume(*p, c, now)
                                                           : app_.link_command(c, now);
     const char* name = c.type == m::TRANSPORT ? "TRANSPORT" : "VOLUME";
     if (r.text == kLinkReceiver || r.text == kLinkUsbDac)

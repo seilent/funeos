@@ -2,6 +2,7 @@ import { el, clear, icon, setIcon, noart } from './dom.js';
 import { HEARTS } from '../music.js';
 import { itemKey, artOf } from '../art.js';
 import { SKIP_MS } from '../lib.js';
+import * as L from '../link.js';
 
 const HOLD_MS = 500;
 const SEEK_STEP_MS = 250;
@@ -26,6 +27,8 @@ export class Transport {
     this.keyAt = 0;
     this.volTimer = 0;
     this.before = 0;
+    this.beforeRev = undefined;
+    this.muteSeen = false;
     this.b = {};
     for (const k of ['play', 'back', 'fwd', 'rep', 'shuf', 'list', 'np', 'full', 'exit'])
       this.b[k] = document.getElementById('tp-' + k);
@@ -173,7 +176,11 @@ export class Transport {
     });
     this.slider.onpointerdown = (e) => {
       const r = this.slider.getBoundingClientRect();
-      const move = (ev) => this.setVolume(((ev.clientX - r.left) / r.width) * this.maxPct());
+      const rev = this.st.volRev;
+      const move = (ev) => {
+        if (this.st.volRev === rev)
+          this.setVolume(((ev.clientX - r.left) / r.width) * this.maxPct());
+      };
       move(e);
       const up = () => {
         removeEventListener('pointermove', move);
@@ -236,10 +243,12 @@ export class Transport {
 
   flipMute() {
     if (this.muted()) {
-      this.setVolume(this.before || 1);
+      this.setVolume((this.beforeRev === this.st.volRev && this.before) || 1);
       return;
     }
     this.before = this.st.volumePct || 0;
+    this.beforeRev = this.st.volRev;
+    this.muteSeen = false;
     this.setVolume(0);
   }
 
@@ -253,13 +262,16 @@ export class Transport {
       this.app.player.volume(n);
       return;
     }
-    this.volWant = n;
+    this.volWant = { percent: n, volRev: this.st.volRev };
     if (this.volSendT)
       return;
     const send = () => {
       const v = this.volWant;
       this.volWant = undefined;
-      this.app.request('VOLUME', { percent: v }).catch((e) => this.app.fail('volume', e));
+      this.app.request('VOLUME', v).catch((e) => {
+        if (e.code !== L.E.expired)
+          this.app.fail('volume', e);
+      });
       this.volSendT = setTimeout(() => {
         this.volSendT = 0;
         if (this.volWant !== undefined)
@@ -283,6 +295,12 @@ export class Transport {
 
   update(st) {
     this.st = Object.assign({}, st);
+    if (st.volRev === this.beforeRev) {
+      if (st.volumePct === 0)
+        this.muteSeen = true;
+      else if (this.muteSeen)
+        this.before = 0;
+    }
     const has = !!st.title || st.track !== undefined;
     for (const k of ['play', 'back', 'fwd'])
       this.b[k].disabled = !has || !!this.app.flipping;

@@ -217,6 +217,7 @@ struct LinkSig {
     bool pcm_dop = false, adb_off = false, gpu_off = false, unit_low = false;
     uint8_t scrob_parked = 0, sync_run = 0;
     int64_t about_free = -1, about_total = -1;
+    uint32_t out = 0;
 
     bool same(const LinkSig& o) const
     {
@@ -240,14 +241,14 @@ struct LinkSig {
                pcm_dop == o.pcm_dop && adb_off == o.adb_off && gpu_off == o.gpu_off && unit_low == o.unit_low &&
                apps == o.apps && scrob_parked == o.scrob_parked && scrob_mode == o.scrob_mode &&
                about_free == o.about_free && about_total == o.about_total && card_queue == o.card_queue &&
-               sync_run == o.sync_run;
+               sync_run == o.sync_run && out == o.out;
     }
 
     bool urgent(const LinkSig& o) const
     {
         return playing != o.playing || (held != o.held && track == o.track) || source != o.source ||
-               charging != o.charging || output != o.output || shuffle != o.shuffle || repeat != o.repeat ||
-               volume != o.volume || max_volume != o.max_volume || volume_pct != o.volume_pct ||
+               charging != o.charging || output != o.output || out != o.out || shuffle != o.shuffle ||
+               repeat != o.repeat || volume != o.volume || max_volume != o.max_volume || volume_pct != o.volume_pct ||
                step_pct != o.step_pct || max_pct != o.max_pct || queue_rev != o.queue_rev || slots != o.slots ||
                sleep_at != o.sleep_at || sleep_end != o.sleep_end || speed != o.speed || card != o.card ||
                receiver != o.receiver || img_hold != o.img_hold || upd_hold != o.upd_hold || sync_run != o.sync_run ||
@@ -1051,10 +1052,11 @@ private:
     };
     struct Level {
         std::string device;
-        uint32_t level = 0, rev = 0;
+        uint32_t level = 0, out = 0, rev = 0;
         int64_t at = INT64_MIN / 2, heard = INT64_MIN / 2, late = INT64_MIN / 2;
     };
     Level& level(const Peer& p, int64_t now);
+    uint32_t level_now(const Peer& p) const;
     void level_hello(const Peer& p, int64_t now);
     LinkResult take_volume(Peer& p, const LinkCommand& c, int64_t now);
     bool cmd_again(Peer& p, LinkCommand& c, int64_t now);

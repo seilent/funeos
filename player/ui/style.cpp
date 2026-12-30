@@ -2177,7 +2177,7 @@ void Style::view_leave(bool under, int64_t now)
 {
     cancel_touch();
     if (drawn_) {
-        swipe_begin(SwipeSide::Left, px_of(tok::rail_headerBaseline), depth() - 1, now);
+        swipe_out(depth() - 1, now);
         view_take(under, now);
         return;
     }
@@ -5904,7 +5904,7 @@ std::vector<PageId> Style::leave(int64_t now)
         return {};
     if (drawn_ || sw_.goal >= 0) {
         if (sw_.goal < 0)
-            swipe_begin(SwipeSide::Left, px_of(tok::rail_headerBaseline), depth() - 2, now);
+            swipe_out(depth() - 2, now);
         return swipe_take(now);
     }
     Entry& top = stack_.back();
@@ -7163,6 +7163,15 @@ void Style::swipe_begin(SwipeSide side, int lat, int goal, int64_t now)
     seq_++;
 }
 
+void Style::swipe_out(int goal, int64_t now)
+{
+    bool goes = sw_.on && sw_.goal < 0 && (sw_.side == SwipeSide::Left || sw_.side == SwipeSide::Right);
+    double d = goes ? swipe_d(now) : 0;
+    goes = goes && d > 0;
+    swipe_begin(goes ? sw_.side : SwipeSide::Left, goes ? sw_.lat : px_of(tok::rail_headerBaseline), goal, now);
+    sw_.d = sw_.give = d;
+}
+
 void Style::swipe_grab(const Event& e, int64_t now)
 {
     sw_.base = sw_.raw = sw_.d = swipe_d(now);
@@ -7607,7 +7616,7 @@ void Style::swipe_step(const Now& nw, int64_t now)
     if (whole) {
         sw_.seen = true;
         sw_.seen_at = now;
-        sw_.late = swipe_d(now) > kPushFree;
+        sw_.late = swipe_d(now) > kPushFree + sw_.give;
         if (!sw_.late && sw_.side != SwipeSide::Bottom && !sw_.head)
             word_find();
         if (sw_.side == SwipeSide::Bottom && !move_.pic) {

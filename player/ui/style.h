@@ -1948,7 +1948,7 @@ private:
              view = false, late = false, tried = false, head = false;
         int64_t seen_at = -1;
         int goal = -1, lat = 0, off = 0, in0 = 0;
-        double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0;
+        double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0, give = 0;
         int64_t at = -1, end = -1, moved = -1, born = -1, asked = -1;
         Velocity vel;
     };
@@ -3965,6 +3965,7 @@ private:
     bool swipe_follow(const Event& e, int64_t now);
     void swipe_turn(int64_t now);
     void swipe_begin(SwipeSide side, int lat, int goal, int64_t now);
+    void swipe_out(int goal, int64_t now);
     void swipe_grab(const Event& e, int64_t now);
     void swipe_move(const Event& e, int64_t now);
     Act swipe_lift(const Event& e, int64_t now);

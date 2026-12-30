@@ -3125,6 +3125,9 @@ void Engine::output_loop()
         dly.start(f.rate);
         dly_post = false;
         live_publish(live_planned, true);
+        if (fresh && debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: live sink open %u ms after its start\n",
+                    uint32_t(mono_ns() / 1000000) - live_at_ms_.load());
         return true;
     };
 

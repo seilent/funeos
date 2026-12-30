@@ -37,6 +37,25 @@ int64_t mono_ms()
     return int64_t(t.tv_sec) * 1000 + t.tv_nsec / 1000000;
 }
 
+int64_t mono_us()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return int64_t(t.tv_sec) * 1000000 + t.tv_nsec / 1000;
+}
+
+struct Longest {
+    int64_t us = 0;
+    uint64_t at = 0;
+    void take(int64_t d, uint64_t frame)
+    {
+        if (d > us) {
+            us = d;
+            at = frame;
+        }
+    }
+};
+
 size_t chunk_bytes(int rate) { return (size_t(rate) * 8 / 100 + 7) & ~size_t(7); }
 
 class HostSteer {
@@ -274,14 +293,20 @@ bool UacRelay::take(UacEvent& e)
     return true;
 }
 
-int UacRelay::pass(int fd, const uint8_t* buf, size_t n)
+int UacRelay::pass(int fd, const uint8_t* buf, size_t n, int64_t& waited)
 {
     size_t off = 0;
     while (off < n) {
         if (quit_)
             return 0;
         pollfd p[2] = {{fd, POLLOUT, 0}, {wake_, POLLIN, 0}};
-        if (poll(p, 2, 100) <= 0 || !(p[0].revents & (POLLOUT | POLLERR | POLLHUP)))
+        int got = poll(p, 2, 0);
+        if (!got) {
+            int64_t a = mono_us();
+            got = poll(p, 2, 100);
+            waited += mono_us() - a;
+        }
+        if (got <= 0 || !(p[0].revents & (POLLOUT | POLLERR | POLLHUP)))
             continue;
         ssize_t w = write(fd, buf + off, n - off);
         if (w < 0 && (errno == EAGAIN || errno == EINTR))
@@ -316,6 +341,7 @@ void UacRelay::discard(std::vector<int32_t>& buf, size_t chunk)
 
 void UacRelay::run()
 {
+    pthread_setname_np(pthread_self(), "fd-usb");
     if constexpr (board::kUacKind == board::UacKind::Sony) {
         sched_param sp{};
         sp.sched_priority = kRelayPriority;
@@ -325,7 +351,7 @@ void UacRelay::run()
         fprintf(stderr, "funeos: usb audio relay nice %d failed: %s\n", kRelayNice, strerror(errno));
     }
     std::vector<int32_t> buf;
-    int64_t idle_since = -1;
+    int64_t idle_since = -1, look = mono_ms();
     while (!quit_) {
         if (!dev_.open()) {
             nap(200);
@@ -340,6 +366,7 @@ void UacRelay::run()
         UacInfo in;
         if (ready != 1 || dev_.info(in) < 0 || in.rate <= 0) {
             int64_t now = mono_ms();
+            look = now;
             if (idle_since < 0)
                 idle_since = now;
             nap(!host_.load() ? 200 : now - idle_since >= 1000 ? 100 : 10, dev_.wait_fd());
@@ -366,9 +393,14 @@ void UacRelay::run()
         int64_t zero_since = -1;
         uint64_t heard = 0;
         HostSteer steer(dev_, ring_, target_ms_, p[1], in.rate);
+        Longest late, full, dry;
+        int64_t due = mono_us(), dry_us = -1, dry_end = -1, first = mono_ms() - look;
         while (!quit_) {
+            int64_t t = mono_us();
             ssize_t n = dev_.read(buf.data(), chunk);
             steer.check_overrun();
+            if (n >= 0)
+                look = t / 1000;
             if (n == 0) {
                 int64_t now = mono_ms();
                 if (zero_since < 0)
@@ -377,12 +409,19 @@ void UacRelay::run()
                     log_event("funeos: usb audio idle %d ms\n", kIdleMs);
                     break;
                 }
+                if (dry_us < 0)
+                    dry_us = t;
+                dry_end = t;
+                due = t + 2000;
                 nap(2);
                 continue;
             }
             if (n < 0)
                 break;
             zero_since = -1;
+            if (dry_us >= 0)
+                dry.take(dry_end - dry_us, heard);
+            dry_us = -1;
             size_t frames = size_t(n) / 8;
             heard += frames;
             bool dop = dop_rate && (frames < 32 ? dop_now_.load() : uac_dop(buf.data(), frames));
@@ -392,7 +431,12 @@ void UacRelay::run()
                 if (!muted_++)
                     log_event("funeos: usb audio DoP muted, PCM only\n");
             }
-            int r = pass(p[1], reinterpret_cast<const uint8_t*>(buf.data()), size_t(n));
+            int64_t waited = 0;
+            int r = pass(p[1], reinterpret_cast<const uint8_t*>(buf.data()), size_t(n), waited);
+            t = mono_us();
+            late.take(t - due - waited, heard);
+            full.take(waited, heard);
+            due = t;
             if (r <= 0) {
                 gone = r < 0;
                 break;
@@ -408,8 +452,16 @@ void UacRelay::run()
             snprintf(lost, sizeof lost, ", %u overruns", o);
         log_event("funeos: usb audio stream end, %llu frames%s%s\n", static_cast<unsigned long long>(heard), lost,
                   gone ? ", taken over, waiting for the host to restart" : "");
-        if (gone)
+        auto ms = [&](uint64_t f) { return static_cast<unsigned long long>(f * 1000 / uint64_t(in.rate)); };
+        log_info("funeos: usb audio longest: start %lld ms, read late %lld ms at %llu ms, pipe full %lld ms at %llu ms, "
+                 "no data %lld ms at %llu ms\n",
+                 static_cast<long long>(first), static_cast<long long>(late.us / 1000), ms(late.at),
+                 static_cast<long long>(full.us / 1000), ms(full.at),
+                 static_cast<long long>(dry.us / 1000), ms(dry.at));
+        if (gone) {
             discard(buf, chunk);
+            look = mono_ms();
+        }
     }
     dev_.close();
 }

@@ -969,9 +969,12 @@ void BtLink::poll(int64_t now)
     };
     fa::LiveGap g;
     while (engine_ && engine_->take_live_gap(g)) {
-        if (live_path_.empty() || g.token != live_token_)
-            continue;
         uint32_t ms = uint32_t(uint64_t(g.frames) * 1000 / g.rate);
+        if (live_path_.empty() || g.token != live_token_) {
+            log_info("funeos: live gap %u ms, ring avg %u ms, pipe %u ms, %u Hz\n", ms,
+                     uint32_t(uint64_t(g.fill) * 1000 / g.rate), uint32_t(uint64_t(g.pipe) * 1000 / g.rate), g.rate);
+            continue;
+        }
         gaps_++;
         gap_ms_ += ms;
         gap_max_ = std::max(gap_max_, ms);

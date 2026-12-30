@@ -78,7 +78,7 @@ public:
 private:
     void run();
     void post(const UacEvent& e);
-    int pass(int fd, const uint8_t* buf, size_t n);
+    int pass(int fd, const uint8_t* buf, size_t n, int64_t& waited);
     bool nap(int ms, int fd = -1);
     void discard(std::vector<int32_t>& buf, size_t chunk);
 

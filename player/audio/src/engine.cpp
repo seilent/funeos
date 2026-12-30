@@ -833,6 +833,7 @@ uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p, bool mix)
         paused_ = false;
         c.order = next_order();
     }
+    live_at_ms_ = uint32_t(mono_ns() / 1000000);
     push_cmd(c);
     return live_seq_;
 }

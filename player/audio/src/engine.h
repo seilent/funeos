@@ -1137,6 +1137,7 @@ private:
     uint8_t* x_buf_ = nullptr;
     std::atomic<bool> live_on_{false};
     std::atomic<uint32_t> live_pend_{0}, live_cur_{0};
+    std::atomic<uint32_t> live_at_ms_{0};
     uint32_t live_seq_ = 0;
     std::atomic<uint32_t> order_{0};
     uint32_t next_order()

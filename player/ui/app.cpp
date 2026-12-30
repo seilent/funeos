@@ -65402,6 +65402,7 @@ bool App::np_ops(Frame& f, int64_t at)
             o->under = under;
             o->rims = rims || id == kMoveNpPane;
             o->smooth = rims;
+            o->soft = id == kMoveNpPeek && m.np_form != NpForm::Front;
             o->layer = layer;
             o->src = src;
             o->a = a256;

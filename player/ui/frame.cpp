@@ -631,6 +631,8 @@ bool ground_keyed(const LayerRef& l, uint32_t ground) { return LiveF::pack(l.key
 
 bool ground_trims(const LayerRef& l, uint32_t ground) { return !l.mask && !l.secret && ground_keyed(l, ground); }
 
+constexpr Rect kNoRim{-1, -1, -1, -1};
+
 bool covered(FrameScratch& sc, const LayerRef& l, Rect s)
 {
     if (!l.mask || s.empty())
@@ -707,10 +709,11 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         int x0 = t.s.w, x1 = 0;
         turn_reach(xf, s, c, x0, x1);
         const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
-        if (const InkRec* tile = skip ? nullptr : smooth_tile(sc, q, l, s)) {
-            turn_smooth(l.s, l.ox, l.oy, s, t.s, c, cols,
-                        TurnView{xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z}, tile->box,
-                        bare || known ? &ground : nullptr, q.a, sc.taps,
+        const InkRec* tile = skip ? nullptr : smooth_tile(sc, q, l, s);
+        if (tile || (q.soft && masked && !skip)) {
+            turn_smooth(l.s, l.ox, l.oy, tile ? nullptr : l.mask, l.key, s, t.s, c, cols,
+                        TurnView{xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z},
+                        tile ? tile->box : kNoRim, tile && (bare || known) ? &ground : nullptr, q.a, sc.taps,
                         sc.prefetch);
             return true;
         }
@@ -4496,7 +4499,7 @@ bool Op::same(const Op& o) const
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
            solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
-           smooth == o.smooth && inner == o.inner && ox == o.ox && oy == o.oy &&
+           smooth == o.smooth && soft == o.soft && inner == o.inner && ox == o.ox && oy == o.oy &&
            grain == o.grain;
 }
 

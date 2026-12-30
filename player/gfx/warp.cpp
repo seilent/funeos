@@ -1284,15 +1284,15 @@ struct TurnSrc {
 }
 
 template <class F, class L>
-void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const SurfaceT<F, L>& dst, Rect clip,
-                 const TurnCol* cols, const TurnView& v, Rect rim, const uint32_t* under, int a,
-                 std::vector<TurnTap>& taps, bool prefetch)
+void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+                 const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, const TurnView& v, Rect rim,
+                 const uint32_t* under, int a, std::vector<TurnTap>& taps, bool prefetch)
 {
     static_assert(!std::is_same_v<L, Rot>);
     using T = typename F::T;
     using Tap = TapSum<F>;
     using S = typename Tap::S;
-    prof::Scope ps(prof::WarpCopy);
+    prof::Scope ps(mask ? prof::WarpMask : prof::WarpCopy);
     constexpr int kFull = 1 << Tap::kBits;
     part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
     clip = clip.intersect(dst.rect());
@@ -1353,7 +1353,7 @@ void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const Sur
         t.base = (int32_t)(t.acc - (uint32_t)t.y0 * k.step) + kOne / 8;
         low = std::min<int>(low, t.y0);
         high = std::max<int>(high, t.y1);
-        if (t.h >= 256 && u1 - u0 < 5.2 && k.step > kOne * 6 / 10 && k.step < kOne * 16 / 10) {
+        if (!mask && t.h >= 256 && u1 - u0 < 5.2 && k.step > kOne * 6 / 10 && k.step < kOne * 16 / 10) {
             t.pos = (int32_t)(((u0 + u1) / 2 - 0.5 - ox) * kOne);
             int at = (t.pos + kOne / 8) >> (kFxBits - 2), q = at & 3;
             at >>= 2;
@@ -1390,6 +1390,7 @@ void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const Sur
         else
             i++;
     }
+    const T kp = F::pack(key);
     auto slow = [&](const TurnTap& t, int ya, int yb) {
         int held = INT_MIN;
         if (ya >= yb)
@@ -1402,16 +1403,35 @@ void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const Sur
                 sum += Tap::up(p[i]) * t.w[i];
             return Tap::down(sum);
         };
+        auto ink = [&](int r) {
+            const uint8_t* p = mask + t.src + (size_t)std::clamp(r, r_top, r_low) * ss;
+            uint32_t sum = 0;
+            for (int i = 0; i < t.n; i++)
+                sum += (uint32_t)p[i] * t.w[i];
+            return sum;
+        };
         S r0 = 0, r1 = 0;
+        uint32_t m0 = 0, m1 = 0;
         int32_t acc = (int32_t)(t.acc + (uint32_t)(ya - t.y0) * t.step);
         T* d = dst.px + (size_t)ya * ds + t.x;
         for (int y = ya; y < yb; y++, d += ds, acc += (int32_t)t.step) {
             int r = acc >> kFxBits;
             if (r != held) {
-                r0 = r == held + 1 ? r1 : row(r);
-                r1 = row(r + 1);
+                bool next = r == held + 1;
+                if (mask) {
+                    m0 = next ? m1 : ink(r);
+                    m1 = ink(r + 1);
+                }
+                if (!mask || (m0 | m1)) {
+                    r0 = next && (!mask || r1) ? r1 : row(r);
+                    r1 = row(r + 1);
+                } else {
+                    r1 = 0;
+                }
                 held = r;
             }
+            if (mask && !(m0 | m1))
+                continue;
             uint32_t f = (uint32_t)(acc & (kOne - 1)) >> (kFxBits - Tap::kBits);
             T o = Tap::out(Tap::down(r0 * (kFull - f) + r1 * f));
             int cov = t.h;
@@ -1420,6 +1440,14 @@ void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const Sur
             if (y == t.y1 - 1)
                 cov = cov * t.c1 >> 8;
             cov = cov * a >> 8;
+            if (mask) {
+                int m = (int)((m0 * (kFull - f) + m1 * f + kFull * kFull / 2) >> 2 * Tap::kBits);
+                if constexpr (std::is_same_v<F, R565>)
+                    *d = over_ground5q(*d, o, m, kp, alpha5(cov));
+                else
+                    *d = over_ground256q(*d, o, m, kp, cov);
+                continue;
+            }
             *d = cov >= 256 ? o : F::blend(under && a < 256 ? g : *d, o, cov);
         }
     };
@@ -1970,10 +1998,12 @@ template void turn_rim<R565, Rows>(const S16&, int, int, const uint8_t*, Rect, c
                                    const TurnRim&, uint32_t, int);
 template void turn_rim<X888, Rows>(const SR&, int, int, const uint8_t*, Rect, const SR&, Rect, const TurnCol*,
                                    const TurnRim&, uint32_t, int);
-template void turn_smooth<R565, Rows>(const S16&, int, int, Rect, const S16&, Rect, const TurnCol*, const TurnView&,
-                                      Rect, const uint32_t*, int, std::vector<TurnTap>&, bool);
-template void turn_smooth<X888, Rows>(const SR&, int, int, Rect, const SR&, Rect, const TurnCol*, const TurnView&,
-                                      Rect, const uint32_t*, int, std::vector<TurnTap>&, bool);
+template void turn_smooth<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect,
+                                      const TurnCol*, const TurnView&, Rect, const uint32_t*, int,
+                                      std::vector<TurnTap>&, bool);
+template void turn_smooth<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,
+                                      const TurnCol*, const TurnView&, Rect, const uint32_t*, int,
+                                      std::vector<TurnTap>&, bool);
 template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);

@@ -132,9 +132,9 @@ struct TurnTap {
     uint16_t w[kTaps] = {};
 };
 template <class F = LiveF, class L = LiveL>
-void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, Rect part, const SurfaceT<F, L>& dst, Rect clip,
-                 const TurnCol* cols, const TurnView& v, Rect rim, const uint32_t* under, int a256,
-                 std::vector<TurnTap>& taps, bool prefetch);
+void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+                 const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, const TurnView& v, Rect rim,
+                 const uint32_t* under, int a256, std::vector<TurnTap>& taps, bool prefetch);
 Rect projected_bounds(Rect src, const Projection& pr);
 template <class F = LiveF, class L = LiveL>
 void project(const SurfaceT<F, L>& src, Rect src_rect, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr,

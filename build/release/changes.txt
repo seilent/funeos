@@ -32,3 +32,6 @@ v0.6.1.3 Fixed a rare restart when a song stops
 v0.6.2 Bluetooth volume fix, playlist editing
 v0.6.2 A105, A30, A40, A50: automatic sleep
 v0.6.2 A30, A40, A50: updates from the card
+v0.6.2.1 Fixed loud wired volume after Bluetooth
+v0.6.2.1 Fixed missing covers and playlists
+v0.6.2.1 Fixed Rail typing freeze, M500 USB drops

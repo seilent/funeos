@@ -424,6 +424,7 @@ gadget() {
     $B sleep 1
   done
   log "udc=$UDC"
+  echo 0 > /sys/devices/platform/soc/4e00000.ssusb/enable_l1_suspend || log "usb link power management not turned off"
   $B mkdir $G
   echo 0x18d1 > $G/idVendor
   echo 0xd002 > $G/idProduct

@@ -617,12 +617,13 @@ struct ApeTag {
 
 bool ape_masked(const Edit& e, const std::string& k)
 {
-    return (e.on(kEditTitle) && one_of(k, {"TITLE", "TITLESORT"})) ||
-           (e.on(kEditArtist) && one_of(k, {"ARTIST", "ARTISTS", "ARTISTSORT"})) ||
-           (e.on(kEditAlbum) && one_of(k, {"ALBUM", "ALBUMSORT"})) ||
-           (e.on(kEditAlbumArtist) && one_of(k, {"ALBUMARTIST", "ALBUM ARTIST", "ALBUMARTISTSORT"})) ||
-           (e.on(kEditGenre) && k == "GENRE") || (e.on(kEditDate) && one_of(k, {"DATE", "YEAR"})) ||
-           (e.on(kEditTrack) && one_of(k, {"TRACK", "TRACKNUMBER", "TRACKTOTAL", "TOTALTRACKS"})) ||
+    return (e.on(kEditTitle) && one_of(k, {"TITLE", "TITLESORT", "TITLE-SORT", "SORT_NAME"})) ||
+           (e.on(kEditArtist) && one_of(k, {"ARTIST", "ARTISTS", "ARTISTSORT", "ARTIST-SORT", "SORT_ARTIST"})) ||
+           (e.on(kEditAlbum) && one_of(k, {"ALBUM", "ALBUMSORT", "ALBUM-SORT", "SORT_ALBUM"})) ||
+           (e.on(kEditAlbumArtist) && one_of(k, {"ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST", "ALBUMARTISTSORT",
+                                                 "ALBUM_ARTIST-SORT", "SORT_ALBUM_ARTIST"})) ||
+           (e.on(kEditGenre) && k == "GENRE") || (e.on(kEditDate) && one_of(k, {"DATE", "YEAR", "RECORDED DATE"})) ||
+           (e.on(kEditTrack) && one_of(k, {"TRACK", "TRACKNUMBER", "TRACK NUMBER", "TRACKTOTAL", "TOTALTRACKS"})) ||
            (e.on(kEditDisc) && one_of(k, {"DISC", "DISCNUMBER", "DISCTOTAL", "TOTALDISCS"})) ||
            (e.drop_id && k == "MUSICBRAINZ_ARTISTID");
 }
@@ -873,7 +874,8 @@ bool names_song(const Comments& c)
     return std::any_of(c.list.begin(), c.list.end(), [](const std::string& s) {
         size_t eq = s.find('=');
         return eq != std::string::npos && !trim(s.substr(eq + 1)).empty() &&
-               one_of(upper(s.substr(0, eq)), {"TITLE", "ARTIST", "ARTISTS", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST"});
+               one_of(upper(s.substr(0, eq)),
+                      {"TITLE", "ARTIST", "ARTISTS", "ALBUM", "ALBUMARTIST", "ALBUM ARTIST", "ALBUM_ARTIST"});
     });
 }
 
@@ -1516,9 +1518,7 @@ TagResult caf(In& in, const Edit& e, Out& o, bool& moves)
                 x.assign((const char*)&b[q], n);
                 q += n + 1;
             }
-            std::string k = upper(s[0]);
-            k = k == "TRACK NUMBER" ? "TRACK" : k == "RECORDED DATE" ? "DATE" : k;
-            if (!ape_masked(e, k)) {
+            if (!ape_masked(e, upper(s[0]))) {
                 kv.push_back(s[0]);
                 kv.push_back(s[1]);
             }

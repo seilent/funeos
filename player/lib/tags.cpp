@@ -176,7 +176,7 @@ struct VChap {
 
 struct Fields {
     bool lyrics_on = false;
-    std::string title, album, album_artist, genre, track, disc, date, compilation, tracks, discs;
+    std::string title, album, album_artist, album_artist_also, genre, track, disc, date, compilation, tracks, discs;
     std::vector<std::string> artist, artists, mbids;
     std::string gain[4], r128[2], cuesheet;
     std::vector<std::string> lyrics[2];
@@ -429,6 +429,8 @@ void comment(Fields& f, const std::string& kv)
         mbid_tag(f, v);
     else if (k == "ALBUMARTIST" || k == "ALBUM ARTIST")
         set_if_empty(f.album_artist, v);
+    else if (k == "ALBUM_ARTIST")
+        set_if_empty(f.album_artist_also, v);
     else if (k == "ALBUM")
         set_if_empty(f.album, v);
     else if (k == "GENRE")
@@ -541,6 +543,7 @@ void raw_of(const Fields& f, RawTags& w)
 
 void finish(Fields& f, Tags& t)
 {
+    set_if_empty(f.album_artist, f.album_artist_also);
     if (t.raw)
         raw_of(f, *t.raw);
     t.title = f.title;
@@ -1204,6 +1207,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t, Fields& id3, const ArtRef& i
             break;
     }
     t.codec = Codec::Flac;
+    set_if_empty(f.album_artist, f.album_artist_also);
     if (!names_track(f)) {
         if (names_track(id3))
             fill_names(f, id3);
@@ -2295,6 +2299,8 @@ bool caf(const Reader& r, Tags& t)
                     key = "TRACKNUMBER";
                 else if (key == "recorded date")
                     key = "DATE";
+                else if (key == "disc")
+                    key = "DISCNUMBER";
                 comment(f, key + "=" + value);
                 q += k + v + 2;
             }

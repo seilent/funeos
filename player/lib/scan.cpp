@@ -965,6 +965,8 @@ bool Scan::tags_reread(uint32_t j, Format fmt, const char* name) const
         return false;
     if (fmt == Format::Wav)
         return ot.codec != (uint8_t)Codec::Wav || (!track_sub(ot) && !ot.dur_ms);
+    if (fmt == Format::Caf || fmt == Format::Ape || fmt == Format::WavPack)
+        return !track_sub(ot) && !(ot.flags & kAlbumFixed);
     if (fmt != Format::Flac || track_sub(ot))
         return false;
     if (ot.codec != (uint8_t)Codec::Flac || !ot.dur_ms)

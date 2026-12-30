@@ -52,5 +52,5 @@ targets 3 720x1280 buffer 3686400
 each target counts 3 times, the scanout buffer, its texture and its pixel buffer
 home item canvases 8 of 581x272 and 8 of 548x88 at 1 byte a pixel, 1612 KiB
 cpu written buffers count 2 copies, the file and its texture
-buffer files 212056 KiB, two sets 424112 KiB, tmpfs 445440 KiB
-pool 465544 KiB bound 489472 KiB
+buffer files 214152 KiB, two sets 428304 KiB, tmpfs 445440 KiB
+pool 469736 KiB bound 489472 KiB

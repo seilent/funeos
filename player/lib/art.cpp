@@ -8042,6 +8042,7 @@ bool ArtService::cover_finds(bool area)
         FetchRec row;
         for (FetchTabs* t : {&tabs_[area], &tabs_[!area]})
             if (t->on && t->kept.get((uint8_t)FetchKind::Cover, k, 0, row)) {
+                pv.by_kind = LogBy::Service;
                 pv.source = fetch_src_name((FetchSrc)row.src);
                 break;
             }

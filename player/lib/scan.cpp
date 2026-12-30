@@ -2471,7 +2471,8 @@ void Scan::write_splits(Persist* persist)
     else if (splits_out_.empty())
         unlink(path.c_str());
     else if (persist)
-        persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()), "", board::kDataMode);
+        persist->wait_done(
+            persist->write(path, std::vector<uint8_t>(splits_out_.begin(), splits_out_.end()), "", board::kDataMode));
     else if (!write_atomic(path, splits_out_.data(), splits_out_.size(), "", board::kDataMode))
         fprintf(stderr, "funeos: scan: %s not written\n", path.c_str());
 }

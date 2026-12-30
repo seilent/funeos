@@ -236,7 +236,7 @@ private:
     std::shared_ptr<const Snapshot> view_of(const std::shared_ptr<const Snapshot>& card);
     const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
     void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so,
-                   std::shared_ptr<const LogHint> hint);
+                   std::shared_ptr<const LogHint> hint, bool remode);
     void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
     bool tags_ready() const;
     void tags_job(bool area, uint32_t gen);
@@ -351,7 +351,7 @@ private:
     std::atomic<bool> join_due_{false};
     std::atomic<bool> join_over_{false};
     bool area_on_ = false, area_want_ = false, area_full_ = false, view_whole_ = true, card_scanned_ = false;
-    bool area_known_ = false, area_reparse_ = false, lists_due_ = false;
+    bool area_known_ = false, area_reparse_ = false, area_remode_ = false, lists_due_ = false;
     std::shared_ptr<const Snapshot> area_done_;
     AreaNews area_news_;
     bool area_news_due_ = false, card_read_ = false;

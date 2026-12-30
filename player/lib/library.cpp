@@ -614,6 +614,8 @@ void Library::set_books(bool on)
         want(false);
         full_ = true;
         touched_.clear();
+        area_want_ = area_full_ = area_remode_ = area_on_;
+        area_touched_.clear();
     }
     cv_.notify_all();
 }
@@ -1487,7 +1489,7 @@ void Library::tags_job(bool area, uint32_t gen)
 }
 
 void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so,
-                        std::shared_ptr<const LogHint> hint)
+                        std::shared_ptr<const LogHint> hint, bool remode)
 {
     found_ = 0;
     ScanStats st;
@@ -1539,6 +1541,8 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         if (done && st.not_read.empty())
             area_done_ = area_;
         if (next) {
+            for (const AlbumMove& m : held_moves_)
+                held.insert(m.first);
             for (const AlbumMove& m : st.moves)
                 if (m.own || (card_read_ && !held.count(m.first)))
                     area_news_.card_albums.push_back(m);
@@ -1552,11 +1556,15 @@ void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t ge
         if (st.error == "cancelled") {
             area_want_ = true;
             area_reparse_ = area_reparse_ || so.reparse;
+            area_remode_ = area_remode_ || remode;
             area_sourceless_ = true;
             if (so.partial && !area_full_)
                 area_touched_.insert(area_touched_.end(), so.touched.begin(), so.touched.end());
             else if (!so.partial)
                 area_full_ = true;
+        } else if (remode && done && st.reparse) {
+            area_want_ = area_full_ = true;
+            area_touched_.clear();
         }
     }
     cv_.notify_all();
@@ -1733,6 +1741,8 @@ void Library::run()
                 so.books = o_.books;
                 so.reparse = area_reparse_;
                 area_reparse_ = false;
+                remode = area_remode_;
+                area_remode_ = false;
                 so.partial = !area_full_ && !area_touched_.empty();
                 if (so.partial) {
                     so.touched.swap(area_touched_);
@@ -1841,10 +1851,12 @@ void Library::run()
                 std::lock_guard<std::mutex> l(mu_);
                 area_scanning_ = false;
                 area_want_ = area_full_ = area_sourceless_ = true;
+                area_remode_ = area_remode_ || remode;
                 continue;
             }
             before_area = nullptr;
-            area_scan(cur, gen, std::move(so), sourceless ? nullptr : std::make_shared<const LogHint>(std::move(sources)));
+            area_scan(cur, gen, std::move(so),
+                      sourceless ? nullptr : std::make_shared<const LogHint>(std::move(sources)), remode);
             continue;
         }
         if (job == Job::Join) {

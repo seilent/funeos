@@ -76,7 +76,7 @@ bool joins(const Op& n, const Op& o)
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
         n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known || n.under || o.under ||
         n.ox != o.ox || n.oy != o.oy || n.luma != o.luma || n.solid != o.solid || n.cut != o.cut ||
-        n.stands != o.stands || (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
+        n.stands != o.stands || n.turn != o.turn || (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -143,7 +143,7 @@ bool page_dim(GlFrameCmd& c, float tw, float th)
         return false;
     const Rect all{0, 0, (int)tw, (int)th};
     auto quad = [&](const GlDraw& g) {
-        return g.op == GlOp::Quad && g.src[0] && !gl_toned(g) &&
+        return g.op == GlOp::Quad && g.src[0] && g.filter != GlFilter::Turn && !gl_toned(g) &&
                ((g.blend == GlBlend::Over && g.fmt == GlFmt::Premul) ||
                 (g.fmt == GlFmt::Opaque && (g.blend == GlBlend::Over || g.alpha == kGlAlphaOne)));
     };
@@ -212,7 +212,8 @@ void fuse(GlFrameCmd& c, float tw, float th, int skip)
     if constexpr (kGlPartLayer)
         if (a.op == GlOp::Quad && a.src[0] == 0)
             return;
-    if (a.op != GlOp::Quad || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || gl_toned(a))
+    if (a.op != GlOp::Quad || a.filter == GlFilter::Turn || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne ||
+        gl_toned(a))
         return;
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
         return;
@@ -1062,7 +1063,7 @@ struct Lower {
                     o.src = o.src.unite(f.ops[++i].src);
                     o.inner &= f.ops[i].inner;
                 }
-            if (o.known && o.a < 256) {
+            if (o.known && o.a < 256 && !o.turn) {
                 o.lift = ((int)(c.ground & 0xFF) * (256 - o.a) + 128) >> 8;
                 o.gain = o.a;
                 o.a = 256;
@@ -1162,7 +1163,8 @@ struct Lower {
         q.x += dx;
         q.y += dy;
         bool strip_turn = o.kind == OpKind::Strip && o.xf.angle != 0;
-        bool kernel = strip_turn || (o.kind == OpKind::Quad && o.sample == Sample::Nearest && q.angle != 0);
+        bool kernel =
+            strip_turn || (o.kind == OpKind::Quad && o.sample == Sample::Nearest && !o.turn && q.angle != 0);
         double qf[9] = {};
         if (o.kind == OpKind::Quad || strip_turn) {
             q.forward(qf, kernel);
@@ -1180,6 +1182,9 @@ struct Lower {
                 v.src = o.src.intersect({bx, by, bx + (ps[k].w - 2) * st, by + (ps[k].h - 2) * st});
                 if (v.src.empty())
                     continue;
+                if (o.turn)
+                    v.inner = (uint8_t)(o.inner | (v.src.x0 > o.src.x0) | (v.src.y0 > o.src.y0) << 1 |
+                                        (v.src.x1 < o.src.x1) << 2 | (v.src.y1 < o.src.y1) << 3);
                 piece = &ps[k];
                 leaf(from, at, v, gm, dx, dy, ga, clip, sclip.intersect(mapped(pw, v.src, true)));
                 piece = nullptr;
@@ -1235,7 +1240,7 @@ struct Lower {
             mat3_mul(pose, u, fw);
         } else {
             sub = gl_sub(o, src);
-            if (o.inner && gl_padded(o, src))
+            if (o.inner && !o.turn && gl_padded(o, src))
                 sub = GlRect{sub.x0 + (o.inner & 1), sub.y0 + (o.inner >> 1 & 1), sub.x1 - (o.inner >> 2 & 1),
                              sub.y1 - (o.inner >> 3 & 1)};
             if (sub.x1 <= sub.x0 || sub.y1 <= sub.y0)
@@ -1269,7 +1274,7 @@ struct Lower {
         bool laid = o.under && !bare_strip(bed);
         cut_used = cut_used || (o.under && !laid);
         int folds = src.fold > 0 ? 4 : 1;
-        if (o.known && src.fmt == GlFmt::Premul)
+        if (o.known && !o.turn && src.fmt == GlFmt::Premul)
             src.fmt = GlFmt::Opaque;
         if ((o.gain != 256 || o.lift || o.post_a || src.luma) &&
             (o.kind != OpKind::Quad || src.fmt != GlFmt::Opaque || folds > 1)) {
@@ -1279,7 +1284,7 @@ struct Lower {
         bool over_composed = o.kind == OpKind::Quad && src.gx > 0 && sub.x0 - src.tx < src.gx;
         bool ground_arm = o.blend == Blend::Ground && o.kind == OpKind::Quad && folds == 1 &&
                           src.fmt == GlFmt::Premul && (uint32_t)times(ga, o.a) == kGlAlphaOne &&
-                          o.sample != Sample::Linear;
+                          o.sample != Sample::Linear && !o.turn;
         bool unground = over_composed && !ground_arm && o.blend == Blend::Over && folds == 1 &&
                         src.fmt == GlFmt::Premul && sub.x1 - src.tx <= src.gx;
         if (over_composed && !unground && src.fmt != GlFmt::Cover &&
@@ -1291,6 +1296,7 @@ struct Lower {
             miss.slot = src.slot;
             return;
         }
+        bool taps = o.turn && folds == 1 && !unground && o.gain == 256 && !o.lift && !o.post_a && !src.luma;
         for (int k = 0; k < folds; k++) {
             GlRect cut = sub;
             if (folds > 1) {
@@ -1310,7 +1316,9 @@ struct Lower {
             g->lift = o.lift;
             g->scrim = (src.luma ? kGlLuma : 0) | (o.post_a ? (uint32_t)o.post_v : 0);
             g->scrim_k = (uint32_t)o.post_a;
-            g->filter = o.kind == OpKind::Quad && o.sample == Sample::Linear ? GlFilter::Linear : GlFilter::Nearest;
+            g->filter = taps ? GlFilter::Turn
+                        : o.kind == OpKind::Quad && (o.sample == Sample::Linear || o.turn) ? GlFilter::Linear
+                                                                                           : GlFilter::Nearest;
             g->fmt = folds > 1 ? gl_lane_fmt(k) : src.fmt;
             if (gl_lane(src.fmt) >= 0)
                 g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
@@ -1405,7 +1413,7 @@ bool gl_padded(const Op& o, const GlSrc& s)
 {
     bool part = o.part && !o.xf.hom && !o.xf.swivel && o.xf.angle == 0 && o.xf.scale > 0 && o.blend != Blend::Copy &&
                 gl_lane(s.fmt) < 0;
-    return o.sample == Sample::Linear && !part;
+    return (o.sample == Sample::Linear || o.turn) && !part;
 }
 
 GlRect gl_sub(const Op& o, const GlSrc& s)
@@ -1413,7 +1421,12 @@ GlRect gl_sub(const Op& o, const GlSrc& s)
     auto lo = [&](int v, double o0) { return (int)std::floor((v - o0) / s.step + 1e-9); };
     auto hi = [&](int v, double o0) { return (int)std::ceil((v - o0) / s.step - 1e-9); };
     int x0 = lo(o.src.x0, s.x0), y0 = lo(o.src.y0, s.y0), x1 = hi(o.src.x1, s.x0), y1 = hi(o.src.y1, s.y0);
-    if (gl_padded(o, s)) {
+    if (o.turn) {
+        x0 -= !(o.inner & 1) && x0 != s.gx;
+        y0 -= !(o.inner & 2) && y0 != s.first;
+        x1 += !(o.inner & 4) && x1 != s.gx;
+        y1 += !(o.inner & 8) && y1 != s.rows;
+    } else if (gl_padded(o, s)) {
         x0--;
         y0--;
         x1++;

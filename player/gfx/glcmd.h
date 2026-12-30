@@ -23,7 +23,7 @@ enum class GlOp : uint32_t {
 
 constexpr uint32_t kGlOwnDrop = 2;
 
-enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
+enum class GlFilter : uint32_t { Nearest = 0, Linear = 1, Turn = 2 };
 
 enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
 

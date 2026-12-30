@@ -61282,15 +61282,17 @@ void App::turn_sub_bands(int64_t at)
         Rect r = home_sub_row(recs[i], items_[i]);
         if (r.empty())
             continue;
+        const Rect clear = r.grow(1).intersect(kScreen);
+        c.set_bound(clear);
+        c.set_clip(clear);
+        c.ground(clear, buf_ground(b));
         c.set_bound(r);
-        c.set_clip(r);
-        c.ground(r, buf_ground(b));
         if (!draw_home_item(c, i, 1, to64(tok::homeTextX), recs[i].base, alpha256(role::homeSubtitle.alpha)))
             retry_ = true;
         m.sub_bands.push_back(r);
 #ifdef FD_GL
         if (!flat)
-            np_band_add(r);
+            np_band_add(clear);
 #endif
     }
     fonts_.begin_frame(kGlyphCap);
@@ -61299,7 +61301,7 @@ void App::turn_sub_bands(int64_t at)
     if constexpr (flat)
         if (!np_flat_subs(recs))
             for (Rect r : m.sub_bands)
-                np_band_add(r);
+                np_band_add(r.grow(1).intersect(kScreen));
 #endif
 }
 
@@ -61632,10 +61634,41 @@ void App::move_drop_held()
     move_held_at_ = -1;
 }
 
+namespace {
+
+void smooth_turns(Frame& f)
+{
+    for (int i = 0; i < f.n; i++) {
+        Op& o = f.ops[i];
+        o.turn = o.kind == OpKind::Quad && (o.xf.hom ? o.xf.hom->h[6] != 0 : o.xf.angle != 0);
+        if (o.kind != OpKind::Quad)
+            continue;
+        if (o.turn && o.under)
+            o.inner = 15;
+        for (int j = 0; j < i; j++) {
+            Op& p = f.ops[j];
+            if (p.kind != OpKind::Quad || (!p.turn && !o.turn) || (p.layer != o.layer && p.xf != o.xf))
+                continue;
+            const Rect &a = p.src, &b = o.src;
+            const bool rows = a.y0 < b.y1 && b.y0 < a.y1, cols = a.x0 < b.x1 && b.x0 < a.x1;
+            const int start = (rows && b.x1 == a.x0) | (cols && b.y1 == a.y0) << 1,
+                      end = (rows && a.x1 == b.x0) << 2 | (cols && a.y1 == b.y0) << 3;
+            if (p.turn)
+                p.inner = (uint8_t)(p.inner | start | end);
+            if (o.turn)
+                o.inner = (uint8_t)(o.inner | start << 2 | end >> 2);
+        }
+    }
+}
+
+}
+
 void App::move_ops(Frame& f, int64_t at)
 {
     mv_.head_keep = 0;
     if (np_ops(f, at)) {
+        if (kPageOwn)
+            smooth_turns(f);
         if (f.over_cap && !std::exchange(mv_.np_cap_said, true))
             fprintf(stderr, "funeos: np move %u frame over the op cap, %d ops\n", mv_.seq, f.n);
         return;
@@ -66193,8 +66226,11 @@ bool App::np_ops(Frame& f, int64_t at)
             part(kMvNpStatus, m.np_part[NowPlaying::kPartStatus], NowPlaying::kPartStatus, xf,
                  v.at(kNpLegs[NowPlaying::kPartStatus], Prop::A, at));
         for (int i : {NowPlaying::kPartBar, NowPlaying::kPartTimeL, NowPlaying::kPartTimeR})
-            if (r == InkRole::Sub)
-                part(kMvNpTicks, m.np_part[i], i, xf, v.at(kNpLegs[i], Prop::A, at));
+            if (r == InkRole::Sub) {
+                Rect src = m.np_part[i];
+                src.y0 += kPageOwn && i != NowPlaying::kPartBar;
+                part(kMvNpTicks, src, i, xf, v.at(kNpLegs[i], Prop::A, at));
+            }
         for (const MoveCtx::NpPiece& p : m.np_pieces)
             if (fresh && p.role == r) {
                 bool rings = p.part == NowPlaying::kPartShuffle || p.part == NowPlaying::kPartRings;

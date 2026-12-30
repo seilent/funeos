@@ -335,7 +335,8 @@ constexpr fx kTiltRest = kOne * 82 / 100;
 constexpr double kTiltTone = 0.34, kPushBeside = 0.7;
 constexpr int kPushGap = 120, kPushSpan = px_of(tok::rail_x0) + kPushGap, kPushNear = 80, kPushWait = 160,
               kPushInk = 4, kPushCut = 12, kPushLast = 100, kPushStep = 8;
-constexpr double kFlyWait = 0.3;
+constexpr double kFlyWait = 0.3, kBarIn = 0.8;
+constexpr int kBarOutMs = 120;
 constexpr int kUpTop = 1420, kUpLow = 216, kUpFoot = 1250, kUpOut = 170, kUpLag = 40, kUpDrop = 280;
 constexpr int kRunTop = 1030, kRunTurn = 654, kRunLow = 460;
 constexpr int kUpFace = 560, kUpWords = 480, kUpPart = 230, kUpBar = 400, kUpRing = 444;
@@ -6271,6 +6272,7 @@ void Style::push_side(Frame& f, uint16_t first, int n0, int side, const PushRow*
         int dx = r.y1 <= head ? 0
                  : rides      ? (int)std::lround((rail - block[k]) * tile)
                  : w.low      ? 0
+                 : run.bar && !k ? (int)std::lround(run.in ? kPushSpan - d : d)
                  : run.in     ? (int)std::lround((kPushSpan - d) * (run.rail ? -1 : 1))
                               : (int)std::lround(d * (run.rail ? 1 : -1));
         o.id = (uint16_t)(first + id);
@@ -6332,6 +6334,12 @@ void Style::push_side(Frame& f, uint16_t first, int n0, int side, const PushRow*
     auto part = [&](const Op& o, Rect at, Rect r) {
         if (r.empty())
             return;
+        if (Rect h = r.intersect(run.count); o.kind == OpKind::Quad && !h.empty()) {
+            if (h.x0 > r.x0)
+                put(o, at, {r.x0, r.y0, h.x0, r.y1}, row_at(r), false);
+            put(o, at, {h.x0, r.y0, r.x1, r.y1}, 0, false);
+            return;
+        }
         if (o.kind == OpKind::Quad && piece_of(r) > 0) {
             Rect top = r.intersect({r.x0, r.y0, words + kPushInk, bar}), low = r.intersect({r.x0, bar, r.x1, r.y1});
             for (Rect s : {top, low})
@@ -6544,6 +6552,12 @@ bool Style::head_pair() const
     return move_.pic && shown_.now.valid && ((np(a) && head_side(b)) || (head_side(a) && np(b)));
 }
 
+bool Style::hero_pair() const
+{
+    return move_.pic && move_.hit == Hit::Hero && sides_[grow_from()].screen == (int)Screen::Home &&
+           sides_[1 - grow_from()].screen == (int)Screen::Np;
+}
+
 void Style::head_find()
 {
     const Side& page = sides_[1 - grow_from()];
@@ -6606,8 +6620,13 @@ void Style::word_find()
     move_.words = 0;
     if (page_word(page, b, wb) && list_word(list, wb.text, a, wa))
         word_add(a, b, true);
-    if (move_.words)
+    if (move_.words && (!hero_pair() || wa.line == wb.line))
         word_join(wa, wb);
+    for (int k = 1; k < 3 && move_.words && hero_pair(); k++) {
+        a = b = WordEnd{};
+        if (home_word(k, a, wa) && np_word(k, b, wb))
+            word_add(a, b, true);
+    }
 }
 
 void Style::word_join(const WordLine& list, const WordLine& page)
@@ -7193,6 +7212,15 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
                 is[i].d = std::min(is[i].d, old[j].d + kPushGap);
         is[i].d *= late;
     }
+    int home = sides_[from].screen == (int)Screen::Home ? from : to, rail = px_of(tok::rail_x0);
+    bool bar = real && hero_pair() && home_item(0, home_edge(sides_[home])) > px_of(tok::rail_statusH);
+    if (bar && home == from) {
+        old[0].d = rail * (double)soft(std::clamp<int64_t>(now - move_.at, 0, kBarOutMs), kBarOutMs) / kOne;
+    } else if (bar) {
+        double u = swipes ? (v - kBarIn) / (1 - kBarIn) : (double)(now - move_.at - page + ans) / ans;
+        fx in = soft(std::lround(ans * std::clamp(u, 0.0, 1.0)), ans);
+        is[0].d = kPushSpan - rail + rail * late * in / kOne;
+    }
     if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHide))) {
         o->src = kScreen;
         o->rgb = roles_.dark;
@@ -7209,7 +7237,9 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             break;
         int side = in ? to : from;
         PushRun run{block(in), in, swipes && sw_.side == SwipeSide::Left, !in && k != kOne};
-        run.parts = in && !run.rail && sides_[side].screen == (int)Screen::Home;
+        run.bar = bar && sides_[side].screen == (int)Screen::Home;
+        run.count = run.bar ? home_count(sides_[side]) : Rect{};
+        run.parts = in && !run.rail && !run.bar && sides_[side].screen == (int)Screen::Home;
         for (int i = 0; i < 3 && ni > 0; i++)
             run.part[i] = is[0].d - kPushGap * i * (1 - is[0].d / kPushSpan);
         for (int i = 0; word && i < move_.words; i++)
@@ -7263,7 +7293,9 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             f.add(OpKind::End, 0);
         }
     }
-    if (word) {
+    for (int k = 0; word && k < move_.words; k++) {
+        near = move_.word[k].end[0].at;
+        far = move_.word[k].end[1].at;
         bool down = flies && near.x0 >= move_.src.x1 && near.y0 < move_.src.y1 && far.y0 >= move_.dst.y1;
         double u = np ? v : (v - kFlyWait) / (1 - kFlyWait);
         fx p = fly(u), leg = kOne;
@@ -7277,7 +7309,7 @@ void Style::push_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         o.y -= fx_mul(fx_int(drop), kOne - leg);
         o.w = fx_lerp(fx_int(near.y1 - near.y0), fx_int(far.y1 - far.y0), p);
         view.x1 = px_of(tok::rail_contentX1);
-        push_word(f, first, 0, o, view);
+        push_word(f, first, k, o, view);
     }
 }
 
@@ -13286,6 +13318,14 @@ int Style::home_lines(HomeLine* out, int x1) const
         out[n++] = {kHomeItems[home_at(i)], kHomeLabel, x0, rows + i * pitch + base, false, false};
     out[n++] = {shown_.home.music.c_str(), kHomeCount, x1, rows + base, true, true};
     return n;
+}
+
+Rect Style::home_count(const Side& sd) const
+{
+    HomeLine ls[kHomeLines];
+    const HomeLine& l = ls[home_lines(ls) - 1];
+    int w = *l.text ? (fonts_.width64(l.st, l.text) + 63) / 64 : 0;
+    return w ? home_drawn(sd, line_box(l.x - w - kPushInk, l.x, l.base, l.st.px, 0)) : Rect{};
 }
 
 int Style::home_boxes(Rect* out, int* ink, Rect* rows) const

@@ -3194,6 +3194,7 @@ private:
     void queue_head();
     void queue_run_ops(Frame& f, uint16_t first, int64_t now) const;
     bool head_pair() const;
+    bool hero_pair() const;
     void head_find();
     void head_run(Frame& f, uint16_t first, double u, int words, Rect view, int64_t now) const;
     void head_fly(Frame& f, uint16_t first, double q1, double q2, int words, Rect view, int64_t now) const;
@@ -3416,6 +3417,7 @@ private:
     int home_at(int row) const;
     int home_lines(HomeLine* out, int x1 = px_of(tok::rail_contentX1)) const;
     int home_boxes(Rect* out, int* ink, Rect* rows = nullptr) const;
+    Rect home_count(const Side& sd) const;
     Rect row_band(const Side& sd, int k) const;
     RowFit row_fit(const Side& sd, const Item& it, int right64) const;
     int right_w64(const Item& it) const;
@@ -3653,12 +3655,13 @@ private:
     int page_inks(int side, Rect* out) const;
     struct PushRun {
         double block = 0;
-        bool in = false, rail = false, wide = false;
+        bool in = false, rail = false, wide = false, bar = false;
         Rect hole[3];
         int holes = 0;
         bool parts = false;
         double part[3] = {};
         int under = 0;
+        Rect count;
     };
     struct Fly {
         fx x = 0, y = 0, w = 0, p = 0;

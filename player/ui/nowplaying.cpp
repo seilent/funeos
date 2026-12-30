@@ -3507,6 +3507,8 @@ void NowPlaying::wrap_plain()
         plain_.edge = PlainEdge{};
         wraps_++;
     }
+    bool still = plain_cpu() && plain_.full && !plain_down_ && !plain_drag_ && !plain_scroll_.moving();
+    int64_t pass = still ? kStillPassNs : kWarmPassNs;
     TextStyle st = s.npPlainAlbum.style();
     int w64 = to64(tok::canvasW - tok::edge - np_lay().lyric_x);
     auto clock = [this] { return wrap_clock_ ? wrap_clock_() : prof::mono_ns(); };
@@ -3532,7 +3534,7 @@ void NowPlaying::wrap_plain()
             }
         }
         t1 = clock();
-        if (!whole || t1 - t0 >= kWarmPassNs)
+        if (!whole || t1 - t0 >= pass)
             break;
     }
     plain_ns_ += t1 - t0;
@@ -3631,7 +3633,7 @@ void NowPlaying::plain_layout(int64_t now)
         plain_.clip.y1 = plain_rows_.back().clip.y1;
         plain_.src.y1 = plain_.clip.y1 - view;
     }
-    plain_bar_ = thumb_of(plain_scroll_, top, bottom);
+    plain_bar_ = rows_left() ? Thumb{} : thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_, plain_scroll_.moving() || plain_drag_, now);
     plain_thumb_ = plain_bar_.faded(plain_fade_.at(now));
 }

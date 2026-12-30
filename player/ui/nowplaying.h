@@ -541,6 +541,7 @@ public:
             hold = drag_.landed_at + drag_.cap;
         return hold <= now ? due : due < 0 ? hold : std::min(due, hold);
     }
+    static constexpr int64_t kStillPassNs = 1000000;
     void rows_ahead();
     void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }

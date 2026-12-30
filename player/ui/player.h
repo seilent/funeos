@@ -575,6 +575,7 @@ public:
     }
     int headset_level(const std::string& address) const;
     int headset_start(const std::string& address) const;
+    int jack_level() const;
     const std::vector<fa::HeadsetLevel>& headset_levels() const { return levels_; }
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
@@ -999,7 +1000,7 @@ private:
     DsdOutput dsd_output_ = DsdOutput::Dop;
     int port_sent_ = -1, jack_port_ = board::kOutputPortPcm;
     bool usb_ = false;
-    int wired_vol_ = -1, wired_fs_ = fa::kFullScaleHigh;
+    int wired_vol_ = -1, wired_fs_ = fa::kFullScaleHigh, usb_vol_ = -1;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false,
          line_in_ = true, line_dry_ = false, line_watched_ = false, hot_ = false;

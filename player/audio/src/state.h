@@ -27,6 +27,7 @@ struct PlayState {
     int number = -1;
     int headset_volume = -1;
     int jack_volume = -1;
+    int usb_volume = -1;
     bool headset_kept = false;
     uint32_t save = 0;
     uint32_t crc = 0;
@@ -70,7 +71,7 @@ bool save_queue(const std::string& dir, const PlayState& st);
 bool save_state(const std::string& dir, const PlayState& st, const char* name = "state.json");
 bool load_state(const std::string& dir, PlayState& st, const char* name = "state.json");
 bool load_volume(const std::string& dir, int& volume, int& gain, int* number = nullptr, int* headset = nullptr,
-                 bool* headset_kept = nullptr, int* jack = nullptr);
+                 bool* headset_kept = nullptr, int* jack = nullptr, int* usb = nullptr);
 struct HeadsetLevel {
     std::string address;
     int volume = 0;

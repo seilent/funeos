@@ -720,7 +720,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     }
     int v = -1, at = -1, num = -1, jack = -1;
     bool kept = false;
-    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_, &kept, &jack);
+    bool saved = fa::load_volume(dir_, v, at, &num, &headset_vol_, &kept, &jack, &usb_vol_);
     if (headset_vol_ >= fa::kMaxVolume && !kept) {
         headset_vol_ = percent_volume(kHeadsetStartPercent);
         if (v >= fa::kMaxVolume) {
@@ -844,8 +844,11 @@ void Player::set_max_volume(int pct)
 void Player::set_full_range(bool on, bool keep)
 {
     bool was = headset();
-    if (!was && (on || keep))
-        jack_vol_ = clamped_ ? saved_vol_ : vol_;
+    if (!was && (on || keep)) {
+        jack_vol_ = jack_level();
+        if (usb_ && !clamped_)
+            usb_vol_ = vol_;
+    }
     full_ = on;
     keep_ = keep;
     if (clamped_ && !keep) {
@@ -854,8 +857,11 @@ void Player::set_full_range(bool on, bool keep)
     }
     if (!keep && vol_ > volume_cap())
         set_volume(max_, now_);
-    if (was && !headset())
+    if (was && !headset()) {
         keep_number();
+        if (usb_ && usb_vol_ >= 0)
+            set_volume(std::min(vol_, usb_vol_), now_, true);
+    }
 }
 
 void Player::set_filter(int value)
@@ -1289,10 +1295,14 @@ void Player::set_usb_out(bool in, int64_t now)
     if (board::kOutputPortUsb < 0 || usb_ == in)
         return;
     if (in) {
-        wired_vol_ = headset() ? -1 : vol_;
+        wired_vol_ = headset() ? jack_vol_ : vol_;
         wired_own_ = own_vol_;
         wired_fs_ = fs_;
+        if (usb_vol_ >= 0 && !headset())
+            set_volume(std::min(vol_, usb_vol_), now, true);
     } else {
+        if (!headset() && !clamped_)
+            usb_vol_ = vol_;
         int raise = std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_));
         wired_own_ = wired_own_ < 0 ? -1 : std::max(0, wired_own_ - raise);
         wired_vol_ = wired_vol_ < 0 ? -1 : std::max(0, wired_vol_ - raise);
@@ -1302,7 +1312,7 @@ void Player::set_usb_out(bool in, int64_t now)
     usb_ = in;
     if (in)
         apply_dop();
-    else if (wired_vol_ >= 0 && !headset())
+    else if (wired_vol_ >= 0 && (!headset() || (eng_ && eng_->next_dac())))
         set_volume(std::min(vol_, wired_vol_), now, true);
     int port = in ? board::kOutputPortUsb : jack_port_;
     if (eng_ && port != port_sent_) {
@@ -3690,6 +3700,17 @@ int Player::headset_level(const std::string& address) const
     return -1;
 }
 
+int Player::jack_level() const
+{
+    if (headset())
+        return jack_vol_;
+    if (clamped_)
+        return saved_vol_;
+    if (!usb_ || wired_vol_ < 0)
+        return vol_;
+    return std::max(0, wired_vol_ - std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_)));
+}
+
 int Player::headset_start(const std::string& address) const
 {
     int own = headset_level(address);
@@ -5620,12 +5641,14 @@ void Player::save_state(bool timed)
     } else if (cards_ && card_.empty()) {
         st.rev = 0;
     }
-    st.volume = clamped_ ? saved_vol_ : vol_;
+    bool usb = usb_ && !headset() && !clamped_;
+    st.jack_volume = jack_level();
+    st.volume = !headset() ? st.jack_volume : clamped_ ? saved_vol_ : vol_;
     st.headset_volume = headset_vol_;
-    st.jack_volume = headset() ? jack_vol_ : st.volume;
+    st.usb_volume = usb ? vol_ : usb_vol_;
     if (board::kVolumeCurve)
-        st.number = clamped_ ? saved_num_ : num_;
-    if (own_back_ == vol_ && own_vol_ >= 0 && own_vol_ < vol_) {
+        st.number = clamped_ ? saved_num_ : usb ? number_of(st.volume, -1) : num_;
+    if (!usb && own_back_ == vol_ && own_vol_ >= 0 && own_vol_ < vol_) {
         st.volume = own_vol_;
         if (board::kVolumeCurve)
             st.number = own_num_;

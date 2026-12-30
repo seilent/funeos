@@ -10821,6 +10821,69 @@ bool App::np_ready() const
     return np_wait_ && !np_pend_ && !auto_hold_.on && m.np && m.np_whole && !m.np_ring_owed && !m.np_strips_owed;
 }
 
+constexpr Part kNpLegs[NowPlaying::kParts] = {Part::NpStatus, Part::NpArtist, Part::NpAlbum, Part::NpIn,
+                                              Part::NpBar,    Part::NpTimeL,  Part::NpTimeR, Part::NpTitle,
+                                              Part::NpNext,   Part::NpShuffle, Part::NpRings};
+
+int64_t App::np_leave_gone() const
+{
+    if (mv_.np_leave != NpLeave::Pane)
+        return PageMove::np_ink(mv_.np_leave) - ms(tok::motion_npDark);
+    return ms(mv_.np_form == NpForm::Front ? tok::motion_t7FrontPaneEnd : tok::motion_t7PaneEnd);
+}
+
+App::NpCaught App::np_catch(int64_t now) const
+{
+    NpCaught c;
+    c.at = std::max(mv_.shown, now);
+    if (mv_.np && mv_.np_whole && move_.at(Part::NpIn, Prop::A, c.at) > 0) {
+        c.edge = xform_bounds(np_role_xf(np_cam(Part::NpIn, mv_.np_pd, c.at), InkRole::Tile), np_.art_rect()).x1;
+        for (int i = 0; i < NowPlaying::kParts; i++)
+            c.a[i] = move_.at(kNpLegs[i], Prop::A, c.at);
+        c.ring = move_.at(Part::NpRing, Prop::A, c.at);
+    }
+    if (c.edge <= 0)
+        c.dark = std::max<int64_t>(0, c.at - move_.t0() - np_leave_gone());
+    return c;
+}
+
+void App::np_pose_from(const NpCaught* from)
+{
+    for (int i = 0; i < NowPlaying::kParts; i++)
+        move_.set(kNpLegs[i], Prop::A, from ? from->a[i] : kOne);
+    if (!from || !mv_.np)
+        return;
+    move_.from(Part::NpRing, Prop::A, from->ring);
+    Xform plane;
+    plane.d = mv_.np_d;
+    plane.eye = mv_.np_eye;
+    plane.hinge = mv_.np_hinge;
+    Rect art = np_.art_rect();
+    int64_t t0 = move_.t0(), t = 0;
+    for (; move_.at(Part::NpOut, Prop::A, t0 + t) > 0; t++) {
+        plane.angle = move_.at(Part::NpOut, Prop::R, t0 + t);
+        if (xform_bounds(np_role_xf(plane, InkRole::Tile), art).x1 <= from->edge)
+            break;
+    }
+    int64_t last = ms(tok::motion_t8OutEnd) + (mv_.np_whole ? ms(tok::motion_npDark) : 0);
+    t += std::clamp<int64_t>(last - t, 0, from->dark);
+    mv_.np_shift = t0 + t - from->at;
+    move_.later(from->at - t0 - t);
+    log_info("funeos: t8 from the way in: edge %d, alpha %d, dark %lld ms, starts at +%lld ms\n", from->edge,
+             alpha256(from->a[NowPlaying::kPartArt]), (long long)from->dark, (long long)t);
+}
+
+void App::np_reverse(int64_t now)
+{
+    if (np_wait_) {
+        np_return(now);
+        return;
+    }
+    NpCaught c = np_catch(now);
+    turn_land(now);
+    np_back(now, &c);
+}
+
 void App::np_cut()
 {
     if (player_)
@@ -10839,9 +10902,7 @@ void App::np_release(int64_t at)
     if (play_src_.empty())
         return;
     NpLeave l = mv_.np_leave;
-    int64_t t0 = move_.t0(), ink = PageMove::np_ink(l);
-    int64_t pane = ms(mv_.np_form == NpForm::Front ? tok::motion_t7FrontPaneEnd : tok::motion_t7PaneEnd);
-    int64_t gone = l == NpLeave::Pane ? pane : ink - ms(tok::motion_npDark);
+    int64_t t0 = move_.t0(), ink = PageMove::np_ink(l), gone = np_leave_gone();
     auto since = [&](int64_t t) { return t < 0 ? (long long)-1 : (long long)(t - np_up_); };
     log_info("funeos: play open %s bind %lld text %lld slices %lld dark %lld guard %lld\n", play_src_.c_str(),
              since(np_bind_at_), since(np_text_at_), since(mv_.np_whole_at),
@@ -10851,6 +10912,12 @@ void App::np_release(int64_t at)
 
 void App::np_return(int64_t now)
 {
+    NpCaught from = np_catch(now);
+    if (held_seg_ >= 0) {
+        held_drop_ = held_[(size_t)held_seg_].e.kind == Ev::TouchDown;
+        held_.clear();
+        held_seg_ = -1;
+    }
     np_cuts_restore();
     if (player_)
         player_->let_tail();
@@ -10894,6 +10961,7 @@ void App::np_return(int64_t now)
     }
     phase_ = Phase::NpExit;
     move_start(MoveKind::T8, now);
+    np_pose_from(&from);
     move_.clear(Part::NpOut);
     phase_end_ = move_.end_at();
     if (commit)
@@ -12309,7 +12377,7 @@ bool App::lyrics_toggle_key(int64_t now, bool hold)
     return true;
 }
 
-void App::np_back(int64_t now)
+void App::np_back(int64_t now, const NpCaught* from)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
@@ -12335,7 +12403,7 @@ void App::np_back(int64_t now)
         set_lyrics_want(false, now);
         return;
     }
-    close_now_playing(now);
+    close_now_playing(now, from);
 }
 
 void App::land_np_fade()
@@ -40642,7 +40710,7 @@ bool App::home_next() const
 
 bool App::back_target(fx x, fx y, int64_t now) const
 {
-    if (phase_ == Phase::NpExit && back_ring_hit(x, y, kNpBackRing))
+    if ((phase_ == Phase::NpEnter || phase_ == Phase::NpExit) && back_ring_hit(x, y, kNpBackRing))
         return true;
     if (phase_ == Phase::PageExit &&
         ((top() == PageId::Np && back_ring_hit(x, y, kNpBackRing)) || header_word(top(), x, y)))
@@ -40672,6 +40740,8 @@ bool App::reversible() const
 {
     if (over_ != Over::None)
         return over_motion() && !over_closing_ && rise_seq_ == motion_seq_;
+    if (phase_ == Phase::NpEnter)
+        return move_.live();
     return pending_page_ != PageId::UsbDac &&
            ((phase_ == Phase::PageExit && !popping_ && top() == turn_from_) || phase_ == Phase::HomeExit);
 }
@@ -40687,7 +40757,9 @@ bool App::hold_starts(const Event& e, int64_t now) const
         return e.kind == Ev::SelectDown;
     if (!reversible() || style_draws())
         return false;
-    return e.kind == Ev::SelectDown || (e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || band));
+    if (e.kind == Ev::SelectDown)
+        return phase_ != Phase::NpEnter || !player_key(e);
+    return e.kind == Ev::TouchDown && (back_target(e.x, e.y, now) || band);
 }
 
 bool App::run_drops(const Event& e) const
@@ -40737,7 +40809,8 @@ bool App::hold_event(const Event& e, int64_t now)
             return true;
         }
     }
-    if (np_wait_ && !player_key(e) && !continuation(e)) {
+    if (np_wait_ && held_seg_ < 0 && !player_key(e) && !continuation(e) &&
+        !(held_.empty() && hold_starts(e, now))) {
         if (e.kind == Ev::KnobDouble || (board::kHasNav && e.kind == Ev::PlayDouble)) {
             back_input(e, now);
             held_.clear();
@@ -40891,6 +40964,11 @@ bool App::hold_event(const Event& e, int64_t now)
         replay(now);
         return true;
     }
+    if (np_wait_) {
+        held_seg_ = -1;
+        np_cut();
+        return hold_event(e, now);
+    }
     replay(now);
     if (pan_finishing_ && panning() && !player_key(e) && !continuation(e)) {
         held_.push_back({e});
@@ -41029,7 +41107,7 @@ void App::drain(int64_t now)
     now = step_time(now);
     if (!held_.empty() && np_ready()) {
         np_release(now);
-        held_due_ = true;
+        held_due_ = held_due_ || held_seg_ < 0;
     }
     bool down = held_seg_ >= 0 && held_[(size_t)held_seg_].e.kind == Ev::TouchDown;
     bool late = down && now - held_[(size_t)held_seg_].e.ms >= ms(tok::input_keyHoldMs);
@@ -41231,6 +41309,8 @@ void App::motion_reverse(int64_t now)
 {
     if (over_ != Over::None)
         overlay_back(now);
+    else if (phase_ == Phase::NpEnter)
+        np_reverse(now);
     else
         turn_reverse(now);
 }
@@ -46622,8 +46702,12 @@ void App::rx_leave(int64_t now)
     }
     if (phase_ == Phase::NpExit)
         return;
-    if (phase_ == Phase::NpEnter)
+    bool opens = phase_ == Phase::NpEnter;
+    NpCaught c;
+    if (opens) {
+        c = np_catch(now);
         turn_land(now);
+    }
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
     if (off_ || lock_shown_) {
@@ -46636,7 +46720,7 @@ void App::rx_leave(int64_t now)
     if (saver_.shown())
         hide_saver(now, Hide::Wake);
     else if (!saver_.visible(now))
-        close_now_playing(now);
+        close_now_playing(now, opens ? &c : nullptr);
 }
 
 bool App::receiver_idle() const
@@ -47510,7 +47594,7 @@ void App::leave_freeze(int64_t now)
         front_stamp(now, at);
 }
 
-void App::close_now_playing(int64_t now)
+void App::close_now_playing(int64_t now, const NpCaught* from)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
         return;
@@ -47594,6 +47678,7 @@ void App::close_now_playing(int64_t now)
     }
     phase_ = Phase::NpExit;
     move_start(MoveKind::T8, now);
+    np_pose_from(from);
     if (!leave_owed)
         np_.set_lyrics_mode(false);
     if (leave_owed) {
@@ -53337,7 +53422,7 @@ void App::np_t8_slices(int n)
             band_begin(BandHome);
             if (qp_front_) {
                 buf_ground(layer_[0]) = palette(ui_scheme()).bg;
-                render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, band);
+                render_snapshot(layer_[0].surface(), np_paint_at(), false, false, false, false, band);
             } else {
                 np_home_render(band);
             }
@@ -63339,7 +63424,7 @@ bool App::np_slice(int64_t at, bool all)
         if (mask_size(content_) != pix_of(content_).size())
             mask_alloc(content_);
         m.leave_opaque = false;
-        turn_sub_bands(move_.t0());
+        turn_sub_bands(np_paint_at());
         m.subs_drawn = true;
     }
     auto setup = [&](bool every) {
@@ -63379,10 +63464,10 @@ bool App::np_slice(int64_t at, bool all)
         if (e <= 0 && !all)
             return true;
         if (home && m.np_slice == 0 && stack_.empty() && qp_front_) {
-            const char* snap = front_snap_term(move_.t0());
-            front_snapped(move_.t0(), snap, false);
+            const char* snap = front_snap_term(np_paint_at());
+            front_snapped(np_paint_at(), snap, false);
             if (!snap) {
-                front_marks(move_.t0());
+                front_marks(np_paint_at());
                 m.np_slice = m.np_slices;
                 m.np_whole = true;
                 move_renders_++;
@@ -63396,8 +63481,8 @@ bool App::np_slice(int64_t at, bool all)
             e < due - m.np_slices * (period_ns_ / 1000000))
             return true;
         if (home)
-            peek_live(move_.t0());
-        uint64_t key = home ? np_home_key(move_.t0()) : 0;
+            peek_live(np_paint_at());
+        uint64_t key = home ? np_home_key(np_paint_at()) : 0;
         bool restart = m.np_slice > m.np_from && key != np_t8_key_;
         if (restart) {
             m.np_slice = 0;
@@ -63459,9 +63544,9 @@ bool App::np_slice(int64_t at, bool all)
         (late_slices_ || np_out_area(at) * 2 > (int64_t)kPortraitW * kPortraitH))
         return true;
     if (home)
-        peek_live(move_.t0());
+        peek_live(np_paint_at());
     bool front = home && stack_.empty() && qp_front_;
-    const char* snap = front ? front_snap_term(move_.t0()) : "home";
+    const char* snap = front ? front_snap_term(np_paint_at()) : "home";
     if (snap && !m.np_pg)
         layer0_gen_++;
     if (!home) {
@@ -63478,22 +63563,22 @@ bool App::np_slice(int64_t at, bool all)
         Owed o(fonts_, owed);
         band_begin(BandHome);
         if (front) {
-            tile_glow_tick(move_.t0());
+            tile_glow_tick(np_paint_at());
             buf_ground(layer_[0]) = palette(ui_scheme()).bg;
-            render_snapshot(layer_[0].surface(), move_.t0(), false, false, false);
+            render_snapshot(layer_[0].surface(), np_paint_at(), false, false, false);
         } else {
             np_home_render(kScreen);
         }
         deferred = band_end();
     } else {
-        front_marks(move_.t0());
+        front_marks(np_paint_at());
     }
     if (deferred) {
         m.np_glyph_r = kScreen;
         m.np_glyph_home = true;
     }
     if (front)
-        front_snapped(move_.t0(), snap, !owed && !deferred);
+        front_snapped(np_paint_at(), snap, !owed && !deferred);
     fonts_.begin_frame(kGlyphCap);
     m.np_slice = m.np_slices;
     m.np_whole = true;
@@ -63670,7 +63755,7 @@ void App::np_band(int y0, int y1)
     MoveCtx& m = mv_;
     Rect band{0, y0, kPortraitW, y1};
     if (m.np_pg) {
-        page_copy_paint(pg_buf(), m.to, band, move_.t0());
+        page_copy_paint(pg_buf(), m.to, band, np_paint_at());
         return;
     }
     bool page = move_.kind() == MoveKind::T8 && !m.to_home;
@@ -63687,7 +63772,7 @@ void App::np_band(int y0, int y1)
     if (move_.kind() == MoveKind::T8) {
         {
             DrawMarks keep(*this, true, m.to);
-            render_page(m.to, c, move_.t0(), false, false, false);
+            render_page(m.to, c, np_paint_at(), false, false, false);
         }
         if (m.np_nav && !band.intersect(NavBar::band()).empty()) {
             c.set_clip(band);
@@ -64089,7 +64174,7 @@ void App::pg_again(size_t k)
             }
     }
     fonts_.begin_frame(-1);
-    page_copy_paint(pg_buf(), mv_.to, rows, move_.t0());
+    page_copy_paint(pg_buf(), mv_.to, rows, np_paint_at());
     fonts_.begin_frame(kGlyphCap);
     for (size_t j = 0; j < g.cuts.size(); j++)
         if (j != k && !g.cuts[j].intersect(rows).empty())
@@ -65095,7 +65180,7 @@ void App::np_glyph_tick()
 #endif
                 band_begin(BandHome);
                 if (qp_front_ || !t8)
-                    render_snapshot(layer_[0].surface(), move_.t0(), false, false, false, false, b);
+                    render_snapshot(layer_[0].surface(), np_paint_at(), false, false, false, false, b);
                 else
                     np_home_render(b);
                 if (band_end())
@@ -65148,7 +65233,7 @@ void App::np_glyph_tick()
     m.np_reband_n = done;
     m.np_reband_r = g;
     m.np_reband_lv = lv;
-    m.np_reband_at = home || t8 ? move_.t0() : now_;
+    m.np_reband_at = home || t8 ? np_paint_at() : now_;
     fonts_.begin_frame(kGlyphCap);
     log_info("funeos: np reband %d %d %d %d leave %d %d %d %d %.2f ms\n", g.x0, g.y0, g.x1, g.y1, lv.x0, lv.y0, lv.x1,
              lv.y1, (double)(prof::mono_ns() - r0) / 1e6);
@@ -65272,7 +65357,7 @@ Rect App::home_sub_row(const Rec& r, const Item& it)
 [[gnu::section(".saverstart.np_home_render")]]
 void App::np_home_render(Rect band)
 {
-    int64_t t0 = move_.t0();
+    int64_t t0 = np_paint_at();
     std::vector<Rec> recs;
     home_recs(t0, recs);
     std::vector<Rec> bare = recs;
@@ -65385,7 +65470,8 @@ bool App::np_ops(Frame& f, int64_t at)
             Xform xf = np_role_xf(plane, r);
             for (const MoveCtx::NpPiece& p : m.np_pieces)
                 if (fresh && p.role == r)
-                    part(p.layer, p.src, p.part, xf, p.part == NowPlaying::kPartStatus ? fx_mul(out, status) : out);
+                    part(p.layer, p.src, p.part, xf,
+                         fx_mul(out, p.part == NowPlaying::kPartStatus ? status : v.at(kNpLegs[p.part], Prop::A, at)));
         }
         ring_op();
         if (!m.np_whole)
@@ -65487,9 +65573,6 @@ bool App::np_ops(Frame& f, int64_t at)
         leave();
     if (!m.np_whole)
         return true;
-    static constexpr Part kNpLegs[NowPlaying::kParts] = {Part::NpStatus, Part::NpArtist, Part::NpAlbum, Part::NpIn,
-                                                        Part::NpBar,    Part::NpTimeL,  Part::NpTimeR, Part::NpTitle,
-                                                        Part::NpNext,   Part::NpShuffle, Part::NpRings};
     Xform np = np_cam(Part::NpIn, m.np_pd, at), row = np_cam(Part::NpIn, m.np_pd, at - ms(tok::motion_t7RowDelay));
     if (!fresh && !std::exchange(mv_.np_said, true))
         fprintf(stderr, "funeos: np arrival of move %u: its parts are of gen %u, the layer is at %u\n", m.seq,

@@ -2920,9 +2920,14 @@ public:
     void start_sleep(int minutes, int64_t now);
     bool end_track_ok() const;
     bool off_key(Ev k) const;
+    struct NpCaught {
+        int64_t at = 0, dark = 0;
+        int edge = INT_MIN;
+        fx a[NowPlaying::kParts] = {}, ring = 0;
+    };
     void open_now_playing(int64_t now, bool knob = false);
     void style_np(int64_t now);
-    void close_now_playing(int64_t now);
+    void close_now_playing(int64_t now, const NpCaught* from = nullptr);
     bool np_waiting() const { return np_wait_; }
     bool np_pending() const { return np_pend_; }
     bool play_holding() const { return play_hold_.on; }
@@ -4730,6 +4735,11 @@ private:
     void np_bind_tick(int64_t now);
     bool np_ready() const;
     void np_cut();
+    int64_t np_leave_gone() const;
+    int64_t np_paint_at() const { return move_.t0() + mv_.np_shift; }
+    NpCaught np_catch(int64_t now) const;
+    void np_pose_from(const NpCaught* from);
+    void np_reverse(int64_t now);
     void np_release(int64_t at);
     void np_return(int64_t now);
     void album_spot(int64_t now);
@@ -4961,7 +4971,7 @@ private:
     bool lyrics_toggle_key(int64_t now, bool hold);
     void undo_lyrics();
     void end_np_fade();
-    void np_back(int64_t now);
+    void np_back(int64_t now, const NpCaught* from = nullptr);
     void backdrop_tick(int64_t now);
     bool ground_cuts(int64_t now) const { return off_ || lock_shown_ || saver_.shown() || wake_unseen(now); }
     bool ground_right(bool cover) const;
@@ -8063,6 +8073,7 @@ private:
         bool tile_live = false;
         Image tile_img;
         std::vector<uint8_t> tile_keep;
+        int64_t np_shift = 0;
         bool np = false, leave_opaque = false, arrive_opaque = false, np_whole = false, np_late = false;
         bool np_nav = false, np_later = false, np_missed = false, np_bound = false;
         NavBar::Look np_nav_look;

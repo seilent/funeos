@@ -105,8 +105,9 @@ private:
     long entry_of(size_t row, uint32_t track) const;
     std::vector<int> cues_of(long i) const;
     long unfold(long i, uint32_t track);
+    long cut_at(size_t row, uint32_t track, bool below, size_t& from);
     size_t split_grow(long i) const;
-    template <class F> long capped(long i, bool move, F edit);
+    template <class F> long capped(long i, long to, F edit);
     size_t row_of(size_t i) const;
     bool there(const PathRec& rec) const;
 

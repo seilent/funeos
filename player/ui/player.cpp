@@ -730,6 +730,8 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n",
                   kHeadsetStartPercent);
     }
+    if (jack < 0 && saved && (v == headset_vol_ || v == snap(std::min(headset_vol_, max_))))
+        jack = fa::kSafeVolume;
     if (jack >= 0)
         v = std::min(v, jack);
     levels_ = fa::load_levels(dir_);
@@ -5620,7 +5622,7 @@ void Player::save_state(bool timed)
     }
     st.volume = clamped_ ? saved_vol_ : vol_;
     st.headset_volume = headset_vol_;
-    st.jack_volume = headset() ? jack_vol_ : -1;
+    st.jack_volume = headset() ? jack_vol_ : st.volume;
     if (board::kVolumeCurve)
         st.number = clamped_ ? saved_num_ : num_;
     if (own_back_ == vol_ && own_vol_ >= 0 && own_vol_ < vol_) {

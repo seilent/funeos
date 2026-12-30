@@ -1145,11 +1145,11 @@ form_ok() {
     [ $c = 0 ] || return 1
     c=$(sed -n '$=' "$1") || return 1
     [ "${c:-0}" = 1 ] && grep -q '^{.*}$' "$1" || return 1
-    for k in index position shuffle repeat status queueRev volume gain volumeNumber headsetVolume; do
+    for k in index position shuffle repeat status queueRev volume gain volumeNumber headsetVolume jackVolume; do
         c=$(grep -o "\"$k\"" "$1" | wc -l)
         [ $c -le 1 ] || return 1
     done
-    for k in volume gain volumeNumber headsetVolume; do
+    for k in volume gain volumeNumber headsetVolume jackVolume; do
         ! grep -q "\"$k\" *: *\"" "$1" || return 1
     done
     for k in index position queueRev; do
@@ -1169,7 +1169,7 @@ volkey() {
 vol_ok() {
     local k h
     form_ok "$1" && grep -q "\"volume\":$2[,}]" "$1" || return 1
-    for k in gain volumeNumber headsetVolume; do
+    for k in gain volumeNumber headsetVolume jackVolume; do
         h=
         [ -z "$3" ] || h=$(volkey "$k")
         if [ -n "$h" ]; then
@@ -1190,7 +1190,7 @@ keepvol() {
     m="{\"index\":0,\"position\":0,\"shuffle\":false,\"repeat\":\"off\",\"status\":\"paused\",\"queueRev\":0,\"volume\":$x"
     [ -z "$t" ] || grep -q '"volume" *:' "$f" || a=",\"volume\":$x"
     e="s/\"volume\" *: *[^,}\"]*/\"volume\":$x/g"
-    for k in gain volumeNumber headsetVolume; do
+    for k in gain volumeNumber headsetVolume jackVolume; do
         h=
         [ -z "$s" ] || h=$(volkey "$k")
         if [ -n "$h" ]; then

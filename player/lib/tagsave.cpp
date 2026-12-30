@@ -10,7 +10,6 @@
 #include <initializer_list>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/statfs.h>
 #include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
@@ -205,12 +204,6 @@ bool redo_list(int dir, std::vector<std::string>& out)
     closedir(d);
     errno = err;
     return !err;
-}
-
-bool on_fat(int fd)
-{
-    struct statfs v;
-    return fstatfs(fd, &v) == 0 && (long)v.f_type == 0x4d44;
 }
 
 int open_dir(int at, const char* name, bool make)
@@ -781,7 +774,7 @@ TagSaved TagSave::start(const std::string& root, const TagAsk& ask)
     for (const std::string& other : others)
         if (other.compare(0, mark.size(), mark) == 0)
             return quit(TagSaved::Unfinished);
-    if (on_fat(n.song.fd) && std::max(n.r.now, n.r.head + n.r.bytes + kMissCap) > 0xFFFFFFFFu)
+    if (plat::on_fat32(n.song.fd) && std::max(n.r.now, n.r.head + n.r.bytes + kMissCap) > 0xFFFFFFFFu)
         return quit(TagSaved::NoPlace);
     uint64_t need = n.r.head + n.r.bytes + (n.r.now > n.r.was ? n.r.now - n.r.was : 0) + ask.keep;
     if ((uint64_t)v.f_bavail * v.f_frsize < need)

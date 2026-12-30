@@ -13,6 +13,7 @@
 #include <utility>
 #include <vector>
 
+#include "../../core/plat.h"
 #include "prefetch.h"
 
 namespace fa {
@@ -447,7 +448,7 @@ void ReadAhead::ask_ahead()
         int64_t at = s.asked >= s.file_hi && s.asked <= end ? s.asked : s.file_hi;
         while (at < end && room > 0) {
             int64_t n = std::min({kAskStep, end - at, room});
-            ::readahead(s.fd, at, size_t(n));
+            fd::plat::read_ahead(s.fd, at, size_t(n));
             at += n;
             room -= n;
         }

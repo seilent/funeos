@@ -1236,7 +1236,7 @@ void Library::boot_done()
 
 bool Library::cpu_clock(clockid_t& id)
 {
-    return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0;
+    return th_.joinable() && plat::cpu_clock(th_.native_handle(), &id) == 0;
 }
 
 void Library::boot_nice(int nice)

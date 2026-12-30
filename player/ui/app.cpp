@@ -50536,7 +50536,8 @@ void App::front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bo
     }
     for (int g = 0; presses && g < 2; g++) {
         const TileGlowRec& t = tile_glow_[g];
-        Op* o = t.g.level <= 0 || t.g.r.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpTileGlow + g));
+        bool lit = t.g.level > 0 && !t.g.r.empty() && qp_.presses().ring(t.item, at) > 0;
+        Op* o = lit ? f.add(OpKind::Quad, (uint16_t)(kOpTileGlow + g)) : nullptr;
         if (!o)
             continue;
         o->layer = (uint16_t)(kLayerTileGlow + g);

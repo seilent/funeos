@@ -7,7 +7,6 @@ bta=$w/btaddr
 stage=$w/new
 old=$w/usrdata
 lock=$w/lock
-later=$r/data/.funeos-bootlogo
 pend=52427100-0ea0-4df9-a1a4-525a8bc5faa4
 fin=887c4643-c898-4de1-ab5a-ab0eae216c78
 pendx=524271000ea04df9a1a4525a8bc5faa4
@@ -334,20 +333,8 @@ carry() {
     return 0
 }
 
-bootlogo() {
-    local l rc
-    [ "$(cat "$r/etc/funeos/board" 2> /dev/null)" != a40 ] || return 0
-    bounded_run 60 say "$w/bootscreen" : "$r/usr/bin/funeos-writer" bootscreen fune
-    rc=$?
-    while IFS= read -r l; do
-        say "$l"
-    done 2> /dev/null < "$w/bootscreen"
-    rm -f "$w/bootscreen"
-    [ $rc != 5 ]
-}
-
 format() {
-    local rc logo=
+    local rc
     if ! take; then
         say "a format is already running, this one refused"
         return 1
@@ -382,7 +369,6 @@ format() {
         return 1
     fi
     rmdir "$stage"
-    bootlogo || logo=later
     tune2fs -U $fin "$dev" < /dev/null > /dev/null 2>&1
     rc=$?
     [ $rc = 0 ] || { failed "tune2fs exit $rc"; return 1; }
@@ -394,7 +380,6 @@ format() {
         failed "mount of ext4 $fin on /data failed"
         return 1
     fi
-    [ -z "$logo" ] || { true > "$later" && sync; } || say "$later not written"
     wifirec
     result formatted
 }
@@ -404,7 +389,6 @@ check() {
         result "choice $e2why"
         return 1
     fi
-    [ ! -e "$later" ] || { sleep 60; ! bootlogo || rm -f "$later"; } &
     wifirec
     result mounted
 }

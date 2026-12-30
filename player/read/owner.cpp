@@ -169,7 +169,7 @@ bool filter_ready()
     return false;
 }
 
-bool exe_map(int fd, uint64_t& span, uint64_t& rw)
+bool exe_map(int fd, uint64_t& span, uint64_t& rw, uint64_t& ro)
 {
 #if __SIZEOF_POINTER__ == 8
     using Ehdr = Elf64_Ehdr;
@@ -188,8 +188,15 @@ bool exe_map(int fd, uint64_t& span, uint64_t& rw)
     size_t n = (size_t)e.e_phnum * sizeof(Phdr);
     if (pread(fd, ph, n, (off_t)e.e_phoff) != (ssize_t)n)
         return false;
-    uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE), lo = UINT64_MAX, hi = 0, w = 0;
+    uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE), lo = UINT64_MAX, hi = 0, w = 0, r = 0;
+    bool fixed = e.e_type == ET_EXEC;
     for (unsigned i = 0; i < e.e_phnum; i++) {
+        fixed = fixed && ph[i].p_type != PT_INTERP;
+        if (ph[i].p_type == PT_GNU_RELRO) {
+            uint64_t a = (uint64_t)ph[i].p_vaddr & ~(page - 1);
+            uint64_t z = ((uint64_t)ph[i].p_vaddr + ph[i].p_memsz) & ~(page - 1);
+            r = z > a ? z - a : 0;
+        }
         if (ph[i].p_type != PT_LOAD)
             continue;
         uint64_t a = (uint64_t)ph[i].p_vaddr & ~(page - 1);
@@ -203,6 +210,7 @@ bool exe_map(int fd, uint64_t& span, uint64_t& rw)
         return false;
     span = hi - lo;
     rw = w;
+    ro = fixed ? std::min(r, w) : 0;
     return true;
 }
 
@@ -273,7 +281,7 @@ void ReadRoom::set_mem(std::function<bool(long&, long&)> mem, long gate_kb)
     gate_ = gate_kb;
 }
 
-bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, ReadRole role)
+bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, ReadRole role, bool grow)
 {
     std::lock_guard<std::mutex> l(mu_);
     long anon = -1, avail = -1, held = held_ > resident_kb ? held_ - resident_kb : 0;
@@ -281,6 +289,12 @@ bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, ReadRole r
               anon + player_kb <= gate_ - board::kAheadMarginKb &&
               avail - player_kb - helper_kb - held >= board::kAheadFloorKb;
     bool shelf = role == ReadRole::Shelf;
+    if (grow) {
+        log_info("funeos: read more memory %s, avail %ld kB anon %ld kB need %ld kB held %ld kB\n",
+                 ok ? "given" : "not given", avail, anon, player_kb, held);
+        held_ += ok ? player_kb : 0;
+        return ok;
+    }
     if (ok || !held_said_[shelf])
         (shelf ? log_info : log_event)(
             "funeos: read %s %s, avail %ld kB anon %ld kB need %ld + %ld kB held %ld kB\n", role_name(role),
@@ -333,8 +347,18 @@ void ReadSpace::close()
 {
     arena_.reset();
     if (held_)
-        room_.give(kKb);
-    held_ = false;
+        room_.give(held_);
+    held_ = 0;
+    want_ = kFirstKb;
+}
+
+bool ReadSpace::grow(long helper_kb)
+{
+    if (!arena_ || held_ >= kKb ||
+        !room_.take(kKb - held_, 0, (long)((arena_->used() + 1023) >> 10) + helper_kb, ReadRole::Open, true))
+        return false;
+    held_ = want_ = kKb;
+    return true;
 }
 
 bool read_exe_hold(ReadBase& b)
@@ -346,7 +370,7 @@ bool read_exe_hold(ReadBase& b)
         fprintf(stderr, "funeos: read: /proc/self/exe not opened: %s, no book helper this run\n", strerror(errno));
         return false;
     }
-    if (!exe_map(b.exe, b.map, b.map_rw)) {
+    if (!exe_map(b.exe, b.map, b.map_rw, b.map_ro)) {
         fprintf(stderr, "funeos: read: /proc/self/exe load headers not read, no book helper this run\n");
         ::close(b.exe);
         b.exe = -1;
@@ -462,18 +486,29 @@ ReadOwner::~ReadOwner()
 
 uint64_t ReadOwner::as_bytes() const
 {
-    return base_.map + read_book_bytes(role_) + read_work_bytes(role_) + read_heap_bytes(role_) + kReadStackBytes +
-           ((uint64_t)kReadAsSlackKb << 10);
+    return base_.map + read_book_bytes(role_, full_) + read_work_bytes(role_, full_) + read_heap_bytes(role_) +
+           kReadStackBytes + ((uint64_t)kReadAsSlackKb << 10);
 }
 
 long ReadOwner::need_kb() const
 {
-    uint64_t b = base_.map_rw + read_book_bytes(role_) + read_work_bytes(role_) + read_heap_bytes(role_) +
-                 kReadStackBytes + ((uint64_t)kReadAsSlackKb << 10) + read_payload_bytes(role_);
+    uint64_t b = base_.map_rw - base_.map_ro + read_book_bytes(role_, full_) + read_work_bytes(role_, full_) +
+                 read_heap_bytes(role_) + kReadStackBytes + ((uint64_t)kReadTouchKb << 10) + read_payload_bytes(role_);
     return (long)((b + 1023) >> 10);
 }
 
-ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
+long ReadOwner::touched_kb() const
+{
+    unsigned long size = 0, resident = 0, shared = 0;
+    std::string s = pid_ > 0 ? read_small("/proc/" + std::to_string(pid_) + "/statm") : std::string();
+    if (sscanf(s.c_str(), "%lu %lu %lu", &size, &resident, &shared) != 3 || resident <= shared)
+        return 0;
+    struct stat st;
+    long payload = memfd_ >= 0 && fstat(memfd_, &st) == 0 ? (long)(st.st_blocks / 2) : 0;
+    return std::min((long)((uint64_t)(resident - shared) * (uint64_t)sysconf(_SC_PAGESIZE) >> 10) + payload, held_kb_);
+}
+
+ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now, bool full, bool wait)
 {
     no_room_ = false;
     if (pid_ > 0 || has_due_ || b.fd < 0 || !read_usable(base_) || (space && &space->room_ != &base_.room))
@@ -485,20 +520,21 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
     if (room_at_ >= 0 && now < room_at_)
         return ReadClass::Run;
     room_at_ = -1;
+    full_ = full && role_ == ReadRole::Open;
     bool respawn = space && space->held_;
-    long need = need_kb(), player_kb = space && !respawn ? ReadSpace::kKb : 0;
+    long need = need_kb(), player_kb = space ? space->want_ - space->held_ : 0;
     long resident = respawn && space->arena_ ? (long)((space->arena_->used() + 1023) >> 10) : 0;
     if (!base_.room.take(player_kb, need, resident, role_)) {
         no_room_ = true;
         if (role_ == ReadRole::Shelf)
             return ReadClass::Run;
         bool ending = base_.room.open_wait();
-        int64_t most = respawn ? wall_ms(kItemBudgetNs) : kReadYieldMs;
-        if (room_by_ < 0)
-            room_by_ = now + most;
-        bool soon = ending || room_by_ - now > most - kReadYieldMs;
-        if (now < room_by_)
-            room_at_ = std::min(now + (soon ? kReadYieldStepMs : kReadRoomMs), room_by_);
+        int64_t most = respawn && wait ? wall_ms(kItemBudgetNs) : kReadYieldMs;
+        if (room_from_ < 0)
+            room_from_ = now;
+        bool soon = ending || now - room_from_ < kReadYieldMs;
+        if (now < room_from_ + most)
+            room_at_ = std::min(now + (soon ? kReadYieldStepMs : kReadRoomMs), room_from_ + most);
         else
             room_over();
         return ReadClass::Run;
@@ -525,7 +561,7 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
         s.name = kReadName;
         s.nice = role_ == ReadRole::Open ? kReadOpenNice : kReadShelfNice;
         s.oom = kReadOom;
-        s.env = {std::string(kReadRoleEnv) + "=" + role_name(role_),
+        s.env = {std::string(kReadRoleEnv) + "=" + (full_ ? kReadFullRole : role_name(role_)),
                  std::string(kReadParentEnv) + "=" + std::to_string(getpid())};
 #ifdef FD_ALSA
         s.root = base_.root_dir;
@@ -573,8 +609,8 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
     memfd_ = mfd;
     memfd_size_ = size;
     held_kb_ = need;
-    if (player_kb)
-        space->held_ = true;
+    if (space)
+        space->held_ += player_kb;
     size_ = b.size;
     book_fd_ = b.fd;
     book_hash_ = b.hash;
@@ -808,7 +844,7 @@ void ReadOwner::end()
 
 void ReadOwner::room_over()
 {
-    room_at_ = room_by_ = -1;
+    room_at_ = room_from_ = -1;
     base_.room.open_done();
 }
 

@@ -28,11 +28,13 @@ static_assert(!board::kReader || ((size_t)board::kReadArenaKb << 10) >= kReadOpe
               "the reader arena holds an open book at its caps and one item's runs");
 
 struct BookNews {
-    enum class Kind : uint8_t { Opened, Item, Moved, Room, Large, Image, Failed };
+    enum class Stop : uint8_t { Busy, Memory, Absent, Changed, Io };
+    enum class Kind : uint8_t { Opened, Item, Moved, Room, Large, Short, Image, Failed };
     Kind kind = Kind::Failed;
     uint32_t gen = 0, spine = kReadNone, at = 0;
     ReadClass cls = ReadClass::None;
     bool large = false;
+    Stop stop = Stop::Busy;
 };
 
 class BookReader {
@@ -49,7 +51,7 @@ public:
     bool wants_room() const { return base_.room.open_waits(); }
     uint32_t open(const std::string& path, uint64_t size, int64_t mtime);
     void close(uint32_t gen);
-    void load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift);
+    void load(uint32_t gen, uint32_t spine, uint32_t keep, bool shift, bool wait);
     void image(uint32_t gen, uint32_t entry);
     std::vector<uint8_t> take_image();
     bool take(BookNews& out);
@@ -66,7 +68,7 @@ public:
 private:
     struct Want {
         uint32_t gen = 0, seq = 0, spine = kReadNone, keep = 0, img_seq = 0, img = kReadNone;
-        bool shift = false;
+        bool shift = false, wait = true;
         std::string path;
         uint64_t size = 0;
         int64_t mtime = 0;
@@ -87,6 +89,10 @@ private:
     void launch(int64_t now);
     void serve(const Want& w, int64_t now);
     void handle(const ReadResult& r, int64_t now);
+    bool larger(const ReadResult& r);
+    void again(ReadKind kind);
+    void put_off(const Want& w, bool item);
+    bool room_for(size_t n) { return space_.fits(n) || space_.grow(owner_.touched_kb()); }
     bool ask(ReadKind kind, uint32_t index, int64_t now);
     void image_got(const ReadResult& r, int64_t now);
     bool opened(const ReadResult& r);
@@ -114,7 +120,7 @@ private:
     uint32_t img_seq_ = 0, asked_img_ = kReadNone, img_part_ = 0;
     std::vector<uint8_t> img_all_;
     bool open_ = false, dead_ = false, need_open_ = false, ending_ = false, launching_ = false,
-         roomless_ = false;
+         roomless_ = false, full_ = false, book_full_ = false;
 
     std::mutex mu_;
     Want want_;
@@ -131,11 +137,16 @@ private:
 class ReaderPage {
 public:
     enum class Act : uint8_t { None, Back, Chrome };
-    enum class News : uint8_t { None, Unreadable, TooLarge, Busy, Chapter };
+    enum class News : uint8_t { None, Unreadable, TooLarge, Busy, NoMemory, NotFound, Changed, Chapter, ChapterMemory };
 
     static const char* word(News n)
     {
-        return n == News::Unreadable ? "unreadable" : n == News::TooLarge || n == News::Chapter ? "too large" : "busy";
+        return n == News::Unreadable                              ? "unreadable"
+               : n == News::TooLarge || n == News::Chapter       ? "too large"
+               : n == News::NoMemory || n == News::ChapterMemory ? "not enough memory, try again"
+               : n == News::NotFound                             ? "not found"
+               : n == News::Changed                              ? "changed, rescan library"
+                                                                 : "busy, try again";
     }
 
     explicit ReaderPage(Fonts& fonts) : fonts_(fonts), fa_(fonts), fb_(fonts)
@@ -245,7 +256,7 @@ private:
         uint32_t i = 0, base = 0, entry = kReadNone;
     };
     enum class Step : uint8_t { Done, Wait, Need };
-    enum class Big : uint8_t { No, Read, Laid };
+    enum class Big : uint8_t { No, Read, Laid, Short };
     struct TocRow {
         uint64_t frag = 0;
         uint32_t spine = 0, label = kReadNone;
@@ -270,6 +281,9 @@ private:
     void toc_rows();
     bool wanted(uint32_t item) const;
     void skip(uint32_t item, Big how);
+    void shortage(uint32_t item);
+    bool turned_to(uint32_t item) const;
+    bool left_out(uint32_t item) const { return big_[item] == Big::Read || big_[item] == Big::Laid; }
     bool barred(uint32_t item);
     void keep_out(uint32_t item);
     Step laid_out(uint32_t item, ReadPart part);
@@ -319,7 +333,7 @@ private:
     std::vector<uint32_t> toc_at_;
     std::vector<Big> big_;
     bool opened_ = false, failed_ = false, roomy_ = true, rtl_ = false, rtl_known_ = false, chrome_ = false,
-         jumping_ = false;
+         jumping_ = false, waits_ = false;
     bool dirty_ = false, touch_ = false, busy_ = false, edge_hit_ = false, edge_ = false, stand_ = false,
          seek_mark_ = false;
     char stand_line_[32] = {};

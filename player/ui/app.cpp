@@ -1298,7 +1298,13 @@ constexpr NoticeRow kNoticeRows[] = {
     {"play through", "playlist unreadable", "Play through playlist unreadable"},
     {"play through", "favorites unreadable", "Play through favorites unreadable"},
     {"usb", "mtp unavailable", "MTP unavailable"},
-    {"book", "busy", "Book busy"},
+    {"book", "busy, try again", "Book busy, try again"},
+    {"book", "changed, rescan library", "Book changed, rescan the library"},
+    {"book", "not found", "Book not found"},
+    {"book", "unreadable", "Book unreadable"},
+    {"book", "not enough memory, try again", "Not enough memory for the book, try again"},
+    {"chapter", "not enough memory, try again", "Not enough memory for the chapter, try again"},
+    {"chapter", "too large", "Chapter too large"},
     {"book", "*", "Book: {b}"},
     {"boot logo", "not saved", "Boot logo not saved"},
     {"boot logo", "try again in a minute", "Boot logo: try again in a minute"},
@@ -31763,8 +31769,9 @@ void App::read_book(const std::string& path, uint64_t size, int64_t mtime, int64
             read_fresh_ = false;
             return;
         }
-        if (!read_.can_open() || storage_ || off_ || held(PageId::Read) || !backend_.book_take()) {
-            toast_.show(now, "book", "busy");
+        bool can = read_.can_open() && !storage_ && !off_ && !held(PageId::Read);
+        if (!can || !backend_.book_take()) {
+            toast_.show(now, "book", ReaderPage::word(can ? ReaderPage::News::NoMemory : ReaderPage::News::Busy));
             return;
         }
         read_open(path, size, mtime);
@@ -31902,7 +31909,7 @@ void App::read_news(int64_t now)
         ReaderPage::News n = read_.news();
         if (n == ReaderPage::News::None)
             return;
-        if (n == ReaderPage::News::Chapter) {
+        if (n == ReaderPage::News::Chapter || n == ReaderPage::News::ChapterMemory) {
             read_push_ = read_push_ && !read_key_ && !held(PageId::Read);
             toast_.show(now, "chapter", ReaderPage::word(n));
             return;
@@ -32497,10 +32504,12 @@ void App::contents_tick(int64_t now, bool moving)
             read_shown_ = false;
             read_contents_ = 0;
             read_toast_ = ReaderPage::News::None;
-            if (read_.can_open() && backend_.book_take())
-                read_open(b->path, (uint64_t)b->size, b->mtime);
-            else
+            if (!read_.can_open())
                 read_toast_ = ReaderPage::News::Busy;
+            else if (!backend_.book_take())
+                read_toast_ = ReaderPage::News::NoMemory;
+            else
+                read_open(b->path, (uint64_t)b->size, b->mtime);
         }
         if (!read_key_ || !read_.opened() || read_.failed() || !b)
             return;

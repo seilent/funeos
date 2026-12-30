@@ -89,13 +89,14 @@ bool filter_on()
     return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p, 0, 0) == 0;
 }
 
-bool env_role(ReadRole& role, pid_t& parent)
+bool env_role(ReadRole& role, bool& full, pid_t& parent)
 {
     const char* r = getenv(kReadRoleEnv);
     const char* p = getenv(kReadParentEnv);
     if (!r || !p)
         return false;
-    if (!strcmp(r, "open"))
+    full = !strcmp(r, kReadFullRole);
+    if (full || !strcmp(r, "open"))
         role = ReadRole::Open;
     else if (!strcmp(r, "shelf"))
         role = ReadRole::Shelf;
@@ -247,9 +248,10 @@ ReadStatus shelf(ReadJob& j, const ReadAsk& a, uint32_t& length)
     return length ? ReadStatus::Ok : j.refuse(ReadPart::Size, ReadWhy::Big);
 }
 
-int serve(ReadRole role, Arena& book, Arena& work)
+int serve(ReadRole role, bool full, Arena& book, Arena& work)
 {
     ReadJob j;
+    j.first = role == ReadRole::Open && !full;
     j.fd = kBookFd;
     j.book = &book;
     j.work = &work;
@@ -297,7 +299,7 @@ int serve(ReadRole role, Arena& book, Arena& work)
     }
 }
 
-[[noreturn]] void run(ReadRole role, pid_t parent)
+[[noreturn]] void run(ReadRole role, bool full, pid_t parent)
 {
     if (prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1 || prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0 ||
         prctl(PR_SET_PDEATHSIG, SIGKILL, 0, 0, 0) != 0 || getppid() != parent || !filter_on())
@@ -306,9 +308,9 @@ int serve(ReadRole role, Arena& book, Arena& work)
     ReadReply ready;
     ready.kind = (uint16_t)ReadKind::Ready;
     ready.role = (uint8_t)role;
-    if (!book.init(read_book_bytes(role)) || !work.init(read_work_bytes(role)) || put_reply(ready) != 1)
+    if (!book.init(read_book_bytes(role, full)) || !work.init(read_work_bytes(role, full)) || put_reply(ready) != 1)
         _exit(kReadEntryExit);
-    _exit(serve(role, book, work));
+    _exit(serve(role, full, book, work));
 }
 
 #ifdef FD_ALSA
@@ -332,8 +334,9 @@ bool ids_are(uid_t id)
 {
     signal(SIGPIPE, SIG_IGN);
     ReadRole role = ReadRole::Open;
+    bool full = false;
     pid_t parent = 0;
-    if (!env_role(role, parent) || prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0)
+    if (!env_role(role, full, parent) || prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0)
         _exit(kReadEntryExit);
     long id = (long)read_id(role);
     if (syscall(kSysSetgroups, 0L, nullptr) != 0 || syscall(kSysSetresgid, id, id, id) != 0 ||
@@ -342,7 +345,7 @@ bool ids_are(uid_t id)
     if (!ids_are((uid_t)id) || syscall(kSysGetgroups, 0L, nullptr) != 0 || !no_root() || !caps_clear() ||
         !caps_none() || !nofile_none())
         _exit(kReadEntryExit);
-    run(role, parent);
+    run(role, full, parent);
 }
 #endif
 
@@ -357,11 +360,12 @@ void read_helper_host()
     signal(SIGPIPE, SIG_IGN);
     rlimit none{0, 0};
     ReadRole role = ReadRole::Open;
+    bool full = false;
     pid_t parent = 0;
-    if (setrlimit(RLIMIT_NOFILE, &none) != 0 || !env_role(role, parent) || prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0 ||
-        !no_root() || !caps_clear() || !caps_none() || !nofile_none())
+    if (setrlimit(RLIMIT_NOFILE, &none) != 0 || !env_role(role, full, parent) ||
+        prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0 || !no_root() || !caps_clear() || !caps_none() || !nofile_none())
         _exit(kReadEntryExit);
-    run(role, parent);
+    run(role, full, parent);
 }
 #endif
 

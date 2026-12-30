@@ -101,6 +101,7 @@ struct ReadJob {
     Arena* work = nullptr;
     int64_t cpu_end = 0;
     uint32_t steps = 0;
+    bool first = false;
     ReadPart part = ReadPart::None;
     ReadWhy why = ReadWhy::None;
 

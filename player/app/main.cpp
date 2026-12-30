@@ -19449,7 +19449,7 @@ std::string fonts_dir();
                 pr.pull.icon[i] = pic;
             }
             if (lit) {
-                pr.crossfeed = Crossfeed::Default;
+                pr.crossfeed = Crossfeed::Strong;
                 pr.lock_knob = true;
                 pr.airplane = pr.pull.place(PullFn::Airplane) >= 0;
             }

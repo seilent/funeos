@@ -197,8 +197,6 @@ qr_rev=720f62bddb7226106071d4728c292cb1df519ceb
 qr_url=https://raw.githubusercontent.com/nayuki/QR-Code-generator/$qr_rev/c
 qr_c_sha=300eff07ee25baaa7578f20284411638154716379437391e7e689c0e6ce81403
 qr_h_sha=e82df4bff37d18b5863b9e7486fe6bda1b6cda8c3b9ecebfec473907265cb589
-bs2b_url=https://sourceforge.net/projects/bs2b/files/libbs2b/3.1.0/libbs2b-3.1.0.tar.gz/download
-bs2b_sha=6aaafd81aae3898ee40148dd1349aab348db9bfae9767d0e66e0b07ddd4b2528
 cjk_url=https://raw.githubusercontent.com/googlefonts/noto-cjk/a384263c8b32e184c824cd1a2d2b87db06e8455d/NotoSansHans-DemiLight.otf
 cjk_sha=f3e035dbcb69d828d6b61f9ea42f87f361977252ec398b8afaed484b50723472
 hangul_url=https://sources.debian.org/data/main/f/fonts-nanum/20140930-1/NanumGothicBold.ttf
@@ -728,7 +726,6 @@ deps() {
     fetch "$uni_url" "$cache/icu-$uni_rev-LICENSE" "$uni_sha"
     shaper_src
     fetch "$musl_url" "$cache/musl-$musl_ver-COPYRIGHT" "$musl_sha"
-    fetch "$bs2b_url" "$cache/libbs2b-3.1.0.tar.gz" "$bs2b_sha"
     fetch "$ccby_url" "$cache/spdx-d685a936-CC-BY-4.0.txt" "$ccby_sha"
     if [[ $fall == "$cache/fallback" ]]; then
         mkdir -p "$fall"
@@ -772,7 +769,6 @@ deps() {
     cp "$spng_dir/LICENSE" "$out/licenses/libspng.txt"
     cp "$zlib_dir/LICENSE" "$out/licenses/zlib.txt"
     sed -n '1,/\*\//p' "$qr_dir/qrcodegen.h" > "$out/licenses/qrcodegen.txt"
-    tar -xzOf "$cache/libbs2b-3.1.0.tar.gz" libbs2b-3.1.0/COPYING > "$out/licenses/bs2b.txt"
     sed -n '/^This software is available under 2 licenses/,$p' "$cache/inc/stb_truetype.h" | sed '$d' \
         > "$out/licenses/stb_truetype.txt"
     cp "$mbt_dir/LICENSE" "$out/licenses/mbedtls.txt"

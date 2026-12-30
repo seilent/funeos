@@ -1,110 +1,155 @@
 #include "xfeed.h"
+
 #include <cmath>
-#include <cstring>
-#include "eq.h"
 
 namespace fa {
 
-const XfeedPreset kXfeedPreset[kXfeedPresets] = {{700, 4.5}, {700, 6.0}, {650, 9.5}};
+namespace {
 
-XfeedParams xfeed_params(const XfeedPreset& p)
+constexpr int32_t kOutMax = (1 << 28) - 1;
+constexpr uint32_t kRemMask = 0x7fffffffu;
+constexpr int64_t kHalfQ32 = int64_t{1} << 31;
+constexpr int64_t kHalfMix = int64_t{1} << (kXfeedFrac - 1);
+constexpr uint32_t kRateMin = 8000;
+constexpr uint32_t kRateMax = 768000;
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kQ31 = 2147483648.0;
+constexpr double kQ32 = 4294967296.0;
+
+struct Strength {
+    double down_db;
+    double direct;
+    double late;
+    double corner_hz;
+};
+
+constexpr Strength kStrengths[kXfeedPresets] = {
+    {1.5, 0.025, 0.224, 685.0},
+    {1.5, 0.095, 0.210, 825.0},
+    {1.5, 0.100, 0.262, 1895.0},
+};
+
+int32_t to_fixed(double v, double scale)
 {
-    XfeedParams r;
-    double gb_lo = p.level * -5.0 / 6.0 - 3.0, gb_hi = p.level / 6.0 - 3.0;
-    r.g_lo = pow(10, gb_lo / 20.0);
-    r.g_hi = 1.0 - pow(10, gb_hi / 20.0);
-    r.fc_lo = p.fc;
-    r.fc_hi = p.fc * pow(2.0, (gb_lo - 20.0 * log10(r.g_hi)) / 12.0);
-    r.gain = 1.0 / (1.0 - r.g_hi + r.g_lo);
-    return r;
+    return static_cast<int32_t>(std::floor(v * scale + 0.5));
 }
 
-bool xfeed_design(const XfeedPreset& p, uint32_t rate, XfeedCoef& out)
+inline int32_t hold_out(int32_t v)
 {
-    if (!rate)
+    if (v > kOutMax) {
+        return kOutMax;
+    }
+    if (v < -kOutMax) {
+        return -kOutMax;
+    }
+    return v;
+}
+
+inline int32_t hold_share(int32_t v)
+{
+    if (v < 0) {
+        return 0;
+    }
+    return v > kXfeedUnity ? kXfeedUnity : v;
+}
+
+inline int32_t next_share(int32_t share, int32_t step)
+{
+    if (step >= 0) {
+        return share > kXfeedUnity - step ? kXfeedUnity : share + step;
+    }
+    const int32_t next = share + step;
+    return next < 0 ? 0 : next;
+}
+
+inline int32_t blend(int32_t dry, int32_t wet, int32_t share)
+{
+    return dry + static_cast<int32_t>((int64_t{wet - dry} * share + kHalfMix) >> kXfeedFrac);
+}
+
+__attribute__((always_inline)) inline void wet_frame(const XfeedCoef& c, XfeedState& s, int32_t& left, int32_t& right)
+{
+    const int32_t diff = left - right;
+    const int32_t sum = left + right;
+    const int64_t first = int64_t{c.in_q31} * (diff - s.low) - int64_t{c.back_q31} * s.band + s.band_rem;
+    const int32_t w1 = static_cast<int32_t>(first >> 31);
+    s.band_rem = static_cast<uint32_t>(first) & kRemMask;
+    const int64_t second = int64_t{c.loop_q31} * (s.band + w1) + s.low_rem;
+    const int32_t w2 = static_cast<int32_t>(second >> 31);
+    s.low_rem = static_cast<uint32_t>(second) & kRemMask;
+    const int32_t low = s.low + w2;
+    s.band += 2 * w1;
+    s.low = low + w2;
+    const int64_t mid = int64_t{c.mid_q32} * sum + kHalfQ32;
+    const int64_t side = int64_t{c.side_q32} * diff - int64_t{c.low_q32} * low;
+    left = hold_out(static_cast<int32_t>((mid + side) >> 32));
+    right = hold_out(static_cast<int32_t>((mid - side) >> 32));
+}
+
+}
+
+bool xfeed_design(int strength, uint32_t rate, XfeedCoef& out)
+{
+    if (strength < 1 || strength > kXfeedPresets || rate < kRateMin || rate > kRateMax) {
         return false;
-    const double pi = 3.14159265358979323846, one = double(kXfeedUnity);
-    XfeedParams k = xfeed_params(p);
-    double xl = exp(-2 * pi * k.fc_lo / rate), xh = exp(-2 * pi * k.fc_hi / rate);
+    }
+    const Strength& s = kStrengths[strength - 1];
+    const double k = kPi * s.corner_hz / rate;
+    const double damp = k * (k + std::sqrt(2.0));
+    const double c = 1.0 / (1.0 + damp);
+    const double gain = std::pow(10.0, -s.down_db / 20.0);
     out.rate = rate;
-    out.lo_b1 = int32_t(lrint(xl * one));
-    out.hi_b1 = int32_t(lrint(xh * one));
-    out.hi_a0 = int32_t(lrint(k.gain * (1 - k.g_hi * (1 - xh)) * one));
-    double dl = one - out.lo_b1, dh = one - out.hi_b1;
-    out.lo_a0 = int32_t(lrint(k.gain * k.g_lo * dl));
-    out.hi_a1 = int32_t(lrint((1.0 - out.lo_a0 / dl) * dh)) - out.hi_a0;
+    out.in_q31 = to_fixed(k * c, kQ31);
+    out.back_q31 = to_fixed(damp * c, kQ31);
+    out.loop_q31 = to_fixed(k, kQ31);
+    out.mid_q32 = to_fixed(gain * 0.5, kQ32);
+    out.side_q32 = to_fixed(gain * (0.5 - s.direct), kQ32);
+    out.low_q32 = to_fixed(gain * s.late, kQ32);
     return true;
 }
 
 void xfeed_reset(XfeedState& st)
 {
-    memset(&st, 0, sizeof st);
+    st = XfeedState{};
 }
 
 int32_t xfeed_step(uint32_t rate)
 {
-    uint32_t n = rate * uint32_t(kXfeedRampMs) / 1000;
-    return n ? int32_t((uint32_t(kXfeedUnity) + n - 1) / n) : kXfeedUnity;
-}
-
-namespace {
-
-template <bool Ramp>
-int32_t run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
-{
-    constexpr int F = kXfeedFrac;
-    constexpr uint32_t mask = (uint32_t(1) << F) - 1;
-    const int64_t la = c.lo_a0, lb = c.lo_b1, ha = c.hi_a0, h1 = c.hi_a1, hb = c.hi_b1;
-    int32_t lo0 = st.lo[0], lo1 = st.lo[1], hi0 = st.hi[0], hi1 = st.hi[1], in0 = st.in[0], in1 = st.in[1];
-    uint32_t le0 = st.lo_err[0], le1 = st.lo_err[1], he0 = st.hi_err[0], he1 = st.hi_err[1];
-    int64_t mix = mix_q;
-    for (uint32_t i = 0; i < frames; i++, p += 2) {
-        int32_t x0 = p[0], x1 = p[1];
-        int64_t t = la * x0 + lb * lo0 + le0;
-        le0 = uint32_t(t) & mask;
-        lo0 = clamp_sig(t >> F);
-        t = la * x1 + lb * lo1 + le1;
-        le1 = uint32_t(t) & mask;
-        lo1 = clamp_sig(t >> F);
-        t = ha * x0 + h1 * in0 + hb * hi0 + he0;
-        he0 = uint32_t(t) & mask;
-        hi0 = clamp_sig(t >> F);
-        t = ha * x1 + h1 * in1 + hb * hi1 + he1;
-        he1 = uint32_t(t) & mask;
-        hi1 = clamp_sig(t >> F);
-        in0 = x0;
-        in1 = x1;
-        int32_t w0 = clamp_sig(int64_t(hi0) + lo1), w1 = clamp_sig(int64_t(hi1) + lo0);
-        if (!Ramp) {
-            p[0] = w0;
-            p[1] = w1;
-            continue;
-        }
-        p[0] = int32_t(x0 + ((int64_t(w0) - x0) * mix >> F));
-        p[1] = int32_t(x1 + ((int64_t(w1) - x1) * mix >> F));
-        mix += mix_step_q;
-        mix = mix < 0 ? 0 : mix > kXfeedUnity ? kXfeedUnity : mix;
+    const uint64_t span = uint64_t{rate} * kXfeedRampMs;
+    const uint64_t full = uint64_t{kXfeedUnity} * 1000;
+    if (span <= 1000) {
+        return kXfeedUnity;
     }
-    st.lo[0] = lo0;
-    st.lo[1] = lo1;
-    st.hi[0] = hi0;
-    st.hi[1] = hi1;
-    st.in[0] = in0;
-    st.in[1] = in1;
-    st.lo_err[0] = le0;
-    st.lo_err[1] = le1;
-    st.hi_err[0] = he0;
-    st.hi_err[1] = he1;
-    return int32_t(mix);
+    return static_cast<int32_t>((full + span - 1) / span);
 }
 
-}
-
-int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* p, uint32_t frames, int32_t mix_q, int32_t mix_step_q)
+int32_t xfeed_run(const XfeedCoef& c, XfeedState& st, int32_t* buf, uint32_t frames, int32_t mix_q,
+                  int32_t mix_step_q)
 {
-    if (mix_q == kXfeedUnity && mix_step_q >= 0)
-        return run<false>(c, st, p, frames, mix_q, mix_step_q);
-    return run<true>(c, st, p, frames, mix_q, mix_step_q);
+    const XfeedCoef k = c;
+    XfeedState s = st;
+    int32_t share = hold_share(mix_q);
+    int32_t* p = buf;
+    uint32_t n = frames;
+    while (n != 0 && (share != kXfeedUnity || mix_step_q < 0)) {
+        const int32_t dry_left = p[0];
+        const int32_t dry_right = p[1];
+        int32_t left = dry_left;
+        int32_t right = dry_right;
+        wet_frame(k, s, left, right);
+        p[0] = blend(dry_left, left, share);
+        p[1] = blend(dry_right, right, share);
+        share = next_share(share, mix_step_q);
+        p += 2;
+        --n;
+    }
+    while (n != 0) {
+        wet_frame(k, s, p[0], p[1]);
+        p += 2;
+        --n;
+    }
+    st = s;
+    return share;
 }
 
 }

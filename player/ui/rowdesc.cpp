@@ -178,8 +178,8 @@ RowDesc desc(K k, BtRole role)
     case K::EarEq:
         return fixed("eqEar", kind::info, {flag::readOnly});
     case K::Crossfeed:
-        return words("crossfeed", kind::choice, true, {"off", "default", "chuMoy", "janMeier"},
-                     {"OFF", "DEFAULT", "CHU MOY", "JAN MEIER"});
+        return words("crossfeed", kind::choice, true, {"off", "janMeier", "chuMoy", "default"},
+                     {"OFF", "LIGHT", "MEDIUM", "STRONG"});
     case K::Tube:
         return words("tube", kind::choice, true, {"off", "low", "mid", "high"}, {"OFF", "LOW", "MID", "HIGH"});
     case K::Bass:

@@ -225,7 +225,7 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     x_buf_ = new (std::nothrow) uint8_t[kChunkBytes];
     for (int p = 0; p < kXfeedPresets; p++)
         for (int r = 0; r < kEqRates; r++)
-            xfeed_design(kXfeedPreset[p], kEqRateList[r], xf_table_[p][r]);
+            xfeed_design(p + 1, kEqRateList[r], xf_table_[p][r]);
     for (int l = 0; l < kTubeLevels; l++)
         for (int r = 0; r < kEqRates; r++)
             tube_coef(l, kEqRateList[r], tb_coef_[l][r]);

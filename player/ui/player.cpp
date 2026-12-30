@@ -906,7 +906,7 @@ void Player::set_balance(int half_db)
         eng_->set_balance(half_db);
 }
 
-static_assert((int)Crossfeed::JanMeier == fa::kXfeedPresets, "the CROSSFEED values and the engine presets differ");
+static_assert((int)Crossfeed::Strong == fa::kXfeedPresets, "the CROSSFEED values and the engine presets differ");
 static_assert(kEqOutputs == fa::kEqOuts, "the EQ outputs and the engine EQ outputs differ");
 
 void Player::set_crossfeed(Crossfeed c)

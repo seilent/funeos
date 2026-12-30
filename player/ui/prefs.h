@@ -35,7 +35,7 @@ enum class ClockMode : uint8_t { H24, H12, Off };
 enum class Background : uint8_t { Gray, Black };
 enum class ReplayGain : uint8_t { Off, Track, Album };
 enum class Normalization : uint8_t { Off, Normal, Quiet };
-enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
+enum class Crossfeed : uint8_t { Off, Light, Medium, Strong };
 enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class Bass : uint8_t { Off, On, Plus };
 enum class DcPhase : uint8_t { Off, ALow, AStandard, AHigh, BLow, BStandard, BHigh };

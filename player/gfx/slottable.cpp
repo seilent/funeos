@@ -1372,8 +1372,13 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                                     ? (size_t)(std::find(owed_.begin(), owed_.end(), page->id) - owed_.begin())
                                     : owed_.size();
         const bool owes = first_at < owed_.size();
-        const bool fits = owes && screen_ && spare_ < INT64_MAX && room && !own && np == 0 && whole == 0 && !rect &&
-                          word == kDueRows && c.count < kGlMaxDraws &&
+        bool alone = true;
+        for (uint32_t d = 0; owes && d < draws; d++)
+            for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
+                alone = alone && (c.draws[d].src[k] == page->id ||
+                                  std::find(owed_.begin(), owed_.end(), c.draws[d].src[k]) == owed_.end());
+        const bool fits = owes && alone && screen_ && spare_ < INT64_MAX && room && !own && np == 0 && whole == 0 &&
+                          !rect && word == kDueRows && c.count < kGlMaxDraws &&
                           spare_ >= (int64_t)page->w * page->h * kTexelPs / 1000 + kOwedNs;
         if (fits)
             make(first_at);
@@ -1386,7 +1391,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
         if (tight && log_info_on() && log_frames_on())
             log_info("funeos: gl own wait seq %u key %d, room %.1f ms, whole %d, word %d\n", seq, once, spare_ / 1e6,
                      whole, (int)word_step_);
-        bool more = !own && room && !rect && !tight && !fits, open = false, by_hand = false;
+        bool more = !own && room && !rect && !tight && !fits && alone, open = false, by_hand = false;
         bool hand = screen_ && (quiet_ || quiet_late_) && hand_.ns >= kHandNs &&
                     (int32_t)(hand_.seq - hand_from_) >= 0 && np == 0 && word == kDueRows && !opened && share == 0;
         const bool opens = std::any_of(slots_.begin(), slots_.end(),

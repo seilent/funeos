@@ -707,7 +707,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 player_->set_phone_number(e.volume, now);
             else if (e.sink && board::kVolumeCurve)
                 player_->set_number(e.volume, now);
-            else
+            else if (!player_->volume_fixed())
                 player_->set_volume(e.volume, now);
             last_volume_ = player_->volume();
             last_sent_ = level();

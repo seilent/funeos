@@ -22688,7 +22688,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         svc_apps_rev = svc->rev();
     }
 #endif
-    app.set_rescan([&library] { return library.rescan(); });
+    app.set_rescan([&library] { return library.rescan(false, true); });
     app.set_rescan_paths([&library](const std::vector<std::string>& paths) { library.rescan_paths(paths); });
     app.set_rebuild([&library] { return library.rebuild(); });
 #ifdef FD_GL

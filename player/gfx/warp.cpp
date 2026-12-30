@@ -1,6 +1,7 @@
 #include "warp.h"
 
 #include <algorithm>
+#include <cmath>
 
 #include "../core/curves.h"
 #include "../core/prof.h"
@@ -953,6 +954,96 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
     }
 }
 
+double turn_at(fx angle_deg, int hinge_px, int d_px, int cam_px, int tx, int z, double src_x)
+{
+    double c = cos_deg(angle_deg) / (double)kOne, sn = sin_deg(angle_deg) / (double)kOne;
+    double a = src_x - hinge_px, e = cam_px - hinge_px, q = sn / d_px, k = -z * (1 - c) / d_px;
+    double den = 1 - k + a * q;
+    return den > 0 ? (a * (c + q * e) - k * e + z * sn) / den + hinge_px + tx : 1e6;
+}
+
+template <class F, class L>
+void turn_rim(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, Rect part, const SurfaceT<F, L>& dst,
+              Rect clip, const TurnCol* cols, const TurnRim& rim, uint32_t ground, int a)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    using T = typename F::T;
+    part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
+    clip = clip.intersect(dst.rect());
+    Rect s = rim.r.intersect(part);
+    if (s.empty() || clip.empty() || a <= 0)
+        return;
+    a = std::min(a, 256);
+    bool top = s.y0 == rim.r.y0, bottom = s.y1 == rim.r.y1, left = s.x0 == rim.r.x0,
+         right = s.x1 == rim.r.x1;
+    double el = std::clamp(rim.x0, -1e5, 1e5), er = std::clamp(rim.x1, -1e5, 1e5);
+    int lx = (int)std::floor(el), rx = (int)std::floor(er);
+    int lc = 256 - (int)((el - lx) * 256), rc = (int)((er - rx) * 256);
+    size_t ds = dst.stride, ss = src.stride;
+    T g = F::pack(ground);
+    uint32_t p0 = (uint32_t)s.y0 << kFxBits, p1 = (uint32_t)s.y1 << kFxBits;
+    for (int x = std::max(lx, clip.x0); x < std::min(rx + 1, clip.x1); x++) {
+        const TurnCol& k = cols[x];
+        if (k.n <= 0 || !k.step)
+            continue;
+        bool in = k.src >= s.x0 && k.src < s.x1, le = left && x == lx, re = right && x == rx;
+        int h = std::min(le ? lc : 256, re ? rc : 256);
+        if (!in && !le && !re)
+            continue;
+        int lo = run_from(p0, k.acc, k.step, k.n), hi = run_from(p1, k.acc, k.step, k.n);
+        if (h <= 0 || lo >= hi)
+            continue;
+        uint32_t half = k.step / 2, r0 = k.acc + (uint32_t)lo * k.step - p0, r1 = k.acc + (uint32_t)hi * k.step - p1;
+        int y0 = k.y0 + lo, y1 = k.y0 + hi, c0 = 256, c1 = 256;
+        if (top && r0 < k.step) {
+            bool out = r0 + half >= k.step;
+            c0 = (int)(((uint64_t)(r0 + half - (out ? k.step : 0)) << 8) / k.step);
+            y0 -= out;
+        }
+        if (bottom && r1 < k.step) {
+            bool out = r1 < half;
+            c1 = (int)(((uint64_t)(half + (out ? 0 : k.step) - r1) << 8) / k.step);
+            y1 += out;
+        }
+        int sx = std::clamp<int>(k.src, s.x0, s.x1 - 1) - ox;
+        const T* ink = src.px + sx;
+        const uint8_t* on = mask ? mask + sx : nullptr;
+        size_t r_top = (size_t)(s.y0 - oy) * ss, r_low = (size_t)(s.y1 - 1 - oy) * ss;
+        auto full = [&](size_t at) { return !on || on[at] >= 255; };
+        auto px = [&](int px_x, int y) {
+            return px_x >= clip.x0 && px_x < clip.x1 && y >= clip.y0 && y < clip.y1 ? dst.px[(size_t)y * ds + px_x] : g;
+        };
+        if (!in) {
+            uint32_t acc = k.acc + (uint32_t)lo * k.step;
+            int ya = k.y0 + lo, yb = k.y0 + hi;
+            for (int y = y0; y < y1; y++) {
+                int row = y < ya ? s.y0 : y >= yb ? s.y1 - 1 : (int)((acc + (uint32_t)(y - ya) * k.step) >> kFxBits);
+                size_t at = (size_t)(row - oy) * ss;
+                int v = h * (y == y0 ? c0 : 256) >> 8;
+                v = v * (y == y1 - 1 ? c1 : 256) >> 8;
+                if (y < clip.y0 || y >= clip.y1 || !full(at))
+                    continue;
+                T& d = dst.px[(size_t)y * ds + x];
+                d = F::blend(d, ink[at], v * a >> 8);
+            }
+            continue;
+        }
+        auto edge = [&](int y, bool out, int cov, size_t at, int from) {
+            if (cov >= 256 || y < clip.y0 || y >= clip.y1 || !full(at))
+                return;
+            T& d = dst.px[(size_t)y * ds + x];
+            d = out ? F::blend(d, ink[at], cov * a >> 8) : F::blend(px(x, from), d, cov);
+        };
+        edge(y0, y0 < k.y0 + lo, c0, r_top, y0 - 1);
+        edge(y1 - 1, y1 > k.y0 + hi, c1, r_low, y1);
+        if (h < 256 && full(r_top))
+            for (int y = std::max(y0, clip.y0); y < std::min(y1, clip.y1); y++) {
+                T& d = dst.px[(size_t)y * ds + x];
+                d = F::blend(px(x == lx ? x - 1 : x + 1, y), d, h);
+            }
+    }
+}
+
 Rect projected_bounds(Rect s, const Projection& pr)
 {
     fx c = cos_deg(pr.angle), sn = sin_deg(pr.angle);
@@ -1437,6 +1528,10 @@ template void warp<R565, Rows>(const S16&, const S16&, const WarpRow*, uint32_t,
                                const ColSpan*, bool, bool);
 template void warp_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
+template void turn_rim<R565, Rows>(const S16&, int, int, const uint8_t*, Rect, const S16&, Rect, const TurnCol*,
+                                   const TurnRim&, uint32_t, int);
+template void turn_rim<X888, Rows>(const SR&, int, int, const uint8_t*, Rect, const SR&, Rect, const TurnCol*,
+                                   const TurnRim&, uint32_t, int);
 template void warp_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect,
                                     const TurnCol*, int, TurnCol*, const PartRuns*);
 template void project<R565, Rows>(const S16&, const uint8_t*, Rect, const S16&, Rect, const Projection&, uint32_t, int);

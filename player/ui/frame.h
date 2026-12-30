@@ -50,7 +50,7 @@ struct Op {
     bool cut = false;
     bool known = false;
     Seam seam = Seam::None;
-    bool solid = false, luma = false, under = false, stands = false;
+    bool solid = false, luma = false, under = false, stands = false, rims = false;
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;
@@ -211,6 +211,7 @@ struct LayerRef {
     bool keyed = true;
     const PaneExtent* ext = nullptr;
     const CoverRuns* runs = nullptr;
+    const InkRecs* tiles = nullptr;
     bool dither = false, second = false, blurred = false, crisp = false, flat = false, five = false, painted = false,
          secret = false;
     LayerBind bind = LayerBind::None;

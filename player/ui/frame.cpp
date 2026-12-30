@@ -727,6 +727,16 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.tab = &sc.part_rows;
         }
         warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data(), &runs);
+        for (size_t i = 0; q.rims && l.tiles && i < l.tiles->v.size(); i++) {
+            const InkRec& r = l.tiles->v[i];
+            if (r.role != InkRole::Tile || r.box.intersect(s).empty())
+                continue;
+            auto at = [&](int x) {
+                return turn_at(xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z, x - 0.5) + 0.5;
+            };
+            TurnRim rim{r.box, at(r.box.x0), at(r.box.x1)};
+            turn_rim(l.s, l.ox, l.oy, masked ? l.mask : nullptr, s, t.s, c, cols, rim, ground, q.a);
+        }
         WarpTally& w = sc.warps;
         if (masked && (!l.gen || l.strip)) {
             w.strip += n.mask;
@@ -4445,7 +4455,8 @@ bool Op::same(const Op& o) const
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
-           solid == o.solid && luma == o.luma && stands == o.stands && inner == o.inner && ox == o.ox && oy == o.oy;
+           solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
+           inner == o.inner && ox == o.ox && oy == o.oy;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }

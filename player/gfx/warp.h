@@ -111,6 +111,14 @@ template <class F = LiveF, class L = LiveL>
 void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
                const SurfaceT<F, L>& dst, Rect clip, const TurnCol* cols, int a256, TurnCol* work,
                const PartRuns* runs = nullptr);
+double turn_at(fx angle_deg, int hinge_px, int d_px, int cam_px, int tx, int z, double src_x);
+struct TurnRim {
+    Rect r;
+    double x0 = 0, x1 = 0;
+};
+template <class F = LiveF, class L = LiveL>
+void turn_rim(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, Rect part, const SurfaceT<F, L>& dst,
+              Rect clip, const TurnCol* cols, const TurnRim& rim, uint32_t ground, int a256);
 Rect projected_bounds(Rect src, const Projection& pr);
 template <class F = LiveF, class L = LiveL>
 void project(const SurfaceT<F, L>& src, Rect src_rect, const SurfaceT<F, L>& dst, Rect clip, const Projection& pr,

@@ -8043,6 +8043,7 @@ private:
         int np_part_a[NowPlaying::kParts] = {};
         bool np_said = false, np_cap_said = false, np_gen_said = false, np_stray_said = false, np_strips_said = false;
         std::vector<Rect> np_bands, np_lbands;
+        InkRecs np_tiles;
         std::vector<Part> np_legs, np_lparts;
         bool np_artist = false, np_pg = false;
         bool subs_drawn = false;

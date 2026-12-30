@@ -51490,6 +51490,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.keyed = !opaque;
         r.gen = app->buf_gen(b);
         r.secret = &b == &app->layer_[0] && app->snap_secret_;
+        r.tiles = !m.np ? nullptr : &b == &app->content_ ? &app->content_recs_ : &m.np_tiles;
         return true;
     }
     if (id == kMvPgParts) {
@@ -51506,6 +51507,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.gen = app->buf_gen(b);
         r.bind = LayerBind::Live;
         r.secret = !kPageOwn && !flat && app->snap_secret_;
+        r.tiles = &app->page_turn_.recs;
         return true;
     }
     if (id == kMvPgPack) {
@@ -51535,6 +51537,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.oy = t.at.y0;
         r.gen = t.gen;
         r.strip = r.landed = true;
+        r.tiles = &g.recs;
         r.secret = !kPageOwn && app->snap_secret_;
         return true;
     }
@@ -51608,6 +51611,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.oy = t.at.y0;
         r.gen = t.gen;
         r.strip = true;
+        r.tiles = &app->content_recs_;
         return true;
     }
     if (id == kMvNpTicks || id == kMvNpStatus) {
@@ -61256,6 +61260,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     m.np_peek_hinge = x1 + whole(tok::motion_t8PeekHinge);
     m.np_peek_d = std::max(1, whole(tok::motion_t8PeekD));
     m.np_pane = qp_.panel();
+    m.np_tiles.v.clear();
     m.np_pane_src = m.np_src;
     m.np_reach = m.np_peek_cut[0] = m.np_peek_cut[1] = Rect{};
     auto word_top = [&] {
@@ -61300,6 +61305,8 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     if (m.np_form == NpForm::Front) {
         if (t8)
             qp_.hold_scroll();
+        for (int i = 0; i < qp_.count(); i++)
+            m.np_tiles.add(qp_.tile_rect(i, qp_.offset()).intersect(kScreen), {{}, InkRole::Tile, 0, i});
         Rect r = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         m.np_peek_r = {std::max({r.x0, m.np_pane.x1, m.np_src.x1}), r.y0, r.x1, r.y1};
         if (m.np_src.x1 > m.np_pane.x1) {
@@ -63558,6 +63565,7 @@ void App::pg_ops(Frame& f, int64_t at, const Xform& in, uint16_t& id)
         o->a = a[p.band];
         o->xf = xf;
         o->part = true;
+        o->rims = m.np && p.role == InkRole::Tile;
         o->clip = clip;
         o->copy = kPageOwn ? turns && lit && clear[i] : turns && (p.full || (clear[i] && !lit));
         o->known = o->copy && clear[i];
@@ -64235,12 +64243,14 @@ bool App::np_ops(Frame& f, int64_t at)
         return false;
     const PageMove& v = move_;
     f.reset(palette(dark_scheme()).bg, "move", (int)phase_, (int)Over::None, kFrameFull);
-    auto quad = [&](uint16_t layer, uint16_t id, Rect src, const Xform& xf, fx a, bool part, bool under = false) {
+    auto quad = [&](uint16_t layer, uint16_t id, Rect src, const Xform& xf, fx a, bool part, bool under = false,
+                    bool rims = false) {
         int a256 = alpha256(a);
         if (a256 <= 0 || src.empty())
             return;
         if (Op* o = f.add(OpKind::Quad, id)) {
             o->under = under;
+            o->rims = rims || id == kMoveNpPane;
             o->layer = layer;
             o->src = src;
             o->a = a256;
@@ -64299,7 +64309,7 @@ bool App::np_ops(Frame& f, int64_t at)
     uint16_t id = kMoveNpParts;
     auto part = [&](uint16_t layer, Rect src, int p, const Xform& xf, fx a) {
         mv_.np_part_a[p] = alpha256(a);
-        quad(layer, id++, src, xf, a, true);
+        quad(layer, id++, src, xf, a, true, false, p == NowPlaying::kPartArt);
     };
     bool fresh = m.np_pieces_gen == content_gen_;
     if (v.kind() == MoveKind::T8) {

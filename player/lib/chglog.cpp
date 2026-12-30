@@ -43,6 +43,7 @@ namespace {
 constexpr char kHeadMagic[6] = {'F', 'D', 'C', 'L', 'H', '1'};
 constexpr char kBaseMagic[6] = {'F', 'D', 'C', 'L', 'B', '1'};
 constexpr char kTailMagic[6] = {'F', 'D', 'C', 'L', 'T', '1'};
+constexpr char kMoreMagic[6] = {'F', 'D', 'C', 'L', 'M', '1'};
 constexpr char kPendMagic[6] = {'F', 'D', 'C', 'L', 'P', '1'};
 constexpr char kSeenMagic[6] = {'F', 'D', 'C', 'L', 'S', '2'};
 constexpr char kSeenOld[6] = {'F', 'D', 'C', 'L', 'S', '1'};
@@ -50,6 +51,7 @@ constexpr size_t kFixed = 113, kRecHead = 13, kHeadBytes = 84, kBaseHead = 30, k
 constexpr size_t kIdxRow = 12, kTomb = 37, kSeenBytes = 50, kSeenOldBytes = 42, kWindow = 64 * 1024;
 constexpr size_t kLogTailMax = 512u << 10, kLogTailHard = 6u << 20, kLogUnknownMax = 1u << 20;
 constexpr size_t kTailFile = kFileHead + kLogTailHard + kRecHead + kLogEntryMax + 4, kRowsFlush = 1024;
+constexpr size_t kTailKept = kFileHead + kLogTailMax, kTailOld = kFileHead + (1u << 20), kMoreHead = 42;
 constexpr size_t kLogPendMax = 4096, kPendBytes = 1u << 20, kLogRemovalsMax = 65536, kLogTombsMax = 131072;
 constexpr size_t kLogDropsMax = 64, kAheadMax = 64, kPendRead = kFileHead + kPendBytes;
 constexpr uint32_t kSlice = 2048, kStatSlice = 256, kRecMax = 131072;
@@ -224,7 +226,19 @@ struct TailRow {
     uint64_t pos = 0, key = 0;
     uint32_t at = 0, len = 0;
     uint8_t kind = 0, here = 0, flags = 0;
+    bool more = false;
     std::vector<uint8_t> raw;
+};
+
+struct TailFds {
+    FdRef tail, more;
+
+    explicit operator bool() const { return tail != nullptr; }
+    void reset()
+    {
+        tail.reset();
+        more.reset();
+    }
 };
 
 TailRow tail_row(const Rec& x, uint32_t at)
@@ -240,8 +254,9 @@ TailRow tail_row(const Rec& x, uint32_t at)
     return r;
 }
 
-bool tail_bytes(const TailRow& r, const FdRef& fd, std::vector<uint8_t>& out)
+bool tail_bytes(const TailRow& r, const TailFds& fds, std::vector<uint8_t>& out)
 {
+    const FdRef& fd = r.more ? fds.more : fds.tail;
     if (!r.raw.empty()) {
         out = r.raw;
         return true;
@@ -461,13 +476,14 @@ struct Head {
 struct Log {
     Head h;
     std::shared_ptr<Base> base;
-    FdRef bfd, ifd, tfd;
+    FdRef bfd, ifd;
+    TailFds tfd;
     std::vector<TailRow> tail;
     std::map<KindKey, size_t> at;
     size_t written = 0, bytes = 0;
-    uint64_t dpos = 0, dhwm = 0, tsize = 0;
+    uint64_t dpos = 0, vpos = 0, vhwm = 0, tsize = 0, msize = 0;
     size_t capped_n = 0;
-    bool capped = false, redone = false;
+    bool capped = false, redone = false, owes_more = false;
 };
 
 struct Pend {
@@ -586,7 +602,7 @@ struct Walk {
 };
 
 template <class F>
-ChgDone walk(Walk& at, const Base& b, int fd, const std::vector<TailRow>& tail, const FdRef& tfd,
+ChgDone walk(Walk& at, const Base& b, int fd, const std::vector<TailRow>& tail, const TailFds& tfd,
              const std::map<KindKey, size_t>& last, const std::atomic<bool>& stop, int64_t until, F&& fn)
 {
     Window rw(fd, b.tombs_at), tw(fd, b.size);
@@ -929,26 +945,54 @@ bool tail_same(const std::string& path, const Head& h, uint64_t size, bool ro, F
     return true;
 }
 
-bool tail_open(const std::string& path, Log& lg)
+struct More {
+    uint64_t card = 0, epoch = 0, join = 0, tsize = 0, size = 0, own = 0, hwm = 0;
+    std::vector<TailRow> rows;
+    FdRef fd;
+};
+
+bool more_same(const std::string& path, const Head& h, uint64_t size, bool ro, FdRef& out)
 {
-    lg.tfd = fd_open(path, O_RDWR | O_APPEND);
-    return lg.tfd != nullptr;
+    if (!size)
+        return true;
+    FdRef fd = fd_open(path, ro ? O_RDONLY : O_RDWR | O_APPEND);
+    struct stat st;
+    uint8_t b[kMoreHead];
+    if (!fd || fstat(fd->fd, &st) != 0 || (uint64_t)st.st_size != size || !pread_all(fd->fd, b, kMoreHead, 0) ||
+        memcmp(b, kMoreMagic, 6) != 0 || take<uint64_t>(b + 6) != h.card || take<uint64_t>(b + 14) != h.epoch)
+        return false;
+    out = fd;
+    return true;
 }
 
-bool tail_write(const std::string& path, const Head& h, const std::vector<TailRow>& rows, const FdRef& from,
-                mode_t mode, std::vector<uint32_t>& at, uint64_t& size)
+bool tail_open(const std::string& path, Log& lg)
 {
-    std::vector<uint8_t> b(kTailMagic, kTailMagic + 6);
+    lg.tfd.tail = fd_open(path, O_RDWR | O_APPEND);
+    return lg.tfd.tail != nullptr;
+}
+
+std::vector<uint8_t> more_head(const Head& h, uint64_t join, uint64_t tsize)
+{
+    std::vector<uint8_t> b(kMoreMagic, kMoreMagic + 6);
     put_le(b, h.card);
     put_le(b, h.epoch);
+    put_le(b, join);
+    put_le(b, tsize);
+    put_le(b, crc32(b.data(), b.size()));
+    return b;
+}
+
+bool rows_write(const std::string& path, const std::vector<uint8_t>& head, const std::vector<TailRow>& rows,
+                size_t& i, uint64_t most, const TailFds& from, mode_t mode, std::vector<uint32_t>& at, uint64_t& size)
+{
+    std::vector<uint8_t> b;
     Out out;
     if (!out.open(path, mode))
         return false;
-    out.put(b.data(), b.size());
-    size = b.size();
-    at.clear();
-    for (const TailRow& r : rows) {
-        if (!tail_bytes(r, from, b)) {
+    out.put(head.data(), head.size());
+    size = head.size();
+    for (; i < rows.size() && size + rows[i].len <= most; i++) {
+        if (!tail_bytes(rows[i], from, b)) {
             int e = errno;
             out.shut();
             ::unlink(out.tmp().c_str());
@@ -962,19 +1006,126 @@ bool tail_write(const std::string& path, const Head& h, const std::vector<TailRo
     return out.done();
 }
 
-bool tail_put(const std::string& path, Log& lg, mode_t mode)
+bool more_gone(const std::string& path)
+{
+    if (::unlink(path.c_str()) == 0)
+        fsync_dir(dir_of(path));
+    else if (errno != ENOENT)
+        return false;
+    return true;
+}
+
+bool tail_write(const std::string& files, const Head& h, uint64_t base_pos, const std::vector<TailRow>& rows,
+                const TailFds& from, mode_t mode, std::vector<uint32_t>& at, size_t& split, uint64_t& size,
+                uint64_t& msize, bool keep = false)
+{
+    std::vector<uint8_t> b(kTailMagic, kTailMagic + 6);
+    put_le(b, h.card);
+    put_le(b, h.epoch);
+    size_t i = 0;
+    at.clear();
+    msize = 0;
+    if (!rows_write(files + "tail", b, rows, i, kTailKept, from, mode, at, size))
+        return false;
+    split = i;
+    if (i == rows.size())
+        return keep || more_gone(files + "more");
+    return rows_write(files + "more", more_head(h, i ? rows[i - 1].pos : base_pos, size), rows, i, UINT64_MAX, from,
+                      mode, at, msize);
+}
+
+void tail_took(Log& lg, const std::vector<uint32_t>& at, size_t first, size_t split)
+{
+    for (size_t i = 0; i < at.size(); i++) {
+        TailRow& r = lg.tail[first + i];
+        r.at = at[i];
+        r.more = i >= split;
+        std::vector<uint8_t>().swap(r.raw);
+    }
+}
+
+bool tail_put(const std::string& files, Log& lg, mode_t mode, bool keep = false)
 {
     std::vector<uint32_t> at;
-    uint64_t size = 0;
-    if (!tail_write(path, lg.h, lg.tail, lg.tfd, mode, at, size))
+    uint64_t size = 0, msize = 0;
+    size_t split = 0;
+    if (!tail_write(files, lg.h, lg.base ? lg.base->pos : 0, lg.tail, lg.tfd, mode, at, split, size, msize,
+                    keep))
         return false;
-    for (size_t i = 0; i < at.size(); i++) {
-        lg.tail[i].at = at[i];
-        std::vector<uint8_t>().swap(lg.tail[i].raw);
-    }
+    tail_took(lg, at, 0, split);
     lg.written = lg.tail.size();
     lg.tsize = size;
-    return tail_open(path, lg);
+    lg.msize = msize;
+    lg.tfd.reset();
+    if (msize && !(lg.tfd.more = fd_open(files + "more", O_RDWR | O_APPEND)))
+        return false;
+    return tail_open(files + "tail", lg);
+}
+
+template <class F> bool rows_read(Window& w, uint64_t size, uint64_t& off, uint64_t last, F&& fn)
+{
+    const uint8_t* p;
+    while (off + kRecHead <= size) {
+        if (!(p = w.at(off, kRecHead)))
+            return false;
+        size_t n = kRecHead + (size_t)take<uint32_t>(p + 9) + 4;
+        if (n > kRecHead + kLogEntryMax + 4 || off + n > size)
+            break;
+        if (!(p = w.at(off, n)))
+            return false;
+        Rec r;
+        if (!rec_parse(p, n, r) || r.pos <= last)
+            break;
+        last = r.pos;
+        fn(r, off);
+        off += n;
+    }
+    return true;
+}
+
+bool more_new(const std::string& files, Log& lg, mode_t mode)
+{
+    if (lg.written == lg.tail.size())
+        return more_gone(files + "more");
+    std::vector<uint32_t> at;
+    std::vector<TailRow> rows(lg.tail.begin() + (ptrdiff_t)lg.written, lg.tail.end());
+    size_t i = 0;
+    uint64_t join = lg.written ? lg.tail[lg.written - 1].pos : lg.base ? lg.base->pos : 0;
+    uint64_t size = 0;
+    if (!rows_write(files + "more", more_head(lg.h, join, lg.tsize), rows, i, UINT64_MAX, lg.tfd, mode, at, size))
+        return false;
+    lg.msize = size;
+    tail_took(lg, at, lg.written, 0);
+    lg.written = lg.tail.size();
+    return (lg.tfd.more = fd_open(files + "more", O_RDWR | O_APPEND)) != nullptr;
+}
+
+bool deep_put(const std::string& files, Log& lg, mode_t mode)
+{
+    size_t split = 0;
+    uint64_t size = kFileHead, msize = 0;
+    auto here = [&](const TailRow& r) { return !r.more && r.raw.empty() && size + r.len <= kTailKept; };
+    while (split < lg.tail.size() && here(lg.tail[split]))
+        size += lg.tail[split++].len;
+    if (split == lg.tail.size())
+        return tail_put(files, lg, mode);
+    std::vector<uint32_t> at, over;
+    std::vector<uint8_t> b(kTailMagic, kTailMagic + 6), hb = head_bytes(lg.h);
+    put_le(b, lg.h.card);
+    put_le(b, lg.h.epoch);
+    uint64_t join = split ? lg.tail[split - 1].pos : lg.base ? lg.base->pos : 0;
+    size_t i = split, k = 0;
+    if (!rows_write(files + "more", more_head(lg.h, join, size), lg.tail, i, UINT64_MAX, lg.tfd, mode, over, msize) ||
+        !write_atomic(files + "head", hb.data(), hb.size(), "", mode) ||
+        !rows_write(files + "tail", b, lg.tail, k, size, lg.tfd, mode, at, size))
+        return false;
+    at.insert(at.end(), over.begin(), over.end());
+    tail_took(lg, at, 0, split);
+    lg.written = lg.tail.size();
+    lg.tsize = size;
+    lg.msize = msize;
+    lg.tfd.reset();
+    return (lg.tfd.more = fd_open(files + "more", O_RDWR | O_APPEND)) && tail_open(files + "tail", lg);
 }
 
 Got tail_read(const std::string& path, Log& lg, bool rw, uint64_t me, uint64_t& own, bool& rewrite, bool& torn, int& err)
@@ -1002,34 +1153,22 @@ Got tail_read(const std::string& path, Log& lg, bool rw, uint64_t me, uint64_t& 
     if (memcmp(p, kTailMagic, 6) != 0)
         return Got::Bad;
     rewrite = take<uint64_t>(p + 6) != lg.h.card || take<uint64_t>(p + 14) != lg.h.epoch;
-    uint64_t last = 0, below = lg.base ? lg.base->pos : 0, off = kFileHead;
-    while (off + kRecHead <= size) {
-        if (!(p = w.at(off, kRecHead))) {
-            err = errno;
-            return Got::Unread;
-        }
-        size_t n = kRecHead + (size_t)take<uint32_t>(p + 9) + 4;
-        if (n > kRecHead + kLogEntryMax + 4 || off + n > size)
-            break;
-        if (!(p = w.at(off, n))) {
-            err = errno;
-            return Got::Unread;
-        }
-        Rec r;
-        if (!rec_parse(p, n, r) || r.pos <= last)
-            break;
-        last = r.pos;
-        if (r.pos > below) {
-            lg.tail.push_back(tail_row(r, (uint32_t)off));
+    uint64_t below = lg.base ? lg.base->pos : 0, off = kFileHead;
+    if (!rows_read(w, size, off, 0, [&](const Rec& r, uint64_t at) {
+            if (r.pos <= below) {
+                rewrite = true;
+                return;
+            }
+            lg.tail.push_back(tail_row(r, (uint32_t)at));
             lg.h.pos = std::max(lg.h.pos, r.pos);
             lg.h.hwm = std::max(lg.h.hwm, r.hlc);
             if (me && r.origin == me)
                 own = std::max(own, r.hlc);
-        } else {
-            rewrite = true;
-        }
-        off += n;
+        })) {
+        err = errno;
+        return Got::Unread;
     }
+    rewrite = rewrite || size > kTailOld;
     lg.tsize = size;
     torn = off < size;
     if (torn) {
@@ -1044,10 +1183,78 @@ Got tail_read(const std::string& path, Log& lg, bool rw, uint64_t me, uint64_t& 
             lg.tsize = off;
         }
     }
-    lg.tfd = fd;
+    lg.tfd.tail = fd;
     retail(lg);
     lg.written = lg.tail.size();
     return Got::Ok;
+}
+
+Got more_read(const std::string& path, More& m, bool rw, uint64_t me, bool& torn, int& err)
+{
+    FdRef fd = fd_open(path, O_RDONLY);
+    struct stat st;
+    if (!fd || fstat(fd->fd, &st) != 0) {
+        err = errno;
+        return !fd && (err == ENOENT || err == ENOTDIR) ? Got::None : Got::Unread;
+    }
+    uint64_t size = st.st_size < 0 ? 0 : (uint64_t)st.st_size;
+    if (size < kMoreHead || size > kTailFile + kMoreHead)
+        return Got::Bad;
+    Window w(fd->fd, size);
+    const uint8_t* p = w.at(0, kMoreHead);
+    if (!p) {
+        err = errno;
+        return Got::Unread;
+    }
+    if (memcmp(p, kMoreMagic, 6) != 0 || take<uint32_t>(p + kMoreHead - 4) != crc32(p, kMoreHead - 4))
+        return Got::Bad;
+    m.card = take<uint64_t>(p + 6);
+    m.epoch = take<uint64_t>(p + 14);
+    m.join = take<uint64_t>(p + 22);
+    m.tsize = take<uint64_t>(p + 30);
+    m.size = kMoreHead;
+    if (!rows_read(w, size, m.size, 0, [&](const Rec& r, uint64_t at) {
+            m.rows.push_back(tail_row(r, (uint32_t)at));
+            m.rows.back().more = true;
+            m.hwm = std::max(m.hwm, r.hlc);
+            if (me && r.origin == me)
+                m.own = std::max(m.own, r.hlc);
+        })) {
+        err = errno;
+        return Got::Unread;
+    }
+    if (m.size < size) {
+        torn = true;
+        fprintf(stderr, "funeos: chglog: %s torn at %llu of %llu bytes, cut there\n", path.c_str(),
+                (unsigned long long)m.size, (unsigned long long)size);
+        FdRef out = rw ? fd_open(path, O_WRONLY) : nullptr;
+        if (rw && (!out || ftruncate(out->fd, (off_t)m.size) != 0 || fsync(out->fd) != 0)) {
+            err = errno;
+            return Got::Unread;
+        }
+    }
+    m.fd = fd;
+    return Got::Ok;
+}
+
+bool more_fits(const More& m, const Log& lg)
+{
+    uint64_t base = lg.base ? lg.base->pos : 0;
+    return m.epoch == lg.h.epoch && m.tsize == lg.tsize && base <= m.join &&
+           m.join == (lg.tail.empty() ? base : lg.tail.back().pos) && !m.rows.empty() && m.rows.front().pos > m.join;
+}
+
+void more_take(Log& lg, More& m)
+{
+    for (TailRow& r : m.rows)
+        lg.tail.push_back(std::move(r));
+    m.rows.clear();
+    lg.h.pos = std::max(lg.h.pos, lg.tail.back().pos);
+    lg.h.hwm = std::max(lg.h.hwm, m.hwm);
+    lg.msize = m.size;
+    lg.tfd.more = std::move(m.fd);
+    retail(lg);
+    lg.written = lg.tail.size();
 }
 
 bool pend_read(const std::string& path, Pend& pd)
@@ -1397,7 +1604,7 @@ bool log_create(const ChgScope& s, Log& lg, uint64_t epoch)
     errno = 0;
     if (!mkdirs(dir_of(s.files + "head"), s.unit ? 0700 : 0755) ||
         !write_atomic(s.files + "base", b.data(), b.size(), "", m) || !idx_put(s.files + "idx", rows, epoch, 0, m) ||
-        !tail_put(s.files + "tail", lg, m) || !write_atomic(s.files + "head", h.data(), h.size(), "", m))
+        !tail_put(s.files, lg, m) || !write_atomic(s.files + "head", h.data(), h.size(), "", m))
         return false;
     auto nb = std::make_shared<Base>();
     nb->epoch = epoch;
@@ -1411,10 +1618,12 @@ bool log_create(const ChgScope& s, Log& lg, uint64_t epoch)
 
 struct ChgBuilt {
     std::shared_ptr<Base> base;
-    FdRef bfd, ifd, tfd;
+    FdRef bfd, ifd;
+    TailFds tfd;
     Head h;
+    size_t split = 0;
     std::vector<uint32_t> at;
-    uint64_t tsize = 0;
+    uint64_t tsize = 0, msize = 0;
     bool tail = false;
 };
 
@@ -1490,9 +1699,9 @@ struct ChgRewrite {
     bool cuts();
     void row(const Item& x);
     void tomb(const Item& x);
-    ChgDone step(int bfd, const FdRef& tfd, const std::atomic<bool>& stop, int& err);
-    ChgDone finish(const Head& now, const std::vector<TailRow>& after, const FdRef& tfd, const std::atomic<bool>& stop,
-                   ChgBuilt& built, int& err);
+    ChgDone step(int bfd, const TailFds& tfd, const std::atomic<bool>& stop, int& err);
+    ChgDone finish(const Head& now, const std::vector<TailRow>& after, const TailFds& tfd, bool keep,
+                   const std::atomic<bool>& stop, ChgBuilt& built, int& err);
 };
 
 void ChgRewrite::count(const Item& x)
@@ -1613,7 +1822,7 @@ void ChgRewrite::tomb(const Item& x)
     nb->ntomb++;
 }
 
-ChgDone ChgRewrite::step(int bfd, const FdRef& tfd, const std::atomic<bool>& stop, int& err)
+ChgDone ChgRewrite::step(int bfd, const TailFds& tfd, const std::atomic<bool>& stop, int& err)
 {
     int64_t until = clock_ms(CLOCK_MONOTONIC) + kStepMs;
     steps++;
@@ -1662,7 +1871,7 @@ ChgDone ChgRewrite::step(int bfd, const FdRef& tfd, const std::atomic<bool>& sto
     return ChgDone::More;
 }
 
-ChgDone ChgRewrite::finish(const Head& now, const std::vector<TailRow>& after, const FdRef& tfd,
+ChgDone ChgRewrite::finish(const Head& now, const std::vector<TailRow>& after, const TailFds& tfd, bool keep,
                            const std::atomic<bool>& stop, ChgBuilt& built, int& err)
 {
     while (drops.size() > kLogDropsMax)
@@ -1687,7 +1896,8 @@ ChgDone ChgRewrite::finish(const Head& now, const std::vector<TailRow>& after, c
     bool ok = !stop.load() && out.patch(0, hb.data(), hb.size()) &&
               write_atomic(files + "head", head.data(), head.size(), "", mode) && out.done() &&
               idx_put(files + "idx", rows, nh.epoch, top, mode) &&
-              tail_write(files + "tail", nh, after, tfd, mode, built.at, built.tsize);
+              tail_write(files, nh, top, after, tfd, mode, built.at, built.split, built.tsize, built.msize,
+                         keep);
     built.tail = ok;
     if (ok && nh.rfrom) {
         nh.rfrom = nh.rto = nh.rlow = 0;
@@ -1696,13 +1906,15 @@ ChgDone ChgRewrite::finish(const Head& now, const std::vector<TailRow>& after, c
     }
     int e = errno;
     if (built.tail)
-        built.tfd = fd_open(files + "tail", O_RDWR | O_APPEND);
+        built.tfd.tail = fd_open(files + "tail", O_RDWR | O_APPEND);
+    if (built.tail && built.msize)
+        built.tfd.more = fd_open(files + "more", O_RDWR | O_APPEND);
     if (!ok)
         errno = e;
     if (ok) {
         built.bfd = fd_open(base, O_RDONLY);
         built.ifd = fd_open(files + "idx", O_RDONLY);
-        ok = built.tfd && built.bfd && built.ifd;
+        ok = built.tfd && (!built.msize || built.tfd.more) && built.bfd && built.ifd;
     }
     if (!ok) {
         err = errno;
@@ -2348,13 +2560,24 @@ void ChgLog::open_io(const ScopeRef& s)
         h = Got::Bad;
     }
     bool cut = false;
+    More mo;
+    Got mg = Got::None;
     if (h == Got::Ok && (b = base_read(s->files + "base", *lg, me, own, err, stop)) == Got::Ok)
         t = tail_read(s->files + "tail", *lg, !ro, me, own, rewrite, cut, err);
+    if (b == Got::Ok && t != Got::Unread) {
+        mg = more_read(s->files + "more", mo, !ro, me, cut, err);
+        if (mg == Got::Ok && !ident_.plausible(mo.hwm)) {
+            mo = More{};
+            mg = Got::Bad;
+        }
+        if (mg == Got::Ok)
+            own = std::max(own, mo.own);
+    }
     if (b == Got::Stop) {
         retry(s);
         return;
     }
-    if (h == Got::Unread || b == Got::Unread || t == Got::Unread) {
+    if (h == Got::Unread || b == Got::Unread || t == Got::Unread || mg == Got::Unread) {
         refuse(s, s->files, err, h == Got::Unread);
         return;
     }
@@ -2425,8 +2648,11 @@ void ChgLog::open_io(const ScopeRef& s)
             return;
         }
         if (lg) {
+            lg->vpos = lg->h.pos;
+            lg->vhwm = lg->h.hwm;
+            if (mg == Got::Ok && !rewrite && more_fits(mo, *lg))
+                more_take(*lg, mo);
             lg->dpos = lg->h.pos;
-            lg->dhwm = lg->h.hwm;
         }
         Seen sn;
         uint64_t rpos = lg && seen_read(s->dir + "/" + kLogSeen, sn) && sn.card == lg->h.card &&
@@ -2470,8 +2696,15 @@ void ChgLog::open_io(const ScopeRef& s)
     bool older = had && !s->unit && !(lg->h.seeds & kKnowsCovers);
     if (older)
         lg->h.seeds = (uint16_t)(lg->h.seeds | kKnowsCovers | bit(LogKind::Cover));
-    uint64_t seen_at = known && !roll && !rehead && !renew ? sn.rpos : 0;
-    if ((!had || roll || rehead || renew) && !ident_.epoch(ep)) {
+    bool fresh = rehead || roll || renew, fits = had && mg == Got::Ok && !rewrite && more_fits(mo, *lg);
+    bool on = fits && !fresh, join = had && mg == Got::Ok && !fits;
+    bool moved = join && (rehead || mo.card != lg->h.card ||
+                          (!mo.rows.empty() && mo.rows.front().pos <= lg->h.inherit_pos));
+    bool deep = had && t == Got::Ok && ((fits && fresh) || (lg->tsize > kTailKept && (rewrite || fresh)));
+    if (fits && fresh)
+        more_take(*lg, mo);
+    uint64_t seen_at = known && !fresh ? sn.rpos : 0;
+    if ((!had || fresh) && !ident_.epoch(ep)) {
         retry(s);
         return;
     }
@@ -2483,6 +2716,7 @@ void ChgLog::open_io(const ScopeRef& s)
         if (over && !aside(s->files, "head", ep).empty())
             fsync_dir(dir_of(s->files + "head"));
         std::string kept = aside(s->files, "base", ep), kept_tail = aside(s->files, "tail", ep);
+        aside(s->files, "more", ep);
         if (h != Got::None || !kept.empty() || !kept_tail.empty()) {
             ::unlink((s->files + "idx").c_str());
             fprintf(stderr, "funeos: chglog: %s %s%s%s%s%s, a new log\n", s->files.c_str(),
@@ -2493,6 +2727,11 @@ void ChgLog::open_io(const ScopeRef& s)
         if (wrote)
             log_event("funeos: chglog: a new log in %s\n", s->files.c_str());
     } else {
+        if (mg == Got::Bad) {
+            cut = true;
+            fprintf(stderr, "funeos: chglog: %smore does not check, kept as %s\n", s->files.c_str(),
+                    aside(s->files, "more", lg->h.epoch).c_str());
+        }
         if (rehead) {
             log_event("funeos: chglog: %s named card %016llx, now %016llx, a new epoch\n", s->files.c_str(),
                       (unsigned long long)lg->h.card, (unsigned long long)s->id);
@@ -2507,11 +2746,11 @@ void ChgLog::open_io(const ScopeRef& s)
             fprintf(stderr, "funeos: chglog: %stail is missing or does not check%s%s, a new epoch\n",
                     s->files.c_str(), kept.empty() ? "" : ", kept as ", kept.c_str());
         }
-        if (rehead || roll || renew) {
+        if (fresh) {
             lg->h.epoch = ep;
             rewrite = true;
         }
-        if (rehead || roll || renew || older) {
+        if (fresh || older) {
             std::vector<uint8_t> hb = head_bytes(lg->h);
             if (!write_atomic(s->files + "head", hb.data(), hb.size(), "", m)) {
                 int e = errno;
@@ -2524,7 +2763,13 @@ void ChgLog::open_io(const ScopeRef& s)
         }
         wrote = (idx_ok(s->files + "idx", *lg->base, lg->bfd->fd, lg->ifd) ||
                  idx_make(s->files + "idx", *lg->base, lg->bfd->fd, m, lg->ifd)) &&
-                (rewrite ? tail_put(s->files + "tail", *lg, m) : tail_open(s->files + "tail", *lg));
+                (deep || (rewrite ? tail_put(s->files, *lg, m, join) : tail_open(s->files + "tail", *lg)));
+        lg->vpos = lg->h.pos;
+        lg->vhwm = lg->h.hwm;
+        if (wrote && on) {
+            more_take(*lg, mo);
+            wrote = (lg->tfd.more = fd_open(s->files + "more", O_RDWR | O_APPEND)) != nullptr;
+        }
     }
     if (!wrote) {
         int e = errno;
@@ -2534,48 +2779,94 @@ void ChgLog::open_io(const ScopeRef& s)
             refuse(s, s->files, e, false);
         return;
     }
-    if (!ident_.see(Stamp{std::max(lg->h.hwm, pd.hwm), 0})) {
+    if (!ident_.see(Stamp{std::max({lg->h.hwm, pd.hwm, mo.hwm}), 0})) {
         retry(s);
         return;
     }
-    lg->dpos = lg->h.pos;
-    lg->dhwm = lg->h.hwm;
-    size_t merged = 0;
+    size_t merged = 0, back = 0;
     Pend left;
     left.card = s->id;
     left.epoch = pd.epoch;
     left.pos = pd.pos;
     left.hwm = pd.hwm;
     uint64_t hi = ident_.hlc();
-    for (size_t i = 0; i < pd.recs.size(); i++) {
-        const auto& r = pd.recs[i];
+    auto put = [&](const std::vector<uint8_t>& r, bool later) {
         Rec x;
         LogRec cur;
         if (!rec_parse(r.data(), r.size(), x))
-            continue;
-        int got = -1;
-        if (lg->bytes < kLogTailHard) {
-            got = base_find(*lg->base, lg->bfd->fd, x.kind, x.key, cur);
-            auto it = lg->at.find({x.kind, x.key});
-            std::vector<uint8_t> rec;
-            if (it != lg->at.end()) {
-                got = tail_bytes(lg->tail[it->second], lg->tfd, rec) ? 1 : -1;
-                if (got > 0)
-                    rec_out(rec.data(), rec.size(), cur);
+            return 0;
+        int got = base_find(*lg->base, lg->bfd->fd, x.kind, x.key, cur);
+        auto it = lg->at.find({x.kind, x.key});
+        std::vector<uint8_t> rec;
+        if (it != lg->at.end()) {
+            got = tail_bytes(lg->tail[it->second], lg->tfd, rec) ? 1 : -1;
+            if (got > 0)
+                rec_out(rec.data(), rec.size(), cur);
+        }
+        if (got < 0)
+            return -1;
+        bool flip = got && (later || x.pos > cur.pos) && !cur.tomb && cur.hlc == x.hlc && cur.origin == x.origin &&
+                    cur.here != (x.here != 0);
+        if (got && !above(x.hlc, x.origin, cur.hlc, cur.origin) && !flip)
+            return 0;
+        log_append(*lg, hi, r.data() + 9, r.size() - kRecHead, x.here);
+        return 1;
+    };
+    bool tight = false;
+    auto put_down = [&](bool ok) {
+        if (ok)
+            return true;
+        int e = errno;
+        tight = e == ENOSPC && !fresh && tail_open(s->files + "tail", *lg);
+        if (!tight)
+            refuse(s, s->files, e, false);
+        return tight;
+    };
+    if (join) {
+        const TailFds from{nullptr, mo.fd};
+        std::map<KindKey, size_t> last;
+        std::vector<uint8_t> rec;
+        for (size_t i = 0; i < mo.rows.size(); i++)
+            last[{mo.rows[i].kind, mo.rows[i].key}] = i;
+        for (size_t i = 0; i < mo.rows.size(); i++) {
+            const TailRow& r = mo.rows[i];
+            if (last[{r.kind, r.key}] != i)
+                continue;
+            int n = tail_bytes(r, from, rec) ? put(rec, false) : -1;
+            if (n < 0) {
+                refuse(s, s->files + "more", errno, false);
+                return;
             }
+            back += n > 0;
         }
-        if (got < 0) {
-            left.recs.push_back(r);
-            left.here_only.push_back(pd.here_only[i]);
-            left.bytes += 1 + r.size();
-            continue;
-        }
-        bool flip = got && !cur.tomb && cur.hlc == x.hlc && cur.origin == x.origin && cur.here != (x.here != 0);
-        if (!got || above(x.hlc, x.origin, cur.hlc, cur.origin) || flip) {
-            log_append(*lg, hi, r.data() + 9, r.size() - kRecHead, x.here);
-            merged++;
+        if (moved && lg->h.inherit)
+            lg->h.inherit_pos = lg->h.pos;
+        log_event("funeos: chglog: %smore does not go on the tail, %zu of its %zu entries put behind it\n",
+                  s->files.c_str(), back, mo.rows.size());
+        if (!deep) {
+            std::vector<uint8_t> hb = head_bytes(lg->h);
+            if (!put_down(more_new(s->files, *lg, m) && write_atomic(s->files + "head", hb.data(), hb.size(), "", m)))
+                return;
         }
     }
+    if (deep && !put_down(deep_put(s->files, *lg, m)))
+        return;
+    if (!tight && (join || deep)) {
+        lg->vpos = lg->h.pos;
+        lg->vhwm = lg->h.hwm;
+    }
+    lg->owes_more = tight;
+    lg->dpos = tight ? lg->vpos : lg->h.pos;
+    for (size_t i = 0; i < pd.recs.size(); i++) {
+        int n = lg->bytes < kLogTailHard && !tight ? put(pd.recs[i], true) : -1;
+        merged += n > 0;
+        if (n < 0) {
+            left.recs.push_back(pd.recs[i]);
+            left.here_only.push_back(pd.here_only[i]);
+            left.bytes += 1 + pd.recs[i].size();
+        }
+    }
+    bool due = lg->msize != 0 || tight;
     {
         std::lock_guard<std::mutex> l(mu_);
         if (s->gone)
@@ -2591,8 +2882,8 @@ void ChgLog::open_io(const ScopeRef& s)
         s->dev = dev;
         s->ro = false;
         s->log = std::move(lg);
-        s->state = LogState::Ok;
-        s->compact_due = pd.epoch != 0;
+        s->state = tight ? LogState::Full : LogState::Ok;
+        s->compact_due = pd.epoch != 0 || due;
         s->unfit = pd;
         s->seen_pos = seen_at;
         if (!s->unit && (roll || renew || cut || (met && !known)))
@@ -2613,6 +2904,8 @@ void ChgLog::open_io(const ScopeRef& s)
         persist_->call(unit_ready);
     }
     if (!pd.epoch) {
+        if (due)
+            compact(s);
         seen(s);
         return;
     }
@@ -2641,7 +2934,7 @@ void ChgLog::reopen_job(const ScopeRef& s)
 {
     std::shared_ptr<Base> b;
     Head h;
-    uint64_t size = 0;
+    uint64_t size = 0, msize = 0;
     bool ro = false;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -2650,14 +2943,17 @@ void ChgLog::reopen_job(const ScopeRef& s)
         b = s->log->base;
         h = s->log->h;
         size = s->log->tsize;
+        msize = s->log->msize;
         ro = s->ro;
         enter(*s);
     }
-    FdRef bfd, ifd, tfd;
+    FdRef bfd, ifd;
+    TailFds tfd;
     dev_t dev = dev_of(s->root);
     bool ok = base_same(s->files + "base", *b, bfd) &&
               (b->rows.size() == b->count() || idx_ok(s->files + "idx", *b, -1, ifd)) &&
-              tail_same(s->files + "tail", h, size, ro, tfd);
+              tail_same(s->files + "tail", h, size, ro, tfd.tail) &&
+              more_same(s->files + "more", h, msize, ro, tfd.more);
     {
         std::lock_guard<std::mutex> l(mu_);
         if (!s->gone && s->log && s->log->base == b && !hold_) {
@@ -2710,9 +3006,12 @@ bool ChgLog::flush(const ScopeRef& s)
 {
     std::vector<TailRow> batch;
     std::vector<uint8_t> pb;
-    FdRef fd;
+    TailFds fd;
+    Head hd;
     size_t from = 0;
-    uint64_t size = 0;
+    bool owed = false, keep = false;
+    uint64_t size = 0, msize = 0, join = 0;
+    mode_t mode = s->mode();
     {
         std::lock_guard<std::mutex> l(mu_);
         s->queued = false;
@@ -2730,6 +3029,11 @@ bool ChgLog::flush(const ScopeRef& s)
             batch.assign(s->log->tail.begin() + (ptrdiff_t)from, s->log->tail.end());
             fd = s->log->tfd;
             size = s->log->tsize;
+            msize = s->log->msize;
+            hd = s->log->h;
+            owed = s->head_due.load();
+            keep = s->log->owes_more;
+            join = from ? s->log->tail[from - 1].pos : s->log->base ? s->log->base->pos : 0;
             enter(*s);
         }
     }
@@ -2747,40 +3051,89 @@ bool ChgLog::flush(const ScopeRef& s)
         return false;
     }
     int err = 0;
-    uint64_t n = 0;
-    for (TailRow& r : batch) {
-        if (!write_all(fd->fd, r.raw.data(), r.raw.size())) {
-            err = errno ? errno : EIO;
-            break;
+    uint64_t n = 0, more = msize;
+    size_t split = 0;
+    auto put = [&](const FdRef& to, uint64_t at, uint64_t& len, size_t a, size_t b) {
+        for (size_t i = a; !err && i < b; i++) {
+            TailRow& r = batch[i];
+            if (!write_all(to->fd, r.raw.data(), r.raw.size()))
+                err = errno ? errno : EIO;
+            r.at = (uint32_t)(at + len);
+            len += r.raw.size();
         }
-        r.at = (uint32_t)(size + n);
-        n += r.raw.size();
+        if (!err && a < b && fsync(to->fd) != 0)
+            err = errno ? errno : EIO;
+    };
+    for (uint64_t end = size; !msize && !keep && split < batch.size() && (end += batch[split].len) <= kTailKept;)
+        split++;
+    put(fd.tail, size, n, 0, split);
+    if (!err && split < batch.size()) {
+        if (msize) {
+            uint64_t len = 0;
+            put(fd.more, msize, len, split, batch.size());
+            more = msize + len;
+        } else {
+            std::vector<uint32_t> at;
+            size_t k = split;
+            if (split)
+                join = batch[split - 1].pos;
+            if (!rows_write(s->files + "more", more_head(hd, join, size + n), batch, k, UINT64_MAX, fd, mode, at, more) ||
+                !(fd.more = fd_open(s->files + "more", O_RDWR | O_APPEND)))
+                err = errno ? errno : EIO;
+            for (size_t i = 0; !err && i < at.size(); i++)
+                batch[split + i].at = at[i];
+        }
     }
-    if (!err && !batch.empty() && fsync(fd->fd) != 0)
-        err = errno ? errno : EIO;
-    bool torn = err && err != EROFS && ftruncate(fd->fd, (off_t)size) != 0;
+    bool torn = err && err != EROFS && ftruncate(fd.tail->fd, (off_t)size) != 0;
+    if (err && err != EROFS && split < batch.size())
+        torn = (msize ? ftruncate(fd.more->fd, (off_t)msize) != 0 : !keep && !more_gone(s->files + "more")) || torn;
     if (torn)
         fprintf(stderr, "funeos: chglog: %stail not cut: %s\n", s->files.c_str(), strerror(errno));
+    FdRef made = msize ? nullptr : fd.more;
     fd.reset();
+    bool ahead = false;
+    if (!err && (owed || split < batch.size())) {
+        std::vector<uint8_t> hb = head_bytes(hd);
+        ahead = write_atomic(s->files + "head", hb.data(), hb.size(), "", mode);
+        s->head_due = !ahead;
+        if (!ahead)
+            fprintf(stderr, "funeos: chglog: %shead not written: %s\n", s->files.c_str(), strerror(errno));
+    }
     bool big = false;
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (made && s->log && s->log->tfd)
+            s->log->tfd.more = std::move(made);
+        made.reset();
         leave(*s);
         if (s->gone || !s->log)
             return false;
         if (err) {
-            failed(s, err);
+            if (keep && err == ENOSPC && !torn)
+                s->state = LogState::Full;
+            else
+                failed(s, err);
             if (torn)
                 s->state = LogState::NotReady;
         } else {
             Log& lg = *s->log;
             lg.written = from + batch.size();
             lg.tsize += n;
+            lg.msize = more;
+            lg.owes_more = lg.owes_more && !more;
+            if (ahead) {
+                lg.vpos = std::max(lg.vpos, hd.pos);
+                lg.vhwm = std::max(lg.vhwm, hd.hwm);
+            }
             for (size_t i = 0; i < batch.size(); i++) {
                 TailRow& r = lg.tail[from + i];
                 lg.dpos = std::max(lg.dpos, r.pos);
-                lg.dhwm = std::max(lg.dhwm, take<uint64_t>(batch[i].raw.data() + 17));
+                if (i < split) {
+                    lg.vpos = std::max(lg.vpos, r.pos);
+                    lg.vhwm = std::max(lg.vhwm, take<uint64_t>(batch[i].raw.data() + 17));
+                }
                 r.at = batch[i].at;
+                r.more = i >= split;
                 std::vector<uint8_t>().swap(r.raw);
             }
             big = lg.bytes >= kLogTailMax || s->state == LogState::Full || s->compact_due;
@@ -2847,7 +3200,7 @@ void ChgLog::seen(const ScopeRef& s)
         std::lock_guard<std::mutex> l(mu_);
         if (s->unit || s->gone || !s->log)
             return;
-        sn = Seen{s->log->h.card, s->log->h.epoch, s->log->dpos, s->log->dhwm, std::min(s->seen_pos, s->log->dpos)};
+        sn = Seen{s->log->h.card, s->log->h.epoch, s->log->vpos, s->log->vhwm, std::min(s->seen_pos, s->log->dpos)};
     }
     std::vector<uint8_t> b = seen_bytes(sn);
     std::string path = s->dir + "/" + kLogSeen;
@@ -2899,8 +3252,10 @@ void ChgLog::compact_job(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& r
     const std::atomic<bool>& stop = stop_of(*s);
     bool quit = persist_->ending(), files = run->phase == ChgRewrite::Phase::Files, gone;
     const char* why = nullptr;
-    FdRef bfd, tfd;
+    FdRef bfd;
+    TailFds tfd;
     Head now;
+    bool keep = false;
     std::vector<TailRow> after;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -2921,6 +3276,7 @@ void ChgLog::compact_job(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& r
             bfd = s->log->bfd;
             tfd = s->log->tfd;
             now = s->log->h;
+            keep = s->log->owes_more;
             if (files)
                 after.assign(s->log->tail.begin() + (ptrdiff_t)run->tl.size(),
                              s->log->tail.begin() + (ptrdiff_t)s->log->written);
@@ -2929,7 +3285,7 @@ void ChgLog::compact_job(const ScopeRef& s, const std::shared_ptr<ChgRewrite>& r
     }
     ChgBuilt nb;
     int e = 0;
-    ChgDone r = why ? ChgDone::Stop : files ? run->finish(now, after, tfd, stop, nb, e)
+    ChgDone r = why ? ChgDone::Stop : files ? run->finish(now, after, tfd, keep, stop, nb, e)
                              : run->step(bfd->fd, tfd, stop, e);
     bfd.reset();
     tfd.reset();
@@ -3029,13 +3385,18 @@ void ChgLog::compacted(const ScopeRef& s, ChgRewrite& run, ChgBuilt& nb, size_t 
     lg.written -= run.tl.size();
     for (size_t i = 0; i < nb.at.size(); i++)
         lg.tail[i].at = nb.at[i];
+    for (size_t i = 0; i < nb.at.size(); i++)
+        lg.tail[i].more = i >= nb.split;
     retail(lg);
     lg.h.floor = nb.h.floor;
     lg.h.drops = nb.h.drops;
     if (run.hd.rfrom && run.same_rule(lg.h))
         lg.h.rfrom = lg.h.rto = lg.h.rlow = 0;
     lg.dpos = std::max(lg.dpos, nb.base->pos);
+    lg.vpos = std::max(lg.vpos, nb.h.pos);
+    lg.vhwm = std::max(lg.vhwm, nb.h.hwm);
     lg.tsize = nb.tsize;
+    lg.msize = nb.msize;
     s->compact_due = lg.h.rfrom != 0;
     s->head_due = false;
     if (s->state == LogState::Full)
@@ -3099,7 +3460,7 @@ int ChgLog::fetch(std::unique_lock<std::mutex>& l, const ScopeRef& s, uint8_t ki
         auto it = lg->at.find({kind, key});
         if (it != lg->at.end()) {
             TailRow row = lg->tail[it->second];
-            FdRef from = lg->tfd;
+            TailFds from = lg->tfd;
             std::vector<uint8_t> rec;
             if (row.raw.empty() && !from)
                 return -1;
@@ -3444,7 +3805,8 @@ bool ChgLog::page(uint64_t card, uint64_t epoch, uint64_t after, size_t count, s
             return false;
         Log* lg = s->log.get();
         std::shared_ptr<Base> b = lg->base;
-        FdRef bfd = lg->bfd, ifd = lg->ifd, tfd = lg->tfd;
+        FdRef bfd = lg->bfd, ifd = lg->ifd;
+        TailFds tfd = lg->tfd;
         if (!bfd || !tfd || (!ifd && b->rows.size() != b->count()))
             return false;
         std::vector<TailRow> tail(lg->tail.begin(), lg->tail.begin() + (ptrdiff_t)lg->written);
@@ -3544,7 +3906,8 @@ void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint6
     std::vector<KindKey> keys;
     std::shared_ptr<Base> b;
     std::vector<TailRow> tail;
-    FdRef fd, tfd;
+    FdRef fd;
+    TailFds tfd;
     auto pick = [&](const uint8_t* p) {
         if (take<uint64_t>(p + 25) == old_id && take<uint64_t>(p + 17) > low)
             keys.emplace_back(p[14], take<uint64_t>(p + 33));
@@ -3628,7 +3991,7 @@ enum : int {
 };
 
 template <class F>
-int each_kind(const Base& b, int fd, const std::vector<TailRow>& tail, const FdRef& tfd, uint8_t k, uint64_t after,
+int each_kind(const Base& b, int fd, const std::vector<TailRow>& tail, const TailFds& tfd, uint8_t k, uint64_t after,
               bool first, const std::atomic<bool>& stop, F&& fn)
 {
     auto skip = [&](uint8_t kind, uint64_t key) { return kind != k ? kind < k : !first && key <= after; };
@@ -3854,7 +4217,8 @@ int ChgLog::scan_from(uint64_t card, LogKind kind, uint64_t after, bool first,
 {
     uint8_t k = (uint8_t)kind;
     std::shared_ptr<Base> b;
-    FdRef fd, tfd;
+    FdRef fd;
+    TailFds tfd;
     std::vector<TailRow> tail;
     ScopeRef s;
     {

@@ -390,6 +390,7 @@ extern const char* const kM500NextKey;
 extern const char* const kM500StartedRestart;
 extern const char* const kM500LostWriting;
 extern const char* const kM500UsbBack;
+extern const char* const kM500LoaderBack;
 extern const char* const kM500Locked;
 extern const char* const kM500LockedRestore;
 extern const char* const kM500NotFastboot;

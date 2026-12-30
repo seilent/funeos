@@ -232,6 +232,7 @@ Flow::Step Flow::m500_step(const Seen& s)
         io_.log.line("m500 at usb address " + std::to_string(s.dev.addr));
     m5_.cut_at = 0;
     m5_.init = s.kind == UnitKind::M500Init ? s.dev.id : "";
+    m5_.loader = s.kind == UnitKind::M500Fastboot;
     m5_.addr = s.dev.addr;
     m5_.seen_at = io_.clock.now_ms() + 1;
     if (m5_.boot_at)
@@ -269,7 +270,7 @@ Flow::Step Flow::m5_none(const Seen& s)
         return again(kPollMs);
     if (m5_.cut_at) {
         if (io_.clock.now_ms() + 1 - m5_.cut_at < kBackMs) {
-            wait_line(kM500UsbBack);
+            wait_line(m5_.loader ? kM500LoaderBack : kM500UsbBack);
             return again(kPollMs);
         }
         m5_.cut_at = 0;
@@ -527,6 +528,8 @@ bool Flow::m5_fb_ours(Fastboot& fb, const Seen& s, Step& w)
             FbReply p = fb.getvar(std::string("partition-size:") + kParts[i] + "_a");
             if (p.ok() && fb_number(trimmed(p.text), size) && size == m500_guess::kPartSizes[i])
                 continue;
+            if (m5_cut(fb, w))
+                return false;
             std::string text = std::string(kParts[i]) + " " + (p.ok() ? p.text : fb_reply_text(p));
             io_.log.line("m500 fastboot: another player's partitions, " + text);
             w = m5_stop("loader", fill(kM500NotLoader, {journal_shown(text)}));
@@ -840,6 +843,8 @@ Flow::Step Flow::m5_fastboot(const Seen& s)
         if (const UptEntry* x = m5_.rel.entry(n))
             need = std::max<uint64_t>(need, x->size);
     UsbError e = fb.open(s.dev, false, serial_, kFbM500, need);
+    if ((e == UsbError::Pipe || e == UsbError::Io) && m5_.cuts < kM500CutsMax)
+        return reconnect();
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
     opened();
@@ -898,6 +903,17 @@ std::string Flow::m5_reads(Fastboot& fb, const std::string& var)
     return r.ok() ? r.text : "";
 }
 
+bool Flow::m5_cut(Fastboot& fb, Step& w)
+{
+    if (!lost() && !fb.tainted())
+        return false;
+    FbReply r;
+    r.status = fb.tainted() ? fb.fault().status : FbStatus::Usb;
+    r.usb = fb.tainted() ? fb.fault().usb : UsbError::NoDevice;
+    w = m5_fb_fail(fb, fb.tainted() ? fb_what(fb.fault().cmd, "") : "the boot state read", r);
+    return true;
+}
+
 bool Flow::m5_put_in(int slot) const
 {
     return slots_of(j_).put == slot || j_.kept("fb_slot") == slot_letter(slot);
@@ -936,12 +952,17 @@ bool Flow::m5_home(Fastboot& fb, int slot, bool live, int& to, Step& w)
     bool record = k.hiby == slot || live;
     if (!record)
         to = m5_signs(fb, slot);
-    if (to < 0 || (record && !k.seen && to != slot && m5_reads(fb, "slot-successful:" + slot_letter(to)) != "yes")) {
+    bool none =
+        to < 0 || (record && !k.seen && to != slot && m5_reads(fb, "slot-successful:" + slot_letter(to)) != "yes");
+    bool stay = to == slot && !(record && (k.touched || (k.ran && m5_spent(fb, 1 - slot))));
+    if (m5_cut(fb, w))
+        return false;
+    if (none) {
         w = m5_stop("no_hiby", to < 0 ? kM500NotFound : kM500NoHiby);
         fb.reboot();
         return false;
     }
-    if (to == slot && !(record && (k.touched || (k.ran && m5_spent(fb, 1 - slot))))) {
+    if (stay) {
         fb.reboot();
         w = j_.add("done", unix_text()) ? done("done", kM500StateHiby) : journal_failed();
         return false;
@@ -960,6 +981,8 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
     bool live = k.live == slot && k.hiby == 1 - slot &&
                 (m5_.runs == slot || m5_reads(fb, "slot-successful:" + here) != "yes" ||
                  m5_reads(fb, "slot-retry-count:" + here) == kOwnStarts);
+    if (m5_cut(fb, w))
+        return false;
     if (kind_ == "m500-restore")
         return m5_home(fb, slot, live, to, w);
     int android = slot_index(m5_.slot);
@@ -989,6 +1012,8 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
         code = "first_start";
         text = kM500FirstStart;
     }
+    if (m5_cut(fb, w))
+        return false;
     if (text) {
         w = m5_stop(code, text);
         fb.reboot();
@@ -1004,11 +1029,11 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
 Flow::Step Flow::m5_fb_fail(Fastboot& fb, const std::string& what, const FbReply& r)
 {
     fb.close();
-    if (lost())
-        return reconnect();
     std::string text = fb_reply_text(r), back = io_.ui.restore_hiby(false);
     bool wrote = flow_wrote();
     io_.log.line("m500 fastboot " + what + ": " + text);
+    if (lost() || (r.status == FbStatus::Usb && m5_.cuts < kM500CutsMax))
+        return reconnect();
     if (r.ok())
         return told(Outcome::Failed, "answer", fill(kM500Answer, {what, journal_shown(r.text)}), state_name());
     bool writes = what.rfind("the write of ", 0) == 0 || what.rfind("the erase of ", 0) == 0 ||
@@ -1184,8 +1209,13 @@ Flow::Step Flow::m5_leave(Fastboot& fb, int slot)
     if (!r.ok())
         return m5_fb_fail(fb, fb_what("set_active:" + slot_letter(slot), ""), r);
     std::string id = fb.id();
-    fb.reboot();
+    r = fb.reboot();
     fb.close();
+    if (!r.ok()) {
+        nap(kTickMs);
+        if (!gone(id, 0, UnitKind::M500Fastboot))
+            return m5_fb_fail(fb, "the restart", r);
+    }
     lost_at_ = usb_.lost;
     if (!j_.add("reboot", "fastboot"))
         return journal_failed();

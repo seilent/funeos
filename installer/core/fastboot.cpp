@@ -56,8 +56,8 @@ const char* probe_name(FbProbe p)
 
 }
 
-const FbLoader kFbA105 = {"a105", "0x19000000", true, false},
-               kFbM500 = {"m500", m500_guess::kDownloadMin, false, true};
+const FbLoader kFbA105 = {"a105", "0x19000000", true, false, false},
+               kFbM500 = {"m500", m500_guess::kDownloadMin, false, true, true};
 
 const char* fb_status_name(FbStatus s)
 {
@@ -365,6 +365,15 @@ FbReply Fastboot::send(const std::string& cmd, uint64_t timeout_ms)
 FbReply Fastboot::getvar(const std::string& name) { return command("getvar:" + name, kFbGetvarMs); }
 
 FbReply Fastboot::download(const uint8_t* data, size_t n)
+{
+    if (open_ && loader_->stay_awake)
+        t_.stay_awake();
+    FbReply r = transfer(data, n);
+    t_.rest();
+    return r;
+}
+
+FbReply Fastboot::transfer(const uint8_t* data, size_t n)
 {
     FbReply r;
     if (n == 0 || n > max_ || n > UINT32_MAX) {

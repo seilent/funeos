@@ -348,13 +348,18 @@ public:
         });
     }
 
+    void rest() override
+    {
+        rest_ = true;
+        if (awake_.joinable())
+            awake_.join();
+    }
+
     void close() override
     {
         if (!h_)
             return;
-        rest_ = true;
-        if (awake_.joinable())
-            awake_.join();
+        rest();
         for (uint8_t i : claimed_)
             libusb_release_interface(h_, i);
         claimed_.clear();

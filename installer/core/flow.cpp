@@ -570,13 +570,14 @@ Flow::Step Flow::reconnect()
         return again(kSlowMs);
     if (b == Board::M500 && (m5_.left_at || m5_.boot_at))
         return again(kSlowMs);
-    if (b == Board::M500 && !m5_.init.empty() && gate_ != Gate::Reconnect && (m5_.fune || !flow_wrote()) &&
-        m5_.cuts < kM500CutsMax) {
+    bool init = !m5_.init.empty() && (m5_.fune || !flow_wrote());
+    if (b == Board::M500 && (m5_.loader || init) && gate_ != Gate::Reconnect && m5_.cuts < kM500CutsMax) {
         io_.log.line("the connection to the player was lost, read again once it is back");
         m5_.cuts++;
         m5_.cut_at = m5_.cut_from = io_.clock.now_ms() + 1;
+        m5_.wiped = false;
         usb_.close();
-        present(Gate::Wait, kM500UsbBack);
+        present(Gate::Wait, m5_.loader ? kM500LoaderBack : kM500UsbBack);
         return again(kSlowMs);
     }
     if (b == Board::A30 || b == Board::DX160 || b == Board::M500) {
@@ -1064,7 +1065,7 @@ Flow::Step Flow::wait_state(const Seen& s)
     bool back = held && ((m5_.cut_at && now - m5_.cut_from < kSetupMs) ||
                          (!m5_.init.empty() && !m5_.left_at && now - m5_.seen_at < kSetupMs));
     if (back)
-        wait_line(kM500UsbBack);
+        wait_line(m5_.loader ? kM500LoaderBack : kM500UsbBack);
     else if (s.state == "two-units")
         show(Gate::One);
     else if (s.state == "other-serial")

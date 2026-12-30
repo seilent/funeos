@@ -203,7 +203,7 @@ struct M5Run {
     std::string model, slot, read_fw, inode, wait, inf, init;
     uint64_t left_at = 0, boot_at = 0, cut_at = 0, cut_from = 0, seen_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
-    bool home = false, wiped = false, staged = false;
+    bool home = false, wiped = false, staged = false, loader = false;
     int before = -1, runs = -1, cuts = 0;
     uint8_t addr = 0;
 };
@@ -237,6 +237,7 @@ public:
     }
     UsbError reset() override { return seen(t_.reset()); }
     void stay_awake() override { t_.stay_awake(); }
+    void rest() override { t_.rest(); }
     void close() override { t_.close(); }
 
 private:
@@ -588,6 +589,7 @@ private:
     bool m5_driver(Step& w);
     bool m5_known(Adb& a, const Seen& s, Step& w);
     std::string m5_reads(Fastboot& fb, const std::string& var);
+    bool m5_cut(Fastboot& fb, Step& w);
     bool m5_put_in(int slot) const;
     bool m5_spent(Fastboot& fb, int slot);
     bool m5_whole(Fastboot& fb, int slot);

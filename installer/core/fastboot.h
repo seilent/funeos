@@ -19,7 +19,7 @@ enum class FbProbe { Ours, Other, Silent, Desync };
 struct FbLoader {
     const char* board;
     const char* download_max;
-    bool serial_probe, at_least;
+    bool serial_probe, at_least, stay_awake;
 };
 
 extern const FbLoader kFbA105, kFbM500;
@@ -80,6 +80,7 @@ public:
     bool flush();
 
 private:
+    FbReply transfer(const uint8_t* data, size_t n);
     FbReply reply(uint64_t timeout_ms);
     FbReply send(const std::string& cmd, uint64_t timeout_ms);
     FbProbe check(const UsbDevice& d, const std::string& want, UsbError& e);

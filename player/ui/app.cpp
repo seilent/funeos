@@ -67444,6 +67444,11 @@ Keyboard* App::keypad()
 
 bool App::keys_whole() const { return backend_.layer_whole(kOvKeys, kbd_.keys_seq()); }
 
+bool App::keys_late() const
+{
+    return style_keys_up() && kbd_.dressed() && backend_.gpu_on() && !backend_.cpu_run() && !keys_whole();
+}
+
 bool App::fan_whole() const
 {
     return backend_.layer_whole(kOvFan, kbd_.fan_seq(0)) || backend_.warm_miss(kOvFan);
@@ -67452,10 +67457,15 @@ bool App::fan_whole() const
 bool App::style_waits(RestTick& rt) const
 {
     if constexpr (board::kStyleUi) {
-        if (!style_on() || !style_.page_waits())
+        if (!style_on())
             return false;
+        if (!style_.page_waits()) {
+            if (keys_late())
+                rt.wait[rt.wait_n++] = kOvKeys;
+            return false;
+        }
         rt.page_wait = style_.wait_ids(rt.wait, rt.wait_n);
-        if (!rt.page_wait && style_.keys_wait())
+        if (!rt.page_wait && (style_.keys_wait() || keys_late()))
             rt.wait[rt.wait_n++] = kOvKeys;
         return true;
     }

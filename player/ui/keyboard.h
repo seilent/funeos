@@ -273,6 +273,7 @@ private:
         int64_t at = -1, out = -1;
     };
     KeyFade fades_[kFades];
+    int64_t fade_late_ = -1;
     int fade_at(const KeyFade& k, int64_t now) const;
     int fade_of(int code) const;
     void fade_in(int code, int64_t now);

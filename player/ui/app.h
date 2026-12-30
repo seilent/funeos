@@ -5113,6 +5113,7 @@ private:
     Keyboard* keypad();
     bool kbd_still() const { return over_ == Over::Keyboard && !over_moving_ && !over_closing_; }
     bool keys_whole() const;
+    bool keys_late() const;
     bool fan_whole() const;
     uint32_t keys_version() const;
     Painted keys_content(uint32_t v, Canvas& c, int ox, int oy, int a);

@@ -15067,7 +15067,12 @@ void App::new_list(int64_t now)
 
 void App::shift_list(const std::string& source, int d, int64_t now)
 {
-    if (!shown_lists_ || list_refused(list_check(""), "", now) || !pled_.shift(*shown_lists_, source, d))
+    if (!shown_lists_ || list_refused(list_check(""), "", now))
+        return;
+    int moved = pled_.shift(*shown_lists_, source, d);
+    if (moved < 0)
+        toast_.show(now, "playlist not saved", "");
+    if (moved <= 0)
         return;
     show_lists(now);
     (top() == PageId::Playlists ? playlists_.pane() : hub_.pane()).ensure_visible(now);

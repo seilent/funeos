@@ -38,7 +38,7 @@ using namespace fd::inst;
 
 namespace {
 
-constexpr uint64_t kStatusMs = 30000;
+constexpr uint64_t kStatusMs = 10000;
 
 std::atomic<int> g_stop{0};
 #ifdef _WIN32

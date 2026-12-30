@@ -123,6 +123,7 @@ public:
     LogPut apply(uint64_t card, const std::vector<uint8_t>& entry);
     void here(uint64_t card, LogKind kind, uint64_t key, bool on);
     bool find(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
+    int lookup(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
     bool rekey(uint64_t card, LogKind kind, uint64_t from, uint64_t to, const std::string& name);
     bool seeding(uint64_t card, LogKind kind);
     bool unread(uint64_t card, LogKind kind);
@@ -203,7 +204,6 @@ private:
     LogPut store(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only, bool held);
     LogPut pend_put(const ScopeRef& s, const uint8_t* e, size_t n, uint8_t on, bool here_only);
     uint64_t top(const ChgScope& s) const;
-    int lookup(uint64_t card, LogKind kind, uint64_t key, LogRec& out);
     void kick();
     bool parked(const ChgScope& s) const;
     const std::atomic<bool>& stop_of(const ChgScope& s) const;

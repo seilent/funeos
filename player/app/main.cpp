@@ -23475,6 +23475,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
+    auto set_owed = std::make_shared<SettingsOwed>();
+    set_owed->gone = settings_gone(prefs.text());
+    prefs.set_owed(set_owed);
     bool first_start = !safe && prefs.first_start();
     ScanOptions so{dirs.root, dirs.data, dirs.run, FD_DEV_ENV("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     so.pkg = board::kPlayerPkg;
@@ -23559,7 +23562,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kHosted)
         if (!mount_watch.out())
             watch_library();
-    auto set_owed = std::make_shared<SettingsOwed>();
     ident.log().unit_ready = [&ident, data = dirs.data, set_owed] {
         eq_finds(ident.log(), data);
         settings_finds(ident.log(), data + "/settings.ini", set_owed.get());

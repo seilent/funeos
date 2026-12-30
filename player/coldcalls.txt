@@ -14,6 +14,7 @@ fd::ChgLog::find
 fd::ChgLog::findable
 fd::ChgLog::found
 fd::ChgLog::hold
+fd::ChgLog::lookup
 fd::ChgLog::rows
 fd::ChgLog::scan
 fd::ChgLog::skipped

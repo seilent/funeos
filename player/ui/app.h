@@ -3959,6 +3959,7 @@ private:
     void log_prefs(const Prefs& was, const Prefs& now, LogBy by);
     bool put_setting(const std::string& key, const std::string& value, int64_t now, std::string& why);
     std::string setting_now(const std::string& key) const;
+    void settings_return(int64_t now);
     void setting_back(const std::string& key, const std::string& from, const std::string& to);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);

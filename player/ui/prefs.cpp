@@ -576,10 +576,8 @@ std::string prefs_text(const Prefs& p)
     kv("navOrder", kNavOrders[(int)p.nav_order]);
     kv("navButton", kNavButtonWords[(int)p.nav_button]);
     kv("gestures", p.gestures ? "on" : "off");
-    if (p.pull.fixed())
-        kv("pullTiles", pull_tiles_text(p.pull));
-    if (p.pull.iconed())
-        kv("pullIcons", pull_icons_text(p.pull));
+    kv("pullTiles", pull_tiles_text(p.pull));
+    kv("pullIcons", pull_icons_text(p.pull));
     kv("kanaKeys", p.kana_keys ? "on" : "off");
     kv("accentKeys", p.accent_keys ? "on" : "off");
     kv("artists", kArtistsBy[(int)p.artists]);
@@ -723,10 +721,6 @@ std::string prefs_backup_text(const Prefs& p)
         if (at != std::string::npos)
             t.erase(at + 1, t.find('\n', at + 1) - at);
     }
-    if (!q.pull.fixed())
-        t += "pullTiles=" + pull_tiles_text(q.pull) + "\n";
-    if (!q.pull.iconed())
-        t += "pullIcons=" + pull_icons_text(q.pull) + "\n";
     return t;
 }
 
@@ -830,6 +824,21 @@ bool sync_value_ok(const std::string& key, const std::string& value)
     return it != m.end() && it->second == value;
 }
 
+std::set<std::string> settings_gone(const std::string& text)
+{
+    std::map<std::string, std::string> lines = ini_map(text);
+    std::set<std::string> gone;
+    auto look = [&](const char* k) {
+        if (sync_setting(k) && !lines.count(k))
+            gone.insert(k);
+    };
+    for (const char* k : kSyncKeys)
+        look(k);
+    for (const char* k : kSyncExtra)
+        look(k);
+    return text.empty() ? std::set<std::string>() : gone;
+}
+
 void settings_enter(ChgLog& log, const std::map<std::string, std::string>& values, LogBy by, SettingsOwed* owed)
 {
     LogProv pv;
@@ -842,6 +851,8 @@ void settings_enter(ChgLog& log, const std::map<std::string, std::string>& value
         if (!owed)
             continue;
         std::lock_guard<std::mutex> l(owed->mu);
+        owed->gone.erase(kv.first);
+        owed->back.erase(kv.first);
         if (r == LogPut::NotReady || r == LogPut::Full)
             owed->values[kv.first] = kv.second;
         else
@@ -851,26 +862,50 @@ void settings_enter(ChgLog& log, const std::map<std::string, std::string>& value
 
 void settings_finds(ChgLog& log, const std::string& path, SettingsOwed* owed)
 {
-    std::map<std::string, std::string> late;
+    std::map<std::string, std::string> late, back;
+    std::set<std::string> gone;
     if (owed) {
         std::lock_guard<std::mutex> l(owed->mu);
         late = owed->values;
     }
     settings_enter(log, late, LogBy::Unit, owed);
+    if (owed) {
+        std::lock_guard<std::mutex> l(owed->mu);
+        gone = owed->gone;
+    }
+    std::set<std::string> none;
+    for (const std::string& k : gone) {
+        LogRec cur;
+        LogEntry e;
+        int got = log.lookup(0, LogKind::Setting, hash64(k), cur);
+        if (got > 0 && !cur.tomb && log_parse(cur.entry, e) && !(e.item.flags & kLogGone))
+            back[k] = e.item.value;
+        else if (got >= 0)
+            none.insert(k);
+    }
+    if (!gone.empty()) {
+        std::lock_guard<std::mutex> l(owed->mu);
+        for (const std::string& k : none)
+            owed->gone.erase(k);
+        owed->back = back;
+        owed->given = !back.empty();
+    }
     std::vector<uint8_t> b;
-    if (!read_file(path, b, 1u << 20))
+    if (!read_file(path, b, 1u << 20) || b.empty())
         return;
-    std::string data = dir_of(path);
+    std::string data = dir_of(path), text(b.begin(), b.end());
+    std::map<std::string, std::string> lines = ini_map(text);
     LogProv pv;
-    for (const auto& kv : sync_settings(std::string(b.begin(), b.end()))) {
+    for (const auto& kv : sync_settings(text)) {
         LogItem it;
         LogRec cur;
-        if (late.count(kv.first))
+        if (late.count(kv.first) || back.count(kv.first))
             continue;
         it.name = kv.first;
         it.value = sync_value(kv.first, kv.second, data);
         if (log.find(0, LogKind::Setting, hash64(kv.first), cur)) {
-            log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
+            if (lines.count(kv.first))
+                log.found(0, LogKind::Setting, hash64(kv.first), it, pv);
             continue;
         }
         it.flags = kLogSeed;
@@ -1637,6 +1672,27 @@ bool PrefStore::tick(int64_t now)
     return true;
 }
 
+std::string PrefStore::less_gone(const std::string& text) const
+{
+    std::set<std::string> gone;
+    if (owed_) {
+        std::lock_guard<std::mutex> l(owed_->mu);
+        gone = owed_->gone;
+    }
+    if (gone.empty())
+        return text;
+    std::map<std::string, std::string> plain = ini_map(prefs_text(Prefs{})), now = ini_map(text);
+    std::string out;
+    for (size_t at = 0; at < text.size();) {
+        size_t nl = text.find('\n', at), end = nl == std::string::npos ? text.size() : nl + 1;
+        std::string key = text.substr(at, text.find('=', at) - at);
+        if (!gone.count(key) || now[key] != plain[key])
+            out.append(text, at, end - at);
+        at = end;
+    }
+    return out;
+}
+
 uint64_t PrefStore::flush()
 {
     bool owed = disk_ == Disk::Unread && !(p_ == base_);
@@ -1647,7 +1703,7 @@ uint64_t PrefStore::flush()
         return 0;
     std::string s;
     if (disk_ == Disk::Ours)
-        s = text_ = prefs_file_text(p_);
+        s = text_ = less_gone(prefs_file_text(p_));
     else if (!under_text(s))
         return 0;
     return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);

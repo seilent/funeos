@@ -43335,6 +43335,7 @@ void App::tick_at(int64_t now, bool frame_only)
             settings_.set_info(settings_info(), now);
     }
     web_tick(now);
+    settings_return(now);
     sync_tick(now);
     if (first_open_ && shown(PageId::FirstStart)) {
         first_clock(now);

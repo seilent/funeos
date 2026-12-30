@@ -1,7 +1,10 @@
 #pragma once
+#include <atomic>
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -142,7 +145,12 @@ bool sync_value_ok(const std::string& key, const std::string& value);
 struct SettingsOwed {
     std::mutex mu;
     std::map<std::string, std::string> values;
+    std::map<std::string, std::string> back;
+    std::set<std::string> gone;
+    std::atomic<bool> given{false};
 };
+
+std::set<std::string> settings_gone(const std::string& text);
 
 void settings_enter(ChgLog& log, const std::map<std::string, std::string>& values, LogBy by, SettingsOwed* owed);
 void settings_finds(ChgLog& log, const std::string& path, SettingsOwed* owed = nullptr);
@@ -387,6 +395,9 @@ public:
     void load();
     const Prefs& get() const { return p_; }
     const PrefsRead& read() const { return read_; }
+    const std::string& text() const { return text_; }
+    void set_owed(std::shared_ptr<SettingsOwed> o) { owed_ = std::move(o); }
+    void touch() { dirty_ = true; }
     uint32_t rev() const { return rev_; }
     void set(const Prefs& p, int64_t now);
     void fit(const Prefs& p);
@@ -403,6 +414,7 @@ private:
     enum class Got : uint8_t { Text, None, Failed };
 
     static int64_t delay();
+    std::string less_gone(const std::string& text) const;
     Got take_text(bool tell);
     Got count_read(Got got);
     bool under_text(std::string& out);
@@ -414,6 +426,7 @@ private:
     PrefsRead read_;
     std::string text_;
     Disk disk_ = Disk::Ours;
+    std::shared_ptr<SettingsOwed> owed_;
     bool told_ = false;
     bool dirty_ = false;
     int64_t changed_ = 0;

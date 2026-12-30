@@ -114,6 +114,31 @@ void App::setting_back(const std::string& key, const std::string& from, const st
     prefs_->flush();
 }
 
+void App::settings_return(int64_t now)
+{
+    if (!set_owed_ || !set_owed_->given || !prefs_ || prefs_->unread() || settings_.editing())
+        return;
+    std::map<std::string, std::string> back, plain = sync_settings(prefs_text(Prefs{}));
+    {
+        std::lock_guard<std::mutex> l(set_owed_->mu);
+        back.swap(set_owed_->back);
+        set_owed_->given = false;
+    }
+    for (const auto& kv : back) {
+        std::string why;
+        auto at = plain.find(kv.first);
+        bool theirs = at != plain.end() && at->second != kv.second && setting_now(kv.first) == at->second;
+        bool set = theirs && put_setting(kv.first, kv.second, now, why);
+        if (theirs)
+            log_event("funeos: settings.ini had no %s, %s%s\n", kv.first.c_str(),
+                      set ? "set again from the change log" : "not set again: ", why.c_str());
+        if (theirs && !set)
+            continue;
+        std::lock_guard<std::mutex> l(set_owed_->mu);
+        set_owed_->gone.erase(kv.first);
+    }
+}
+
 std::shared_ptr<Took> App::sync_own(const SyncPass& p, int64_t now, std::string& why, bool& held)
 {
     const LogEntry& e = p.entry;
@@ -156,6 +181,12 @@ std::shared_ptr<Took> App::sync_own(const SyncPass& p, int64_t now, std::string&
     }
     if (!put_setting(key, e.item.value, now, why))
         return nullptr;
+    if (set_owed_) {
+        std::lock_guard<std::mutex> l(set_owed_->mu);
+        set_owed_->back.erase(key);
+        if (set_owed_->gone.erase(key))
+            prefs_->touch();
+    }
     prefs_->flush();
     auto t = std::make_shared<Took>();
     auto back = std::make_shared<std::string>(was);

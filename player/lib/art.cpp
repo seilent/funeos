@@ -1961,7 +1961,12 @@ bool ArtService::start(const std::string& cache_root, const std::string& data_di
     if (efd_ < 0 || !arena_.init(kArtArena))
         return false;
     arena_span_ = {arena_.base(), arena_.mapped()};
-    arena_.set_room([this] { return gate_left(); });
+    arena_.set_room([this] {
+        long over = 0;
+        size_t left = gate_left(room_first_, &over);
+        mem::g_cover_kb = (int)std::min(over, (long)(kArtArena >> 10));
+        return left;
+    });
     th_ = std::thread([this] { run(); });
     pthread_setname_np(th_.native_handle(), "fd-art");
     return true;
@@ -7463,7 +7468,7 @@ bool ArtService::take_cover(CoverDone& out)
     return true;
 }
 
-size_t ArtService::gate_left()
+size_t ArtService::gate_left(bool first, long* over)
 {
     std::function<bool(long&, long&)> mem;
     long gate;
@@ -7479,7 +7484,13 @@ size_t ArtService::gate_left()
     if constexpr (board::kRoomByFree)
         if (avail >= 0)
             left = std::min(left, avail - board::kAheadFloorKb);
-    size_t n = left > 0 ? (size_t)left << 10 : 0;
+    left = std::max(left, 0L);
+    long more = first && board::kMemFloorKb > 0 && !board::kRoomByFree ? avail - board::kAheadFloorKb - left : 0;
+    if (more > 0)
+        left += more;
+    if (over)
+        *over = std::max(more, 0L);
+    size_t n = (size_t)left << 10;
     return n > pledge_ ? n - pledge_ : 0;
 }
 
@@ -7498,13 +7509,13 @@ bool ArtService::parked_due() const { return parked_any() && mono_ns() >= parked
 ArtService::Parked ArtService::parked_take()
 {
     auto best = parked_.end();
-    for (auto it = parked_.begin(); it != parked_.end(); ++it) {
-        if (!parked_may(*it))
-            continue;
-        if (best == parked_.end() || it->need < best->need ||
-            (it->need == best->need && it->first && !best->first))
+    auto before = [this](const Parked& a, const Parked& b) {
+        return a.first != b.first ? a.first != parked_turn_ : a.need < b.need;
+    };
+    for (auto it = parked_.begin(); it != parked_.end(); ++it)
+        if (parked_may(*it) && (best == parked_.end() || before(*it, *best)))
             best = it;
-    }
+    parked_turn_ = best->first;
     Parked p = std::move(*best);
     parked_.erase(best);
     return p;
@@ -7536,7 +7547,8 @@ void ArtService::park(Job j, bool fill, bool first, size_t need)
         auto same = [&](const Job& q) { return q.src.id == j.src.id && q.px == j.px; };
         if (fill ? held_ : work_drop_ || (first_on_ && same(first_)) || std::any_of(jobs_.begin(), jobs_.end(), same))
             return;
-        Parked p{std::move(j), fill, first || (!fill && work_first_), need};
+        first = first || (!fill && work_first_);
+        Parked p{std::move(j), fill, first, need};
         if (fly_stop_ && p.job.list) {
             shed = post_stopped(p);
         } else {
@@ -7563,7 +7575,7 @@ void ArtService::park(Job j, bool fill, bool first, size_t need)
         wake();
     if (tell)
         log_event("funeos: art %016llx waits for memory, needs %zu kB of %zu kB left\n", (unsigned long long)id,
-                  need >> 10, gate_left() >> 10);
+                  need >> 10, gate_left(first) >> 10);
 }
 
 void ArtService::memory_freed()
@@ -8810,6 +8822,15 @@ bool ArtService::stopped(const Job& j)
 
 void ArtService::work(const Job& j, bool fill, bool first, bool ahead)
 {
+    room_first_ = first && !fill;
+    struct RoomEnd {
+        bool& on;
+        ~RoomEnd()
+        {
+            on = false;
+            mem::g_cover_kb = 0;
+        }
+    } room_end{room_first_};
     bool timed = log_info_on() && !fill && !ahead, clocked = log_info_on(), thumbs = j.src.thumbs;
     if constexpr (board::kStyleUi)
         if (j.src.photo)
@@ -9628,7 +9649,7 @@ bool ArtService::area_step(std::unique_lock<std::mutex>& l)
         area_index();
     else if (t == AreaTask::Sweep)
         area_sweep_step();
-    else if (waited && waited > gate_left())
+    else if (waited && waited > gate_left(first))
         park(std::move(j), fill, first, waited);
     else
         work(j, fill, first, t == AreaTask::Ahead);
@@ -10323,7 +10344,7 @@ void ArtService::run()
             pre_next_ = mono_ns() + pre_gap_ns_;
             continue;
         }
-        if (waited && waited > gate_left()) {
+        if (waited && waited > gate_left(first)) {
             rest_at = rest;
             park(std::move(j), fill, first, waited);
             continue;

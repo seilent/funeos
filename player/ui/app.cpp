@@ -48626,7 +48626,8 @@ void App::wake(int64_t now)
         np_.unidle(now);
     np_.lyric_cut();
     bd_dirty_ = true;
-    bool lock = lock_armed_ && lock_on() && !storage_;
+    lock_armed_ = lock_armed_ && lock_on();
+    bool lock = lock_armed_ && !storage_;
     wake_art(lock);
     if (!style_on()) {
         now_ = wg_.press = now;
@@ -71188,7 +71189,10 @@ bool App::frame_storage(int64_t now)
             over_ = Over::None;
         }
         land_saver();
-        bool cut = first || lock_shown_;
+        if (!wanted)
+            lock_armed_ = lock_armed_ && lock_on();
+        const bool relock = !wanted && lock_armed_;
+        bool cut = first || lock_shown_ || relock;
         if (wanted && lock_shown_)
             lock_hide();
         if (!wanted && storage_form_ == StoreForm::Formatting)
@@ -71202,8 +71206,10 @@ bool App::frame_storage(int64_t now)
             enter_owed_ = true;
         } else if (!wanted && enter_owed_) {
             enter_owed_ = false;
-            begin_home_enter(now, ms(tok::motion_homeEnterStagger));
-            motion_begin(now);
+            if (!relock) {
+                begin_home_enter(now, ms(tok::motion_homeEnterStagger));
+                motion_begin(now);
+            }
         }
         storage_form_ = storage_form();
         mount_band_.t0 = -1;
@@ -71211,6 +71217,14 @@ bool App::frame_storage(int64_t now)
         cancel_touch();
         full_redraw("frame_at");
         retake = true;
+        if (relock) {
+            if (over_ == Over::Volume) {
+                vol_.dismiss();
+                over_ = Over::None;
+                over_moving_ = over_closing_ = false;
+            }
+            lock_show(now, false, false);
+        }
         style_system(now, cut);
         if (wanted && over_ == Over::Dialog && !over_closing_ && style_draws()) {
             begin_overlay(Over::Dialog, now);

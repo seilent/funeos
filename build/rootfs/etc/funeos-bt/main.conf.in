@@ -4,7 +4,6 @@ Class = 0x00043C
 ControllerMode = bredr
 DiscoverableTimeout = 120
 PairableTimeout = 120
-FastConnectable = false
 JustWorksRepairing = confirm
 
 [Policy]

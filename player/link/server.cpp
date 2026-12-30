@@ -184,8 +184,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
     LinkHello h = hello_;
     if (p->cls != LinkClass::web) {
         h.idle_ms = kLinkIdleMs;
-        h.features2 = 1ull << proto::val::FEATURE2::lowPower |
-                      (uint64_t)app_.link_sync_ok() << proto::val::FEATURE2::syncRun;
+        h.features2 = (uint64_t)app_.link_sync_ok() << proto::val::FEATURE2::syncRun;
     } else {
         h.image_left.clear();
     }

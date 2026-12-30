@@ -1092,10 +1092,10 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
     bool kept = old_version == 9 || old_version == kLibVersion || old_version == kLibReadVersion;
-    const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
+    const OldRec* old = kept && !o_.reparse ? oldt_.find(key, key2, -1) : nullptr;
     bool same = old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) &&
                 old->size == (uint32_t)size && !fills_artist(old->track);
-    if (same && !tags_reread(old->track, fmt, name))
+    if (same && !fresh && !tags_reread(old->track, fmt, name))
         return reuse(p, old->track, st_.reused);
     auto keep = [&](int err) {
         fprintf(stderr, "funeos: scan: %s: %s, its old record is kept\n", rel.c_str(), strerror(err));

@@ -121,7 +121,10 @@ size_t RemoteRows::trim(RemoteKind kind, const std::vector<uint32_t>& keep)
     } else if (!u.over) {
         u.over = true;
         fprintf(stderr, "funeos: %s rows held past the budget, %zu of %zu B kept\n",
-                kind == RemoteKind::Phone ? "phone" : "service", u.bytes, budget);
+                kind == RemoteKind::Phone     ? "phone"
+                : kind == RemoteKind::Service ? "service"
+                                              : "station",
+                u.bytes, budget);
     }
     return gone;
 }

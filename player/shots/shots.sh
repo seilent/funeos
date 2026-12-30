@@ -337,6 +337,12 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ ${pred[reader]} == 1 && ${pred[styleui]} == 1 ]] && shot_list+=(reader:500:railgrid reader:500:railcontents
     reader:500:railread reader:500:railsheet)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
+for radio_how in home empty one long playing waiting failed menu address added name delete np npbuffering npwaiting \
+    settings; do
+    shot_list+=("radio:500:$radio_how")
+    if [[ ${pred[styleui]} == 1 ]]; then shot_list+=("radio:500:$radio_how:rail:teal"); fi
+done
+[[ ${pred[styleui]} == 1 ]] && shot_list+=(radio:500:more:rail:teal)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff
     settings:500:editkey:normalization:normal:accentoff settings:500:focus:normalization:normal:accentoff
@@ -1824,6 +1830,9 @@ bt_shot() {
 apps_shot() {
     [[ $1 == apps:* || $1 == rowpress:*:apps:* ]]
 }
+radio_shot() {
+    [[ $1 == radio:* ]]
+}
 bt_cleared=$("$repo/build/lib/trait.sh" "$board" kBtCleared) || { echo "build.sh: no kBtCleared for $board" >&2; exit 2; }
 has_wifi=$("$repo/build/lib/trait.sh" "$board" kHasWifi) || { echo "build.sh: no kHasWifi for $board" >&2; exit 2; }
 svc_board=$("$repo/build/lib/trait.sh" "$board" kSvcBoard) || { echo "build.sh: no kSvcBoard for $board" >&2; exit 2; }
@@ -1831,6 +1840,7 @@ companion_cleared=$("$repo/build/lib/trait.sh" "$board" kCompanionCleared) ||
     { echo "build.sh: no kCompanionCleared for $board" >&2; exit 2; }
 listed_shot() {
     { [[ $bt_cleared == 1 ]] || ! bt_shot "$1"; } && { [[ $has_wifi == 1 && $svc_board != 0 ]] || ! apps_shot "$1"; } &&
+        { [[ $has_wifi == 1 ]] || ! radio_shot "$1"; } &&
         [[ $companion_cleared == 1 || $1 != btpair:* ]]
 }
 listed=()

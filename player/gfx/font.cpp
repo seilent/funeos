@@ -65,6 +65,51 @@ constexpr int kCapsSetBits = 10, kCapsWays = 4;
 constexpr size_t kCapsSteps = (size_t)kCapsWays << kCapsSetBits;
 constexpr int kCapsZoom = 15;
 
+template <class Seg>
+[[gnu::cold]] int outline_segs(const stbtt_fontinfo* info, int gid, const Seg& seg)
+{
+    stbtt_vertex* v = nullptr;
+    int n = glyph_matched(info, gid) ? 0 : stbtt_GetGlyphShape(info, gid, &v);
+    float x = 0, y = 0, sx = 0, sy = 0;
+    bool open = false;
+    for (int i = 0; i < n; i++) {
+        float nx = v[i].x, ny = v[i].y;
+        if (v[i].type == STBTT_vmove) {
+            if (open)
+                seg(x, y, sx, sy);
+            sx = nx;
+            sy = ny;
+            open = true;
+        } else if (v[i].type == STBTT_vline) {
+            seg(x, y, nx, ny);
+        } else {
+            bool cubic = v[i].type == STBTT_vcubic;
+            float qx[kEdgeCut + 1], qy[kEdgeCut + 1];
+            for (int k = 0; k <= kEdgeCut; k++) {
+                float t = (float)k / kEdgeCut, s = 1 - t;
+                if (cubic) {
+                    qx[k] = s * s * s * x + 3 * s * s * t * v[i].cx + 3 * s * t * t * v[i].cx1 + t * t * t * nx;
+                    qy[k] = s * s * s * y + 3 * s * s * t * v[i].cy + 3 * s * t * t * v[i].cy1 + t * t * t * ny;
+                } else {
+                    qx[k] = s * s * x + 2 * s * t * v[i].cx + t * t * nx;
+                    qy[k] = s * s * y + 2 * s * t * v[i].cy + t * t * ny;
+                }
+            }
+            for (int d = 1; d <= kEdgeCut; d *= 2)
+                if (cubic || d == 1 || d == kEdgeCut)
+                    for (int k = 0; k < kEdgeCut; k += d)
+                        seg(qx[k], qy[k], qx[k + d], qy[k + d]);
+        }
+        x = nx;
+        y = ny;
+    }
+    if (open)
+        seg(x, y, sx, sy);
+    if (v)
+        stbtt_FreeShape(info, v);
+    return n;
+}
+
 const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf", "selawksb.ttf"};
 const char* kLetterFace = "NotoSans-Regular.ttf";
 const char* kSerifFace = "NotoSerifJP-Regular.otf";
@@ -461,47 +506,9 @@ void Fonts::edge_fill(Face& f, Edge& e)
             hi[b] = std::max({hi[b], xa, xb});
         }
     };
-    stbtt_vertex* v = nullptr;
-    int n = glyph_matched(f.info, e.gid) ? 0 : stbtt_GetGlyphShape(f.info, e.gid, &v);
     std::fill(lo, lo + kEdgeBands, FLT_MAX);
     std::fill(hi, hi + kEdgeBands, -FLT_MAX);
-    float x = 0, y = 0, sx = 0, sy = 0;
-    bool open = false;
-    for (int i = 0; i < n; i++) {
-        float nx = v[i].x, ny = v[i].y;
-        if (v[i].type == STBTT_vmove) {
-            if (open)
-                seg(x, y, sx, sy);
-            sx = nx;
-            sy = ny;
-            open = true;
-        } else if (v[i].type == STBTT_vline) {
-            seg(x, y, nx, ny);
-        } else {
-            bool cubic = v[i].type == STBTT_vcubic;
-            float qx[kEdgeCut + 1], qy[kEdgeCut + 1];
-            for (int k = 0; k <= kEdgeCut; k++) {
-                float t = (float)k / kEdgeCut, s = 1 - t;
-                if (cubic) {
-                    qx[k] = s * s * s * x + 3 * s * s * t * v[i].cx + 3 * s * t * t * v[i].cx1 + t * t * t * nx;
-                    qy[k] = s * s * s * y + 3 * s * s * t * v[i].cy + 3 * s * t * t * v[i].cy1 + t * t * t * ny;
-                } else {
-                    qx[k] = s * s * x + 2 * s * t * v[i].cx + t * t * nx;
-                    qy[k] = s * s * y + 2 * s * t * v[i].cy + t * t * ny;
-                }
-            }
-            for (int d = 1; d <= kEdgeCut; d *= 2)
-                if (cubic || d == 1 || d == kEdgeCut)
-                    for (int k = 0; k < kEdgeCut; k += d)
-                        seg(qx[k], qy[k], qx[k + d], qy[k + d]);
-        }
-        x = nx;
-        y = ny;
-    }
-    if (open)
-        seg(x, y, sx, sy);
-    if (v)
-        stbtt_FreeShape(f.info, v);
+    outline_segs(f.info, e.gid, seg);
     int b0 = 0, b1 = kEdgeBands - 1;
     while (b0 <= b1 && lo[b0] > hi[b0])
         b0++;
@@ -1769,6 +1776,36 @@ bool Fonts::glyph_hbox(int fi, int px, int gid, int& x0, int& x1)
     x0 = scale64(a, px, upem_at(f, px)) + dx;
     x1 = scale64(c, px, upem_at(f, px)) + dx;
     return true;
+}
+
+int Fonts::rows_ink64(int fi, int px, int gid, int up64, int down64, int& left64, int& right64)
+{
+    Face& f = face(fi);
+    if (f.state.load(std::memory_order_acquire) != 1)
+        return -1;
+    int u = upem_at(f, px), rise = rise_at(f, px);
+    float k = (float)u / (float)(px * 64), top = (float)(up64 - rise) * k, low = (float)(-down64 - rise) * k;
+    float lo = FLT_MAX, hi = -FLT_MAX;
+    int n = outline_segs(f.info, gid, [&](float x0, float y0, float x1, float y1) {
+        float ya = std::max(std::min(y0, y1), low), yb = std::min(std::max(y0, y1), top);
+        if (ya > yb)
+            return;
+        float xa = x0, xb = x1;
+        if (y0 != y1) {
+            xa = x0 + (ya - y0) * (x1 - x0) / (y1 - y0);
+            xb = x0 + (yb - y0) * (x1 - x0) / (y1 - y0);
+        }
+        lo = std::min({lo, xa, xb});
+        hi = std::max({hi, xa, xb});
+    });
+    if (n <= 0)
+        return -1;
+    if (lo >= hi)
+        return 0;
+    int dx = (int)std::lround(mark_dx(f, em_scale(f, px), gid) * 64);
+    left64 = scale64((int)std::floor(lo), px, u) + dx;
+    right64 = scale64((int)std::ceil(hi), px, u) + dx;
+    return 1;
 }
 
 bool Fonts::ink_box(int fi, int px, int gid, int angle, int phases, float& x0, float& y0, float& x1, float& y1)

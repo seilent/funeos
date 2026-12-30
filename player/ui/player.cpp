@@ -417,7 +417,8 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
             start_hook_();
     });
     session_.set_hold([this](uint32_t row) { return hold_row(row); });
-    session_.set_cut([this](uint32_t row) { return cut_ && is_phone(row); });
+    session_.set_cut([this](uint32_t row) { return station() || station_row(row) || (cut_ && is_phone(row)); });
+    session_.set_rest([this](uint32_t row) { return station_row(row); });
     session_.set_jack([this](uint32_t row, bool paused) { return jack_row(row, paused); });
     remote_.set_held([this](RemoteHeld& h) { remote_held(h); });
     if (eng_)
@@ -1792,7 +1793,7 @@ void Player::restore_spot(fa::PlayState st)
 
 void Player::note_lost()
 {
-    lost_key_ = m3u_is_lost(q_.path(q_.current_row())) ? current_key() : 0;
+    lost_key_ = !station() && m3u_is_lost(q_.path(q_.current_row())) ? current_key() : 0;
     lost_frame_ = frozen_.position;
     lost_rate_ = frozen_.rate;
     lost_stamp_ = 0;
@@ -2133,7 +2134,8 @@ ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const Th
 void Player::play_through()
 {
     if (build_ || append_ || paths_ || through_ == PlayThrough::Off || !snap_ || !card_ready() || q_.empty() ||
-        q_.repeat() != fa::Repeat::Off || q_.next_slot() >= 0 || !playing() || current_key() == through_key_)
+        q_.repeat() != fa::Repeat::Off || q_.next_slot() >= 0 || !playing() || current_key() == through_key_ ||
+        station())
         return;
     uint32_t tail = current_key(), last = q_.count() - 1;
     ThroughFrom f;
@@ -2427,6 +2429,71 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, PlayInten
         session_.take_stop();
     } else {
         shown_ = fa::Session::Status::Playing;
+    }
+    rate_key_ = 0;
+    save_queue();
+    save_state();
+    return true;
+}
+
+bool Player::station_row(uint32_t row) const { return row < q_.count() && !owed(row) && station_path(q_.path(row)); }
+
+void Player::rest_station()
+{
+    session_.rest();
+    if (station_rest_)
+        station_rest_();
+}
+
+void Player::output_back()
+{
+    if (!eng_)
+        return;
+    bool was = eng_->paused();
+    if (station() && playing() && !session_.yielded() && !session_.postponed() && !eng_->sole_owner()) {
+        session_.play_slot(q_.current_slot(), 0, false, 1000);
+        if (was && !eng_->paused())
+            return;
+    }
+    eng_->resume();
+}
+
+bool Player::station_sounds() const
+{
+    return eng_ && station() && playing() && session_.pos_valid() && !session_.yielded() && !buffering_;
+}
+
+bool Player::play_station(uint32_t t, bool paused)
+{
+    const TrackView* v = remote_.get(t);
+    if (!v || v->kind != RemoteKind::Station) {
+        start_up_us_ = -1;
+        return false;
+    }
+    cancel_append();
+    bool from_book = book_queue();
+    std::vector<std::string> paths{v->path};
+    write_spot(-1, true);
+    drop_paths();
+    retire(kHeadMin);
+    rows_.assign(1, t);
+    missing_.clear();
+    q_.set(paths, 0, q_.shuffle());
+    restores_seen_ = restores_;
+    end_clear();
+    if (from_book)
+        q_.set_repeat(music());
+    if (eng_) {
+        bool post = start_up_us_ >= 0 && start_post_;
+        start_key_ = current_key();
+        start_allow_ = std::max(board::kNpStartMs, start_max());
+        press_word_ = eng_->loss_word();
+        push_start(q_.current_slot(), paused, std::exchange(start_up_us_, -1), post);
+        session_.take_stop();
+        if (!playing() && station_rest_)
+            station_rest_();
+    } else {
+        shown_ = paused ? fa::Session::Status::Paused : fa::Session::Status::Playing;
     }
     rate_key_ = 0;
     save_queue();
@@ -3156,7 +3223,9 @@ void Player::toggle()
     }
     if (playing())
         paused_by_ = "key";
-    if (eng_)
+    if (eng_ && playing() && station())
+        rest_station();
+    else if (eng_)
         session_.toggle();
     else
         shown_ = playing() ? fa::Session::Status::Paused : fa::Session::Status::Playing;
@@ -3180,6 +3249,8 @@ void Player::yield_to_live()
     if (playing())
         paused_by_ = "yield";
     session_.yield();
+    if (station() && station_rest_)
+        station_rest_();
     save_state();
 }
 
@@ -3189,7 +3260,9 @@ void Player::pause(const char* by)
     if (!playing())
         return;
     paused_by_ = by;
-    if (eng_)
+    if (eng_ && station())
+        rest_station();
+    else if (eng_)
         session_.pause();
     else
         shown_ = fa::Session::Status::Paused;
@@ -3214,6 +3287,8 @@ Skip Player::next()
 {
     if (hold({Held::Next}))
         return Skip::Deferred;
+    if (station_alone())
+        return station_step_ && station_step_(1) ? Skip::Moved : Skip::Refused;
     if (q_.empty() || !(card_ready() || area_act(Act::Next)))
         return Skip::Refused;
     if (eng_) {
@@ -3263,7 +3338,10 @@ void Player::stream_stop(const char* why)
     if (!playing())
         return;
     paused_by_ = "stream stall";
-    session_.pause();
+    if (station())
+        rest_station();
+    else
+        session_.pause();
     save_state();
     if (int row = q_.current_row(); row >= 0 && !is_phone((uint32_t)row))
         count_fail((uint32_t)row);
@@ -3279,6 +3357,8 @@ void Player::count_fail(uint32_t row)
     bool local = in_root(p), card = local && !(*board::kUserArea && in_dir(board::kUserArea, p));
     uint32_t t = track_of_row(row);
     TrackView v = t == kNone ? TrackView() : info(t);
+    if (v.kind == RemoteKind::Station && !v.album.empty())
+        v.title = v.album;
     std::string name = p.substr(p.rfind('/') + 1);
     size_t dot = name.rfind('.');
     if (dot != std::string::npos && dot > 0)
@@ -3298,8 +3378,17 @@ void Player::prev(PrevTo to)
 {
     Held h{Held::Prev};
     h.prev = to;
-    if (hold(std::move(h)) || q_.empty() || !(card_ready() || area_act(Act::Prev, to)))
+    if (hold(std::move(h)) || q_.empty())
         return;
+    if (station_alone()) {
+        if (station_step_)
+            station_step_(-1);
+        return;
+    }
+    if (!(card_ready() || area_act(Act::Prev, to)) || (station() && q_.prev_slot() < 0))
+        return;
+    if (station())
+        to = PrevTo::Song;
     if (eng_) {
         press_word_ = eng_->loss_word();
         fail_reset();
@@ -3672,7 +3761,7 @@ bool Player::play_entry(uint32_t key, uint32_t ms, bool paused)
     bool post = start_up_us_ >= 0 && start_post_;
     int64_t up = std::exchange(start_up_us_, -1);
     int s = slot_of_key(key);
-    bool ok = s >= 0 && (card_ready() || area_row(q_.row_at((uint32_t)s)));
+    bool ok = s >= 0 && (card_ready() || area_row(q_.row_at((uint32_t)s)) || station_row(q_.row_at((uint32_t)s)));
     if (ok) {
         if (eng_) {
             press_word_ = eng_->loss_word();
@@ -3883,6 +3972,8 @@ int64_t Player::duration_ms() const
 
 void Player::seek_ms(int64_t ms, bool follow)
 {
+    if (station())
+        return;
     if (!eng_ && !q_.empty()) {
         idle_pos_ = std::max<int64_t>(0, ms);
         idle_at_ = shot_now_ ? shot_now_() : 0;
@@ -4617,15 +4708,28 @@ void Player::drain()
             (failure || ev.type == fa::EngineEvent::Opened || ev.type == fa::EngineEvent::Started ||
              ev.type == fa::EngineEvent::OpenFailed || ev.type == fa::EngineEvent::Parked))
             asking_ = false;
-        bool took = session_.handle(ev);
+        bool rested = session_.yielded(), took = session_.handle(ev);
+        if (!rested && station() && failed && ev.track == current_key()) {
+            asking_ = false;
+            buffering_ = false;
+            paused_by_ = "station";
+            rest_station();
+            save_state();
+        } else if (!rested && station() && going && ev.type == fa::EngineEvent::Ended && eng_->final_end(ev.gen)) {
+            session_.play_slot(q_.current_slot(), 0, false, 1000);
+        }
         if (ev.type == fa::EngineEvent::Ended && going && session_.status() == fa::Session::Status::Stopped)
             edge(PlayEdge::Ended, current_key(), duration_ms());
         std::vector<uint32_t> cut;
-        if (ev.type == fa::EngineEvent::Ended && cut_ && session_.status() == fa::Session::Status::Playing &&
+        if (ev.type == fa::EngineEvent::Ended && !station() && session_.status() == fa::Session::Status::Playing &&
             eng_->final_end(ev.gen) && !session_.holding() && !session_.postponed() &&
             session_.last_slot() < q_.count())
             cut = q_.follow(session_.last_slot(), 1);
-        if (!cut.empty() && is_phone(q_.row_at(cut[0]))) {
+        if (!cut.empty() && station_row(q_.row_at(cut[0]))) {
+            edge(PlayEdge::Ended, current_key(), duration_ms());
+            session_.play_slot(cut[0], 0, false, 1000);
+            save_state();
+        } else if (!cut.empty() && cut_ && is_phone(q_.row_at(cut[0]))) {
             edge(PlayEdge::Ended, current_key(), duration_ms());
             cut_ = false;
             jack_key_ = q_.key(q_.row_at(cut[0]));
@@ -4722,6 +4826,8 @@ void Player::drain()
                 stream_stop("stalled");
             }
         } else if (ev.type == fa::EngineEvent::Parked) {
+            if (station() && (session_.yielded() || eng_->stale(ev.token)))
+                continue;
             buffering_ = false;
             int row = q_.row_of_key(ev.track);
             fprintf(stderr, "funeos: stream failed twice, parked at %s\n",
@@ -5196,12 +5302,15 @@ bool Player::area_row(uint32_t row) const
 
 bool Player::area_act(Act a, PrevTo to) const
 {
-    if (!*board::kUserArea || build_ || q_.empty())
+    if (build_ || q_.empty())
         return false;
+    if (station_alone())
+        return true;
     bool here = a == Act::Here || (a == Act::Play && !at_end()) ||
                 (a == Act::Prev && (to == PrevTo::ByTime ? prev_restarts() : to == PrevTo::Restart));
     int s = here ? -1 : a == Act::Play ? 0 : a == Act::Next ? q_.next_slot() : q_.prev_slot();
-    return area_row(s < 0 ? q_.current_row() : q_.row_at((uint32_t)s));
+    uint32_t row = s < 0 ? q_.current_row() : q_.row_at((uint32_t)s);
+    return area_row(row) || station_row(row);
 }
 
 bool Player::resting() const
@@ -5220,14 +5329,16 @@ Player::Home Player::home() const
     if (!*board::kUserArea || !cards_)
         return Home::Card;
     if (home_rev_ != q_.rev() || home_n_ != q_.count()) {
-        home_area_ = home_other_ = false;
-        for (uint32_t r = 0; r < q_.count() && !(home_area_ && home_other_); r++)
+        home_area_ = home_other_ = home_station_ = false;
+        for (uint32_t r = 0; r < q_.count() && !(home_area_ && home_other_); r++) {
+            home_station_ = home_station_ || station_row(r);
             (area_row(r) ? home_area_ : home_other_) = true;
+        }
         home_rev_ = paths_ ? ~0u : q_.rev();
         home_n_ = q_.count();
     }
     if (!home_area_)
-        return Home::Card;
+        return home_station_ && card_.empty() ? Home::Area : Home::Card;
     return home_other_ && !card_.empty() ? Home::Mixed : Home::Area;
 }
 
@@ -5279,7 +5390,7 @@ bool Player::load_saved(fa::PlayState& st)
 
 bool Player::keep_area_queue() const
 {
-    if (q_.empty() || !area_row(q_.current_row()))
+    if (q_.empty() || !(area_row(q_.current_row()) || (card_.empty() && station())))
         return false;
     return q_.rev() != area_rev_ || session_.status() == fa::Session::Status::Playing ||
            session_.position() != area_pos_ || current_key() != area_key_;
@@ -5549,11 +5660,13 @@ uint32_t Player::resolve(uint32_t row) const
     if (!in_root(p)) {
         uint32_t r = remote_.find(hash64(p));
         TrackView v;
-        bool phone = p.compare(0, 6, "phone:") == 0;
-        const std::function<bool(const std::string&, TrackView&)>& look = phone ? phone_lookup_ : lookup_;
+        bool phone = p.compare(0, 6, "phone:") == 0, air = station_path(p);
+        const std::function<bool(const std::string&, TrackView&)>& look = phone ? phone_lookup_
+                                                                          : air ? station_lookup_
+                                                                                : lookup_;
         if (r == kNone && look && look(p, v)) {
             v.path = p;
-            r = remote_.add(phone ? RemoteKind::Phone : RemoteKind::Service, std::move(v));
+            r = remote_.add(phone ? RemoteKind::Phone : air ? RemoteKind::Station : RemoteKind::Service, std::move(v));
         }
         if (r == kNone)
             missing_.insert(hash64(p));
@@ -6322,7 +6435,7 @@ std::string Player::path() const
 
 uint32_t Player::next_track() const
 {
-    if (q_.empty())
+    if (q_.empty() || station_alone())
         return kNone;
     std::vector<uint32_t> up = q_.upcoming(1);
     return up.empty() ? kNone : track_of_row(q_.row_at(up[0]));
@@ -6331,7 +6444,7 @@ uint32_t Player::next_track() const
 std::vector<uint32_t> Player::next_tracks(uint32_t n) const
 {
     std::vector<uint32_t> out;
-    if (!q_.empty())
+    if (!q_.empty() && !station_alone())
         for (uint32_t s : q_.upcoming(n))
             out.push_back(track_of_row(q_.row_at(s)));
     return out;
@@ -6339,13 +6452,13 @@ std::vector<uint32_t> Player::next_tracks(uint32_t n) const
 
 uint32_t Player::prev_track() const
 {
-    int s = q_.empty() ? -1 : q_.prev_slot();
+    int s = q_.empty() || station_alone() ? -1 : q_.prev_slot();
     return s < 0 ? kNone : track_of_row(q_.row_at((uint32_t)s));
 }
 
 bool Player::prev_restarts() const
 {
-    return eng_ && session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs;
+    return eng_ && !station() && session_.status() != fa::Session::Status::Stopped && position_ms() >= kRestartMs;
 }
 
 uint32_t Player::prev_target() const
@@ -6358,7 +6471,7 @@ uint32_t Player::prev_target() const
 
 uint32_t Player::upcoming_track(uint32_t n) const
 {
-    if (q_.empty() || n == 0)
+    if (q_.empty() || n == 0 || station_alone())
         return kNone;
     std::vector<uint32_t> up = q_.upcoming(n);
     return up.size() < n ? kNone : track_of_row(q_.row_at(up[n - 1]));

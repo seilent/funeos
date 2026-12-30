@@ -141,12 +141,14 @@ static_assert(kOpTrack > kOpNpCell && kOpTrack < kOpNpName,
               "the times a pull rides beside the album take the id between Now Playing's cover and its name");
 static_assert(kSectionCount * kLetterSide <= kScreen.y1 - px_of(tok::rail_statusH),
               "every present letter gets a whole cell between the status line and the screen's bottom");
-constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
+constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Radio", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems), kHomeLines = kHomeRows + 1, kHeroBoxes = 3;
 static_assert(std::string_view(kHomeItems[kListsRow]) == "Playlists" &&
-                  std::string_view(kHomeItems[kBooksRow]) == "Audiobooks",
+                  std::string_view(kHomeItems[kBooksRow]) == "Audiobooks" &&
+                  std::string_view(kHomeItems[kRadioRow]) == "Radio",
               "each switch hides its own home row");
-static_assert(std::size(kHomeScreens) + 1 == std::size(kHomeItems), "every home row but the last opens a screen");
+static_assert(std::size(kHomeScreens) == kRadioRow && kRadioRow + 2 == std::size(kHomeItems),
+              "every home row but the last two opens a screen");
 constexpr const char* kEndWord = "End of queue";
 constexpr const char* kWaitWord = "Loading";
 constexpr const char* kWaitLine = "Still loading";
@@ -235,6 +237,19 @@ std::string empty_word(Screen s)
     if (!w.empty())
         w[0] = (char)std::toupper((unsigned char)w[0]);
     return w;
+}
+
+std::string times_of(int64_t second, int64_t dur_ms)
+{
+    std::string at = format_time(second * 1000);
+    return dur_ms > 0 ? at + " / " + format_time(dur_ms) : at;
+}
+
+std::string times_most(int64_t dur_ms)
+{
+    constexpr int64_t kUntimed = 36000000;
+    std::string d = format_time(dur_ms > 0 ? dur_ms : kUntimed);
+    return dur_ms > 0 ? d + " / " + d : d;
 }
 
 constexpr int span_at(int key) { return span_of(key); }
@@ -7626,7 +7641,7 @@ int Style::np_boxes(const Slot& sl, Boxes& b) const
     }
     if (n.valid) {
         int at = px_of(tok::rail_npAlbumBaseline);
-        std::string run = format_time(n.dur_ms) + " / " + format_time(n.dur_ms);
+        std::string run = times_most(n.dur_ms);
         b.times_x = x1 - (tab_w64(kNpTimes, run) + 63) / 64 - px_of(tok::rail_timesGap);
         end(kNpAlbum, n.album_title, at, b.times_x);
         b.ink[k] = x1;
@@ -8523,6 +8538,7 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
     int from = a.now.valid ? c.a : c.b;
     std::string at = format_time(count_at(c.second, b.second, p) * 1000);
     std::string len = format_time(count_at(a.now.dur_ms / 1000, b.now.dur_ms / 1000, p) * 1000);
+    bool timed = (both ? (p < kOne / 2 ? a : b) : c.half ? b : a).now.dur_ms > 0;
     PullPose pose = pull_pose(front_, frame_now_);
     if (on_np) {
         Rect view{kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
@@ -8533,8 +8549,8 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
                  np_slot(from).y0 - kNpLinesTop, view.intersect(clip));
             return id;
         }
-        count_ops(f, id, at + " / " + len, px_of(tok::rail_contentX1) - times_d(front_, frame_now_), base, true,
-                  view.intersect(clip), rgb, alpha);
+        count_ops(f, id, timed ? at + " / " + len : at, px_of(tok::rail_contentX1) - times_d(front_, frame_now_), base,
+                  true, view.intersect(clip), rgb, alpha);
         return id;
     }
     HomePose hp = home_pose(pose);
@@ -8552,9 +8568,9 @@ uint16_t Style::line_times(Frame& f, uint16_t id, bool on_np, const Count& c, in
         dy = base - px_of(tok::rail_homeTimeBaseline);
         word(kStyText2, hp.x, s.x0, px_of(tok::rail_homeTimeBaseline), s.y0 - px_of(tok::rail_homeCoverY), clip);
     } else {
-        count_ops(f, id, lines ? at + " / " + len : at, hp.x, base, false, clip, rgb, alpha);
+        count_ops(f, id, lines && timed ? at + " / " + len : at, hp.x, base, false, clip, rgb, alpha);
     }
-    if (lines)
+    if (lines || !timed)
         return id;
     count_ops(f, id, len, hp.x + hp.w, base, true, clip, rgb, alpha);
     return id;
@@ -11959,7 +11975,7 @@ std::string Style::elapsed(const Slot& sl) const
 
 std::string Style::np_time(const Slot& sl) const
 {
-    return wt_.shown ? elapsed(sl) : elapsed(sl) + " / " + format_time(sl.now.dur_ms);
+    return wt_.shown ? elapsed(sl) : times_of(sl.second, sl.now.dur_ms);
 }
 
 void Style::wait_again(int64_t now)
@@ -12058,7 +12074,7 @@ void Style::wait_step(const Now& nw, int64_t now)
             int word = (tab_w64(kNpTimes, kWaitWord) + 63) / 64;
             std::string time = format_time(sl.second * 1000);
             bool run = np || lyric_side(sides_[front_]);
-            w.wide = (tab_w64(kNpTimes, run ? time + " / " + format_time(sl.now.dur_ms) : time) + 63) / 64;
+            w.wide = (tab_w64(kNpTimes, run ? times_of(sl.second, sl.now.dur_ms) : time) + 63) / 64;
             w.wide = std::max(w.wide, word);
             w.box = now;
             w.back = -1;
@@ -13398,7 +13414,10 @@ void Style::square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side,
     }
 }
 
-int Style::home_rows() const { return kHomeRows - (shown_.home.lists ? 0 : 1) - (shown_.home.books ? 0 : 1); }
+int Style::home_rows() const
+{
+    return kHomeRows - (shown_.home.lists ? 0 : 1) - (shown_.home.books ? 0 : 1) - (shown_.home.radio ? 0 : 1);
+}
 
 int Style::home_end() const { return px_of(tok::rail_homeItemsTop) + home_rows() * px_of(tok::rail_homeItemH); }
 
@@ -13407,6 +13426,8 @@ int Style::home_at(int row) const
     if (!shown_.home.lists && row >= kListsRow)
         row++;
     if (!shown_.home.books && row >= kBooksRow)
+        row++;
+    if (!shown_.home.radio && row >= kRadioRow)
         row++;
     return row;
 }
@@ -15178,7 +15199,7 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
     RowFit rf = row_fit(sd, it, draw_line(c, kTextValue, it.value, x1, base, ink(value), true));
     uint32_t title = it.bright && it.value.empty() ? r.light
                      : it.line || it.head          ? r.text2
-                     : it.marked                   ? r.key
+                     : it.marked                   ? (set_page(sd) ? tint_to_.key : r.key)
                                                    : tone(r.light);
     draw_line(c, rf.title, rf.line, rf.x + dx, base, ink(title), false);
     if (!it.pair.empty())
@@ -15345,7 +15366,8 @@ void Style::paint_narrow(Canvas& c, const Side& sd) const
             return;
         int base = px_of(tok::rail_homeTimeBaseline);
         draw_tabular(c, kHeroTimes, elapsed(sl), x, base, r.text2, false);
-        draw_tabular(c, kHeroTimes, format_time(hs.now->dur_ms), x1, base, r.text2, true);
+        if (hs.now->dur_ms > 0)
+            draw_tabular(c, kHeroTimes, format_time(hs.now->dur_ms), x1, base, r.text2, true);
         return;
     }
     if (sd.screen != (int)Screen::Np)
@@ -15377,7 +15399,7 @@ void Style::paint_np_narrow(Canvas& c, const Slot& sl, int x1, int oy) const
         one(kNpArtist, sl.card.subtext, tok::rail_npArtistBaseline, r.key, x1);
         return;
     }
-    std::string run = format_time(n.dur_ms) + " / " + format_time(n.dur_ms);
+    std::string run = times_most(n.dur_ms);
     one(kNpTitle, n.title, tok::rail_npTitleBaseline, r.light, x1);
     one(kNpArtist, n.artist, tok::rail_npArtistBaseline, r.key, x1);
     one(kNpAlbum, n.album_title, tok::rail_npAlbumBaseline, r.text2,
@@ -15402,7 +15424,8 @@ void Style::paint_hero(Canvas& c) const
         hero_text(c, s.x0, oy, n.title, n.artist, n.album_title);
         int base = px_of(tok::rail_homeTimeBaseline) + oy;
         draw_tabular(c, kHeroTimes, elapsed(sl), s.x0, base, r.text2, false);
-        draw_tabular(c, kHeroTimes, format_time(n.dur_ms), s.x1, base, r.text2, true);
+        if (n.dur_ms > 0)
+            draw_tabular(c, kHeroTimes, format_time(n.dur_ms), s.x1, base, r.text2, true);
     }
 }
 

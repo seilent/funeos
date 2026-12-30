@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 81
+const minor 83
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -424,6 +424,12 @@ enum SYNC_WINDOW 6 done
 enum SYNC_WINDOW 7 failed
 enum SYNC_WINDOW 8 noWifi
 enum SYNC_WINDOW 9 stopped
+enum ADDR_KIND 0 station
+enum ADDR_CMD 0 page
+enum ADDR_CMD 1 add
+enum ADDR_CMD 2 change
+enum ADDR_CMD 3 remove
+enum ADDR_CMD 4 play
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -1358,6 +1364,26 @@ tag TAG_SONGS 2 offset u32 one
 tag TAG_SONGS.reply 1 total u32 one
 tag TAG_SONGS.reply 2 offset u32 one
 tag TAG_SONGS.reply 3 row TagSong list
+msg ADDR_LIST 0x8f dev push
+tag ADDR_LIST 1 kind ADDR_KIND one
+tag ADDR_LIST 2 rev u32 one
+tag ADDR_LIST 3 shown bool one
+tag ADDR_LIST 4 playing u64 one
+tag ADDR_LIST 5 line str one
+tag ADDR_LIST 6 offset u32 one
+tag ADDR_LIST 7 total u32 one
+tag ADDR_LIST 8 more bool one
+tag ADDR_LIST 9 row AddrRow list
+msg ADDR_OP 0x90 app req
+tag ADDR_OP 1 cmd ADDR_CMD one
+tag ADDR_OP 2 kind ADDR_KIND one
+tag ADDR_OP 3 rev u32 one
+tag ADDR_OP 4 offset u32 one
+tag ADDR_OP 5 id u64 one
+tag ADDR_OP 6 name str one
+tag ADDR_OP 7 address str one
+tag ADDR_OP.reply 1 rev u32 one
+tag ADDR_OP.reply 2 next u32 one
 msg SYNC_STATE 0x92 both push
 tag SYNC_STATE 1 version u8 one
 tag SYNC_STATE 2 wallMs i64 one
@@ -1661,3 +1687,7 @@ tag SyncKind 3 on bool one
 tag SyncRun 1 state SYNC_WINDOW one
 tag SyncRun 2 leftS u32 one
 tag SyncRun 3 paused bool one
+tag AddrRow 1 id u64 one
+tag AddrRow 2 name str one
+tag AddrRow 3 address str one
+tag AddrRow 4 readOnly bool one

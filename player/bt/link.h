@@ -85,6 +85,7 @@ private:
     void route_back(int64_t now, const char* why, bool quiet = false);
     void attach_route(int64_t now, const char* why);
     void drop_kept();
+    void output_back();
     void drop_wait();
     std::string pcm_address(const std::string& path) const;
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
@@ -165,7 +166,7 @@ private:
     BtTrack sent_;
     std::string cover_;
     uint32_t play_ = 0, seek_ = 0, last_starts_ = 0;
-    bool absorb_ = false, pos_playing_ = false, pos_held_ = false;
+    bool absorb_ = false, pos_playing_ = false, pos_held_ = false, last_look_ = false;
     int64_t pos_ms_ = 0, pos_at_ = -1, check_at_ = -1, recheck_at_ = -1;
 };
 

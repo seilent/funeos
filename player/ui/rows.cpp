@@ -192,6 +192,10 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         header_px_[(int)c] = f.cap_px(s, word);
         header_lift_[(int)c] = f.cap_lift(s, word);
         header_std_px_ = s.px;
+        int base = std_px(tok::page_headerBaseline) - header_lift_[(int)c];
+        std::pair<int, int>& in = header_ink_[(int)c];
+        if (!f.first_ink64(s, word, base, std_px(tok::pivotTop) - base, in.first, in.second))
+            in = {};
     }
     for (int k = 0; k < 2; k++) {
         w64_[k].clear();
@@ -313,7 +317,11 @@ int Chrome::std_row64(int64_t now) const
 int Chrome::header_x64(int std_row) const
 {
     int edge = std64(tok::hubEdge);
-    return Fonts::cap_x64(std64(header_x_), header_px_[(int)case_], header_std_px_) +
+    int x = Fonts::cap_x64(std64(header_x_), header_px_[(int)case_], header_std_px_);
+    std::pair<int, int> in = header_ink_[(int)case_];
+    if (in.second > in.first && x + in.second <= 0)
+        x = -whole64((in.first + in.second) / 2);
+    return x +
            (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 

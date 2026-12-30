@@ -223,6 +223,11 @@ RowDesc desc(K k, BtRole role)
         return words("playlists", kind::toggle, true, toggle, toggle_words);
     case K::History:
         return words("history", kind::toggle, true, toggle, toggle_words);
+    case K::Radio: {
+        RowDesc d = words("radio", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::WebUi:
@@ -505,6 +510,7 @@ bool web_row(K k)
     case K::Artists:
     case K::PlayThrough:
     case K::Resume:
+    case K::Radio:
     case K::Brightness:
     case K::Led:
     case K::Accent:

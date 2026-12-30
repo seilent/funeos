@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstring>
 #include <string_view>
+#include <strings.h>
 #include <unistd.h>
 #include <utility>
 
@@ -181,6 +182,35 @@ std::string m3u_fold(std::string s)
 bool m3u_there(const std::string& path)
 {
     return access(path.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR);
+}
+
+bool m3u_web_line(std::string_view line)
+{
+    return (line.size() > 7 && strncasecmp(line.data(), "http://", 7) == 0) ||
+           (line.size() > 8 && strncasecmp(line.data(), "https://", 8) == 0);
+}
+
+bool m3u_in_radio(std::string_view rel)
+{
+    size_t n = strlen(kRadioDir);
+    return rel.size() > n + 1 && rel[n] == '/' && strncasecmp(rel.data(), kRadioDir, n) == 0 &&
+           rel.find('/', n + 1) == std::string_view::npos;
+}
+
+bool m3u_stations(std::string_view rel, const std::vector<uint8_t>& raw)
+{
+    if (!m3u_in_radio(rel))
+        return false;
+    std::string_view text((const char*)raw.data(), raw.size());
+    if (text.compare(0, 3, "\xEF\xBB\xBF") == 0)
+        text.remove_prefix(3);
+    while (!text.empty()) {
+        size_t b = text.find_first_of("\r\n"), at = text.find_first_not_of(" \t");
+        if (at != std::string_view::npos && m3u_web_line(text.substr(at, b == std::string_view::npos ? b : b - at)))
+            return true;
+        text.remove_prefix(b == std::string_view::npos ? text.size() : b + 1);
+    }
+    return false;
 }
 
 bool m3u_is_lost(std::string_view rel) { return rel.find("??") != std::string_view::npos; }

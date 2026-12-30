@@ -27,6 +27,7 @@ struct VerbCls {
 };
 
 const VerbCls kVerbs[] = {
+    {"add station", kClsNet},
     {"add to favorites", kClsData | kClsNet},
     {"add to now playing", 0},
     {"add to playlist", 0},
@@ -39,6 +40,7 @@ const VerbCls kVerbs[] = {
     {"delete", kClsData},
     {"delete account", kClsData},
     {"delete playlist", kClsData},
+    {"delete station", kClsData},
     {"disconnect", kClsNet},
     {"dislike", kClsData},
     {"download", kClsData | kClsNet},
@@ -76,6 +78,7 @@ const VerbCls kVerbs[] = {
     {"remove from history", kClsData},
     {"remove from playlist", kClsData},
     {"rename playlist", kClsData},
+    {"rename station", kClsData},
     {"reset settings", kClsData},
     {"restart app", kClsSys},
     {"restore all", kClsData},
@@ -326,6 +329,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Books:
     case K::Playlists:
     case K::History:
+    case K::Radio:
     case K::Stats:
     case K::StatsSpan:
     case K::StatsTop:
@@ -670,6 +674,7 @@ uint16_t DevTree::cls_page(int page, int act)
     case PageId::Queue:
     case PageId::Settings:
     case PageId::Playlists:
+    case PageId::Radio:
     case PageId::History:
     case PageId::List:
     case PageId::Search:
@@ -705,11 +710,13 @@ uint16_t DevTree::cls_kbd(int target)
     case KbTarget::WifiSsid:
     case KbTarget::SvcSearch:
     case KbTarget::SyncAddress:
+    case KbTarget::StationAddress:
         return kClsNet;
     case KbTarget::EqRename:
     case KbTarget::PlRename:
     case KbTarget::MoveTo:
     case KbTarget::TagText:
+    case KbTarget::StationName:
         return kClsData;
     case KbTarget::EqValue:
         return kClsVol;

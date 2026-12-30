@@ -87,8 +87,8 @@ constexpr int kQpBand = ((kPortraitH + kSpriteBands - 1) / kSpriteBands + 1) & ~
 constexpr int kPanBands = 2;
 constexpr int kQpRing = (kPortraitH / 2 + kQpBand / 2 + 15) & ~15;
 constexpr const char* kOsName = "fune";
-constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
-                                     "playlists", "history", "apps",      "settings"};
+constexpr const char* kHomeOrder[] = {"music",     "books", "streaming", "bluetooth", "playlists",
+                                     "radio",     "history", "apps",    "settings"};
 static_assert(sizeof kHomeOrder / sizeof kHomeOrder[0] == kHomeRanks, "every Home order name has its rank");
 constexpr const char* kMusicSub = "albums artists playlists songs genres";
 constexpr const char* kMusicSubNoLists = "albums artists songs genres";
@@ -546,7 +546,7 @@ App::App(Fonts& fonts, TileCache& tiles)
       led_page_(fonts), web_page_(fonts, "web ui"), stats_page_(fonts, "statistics"), first_page_(fonts, "setup"),
       sync_page_(fonts, "device sync"), pair_page_(fonts, glyphs_),
       wifi_page_(fonts, glyphs_),
-      stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_),
+      stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_), air_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
       svc_album_(fonts, tiles, glyphs_, SvcPage::Mode::Album), svc_login_(fonts, tiles, glyphs_), read_(fonts)
 {
@@ -653,6 +653,7 @@ void App::start(int64_t now)
         books_sub_ = count_label(books_seen_, "book", "books");
         home_item("books", books_sub_.c_str(), true, now, "books_start");
     }
+    air_start(now);
     if (!style_on())
         home_warm_paint();
     if constexpr (board::kMipPan) {
@@ -747,6 +748,8 @@ void App::start(int64_t now)
     rescan_chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
     wifi_page_.start();
     stream_page_.start();
+    air_page_.start();
+    np_.set_air(&air_word_);
     apps_page_.start();
     svc_page_.start();
     svc_artist_.start();
@@ -5922,13 +5925,14 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm,
 {
     if (!player_)
         return;
-    bool card = warm.kind == RemoteKind::Service ? player_->card_in() : player_->card_ready();
+    const bool air = warm.kind == RemoteKind::Station;
+    bool card = air || (warm.kind == RemoteKind::Service ? player_->card_in() : player_->card_ready());
     if (phone_kept() && card &&
         phone_ask([this, f, warm, knob](int64_t at) { play_open(f, at, warm, knob); }, now))
         return;
     row_veto();
     if (play_stays_ || np_pend_ || play_asked_ || np_commit_) {
-        local_play([f = std::move(f)](int64_t at) { f(at); }, now);
+        local_play([f = std::move(f)](int64_t at) { f(at); }, now, 0, 0, air);
         return;
     }
     svc_fetch_ = SvcFetch();
@@ -5941,9 +5945,9 @@ void App::play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm,
     np_none_ = true;
     np_gen_ = 0;
     play_warm_ = std::move(warm);
-    np_commit_ = [this, f = std::move(f)](int64_t at) {
+    np_commit_ = [this, air, f = std::move(f)](int64_t at) {
         player_->start_from(np_up_us_, postpone_now());
-        local_play([this, f](int64_t at2) { np_none_ = !f(at2); }, at);
+        local_play([this, f](int64_t at2) { np_none_ = !f(at2); }, at, 0, 0, air);
     };
     play_open_start(now, knob);
 }
@@ -6348,7 +6352,9 @@ void App::track_play()
     for (const PlayEdge& e : edges)
         tracker_.edge(e);
     tracker_.sample(s);
+    const bool air = plays_air_;
     if (tracker_.need_text()) {
+        plays_air_ = player_->station();
         PlayEntry& e = tracker_.text();
         if (v) {
             e.track = s.track;
@@ -6411,7 +6417,8 @@ void App::track_play()
                 e.mbids.assign(at->mbids.begin(), at->mbids.begin() + (ptrdiff_t)std::min(at->mbids.size(), kMbidCap));
         }
         if (!e.track) {
-            log_event("funeos: play past the rule with no artist tag, not logged\n");
+            if (!air)
+                log_event("funeos: play past the rule with no artist tag, not logged\n");
             continue;
         }
         if (e.service.empty() && e.phone_address.empty() && marks_ && prefs().history)
@@ -8754,7 +8761,7 @@ void App::feature_tick(int64_t now)
                    std::any_of(row_items_.begin(), row_items_.end(), [this](const RowItem& r) {
                        return !r.line && !(favs_ && r.path == favs_->list().source);
                    });
-    bool edit = (over_ == Over::Dialog && dialog_ == DialogKind::Delete) ||
+    bool edit = (over_ == Over::Dialog && dialog_ == DialogKind::Delete && !sheet_.air) ||
                 (over_ == Over::Keyboard && kbd_.request().target == KbTarget::PlRename);
     if (!over_closing_ && (closing || (!lists && (listed || through || edit)))) {
         if (over_ == Over::Keyboard) {
@@ -8943,6 +8950,10 @@ void App::item_open(PageId id, int64_t now)
         settings_.open(prefs(), settings_info(), now);
     } else if (id == PageId::Playlists) {
         playlists_.open(hub_.library(), shown_lists_, player_, now);
+    } else if (id == PageId::Radio) {
+        air_page_.open(now);
+        if (air_)
+            air_->refresh();
     } else if (id == PageId::History) {
         history_.open(hub_.library(), marks_, newest_, now, recent());
     } else if (id == PageId::Bt) {
@@ -9021,6 +9032,8 @@ const char* App::page_name() const
         return "settings";
     case PageId::Playlists:
         return "playlists";
+    case PageId::Radio:
+        return "radio";
     case PageId::History:
         return "history";
     case PageId::Eq:
@@ -9113,6 +9126,9 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
         break;
     case PageId::Playlists:
         playlists_.render(c, now, bare, hide_focus, covered);
+        break;
+    case PageId::Radio:
+        air_page_.render(c, now, bare, hide_focus, covered);
         break;
     case PageId::History:
         history_.render(c, now, bare, hide_focus, covered);
@@ -9232,6 +9248,9 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     case PageId::Playlists:
         playlists_.step(now);
         return playlists_.update(c, now);
+    case PageId::Radio:
+        air_page_.step(now);
+        return air_page_.update(c, now);
     case PageId::History:
         history_.step(now);
         return history_.update(c, now);
@@ -9333,6 +9352,8 @@ const ThumbFade* App::page_fade(PageId id) const
         return &settings_.thumb_fade();
     case PageId::Playlists:
         return &playlists_.thumb_fade();
+    case PageId::Radio:
+        return &air_page_.thumb_fade();
     case PageId::History:
         return &history_.thumb_fade();
     case PageId::Eq:
@@ -9403,6 +9424,8 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
         return settings_.stale(now);
     case PageId::Playlists:
         return playlists_.animating(now);
+    case PageId::Radio:
+        return air_page_.animating(now);
     case PageId::History:
         return history_.animating(now);
     case PageId::Eq:
@@ -9480,6 +9503,8 @@ bool App::page_in_motion(PageId id, int64_t now) const
         return settings_.in_motion(now);
     case PageId::Playlists:
         return playlists_.in_motion(now);
+    case PageId::Radio:
+        return air_page_.in_motion(now);
     case PageId::History:
         return history_.in_motion(now);
     case PageId::Eq:
@@ -9554,6 +9579,8 @@ bool App::page_idle(PageId id, int64_t now) const
         return settings_.idle(now);
     case PageId::Playlists:
         return playlists_.idle(now);
+    case PageId::Radio:
+        return air_page_.idle(now);
     case PageId::History:
         return history_.idle(now);
     case PageId::Eq:
@@ -9630,6 +9657,8 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
             return settings_.still(now);
         case PageId::Playlists:
             return playlists_.held(now, out);
+        case PageId::Radio:
+            return air_page_.held(now, out);
         case PageId::History:
             return history_.held(now, out);
         case PageId::Eq:
@@ -13890,7 +13919,7 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
     case WalkTarget::Repeat:
         np_.ring_center(1, x, y);
         return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && !np_.lyrics_shown() &&
-               !np_.variant() && !(player_ && player_->book_queue());
+               !np_.variant() && !(player_ && (player_->book_queue() || player_->station_alone()));
     case WalkTarget::Strip:
         x = (kHome.qp_w + canvas_w()) / 2;
         return qp;
@@ -15545,6 +15574,11 @@ void App::dialog_act(const std::string& item, int64_t now)
     if (dialog_ == DialogKind::ImportSettings) {
         if (item == kYes && card_writable(now) && !eqs_.read_backup(backup_pick_))
             toast_.show(now, kCardUnavailable, "");
+        return;
+    }
+    if (dialog_ == DialogKind::Delete && sheet_.air) {
+        if (item == kYes)
+            air_delete(now);
         return;
     }
     if (dialog_ == DialogKind::Delete) {
@@ -24489,6 +24523,7 @@ SettingsInfo App::settings_info() const
     i.sleep_left = sleep_at_ > now_ ? (int)((sleep_at_ - now_ + 59999) / 60000) : 0;
     i.sleep_end = player_ && player_->end_armed();
     i.end_track = end_track_ok();
+    i.stations = air_seen_ > 0;
     i.scrob_parked = scrob_parked_ != 0;
     for (int s = 0; s < kScrobRowSvcs; s++)
         i.scrob[s] = scrob_v_.svc[s];
@@ -26413,7 +26448,7 @@ void App::start_sleep(int minutes, int64_t now)
 
 bool App::end_track_ok() const
 {
-    return books_on() && player_ && !player_->empty() && !phone_track() && !receiver_sole() &&
+    return books_on() && player_ && !player_->empty() && !player_->station() && !phone_track() && !receiver_sole() &&
            !(style_on() && phone_front()) && !dac_held();
 }
 
@@ -27304,7 +27339,7 @@ void App::style_feed(int64_t now)
         cur.due = !cur.valid && !web && !phone && player_ &&
                   ((player_->restore_open() && !link_card_away()) || (!snap && !player_->queue().empty()));
         put(cur.title, s.title);
-        put(cur.artist, style::name_shown(s.artist));
+        put(cur.artist, web || phone || air_word_.empty() ? style::name_shown(s.artist) : style::cased(air_word_));
         put(cur.album_title, style::name_shown(s.album_title));
         put(cur.phone_name, phone ? phone_view_.name : kEmpty);
         put(cur.count, phone ? s.next : kEmpty);
@@ -27360,7 +27395,7 @@ void App::style_feed(int64_t now)
             }
             cur.next_timed = rep != fa::Repeat::One && s.dur > 0;
             cur.next_end = rep == fa::Repeat::Off && prefs().play_through == PlayThrough::Off &&
-                           up.size() < (size_t)style::kNextFed;
+                           up.size() < (size_t)style::kNextFed && !player_->station_alone();
             style_after_feed(up, snap.get(), fade);
             if (cur.next_end && cur.next_n + 1 < style::kNextRest)
                 put_heard(cur.next_n + 1);
@@ -27411,7 +27446,7 @@ void App::style_feed(int64_t now)
                        (web ? web_known() : !player_->empty() && !dac_held() && card_queue_ok());
         bool waits = player_ && player_->playing() &&
                      (player_->buffering() || (player_->position_held() && player_->start_busy()));
-        bool shows = cur.valid && !web && !phone && !seek;
+        bool shows = cur.valid && !web && !phone && !seek && !(player_ && player_->station());
         style_.set_loading(waits && shows && !player_->postponed() && !player_->no_output());
         style_.set_now(cur);
         style_.set_after(style_after_);
@@ -27437,6 +27472,7 @@ void App::style_feed(int64_t now)
         put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);
         h.lists = prefs().playlists;
         h.books = prefs().books;
+        h.radio = air_item_;
         tiles_.show_photos(prefs().artist_photo, area_only());
         if (!snap || style_pins_photos_ != tiles_.photo_rev()) {
             h.pins = style::Songs{};
@@ -27794,7 +27830,7 @@ std::shared_ptr<const style::QueueSet> App::style_queue_read(int lo, int n)
         std::shared_ptr<const Snapshot> lib = hub_.library();
         q->mark = style_queue_mark();
         q->lo = lo;
-        if (!player_ || !lib || q->mark.n <= 0)
+        if (!player_ || q->mark.n <= 0)
             return q;
         auto row = [&](uint32_t slot) {
             style::QueueRow w;
@@ -27806,7 +27842,7 @@ std::shared_ptr<const style::QueueSet> App::style_queue_read(int lo, int n)
                 w.title = v->title;
                 w.artist = v->artist;
                 w.ms = v->dur_ms;
-            } else if (t < lib->tracks()) {
+            } else if (lib && t < lib->tracks()) {
                 const LibTrack& tr = lib->track(t);
                 w.track = t;
                 w.album = tr.album < lib->albums() ? tr.album : kNone;
@@ -29353,6 +29389,10 @@ void App::style_act(style::Act a, int64_t now)
             item_open(PageId::Settings, now);
             leave_home(PageId::Settings, now);
             style_.rise_row(style_.act_row());
+        } else if (a == style::Act::Radio) {
+            item_open(PageId::Radio, now);
+            leave_home(PageId::Radio, now);
+            style_.rise_row(style_.act_row());
         } else if (a == style::Act::Home && !go_home_guard(now) && !tag_jump(NavBar::Home, now)) {
             style_drop(now);
             style_left(style_.up_home(now), now);
@@ -29778,6 +29818,9 @@ void App::style_pages_feed(int64_t now)
                         ((pull && !entering(id)) || style_.rows_held(id));
             if (!style_.holds(id) || (last.gen && wait))
                 continue;
+            if (id == PageId::Radio && last.gen && !last.sheet && style_rows_.empty() &&
+                style_air_at_ == style_air_stamp())
+                continue;
             style::SetModel m;
             m.key = style_from_[i];
             if (id == PageId::Wifi) {
@@ -29788,6 +29831,9 @@ void App::style_pages_feed(int64_t now)
                 style_stats_rows(m);
             } else if (id == PageId::Sync) {
                 style_sync_rows(m);
+            } else if (id == PageId::Radio) {
+                style_air_rows(m);
+                style_air_at_ = style_air_stamp();
             } else if (id == PageId::Rescan) {
                 style_rescan_rows(m);
             } else if (id == PageId::System) {
@@ -30049,6 +30095,8 @@ void App::style_page_press(const style::SetPress& p, int64_t now)
             stats_act(LedPage::Act::Pick, now);
         else if (at_top(PageId::Sync) && sync_page_.focus_on((SettingsPage::Key)p.key, now))
             sync_act(LedPage::Act::Pick, now);
+        else if (at_top(PageId::Radio))
+            style_air_press(p, now);
         else if (at_top(PageId::CompanionPair) && pair_page_.pick() == PairPage::Act::Open)
             pair_window(true, now);
         else if (at_top(PageId::Eq))
@@ -30546,6 +30594,8 @@ bool App::style_kb(KbTarget t)
     case KbTarget::Search:
     case KbTarget::FindTitle:
     case KbTarget::FindArtist:
+    case KbTarget::StationAddress:
+    case KbTarget::StationName:
         return true;
     default:
         return false;
@@ -32162,9 +32212,13 @@ void App::style_hold(int64_t now)
         style::Verbs v;
         style::SetPress p;
         bool live = !zune_view() && !lock_shown_ && !storage_ && !off_;
-        if (style_.hold_take(live, now, v) && style_verbs(v))
+        if (style_.hold_take(live, now, v) && style_verbs(v)) {
+            if (v.thing == style::Thing::Station) {
+                style_row_key_ = kStationKey;
+                style_row_svc_ = v.svc;
+            }
             style_.fold_open(v, now);
-        else if (style_.take_held_set(p) && live)
+        } else if (style_.take_held_set(p) && live)
             style_set_hold(p, now);
     }
 }
@@ -32205,6 +32259,8 @@ void App::style_set_hold(const style::SetPress& p, int64_t now)
 bool App::style_verbs_live(const style::Verbs& v) const
 {
     using T = style::Thing;
+    if (v.thing == T::Station)
+        return at_top(PageId::Radio) && air_known(v.svc);
     if (!v.lib.snap || v.lib.snap != hub_.library())
         return false;
     bool list = v.thing == T::List || v.screen == style::Screen::Playlist;
@@ -32263,6 +32319,13 @@ bool App::style_verbs(style::Verbs& v)
     using T = style::Thing;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     v.n = 0;
+    if (v.thing == T::Station && style_verbs_live(v)) {
+        SheetAsk a;
+        v.verb[v.n++] = VerbK::Play;
+        if (air_more(v.svc, a))
+            v.verb[v.n++] = VerbK::More;
+        return true;
+    }
     if (!lib || !style_verbs_live(v))
         return false;
     if (v.thing == T::Album && shelf_album(v.id)) {
@@ -32414,7 +32477,9 @@ std::string App::style_more_word(const std::string& verb)
                                                                  {"unpin from quickplay", "unpin"},
                                                                  {"rename playlist", "rename"},
                                                                  {"info", "song info"},
-                                                                 {"delete playlist", "delete"}};
+                                                                 {"delete playlist", "delete"},
+                                                                 {"rename station", "rename"},
+                                                                 {"delete station", "delete"}};
     for (const auto& s : kShort)
         if (verb == s.first)
             return s.second;
@@ -32426,6 +32491,8 @@ bool App::style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a)
     using T = style::Thing;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     SheetTarget& t = a.t;
+    if (v.thing == T::Station)
+        return air_more(v.svc, a);
     if (v.thing == T::Album && shelf_album(v.id))
         return epub_sheet(v.id, a);
     std::string origin;
@@ -32625,7 +32692,8 @@ void App::style_verb_act(int64_t now)
         style::Verbs v = style_.verbs();
         int row = style_.verb_row();
         std::shared_ptr<const Snapshot> lib = hub_.library();
-        if (row < 0 || row >= v.n || !lib || !style_verbs_live(v)) {
+        bool air = v.thing == style::Thing::Station;
+        if (row < 0 || row >= v.n || (!lib && !air) || !style_verbs_live(v)) {
             log_info("funeos: style move rowfold act refused, row %d of %d\n", row, v.n);
             style_.fold_close(now);
             return;
@@ -32634,6 +32702,11 @@ void App::style_verb_act(int64_t now)
         if (k == VerbK::More) {
             if (!style_more(v, false, now, true))
                 style_.fold_close(now);
+            return;
+        }
+        if (air) {
+            style_.fold_close(now);
+            air_play(v.svc, now, false);
             return;
         }
         bool page = v.screen == style::Screen::Queue;
@@ -34199,6 +34272,8 @@ bool App::sheet_find(SheetAsk& a)
         return web_sheet(a);
     if (top() == PageId::Sync)
         return false;
+    if (top() == PageId::Radio)
+        return air_sheet(a);
     if (top() == PageId::Apps) {
         const AppsRow* r = apps_page_.focused();
         if (!r || !r->installed)
@@ -34940,6 +35015,11 @@ void App::np_unlist(int64_t now)
 
 void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
+    if (sheet_.air) {
+        if (verb == "play")
+            air_play(std::string(sheet_.source), now, knob);
+        return;
+    }
     if (sheet_.np_list && (verb == "remove from playlist" || verb == "remove from favorites")) {
         np_unlist(now);
         return;
@@ -35081,6 +35161,8 @@ bool App::pressed_item() const
         return settings_.pressed_item();
     case PageId::Playlists:
         return playlists_.pressed_item();
+    case PageId::Radio:
+        return air_page_.pressed_item();
     case PageId::History:
         return history_.pressed_item();
     case PageId::Eq:
@@ -35236,6 +35318,7 @@ void App::take_touch(bool np)
     queue_.cancel_touch();
     settings_.cancel_touch();
     playlists_.cancel_touch();
+    air_page_.cancel_touch();
     list_page_.cancel_touch();
     history_.cancel_touch();
     eq_.cancel_touch();
@@ -35358,6 +35441,7 @@ void App::hold_presses(int64_t now)
     albcol_.hold_presses(now);
     queue_.hold_presses(now);
     playlists_.hold_presses(now);
+    air_page_.hold_presses(now);
     list_page_.hold_presses(now);
     history_.hold_presses(now);
     stream_page_.hold_presses(now);
@@ -35407,6 +35491,8 @@ const char* App::page_press_busy(int64_t now) const
         return "queue";
     if (!playlists_.presses_rest(now))
         return "playlists";
+    if (!air_page_.presses_rest(now))
+        return "radio";
     if (!list_page_.presses_rest(now))
         return "list";
     if (!history_.presses_rest(now))
@@ -35457,6 +35543,7 @@ void App::reset_page_presses()
     albcol_.reset_presses();
     queue_.reset_presses();
     playlists_.reset_presses();
+    air_page_.reset_presses();
     list_page_.reset_presses();
     history_.reset_presses();
     stream_page_.reset_presses();
@@ -35487,6 +35574,7 @@ void App::select_edge(bool down, int64_t now)
         albcol_.key_up(now);
         queue_.key_up(now);
         playlists_.key_up(now);
+        air_page_.key_up(now);
         list_page_.key_up(now);
         history_.key_up(now);
         stream_page_.key_up(now);
@@ -35564,6 +35652,9 @@ void App::select_edge(bool down, int64_t now)
     case PageId::Playlists:
         playlists_.key_down(now);
         break;
+    case PageId::Radio:
+        air_page_.key_down(now);
+        break;
     case PageId::List:
         list_page_.key_down(now);
         break;
@@ -35639,7 +35730,7 @@ void App::seek_start(int dir, int hb, int64_t at, int64_t now)
     play_owed_ = 0;
     bool web = web_track();
     if (hold_phone() || !player_ || (web && !web_known()) ||
-        (!web && (player_->empty() || dac_held() || !card_queue_ok())))
+        (!web && (player_->empty() || player_->station() || dac_held() || !card_queue_ok())))
         return;
     if (ramp_.on()) {
         ramp_.join(dir, at);
@@ -36399,6 +36490,8 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             sync_typed(text, now);
         if (target == KbTarget::PlRename)
             run_list_rename(text, now);
+        if (target == KbTarget::StationAddress || (target == KbTarget::StationName && edited))
+            air_typed(target, text, now);
         if (target == KbTarget::MoveTo && edited)
             run_move_to(text, now);
         if (target == KbTarget::EqValue && edited) {
@@ -36965,6 +37058,18 @@ void App::accept_menu(int64_t now, bool knob)
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_8");
             open_list_rename(now);
+            return;
+        }
+        if (sheet_.air && (verb == "rename station" || verb == "delete station")) {
+            over_ = Over::None;
+            over_moving_ = over_closing_ = false;
+            full_redraw("accept_menu_12");
+            if (verb == "rename station") {
+                air_rename(now);
+                return;
+            }
+            open_dialog(DialogKind::Delete, "delete station?", {sheet_.title, kYes, kNo}, 2, now, 1);
+            menu_.cells({}, std::vector<bool>(1, true), -1);
             return;
         }
         if (verb == "clear favorites" && favs_) {
@@ -38971,13 +39076,15 @@ void App::np_keys_fill()
     bool word = !local && (np_.variant() || np_.shown_title().empty());
     sheet_.title = local ? lib->str(lib->track(track).title) : word ? "now playing" : np_.shown_title();
     sheet_.named = !word;
-    bool book = !np_.variant() && player_->book();
+    bool book = !np_.variant() && player_->book(), air = !np_.variant() && player_->station_alone();
     sheet_.np_book = book;
     sheet_.np_speed = book && player_->stretches();
     sheet_.np_variant = np_.variant();
     sheet_.np_shuffle = web || phone_view_.has_shuffle;
     sheet_.np_repeat = web || phone_view_.has_repeat;
-    if (!book) {
+    if (air) {
+        sheet_verbs_.clear();
+    } else if (!book) {
         sheet_verbs_.clear();
         if (!np_.variant() || sheet_.np_repeat)
             sheet_verbs_.push_back(std::string("repeat ") + np_.repeat_word());
@@ -42080,6 +42187,10 @@ void App::handle(Event e, int64_t now)
             detail_act(playlists_, a, now, by_key);
         return;
     }
+    if (phase_ == Phase::Page && top() == PageId::Radio) {
+        air_act(air_page_.event(e, now), now, by_key);
+        return;
+    }
     if (phase_ == Phase::Page && top() == PageId::History) {
         detail_act(history_, history_.event(e, now), now, by_key);
         return;
@@ -43290,6 +43401,7 @@ void App::full_redraw(const char* site)
     queue_.invalidate();
     settings_.invalidate();
     playlists_.invalidate();
+    air_page_.invalidate();
     list_page_.invalidate();
     history_.invalidate();
     eq_.invalidate();
@@ -44128,6 +44240,7 @@ void App::tick_at(int64_t now, bool frame_only)
         bt_page_.tick(now);
         hold_word_tick(now);
         feature_tick(now);
+        air_tick(now);
         apps_tick(now);
         svc_tick(now);
         if (pending_ && library_due(now)) {
@@ -45498,6 +45611,7 @@ int64_t App::wake_step() const
         take(albcol_.press_due(now_));
         take(queue_.press_due(now_));
         take(playlists_.press_due(now_));
+        take(air_page_.press_due(now_));
         take(list_page_.press_due(now_));
         take(history_.press_due(now_));
         take(stream_page_.press_due(now_));
@@ -45556,6 +45670,8 @@ int64_t App::wake_step() const
             take(wifi_wait_.next(now_));
         if (shown(PageId::Bt) && bt_wait_.from >= 0)
             take(bt_wait_.next(now_));
+        if (int64_t at = air_due(); at >= 0)
+            take(at);
     }
     if (shown(PageId::Settings) && sleep_at_ > now_)
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
@@ -46862,6 +46978,7 @@ void App::open_now_playing(int64_t now, bool knob)
         case PageId::History:
         case PageId::Queue:
         case PageId::Playlists:
+        case PageId::Radio:
         case PageId::List:
         case PageId::Artist:
         case PageId::SvcArtist:
@@ -47087,6 +47204,9 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
         break;
     case PageId::Playlists:
         pick(playlists_);
+        break;
+    case PageId::Radio:
+        pick(air_page_);
         break;
     case PageId::History:
         pick(history_);
@@ -54869,6 +54989,7 @@ bool App::rows_in_clip(PageId id)
     case PageId::AlbumCol:
     case PageId::Queue:
     case PageId::Playlists:
+    case PageId::Radio:
     case PageId::List:
     case PageId::History:
     case PageId::Stream:
@@ -54939,7 +55060,7 @@ int App::page_timed(PageId id, Rect* out, Rect clip)
 bool App::page_covers(PageId id)
 {
     return hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
-           id == PageId::Playlists || id == PageId::History || id == PageId::List;
+           id == PageId::Playlists || id == PageId::Radio || id == PageId::History || id == PageId::List;
 }
 
 int App::page_accents(PageId id, Rect* out, Rect clip)
@@ -56170,6 +56291,8 @@ Chrome* App::chrome_of(PageId id)
         return const_cast<Chrome*>(&queue_.chrome());
     case PageId::Playlists:
         return const_cast<Chrome*>(&playlists_.chrome());
+    case PageId::Radio:
+        return const_cast<Chrome*>(&air_page_.chrome());
     case PageId::List:
         return const_cast<Chrome*>(&list_page_.chrome());
     case PageId::Stream:
@@ -57469,7 +57592,7 @@ const StackEntry* App::np_served() const
 bool App::np_page_mute(PageId id)
 {
     return id == PageId::Hub || id == PageId::Books || id == PageId::AlbumCol || id == PageId::Artist ||
-           id == PageId::List || id == PageId::Queue || id == PageId::Playlists;
+           id == PageId::List || id == PageId::Queue || id == PageId::Playlists || id == PageId::Radio;
 }
 
 App::PrepStamp App::np_page_key(PageId id)
@@ -57501,6 +57624,7 @@ bool App::np_page_banded(PageId id)
     case PageId::Album:
     case PageId::Queue:
     case PageId::Playlists:
+    case PageId::Radio:
     case PageId::List:
     case PageId::History:
         return true;
@@ -57559,6 +57683,7 @@ void App::np_page_stamps(PageId id, UnderKey& k)
     int last = v->last_visible();
     const std::string* shown = id == PageId::Queue       ? &queue_.shown_count()
                                : id == PageId::Playlists ? &playlists_.shown_count()
+                               : id == PageId::Radio     ? &air_page_.shown_count()
                                : id == PageId::List      ? &list_page_.shown_count()
                                                          : nullptr;
     k.frame = stamp_mix({hash64(hub ? hub->status() : d->status()), (uint64_t)(hub ? hub->ready() : d->ready()),
@@ -59437,7 +59562,7 @@ bool App::item_page(int item, PageId& id) const
         PageId id;
     } kPages[] = {{"settings", PageId::Settings}, {"playlists", PageId::Playlists}, {"history", PageId::History},
                   {"bluetooth", PageId::Bt},      {"streaming", PageId::Stream},    {"apps", PageId::Apps},
-                  {"books", PageId::Books}};
+                  {"books", PageId::Books},       {"radio", PageId::Radio}};
     id = PageId::Hub;
     if (item < 0 || item >= (int)items_.size())
         return false;
@@ -59617,6 +59742,8 @@ ListView* App::list_view(PageId id)
         return &history_.pane();
     case PageId::Playlists:
         return &playlists_.pane();
+    case PageId::Radio:
+        return &air_page_.pane();
     case PageId::List:
         return &list_page_.pane();
     case PageId::Stream:
@@ -64892,6 +65019,7 @@ uint32_t page_need(PageId id)
     case PageId::Books:
     case PageId::Queue:
     case PageId::Playlists:
+    case PageId::Radio:
     case PageId::History:
     case PageId::List:
     case PageId::Apps:
@@ -66175,6 +66303,8 @@ const HeldRows* App::page_rows(PageId id) const
         return history_.rows_owed();
     case PageId::Playlists:
         return playlists_.rows_owed();
+    case PageId::Radio:
+        return air_page_.rows_owed();
     default:
         return nullptr;
     }
@@ -66202,6 +66332,9 @@ void App::page_rows_rest(PageId id, int64_t now)
         break;
     case PageId::Playlists:
         playlists_.rows_rest(now);
+        break;
+    case PageId::Radio:
+        air_page_.rows_rest(now);
         break;
     case PageId::Settings:
         settings_.rows_rest(now);
@@ -70973,6 +71106,7 @@ void App::apply_library(int64_t now)
     queue_.set_library(pending_, now);
     part();
     playlists_.set_library(pending_, now);
+    air_page_.set_library(pending_, now);
     list_page_.set_library(pending_, now);
     history_.set_keys(keys_);
     history_.set_library(pending_, now);
@@ -72704,11 +72838,11 @@ bool App::play_file(const std::string& path)
     return ok;
 }
 
-void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, uint32_t token)
+void App::local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen, uint32_t token, bool cardless)
 {
     svc_fetch_ = SvcFetch();
     play_owed_ = 0;
-    if (player_ && !player_->card_ready()) {
+    if (player_ && !cardless && !player_->card_ready()) {
         toast_.show(now, kCardUnavailable, "");
         token_end(token, LinkResult(proto::err::busy, kCardUnavailable));
         if (gen) {
@@ -77128,6 +77262,8 @@ DetailPage* App::rest_detail(PageId id)
         return &history_;
     case PageId::Playlists:
         return &playlists_;
+    case PageId::Radio:
+        return &air_page_;
     case PageId::List:
         return &list_page_;
     case PageId::Stream:
@@ -82897,7 +83033,7 @@ void App::nav_layout()
     for (DetailPage* pg :
          std::initializer_list<DetailPage*>{&artist_, &album_, &albcol_, &queue_, &playlists_, &list_page_, &history_,
                                             &stream_page_, &apps_page_, &svc_page_, &svc_artist_, &svc_album_,
-                                            &svc_login_})
+                                            &svc_login_, &air_page_})
         pg->set_bottom(b);
     eq_.set_bottom(b);
     bt_page_.list().set_bottom(b);

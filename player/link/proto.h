@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "81"},
+    {"minor", "83"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -478,8 +478,14 @@ inline constexpr EnumValue kEnums[] = {
     {"SYNC_WINDOW", 7, "failed"},
     {"SYNC_WINDOW", 8, "noWifi"},
     {"SYNC_WINDOW", 9, "stopped"},
+    {"ADDR_KIND", 0, "station"},
+    {"ADDR_CMD", 0, "page"},
+    {"ADDR_CMD", 1, "add"},
+    {"ADDR_CMD", 2, "change"},
+    {"ADDR_CMD", 3, "remove"},
+    {"ADDR_CMD", 4, "play"},
 };
-inline constexpr int kEnumCount = 256;
+inline constexpr int kEnumCount = 262;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -597,6 +603,8 @@ inline constexpr Msg kMsgs[] = {
     {"TAG_STATE", 0x8b, "dev", "push"},
     {"TAG_FIND", 0x8c, "app", "req"},
     {"TAG_SONGS", 0x8d, "app", "req"},
+    {"ADDR_LIST", 0x8f, "dev", "push"},
+    {"ADDR_OP", 0x90, "app", "req"},
     {"SYNC_STATE", 0x92, "both", "push"},
     {"SYNC_GROUP", 0x93, "both", "push"},
     {"SYNC_LIST", 0x94, "both", "req"},
@@ -607,7 +615,7 @@ inline constexpr Msg kMsgs[] = {
     {"SYNC_VIEW", 0x9a, "dev", "push"},
     {"SYNC_RUN", 0x9b, "app", "req"},
 };
-inline constexpr int kMsgCount = 124;
+inline constexpr int kMsgCount = 126;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1429,6 +1437,24 @@ inline constexpr Tag kTags[] = {
     {"TAG_SONGS.reply", 1, "total", "u32", Kind::U32, false},
     {"TAG_SONGS.reply", 2, "offset", "u32", Kind::U32, false},
     {"TAG_SONGS.reply", 3, "row", "TagSong", Kind::Rec, true},
+    {"ADDR_LIST", 1, "kind", "ADDR_KIND", Kind::Enum, false},
+    {"ADDR_LIST", 2, "rev", "u32", Kind::U32, false},
+    {"ADDR_LIST", 3, "shown", "bool", Kind::Bool, false},
+    {"ADDR_LIST", 4, "playing", "u64", Kind::U64, false},
+    {"ADDR_LIST", 5, "line", "str", Kind::Str, false},
+    {"ADDR_LIST", 6, "offset", "u32", Kind::U32, false},
+    {"ADDR_LIST", 7, "total", "u32", Kind::U32, false},
+    {"ADDR_LIST", 8, "more", "bool", Kind::Bool, false},
+    {"ADDR_LIST", 9, "row", "AddrRow", Kind::Rec, true},
+    {"ADDR_OP", 1, "cmd", "ADDR_CMD", Kind::Enum, false},
+    {"ADDR_OP", 2, "kind", "ADDR_KIND", Kind::Enum, false},
+    {"ADDR_OP", 3, "rev", "u32", Kind::U32, false},
+    {"ADDR_OP", 4, "offset", "u32", Kind::U32, false},
+    {"ADDR_OP", 5, "id", "u64", Kind::U64, false},
+    {"ADDR_OP", 6, "name", "str", Kind::Str, false},
+    {"ADDR_OP", 7, "address", "str", Kind::Str, false},
+    {"ADDR_OP.reply", 1, "rev", "u32", Kind::U32, false},
+    {"ADDR_OP.reply", 2, "next", "u32", Kind::U32, false},
     {"SYNC_STATE", 1, "version", "u8", Kind::U8, false},
     {"SYNC_STATE", 2, "wallMs", "i64", Kind::I64, false},
     {"SYNC_STATE", 3, "highest", "u64", Kind::U64, false},
@@ -1723,13 +1749,17 @@ inline constexpr Tag kTags[] = {
     {"SyncRun", 1, "state", "SYNC_WINDOW", Kind::Enum, false},
     {"SyncRun", 2, "leftS", "u32", Kind::U32, false},
     {"SyncRun", 3, "paused", "bool", Kind::Bool, false},
+    {"AddrRow", 1, "id", "u64", Kind::U64, false},
+    {"AddrRow", 2, "name", "str", Kind::Str, false},
+    {"AddrRow", 3, "address", "str", Kind::Str, false},
+    {"AddrRow", 4, "readOnly", "bool", Kind::Bool, false},
 };
-inline constexpr int kTagCount = 1113;
+inline constexpr int kTagCount = 1135;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 81;
+inline constexpr int64_t minor = 83;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2019,6 +2049,8 @@ inline constexpr uint8_t TAG_SET = 0x8a;
 inline constexpr uint8_t TAG_STATE = 0x8b;
 inline constexpr uint8_t TAG_FIND = 0x8c;
 inline constexpr uint8_t TAG_SONGS = 0x8d;
+inline constexpr uint8_t ADDR_LIST = 0x8f;
+inline constexpr uint8_t ADDR_OP = 0x90;
 inline constexpr uint8_t SYNC_STATE = 0x92;
 inline constexpr uint8_t SYNC_GROUP = 0x93;
 inline constexpr uint8_t SYNC_LIST = 0x94;
@@ -2378,6 +2410,16 @@ inline constexpr uint8_t done = 6;
 inline constexpr uint8_t failed = 7;
 inline constexpr uint8_t noWifi = 8;
 inline constexpr uint8_t stopped = 9;
+}
+namespace ADDR_KIND {
+inline constexpr uint8_t station = 0;
+}
+namespace ADDR_CMD {
+inline constexpr uint8_t page = 0;
+inline constexpr uint8_t add = 1;
+inline constexpr uint8_t change = 2;
+inline constexpr uint8_t remove = 3;
+inline constexpr uint8_t play = 4;
 }
 }
 
@@ -3545,6 +3587,30 @@ inline constexpr uint8_t total = 1;
 inline constexpr uint8_t offset = 2;
 inline constexpr uint8_t row = 3;
 }
+namespace ADDR_LIST {
+inline constexpr uint8_t kind = 1;
+inline constexpr uint8_t rev = 2;
+inline constexpr uint8_t shown = 3;
+inline constexpr uint8_t playing = 4;
+inline constexpr uint8_t line = 5;
+inline constexpr uint8_t offset = 6;
+inline constexpr uint8_t total = 7;
+inline constexpr uint8_t more = 8;
+inline constexpr uint8_t row = 9;
+}
+namespace ADDR_OP {
+inline constexpr uint8_t cmd = 1;
+inline constexpr uint8_t kind = 2;
+inline constexpr uint8_t rev = 3;
+inline constexpr uint8_t offset = 4;
+inline constexpr uint8_t id = 5;
+inline constexpr uint8_t name = 6;
+inline constexpr uint8_t address = 7;
+}
+namespace ADDR_OP_reply {
+inline constexpr uint8_t rev = 1;
+inline constexpr uint8_t next = 2;
+}
 namespace SYNC_STATE {
 inline constexpr uint8_t version = 1;
 inline constexpr uint8_t wallMs = 2;
@@ -3932,6 +3998,12 @@ namespace SyncRun {
 inline constexpr uint8_t state = 1;
 inline constexpr uint8_t leftS = 2;
 inline constexpr uint8_t paused = 3;
+}
+namespace AddrRow {
+inline constexpr uint8_t id = 1;
+inline constexpr uint8_t name = 2;
+inline constexpr uint8_t address = 3;
+inline constexpr uint8_t readOnly = 4;
 }
 }
 

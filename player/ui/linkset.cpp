@@ -1074,6 +1074,7 @@ std::string App::link_settings(int64_t now, bool web, LinkPages pages) const
         shown.usb_mode = UsbMode::Audio;
     if (!board::kUsbCleared)
         shown.usb_mode = UsbMode::Charge;
+    shown.radio = shown.radio_on(air_seen_ > 0) ? RadioShown::On : RadioShown::Off;
     std::shared_ptr<const Snapshot> s = link_library();
     if (!web && shown.artists == ArtistsBy::Album && s && s->tracks() && !link_artist_list())
         shown.artists = ArtistsBy::Track;

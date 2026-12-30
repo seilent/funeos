@@ -825,6 +825,12 @@ ListTook PlaylistEdits::take_rows(const std::shared_ptr<ListIn>& in, std::string
         return ListTook::Later;
     if (!in->look->later.empty())
         return no("changed");
+    if (m3u_in_radio(in->list)) {
+        std::vector<uint8_t> raw;
+        int got = read_or_tmp(file_of(source), raw, kListReadMax);
+        if (got < 0 || m3u_stations(in->list, raw))
+            return no(got < 0 ? "not readable" : "not allowed");
+    }
     bool there = taken(file_of(source));
     Edit* e = held || there ? load(source) : nullptr;
     if (!e && (there || !in->made))

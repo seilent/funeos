@@ -66,10 +66,14 @@ private:
 };
 
 constexpr const char* kCueDirective = "#FUNEOS-CUE:";
+constexpr const char* kRadioDir = "Radio";
 
 std::string m3u_fold(std::string s);
 std::string m3u_name_key(const std::string& path);
 bool m3u_there(const std::string& path);
+bool m3u_web_line(std::string_view line);
+bool m3u_in_radio(std::string_view rel);
+bool m3u_stations(std::string_view rel, const std::vector<uint8_t>& raw);
 bool m3u_is_lost(std::string_view rel);
 bool m3u_can_lose(const std::string& path);
 std::string m3u_lost(const std::string& path);

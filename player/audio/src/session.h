@@ -51,10 +51,12 @@ public:
     void set_hold(std::function<bool(uint32_t)> f) { hold_ = std::move(f); }
     void set_cut(std::function<bool(uint32_t)> f) { cut_ = std::move(f); }
     void set_jack(std::function<bool(uint32_t, bool)> f) { jack_ = std::move(f); }
+    void set_rest(std::function<bool(uint32_t)> f) { rest_ = std::move(f); }
     bool holding() const { return held_; }
     bool unhold();
     void yield();
     void park(uint32_t key);
+    void rest();
     bool yielded() const { return yielded_; }
     bool ended() const { return ended_; }
     void end_here();
@@ -93,6 +95,7 @@ private:
     void stop_all();
     void follow_stop(uint32_t slot);
     void guard();
+    bool fed_alone() const;
     bool run_stops(uint32_t run, uint32_t key);
     bool live_held() const { return yielded_ || eng_->sole_owner() != 0; }
     QueueEntry entry(uint32_t row, int64_t prev = -1) const
@@ -126,7 +129,7 @@ private:
     std::function<bool(uint32_t)> exact_;
     std::function<bool(uint32_t)> loud_;
     std::function<void()> start_hook_;
-    std::function<bool(uint32_t)> hold_, cut_;
+    std::function<bool(uint32_t)> hold_, cut_, rest_;
     std::function<bool(uint32_t, bool)> jack_;
     void mark_fed(const std::vector<QueueEntry>& entries, const std::vector<uint32_t>& keys, size_t from);
 

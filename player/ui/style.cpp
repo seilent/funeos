@@ -54,7 +54,8 @@ static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBook
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
-                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read, PageId::Stats, PageId::Sync};
+                                   PageId::Eq, PageId::Rescan, PageId::System, PageId::Read, PageId::Stats, PageId::Sync,
+                                   PageId::Radio};
 constexpr const char* kKindName[] = {"none", "push", "back", "in", "out", "list"};
 constexpr int64_t kViewAnswerMs = 100, kRush = 3;
 constexpr int kCellRoom = 208 * 624;
@@ -587,8 +588,9 @@ void Style::title_bump(int only)
         int lo = 0, hi = 0;
         rows_ahead(sd, first_row(sd), lo, hi);
         for (int row = lo; row < hi; row++)
-            if (list_item(sd, row, it) && (it.tracked || artist) &&
-                (it.track == shown_.track || it.track == book_mark(sd)))
+            if (list_item(sd, row, it) &&
+                (it.tracked || artist ? it.track == shown_.track || it.track == book_mark(sd)
+                                      : set_page(sd) && it.marked))
                 if (Rect s = row_slot(sd, row); !s.empty())
                     bump(rows, s);
     }
@@ -882,7 +884,8 @@ void Style::prepare(int64_t now)
     if (!homes) {
         bool live = primed_ && drawn_ && !busy() && sides_[front_].screen == (int)Screen::Home &&
                     stack_.back().screen == Screen::Home;
-        bool rows = shown_.home.lists != home_.lists || shown_.home.books != home_.books;
+        bool rows = shown_.home.lists != home_.lists || shown_.home.books != home_.books ||
+                    shown_.home.radio != home_.radio;
         if (shown_.home.music != home_.music || rows) {
             shared_gen_++;
             bump(page, kScreen);
@@ -891,6 +894,7 @@ void Style::prepare(int64_t now)
             shown_.home.music = home_.music;
         shown_.home.lists = home_.lists;
         shown_.home.books = home_.books;
+        shown_.home.radio = home_.radio;
         if (rows)
             home_owe();
         if (!rm_.on && shown_.home.songs == home_.songs) {
@@ -2044,7 +2048,7 @@ void Style::set_fold_start(int s, const std::vector<SetRow>& old)
         for (size_t j = 0; j < old.size(); j++)
             if (b[i] == a[j] &&
                 (rows[i].title != old[j].title || rows[i].value != old[j].value || rows[i].acts != old[j].acts ||
-                 rows[i].pos != old[j].pos))
+                 rows[i].pos != old[j].pos || rows[i].now != old[j].now))
                 if (int k = slot_by_id(sd, b[i]); k >= 0)
                     bump(l, text_slot(k));
     auto in = [](const std::vector<uint64_t>& v, uint64_t x) { return std::find(v.begin(), v.end(), x) != v.end(); };
@@ -5766,6 +5770,12 @@ bool Style::hold_take(bool live, int64_t now, Verbs& out)
     case Screen::Shared:
         if (const std::vector<SetRow>* rows = rows_at(sd); rows && t.n >= 0 && t.n < (int)rows->size()) {
             const SetRow& r = (*rows)[(size_t)t.n];
+            if (r.folds) {
+                out.thing = Thing::Station;
+                out.id = (uint32_t)t.n;
+                out.svc = r.svc;
+                break;
+            }
             held_set_ = {r.key, r.svc};
             held_set_on_ = true;
         }
@@ -6679,6 +6689,7 @@ void Style::set_item(const Side& sd, const SetRow& r, Item& out) const
     out.title = r.title_given ? r.title : cased(r.title);
     out.pair = r.pair;
     out.under = r.under;
+    out.marked = r.now;
     set_value(r, out);
     if (set_side(sd)) {
         out.head = r.key == kRowHead;
@@ -8178,7 +8189,7 @@ Act Style::event(const Event& e, int64_t now)
             rise(tapped, t.n);
         }
         act_row_ = t.n;
-        return at == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
+        return at < (int)std::size(kHomeScreens) ? Act::None : at == kRadioRow ? Act::Radio : Act::Settings;
     }
     case Hit::Recent:
     case Hit::Pin:

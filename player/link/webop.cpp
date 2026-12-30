@@ -68,6 +68,7 @@ LinkOp link_web_op(uint8_t type)
     case m::SYNC_INFO:
     case m::SYNC_CFG:
     case m::SYNC_RUN:
+    case m::ADDR_OP:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -120,6 +121,8 @@ bool link_comp_op(uint8_t type)
     case m::SYNC_INFO:
     case m::SYNC_CFG:
     case m::SYNC_VIEW:
+    case m::ADDR_LIST:
+    case m::ADDR_OP:
         return false;
     default:
         return true;

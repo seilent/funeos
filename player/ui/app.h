@@ -82,6 +82,8 @@
 #include "prefs.h"
 #include "switchset.h"
 #include "quickplay.h"
+#include "radiomodel.h"
+#include "radiopage.h"
 #include "reader.h"
 #include "rowdesc.h"
 #include "saver.h"
@@ -289,13 +291,13 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
-                                                       {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
-                                                       {315 + 2 * Frame::kOps, 9}, {324 + 2 * Frame::kOps, 16},
-                                                       {340 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
-                                                       {340 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
-                                                       {362 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61},
-                                                       {423 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1},
-                                                       {424 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 93}};
+                                                       {294 + Frame::kOps, 23}, {317 + Frame::kOps, Frame::kOps},
+                                                       {317 + 2 * Frame::kOps, 9}, {326 + 2 * Frame::kOps, 16},
+                                                       {342 + 2 * Frame::kOps, NowPlaying::kLyrQuads},
+                                                       {342 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
+                                                       {364 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61},
+                                                       {425 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1},
+                                                       {426 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 93}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -376,7 +378,7 @@ enum class LayerBlock : uint8_t {
     Count
 };
 
-inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
+inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {kLayerItem, 18}, {32, 32}, {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {kNpStrip0, kNpStripIds},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
@@ -441,7 +443,7 @@ static_assert(RingRow::kRings <= kPressRings, "a ring row's rings lit at once fi
 static_assert(2 * (int64_t)tok::vol_glowRing * std::max(tok::detailRing, tok::detailBlockRing) / tok::vol_ring <
                   tok::detailRingGap,
               "the press halos of two rings side by side do not meet");
-constexpr int kHomeRanks = 8;
+constexpr int kHomeRanks = 9;
 static_assert(2 * kHomeRanks <= layer_ids(LayerBlock::HomeItems).count,
               "every Home rank has its name and subtitle layers in the Home items block");
 constexpr bool press_cover(uint16_t id)
@@ -858,6 +860,15 @@ public:
     uint32_t link_sync_left() const;
     bool link_sync_paused() const { return sync_till_ < 0 && boot_now() < sync_rest_; }
     bool link_sync_copies() const;
+    bool link_addr_ok() const { return board::kHasWifi && air_; }
+    LinkAddrView link_addr() const;
+    bool link_addr_row(uint32_t i, LinkAddrRow& r) const;
+    LinkResult link_addr_edit(uint8_t cmd, uint64_t id, const std::string* name, const std::string* address,
+                              uint32_t& token);
+    LinkResult link_addr_play(uint64_t id, int64_t now);
+    bool link_addr_done(uint32_t token, LinkResult& r);
+    void link_addr_drop(uint32_t token);
+    void link_addr_watch(bool on) { air_web_ = on; }
     SyncServe sync_want() const;
     void set_sync_view(SyncView v, int64_t now);
     void sync_open_page(int64_t now);
@@ -2826,6 +2837,7 @@ public:
     void set_stream_send(StreamSend* s) { stream_send_ = s; }
     void stream_model(const StreamModel& m, int64_t now);
     void set_apps_send(AppsSend* s) { apps_send_ = s; }
+    void set_radio_send(RadioSend* s);
     void apps_model(const AppsModel& m, int64_t now);
     void apps_done(const AppsDone& d, int64_t now);
     const AppsModel& apps() const { return apps_m_; }
@@ -3071,7 +3083,7 @@ private:
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
              format = false, read = false, lists = false, scrob = false, find = false, results = false, np_list = false,
-             np_row = false, security = false, more = false, tags = false, facts = false;
+             np_row = false, security = false, more = false, tags = false, facts = false, air = false;
         SyncSheet sync = SyncSheet::None;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
@@ -3174,6 +3186,24 @@ private:
     void books_tick(int64_t now);
     void radio_tick(int64_t now);
     void feature_tick(int64_t now);
+    void air_start(int64_t now);
+    std::string air_record() const;
+    void air_home(uint32_t n, int64_t now);
+    void air_tick(int64_t now);
+    int64_t air_due() const;
+    void air_play(const std::string& url, int64_t now, bool knob);
+    ListEdit air_writes() const;
+    bool air_can(int64_t now);
+    const StationRow* air_at(uint64_t id) const;
+    void air_add(int64_t now);
+    void air_rename(int64_t now);
+    void air_typed(KbTarget target, const std::string& text, int64_t now);
+    void air_delete(int64_t now);
+    void air_told(const StationDone& d, int64_t now);
+    bool air_sheet(SheetAsk& a) const;
+    bool air_more(const std::string& url, SheetAsk& a) const;
+    bool air_known(const std::string& url) const { return air_ && air_->stations().find(url) >= 0; }
+    void air_act(DetailPage::Act a, int64_t now, bool knob);
     void drop_page(PageId id, int64_t now);
     void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
@@ -3514,6 +3544,9 @@ private:
     void style_wifi_rows(style::SetModel& m) const;
     void style_web_rows(style::SetModel& m) const;
     void style_sync_rows(style::SetModel& m) const;
+    void style_air_rows(style::SetModel& m) const;
+    void style_air_press(const style::SetPress& p, int64_t now);
+    uint64_t style_air_stamp() const;
     void style_pair_rows(style::SetModel& m) const;
     void style_dac_rows(style::SetModel& m) const;
     void style_dac_press(int key, int64_t now);
@@ -3527,7 +3560,7 @@ private:
     {
         return at_top(PageId::Wifi) || at_top(PageId::Web) || at_top(PageId::CompanionPair) || at_top(PageId::Eq) ||
                at_top(PageId::Bt) || at_top(PageId::System) || at_top(PageId::Stats) || at_top(PageId::Sync) ||
-               at_top(PageId::UsbDac);
+               at_top(PageId::UsbDac) || at_top(PageId::Radio);
     }
     void style_system(int64_t now, bool cut);
     void style_system_rows(style::SetModel& m) const;
@@ -6541,7 +6574,8 @@ private:
     void card_log_tick(int64_t now);
     int64_t boot_now() const;
     void rebuild_quickplay();
-    void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0, uint32_t token = 0);
+    void local_play(std::function<void(int64_t)> f, int64_t now, uint32_t gen = 0, uint32_t token = 0,
+                    bool cardless = false);
     void local_play(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now,
                     std::function<bool()> keep = nullptr);
     uint32_t play_build(PlayReq req);
@@ -8692,6 +8726,8 @@ private:
             return go(queue_);
         case PageId::Playlists:
             return go(playlists_);
+        case PageId::Radio:
+            return go(air_page_);
         case PageId::History:
             return go(history_);
         case PageId::List:
@@ -9739,6 +9775,19 @@ private:
     WifiPage wifi_page_;
     StreamPage stream_page_;
     AppsPage apps_page_;
+    RadioPage air_page_;
+    RadioSend* air_ = nullptr;
+    uint32_t air_rev_ = 0, air_seen_ = 0;
+    uint64_t style_air_at_ = 0;
+    bool air_item_ = false, air_web_ = false, plays_air_ = false;
+    struct AirAsk {
+        uint32_t token = 0;
+        bool ended = false;
+        LinkResult r;
+    };
+    std::vector<AirAsk> air_asks_;
+    uint32_t air_token_ = 0;
+    std::string air_sub_, air_word_, air_target_, air_made_;
     AppsSend* apps_send_ = nullptr;
     AppsModel apps_m_;
     std::string apps_sub_ = "no apps", apps_target_, apps_file_, apps_ask_id_;

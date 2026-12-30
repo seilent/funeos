@@ -405,6 +405,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Books:
     case Key::Playlists:
     case Key::History:
+    case Key::Radio:
     case Key::UsbMode:
     case Key::UsbDebug:
     case Key::UsbHost:
@@ -551,6 +552,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::Books, "books", prefs_.books ? "on" : "off", false);
     row(Key::Playlists, "playlists", prefs_.playlists ? "on" : "off", false);
     row(Key::History, "history", prefs_.history ? "on" : "off", false);
+    if (board::kHasWifi)
+        row(Key::Radio, "radio", prefs_.radio_on(info_.stations) ? "on" : "off", false);
     pv = Pivot::Display;
     if (!host)
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", held(Key::Brightness));
@@ -1431,6 +1434,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::Books:
     case Key::Playlists:
     case Key::History:
+    case Key::Radio:
     case Key::UsbFeedback:
     case Key::UsbOutput:
     case Key::OutputPriority:
@@ -1532,6 +1536,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Books:
     case Key::Playlists:
     case Key::History:
+    case Key::Radio:
     case Key::Scrobble:
     case Key::UsbFeedback:
     case Key::DsdOutput:
@@ -1734,6 +1739,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.playlists;
     case Key::History:
         return p.history;
+    case Key::Radio:
+        return p.radio_on(info_.stations);
     case Key::OnlineLyrics:
         return p.fetch_lyrics;
     case Key::OnlinePhotos:
@@ -1931,6 +1938,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::History:
         p.history = v != 0;
+        break;
+    case Key::Radio:
+        p.radio = v != 0 ? RadioShown::On : RadioShown::Off;
         break;
     case Key::OnlineLyrics:
         p.fetch_lyrics = v != 0;

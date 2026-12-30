@@ -227,6 +227,9 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::SYNC_RUN:
         sync_run(p, c, now);
         return true;
+    case m::ADDR_OP:
+        addr_op(p, c, now);
+        return true;
     case m::CARD_GET:
         card_get(p, c, now);
         return true;
@@ -2634,6 +2637,10 @@ void LinkServer::web_use(Peer& p, const LinkCommand& c, int64_t now)
         if (c.body.u("playing"))
             p.web->used = now;
         return;
+    case m::ADDR_OP:
+        if (c.body.u("cmd") != proto::val::ADDR_CMD::page)
+            p.web->used = now;
+        return;
     default:
         return;
     }
@@ -3151,9 +3158,158 @@ void LinkServer::sync_tick(int64_t now)
     }
 }
 
+LinkWriter LinkServer::addr_head(const LinkAddrView& v) const
+{
+    namespace t = proto::tag::ADDR_LIST;
+    LinkWriter w;
+    w.u8(t::kind, proto::val::ADDR_KIND::station).u32(t::rev, v.rev).flag(t::shown, v.shown);
+    if (v.playing)
+        w.u64(t::playing, v.playing);
+    if (!v.line.empty())
+        w.str(t::line, v.line);
+    return w;
+}
+
+LinkResult LinkServer::addr_page(Peer& p, const LinkCommand& c, uint32_t& next, uint32_t& rev, int64_t now)
+{
+    namespace t = proto::tag::ADDR_LIST;
+    namespace r = proto::tag::AddrRow;
+    LinkAddrView v = app_.link_addr();
+    uint64_t offset = c.body.u("offset");
+    if ((offset || c.body.has("rev")) && c.body.u("rev") != v.rev)
+        return LinkResult(proto::err::staleRev);
+    if (offset > v.rows)
+        return LinkResult(proto::err::badValue);
+    LinkWriter head = addr_head(v);
+    const uint8_t tags[4] = {t::offset, t::total, t::more, t::row};
+    uint32_t at = (uint32_t)offset;
+    bool ok = pages(p, proto::msg::ADDR_LIST, head, tags, at, v.rows, v.rows, [&](uint32_t i, LinkWriter& w) {
+        LinkAddrRow row;
+        if (!app_.link_addr_row(i, row))
+            return;
+        w.u64(r::id, row.id).str(r::name, row.name).str(r::address, row.address);
+        if (row.read_only)
+            w.flag(r::readOnly, true);
+    }, now);
+    if (!ok)
+        return LinkResult(proto::err::busy);
+    WebPeer& w = *p.web;
+    w.addr_on = true;
+    w.addr_rev = v.rev;
+    w.addr_shown = v.shown;
+    w.addr_at = now;
+    w.addr_sent = head.data();
+    next = at < v.rows ? at : 0;
+    rev = v.rev;
+    return LinkResult();
+}
+
+void LinkServer::addr_op(Peer& p, LinkCommand& c, int64_t now)
+{
+    namespace ac = proto::val::ADDR_CMD;
+    namespace t = proto::tag::ADDR_OP_reply;
+    const uint64_t cmd = c.body.u("cmd", 255);
+    LinkResult r;
+    LinkWriter w;
+    uint32_t edit = 0;
+    if (!app_.link_addr_ok()) {
+        r = LinkResult(proto::err::off);
+    } else if (cmd > ac::play || c.body.u("kind") != proto::val::ADDR_KIND::station) {
+        r = LinkResult(proto::err::badValue);
+    } else if (cmd == ac::page) {
+        uint32_t next = 0, rev = 0;
+        r = addr_page(p, c, next, rev, now);
+        w.u32(t::rev, rev);
+        if (next)
+            w.u32(t::next, next);
+    } else if (cmd == ac::play) {
+        r = app_.link_addr_play(c.body.u("id"), now);
+    } else if (addr_ask_.gen) {
+        r = LinkResult(proto::err::busy);
+    } else {
+        const LinkField *name = c.body.get("name"), *address = c.body.get("address");
+        r = app_.link_addr_edit((uint8_t)cmd, c.body.u("id"), name ? &name->s : nullptr,
+                                address ? &address->s : nullptr, edit);
+    }
+    if (cmd != ac::page)
+        log_info("funeos: web radio %s, %s\n",
+                 cmd == ac::add      ? "add"
+                 : cmd == ac::change ? "change"
+                 : cmd == ac::remove ? "remove"
+                                     : "play",
+                 r.code ? r.text ? r.text : link_err_text(r.code) : edit ? "queued" : "ok");
+    if (r.code) {
+        p.s->fail(c, r.code, r.text ? r.text : link_err_text(r.code), now);
+    } else if (edit) {
+        addr_ask_.gen = p.gen;
+        addr_ask_.token = edit;
+        addr_ask_.drop_at = now + proto::svcReplyMs - kLinkSvcMarginMs;
+        addr_ask_.c = LinkCommand();
+        addr_ask_.c.type = c.type;
+        addr_ask_.c.flags = c.flags;
+        addr_ask_.c.seq = c.seq;
+        c.deferred = true;
+    } else {
+        p.s->reply(c, w, now);
+    }
+}
+
+void LinkServer::addr_tick(int64_t now)
+{
+    if (addr_ask_.gen) {
+        Peer* p = peer(addr_ask_.gen);
+        p = p && !p->s->closed() ? p : nullptr;
+        LinkResult r;
+        bool done = app_.link_addr_done(addr_ask_.token, r);
+        if (!done && (!p || now >= addr_ask_.drop_at)) {
+            app_.link_addr_drop(addr_ask_.token);
+            r = LinkResult(proto::err::busy);
+            done = true;
+        }
+        if (done) {
+            LinkCommand c = addr_ask_.c;
+            addr_ask_ = AddrAsk();
+            if (p && r.code)
+                p->s->fail(c, r.code, r.text ? r.text : link_err_text(r.code), now);
+            else if (p)
+                p->s->reply(c, LinkWriter(), now);
+        } else if (next_at_ < 0 || addr_ask_.drop_at < next_at_) {
+            next_at_ = addr_ask_.drop_at;
+        }
+    }
+    auto watches = [](const Peer& p) {
+        return p.web && p.web->addr_on && !p.s->closed() && !p.s->ending() && !p.s->web_pending();
+    };
+    bool any = false;
+    for (const auto& p : peers_)
+        any = any || watches(*p);
+    app_.link_addr_watch(any);
+    if (!any)
+        return;
+    LinkAddrView v = app_.link_addr();
+    LinkWriter w = addr_head(v);
+    for (const auto& p : peers_) {
+        if (!watches(*p) || w.data() == p->web->addr_sent)
+            continue;
+        int64_t at = p->web->addr_at + proto::pushGateMs;
+        if (v.rev == p->web->addr_rev && v.shown == p->web->addr_shown && now < at) {
+            if (next_at_ < 0 || at < next_at_)
+                next_at_ = at;
+            continue;
+        }
+        if (!p->s->push(proto::msg::ADDR_LIST, w, now))
+            continue;
+        p->web->addr_rev = v.rev;
+        p->web->addr_shown = v.shown;
+        p->web->addr_at = now;
+        p->web->addr_sent = w.data();
+    }
+}
+
 void LinkServer::web_poll(int64_t now)
 {
     sync_tick(now);
+    addr_tick(now);
     if (cards_) {
         mtp_follow(now);
         area_lists(now);

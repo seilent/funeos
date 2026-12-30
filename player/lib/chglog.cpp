@@ -5886,6 +5886,8 @@ bool ChgLog::recon_lists(Recon& r)
                 r.lists_read = false;
                 continue;
             }
+            if (st && m3u_stations(list, raw))
+                continue;
             LogItem li;
             li.name = list;
             LogProv pv = r.prov(list);

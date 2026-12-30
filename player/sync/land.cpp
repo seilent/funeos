@@ -10,6 +10,7 @@
 #include "../lib/index.h"
 #include "../lib/playlists.h"
 #include "../lib/section.h"
+#include "../lib/util.h"
 #include "../link/proto.h"
 #include "../web/upload.h"
 
@@ -39,6 +40,12 @@ WebOrigin list_origin(const std::string& list)
     return fold_lower(list.substr(0, list.find('/'))) == "playlists" ? WebOrigin::List : WebOrigin::Tracks;
 }
 
+bool station_list(const std::string& root, const std::string& name)
+{
+    std::vector<uint8_t> raw;
+    return m3u_in_radio(name) && read_file(root + "/" + name, raw, kListReadMax) && m3u_stations(name, raw);
+}
+
 bool as_judged(ChgLog& log, uint64_t storage, LogKind kind, const std::string& root, const SwapItem& i,
                struct stat& st)
 {
@@ -48,6 +55,7 @@ bool as_judged(ChgLog& log, uint64_t storage, LogKind kind, const std::string& r
     return log.find(storage, kind, hash64(name), r) && !r.tomb && log_parse(r.entry, was) &&
            !(was.item.flags & kLogGone) && r.hlc == i.hlc && r.origin == i.origin &&
            lstat((root + "/" + name).c_str(), &st) == 0 &&
+           (kind != LogKind::Playlist || !station_list(root, name)) &&
            (kind != LogKind::File ||
             ((uint64_t)st.st_size == was.item.size && st.st_mtime >> 1 == was.item.mtime >> 1));
 }

@@ -80,6 +80,12 @@ inline std::string bt_masked(std::string_view s)
             for (size_t k = 0; hit && k < 8; k++)
                 out[i + k] = 'x';
         }
+    for (size_t at = out.find("radio:http"); at != std::string::npos; at = out.find("radio:http", at + 1)) {
+        size_t host = out.find("://", at);
+        size_t from = host == std::string::npos ? host : out.find_first_of("/?# ", host + 3);
+        if (from != std::string::npos)
+            out.erase(from, out.find(' ', from) - from);
+    }
     return out;
 }
 

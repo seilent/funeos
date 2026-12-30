@@ -327,6 +327,7 @@ public:
     bool line_box(const TextStyle& st, const char* utf8, int x64, int baseline, Rect& box);
     bool line_box(const GlyphRun& r, int x64, int baseline, Rect& box);
     void ink_rows(const TextStyle& st, const char* utf8, int& top, int& bottom);
+    bool first_ink64(const TextStyle& st, const char* utf8, int up, int down, int& left64, int& right64);
     bool ink_rows(const GlyphRun& r, int& top, int& bottom);
     bool ink_rows(const GlyphRun& r, int x64, int x0, int x1, int& top, int& bottom);
     bool ink_gap(const GlyphRun& up, int up64, int up_base, const GlyphRun& lo, int lo64, int lo_base, int x0, int x1,
@@ -599,6 +600,7 @@ private:
     void edge_keep(Face& f, bool prim);
     [[gnu::cold]] void edge_fill(Face& f, Edge& e);
     const Edge* edge_of(Face& f, int gid);
+    [[gnu::cold]] int rows_ink64(int fi, int px, int gid, int up64, int down64, int& left64, int& right64);
     [[gnu::cold]] static int edge_row(const Face& f, const Edge& e, float sc, int j, float fy, float* l, float* r,
                                       float* w);
     [[gnu::cold]] static bool caps_apart(const Face& f, const Edge& a, const Edge& b, float sc, int step, float fx = 0,

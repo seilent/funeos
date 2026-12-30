@@ -27,7 +27,7 @@ out=(
     lrcstore.cpp lrcstore.h lyricfind.h md5.h memres.cpp memres.h nwa.h nwaset.h persist.cpp persist.h playlog.cpp
     playlog.h
     remote.cpp remote.h render.cpp render.h rkboot.h rksha1.h rules.cpp rules.txt seal.cpp seal.h search.cpp search.h
-    shelf.cpp shelf.h sizeword.h svcplay.cpp svcplay.h tagfind.h tagjob.cpp tagjob.h
+    shelf.cpp shelf.h sizeword.h stations.cpp stations.h svcplay.cpp svcplay.h tagfind.h tagjob.cpp tagjob.h
     arttake.cpp arttake.h taken.cpp taken.h took.h tagsave.cpp tagsave.h tagwrite.cpp tagwrite.h thumbs.h tz.cpp tz.h tzdata.h updrec.h upt.h
     uptdata.cpp uptdata.h watch.cpp watch.h
 )

@@ -77,6 +77,7 @@ lib lib/m3u.cpp
 lib lib/memres.cpp
 lib lib/persist.cpp
 lib lib/playlists.cpp
+lib lib/stations.cpp
 lib lib/playlog.cpp
 lib lib/cardlog.cpp
 lib lib/listenlog.cpp
@@ -163,6 +164,8 @@ lib ui/keyboard.cpp
 lib ui/navbar.cpp
 lib ui/overlay.cpp
 lib ui/pages.cpp
+lib ui/radio.cpp
+lib ui/radiopage.cpp
 lib ui/pagemove.cpp
 lib ui/pairpage.cpp
 lib ui/picker.cpp
@@ -290,6 +293,7 @@ lib app/scrobsign.cpp net
 lib app/fetch.cpp net
 lib app/fetchlyrics.cpp net
 lib app/handnet.cpp net
+lib app/radio.cpp net
 lib app/lyricfind.cpp net
 lib app/tagfind.cpp net
 lib app/fetchart.cpp net
@@ -405,6 +409,7 @@ net_src net/url.cpp
 net_src net/dns.cpp
 net_src net/http.cpp
 net_src net/net.cpp
+net_src net/station.cpp
 net_src core/json.cpp
 svc_link svc/ipc.cpp
 svc_link svc/manifest.cpp

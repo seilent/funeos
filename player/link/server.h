@@ -176,6 +176,19 @@ struct LinkSyncView {
     std::vector<LinkSyncKind> kinds;
 };
 
+struct LinkAddrRow {
+    uint64_t id = 0;
+    std::string name, address;
+    bool read_only = false;
+};
+
+struct LinkAddrView {
+    uint32_t rev = 0, rows = 0;
+    bool shown = false;
+    uint64_t playing = 0;
+    std::string line;
+};
+
 struct LinkSig {
     uint64_t track = 0;
     std::string title, artist, album, phone_name, isrc, phone_address, service;
@@ -530,6 +543,10 @@ private:
         bool scrob_on = false, sync_on = false;
         int64_t sync_at = 0;
         std::vector<uint8_t> sync_sent;
+        bool addr_on = false, addr_shown = false;
+        uint32_t addr_rev = 0;
+        int64_t addr_at = 0;
+        std::vector<uint8_t> addr_sent;
 
         ~WebPeer()
         {
@@ -785,6 +802,10 @@ private:
     void sync_cfg(Peer& p, LinkCommand& c, int64_t now);
     void sync_run(Peer& p, LinkCommand& c, int64_t now);
     void sync_tick(int64_t now);
+    LinkWriter addr_head(const LinkAddrView& v) const;
+    void addr_op(Peer& p, LinkCommand& c, int64_t now);
+    LinkResult addr_page(Peer& p, const LinkCommand& c, uint32_t& next, uint32_t& rev, int64_t now);
+    void addr_tick(int64_t now);
     bool sync_bit(const Peer& p) const;
     bool scrob_bit(const Peer& p) const
     {
@@ -1280,6 +1301,12 @@ private:
         LinkCommand c;
         int64_t drop_at = 0;
     };
+    struct AddrAsk {
+        uint32_t gen = 0, token = 0;
+        LinkCommand c;
+        int64_t drop_at = 0;
+    };
+    AddrAsk addr_ask_;
     LinkScrobSign* sign_ = nullptr;
     ScrobAsk lfm_ask_, lb_ask_;
     WebAuth* web_ = nullptr;

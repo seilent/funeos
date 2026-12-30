@@ -34,10 +34,10 @@ class 32 722x1282 alloc 722x1282 bufs 2 buffer 3702784
 class 33 722x2340 alloc 722x2340 bufs 2 buffer 6758400
 class 34 722x615 alloc 722x615 bufs 2 buffer 1777664
 class 35 525x525 alloc 525x134 bufs 4 buffer 282624
-class 36 1082x722 alloc 1082x722 bufs 1 buffer 3125248
+class 36 1082x812 alloc 1082x812 bufs 1 buffer 3514368
 class 37 722x274 alloc 722x71 bufs 4 buffer 208896
-class 38 722x274 alloc 722x71 bufs 16 buffer 208896
-class 39 722x90 alloc 722x25 bufs 16 buffer 73728
+class 38 722x274 alloc 722x71 bufs 18 buffer 208896
+class 39 722x90 alloc 722x25 bufs 18 buffer 73728
 class 40 212x212 alloc 212x212 bufs 0 buffer 180224
 class 41 311x154 alloc 311x154 bufs 0 buffer 192512
 class 42 646x609 alloc 646x609 bufs 2 buffer 1576960
@@ -50,7 +50,7 @@ class 48 1250x386 alloc 1250x386 bufs 1 buffer 1933312
 class 49 642x1270 alloc 642x1270 bufs 2 buffer 3264512
 targets 3 720x1280 buffer 3686400
 each target counts 3 times, the scanout buffer, its texture and its pixel buffer
-home item canvases 8 of 581x272 and 8 of 548x88 at 1 byte a pixel, 1612 KiB
+home item canvases 9 of 581x272 and 9 of 548x88 at 1 byte a pixel, 1813 KiB
 cpu written buffers count 2 copies, the file and its texture
-buffer files 214152 KiB, two sets 428304 KiB, tmpfs 445440 KiB
-pool 469736 KiB bound 489472 KiB
+buffer files 215084 KiB, two sets 430168 KiB, tmpfs 445440 KiB
+pool 471600 KiB bound 489472 KiB

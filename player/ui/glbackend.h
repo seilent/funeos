@@ -144,10 +144,11 @@ constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks 
 constexpr int64_t kGpuUpTail = 16384;
 constexpr int kGpuPageBand = 160, kGpuHalfBand = kGpuPageBand / 2, kWindowRows = 16;
 
-inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 84> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
+    {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeItem, 2, false, GpuKind::Painted},
     {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},
     {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},
     {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},

@@ -173,6 +173,9 @@
 #if FD_DEVCTL
 #include "devctl.h"
 #endif
+#if FD_NET
+#include "radio.h"
+#endif
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/agmsink.h"
 #include "../audio/src/alsa.h"
@@ -3590,6 +3593,103 @@ struct ShotHistory : SvcHistory {
         return it == views.end() ? nullptr : &it->second;
     }
     uint32_t history_rev() const override { return (uint32_t)views.size(); }
+};
+
+struct ShotRadio : RadioSend {
+    explicit ShotRadio(Player& p) : player(p) {}
+    Player& player;
+    StationSet set;
+    RadioModel m;
+    std::vector<StationDone> done;
+    uint32_t set_rev = 1, m_rev = 1;
+
+    void put(const std::string& name)
+    {
+        set.rows.push_back({name, "http://radio.example/" + std::to_string(set.rows.size() + 1), true});
+    }
+    void fill(const std::string& how)
+    {
+        static const char* const names[] = {"Harbor FM", "Kitchen Radio", "North Wind Radio", "Old Office Mix",
+                                            "Slow Tide"};
+        if (how == "empty" || how == "address" || how == "added" || how == "name")
+            return;
+        if (how == "long")
+            for (const char* n : {"The Late Evening Programme of Quiet Songs from the Old Harbor Lighthouse",
+                                  "Night Radio Plus Extended: Slow Trains, Rain and Northbound Stations Until Morning",
+                                  "\u591c\u306e\u6e2f\u306e\u9759\u304b\u306a\u97f3\u697d\u3092\u671d\u307e\u3067"
+                                  "\u304a\u5c4a\u3051\u3059\u308b\u653e\u9001\u5c40"})
+                put(n);
+        for (size_t i = 0; i < (how == "one" ? 1 : how == "long" ? 21 : std::size(names)); i++)
+            put(names[i % std::size(names)] + (i < std::size(names) ? std::string() : " " + std::to_string(i)));
+    }
+    void on_air(size_t i, RadioModel::St st, int64_t t)
+    {
+        m = RadioModel();
+        m.st = st;
+        m.url = set.rows[i].url;
+        m.name = set.rows[i].name;
+        if (st == RadioModel::St::Playing || st == RadioModel::St::Waiting) {
+            m.title = "Signal Waters";
+            m.artist = "Quiet Harbor";
+        }
+        m.percent = st == RadioModel::St::Buffering ? 40 : 0;
+        m.why = st == RadioModel::St::Failed || st == RadioModel::St::Waiting ? "timeout" : "";
+        stamp(t);
+        player.play_station(row(m.url), st == RadioModel::St::Failed);
+        player.shot_buffering(st == RadioModel::St::Buffering || st == RadioModel::St::Waiting);
+    }
+    void stamp(int64_t t)
+    {
+        m.since = t;
+        m.again = m.st == RadioModel::St::Waiting ? t + 5000 : 0;
+        m_rev++;
+    }
+    const StationSet& stations() const override { return set; }
+    uint32_t rev() const override { return set_rev; }
+    const RadioModel& now() const override { return m; }
+    uint32_t now_rev() const override { return m_rev; }
+    uint32_t row(const std::string& url) override
+    {
+        int i = set.find(url);
+        TrackView v;
+        v.path = kStationPath + url;
+        v.title = i < 0 ? std::string("radio") : set.rows[(size_t)i].name;
+        if (url == m.url && !m.title.empty()) {
+            v.album = v.title;
+            v.title = m.title;
+            v.artist = m.artist;
+        }
+        uint32_t t = player.remote().add(RemoteKind::Station, std::move(v));
+        if (t != kNone)
+            player.remote_changed();
+        return t;
+    }
+    bool clean(const std::string& typed, std::string& url, std::string& host) const override
+    {
+        size_t at = typed.find("://");
+        url = at == std::string::npos ? "http://" + typed : typed;
+        at = url.find("://") + 3;
+        host = url.substr(at, url.find('/', at) - at);
+        return !host.empty();
+    }
+    bool edit(StationOp op, const std::string& url, const std::string& name, uint32_t id, const std::string&) override
+    {
+        int i = set.find(url);
+        if (op == StationOp::Add)
+            set.rows.push_back({name, url, true});
+        else if (i >= 0 && op == StationOp::Remove)
+            set.rows.erase(set.rows.begin() + i);
+        else if (i >= 0)
+            set.rows[(size_t)i].name = name;
+        set_rev++;
+        done.push_back({op, StationEdit::Ok, name, id});
+        return true;
+    }
+    std::vector<StationDone> take_done() override { return std::exchange(done, {}); }
+    void refresh() override {}
+    bool on_card() const override { return true; }
+    bool stored() const override { return true; }
+    bool loaded() const override { return true; }
 };
 
 const char* story_peer(const char* name, const char* other)
@@ -7634,6 +7734,15 @@ std::string fonts_dir();
                     pr.nothing_subtext = kShotCardSub;
             }
         }
+        if (!sf.empty() && sf[0] == "radio") {
+            pr.radio = RadioShown::On;
+            if (sf_has("rail")) {
+                pr.ui_style = style::UiStyle::Rail;
+                pr.dynamic_color = false;
+            }
+            if (sf_has("teal"))
+                pr.color_scheme = style::ColorScheme::Teal;
+        }
         std::string how = sf.size() > 2 ? sf[2] : "";
         if (!sf.empty() &&
             (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind ||
@@ -7708,6 +7817,12 @@ std::string fonts_dir();
         app.svc_model(shot_svc_views("", false), 0);
         shot_hist.service = "tidal";
         app.set_svc_history(&shot_hist);
+    }
+    ShotRadio shot_radio(player);
+    if (!sf.empty() && sf[0] == "radio") {
+        shot_radio.fill(sf.size() > 2 ? sf[2] : "");
+        app.set_radio_send(&shot_radio);
+        app.set_home_record(dirs.data + "/shot-home");
     }
     app.start(0);
     app.set_led(*board::kLed != 0);
@@ -12961,6 +13076,162 @@ std::string fonts_dir();
         if (how == "t5")
             acts.push_back({at, [&app](int t) { app.eq_page().switch_pivot(1, t); }});
         end = at + num(1, 500);
+    } else if (kind == "radio") {
+        using St = RadioModel::St;
+        static const char* const cases[] = {"home", "empty", "one", "long", "playing", "waiting", "failed", "menu",
+                                            "more", "address", "added", "name", "delete", "np", "npbuffering",
+                                            "npwaiting", "settings"};
+        const std::string how = f.size() > 2 ? f[2] : "";
+        const bool rail = sf_has("rail"), np = how.compare(0, 2, "np") == 0;
+        if (std::find(std::begin(cases), std::end(cases), how) == std::end(cases) || !board::kHasWifi ||
+            (rail && !board::kStyleUi) || (how == "more" && !rail)) {
+            fprintf(stderr, "funeos: shot radio: no case %s on this board\n", how.c_str());
+            return 2;
+        }
+        const St st = how == "np" || how == "playing"          ? St::Playing
+                      : how == "npbuffering"                   ? St::Buffering
+                      : how == "npwaiting" || how == "waiting" ? St::Waiting
+                      : how == "failed"                        ? St::Failed
+                                                               : St::Off;
+        auto press = [&acts, &app, &broken](int when, std::function<Rect()> where, const char* what,
+                                            int lift = kTapLift) {
+            auto down = std::make_shared<Event>(Event{Ev::TouchUp});
+            acts.push_back({when, [&app, &broken, where, what, down](int t) {
+                                Rect r = where();
+                                if (r.empty()) {
+                                    fprintf(stderr, "funeos: shot radio: no %s to touch\n", what);
+                                    broken = true;
+                                    return;
+                                }
+                                *down = std_event({Ev::TouchDown, t, fx_div(fx_int((r.x0 + r.x1) / 2), tok::u),
+                                                   fx_div(fx_int((r.y0 + r.y1) / 2), tok::u)});
+                                app.event(*down, t);
+                            }});
+            acts.push_back({when + lift, [&app, down](int t) {
+                                if (down->kind != Ev::TouchDown)
+                                    return;
+                                Event e = *down;
+                                e.kind = Ev::TouchUp;
+                                e.ms = t;
+                                app.event(e, t);
+                            }});
+        };
+        auto rail_row = [&app](int k) {
+            return [&app, k] {
+                int r = app.shot_style_row(k);
+                return r < 0 ? Rect{} : app.shot_style_rect({style::Hit::Row, r});
+            };
+        };
+        auto menu = [&](int when) {
+            if (rail) {
+                press(when, rail_row(kStationKey), "station", 800);
+                return when + 2000;
+            }
+            acts.push_back({when, [&app](int t) { app.open_sheet(t); }});
+            return when + 1000;
+        };
+        auto verb = [&](int when, const char* word) {
+            if (!rail) {
+                acts.push_back({when, [pick_verb, word](int t) { pick_verb(word, t); }});
+                return when + 1400;
+            }
+            press(when, [&app] { return app.shot_style_rect({style::Hit::Verb, 1}); }, "more");
+            if (*word)
+                press(when + 1400, [&app, word] { return app.shot_style_choice(word); }, word);
+            return when + (*word ? 2800 : 1400);
+        };
+        if (how == "address" || how == "name") {
+            Prefs pr = shot_prefs.get();
+            pr.kana_keys = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
+        app.set_wifi(&shot_wifi_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_wifi("list"), t); }});
+        if (st != St::Off)
+            acts.push_back({500, [&shot_radio, st](int t) { shot_radio.on_air(1, st, t); }});
+        if (rail) {
+            app.shot_style_still(true);
+            frame_hook = [&app](int t) { app.shot_style_feed(t); };
+        }
+        int at = 1000;
+        if (np) {
+            acts.push_back({at, [&app, rail](int t) {
+                                if (rail)
+                                    app.shot_style(style::Screen::Np, kNone);
+                                else
+                                    app.open_now_playing(t);
+                            }});
+            acts.push_back({at + 200, [&player](int) { player.shot_pos(754000); }});
+            at += 1600;
+        } else if (how == "home") {
+            at = rail ? at + 600 : knob(at, home_at("radio")) + 600;
+        } else {
+            const bool set = how == "settings";
+            if (rail) {
+                acts.push_back({at, [&app, set](int t) {
+                                    app.shot_open_page(set ? PageId::Settings : PageId::Radio, t);
+                                }});
+            } else {
+                at = knob(at, home_at(set ? "settings" : "radio")) + 120;
+                key(at, Ev::KnobSelect);
+            }
+            at += 1800;
+            if (set) {
+                acts.push_back({at, [&app, rail](int t) {
+                                    if (rail)
+                                        app.shot_style_aim(SettingsPage::Key::Radio, t);
+                                    else
+                                        app.settings_page().focus_on(SettingsPage::Key::Radio, t);
+                                }});
+                at += 1000;
+            }
+        }
+        if (how == "menu" || how == "more" || how == "delete") {
+            at = menu(rail ? at : knob(at, 1) + 400);
+            if (how == "delete")
+                at = verb(at, "delete station");
+            else if (how == "more")
+                at = verb(at, "");
+        }
+        if (how == "address" || how == "added" || how == "name") {
+            if (rail)
+                press(at, rail_row(kStationAddKey), "add station");
+            else
+                key(at, Ev::KnobSelect);
+            at = type(at + 1400, "radio.example/night");
+            acts.push_back({at, [&kb, &broken](int) {
+                                if (kb.active() && kb.text() == "http://radio.example/night")
+                                    return;
+                                fprintf(stderr, "funeos: shot radio: the address reads %s\n", kb.text().c_str());
+                                broken = true;
+                            }});
+            if (how != "address")
+                at = flick(at + 60, Keyboard::Done, KbDir::Tap, true) + 600;
+            if (how == "name")
+                at = verb(menu(at + 3000), "rename station");
+        }
+        if (st != St::Off)
+            acts.push_back({at, [&shot_radio](int t) { shot_radio.stamp(t); }});
+        end = at + num(1, 500);
+        if (!np && how != "home" && how != "settings")
+            acts.push_back({end - 50, [&app, &broken](int) {
+                                if (app.at_top(PageId::Radio))
+                                    return;
+                                fprintf(stderr, "funeos: shot radio: the page is not open\n");
+                                broken = true;
+                            }});
+        const Over want = how == "more" || (how == "menu" && !rail) ? Over::Sheet
+                          : how == "delete"                         ? Over::Dialog
+                          : how == "address" || how == "name"       ? Over::Keyboard
+                                                                    : Over::None;
+        if (want != Over::None)
+            acts.push_back({end - 50, [&app, &broken, want](int) {
+                                if (app.overlay() == want)
+                                    return;
+                                fprintf(stderr, "funeos: shot radio: overlay %d is up\n", (int)app.overlay());
+                                broken = true;
+                            }});
     } else if (kind == "playlists" || kind == "history") {
         bool hist = kind == "history";
         if (hist && !(f.size() > 2 && f[2] == "empty"))
@@ -22219,6 +22490,8 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet[:close]|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|battery[:CASE[:end]]|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|imagenotice[:16[:scrolled|dragnotes]|long|row] (a30, a40, a50)|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
+                        "radio:MS:home|empty|one|long|playing|waiting|failed|menu|address|added|name|delete|np|"
+                        "npbuffering|npwaiting|settings[:rail[:teal]], "
                         "playlists:MS[:N|sheet|none|make|move|qsheet|qadd|qclear|qcleared|favclear|favcleared|npsheet|npremove|npadd|npadded|npsliver|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|moved|fav|play|fav:play|favunread|empty|head:ja|ar|th|thlow|thtwo|thdot|dots|uk|sr|kk|el|hi|hilow|lo|en[:back]|@TITLE (no play)|back], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th|hi|lo][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lyhi, lylo, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag|headdrag[:aftertap|:bend]|listdrag[:aftertap|:bend]|ringback], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]|head|count|headclear|removed|removelast|tailgone|movemid|moveask|moverefused|moved], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
@@ -25144,6 +25417,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         });
     }
 #endif
+#if FD_NET
+    std::unique_ptr<Radio> air;
+    if (net) {
+        air = std::make_unique<Radio>(*net, player, persist, dirs.root);
+        watch(air->event_fd());
+    }
+    int64_t air_due = -1;
+    bool air_woke = false;
+#endif
     std::unique_ptr<BtArt> bt_art;
     std::unique_ptr<BtCover> bt_cover;
     if (bt && board::kBtCleared && !board::kHosted) {
@@ -25501,6 +25783,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     devctl.period = [&p] { return p.period_ms(); };
     devctl.seams = [&] { return walk.live || drag.live || next_step < script.size() || cycles > 0; };
     devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0 || app.hold_acts(); };
+#if FD_NET
+    if (air) {
+        devctl.radio_play = [r = air.get(), &player](const std::string& url) {
+            player.veto(player.building());
+            return r->play(url);
+        };
+        devctl.radio_note = [r = air.get()] { return r->note(); };
+    }
+#endif
     if (devctl.flag())
         watch(devctl.fd());
     devctl.wadb();
@@ -25572,6 +25863,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.apps_model(svc_apps_model(*svc, apps_icons), start_ms);
         svc_apps_rev = svc->rev();
     }
+#endif
+#if FD_NET
+    if (air)
+        app.set_radio_send(air.get());
 #endif
     app.set_rescan([&library] { return library.rescan(false, true); });
     app.set_moves_applied([&library](const std::string& dir, uint64_t stamp) { library.moves_applied(dir, stamp); });
@@ -26842,6 +27137,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(late.next_at());
         if (lib_watch.next_at() >= 0)
             limit(lib_watch.next_at());
+#if FD_NET
+        if (air_due >= 0)
+            limit(air_due);
+#endif
 #if FD_DEVCTL
         if (devctl.next_at() >= 0)
             limit(devctl.next_at());
@@ -27262,6 +27561,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     fonts.set_copy_card(cv.dir);
                     app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids,
                                     std::move(not_read), std::move(ktab));
+#if FD_NET
+                    if (air)
+                        air->refresh();
+#endif
                 } else if (snap) {
                     log_event("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {
@@ -27325,6 +27628,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (sign && fd == sign->event_fd()) {
                 sign->drain();
                 sign_woke = true;
+            } else if (air && fd == air->event_fd()) {
+                air->drain();
+                air_woke = true;
             } else if (fetch && fd == fetch->event_fd()) {
                 fetch->drain();
                 fetch_woke = true;
@@ -27782,6 +28088,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         app.tick(nms, frame_only);
         lean = lean && app.leaned();
+#if FD_NET
+        if (air && (air_woke || air->moved() || !rests(air_due))) {
+            air_woke = false;
+            uint32_t was = air->now_rev(), rows = air->rev();
+            size_t told = air->told();
+            air->storage(player.card_in() ? dirs.root : std::string(board::kUserArea));
+            air_due = air->tick(nms);
+            if (air->now_rev() != was || air->rev() != rows || air->told() > told)
+                air_due = nms;
+        }
+#endif
         if constexpr (board::kReader)
             if (std::vector<uint64_t> lost = app.take_lost_covers(); !lost.empty())
                 library.shelf_again(lost);
@@ -28249,7 +28566,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
             sf.installing = svc && svc->installing();
             sf.net_busy = net && (net->holds() & (kNetHoldScrob | kNetHoldFetch | kNetHoldSign | kNetHoldFind |
-                                                  kNetHoldTags | kNetHoldWeb | kNetHoldSync));
+                                                  kNetHoldTags | kNetHoldWeb | kNetHoldSync | kNetHoldRadio));
             sf.net_busy = sf.net_busy || (scrob && scrob->inflight());
 #endif
             sleep_loop->step(nms, sf, player.playing());
@@ -28897,6 +29214,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
     }
 #if FD_NET
+    air.reset();
     if (net) {
         net->set_wifi(nullptr);
         net->stop();

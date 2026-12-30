@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -20,7 +21,10 @@ constexpr int64_t kPhoneTagWaitMs = 5000;
 
 inline bool remote_track(uint32_t t) { return t >= kRemoteBase && t <= kRemoteLast; }
 
-enum class RemoteKind : uint8_t { Phone, Service };
+enum class RemoteKind : uint8_t { Phone, Service, Station };
+constexpr const char* kStationPath = "radio:";
+
+inline bool station_path(std::string_view p) { return p.compare(0, 6, kStationPath) == 0; }
 
 struct TrackView {
     bool valid = false;
@@ -74,7 +78,7 @@ private:
     std::unordered_map<uint64_t, uint32_t> by_key_;
     uint32_t next_ = kRemoteBase;
     uint64_t age_ = 0;
-    Use use_[2];
+    Use use_[3];
     std::function<void(RemoteHeld&)> held_;
 };
 

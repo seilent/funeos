@@ -164,6 +164,7 @@ const std::vector<DataKey>& data_keys()
         {"books", U},
         {"playlists", U},
         {"history", U},
+        {"radio", U},
         {"listenStats", U},
         {"apps", U},
         {"onlineLyrics", U},

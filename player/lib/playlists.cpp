@@ -337,7 +337,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         std::vector<uint8_t> raw;
         std::string path = root + "/" + rel;
         int st = fs ? fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax);
-        if (st == 0)
+        if (st == 0 || (st > 0 && m3u_stations(rel, raw)))
             continue;
         Playlist pl;
         pl.source = rel;

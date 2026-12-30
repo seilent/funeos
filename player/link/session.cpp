@@ -140,6 +140,8 @@ int group_of(uint8_t type)
     case m::SYNC_INFO:
     case m::SYNC_CFG:
     case m::SYNC_VIEW:
+    case m::ADDR_LIST:
+    case m::ADDR_OP:
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:
@@ -204,6 +206,7 @@ bool slow_reply(uint8_t type)
     case m::TAG_GET:
     case m::TAG_FIND:
     case m::TAG_SONGS:
+    case m::ADDR_OP:
         return true;
     default:
         return false;

@@ -34,7 +34,9 @@ enum class KbTarget : uint8_t {
     NothingText,
     NothingSubtext,
     TagText,
-    SyncAddress
+    SyncAddress,
+    StationAddress,
+    StationName
 };
 
 struct KbRequest {

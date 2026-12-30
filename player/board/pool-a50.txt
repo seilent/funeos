@@ -34,10 +34,10 @@ class 32 482x802 alloc 482x802 bufs 2 buffer 1548288
 class 33 482x1570 alloc 482x1570 bufs 2 buffer 3031040
 class 34 482x417 alloc 482x417 bufs 2 buffer 806912
 class 35 347x347 alloc 347x89 bufs 4 buffer 126976
-class 36 722x498 alloc 722x498 bufs 1 buffer 1441792
+class 36 722x560 alloc 722x560 bufs 1 buffer 1617920
 class 37 482x184 alloc 482x48 bufs 4 buffer 94208
-class 38 482x184 alloc 482x48 bufs 16 buffer 94208
-class 39 482x62 alloc 482x18 bufs 16 buffer 36864
+class 38 482x184 alloc 482x48 bufs 18 buffer 94208
+class 39 482x62 alloc 482x18 bufs 18 buffer 36864
 class 40 142x142 alloc 142x142 bufs 0 buffer 81920
 class 41 208x103 alloc 208x103 bufs 0 buffer 86016
 class 42 434x356 alloc 434x356 bufs 2 buffer 618496
@@ -46,9 +46,9 @@ class 44 482x603 alloc 482x153 bufs 2 buffer 299008
 class 45 482x802 alloc 482x802 bufs 2 buffer 1548288
 class 46 240x400 alloc 240x400 bufs 2 buffer 385024
 targets 3 480x800 buffer 1536000
-home item canvases 8 of 388x182 and 8 of 366x60 at 1 byte a pixel, 724 KiB
+home item canvases 9 of 388x182 and 9 of 366x60 at 1 byte a pixel, 814 KiB
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 97040 KiB, two sets 186520 KiB with a book open in one, tmpfs 193540 KiB
-pool 199356 KiB bound 207636 KiB
+buffer files 97468 KiB, two sets 187376 KiB with a book open in one, tmpfs 193540 KiB
+pool 200212 KiB bound 207636 KiB

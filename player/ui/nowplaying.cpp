@@ -19,6 +19,7 @@
 #include "roles.h"
 #include "scrollbar.h"
 #include "size.h"
+#include "steps.h"
 
 namespace fd {
 
@@ -240,7 +241,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
     std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
     uint32_t track = kNone, album = kNone, dur = 0, key = 0;
     std::string_view artist, album_title, title, next, from, from_tail, img, path, service, art, later[kNpNextMost];
-    bool book = false, stretch = false, queue = false;
+    bool book = false, stretch = false, alone = false, queue = false;
     char count[32] = "";
     if (web) {
         from = web->in_browser_head();
@@ -279,6 +280,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
             from_tail = *browser;
         uint32_t t = !player ? kNone : ahead ? player->next_track() : player->track();
         key = player ? player->key() : 0;
+        alone = player && player->station_alone();
         if (player && remote_track(t)) {
             const TrackView* v = player->remote().get(t);
             if (v && v->valid) {
@@ -328,6 +330,7 @@ void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, c
         put(s.later[i], later[i]);
     s.book = book;
     s.stretch = stretch;
+    s.alone = alone;
 }
 
 NowPlaying::Shown NowPlaying::current(bool ahead) const
@@ -358,7 +361,7 @@ bool NowPlaying::next_moved()
         return false;
     note_next();
     Shown n = current();
-    return n.next != shown_.next || n.later != shown_.later;
+    return n.next != shown_.next || n.later != shown_.later || n.alone != shown_.alone;
 }
 
 void NowPlaying::next_changed()
@@ -367,6 +370,7 @@ void NowPlaying::next_changed()
     Shown n = current();
     shown_.next = n.next;
     shown_.later = n.later;
+    shown_.alone = n.alone;
     mark(kSiteNextChanged);
 }
 
@@ -4247,6 +4251,7 @@ NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering,
     k.fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
     k.left = nout == Nout::Output ? "NO AUDIO OUTPUT"
              : nout == Nout::Plug ? "NOTHING PLUGGED IN"
+             : air_shown()        ? row_upper(*air_)
              : buffering          ? "BUFFERING"
                                   : format_time(pos);
     if (dur > 0 && !buffering && nout == Nout::None)
@@ -5546,6 +5551,7 @@ uint64_t NowPlaying::content_key(bool lines) const
     }
     mix((uint64_t)(int64_t)ring_);
     mix(book_rings());
+    mix(air_alone());
     mix(shown_.stretch);
     mix(book_rings() && player_ ? player_->applied_speed() : 0);
     mix(title_focus_);
@@ -6035,7 +6041,7 @@ void NowPlaying::toggle_ring(int i, int64_t now)
         mark(kSiteToggleRing);
         return;
     }
-    if (!player_)
+    if (!player_ || air_alone())
         return;
     if (i == 0)
         player_->toggle_shuffle();

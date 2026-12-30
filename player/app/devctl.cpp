@@ -1045,6 +1045,10 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             fill(out, kDevReserve, n, " %s\n", app_.read_note().c_str());
             return answer(fd, n);
         }
+        if (!strcmp(w[1], "radio") && radio_note) {
+            fill(out, kDevReserve, n, " radio %s\n", radio_note().c_str());
+            return answer(fd, n);
+        }
         if (!strcmp(w[1], "hold"))
             return say(fd, hold && hold() ? "on" : "off");
         if (!strcmp(w[1], "guards")) {
@@ -1054,6 +1058,20 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             return answer(fd, n);
         }
         return say(fd, "err usage");
+    }
+    if (!strcmp(w[0], "radio") && c >= 3 && !strcmp(w[1], "play")) {
+        bool loud = c == 4 && !strcmp(w[3], "--sound");
+        if (!radio_play || (c != 3 && !loud))
+            return say(fd, "err usage");
+        int vol = volume ? volume() : -1;
+        if (!flagged("noaudio") && !(vol == 0 && flagged("nullsink"))) {
+            if (!loud || vol < 0 || vol > low_step() || !limit || (fixed && fixed()) || (vol > 0 && !sound_fit()))
+                return say(fd, "refused sound");
+            limit(vol);
+            if (vol > 0)
+                sound_on(now);
+        }
+        return say(fd, radio_play(w[2]) ? "ok" : "err address");
     }
     if (!strcmp(w[0], "read") && c == 3 && !strcmp(w[1], "open")) {
         struct stat st;

@@ -116,6 +116,7 @@ constexpr int kWbFloor = 600;
 inline std::string wb_word(int step) { return step <= 0 ? "neutral" : std::to_string(step); }
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
+enum class RadioShown : uint8_t { Auto, Off, On };
 constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard", "size"};
 constexpr const char* kSyncKeys[] = {"volumeStep", "fbass", "crossfeed", "tube", "stereoWidth", "replaygain", "crossfade",
                                      "playThrough", "resume", "accentHue", "accentOff", "clock", "batteryPercent",
@@ -255,6 +256,7 @@ struct Prefs {
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
     bool books = true, playlists = true, history = true, apps = true, listen_stats = true;
+    RadioShown radio = RadioShown::Auto;
     bool fetch_lyrics = true, fetch_art = true;
     bool lyrics_mode = false;
     bool minor_updates = false;
@@ -262,6 +264,10 @@ struct Prefs {
     bool setup_done = true;
 
     bool services_on() const { return apps && streaming; }
+    bool radio_on(bool stations) const
+    {
+        return board::kHasWifi && (radio == RadioShown::Auto ? stations : radio == RadioShown::On);
+    }
     bool operator==(const Prefs& o) const
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && dynamic_color == o.dynamic_color && brightness == o.brightness && wb == o.wb &&
@@ -287,6 +293,7 @@ struct Prefs {
                bt_receiver == o.bt_receiver &&
                wifi_radio == o.wifi_radio && airplane == o.airplane && scrobble == o.scrobble &&
                streaming == o.streaming && books == o.books && playlists == o.playlists && history == o.history &&
+               radio == o.radio &&
                listen_stats == o.listen_stats && apps == o.apps && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&
                lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates &&
                auto_notice == o.auto_notice && setup_done == o.setup_done;

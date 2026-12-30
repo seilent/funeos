@@ -172,6 +172,14 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     ended_ = false;
     if (jack_ && jack_(q_->row_at(slot), paused))
         paused = true;
+    if (rest_ && rest_(q_->row_at(slot))) {
+        if (paused) {
+            rest();
+            return;
+        }
+        frame = 0;
+        rate = 0;
+    }
     if ((paused && live_held()) || eng_->down()) {
         status_ = Status::Paused;
         cur_key_ = q_->key(q_->row_at(slot));
@@ -230,6 +238,14 @@ void Session::play_slot(uint32_t slot, uint64_t frame, bool paused, uint32_t rat
     feed(true, frame, rate);
     if (!paused && eng_->paused() && eng_->loss_word() == lost_seen_)
         eng_->resume();
+}
+
+bool Session::fed_alone() const
+{
+    if (!rest_ || q_->empty())
+        return false;
+    uint32_t row = q_->row_at(q_->current_slot());
+    return q_->key(row) == cur_key_ && rest_(row);
 }
 
 bool Session::unhold()
@@ -319,6 +335,29 @@ void Session::park(uint32_t key)
     yielded_ = true;
 }
 
+void Session::rest()
+{
+    guard();
+    if (q_->empty())
+        return;
+    if (!live_held() && !eng_->down()) {
+        if (status_ == Status::Playing)
+            eng_->pause();
+        eng_->play({}, 0);
+    }
+    held_ = false;
+    held_old_ = false;
+    ended_ = false;
+    cur_key_ = decoding_key_ = q_->key(q_->row_at(q_->current_slot()));
+    fed_.clear();
+    expecting_ = false;
+    pos_valid_ = false;
+    start_pos_ = 0;
+    start_pos_rate_ = 0;
+    status_ = Status::Paused;
+    yielded_ = true;
+}
+
 void Session::resume()
 {
     if (eng_->down())
@@ -336,7 +375,9 @@ void Session::resume()
             stop_all();
         return;
     }
-    if (status_ == Status::Paused) {
+    if (status_ == Status::Paused && fed_alone()) {
+        play_slot(q_->current_slot(), 0, false);
+    } else if (status_ == Status::Paused) {
         if (start_hook_)
             start_hook_();
         eng_->resume();
@@ -414,7 +455,7 @@ void Session::requeue()
         stop_all();
         return;
     }
-    if (post_.on)
+    if (post_.on || (status_ == Status::Playing && fed_alone()))
         return;
     if (held_) {
         if (q_->row_of_key(cur_key_) < 0 || q_->key(q_->row_at(q_->current_slot())) != cur_key_)
@@ -441,7 +482,8 @@ void Session::regain()
 
 void Session::respeed()
 {
-    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0) {
+    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0 ||
+        fed_alone()) {
         requeue();
         return;
     }
@@ -465,7 +507,8 @@ void Session::stop_after(uint32_t key)
     if (key == stop_key_)
         return;
     stop_key_ = key;
-    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0)
+    if (status_ == Status::Stopped || live_held() || post_.on || q_->empty() || q_->row_of_key(cur_key_) < 0 ||
+        fed_alone())
         return;
     if (status_ == Status::Paused) {
         play_slot(q_->current_slot(), position(), true, position_rate());

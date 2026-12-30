@@ -58,6 +58,8 @@ public:
     std::function<void(bool)> sound;
     std::function<void(int)> limit;
     std::function<int()> volume, period;
+    std::function<bool(const std::string&)> radio_play;
+    std::function<std::string()> radio_note;
 
     bool flag();
     bool armed() const { return armed_; }

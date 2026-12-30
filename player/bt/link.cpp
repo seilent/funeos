@@ -164,8 +164,16 @@ void BtLink::attach_route(int64_t now, const char* why)
         held_ = false;
         engine_->hold_output(false, fa::Hold::Link);
         if ((player_ && player_->playing()) || engine_->live_owner())
-            engine_->resume();
+            output_back();
     }
+}
+
+void BtLink::output_back()
+{
+    if (player_)
+        player_->output_back();
+    else
+        engine_->resume();
 }
 
 void BtLink::drop_kept()
@@ -186,7 +194,7 @@ void BtLink::drop_wait()
         if (engine_)
             engine_->hold_output(false, fa::Hold::Link);
         if (engine_ && ((player_ && player_->playing()) || engine_->live_owner()))
-            engine_->resume();
+            output_back();
         else if (player_)
             player_->pause();
     }
@@ -938,7 +946,7 @@ void BtLink::poll(int64_t now)
                     reopens_.emplace_back(c.path, now);
                 bt_->post(c);
             } else if ((player_ && player_->playing()) || engine_->live_owner())
-                engine_->resume();
+                output_back();
             stale_loss_ = false;
         } else if ((engine_->live_mixed(live_token_)
                         ? (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait
@@ -1102,7 +1110,8 @@ void BtLink::poll(int64_t now)
 
 bool BtLink::unresolved() const
 {
-    return remote_track(last_track_) && (sent_.title.empty() || !sent_.length_us);
+    return remote_track(last_track_) && (sent_.title.empty() || !sent_.length_us) &&
+           (last_look_ || player_->playing() || !player_->station());
 }
 
 void BtLink::track_state(int64_t now)
@@ -1124,6 +1133,10 @@ void BtLink::track_state(int64_t now)
         absorb_ = false;
     }
     bool edge = playing != pos_playing_ || held != pos_held_;
+    if (!playing && pos_playing_ && player_->station()) {
+        last_look_ = true;
+        recheck_at_ = now + kBtRecheckMs;
+    }
     if (!moved && (due || edge) && pos_at_ >= 0 &&
         std::abs(pos - (pos_ms_ + (pos_playing_ && !pos_held_ ? now - pos_at_ : 0))) > kBtPosSlackMs)
         seek_++;
@@ -1138,11 +1151,12 @@ void BtLink::track_state(int64_t now)
     bool shuffle = player_->shuffle(), filled = !player_->queue().empty();
     bool can = filled || player_->build_track() != kNone, can_next = sent_.can_next;
     if (moved || due || shuffle != sent_.shuffle || sent_.loop != loop)
-        can_next = player_->next_track() != kNone;
+        can_next = player_->next_track() != kNone || player_->station_steps();
     const TrackView* v = remote_track(track) ? player_->remote().get(track) : nullptr;
     bool text = moved;
     if (!moved && unresolved() && now >= recheck_at_) {
         recheck_at_ = now + kBtRecheckMs;
+        last_look_ = false;
         text = v && (v->title != sent_.title || bt_artist(*v) != sent_.artist || v->album != sent_.album ||
                      uint64_t(v->dur_ms) * 1000 != sent_.length_us || v->track_no != sent_.track_no);
     }
@@ -1224,7 +1238,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         src_path_ = reattach_path_;
         route_back(now, "wired in the hold", true);
         if (engine_ && player_ && player_->playing() && player_->loss_clear())
-            engine_->resume();
+            output_back();
         log_event("funeos: bluetooth hold ended, output headphones\n");
         return;
     }

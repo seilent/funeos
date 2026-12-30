@@ -647,7 +647,7 @@ struct Status {
     PowerSign power{};
 };
 
-enum class Thing : uint8_t { None, Album, Artist, Song, Folder, Genre, List, Book, Chapter };
+enum class Thing : uint8_t { None, Album, Artist, Song, Folder, Genre, List, Book, Chapter, Station };
 
 struct HomeArt {
     Thing thing = Thing::None;
@@ -684,9 +684,9 @@ inline int place_of(const Songs& s, const HomeArt& h)
 struct Home {
     std::string music;
     Songs songs, pins, heard;
-    bool lists = true, books = true;
+    bool lists = true, books = true, radio = false;
 };
-constexpr int kListsRow = 1, kBooksRow = 2;
+constexpr int kListsRow = 1, kBooksRow = 2, kRadioRow = 3;
 
 struct Card {
     std::string picture, text, subtext;
@@ -790,7 +790,7 @@ struct SetRow {
     bool picks = false, fact = false;
     std::string room, pair;
     Part part = Whole;
-    bool under = false;
+    bool under = false, now = false, folds = false;
     int value_keep = 0;
     bool operator==(const SetRow& o) const
     {
@@ -798,7 +798,7 @@ struct SetRow {
                title_given == o.title_given && value_given == o.value_given && value_cut == o.value_cut &&
                line == o.line && opens == o.opens && verb == o.verb && toggle == o.toggle && pos == o.pos &&
                n == o.n && zero == o.zero && picks == o.picks && fact == o.fact && part == o.part &&
-               pair == o.pair && under == o.under && value_keep == o.value_keep;
+               pair == o.pair && under == o.under && value_keep == o.value_keep && now == o.now && folds == o.folds;
     }
 };
 
@@ -877,8 +877,8 @@ static_assert(!board::kStyleUi || (kScreen.y1 - px_of(tok::rail_textTop)) * (kFa
 constexpr uint32_t kRxEqPivot = 1, kRxFindPivot = 3;
 inline constexpr PageId kListPages[] = {PageId::Wifi, PageId::Web, PageId::CompanionPair, PageId::Rescan,
                                         PageId::Eq,   PageId::Bt,  PageId::System,        PageId::Stats,
-                                        PageId::Sync, PageId::UsbDac};
-constexpr int kListPageCount = 10;
+                                        PageId::Sync, PageId::UsbDac, PageId::Radio};
+constexpr int kListPageCount = 11;
 static_assert(std::size(kListPages) == kListPageCount, "each list page has its own model");
 
 constexpr int page_slot(PageId id)
@@ -1037,6 +1037,7 @@ enum class Act : uint8_t {
     Read,
     Left,
     Settings,
+    Radio,
     Home,
     Menu,
     Back,
@@ -1239,6 +1240,7 @@ struct Verbs {
     int n = 0;
     Verb verb[kVerbRows] = {};
     bool pins = false, pinned = false, heart = false;
+    std::string svc;
 };
 
 struct SetRef {
@@ -2606,7 +2608,8 @@ private:
     static uint32_t first_item(PageId id)
     {
         return id == PageId::Settings || id == PageId::Web || id == PageId::CompanionPair || id == PageId::Rescan ||
-                       id == PageId::System || id == PageId::Stats || id == PageId::Sync || id == PageId::UsbDac
+                       id == PageId::System || id == PageId::Stats || id == PageId::Sync || id == PageId::UsbDac ||
+                       id == PageId::Radio
                    ? 0
                    : kNone;
     }

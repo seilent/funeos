@@ -1242,6 +1242,21 @@ GlyphRun Fonts::run(const TextStyle& st, std::string_view s, Dir d)
     return r;
 }
 
+bool Fonts::first_ink64(const TextStyle& st, const char* s, int up, int down, int& left64, int& right64)
+{
+    left64 = right64 = 0;
+    GlyphRun r = run(st, s, Dir::Auto);
+    for (const GlyphRun::G& g : r.g) {
+        int got = rows_ink64(g.face, r.st.px, (int)g.gid, up * 64 + g.dy64, down * 64 - g.dy64, left64, right64);
+        if (got < 0)
+            continue;
+        left64 += g.x64 + g.dx64;
+        right64 += g.x64 + g.dx64;
+        return got > 0;
+    }
+    return false;
+}
+
 bool Fonts::ink_rows(const GlyphRun& r, int& top, int& bottom)
 {
     return ink_rows(r, 0, INT_MIN, INT_MAX, top, bottom);

@@ -34,10 +34,10 @@ class 32 1082x1922 alloc 1088x1922 bufs 1 buffer 8368128
 class 33 1082x3127 alloc 1088x3127 bufs 2 buffer 13611008
 class 34 1082x915 alloc 1088x915 bufs 2 buffer 3985408
 class 35 786x786 alloc 800x199 bufs 4 buffer 638976
-class 36 1622x1058 alloc 1632x1058 bufs 1 buffer 6909952
+class 36 1622x1190 alloc 1632x1190 bufs 1 buffer 7770112
 class 37 1082x408 alloc 1088x104 bufs 4 buffer 454656
-class 38 1082x408 alloc 1088x104 bufs 16 buffer 454656
-class 39 1082x132 alloc 1088x35 bufs 16 buffer 155648
+class 38 1082x408 alloc 1088x104 bufs 18 buffer 454656
+class 39 1082x132 alloc 1088x35 bufs 18 buffer 155648
 class 40 316x316 alloc 320x316 bufs 0 buffer 405504
 class 41 466x230 alloc 480x230 bufs 0 buffer 442368
 class 42 968x912 alloc 976x912 bufs 2 buffer 3563520
@@ -45,5 +45,5 @@ class 43 402x202 alloc 416x202 bufs 2 buffer 339968
 class 44 1082x1474 alloc 1088x371 bufs 2 buffer 1617920
 class 45 1082x1922 alloc 1088x1922 bufs 1 buffer 8368128
 targets 3 1080x1920 buffer 8355840
-home item canvases 8 of 870x406 and 8 of 821x130 at 1 byte a pixel, 3594 KiB
-pool 434588 KiB bound 451584 KiB
+home item canvases 9 of 870x406 and 9 of 821x130 at 1 byte a pixel, 4043 KiB
+pool 436620 KiB bound 451584 KiB

@@ -487,6 +487,7 @@ public:
         rate_key_ = current_key();
     }
     void shot_buffering(bool on) { buffering_ = on; }
+    void shot_pos(int64_t ms) { idle_pos_ = ms; }
     void shot_no_output(bool on) { no_output_ = on; }
     void shot_words(uint32_t loss, uint32_t first) { take_words(loss, first); }
     void shot_held(bool on) { held_shot_ = on; }
@@ -601,6 +602,18 @@ public:
     {
         phone_lookup_ = std::move(fn);
     }
+    void set_station_lookup(std::function<bool(const std::string& path, TrackView& out)> fn)
+    {
+        station_lookup_ = std::move(fn);
+    }
+    void set_station_step(std::function<bool(int dir)> fn) { station_step_ = std::move(fn); }
+    void set_station_rest(std::function<void()> fn) { station_rest_ = std::move(fn); }
+    bool play_station(uint32_t track, bool paused);
+    bool station() const { return !q_.empty() && station_row(q_.current_row()); }
+    bool station_sounds() const;
+    void output_back();
+    bool station_alone() const { return q_.count() == 1 && station(); }
+    bool station_steps() const { return station_alone() && station_step_ && station_step_(0); }
     void set_feed_ask(std::function<void(std::string_view path)> fn) { feed_ask_ = std::move(fn); }
     void set_tag_ask(std::function<void(const std::string& path, bool current)> fn) { tag_ask_ = std::move(fn); }
     void set_queue_hook(std::function<void(const std::string& card, const std::vector<std::string>& phone)> fn)
@@ -784,6 +797,8 @@ private:
     uint32_t resolve(uint32_t row) const;
     bool hold_row(uint32_t row);
     bool is_phone(uint32_t row) const;
+    bool station_row(uint32_t row) const;
+    void rest_station();
     bool jack_row(uint32_t row, bool paused);
     void remote_held(RemoteHeld& h) const;
     void link_rev_up();
@@ -884,7 +899,9 @@ private:
     std::vector<std::string> not_read_;
     std::shared_ptr<const Folders> folders_;
     mutable RemoteRows remote_;
-    std::function<bool(const std::string&, TrackView&)> lookup_, phone_lookup_;
+    std::function<bool(const std::string&, TrackView&)> lookup_, phone_lookup_, station_lookup_;
+    std::function<bool(int)> station_step_;
+    std::function<void()> station_rest_;
     std::function<void(std::string_view)> feed_ask_;
     std::function<void(const std::string&, bool)> tag_ask_;
     std::function<void(const std::string&, const std::vector<std::string>&)> queue_hook_;
@@ -989,7 +1006,7 @@ private:
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false, cut_end_ = false;
     mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
-    mutable bool home_area_ = false, home_other_ = false;
+    mutable bool home_area_ = false, home_other_ = false, home_station_ = false;
     Home saved_home_ = Home::Card;
     bool home_due_ = false;
     uint32_t area_rev_ = ~0u, rest_rev_ = 0, area_key_ = 0, rest_key_ = 0;

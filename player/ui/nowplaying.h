@@ -333,7 +333,7 @@ public:
     enum class LyrGate : uint8_t { Ask, Pose, Wait, Force };
     static constexpr int kSheets = 3, kLyrSheets = 2 * kSheets, kLyrLines = 26, kViewOps = 12, kTailOps = 3;
     static constexpr int kLyrOps = 8 + 1 + 1 + 4;
-    static constexpr int kColumnLines = 20, kLyrQuads = kColumnLines + 7 + 6 * 7, kLyrQuadAt = 300 + 2 * Frame::kOps;
+    static constexpr int kColumnLines = 20, kLyrQuads = kColumnLines + 7 + 6 * 7, kLyrQuadAt = 302 + 2 * Frame::kOps;
     int lyric_quads() const { return (int)lyr_draws_.size(); }
     void lyric_tick(LyrGate gate, uint32_t whole, bool warm, bool ahead, bool owed, int64_t tick, int64_t now);
     void lyric_still() { sheet_more_ = false; }
@@ -1094,6 +1094,7 @@ public:
     void set_phone_track(bool on) { phone_track_ = on; }
     void set_switching(bool on) { switching_ = on; }
     void set_browser(const std::string* line) { browser_ = line; }
+    void set_air(const std::string* word) { air_ = word; }
     void set_phone_from(const std::string* line) { phone_from_ = line; }
     void set_web(const WebNow* w, WebSend* send)
     {
@@ -1278,13 +1279,13 @@ public:
         uint32_t key = 0;
         std::string artist, album_title, title, next, from, img, path, service, art;
         std::array<std::string, std::max(kNpNextMost - 1, 1)> later;
-        bool book = false, stretch = false;
+        bool book = false, stretch = false, alone = false;
         bool operator==(const Shown& o) const
         {
             return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
                    album_title == o.album_title && title == o.title && next == o.next && later == o.later &&
                    from == o.from && img == o.img && path == o.path && service == o.service && art == o.art &&
-                   book == o.book && stretch == o.stretch;
+                   book == o.book && stretch == o.stretch && alone == o.alone;
         }
     };
     Rect text_box(const Shown& s) const;
@@ -1407,6 +1408,7 @@ private:
         return !variant_ && !seeking_ && !key_seeking() && player_ && player_->buffering() &&
                player_->playing();
     }
+    bool air_shown() const { return !variant_ && air_ && !air_->empty() && player_ && player_->station(); }
     enum class Nout : uint8_t { None, Output, Plug };
     Nout nout_shown() const
     {
@@ -1446,12 +1448,15 @@ private:
         return svc_heart_ && svc_path_ && !svc_path_->empty() && shown_.path == *svc_path_ ? *svc_heart_ : -1;
     }
     bool book_rings() const { return !variant_ && shown_.book; }
+    bool air_alone() const { return !variant_ && shown_.alone; }
     bool ring_shown(int i) const
     {
         if (np_lay().column && lyrics_shown())
             return false;
         if (book_rings())
             return i != 1 || shown_.stretch;
+        if (air_alone() && i < 2)
+            return false;
         if (phone_shown() && i)
             return i == 1 ? phone_->has_shuffle : phone_->has_repeat;
         return i < (heart_shown() ? 3 : 2);
@@ -1886,6 +1891,7 @@ private:
     bool status_stale(int64_t now) const { return strip_stale(now) || rings_stale(); }
     const BtPhone* phone_ = nullptr;
     const std::string* browser_ = nullptr;
+    const std::string* air_ = nullptr;
     const WebNow* web_ = nullptr;
     WebSend* web_send_ = nullptr;
     const std::string* phone_from_ = nullptr;

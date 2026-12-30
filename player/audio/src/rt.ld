@@ -63,7 +63,7 @@ SECTIONS
         *(.text*._ZNK2fa8PcmRingT*10peak_ahead* .text*._ZN2fa9Resampler8servo_atEj)
         *(.text*._ZNK2fa4Sink12stream_stateEv .text*._ZNK2fa4Sink10last_errnoEv .text*._ZNK2fa4Sink9card_goneEv)
         *(.text*._ZN2fa4Sink12deep_wait_nsE*)
-        *(.text*._ZNK2fa4Sink4tailEv .text*._ZN2fa4Sink9push_tailEv)
+        *(.text*._ZNK2fa4Sink4tailEv .text*._ZN2fa4Sink9push_tailEv .text*._ZNK2fa4Sink7startedEv)
         *(.text*._ZNK2fa4Sink8out_rateERKNS_9PcmFormatE)
         *(.text*._ZN2fa4Sink4stopEv)
         *(.text*._ZN2fd3Md55blockEPKh* .text*._ZN2fd3Md56updateEPKv* .text*._ZN2fd3Md56digestEPh* .rodata*._ZN2fd3Md55kSineE*)

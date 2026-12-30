@@ -209,12 +209,13 @@ void Library::close_asks(ScanStatus s, bool ok)
     answer_ok_ = ok;
 }
 
-uint32_t Library::rescan(bool confirm)
+uint32_t Library::rescan(bool confirm, bool retry)
 {
     uint32_t n;
     {
         std::lock_guard<std::mutex> l(mu_);
         want(confirm);
+        retry_ = retry_ || retry;
         full_ = true;
         touched_.clear();
         n = ask();
@@ -1102,7 +1103,7 @@ void Library::run()
         std::string names;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
-        bool lent = false, sourceless = false, remode = false;
+        bool lent = false, sourceless = false, remode = false, retry = false;
         std::string mark0;
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -1162,6 +1163,8 @@ void Library::run()
                 reparse_ = false;
                 remode = remode_;
                 remode_ = false;
+                retry = retry_;
+                retry_ = false;
                 rebuilding_ = so.reparse ? asked : 0;
                 so.partial = !full_ && !touched_.empty();
                 lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
@@ -1180,7 +1183,7 @@ void Library::run()
                 full_ = false;
             }
         }
-        if (job == Job::Card || job == Job::Mount)
+        if (job == Job::Card || job == Job::Mount || retry)
             bad_.clear();
         if (job == Job::Card) {
             found_lists_[0].reset();

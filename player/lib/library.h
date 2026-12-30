@@ -148,7 +148,7 @@ public:
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void set_area(const ScanOptions& a);
     void stop();
-    uint32_t rescan(bool confirm = false);
+    uint32_t rescan(bool confirm = false, bool retry = false);
     uint32_t rescan_sourceless();
     uint32_t rebuild();
     void rescan_paths(const std::vector<std::string>& paths, const std::vector<LogBy>& by = {});
@@ -256,7 +256,7 @@ private:
     static void drop_mark(const std::string& mark, const std::string& seen);
 
     bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
-    bool artists_on_ = true, artists_want_ = false, remode_ = false;
+    bool artists_on_ = true, artists_want_ = false, remode_ = false, retry_ = false;
     uint32_t raw_fails_ = 0;
     BadFiles bad_;
     uint32_t rebuilding_ = 0;

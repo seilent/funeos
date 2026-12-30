@@ -17,6 +17,9 @@ const BASE_W = 1012;
 const ROOM = 42;
 const SONGS_W = 851;
 const PL_W = 530;
+const AIR_HEADS = [['station', 57], ['song', 305], ['address', 505]];
+const AIR_X = 474;
+const AIR_END = 57;
 const PL_HEADS = [['#', 28], ['song', 91], ['artist', 243], ['album', 348], ['time', 458]];
 const PL_LINES = [77, 229, 334, 444, 504, 529];
 const NAME_W = 230;
@@ -256,6 +259,7 @@ export class Collection {
     });
     this.music.on('track', () => this.repaint());
     app.on('STATE', () => this.spotMoved());
+    app.stations.on((was) => this.airMoved(was));
     setInterval(() => this.tick(), 1000);
     app.player.on(() => {
       this.spotMoved();
@@ -293,12 +297,17 @@ export class Collection {
   subs() {
     const to = (view) => () => this.app.shell.go('collection', { view });
     const v = this.args().view;
-    const music = ['music', 'music', to(v && v !== 'books' ? v : 'artists')];
-    return this.shelved ? [music, ['books', 'books', to('books')]] : [music];
+    const out = [['music', 'music', to(v && v !== 'books' && v !== 'radio' ? v : 'artists')]];
+    if (this.shelved)
+      out.push(['books', 'books', to('books')]);
+    if (this.airs(v))
+      out.push(['radio', 'radio', to('radio')]);
+    return out;
   }
 
   sub(args) {
-    return this.view(args) === 'books' ? 'books' : 'music';
+    const v = this.view(args);
+    return v === 'books' || v === 'radio' ? v : 'music';
   }
 
   async probe() {
@@ -328,7 +337,7 @@ export class Collection {
   }
 
   views() {
-    if (this.view(this.args()) === 'books')
+    if (['books', 'radio'].includes(this.view(this.args())))
       return [];
     if (this.bare && ['artists', 'genres', 'albums', 'songs', 'folders'].includes(this.view(this.args())))
       return [];
@@ -346,9 +355,14 @@ export class Collection {
   }
 
   view(args) {
-    if ((args.view === 'playlists' && !this.lists()) || (args.view === 'books' && this.shelved === false))
+    if ((args.view === 'playlists' && !this.lists()) || (args.view === 'books' && this.shelved === false) ||
+        (args.view === 'radio' && !this.airs('radio')))
       return 'artists';
     return args.view || 'artists';
+  }
+
+  airs(view) {
+    return this.app.stations.shown || (view === 'radio' && this.airHeld);
   }
 
   on() {
@@ -362,6 +376,7 @@ export class Collection {
     for (const f of this.feeds)
       f.drop();
     if (to !== 'collection') {
+      this.airHeld = false;
       for (const f of [...this.feeds, ...[...this.stack.values()].map((k) => k.f)])
         this.tops.set(f.key, f.top || 0);
       for (const k of this.stack.values())
@@ -492,6 +507,8 @@ export class Collection {
     this.jumper = null;
     this.plSongs = null;
     this.live = null;
+    this.air = null;
+    this.airHeld = v === 'radio';
     for (const [k, kept] of this.stack)
       if (kept.view !== v) {
         kept.f.drop();
@@ -499,7 +516,9 @@ export class Collection {
       }
     if (v !== 'search')
       host.appendChild(this.app.device.upnote());
-    if (PHONE)
+    if (v === 'radio')
+      this.radio(host);
+    else if (PHONE)
       this.stacked(host, args, v);
     else if (v === 'artists')
       this.artists(host, args);
@@ -1686,18 +1705,102 @@ export class Collection {
       return;
     this.emptied = host;
     clear(host);
-    const e = el('div', 'emptycoll');
-    const make = el('div', 'enote f-z12 act', 'new playlist');
+    this.act(host, 'you have no playlists in your collection', 'new playlist', () => this.newList());
+  }
+
+  act(host, text, label, fn) {
+    const make = el('div', 'enote f-z12 act', label);
     make.tabIndex = 0;
     make.setAttribute('role', 'button');
-    make.onclick = () => this.newList();
+    make.onclick = fn;
     make.onkeydown = (ev) => {
       if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
-        this.newList();
+        fn();
       }
     };
-    add(e, el('div', 'eh f-uc26', 'you have no playlists in your collection'), make);
-    host.appendChild(e);
+    host.appendChild(add(el('div', 'emptycoll'), el('div', 'eh f-uc26', text), make));
+  }
+
+  airMoved(was) {
+    if (!this.on())
+      return;
+    const s = this.app.stations;
+    if (this.args().view !== 'radio') {
+      if (was.shown !== s.shown)
+        this.app.shell.drawPivots();
+      return;
+    }
+    if (was.shown !== s.shown || !this.air || !s.rows.length) {
+      this.reload();
+      return;
+    }
+    const had = document.activeElement;
+    const key = had && this.air.contains(had) ? had.dataset.fk : undefined;
+    this.air.resize(s.rows.length);
+    const again = key && [...this.air.querySelectorAll('[data-fk]')].find((x) => x.dataset.fk === key);
+    if (again)
+      again.focus();
+  }
+
+  radio(host) {
+    const s = this.app.stations;
+    if (!s.rows.length) {
+      if (s.rev !== undefined)
+        this.act(host, 'you have no stations in your collection', 'add station', () => s.add());
+      return;
+    }
+    const make = el('button', 'btn f-b7 press newpl', 'add station');
+    make.onclick = () => s.add();
+    host.appendChild(make);
+    if (PHONE) {
+      this.air = vlist(host, {
+        ...this.pane({ y: Y0, h: H - make.offsetHeight - LIST_GAP }), cls: 'side', count: s.rows.length,
+        row: (i) => this.airRow(s.rows[i], 0),
+      });
+      return;
+    }
+    const hd = el('div', 'shead f-caps8');
+    for (const [label, x] of AIR_HEADS)
+      hd.appendChild(place(el('span', 'h', label), x));
+    host.appendChild(hd);
+    const w = Math.min(SONGS_W, W - 98);
+    this.air = vlist(host, {
+      x: 31, y: Y0, w, h: TY1 - Y0, bar: 947 + D, barEnd: TY1 - 11, cls: 'songs', count: s.rows.length,
+      row: (i) => this.airRow(s.rows[i], Math.max(0, w - AIR_X - AIR_END)),
+    });
+  }
+
+  airRow(r, wide) {
+    const row = el('div', PHONE ? 'lrow' : 'lrow f-sb10');
+    if (!r)
+      return row;
+    const s = this.app.stations;
+    const now = r.id === s.playing;
+    if (now)
+      row.classList.add('playing');
+    if (this.airSel === r.id)
+      row.classList.add('sel');
+    if (PHONE)
+      row.appendChild(pair(r.name, now && s.line ? s.line : r.address));
+    else
+      add(row, bidi('span', 'c c1', r.name), bidi('span', 'c c2', now ? s.line : ''),
+        place(bidi('span', 'c c3', r.address), null, null, wide));
+    row.dataset.fk = 'radio\n' + r.id;
+    const pick = () => {
+      this.airSel = r.id;
+      this.air.repaint();
+    };
+    row.onclick = pick;
+    row.ondblclick = () => s.play(r);
+    row.oncontextmenu = (e) => {
+      pick();
+      this.app.menu.open(e, [
+        ['Play', () => s.play(r)],
+        r.readOnly ? null : ['Edit', () => s.change(r)],
+        r.readOnly ? null : ['Delete', () => s.remove(r)],
+      ]);
+    };
+    return keyed(row);
   }
 }

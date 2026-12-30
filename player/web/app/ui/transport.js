@@ -290,6 +290,7 @@ export class Transport {
       this.b[k].disabled = !!this.app.flipping;
     this.frame.classList.toggle('stopped', !has);
     this.frame.classList.toggle('playing', !!st.playing);
+    this.ringView();
     this.b.rep.classList.toggle('on', !st.book && !!st.repeat && st.repeat !== 'off');
     this.b.shuf.classList.toggle('on', !st.book && !!st.shuffle);
     this.b.play.setAttribute('aria-label', st.playing ? 'Pause' : 'Play');
@@ -302,6 +303,12 @@ export class Transport {
     this.favView();
     if (this.app.mini)
       this.app.mini.update();
+  }
+
+  ringView() {
+    const a = this.app;
+    const alone = !!a.stations && a.stations.playing !== undefined && !a.browser() && this.st.source !== 'phone' && this.st.slots === 1;
+    this.b.rep.hidden = this.b.shuf.hidden = alone;
   }
 
   rotate(track) {
@@ -321,7 +328,7 @@ export class Transport {
     if (m && !this.favEar)
       this.favEar = m.on('favs', () => this.favView());
     const h = m ? m.shownHeart(this.st) : 'none';
-    this.heart.hidden = !!this.st.book;
+    this.heart.hidden = !!this.st.book || this.st.track === undefined;
     const name = h === 'disliked' ? 'heart-broken' : 'heart';
     if (this.heart.dataset.icon !== name) {
       this.heart.dataset.icon = name;
@@ -376,7 +383,7 @@ export class Transport {
     const d = s.durationMs || 0;
     const p = this.position();
     this.p0.textContent = clock(p);
-    this.p1.textContent = '-' + clock(Math.max(0, d - p));
+    this.p1.textContent = d ? '-' + clock(Math.max(0, d - p)) : '';
     this.fill.style.width = (d ? Math.min(1, p / d) * 100 : 0) + '%';
     this.sk.setAttribute('aria-valuemax', String(Math.round(d / 1000)));
     this.sk.setAttribute('aria-valuenow', String(Math.round(Math.min(p, d) / 1000)));

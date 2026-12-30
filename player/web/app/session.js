@@ -3,7 +3,7 @@ import * as L from './link.js';
 const SLOW = new Set(['WEB_PAIR_BEGIN', 'WEB_PAIR_END', 'WEB_AUTH', 'WEB_ACCOUNT', 'WEB_LOGIN_BEGIN', 'WEB_LOGIN_END',
   'WEB_PLAY', 'CARD_OP', 'CARD_PLAN', 'CARD_PUT', 'CARD_MARK', 'CARD_END', 'CARD_LIST', 'STORAGE_GET', 'TRASH_LIST',
   'ART_GET', 'WEB_SCROB_LASTFM', 'WEB_SCROB_LB', 'LOGS_GET', 'CARD_GET', 'PHOTO_GET', 'TAG_GET', 'TAG_FIND',
-  'TAG_SONGS']);
+  'TAG_SONGS', 'ADDR_OP']);
 const MARGIN_MS = 2000;
 
 export const APP_FEATURES = ['settings', 'eq', 'library', 'queue', 'art', 'lyrics', 'eqPresets', 'lyricsGet', 'stateClock',

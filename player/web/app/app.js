@@ -11,6 +11,7 @@ import * as themes from './ui/themes.js';
 import { el, setIcon } from './ui/dom.js';
 import { utf8 } from './bytes.js';
 import { Music } from './music.js';
+import { Stations } from './stations.js';
 import { Menu } from './ui/menu.js';
 import { Backdrop } from './ui/backdrop.js';
 import { Quickplay } from './ui/quickplay.js';
@@ -63,6 +64,8 @@ export class App {
     this.transport = new Transport(this);
     this.login = new Login(this);
     this.music = new Music(this);
+    this.stations = new Stations(this);
+    this.stations.on(() => this.transport.ringView());
     this.menu = new Menu(document.getElementById('frame'));
     this.menu.hides = (t) => this.shell.hides(t);
     this.drag = new Drag(document.getElementById('frame'));

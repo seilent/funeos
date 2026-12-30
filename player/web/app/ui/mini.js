@@ -311,7 +311,7 @@ class View {
     const d = t.st.durationMs || 0;
     const p = this.at === undefined ? t.position() : this.at * d;
     words(this.p0, clock(p));
-    words(this.p1, '-' + clock(Math.max(0, d - p)));
+    words(this.p1, d ? '-' + clock(Math.max(0, d - p)) : '');
     this.fill.style.width = (d ? Math.min(1, p / d) * 100 : 0) + '%';
     this.sk.setAttribute('aria-valuemax', String(Math.round(d / 1000)));
     this.sk.setAttribute('aria-valuenow', String(Math.round(Math.min(p, d) / 1000)));

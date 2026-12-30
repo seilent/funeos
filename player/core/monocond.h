@@ -7,10 +7,26 @@
 #include <pthread.h>
 #include <time.h>
 
+#ifdef FD_PLATFORM_HEADER
+#include "plat.h"
+#define FD_COND_TIMEDWAIT plat::cond_wait_until
+#else
+#define FD_COND_TIMEDWAIT pthread_cond_timedwait
+#endif
+
 namespace fd {
 
 class MonoCond {
 public:
+#ifdef FD_PLATFORM_HEADER
+    MonoCond()
+    {
+        if (!plat::cond_init(&c_)) {
+            fprintf(stderr, "funeos: monocond: no condition variable\n");
+            abort();
+        }
+    }
+#else
     MonoCond()
     {
         pthread_condattr_t a;
@@ -21,6 +37,7 @@ public:
         }
         pthread_condattr_destroy(&a);
     }
+#endif
     ~MonoCond() { pthread_cond_destroy(&c_); }
     MonoCond(const MonoCond&) = delete;
     MonoCond& operator=(const MonoCond&) = delete;
@@ -38,7 +55,7 @@ public:
     template <class R, class D> bool wait_for(std::unique_lock<std::mutex>& l, std::chrono::duration<R, D> d)
     {
         timespec at = deadline(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count());
-        return pthread_cond_timedwait(&c_, l.mutex()->native_handle(), &at) == 0;
+        return FD_COND_TIMEDWAIT(&c_, l.mutex()->native_handle(), &at) == 0;
     }
 
     template <class R, class D, class P>
@@ -46,7 +63,7 @@ public:
     {
         timespec at = deadline(std::chrono::duration_cast<std::chrono::nanoseconds>(d).count());
         while (!done())
-            if (pthread_cond_timedwait(&c_, l.mutex()->native_handle(), &at) != 0)
+            if (FD_COND_TIMEDWAIT(&c_, l.mutex()->native_handle(), &at) != 0)
                 return done();
         return true;
     }
@@ -78,3 +95,5 @@ private:
 };
 
 }
+
+#undef FD_COND_TIMEDWAIT

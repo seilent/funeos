@@ -94,9 +94,8 @@ void Radio::Bell::ring() const
     (void)r;
 }
 
-Radio::Radio(NetService& net, Player& player, Persist& persist, std::string card_root)
-    : player_(player), card_root_(std::move(card_root)), hub_(net, [b = bell_] { b->ring(); }),
-      store_(persist, clean_url, [b = bell_] { b->ring(); })
+Radio::Radio(NetService& net, Player& player, Persist& persist)
+    : player_(player), hub_(net, [b = bell_] { b->ring(); }), store_(persist, clean_url, [b = bell_] { b->ring(); })
 {
     player_.set_station_lookup([this](const std::string& path, TrackView& out) {
         out = view(path.substr(strlen(kStationPath)));

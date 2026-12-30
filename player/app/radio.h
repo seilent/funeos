@@ -16,14 +16,14 @@ class Player;
 
 class Radio : public RadioSend {
 public:
-    Radio(NetService& net, Player& player, Persist& persist, std::string card_root);
+    Radio(NetService& net, Player& player, Persist& persist);
     ~Radio() override;
     Radio(const Radio&) = delete;
     Radio& operator=(const Radio&) = delete;
 
     int event_fd() const { return bell_->fd; }
     void drain();
-    void storage(const std::string& root) { store_.set_root(root); }
+    void storage(const std::string& card, const std::string& inside) { store_.set_roots(card, inside); }
     int64_t tick(int64_t now);
     bool moved() const;
     size_t told() const { return store_.done(); }
@@ -40,8 +40,8 @@ public:
               const std::string& to) override;
     std::vector<StationDone> take_done() override { return store_.take_done(); }
     void refresh() override { store_.refresh(); }
-    bool on_card() const override { return store_.root() == card_root_; }
-    bool stored() const override { return !store_.root().empty(); }
+    bool on_card() const override { return store_.on_card(); }
+    bool stored() const override { return store_.stored(); }
     bool loaded() const override { return store_.loaded(); }
 
 private:
@@ -62,10 +62,9 @@ private:
     void names();
 
     Player& player_;
-    const std::string card_root_;
     std::shared_ptr<Bell> bell_ = std::make_shared<Bell>();
     StationHub hub_;
-    StationStore store_;
+    StationPlaces store_;
     RadioModel m_;
     std::string at_;
     bool heard_ = false, sounds_ = false;

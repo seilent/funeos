@@ -25515,7 +25515,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
     std::unique_ptr<Radio> air;
     if (net) {
-        air = std::make_unique<Radio>(*net, player, persist, dirs.root);
+        air = std::make_unique<Radio>(*net, player, persist);
         watch(air->event_fd());
     }
     int64_t air_due = -1;
@@ -28243,7 +28243,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             air_woke = false;
             uint32_t was = air->now_rev(), rows = air->rev();
             size_t told = air->told();
-            air->storage(player.card_in() ? dirs.root : std::string(board::kUserArea));
+            air->storage(player.card_in() ? dirs.root : std::string(), board::kUserArea);
             air_due = air->tick(nms);
             if (air->now_rev() != was || air->rev() != rows || air->told() > told)
                 air_due = nms;

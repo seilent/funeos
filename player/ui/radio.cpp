@@ -223,17 +223,29 @@ void App::air_play(const std::string& url, int64_t now, bool knob)
     }, now, player_->info(row), knob);
 }
 
-ListEdit App::air_writes() const
+const StationRow* App::air_named(const std::string& url) const
+{
+    int i = air_ ? air_->stations().find(url) : -1;
+    return i < 0 ? nullptr : &air_->stations().rows[(size_t)i];
+}
+
+ListEdit App::air_writes(const StationRow* s) const
 {
     if (!air_ || !air_->stored())
         return ListEdit::Card;
-    if (air_->on_card())
+    if (s ? s->card : air_->on_card())
         return card_write_check();
     errno = 0;
     return ::access(board::kUserArea, W_OK) != 0 && errno == EROFS ? ListEdit::AreaReadOnly : ListEdit::Ok;
 }
 
-bool App::air_can(int64_t now) { return !list_refused(air_writes(), "", now); }
+void App::air_edit(StationOp op, const std::string& url, const std::string& name, int64_t now)
+{
+    if (!air_->edit(op, url, name))
+        air_told({op, StationEdit::Failed, name, 0}, now);
+}
+
+bool App::air_can(int64_t now, const StationRow* s) { return !list_refused(air_writes(s), "", now); }
 
 void App::air_add(int64_t now)
 {
@@ -254,14 +266,14 @@ void App::air_add(int64_t now)
 
 void App::air_rename(int64_t now)
 {
-    int i = air_ ? air_->stations().find(sheet_.source) : -1;
-    if (i < 0 || !air_can(now))
+    const StationRow* row = air_named(sheet_.source);
+    if (!row || !air_can(now, row))
         return;
     air_target_ = sheet_.source;
     KbRequest r;
     r.target = KbTarget::StationName;
     r.title = "rename station";
-    r.initial = air_->stations().rows[(size_t)i].name;
+    r.initial = row->name;
     r.min = 1;
     r.max = 4 * kStationNameMax;
     r.validate = [](const std::string& s) { return station_name_fits(s) ? std::string() : std::string(kNameLong); };
@@ -270,13 +282,13 @@ void App::air_rename(int64_t now)
 
 void App::air_typed(KbTarget target, const std::string& text, int64_t now)
 {
-    if (!air_can(now))
+    if (!air_can(now, target == KbTarget::StationName ? air_named(air_target_) : nullptr))
         return;
     if (target == KbTarget::StationName) {
         std::string url = std::exchange(air_target_, std::string()), name = station_name(text);
         int i = air_->stations().find(url);
         if (i >= 0 && !name.empty() && name != air_->stations().rows[(size_t)i].name)
-            air_->edit(StationOp::Rename, url, name);
+            air_edit(StationOp::Rename, url, name, now);
         return;
     }
     std::string url, host;
@@ -291,13 +303,13 @@ void App::air_typed(KbTarget target, const std::string& text, int64_t now)
         return;
     }
     air_made_ = url;
-    air_->edit(StationOp::Add, url, host);
+    air_edit(StationOp::Add, url, host, now);
 }
 
 void App::air_delete(int64_t now)
 {
-    if (air_can(now))
-        air_->edit(StationOp::Remove, sheet_.source, sheet_.title);
+    if (air_can(now, air_named(sheet_.source)))
+        air_edit(StationOp::Remove, sheet_.source, sheet_.title, now);
 }
 
 void App::air_told(const StationDone& d, int64_t now)
@@ -380,7 +392,7 @@ LinkResult App::link_addr_edit(uint8_t cmd, uint64_t id, const std::string* name
         if (at && shown == at->name && url == at->url)
             return LinkResult();
     }
-    LinkResult w = air_fault(air_writes());
+    LinkResult w = air_fault(air_writes(at));
     if (w.code)
         return w;
     if (!++air_token_)

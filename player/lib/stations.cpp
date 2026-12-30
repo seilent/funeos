@@ -365,16 +365,19 @@ StationEdit edit_stations(const std::string& root, StationOp op, const std::stri
     return StationEdit::Ok;
 }
 
-StationStore::StationStore(Persist& persist, StationClean clean, std::function<void()> wake)
-    : persist_(persist), clean_(std::move(clean))
+StationStore::StationStore(Persist& persist, StationClean clean, std::function<void()> wake, bool card)
+    : persist_(persist), clean_(std::move(clean)), card_(card)
 {
     out_->wake = std::move(wake);
 }
 
 void StationStore::land(const std::shared_ptr<Out>& out, uint32_t gen, const std::string& root,
-                        const StationClean& clean)
+                        const StationClean& clean, bool card)
 {
-    std::shared_ptr<const StationSet> s = std::make_shared<const StationSet>(read_stations(root, clean));
+    StationSet read = read_stations(root, clean);
+    for (StationRow& r : read.rows)
+        r.card = card;
+    std::shared_ptr<const StationSet> s = std::make_shared<const StationSet>(std::move(read));
     std::function<void()> wake;
     {
         std::lock_guard<std::mutex> g(out->mu);
@@ -426,8 +429,8 @@ void StationStore::refresh()
         std::lock_guard<std::mutex> g(out_->mu);
         gen = out_->gen;
     }
-    persist_.call(root_ + "/" + kRadioDir, [out = out_, gen, root = root_, clean = clean_] {
-        land(out, gen, root, clean);
+    persist_.call(root_ + "/" + kRadioDir, [out = out_, gen, root = root_, clean = clean_, card = card_] {
+        land(out, gen, root, clean, card);
     }, nullptr, false);
 }
 
@@ -443,10 +446,10 @@ bool StationStore::edit(StationOp op, const std::string& url, const std::string&
     }
     StationDone d{op, StationEdit::Failed, name, id};
     persist_.call(root_ + "/" + kRadioDir + "/" + kStationsFile,
-                  [out = out_, gen, root = root_, clean = clean_, op, url, name, to, d]() mutable {
+                  [out = out_, gen, root = root_, clean = clean_, card = card_, op, url, name, to, d]() mutable {
                       d.result = edit_stations(root, op, url, name, clean, to);
                       told(out, d);
-                      land(out, gen, root, clean);
+                      land(out, gen, root, clean, card);
                   },
                   [out = out_, d] { told(out, d); });
     return true;
@@ -469,6 +472,100 @@ bool StationStore::take()
     if (*s == *set_)
         return false;
     set_ = std::move(s);
+    rev_++;
+    return true;
+}
+
+StationPlaces::StationPlaces(Persist& persist, const StationClean& clean, const std::function<void()>& wake)
+    : card_(persist, clean, wake, true), inside_(persist, clean, wake, false)
+{
+}
+
+void StationPlaces::set_roots(const std::string& card, const std::string& inside)
+{
+    card_.set_root(card);
+    inside_.set_root(inside == card ? std::string() : inside);
+    join();
+}
+
+void StationPlaces::refresh()
+{
+    card_.refresh();
+    inside_.refresh();
+}
+
+bool StationPlaces::loaded() const
+{
+    return stored() && (card_.root().empty() || card_.loaded()) && (inside_.root().empty() || inside_.loaded());
+}
+
+bool StationPlaces::edit(StationOp op, const std::string& url, const std::string& name, uint32_t id,
+                         const std::string& to)
+{
+    int i = op == StationOp::Add ? -1 : set_->find(url);
+    const bool card = i < 0 ? on_card() : set_->rows[(size_t)i].card;
+    if (!card && on_card() && !card_.loaded())
+        return false;
+    const uint32_t key = ++key_;
+    const int in = card ? inside_.set()->find(url) : -1;
+    const bool twin = in >= 0 && inside_.set()->rows[(size_t)in].own;
+    Asked a{key, 1, {op, StationEdit::Ok, name, id}, {}};
+    if (twin && op == StationOp::Remove && inside_.edit(op, url, name, key, to))
+        a.left++;
+    if (twin && op == StationOp::Change && to != url)
+        a.twin = url;
+    if (!(card ? card_ : inside_).edit(op, url, name, key, to))
+        return false;
+    asked_.push_back(std::move(a));
+    return true;
+}
+
+void StationPlaces::ended(StationStore& s)
+{
+    for (const StationDone& d : s.take_done()) {
+        auto a = std::find_if(asked_.begin(), asked_.end(), [&](const Asked& x) { return x.key == d.id; });
+        if (a == asked_.end())
+            continue;
+        a->done.result = std::max(a->done.result, d.result);
+        if (d.result == StationEdit::Ok && !a->twin.empty() &&
+            inside_.edit(StationOp::Remove, std::exchange(a->twin, std::string()), d.name, a->key, std::string()))
+            continue;
+        if (--a->left > 0)
+            continue;
+        done_.push_back(std::move(a->done));
+        asked_.erase(a);
+    }
+}
+
+bool StationPlaces::take()
+{
+    card_.take();
+    inside_.take();
+    ended(card_);
+    ended(inside_);
+    return join();
+}
+
+bool StationPlaces::join()
+{
+    if (card_.rev() == card_rev_ && inside_.rev() == inside_rev_)
+        return false;
+    card_rev_ = card_.rev();
+    inside_rev_ = inside_.rev();
+    const std::shared_ptr<const StationSet>& c = card_.set(), &in = inside_.set();
+    if (in->rows.empty() || c->rows.empty()) {
+        set_ = in->rows.empty() ? c : in;
+    } else {
+        StationSet all = *c;
+        std::unordered_set<std::string> seen;
+        for (const StationRow& r : c->rows)
+            seen.insert(r.url);
+        for (const StationRow& r : in->rows)
+            if (all.rows.size() < kStationsMax && !seen.count(r.url))
+                all.rows.push_back(r);
+        all.unread = c->unread || in->unread;
+        set_ = std::make_shared<const StationSet>(std::move(all));
+    }
     rev_++;
     return true;
 }

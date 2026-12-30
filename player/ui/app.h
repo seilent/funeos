@@ -3205,8 +3205,10 @@ private:
     void air_tick(int64_t now);
     int64_t air_due() const;
     void air_play(const std::string& url, int64_t now, bool knob);
-    ListEdit air_writes() const;
-    bool air_can(int64_t now);
+    ListEdit air_writes(const StationRow* s = nullptr) const;
+    bool air_can(int64_t now, const StationRow* s = nullptr);
+    const StationRow* air_named(const std::string& url) const;
+    void air_edit(StationOp op, const std::string& url, const std::string& name, int64_t now);
     const StationRow* air_at(uint64_t id) const;
     void air_add(int64_t now);
     void air_rename(int64_t now);

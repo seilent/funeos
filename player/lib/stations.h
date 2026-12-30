@@ -21,8 +21,11 @@ constexpr size_t kStationUrlMax = 2048;
 
 struct StationRow {
     std::string name, url;
-    bool own = false;
-    bool operator==(const StationRow& o) const { return name == o.name && url == o.url && own == o.own; }
+    bool own = false, card = false;
+    bool operator==(const StationRow& o) const
+    {
+        return name == o.name && url == o.url && own == o.own && card == o.card;
+    }
 };
 
 struct StationSet {
@@ -55,15 +58,14 @@ StationEdit edit_stations(const std::string& root, StationOp op, const std::stri
 
 class StationStore {
 public:
-    StationStore(Persist& persist, StationClean clean, std::function<void()> wake);
+    StationStore(Persist& persist, StationClean clean, std::function<void()> wake, bool card);
     void set_root(const std::string& root);
     const std::string& root() const { return root_; }
     void refresh();
     bool edit(StationOp op, const std::string& url, const std::string& name, uint32_t id, const std::string& to);
     bool take();
     std::vector<StationDone> take_done() { return std::exchange(done_, {}); }
-    size_t done() const { return done_.size(); }
-    const StationSet& set() const { return *set_; }
+    const std::shared_ptr<const StationSet>& set() const { return set_; }
     uint32_t rev() const { return rev_; }
     bool loaded() const { return loaded_; }
 
@@ -75,17 +77,51 @@ private:
         uint32_t gen = 0;
         std::function<void()> wake;
     };
-    static void land(const std::shared_ptr<Out>& out, uint32_t gen, const std::string& root, const StationClean& clean);
+    static void land(const std::shared_ptr<Out>& out, uint32_t gen, const std::string& root, const StationClean& clean,
+                     bool card);
     static void told(const std::shared_ptr<Out>& out, StationDone d);
 
     Persist& persist_;
     const StationClean clean_;
+    const bool card_;
     std::shared_ptr<Out> out_ = std::make_shared<Out>();
     std::shared_ptr<const StationSet> set_ = std::make_shared<const StationSet>();
     std::vector<StationDone> done_;
     std::string root_;
     uint32_t rev_ = 0;
     bool loaded_ = false;
+};
+
+class StationPlaces {
+public:
+    StationPlaces(Persist& persist, const StationClean& clean, const std::function<void()>& wake);
+    void set_roots(const std::string& card, const std::string& inside);
+    void refresh();
+    bool edit(StationOp op, const std::string& url, const std::string& name, uint32_t id, const std::string& to);
+    bool take();
+    std::vector<StationDone> take_done() { return std::exchange(done_, {}); }
+    size_t done() const { return done_.size(); }
+    const StationSet& set() const { return *set_; }
+    uint32_t rev() const { return rev_; }
+    bool on_card() const { return !card_.root().empty(); }
+    bool stored() const { return on_card() || !inside_.root().empty(); }
+    bool loaded() const;
+
+private:
+    struct Asked {
+        uint32_t key;
+        int left;
+        StationDone done;
+        std::string twin;
+    };
+    bool join();
+    void ended(StationStore& s);
+
+    StationStore card_, inside_;
+    std::shared_ptr<const StationSet> set_ = std::make_shared<const StationSet>();
+    std::vector<Asked> asked_;
+    std::vector<StationDone> done_;
+    uint32_t rev_ = 0, key_ = 0, card_rev_ = 0, inside_rev_ = 0;
 };
 
 }

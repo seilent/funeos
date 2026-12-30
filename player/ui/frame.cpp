@@ -659,6 +659,28 @@ const InkRec* smooth_tile(FrameScratch& sc, const Op& q, const LayerRef& l, Rect
     return nullptr;
 }
 
+const ColSpan* tile_spans(const LayerRef& l, Rect s, Rect c, const TurnCol* cols, int w, FrameScratch& sc)
+{
+    bool any = false;
+    for (const InkRec& r : l.tiles->v) {
+        Rect in = r.box.intersect(s);
+        if (r.role != InkRole::Tile || !covered(sc, l, in))
+            continue;
+        for (int x = c.x0; x < c.x1; x++) {
+            TurnCol k;
+            if (!cols[x].step || !part_run(cols[x], in, l.ox, c, k))
+                continue;
+            if (!any)
+                sc.skip.assign((size_t)w, ColSpan{});
+            any = true;
+            ColSpan& o = sc.skip[(size_t)x];
+            if (k.n > o.y1 - o.y0)
+                o = {k.y0, (int16_t)(k.y0 + k.n)};
+        }
+    }
+    return any ? sc.skip.data() : nullptr;
+}
+
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
                const ColSpan* skip, uint32_t ground, bool bare)
 {
@@ -710,13 +732,15 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         turn_reach(xf, s, c, x0, x1);
         const TurnCol* cols = turn_of(sc, xf, t.s.w, t.s.h, x0, x1);
         const InkRec* tile = skip ? nullptr : smooth_tile(sc, q, l, s);
+        const TurnView view{xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z};
         if (tile || (q.soft && masked && !skip)) {
-            turn_smooth(l.s, l.ox, l.oy, tile ? nullptr : l.mask, l.key, s, t.s, c, cols,
-                        TurnView{xf.angle, xf.hinge, xf.d, xf.camera(), xf.x >> kFxBits, xf.z},
+            turn_smooth(l.s, l.ox, l.oy, tile ? nullptr : l.mask, l.key, s, t.s, c, cols, view,
                         tile ? tile->box : kNoRim, tile && (bare || known) ? &ground : nullptr, q.a, sc.taps,
                         sc.prefetch);
             return true;
         }
+        const bool inner = q.smooth && q.rims && l.tiles && (masked || l.fmt == LayerFmt::Opaque) && q.a >= 256;
+        const ColSpan* cut = skip || !inner ? skip : tile_spans(l, s, c, cols, t.s.w, sc);
         WarpTally n;
         PartRuns runs;
         runs.tally = &n;
@@ -737,10 +761,10 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.spans = b->spans.data();
             runs.nspan = b->nspan.data();
         }
-        if (skip) {
+        if (cut) {
             if (sc.rest.size() < (size_t)t.s.w)
                 sc.rest.resize((size_t)t.s.w);
-            runs.skip = skip;
+            runs.skip = cut;
             runs.rest = sc.rest.data();
         } else if (b && sc.split && !b->solid.empty()) {
             if (sc.solid.size() < (size_t)t.s.w)
@@ -748,7 +772,7 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.solid = b->solid.data();
             runs.sol = sc.solid.data();
         }
-        if (b && !skip && sc.runs && !b->nrun.empty() && sc.leave_idx.size() >= (size_t)t.s.w) {
+        if (b && !cut && sc.runs && !b->nrun.empty() && sc.leave_idx.size() >= (size_t)t.s.w) {
             runs.runs = b->runs.data();
             runs.nrun = b->nrun.data();
             runs.full = b->full.data();
@@ -763,6 +787,13 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
             runs.tab = &sc.part_rows;
         }
         warp_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, s, t.s, c, cols, q.a, sc.work.data(), &runs);
+        for (size_t i = 0; inner && i < l.tiles->v.size(); i++) {
+            const InkRec& r = l.tiles->v[i];
+            Rect in = r.box.intersect(s);
+            if (r.role == InkRole::Tile && covered(sc, l, in))
+                turn_smooth(l.s, l.ox, l.oy, nullptr, l.key, in, t.s, c, cols, view, kNoRim, nullptr, 256, sc.taps,
+                            sc.prefetch);
+        }
         for (size_t i = 0; q.rims && l.tiles && i < l.tiles->v.size(); i++) {
             const InkRec& r = l.tiles->v[i];
             if (r.role != InkRole::Tile || r.box.intersect(s).empty())

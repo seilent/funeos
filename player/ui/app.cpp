@@ -65401,7 +65401,7 @@ bool App::np_ops(Frame& f, int64_t at)
         if (Op* o = f.add(OpKind::Quad, id)) {
             o->under = under;
             o->rims = rims || id == kMoveNpPane;
-            o->smooth = rims;
+            o->smooth = o->rims;
             o->soft = id == kMoveNpPeek && m.np_form != NpForm::Front;
             o->layer = layer;
             o->src = src;

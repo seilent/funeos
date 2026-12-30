@@ -1309,6 +1309,8 @@ void turn_smooth(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask,
         const TurnCol& k = cols[x];
         if (k.n <= 0 || !k.step)
             continue;
+        if (rim.empty() && (k.src < part.x0 || k.src >= part.x1))
+            continue;
         double u0 = known == x ? was : from.at(x), u1 = from.at(x + 1);
         known = x + 1;
         was = u1;

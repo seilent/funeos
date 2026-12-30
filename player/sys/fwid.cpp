@@ -16,6 +16,14 @@ namespace fd {
 namespace {
 
 constexpr bool kPlainIso = board::kUpdateKind == board::UpdateKind::Ap80Iso;
+constexpr const char* kIdFile = kPlainIso ? "FUNEOS.ID" : "funeos.id";
+constexpr const char* kChangesFile = kPlainIso ? "FUNEOS.CHG" : "funeos.changes";
+
+bool open_top(int fd, iso::Dir& top)
+{
+    iso::Extent root;
+    return (kPlainIso ? iso::plain_root(fd, root) : iso::joliet_root(fd, root)) && iso::read_dir(fd, root, !kPlainIso, top);
+}
 
 bool printable(const std::string& s)
 {
@@ -30,10 +38,10 @@ bool printable(const std::string& s)
 int changes_of(int fd, const iso::Dir& top, std::string& out)
 {
     out.clear();
-    if (!top.count("funeos.changes"))
+    if (!top.count(kChangesFile))
         return 0;
     std::string t;
-    if (!iso::read_text(fd, top, "funeos.changes", t, sig::kPlNotesMax) ||
+    if (!iso::read_text(fd, top, kChangesFile, t, sig::kPlNotesMax) ||
         !sig::changes_problem(t.data(), t.size(), "").empty())
         return -1;
     out = t;
@@ -91,10 +99,9 @@ bool fw_old(const std::string& key, uint32_t seq, const char* board, const char*
 
 bool fw_changes_again(int fd, FwImage& m)
 {
-    iso::Extent root;
     iso::Dir top;
     std::string t;
-    bool ok = iso::joliet_root(fd, root) && iso::read_dir(fd, root, true, top) && changes_of(fd, top, t) >= 0;
+    bool ok = open_top(fd, top) && changes_of(fd, top, t) >= 0;
     m.changes = ok ? t : "";
     return ok;
 }
@@ -118,11 +125,9 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
     sig::FwForm form;
     sig::FwCheck c = sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form);
     FwId id;
-    iso::Extent root;
     iso::Dir top;
     std::string text, changes;
-    m.id = (kPlainIso ? iso::plain_root(fd, root) : iso::joliet_root(fd, root)) && iso::read_dir(fd, root, !kPlainIso, top) &&
-           iso::read_text(fd, top, kPlainIso ? "FUNEOS.ID" : "funeos.id", text) && fw_id_read(text, id);
+    m.id = open_top(fd, top) && iso::read_text(fd, top, kIdFile, text) && fw_id_read(text, id);
     int lines = m.id ? changes_of(fd, top, changes) : 0;
     ::close(fd);
     bool stmt = form == sig::FwForm::Trailer || form == sig::FwForm::Sidecar;

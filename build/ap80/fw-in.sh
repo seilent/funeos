@@ -21,7 +21,7 @@ die() {
 
 iso_set() {
     if [[ $1 == player ]]; then
-        iso_names=(SYSTEM.UBI UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO. FUNEOS.ID)
+        iso_names=(SYSTEM.UBI UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO. FUNEOS.ID FUNEOS.CHG)
         iso_kept=(VERSION.TXT _GITIGNO.)
     else
         iso_names=(SYSTEM.UBI UBOOT.BIN UIMAGE.BIN UPDATE.TXT VERSION.TXT _GITIGNO.)
@@ -301,7 +301,10 @@ cmd_pack() {
     for n in "${iso_kept[@]}"; do
         cp "$dir/iso/$n" "$isodir/${stage_names[$n]}"
     done
-    [[ $variant != player ]] || id_text "$stage" > "$isodir/funeos.id"
+    if [[ $variant == player ]]; then
+        id_text "$stage" > "$isodir/funeos.id"
+        cp "$stage/etc/funeos/changes" "$isodir/funeos.chg"
+    fi
     cp "$(kernel_for "$dir" "$variant")" "$isodir/uimage.bin"
     local old new kold knew
     old=$(md5sum < "$dir/iso/SYSTEM.UBI" | cut -c1-32)
@@ -330,7 +333,7 @@ cmd_verify() {
 
     iso_list "$out" > "$tmp/iso.list"
     diff <(awk '{print $1}' "$dir/iso.list" | grep -xF "$(printf '%s;1\n' "${iso_names[@]}")") \
-        <(awk '$1 != "FUNEOS.ID;1" {print $1}' "$tmp/iso.list") || die "iso file names or extent order differ from stock"
+        <(awk '$1 != "FUNEOS.ID;1" && $1 != "FUNEOS.CHG;1" {print $1}' "$tmp/iso.list") || die "iso file names or extent order differ from stock"
     isoinfo -d -i "$out" > "$tmp/iso.desc"
     diff <(grep -vE '^Volume size' "$dir/iso.desc") <(grep -vE '^Volume size' "$tmp/iso.desc") \
         || die "iso descriptor differs from stock"
@@ -376,6 +379,7 @@ cmd_verify() {
         ! grep -qiE 'error|warn|fail' <<< "$xl" ||
             { cat "$tmp/extract.log" >&2; die "ubireader reported problems in the packed $variant rootfs"; }
         cmp <(id_text "$tmp/rootfs") "$tmp/iso/FUNEOS.ID" || die "FUNEOS.ID does not name the packed rootfs and its kernel"
+        cmp "$tmp/rootfs/etc/funeos/changes" "$tmp/iso/FUNEOS.CHG" || die "FUNEOS.CHG is not etc/funeos/changes of the packed rootfs"
         font_check "$tmp/rootfs" "the packed $variant rootfs"
         mdevseq_check "$tmp/rootfs" "the packed $variant rootfs"
         python3 "$src/build/lib/audiopath.py" "$b" "$tmp/rootfs" "$dir/$variant.overlay" "$dir/rootfs" ||
@@ -466,7 +470,7 @@ cmd_parts() {
     iso_plain "$2" "$3"
     for n in "${iso_names[@]}"; do
         case $n in
-            SYSTEM.UBI | UPDATE.TXT) continue ;;
+            SYSTEM.UBI | UPDATE.TXT | FUNEOS.CHG) continue ;;
             FUNEOS.ID)
                 k=$(isoinfo -i "$2" -x "/$n;1" | sed -n 's/^kernel //p')
                 [[ $k == "$4" ]] || die "$n of $3 names the kernel ${k:-none}, kernel/ is $4"

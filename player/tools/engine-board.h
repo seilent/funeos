@@ -33,7 +33,9 @@ constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262
                          791700, 56972};
 constexpr bool kRoomByFree = false;
 constexpr MemPlay kMemPlay{10784, 2800};
+constexpr long kMemFloorKb = 2048;
 constexpr long kAheadFloorKb = 9728;
+constexpr long kAheadMarginKb = 1024;
 constexpr bool kMixerReadback = false;
 constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;

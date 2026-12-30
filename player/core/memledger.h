@@ -33,6 +33,7 @@ inline std::atomic<size_t> g_counts[(int)Count::Kinds] = {};
 inline std::atomic<bool> g_pending{false};
 inline std::atomic<size_t> g_copies[(int)Copy::Kinds] = {};
 inline std::atomic<size_t> g_rings{0};
+inline std::atomic<int> g_cover_kb{0};
 inline std::atomic<size_t> g_tile_room{board::kMem.tiles};
 
 constexpr size_t pages(size_t n) { return (n + 4095) & ~(size_t)4095; }

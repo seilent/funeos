@@ -2005,6 +2005,7 @@ bool shot_state(const std::string& name)
              ask_words(Ask::Erase),
          ""},
         {"m500-writing", Page::Writing, Gate::Wait, fill(kM500Restart2, {}), kM500Restarts},
+        {"m500-setup", Page::Writing, Gate::Wait, kM500SetupShown, kM500Restarts},
         {"m500-copy", Page::Writing, Gate::Wait, fill(kM500Checking, {"12", "86"}), ""},
         {"m500-confirm", Page::Confirm, Gate::None,
          fill(kM500RestoreAsk, {"0123456789abcdef"}) + " " + fill(kDX160CopyBack, {long_m500 + "\\internal"}), ""},
@@ -2032,7 +2033,9 @@ bool shot_state(const std::string& name)
          kM500StatePart + m500_folder, true},
         {"m500-stop-start", Page::Stop, Gate::None, fill(kM500NoStart, {kRestoreHiby}),
          kM500StatePart + m500_folder, true},
-        {"m500-stop-confirm", Page::Stop, Gate::None, fill(kM500SeqUnread, {kRerun}), kM500StateCopied + m500_folder,
+        {"m500-stop-back", Page::Stop, Gate::None, fill(kM500NotBack, {kRerun, kRestoreHiby}),
+         kM500StateWritten + m500_folder, true},
+        {"m500-stop-confirm", Page::Stop, Gate::None, fill(kM500SeqUnread, {kRerun}), kM500StateRestarted + m500_folder,
          true},
     };
     for (const Shot& s : shots) {

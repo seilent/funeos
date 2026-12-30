@@ -19,6 +19,7 @@ namespace {
 constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 15000, kWindowMs = 60000,
                    kPulledMs = 10000, kBackMs = 15000;
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
+constexpr uint64_t kSetupShownMs = 120000;
 constexpr uint64_t kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char *kUserdata = "userdata", *kMetadata = "metadata";
@@ -213,6 +214,31 @@ bool swapped(const Journal& j, const std::string& inode)
 {
     std::string was = j.get("rootfs_inode");
     return was.empty() || (!inode.empty() && inode != was);
+}
+
+bool erased_since(const Journal& j, const std::string& key)
+{
+    bool erased = false;
+    for (const auto& l : j.lines()) {
+        if (l.first == "flow" || l.first == key)
+            erased = false;
+        else if (l.first == "write" && head_word(l.second) == kUserdata)
+            erased = true;
+    }
+    return erased;
+}
+
+bool funeos_kept(const Journal& j)
+{
+    bool kept = false;
+    for (const auto& l : j.lines()) {
+        if (l.first == "flow" || (l.first == "write" && head_word(l.second) == kUserdata) ||
+            (l.first == "apply_failed" && l.second == "part"))
+            kept = false;
+        else if (l.first == "apply")
+            kept = true;
+    }
+    return kept || !j.get("rootfs_inode").empty();
 }
 
 std::string seen_word(UnitKind k)
@@ -1225,6 +1251,7 @@ Flow::Step Flow::m5_leave(Fastboot& fb, int slot)
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
     m5_.wait = kind_ == "m500-restore"      ? fill(kDX160Restarting, {"Android"})
+               : funeos_kept(j_)          ? fill(kDX160Restarting, {"funeOS"})
                : first_install(j_, kind_) ? kM500Restart2
                                           : kM500Preparing;
     wait_line(m5_.wait);
@@ -1478,12 +1505,19 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
     a.reboot();
     lost_at_ = usb_.lost;
     if (!gone(s.dev.id, kLeaveMs, s.kind))
-        return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
+        return j_.add("waits") ? told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name())
+                               : journal_failed();
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
     m5_.wait = first_install(j_, kind_) ? std::string(kM500Restart3) : std::string(kInstalling) + " " + kA30CableIn;
     wait_line(m5_.wait);
     return again();
+}
+
+bool Flow::m5_late() const
+{
+    return j_.get("reboot") == "apply" && first_install(j_, kind_) &&
+           io_.clock.now_ms() + 1 - m5_.boot_at >= kSetupShownMs;
 }
 
 Flow::Step Flow::m5_boot(const Seen& s)
@@ -1500,7 +1534,7 @@ Flow::Step Flow::m5_boot(const Seen& s)
         return j_.add("seen", seen) ? m5_init(s) : journal_failed();
     }
     if (seen.empty() && !over) {
-        wait_line(m5_.wait);
+        wait_line(m5_late() ? kM500SetupShown : m5_.wait);
         return again();
     }
     m5_.boot_at = 0;
@@ -1515,6 +1549,9 @@ Flow::Step Flow::m5_boot(const Seen& s)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
     if (applied && seen == "none")
         return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
+    if (!applied && seen == "none" && funeos_kept(j_))
+        return told(Outcome::Stopped, "not_confirmed",
+                    fill(kM500NotBack, {rerun_word(), io_.ui.restore_hiby(false)}), state_name());
     if (applied && !j_.add("apply_failed", "part"))
         return journal_failed();
     const char* text = seen == "android" ? kM500InAndroid : seen == "fastboot" ? kM500BackInLoader : kM500NoStart;
@@ -1526,6 +1563,10 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
 {
     std::string back = upper_first(io_.ui.restore_hiby(false)), word = seen_word(s.kind);
     if (!s.dev.iface(0xff, 0x42, 0x01)) {
+        if (!over && m5_late()) {
+            wait_line(kM500SetupShown);
+            return again(kPollMs);
+        }
         if (!over) {
             show(Gate::M500Adb, {kM500FuneosAdb});
             return again(kPollMs);
@@ -1580,6 +1621,8 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
                  (held.empty() ? std::string("none") : journal_shown(held)));
     if (!j_.add("seen", word))
         return journal_failed();
+    if (!held.empty() && !j_.add("waits"))
+        return journal_failed();
     std::string state = held.empty() ? "" : state_name();
     if (held.empty() && !j_.add("apply_failed", st.start ? "funeos" : "part"))
         return journal_failed();
@@ -1611,8 +1654,8 @@ std::string Flow::m5_state() const
         return kM500StateBack;
     bool again = j_.get("reboot") == "apply" && j_.later("reboot", "apply_failed");
     bool failed = j_.later("apply_failed", "apply") && !again;
-    if (j_.has("apply") && !failed)
-        return kM500StateCopied;
+    if (j_.has("apply") && !failed && !erased_since(j_, "apply"))
+        return j_.later("reboot", "apply") && !j_.later("waits", "reboot") ? kM500StateRestarted : kM500StateCopied;
     if (failed && j_.get("apply_failed") == "funeos" && !j_.later("write", "apply_failed"))
         return kA30StateFuneos;
     if (failed || journal_broken(j_) || j_.has("write")) {

@@ -568,6 +568,7 @@ private:
     Step m5_fastboot(const Seen& s);
     Step m5_init(const Seen& s);
     Step m5_funeos(const Seen& s);
+    bool m5_late() const;
     Step m5_boot(const Seen& s);
     Step m5_check(const Seen& s, bool over);
     Step m5_enter(Adb& a, const Seen& s);

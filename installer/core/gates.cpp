@@ -751,6 +751,8 @@ const char* const kM500Restart2 =
     "The player is restarting (2 of 4) and preparing its storage. This takes about a minute. Keep the cable in.";
 const char* const kM500Restart3 =
     "The player is restarting (3 of 4) and installing funeOS. This takes about 40 seconds. Keep the cable in.";
+const char* const kM500SetupShown =
+    "The player has not reconnected. If funeOS shows SETUP, the install is done and the installer can be closed.";
 const char* const kM500Restart4 =
     "funeOS {0} is installed on the player. The player is restarting (4 of 4), then funeOS starts.";
 const char* const kM500NotReady = "The player did not finish preparing its storage in 5 minutes.";
@@ -770,6 +772,10 @@ const char* const kM500NoStart =
     "The player did not reconnect after its restart. Check the cable, then run the installer again. If the player "
     "starts with HiBy's firmware, set it up and turn on USB debugging first. If the player does not start, {0}. Keep "
     "the report.";
+const char* const kM500NotBack =
+    "The player did not reconnect. If funeOS starts, turn on Settings > connect > USB DEBUGGING on the player, restart "
+    "the player, then {0}. If HiBy's firmware starts, turn on USB debugging on the player, then {0}. If the player "
+    "does not start, {1}. Keep the report.";
 const char* const kM500ApplyFailed =
     "funeOS did not install on the player ({0}). {1}, then install again, and keep the report.";
 const char* const kM500WhyCheck = "m500.upt failed the check";
@@ -842,6 +848,7 @@ const char* const kM500StateBack = "HiBy's firmware is not restored yet.";
 const char* const kM500StateWritten = "funeOS is partly installed.";
 const char* const kM500StatePart = "funeOS is partly installed. The player's internal storage was erased.";
 const char* const kM500StateCopied = "funeOS is copied to the player and installs when the player restarts.";
+const char* const kM500StateRestarted = "The player restarted to install funeOS.";
 const char* const kM500StateEarlier = "The earlier funeOS is still on the player.";
 const char* const kM500Refused = "{0} was refused by the player's bootloader ({1}). Run the installer again.";
 const char* const kM500WritingFuneos = "Writing funeOS";

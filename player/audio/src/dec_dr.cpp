@@ -5,6 +5,7 @@
 #define DR_WAV_NO_STDIO
 #define DRWAV_MAX_SAMPLE_RATE 768000
 #define DR_FLAC_CRC16_LINE32 crc16_line32
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 
@@ -164,23 +165,27 @@ public:
             err = "wavpack before 4.0";
             return false;
         }
-        if (w_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT) {
-            err = name + " is float pcm";
+        real_ = w_.translatedFormatTag == DR_WAVE_FORMAT_IEEE_FLOAT;
+        if (real_ && ((w_.bitsPerSample != 32 && w_.bitsPerSample != 64) ||
+                      w_.fmt.blockAlign != uint32_t(w_.channels) * w_.bitsPerSample / 8)) {
+            err = name + " float of " + std::to_string(w_.bitsPerSample) + " bits";
             return false;
         }
-        if (w_.translatedFormatTag != DR_WAVE_FORMAT_PCM) {
+        if (!real_ && w_.translatedFormatTag != DR_WAVE_FORMAT_PCM) {
             err = name + " is not integer pcm";
             return false;
         }
         fmt_.rate = w_.sampleRate;
         fmt_.channels = uint8_t(w_.channels);
-        fmt_.bits = uint8_t(w_.bitsPerSample);
+        fmt_.bits = uint8_t(real_ ? 32 : w_.bitsPerSample);
         fmt_.bytes = pcm_bytes(w_.bitsPerSample);
         length_ = w_.totalPCMFrameCount;
         return true;
     }
     int64_t read(void* dst, uint32_t frames) override
     {
+        if (real_)
+            return read_real(static_cast<int32_t*>(dst), frames);
         uint64_t n = fmt_.bytes == 2 ? drwav_read_pcm_frames_s16(&w_, frames, static_cast<drwav_int16*>(dst))
                                      : drwav_read_pcm_frames_s32(&w_, frames, static_cast<drwav_int32*>(dst));
         return n == 0 && io_.failed ? -1 : int64_t(n);
@@ -193,9 +198,32 @@ public:
     DecLoad dec_load() const override { return DecLoad::Light; }
 
 private:
+    int64_t read_real(int32_t* out, uint32_t frames)
+    {
+        alignas(8) uint8_t raw[4096];
+        uint32_t ch = w_.channels, size = w_.bitsPerSample / 8, step = uint32_t(sizeof raw) / (ch * size), done = 0;
+        while (done < frames && step) {
+            uint32_t ask = std::min(frames - done, step);
+            uint32_t n = uint32_t(drwav_read_pcm_frames(&w_, ask, raw));
+            for (uint32_t i = 0; i < n * ch; i++) {
+                uint64_t d = 0;
+                uint32_t f = 0;
+                if (size == 8)
+                    memcpy(&d, raw + i * 8, 8);
+                else
+                    memcpy(&f, raw + i * 4, 4);
+                *out++ = size == 8 ? f64_s32(d) : f32_s32(f);
+            }
+            done += n;
+            if (n < ask)
+                break;
+        }
+        return !done && io_.failed ? -1 : int64_t(done);
+    }
+
     DrIo io_;
     drwav w_{};
-    bool open_ = false;
+    bool open_ = false, real_ = false;
 };
 
 }

@@ -2156,8 +2156,8 @@ bool caf(const Reader& r, Tags& t)
             t.rate = rate >= 1 && rate <= 1e7 ? (uint32_t)(rate + 0.5) : 0;
             alac = memcmp(h + 8, "alac", 4) == 0;
             flags = be32(h + 12);
-            lpcm = memcmp(h + 8, "lpcm", 4) == 0 && !(flags & 1);
-            codec = codec_name(h + 8, 4) + (memcmp(h + 8, "lpcm", 4) == 0 && (flags & 1) ? " float" : "");
+            lpcm = memcmp(h + 8, "lpcm", 4) == 0;
+            codec = codec_name(h + 8, 4);
             bpp = be32(h + 16);
             t.channels = channel_count(be32(h + 24));
             bits = be32(h + 28);

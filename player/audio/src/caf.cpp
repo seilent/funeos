@@ -79,13 +79,11 @@ bool desc(const uint8_t* d, CafInfo& info, std::string& err)
         return false;
     }
     if (info.format == fourcc("lpcm")) {
-        if (info.flags & 1) {
-            err = "caf is float pcm";
-            return false;
-        }
         uint32_t container = info.bytes_per_packet / info.channels;
-        if (info.frames_per_packet != 1 || info.bytes_per_packet != container * info.channels || container < 2 ||
-            container > 4 || info.bits <= (container - 1) * 8 || info.bits > container * 8) {
+        bool real = info.flags & 1, fits = real ? (container == 4 || container == 8) && info.bits == container * 8
+                                                : container >= 2 && container <= 4 && info.bits > (container - 1) * 8 &&
+                                                      info.bits <= container * 8;
+        if (info.frames_per_packet != 1 || info.bytes_per_packet != container * info.channels || !fits) {
             err = "caf pcm layout unsupported";
             return false;
         }

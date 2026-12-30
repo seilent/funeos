@@ -27,7 +27,7 @@ public:
         fmt_.channels = uint8_t(info_.channels);
         if (info_.format == fourcc("lpcm")) {
             container_ = info_.bytes_per_packet / info_.channels;
-            fmt_.bits = uint8_t(info_.bits);
+            fmt_.bits = uint8_t(std::min(info_.bits, 32u));
             fmt_.bytes = container_ == 2 ? 2 : 4;
             length_ = info_.data_size / info_.bytes_per_packet;
             return seek(0);
@@ -109,10 +109,19 @@ public:
     }
 
 private:
+    static int32_t sample(const uint8_t* s, uint32_t n, bool le, bool real)
+    {
+        uint64_t v = 0;
+        for (uint32_t k = 0; k < n; k++)
+            v |= uint64_t(s[le ? k : n - 1 - k]) << (8 * k);
+        if (!real)
+            return int32_t(uint32_t(v) << (32 - 8 * n));
+        return n == 8 ? f64_s32(v) : f32_s32(uint32_t(v));
+    }
     int64_t read_pcm(uint8_t* out, uint32_t frames)
     {
         uint32_t bpp = info_.bytes_per_packet, done = 0;
-        bool le = info_.flags & 2;
+        bool le = info_.flags & 2, real = info_.flags & 1;
         while (done < frames && out_left_ > 0) {
             uint32_t n = uint32_t(std::min<uint64_t>(std::min(frames - done, 4096u), out_left_));
             raw_.resize(size_t(n) * bpp);
@@ -127,12 +136,8 @@ private:
                     d[i] = int16_t(le ? s[0] | s[1] << 8 : s[0] << 8 | s[1]);
             } else {
                 int32_t* d = reinterpret_cast<int32_t*>(out) + size_t(done) * info_.channels;
-                for (uint32_t i = 0; i < samples; i++, s += container_) {
-                    uint32_t v = 0;
-                    for (uint32_t k = 0; k < container_; k++)
-                        v |= uint32_t(s[le ? k : container_ - 1 - k]) << (8 * k);
-                    d[i] = int32_t(v << (32 - 8 * container_));
-                }
+                for (uint32_t i = 0; i < samples; i++, s += container_)
+                    d[i] = sample(s, container_, le, real);
             }
             done += uint32_t(got);
             out_left_ -= uint64_t(got);

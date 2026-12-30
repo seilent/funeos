@@ -2166,6 +2166,7 @@ void NowPlaying::column_layout(int from, int to, fx p)
     }
     col_bottom_ = std::max(vis_a, vis_b);
     int col_y0 = edge(tok::npTextTop), col_y1 = edge(col_bottom_), room_y1 = edge(lyric_room());
+    int room_y0 = std::min(col_y0, lyric_band().y0);
     auto rows = [&](const LyricBlock& k, int least = 0) {
         const std::vector<GlyphRun>& w = wrapped(k.line, wrap_form(k.big, k.role));
         return k.big || k.role ? std::min(w.size(), (size_t)std::max(k.rows, least)) : w.size();
@@ -2184,8 +2185,9 @@ void NowPlaying::column_layout(int from, int to, fx p)
         if (!n)
             return;
         fx m = form_mid(k.pitch, k.big);
-        if (edge(d.top) >= col_y0 && edge(d.top) < col_y1)
-            y0 = std::max(col_y0, std::min(y0, form_pen(k.top, d.top, m) - ((w[0].ink_top64 + 63) >> 6)));
+        if ((edge(d.top) >= col_y0 || edge(d.top + d.h) > col_y0) && edge(d.top) < col_y1)
+            y0 = std::max(room_y0, std::min(y0, form_pen(k.top, std::max<fx>(d.top, tok::npTextTop), m) -
+                                                    ((w[0].ink_top64 + 63) >> 6)));
         if (!d.cut && d.h == height(k) && edge(d.top + d.h) <= col_y1 && (!d.fa || d.fa->alpha > 0)) {
             int tail = form_pen(k.top, d.top, (fx)(n - 1) * k.pitch + m) + ((w[n - 1].ink_bottom64 + 63) >> 6);
             y1 = std::max(y1, std::min(room_y1, tail));
@@ -5255,6 +5257,8 @@ void NowPlaying::cut_rows(std::vector<Rect>& out) const
     if (!lyr || t.empty())
         return;
     int top = std::clamp(px(tok::npTextTop), t.y0, t.y1), bottom = std::clamp(px(lyric_room()), top, t.y1);
+    for (const RowDraw& d : row_draws_)
+        top = std::clamp(std::max(d.clip.y0, d.base - d.up), t.y0, top);
     for (Rect r : {Rect{t.x0, t.y0, t.x1, top}, Rect{t.x0, bottom, t.x1, t.y1}})
         if (!r.empty())
             out.push_back(r);

@@ -457,6 +457,7 @@ export class Player {
     a.pause();
     a.removeAttribute('src');
     a.load();
+    a.currentTime = 0;
   }
 
   dropPre() {

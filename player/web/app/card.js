@@ -3,6 +3,7 @@ import { errWord } from './session.js';
 
 const RETRIES = 3;
 export const INNER_MAX = L.C.maxPayload - 35;
+const STEP = 50;
 export const BUSY = {
   hold: 'card not available', card: 'card not available', cardfw: 'card busy',
   mtp: 'files are being copied over USB', moves: 'songs were renamed over USB: unplug the USB cable first',
@@ -99,13 +100,18 @@ function bytes(body) {
   return L.frame(L.msg('CARD_OP').id, L.WANT, 1, L.encode('CARD_OP', body)).length;
 }
 
-export function split(base, key, list, first) {
+const stem = (p) => String(p).replace(/\.[^./]*$/, '').toLowerCase();
+const under = (a, b) => a === b || a.startsWith(b + '.') || a.startsWith(b + '#');
+const kin = (a, b) => under(stem(a), stem(b)) || under(stem(b), stem(a));
+
+export function split(base, key, list, first, most = L.C.fileOpMax) {
   const out = [];
   let cur = Object.assign({}, base, first, { [key]: [] });
   let n = bytes(cur);
   for (const p of list) {
     const add = L.encode('CARD_OP', { [key]: [p] }).length;
-    if (cur[key].length && (cur[key].length >= L.C.fileOpMax || n + add > INNER_MAX)) {
+    const at = cur[key].length;
+    if (at && (at >= L.C.fileOpMax || n + add > INNER_MAX || (at >= most && !kin(p, cur[key][at - 1])))) {
       out.push(cur);
       cur = Object.assign({}, base, { [key]: [] });
       n = bytes(cur);
@@ -118,10 +124,15 @@ export function split(base, key, list, first) {
   return out;
 }
 
-export async function ops(app, kind, base, key, list, rev, first) {
+export async function ops(app, kind, base, key, list, rev, first, step) {
   const all = { done: 0, failed: 0, failedPath: [], failedWhy: [], dropped: 0, lists: 0 };
-  const parts = split(Object.assign({ op: kind }, base), key, list, Object.assign({}, first, rev === undefined ? {} : { rev }));
+  const parts = split(Object.assign({ op: kind }, base), key, list,
+    Object.assign({}, first, rev === undefined ? {} : { rev }), step ? STEP : undefined);
+  let sent = 0;
   for (const [i, b] of parts.entries()) {
+    if (step && parts.length > 1)
+      step(sent, list.length);
+    sent += b[key].length;
     if (!b[key].length)
       delete b[key];
     let r;

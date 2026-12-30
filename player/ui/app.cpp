@@ -33542,6 +33542,7 @@ bool App::read_frame(int64_t now, Presenter& p, Rect& d)
             s = read_.shown();
         d = {};
         read_.clean();
+        press_chrome_drew();
         read_full_ = read_full_ || std::exchange(page_full_, false);
         if (!v)
             return true;

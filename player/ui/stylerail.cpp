@@ -5628,7 +5628,7 @@ int Style::swipe_lines(int side, Rect band, Rect* out, int* inks) const
         add(line_box(x0, x0 + w, kLyrTimeBase, px_of(tok::rail_homeTime), 0));
         for (int i = 0, k = lyric_seen(frame_now_, at, kLyrSeen); i < k; i++) {
             const LyrRow& w = lyr_.text[at[i].text].lines[(size_t)at[i].line].rows[(size_t)at[i].row];
-            add({w.x, at[i].y, w.x + w.w, at[i].y + kTRowH});
+            add({w.x, at[i].y - w.low, w.x + w.w, at[i].y + kTRowH});
         }
         return n;
     }
@@ -6063,7 +6063,7 @@ int Style::lay_rows(int side, PushRow* out) const
         for (int i = 0, k = 0, m = lyric_seen(frame_now_, at, kLyrSeen); i < m; i = k) {
             for (k = i + 1; k < m && at[k].line == at[i].line && at[k].text == at[i].text;)
                 k++;
-            row(k < m ? at[k].y : kScreen.y1, {0, at[i].y, 1, at[k - 1].y + kTRowH});
+            row(k < m ? lyric_top(at[k]) : kScreen.y1, {0, lyric_top(at[i]), 1, at[k - 1].y + kTRowH});
         }
     } else if (sd.screen == (int)Screen::Np) {
         np(np_dy(side, frame_now_));
@@ -13864,7 +13864,7 @@ int Style::line_set(int side, bool band, Rect* b, int* ink, bool* arts, int n, i
                 return n;
             }
             for (int i = 0, m = lyric_seen(frame_now_, at, kLyrSeen); i < m; i++) {
-                t[0] = tr[0] = {x0, at[i].y, x1, at[i].y + kTRowH};
+                t[0] = tr[0] = {x0, lyric_top(at[i]), x1, at[i].y + kTRowH};
                 e[0] = x1;
                 add(1);
             }

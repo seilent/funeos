@@ -674,6 +674,9 @@ void Style::lyric_line(int k)
             r.x = d == Dir::Rtl ? kX1 - (g.width64 + 63) / 64 : kX0;
             r.y = y;
             r.small = small;
+            int base = small ? kSmallBase : kBase, up = 0, down = 0;
+            if (g.ink_top64 > base * 64 && fonts_.ink_rows(g, up, down))
+                r.low = std::clamp(-up - base, 0, std::max(0, kTRowH - base - down));
             l.whole = l.whole && g.complete;
             r.run = std::move(g);
             if (!small && timed)
@@ -1168,7 +1171,7 @@ void Style::paint_lyric(Canvas& c) const
         const LyrRow& r = rows[(size_t)at.row];
         Rect was = c.clip();
         c.set_clip(was.intersect(s));
-        fonts_.draw(c, r.run, r.x * 64, s.y0 + (r.small ? kSmallBase : kBase), roles_.light, 256);
+        fonts_.draw(c, r.run, r.x * 64, s.y0 + r.low + (r.small ? kSmallBase : kBase), roles_.light, 256);
         c.set_clip(was);
     }
 }
@@ -1552,6 +1555,11 @@ int64_t Style::lyric_wake(int64_t now) const
     return w;
 }
 
+int Style::lyric_top(const LyrAt& at) const
+{
+    return at.y - lyr_.text[at.text].lines[(size_t)at.line].rows[(size_t)at.row].low;
+}
+
 void Style::lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, int64_t now) const
 {
     int k = lyric_cell(at.text, at.line, at.row);
@@ -1565,7 +1573,8 @@ void Style::lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, int64_t
     double in = c.in > 0 ? soft((double)(now - c.in), kLightMs) : 1;
     int a = px(256 * at.a * in);
     Rect src{std::max(0, r.x - kInk), k * kTRowH, std::min(kRail, r.x + r.w + kInk), (k + 1) * kTRowH};
-    clip = clip.intersect({src.x0, at.y, src.x1, at.y + kTRowH});
+    int top = at.y - r.low;
+    clip = clip.intersect({src.x0, top, src.x1, top + kTRowH});
     if (a <= 0 || clip.empty())
         return;
     bool cur = at.text == lyr_.cur;
@@ -1578,7 +1587,7 @@ void Style::lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, int64_t
             o->version = p.ver;
             o->stand = p.stand();
             o->src = {std::max(src.x0, x0), src.y0, std::min(src.x1, x1), src.y1};
-            o->xf = Xform::at(0, fx_int(at.y - src.y0));
+            o->xf = Xform::at(0, fx_int(top - src.y0));
             o->clip = cut;
             o->cut = true;
             o->a = a;

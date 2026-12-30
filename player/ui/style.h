@@ -3751,7 +3751,7 @@ private:
     };
     struct LyrRow {
         GlyphRun run;
-        int x = 0, w = 0, y = 0;
+        int x = 0, w = 0, y = 0, low = 0;
         bool small = false, whole = false;
         double edge = 1;
         int tick = 0;
@@ -3899,6 +3899,7 @@ private:
     bool lyric_runs(int64_t now) const;
     int64_t lyric_wake(int64_t now) const;
     std::string lyric_time() const;
+    int lyric_top(const LyrAt& at) const;
     void lyric_op(Frame& f, uint16_t& id, const LyrAt& at, Rect clip, int64_t now) const;
     void lyric_ops(Frame& f, uint16_t first, int page) const;
     double lyric_clock(int64_t now) const;

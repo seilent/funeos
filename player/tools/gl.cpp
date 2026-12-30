@@ -212,6 +212,36 @@ const char* kFsCoverBare[4] = {FRAG("uniform sampler2D s0;\n"
                                     "varying highp vec2 v0;\n"
                                     "void main() { gl_FragColor = texture2D(s0, v0).a * cp; }\n")};
 
+const char* kVsShots = "attribute vec2 p;\n"
+                       "uniform mat4 m;\n"
+                       "uniform vec4 st0;\n"
+                       "uniform vec4 st1;\n"
+                       "uniform vec4 st2;\n"
+                       "varying highp vec2 v0;\n"
+                       "varying highp vec2 v1;\n"
+                       "void main() { gl_Position = m * vec4(p, 0.0, 1.0);\n"
+                       "  v0 = st0.xy + p.x * st0.zw + p.y * st1.xy; v1 = st1.zw + p.x * st2.xy + p.y * st2.zw; }\n";
+
+const char* kFsShots = FRAG("uniform sampler2D s0;\n"
+                            "uniform sampler2D s1;\n"
+                            "uniform vec4 cp;\n"
+                            "uniform vec4 wt;\n"
+                            "uniform vec4 up;\n"
+                            "varying highp vec2 v0;\n"
+                            "varying highp vec2 v1;\n"
+                            "void main() { gl_FragColor = texture2D(s0, v0) * cp + (texture2D(s1, v1) * wt + up); }\n");
+
+const char* kFsShotsLim = FRAG("uniform sampler2D s0;\n"
+                               "uniform sampler2D s1;\n"
+                               "uniform vec4 cp;\n"
+                               "uniform vec4 up;\n"
+                               "uniform vec4 lim;\n"
+                               "varying highp vec2 v0;\n"
+                               "varying highp vec2 v1;\n"
+                               "void main() { vec3 a = clamp(texture2D(s0, v0).rgb * cp.x + up.x, lim.x, lim.y);\n"
+                               "  vec3 b = clamp(texture2D(s1, v1).rgb * cp.x + up.x, lim.x, lim.y);\n"
+                               "  gl_FragColor = vec4(mix(a, b, cp.y), up.w); }\n");
+
 const char* kVsGrain = "attribute vec4 p;\n"
                        "uniform mat4 m;\n"
                        "uniform vec4 st0;\n"
@@ -575,7 +605,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
-    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain;
+    Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain, shots, shotsl;
     std::vector<Grain> grains;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
@@ -1410,6 +1440,159 @@ double mono_us()
     return ts.tv_sec * 1e6 + ts.tv_nsec / 1e3;
 }
 
+struct Line {
+    double x = 0, y = 0, c = 0;
+    double at(double u, double v) const { return x * u + y * v + c; }
+};
+
+struct ShotAt {
+    const GlDraw* d;
+    Line x[2], y[2], seam;
+    fd::GlRect r;
+};
+
+struct Corner {
+    double x, y;
+};
+
+bool half_at(const GlDraw& d, Line& x, Line& y)
+{
+    const double a = d.m[0], b = d.m[4], c = d.m[1], e = d.m[5], det = a * e - b * c;
+    if (d.m[3] != 0 || d.m[7] != 0 || d.m[15] != 1 || std::fabs(det) < 1e-6)
+        return false;
+    const double left = -1 - d.m[12], top = -1 - d.m[13];
+    x = {2 * e / det, -2 * b / det, (e * left - b * top) / det};
+    y = {-2 * c / det, 2 * a / det, (a * top - c * left) / det};
+    return true;
+}
+
+bool shot_at(const Gpu& g, const GlDraw* d, int n, const fd::GlRect& damage, ShotAt& s)
+{
+    s.d = d;
+    fd::GlRect r[2];
+    for (int k = 0; k < n; k++) {
+        if (d[k].op != GlOp::Quad || d[k].fmt != fd::GlFmt::Opaque || d[k].mode || d[k].scrim & fd::kGlLuma ||
+            d[k].filter != GlFilter::Linear || !half_at(d[k], s.x[k], s.y[k]))
+            return false;
+        const fd::GlRect& c = d[k].clip;
+        r[k] = {std::max(c.x0, damage.x0), std::max(c.y0, damage.y0), std::min(c.x1, damage.x1),
+                std::min(c.y1, damage.y1)};
+        if (r[k].x0 >= r[k].x1 || r[k].y0 >= r[k].y1)
+            return false;
+    }
+    const int e = n - 1;
+    const fd::GlRect &p = d[0].sub[0], &q = d[e].sub[0], &pt = fd::gl_tap(d[0], 0), &qt = fd::gl_tap(d[e], 0);
+    if (r[0].y0 != r[e].y0 || r[0].y1 != r[e].y1 || r[0].x0 > r[e].x0 || r[0].x1 > r[e].x1 || r[0].x1 < r[e].x0 ||
+        p.y0 != q.y0 || p.y1 != q.y1 || pt.y0 != qt.y0 || pt.y1 != qt.y1)
+        return false;
+    s.r = {r[0].x0, r[0].y0, r[e].x1, r[0].y1};
+    const Line &a = s.x[0], &b = s.x[e];
+    const double w0 = p.x1 - p.x0, w1 = q.x1 - q.x0, h = p.y1 - p.y0, near = 1.0 / 16, in = 0.5 - near;
+    s.seam = e ? Line{a.x * w0 + b.x * w1, a.y * w0 + b.y * w1, (a.c - 1) * w0 + b.c * w1} : Line{0, 0, -1};
+    for (int k = 0; k < 4; k++) {
+        const double u = (k & 1 ? s.r.x1 : s.r.x0) / (double)g.vw, v = (k >> 1 ? s.r.y1 : s.r.y0) / (double)g.vh;
+        const double x0 = a.at(u, v) * w0, x1 = b.at(u, v) * w1, y = s.y[0].at(u, v) * h, both = x1 - x0 + w0;
+        if (p.x0 + x0 < pt.x0 + in || q.x0 + x1 > qt.x1 - in || p.y0 + y < pt.y0 + in || p.y0 + y > pt.y1 - in)
+            return false;
+        if (e && (both < -near || both > 2 + near || std::fabs(y - s.y[1].at(u, v) * h) > near ||
+                  p.x1 - both / 2 > pt.x1 - in || q.x0 + both / 2 < qt.x0 + in))
+            return false;
+    }
+    return true;
+}
+
+int side_of(const Corner* in, int n, const Line& l, bool right, Corner* out)
+{
+    int to = 0;
+    for (int k = 0; k < n; k++) {
+        Corner a = in[k], b = in[(k + 1) % n];
+        double da = l.at(a.x, a.y), db = l.at(b.x, b.y);
+        if (right ? da >= 0 : da <= 0)
+            out[to++] = a;
+        if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            if (b.x < a.x || (b.x == a.x && b.y < a.y))
+                std::swap(a, b), std::swap(da, db);
+            const double t = da / (da - db);
+            out[to++] = {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t};
+        }
+    }
+    return to;
+}
+
+int draw_shots(Gpu& g, const GlDraw* d, int count, const fd::GlRect& damage)
+{
+    const GlDraw& o = d[0];
+    if (!g.lean_on || g.vw <= 0 || g.vh <= 0 || count < 2 || o.alpha != fd::kGlAlphaOne || blend_of(o))
+        return 0;
+    const int from = blend_of(d[1]) ? 1 : 2;
+    auto like = [&](int k) {
+        return k < count && d[k].gain == o.gain && d[k].lift == o.lift && d[k].scrim == o.scrim &&
+               d[k].scrim_k == o.scrim_k && blend_of(d[k]) == (k >= from) &&
+               d[k].alpha == (k < from ? o.alpha : d[from].alpha);
+    };
+    ShotAt s[2];
+    if (!like(from - 1) || !like(from) || d[from].alpha >= fd::kGlAlphaOne || !shot_at(g, d, from, damage, s[0]))
+        return 0;
+    int to = like(from + 1) && shot_at(g, d + from, 2, damage, s[1]) ? from + 2 : from + 1;
+    if ((to == from + 1 && !shot_at(g, d + from, 1, damage, s[1])) || s[0].r.x0 != s[1].r.x0 ||
+        s[0].r.y0 != s[1].r.y0 || s[0].r.x1 != s[1].r.x1 || s[0].r.y1 != s[1].r.y1)
+        return 0;
+    const fd::GlRect& r = s[0].r;
+    const float one = (float)fd::kGlAlphaOne, mix = d[from].alpha / one, by = 1 - o.scrim_k / one,
+                gain = o.gain / one * by, low = (o.scrim & 255) / 255.0f * (1 - by),
+                off = fd::gl_toned(o) ? ((float)o.lift + 1.0f / 512) / 255.0f * by + low : 0;
+    const bool fits = o.lift >= 0 && (int)o.gain * 255 + o.lift * 256 <= 255 * 256;
+    const Prog& p = fits ? g.shots : g.shotsl;
+    use(g, p);
+    blend(g, false);
+    scissor(g, r);
+    float m[16];
+    fd::gl_rect(m, 0, 0, g.vw, g.vh, g.vw, g.vh);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
+    g.gl.Uniform4f(p.up, off, off, off, g.group == 1 ? 1 : 0);
+    if (fits) {
+        g.gl.Uniform4f(p.cp, gain * (1 - mix), gain * (1 - mix), gain * (1 - mix), 0);
+        g.gl.Uniform4f(p.wt, gain * mix, gain * mix, gain * mix, 0);
+    } else {
+        g.gl.Uniform4f(p.cp, gain, mix, 0, 0);
+        g.gl.Uniform4f(p.lim, low, low + by, 0, 0);
+    }
+    const double x0 = r.x0 / (double)g.vw, y0 = r.y0 / (double)g.vh, x1 = r.x1 / (double)g.vw,
+                 y1 = r.y1 / (double)g.vh;
+    const Corner all[4] = {{x0, y0}, {x1, y0}, {x1, y1}, {x0, y1}};
+    for (int k = 0; k < 4; k++) {
+        Corner part[8], cut[8];
+        const int n = side_of(part, side_of(all, 4, s[0].seam, k & 1, part), s[1].seam, k >> 1, cut);
+        if (n < 3)
+            continue;
+        float st[12], at[16];
+        for (int j = 0; j < 2; j++) {
+            const int side = j ? k >> 1 : k & 1;
+            const GlDraw& q = s[j].d[side];
+            Buf& b = pic_at(g.bufs[q.src[0]], q.sub[0].y0);
+            bind_unit(g, j, b, GL_LINEAR);
+            const fd::GlRect sr = lift(q.sub[0], b.top);
+            const float bias = g.snap_on && fd::gl_upright(q.m) ? g.tie + g.lin_off : 0;
+            const double w = (sr.x1 - sr.x0) / (double)b.w, h = (sr.y1 - sr.y0) / (double)b.h;
+            const Line &x = s[j].x[side], &y = s[j].y[side];
+            const double v[6] = {(sr.x0 + bias) / b.w + x.c * w, (sr.y0 + bias) / b.h + y.c * h, x.x * w, y.x * h,
+                                 x.y * w, y.y * h};
+            std::copy(v, v + 6, st + 6 * j);
+        }
+        g.gl.Uniform4f(p.st0, st[0], st[1], st[2], st[3]);
+        g.gl.Uniform4f(p.st1, st[4], st[5], st[6], st[7]);
+        g.gl.Uniform4f(p.st2, st[8], st[9], st[10], st[11]);
+        for (int j = 0; j < n; j++) {
+            at[2 * j] = (float)cut[j].x;
+            at[2 * j + 1] = (float)cut[j].y;
+        }
+        g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, at);
+        g.gl.DrawArrays(GL_TRIANGLE_FAN, 0, n);
+    }
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+    return to;
+}
+
 void draw_timed(Gpu& g, size_t slot, double& at)
 {
     if (!g.draw_time)
@@ -1642,6 +1825,7 @@ void warm(Gpu& g)
     draw(g, d, d.clip);
     for (const Prog& p : g.linked) {
         use(g, p);
+        blend(g, p.id != g.shots.id && p.id != g.shotsl.id);
         g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
         const GLint st[] = {p.st0, p.st1, p.st2}, cl[] = {p.c0, p.c1, p.c2};
         for (int k = 0; k < fd::kGlSrcs; k++) {
@@ -1851,6 +2035,8 @@ void up(Gpu& g)
         g.texb = make_prog(g, kFsTexBare);
         for (int k = 0; k < 4; k++)
             g.coverb[k] = make_prog(g, kFsCoverBare[k]);
+        g.shots = make_prog(g, kFsShots, kVsShots);
+        g.shotsl = make_prog(g, kFsShotsLim, kVsShots);
     }
     g.expol = make_prog(g, kFsExpoLean);
     g.tonel = make_prog(g, kFsToneLean);
@@ -1938,10 +2124,15 @@ void up(Gpu& g)
             if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || (p == &g.tonelin && p->lim < 0))
                 init_fail(gp::kErrGl, "program locations");
     }
-    if constexpr (kBare)
+    if constexpr (kBare) {
         for (const Prog* p : {&g.texb, &g.coverb[0], &g.coverb[1], &g.coverb[2], &g.coverb[3]})
             if (p->cp < 0 || p->s0 < 0 || p->st0 < 0)
                 init_fail(gp::kErrGl, "program locations");
+        for (const Prog* p : {&g.shots, &g.shotsl})
+            if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->s1 < 0 || p->st0 < 0 || p->st1 < 0 || p->st2 < 0 ||
+                (p == &g.shots ? p->wt : p->lim) < 0)
+                init_fail(gp::kErrGl, "program locations");
+    }
     for (const Prog* p : {&g.expol, &g.tonel})
         if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->st0 < 0 || p->c0 < 0 || (p == &g.tonel && p->lim < 0))
             init_fail(gp::kErrGl, "program locations");
@@ -2987,6 +3178,21 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         g.issue_us.assign(c.count, 0.0f);
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
+        if constexpr (kBare) {
+            const double from = issue ? mono_us() : 0;
+            if (const int n = draw_shots(g, &d, (int)(c.count - i), c.damage)) {
+#if FD_DEVCTL
+                static bool said = false;
+                if (!std::exchange(said, true))
+                    say("two pictures drawn in one pass, first in frame %u, from %d draws", f.seq, n);
+#endif
+                draw_timed(g, i, at);
+                if (issue)
+                    g.issue_us[i] = (float)(mono_us() - from);
+                i += (uint32_t)n - 1;
+                continue;
+            }
+        }
         fd::GlRect r{std::max(d.clip.x0, c.damage.x0), std::max(d.clip.y0, c.damage.y0),
                      std::min(d.clip.x1, c.damage.x1), std::min(d.clip.y1, c.damage.y1)};
         if (r.x0 >= r.x1 || r.y0 >= r.y1)

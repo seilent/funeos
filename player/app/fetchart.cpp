@@ -21,7 +21,6 @@ constexpr const char* kWikidataBase = "https://www.wikidata.org";
 constexpr const char* kCommonsBase = "https://commons.wikimedia.org";
 constexpr const char* kDeezerBase = "https://api.deezer.com";
 constexpr const char* kCaaBase = "https://coverartarchive.org";
-constexpr const char* kArtMail = "github@seilent.net";
 constexpr const char* kDeezerEmpty[] = {"d41d8cd98f00b204e9800998ecf8427e", "e23066163f21176a822b54001ee648a2"};
 constexpr uint64_t kArtJsonCap = 512 * 1024;
 constexpr size_t kArtParse = 2 * kArtJsonCap;
@@ -165,8 +164,6 @@ void cand_rank(std::vector<Cand>& c, bool sized)
 }
 
 }
-
-std::string mb_agent(const std::string& version) { return "funeOS/" + version; }
 
 std::string lucene(const std::string& s)
 {
@@ -1608,7 +1605,7 @@ private:
 
 std::vector<std::unique_ptr<FetchSource>> fetch_art(const std::string& version)
 {
-    std::string agent = "funeOS/" + version + " (" + kArtMail + ")";
+    std::string agent = scrob_agent(version);
     std::vector<std::unique_ptr<FetchSource>> out;
     auto add = [&](FetchSrc s, FetchKind k, ImageSource::Make m) {
         out.push_back(std::make_unique<ImageSource>(s, k, m, agent));

@@ -220,7 +220,7 @@ std::string scrob_lb_read(const std::string& base, const std::string& user, int6
 
 std::string scrob_agent(const std::string& version)
 {
-    return "funeOS/" + version + " (https://github.com/seilent/funeos)";
+    return "funeOS/" + version + " (https://funeos.com)";
 }
 
 const char* scrob_sent_name(ScrobSent s)

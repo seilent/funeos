@@ -617,7 +617,7 @@ void TagFind::step(int64_t now, const HandFacts& f)
         else
             sink = std::make_shared<TagSongAnswer>(a.q);
     }
-    r.headers.emplace_back("User-Agent", mb_agent(version_));
+    r.headers.emplace_back("User-Agent", scrob_agent(version_));
     r.body_cap = kTagFindCap;
     r.hosts = {kMbHost};
     switch (net_.send(now, std::move(r), std::move(sink), kTagFindParse)) {

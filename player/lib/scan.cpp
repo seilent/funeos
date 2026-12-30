@@ -788,7 +788,7 @@ private:
     std::vector<uint32_t> artist_names_, artist_keys_;
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> artist_spells_;
     std::vector<uint32_t> album_rows_;
-    bool rules_moved_ = false, rules_due_ = false, reread_owed_ = false;
+    bool rules_moved_ = false, reread_owed_ = false;
     Pool artist_folds_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
@@ -1580,23 +1580,6 @@ bool Scan::cues_equal(const TreeSum& t) const
 void Scan::close_window(uint64_t stamp, Persist* persist)
 {
     auto no = [this](std::string why) { st_.sum_why = std::move(why); };
-    if (o_.fs) {
-        if (!rules_due_)
-            return;
-        if (o_.partial)
-            return no("partial");
-        if (!st_.error.empty())
-            return no("error");
-        if (o_.cancel && o_.cancel->load())
-            return no("cancel");
-        for (const std::string& e : st_.not_read)
-            if (e.back() == '/' || o_.fs->root(o_.root + "/" + e).cls != TreeErr::Ok)
-                return no("not read");
-        TreeSum t;
-        if (!write_sum(t, persist))
-            no("write");
-        return;
-    }
     if (!have_a_ || !o_.confirm)
         return;
     if (!st_.not_read.empty() || reread_owed_)
@@ -1669,7 +1652,7 @@ bool Scan::write_sum(TreeSum& t, Persist* persist)
 
 void Scan::write_rules(Persist* persist)
 {
-    if (o_.fs || o_.partial || !st_.error.empty() || (o_.cancel && o_.cancel->load()))
+    if (o_.partial || !st_.error.empty() || (o_.cancel && o_.cancel->load()))
         return;
     std::string id = std::string(scan_rules()).substr(0, 16);
     std::string path = o_.data_dir + "/" + kRulesFile;
@@ -2543,9 +2526,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         bool got = read_file(o_.data_dir + "/" + kTreeFile, sum, kTreeCap) && tree_parse(sum, was);
         bool moved = !got || was.rules != cur;
         std::vector<uint8_t> ran;
-        if (!o_.fs && read_file(o_.data_dir + "/" + kRulesFile, ran, 64))
+        if (read_file(o_.data_dir + "/" + kRulesFile, ran, 64))
             moved = std::string(ran.begin(), ran.end()) != cur;
-        rules_due_ = o_.fs && moved;
         rules_moved_ = old_ && moved;
     }
     st_.raw_fails = o_.raw_fails;

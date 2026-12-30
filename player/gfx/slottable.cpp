@@ -1409,13 +1409,14 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             for (int j : {sl.band, sl.pend, sl.cur, both}) {
                 Rec* b = j >= 0 && more && c.count < kGlMaxDraws ? &sl.b[j] : nullptr;
                 if (!b || !b->by_row || b->last == seq || b->id == c.target || (wholes && !b->whole) ||
+                    (pane && &sl == opened && j == sl.cur && sl.band >= 0) ||
                     ((j == sl.cur || j == both || !b->prefix) && !b->dirty) ||
                     std::find(owed_.begin(), owed_.end(), b->id) != owed_.end())
                     continue;
                 bool range = stale && &sl == opened, band = !b->prefix || range;
                 int run = b->done0 < b->done1 ? b->done0 : b->stale1;
                 int a = band ? b->stale0 : b->ahead;
-                int most = range ? std::min(stale_end(*b), run) : band ? run : copy_end(*b);
+                int most = band ? std::min(stale_end(*b), run) : copy_end(*b);
                 if (a >= most || (band ? !pane : b->cols <= 0) ||
                     (first && !b->whole && most - a < board::kGlOwnAhead))
                     continue;

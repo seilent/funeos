@@ -79,7 +79,7 @@ struct RescueView {
     RescueK k = RescueK::None;
     bool stock_old = false;
     std::string k_version, root_version, stock_name;
-    std::string upt, upt_older, unfixed;
+    std::string upt, upt_version, upt_older, unfixed;
     std::vector<std::pair<std::string, std::string>> set_values;
 };
 

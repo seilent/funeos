@@ -20,7 +20,7 @@ class RecoveryRun {
 public:
     struct Io {
         std::function<UpdData(std::string& line)> builtin;
-        std::function<std::string(bool older, std::string& version)> install;
+        std::function<std::string(RecInstall& i)> install;
         std::function<std::string(const std::function<void(const char*)>& step)> logs;
         std::function<std::string(bool on)> safe;
         std::function<void()> wake;
@@ -61,10 +61,11 @@ private:
     std::atomic<bool> finished_{false};
     std::atomic<const char*> step_{nullptr};
     UpdData result_ = UpdData::Failed;
-    std::string line_, menu_line_, why_, older_v_, top_line_, top_confirm_, work_;
+    std::string line_, menu_line_, why_, top_line_, top_confirm_, work_;
+    RecInstall ins_;
     int64_t from_ = -1, secs_ = 0;
     bool top_player_ = false, top_own_ = false;
-    int menu_focus_ = 0, older_row_ = -1;
+    int menu_focus_ = 0, ask_row_ = -1;
     std::vector<RecoveryPage::Row> menu_rows_;
 };
 

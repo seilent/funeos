@@ -90,7 +90,23 @@ bool regular(const std::string& p)
     return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
-std::string kept_aside(const std::string& card)
+bool kept_good(const std::string& f, uint32_t floor)
+{
+    int fd = ::open(f.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    struct stat st;
+    sig::FwStatement s;
+    uint64_t body = 0;
+    sig::FwForm form;
+    bool ok = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+              sig::fw_read(fd, (uint64_t)st.st_size, (f + ".sig").c_str(), board::kName, s, body, form) ==
+                  sig::FwCheck::Ok &&
+              sig::check_seq(s, floor) == sig::FwCheck::Ok;
+    if (fd >= 0)
+        ::close(fd);
+    return ok;
+}
+
+std::string kept_aside(const std::string& card, uint32_t floor, std::string& at)
 {
     std::string name;
     timespec newest{};
@@ -100,8 +116,9 @@ std::string kept_aside(const std::string& card)
             std::string f = card + "/" + n + ".installed" + (i ? "." + std::to_string(i) : "");
             if (lstat(f.c_str(), &st) || !S_ISREG(st.st_mode))
                 continue;
-            if (name.empty() || st.st_mtim.tv_sec > newest.tv_sec) {
+            if ((name.empty() || st.st_mtim.tv_sec > newest.tv_sec) && kept_good(f, floor)) {
                 name = n;
+                at = f;
                 newest = st.st_mtim;
             }
         }
@@ -821,21 +838,32 @@ void Rescue::refresh()
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
     view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
+    std::string upt_at;
     view_.upt.clear();
     for (const char* n : board::kRecoveryNames)
-        if (view_.upt.empty() && regular(env_.card + "/" + n))
+        if (view_.upt.empty() && regular(env_.card + "/" + n)) {
             view_.upt = n;
+            upt_at = env_.card + "/" + n;
+        }
     if (board::kUpdateKind == board::UpdateKind::Ap80Iso && board::kernel().gadget == board::Gadget::Configfs &&
         view_.upt.empty() && view_.card_rw)
-        view_.upt = kept_aside(env_.card);
+        view_.upt = kept_aside(env_.card, read_seq(path("/etc/funeos/seq")), upt_at);
     view_.image = !view_.upt.empty();
+    view_.upt_version.clear();
     view_.upt_older.clear();
     sig::FwStatement s;
     constexpr bool staged =
         board::kUpdateKind == board::UpdateKind::InitUpt || board::kUpdateKind == board::UpdateKind::RkRec;
-    if (staged && view_.image && sig::fw_statement(env_.card + "/" + view_.upt, s) &&
-        s.seq < std::max(sig::running_seq(), read_seq(env_.run + "/funeos.imageseq")) && fw_name_ok(s.version))
-        view_.upt_older = s.version;
+    constexpr bool named = staged || board::kUpdateKind == board::UpdateKind::Ap80Iso;
+    if (named && view_.image && sig::fw_statement(upt_at, s) && fw_name_ok(s.version)) {
+        view_.upt_version = s.version;
+        if (staged && s.seq < std::max(sig::running_seq(), read_seq(env_.run + "/funeos.imageseq")))
+            view_.upt_older = s.version;
+    }
+    struct stat us;
+    upt_key_.clear();
+    if (view_.image && lstat(upt_at.c_str(), &us) == 0)
+        upt_key_ = upt_at + " " + std::to_string(us.st_size) + " " + std::to_string(us.st_mtim.tv_sec) + " " + s.body;
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
     view_.usb_on =
         usb_debug_value(settings_trusted(env_.data) ? read_small(env_.data + "/settings.ini") : "", marker) == "on";
@@ -892,6 +920,7 @@ std::string Rescue::line_for(RescuePage p) const
 void Rescue::show(RescuePage p, int focus)
 {
     at_ = p;
+    upt_shown_ = upt_key_;
     std::vector<RecoveryPage::Row> items, rows;
     std::vector<std::string> paths, all;
     std::string line;
@@ -1599,6 +1628,19 @@ void Rescue::pick(const std::string& id, int64_t now)
     if (id == "usbdebug" && view_.usb_on) {
         toast("usb debugging is on", "turn it off in fune settings", now);
         return;
+    }
+    if (strcmp(r->id, "install") == 0) {
+        std::string asked = upt_shown_, name = view_.upt;
+        refresh();
+        if (upt_key_ != asked) {
+            show_row(at_, "install");
+            size_t at = (size_t)page_.focus();
+            if (at < page_.rows().size() && strcmp(page_.rows()[at].id, "install") == 0)
+                page_.ask((int)at, now);
+            else
+                toast(name + " not installed", "card changed", now);
+            return;
+        }
     }
     switch (r->kind) {
     case RescueKind::Set: {

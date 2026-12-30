@@ -302,6 +302,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     RescueView v;
     v.card = v.card_rw = v.mounted = v.system = v.data = v.image = true;
     v.upt = board::kRecoveryNames[0];
+    v.upt_version = "v0.6.3";
     v.backups = 2;
     v.k = RescueK::Flash;
     for (const SetSpec& sp : rescueset_specs())
@@ -384,10 +385,6 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         a.entry = tail.empty() || tail == "nostart" ? "key" : tail;
     if (a.entry == "package")
         a.why = "player update damaged: statement";
-    if (a.entry == "crashmark" || a.entry == "crashgate") {
-        a.why = a.entry == "crashmark" ? "a reinstall was already tried" : "ap80.upt is not signed";
-        a.entry = "crash";
-    }
     bool half = a.entry == "journalhalf" || tail == "half";
     bool two = a.entry == "journaltwo";
     if (a.entry == "journalhalf" || two)

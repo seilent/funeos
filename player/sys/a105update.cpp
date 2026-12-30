@@ -2887,7 +2887,7 @@ std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::stri
     return "";
 }
 
-std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older, std::string* version)
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at, RecInstall& i)
 {
     if (!card_in(env))
         return "no card";
@@ -2899,16 +2899,21 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool 
     std::string file = at + "/" + board::kUpdateFile, why;
     AbConfig cfg;
     int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    sig::FwStatement s;
+    std::string named = sig::fw_statement(file, s) && fw_name_ok(s.version) ? s.version : "";
     why = upd_arm(
         e, RecKind::Update, file,
         [&](uint32_t) {
+            if (!i.go || named != i.version)
+                return std::string(i.go ? "card changed" : "asks");
             AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
             return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
         },
-        nullptr, older);
-    sig::FwStatement s;
-    if (why == "older" && version && sig::fw_statement(file, s) && fw_name_ok(s.version))
-        *version = s.version;
+        nullptr, i.go && i.older);
+    if (!i.go && (why == "older" || why == "asks")) {
+        i.older = why == "older";
+        i.version = named;
+    }
     if (umount(at.c_str()) != 0)
         fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));
     if (why.empty())
@@ -2921,8 +2926,10 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool 
         return failed("recovery install refused: " + why, "not signed");
     if (why.compare(0, 10, "container:") == 0)
         return failed("recovery install refused: " + why, "not readable");
-    if (why == "boot setting not saved")
+    if (why == "boot setting not saved" || why == "card changed")
         return why;
+    if (why == "asks")
+        return named.empty() ? failed("recovery install refused: no version in the statement", "not signed") : why;
     return failed("recovery install refused: " + why, "not installed");
 }
 

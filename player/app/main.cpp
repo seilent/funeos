@@ -5063,7 +5063,9 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "confirm") {
         tap("bootandroid");
     } else if (how == "installconfirm") {
-        tap("installcard");
+        page.menu(line, confirm, player, !slot_b, "installcard");
+        page.set_row(page.focus(), page.rows()[(size_t)page.focus()].value, {"install v0.6.3?"});
+        page.ask(page.focus(), 0);
     } else if (how == "logsconfirm") {
         tap("copylogs");
     } else if (how == "more") {
@@ -5712,8 +5714,8 @@ int run_recovery(Fonts& fonts)
                line.empty() ? "" : ", ", line.c_str());
         return r;
     };
-    rio.install = [&e, run](bool older, std::string& version) {
-        std::string why = upd_recovery_install(e, run + "/mnt-card", older, &version);
+    rio.install = [&e, run](RecInstall& i) {
+        std::string why = upd_recovery_install(e, run + "/mnt-card", i);
         printf("funeos: recovery install from the card%s%s\n", why.empty() ? " armed" : ", ", why.c_str());
         return why;
     };

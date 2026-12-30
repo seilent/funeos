@@ -161,8 +161,11 @@ bool upd_data_ro(const UpdEnv& env, const std::string& at, bool ro);
 std::string upd_card_probe(const UpdEnv& env, const std::string& data, std::string& key);
 bool upd_card_android(const UpdEnv& env, const std::string& at);
 std::string upd_card_sound(const UpdEnv& env, const std::string& data, std::string& key);
-std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older = false,
-                                 std::string* version = nullptr);
+struct RecInstall {
+    bool go = false, older = false;
+    std::string version;
+};
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at, RecInstall& i);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
                       const std::string& sums);
 

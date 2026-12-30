@@ -175,7 +175,7 @@ private:
     RescuePage at_ = RescuePage::Top;
     Job job_ = Job::None;
     std::string title_, k_twin_, k_line_, then_, then_title_, seq_, build_, image_why_, version_, pend_line_,
-        pend_sub_, toasted_, toast_sub_, k_why_, left_line_, left_sub_;
+        pend_sub_, toasted_, toast_sub_, k_why_, left_line_, left_sub_, upt_key_, upt_shown_;
     std::string verb_id_, sheet_key_, set_key_, set_value_, slot_was_;
     std::vector<int> sheet_vals_;
     std::vector<std::pair<std::string, SetRead>> sets_;

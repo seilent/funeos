@@ -29,8 +29,8 @@ const std::vector<RescueRow> kTable = {
      {kSwitchFuneos}, A::Safe},
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
      {"use the built in player?"}, A::BuiltIn, "the player update will be removed"},
-    {"installcard", "install a105.upt", kRescueA105, P::Top, S::Own, K::Boot, 0, P::None, nullptr, {}, 0,
-     {"install a105.upt?"}, A::Install},
+    {"installcard", "install a105.upt", kRescueA105, P::Top, S::Own, K::Boot, 0, P::None, nullptr, {}, 0, {},
+     A::Install},
     {"copylogs", "copy logs", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {"copy logs to the card?"}, A::Logs, "every log on the player, into funeos-logs",
      "pairings, logins and Wi-Fi passwords stay out"},
@@ -334,7 +334,9 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
                 out.back().body = "too old to come back from";
         } else if (strcmp(r.id, "install") == 0 && !v.upt.empty()) {
             out.back().title = "install " + v.upt;
-            out.back().asks = {v.upt_older.empty() ? "install " + v.upt + "?" : "install older " + v.upt_older + "?"};
+            out.back().asks = {!v.upt_older.empty()     ? "install older " + v.upt_older + "?"
+                               : !v.upt_version.empty() ? "install " + v.upt_version + "?"
+                                                        : "install " + v.upt + "?"};
         } else if (strcmp(r.id, "usbdebug") == 0) {
             out.back().value = v.usb_on ? "on" : "off";
             if (v.usb_on)

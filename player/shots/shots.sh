@@ -421,6 +421,11 @@ fi
     settings:500:imagenotice:16:scrolled settings:500:imagenotice:16:dragnotes settings:500:imagenotice:long
     settings:500:imagenotice:row settings:500:imagenotice:16:dragend)
 [[ $board == v1 ]] && shot_list+=(settings:500:imagenotice:plain:dragend)
+[[ $board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == a40 || $board == a50 || $board == m500 ]] &&
+    shot_list+=(settings:500:netnotice settings:500:netnotice:wifi:wifioff settings:500:netnotice:sheet settings:500:netnotice:look
+        settings:500:netnotice:get settings:500:netnotice:get:ask settings:500:netnotice:retry
+        settings:500:netnotice:check settings:500:netnotice:check:ask settings:500:netnotice:lost)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:netnotice:card)
 [[ $board == a105 ]] && shot_list+=(settings:500:reboot:menuoff settings:500:suspend:jackin:menuoff:sleepflag)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom
     settings:1200:pivot:power:bottom:menuoff settings:500:editkey:powermenu settings:500:editkey:powermenu:hold

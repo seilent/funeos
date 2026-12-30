@@ -1068,6 +1068,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
 #ifdef FD_IMAGE_NOTICE
     case K::ImageNotice:
         return "dialog.imagenotice";
+    case K::ImageGet:
+        return "dialog.imageget";
 #endif
     case K::LyricsNone:
         return "dialog.lyricsnone";

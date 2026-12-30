@@ -2366,8 +2366,14 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     if (info.news)
         out.push_back({Key::WhatsNew, "what's new", ""});
     if (info.sys && (!board::no_image_install(board::kUpdateKind) || board::card_image(board::kUpdateKind) ||
-                     board::kPlayerPkg))
-        out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
+                     board::kPlayerPkg)) {
+        std::string v = info.updating ? "" : info.upd_line;
+        const char* name = info.updating ? "checking" : "update firmware";
+        bool fits = to64(tok::edge) + fonts.width64(sz().dialogItem.style(), name) + to64(tok::gutter) +
+                        fonts.width64(sz().settingsValue.style(), v.c_str()) <=
+                    to64(canvas_w() - tok::edge);
+        out.push_back({Key::Update, fits ? name : v, fits ? v : ""});
+    }
     if (info.go_back)
         out.push_back({Key::GoBack, info.go_checking ? "checking" : "previous version", ""});
     if (info.package)

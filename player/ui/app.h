@@ -35,6 +35,7 @@
 #include "../lib/listensum.h"
 #include "../lib/lyricfind.h"
 #include "../lib/tagfind.h"
+#include "../lib/updview.h"
 #include "../lib/svcplay.h"
 #include "../lib/tagjob.h"
 #include "../link/library.h"
@@ -906,6 +907,16 @@ public:
     void set_find_calls(FindCalls c) { find_calls_ = std::move(c); }
     void set_find_view(const FindView& v, int64_t now);
     void set_tag_find_calls(TagFindCalls c) { tag_find_calls_ = std::move(c); }
+#ifdef FD_IMAGE_NOTICE
+    void set_upd_calls(UpdCalls c) { upd_ = std::move(c); }
+    void shot_upd_ask(int64_t) { upd_ask_ = true; }
+    void shot_about(int64_t t)
+    {
+        upd_mine_ = true;
+        if (style_on())
+            open_row_sheet(SettingsPage::Key::About, SettingsPage::Key::Update, t);
+    }
+#endif
     void set_tag_find(const TagFindView& v, int64_t now);
     const ScrobView& scrob_view() const { return scrob_v_; }
     static bool wall_known(int64_t wall);
@@ -3060,6 +3071,7 @@ private:
         ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk, DacLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
+        ImageGet,
 #endif
 #ifdef FD_BOARD_A105
         Restore,
@@ -3975,6 +3987,17 @@ private:
     uint32_t notice_mark() const { return sys_ ? sys_->notice_mark() : 0; }
     uint32_t notice_low() const { return std::max(notice_floor(), sys_ ? sys_->image_left_seq() : 0u); }
     void open_notice(int64_t now);
+    enum class UpdWay : uint8_t { None, Card, Wifi, Get };
+    UpdWay upd_way() const;
+    int upd_part() const;
+    bool upd_busy() const { return upd_part() != 0; }
+    std::string upd_value() const;
+    void upd_look(int64_t now);
+    void upd_get(int64_t now);
+    void upd_newer(int64_t now);
+    void upd_failed(int64_t now);
+    void upd_tick(int64_t now);
+    void upd_open(int64_t now);
 #endif
     bool fw_open() const;
     bool go_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::GoBack; }
@@ -7615,6 +7638,11 @@ private:
     bool notice_ask_ = false, notice_again_ = false;
     std::string notice_shown_, notice_read_, upt_go_;
     uint32_t notice_owed_ = 0;
+    UpdCalls upd_;
+    UpdPhase upd_was_ = UpdPhase::Idle;
+    std::string upd_line_, upd_go_, upd_seen_;
+    int upd_open_ = 0;
+    bool upd_mine_ = false, upd_ask_ = false, upd_back_ = false;
 #endif
     int64_t quiet_from_ = 0, pl_toast_at_ = 0;
     int bt_short_ = 0, own_short_ = 0;

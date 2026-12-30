@@ -240,6 +240,7 @@ void UpdFetch::newer(int64_t now)
     net_.keep(false);
     view_.version = row_.version;
     view_.notes = row_.notes;
+    view_.player = player_;
     view_.size = row_.size;
     log_event("funeos: update look, %s is out, %llu bytes\n", row_.version.c_str(), (unsigned long long)row_.size);
     day_done(UpdPhase::Newer, UpdWhy::None, now);
@@ -539,9 +540,13 @@ void UpdFetch::got_list(const std::string& text, int64_t now)
         if (x.board == board::kName && x.seq > sig::running_seq() && x.seq <= r->seq)
             since.push_back(&x);
     std::sort(since.begin(), since.end(), [](const FeedRow* a, const FeedRow* b) { return a->seq > b->seq; });
-    for (const FeedRow* x : since)
+    player_.clear();
+    for (const FeedRow* x : since) {
+        if (!x->image)
+            player_.push_back(x->version);
         for (const std::string& l : x->notes)
             row_.notes.push_back(x->version + " " + l);
+    }
     net_.begin();
     if (day_ && !old_sig_.empty() && old_row_.version == row_.version && old_row_.sig_sha == row_.sig_sha &&
         old_row_.sha == row_.sha && old_row_.size == row_.size) {

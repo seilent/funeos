@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "../lib/feedlist.h"
+#include "../lib/updview.h"
 #include "handnet.h"
 
 namespace fd {
@@ -19,39 +20,6 @@ constexpr int64_t kUpdGiveUpMs = 300000;
 constexpr int64_t kUpdKeepMs = 60000;
 constexpr int64_t kUpdLitMs = 250, kUpdDarkMs = 1000;
 constexpr int64_t kUpdDayS = 86400, kUpdDayWaitMs = 60000, kUpdDayAgainMs = 3600000;
-
-enum class UpdPhase : uint8_t { Idle, Looking, Newer, Downloading, Waiting, Checking, Done, Failed };
-enum class UpdWhy : uint8_t {
-    None,
-    UpToDate,
-    Stopped,
-    Closed,
-    NoWifi,
-    NoNetwork,
-    Server,
-    List,
-    Signature,
-    Older,
-    Battery,
-    NoSpace,
-    NoCard,
-    Storage,
-    Taken,
-    Held,
-    Other,
-    Memory,
-    Write,
-    Mismatch,
-};
-
-struct UpdView {
-    UpdPhase phase = UpdPhase::Idle;
-    UpdWhy why = UpdWhy::None;
-    std::string version;
-    std::vector<std::string> notes;
-    uint64_t size = 0, done = 0, need = 0;
-    int percent = 0, waited_s = 0, retry_s = 0, still_s = 0;
-};
 
 struct UpdFacts {
     HandFacts hand;
@@ -136,6 +104,7 @@ private:
     Step step_ = Step::None;
     UpdWhy last_ = UpdWhy::NoNetwork;
     FeedRow row_, old_row_;
+    std::vector<std::string> player_;
     std::string sig_, old_sig_;
     uint32_t above_ = 0, ids_ = 0, ask_ = 0, off_ = 0, best_ = 0, seen_ = 0;
     size_t tries_ = 0;

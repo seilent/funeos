@@ -61,7 +61,7 @@ struct SettingsInfo {
     bool usb_debug_held = false, usb_host = false, web = false, sync = false, adb_off = false, kfix_off = false;
     bool scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false, go_back = false, go_checking = false;
-    std::string go_why;
+    std::string go_why, upd_line;
     bool logs_busy = false;
     int logs_s = 0;
     uint32_t held = 0;
@@ -87,7 +87,8 @@ struct SettingsInfo {
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                card_ejectable == o.card_ejectable && card_ejecting == o.card_ejecting &&
                card_ejected == o.card_ejected && card_foreign == o.card_foreign && card_left == o.card_left &&
-               kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
+               kbd_test == o.kbd_test && upd_line == o.upd_line && songs == o.songs &&
+               not_read == o.not_read && wifi_saved == o.wifi_saved &&
                history == o.history && stations == o.stations && scanning == o.scanning &&
                usb_failed == o.usb_failed && usb_web == o.usb_web &&
                usb_failed_mode == o.usb_failed_mode &&

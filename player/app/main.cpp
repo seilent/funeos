@@ -7745,6 +7745,10 @@ std::string fonts_dir();
                 pr.color_scheme = style::ColorScheme::Teal;
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
+        if (how == "netnotice" && sf_has("rail")) {
+            pr.ui_style = style::UiStyle::Rail;
+            pr.dynamic_color = false;
+        }
         if (!sf.empty() &&
             (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind ||
              fx_press || apps_press || hist_th) &&
@@ -11761,6 +11765,59 @@ std::string fonts_dir();
             if (f.size() > 4 && f[4] == "end")
                 at = knob(at + 600, 64);
 #ifdef FD_IMAGE_NOTICE
+        } else if (how == "netnotice") {
+            static UpdView uv;
+            std::string m = f.size() > 3 ? f[3] : "";
+            uv = UpdView();
+            shot_sys.out = m == "card";
+            app.set_sys(&shot_sys);
+            app.set_about("v0.6.3", "/usr/bin/funeos", dirs.root);
+            shot_sys.fw_ver = "v0.6.3";
+            acts.push_back({at - 200, [&app, on = m != "wifi"](int t) {
+                                WifiModel w = shot_wifi("list");
+                                w.up = w.connected = on;
+                                app.wifi_model(w, t);
+                            }});
+            auto yes = [](int64_t) { return true; };
+            app.set_upd_calls({&uv, yes, yes, yes});
+            bool row = m != "" && m != "wifi" && m != "card";
+            acts.push_back({at, [m, row](int) {
+                                uv.version = m == "look" || m == "same" ? "" : "v0.6.4";
+                                uv.notes = {"v0.6.4 Library loads faster on big cards", "v0.6.4 Clock fix"};
+                                uv.size = 47300000;
+                                uv.percent = m == "check" ? 30 : 42;
+                                uv.waited_s = 7;
+                                uv.still_s = m == "still" ? 8 : 0;
+                                uv.retry_s = 8;
+                                uv.need = 80000000;
+                                uv.why = m == "room" ? UpdWhy::NoSpace : m == "lost" ? UpdWhy::NoNetwork : UpdWhy::None;
+                                uv.phase = !row || m == "sheet"           ? UpdPhase::Newer
+                                           : m == "look"                  ? UpdPhase::Looking
+                                           : m == "retry"                 ? UpdPhase::Waiting
+                                           : m == "check"                 ? UpdPhase::Checking
+                                           : m == "room" || m == "lost" ? UpdPhase::Failed
+                                                                          : UpdPhase::Downloading;
+                            }});
+            at += 300;
+            if (row) {
+                if (m == "sheet") {
+                    key(at + 600, Ev::KnobSelect);
+                    at += 1200;
+                }
+                open(at, K::About);
+                acts.push_back({at + 300, [&app](int t) { app.shot_about(t); }});
+                at += 600;
+                if (m == "sheet")
+                    acts.push_back({at, [&app](int t) {
+                                        SysEvent e{SysEvent::FwReady};
+                                        e.fw.images = !board::lists_image(board::kUpdateKind);
+                                        e.fw.image_off = board::kUpdateKind == board::UpdateKind::NwRec;
+                                        app.sys_event(e, t);
+                                    }});
+                if (f.size() > 4 && f[4] == "ask")
+                    acts.push_back({at + 600, [&app](int t) { app.shot_upd_ask(t); }});
+                at += 1200;
+            }
         } else if (how == "imagenotice") {
             std::string m = f.size() > 3 ? f[3] : "";
             app.set_sys(&shot_sys);
@@ -26144,6 +26201,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             };
             updf = std::make_unique<UpdFetch>(ufo);
             watch(updf->event_fd());
+#ifdef FD_IMAGE_NOTICE
+            if (ufo.open)
+                app.set_upd_calls({&updf->view(), [u = updf.get()](int64_t at) { return u->look(at); },
+                                   [u = updf.get()](int64_t at) { return u->start(at); },
+                                   [u = updf.get()](int64_t at) { return u->stop(at); }});
+#endif
 #if FD_DEVCTL
             devctl.update = [u = updf.get()](const char* verb, long above, int64_t now) {
                 return !strcmp(verb, "get")    ? u->start(now)

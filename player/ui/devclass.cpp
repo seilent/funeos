@@ -438,7 +438,9 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return dismiss(item, "not now");
 #ifdef FD_IMAGE_NOTICE
     case K::ImageNotice:
-        return is(item, "install") ? kClsFw | kClsAsk : dismiss(item, "close");
+        return is(item, "install") || is(item, "download") ? kClsFw | kClsAsk : dismiss(item, "close");
+    case K::ImageGet:
+        return is(item, "stop") ? kClsFw : dismiss(item, "close");
 #endif
     case K::LineOut:
         return is(item, "keep playing") ? kClsVol | kClsAsk : dismiss(item, "pause");

@@ -1326,6 +1326,8 @@ constexpr NoticeRow kNoticeRows[] = {
     {"boot logo", "try again in a minute", "Boot logo: try again in a minute"},
     {"getting *", "from your phone", "Getting {a} from your phone"},
     {"* not sent", "*", "{a} not sent, {b}"},
+    {"* not downloaded", "*", "{a} not downloaded, {b}"},
+    {"getting *", "over wi-fi", "Getting {a} over Wi-Fi"},
     {"logs not copied", "", nullptr},
     {"logs not copied", "card has errors, get them in WEB UI", "Card has errors, get logs in Web UI"},
     {"logs not copied", "turn on Wi-Fi and get them in WEB UI", "Turn on Wi-Fi to get logs in Web UI"},
@@ -13225,6 +13227,48 @@ constexpr const char* kNoticeClose = "close";
 constexpr const char* kNoticeRestart = "this restarts the player";
 constexpr const char* kNoticeInstall = "install";
 constexpr const char* kNoticeKind = "firmware";
+constexpr const char* kNoticeCard = "install it from a card";
+constexpr const char* kNoticeFile = "get the file at funeos.com";
+constexpr const char* kNoticeJoin = "connect to wi-fi to download it";
+constexpr const char* kNoticeOrCard = "or install it from a card";
+constexpr const char* kNoticeInsert = "insert a card to download it";
+constexpr const char* kNoticeGet = "download";
+constexpr const char* kNoticeStop = "stop";
+constexpr const char* kLookRow = "\nlook";
+constexpr int kUpdSlowS = 5;
+
+std::string upd_mb(uint64_t n) { return std::to_string((n + 999999) / 1000000) + " mb"; }
+
+const char* upd_word(UpdWhy w)
+{
+    switch (w) {
+    case UpdWhy::UpToDate:
+        return "up to date";
+    case UpdWhy::NoWifi:
+        return "wi-fi off";
+    case UpdWhy::NoNetwork:
+        return "no connection";
+    case UpdWhy::Battery:
+        return "battery too low";
+    case UpdWhy::NoSpace:
+        return "not enough space";
+    case UpdWhy::NoCard:
+        return "no card";
+    case UpdWhy::Memory:
+        return "not enough memory";
+    case UpdWhy::Storage:
+        return "card busy, try again";
+    case UpdWhy::Write:
+        return "not saved";
+    case UpdWhy::Mismatch:
+        return "file damaged";
+    case UpdWhy::None:
+    case UpdWhy::Stopped:
+        return "";
+    default:
+        return "try again later";
+    }
+}
 constexpr const char* kNoticeRow = "\nnotice";
 constexpr int64_t kNoticeIdleMs = 5000;
 
@@ -13258,12 +13302,29 @@ void App::open_notice(int64_t now)
     notice_shown_ = notice_.st.version;
     notice_read_ = notice_.notes;
     notice_owed_ = notice_ask_ ? notice_.st.seq : 0;
+    const bool pressed = notice_again_;
     notice_ask_ = notice_again_ = false;
     std::string title = notice_.st.version + " is out";
-    if (link_ && link_->upd_wants())
-        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeRestart, kNoticeInstall, kNoticeClose}, 2, now, 1);
-    else
-        open_dialog(DialogKind::ImageNotice, title.c_str(), {kNoticeHow, kNoticeClose}, 1, now, 1, {kNoticeWhere});
+    const UpdWay way = upd_way();
+    auto ask = [&](std::vector<std::string> items, int focus, std::vector<std::string> subs = {}) {
+        open_dialog(DialogKind::ImageNotice, title.c_str(), std::move(items), focus, now, 1, std::move(subs), true);
+    };
+    if (link_ && link_->upd_wants() && !notice_.statement.empty()) {
+        if (way == UpdWay::Get)
+            ask({kNoticeRestart, kNoticeInstall, kNoticeGet, kNoticeClose}, 3);
+        else
+            ask({kNoticeRestart, kNoticeInstall, kNoticeClose}, 2);
+    } else if (way == UpdWay::Get) {
+        ask({upd_mb(notice_.st.size) + " over wi-fi", kNoticeGet, kNoticeClose}, pressed ? 1 : 2);
+    } else if (way == UpdWay::Wifi) {
+        ask({kNoticeJoin, kNoticeClose}, 1, {kNoticeOrCard});
+    } else if (way == UpdWay::Card) {
+        ask({kNoticeInsert, kNoticeClose}, 1);
+    } else if (board::no_image_install(board::kUpdateKind)) {
+        ask({kNoticeHow, kNoticeClose}, 1, {kNoticeWhere});
+    } else {
+        ask({kNoticeCard, kNoticeClose}, 1, {kNoticeFile});
+    }
     std::vector<std::string> lines;
     std::vector<bool> gaps, splits;
     for (const FwChange& c : fw_changes_since(notice_.notes, version_)) {
@@ -13274,6 +13335,155 @@ void App::open_notice(int64_t now)
             lines[head] = "fune " + c.version + ", " + kNoticeKind;
     }
     menu_.notes(std::move(lines), std::move(gaps), std::move(splits));
+}
+
+App::UpdWay App::upd_way() const
+{
+    if (!upd_.view)
+        return UpdWay::None;
+    if (!upd_in(UpdFrom::Net) && !card_mounted())
+        return UpdWay::Card;
+    const WifiModel& m = wifi_page_.model();
+    return prefs().wifi_radio && (m.connected || m.saved_count > 0) ? UpdWay::Get : UpdWay::Wifi;
+}
+
+int App::upd_part() const
+{
+    UpdPhase p = upd_.view ? upd_.view->phase : UpdPhase::Idle;
+    return p == UpdPhase::Looking                                    ? 1
+           : p == UpdPhase::Downloading || p == UpdPhase::Waiting ? 2
+           : p == UpdPhase::Checking                                 ? 3
+                                                                     : 0;
+}
+
+std::string App::upd_value() const
+{
+    if (!upd_.view)
+        return "";
+    const UpdView& v = *upd_.view;
+    auto timed = [](const char* word, int s) { return std::string(word) + " " + std::to_string(s) + " s"; };
+    switch (v.phase) {
+    case UpdPhase::Looking:
+        return v.waited_s < kUpdSlowS ? "checking" : timed("checking", v.waited_s);
+    case UpdPhase::Downloading:
+        return v.still_s < kUpdSlowS ? std::to_string(v.percent) + "%" : timed("waiting", v.still_s);
+    case UpdPhase::Waiting:
+        return v.retry_s > 0 ? timed("trying again in", v.retry_s) : "waiting";
+    case UpdPhase::Checking:
+        return "checking " + std::to_string(v.percent) + "%";
+    case UpdPhase::Failed:
+    case UpdPhase::Idle:
+        return upd_mine_ ? upd_word(v.why) : "";
+    case UpdPhase::Newer:
+    case UpdPhase::Done:
+        return "";
+    }
+    return "";
+}
+
+void App::upd_look(int64_t now)
+{
+    upd_go_.clear();
+    upd_mine_ = upd_.look && upd_.look(now);
+    upd_back_ = upd_mine_;
+}
+
+void App::upd_get(int64_t now)
+{
+    if (!upd_.view)
+        return;
+    if (uint32_t seq = std::exchange(notice_owed_, 0u))
+        notice_seen(notice_shown_, seq);
+    upd_mine_ = true;
+    if (upd_.view->version != notice_shown_ || !upd_.start(now)) {
+        if (upd_busy() || !upd_.look(now))
+            return;
+        upd_go_ = notice_shown_;
+    }
+    if (shown(PageId::Settings))
+        upd_back_ = true;
+    else
+        toast_.show(now, "getting " + notice_shown_, "over wi-fi");
+}
+
+void App::upd_newer(int64_t now)
+{
+    const UpdView& v = *upd_.view;
+    const uint32_t seq = sig::fwseq(v.version);
+    if (seq != notice_.st.seq || notice_.statement.empty()) {
+        FwNotice n;
+        n.st.version = v.version;
+        n.st.seq = seq;
+        n.st.size = v.size;
+        for (const std::string& l : v.notes)
+            n.notes += l + "\n";
+        n.player = v.player;
+        notice_ready(std::move(n));
+    }
+    if (!upd_go_.empty() && std::exchange(upd_go_, std::string()) == v.version && upd_.start(now))
+        return;
+    if (upd_mine_ && notice_.st.seq == seq && shown(PageId::Settings))
+        notice_again_ = true;
+}
+
+void App::upd_failed(int64_t now)
+{
+    const UpdView& v = *upd_.view;
+    std::string name = v.version.empty() ? std::exchange(upd_go_, std::string()) : v.version;
+    if (name.empty() || v.why == UpdWhy::Stopped)
+        return;
+    std::string why = v.why == UpdWhy::UpToDate ? upd_word(UpdWhy::Server) : upd_word(v.why);
+    if (v.why == UpdWhy::NoSpace && v.need)
+        why = upd_mb(v.need) + " needed";
+    pl_note(off_, name + " not downloaded", why, now);
+}
+
+void App::upd_tick(int64_t now)
+{
+    if (!upd_.view)
+        return;
+    if (UpdPhase p = upd_.view->phase; p != upd_was_ || (p == UpdPhase::Newer && upd_.view->version != upd_seen_)) {
+        upd_was_ = p;
+        upd_seen_ = upd_.view->version;
+        if (p == UpdPhase::Newer && upd_.view->why != UpdWhy::Stopped)
+            upd_newer(now);
+        else if (p == UpdPhase::Failed || p == UpdPhase::Idle)
+            upd_failed(now);
+    }
+    const bool about = rows_open() && sheet_.row && sheet_.row_key == SettingsPage::Key::About;
+    if (upd_mine_ && !upd_busy() && !about && !upd_back_ && !upd_ask_)
+        upd_mine_ = false;
+    if (over_ == Over::Dialog && dialog_ == DialogKind::ImageGet && !over_closing_ && upd_part() != upd_open_)
+        close_overlay(now);
+    if (std::string line = upd_value(); line != upd_line_ && (about || shown(PageId::Settings))) {
+        upd_line_ = std::move(line);
+        settings_.set_info(settings_info(), now);
+    }
+    if (off_)
+        upd_ask_ = upd_back_ = false;
+    if ((upd_ask_ || notice_again_) && about && !over_closing_)
+        close_row_sheet(!style_draws(), now);
+    if ((!upd_ask_ && !upd_back_) || off_ || po_ || over_ != Over::None || !page_settled() || kbd_.active() || rescue_)
+        return;
+    if (std::exchange(upd_ask_, false))
+        upd_open(now);
+    else if (std::exchange(upd_back_, false) && !notice_again_ && shown(PageId::Settings))
+        open_row_sheet(SettingsPage::Key::About, SettingsPage::Key::Update, now);
+}
+
+void App::upd_open(int64_t now)
+{
+    upd_open_ = upd_part();
+    if (!upd_open_) {
+        upd_back_ = true;
+        return;
+    }
+    const UpdView& v = *upd_.view;
+    std::string title = v.phase == UpdPhase::Looking ? "checking for updates" : "downloading " + v.version;
+    if (v.phase == UpdPhase::Checking)
+        open_dialog(DialogKind::ImageGet, title.c_str(), {kNoticeClose}, 0, now);
+    else
+        open_dialog(DialogKind::ImageGet, title.c_str(), {kNoticeStop, kNoticeClose}, 1, now);
 }
 
 void App::notice_install(int64_t now)
@@ -15251,6 +15461,7 @@ bool App::confirm_dialog() const
     case DialogKind::SyncAsk:
 #ifdef FD_IMAGE_NOTICE
     case DialogKind::ImageNotice:
+    case DialogKind::ImageGet:
 #endif
         return true;
     default:
@@ -15665,6 +15876,13 @@ void App::dialog_act(const std::string& item, int64_t now)
     if (dialog_ == DialogKind::ImageNotice) {
         if (item == kNoticeInstall)
             notice_install(now);
+        if (item == kNoticeGet)
+            upd_get(now);
+        return;
+    }
+    if (dialog_ == DialogKind::ImageGet) {
+        if (item == kNoticeStop && upd_.stop)
+            upd_.stop(now);
         return;
     }
 #endif
@@ -21264,6 +21482,7 @@ bool App::lock_keeps() const
     case DialogKind::BtPlay:
 #ifdef FD_IMAGE_NOTICE
     case DialogKind::ImageNotice:
+    case DialogKind::ImageGet:
 #endif
         return true;
     default:
@@ -24439,6 +24658,9 @@ SettingsInfo App::settings_info() const
         i.charge_file = sys_->charge_file();
         i.card_out = sys_->card_out();
         i.updating = sys_->update_checking() || upd_wait_;
+#ifdef FD_IMAGE_NOTICE
+        i.upd_line = upd_value();
+#endif
         i.formattable = sys_->formattable();
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
@@ -25157,6 +25379,8 @@ std::vector<App::RowItem> App::row_group()
         if (notice_.st.seq && !notice_listed())
             out.push_back({SettingsPage::Key::None, EqField::Type, "fune " + notice_.st.version, kNoticeKind,
                            kNoticeRow, false, true});
+        if (upd_.view)
+            out.push_back({SettingsPage::Key::None, EqField::Type, "check for updates", "", kLookRow});
 #endif
         if constexpr (board::kPlayerPkg)
             out.push_back({SettingsPage::Key::MinorUpdates, EqField::Type, "auto update",
@@ -25950,6 +26174,11 @@ void App::row_accept(int64_t now)
             notice_again_ = true;
             return;
         }
+        if (it.path == kLookRow) {
+            close_row_sheet(!style_draws(), now);
+            upd_look(now);
+            return;
+        }
 #endif
         if (!fw_checking_.empty())
             return;
@@ -26112,8 +26341,15 @@ void App::row_accept(int64_t now)
         open_clock_picker(it.key == SettingsPage::Key::SelectDate, now);
         return;
     }
-    if (it.key == SettingsPage::Key::Update && !settings_info().updating)
+    if (it.key == SettingsPage::Key::Update && !settings_info().updating) {
+#ifdef FD_IMAGE_NOTICE
+        if (upd_busy()) {
+            upd_ask_ = true;
+            return;
+        }
+#endif
         settings_act(SettingsPage::Act::Update, now);
+    }
     row_tick(now);
 }
 
@@ -31005,6 +31241,10 @@ bool App::style_ask(DialogKind k)
     case DialogKind::AppStopped:
     case DialogKind::AppClear:
     case DialogKind::AppReset:
+#ifdef FD_IMAGE_NOTICE
+    case DialogKind::ImageNotice:
+    case DialogKind::ImageGet:
+#endif
         return true;
     default:
         return false;
@@ -45065,6 +45305,9 @@ void App::tick_at(int64_t now, bool frame_only)
         upd_art_on_ = update_hold() || phone_guard();
         upd_art_->set_update_hold(upd_art_on_);
     }
+#ifdef FD_IMAGE_NOTICE
+    upd_tick(now);
+#endif
     if ((update_pending_ || fw_pending_ || fw_asking_ || go_ask_) && over_ == Over::Sheet && sheet_.row &&
         sheet_.row_key == SettingsPage::Key::About)
         close_row_sheet(!style_draws(), now);
@@ -45153,7 +45396,7 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (off_)
         notice_again_ = false;
-    if ((notice_again_ || (notice_ask_ && (!board::kPlayerPkg || prefs().auto_notice) && !lock_shown_ &&
+    if ((notice_again_ || (notice_ask_ && !upd_busy() && (!board::kPlayerPkg || prefs().auto_notice) && !lock_shown_ &&
                            !saver_.visible(now))) && !off_ && !po_ &&
         over_ == Over::None && page_settled() && !kbd_.active() && !rescue_)
         open_notice(now);

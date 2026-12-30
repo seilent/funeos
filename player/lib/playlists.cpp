@@ -913,6 +913,19 @@ long ListDoc::unfold(long i, uint32_t track)
     return i + (long)(track - ref);
 }
 
+long ListDoc::cut_at(size_t row, uint32_t track, bool below, size_t& from)
+{
+    long j = entry_of(row, track);
+    if (j < 0 || track - doc.items[(size_t)j].ref == (below ? doc.items[(size_t)j].run - 1 : 0))
+        return j;
+    size_t n = doc.items.size();
+    bool above = (size_t)j < from;
+    j = unfold(j, track);
+    if (above)
+        from += doc.items.size() - n;
+    return j;
+}
+
 size_t ListDoc::split_grow(long i) const
 {
     const M3uItem& it = doc.items[(size_t)i];
@@ -926,11 +939,12 @@ size_t ListDoc::split_grow(long i) const
     return n > it.text.size() ? n - it.text.size() : 0;
 }
 
-template <class F> long ListDoc::capped(long i, bool move, F edit)
+template <class F> long ListDoc::capped(long i, long to, F edit)
 {
     const std::string& last = doc.items.back().text;
-    size_t end = move && !last.empty() && last.back() != '\n' ? doc.eol.size() : 0;
-    if (m3u_size(doc) + split_grow(i) + end <= kListReadMax) {
+    size_t end = to >= 0 && !last.empty() && last.back() != '\n' ? doc.eol.size() : 0;
+    size_t grow = split_grow(i) + (to >= 0 && to != i ? split_grow(to) : 0);
+    if (m3u_size(doc) + grow + end <= kListReadMax) {
         long r = edit(*this);
         index();
         return r;
@@ -960,7 +974,7 @@ long ListDoc::remove_row(size_t row, uint32_t track)
     long i = entry_of(row, track);
     if (i < 0)
         return -1;
-    return capped(i, false, [&](ListDoc& d) {
+    return capped(i, -1, [&](ListDoc& d) {
         m3u_erase(d.doc, (size_t)d.unfold(i, track));
         return 0L;
     });
@@ -974,15 +988,17 @@ long ListDoc::move_row(size_t row, uint32_t track, int d)
     size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
     if ((d > 0 && at + 1 >= list.tracks.size()) || (d < 0 && at == 0))
         return -1;
-    return capped(i, true, [&](ListDoc& l) -> long {
-        long k = l.unfold(i, track);
-        for (long j = k + (d > 0 ? 1 : -1); j >= 0 && j < (long)l.doc.items.size(); j += d > 0 ? 1 : -1)
-            if (l.doc.items[(size_t)j].entry && l.doc.items[(size_t)j].ref != kNone) {
-                size_t step = l.doc.items[(size_t)j].run;
-                m3u_swap(l.doc, (size_t)k, (size_t)j);
-                return (long)(d > 0 ? at + step : at - step);
-            }
+    size_t to = d > 0 ? at + 1 : at - 1;
+    uint32_t next = list.tracks[to];
+    long spot = entry_of(to, next);
+    if (spot < 0)
         return -1;
+    return capped(i, spot, [&](ListDoc& l) -> long {
+        size_t from = (size_t)l.unfold(i, track);
+        size_t j = (size_t)l.cut_at(to, next, d > 0, from);
+        size_t step = l.doc.items[j].run;
+        m3u_swap(l.doc, from, j);
+        return (long)(d > 0 ? at + step : at - step);
     });
 }
 
@@ -994,17 +1010,14 @@ long ListDoc::move_to(size_t row, uint32_t track, size_t to)
     size_t at = row_of((size_t)i) + (track - doc.items[(size_t)i].ref);
     if (to == at)
         return (long)at;
-    return capped(i, true, [&](ListDoc& l) -> long {
+    uint32_t next = list.tracks[to];
+    long spot = entry_of(to, next);
+    if (spot < 0)
+        return -1;
+    return capped(i, spot, [&](ListDoc& l) -> long {
         M3u& m = l.doc;
-        size_t from = (size_t)l.unfold(i, track), j = 0, k = 0;
-        for (; j < m.items.size(); j++) {
-            const M3uItem& it = m.items[j];
-            if (!it.entry || it.ref == kNone)
-                continue;
-            if (to < k + it.run)
-                break;
-            k += it.run;
-        }
+        size_t from = (size_t)l.unfold(i, track);
+        size_t j = (size_t)l.cut_at(to, next, to > at, from);
         for (size_t x : {from, j}) {
             std::string& t = m.items[x].text;
             if (!t.empty() && t.back() != '\n')

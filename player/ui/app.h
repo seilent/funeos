@@ -3604,6 +3604,7 @@ private:
     bool style_waits(RestTick& rt) const;
     void style_keys_draw(Frame& f, uint16_t id, Rect r, int dx, int a, bool keys);
     bool style_kb_touch(const Event& e, int64_t now);
+    void style_page_touch(const Event& e, int64_t now);
     bool style_kb_prep(KbRequest& r);
     void style_type(int64_t now);
     void eq_act(EqPage::Act a, int64_t now);
@@ -9287,6 +9288,7 @@ private:
     style::SignModel style_sign_;
     AskModel ask_;
     bool style_pressing_ = false, kb_own_ = false;
+    Event kb_edge_from_{};
     KbTarget kb_next_ = KbTarget::BtPin;
     int style_kb_key_ = 0;
     int64_t style_kb_start_ = 0;

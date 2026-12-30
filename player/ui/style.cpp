@@ -7026,6 +7026,13 @@ bool Style::edge_down(const Event& e) const
     return b != Gesture::Edge::None || low_band(e.y);
 }
 
+bool Style::edge_drag(const Event& down, const Event& e) const
+{
+    Event a = std_event(down), b = std_event(e);
+    int dx = (b.px_x >> kFxBits) - (a.px_x >> kFxBits), dy = (b.px_y >> kFxBits) - (a.px_y >> kFxBits);
+    return edge_band(down.x) == Gesture::Edge::Left && dx >= kSwipeStart && dx > std::abs(dy);
+}
+
 int Style::swipe_in(const Event& e) const
 {
     Event p = std_event(e);

@@ -1449,7 +1449,7 @@ public:
     }
     bool keys_at(int x, int y) const
     {
-        return y >= keys_.top && x >= px_of(tok::rail_contentX0) && x < px_of(tok::rail_x0);
+        return y >= keys_.top && x >= kScreen.x0 && x < px_of(tok::rail_x0);
     }
     void rush(int64_t now) { rush_at_ = rush_at_ < 0 && busy() ? now : rush_at_; }
     int keys_drawn() const { return std::max(kb_built_, kb_posted_); }
@@ -1772,6 +1772,7 @@ public:
                                        : sw_.hold && (e.kind == Ev::TouchMove || e.kind == Ev::TouchUp);
     }
     bool edge_down(const Event& e) const;
+    bool edge_drag(const Event& down, const Event& e) const;
     Band band() const;
     int depth() const { return (int)stack_.size(); }
     int depth_of(PageId id) const;
@@ -5053,6 +5054,7 @@ struct NoStyle {
     void set_soft(bool back, bool home);
     bool swipe_takes(const Event& e) const;
     bool edge_down(const Event& e) const;
+    bool edge_drag(const Event& down, const Event& e) const;
     Band band() const;
     int depth() const;
     int depth_of(PageId id) const;

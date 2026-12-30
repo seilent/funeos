@@ -29201,8 +29201,14 @@ void App::style_touch(const Event& e, int64_t now)
             return;
         }
 #endif
-        if (style_kb_touch(e, now))
-            return;
+        if (!style_kb_touch(e, now))
+            style_page_touch(e, now);
+    }
+}
+
+void App::style_page_touch(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
         if (e.kind == Ev::TouchDown) {
             note_down_at_ = guard_note_up(now) && style_.form_at(e, now) ? now : -1;
             if (note_down_at_ >= 0)
@@ -30556,9 +30562,17 @@ bool App::style_kb_touch(const Event& e, int64_t now)
                           y < row.y1;
             kb_own_ = style_kbd() && over_ == Over::Keyboard && !over_moving_ && !over_closing_ &&
                       style_.keys_rest(now) && (style_.keys_at(x, y) || toggle);
+            kb_edge_from_ = e;
         }
         if (!kb_own_)
             return false;
+        if (e.kind == Ev::TouchMove && !kbd_.fan_ahead() && style_.edge_drag(kb_edge_from_, e)) {
+            kb_own_ = false;
+            kbd_.cancel_touch();
+            keyboard_act(Keyboard::Act::Redraw, now);
+            style_page_touch(kb_edge_from_, now);
+            return false;
+        }
         kb_own_ = e.kind != Ev::TouchUp;
         if (style_kbd() && over_ == Over::Keyboard && kbd_.active() && !over_closing_)
             keyboard_act(kbd_.event(e, now), now);

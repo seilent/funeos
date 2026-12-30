@@ -16051,7 +16051,7 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
         return;
     }
     if (!lk_.on && keys_rest(now))
-        zone(DevZone::Keys, {px_of(tok::rail_contentX0), keys_.top, rail, y1}, true, kClsUnclassed);
+        zone(DevZone::Keys, {kScreen.x0, keys_.top, rail, y1}, true, kClsUnclassed);
     if (menu_up(now)) {
         for (int i = 0; i < wh_.rows.n; i++)
             page({Hit::Menu, i}, target_rect(sd, {Hit::Menu, i}).intersect(kScreen), tile_rect(i, now), true,

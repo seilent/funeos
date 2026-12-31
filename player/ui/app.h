@@ -4633,6 +4633,7 @@ private:
     int64_t wake_give() const { return std::max(wg_.last, wg_.light - 5 * period_ns_ / 2000000); }
     bool wake_back(int64_t now) const { return !wg_.back && wg_.last >= 0 && now >= wake_give(); }
     void wake_ground(const char* how, uint64_t key, int64_t at);
+    bool wake_whole(int64_t now);
     bool lock_whole(uint16_t id, uint32_t version) const;
     void lock_hide();
     void lock_end();
@@ -5039,6 +5040,7 @@ private:
     void backdrop_tick(int64_t now);
     bool ground_cuts(int64_t now) const { return off_ || lock_shown_ || saver_.shown() || wake_unseen(now); }
     bool ground_right(bool cover) const;
+    bool ground_bare() const;
     void ground_awaited();
     bool ground_late(int64_t now) const;
     void ground_back(int64_t now);
@@ -7287,7 +7289,7 @@ private:
         int64_t press = -1, first = -1, light = -1, last = -1, at = -1;
         uint64_t key = 0;
         const char* how = nullptr;
-        bool on = false, said = false, back = false, seen = false;
+        bool on = false, said = false, back = false, seen = false, whole = false;
     } wg_;
     Rect lock_owe_, lock_ink_[LockPage::kInks];
     int lock_inks_ = 0;

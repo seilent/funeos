@@ -870,6 +870,7 @@ public:
     }
     bool plain_dragging() const { return plain_drag_ && touch_down_; }
     bool edge_dragging() const { return plain_dragging() && plain_edge_.on(); }
+    bool lyric_parted() const { return lyr_in_ > LyrIn::Hold; }
     bool lyr_changing(int64_t now) const
     {
         return lyr_moving(now) || lyr_in_ > LyrIn::Hold || plain_fade_.fading(now) || words_moving(kWordsRestMs);

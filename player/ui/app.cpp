@@ -21292,6 +21292,10 @@ void App::lock_warm(int64_t now)
     if (style_on())
         return;
     lock_text();
+    lock_wakes_ = backend_.gpu_on() && cover_img_ && cover_shown_ != cover_img_id_;
+    if (lock_wakes_ && cover_view())
+        show_cover(cover_img_, cover_img_id_, now);
+    lock_wakes_ = false;
     lock_ground_open();
     lock_.show(now);
     lock_under_ = true;
@@ -46249,7 +46253,7 @@ void App::backdrop_tick(int64_t now)
     } else if (right && ground_late(now)) {
         ground_back(now);
     }
-    if (wg_.on && wg_.light >= 0 && !wake_unseen(now) && !cover && !cover_held_ && !bd_want_ && !bd_hold_)
+    if (wg_.on && wg_.light >= 0 && !wake_unseen(now) && ground_bare())
         wake_ground("none", 0, now);
     bool held = board::kSaverGroundCut && (saver_ask_held(now) || (lay_wanted() && saver_.shown())), wait = false;
     if (board::kSaverGroundCut && !held && !cover && bd_ask_ && bd_want_ &&
@@ -49400,6 +49404,31 @@ void App::wake_ground(const char* how, uint64_t key, int64_t at)
              (long long)(wg_.light - wg_.press), (long long)(wg_.last - wg_.press));
 }
 
+bool App::ground_bare() const
+{
+    return !bd_want_ && !bd_hold_ && !cover_wait_ && (!cover_want_ || cover_want_ == cover_fail_);
+}
+
+bool App::wake_whole(int64_t now)
+{
+    if (!lock_shown_ && !np_phase(phase_))
+        return true;
+    if (wg_.on && !ground_bare())
+        return false;
+    const bool words = !lock_shown_ && np_.lyrics_shown();
+    const uint32_t t = words || phone_track() ? kNone : seen_track();
+    const Image* tile = nullptr;
+    uint64_t key = 0;
+    if (t != kNone && tiles_.cover(t, lock_shown_ ? std_px(tok::lockArt) : np_art_px(), false, tile, key) ==
+                          CoverTile::Wait)
+        return false;
+    if (lock_shown_)
+        return lock_text_gen_ == lock_.text_gen() && lock_want_[1] == lock_ver_ && !lock_.owed() &&
+               (lock_ground_at_ < 0 || lock_ground_a(now) >= 256);
+    const bool owes = words && (np_.line_owed() || (np_.by_ops() && np_.lyric_short()));
+    return !np_.backdrop_fading(now) && !np_.lyric_parted() && !owes;
+}
+
 bool App::link_at_rest() const
 {
     return (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np) && !move_.live() && !pan_moving_ &&
@@ -51763,7 +51792,14 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     lend_planes();
     page_keep_seed(f, ops, p);
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
-    wg_.seen = wg_.seen || (wg_.press >= 0 && (s == fd::Shown::Gpu || s == fd::Shown::Cpu));
+    if (wg_.press >= 0 && (s == fd::Shown::Gpu || s == fd::Shown::Cpu)) {
+        wg_.seen = true;
+        if (!wg_.whole && wake_whole(now)) {
+            wg_.whole = true;
+            log_info("funeos: wake whole %lld ms after the press\n",
+                     (long long)(prof::mono_ns() / 1000000 - wg_.press));
+        }
+    }
     tick_nones_ += s == fd::Shown::None;
     tick_shown_ += s != fd::Shown::None;
     lend_back();

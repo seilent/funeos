@@ -420,6 +420,9 @@ void Wifi::helper_done(const std::string& out)
             ping_at_ = wifi_now_ms() + 500;
     } else if (v == "down") {
         raised_ = false;
+        down_again_ = !down_again_ && !want_ && out.find("down done") == std::string::npos;
+        if (down_again_)
+            helper("down");
         attached_ = false;
         m_.up = m_.connected = m_.no_address = false;
         m_.current = -1;

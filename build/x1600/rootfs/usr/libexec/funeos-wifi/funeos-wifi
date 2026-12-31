@@ -630,15 +630,18 @@ cmd_up() {
 }
 
 cmd_down() {
+    local end=done flags
     take 2 kill || true
     reap udhcpc wpa_supplicant
     drop
     rm -f "$run"/ctrl/wlan0 "$run"/funeos-* "$run/lease" "$run/net"
     "$r/sbin/ifconfig" wlan0 0.0.0.0 down 2> /dev/null
     rf 0
-    power down || say "down: power down failed"
-    say "down done"
-    echo "down done"
+    power down || { say "down: power down failed"; end=failed; }
+    flags=$(cat "$r/sys/class/net/wlan0/flags" 2> /dev/null)
+    [ $((${flags:-0} & 1)) = 0 ] || { say "down: wlan0 still up"; end=failed; }
+    say "down $end"
+    echo "down $end"
     exit 0
 }
 

@@ -209,6 +209,13 @@ bool area_px(int px)
     return false;
 }
 
+bool keeps_free(const struct statvfs& v)
+{
+    uint64_t total = (uint64_t)v.f_blocks * v.f_frsize, free = (uint64_t)v.f_bavail * v.f_frsize;
+    return !(v.f_flag & ST_RDONLY) &&
+           free >= std::min<uint64_t>(total * kFetchFreePct / 100, (uint64_t)kFetchFreeMiB << 20);
+}
+
 void thumb_used(const std::string& path)
 {
     struct stat st;
@@ -2677,14 +2684,15 @@ bool thumb_decode(const std::vector<uint8_t>& b, const ArtSource& s, int px, Ima
 
 namespace {
 
-bool thumb_kept(const std::string& root, int px, const ArtSource& s)
+bool thumb_kept(const std::string& root, int px, const ArtSource& s, bool raw = !kPix16)
 {
     uint8_t b[kThumbHead] = {};
-    int fd = ::open(thumb_path(root, px, s.id).c_str(), O_RDONLY | O_CLOEXEC);
+    size_t bytes = raw ? (size_t)px * px * 4 : thumb_bytes(px);
+    int fd = ::open(thumb_name(root, px, s.id, raw ? "raw" : "565").c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
     struct stat st;
-    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(kThumbHead + thumb_bytes(px)) &&
+    bool ok = fstat(fd, &st) == 0 && st.st_size == (off_t)(kThumbHead + bytes) &&
               ::pread(fd, b, sizeof b, 0) == (ssize_t)sizeof b;
     ::close(fd);
     uint32_t off;
@@ -2692,7 +2700,7 @@ bool thumb_kept(const std::string& root, int px, const ArtSource& s)
     memcpy(&mt, b + 16, 8);
     memcpy(&sz, b + 24, 8);
     memcpy(&off, b + 36, 4);
-    return ok && memcmp(b, kPix16 ? kArtThumb565Magic : kArtThumbMagic, 8) == 0 && mt == s.mtime && sz == s.size &&
+    return ok && memcmp(b, raw ? kArtThumbMagic : kArtThumb565Magic, 8) == 0 && mt == s.mtime && sz == s.size &&
            off == s.off;
 }
 
@@ -11744,7 +11752,7 @@ void ArtService::rewrite_thumb(const ArtSource& src, const Image& img)
 {
     const std::string& root = thumb_root(src);
     bool area = in_area(src);
-    if ((area && !area_room()) || !mkdirs(root + "/tmp"))
+    if (!(area ? area_room() : rewrite_room()) || !mkdirs(root + "/tmp"))
         return;
     put_thumb(root, img.w, src.id, thumb_encode16(src, img), area);
     if (!area)
@@ -11791,12 +11799,15 @@ int ArtService::write_thumbs(const ArtSource& src, const Thumbs& th, bool skip, 
         return -1;
     if (opts_.on_write)
         opts_.on_write();
+    bool copies = !kPix16 || area || rewrite_room();
     for (int i = 0; i < kThumbCount; i++) {
         if (!(th.want >> i & 1) || (area && !src.kept && !(kAreaThumbs >> i & 1)))
             continue;
         if (stop && stop->load())
             return i;
         if (skip && !area && access(thumb_path(root, th.px[i], src.id).c_str(), F_OK) == 0)
+            continue;
+        if (!copies && absent(thumb_path(root, th.px[i], src.id)) && thumb_kept(root, th.px[i], src, true))
             continue;
         put_thumb(root, th.px[i], src.id, thumb_encode(src, th.px[i], th.mem[i]), area,
                   src.kept && th.px[i] == kept_from(area));
@@ -11823,11 +11834,16 @@ bool ArtService::area_room(uint64_t* cap)
     struct statvfs v {};
     if (!*board::kUserArea || statvfs(board::kUserArea, &v) != 0)
         return false;
-    uint64_t total = (uint64_t)v.f_blocks * v.f_frsize, free = (uint64_t)v.f_bavail * v.f_frsize;
     if (cap)
-        *cap = std::min(kAreaThumbCap, total / 100);
-    return !(v.f_flag & ST_RDONLY) &&
-           free >= std::min<uint64_t>(total * kFetchFreePct / 100, (uint64_t)kFetchFreeMiB << 20);
+        *cap = std::min(kAreaThumbCap, (uint64_t)v.f_blocks * v.f_frsize / 100);
+    return keeps_free(v);
+}
+
+bool ArtService::rewrite_room()
+{
+    struct statvfs v {};
+    int e = opts_.fs_stat ? opts_.fs_stat(root_, v) : statvfs(root_.c_str(), &v);
+    return e == 0 && keeps_free(v);
 }
 
 void ArtService::area_lib(std::shared_ptr<const Snapshot> s)

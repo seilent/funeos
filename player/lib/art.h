@@ -998,6 +998,7 @@ private:
     bool area_src(const ArtSource& s) const;
     const std::string& thumb_root(const ArtSource& s) const;
     bool area_room(uint64_t* cap = nullptr);
+    bool rewrite_room();
     bool area_sweep_due() const;
     void area_sweep_step();
     enum class AreaTask {

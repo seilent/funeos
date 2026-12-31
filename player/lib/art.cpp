@@ -2499,6 +2499,7 @@ static void rgb_row(const unsigned char* rgb, std::vector<uint32_t>& px)
 
 constexpr double kSideGrey = 119;
 constexpr double kSideReach = 0.6;
+constexpr double kTextFall = 0.3;
 
 namespace {
 
@@ -2523,7 +2524,8 @@ float side_luma(uint32_t rgb)
 
 }
 
-SideShade::SideShade(const SideSlots& s, int w, int h, uint32_t g) : gen(g), x0(w)
+SideShade::SideShade(const SideSlots& s, int w, int h, uint32_t g)
+    : gen(g), x0(w), text(s.text.intersect(Rect{0, 0, w, h}))
 {
     const double r = s.d * 0.5 + s.stroke, to = s.x[3] - r, reach = kSideReach * w;
     const double top = s.y[s.side ? 0 : 3] - r, low = s.y[3] + r;
@@ -2535,14 +2537,21 @@ SideShade::SideShade(const SideSlots& s, int w, int h, uint32_t g) : gen(g), x0(
     }
     kx.resize((size_t)w);
     ky.resize((size_t)h);
+    ty.resize((size_t)h);
     for (int x = w - 1; x >= 0; x--) {
         kx[(size_t)x] = (uint16_t)std::lround(side_ease((x - to + reach) / reach) * 256);
         if (kx[(size_t)x])
             x0 = x;
     }
-    for (int y = 0; y < h; y++)
+    for (int y = 0; y < h; y++) {
         ky[(size_t)y] = (uint16_t)std::lround(
             (y < top ? side_ease(y / top) : y > low && h - low > 0.25 * h ? side_ease((h - y) / (h - low)) : 1) * 256);
+        if (!text.empty())
+            ty[(size_t)y] = (uint16_t)std::lround((y < text.y0   ? side_ease((double)y / text.y0)
+                                                   : y > text.y1 ? side_ease(1 - (y - text.y1) / (kTextFall * h))
+                                                                 : 1) *
+                                                  256);
+    }
 }
 
 class SideMeter {
@@ -2560,6 +2569,9 @@ public:
             return;
         if (!y)
             start();
+        if (const Rect& r = s_->text; y >= r.y0 && y < r.y1 && !(y & 1))
+            for (int x = r.x0; x < r.x1; x += 2)
+                text_.push_back(side_luma(blend_px(px(x), bg_, shade_[y])));
         for (size_t i = 0; i < s_->box.size(); i++) {
             const Rect& r = s_->box[i];
             if (y < r.y0 || y >= r.y1)
@@ -2578,28 +2590,22 @@ public:
 
     void finish()
     {
-        const double ground = side_grey(side_luma(bg_));
         double most = 0;
-        for (std::vector<float>& l : lum_) {
-            if (l.empty())
-                continue;
-            auto at = l.begin() + (std::ptrdiff_t)(l.size() * 9 / 10);
-            std::nth_element(l.begin(), at, l.end());
-            double v = side_grey(*at);
-            if (v > kSideGrey)
-                most = std::max(most, (v - kSideGrey) / (v - ground));
-        }
-        k_ = (int)std::lround(std::min(most, 1.0) * 256);
+        for (std::vector<float>& l : lum_)
+            most = std::max(most, need(l));
+        k_ = (int)std::lround(most * 256);
+        t_ = (int)std::lround(need(text_) * 256);
     }
 
     template <class F, class L> void darken(ImageT<F, L>& f) const
     {
-        if (!k_ || (size_t)f.w != s_->kx.size() || (size_t)f.h != s_->ky.size() || f.mem.size() != (size_t)f.w * f.h)
+        if ((!k_ && !t_) || (size_t)f.w != s_->kx.size() || (size_t)f.h != s_->ky.size() ||
+            f.mem.size() != (size_t)f.w * f.h)
             return;
         for (int y = 0; y < f.h; y++) {
-            const int ky = k_ * s_->ky[(size_t)y];
-            for (int x = s_->x0; ky && x < f.w; x++)
-                if (int m = (ky * s_->kx[(size_t)x] + (1 << 15)) >> 16) {
+            const int ky = k_ * s_->ky[(size_t)y], ty = t_ * s_->ty[(size_t)y] * 256;
+            for (int x = ty ? 0 : s_->x0; (ky || ty) && x < f.w; x++)
+                if (int m = (std::max(ky * s_->kx[(size_t)x], ty) + (1 << 15)) >> 16) {
                     typename F::T& p = f.mem[f.index(x, y)];
                     p = shade_px<F>(F::unpack(p), bg_, m, x, y);
                 }
@@ -2611,12 +2617,24 @@ private:
     {
         for (std::vector<float>& l : lum_)
             l.clear();
+        text_.clear();
+    }
+
+    double need(std::vector<float>& l) const
+    {
+        if (l.empty())
+            return 0;
+        auto at = l.begin() + (std::ptrdiff_t)(l.size() * 9 / 10);
+        std::nth_element(l.begin(), at, l.end());
+        const double v = side_grey(*at);
+        return v > kSideGrey ? std::min((v - kSideGrey) / (v - side_grey(side_luma(bg_))), 1.0) : 0;
     }
 
     std::shared_ptr<const SideShade> s_;
     const int* shade_;
     uint32_t bg_;
-    int k_ = 0;
+    int k_ = 0, t_ = 0;
+    std::vector<float> text_;
     std::array<std::vector<float>, 4> lum_;
 };
 

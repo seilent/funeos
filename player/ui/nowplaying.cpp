@@ -3952,6 +3952,9 @@ SideSlots NowPlaying::side_slots() const
     s.d = px(tok::npRing);
     s.stroke = px(tok::npRingStroke);
     s.side = l.column;
+    Scope scope(Fit::Kept, "np");
+    s.text = Rect{px(l.text_x), px(l.artist_y) - px(fx_mul(tok::capHeight, artist_role().size)), px(l.text_right),
+                  px(l.album_y) + fonts_.descent(album_role().style().px)};
     return s;
 }
 

@@ -418,11 +418,12 @@ constexpr size_t kBootListMax = 200;
 struct SideSlots {
     int x[4] = {}, y[4] = {}, d = 0, stroke = 0;
     bool side = false;
+    Rect text;
 
     bool same(const SideSlots& o) const
     {
         return std::equal(x, x + 4, o.x) && std::equal(y, y + 4, o.y) && d == o.d && stroke == o.stroke &&
-               side == o.side;
+               side == o.side && same_rect(text, o.text);
     }
 };
 
@@ -432,7 +433,8 @@ struct SideShade {
     uint32_t gen = 0;
     int x0 = 0;
     std::vector<Rect> box;
-    std::vector<uint16_t> kx, ky;
+    std::vector<uint16_t> kx, ky, ty;
+    Rect text;
 };
 
 class SideMeter;

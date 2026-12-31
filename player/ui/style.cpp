@@ -8058,6 +8058,10 @@ Act Style::event(const Event& e, int64_t now)
     }
     drag_.reset();
     scrub_end(now);
+    if (!mp_.on)
+        vel_.add(e.ms, e.y);
+    else if (mp_.till < 0 && !set_tops_.empty())
+        vel_.add(e.ms, (fx)-map_goal());
     bool ran = map_lift(now);
     map_end(now);
     if (bar_open())

@@ -3497,6 +3497,7 @@ Act Style::pull_event(const Event& e, int64_t now)
     pr_.last = now;
     pr_.hold = -1;
     if (std::exchange(pr_.scroll, false)) {
+        pr_.vy.add(e.ms, e.y);
         if (stops)
             pr_.sc.end_drag();
         else
@@ -5023,6 +5024,7 @@ Act Style::quest_event(const Event& e, int64_t now)
         bool stops = pr_.g.stops();
         pr_.g.reset();
         if (std::exchange(pr_.scroll, false)) {
+            pr_.vy.add(e.ms, e.y);
             if (stops)
                 pr_.sc.end_drag();
             else

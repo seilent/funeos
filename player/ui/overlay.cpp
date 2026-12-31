@@ -765,6 +765,8 @@ void Menu::draw_row(Canvas& c, Fonts& f, const Styles& y, int i, int rt, int rh,
         c.fill(sq, swatches_[(size_t)(i - lead_)]);
         if (ink.ring)
             border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));
+        else if (i == mark_)
+            border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_low));
     } else {
         draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, i == mark_ ? accent(ui_scheme()) : kWhite,
                    ink.text);
@@ -956,7 +958,7 @@ void Menu::row_stamps(std::vector<RowStamp>& out) const
         for (const SubPart& p : sub_b_[u])
             h = block(mix(h, hash64(p.text)), p.b);
         if (swatch_row(i))
-            h = mix(h, swatches_[(size_t)(i - lead_)]);
+            h = mix(mix(h, swatches_[(size_t)(i - lead_)]), i == mark_);
         out.push_back({h, rp_.y[(size_t)(i - pin_)], rp_.y[(size_t)(i - pin_) + 1]});
     }
 }

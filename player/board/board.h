@@ -148,6 +148,7 @@ constexpr bool kBoostDriftFree = false;
 constexpr unsigned kBoostSteadyPct = 0;
 constexpr uint32_t kDriftKhz = 0;
 constexpr uint32_t kBoostDriftKhz = 0;
+constexpr uint32_t kBoostRestKhz = 0;
 constexpr const char* kBoostPlaceNode = "";
 constexpr uint64_t kGpuDriftHz = 0;
 constexpr const char* kDarkMemNode = "";
@@ -295,6 +296,8 @@ static_assert((*fd::board::kUsbRoleRead != '\0') == (*fd::board::kUsbRoleSet != 
 static_assert(!fd::board::kScreenOffIdle || !fd::board::kCpuBoost ||
                   (fd::board::kBoostMotionOnly && !fd::board::kBoostMovesOnly),
               "the screen off idle holds a boost that only motion raises");
+static_assert(!fd::board::kBoostRestKhz || !fd::board::kHasHold,
+              "a clock let down at rest and a HOLD cap write the same file");
 static_assert(!fd::board::kBoostDriftKhz || (fd::board::kBoostDriftFree && fd::board::kBoostMotionOnly &&
                                              !fd::board::kBoostSteadyPct && !fd::board::kDriftKhz &&
                                              !fd::board::kHasHold),

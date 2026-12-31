@@ -64,6 +64,8 @@ bool CpuBoost::open(const char* policy, const std::string& run)
     p.max = max;
     p.min = min;
     p.top = freq(dir + "/cpuinfo_max_freq");
+    if constexpr (board::kBoostRestKhz > 0)
+        p.max_refused = khz_of(max) < khz_of(p.top);
     if (strtoull(cur.c_str(), nullptr, 10) > strtoull(min.c_str(), nullptr, 10))
         put(p, p.min);
     p.capped = p.max;
@@ -109,6 +111,9 @@ bool CpuBoost::put(Policy& p, const std::string& v)
 
 std::string CpuBoost::wanted(Policy& p, uint32_t khz)
 {
+    if constexpr (board::kBoostRestKhz > 0)
+        if (p.max_refused)
+            p.max_refused = write_line(p.max_path, p.top) != 0;
     std::string max = freq(p.max_path);
     if (!max.empty())
         p.max = max;
@@ -192,9 +197,10 @@ void CpuBoost::drift(int64_t now, bool on)
         std::string v = wanted(p, board::kBoostDriftKhz);
         p.on = put(p, v);
         p.floor = v;
-        if (p.on)
+        if (p.on) {
+            settle(p, board::kBoostDriftKhz);
             log_info("funeos: cpu boost drift, %s min %s\n", p.name.c_str(), v.c_str());
-        else if (!p.path.empty())
+        } else if (!p.path.empty())
             write_line(p.path, p.min);
     }
 }
@@ -207,6 +213,7 @@ void CpuBoost::off()
             continue;
         if (put(p, p.min)) {
             p.on = false;
+            settle(p, board::kBoostRestKhz);
             log_info("funeos: cpu boost off, %s min %s\n", p.name.c_str(), p.min.c_str());
             continue;
         }
@@ -215,6 +222,21 @@ void CpuBoost::off()
     stuck_ = on_;
     awake(false);
     place(false);
+}
+
+void CpuBoost::settle(Policy& p, uint32_t khz)
+{
+    if constexpr (board::kBoostRestKhz > 0) {
+        if (!khz || khz_of(p.top) <= khz)
+            return;
+        int err = write_line(p.max_path, std::to_string(khz));
+        if (!err)
+            err = write_line(p.max_path, p.top);
+        if (err && !p.max_refused)
+            fprintf(stderr, "funeos: cpu boost: the clock of %s not let down: %s\n", p.name.c_str(),
+                    strerror(err));
+        p.max_refused = err != 0;
+    }
 }
 
 void CpuBoost::place(bool on)

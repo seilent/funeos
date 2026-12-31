@@ -123,6 +123,7 @@ constexpr std::array<const char*, 2> kBoostPolicies{"/sys/devices/system/cpu/cpu
                                                     "/sys/devices/system/cpu/cpufreq/policy4"};
 constexpr uint32_t kBoostKhz = 1200000;
 constexpr uint32_t kBoostDriftKhz = 1008000;
+constexpr uint32_t kBoostRestKhz = 600000;
 constexpr const char* kBoostWakeNode = "";
 constexpr const char* kGpuFloorNode = "/sys/class/devfreq/ffa30000.rogue-g6110";
 constexpr uint64_t kGpuFloorHz = 576000000;

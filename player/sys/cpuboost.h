@@ -50,6 +50,7 @@ private:
     unsigned cap_share() const;
     void put_caps();
     void off();
+    void settle(Policy& p, uint32_t khz);
     void awake(bool on);
     void place(bool on);
 

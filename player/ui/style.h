@@ -2459,7 +2459,7 @@ private:
         int64_t at = -1;
         int shown = -1, from = -1, up = 1;
         std::string text[kTabSlots];
-        int w[kTabSlots] = {}, most = 0;
+        int w[kTabSlots] = {}, px[kTabSlots] = {px_of(tok::rail_volNumber), px_of(tok::rail_volNumber)}, most = 0;
         bool said = false;
     };
     static constexpr int kRollSlots = 128;
@@ -2643,7 +2643,7 @@ private:
         int from = 0;
     };
     int tab_word_x0(int64_t now) const;
-    void tab_slot_paint(int i, const std::string& s, int w);
+    void tab_slot_paint(int i, const std::string& s, int w, int px);
     void tab_end(bool drop, int64_t now);
     void paint_tab(Canvas& c) const;
     uint64_t id_of(const Side& sd, int row) const;

@@ -7620,6 +7620,7 @@ void App::take_overlays(int64_t now)
     guard_down_at_ = -1;
     if (kbd_.active())
         kbd_.close();
+    row_return_ = {};
     adjust_close(true, now);
     picker_close();
     close_value_sheet(true, true, now);
@@ -21340,6 +21341,7 @@ void App::lock_show(int64_t now, bool keep, bool same)
         style_lock_feed(now);
         return;
     }
+    over_nav_ = over_room_ = false;
     lock_text();
     if (lock_text_gen_ != lock_.text_gen())
         lock_valid_[1] = false;
@@ -21481,6 +21483,7 @@ bool App::lock_keeps() const
     case DialogKind::AppAsk:
     case DialogKind::LineOut:
     case DialogKind::BtPlay:
+    case DialogKind::AutoNotice:
 #ifdef FD_IMAGE_NOTICE
     case DialogKind::ImageNotice:
     case DialogKind::ImageGet:
@@ -24334,7 +24337,8 @@ void App::ask_clear(const char* by, int64_t now)
     picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
-    row_return_ = {};
+    if (!kbd_.active())
+        row_return_ = {};
     format_asking_ = format_back_ = false;
     if (over_ == Over::None)
         return;
@@ -40900,6 +40904,7 @@ void App::mode_leave(int64_t now)
     guard_down_at_ = -1;
     if (kbd_.active())
         kbd_.close();
+    row_return_ = {};
     adjust_close(true, now);
     picker_close();
     close_value_sheet(true, true, now);
@@ -42344,8 +42349,7 @@ void App::handle(Event e, int64_t now)
     case Ev::PowerTap:
         if (over_ == Over::PullDown)
             drop_pulldown();
-        if (over_ == Over::None || over_ == Over::Volume)
-            screen_off(now);
+        screen_off(now);
         return;
     case Ev::VolUp:
     case Ev::VolDown:
@@ -49203,7 +49207,8 @@ void App::screen_off(int64_t now)
     if (sheet_.led)
         settings_.end_pick(false, now);
     close_row_sheet(true, now);
-    row_return_ = {};
+    if (!kbd_.active())
+        row_return_ = {};
     format_asking_ = format_back_ = false;
     if (over_ == Over::Volume) {
         vol_.dismiss();
@@ -82377,7 +82382,8 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
-    row_return_ = {};
+    if (!kbd_.active())
+        row_return_ = {};
     format_asking_ = format_back_ = false;
     if (over_ != Over::None) {
         if (over_ == Over::Volume)

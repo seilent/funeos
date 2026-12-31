@@ -854,6 +854,9 @@ int swap()
 {
     std::string cur = data + "/rootfs", old = data + "/rootfs.old", fresh = data + "/rootfs.new";
     bool have = !none(cur);
+    int rc = have ? mounts_ok() : kOk;
+    if (rc != kOk)
+        return rc;
     if (have && !rm_in_data("rootfs.old"))
         return fail(kWrite, err("remove " + old));
     if (have && rename(cur.c_str(), old.c_str()) != 0)
@@ -867,7 +870,9 @@ int swap()
     }
     if (!fd::fsync_dir(data))
         return fail(kWrite, err("fsync " + data));
-    if (!rm_in_data("rootfs.old") || !fd::fsync_dir(data))
+    if (mounts_ok() != kOk)
+        say(old + " not removed");
+    else if (!rm_in_data("rootfs.old") || !fd::fsync_dir(data))
         say(err("remove " + old));
     return kOk;
 }

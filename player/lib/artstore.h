@@ -244,7 +244,7 @@ private:
     bool stat_any(const std::string& path, ArtStat& st);
     bool touch_any(const std::string& path, int64_t seconds);
     void remove_file(const std::string& path, bool now = true);
-    void remove_dir(const std::string& path);
+    bool remove_dir(const std::string& path);
     void sync_gone();
     bool write_fresh(const std::string& path, const std::vector<uint8_t>& b);
     int64_t file_mtime(const std::string& path);

@@ -257,7 +257,7 @@ const char* const kOldJournal = "You started this install with an older installe
 const char* const kOutsideUpdate = "Android was updated on this player since you last ran the installer";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kVersionNote =
-    "You can install funeOS on software version {1}, but funeOS was made for version {0}.";
+    "funeOS has not been tested with Sony software version {0}. It can be installed, but some features may not work.";
 const char* const kModelNote =
     "Android on this player is for a different NW-A105 model than when you last ran the installer. The data for that "
     "model is used.";
@@ -273,7 +273,7 @@ const char* const kNoLockedRestore =
 const char* const kStockCopyNote =
     "The parts funeOS needs from Android were not copied, so some features may not work.";
 const char* const kStockPartsNote =
-    "Android on the player is not a known version, so some funeOS features may not work.";
+    "funeOS has not been tested with the Sony software on this player, so some features may not work.";
 const char* const kStartScreenKept =
     "There is no backup of Sony's boot logo on this computer. The fune logo may stay on the player.";
 const char* const kStartScreenRefused =

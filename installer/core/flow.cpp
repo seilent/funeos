@@ -2465,8 +2465,9 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     }
     if (!j_.add("preflight", "done"))
         return journal_failed();
-    if (c != 0 && !m->has(p.version))
-        note(fill(kVersionNote, {m->version, p.version}));
+    sony_noted_ = c != 0 && !m->has(p.version);
+    if (sony_noted_)
+        note(fill(kVersionNote, {p.version}));
     return now();
 }
 
@@ -3912,7 +3913,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
                 return journal_failed();
         } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
-            note(kStockPartsNote);
+            if (!sony_noted_)
+                note(kStockPartsNote);
         }
         if (!c.unread.empty()) {
             if (!j_.add("relock_rows", "unread " + c.unread))
@@ -4311,7 +4313,8 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
                 return journal_failed();
         } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
-            note(kStockPartsNote);
+            if (!sony_noted_)
+                note(kStockPartsNote);
         }
         if (!c.unread.empty()) {
             if (!j_.add("relock_rows", "unread " + c.unread))

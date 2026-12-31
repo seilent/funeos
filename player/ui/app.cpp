@@ -25418,7 +25418,7 @@ void App::style_feed(int64_t now)
         if (!off_)
             style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
-        if (style_.keys_lit() && own_down_ && held_.empty() && po_held_.empty())
+        if (style_.keys_lit() && own_down_ && held_.empty())
             style_.keys_sync(own_down_(), now);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
         const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
@@ -26128,6 +26128,8 @@ void App::style_key(const Event& e, int64_t now)
             return k == Ev::Prev || k == Ev::PrevHold || k == Ev::PrevHoldEnd || k == Ev::PrevDown ? board::kKeyPrev
                                                                                                     : board::kKeyNext;
         };
+        if (own && (e.kind == Ev::PrevDown || e.kind == Ev::NextDown))
+            style_.key_fresh(key_of(e.kind));
         if (own && ((style_.asking() && !style_.valuing()) || style_shuts())) {
             switch (e.kind) {
             case Ev::Play:
@@ -44016,7 +44018,7 @@ void App::screen_off(int64_t now)
         if (!off_ && style_on()) {
             style_.screen_off(now);
             band_drop();
-            style_seek_key_ = -1;
+            style_seek_key_ = style_fold_key_ = -1;
             style_play_up_ = false;
         }
     if (off_ || !page_settled())

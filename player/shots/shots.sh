@@ -1039,6 +1039,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     setswipe=style:home:1000:0:moves:setswipe:still:accentoff:$hold_scheme
     setstack=style:home:1000:0:moves:setstack:still:accentoff:$hold_scheme
     setvalue=style:home:1000:0:moves:setvalue:still:accentoff:black:$hold_scheme
+    valueeaten=style:home:1000:1:play:moves:valueeaten:still:accentoff:black:$hold_scheme
     setvalueup=style:home:1000:0:moves:setvalueup:still:accentoff:black:$hold_scheme
     setdraft=style:home:1000:0:moves:setdraft:still:accentoff:$hold_scheme
     setstep=style:home:1000:0:moves:setstep:still:accentoff:black:$hold_scheme

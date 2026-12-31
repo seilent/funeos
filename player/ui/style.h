@@ -1177,6 +1177,11 @@ public:
     bool valuing() const { return pr_.on && pr_.ask && qu_.value; }
     bool value_key(int key, int64_t now);
     bool value_took(int key) { return value_took_ == key && std::exchange(value_took_, -1) == key; }
+    void key_fresh(int key)
+    {
+        value_took(key);
+        menu_took(key);
+    }
     bool value_vol(int up, int64_t now);
     int value_live() const;
     bool value_typed(int x, int y) const;
@@ -1577,6 +1582,7 @@ public:
         tab_drop();
         pull_drop();
         wh_ = Wheel{};
+        value_took_ = -1;
         pic_ = CurvePic{};
         narrow_drop();
         mp_ = MapScrub{};
@@ -3970,6 +3976,7 @@ struct NoStyle {
     bool valuing() const;
     bool value_key(int key, int64_t now);
     bool value_took(int key);
+    void key_fresh(int key);
     bool value_vol(int up, int64_t now);
     int value_live() const;
     bool value_typed(int x, int y) const;

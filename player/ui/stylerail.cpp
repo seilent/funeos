@@ -1043,6 +1043,7 @@ void Style::narrow_ops(Frame& f, uint16_t first, int a, fx k, int64_t now) const
         o->version = pl_[narrow_].ver;
         o->stand = pl_[narrow_].stand();
         o->src = kScreen;
+        o->src.y1 = sd.screen == (int)Screen::Np ? px_of(tok::rail_statusH) : o->src.y1;
         o->a = a;
     }
     if (Rect b = battery_level(); !b.empty())

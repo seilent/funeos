@@ -932,16 +932,18 @@ void ArtistStore::remove_file(const std::string& path, bool now)
         sync_gone();
 }
 
-void ArtistStore::remove_dir(const std::string& path)
+bool ArtistStore::remove_dir(const std::string& path)
 {
     std::string up = dir_of(path);
     if (up != gone_)
         sync_gone();
-    if (fs_->rmdir(path)) {
+    bool went = fs_->rmdir(path);
+    if (went) {
         gone_ = up;
         changes_.wrote(0);
     }
     sync_gone();
+    return went;
 }
 
 void ArtistStore::sync_gone()
@@ -2253,17 +2255,14 @@ bool ArtistStore::sweep_step()
         sub = dir + "/" + std::string(e);
         return false;
     });
-    if (sub.empty()) {
-        remove_dir(dir);
-        return true;
-    }
+    if (sub.empty())
+        return remove_dir(dir);
     fs_->list(sub, [&](std::string_view f) {
         if (!dot(f))
             remove_file(sub + "/" + std::string(f), false);
         return true;
     });
-    remove_dir(sub);
-    return true;
+    return remove_dir(sub);
 }
 
 void ArtistStore::mark(bool src, uint64_t key) { mark_name(src, bucket(key)); }

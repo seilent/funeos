@@ -708,6 +708,8 @@ void Style::prepare(int64_t now)
                                         busy() ? sides_[move_.to].screen : -1});
     if (!same && fold_.on && drawn_ && !busy())
         fold_close(now);
+    if (found_.snap != lib_.snap && drawn_)
+        menu_out(now);
     bool lib_waits = ((wipes() && running()) || list_runs() || fold_closing() || (pr_.ask && !quest_wants())) && !same;
     if (lib_waits && list_runs())
         rush(now);
@@ -3285,7 +3287,7 @@ bool Style::menu_took(int key)
 bool Style::menu_down(int64_t now)
 {
     if (menu_keys(now)) {
-        if (form_.in_at >= 0)
+        if (form_.in_at >= 0 && !menu_dim(wh_.lit))
             menu_press_at(wh_.lit, true, now);
         return true;
     }
@@ -3350,6 +3352,15 @@ void Style::go_album(uint32_t album, int64_t now)
     push_move(Screen::Album, album, now, art, false);
     move_.cell = lines ? kCellAlbum : kCellNp;
     move_.sq = true;
+}
+
+void Style::go_artist(uint32_t artist, int64_t now)
+{
+    if (!menu_up(now) || (!lyric_side(sides_[front_]) && sides_[front_].screen != (int)Screen::Np))
+        return;
+    narrow_front();
+    menu_out(now);
+    open(Screen::ArtistAlbums, artist, now);
 }
 
 void Style::menu_press_at(int tile, bool play, int64_t now)
@@ -7740,7 +7751,7 @@ Act Style::event(const Event& e, int64_t now)
             Event p = std_event(e);
             int tile = tile_at(p.px_x >> kFxBits, p.px_y >> kFxBits, now);
             menu_down_ = true;
-            if (tile >= 0 && sq_src_ < 0)
+            if (tile >= 0 && sq_src_ < 0 && !(tile == wh_.lit && menu_dim(tile)))
                 menu_press_at(tile, false, now);
             seq_++;
             return Act::None;
@@ -8008,6 +8019,9 @@ Act Style::event(const Event& e, int64_t now)
         down_ = false;
         if (tile >= 0)
             menu_lift(now);
+        if (Event p = std_event(e); tap && keys && tile < 0 && menu_dim(wh_.lit) &&
+                                    tile_at(p.px_x >> kFxBits, p.px_y >> kFxBits, now) == wh_.lit)
+            return Act::None;
         if (!tap || tile < 0 || !keys) {
             if (keys)
                 menu_out(now);
@@ -8382,16 +8396,17 @@ void Style::write_marks()
             for (int x = 0; x < cv.w; x++)
                 put(r.x0 + x, r.y0 + y, cv.rot[cv.index(x, y)]);
     }
-    Coverage icons[kIconOne], one;
+    Coverage icons[kIconOne], one, person;
     for (int i = 0; i < kIconOne; i++) {
         if (i == kIconPlay)
             path_coverage(kPlayInkCentred, true, kIconSide, icons[i]);
         else if (i == kIconPin)
             path_coverage(kPinPath, false, kIconSide, icons[i]);
         else
-            glyph_coverage(i == kIconShuffle ? "shuffle" : i == kIconRepeat ? "repeat" : "disc", kIconSide, icons[i]);
+            glyph_coverage(i == kIconShuffle ? "shuffle" : i == kIconRepeat ? "repeat" : "album", kIconSide, icons[i]);
     }
     glyph_coverage("one", kMarkSide, one);
+    glyph_coverage("person", kIconSide, person);
     auto at = [](const Coverage& cv, int x, int y) {
         return x >= 0 && y >= 0 && x < cv.w && y < cv.h ? (int)cv.rot[cv.index(x, y)] : 0;
     };
@@ -8420,8 +8435,10 @@ void Style::write_marks()
     hearted(kIconSide, heart);
     hearted(kCtlHeartSide, hearts);
     for (int y = 0; y < kIconSide; y++)
-        for (int x = 0; x < kIconSide; x++)
+        for (int x = 0; x < kIconSide; x++) {
             put(kHeartOff.x0 + x, kHeartOff.y0 + y, at(heart[0], x, y));
+            put(kPersonCell.x0 + x, kPersonCell.y0 + y, at(person, x, y));
+        }
     for (int y = 0; y < kOnSide; y++)
         for (int x = 0; x < kOnSide; x++)
             put(kHeartOn.x0 + x, kHeartOn.y0 + y, 255 - at(heart[1], x - pad, y - pad));
@@ -10039,7 +10056,8 @@ void Style::drag_stop(int64_t now, bool hold)
 const Now& Style::menu_now() const
 {
     const Now& l = slots_[line_slot_].now;
-    return sides_[front_].screen == (int)Screen::Np && l.valid ? l : now_;
+    bool song = sides_[front_].screen == (int)Screen::Np || lyric_side(sides_[front_]);
+    return song && l.valid && !same_lines(l, now_) ? l : now_;
 }
 
 bool Style::next_due(int64_t) const { return next_at_ >= 0 && !row_busy(next_t_.n); }

@@ -28307,6 +28307,8 @@ void App::style_menu_feed()
                                          : marks_->pinned(Kind::Song, mark_key(*snap, Kind::Song, cur.track))));
                 if (cur.album < snap->albums() && !queue)
                     row(MR::Album, MV::None);
+                if (!book && !queue)
+                    row(MR::Artist, np_artists(*snap, cur.track) != kNone ? MV::None : MV::Dim);
             }
         } else if (style_page_set(set)) {
             if (style_verbs_live(set) && set_count(set)) {
@@ -30755,8 +30757,9 @@ void App::style_view_feed()
                 }
             }
             for (size_t i = 0; sheet_.more && i < words.size(); i++) {
-                words[i] = style_more_word(words[i]);
-                v.given[i] = sheet_.pick && i > 0 && !(favs_ && pick_sources_[i] == favs_->list().source);
+                words[i] = style_sheet_word(words[i]);
+                v.given[i] = sheet_.go_artist || (sheet_.pick && i > 0 &&
+                                                  !(favs_ && pick_sources_[i] == favs_->list().source));
             }
             for (size_t i = 0; sheet_.results && i < words.size() && i < row_items_.size(); i++)
                 words[i] = find_word(row_items_[i]);
@@ -31171,7 +31174,7 @@ bool App::sheet_answer(uint32_t seq, int i, const std::string& text, int64_t now
         row = &row_items_[(size_t)i].title;
     else if (!rows && i >= 0 && i < (int)sheet_verbs_.size())
         row = &sheet_verbs_[(size_t)i];
-    std::string word = !row ? std::string() : sheet_.more ? style_more_word(*row) : *row;
+    std::string word = !row ? std::string() : style_sheet_word(*row);
     if (rows && row && sheet_.results)
         word = find_word(row_items_[(size_t)i]);
     if (!sheet_live(seq) || i < sheet_.lead || !row || word != text) {
@@ -32510,6 +32513,8 @@ void App::style_menu_act(int64_t now)
             }
         } else if (k == MR::Album && lib && album < lib->albums()) {
             style_.go_album(album, now);
+        } else if (k == MR::Artist) {
+            style_menu_artist(track, now);
         } else if (k == MR::Library && lib && lib->music_tracks()) {
             uint32_t start = draw_start(lib->music_tracks(), now);
             style_.ask_play({style::Screen::Home, lib->song_order(start), start, true});
@@ -32519,6 +32524,44 @@ void App::style_menu_act(int64_t now)
         } else if (k == MR::PageShuffle) {
             style_page_shuffle(now);
         }
+    }
+}
+
+void App::style_menu_artist(uint32_t track, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        std::shared_ptr<const Snapshot> lib = hub_.library();
+        if (!lib || !player_ || player_->library() != lib || track >= lib->tracks())
+            return;
+        std::vector<uint32_t> who;
+        uint32_t artist = np_artists(*lib, track, &who);
+        if (artist == kNone)
+            return;
+        if (who.size() < 2) {
+            style_.go_artist(artist, now);
+            return;
+        }
+        style::Verbs v;
+        v.screen = style_.page();
+        v.thing = style::Thing::Song;
+        v.id = track;
+        v.item = style_.page_item();
+        v.lib = style_.shown_lib();
+        if (over_ != Over::None || kbd_.active() || storage_ || off_ || !page_settled() || !style_verbs_live(v)) {
+            log_info("funeos: style menu artists refused over %d at %lld\n", (int)over_, (long long)now);
+            return;
+        }
+        more_ = std::move(v);
+        more_own_ = more_leave_ = more_facts_ = false;
+        more_go_ = style::Verb::More;
+        more_verbs_.clear();
+        go_artists_ = std::move(who);
+        go_artist_ask(*lib, track);
+        sheet_.more = true;
+        style_.menu_out(now);
+        style_more_show(now);
+        log_info("funeos: style menu asks %zu artists of track %u at %lld\n", go_artists_.size(), (unsigned)track,
+                 (long long)now);
     }
 }
 
@@ -33009,6 +33052,16 @@ bool App::style_more_act(const std::string& verb, int64_t now)
     }
     if (sheet_.pick)
         return false;
+    if (sheet_.go_artist) {
+        size_t i = (size_t)menu_.focus();
+        if (i < go_artists_.size()) {
+            more_.thing = style::Thing::Artist;
+            more_.id = go_artists_[i];
+            more_go_ = VerbK::Artist;
+        }
+        close_overlay(now);
+        return true;
+    }
     if (sheet_.epub) {
         uint64_t key = sheet_.epub;
         close_overlay(now);
@@ -33058,9 +33111,14 @@ void App::style_more_step(int64_t now)
             return;
         }
         if (goes && style_verbs_live(more_)) {
+            bool named = more_.thing == style::Thing::Artist;
             uint32_t to = more_go_ == VerbK::Album ? style_go_album(more_) : style_go_artist(more_);
+            if (named)
+                to = style_.page() == more_.screen ? more_.id : kNone;
             log_info("funeos: style more goes %d to %u at %lld\n", (int)more_go_, (unsigned)to, (long long)now);
-            if (to != kNone && more_go_ == VerbK::Album)
+            if (to != kNone && named)
+                style_.open(style::Screen::ArtistAlbums, to, now);
+            else if (to != kNone && more_go_ == VerbK::Album)
                 style_.verb_album(to, now);
             else if (to != kNone)
                 style_.verb_artist(to, now);
@@ -37558,6 +37616,35 @@ void App::open_track_artists(int64_t now)
     motion_begin(now);
 }
 
+uint32_t App::np_artists(const Snapshot& lib, uint32_t track, std::vector<uint32_t>* all) const
+{
+    if (books_on() && lib.track(track).kind)
+        return kNone;
+    std::shared_ptr<const AlbumArtistList> by = artist_list();
+    uint32_t to = kNone;
+    for (uint32_t i = lib.track(track).artist_first; i < lib.track_artists_end(track); i++) {
+        uint32_t a = lib.track_artist(i);
+        if (!artist_row(lib, by.get(), a))
+            continue;
+        to = to == kNone ? a : to;
+        if (!all)
+            break;
+        all->push_back(a);
+    }
+    return to;
+}
+
+void App::go_artist_ask(const Snapshot& lib, uint32_t track)
+{
+    sheet_ = SheetTarget{};
+    sheet_.index = track;
+    sheet_.title = lib.str(lib.track(track).title);
+    sheet_.named = sheet_.go_artist = true;
+    sheet_verbs_.clear();
+    for (uint32_t a : go_artists_)
+        sheet_verbs_.push_back(artist_name(lib, a));
+}
+
 bool App::np_line(int line, Kind& k, uint32_t& idx) const
 {
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -37570,15 +37657,9 @@ bool App::np_line(int line, Kind& k, uint32_t& idx) const
         idx = at.album;
         return at.album < lib->albums();
     }
-    if (books_on() && at.kind)
-        return false;
     k = Kind::Artist;
-    for (uint32_t i = at.artist_first; i < lib->track_artists_end(t); i++) {
-        idx = lib->track_artist(i);
-        if (artist_row(*lib, artist_list().get(), idx))
-            return true;
-    }
-    return false;
+    idx = np_artists(*lib, t);
+    return idx != kNone;
 }
 
 void App::np_line_tap(int line, int64_t now)
@@ -37591,20 +37672,12 @@ void App::np_line_tap(int line, int64_t now)
     uint32_t t = np_.shown_track();
     go_artists_.clear();
     if (k == Kind::Artist)
-        for (uint32_t i = lib->track(t).artist_first; i < lib->track_artists_end(t); i++)
-            if (artist_row(*lib, artist_list().get(), lib->track_artist(i)))
-                go_artists_.push_back(lib->track_artist(i));
+        np_artists(*lib, t, &go_artists_);
     if (go_artists_.size() < 2) {
         np_go(k == Kind::Artist ? PageId::Artist : PageId::Album, idx, now);
         return;
     }
-    sheet_ = SheetTarget{};
-    sheet_.index = t;
-    sheet_.title = lib->str(lib->track(t).title);
-    sheet_.named = sheet_.go_artist = true;
-    sheet_verbs_.clear();
-    for (uint32_t a : go_artists_)
-        sheet_verbs_.push_back(artist_name(*lib, a));
+    go_artist_ask(*lib, t);
     np_.cancel_touch();
     np_.clear_title_focus();
     sheet_menu(menu_, sheet_, sheet_verbs_, -1, now);

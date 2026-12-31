@@ -3372,6 +3372,8 @@ private:
     std::string search_word(const SearchHits& h) const;
     std::vector<uint32_t> go_targets(const Snapshot& lib, uint32_t track) const;
     void open_track_artists(int64_t now);
+    uint32_t np_artists(const Snapshot& lib, uint32_t track, std::vector<uint32_t>* all = nullptr) const;
+    void go_artist_ask(const Snapshot& lib, uint32_t track);
     bool np_line(int line, Kind& k, uint32_t& idx) const;
     void np_line_tap(int line, int64_t now);
     void np_go(PageId to, uint32_t idx, int64_t now);
@@ -3715,6 +3717,10 @@ private:
     void style_play_req(PlayReq req, uint32_t track, int64_t now, style::SetRef from = {});
     bool style_page_set(style::Verbs& v) const;
     static std::string style_more_word(const std::string& verb);
+    std::string style_sheet_word(const std::string& row) const
+    {
+        return sheet_.more && !sheet_.go_artist ? style_more_word(row) : row;
+    }
     bool style_more_ask(const style::Verbs& v, bool own, bool row, SheetAsk& a);
     uint32_t style_go_album(const style::Verbs& v) const;
     uint32_t style_go_artist(const style::Verbs& v) const;
@@ -3743,6 +3749,7 @@ private:
     void style_menu_feed();
     void style_shared_feed();
     void style_menu_act(int64_t now);
+    void style_menu_artist(uint32_t track, int64_t now);
     bool style_pull_key(const Event& e, int key, int64_t now);
     void style_pull_feed(int64_t now);
     bool mix_ready() const;

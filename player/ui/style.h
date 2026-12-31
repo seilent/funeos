@@ -197,14 +197,17 @@ constexpr Rect digit_rect(int d) { return {kDigitX + d * kDigitW, 0, kDigitX + (
 
 constexpr int kIconSide = px_of(tok::rail_menuIcon), kOnSide = px_of(tok::rail_menuOn), kIconY = kDigitH,
               kIconsX1 = 560;
-constexpr int kIconShuffle = 0, kIconRepeat = 1, kIconPin = 2, kIconDisc = 3, kIconPlay = 4, kIconOne = 5,
-              kIconOnShuffle = 6, kIconOnRepeat = 7, kIconOnOne = 8, kIconOnPin = 9, kIconCells = 10;
+constexpr int kIconShuffle = 0, kIconRepeat = 1, kIconPin = 2, kIconAlbum = 3, kIconPlay = 4, kIconOne = 5,
+              kIconOnShuffle = 6, kIconOnRepeat = 7, kIconOnOne = 8, kIconOnPin = 9, kIconCells = 10,
+              kIconHeart = kIconCells, kIconHearted = kIconHeart + 1, kIconPerson = kIconHearted + 1;
 
 constexpr Rect icon_rect(int i)
 {
     return i < kIconOne ? square(i * kIconSide, kIconY, kIconSide)
                         : square(kIconOne * kIconSide + (i - kIconOne) * kOnSide, kIconY, kOnSide);
 }
+
+constexpr Rect kPersonCell = square(0, (kMarkSide + kIconY - kIconSide) / 2, kIconSide);
 
 constexpr int kLetterX = 640, kLetterSide = 32, kLetterRow = 19;
 
@@ -300,7 +303,7 @@ constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1)
 
 constexpr int kFormSlotH = 96,
               kToastSlotW = px_of(tok::rail_toastW) - px_of(tok::rail_toastInset) - px_of(tok::rail_toastEllipsis);
-constexpr int kFormSlots = 3, kMenuRows = 5;
+constexpr int kFormSlots = 3, kMenuRows = 6;
 constexpr int64_t kMoveWaitMs = 300;
 constexpr int kPushFree = 24, kSwipeLead = 40;
 constexpr int kTabH = px_of(tok::rail_toastMinH), kTabPad = 40, kTabWord = 32, kNoticeRoom = 600;
@@ -692,8 +695,8 @@ struct Card {
     std::string picture, text, subtext;
 };
 
-enum class MenuRow : uint8_t { Shuffle, Repeat, Pin, Album, Library, Play, PageShuffle, Heart };
-enum class MenuValue : uint8_t { None, On, Off, All, One };
+enum class MenuRow : uint8_t { Shuffle, Repeat, Pin, Album, Library, Play, PageShuffle, Heart, Artist };
+enum class MenuValue : uint8_t { None, On, Off, All, One, Dim };
 
 struct Menu {
     int n = 0;
@@ -1190,7 +1193,7 @@ constexpr Rect kSpeedCells{kSpeedX, kVerbY, kCtlX, kVerbY + kPullWordH + kPullSt
 static_assert(kHeartOn.x1 <= kSpeedX && kSpeedCells.y1 <= kMarkH && kHeartOn.y1 <= kMarkH,
               "the hearts and the quick menu's speeds sit in StyMark left of the action icons");
 
-constexpr int kMarkParts = 23;
+constexpr int kMarkParts = 24;
 constexpr Rect mark_part(int i)
 {
     constexpr Rect kPart[] = {
@@ -1216,6 +1219,7 @@ constexpr Rect mark_part(int i)
         {sign_rect(0).x0, kVerbY, kMarkW, kCtlY},
         kHeartOff,
         kHeartOn,
+        kPersonCell,
         kSpeedCells,
     };
     static_assert(sizeof kPart / sizeof kPart[0] == (size_t)kMarkParts, "every part of StyMark is listed");
@@ -1227,7 +1231,7 @@ static_assert(!board::kStyleUi || (all_inside(mark_part, kMarkParts, kMarkW, kMa
               "icons and on squares, Home's labels, the quick menu's battery and its signs, the hold words, its words "
               "with the power set's first ones, its states, the running values' digits, a time's digits with their colon, its "
               "brightness steps, the open rail's digits, the running times, the power set's last words, the "
-              "icons of a page's and a row's actions and the queue page's own two");
+              "icons of a page's and a row's actions, the queue page's own two and the play menu's artist sign");
 static_assert(!board::kStyleUi || px_of(tok::rail_menuNumber) <= kNumberW,
               "an open rail volume digit's cell is as wide as its size");
 
@@ -1707,6 +1711,7 @@ public:
     void pull_away(int64_t now);
     void tabs_off();
     void go_album(uint32_t album, int64_t now);
+    void go_artist(uint32_t artist, int64_t now);
     bool keys_shown(int64_t now) const;
     void form_out(int64_t now);
     void take_out(int64_t now);
@@ -3630,6 +3635,10 @@ private:
     int tile_at(int x, int y, int64_t now) const;
     Rect slot_rows() const;
     void menu_press_at(int tile, bool play, int64_t now);
+    bool menu_dim(int i) const
+    {
+        return menu_run() && i >= 0 && i < wh_.rows.n && wh_.rows.value[i] == MenuValue::Dim;
+    }
     void menu_lift(int64_t now);
     int menu_press_left(int64_t now) const;
     fx menu_pressed(int64_t now) const;
@@ -5017,6 +5026,7 @@ struct NoStyle {
     void pull_away(int64_t now);
     void tabs_off();
     void go_album(uint32_t album, int64_t now);
+    void go_artist(uint32_t artist, int64_t now);
     bool keys_shown(int64_t now) const;
     void form_out(int64_t now);
     void take_out(int64_t now);

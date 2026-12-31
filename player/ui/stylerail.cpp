@@ -129,9 +129,13 @@ static_assert(kOpNarrow < board::kFrameOps && kSectionCount + 3 < board::kFrameO
                   kOpPull > kOpNarrow,
               "the scrub's, the seek band's, the menu's, the battery's, the narrow side's and the pull's ids and the "
               "scrub letters' ids fit the style's op ids");
-static_assert(kOpMenuCell1 + kMenuRows - 2 == kOpMenuTile1 && kOpMenuTile1 + kMenuRows - 1 <= kOpHoldGround &&
-                  kOpLines < kOpMenuCell4 && kOpMenuCell4 < kOpStripVeil,
-              "each play menu tile past the first has its own cell and ground id");
+constexpr uint16_t kOpMenuCell[] = {kOpFormText,      kOpMenuCell1, kOpMenuCell1 + 1,
+                                    kOpMenuCell1 + 2, kOpMenuCell4, kOpHoldWord};
+static_assert(std::size(kOpMenuCell) == (size_t)kMenuRows && kOpMenuCell1 + 3 == kOpMenuTile1 &&
+                  kOpMenuTile1 + kMenuRows - 2 == kOpHoldGround && kOpLines < kOpMenuCell4 &&
+                  kOpMenuCell4 < kOpStripVeil,
+              "each play menu tile past the first has its own cell and ground id, the sixth the hold tab's two: one "
+              "form runs at a time, the menu or the hold");
 static_assert(kOpHoldGround < kOpHoldWord && kOpHoldWord < kOpNarrow && kOpPress < kOpGrowFade,
               "the hold tab's ground and word sit past the forms' ids and the press before the moves");
 static_assert(kOpNpLine > kOpNpVeil && kOpNpLine + kNpQuads - 1 <= kOpNpRows && kOpNpRows < kOpHeroName,
@@ -205,15 +209,15 @@ constexpr uint32_t kCodeInk = 0x000000, kCodePaper = 0xFFFFFF;
 constexpr int kSignWordBase = px_of(tok::rail_textBaseline) - kTextSlotDy;
 static_assert(!board::kStyleUi || (kSignWordBase >= px_of(tok::rail_headerCount) && kSignWordBase < kTextSlotH),
               "the sign in page's state word sits on a text row's baseline in its slot");
-constexpr int kMenuIcon[] = {kIconShuffle, kIconRepeat, kIconPin, kIconDisc, kIconShuffle, kIconPlay, kIconShuffle,
-                             kIconCells};
-static_assert(std::size(kMenuIcon) == (size_t)MenuRow::Heart + 1, "every menu row has its icon");
+constexpr int kMenuIcon[] = {kIconShuffle, kIconRepeat,  kIconPin,   kIconAlbum, kIconShuffle,
+                             kIconPlay,    kIconShuffle, kIconHeart, kIconPerson};
+static_assert(std::size(kMenuIcon) == (size_t)MenuRow::Artist + 1, "every menu row has its icon");
 
 constexpr int menu_cell(MenuRow k, MenuValue v)
 {
     bool on = v == MenuValue::On || v == MenuValue::All || v == MenuValue::One;
     if (k == MenuRow::Heart)
-        return kIconCells + on;
+        return on ? kIconHearted : kIconHeart;
     if (k == MenuRow::Repeat && v == MenuValue::One)
         return kIconOnOne;
     if (!on)
@@ -1359,21 +1363,20 @@ void Style::menu_ops(Frame& f, uint16_t first, int64_t now) const
         if (tile[i].empty() || alpha[i] <= 0)
             continue;
         int c = menu_cell(wh_.rows.row[i], wh_.rows.value[i]);
-        bool on = c >= kIconOnShuffle && c != kIconCells;
-        Rect m = c < kIconCells ? icon_rect(c) : on ? kHeartOn : kHeartOff;
+        bool on = c >= kIconOnShuffle && c != kIconHeart && c != kIconPerson;
+        Rect m = c < kIconCells ? icon_rect(c) : c == kIconPerson ? kPersonCell : on ? kHeartOn : kHeartOff;
         int side = m.x1 - m.x0, cy = (tile_rect(i, now).y0 + tile_rect(i, now).y1) / 2;
         uint32_t rgb = on ? key_ink(ro.seek_fill, ro.key, mix[i], rest[i])
                           : key_ink(ro.on_accent, ro.light, mix[i], rest[i]);
         if (i == wh_.press)
             rgb = held_ink(rgb, on, pressed, ground[i]);
-        uint16_t id = !i ? kOpFormText : i == kMenuRows - 1 ? kOpMenuCell4 : (uint16_t)(kOpMenuCell1 + i - 1);
-        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + id))) {
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpMenuCell[i]))) {
             o->layer = kStyMark;
             o->version = mark_gen_;
             o->src = m;
             o->xf = Xform::at(fx_int(cx - side / 2 - m.x0), fx_int(cy - side / 2 - m.y0));
             o->rgb = rgb;
-            o->a = alpha[i];
+            o->a = menu_dim(i) ? fx_round(fx_mul(fx_int(alpha[i]), tok::alpha_low)) : alpha[i];
             o->clip = tile[i];
         }
     }
@@ -16122,8 +16125,8 @@ void Style::dev_walk(bool off, int64_t now, F&& f) const
         zone(DevZone::Keys, {kScreen.x0, keys_.top, rail, y1}, true, kClsUnclassed);
     if (menu_up(now)) {
         for (int i = 0; i < wh_.rows.n; i++)
-            page({Hit::Menu, i}, target_rect(sd, {Hit::Menu, i}).intersect(kScreen), tile_rect(i, now), true,
-                 i != wh_.lit);
+            page({Hit::Menu, i}, target_rect(sd, {Hit::Menu, i}).intersect(kScreen), tile_rect(i, now),
+                 i != wh_.lit || !menu_dim(i), i != wh_.lit);
         zone(DevZone::Out, kScreen, true);
         return;
     }

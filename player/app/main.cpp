@@ -1251,6 +1251,14 @@ const std::vector<MotionCase>& motion_cases()
         {"playmenugo", 5000, {S::Np, 1, true},
          join({menu_open, turn(2000, true), turn(2200, true), turn(2400, true), play_tap(2600),
                {{3800, {}, kEdge}}})},
+        {"menuartist", 5400, {S::Np, 1, true},
+         join({menu_open, turn(1600, true), turn(1800, true), turn(2000, true), turn(2200, true),
+               turn(3800, true)})},
+        {"menuartistgo", 6000, {S::Np, 1, true},
+         join({menu_open, turn(1600, false), {{2600, {H::Menu, 5}}, {4400, {}, kEdge}}})},
+        {"menuartists", 8000, {S::Np, 1, true},
+         join({menu_open, turn(1600, false), play_tap(2600), {{6400, {}, kEdge}}})},
+        {"lyrartists", 8000, on_lyrics, join({menu_open, turn(1600, false), play_tap(2600), {{6400, {}, kEdge}}})},
         {"playmenuart", 5800, {S::Np, 1, true, false, false, false, false, 0, 0, false, true},
          join({{{0, {H::Next, 1}}, {1400, {}, kRaw, Ev::PlayDown}, {1800, {}, kRaw, Ev::PlayHold}}, turn(2800, true),
                turn(3000, true), turn(3200, true), play_tap(3400), {{4600, {}, kEdge}}})},
@@ -21085,6 +21093,17 @@ std::string fonts_dir();
                     pick_tap(end + 3600, "go to album");
                 if (name == "rowfoldartist")
                     pick_tap(end + 3600, "go to artist");
+                if (name == "menuartists" || name == "lyrartists") {
+                    uint32_t t = 0, n = snap ? snap->tracks() : 0;
+                    while (t < n && snap->track_artists_end(t) - snap->track(t).artist_first < 2)
+                        t++;
+                    if (t == n) {
+                        fprintf(stderr, "funeos: no song with two artists\n");
+                        return 2;
+                    }
+                    acts.push_back({500, [&player, t](int) { player.play({t}, 0, PlayIntent::InOrder); }});
+                    pick_tap(end + 4400, artist_name(*snap, snap->track_artist(snap->track(t).artist_first + 1)));
+                }
                 if (name == "rowfoldover")
                     pick_tap(end + 3600, "start over");
                 if (name == "rowfoldalbumtext")
@@ -22913,6 +22932,11 @@ std::string fonts_dir();
                         "the top at 3400, slowly back at 6400 and a tap beside at 9400, 10400 ms; "
                         "playmenuturn and playmenulet (Now Playing): the play menu's wheel turned while it opens and "
                         "again as it closes at 2000, 3000 ms; Play let go at 870 before the menu, 1600 ms; "
+                        "menuartist, menuartistgo and menuartists (Now Playing): the play menu turned down to Go to "
+                        "album at 2200 and on to Go to artist at 3800, 5400 ms; turned up to Go to artist at 1600, its "
+                        "tile tapped at 2600 and an edge back at 4400, 6000 ms; a song of two artists: Go to artist by "
+                        "Play at 2600, the second one picked at 4400 and an edge back at 6400, 8000 ms; lyrartists: "
+                        "the same from the lyrics page; "
                         "pullturn (Home): the quick menu's wheel turned while it opens and as it closes, 4600 ms; "
                         "pullflickfull (Home), pullflickup (Now Playing) and pullflickback (Albums): the quick menu "
                         "thrown to its full stop from the edge at 600, from its first stop at 2000 and 1800, and back "

@@ -1121,6 +1121,9 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     playmenushared=style:home:1000:1:play:moves:playmenushared:still:accentoff:black:$hold_scheme
     playmenuends=style:np:1000:1:play:moves:playmenuends:still:accentoff:black:$hold_scheme
     playmenugo=style:np:1000:1:play:moves:playmenugo:still:accentoff:black:$hold_scheme
+    menuartist=style:np:1000:1:play:moves:menuartist:still:accentoff:black:$hold_scheme
+    menuartistgo=style:np:1000:1:play:moves:menuartistgo:still:accentoff:black:$hold_scheme
+    menuartists=style:np:1000:1:play:moves:menuartists:still:accentoff:black:$hold_scheme
     playmenuart=style:np:1000:1:play:upnext:moves:playmenuart:still:accentoff:black:$hold_scheme
     playmenuagain=style:np:1000:1:play:moves:playmenuagain:still:accentoff:black:$hold_scheme
     presshome=style:home:1000:0:moves:presshome:still:accentoff:$hold_scheme
@@ -1319,7 +1322,7 @@ done
 for lyric_case in lyrback lyrlines lyrodd lyrwords lyrplain lyrsecond lyrja lyrhe lyrar lyrth lyrdrag lyrtap lyrnext \
     lyrnone lyrlate lyrseek lyrseekprev lyrrail lyrvol lyrmenu lyrmenuword lyrpull lyrpullfar lyrup lyrhold \
     lyrfull lyrsmall lyrmany lyrnextsecond lyrnexttwice lyrnextnext lyrnextback lyrbt lyrset lyrsetvol lyralbum \
-    lyrlater lyrofftwelve lyroffsixty lyrholdtop lyrholdlast lyrcue; do
+    lyrlater lyrofftwelve lyroffsixty lyrholdtop lyrholdlast lyrcue lyrartists; do
     stylemotion_list+=("$lyric_case=style:lyrics:1000:1:play:pos110:clock:upnext:moves:$lyric_case:still:accentoff:black:$hold_scheme")
 done
 if [[ $board == a105 ]]; then

@@ -270,6 +270,7 @@ player_files() {
     done
     install -m 664 "$bb/LICENSE" "$dst/usr/share/doc/funeos/licenses/busybox.txt"
     install -m 664 "$repo/kernel/COPYING" "$dst/usr/share/doc/funeos/licenses/linux.txt"
+    own_terms "$dst/usr/share/doc/funeos/licenses"/*.txt
     stock_font_texts "$work/stock/rootfs" "$repo/build/ap80/player.delete" "$dst"
 }
 

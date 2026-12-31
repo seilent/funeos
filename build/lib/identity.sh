@@ -341,6 +341,15 @@ stock_font_texts() {
     done < "$repo/build/lib/fontlic.txt"
 }
 
+own_terms() {
+    local f own
+    for f in "$@"; do
+        own=$repo/build/lib/licenses/${f##*/}
+        [[ -f $own ]] || continue
+        { printf '\n%s\n\n' "$(printf '=%.0s' {1..76})"; cat "$own"; } >> "$f"
+    done
+}
+
 alsa_tree() {
     local rows k p
     rows=$(python3 "$repo/build/lib/alsalist.py" "$1/usr/share/alsa" "$2/alsa") || die "build/lib/alsalist.py failed"

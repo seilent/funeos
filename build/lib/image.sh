@@ -431,6 +431,7 @@ player_files() {
     done
     install -m 664 "$bb/LICENSE" "$g/usr/share/doc/funeos/licenses/busybox.txt"
     install -m 664 "$repo/kernel/COPYING" "$g/usr/share/doc/funeos/licenses/linux.txt"
+    own_terms "$g/usr/share/doc/funeos/licenses"/*.txt
     stock_font_texts "$u/rootfs" "$repo/$(conf delete)" "$g"
     [[ -f $u/rootfs/$nvram ]] || die "no stock $nvram"
     install -D -m 664 "$u/rootfs/$nvram" "$g/$nvram"
@@ -1302,6 +1303,13 @@ text() {
     add "$mode" "$g" "$p" build
 }
 
+license_add() {
+    local g=$dir/gen/licenses/$2
+    install -D -m 644 "$1" "$g"
+    own_terms "$g"
+    add 644 "$g" "usr/share/doc/funeos/licenses/$2" "$3"
+}
+
 account() {
     case $1 in
         mtp) echo "$id" ;;
@@ -1367,7 +1375,7 @@ stage_rootfs() {
     add 755 "$adbd/$arch/adbd" usr/bin/adbd adbd
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
-    add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
+    license_add "$e2fs/NOTICE" e2fsprogs.txt e2fsprogs
     if [[ -n $mkexf ]]; then
         add 755 "$exf/mkfs.exfat" "${mkexf#/}" exfatprogs
     fi
@@ -1470,7 +1478,7 @@ stage_rootfs() {
     fi
     add 644 "$repo/LICENSE" usr/share/doc/funeos/LICENSE repo
     add 644 "$repo/THIRD_PARTY.md" usr/share/doc/funeos/THIRD_PARTY.md repo
-    add 644 "$bb/LICENSE" usr/share/doc/funeos/licenses/busybox.txt busybox
+    license_add "$bb/LICENSE" busybox.txt busybox
     add 644 "$repo/kernel/COPYING" usr/share/doc/funeos/licenses/linux.txt repo
     lics=("$o/licenses" "$o/audio/$b/licenses" "$adbd/licenses")
     if package mtp; then
@@ -1496,7 +1504,7 @@ stage_rootfs() {
                 cmp -s "$f" "$stage/$p" || die "$p differs between two license sources"
                 continue
             fi
-            add 644 "$f" "$p" license
+            license_add "$f" "${f##*/}" license
         done
     done
     while read -r tag path files; do

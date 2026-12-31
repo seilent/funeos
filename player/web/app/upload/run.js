@@ -659,6 +659,8 @@ export class Uploads {
     for (const x of ending)
       if (await this.landed(x))
         x.state = 'done';
+    if (!f)
+      b.endAt = Date.now();
     this.changed();
     if (f && b.state === 'running')
       this.run();

@@ -23,7 +23,7 @@ namespace {
 
 constexpr size_t kBatteryStack = 65536;
 constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000;
-constexpr int kLowLevel = 16, kHeatPolls = 4;
+constexpr int kLowLevel = 16, kHeatPolls = 4, kFlowPolls = 4;
 constexpr int64_t kSettleMs = 30000, kHeatGapMs = board::kHeatScale.empty() ? 60000 : 90000, kHeatSleptMs = 1000;
 
 size_t text(const std::string& path, char* b, size_t n)
@@ -51,6 +51,13 @@ int number(const std::string& path, int def)
     if (!n || n > 6 || strspn(b, "0123456789") != n)
         return def;
     return atoi(b);
+}
+
+int flow_of(const std::string& path)
+{
+    char b[16];
+    size_t n = text(path, b, sizeof b);
+    return !n || n > 9 || strspn(b, "0123456789") != n ? -1 : atoi(b);
 }
 
 int heat_tenths(int raw)
@@ -89,6 +96,10 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
     p.usb = root + board::kUsbOnline;
     if (kHeat)
         p.heat = root + board::kHeatFile;
+    if (*board::kChargeNow) {
+        p.charger = root + board::kChargerStatus;
+        p.flow = root + board::kChargeNow;
+    }
 #if FD_DEVCTL
     p.dev_capacity = dev_dir + "/capacity";
     p.dev_onbatt = dev_dir + "/onbatt";
@@ -132,6 +143,12 @@ void Battery::read_level(const BatteryPaths& p, Facts& f)
     f.cap = c <= 100 ? c : -1;
     text(p.status, f.status, sizeof f.status);
     f.onbatt = access(p.dev_onbatt.c_str(), F_OK) == 0;
+    if (!p.flow.empty() && !strcmp(f.status, "Charging")) {
+        char end[32];
+        text(p.charger, end, sizeof end);
+        f.ended = !strcmp(end, "Full");
+        f.flow = flow_of(p.flow);
+    }
     f.lowbatt = number(p.dev_lowbatt, 0);
 }
 
@@ -174,7 +191,24 @@ void Battery::show_status()
         shown_ = status_;
 }
 
-void Battery::set(const Facts& f)
+void Battery::follow_flow(const Facts& f, bool polled)
+{
+    if (status_ != "Charging" || f.ended || drain_ || !on_cable()) {
+        no_flow_ = false;
+        flow_n_ = 0;
+        return;
+    }
+    if (!polled || f.flow < 0)
+        return;
+    flow_n_ = (f.flow == 0) == no_flow_ ? 0 : flow_n_ + 1;
+    if (flow_n_ < kFlowPolls)
+        return;
+    no_flow_ = !no_flow_;
+    flow_n_ = 0;
+    log_event("funeos: battery %s\n", no_flow_ ? "on the cable with no charge current" : "charges again");
+}
+
+void Battery::set(const Facts& f, bool polled)
 {
     raw_ = f.cap;
     ac_ = f.ac;
@@ -183,6 +217,7 @@ void Battery::set(const Facts& f)
     mv_ = f.mv;
     onbatt_ = f.onbatt;
     status_ = f.status;
+    follow_flow(f, polled);
     show_status();
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
     ext_ = !drain_ && ext_power(ac_, usb_, f.onbatt, status_);
@@ -353,8 +388,8 @@ bool Battery::land(int64_t now)
             changed();
         return true;
     }
-    set(f);
     bool polled = poll_ && (int32_t)(seen_ - poll_at_) >= 0;
+    set(f, polled);
     if constexpr (kHeat)
         if (std::exchange(heat_ask_, false) || polled)
             heat_poll(f.heat, now);

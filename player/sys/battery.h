@@ -27,6 +27,7 @@ inline bool ext_power(int ac, int usb, bool onbatt, const std::string& status)
 
 struct BatteryPaths {
     std::string capacity, voltage, status, ac, usb, heat, dev_capacity, dev_onbatt, dev_lowbatt, dev_heat;
+    std::string charger, flow;
     static BatteryPaths at(const std::string& root, const std::string& dev_dir);
 };
 
@@ -52,8 +53,8 @@ public:
     int capacity() const { return cap_; }
     int raw() const { return raw_; }
     bool charging() const { return status_charging(status_); }
-    bool charging_shown() const { return status_charging(shown_); }
-    bool charging_now() const { return shown_ == "Charging"; }
+    bool charging_shown() const { return status_charging(shown_) && !no_flow_; }
+    bool charging_now() const { return shown_ == "Charging" && !no_flow_; }
     bool external() const { return ext_; }
     bool powered() const { return powered_; }
     bool on_cable() const { return ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : charging(); }
@@ -73,8 +74,8 @@ public:
 
 private:
     struct Facts {
-        int cap = -1, ac = -1, usb = -1, lowbatt = 0, mv = 0, heat = kNoHeat;
-        bool onbatt = false;
+        int cap = -1, ac = -1, usb = -1, lowbatt = 0, mv = 0, heat = kNoHeat, flow = -1;
+        bool onbatt = false, ended = false;
         char status[32] = {};
     };
     struct Shared;
@@ -85,8 +86,9 @@ private:
     static void* entry(void* arg);
     static void run(Shared& s);
     void ask(bool all);
-    void set(const Facts& f);
+    void set(const Facts& f, bool polled = false);
     void show_status();
+    void follow_flow(const Facts& f, bool polled);
     int paced(int raw);
     void count(int64_t now);
     void heat_poll(int v, int64_t now);
@@ -100,10 +102,10 @@ private:
     int64_t heat_from_ = -1, heat_at_ = 0, heat_asked_ = 0, heat_slept_ = 0;
     uint32_t want_ = 0, seen_ = 0, poll_at_ = 0;
     int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
-    int heat_ = kNoHeat, heat_n_ = 0, heat_kinds_ = 0;
+    int heat_ = kNoHeat, heat_n_ = 0, heat_kinds_ = 0, flow_n_ = 0;
     std::array<int, kHeatKinds> heat_raw_{};
     bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false, drain_ = false;
-    bool onbatt_ = false, hot_ = false, heat_ask_ = false, heat_said_ = false, heat_held_ = false;
+    bool onbatt_ = false, no_flow_ = false, hot_ = false, heat_ask_ = false, heat_said_ = false, heat_held_ = false;
 };
 
 }

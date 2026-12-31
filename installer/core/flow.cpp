@@ -800,8 +800,8 @@ std::string Flow::state_name() const
     if (j_.has("unlock_start") && !refused)
         return left && unlocked ? "The bootloader is unlocked, and Android was reset."
                                 : "The bootloader is unlocked or still unlocking. Unlocking resets Android.";
-    if (refused && left)
-        return "The bootloader is still locked. Android is unchanged.";
+    if (refused)
+        return "The bootloader is still locked. Android may have been reset.";
     if (j_.has("to_fastboot"))
         return left ? "Nothing on the player was changed. Android is starting."
                     : "The player is in its bootloader. Android is unchanged.";
@@ -2900,7 +2900,8 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (r.status == FbStatus::Fail) {
         j_.add("unlock_done", "refused " + unix_text());
         std::string stay = loader_end(fb);
-        return stop("unlock", "The player refused the unlock (" + journal_shown(r.text) + ")." + stay);
+        return stop("unlock", "The player refused to unlock its bootloader (" + journal_shown(r.text) +
+                                  "). Android on the player may have been reset." + stay);
     }
     if (r.status == FbStatus::Timeout)
         return again();

@@ -7165,8 +7165,10 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
                 w = setup_repair(disk, k);
             if (!w.empty())
                 return w;
-            if (dev.empty())
+            if (dev.empty()) {
+                fprintf(stderr, "funeos: setup no funeos partition device\n");
                 return std::string("storage layout damaged");
+            }
             return setup_format(disk, k, format_io(dev, run + "/format"));
         });
     };
@@ -7217,8 +7219,10 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
             } else if (a == SetupPage::Act::Start && !k.sizes.empty()) {
                 Split s = k.sizes[(size_t)page.pick()].split;
                 start("setting up storage", "writing", [&disk, &k, s, run]() mutable {
-                    if (!fresh_guid(s.guid))
+                    if (!fresh_guid(s.guid)) {
+                        fprintf(stderr, "funeos: setup no random guid\n");
                         return std::string("setup failed");
+                    }
                     std::string w = stop_copy(run + "/funeos-stockcopy.pid");
                     if (!w.empty())
                         return w;

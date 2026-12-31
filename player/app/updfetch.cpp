@@ -555,6 +555,7 @@ void UpdFetch::got_list(const std::string& text, int64_t now)
         return;
     }
     if (!row_.sig.empty()) {
+        log_event("funeos: update look, signature of %s from the list\n", row_.version.c_str());
         got_sig(row_.sig, now);
         return;
     }

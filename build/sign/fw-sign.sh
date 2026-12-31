@@ -68,18 +68,38 @@ read -r kid point < <(python3 "${st[@]}" pub --key "$key")
 key_row firmware
 fwsig=${FUNEOS_FWSIG:-$a/$board_outdir/host/funeos-fwsig}
 held=$a/work/out/.fw-sign-held/$tag-$board
-sign() { python3 "${st[@]}" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$1" --out "$2"; }
+sign() { python3 "${st[@]}" sign --key "$key" --board "$board" --version "$tag" --seq "$seq" --image "$1" --out "$2" "${@:3}"; }
 sha() { sha256sum < "$1" | cut -c1-64; }
 sums() {
     if ((kf_trailer)); then
         printf '%s  %s\n%s  %s.sig\niso %s\nkey %s\nrev %s\nseq %s\n' "$(sha "$1/$name")" "$name" "$(sha "$1/$name.sig")" \
             "$name" "$sa" "$kid" "$(field "$a" rev)" "$seq"
+    elif ((kf_inside)); then
+        printf '%s  %s\n%s  %s.sig\nbuilt %s\nkey %s\nrev %s\nseq %s\n' "$(sha "$1/$name")" "$name" \
+            "$(sha "$1/$name.sig")" "$name" "$sa" "$kid" "$(field "$a" rev)" "$seq"
     else
         printf '%s  %s\n%s  %s.sig\nkey %s\nrev %s\nseq %s\n' "$sa" "$name" "$(sha "$1/$name.sig")" "$name" "$kid" \
             "$(field "$a" rev)" "$seq"
     fi
 }
 checks() {
+    if ((kf_inside)); then
+        "$fwsig" --sidecar "$1/$name" "$1/$name.sig" "$seq" || die "$fwsig refuses the statement over $1/$name"
+        python3 "${st[@]}" check --image "$1/$name" --statement "$1/$name.sig" --board "$board" ||
+            die "$1/$name.sig does not check over $1/$name"
+        python3 "${st[@]}" outside --image "$1/$name" --out "$1/$name.built" --statement "$1/$name.in" > /dev/null &&
+            cmp -s "$1/$name.built" "$img" && cmp -s "$1/$name.in" "$1/$name.s1" ||
+            die "$1/$name without its inner statement is not $img"
+        rm -f "$1/$name.built" "$1/$name.in"
+        python3 "${st[@]}" check --head --image "$1/$name" --statement "$1/$name.s1" --board "$board" ||
+            die "the inner statement does not check over the head of $1/$name"
+        python3 "${st[@]}" same "$1/$name.s1" "$1/$name.sig" ||
+            die "the inner statement and $1/$name.sig name another key, board, version or seq"
+        cmp -s "$1/$name.sha256" <(printf '%s  %s\n' "$(sha "$1/$name")" "$name") ||
+            die "$1/$name.sha256 is not the sum of $1/$name"
+        [[ -z $kp_rec ]] || kind_prev_check "$1/$name.prev" "$1/$name"
+        return 0
+    fi
     if ((!kf_trailer)); then
         "$fwsig" "$img" "$1/$name.sig" "$seq" || die "$fwsig refuses the statement over $img"
         return 0
@@ -95,8 +115,10 @@ checks() {
 publish() {
     mkdir -p "$review/$tag"
     tee "$review/$tag/sums-$board.txt" < "$held/sums"
-    if ((kf_trailer)); then
+    if ((kf_trailer || kf_inside)); then
         mkdir -p "$a/$kf_dir" "$b/$kf_dir"
+        [[ ! -f $held/$name.prev ]] || cp "$held/$name.prev" "$b/$kf_dir/"
+        [[ ! -f $held/$name.prev ]] || cp "$held/$name.prev" "$a/$kf_dir/"
         cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$b/$kf_dir/"
         cp "$held/$name" "$held/$name.sig" "$held/$name.sha256" "$a/$kf_dir/"
         rm -rf "${held:?}"
@@ -123,7 +145,7 @@ if [[ -f $ledger ]]; then
     if [[ -n $line && -z $resign ]]; then
         [[ -f $held/$name.sig && -f $held/sums && $(sha "$held/$name.sig") == "$(awk '{print $5}' <<< "$line")" &&
             $(awk '{print NF}' <<< "$line") == "$kf_fields" &&
-            ($kf_trailer == 0 || (-f $held/$name && $(sha "$held/$name") == "$(awk '{print $7}' <<< "$line")")) ]] ||
+            ($kf_inside == 0 || -f $held/$name) && ($kf_trailer == 0 || (-f $held/$name && $(sha "$held/$name") == "$(awk '{print $7}' <<< "$line")")) ]] ||
             die "$tag is already signed for $board in $ledger"
         checks "$held"
         cmp -s "$held/sums" <(sums "$held") || die "the held $held/sums is not the record of $held/$name.sig"
@@ -180,6 +202,14 @@ if ((kf_trailer)); then
     printf '%s  %s\n' "$(sha "$w/$name")" "$name" > "$w/$name.sha256"
     checks "$w"
     line="$tag $board $seq $kid $(sha "$w/$name.sig") $kt $(sha "$w/$name") $sa"
+elif ((kf_inside)); then
+    sign "$img" "$w/$name.s1" --head
+    python3 "${st[@]}" inside --image "$img" --statement "$w/$name.s1" --out "$w/$name"
+    sign "$w/$name" "$w/$name.sig"
+    printf '%s  %s\n' "$(sha "$w/$name")" "$name" > "$w/$name.sha256"
+    [[ -z $kp_rec ]] || printf '%s %s\n' "$(sha "$w/$name")" "$kp_rec" > "$w/$name.prev"
+    checks "$w"
+    line="$tag $board $seq $kid $(sha "$w/$name.sig") $kt"
 else
     sign "$img" "$w/$name.sig"
     checks "$w"

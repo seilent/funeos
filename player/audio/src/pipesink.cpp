@@ -206,7 +206,7 @@ bool PipeSink::start(const PcmFormat& in, SinkInfo& info)
     info.period = kStep;
     info.buffer = kStep * 4;
     tpdf_.s = kPipeSeed;
-    gain_now_ = std::min(gain_now_, int32_t(std::min<int64_t>(1 << 29, gain_.load() * std::min(makeup_, makeup_was_) >> 16)));
+    gain_now_ = std::min(gain_now_, gain_target());
     open_ = true;
     drained_ = false;
     bound_ = false;
@@ -371,11 +371,20 @@ bool PipeSink::retune(const PcmFormat& in, SinkInfo& info)
     return true;
 }
 
+int32_t PipeSink::gain_target() const { return int32_t(std::min<int64_t>(1 << 29, gain_.load() * makeup_ >> 16)); }
+
 void PipeSink::set_makeup(int half_db)
 {
     static_assert(kBassStep == 10 && kBassModes == 2);
-    makeup_was_ = makeup_;
     makeup_ = half_db >= 20 ? 207243 : half_db >= 10 ? 116541 : 1 << 16;
+    gain_now_ = std::min(gain_now_, gain_target());
+}
+
+bool PipeSink::makeup_gain(int32_t& now, int32_t& top) const
+{
+    now = gain_now_;
+    top = gain_target();
+    return true;
 }
 
 int PipeSink::write(const void* data, uint32_t frames)
@@ -391,7 +400,7 @@ int PipeSink::write(const void* data, uint32_t frames)
     uint32_t done = 0;
     dropped_ += unsent_;
     unsent_ = 0;
-    int64_t target = std::min<int64_t>(1 << 29, gain_.load() * makeup_ >> 16);
+    int64_t target = gain_target();
     int64_t step = std::max<int64_t>(1, (int64_t(1) << 29) * frames / (int64_t(in_.rate) * kGainRampMs / 1000));
     gain_now_ = int32_t(gain_now_ < target ? std::min(target, gain_now_ + step) : std::max(target, gain_now_ - step));
     int32_t gain = gain_now_;

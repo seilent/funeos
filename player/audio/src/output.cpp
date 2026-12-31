@@ -769,7 +769,7 @@ void Engine::output_loop()
     const EqRateRow* row = nullptr;
     const EqRateRow* tail = nullptr;
     uint32_t row_link = 0;
-    uint64_t tail_from = 0;
+    uint64_t tail_from = 0, bs_from = 0;
     int8_t rec_eqb[kEqOuts];
     memset(rec_eqb, -1, sizeof rec_eqb);
     uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
@@ -2674,6 +2674,7 @@ void Engine::output_loop()
         eq_restart();
         if (tail)
             tail_from = written;
+        bs_from = std::min(bs_from, written);
         line_cut = true;
         pre_cur = -1;
         xf_restart();
@@ -2809,6 +2810,9 @@ void Engine::output_loop()
         if (debug_.load(std::memory_order_relaxed))
             fprintf(stderr, "funeos: bass %d preamp %d makeup %d n %llu\n", mode, -mode * kBassStep, m,
                     (unsigned long long)written);
+        int32_t now = 0, top = 0;
+        if (debug_.load(std::memory_order_relaxed) && sink_->makeup_gain(now, top))
+            fprintf(stderr, "funeos: bass %d on bluetooth, gain %d of %d\n", mode, now, top);
         return true;
     };
 
@@ -3385,6 +3389,7 @@ void Engine::output_loop()
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
+        bs_from = 0;
         lng = lw;
         lp_reset(true);
         arm_fade();
@@ -3450,6 +3455,7 @@ void Engine::output_loop()
         anchored = false;
         have_resume = false;
         hist_head = hist_count = 0;
+        bs_from = 0;
         fade_at = 0;
         stage_rs_.reset();
         gain_log = true;
@@ -3583,6 +3589,7 @@ void Engine::output_loop()
             replay = 0;
             fill = 0;
             hist_head = hist_count = 0;
+            bs_from = 0;
             line_cut = true;
         }
         replay_dac = sink_->eq_dac();
@@ -3769,6 +3776,8 @@ void Engine::output_loop()
         ra_t = ra_over = ra_late = 0;
         begin_stat();
         select_row();
+        if (bs_cur != bs_hist)
+            bs_from = written + 1;
         bool redo = std::exchange(eq_moved, false) || tail_from > written;
         uint32_t n = replay;
         replay = 0;
@@ -3789,7 +3798,7 @@ void Engine::output_loop()
             if (gain_on && !dop)
                 usb_target(info.channels, hist_want);
             bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
-            if (!dop && (sink_->eq_dac() != replay_dac || bs_cur != bs_hist || mixed || usb_moved || (redo && n)))
+            if (!dop && (sink_->eq_dac() != replay_dac || bs_from > written || mixed || usb_moved || (redo && n)))
                 rerender(n);
             else
                 rewrite(n);
@@ -3989,7 +3998,7 @@ void Engine::output_loop()
                                 arm_fade();
                             if (dop)
                                 dop_start();
-                            if (tail_from > written)
+                            if (tail_from > written || bs_from > written)
                                 rerender(uint32_t(pos - hw));
                             else
                                 rewrite(uint32_t(pos - hw));
@@ -4009,6 +4018,7 @@ void Engine::output_loop()
                         if (lng)
                             lp_rebase();
                         hist_head = hist_count = 0;
+                        bs_from = 0;
                         line_cut = true;
                         tail_from = 0;
                         usb_g[0] = usb_g[1] = -1;
@@ -4770,6 +4780,7 @@ void Engine::output_loop()
         nb = 0;
         last_gen = 0;
         hist_head = hist_count = 0;
+        bs_from = 0;
         lng = false;
         lp_reset(true);
         arm_fade();
@@ -4890,6 +4901,7 @@ void Engine::output_loop()
             replay = 0;
             have_resume = false;
             hist_head = hist_count = 0;
+            bs_from = 0;
             m.l_silent = false;
             m.nspan = 0;
             flushes_.fetch_add(1, std::memory_order_release);
@@ -5709,6 +5721,7 @@ void Engine::output_loop()
                 block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
                 ra_t = ra_over = ra_late = 0;
                 hist_head = hist_count = 0;
+                bs_from = 0;
                 eq_restart();
                 pre_cur = -1;
                 gain_log = true;

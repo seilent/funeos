@@ -4367,6 +4367,7 @@ private:
     std::string fit(const TextStyle& st, const std::string& s, int w64) const;
     int draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                   bool right) const;
+    void draw_high(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb, int room) const;
     int digit_w64(const TextStyle& st) const;
     int draw_tabular(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                      bool right) const;

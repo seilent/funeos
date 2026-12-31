@@ -337,8 +337,7 @@ constexpr bool in_slot(fx base, fx size, int dy) { return px_of(base) - px_of(si
 
 constexpr int kTrackRowsFit = rows_fit(tok::rail_trackTop, tok::rail_trackPitch);
 constexpr Rect kHeadSlot = art_slot(kArtSlots);
-constexpr int kHeadBase = kHeadSlot.y0 - kArtSlotDy + px_of(tok::rail_artTitleBaseline);
-constexpr int kHeroHeadBase = kHeadSlot.y0 + 58;
+constexpr int kHeadBase = kHeadSlot.y0 + 58, kHeroHeadBase = kHeadBase;
 constexpr int kSetBoxes = std::max(kNpBoxes, kHomeLines);
 constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + kHomeWords + 1 + 2 * kRecentDraws,
                                          kHeroBoxes + 1 + kTrackRowsFit + 1, kTextRowsFit + 1, 2 * (kArtRowsFit + 1),
@@ -380,8 +379,7 @@ static_assert(kArtSlots >= kArtRowsFit + 1 + 2 * kArtAbove &&
               "a row ring holds every row a scroll shows and as many rows below as it keeps above");
 static_assert(kHeadSlot.y1 <= kPortraitH && art_slot(kArtSlots - 1).y1 <= kHeadSlot.y0 &&
                   text_slot(kTextSlots - 1).y1 <= kHeadSlot.y0 &&
-                  px_of(tok::rail_header) <= px_of(tok::rail_artTitle) &&
-                  in_slot(tok::rail_artTitleBaseline, tok::rail_header, kArtSlotDy),
+                  kHeadBase - px_of(tok::rail_header) >= kHeadSlot.y0,
               "the header word's slot sits below both row rings in the StyL extent and holds the word");
 static_assert(all_inside(art_slot, kArtSlots, kPortraitW, kPortraitH) &&
                   all_inside(text_slot, kTextSlots, kPortraitW, kPortraitH),
@@ -14977,8 +14975,8 @@ void Style::paint_artist_row(Canvas& c, const Side& sd, int row) const
     if (title && it.tracked)
         draw_tabular(c, kTrackNumber, it.number, px_of(tok::rail_contentX0), s.y0 + kFaceBase, r.text2, false);
     if (title)
-        draw_line(c, rf.title, rf.line, rf.x, s.y0 + kFaceBase,
-                  it.tracked && it.track == shown_.track ? tint_to_.key : r.light, false);
+        draw_high(c, rf.title, rf.line, rf.x, s.y0 + kFaceBase,
+                  it.tracked && it.track == shown_.track ? tint_to_.key : r.light, kFaceBase);
     if (low)
         draw_line(c, rf.sub, rf.sub_line, rf.x, sub.y0 + kFaceBase, r.text2, false);
 }
@@ -15219,7 +15217,7 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
         int title = top + px_of(tok::rail_artTitleBaseline);
         if (queue_list(sd))
             draw_tabular(c, kNpTimes, it.time, x1, title, ink(r.text2), true);
-        draw_line(c, rf.title, rf.line, rf.x + dx, title, ink(r.light), false);
+        draw_high(c, rf.title, rf.line, rf.x + dx, title, ink(r.light), px_of(tok::rail_artTitleBaseline) - kArtSlotDy);
         draw_line(c, rf.sub, rf.sub_line, rf.x + dx, top + px_of(tok::rail_artSubBaseline), ink(r.text2), false);
         return;
     }
@@ -15229,7 +15227,7 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
         draw_tabular(c, kTrackNumber, it.number, x0, base, ink(r.text2), false);
         RowFit rf = row_fit(sd, it, draw_tabular(c, times, it.time, x1, base, ink(r.text2), true));
         bool mark = it.track == shown_.track || (shown_.album != sd.item && it.track == book_mark(sd));
-        draw_line(c, rf.title, rf.line, rf.x + dx, base, ink(mark ? tint_to_.key : r.light), false);
+        draw_high(c, rf.title, rf.line, rf.x + dx, base, ink(mark ? tint_to_.key : r.light), kFaceBase);
         return;
     }
     int off = fx_round(fx_mul(fx_int(100), tok::rail_menuFade));
@@ -15243,9 +15241,9 @@ void Style::row_lines(Canvas& c, const Side& sd, const Item& it, int top, int dx
                      : it.line || it.head          ? r.text2
                      : it.marked                   ? (set_page(sd) ? tint_to_.key : r.key)
                                                    : tone(r.light);
-    draw_line(c, rf.title, rf.line, rf.x + dx, base, ink(title), false);
+    draw_high(c, rf.title, rf.line, rf.x + dx, base, ink(title), kFaceBase);
     if (!it.pair.empty())
-        draw_line(c, rf.title, it.pair, kMenuNoX + dx, base, ink(title), false);
+        draw_high(c, rf.title, it.pair, kMenuNoX + dx, base, ink(title), kFaceBase);
 }
 
 void Style::paint_press(Canvas& c) const
@@ -15615,8 +15613,8 @@ void Style::next_lines(Canvas& c, const Slot& sl, int k, int top, int tx, int x1
     if (tw > 0)
         draw_tabular(c, kNpTimes, next_text(next_secs(sl, k, sl.second)), x1,
                      top + px_of(tok::rail_nextTitleBaseline), ink(r.text2), true);
-    draw_line(c, kNextTitle, fit(kNextTitle, w.title, (cut - tx) * 64), tx, top + px_of(tok::rail_nextTitleBaseline),
-              ink(r.light), false);
+    draw_high(c, kNextTitle, fit(kNextTitle, w.title, (cut - tx) * 64), tx, top + px_of(tok::rail_nextTitleBaseline),
+              ink(r.light), px_of(tok::rail_nextTitleBaseline) - kNextDy);
     draw_line(c, kNextSub, fit(kNextSub, w.artist, (cut - tx) * 64), tx, top + px_of(tok::rail_nextSubBaseline),
               ink(r.text2), false);
 }

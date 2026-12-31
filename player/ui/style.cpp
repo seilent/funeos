@@ -10457,6 +10457,16 @@ int Style::draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x
     return w64;
 }
 
+void Style::draw_high(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
+                      int room) const
+{
+    TextStyle t = st;
+    if (s.find('\xE0') != std::string::npos)
+        if (int top64 = fonts_.run(st, s, Dir::Auto).ink_top64; top64 > (room + 1) * 64)
+            t.px = st.px * room * 64 / top64;
+    draw_line(c, t, s, x, base, rgb, false);
+}
+
 int Style::digit_w64(const TextStyle& st) const
 {
     TextStyle t = st;

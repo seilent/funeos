@@ -325,6 +325,7 @@ public:
     }
     bool paired_headset() const;
     bool any_saved() const;
+    void saved_sync();
     bool candidate(const BtDevice& d) const;
     bool role_peer(const BtDevice& d) const;
     std::string headset_on() const;

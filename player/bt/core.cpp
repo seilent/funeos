@@ -2384,6 +2384,19 @@ bool BtCore::any_saved() const
     return headset_gone_ || bonds_gone_;
 }
 
+void BtCore::saved_sync()
+{
+    if (!ready_ && !sw_.active)
+        return;
+    saved_ = any_saved();
+    headsets_ = paired_headset();
+    if ((ready_ || exiting_) && listed_ && !hosted_ && !saved_ && (!known_file_ || !known_.empty())) {
+        known_.clear();
+        known_save();
+        known_file_ = true;
+    }
+}
+
 bool BtCore::way_known(const BtDevice& d) const
 {
     int i = known_at(d.path);
@@ -3157,13 +3170,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     agent_on_ = false;
     agent_call_ = 0;
     own_pairs_.clear();
-    saved_ = any_saved();
-    if (ready_ && listed_ && !hosted_ && !saved_ && (!known_file_ || !known_.empty())) {
-        known_.clear();
-        known_save();
-        known_file_ = true;
-    }
-    headsets_ = paired_headset();
+    saved_sync();
     headset_gone_ = bonds_gone_ = false;
     close_companion("", false);
     repair_end(false, "stack down");
@@ -3498,7 +3505,7 @@ void BtCore::begin_exit(int64_t now)
             if (!hosted_ && d.path != m_.last_phone)
                 remove_device(d.path, "stack exit before its services");
         }
-    headsets_ = paired_headset();
+    saved_sync();
     sw_ = Switch();
     run_clear();
     watch_ = Watch();

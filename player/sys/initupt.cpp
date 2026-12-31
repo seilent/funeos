@@ -65,7 +65,7 @@ UptCheck init_check_upt(const std::string& path, const std::atomic<bool>* cancel
     if (!info)
         return UptCheck::Ok;
     UptSig s;
-    if (upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s) != UptError::Ok)
+    if (upt_sig(path + ".sig", head, sha, (uint64_t)st.st_size, floor, s) != UptError::Ok)
         return UptCheck::Bad;
     info->sign = s.sign;
     info->version = s.version;

@@ -17,6 +17,7 @@
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
 #include "../sys/battery.h"
+#include "../sys/a105upt.h"
 #include "../sys/upttext.h"
 #include "../ui/accent.h"
 #include "../ui/tokens.h"
@@ -853,11 +854,12 @@ void Rescue::refresh()
             view_.upt = n;
     view_.image = !view_.upt.empty();
     view_.upt_older.clear();
-    sig::FwStatement s;
-    if (board::kUpdateKind == board::UpdateKind::InitUpt && view_.image &&
-        sig::fw_sidecar((env_.card + "/" + view_.upt + ".sig").c_str(), s) && s.seq < sig::running_seq() &&
-        fw_name_ok(s.version))
-        view_.upt_older = s.version;
+    if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
+        sig::FwStatement s;
+        if (view_.image && upt_statement(env_.card + "/" + view_.upt, s) && s.seq < sig::running_seq() &&
+            fw_name_ok(s.version))
+            view_.upt_older = s.version;
+    }
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
     view_.usb_on =
         usb_debug_value(settings_trusted(env_.data) ? read_small(env_.data + "/settings.ini") : "", marker) == "on";

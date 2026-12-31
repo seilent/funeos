@@ -76,6 +76,7 @@ enum class FwCheck { Ok, Layout, Key, Board, Size, Older, Signature };
 enum class FwForm { None, Trailer, Damaged, Sidecar };
 
 bool parse_fw(const uint8_t* p, size_t n, FwStatement& st);
+bool fw_marked(const uint8_t* p, size_t n, std::string& statement);
 FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
 FwCheck verify_fw(const FwStatement& st);
 FwCheck check_seq(const FwStatement& st, uint32_t floor);

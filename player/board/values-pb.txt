@@ -310,6 +310,8 @@ trait kChargeStopMv 0
 trait kChargeStartMv 0
 trait kChargeRegs ""
 trait kChargeNow ""
+trait kDrainLowMv 0
+trait kDrainOffMv 0
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000

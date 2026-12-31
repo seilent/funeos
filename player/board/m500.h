@@ -329,6 +329,7 @@ constexpr std::array<int8_t, 11> kLedDefaults{{0, 2, 3, 4, 6, 5, 1, 6, -1, -1, 7
 constexpr const char* kBatterySupply = "/sys/class/power_supply/cw2015";
 constexpr const char* kAcOnline = "/sys/class/power_supply/mp2731-charger/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/tcpm-source-psy-7-0022/online";
+constexpr int kDrainLowMv = 3500;
 constexpr bool kExtNeedsCharging = false;
 constexpr bool kBatteryGauge = true;
 constexpr const char* kSetupDisk = "";

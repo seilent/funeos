@@ -312,6 +312,8 @@ trait kChargeStopMv 0
 trait kChargeStartMv 0
 trait kChargeRegs "/sys/bus/i2c/devices/0-006a/charge_info"
 trait kChargeNow "/sys/class/power_supply/bq25890-charger/constant_charge_current"
+trait kDrainLowMv 3500
+trait kDrainOffMv 3400
 trait kBlockDir "/dev"
 trait kCardNodesMdev 0
 trait kKeyOffBoundMs 10000

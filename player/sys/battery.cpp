@@ -84,11 +84,45 @@ struct Battery::Shared {
     Facts out;
 };
 
+bool DrainWatch::add(int mv, bool flows, int64_t now)
+{
+    if (from_ >= 0 && now - at_ > kGapMs)
+        reset();
+    if (from_ < 0)
+        from_ = now;
+    at_ = now;
+    sum_ += mv;
+    reads_++;
+    flows_ += flows;
+    if (now - from_ < kStepMs)
+        return false;
+    int mean = sum_ / reads_;
+    bool charged = flows_ * 2 >= reads_;
+    from_ = now;
+    sum_ = reads_ = flows_ = 0;
+    charged_ = charged ? charged_ + 1 : 0;
+    if (charged_ >= 2)
+        full_ = 0;
+    if (charged_)
+        return false;
+    std::rotate(mean_.begin(), mean_.begin() + 1, mean_.end());
+    mean_.back() = mean;
+    full_ = std::min(full_ + 1, (int)mean_.size());
+    return true;
+}
+
+bool DrainWatch::falls() const
+{
+    auto mid = mean_.begin() + 5;
+    return full_ == (int)mean_.size() && mv() <= mean_[6] - kFallMv && mean_[5] <= mean_[2] - kFallMv &&
+           *std::max_element(mid, mean_.end()) <= *std::max_element(mean_.begin(), mid) - kFallMv;
+}
+
 BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_dir)
 {
     BatteryPaths p;
     p.capacity = root + board::kBatterySupply + "/capacity";
-    if (board::kLpaSleep || board::kRechargeMv || *board::kChargeStop)
+    if (board::kLpaSleep || board::kRechargeMv || *board::kChargeStop || board::kDrainLowMv)
         p.voltage = root + board::kBatterySupply + "/voltage_now";
     p.status = root + board::kBatterySupply + "/status";
     if (*board::kAcOnline)
@@ -103,6 +137,9 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
 #if FD_DEVCTL
     p.dev_capacity = dev_dir + "/capacity";
     p.dev_onbatt = dev_dir + "/onbatt";
+    p.dev_mv = dev_dir + "/cellmv";
+    p.dev_flow = dev_dir + "/chargeua";
+    p.dev_status = dev_dir + "/battstatus";
     p.dev_lowbatt = dev_dir + "/lowbatt";
     p.dev_heat = dev_dir + "/batttemp";
 #else
@@ -138,16 +175,16 @@ void Battery::read_level(const BatteryPaths& p, Facts& f)
 {
     char b[16];
     text(p.voltage, b, sizeof b);
-    f.mv = atoi(b) / 1000;
+    f.mv = number(p.dev_mv, atoi(b) / 1000);
     int c = number(access(p.dev_capacity.c_str(), F_OK) == 0 ? p.dev_capacity : p.capacity, -1);
     f.cap = c <= 100 ? c : -1;
-    text(p.status, f.status, sizeof f.status);
+    text(access(p.dev_status.c_str(), F_OK) == 0 ? p.dev_status : p.status, f.status, sizeof f.status);
     f.onbatt = access(p.dev_onbatt.c_str(), F_OK) == 0;
     if (!p.flow.empty() && !strcmp(f.status, "Charging")) {
         char end[32];
         text(p.charger, end, sizeof end);
         f.ended = !strcmp(end, "Full");
-        f.flow = flow_of(p.flow);
+        f.flow = flow_of(access(p.dev_flow.c_str(), F_OK) == 0 ? p.dev_flow : p.flow);
     }
     f.lowbatt = number(p.dev_lowbatt, 0);
 }
@@ -218,6 +255,9 @@ void Battery::set(const Facts& f, bool polled)
     onbatt_ = f.onbatt;
     status_ = f.status;
     follow_flow(f, polled);
+    flow_ = f.flow;
+    if (!on_cable())
+        drains_.reset();
     show_status();
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
     ext_ = !drain_ && ext_power(ac_, usb_, f.onbatt, status_);
@@ -384,8 +424,10 @@ bool Battery::land(int64_t now)
         ac_ = f.ac;
         usb_ = f.usb;
         show_status();
-        if (turned)
+        if (turned) {
+            drains_.reset();
             changed();
+        }
         return true;
     }
     bool polled = poll_ && (int32_t)(seen_ - poll_at_) >= 0;
@@ -437,13 +479,51 @@ void Battery::heat_poll(int raw, int64_t now)
     heat_ = hot_ ? heat_ : v;
 }
 
+void Battery::count_cable()
+{
+    if (cap_ < 0 || mv_ <= 0 || status_.empty())
+        return;
+    constexpr bool kFlow = *board::kChargeNow != '\0';
+    if (kFlow && status_ != "Charging") {
+        drains_.reset();
+        return;
+    }
+    if (kFlow && flow_ < 0)
+        return;
+    bool step = drains_.add(mv_, flow_ > 0, clock_ms(CLOCK_BOOTTIME));
+    if (drain_told_ && (drains_.charged() || mv_ > board::kDrainLowMv + 100)) {
+        drain_told_ = false;
+        flags_ = 0;
+    }
+    if (!step || flow_ > 0 || !drains_.falls())
+        return;
+    int mv = drains_.mv();
+    if (mv <= board::kDrainLowMv && !drain_told_) {
+        drain_told_ = true;
+        flags_ = 7;
+        ev_.push_back({BatteryEvent::Low, capacity()});
+        log_event("funeos: battery low on the cable, %d mV\n", mv);
+    } else if (board::kDrainOffMv && mv <= board::kDrainOffMv && !fired_) {
+        fired_ = true;
+        ev_.push_back({BatteryEvent::PowerOff, cap_});
+        fprintf(stderr, "funeos: battery drains on the cable, %d mV, power off\n", mv);
+    }
+}
+
 void Battery::count(int64_t now)
 {
     if (now - start_ < kSettleMs)
         return;
+    bool held = board::kDrainLowMv && on_cable() && !onbatt_;
+    if (held)
+        count_cable();
     if (ext_ || cap_ < 0) {
         low_n_ = 0;
         return;
+    }
+    if (!held) {
+        drains_.reset();
+        drain_told_ = false;
     }
     if (cap_ >= 16)
         flags_ = 0;

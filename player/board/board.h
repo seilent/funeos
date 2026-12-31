@@ -128,6 +128,7 @@ constexpr const char* kChargeStop = "";
 constexpr int kChargeStopMv = 0, kChargeStartMv = 0;
 constexpr const char* kChargeRegs = "";
 constexpr const char* kChargeNow = "";
+constexpr int kDrainLowMv = 0, kDrainOffMv = 0;
 constexpr const char* kHeatFile = "";
 constexpr std::array<int, 0> kHeatVoid{};
 constexpr std::array<std::array<int, 2>, 0> kHeatScale{};
@@ -243,6 +244,8 @@ static_assert((*fd::board::kHeatFile != '\0') == !fd::board::kHeatVoid.empty(),
               "a battery temperature file has the values that are no reading");
 static_assert(!*fd::board::kChargeRegs || (*fd::board::kChargeNow && *fd::board::kChargerStatus),
               "a charger set by register has its measured current and its status");
+static_assert(!fd::board::kDrainOffMv || fd::board::kDrainLowMv > fd::board::kDrainOffMv,
+              "a battery that drains on the cable is low before it is empty");
 static_assert(!fd::board::kLineNeedsJack || (fd::board::kOutputPortLine >= 0 &&
                                              fd::board::kJackKind == fd::board::JackKind::Switch),
               "a line out that waits for a plug has a line out and a switch that tells the plug");

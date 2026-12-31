@@ -252,6 +252,7 @@ constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr const char* kAcOnline = "";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/bq25898-charger/online";
+constexpr int kDrainLowMv = 3450;
 constexpr bool kExtNeedsCharging = false;
 constexpr bool kBatteryGauge = true;
 constexpr const char* kHeatFile = "/sys/class/power_supply/max1704x_battery/temp";

@@ -275,6 +275,7 @@ constexpr std::array<int8_t, 11> kLedDefaults{{-1, -1, -1, -1, -1, -1, -1, -1, -
 constexpr const char* kBatterySupply = "/sys/class/power_supply/battery";
 constexpr const char* kAcOnline = "/sys/class/power_supply/dc/online";
 constexpr const char* kUsbOnline = "/sys/class/power_supply/usb/online";
+constexpr int kDrainLowMv = 3450;
 constexpr bool kExtNeedsCharging = true;
 constexpr bool kBatteryGauge = false;
 constexpr const char* kHeatFile = "/sys/class/power_supply/battery/device/battery_temp_raw";

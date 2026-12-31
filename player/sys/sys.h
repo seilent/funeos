@@ -319,6 +319,7 @@ public:
     bool recovery_wanted() const { return recovery_ || (board::card_image(board::kUpdateKind) && arm_.arming()); }
     bool power_repair() const { return !battery_off_ && !recovery_ && battery_ok(); }
     int battery_capacity() const { return batt_.capacity(); }
+    int battery_level() const { return batt_.level(); }
     bool charging() const { return !drained() && (batt_.charging() || charge_full()); }
     bool charging_shown() const { return !drained() && (batt_.charging_shown() || charge_full()); }
     bool charging_now() const { return !drained() && batt_.charging_now() && !charge_full(); }

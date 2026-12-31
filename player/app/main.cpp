@@ -26833,7 +26833,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_battery_uses(&batrec->uses());
     auto battery_sample = [&] {
         BatterySample s;
-        s.capacity = sys->battery_capacity();
+        s.capacity = sys->battery_level();
         s.charging = sys->charging();
         s.external = sys->external_power();
         s.cable = sys->cable();

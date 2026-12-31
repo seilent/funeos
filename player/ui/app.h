@@ -5457,6 +5457,8 @@ private:
     void full_redraw(const char* site);
     void page_redraw(const char* site);
     void scheme_switch(Scheme s);
+    void photos_again();
+    void np_slots_step(int64_t now);
     void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
     void snapshot_state(int64_t now);
@@ -10081,6 +10083,8 @@ private:
     uint32_t style_play_id_ = 0, style_started_queue_ = 0;
     style::SetRef style_started_;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
+    SideSlots side_slots_;
+    uint32_t side_gen_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;
     std::shared_ptr<const Image> ground_keep_;

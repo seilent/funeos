@@ -415,9 +415,31 @@ struct BootDone {
 
 constexpr size_t kBootListMax = 200;
 
+struct SideSlots {
+    int x[4] = {}, y[4] = {}, d = 0, stroke = 0;
+    bool side = false;
+
+    bool same(const SideSlots& o) const
+    {
+        return std::equal(x, x + 4, o.x) && std::equal(y, y + 4, o.y) && d == o.d && stroke == o.stroke &&
+               side == o.side;
+    }
+};
+
+struct SideShade {
+    SideShade(const SideSlots& s, int w, int h, uint32_t gen);
+
+    uint32_t gen = 0;
+    int x0 = 0;
+    std::vector<Rect> box;
+    std::vector<uint16_t> kx, ky;
+};
+
+class SideMeter;
+
 struct BackdropDone {
     uint64_t key = 0;
-    uint32_t crc = 0;
+    uint32_t crc = 0, side = 0;
     bool ok = false, ahead = false;
     Backdrop img;
     std::shared_ptr<Image> plain, folded;
@@ -434,6 +456,7 @@ struct CoverAsk {
 
 struct CoverDone {
     uint64_t id = 0;
+    uint32_t side = 0;
     bool ok = false, held = false, none = false;
     Backdrop img;
     std::shared_ptr<Image> plain, folded;
@@ -449,6 +472,7 @@ struct FoldAsk {
 
 struct FoldDone {
     uint64_t id = 0;
+    uint32_t side = 0;
     bool ok = false, held = false;
     std::shared_ptr<Image> frame;
 };
@@ -465,6 +489,7 @@ struct GroundAsk {
 
 struct GroundDone {
     uint64_t id = 0;
+    uint32_t side = 0;
     bool ok = false, held = false;
     std::shared_ptr<const Image> frame;
 };
@@ -481,7 +506,7 @@ struct LayAsk {
 
 struct LayDone {
     uint64_t key = 0;
-    uint32_t crc = 0;
+    uint32_t crc = 0, side = 0;
     bool ok = false, held = false, none = false, cancelled = false;
     long need = 0;
     std::shared_ptr<Image> dst;
@@ -732,6 +757,11 @@ public:
         fold_shade_ = folded;
         shade_bg_ = bg;
     }
+    void set_side(std::shared_ptr<const SideShade> s)
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        side_ = std::move(s);
+    }
     void fold(FoldAsk a);
     bool take_fold(FoldDone& out);
     uint32_t folds_built() const { return folds_built_.load(); }
@@ -960,7 +990,9 @@ private:
     bool parked_due() const;
     Parked parked_take();
     void work_mark(const Job& j);
-    bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak);
+    std::shared_ptr<const SideShade> side_now();
+    bool tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak,
+                    uint32_t& side);
     void cover_job(CoverAsk& a);
     void decode_job(DecodeAsk& a);
     void saver_rows(DecodeAsk& a, DecodeDone& d);
@@ -1372,6 +1404,8 @@ private:
     const int* row_shade_ = nullptr;
     const int* row_fold_ = nullptr;
     Image* row_folded_ = nullptr;
+    std::shared_ptr<const SideShade> side_;
+    SideMeter* row_meter_ = nullptr;
     std::pair<uint64_t, long> bd_fold_{0, -1};
     uint32_t shade_bg_ = 0, row_bg_ = 0;
     std::function<bool(long&, long&)> cover_mem_;

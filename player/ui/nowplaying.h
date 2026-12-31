@@ -680,6 +680,7 @@ public:
     const Image* handed_image() const { return handed_.get(); }
     static void shade(Canvas& c, const fd::Backdrop& b, Rect clip = kScreen);
     static const int* backdrop_shade();
+    SideSlots side_slots() const;
     static const int* backdrop_folded();
     static std::shared_ptr<BdImage> test_image(std::shared_ptr<const fd::Backdrop> x, uint64_t key = 0,
                                                bool fold = false);

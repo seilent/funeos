@@ -1815,7 +1815,7 @@ struct MvSink {
 };
 
 struct FanSink {
-    PixSink to[3];
+    PixSink to[4];
     int n = 0;
 
     static void put(void* p, int y, const JSAMPLE* rgb)
@@ -2497,6 +2497,135 @@ static void rgb_row(const unsigned char* rgb, std::vector<uint32_t>& px)
     }
 }
 
+constexpr double kSideGrey = 119;
+constexpr double kSideReach = 0.6;
+
+namespace {
+
+double side_ease(double t)
+{
+    t = std::clamp(t, 0.0, 1.0);
+    return t * t * (3 - 2 * t);
+}
+
+double side_grey(double l) { return 255 * (l <= 0.0031308 ? 12.92 * l : 1.055 * std::pow(l, 1 / 2.4) - 0.055); }
+
+float side_luma(uint32_t rgb)
+{
+    static const std::array<float, 256> lin = [] {
+        std::array<float, 256> t{};
+        for (int i = 0; i < 256; i++)
+            t[(size_t)i] = (float)srgb_lin(i);
+        return t;
+    }();
+    return 0.2126729f * lin[rgb >> 16 & 255] + 0.7151522f * lin[rgb >> 8 & 255] + 0.0721750f * lin[rgb & 255];
+}
+
+}
+
+SideShade::SideShade(const SideSlots& s, int w, int h, uint32_t g) : gen(g), x0(w)
+{
+    const double r = s.d * 0.5 + s.stroke, to = s.x[3] - r, reach = kSideReach * w;
+    const double top = s.y[s.side ? 0 : 3] - r, low = s.y[3] + r;
+    for (int i = s.side ? 0 : 3; i < 4; i++) {
+        const int e = s.d / 2;
+        Rect b = Rect{s.x[i] - e, s.y[i] - e, s.x[i] + e, s.y[i] + e}.intersect(Rect{0, 0, w, h});
+        if (!b.empty())
+            box.push_back(b);
+    }
+    kx.resize((size_t)w);
+    ky.resize((size_t)h);
+    for (int x = w - 1; x >= 0; x--) {
+        kx[(size_t)x] = (uint16_t)std::lround(side_ease((x - to + reach) / reach) * 256);
+        if (kx[(size_t)x])
+            x0 = x;
+    }
+    for (int y = 0; y < h; y++)
+        ky[(size_t)y] = (uint16_t)std::lround(
+            (y < top ? side_ease(y / top) : y > low && h - low > 0.25 * h ? side_ease((h - y) / (h - low)) : 1) * 256);
+}
+
+class SideMeter {
+public:
+    SideMeter(std::shared_ptr<const SideShade> s, const int* shade, uint32_t bg)
+        : s_(std::move(s)), shade_(shade), bg_(bg)
+    {
+    }
+
+    uint32_t gen() const { return s_ ? s_->gen : 0; }
+
+    template <class Px> void row(int y, const Px& px)
+    {
+        if (!s_ || !shade_)
+            return;
+        if (!y)
+            start();
+        for (size_t i = 0; i < s_->box.size(); i++) {
+            const Rect& r = s_->box[i];
+            if (y < r.y0 || y >= r.y1)
+                continue;
+            for (int x = r.x0; x < r.x1; x++)
+                lum_[i].push_back(side_luma(blend_px(px(x), bg_, shade_[y])));
+        }
+    }
+
+    static void put(void* p, int y, const JSAMPLE* rgb)
+    {
+        ((SideMeter*)p)->row(y, [rgb](int x) {
+            return (uint32_t)rgb[x * 3] << 16 | (uint32_t)rgb[x * 3 + 1] << 8 | rgb[x * 3 + 2];
+        });
+    }
+
+    void finish()
+    {
+        const double ground = side_grey(side_luma(bg_));
+        double most = 0;
+        for (std::vector<float>& l : lum_) {
+            if (l.empty())
+                continue;
+            auto at = l.begin() + (std::ptrdiff_t)(l.size() * 9 / 10);
+            std::nth_element(l.begin(), at, l.end());
+            double v = side_grey(*at);
+            if (v > kSideGrey)
+                most = std::max(most, (v - kSideGrey) / (v - ground));
+        }
+        k_ = (int)std::lround(std::min(most, 1.0) * 256);
+    }
+
+    template <class F, class L> void darken(ImageT<F, L>& f) const
+    {
+        if (!k_ || (size_t)f.w != s_->kx.size() || (size_t)f.h != s_->ky.size() || f.mem.size() != (size_t)f.w * f.h)
+            return;
+        for (int y = 0; y < f.h; y++) {
+            const int ky = k_ * s_->ky[(size_t)y];
+            for (int x = s_->x0; ky && x < f.w; x++)
+                if (int m = (ky * s_->kx[(size_t)x] + (1 << 15)) >> 16) {
+                    typename F::T& p = f.mem[f.index(x, y)];
+                    p = shade_px<F>(F::unpack(p), bg_, m, x, y);
+                }
+        }
+    }
+
+private:
+    void start()
+    {
+        for (std::vector<float>& l : lum_)
+            l.clear();
+    }
+
+    std::shared_ptr<const SideShade> s_;
+    const int* shade_;
+    uint32_t bg_;
+    int k_ = 0;
+    std::array<std::vector<float>, 4> lum_;
+};
+
+std::shared_ptr<const SideShade> ArtService::side_now()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return side_;
+}
+
 void ArtService::bd_start(Backdrop* img, Image* rows)
 {
     const size_t n = (size_t)bd_w_ * bd_h_;
@@ -2522,6 +2651,8 @@ void ArtService::bd_row(Backdrop* img, Image* rows, int y, const uint32_t* px)
             img->mem[img->index(x, y)] = px[x];
         return;
     }
+    if (row_meter_)
+        row_meter_->row(y, [px](int x) { return px[x]; });
     const int a = row_shade_[y];
     for (int x = 0; x < w; x++)
         rows->mem[rows->index(x, y)] = shade_px<LiveF>(px[x], row_bg_, a, x, y);
@@ -9484,11 +9615,26 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
         row_fold_ = folded ? fold : nullptr;
         row_folded_ = folded.get();
         row_bg_ = bg;
+        SideMeter meter(side_now(), shade, bg);
+        d.side = meter.gen();
+        row_meter_ = rows ? &meter : nullptr;
         Draw r = draw_backdrop(key, true, rows ? nullptr : &d.img, rows ? plain.get() : nullptr);
         row_shade_ = row_fold_ = nullptr;
         row_folded_ = nullptr;
-        if (r == Draw::Ok && plain && !rows)
-            shade_frame(d.img, *plain, shade, bg);
+        row_meter_ = nullptr;
+        if (r == Draw::Ok && plain) {
+            for (int y = 0; y < d.img.h && !rows; y++)
+                meter.row(y, [&](int x) { return d.img.mem[d.img.index(x, y)]; });
+            meter.finish();
+            if (rows) {
+                meter.darken(*plain);
+            } else {
+                meter.darken(d.img);
+                shade_frame(d.img, *plain, shade, bg);
+            }
+            if (folded)
+                meter.darken(*folded);
+        }
         if (bd_raised_)
             art_nice(10);
         bd_raised_ = false;
@@ -9812,7 +9958,8 @@ bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen
     return ok;
 }
 
-bool ArtService::tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak)
+bool ArtService::tile_cover(const Image& t, int w, int h, Backdrop* x888, Image* plain, Image* folded, size_t& peak,
+                            uint32_t& side)
 {
     if (t.w <= 0 || t.h <= 0 || t.mem.size() != (size_t)t.w * t.h || w < 4 || h < 4 || !arena_ready())
         return false;
@@ -9844,11 +9991,22 @@ bool ArtService::tile_cover(const Image& t, int w, int h, Backdrop* x888, Image*
         folded->h = h;
         fan.to[fan.n++] = PixSink{GroundSink::put, &gf};
     }
+    SideMeter meter(side_now(), shade, bg);
+    side = meter.gen();
+    fan.to[fan.n++] = PixSink{SideMeter::put, &meter};
     PixSink sink{FanSink::put, &fan};
     bool ok = build_blur(
         arena_, [&](int x, int y) { return LiveF::unpack(t.at(x, y)) & 0xFFFFFF; }, t.w, t.h, w, h, [] {}, sink);
     peak = arena_.peak();
     arena_.reset();
+    if (ok) {
+        meter.finish();
+        if (x888)
+            meter.darken(*x888);
+        for (Image* f : {plain, folded})
+            if (f)
+                meter.darken(*f);
+    }
     return ok;
 }
 
@@ -9871,7 +10029,8 @@ void ArtService::cover_job(CoverAsk& a)
     bool keep = !board::kBackdropRows || !shaded;
     std::shared_ptr<Image> plain = shaded ? std::make_shared<Image>() : nullptr;
     std::shared_ptr<Image> folded = fold ? std::make_shared<Image>() : nullptr;
-    d.ok = !d.none && !d.held && tile_cover(a.tile, a.w, a.h, keep ? &d.img : nullptr, plain.get(), folded.get(), peak);
+    d.ok = !d.none && !d.held && tile_cover(a.tile, a.w, a.h, keep ? &d.img : nullptr, plain.get(), folded.get(), peak,
+                                            d.side);
     if (d.ok) {
         d.plain = std::move(plain);
         d.folded = std::move(folded);
@@ -10397,11 +10556,24 @@ bool ArtService::tile_ground(GroundAsk& a, std::shared_ptr<const Image>& out, si
         GroundSink g{img.get(), a.shade, a.bg};
         PixSink sink{GroundSink::put, &g};
         size_t heap = 0;
+        SideMeter meter(side_now(), a.shade, a.bg);
         fly_bytes_ = (size_t)kPortraitW * kPortraitH * sizeof(Pix);
         bool ok = build_blur_rows(
             arena_,
-            [&](const auto& put) { return photo_rows("ground", a.key, a.crc, put, false, heap) == RowCode::Ok; },
+            [&](const auto& put) {
+                return photo_rows(
+                           "ground", a.key, a.crc,
+                           [&](int y, const uint32_t* px) {
+                               meter.row(y, [px](int x) { return px[x]; });
+                               return put(y, px);
+                           },
+                           false, heap) == RowCode::Ok;
+            },
             bd_w_, bd_h_, kPortraitW, kPortraitH, sink);
+        if (ok) {
+            meter.finish();
+            meter.darken(*img);
+        }
         peak = arena_.peak();
         arena_.reset();
         fly_bytes_ = 0;
@@ -10435,6 +10607,8 @@ void ArtService::ground_job(GroundAsk& a)
     size_t peak = 0;
     GroundDone d;
     d.id = a.id;
+    if (std::shared_ptr<const SideShade> side = side_now())
+        d.side = side->gen;
     d.held = !cover_room("ground", a.id, a.need);
     d.ok = !d.held && !(opts_.fail_ground && opts_.fail_ground()) && tile_ground(a, d.frame, peak);
     a.src.reset();
@@ -10500,15 +10674,18 @@ void ArtService::fold_job(FoldAsk& a)
     if (opts_.on_fold)
         opts_.on_fold();
     int64_t t0 = timing_ns();
-    const int* fold;
+    const int *shade, *fold;
     uint32_t bg;
     {
         std::lock_guard<std::mutex> l(mu_);
+        shade = shade_;
         fold = fold_shade_;
         bg = shade_bg_;
     }
+    SideMeter meter(side_now(), shade, bg);
     FoldDone d;
     d.id = a.id;
+    d.side = meter.gen();
     d.held = !cover_room("fold", a.id, a.need);
     if (!d.held && fold && !arena_ready())
         not_built("fold", a.id, 0);
@@ -10521,7 +10698,7 @@ void ArtService::fold_job(FoldAsk& a)
             if (d.ok)
                 shade_frame(*a.src, *f, fold, bg);
         } else if (!a.tile.mem.empty()) {
-            d.ok = tile_cover(a.tile, kPortraitW, kPortraitH, nullptr, nullptr, f.get(), peak);
+            d.ok = tile_cover(a.tile, kPortraitW, kPortraitH, nullptr, nullptr, f.get(), peak, d.side);
         } else if (a.key) {
             int w = bd_w_;
             f->w = w;
@@ -10531,6 +10708,7 @@ void ArtService::fold_job(FoldAsk& a)
             RowCode r = photo_rows(
                 "fold", a.key, a.crc,
                 [&](int y, const uint32_t* px) {
+                    meter.row(y, [px](int x) { return px[x]; });
                     int k = fold[y];
                     for (int x = 0; x < w; x++)
                         f->mem[f->index(x, y)] = shade_px<LiveF>(px[x], bg, k, x, y);
@@ -10540,6 +10718,10 @@ void ArtService::fold_job(FoldAsk& a)
             peak = arena_.peak();
             arena_.reset();
             d.ok = r == RowCode::Ok;
+            if (d.ok) {
+                meter.finish();
+                meter.darken(*f);
+            }
         }
         fly_bytes_ = 0;
         if (d.ok)
@@ -10723,6 +10905,8 @@ void ArtService::lay_job(LayAsk& a)
         lay_post(std::move(d));
         return;
     }
+    SideMeter meter(side_now(), a.shade, a.bg);
+    d.side = meter.gen();
     d.held = !cover_room("lay", a.key, a.need);
     if (!d.held && a.tw > 0) {
         size_t n = (size_t)a.tw * a.th;
@@ -10730,7 +10914,8 @@ void ArtService::lay_job(LayAsk& a)
         if (ok) {
             const Pix* t = img->mem.data() + (img->mem.size() - n);
             GroundSink g{img, a.shade, a.bg};
-            PixSink sink{GroundSink::put, &g};
+            FanSink fan{{PixSink{SideMeter::put, &meter}, PixSink{GroundSink::put, &g}}, 2};
+            PixSink sink{FanSink::put, &fan};
             auto tile = [t, &a](int x, int y) { return LiveF::unpack(t[LiveL::index(a.tw, a.th, x, y)]) & 0xFFFFFF; };
             ok = build_blur(arena_, tile, a.tw, a.th, kPortraitW, kPortraitH, [] {}, sink);
         }
@@ -10739,6 +10924,10 @@ void ArtService::lay_job(LayAsk& a)
         lay_peak_ = peak;
         d.cancelled = lay_cut_.load();
         d.ok = ok && !d.cancelled;
+        if (d.ok) {
+            meter.finish();
+            meter.darken(*img);
+        }
         if (!ok && !d.cancelled)
             not_built("lay cover", a.key, peak);
         if (t0)
@@ -10751,6 +10940,7 @@ void ArtService::lay_job(LayAsk& a)
             [&](int y, const uint32_t* px) {
                 if (lay_cut_.load(std::memory_order_relaxed))
                     return false;
+                meter.row(y, [px](int x) { return px[x]; });
                 int sh = a.shade[y];
                 for (int x = 0; x < kPortraitW; x++)
                     img->mem[img->index(x, y)] = shade_px<LiveF>(px[x], a.bg, sh, x, y);
@@ -10761,6 +10951,10 @@ void ArtService::lay_job(LayAsk& a)
         arena_.reset();
         lay_peak_ = peak + heap;
         d.ok = r == RowCode::Ok;
+        if (d.ok) {
+            meter.finish();
+            meter.darken(*img);
+        }
         d.none = r == RowCode::None;
         d.held = r == RowCode::Held;
         d.need = d.held ? lay_short_ : 0;

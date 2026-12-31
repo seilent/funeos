@@ -3941,6 +3941,20 @@ bool NowPlaying::x888_shade(const Backdrop& b) const
 
 void NowPlaying::shade(Canvas& c, const fd::Backdrop& b, Rect clip) { backdrop_layer(c, b, clip); }
 
+SideSlots NowPlaying::side_slots() const
+{
+    const NpLay& l = np_lay();
+    SideSlots s;
+    for (int i = 0; i < 4; i++) {
+        s.x[i] = px(l.column ? l.ring_x[2] : l.mark_x);
+        s.y[i] = px(slot_y(l.column ? i : 3));
+    }
+    s.d = px(tok::npRing);
+    s.stroke = px(tok::npRingStroke);
+    s.side = l.column;
+    return s;
+}
+
 const int* NowPlaying::backdrop_shade() { return kShade.a; }
 
 const int* NowPlaying::backdrop_folded() { return kFolded.a; }

@@ -20315,6 +20315,10 @@ void App::lay_take(LayDone& d, int64_t now)
     bool loan = d.dst && d.dst == qp_loan_;
     if (d.dst.get() == lay_dst_)
         lay_dst_ = nullptr;
+    if (d.ok && d.side != side_gen_) {
+        d.ok = false;
+        d.cancelled = true;
+    }
     if (!want_photo() && id && id == cover_lay_want()) {
         if (d.ok && loan) {
             loan_cover_ = id;
@@ -20589,7 +20593,7 @@ void App::ground_tick(int64_t now, bool show)
     if (!ground_asked_ || !bd_src_->take_ground(d) || !d.id || d.id != ground_asked_)
         return;
     ground_asked_ = 0;
-    if (d.id != id || (board::kSaverGroundCut && !at_show && !soon))
+    if ((d.ok && d.side != side_gen_) || d.id != id || (board::kSaverGroundCut && !at_show && !soon))
         return;
     if (d.ok) {
         ground_keep_ = std::move(d.frame);
@@ -43924,6 +43928,50 @@ Scheme App::pref_scheme(const Prefs& p)
     return board::kBackgroundRow && p.background == Background::Black ? Scheme::Black : Scheme::Dark;
 }
 
+void App::photos_again()
+{
+    saver_.release_ground();
+    if (ground_asked_ && bd_src_)
+        bd_src_->ground(GroundAsk{});
+    if (ground_keep_)
+        room_freed();
+    ground_keep_.reset();
+    ground_ref_.reset();
+    ground_id_ = ground_asked_ = 0;
+    if (cover_asked_ && bd_src_)
+        bd_src_->cover(CoverAsk{});
+    if (cover_img_)
+        room_freed();
+    cover_img_.reset();
+    cover_img_id_ = cover_img_pic_ = cover_asked_ = cover_want_ = cover_shown_ = 0;
+    if (fold_asked_ && bd_src_)
+        bd_src_->fold(FoldAsk{});
+    fold_want_ = fold_asked_ = 0;
+    if constexpr (board::kSaverGroundCut) {
+        if (lay_dst_ && bd_src_)
+            bd_src_->lay(LayAsk{});
+        copy_cancel();
+        lay_key_ = a1_key_ = loan_cover_ = ground_laid_ = 0;
+    }
+    bd_shown_ = 0;
+    bd_ask_ = true;
+    bd_drop_ahead();
+}
+
+void App::np_slots_step(int64_t now)
+{
+    if constexpr (kNpForms) {
+        SideSlots s = np_.side_slots();
+        if (s.same(side_slots_) ||
+            (side_gen_ && (np_moving() || move_.live() || exit_live() || saver_.visible(now))))
+            return;
+        side_slots_ = s;
+        bd_src_->set_side(std::make_shared<const SideShade>(s, kPortraitW, kPortraitH, side_gen_ + 1));
+        if (side_gen_++)
+            photos_again();
+    }
+}
+
 void App::scheme_switch(Scheme s)
 {
     if (s == ui_scheme())
@@ -43933,19 +43981,9 @@ void App::scheme_switch(Scheme s)
     qp_pages_dirty();
     menu_stale_ = pan_stale_ = staled("scheme_switch");
     table_drop(backend_.scratch());
-    saver_.release_ground();
-    if (ground_asked_ && bd_src_)
-        bd_src_->ground(GroundAsk{});
-    if (ground_keep_)
-        room_freed();
-    ground_keep_.reset();
-    ground_ref_.reset();
-    ground_id_ = ground_asked_ = 0;
     if (bd_src_)
         bd_src_->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
-    bd_shown_ = 0;
-    bd_ask_ = true;
-    bd_drop_ahead();
+    photos_again();
     page_redraw("background");
     if (started_)
         backend_.scheme_hold();
@@ -46281,6 +46319,7 @@ void App::backdrop_tick(int64_t now)
     }
     if (!bd_src_ || (std::exchange(bd_yield_, false) && np_.backdrop_fading(now)))
         return;
+    np_slots_step(now);
     bool phone = phone_track(), waking = wake_.t0 >= 0;
     bd_src_->set_bt_playing((phone || bt_sending_) && (phone ? phone_view_.playing() : player_ && player_->playing()));
     for (BanDone ban; bd_src_->take_ban(ban);)
@@ -46439,7 +46478,7 @@ void App::backdrop_tick(int64_t now)
         bd_seen_at_ = now;
     BackdropDone d;
     bool kept = board::kSaverGroundCut && waking && wake_ground_ && saver_.laid_ground();
-    if (!held && !kept && bd_src_->take_backdrop(d)) {
+    if (!held && !kept && bd_src_->take_backdrop(d) && (!d.ok || d.side == side_gen_)) {
         int side = bd_ahead_side_ >= 0 && d.ahead && d.key == bd_ahead_ask_.key && d.crc == bd_ahead_ask_.crc
                        ? bd_ahead_side_
                        : -1;
@@ -47059,7 +47098,8 @@ void App::cover_tick(int64_t now)
         }
     }
     CoverDone d;
-    if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_)
+    if (held || !bd_src_->take_cover(d) || !d.id || d.id != cover_asked_ || d.id != cover_want_ ||
+        (d.ok && d.side != side_gen_))
         return;
     cover_asked_ = 0;
     if (d.none) {
@@ -47147,6 +47187,8 @@ void App::fold_tick(int64_t now)
     if (!fold_asked_ || !bd_src_->take_fold(d) || d.id != fold_asked_)
         return;
     fold_asked_ = 0;
+    if (d.ok && d.side != side_gen_)
+        return;
     if (d.ok) {
         np_.set_folded(b.get(), std::move(d.frame));
     } else if (d.held) {

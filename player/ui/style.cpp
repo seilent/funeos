@@ -7274,7 +7274,13 @@ void Style::queue_pull(const Event& e, int64_t now)
 
 void Style::queue_home(const Event& e, int64_t now)
 {
-    if (!sw_.hold || !sw_.seen || !running() || sw_.raw < swipe_span())
+    if (!sw_.hold || !running() || sw_.raw < swipe_span()) {
+        sw_.home_at = -1;
+        return;
+    }
+    if (sw_.home_at < 0)
+        sw_.home_at = e.ms;
+    if (!sw_.seen || e.ms - sw_.home_at < ms_of(tok::rail_answerMs))
         return;
     sw_.taken = true;
     sw_.hold = false;
@@ -7289,13 +7295,16 @@ Act Style::queue_lift(const Event& e, int64_t now)
     swipe_move(e, now);
     sw_.v = (double)sw_.vel.per_s() / kOne;
     double over = e.bare_lift ? sw_.v * (double)(e.ms - sw_.vel.moved_at()) / 1000 : 0;
-    bool on = 3 * (sw_.raw + over) >= swipe_span() && sw_.v > -kSwipeTurn;
+    bool home = sw_.seen && running() && sw_.raw >= swipe_span();
+    bool on = home || (3 * (sw_.raw + over) >= swipe_span() && sw_.v > -kSwipeTurn);
     sw_.hold = down_ = false;
     sw_.taken = on;
     drag_.reset();
     edge_.reset();
     log_info("funeos: style queue lift at %lld, %d in, %d px a s, on %d\n", (long long)now, (int)sw_.raw,
              (int)sw_.v, (int)on);
+    if (home)
+        sw_.v = std::max(sw_.v, 0.0);
     swipe_run(on, now);
     return Act::None;
 }
@@ -7621,6 +7630,7 @@ void Style::swipe_step(const Now& nw, int64_t now)
     }
     if (whole && sw_.side == SwipeSide::Rows && copy_rows_ && !waited(move_.asked) &&
         copy_rows_((uint16_t)(kStyL0 + move_.to)) > kQueueCopy) {
+        copies_at_ = frame_now_;
         seq_++;
         return;
     }

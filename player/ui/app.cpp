@@ -27399,7 +27399,8 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         style_copies();
         ShowOpts o;
         o.commit = true;
-        o.extra = page_full_ ? kScreen : Rect{};
+        constexpr int mx = kPortraitW / 2, my = kPortraitH / 2;
+        o.extra = page_full_ ? kScreen : style_.copies_wait() ? Rect{mx, my, mx + 1, my + 1} : Rect{};
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
         style_.tried();
@@ -27413,7 +27414,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
                      f.damage.x0, f.damage.y0, f.damage.x1, f.damage.y1, f.n);
         }
 #endif
-        if (s == fd::Shown::Held && !o.extra.empty())
+        if (s == fd::Shown::Held && same_rect(o.extra, kScreen))
             page_full_ = true;
         if (s != fd::Shown::Held) {
             style_.posted();

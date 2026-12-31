@@ -1570,6 +1570,7 @@ public:
     }
     bool part_waits() const;
     bool rows_wait(int64_t now) const;
+    bool copies_wait() const { return copies_at_ >= 0 && copies_at_ == frame_now_; }
     bool scrub_waits(int64_t now);
     void glyphs_ask();
     bool scrub_turn();
@@ -1957,7 +1958,7 @@ private:
         int64_t seen_at = -1;
         int goal = -1, lat = 0, off = 0, in0 = 0;
         double base = 0, raw = 0, d = 0, v = 0, to = 0, gap = 0, give = 0;
-        int64_t at = -1, end = -1, moved = -1, born = -1, asked = -1;
+        int64_t at = -1, end = -1, moved = -1, born = -1, asked = -1, home_at = -1;
         Velocity vel;
     };
     struct LockRun {
@@ -4735,6 +4736,7 @@ private:
     std::function<uint32_t(uint16_t, uint32_t)> held_;
     std::function<bool(uint16_t, Rect)> copied_;
     std::function<int(uint16_t)> copy_rows_;
+    int64_t copies_at_ = -1;
     std::function<bool(uint16_t, uint32_t, Rect)> copy_ask_;
     std::function<bool(uint16_t, uint32_t, bool)> near_;
     std::function<bool()> keys_near_;
@@ -4906,6 +4908,7 @@ struct NoStyle {
     int copies(uint16_t* out, int cap) const;
     bool page_waits() const;
     bool rows_wait(int64_t now) const;
+    bool copies_wait() const;
     bool scrub_waits(int64_t now);
     void glyphs_ask();
     bool scrub_turn();

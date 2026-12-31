@@ -112,14 +112,16 @@ UsbError Adb::open(const UsbDevice& d)
     version_ = 0;
     maxdata_ = 4096;
     stream_ = false;
-    if (unit_board(unit_kind(d)) == Board::M500) {
+    Board board = unit_board(unit_kind(d));
+    if (board == Board::M500)
         t_.stay_awake();
+    if (board == Board::DX160 || board == Board::M500) {
         uint8_t b[kAdbTextMax];
         size_t got = 1, rest = 0;
         while (got && rest < kAdbPayloadMax && t_.bulk_in(in_, b, sizeof b, got, kRestMs) == UsbError::Ok)
             rest += got;
         if (rest)
-            log_.say("adb %zu bytes of an earlier connection dropped", rest);
+            log_.say("adb %u bytes of an earlier connection dropped", (unsigned)rest);
     }
     log_.say("adb open %s %04x:%04x serial %s", d.id.c_str(), d.vid, d.pid, d.serial.c_str());
     return UsbError::Ok;

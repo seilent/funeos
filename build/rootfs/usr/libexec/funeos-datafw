@@ -410,7 +410,7 @@ inito() {
 unowed() {
     local x
     [ "$board" = m500 ] || return 0
-    for x in update/apply hiby.want recovery.want install-window install-window.used; do
+    for x in update/apply recovery.want install-window install-window.used; do
         none "$1/$x" || { say "an update or install waits, start fune once first"; return 1; }
     done
 }

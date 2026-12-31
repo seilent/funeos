@@ -267,38 +267,6 @@ hibyslot() {
   fi
   HS=${HS:-$SUF}
 }
-notback() {
-  log "$1"
-  msg "hiby's firmware not restored" "the player is restarting"
-  $B sleep 10
-  down
-}
-hibyback() {
-  read -r WANT < $UD/funeos/hiby.want
-  if OUT=$($SLOT ready "$WANT" 2>&1); then
-    log "back to hiby's firmware, slot $WANT: $OUT"
-    msg "restoring hiby's firmware" "the player is restarting"
-    $B umount $UD || log "userdata still mounted"
-    OUT=
-    for P in /dev/block/by-name/metadata $UDN; do
-      [ -b $P ] && $B dd if=/dev/zero of=$P bs=4096 count=256 conv=fsync 2> /dev/null && continue
-      OUT="$P start not zeroed"
-      break
-    done
-    if [ -z "$OUT" ]; then
-      OUT=$($SLOT switch "$WANT" 2>&1) && down
-      notback "slot $WANT not made active: $OUT"
-    fi
-    blank && notback "$OUT"
-    if ! $B mount -t ext4 $UDN $UD; then
-      UM=0
-      return
-    fi
-  fi
-  log "slot $WANT refused: $OUT"
-  $B rm -f $UD/funeos/hiby.want
-  : > $UD/funeos/install-window && $B sync
-}
 startwait() {
   WI=0
   while [ $WI -lt 5 ] && $B kill -0 $1 2> /dev/null; do
@@ -669,7 +637,6 @@ if [ -e $UDN ]; then
       ;;
   esac
 fi
-[ $UM = 1 ] && [ -e $UD/funeos/hiby.want ] && hibyback
 JR=0
 [ $UM = 1 ] && settle
 if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then

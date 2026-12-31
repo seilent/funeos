@@ -203,6 +203,7 @@ trait kPcmCleared 1
 trait kAudioAgm 0
 trait kSleepAuto 0
 trait kPlayWakes 1
+trait kNextWakes 1
 trait kSleepParksWifi 0
 trait kSpmWake ""
 trait kSpmLines ""

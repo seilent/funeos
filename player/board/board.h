@@ -171,6 +171,7 @@ constexpr const char* kCardDisk = "";
 constexpr bool kAudioAgm = false;
 constexpr bool kSleepAuto = false;
 constexpr bool kPlayWakes = true;
+constexpr bool kNextWakes = true;
 constexpr bool kSleepParksWifi = false;
 constexpr const char* kSpmWake = "";
 constexpr const char* kSpmLines = "";

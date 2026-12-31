@@ -93,7 +93,9 @@ const char* key_sub(SettingsPage::Key k)
     case K::ArtistPhoto: return "show it behind now playing";
     case K::NavButton: return "the extra button on the nav bar";
     case K::WhenIdle: return "sleep or power off when not in use";
-    case K::SleepPause: return "play and volume keys are off during sleep, wake it with power or next";
+    case K::SleepPause:
+        return board::kNextWakes ? "play and volume keys are off during sleep, wake it with power or next"
+                                 : "play, skip and volume are off during sleep, wake it with power";
     case K::ChargeSpeed: return "how fast it charges while it is on";
     case K::LockKnob: return "no volume changes with the screen off";
     case K::PowerMenu: return "OFF: hold power to turn off";

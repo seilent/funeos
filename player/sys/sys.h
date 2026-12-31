@@ -325,6 +325,7 @@ public:
     bool external_power() const { return batt_.external(); }
     bool powered() const { return batt_.powered(); }
     bool on_cable() const { return batt_.on_cable(); }
+    bool held_on() const { return board::kExtNeedsCharging && !drained() && batt_.on_cable() && !batt_.onbatt(); }
     bool cable() const { return batt_.cable() || !usb_.unplugged(); }
     bool cable_now() const { return batt_.cable_now() || !usb_.unplugged(); }
     int64_t charge_look_ms();

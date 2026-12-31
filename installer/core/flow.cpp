@@ -4667,7 +4667,8 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         wait_line(kCardCheck);
         return again(kSlowMs);
     }
-    std::string mount_rw = "mount -t " + type + " -o " + opts + " " + dev + " " + card + " && grep -q ' " + card + " " +
+    std::string mount_once = "mount -t " + type + " -o " + opts + " " + dev + " " + card,
+                mount_rw = "{ " + mount_once + " || { sleep 1; " + mount_once + "; }; } && grep -q ' " + card + " " +
                            type + " rw,' /proc/mounts";
     if (!sh(a, mount_rw, out, rc) || rc != 0) {
         if (lost())

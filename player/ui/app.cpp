@@ -73483,14 +73483,14 @@ void App::eq_cap()
         eq_cap_ = 0;
     } else if (player_->output(rate, f, dop)) {
         eq_dop_ = dop;
-        eq_trim_ = player_->dop_trim();
+        eq_trim_ = player_->eq_trim();
         eq_cap_ = dop ? 0 : player_->eq_capped();
     }
     int o = eq_output();
     eqs_.set_cap(o, eq_cap_);
     eqs_.set_cap(1 - o, 0);
-    eqs_.set_dop(o, eq_dop_, eq_trim_);
-    eqs_.set_dop(1 - o, false, 0);
+    eqs_.set_trim(o, eq_dop_, eq_trim_);
+    eqs_.set_trim(1 - o, false, 0);
 }
 
 void App::eq_peaks()

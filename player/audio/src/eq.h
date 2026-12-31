@@ -158,8 +158,10 @@ struct EqSet {
     bool has_correction;
     int16_t loud_n;
     int16_t correction_loud_n;
+    int16_t correction_cut_n;
     EqRateRow rows[kEqRates];
     EqRateRow correction[kEqRates];
+    EqRateRow flat{};
     uint32_t id;
     EqProfile profile, correction_profile;
     uint32_t splits;

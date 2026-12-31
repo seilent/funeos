@@ -986,7 +986,7 @@ void Engine::output_loop()
         r = find_row(set, rate, true);
         int level = 1;
         if (!r || eq_parts(*r, row_link) > budget) {
-            r = nullptr;
+            r = &set->flat;
             level = 2;
         }
         cap = eq_cap(level, in_rate, cls);
@@ -1019,7 +1019,7 @@ void Engine::output_loop()
         int t = 0;
         if (fd::board::kDop && (f.pad & kDopFlag) && sink_->dac()) {
             t = dop_trim(f);
-            dop_stream_trim_.store(t, std::memory_order_relaxed);
+            eq_trim_.store(t, std::memory_order_relaxed);
         }
         if (dop_trim_.exchange(t) != t)
             mix_w_.wake(WakePrefs);
@@ -1045,8 +1045,14 @@ void Engine::output_loop()
             store_trim(fmt);
         if (open)
             split_out_.store(dop ? 0 : eq_split_bit(fmt.rate) | eq_split_bit(orate), std::memory_order_release);
-        if (open && !dop)
+        if (open && !dop) {
+            int level = cap & 3;
             eq_cap_.store(cap, std::memory_order_relaxed);
+            eq_trim_.store(level == 2   ? std::max<int>(0, eq->loud_n)
+                           : level == 1 ? eq->correction_cut_n
+                                        : 0,
+                           std::memory_order_relaxed);
+        }
         if (open)
             put_need(need_out_, need_key(fmt, live ? DecLoad::Heavy : DecLoad::Light));
         if (row && row->count == 0 && row->preamp_q == (1 << kCoefFrac))

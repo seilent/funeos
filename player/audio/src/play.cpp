@@ -490,7 +490,7 @@ int main(int argc, char** argv)
                 printf("open rate %u in %u bit %u ch out %s %u ch period %u buffer %u", ev.fmt.rate, ev.fmt.bits,
                        ev.fmt.channels, out_name(ev.sink.format), ev.sink.channels, ev.sink.period, ev.sink.buffer);
                 if (ev.fmt.pad & kDopFlag)
-                    printf(" dop trim %d", eng.dop_stream_trim());
+                    printf(" dop trim %d", eng.eq_trim());
                 printf("\n");
                 break;
             case EngineEvent::OpenFailed:

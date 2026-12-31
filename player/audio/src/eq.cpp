@@ -1036,6 +1036,14 @@ EqSet* build_eq_set(const EqProfile* p, const EqProfile* correction, uint32_t li
     s->active = build_rows(p, s->rows, s->loud_n);
     s->has_correction = correction != nullptr;
     build_rows(correction, s->correction, s->correction_loud_n);
+    if (int more = correction ? s->loud_n - s->correction_loud_n : 0; more > 0) {
+        s->correction_profile.preamp -= more / 2.0;
+        s->correction_loud_n = s->loud_n;
+        s->correction_cut_n = int16_t(more);
+        for (EqRateRow& r : s->correction)
+            r.preamp_q = db_to_q(s->correction_profile.preamp);
+    }
+    s->flat.preamp_q = db_to_q(-std::max<int>(0, s->loud_n) / 2.0);
     eq_add_splits(*s, splits);
     for (const EqProfile* c : {p, correction}) {
         if (!link || !c)

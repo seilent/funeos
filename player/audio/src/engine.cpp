@@ -407,7 +407,7 @@ bool Engine::start(int rt_priority)
     mix_quit_ = false;
     dop_trim_ = 0;
     bass_n_ = 0;
-    dop_stream_trim_ = 0;
+    eq_trim_ = 0;
     eq_cap_ = 0;
     out_dre_ = mixer_dre();
     out_fs_ = mixer_full_scale();

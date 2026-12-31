@@ -12960,7 +12960,7 @@ std::string fonts_dir();
             acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
             acts.push_back({700, [&player](int) {
                                 player.shot_output(176400, fa::OutFormat::S24, true);
-                                player.shot_dop_trim(1);
+                                player.shot_eq_trim(1);
                             }});
         }
         acts.push_back({at, [&app, corr](int t) {

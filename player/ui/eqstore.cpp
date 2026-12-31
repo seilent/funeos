@@ -3567,6 +3567,7 @@ EqPaneRows eq_pane_rows(const EqStore& s, int out)
     uint32_t cap = s.cap(base), level = cap & 3;
     EqLevels lv = s.levels(base), one = s.levels(base, true);
     bool dop = s.dop(base);
+    int trim10 = -5 * s.trim(base);
     r.capped = level == 2 || (level == 1 && out < kEqOutputs);
     r.total = r.capped || level == 1 || (s.on(c) && s.active(c)) || (dop && s.on(out) && s.active(out));
     if (r.capped) {
@@ -3576,13 +3577,13 @@ EqPaneRows eq_pane_rows(const EqStore& s, int out)
         r.total_off = "eq off for dop";
     } else if (level == 1 || (r.total && lv.has_preamp)) {
         r.has_total = true;
-        r.total10 = level == 1 ? s.shown(c).preamp10 : lv.preamp10;
+        r.total10 = level == 1 ? s.shown(c).preamp10 + trim10 : lv.preamp10;
     }
     bool graphic = s.graphic(out);
     r.peak = !graphic && s.on(out) && s.listed(out);
     r.has_peak = level == 2 || (level == 1 ? one.has_peak : dop || lv.has_peak);
-    if (r.has_peak && level != 2)
-        r.peak10 = level == 1 ? one.peak10 : dop ? -5 * s.dop_trim(base) : lv.peak10;
+    if (r.has_peak)
+        r.peak10 = level == 1 ? one.peak10 + trim10 : dop || level == 2 ? trim10 : lv.peak10;
     if (s.listed_once() && (graphic ? s.preset(out) : s.key(out)) == "custom") {
         r.acts.push_back(EqAct::Save);
         r.origin = s.origin(out);

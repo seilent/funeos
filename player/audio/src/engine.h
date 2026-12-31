@@ -566,7 +566,7 @@ public:
     bool dac_eq_gated() const { return dac_gate_.load(); }
     uint32_t eq_capped() const { return eq_cap_.load(std::memory_order_relaxed); }
     int cpu_need() const;
-    int dop_stream_trim() const { return dop_stream_trim_.load(std::memory_order_relaxed); }
+    int eq_trim() const { return eq_trim_.load(std::memory_order_relaxed); }
     bool next_dac() const { return sink_->next_dac(); }
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
@@ -1009,7 +1009,7 @@ private:
     std::atomic<int> dop_trim_{0};
     std::atomic<int> bass_n_{0}, bass_want_{0};
     std::atomic<EqSet*> bass_set_[kBassModes]{};
-    std::atomic<int> dop_stream_trim_{0};
+    std::atomic<int> eq_trim_{0};
     SpscQueue<int, 32> mix_q_;
     std::atomic<int> mix_last_{0};
     std::atomic<uint32_t> mix_req_{0};

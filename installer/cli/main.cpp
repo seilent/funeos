@@ -28,6 +28,8 @@
 
 #include "../win/drivers.h"
 #include "../win/wizard.h"
+#else
+#include <unistd.h>
 #endif
 
 #ifndef FUNEOS_INSTALL_VERSION
@@ -197,6 +199,25 @@ public:
         }
     }
 
+    int version(const std::string& text, const std::vector<std::string>& rows) override
+    {
+        printf("\n%s\n", text.c_str());
+        for (size_t i = 0; i < rows.size(); i++)
+            printf("%zu %s\n", i + 1, rows[i].c_str());
+        for (;;) {
+            printf("Type the version's number [1]: ");
+            fflush(stdout);
+            std::string a = trimmed(read_line());
+            if (feof(stdin) || ferror(stdin) || g_stop.load() != 0)
+                return -1;
+            if (a.empty())
+                return 0;
+            for (size_t i = 0; i < rows.size(); i++)
+                if (a == std::to_string(i + 1))
+                    return (int)i;
+        }
+    }
+
     int unit(const std::string&, const std::vector<std::string>& rows, int plugged, bool matched) override
     {
         printf("\nType the number of the player you are restoring.\n");
@@ -331,10 +352,10 @@ int usage()
         player += (player.empty() ? "" : "|") + p;
 #ifdef _WIN32
     show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
-         "] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
+         "] [--version V] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
 #else
     show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
-         "] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
+         "] [--version V] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
 #endif
     return 2;
 }
@@ -349,6 +370,16 @@ int fail(const std::string& why)
 #endif
     show("funeos-install: " + why);
     return 1;
+}
+
+bool terminal()
+{
+#ifdef _WIN32
+    DWORD mode = 0;
+    return GetConsoleMode(GetStdHandle(STD_INPUT_HANDLE), &mode) != 0;
+#else
+    return isatty(STDIN_FILENO) != 0;
+#endif
 }
 
 bool arm64_windows()
@@ -378,7 +409,7 @@ bool known(const std::vector<std::string>& w)
 }
 
 struct Args {
-    std::string release_dir, feed, backup, gpt, dev_boot, serial, upt, player;
+    std::string release_dir, feed, backup, gpt, dev_boot, serial, upt, player, version;
     std::vector<std::string> words;
 };
 
@@ -748,13 +779,19 @@ int flow(const std::string& data, const Args& args)
     std::string pick = picked ? args.player : "";
     if (picked && pick.empty())
         pick = ui.pick(shipped_players());
-    if (picked && pick.empty()) {
+    std::string why;
+    VersionPick version = VersionPick::None;
+    bool asks = install && !pick.empty() && (terminal() || !args.version.empty());
+    bool chosen = !asks || version_pick(data, rel, pick, args.version, ui, version, why, log);
+    if (!why.empty())
+        return fail(why);
+    if ((picked && pick.empty()) || !chosen) {
         log.line("cancelled");
         printf("\n%s: Stopped after the last step.\nNothing on the player was changed.\n",
                outcome_name(Outcome::Cancelled));
         return 3;
     }
-    std::string why = run_start(data, rel, install, pick, env, log);
+    why = run_start(data, rel, install, pick, env, log);
     if (!env.feed.outdated.empty())
         printf("%s\n", env.feed.outdated.c_str());
     if (env.a105.cancelled) {
@@ -786,6 +823,7 @@ int flow(const std::string& data, const Args& args)
     io.gpt_file = args.gpt;
     io.dev_boot_stock = args.dev_boot;
     io.pick = pick;
+    io.version_pick = version;
     io.version = FUNEOS_INSTALL_VERSION;
     io.logs_dir = current_dir();
     sony_sources(data, rel, env, log, io);
@@ -822,6 +860,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
                           : a == "--serial"         ? &args.serial
                           : a == "--upt"            ? &args.upt
                           : a == "--player"         ? &args.player
+                          : a == "--version"        ? &args.version
                                                     : nullptr;
         if (to && i + 1 < argv.size()) {
             *to = argv[++i];
@@ -855,6 +894,10 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("--player is for install and logs only");
     if (!args.player.empty() && player_board(args.player) == Board::Any)
         return usage();
+    if (!args.version.empty() && (args.words.empty() || args.words[0] != "install" || !args.release_dir.empty()))
+        return fail("--version is for install without --release only");
+    if (!args.version.empty() && args.version[0] != 'v')
+        args.version = "v" + args.version;
     if (!args.backup.empty()) {
         args.backup = absolute_path(args.backup);
         if (args.backup.empty())

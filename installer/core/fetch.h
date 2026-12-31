@@ -13,12 +13,14 @@ constexpr const char* kFeedUrl = "https://funeos.com/player/index.json";
 constexpr const char* kDownloadUrl = "https://funeos.com/download";
 
 struct ReleaseIn {
-    std::string dir, feed = kFeedUrl, version = "dev", rerun, retry;
+    std::string dir, feed = kFeedUrl, version = "dev", want, rerun, retry;
     std::function<bool()> cancelled;
     std::function<void(const std::string&)> say;
     uint64_t stall_ms = 30000;
     bool again = false;
 };
+
+constexpr uint32_t kOldestSeq = 6002001;
 
 constexpr const char* kNotListed = "the release list does not name it";
 
@@ -59,6 +61,8 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
                        Log& log);
 std::string feed_newest(const std::string& data, const ReleaseIn& in, const std::string& board, FeedNewest& out,
                         Log& log);
+std::string feed_images(const std::string& data, const ReleaseIn& in, const std::string& board,
+                        std::vector<FeedImage>& out, Log& log);
 std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log);
 std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
                        const std::string& sha, A30Release& out, Log& log);

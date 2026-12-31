@@ -92,6 +92,8 @@ const char* page_title(Page p)
     case Page::Player:
     case Page::Unit:
         return "Which player?";
+    case Page::Version:
+        return "Version";
     case Page::Stop:
     case Page::Count:
         break;

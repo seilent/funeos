@@ -68,6 +68,8 @@ struct Choices {
     uint64_t dx160_all = 0, dx160_small = 0;
 };
 
+enum class VersionPick { None, Newest, Older };
+
 enum class DriverRun { None, Runs, Failed };
 
 class Ui {
@@ -78,6 +80,7 @@ public:
     virtual bool ask(Ask a, const std::string& text) = 0;
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
     virtual std::string pick(const std::vector<std::string>& players) = 0;
+    virtual int version(const std::string& text, const std::vector<std::string>& rows) = 0;
     virtual int unit(const std::string& text, const std::vector<std::string>& rows, int plugged, bool matched) = 0;
     virtual bool cancelled() = 0;
     virtual std::string rerun(bool install) = 0;
@@ -122,6 +125,7 @@ struct FlowIo {
     const DX160Release* release_dx160 = nullptr;
     const M500Release* release_m500 = nullptr;
     std::string pick;
+    VersionPick version_pick = VersionPick::None;
     bool a105_bad = false;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, sony_why[kSonyCount], awake_why, version = "dev";
     std::string logs_dir;
@@ -585,6 +589,7 @@ private:
     Step m5_back(Adb& a, const Seen& s);
     Step m5_push(Adb& a, const Seen& s);
     Step m5_restart(Adb& a, const Seen& s);
+    std::string m5_record() const;
     bool m5_armed(Adb& a);
     Step m5_write(Fastboot& fb, int slot);
     Step m5_restore(Fastboot& fb, int slot);
@@ -633,6 +638,9 @@ private:
     Step own_refused(const std::string& why);
     Step own_leave(const std::string& why);
     Step own_arm(Adb& a, const Seen& s, const std::string& boot);
+    bool may_go_older(uint64_t on, const Release& r);
+    std::string older_stop(const Release& r, uint64_t on);
+    void left_mark(Adb& a, uint64_t on);
     bool own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w);
     bool up_tried() const;
     bool up_armed() const;
@@ -682,7 +690,7 @@ private:
     OwnRun ow_;
     std::string up_kind_ = "reinstall";
     uint64_t up_at_ = 0, own_home_at_ = 0;
-    bool again_asked_ = false, own_read_ = false, own_told_ = false, up_met_ = false;
+    bool again_asked_ = false, up_back_ = false, older_said_ = false, own_read_ = false, own_told_ = false, up_met_ = false;
     std::string own_dev_, own_boot_;
     int own_tries_ = 0, own_asks_ = 0;
     int lost_at_ = 0;

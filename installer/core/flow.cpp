@@ -47,7 +47,7 @@ constexpr const char* kRestoringLocked = "The player may be restoring Android. O
 constexpr const char* kBatterySupply = "/sys/class/power_supply/max1704x_battery";
 constexpr uint64_t kBootWaitMs = 600000, kFsckWaitMs = 120000, kWdtResetMs = 60000;
 constexpr uint64_t kModeWaitMs = kFsckWaitMs + kWdtResetMs;
-constexpr const char* kFuneosRuns = "funeos_runs";
+constexpr const char *kFuneosRuns = "funeos_runs", *kRepick = "repick";
 constexpr const char* kSonyLogo = "boot_logo";
 constexpr const char* kSonyLogoFile = "boot_orange.bmp.gz";
 constexpr uint64_t kSonyPartBytes = 8388608, kSonyLogoMax = 36864;
@@ -1547,7 +1547,21 @@ bool Flow::pin(Step& w)
                 return &p.second;
         return nullptr;
     };
-    if (journal_keeps_release(j_) && !sha.empty() && (!rel_ || sha != rel_->sha_hex)) {
+    bool keeps = journal_keeps_release(j_) && !sha.empty() && (!rel_ || sha != rel_->sha_hex);
+    std::string f = j_.get("flash_F");
+    bool half = journal_wrote_funeos(j_) && f.rfind("done ", 0) != 0;
+    if (keeps && rel_ && !half && io_.version_pick == VersionPick::Older) {
+        bool card = f.empty();
+        note(fill(kPinDropped, {journal_shown(version), rel_->version}));
+        io_.log.line("the kept release " + sha + " is dropped for " + rel_->version + ", flash_F " +
+                     (f.empty() ? "none" : f));
+        if (!j_.add(card ? "card_drop" : "stop", card ? sha : kRepick + (" " + sha))) {
+            w = journal_failed();
+            return false;
+        }
+        return true;
+    }
+    if (keeps) {
         if (const A105Release* k = set.find(sha)) {
             if (rel_)
                 note(fill(kPinKept, {k->version}));
@@ -1651,7 +1665,7 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
             kind_ = open;
         else if (s.kind == UnitKind::Funeos && mode != "normal")
             return false;
-        else if (s.kind == UnitKind::Fastboot && last_close(j_) == "handed")
+        else if (s.kind == UnitKind::Fastboot && (last_close(j_) == "handed" || last_close(j_) == kRepick))
             return false;
         else
             start_flow(s.kind == UnitKind::Funeos ? up_kind_ : "install");
@@ -1874,8 +1888,9 @@ Flow::Step Flow::rec_later(Adb& a)
         wait_line(kInstalling);
         return again();
     }
+    bool repick = io_.version_pick == VersionPick::Older;
     if (v.record && v.kind == instwords::kInstall && v.state == instwords::kArmed && v.sha != rel_->sha_hex &&
-        last_close(j_) == "handed")
+        last_close(j_) == "handed" && !repick)
         return done("handed", hand_page());
     std::string cmdline;
     sh_cat(a, "/proc/cmdline", cmdline);
@@ -1889,12 +1904,13 @@ Flow::Step Flow::rec_later(Adb& a)
             return io_.ui.cancelled() ? cancelled()
                                       : told(Outcome::Failed, "error",
                                              "The player's partition table did not read (" + why + ").", state_name());
-        if (!v.record && split) {
+        if (repick || (split && !v.record)) {
             start_flow("reinstall");
             settle();
-            return j_.add("run", run_id_ + " " + unix_text()) ? now() : journal_failed();
+            return j_.add("run", run_id_ + " " + unix_text()) && (split || j_.add("unsplit")) ? now()
+                                                                                              : journal_failed();
         }
-        std::string older = v.seq_ok ? release_seq_check(*rel_, (uint32_t)v.seq) : "";
+        std::string older = v.seq_ok ? older_stop(*rel_, v.seq) : "";
         if (!older.empty())
             return told(Outcome::Stopped, "older", older, state_name());
     }
@@ -3160,7 +3176,7 @@ std::string Flow::misc_sector() const
     uint64_t floor = 0;
     if (kind_ == "reinstall" && !fb_number(j_.get("floor"), floor))
         return "";
-    return install_sector(*rel_, model(), recorded().f(), floor);
+    return install_sector(*rel_, model(), recorded().f(), std::min<uint64_t>(floor, rel_->seq));
 }
 
 bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
@@ -3773,7 +3789,7 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
             show(Gate::RecMenu);
             return again();
         }
-        std::string older = !mine && v.seq_ok ? release_seq_check(*rel_, (uint32_t)v.seq) : "";
+        std::string older = !mine && v.seq_ok ? older_stop(*rel_, v.seq) : "";
         if (!older.empty())
             return stop("older", older);
         return to_fastboot(a);
@@ -3993,7 +4009,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 
 std::string Flow::hand_page() const
 {
-    return fill(j_.flow() == "install" && !j_.has("split") ? kHandOff : kHandOffReinstall, {rerun_word(true)});
+    bool sets_up = (j_.flow() == "install" && !j_.has("split")) || j_.has("unsplit");
+    return fill(sets_up ? kHandOff : kHandOffReinstall, {rerun_word(true)});
 }
 
 std::string Flow::save_gpt(Adb& a, std::string& why)
@@ -4368,9 +4385,11 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     }
     if (!seq_read)
         unit_seq = 0;
-    std::string older = seq_read ? release_seq_check(*rel_, (uint32_t)unit_seq) : "";
+    std::string older = seq_read ? older_stop(*rel_, unit_seq) : "";
     if (!older.empty())
         return stop("older", older);
+    if (!rec && unit_seq > rel_->seq && !j_.has("floor"))
+        left_mark(a, unit_seq);
     if (!j_.has("battery")) {
         std::string cap, cpath = std::string(kBatterySupply) + "/capacity";
         int crc = -1;
@@ -4385,7 +4404,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     }
     if (!j_.has("floor") && !j_.add("floor", std::to_string(unit_seq)))
         return journal_failed();
-    if (!j_.has("choices") && !j_.add("choices", "off all"))
+    if (!j_.has("choices") && !j_.has("unsplit") && !j_.add("choices", "off all"))
         return journal_failed();
     if (!rec && !j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
         Step w;

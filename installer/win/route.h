@@ -28,6 +28,7 @@ enum class Page {
     Writing,
     Player,
     Unit,
+    Version,
     Count,
 };
 

@@ -86,7 +86,7 @@ const char* const kSavedLine = "The log is on the Desktop: ";
 const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,   IDD_CHOICES,
                                 IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF,  IDD_DONE,
                                 IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING,
-                                IDD_PLAYER,  IDD_UNIT};
+                                IDD_PLAYER,  IDD_UNIT,      IDD_VERSION};
 
 enum class Ev { Show, Note, Ask, Choose, Pick, Unit, End, Report, Driver, Boards, Outdated };
 
@@ -139,7 +139,8 @@ struct App {
     std::string list_why;
     std::vector<Board> boards;
     std::vector<std::string> offered;
-    std::string pick;
+    std::string pick, version;
+    VersionPick version_pick = VersionPick::None;
     bool unpicked = false, own_row = false;
     int row = 0;
     std::vector<std::string> unit_rows;
@@ -254,11 +255,21 @@ public:
         return post(e) && wait() ? g->pick : "";
     }
 
+    int version(const std::string& text, const std::vector<std::string>& rows) override
+    {
+        return listed(Page::Version, text, rows, 0);
+    }
+
     int unit(const std::string& text, const std::vector<std::string>& rows, int plugged, bool) override
+    {
+        return listed(Page::Unit, text, rows, plugged);
+    }
+
+    int listed(Page p, const std::string& text, const std::vector<std::string>& rows, int plugged)
     {
         Event* e = new Event;
         e->kind = Ev::Unit;
-        e->page = Page::Unit;
+        e->page = p;
         e->text = text;
         e->notes = rows;
         e->plugged = plugged;
@@ -401,10 +412,16 @@ DWORD WINAPI work(void* lister)
         e->text = line;
         post(e);
     };
-    std::string pick = picked ? g->pick : "";
+    std::string pick = picked ? g->pick : "", why;
     if (picked && pick.empty())
         pick = ui.pick(shipped_players());
-    if (picked && pick.empty()) {
+    VersionPick version = g->version.empty() ? VersionPick::None : g->version_pick;
+    bool chosen = !install || pick.empty() || version_pick(g->args.data, rel, pick, g->version, ui, version, why, log);
+    if (chosen && version != VersionPick::None) {
+        g->version = rel.want;
+        g->version_pick = version;
+    }
+    if ((picked && pick.empty()) || (!chosen && why.empty())) {
         log.line("cancelled");
         end->result = {Outcome::Cancelled, "cancel", "Stopped after the last step.",
                        "Nothing on the player was changed."};
@@ -414,7 +431,10 @@ DWORD WINAPI work(void* lister)
         post(end);
         return 0;
     }
-    std::string why = run_start(g->args.data, rel, install, pick, env, log);
+    if (why.empty())
+        why = run_start(g->args.data, rel, install, pick, env, log);
+    else
+        env.a105_why = why;
     if (!why.empty()) {
         bool stopped = env.a105.cancelled, release = !env.a105_why.empty() && why.rfind(env.a105_why, 0) == 0;
         log.line((stopped ? "cancelled: " : "error: ") + why);
@@ -464,6 +484,7 @@ DWORD WINAPI work(void* lister)
     io.gpt_file = g->args.gpt;
     io.version = g->args.version;
     io.pick = pick;
+    io.version_pick = version;
     io.logs_dir = desktop_dir();
     io.release_say = rel.say;
     sony_sources(g->args.data, rel, env, log, io);
@@ -473,6 +494,9 @@ DWORD WINAPI work(void* lister)
     FlowResult r = install ? f.install() : g->mode == "logs" ? f.logs() : f.restore(g->mode);
     if (r.code == "series")
         g->pick.clear();
+    for (const char* c : {"series", "went_back", "not_updated", "not_applied", "apply"})
+        if (r.code == c)
+            g->version.clear();
     env.awake.stop();
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code, rel.dir);
     end->result = r;
@@ -863,14 +887,11 @@ void buttons(Page p)
         f = PSWIZB_NEXT;
     else if (p == Page::Restore || p == Page::Player)
         f = PSWIZB_BACK | PSWIZB_NEXT;
-    else if (p == Page::Unit)
-        f = g->pages[(int)Page::Unit] &&
-                    SendDlgItemMessageW(g->pages[(int)Page::Unit], IDC_UNITS, LB_GETCURSEL, 0, 0) != LB_ERR
-                ? PSWIZB_NEXT
-                : 0;
+    else if (p == Page::Unit || p == Page::Version)
+        f = g->pages[(int)p] && SendDlgItemMessageW(g->pages[(int)p], IDC_UNITS, LB_GETCURSEL, 0, 0) != LB_ERR ? PSWIZB_NEXT : 0;
     else
         f = (g->target != p ? PSWIZB_NEXT : 0) | (back_to(p) != Page::Count ? PSWIZB_BACK : 0);
-    if ((p == Page::Erase || p == Page::Player || p == Page::Unit) && !g->waiting)
+    if ((p == Page::Erase || p == Page::Player || p == Page::Unit || p == Page::Version) && !g->waiting)
         f = 0;
     PropSheet_SetWizButtons(g->sheet, f);
 }
@@ -1117,12 +1138,12 @@ void plugged_row(const std::vector<std::string>& players)
         }
 }
 
-void show_units()
+void show_units(Page p)
 {
-    HWND h = g->pages[(int)Page::Unit];
+    HWND h = g->pages[(int)p];
     if (!h)
         return;
-    set_text(h, IDC_TEXT, st(Page::Unit).text);
+    set_text(h, IDC_TEXT, st(p).text);
     HWND list = GetDlgItem(h, IDC_UNITS);
     SendMessageW(list, LB_RESETCONTENT, 0, 0);
     for (const std::string& r : g->unit_rows)
@@ -1244,9 +1265,9 @@ void handle(const Event& e)
         g->unit_rows = e.notes;
         g->unit_plugged = e.plugged;
         g->unit_at = -1;
-        st(Page::Unit).text = e.text;
-        show_units();
-        navigate(Page::Unit);
+        st(e.page).text = e.text;
+        show_units(e.page);
+        navigate(e.page);
         break;
     case Ev::End: {
         if (g->worker) {
@@ -1398,6 +1419,7 @@ Page next_from(HWND h, Page p)
     case Page::Welcome:
         g->release_dir.clear();
         g->pick.clear();
+        g->version.clear();
         if (IsDlgButtonChecked(h, IDC_RESTORE) == BST_CHECKED)
             return Page::Restore;
         g->mode = IsDlgButtonChecked(h, IDC_LOGS) == BST_CHECKED ? "logs" : "install";
@@ -1423,7 +1445,8 @@ Page next_from(HWND h, Page p)
         answer(true);
         buttons(p);
         return Page::Count;
-    case Page::Unit: {
+    case Page::Unit:
+    case Page::Version: {
         LRESULT at = SendDlgItemMessageW(h, IDC_UNITS, LB_GETCURSEL, 0, 0);
         if (at == LB_ERR)
             return Page::Count;
@@ -1525,8 +1548,8 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
             fill_choices(h);
         if (p == Page::Player)
             show_player();
-        if (p == Page::Unit)
-            show_units();
+        if (p == Page::Unit || p == Page::Version)
+            show_units(p);
         if (p == Page::Restore || p == Page::Player)
             list_start();
         else if (g->lister)
@@ -1548,6 +1571,7 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         if (p == Page::Player && g->worker && g->waiting) {
             g->unpicked = true;
             g->pick.clear();
+            g->version.clear();
             answer(false);
             r = -1;
             return true;
@@ -1616,7 +1640,7 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         apply(p);
         return TRUE;
     }
-    if (m == WM_COMMAND && LOWORD(w) == IDC_UNITS && p == Page::Unit) {
+    if (m == WM_COMMAND && LOWORD(w) == IDC_UNITS && (p == Page::Unit || p == Page::Version)) {
         if (HIWORD(w) == LBN_SELCHANGE)
             buttons(p);
         else if (HIWORD(w) == LBN_DBLCLK && g->waiting && SendMessageW((HWND)l, LB_GETCURSEL, 0, 0) != LB_ERR)
@@ -1693,6 +1717,9 @@ bool shot_state(const std::string& name)
         {"unit", Page::Unit, Gate::None, kA30UnitAsk, "", false, false, false, {}, {},
          {"NW-A30 series, serial ending 0123, last used 2026-12-13 for an install",
           "NW-A50 series, serial ending 4567, last used 2026-12-10 for a restore, unfinished", kA30UnitNone}},
+        {"version", Page::Version, Gate::None, kVersionAsk, "", false, false, false, {}, {},
+         {fill(kVersionNewest, {"v0.6.3", "2027-01-03"}), fill(kVersionRow, {"v0.6.2.2", "2026-12-31"}),
+          fill(kVersionRow, {"v0.6.2.1", "2026-12-24"})}},
         {"player-dx160", Page::Player, Gate::None, "", "", false, false, false, {}, {},
          {"a105", "a30", "a40", "a50", "dx160"}},
         {"player-norelease", Page::Stop, Gate::None, fill(kA30NoRelease, {kA50Board.file, kFromFolder}),
@@ -2064,7 +2091,7 @@ bool shot_state(const std::string& name)
         g->choice = s.choice;
         g->boards = s.boards;
         g->offered = s.players;
-        if (s.page == Page::Unit) {
+        if (s.page == Page::Unit || s.page == Page::Version) {
             g->unit_rows = s.players;
             g->unit_plugged = 0;
         }

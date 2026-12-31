@@ -1462,7 +1462,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     if (ran && rc == 0 && !j_.add("pushed", r.sha_hex))
         return journal_failed();
     if (ran && rc == 0) {
-        std::string rec = "apply " + std::to_string(r.seq) + " " + r.sha_hex;
+        std::string rec = m5_record();
         cmd = "umask 077 && printf '%s\\n' " + quoted(rec) + " > " + quoted(apply + ".tmp") + " && sync && mv " +
               quoted(apply + ".tmp") + " " + quoted(apply) + " && sync";
         ran = sh(a, cmd, out, rc);
@@ -1479,10 +1479,17 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     return m5_restart(a, s);
 }
 
+std::string Flow::m5_record() const
+{
+    return "apply " + std::to_string(m5_.rel.seq) + " " + m5_.rel.sha_hex +
+           (io_.version_pick == VersionPick::None ? "" : " older");
+}
+
 bool Flow::m5_armed(Adb& a)
 {
-    std::string rec = "apply " + std::to_string(m5_.rel.seq) + " " + m5_.rel.sha_hex;
-    if (j_.get("pushed") != m5_.rel.sha_hex || j_.get("apply") != rec.substr(6))
+    std::string rec = m5_record();
+    if (j_.get("pushed") != m5_.rel.sha_hex ||
+        j_.get("apply") != std::to_string(m5_.rel.seq) + " " + m5_.rel.sha_hex)
         return false;
     std::string dir = kM500UpdateDir;
     std::string held = sh_text(a, "rm -f " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") + " " +

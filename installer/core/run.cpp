@@ -60,6 +60,46 @@ std::string no_release(const std::string& dir)
     return "no " + list + " in " + dir;
 }
 
+bool version_pick(const std::string& data, ReleaseIn& in, const std::string& pick, const std::string& asked, Ui& ui,
+                  VersionPick& got, std::string& why, Log& log)
+{
+    std::vector<FeedImage> rows;
+    std::string bad = in.dir.empty() ? feed_images(data, in, pick, rows, log) : "";
+    VersionPick was = got;
+    got = VersionPick::None;
+    in.want.clear();
+    why.clear();
+    if (in.cancelled && in.cancelled())
+        return false;
+    if (!in.dir.empty() || (!bad.empty() && was == VersionPick::Newest))
+        return true;
+    size_t at = 0;
+    if (!asked.empty()) {
+        std::string names;
+        for (at = 0; at < rows.size() && rows[at].version != asked; at++)
+            names += (names.empty() ? "" : ", ") + rows[at].version;
+        if (at == rows.size())
+            why = !bad.empty() || names.empty() ? fill(kNotDownloaded, {!bad.empty() ? bad : kNotListed, in.retry})
+                                                : fill(kVersionOff, {asked, names});
+        if (!why.empty())
+            return false;
+    } else if (rows.size() < 2) {
+        return true;
+    } else {
+        std::vector<std::string> shown;
+        for (const FeedImage& r : rows)
+            shown.push_back(fill(shown.empty() ? kVersionNewest : kVersionRow, {r.version, r.published.substr(0, 10)}));
+        int n = ui.version(kVersionAsk, shown);
+        if (n < 0 || (size_t)n >= rows.size())
+            return false;
+        at = (size_t)n;
+    }
+    in.want = rows[at].version;
+    got = at ? VersionPick::Older : VersionPick::Newest;
+    log.line("version " + in.want + ", " + std::to_string(at + 1) + " of " + std::to_string(rows.size()));
+    return true;
+}
+
 std::string run_start(const std::string& data, const ReleaseIn& in, bool install, const std::string& pick, RunEnv& env,
                       Log& log)
 {

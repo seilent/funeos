@@ -96,6 +96,29 @@ void Flow::own_unread(const char* text)
     gate_ = Gate::None;
 }
 
+bool Flow::may_go_older(uint64_t on, const Release& r)
+{
+    if (io_.version_pick == VersionPick::None)
+        return false;
+    if (!older_said_)
+        io_.log.line("older by choice: " + r.version + " over seq " + std::to_string(on));
+    older_said_ = true;
+    return true;
+}
+
+std::string Flow::older_stop(const Release& r, uint64_t on)
+{
+    std::string why = release_seq_check(r, (uint32_t)on);
+    return !why.empty() && may_go_older(on, r) ? "" : why;
+}
+
+void Flow::left_mark(Adb& a, uint64_t on)
+{
+    std::string f = quoted(kFwLeft), t = quoted(std::string(kFwLeft) + ".tmp");
+    if (!sh_ok(a, "umask 077 && echo " + std::to_string(on) + " > " + t + " && mv " + t + " " + f))
+        io_.log.line("fw.left was not written on the player");
+}
+
 bool Flow::own_version(const FuneosRead& f, const Release& r, const char* needs, bool card, Step& w)
 {
     if (own_read_)
@@ -108,12 +131,13 @@ bool Flow::own_version(const FuneosRead& f, const Release& r, const char* needs,
     own_read_ = true;
     io_.log.line("funeOS on the player: " + version_words(f) + ", seq " + std::to_string(f.runs()) + "; this release " +
                  r.version);
-    if (v == Against::Newer) {
+    bool back = v == Against::Newer && may_go_older(f.runs(), r);
+    if (v == Against::Newer && !back) {
         w = told(Outcome::Stopped, "older", older_words(f, r, card), state_name());
         return false;
     }
     if (v != Against::Same) {
-        note(fill(kUpFromTo, {version_words(f), r.version}));
+        note(fill(back ? kUpToOlder : kUpFromTo, {version_words(f), r.version}));
         gate_ = Gate::None;
         return true;
     }
@@ -167,9 +191,10 @@ bool Flow::up_choose(Step& w)
         return false;
     }
     wait_done("version");
-    if (v == Against::Older && fune_.seq >= kUpFirstSeq && !up_gave_up())
+    bool back = v == Against::Newer && may_go_older(fune_.runs(), *rel_);
+    if ((v == Against::Older || back) && fune_.seq >= kUpFirstSeq && !up_gave_up())
         up_kind_ = "update";
-    if (v == Against::Newer) {
+    if (v == Against::Newer && !back) {
         w = told(Outcome::Stopped, "older", older_words(fune_, *rel_, true), kA30StateFuneos);
         return false;
     }
@@ -302,7 +327,8 @@ Flow::Step Flow::up_funeos(const Seen& s, bool over)
         return bounded_wait("version", kUpReadMs, "funeOS is starting.",
                             "The funeOS version on the player did not read (" + f.why + ").");
     wait_done("version");
-    if (at != Against::Older)
+    up_back_ = at == Against::Newer && may_go_older(f.runs(), *rel_);
+    if (at != Against::Older && !up_back_)
         return stop("older", older_words(f, *rel_, true));
     std::string cap;
     int rc = -1;
@@ -314,12 +340,14 @@ Flow::Step Flow::up_funeos(const Seen& s, bool over)
         if (!j_.add("from", std::to_string(f.runs()) + " " + journal_shown(version_words(f))))
             return journal_failed();
         std::string news = io_.a105 && rel_ == &io_.a105->latest ? io_.a105->news : "";
-        std::string line = fill(kUpFromTo, {version_words(f), rel_->version});
-        note(news.empty() ? line : line + "\n" + kUpNews + news);
+        std::string line = fill(up_back_ ? kUpToOlder : kUpFromTo, {version_words(f), rel_->version});
+        note(news.empty() || up_back_ ? line : line + "\n" + kUpNews + news);
     }
     if (!unit_lock(a, w))
         return w;
     Step r = up_push(a, s, *rel_, kA105Board);
+    if (r.kind == 1 && up_back_)
+        left_mark(a, f.runs());
     if (r.kind == 1)
         r = up_arm(a, s, boot);
     unit_unlock(a);
@@ -431,7 +459,8 @@ Flow::Step Flow::up_arm(Adb& a, const Seen& s, const std::string& boot)
 {
     return up_restart(a, s, boot,
                       "echo step busy && test ! -e " + run_file("funeos.writing") +
-                          " && echo step arm && funeos-abrefill arm --player-off update " +
+                          " && echo step arm && funeos-abrefill arm --player-off " +
+                          (up_back_ ? "--older " : "") + "update " +
                           quoted(std::string(kUpDir) + "/" + kA105Board.file) +
                           " 2>&1 && echo step reboot && sync && reboot");
 }

@@ -22,6 +22,7 @@
 #define IDD_WRITING 119
 #define IDD_PLAYER 120
 #define IDD_UNIT 121
+#define IDD_VERSION 122
 
 #define IDB_G_RECMENU 203
 #define IDB_G_TO_FASTBOOT 204

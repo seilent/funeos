@@ -163,6 +163,7 @@ const char* const kCardCheckFirstExfat =
     "{1}.";
 #endif
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
+const char* const kPinDropped = "The install of funeOS {0} started before is replaced by funeOS {1}.";
 const char* const kPinRefused =
     "This install started with funeOS {0}, which cannot be installed from here. {1}, then install again.";
 const char* const kPinMissing = "funeOS {0}, the version this install started with, is not on this computer yet. {1} "
@@ -175,8 +176,13 @@ const char* const kLostAgain = "The connection was lost. Trying again in {0} sec
 const char* const kTryingAgain = "Trying again.";
 const char* const kNoAnswer = "No answer from the server for {0} seconds.";
 const char* const kInstallerOutdated = "This installer is out of date: the new version is at {0}.";
+const char* const kVersionAsk = "Which funeOS version?";
+const char* const kVersionNewest = "{0} ({1}), newest";
+const char* const kVersionRow = "{0} ({1})";
+const char* const kVersionOff = "funeOS {0} is not available for this player. Available: {1}.";
 const char* const kPutsVersion = "The player gets funeOS {0}.";
 const char* const kUpFromTo = "Updating funeOS {0} to {1}.";
+const char* const kUpToOlder = "Replacing funeOS {0} with the older {1}.";
 const char* const kUpNews = "What's new:";
 const char* const kUpNewest = "funeOS {0} is already on the player.";
 const char* const kUpAgain = "funeOS {0} is already on the player.{1} Settings, logins and music stay.";

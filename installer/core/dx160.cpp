@@ -899,7 +899,9 @@ Flow::Step Flow::dx_funeos(const Seen& s)
         if (want_ == "install" && !cut && (dx_.expect.empty() || dx_.key == dx_.expect)) {
             if (!dx_.cut.empty() && dx_swap("", w))
                 return w;
-            Own own = own_ready(a, s, dx_.rel, kDX160Board);
+            FuneosRead f = funeos_read(a);
+            bool back = funeos_against(f, dx_.rel.seq) == Against::Newer && may_go_older(f.runs(), dx_.rel);
+            Own own = back ? Own::No : own_ready(a, s, dx_.rel, kDX160Board);
             if (own != Own::No)
                 return own_ask(a, s, own);
         }
@@ -1981,7 +1983,7 @@ Flow::Step Flow::dx_work(Rkusb& rk)
                           : stop("unknown_head", fill(kDX160StockUnknown, {dx_known()}));
         return stop("other_kind", fill(kDX160Holds, {ib ? "iBasso's firmware" : "funeOS"}));
     }
-    if (update && fu && fu->seq > dx_.rel.seq) {
+    if (update && fu && fu->seq > dx_.rel.seq && !may_go_older(fu->seq, dx_.rel)) {
         if (!drop_set(dir))
             io_.log.line("dx160 the unused set " + dir + " stays");
         return stop("older", fill(kUpOlderPlain, {seq_words(fu->seq), dx_.rel.version}));

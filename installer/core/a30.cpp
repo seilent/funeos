@@ -1595,12 +1595,15 @@ bool Flow::a30_own(const Seen& s, Step& w)
     Adb a(usb_, io_.clock, io_.log);
     if (!r || a.open(s.dev) != UsbError::Ok || a.connect(nullptr, kAdbOpenMs) != AdbState::Connected)
         return true;
-    Own own = own_ready(a, s, *r, *r->board);
+    FuneosRead f = funeos_read(a);
+    bool back = funeos_against(f, r->seq) == Against::Newer && may_go_older(f.runs(), *r);
+    Own own = back ? Own::No : own_ready(a, s, *r, *r->board);
     if (own != Own::No) {
         w = own_ask(a, s, own);
         return false;
     }
-    FuneosRead f = funeos_read(a);
+    if (back)
+        left_mark(a, f.runs());
     a.close();
     return own_version(f, *r, kUpNeedsDownload, false, w);
 }
@@ -2139,7 +2142,7 @@ Flow::Step Flow::a30_session(Mtk& m)
         if (!j_.add("before", "saved " + sub))
             return left(journal_failed());
         std::string over = !fune ? "unlisted" : fune->seq == r->seq ? "same" : fune->seq > r->seq ? "newer" : "";
-        if (over == "newer")
+        if (over == "newer" && !may_go_older(fune->seq, *r))
             return left(stop("older", fill(kUpOlderPlain, {seq_words(fune->seq), r->version})));
         if (!over.empty()) {
             io_.log.line(!fune            ? "a30 " + r->version + " over a funeOS no row lists"
@@ -2781,6 +2784,8 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut, b
     std::istringstream line(cut);
     std::string sha, version;
     line >> sha >> version;
+    if (io_.version_pick == VersionPick::Older)
+        sha.clear();
     struct File {
         const A30Release* head;
         const std::string& why;
@@ -2924,7 +2929,7 @@ bool Flow::a30_mode(bool wrote, Step& w)
     }
     std::string now = pending_.get("release");
     bool other = why.empty() && resume && (unread || pending_.has("series")) && head_word(now) != sha &&
-                 !a30_kept(series, sha);
+                 (io_.version_pick == VersionPick::Older || !a30_kept(series, sha));
     if (other && !sha_form(head_word(now))) {
         code = "other_release";
         why = a30_cut_words(version, sony_file_words(series), a30_no_band_journal());

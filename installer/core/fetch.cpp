@@ -562,11 +562,11 @@ std::string outdated(const Feed& f, const ReleaseIn& in)
     return own && own < min ? fill(kInstallerOutdated, {kDownloadUrl}) : "";
 }
 
-template <class Has> const Entry* pick(const Feed& f, Has has)
+template <class Has> const Entry* pick(const Feed& f, const std::string& want, Has has)
 {
     const Entry* best = nullptr;
     for (const Entry& e : f.release)
-        if (e.image && has(e) &&
+        if (e.image && has(e) && (want.empty() || e.version == want) &&
             (!best || e.seq > best->seq || (e.seq == best->seq && stamp_s(e.published) > stamp_s(best->published))))
             best = &e;
     return best;
@@ -689,6 +689,21 @@ std::string feed_newest(const std::string& data, const ReleaseIn& in, const std:
     return out.any.sha.empty() ? kNotListed : "";
 }
 
+std::string feed_images(const std::string& data, const ReleaseIn& in, const std::string& board,
+                        std::vector<FeedImage>& out, Log& log)
+{
+    Feed f;
+    std::string why = read_feed(data, in, !release_build(), f, log);
+    out.clear();
+    for (const Entry& e : f.release)
+        for (const FeedImage& r : e.rows)
+            if (why.empty() && r.image && r.board == board && r.seq >= kOldestSeq &&
+                std::none_of(out.begin(), out.end(), [&](const FeedImage& x) { return x.version == r.version; }))
+                out.push_back(r);
+    std::sort(out.begin(), out.end(), [](const FeedImage& a, const FeedImage& b) { return a.seq > b.seq; });
+    return why;
+}
+
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
                        Log& log)
 {
@@ -697,11 +712,12 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
     std::vector<Pin> want = pair ? load_pins(data, units, out, log) : std::vector<Pin>();
     Feed feed;
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
-    const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
+    const Entry* e = why.empty() ? pick(feed, in.want, [](const Entry& x) { return x.a105; }) : nullptr;
     sony.outdated = why.empty() ? outdated(feed, in) : "";
     out.offered = pair && (e != nullptr || !list.empty());
     for (size_t i = 0; i < kFeedCount; i++) {
-        const Entry* best = why.empty() ? pick(feed, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;
+        const Entry* best =
+            why.empty() ? pick(feed, in.want, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;
         if (best)
             sony.latest[i] = best->sony[i];
     }

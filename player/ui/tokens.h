@@ -2275,8 +2275,9 @@ inline constexpr Token kTokens[] = {
     {"rail.longThumbA", "0.24", "ratio", 15729},
     {"rail.signCard", "384", "px", 25165824},
     {"rail.signCardY", "200", "px", 13107200},
+    {"npOffAlpha", "0.7843137", "alpha", 51401},
 };
-inline constexpr int kTokenCount = 2247;
+inline constexpr int kTokenCount = 2248;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -4525,6 +4526,7 @@ inline constexpr int32_t rail_stepTrackA = (int32_t)kTokens[2243].num;
 inline constexpr int32_t rail_longThumbA = (int32_t)kTokens[2244].num;
 inline constexpr int32_t rail_signCard = (int32_t)kTokens[2245].num;
 inline constexpr int32_t rail_signCardY = (int32_t)kTokens[2246].num;
+inline constexpr int32_t npOffAlpha = (int32_t)kTokens[2247].num;
 
 }
 #endif

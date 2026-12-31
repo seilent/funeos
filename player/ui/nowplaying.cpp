@@ -1569,7 +1569,7 @@ const std::string& NowPlaying::lyric_text() const
 
 void NowPlaying::draw_mark(Canvas& c, int cx, int cy, fx press, fx level)
 {
-    int a = alpha256(fx_mul(tok::alpha_mid, level)) * parts_.content >> 8;
+    int a = alpha256(fx_mul(tok::npOffAlpha, level)) * parts_.content >> 8;
     if (a <= 0)
         return;
     Ink ink(c, np_lay().column ? InkRole::Row : InkRole::Plane, np_lay().column ? kPartRings : kPartArt);
@@ -4431,7 +4431,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestL
             names[i] = look->name;
         }
         fx ra = fx_mul(look ? look->ra : hide_alpha(now), parts_.rings << 8);
-        fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
+        fx ga = fx_mul(lit ? tok::alpha_full : tok::npOffAlpha, ra);
         int cx = px(np_lay().ring_x[i]), cy = rest ? rest->slot[i] : px(slot_y(i));
         if (!c.recs() && c.clip().intersect(Rect{cx - size, cy - size, cx + size, cy + size}).empty())
             continue;

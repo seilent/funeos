@@ -2245,3 +2245,4 @@ rail.stepTrackA 0.16 ratio
 rail.longThumbA 0.24 ratio
 rail.signCard 384 px
 rail.signCardY 200 px
+npOffAlpha 0.7843137 alpha

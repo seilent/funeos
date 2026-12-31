@@ -175,6 +175,8 @@ bool word_char(const std::string& s, size_t i)
 
 std::string cased(const std::string& s)
 {
+    if (s == "pin")
+        return "Pin";
     std::string out = s;
     bool first = true, number = false;
     size_t last = std::string::npos;

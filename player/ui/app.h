@@ -3462,6 +3462,14 @@ private:
     void clock_type(int v, int64_t now);
     bool clock_request(int part, KbRequest& r) const;
     bool apply_clock(int64_t now);
+    struct ClockWas {
+        int64_t wall;
+        bool known;
+        int32_t zone;
+        int place;
+    };
+    ClockWas clock_was() const;
+    void log_clock(const ClockWas& was) const;
     bool apply_zone(int32_t n, int64_t now);
     void apply_place(int zone, int64_t now);
     void place_write(int64_t utc);

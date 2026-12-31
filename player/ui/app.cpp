@@ -26621,8 +26621,11 @@ void App::zone_pick(int64_t now)
     }
     int z = sheet_.zone == 1 ? (i >= 0 ? tzdata::kCountries[i].first : -1)
                              : tzdata::kCountries[sheet_.zone_country].first + i;
-    if (z >= 0)
+    if (z >= 0) {
+        const ClockWas was = clock_was();
         apply_place(z, now);
+        log_clock(was);
+    }
     zone_close(true, now);
 }
 
@@ -26709,8 +26712,31 @@ bool App::end_track_ok() const
            !(style_on() && phone_front()) && !dac_held();
 }
 
+App::ClockWas App::clock_was() const
+{
+    bool known = playlog_ && playlog_->has_zone();
+    return {wall_ ? wall_() : (int64_t)time(nullptr), known, known ? playlog_->zone_s() : 0, place_};
+}
+
+void App::log_clock(const ClockWas& was) const
+{
+    ClockWas is = clock_was();
+    if (is.known == was.known && is.zone == was.zone && is.place == was.place && std::llabs(is.wall - was.wall) < 2)
+        return;
+    auto text = [](const ClockWas& c) {
+        std::tm t = wall_tm(c.wall);
+        char b[80];
+        snprintf(b, sizeof b, "%04d-%02d-%02d %02d:%02d:%02d ", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour,
+                 t.tm_min, t.tm_sec);
+        return b + (c.known ? zone_word(c.zone) : std::string("no zone")) +
+               (c.place >= 0 ? std::string(" ") + tzdata::kZones[c.place].id : std::string());
+    };
+    log_event("funeos: clock or zone set by hand, %s to %s\n", text(was).c_str(), text(is).c_str());
+}
+
 bool App::apply_clock(int64_t now)
 {
+    const ClockWas was = clock_was();
     bool date = picker_.kind() == ClockPicker::Kind::Date;
     int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
     int64_t s = wall_secs(picker_.apply(wall_tm(w)));
@@ -26752,6 +26778,7 @@ bool App::apply_clock(int64_t now)
             fprintf(stderr, "funeos: set clock failed\n");
             toast_.show(now, "clock not set", "");
         }
+        log_clock(was);
         settings_.set_info(settings_info(), now);
         return ok && !refused;
     }
@@ -26760,6 +26787,7 @@ bool App::apply_clock(int64_t now)
         fprintf(stderr, "funeos: set clock failed\n");
         toast_.show(now, "clock not set", "");
     }
+    log_clock(was);
     settings_.set_info(settings_info(), now);
     return ok;
 }

@@ -31,6 +31,7 @@
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../core/memledger.h"
+#include "../sys/a105update.h"
 #include "../sys/abdata.h"
 #include "../sys/fwid.h"
 #include "../sys/initupt.h"
@@ -4724,7 +4725,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
         } else if constexpr (board::staged_image(board::kUpdateKind)) {
             uint8_t s[kMiscSector];
             UpdRecord r;
-            std::string misc = dumchar_part("misc");
+            std::string misc = upd_env().misc;
             if (misc.empty())
                 kept = "misc not found";
             else if (sector_read(misc, s) != AbError::Ok)

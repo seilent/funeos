@@ -429,6 +429,7 @@ trait kNvpSets {{"a30",2228224,"fe5f7a1a05e842653c760a21a48aa2bb893b4738aafb10c5
 trait kImageInstallSeq 6002000
 trait kArmProven 0
 trait kMenuProven 0
+trait kImageCardOnly 0
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a50"

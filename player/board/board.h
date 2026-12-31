@@ -83,6 +83,7 @@ constexpr long kTilesFreeKb = 0;
 constexpr uint32_t kImageInstallSeq = 0;
 constexpr bool kArmProven = false;
 constexpr bool kMenuProven = false;
+constexpr bool kImageCardOnly = false;
 constexpr bool kChargeSpeedHidden = false;
 constexpr int kFrameOps = 96;
 constexpr uint32_t kInkColsUs = 2000;
@@ -203,6 +204,10 @@ constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >=
 constexpr bool kRecoveryMenu =
     board::kRescueMenu || kUpdateKind == UpdateKind::InitUpt || kUpdateKind == UpdateKind::RkRec;
 constexpr bool kImageNotice = *kUpdateFile != '\0';
+constexpr bool no_image_install(UpdateKind k) { return k == UpdateKind::None || board::kImageCardOnly; }
+constexpr bool image_intake(UpdateKind k, bool writer) { return !no_image_install(k) && (!card_stage(k) || writer); }
+static_assert(!board::kImageCardOnly || card_image(kUpdateKind),
+              "a board that takes firmware from the card alone installs it from the card");
 static_assert(!*board::kFilterFile || board::kFilterWords.size() == sizeof kFilters / sizeof *kFilters,
               "a filter file has a word for each filter");
 static_assert(kExecveat || !board::kMemfd, "a kernel with no execveat is not counted on for a sealed memfd");

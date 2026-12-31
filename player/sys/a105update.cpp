@@ -2072,7 +2072,7 @@ UpdEnd Engine::run()
         return install_boot();
     bool equal[kRecSlots] = {};
     uint8_t boot[32] = {};
-    if constexpr (kNw)
+    if constexpr (kNw || kRk)
         show("checking the update", r_.state == RecState::Writing);
     if (!hash_slot(equal, boot)) {
         if (r_.state == RecState::Armed)

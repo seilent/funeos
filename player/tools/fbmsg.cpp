@@ -89,7 +89,14 @@ int show(int fb, int lines, char** text)
         if (l > 0 && width[l] * body > room)
             body = room / (float)width[l];
     }
-    constexpr bool kHiddenFirst = fd::board::kUpdateKind == fd::board::UpdateKind::NwRec;
+    constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
+    constexpr bool kHiddenFirst = kRk || fd::board::kUpdateKind == fd::board::UpdateKind::NwRec;
+    uint8_t* const seen = mem;
+    std::vector<uint8_t> ahead;
+    if (kRk && pages == 1) {
+        ahead.resize((size_t)var.yres * fix.line_length);
+        mem = ahead.data();
+    }
     for (int n = 0; n < pages && n < 2; n++) {
         const int page = kHiddenFirst && pages > 1 ? 1 - n : n;
         memset(mem + (size_t)page * var.yres * fix.line_length, 0, (size_t)var.yres * fix.line_length);
@@ -127,6 +134,10 @@ int show(int fb, int lines, char** text)
             if (ioctl(fb, FBIOPAN_DISPLAY, &var))
                 fprintf(stderr, "fbmsg: pan: %s\n", strerror(errno));
         }
+    }
+    if (mem != seen) {
+        memcpy(seen, mem, ahead.size());
+        mem = seen;
     }
     if (fd::board::kFbRotated && fb >= 0) {
         int v = 0;

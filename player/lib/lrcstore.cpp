@@ -308,17 +308,33 @@ bool store_key(const std::string& path, const char* suffix, uint64_t& key)
     return path.compare(path.size() - n, n, store_file(key, end)) == 0;
 }
 
-void StoreIndex::load(const std::string& top, const char* suffix, const std::vector<StoreFile>& files)
+void StoreIndex::await(const std::string& top, const char* suffix)
 {
     reset();
     root_ = top;
     suffix_ = suffix;
+    raw_ = true;
+}
+
+void StoreIndex::load(const std::vector<StoreFile>& files)
+{
+    raw_ = false;
     for (const StoreFile& f : files) {
+        if (std::find(late_.begin(), late_.end(), f.key) != late_.end())
+            continue;
         keys_.push_back(f.key);
         sizes_.push_back(f.size);
         bytes_ += f.size;
     }
     finish();
+}
+
+void StoreIndex::fall()
+{
+    raw_ = false;
+    top_ = opendir(root_.c_str());
+    if (!top_)
+        finish();
 }
 
 void StoreIndex::start(const std::string& top, const char* suffix, bool meta)
@@ -344,7 +360,7 @@ void StoreIndex::reset()
     sizes_.clear();
     late_sizes_.clear();
     bytes_ = 0;
-    ready_ = meta_on_ = false;
+    ready_ = meta_on_ = raw_ = false;
 }
 
 void StoreIndex::stop()

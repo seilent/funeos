@@ -25029,7 +25029,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return card_tree_pass(root, cancel, out, std::move(o));
         };
         auto store_list = [store_rel, root = dirs.root](const std::string& store, const StoreEachFn& each,
-                                                       const std::atomic<bool>* cancel, TreePass& out) {
+                                                       const std::function<bool()>& stop, TreePass& out) {
             std::string rel = store_rel(store, out);
             if (rel.empty())
                 return false;
@@ -25040,7 +25040,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (!dir)
                     each(path, size);
             };
-            return card_tree_pass(root, cancel, out, std::move(o));
+            std::atomic<bool> cut{false};
+            o.on_dir = [&stop, &cut] {
+                if (stop())
+                    cut = true;
+            };
+            return card_tree_pass(root, &cut, out, std::move(o));
         };
         art.set_tree_pass(store_pass, so.writer_mark, dirs.dev);
         art.set_store_list(store_list);

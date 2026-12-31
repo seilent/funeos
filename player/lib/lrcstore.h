@@ -13,6 +13,7 @@ struct LrcCredit;
 
 constexpr uint64_t kLrcStoreCap = 16u << 20, kCoverStoreCap = 64u << 20, kCoverMaxBytes = 4u << 20;
 constexpr size_t kStoreWalkStep = 128;
+constexpr int kLrcCuts = 16;
 constexpr uint32_t kStoreNoTrack = 0xFFFFFFFFu;
 
 enum class LrcCode : uint8_t {
@@ -88,12 +89,15 @@ bool store_key(const std::string& path, const char* suffix, uint64_t& key);
 class StoreIndex {
 public:
     ~StoreIndex() { stop(); }
-    void load(const std::string& top, const char* suffix, const std::vector<StoreFile>& files);
+    void await(const std::string& top, const char* suffix);
+    void load(const std::vector<StoreFile>& files);
+    void fall();
     void start(const std::string& top, const char* suffix, bool meta = false);
     void stop();
     void reset();
     bool step(size_t n);
-    bool walking() const { return top_ != nullptr; }
+    bool raw() const { return raw_; }
+    bool walking() const { return raw_ || top_; }
     bool ready() const { return ready_; }
     uint64_t bytes() const { return bytes_; }
     size_t files() const { return keys_.size(); }
@@ -122,7 +126,7 @@ private:
     std::vector<uint64_t> keys_, late_, meta_, late_meta_;
     std::vector<uint32_t> tracks_, sizes_, late_sizes_;
     uint64_t bytes_ = 0;
-    bool ready_ = false, meta_on_ = false;
+    bool ready_ = false, meta_on_ = false, raw_ = false;
 };
 
 }

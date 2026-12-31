@@ -7129,36 +7129,60 @@ bool ArtService::ix_walking() const
     return false;
 }
 
-bool ArtService::lrc_listed()
+bool ArtService::shown_asked_locked() const
 {
-    if (!list_ || card_dir_.empty())
-        return false;
+    bool dec = !decode_hold_.load() &&
+               (!jobs_.empty() || first_on_ || bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ ||
+                fold_pending_ || decode_any());
+    return dec || !reads_.empty() || !lrcs_.empty();
+}
+
+bool ArtService::lrc_list()
+{
+    StoreIndex& ix = st_[0].lrc;
     std::vector<StoreFile> files;
     TreePass p;
-    std::string top = lrc_store_dir(card_dir_);
+    bool asked = false;
     auto each = [&files](const std::string& path, uint64_t size) {
         uint64_t key = 0;
         if (size && store_key(path, ".lrc", key))
             files.push_back({key, (uint32_t)size});
     };
+    auto stop = [this, &asked] {
+        if (!asked) {
+            std::lock_guard<std::mutex> l(mu_);
+            asked = shown_asked_locked();
+        }
+        return asked || holding_.load();
+    };
     bool writer = !writer_.empty() && access(writer_.c_str(), F_OK) == 0;
-    if (writer || !list_(top, each, &holding_, p) || holding_.load()) {
+    if (!writer && stop() && !holding_.load())
+        return true;
+    bool ok = !writer && !holding_.load() && list_(lrc_store_dir(card_dir_), each, stop, p) && !holding_.load();
+    if (!ok && asked && !holding_.load() && ++lrc_cuts_ < kLrcCuts)
+        return true;
+    if (!ok) {
         log_event("funeos: lyrics listed through the driver, no raw listing: %s\n",
-                  writer ? "writer" : p.why.empty() ? "held" : p.why.c_str());
-        return false;
+                  writer ? "writer" : holding_.load() ? "held" : asked ? "covers" : p.why.c_str());
+        ix.fall();
+        return ix.walking();
     }
-    st_[0].lrc.load(top, ".lrc", files);
-    log_event("funeos: lyrics listed: %zu files, %zu dirs, %llu kB read, raw %lld ms, sync %lld ms\n",
-              st_[0].lrc.files(), p.dirs.size(), (unsigned long long)(p.read_bytes >> 10), (long long)p.ms,
+    ix.load(files);
+    log_event("funeos: lyrics listed: %zu files, %zu dirs, %llu kB read, %d stops, raw %lld ms, sync %lld ms\n",
+              ix.files(), p.dirs.size(), (unsigned long long)(p.read_bytes >> 10), lrc_cuts_, (long long)p.ms,
               (long long)p.sync_ms);
-    return true;
+    return false;
 }
 
 void ArtService::stores_start(int i)
 {
     st_[i].due = false;
-    if (i || !lrc_listed())
+    if (i || !list_ || card_dir_.empty()) {
         st_[i].lrc.start(lrc_store_dir(set_dir(i)), ".lrc");
+    } else {
+        lrc_cuts_ = 0;
+        st_[i].lrc.await(lrc_store_dir(card_dir_), ".lrc");
+    }
     st_[i].cover.start(cover_store_dir(set_dir(i)), ".jpg", true);
 }
 
@@ -7431,9 +7455,12 @@ void ArtService::ix_step()
     }
     if (ix_walking()) {
         StoreIndex* ix = nullptr;
+        bool covers = st_[0].cover.walking() || (sets() > 1 && st_[1].cover.walking());
         for (int i = 0; !ix && i < sets(); i++)
-            ix = st_[i].lrc.walking() ? &st_[i].lrc : st_[i].cover.walking() ? &st_[i].cover : nullptr;
-        if (!ix->step(kStoreWalkStep)) {
+            ix = st_[i].lrc.walking() && !(st_[i].lrc.raw() && covers) ? &st_[i].lrc
+                 : st_[i].cover.walking()                              ? &st_[i].cover
+                                                                       : nullptr;
+        if (!(ix->raw() ? lrc_list() : ix->step(kStoreWalkStep))) {
             if (ix == &st_[0].cover || ix == &st_[1].cover)
                 post_covers();
             note_fill();

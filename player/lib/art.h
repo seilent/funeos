@@ -567,7 +567,7 @@ struct ArtFlushLeft {
 using ArtFlushFn = std::function<bool(ArtFlush& out)>;
 using StoreEachFn = std::function<void(const std::string& path, uint64_t size)>;
 using StoreListFn = std::function<bool(const std::string& store, const StoreEachFn& each,
-                                       const std::atomic<bool>* cancel, TreePass& out)>;
+                                       const std::function<bool()>& stop, TreePass& out)>;
 
 long cover_need_kb(int w, int h);
 long ground_need_kb(int w, int h, bool frame);
@@ -1078,7 +1078,8 @@ private:
         return !apart_ && area_art_ && !store_.drawn(key).key ? *area_art_ : art();
     }
     void stores_start(int i);
-    bool lrc_listed();
+    bool lrc_list();
+    bool shown_asked_locked() const;
     void read_job(Read& rd);
     bool decode_any() const
     {
@@ -1603,6 +1604,7 @@ private:
     int64_t work_ns_ = 0, walk_t0_ = 0, raw_ms_ = 0, sync_ms_ = 0;
     TreePassFn pass_;
     StoreListFn list_;
+    int lrc_cuts_ = 0;
     std::string writer_, dev_, sum_path_, pass_why_;
     bool pass_due_ = false;
     ArtFlushFn flush_;

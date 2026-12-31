@@ -4514,7 +4514,8 @@ card_told() {
 card_known() {
     local a b n m x node= dev= was= cid=
     csrc= cvol= cnum=
-    read -r was cvol cid 2> /dev/null < "$t/funeos.cardrw"
+    read -r was cvol 2> /dev/null < "$t/funeos.cardrw"
+    read -r cid 2> /dev/null < "$t/funeos.cardcid"
     rm -f "$t/funeos.cardrw"
     case $(mnt_opts "$asd") in *,rw,*) ;; *) return 1 ;; esac
     while read -r a b n x m x; do
@@ -4527,7 +4528,7 @@ card_known() {
     read -r n 2> /dev/null < "$r/sys/class/block/${node##*/}/dev"
     m=${node##*/}
     read -r x 2> /dev/null < "$r/sys/block/${m%p[0-9]*}/device/cid"
-    if [ -z "$cid" ] || [ "$dev" != "$was" ] || [ "$n" != "$was" ] || [ "$x" != "$cid" ]; then
+    if [ -z "$cid" ] || [ -z "$cvol" ] || [ "$dev" != "$was" ] || [ "$n" != "$was" ] || [ "$x" != "$cid" ]; then
         say "card check record left open, this mount has no record of its own"
         return 1
     fi

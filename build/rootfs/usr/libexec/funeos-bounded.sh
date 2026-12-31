@@ -78,7 +78,7 @@ card_mark() {
         say "card $x mounted with no record of its volume"
         return 0
     fi
-    echo "$num $ckey $cid" > "$t/funeos.cardrw" || say "funeos.cardrw not written"
+    echo "$cid" > "$t/funeos.cardcid" && echo "$num $ckey" > "$t/funeos.cardrw" || say "funeos.cardrw not written"
 }
 
 card_volkey() {

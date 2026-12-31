@@ -652,6 +652,7 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_prog = run_dir + "/funeos.fatfix.prog";
     p.fix_want = run_dir + "/funeos.fatfix.want";
     p.card_rw = run_dir + "/funeos.cardrw";
+    p.card_cid = run_dir + "/funeos.cardcid";
     p.fix_fold = data_dir + "/fatfix.out";
     p.fix_log = data_dir + "/fatfix.log";
     p.fix_pend = data_dir + "/fatfix.pend";
@@ -4539,25 +4540,26 @@ void SdMachine::opened()
     record("deep");
 }
 
-std::string SdMachine::rw_line() const
+std::string SdMachine::rw_line(std::string* cid) const
 {
     unsigned a = 0, b = 0;
-    std::string cid = trim(read_small(p_.block + "/" + disk_ + "/device/cid"));
-    if (!have_vol_ || cid.empty() || !mount_dev(&a, &b))
+    *cid = trim(read_small(p_.block + "/" + disk_ + "/device/cid")) + "\n";
+    if (!have_vol_ || *cid == "\n" || !mount_dev(&a, &b))
         return "";
-    return std::to_string(a) + ":" + std::to_string(b) + " " + fat_vol(vol_.serial, vol_.total) + " " + cid + "\n";
+    return std::to_string(a) + ":" + std::to_string(b) + " " + fat_vol(vol_.serial, vol_.total) + "\n";
 }
 
 bool SdMachine::rw_marked() const
 {
-    std::string line = rw_line();
-    return !line.empty() && read_small(p_.card_rw) == line;
+    std::string cid, line = rw_line(&cid);
+    return !line.empty() && read_small(p_.card_rw) == line && read_small(p_.card_cid) == cid;
 }
 
 void SdMachine::rw_mark()
 {
-    std::string line = loose_ ? "" : rw_line();
-    if (!line.empty() && write_atomic(p_.card_rw, line.data(), line.size()))
+    std::string cid, line = loose_ ? "" : rw_line(&cid);
+    if (!line.empty() && write_atomic(p_.card_cid, cid.data(), cid.size()) &&
+        write_atomic(p_.card_rw, line.data(), line.size()))
         return;
     ::unlink(p_.card_rw.c_str());
     if (!loose_ && have_vol_)

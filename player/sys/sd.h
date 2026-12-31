@@ -79,7 +79,7 @@ struct SdPaths {
     std::string root, present, block, mounts, filesystems, proc, mnt, dev, lun, marker;
     std::string check_marker, check_out, check_seen, record, release, fail, holders, proven, stray;
     std::string fix_marker, fix_out, fix_prog, fix_want, card_rw, fix_fold, fix_log, fix_pend, fix_cut, fix_side;
-    std::string run_off, writer, menu, fmt_pend, fmt_out, uevent_seq, mdev_seq;
+    std::string card_cid, run_off, writer, menu, fmt_pend, fmt_out, uevent_seq, mdev_seq;
     std::string mnt_name = board::kMount;
     static SdPaths at(const std::string& root, const std::string& run_dir, const std::string& data_dir);
 };
@@ -484,7 +484,7 @@ private:
     bool unclose();
     bool unclose_all() const;
     void opened();
-    std::string rw_line() const;
+    std::string rw_line(std::string* cid) const;
     bool rw_marked() const;
     void rw_mark();
     void writable(bool on);

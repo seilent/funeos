@@ -51,17 +51,29 @@ std::string web_hex(const std::string& raw)
 
 namespace {
 
-bool served_line(const std::string& msg, std::string& id, uint64_t& bytes)
+bool stream_id(const std::string& hex, std::string& id)
 {
-    if (msg.size() < 7 + 32 + 2 || msg.compare(0, 7, "served ") || msg[7 + 32] != ' ')
-        return false;
-    std::string hex = msg.substr(7, 32), n = msg.substr(7 + 33);
-    if (hex.find_first_not_of("0123456789abcdef") != std::string::npos || n.empty() || n.size() > 19 ||
-        n.find_first_not_of("0123456789") != std::string::npos)
+    if (hex.size() != 32 || hex.find_first_not_of("0123456789abcdef") != std::string::npos)
         return false;
     id.clear();
     for (size_t i = 0; i < hex.size(); i += 2)
         id.push_back((char)strtol(hex.substr(i, 2).c_str(), nullptr, 16));
+    return true;
+}
+
+bool left_line(const std::string& msg, std::string& id)
+{
+    return !msg.compare(0, 5, "left ") && stream_id(msg.substr(5), id);
+}
+
+bool served_line(const std::string& msg, std::string& id, uint64_t& bytes)
+{
+    if (msg.size() < 7 + 32 + 2 || msg.compare(0, 7, "served ") || msg[7 + 32] != ' ')
+        return false;
+    std::string n = msg.substr(7 + 33);
+    if (n.empty() || n.size() > 19 || n.find_first_not_of("0123456789") != std::string::npos ||
+        !stream_id(msg.substr(7, 32), id))
+        return false;
     bytes = strtoull(n.c_str(), nullptr, 10);
     return true;
 }
@@ -528,6 +540,10 @@ void WebHost::ctl_read(int64_t now)
         }
         if (whole && served_line(msg, id, bytes)) {
             link_.web_served(id, bytes);
+            continue;
+        }
+        if (whole && left_line(msg, id)) {
+            link_.web_left(id);
             continue;
         }
         in_addr a{};

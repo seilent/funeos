@@ -710,9 +710,17 @@ void LinkServer::web_served(const std::string& id, uint64_t bytes)
             continue;
         f->moved = clock_().mono;
         f->sent = bytes >= f->size;
+        f->left = false;
         if (Peer* p = peer(f->gen); p && p->web && f == &file_)
             p->web->used = f->moved;
     }
+}
+
+void LinkServer::web_left(const std::string& id)
+{
+    for (WebFile* f : {&file_, &photo_})
+        if (f->gen && f->stream == id)
+            f->left = true;
 }
 
 bool LinkServer::file_take(WebFile& f, const Peer& p, LinkCommand& c)
@@ -742,6 +750,8 @@ void LinkServer::card_get(Peer& p, LinkCommand& c, int64_t now)
         return fail(proto::err::notFound, "other storage");
     if (uint8_t e = card_gate(text, area))
         return fail(e, text);
+    if (file_.left)
+        file_end(file_, "the browser left and another download was asked for");
     if (file_.gen)
         return fail(proto::err::busy, "download");
     if (!file_take(file_, p, c))

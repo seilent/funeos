@@ -436,6 +436,7 @@ public:
         return std::any_of(plays_.begin(), plays_.end(), [&](const WebPlay& w) { return web_live(w, now); });
     }
     void web_served(const std::string& id, uint64_t bytes);
+    void web_left(const std::string& id);
     void web_plays_dropped();
     void web_heard_all();
     bool web_browser(std::string& label) const;
@@ -1427,7 +1428,7 @@ private:
         GetDone photo;
         uint64_t size = 0;
         int64_t moved = 0;
-        bool sent = false;
+        bool sent = false, left = false;
         LinkCommand c;
     };
     std::vector<WebPlay> plays_;

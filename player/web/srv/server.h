@@ -81,7 +81,7 @@ private:
         uint64_t size = 0, length = 0, head = 0, flag_at = 0, served = 0, told = 0;
         std::vector<std::pair<uint64_t, uint64_t>> got, keep;
         uint8_t flag = 0;
-        bool owe = false, patch = false, file = false, save = false;
+        bool owe = false, patch = false, file = false, save = false, open = false;
         int64_t told_at = 0;
     };
 
@@ -109,6 +109,7 @@ private:
     void cut(Stream& s);
     uint64_t place(const Stream& s, uint64_t at, uint64_t& run) const;
     void end_stream(const std::string& id);
+    bool report(Stream& s, const std::string& msg);
     void tell(Stream& s);
     void count(Stream& s, uint64_t a, uint64_t b);
     void upgrade(Conn& c, const Request& r);

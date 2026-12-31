@@ -679,19 +679,23 @@ void Server::count(Stream& s, uint64_t a, uint64_t b)
     s.served += hi - lo - was;
 }
 
-void Server::tell(Stream& s)
+bool Server::report(Stream& s, const std::string& msg)
 {
-    bool head = !s.got.empty() && !s.got[0].first && s.got[0].second >= s.head;
-    std::string msg = "served " + s.id + " " + std::to_string(s.served + (head ? s.size - s.length : 0));
     ssize_t n = send(ctl_, msg.data(), msg.size(), MSG_DONTWAIT | MSG_NOSIGNAL);
     s.owe = n != (ssize_t)msg.size();
-    s.told_at = now_;
-    if (n == (ssize_t)msg.size())
-        s.told = s.served;
-    else if (n < 0 && (errno == EPIPE || errno == ECONNRESET))
+    if (n < 0 && (errno == EPIPE || errno == ECONNRESET))
         stop_ = true;
     else if (n < 0 && !again())
         fault(std::string("control socket: ") + strerror(errno));
+    return !s.owe;
+}
+
+void Server::tell(Stream& s)
+{
+    bool head = !s.got.empty() && !s.got[0].first && s.got[0].second >= s.head;
+    s.told_at = now_;
+    if (report(s, "served " + s.id + " " + std::to_string(s.served + (head ? s.size - s.length : 0))))
+        s.told = s.served;
 }
 
 void Server::on_tcp(Conn& c, uint32_t ev)
@@ -899,8 +903,12 @@ void Server::serve_stream(Conn& c, const Request& r, bool head, bool close)
         }
     if (serving >= (s->file ? kFileConns : kStreamConns))
         kill(*old);
-    if (s->file)
+    if (s->file) {
         s->served = from;
+        s->told = UINT64_MAX;
+        s->told_at = 0;
+        s->open = true;
+    }
     c.stream = s->id;
     c.file = s->fd;
     c.shared = true;
@@ -1166,6 +1174,8 @@ void Server::expire()
         bool due = s.file ? now_ - s.told_at >= kFileTellMs : s.served - s.told >= kServedStep;
         if (s.served != s.told && (!sending || due) && !stop_)
             tell(s);
+        if (s.open && !sending && s.served == s.told && !stop_)
+            s.open = !report(s, "left " + s.id);
     }
 }
 

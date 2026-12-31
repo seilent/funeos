@@ -4524,10 +4524,17 @@ bool SdMachine::unclose_all() const
 
 void SdMachine::opened()
 {
-    if (!unclose())
+    bool open = unclose();
+    std::string was;
+    was.swap(closed_was_);
+    if (!open)
         fprintf(stderr, "funeos: sd check record %s not reopened\n", p_.record.c_str());
     if (!have_vol_ || (!loose_ && rw_marked()))
         return;
+    if (open && !loose_ && !exists(p_.menu) && (!was.empty() || record_line().empty())) {
+        rw_mark();
+        return;
+    }
     ::unlink(p_.card_rw.c_str());
     record("deep");
 }

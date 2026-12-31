@@ -2707,7 +2707,7 @@ bool NowPlaying::plain_extent(PaintedExt& e) const
     if (!plain_on())
         return false;
     Scope scope(Fit::Kept, "np");
-    int end = px64(plain_top(plain_lines_.size())), h = kPortraitH;
+    int end = px64(plain_top(plain_lines_.size())) + plain_.head, h = kPortraitH;
     end = std::max(end, plain_.src.y1);
     e.r = Rect{px(tok::edge), 0, std::max(px(tok::canvasW - tok::edge), px(tok::scrollbar_x)), end};
     if ((plain_.cold || !plain_.live) && !plain_held_) {
@@ -2730,8 +2730,8 @@ bool NowPlaying::plain_extent(PaintedExt& e) const
 Rect NowPlaying::plain_damage(uint32_t v0, uint32_t v1) const
 {
     Scope scope(Fit::Kept, "np");
-    int up = px64(sz().npAlbumPitch);
-    return Rect{0, px64(plain_top(v0 - 1)) - up, kPortraitW, px64(plain_top(v1 - 1)) + up};
+    int up = px64(sz().npAlbumPitch), head = plain_.head;
+    return Rect{0, px64(plain_top(v0 - 1)) + head - up, kPortraitW, px64(plain_top(v1 - 1)) + head + up};
 }
 
 Painted NowPlaying::plain_content(uint32_t v, Canvas& c, int ox, int oy, int a)
@@ -2743,6 +2743,7 @@ Painted NowPlaying::plain_content(uint32_t v, Canvas& c, int ox, int oy, int a)
         int up = px64(sz().npAlbumPitch), full = plain_alpha(0);
         bool rtl = lyr_dir_ == Dir::Rtl, ok = true;
         Rect cl = c.clip();
+        oy += plain_.head;
         for (size_t i = (size_t)std::max(0, (cl.y0 - oy) / std::max(up, 1) - 2); i + 1 < v; i++) {
             pos64 doc = plain_top(i);
             if (px64(doc) - up + oy >= cl.y1)
@@ -3487,6 +3488,7 @@ void NowPlaying::wrap_plain()
         }
         plain_.live = plain_.full = false;
         plain_.cold = true;
+        plain_.head = 0;
         plain_.edge = PlainEdge{};
         wraps_++;
     }
@@ -3512,6 +3514,8 @@ void NowPlaying::wrap_plain()
             if (credit)
                 plain_from_ = plain_lines_.size();
             for (GlyphRun& w : rows) {
+                if (plain_lines_.empty())
+                    plain_.head = std::clamp(((w.ink_top64 + 63) >> 6) - px64(plain_mid(0)), 0, px(s.npLyricPitch));
                 plain_.x1 = std::max(plain_.x1, plain_right(w));
                 plain_lines_.push_back(std::move(w));
             }
@@ -3579,7 +3583,8 @@ void NowPlaying::plain_layout(int64_t now)
     Rect clip{px(tok::edge), px(top), px(tok::canvasW - tok::edge), px(bottom)};
     int room_y1 = px(lyric_room());
     bool end = plain_wrapped() && off >= plain_scroll_.limit();
-    int view = px64((pos64)top - off);
+    int view = px64((pos64)top - off), y = view - plain_.head;
+    int y0 = clip.y0 - (view >= clip.y0 ? plain_.head : 0);
     plain_rows_.clear();
     PlainEdge& edge = plain_.edge;
     edge.at[0] = edge.at[1] = EdgeRow{};
@@ -3597,24 +3602,26 @@ void NowPlaying::plain_layout(int64_t now)
             auto [up, down] = tight_ink(w);
             if (std::max(clip.y0, base - up) >= std::min(clip.y1, base + down))
                 continue;
-            int y0 = std::max(clip.y0, base - up - 1), y1 = std::min(clip.y1, base + down + 1);
-            edge.at[under] = {(int)i, Rect{clip.x0, y0 - view, plain_.x1, y1 - view}};
+            int e0 = std::max(clip.y0, base - up - 1), e1 = std::min(clip.y1, base + down + 1);
+            edge.at[under] = {(int)i, Rect{clip.x0, e0 - y, plain_.x1, e1 - y}};
         } else if (end && i + 1 == plain_lines_.size()) {
             rc.y1 = std::max(rc.y1, std::min(room_y1, base + ((w.ink_bottom64 + 63) >> 6)));
         }
+        if (i == 0)
+            rc.y0 = y0;
         plain_rows_.push_back({(int)i, base, px64(doc) + view, px64(plain_top(i + 1)) + view, rc, i < first || under});
     }
-    plain_.y = view;
+    plain_.y = y;
     edge_step(now);
     int rows_y1 = px64(plain_top(plain_lines_.size())) + view;
     plain_.full = plain_wrapped() || under;
-    plain_.clip = Rect{clip.x0, clip.y0, plain_.x1, clip.y1};
+    plain_.clip = Rect{clip.x0, y0, plain_.x1, clip.y1};
     if (!plain_rows_.empty() && plain_rows_.back().line + 1 == (int)plain_lines_.size())
         rows_y1 = std::max(rows_y1, plain_rows_.back().base + ((plain_lines_.back().ink_bottom64 + 63) >> 6));
-    plain_.src = Rect{clip.x0, std::max(0, clip.y0 - view), plain_.x1, std::min(rows_y1, clip.y1) - view};
+    plain_.src = Rect{clip.x0, std::max(0, y0 - y), plain_.x1, std::min(rows_y1, clip.y1) - y};
     if (!plain_rows_.empty() && plain_rows_.back().clip.y1 > clip.y1) {
         plain_.clip.y1 = plain_rows_.back().clip.y1;
-        plain_.src.y1 = plain_.clip.y1 - view;
+        plain_.src.y1 = plain_.clip.y1 - y;
     }
     plain_bar_ = rows_left() ? Thumb{} : thumb_of(plain_scroll_, top, bottom);
     plain_fade_.track(plain_bar_, plain_scroll_.moving() || plain_drag_, now);

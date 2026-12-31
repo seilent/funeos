@@ -1739,7 +1739,7 @@ private:
     };
     struct PlainView {
         Rect src, clip;
-        int y = 0, x1 = 0;
+        int y = 0, x1 = 0, head = 0;
         uint32_t gen = 0;
         bool full = false, live = false, cold = false;
         PlainEdge edge;

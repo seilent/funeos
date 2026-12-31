@@ -1250,8 +1250,16 @@ bool image_row(const std::string& path, const char* board, FwImage& m)
     sig::FwStatement s;
     uint64_t body = 0;
     sig::FwForm form;
-    if (sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form) ==
-        sig::FwCheck::Ok) {
+    bool read = false, ok = false;
+    if constexpr (board::card_image(board::kUpdateKind)) {
+        UptHeader h;
+        read = upt_open(fd, (uint64_t)st.st_size, h) == UptError::Ok && h.marked;
+        ok = read && upt_inside_why(h, board, (uint64_t)st.st_size, s).empty();
+    }
+    if (!read)
+        ok = sig::fw_read(fd, (uint64_t)st.st_size, (path + ".sig").c_str(), board, s, body, form,
+                          !board::card_image(board::kUpdateKind)) == sig::FwCheck::Ok;
+    if (ok) {
         m.cls = FwClass::Signed;
         m.version = s.version;
         m.seq = s.seq;
@@ -1805,6 +1813,16 @@ int arm_go(const UpdEnv& env)
     return arm_refused(left.empty() ? why : why + ", " + instwords::kNotBack + ": " + left, instwords::kGo);
 }
 
+bool alone(const std::string& file)
+{
+    if constexpr (board::card_image(board::kUpdateKind)) {
+        struct stat st;
+        UptHeader h;
+        return lstat((file + ".sig").c_str(), &st) != 0 && errno == ENOENT && upt_marked(file, h);
+    }
+    return false;
+}
+
 std::string arm_place(const std::string& dir, const std::string& file)
 {
     struct stat st, top;
@@ -1816,6 +1834,8 @@ std::string arm_place(const std::string& dir, const std::string& file)
     if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !stage_dir_ok(st))
         return dir + " is not a private directory";
     for (const std::string& p : {file, file + ".sig"}) {
+        if (p != file && alone(file))
+            continue;
         if (lstat(p.c_str(), &st) != 0)
             return "no " + p;
         if (!S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1)
@@ -1891,7 +1911,7 @@ int image_arm_command(const std::vector<std::string>& args, const std::string& d
         if (!why.empty())
             return arm_refused(std::string("the earlier image was ") + instwords::kNotBack + ": " + why);
         why = arm_place(env.data_dir, file);
-        if (why.empty() && !(sync_file(file) && sync_file(file + ".sig") && fsync_dir(env.data_dir)))
+        if (why.empty() && !(sync_file(file) && (alone(file) || sync_file(file + ".sig")) && fsync_dir(env.data_dir)))
             why = "the file is not saved";
         uint32_t floor = 0;
         if (why.empty() && !arm_floor(seq, floor))

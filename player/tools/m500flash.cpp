@@ -466,14 +466,20 @@ int check_pack(int in, const std::string& file, Pack& k, bool older)
     if (!read_at(in, head.data(), head.size(), 0))
         return fail(kFile, err("read " + file));
     size_t at = 0;
-    FwForm form = FwForm::None;
-    std::string sig = file + ".sig";
-    FwCheck c = fw_read(in, k.size, sig.c_str(), fd::board::kName, k.st, k.size, form);
     fd::UptFault f = fd::upt_parse(head.data(), k.size, kPack, fd::crc32(head.data(), fd::kUptCrcAt), k.head, at);
     if (f != fd::UptFault::Ok)
         return fail(kFile, file + ": container " + kFaults[(size_t)f] + " at entry " + std::to_string(at));
-    if (c != FwCheck::Ok)
-        return fail(kStatement, form == FwForm::None ? sig + " not read" : std::string("statement ") + fw_reason(c));
+    if (!fd::upt_inside(k.head, head.data(),
+                        [in](uint8_t* p, size_t n, uint64_t off) { return read_at(in, p, n, off); }))
+        return fail(kFile, err("read " + file));
+    if (!k.head.marked) {
+        uint64_t body = 0;
+        FwForm form = FwForm::None;
+        std::string sig = file + ".sig";
+        FwCheck c = fw_read(in, k.size, sig.c_str(), fd::board::kName, k.st, body, form, false);
+        if (c != FwCheck::Ok)
+            return fail(kStatement, form == FwForm::None ? sig + " not read" : std::string("statement ") + fw_reason(c));
+    }
     Sha256 whole;
     Sha256 part[kPack.entries];
     std::vector<uint8_t> buf(kBlock);
@@ -484,6 +490,7 @@ int check_pack(int in, const std::string& file, Pack& k, bool older)
         if (off == 0 && memcmp(buf.data(), head.data(), head.size()) != 0)
             return fail(kFile, file + " changed while it was read");
         whole.add(buf.data(), n);
+        fd::upt_fill(k.head, buf.data(), n, off);
         for (size_t i = 0; i < kPack.entries; i++) {
             const fd::UptEntry& e = k.head.e[i];
             uint64_t a = std::max(off, e.off), b = std::min(off + n, e.off + e.size);
@@ -499,8 +506,13 @@ int check_pack(int in, const std::string& file, Pack& k, bool older)
         if (memcmp(got, k.head.e[i].sha, kShaLen) != 0)
             return fail(kFile, "entry " + k.head.e[i].name + " sha256 differs");
     }
-    if (memcmp(k.sha, k.st.sha, kShaLen) != 0)
+    if (k.head.marked) {
+        std::string why = fd::upt_inside_why(k.head, fd::board::kName, k.size, k.st);
+        if (!why.empty())
+            return fail(kStatement, why);
+    } else if (memcmp(k.sha, k.st.sha, kShaLen) != 0) {
         return fail(kStatement, "statement for other bytes");
+    }
     if ((uint64_t)k.st.seq != k.head.seq)
         return fail(kStatement, "statement seq " + std::to_string(k.st.seq) + ", container seq " +
                                     std::to_string(k.head.seq));

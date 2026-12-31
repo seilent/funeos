@@ -138,7 +138,9 @@ int main(int argc, char** argv)
     FwStatement st;
     uint64_t body = 0;
     FwForm form;
-    FwCheck c = fw_read(ifd, (uint64_t)ist.st_size, argv[2], fd::board::kName, st, body, form, !sidecar);
+    constexpr bool kTail = !fd::board::card_image(fd::board::kUpdateKind);
+    FwCheck c =
+        fw_read(ifd, (uint64_t)ist.st_size, argv[2], fd::board::kName, st, body, form, kTail && !sidecar);
     if (form == FwForm::None || form == FwForm::Damaged) {
         close(ifd);
         return done(kUnsigned, "unsigned");

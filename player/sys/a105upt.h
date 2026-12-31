@@ -42,11 +42,17 @@ struct UptSig {
 };
 
 const char* upt_error_name(UptError e);
+bool upt_read(int fd, uint8_t* p, size_t n, uint64_t at);
+UptError upt_whole(const uint8_t* raw, uint64_t file_size, UptHeader& out);
+void upt_pick_own(const uint8_t* raw, UptHeader& h);
 UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out);
 UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, const std::atomic<bool>* cancel = nullptr,
                   const std::function<void()>& tick = {});
-UptError upt_sig(const std::string& sig_path, const std::string& inside, const uint8_t* sha, uint64_t size,
-                 uint64_t head_seq, uint32_t floor, UptSig& out);
+UptError upt_open(int fd, uint64_t file_size, UptHeader& out);
+bool upt_marked(const std::string& path, UptHeader& h);
+bool upt_statement(const std::string& path, sig::FwStatement& s);
+UptError upt_sig(const std::string& sig_path, const UptHeader& head, const uint8_t* sha, uint64_t size, uint32_t floor,
+                 UptSig& out);
 int upt_pick(const UptHeader& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model);
 UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                         uint32_t floor, const UpdEnv* env = nullptr);

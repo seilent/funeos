@@ -89,9 +89,51 @@ struct UptEntry {
 struct UptHeader {
     uint32_t version = 0;
     uint64_t seq = 0;
-    std::string release, changes;
+    std::string release, changes, inside;
     std::vector<UptEntry> e;
+    std::vector<std::pair<uint64_t, uint64_t>> fill;
+    uint8_t sha[32] = {};
+    uint64_t inside_at = 0;
+    bool marked = false, clean = true;
 };
+
+template <class Read> bool upt_inside(UptHeader& h, const uint8_t* raw, Read read)
+{
+    sig::sha256(raw, kUptHead, h.sha);
+    h.marked = false;
+    h.clean = true;
+    h.inside.clear();
+    for (const auto& [from, end] : h.fill) {
+        uint8_t b[sig::kFwStatementMax + sig::kFwTrailerTail];
+        size_t n = end - from < sizeof b ? (size_t)(end - from) : sizeof b;
+        if (n < sig::kFwTrailerTail)
+            continue;
+        if (!read(b, n, end - n))
+            return false;
+        if (!sig::fw_marked(b, n, h.inside))
+            continue;
+        h.marked = true;
+        h.inside_at = end - sig::kFwTrailerTail - h.inside.size();
+        break;
+    }
+    return true;
+}
+
+inline void upt_fill(UptHeader& h, const uint8_t* p, size_t n, uint64_t at)
+{
+    for (const auto& [from, end] : h.fill) {
+        uint64_t to = h.marked && h.inside_at >= from && h.inside_at < end ? h.inside_at : end;
+        for (uint64_t i = from > at ? from : at; i < to && i < at + n; i++)
+            h.clean = h.clean && p[i - at] == 0;
+    }
+}
+
+inline std::string upt_inside_why(const UptHeader& h, const char* board, uint64_t size, sig::FwStatement& s)
+{
+    if (!h.clean)
+        return "bytes between the parts";
+    return sig::fw_problem((const uint8_t*)h.inside.data(), h.inside.size(), board, size, h.sha, s);
+}
 
 enum class UptFault { Ok, Magic, Version, Crc, Count, Release, Changes, Total, Name, Offset, Size, End };
 
@@ -176,6 +218,7 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
                 return UptFault::Size;
         }
         end = (e.off + e.size + kUptHead - 1) / kUptHead * kUptHead;
+        out.fill.push_back({e.off + e.size, end});
     }
     return end == file_size ? UptFault::Ok : UptFault::End;
 }

@@ -81,6 +81,7 @@ constexpr bool fw_board(std::string_view signed_for, std::string_view board)
 }
 
 bool parse_fw(const uint8_t* p, size_t n, FwStatement& st);
+bool fw_marked(const uint8_t* p, size_t n, std::string& statement);
 size_t fw_tail(const uint8_t* end, size_t n, std::string& inside);
 FwCheck check_fw(const FwStatement& st, const char* board, uint64_t size);
 FwCheck verify_fw(const FwStatement& st);

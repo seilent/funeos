@@ -41,7 +41,6 @@ std::string changes_in(int fd, const UptStamp& want, std::string& why)
 {
     struct stat st;
     uint8_t raw[kUptHead];
-    std::string inside;
     UptHeader head;
     if (fstat(fd, &st) != 0 ||
         !(UptStamp{(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino} == want)) {
@@ -49,7 +48,7 @@ std::string changes_in(int fd, const UptStamp& want, std::string& why)
         return "";
     }
     if (pread(fd, raw, sizeof raw, 0) != (ssize_t)sizeof raw ||
-        upt_head(raw, sig::fw_body(fd, (uint64_t)st.st_size, inside), head) != UptError::Ok) {
+        upt_head(raw, (uint64_t)st.st_size, head) != UptError::Ok) {
         why = "header not read";
         return "";
     }

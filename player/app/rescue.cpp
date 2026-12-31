@@ -17,6 +17,7 @@
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
 #include "../sys/battery.h"
+#include "../sys/a105upt.h"
 #include "../sys/bootscreen.h"
 #include "../sys/upttext.h"
 #include "../ui/accent.h"
@@ -855,7 +856,12 @@ void Rescue::refresh()
     constexpr bool staged =
         board::kUpdateKind == board::UpdateKind::InitUpt || board::kUpdateKind == board::UpdateKind::RkRec;
     constexpr bool named = staged || board::kUpdateKind == board::UpdateKind::Ap80Iso;
-    if (named && view_.image && sig::fw_statement(upt_at, s) && fw_name_ok(s.version)) {
+    bool read = false;
+    if constexpr (staged)
+        read = view_.image && upt_statement(upt_at, s);
+    else if constexpr (named)
+        read = view_.image && sig::fw_statement(upt_at, s);
+    if (read && fw_name_ok(s.version)) {
         view_.upt_version = s.version;
         if (staged && s.seq < std::max(sig::running_seq(), read_seq(env_.run + "/funeos.imageseq")))
             view_.upt_older = s.version;

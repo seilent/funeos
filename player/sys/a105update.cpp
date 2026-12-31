@@ -108,18 +108,6 @@ bool size_of(const std::string& path, uint64_t& out)
     return true;
 }
 
-bool body_of(const std::string& path, uint64_t& out, std::string& inside)
-{
-    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    struct stat st;
-    bool ok = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode);
-    if (ok)
-        out = sig::fw_body(fd, (uint64_t)st.st_size, inside);
-    if (fd >= 0)
-        close(fd);
-    return ok;
-}
-
 bool range_sha(const std::string& dev, uint64_t from, uint64_t n, uint8_t* sha, const std::function<void()>& tick,
                const MiscIo& io, const std::atomic<bool>* cancel = nullptr)
 {
@@ -879,9 +867,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     UpdRecord r;
     UptHeader h;
     const std::function<void()> step = [] { upt_worked(); };
-    std::string inside;
-    uint64_t body = kAb ? sig::fw_body(fd, (uint64_t)st.st_size, inside) : (uint64_t)st.st_size;
-    UptError u = upt_scan(fd, body, h, r.file_sha, nullptr, [] { upt_worked(kUptScanCost); });
+    UptError u = upt_scan(fd, (uint64_t)st.st_size, h, r.file_sha, nullptr, [] { upt_worked(kUptScanCost); });
     std::string heads;
     bool texted = !kAb && u == UptError::Ok && entry_text(fd, h.e[upt_index("heads")], heads);
     close(fd);
@@ -890,7 +876,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     uint32_t floor = env.own_seq;
     if constexpr (!kAb) {
         struct stat ss;
-        if (lstat((file + ".sig").c_str(), &ss) != 0)
+        if (!h.marked && lstat((file + ".sig").c_str(), &ss) != 0)
             return "no file";
         uint32_t top = std::max(env.own_seq, env.image_seq);
         bool again = kRk && env.recovery;
@@ -899,7 +885,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         floor = again ? top : top + 1;
     }
     UptSig sg;
-    if (upt_sig(file + ".sig", inside, r.file_sha, body, h.seq, older ? 0 : floor, sg) != UptError::Ok)
+    if (upt_sig(file + ".sig", h, r.file_sha, (uint64_t)st.st_size, older ? 0 : floor, sg) != UptError::Ok)
         return "statement seq differs from the container";
     if (sg.sign == UptSign::Unsigned)
         return "unsigned, " + sg.why;
@@ -961,11 +947,11 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return "boot not read";
     }
     uint64_t n = 0;
-    if (kAb && body_of(env.data_dir + "/" + name, n, inside) && n == body)
+    if (kAb && size_of(env.data_dir + "/" + name, n) && n == (uint64_t)st.st_size)
         r.source |= kRecData;
     if (!kAb && staged(env, st))
         r.source |= kRecData;
-    if (kAb && !env.card_root.empty() && body_of(env.card_root + "/" + name, n, inside) && n == body)
+    if (kAb && !env.card_root.empty() && size_of(env.card_root + "/" + name, n) && n == (uint64_t)st.st_size)
         r.source |= kRecCard;
     if (!r.source)
         return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
@@ -982,7 +968,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         r.source |= kRecOlder;
     r.kind = kind;
     r.target = (uint8_t)fs;
-    r.file_size = body;
+    r.file_size = (uint64_t)st.st_size;
     r.seq = h.seq;
     r.floor = floor;
     r.file = name;
@@ -1629,7 +1615,7 @@ bool Engine::battery(UpdEnd& end)
 enum class Copy { Ok, Unread, Unwritten };
 
 Copy copy_file(const std::string& from, const std::string& to, sig::Sha256* h, uint64_t& total,
-               const std::function<void()>& feed, uint64_t left = UINT64_MAX)
+               const std::function<void()>& feed)
 {
     int in = ::open(from.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     if (in < 0)
@@ -1646,7 +1632,7 @@ Copy copy_file(const std::string& from, const std::string& to, sig::Sha256* h, u
     for (;;) {
         if (feed)
             feed();
-        ssize_t n = read(in, buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
+        ssize_t n = read(in, buf.data(), buf.size());
         if (n < 0 && errno == EINTR)
             continue;
         if (n <= 0) {
@@ -1661,7 +1647,6 @@ Copy copy_file(const std::string& from, const std::string& to, sig::Sha256* h, u
         if (h)
             h->add(buf.data(), (size_t)n);
         total += (uint64_t)n;
-        left -= (uint64_t)n;
     }
     close(in);
     close(out);
@@ -1680,25 +1665,23 @@ bool Engine::fetch(uint8_t src)
     mkdirs(env_.tmp_dir);
     copy_ = env_.tmp_dir + "/" + r_.file;
     sig::Sha256 h;
-    uint64_t total = 0, sig_bytes = 0, body = UINT64_MAX;
-    std::string inside;
-    body_of(from, body, inside);
-    Copy c = copy_file(from, copy_, &h, total, h_.feed, body);
+    uint64_t total = 0, sig_bytes = 0;
+    Copy c = copy_file(from, copy_, &h, total, h_.feed);
     bool gone = c == Copy::Unread && !exists(from);
-    if (inside.empty() ? copy_file(from + ".sig", copy_ + ".sig", nullptr, sig_bytes, h_.feed) != Copy::Ok
-                       : !write_atomic(copy_ + ".sig", inside.data(), inside.size(), "", 0600))
+    if (copy_file(from + ".sig", copy_ + ".sig", nullptr, sig_bytes, h_.feed) != Copy::Ok)
         unlink((copy_ + ".sig").c_str());
     if (h_.umount)
         h_.umount(src);
     uint8_t sha[32];
     h.end(sha);
+    UptHeader head;
     if (c == Copy::Unwritten)
         log(copy_ + " not written");
     else if (c == Copy::Unread)
         log(std::string(name) + (gone ? " copy missing, " : " copy not read, ") + from);
     else if (total != r_.file_size || memcmp(sha, r_.file_sha, 32) != 0)
         log(std::string(name) + " copy differs from the record");
-    else if (src == kRecData && (r_.source & kRecCard) && !exists(copy_ + ".sig"))
+    else if (src == kRecData && (r_.source & kRecCard) && !exists(copy_ + ".sig") && !upt_marked(copy_, head))
         log("data copy has no signature");
     else
         return true;
@@ -1808,7 +1791,7 @@ bool Engine::source(std::string& why)
     if (!back && cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
         floor = std::max(floor, env_.own_seq);
     UptSig sg;
-    UptError se = begun ? UptError::Ok : upt_sig(copy_ + ".sig", {}, sha, r_.file_size, head_.seq, floor, sg);
+    UptError se = begun ? UptError::Ok : upt_sig(copy_ + ".sig", head_, sha, r_.file_size, floor, sg);
     if (se != UptError::Ok || (!begun && sg.sign == UptSign::Older)) {
         log("statement seq " + std::to_string(sg.seq) + ", floor " + std::to_string(floor));
         why = "seq";
@@ -2361,8 +2344,7 @@ std::string file_stamp(const std::string& path)
 UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, const std::function<bool()>& go)
 {
     uint64_t n = 0;
-    std::string inside;
-    if (!body_of(f, n, inside))
+    if (!size_of(f, n))
         return access(f.c_str(), F_OK) == 0 ? UpdCard::Unreadable : UpdCard::NoFile;
     if (n != r.file_size || r.floor > UINT32_MAX)
         return UpdCard::Other;
@@ -2371,13 +2353,14 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
         return UpdCard::Unreadable;
     std::vector<uint8_t> buf(kChunk);
     sig::Sha256 h;
-    bool ok = true;
-    for (uint64_t left = n;;) {
+    UptHeader head;
+    bool ok = true, form = upt_open(fd, n, head) == UptError::Ok;
+    for (;;) {
         if (go && !go()) {
             ok = false;
             break;
         }
-        ssize_t k = read(fd, buf.data(), (size_t)std::min<uint64_t>(buf.size(), left));
+        ssize_t k = read(fd, buf.data(), buf.size());
         if (k < 0 && errno == EINTR)
             continue;
         if (k <= 0) {
@@ -2385,19 +2368,17 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
             break;
         }
         h.add(buf.data(), (size_t)k);
-        left -= (uint64_t)k;
     }
     close(fd);
     uint8_t sha[32];
     h.end(sha);
     if (!ok)
         return UpdCard::Unreadable;
-    if (memcmp(sha, r.file_sha, 32) != 0)
+    if (!form || memcmp(sha, r.file_sha, 32) != 0)
         return UpdCard::Other;
     UptSig sg;
     uint32_t floor = r.source & kRecOlder ? (uint32_t)r.floor : std::max((uint32_t)r.floor, env.own_seq);
-    if (upt_sig(f + ".sig", inside, sha, n, r.seq, floor, sg) != UptError::Ok ||
-        sg.sign == UptSign::Older)
+    if (upt_sig(f + ".sig", head, sha, n, floor, sg) != UptError::Ok || sg.sign == UptSign::Older)
         return UpdCard::Other;
     return sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env.test_ok) ? UpdCard::NotSigned
                                                                                            : UpdCard::Ready;
@@ -2912,7 +2893,7 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at, RecIn
     AbConfig cfg;
     int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
     sig::FwStatement s;
-    std::string named = sig::fw_statement(file, s) && fw_name_ok(s.version) ? s.version : "";
+    std::string named = upt_statement(file, s) && fw_name_ok(s.version) ? s.version : "";
     why = upd_arm(
         e, RecKind::Update, file,
         [&](uint32_t) {

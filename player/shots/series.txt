@@ -41,6 +41,7 @@ h0 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
 h1 v1,r1,a105 17-np-back-qp t8qp:{0+55}:accentoff
 h0 v1,r1,a105 18-settings-home t4h:{0+55}:settings:accentoff
 h1 v1,r1,a105 18-settings-home t4h:{0+55}:settings:accentoff
+h1 v1,r1,a105 18-settings-home-tap t4h:{0+55}:settings:tap:accentoff
 h0 v1,r1,a105 19-hub-home t4h:{0+55}:accentoff
 h1 v1,r1,a105 19-hub-home t4h:{0+55}:accentoff
 h1 v1,r1,a105,dx160,a30 19-playlists-home t4h:{0+55}:playlists:accentoff

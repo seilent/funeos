@@ -1049,7 +1049,7 @@ inline constexpr Token kTokens[] = {
     {"motion.t3mFadeDelay", "634", "ms", 41549824},
     {"motion.t3mFade", "133", "ms", 8716288},
     {"motion.wordHoldMax", "167", "ms", 10944512},
-    {"motion.t4hBox", "300", "ms", 19660800},
+    {"motion.t4hBox", "283", "ms", 18546688},
     {"motion.contentAfter", "50", "ms", 3276800},
     {"motion.rowsDy", "0.79", "ratio", 51773},
     {"motion.rowsYa", "15.9", "u", 1042022},

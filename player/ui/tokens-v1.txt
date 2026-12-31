@@ -1019,7 +1019,7 @@ motion.t3mBase 600 ms
 motion.t3mFadeDelay 634 ms
 motion.t3mFade 133 ms
 motion.wordHoldMax 167 ms
-motion.t4hBox 300 ms
+motion.t4hBox 283 ms
 motion.contentAfter 50 ms
 motion.rowsDy 0.79 ratio
 motion.rowsYa 15.9 u

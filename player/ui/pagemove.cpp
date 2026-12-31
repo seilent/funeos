@@ -51,13 +51,12 @@ constexpr Key kT2PivA[] = {{233, F(0.10)},  {250, F(0.18)},  {267, F(0.29)},  {2
 constexpr Key kT2PivX[] = {{233, F(-33.5)}, {250, F(-22.6)}, {267, F(-14.4)}, {283, F(-8.6)},
                            {300, F(-3.9)},  {317, F(-1.3)},  {333, F(-0.3)},  {367, 0}};
 
-constexpr Key kT4hScale[] = {{17, F(0.93)},   {50, F(0.87)},   {67, F(0.84)},  {83, F(0.79)},
-                             {117, F(0.62)},  {150, F(0.53)},  {167, F(0.47)}, {183, F(0.43)},
-                             {200, F(0.385)}, {217, F(0.34)},  {233, F(0.31)}};
-constexpr int kT4hScaleEnd = 300;
+constexpr Key kT4hScale[] = {{17, F(0.095)},  {50, F(0.177)},  {67, F(0.218)},  {83, F(0.286)},  {117, F(0.517)},
+                             {150, F(0.639)}, {167, F(0.721)}, {183, F(0.775)}, {200, F(0.836)}, {217, F(0.898)},
+                             {233, F(0.938)}, {250, F(0.969)}, {267, F(0.989)}, {283, F(1.0)}};
 constexpr Key kT4hBase[] = {{0, 0},          {67, F(0.46)},  {100, F(0.58)}, {133, F(0.73)},
                             {167, F(0.85)},  {183, F(0.87)}, {200, F(0.90)}, {217, F(0.93)},
-                            {233, F(0.96)},  {250, F(0.98)}, {300, F(1.0)}};
+                            {233, F(0.96)},  {250, F(0.98)}, {267, F(0.993)}, {283, F(1.0)}};
 constexpr Key kT4hDx[] = {{0, F(2.6)},  {17, F(5.3)}, {33, F(6.0)},  {50, F(6.6)},
                           {67, F(8.6)}, {83, F(9.9)}, {100, F(11.2)}};
 constexpr Key kT4hFace[] = {{200, 0}, {283, F(1.0)}};
@@ -607,17 +606,13 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
     case WordLeg::HomeBack: {
         int bl = ms(tok::motion_t4hBox);
         if (morph_) {
-            std::vector<Key> ks;
-            ks.push_back({0, e.word_s0});
-            ks.insert(ks.end(), kT4hScale, kT4hScale + nkeys(kT4hScale));
-            ks.push_back({kT4hScaleEnd, e.word_s1});
-            keys(Part::Word, Prop::S, ks.data(), (int)ks.size(), Curve::Linear, delay);
+            chain(Prop::S, e.word_s0, e.word_s1, kT4hScale, nkeys(kT4hScale), true, 0);
             ramp(Part::Word, Prop::X, e.word_x0, e.word_x1, delay, bl, Curve::PowOut15);
             chain(Prop::Y, e.word_y0, e.word_y1, kT4hBase, nkeys(kT4hBase), true, -1);
             keys(Part::Face, Prop::A, kT4hFace, nkeys(kT4hFace), Curve::Linear, delay);
         }
         step(Part::Word, Prop::A, kOne, 0, delay + ms(tok::motion_t4hSwap));
-        return delay + std::max(kT4hScaleEnd, bl);
+        return delay + std::max(kT4hScale[nkeys(kT4hScale) - 1].t, bl);
     }
     case WordLeg::Push:
         if (e.morph_kind == MorphKind::Row) {

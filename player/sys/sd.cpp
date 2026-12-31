@@ -4204,7 +4204,7 @@ void SdMachine::check_end(char stopped)
                                          "depth",      "art_drop",   "art_cut",       "lost",        "lost_chains",
                                          "range_lost", "long_chain", "long_svc",      "long_art",    "size0_start",
                                          "erased",     "erased_art", "exfat_fix",     "exfat_cut",   "exfat_drop",
-                                         "exfat_name", "exfat_keep", "exfat_one",     "dead_user"};
+                                         "exfat_name", "exfat_keep", "exfat_one",     "exfat_under", "dead_user"};
     for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
         size_t b = res.find('\n', a + 1);
         std::string line = res.substr(a + 1, (b == std::string::npos ? res.size() : b) - a - 1);
@@ -4900,7 +4900,8 @@ void SdMachine::repair_end()
     case kFatReport:
     case kFatBlocking:
     case kFatMismatch:
-        check_note(cls == kFatReport ? SdNote::CheckErrors : SdNote::ErrorsComputer, fix_card_);
+        if (cls != kFatReport || !need)
+            check_note(cls == kFatReport ? SdNote::CheckErrors : SdNote::ErrorsComputer, fix_card_);
         break;
     case kFatNotChecked:
         if (fix_card_ && !need)
@@ -5024,8 +5025,10 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
     if (card)
         *card = cls == kFatIo && (why == "io" || why == "write");
     *ro_only = cls == kFatBlocking || cls == kFatMismatch;
-    *need = cls == kFatRepaired || (cls != kFatClean && cls != kFatReport && cls != kFatNotChecked && !*ro_only) ||
-            (cls == kFatNotChecked && (kept == "deep" || v.fs == "exfat"));
+    bool ex = v.fs == "exfat" || res.find("\nfs exfat\n") != std::string::npos;
+    *need = cls == kFatRepaired || (cls == kFatReport && ex) ||
+            (cls != kFatClean && cls != kFatReport && cls != kFatNotChecked && !*ro_only) ||
+            (cls == kFatNotChecked && (kept == "deep" || ex));
     if (cls == kFatRepaired) {
         fprintf(stderr, "funeos: sd repair: %s art folders dropped, %s cut, %s lost freed, %s writes%s\n",
                 drops.c_str(), cuts.c_str(), lost.c_str(), writes.c_str(), more.c_str());

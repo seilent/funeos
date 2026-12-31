@@ -107,8 +107,8 @@ int pend_text(const std::string& path, std::string* text)
 struct ExfatRun {
     int code = -1;
     bool late = false;
-    uint32_t keep = 0, one = 0, fix = 0, cut = 0, drop = 0, name = 0, yes = 0, err = 0;
-    std::string prev, other;
+    uint32_t keep = 0, one = 0, under = 0, fix = 0, cut = 0, drop = 0, name = 0, yes = 0, err = 0;
+    std::string prev, other, hash;
     std::vector<std::string> said;
 };
 
@@ -121,6 +121,14 @@ void stop_kid(int)
         kill(kid_pid, kid_stop ? SIGKILL : kid_sig);
     kid_stop = 1;
     errno = e;
+}
+
+std::string exfat_place(const std::string& l, const char* said)
+{
+    size_t a = l.find(said), b = l.rfind(" at 0x");
+    if (a == std::string::npos || b == std::string::npos || b < a)
+        return "";
+    return l.substr(0, a) + l.substr(b, l.find('.', b) - b);
 }
 
 void exfat_take(ExfatRun& x, bool out, const std::string& l, bool over)
@@ -145,11 +153,20 @@ void exfat_take(ExfatRun& x, bool out, const std::string& l, bool over)
         x.prev = l;
         return;
     }
+    if (n == &x.keep) {
+        std::string at = exfat_place(l, ": the name hash of a file is wrong");
+        if (!at.empty())
+            x.hash = l.compare(l.size() - 3, 3, "? n") == 0 ? at : "";
+    } else if (n == &x.drop && !x.hash.empty() &&
+               exfat_place(l, ": what is under this entry was not checked") == x.hash) {
+        n = &x.under;
+        x.hash.clear();
+    }
     (*n)++;
     if (l.size() >= 3 && l.compare(l.size() - 3, 3, "? y") == 0)
         x.yes++;
     std::string said = l.compare(0, 2, ". ") == 0 || l.compare(0, 6, "Select") == 0 ? x.prev + " " + l : l;
-    if (n != &x.keep && n != &x.one && x.other.empty())
+    if (n != &x.keep && n != &x.one && n != &x.under && x.other.empty())
         x.other = said;
     if (x.said.size() < 3)
         x.said.push_back(said);
@@ -312,7 +329,7 @@ ExfatRun exfat_run(const char* mode, int claim, size_t need, int64_t bound_ms, c
 [[noreturn]] void exfat_end(const std::string& out, const fd::FatVolume& v, const ExfatRun& x, bool repair)
 {
     bool cut = repair && x.code == 32;
-    bool rw = x.code == 4 && x.one && x.keep == x.yes && !x.fix && !x.cut && !x.drop && !x.name && !x.err;
+    bool rw = x.code == 4 && x.one && x.keep == x.yes && !x.under && !x.fix && !x.cut && !x.drop && !x.name && !x.err;
     int cls = x.code == 0          ? fd::kFatClean
               : x.code == 1        ? (repair ? fd::kFatRepaired : fd::kFatNotChecked)
               : rw                 ? fd::kFatReport
@@ -338,7 +355,8 @@ ExfatRun exfat_run(const char* mode, int claim, size_t need, int64_t bound_ms, c
     std::string more = "fs exfat\nexfat " + std::to_string(x.code) + "\n";
     const std::pair<const char*, uint32_t> counts[] = {{"exfat_keep", x.keep}, {"exfat_one", x.one},
                                                        {"exfat_fix", x.fix},   {"exfat_cut", x.cut},
-                                                       {"exfat_drop", x.drop}, {"exfat_name", x.name}};
+                                                       {"exfat_drop", x.drop}, {"exfat_name", x.name},
+                                                       {"exfat_under", x.under}};
     for (const auto& [k, n] : counts)
         if (n)
             more += std::string(k) + " " + std::to_string(n) + "\n";

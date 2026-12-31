@@ -28928,29 +28928,30 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         want_frame = want_frame || (due_now && !still);
         bool drawn = !still && (frame || want_frame);
         bool idles = false;
+        const bool lights = kGpuFloorOn && board::kStyleUi && (wake || light_at >= 0);
         const char* term =
             (board::kBoostMotionOnly && anim) || ((kGpuFloorOn || kBoostTermOn) && drawn) ? app.motion_term(&idles)
                                                                                           : nullptr;
 #ifdef FD_SCREEN_OFF_IDLE
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
-                        drawn, app.move_boost(), App::term_pulls(term) && !idles && !(low && low->hold()),
+                        drawn, app.move_boost(),
+                        ((App::term_pulls(term) && !idles) || lights) && !(low && low->hold()),
                         App::term_free(term) && !(low && low->hold()) &&
                             (!engine || engine->cpu_need() <= (int)board::kBoostSteadyPct));
 #else
         bool finger = kBoostTermOn && app.touch_down() && app.screen_on();
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, boost.start_held(now_ns() / 1000000, player.start_busy()) || sliced,
-                        drawn || finger, app.move_boost(), (App::term_pulls(term) && !idles) || finger,
+                        drawn || finger, app.move_boost(), (App::term_pulls(term) && !idles) || finger || lights,
                         board::kDriftKhz > 0 ? term == App::kTermDrift : App::term_free(term));
 #endif
         if constexpr (kGpuFloorOn) {
             bool shown = drawn && !idles && !app.frames_cpu(), drift = shown && App::term_free(term);
-            gpu_floor.tick(now_ns() / 1000000,
-                           shown                 ? (drift && !board::kGpuDriftHz ? nullptr : term)
-                           : app.pictures_wait() ? "page wait"
-                                                 : nullptr,
-                           drift);
+            const char* why = shown                 ? (drift && !board::kGpuDriftHz ? nullptr : term)
+                              : app.pictures_wait() ? "page wait"
+                                                    : nullptr;
+            gpu_floor.tick(now_ns() / 1000000, !why && lights ? "wake" : why, why && drift);
         }
         bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {

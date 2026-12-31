@@ -22,6 +22,7 @@ RELEASE_MAX = 32
 N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
 UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
 HEX64 = re.compile(r"[0-9a-f]{64}")
+SIG = re.compile(r"(?:[0-9a-f]{2})+")
 PIN = re.compile(r"[0-9a-f]{32}")
 NO_UTC = "1970-01-01T00:00:00Z"
 FEED = "player-1"
@@ -33,6 +34,7 @@ PLSHOW_GL = PLSHOW + ("helper_size", "helper_sha")
 TOP = ("index.json", "index.json.sig", "index.json.tmp", "index.html")
 BOARD = re.compile(r"[\x21-\x7e]{1,16}")
 seqs = {}
+sigs = {}
 
 
 def fail(msg):
@@ -209,6 +211,7 @@ def version_dir(fw, v, boards, have):
             fail(f"{d}/{name} is {len(sig)} bytes, {p}.sig on the site is {have.get(p + '.sig')}")
         got[st["board"]] = {"size": st["size"], "sha256": st["sha"], "sigSize": len(sig),
                             "sigSha256": hashlib.sha256(sig).hexdigest()}
+        sigs[v, st["board"]] = sig.hex()
     if not got:
         fail(f"{d} holds no statement")
     e["boards"] = {b: got[b] for b in sorted(got)}
@@ -312,6 +315,15 @@ def channels(dirs):
     return rel, [rest[0]] if rest and rest[0]["seq"] > top else []
 
 
+def carry(es):
+    seen = set()
+    for e in es:
+        for b, f in e["boards"].items() if e["kind"] == "image" else ():
+            if b not in seen:
+                f["sig"] = sigs[e["version"], b]
+                seen.add(b)
+
+
 def build(a):
     boards, _, _ = site(a.site)
     have = sizes(a.list)
@@ -361,6 +373,8 @@ def player(a):
             (rel if "promoted" in i else early).append(i)
     rel.sort(key=lambda e: -e["seq"])
     early.sort(key=lambda e: -e["seq"])
+    carry(rel)
+    carry(early)
     o = {"format": FEED, "built": a.built, "release": rel, "early": early}
     if installer:
         o[MIN_INSTALLER] = installer
@@ -433,6 +447,10 @@ def reader(data, what, form=1):
                     fail(f"{what}: {v} {b} size or sigSize is not an integer")
                 if not all(isinstance(f.get(k), str) and HEX64.fullmatch(f[k]) for k in ("sha256", "sigSha256")):
                     fail(f"{what}: {v} {b} sha256 or sigSha256 is not 64 hex")
+                if feed and "sig" in f:
+                    s = bytes.fromhex(f["sig"]) if isinstance(f["sig"], str) and SIG.fullmatch(f["sig"]) else b""
+                    if len(s) != f["sigSize"] or hashlib.sha256(s).hexdigest() != f["sigSha256"]:
+                        fail(f"{what}: {v} {b} sig is not the hex of its statement")
                 if feed and e["kind"] == "player":
                     if not isinstance(f.get("pin"), str) or not PIN.fullmatch(f["pin"]):
                         fail(f"{what}: {v} {b} pin is not 32 lowercase hex")

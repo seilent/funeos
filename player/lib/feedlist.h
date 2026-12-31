@@ -9,7 +9,7 @@ namespace fd {
 constexpr size_t kListMax = 64 * 1024;
 
 struct FeedRow {
-    std::string board, version, published, sha, sig_sha, pin, pin_version;
+    std::string board, version, published, sha, sig_sha, sig, pin, pin_version;
     uint64_t size = 0, sig_size = 0;
     uint32_t seq = 0;
     bool image = true;

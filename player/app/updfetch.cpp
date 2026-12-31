@@ -554,6 +554,10 @@ void UpdFetch::got_list(const std::string& text, int64_t now)
         newer(now);
         return;
     }
+    if (!row_.sig.empty()) {
+        got_sig(row_.sig, now);
+        return;
+    }
     to(Step::Sig, UpdPhase::Looking, UpdWhy::None, now);
 }
 

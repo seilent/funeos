@@ -4,6 +4,7 @@
 
 #include "../core/json.h"
 #include "../sig/sig.h"
+#include "hex.h"
 
 namespace fd {
 
@@ -60,6 +61,25 @@ bool notes_ok(const Node* n)
     return true;
 }
 
+bool sig_of(const Node& f, bool carried, FeedRow& row)
+{
+    const Node* n = f.at("sig");
+    std::string hex;
+    if (n && (!text_of(n, hex) || hex.empty() || hex.size() > 2 * sig::kFwStatementMax || hex.size() % 2 ||
+              !hex_form(hex, hex.size())))
+        return false;
+    for (size_t i = 0; i < hex.size(); i += 2)
+        row.sig += (char)std::stoi(hex.substr(i, 2), nullptr, 16);
+    if (!carried)
+        return whole(f.at("sigSize"), INT64_MAX, row.sig_size) && text_of(f.at("sigSha256"), row.sig_sha) &&
+               hex_form(row.sig_sha, 64);
+    uint8_t h[sig::kShaLen];
+    sig::sha256(row.sig.data(), row.sig.size(), h);
+    row.sig_size = row.sig.size();
+    row.sig_sha = hex_str(h, sizeof h);
+    return n != nullptr;
+}
+
 bool board_key(const std::string& k)
 {
     if (k.empty() || k.size() > sig::kPlBoardMax)
@@ -99,7 +119,7 @@ const char* tree(JsonReader& r, JsonTok t, Node& n)
     }
 }
 
-std::string entry_rules(const Node& n, bool dev, FeedShown shown, FeedRow& e, std::vector<FeedRow>& rows,
+std::string entry_rules(const Node& n, bool dev, bool carried, FeedShown shown, FeedRow& e, std::vector<FeedRow>& rows,
                         std::vector<uint64_t>& players, std::vector<uint64_t>& images)
 {
     std::string kind;
@@ -127,9 +147,7 @@ std::string entry_rules(const Node& n, bool dev, FeedShown shown, FeedRow& e, st
         FeedRow row = e;
         row.board = b->keys[i];
         bool ok = board_key(row.board) && f.t == JsonTok::ObjBegin && whole(f.at("size"), INT64_MAX, row.size) &&
-                  text_of(f.at("sha256"), row.sha) && hex_form(row.sha, 64) &&
-                  whole(f.at("sigSize"), INT64_MAX, row.sig_size) && text_of(f.at("sigSha256"), row.sig_sha) &&
-                  hex_form(row.sig_sha, 64);
+                  text_of(f.at("sha256"), row.sha) && hex_form(row.sha, 64) && sig_of(f, carried, row);
         if (ok && !e.image) {
             uint32_t is = text_of(f.at("image"), row.pin_version) ? sig::fwseq(row.pin_version) : 0;
             ok = text_of(f.at("pin"), row.pin) && hex_form(row.pin, 32) && is && is < seq &&
@@ -153,17 +171,21 @@ std::string list_rules(const Node& top, bool dev, FeedShown shown, FeedList& out
     std::vector<uint64_t> players, images;
     std::vector<std::string> seen;
     size_t count[2] = {};
-    for (int early = 0; early < 2; early++) {
-        const Node* list = top.at(early ? "early" : "release");
+    const Node* box = top.at("signed");
+    if (box && box->t != JsonTok::ObjBegin)
+        return "signed is not an object";
+    for (int at = 0; at < (box ? 4 : 2); at++) {
+        const bool early = at % 2, carried = at > 1;
+        const Node* list = (carried ? *box : top).at(early ? "early" : "release");
         if (!list)
             continue;
         if (list->t != JsonTok::ArrBegin)
             return std::string(early ? "early" : "release") + " is not a list";
-        count[early] = list->kids.size();
+        count[early] += list->kids.size();
         for (const Node& item : list->kids) {
             FeedRow e;
             std::vector<FeedRow> rows;
-            std::string why = entry_rules(item, dev, shown, e, rows, players, images);
+            std::string why = entry_rules(item, dev, carried, shown, e, rows, players, images);
             if (!why.empty())
                 return why;
             if (std::find(seen.begin(), seen.end(), e.version) != seen.end())

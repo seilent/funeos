@@ -939,6 +939,19 @@ mt_off() {
     mt_down
 }
 
+mt_restart() {
+    lp_undo
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "restarting"
+    echo $blv 2> /dev/null > "$bl"
+    say restart
+    bounded_for 5 off_keep || say "restart mark not written"
+    bounded_for 5 sync
+    "$r/sbin/reboot" -n -f < /dev/null >> "$log" 2>&1
+    say "restart failed, exit $?"
+    dead_mark poweroff update
+    mt_off
+}
+
 off_keep() {
     local b= w=
     [ -d "$d/kcrash" ] || return 0
@@ -4440,7 +4453,7 @@ card_rec() {
         reset) e="the reset write" ;;
         recovery)
             e=init
-            [ $2 != 1 ] || e="reboot -n -f"
+            { [ $2 != 1 ] && [ $fam != mt8590 ]; } || e="reboot -n -f"
             ;;
         rescue) e=init ;;
         poweroff)
@@ -5906,12 +5919,12 @@ launch() {
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = mt8590 ]; then
             put_n 0
-            say "exit $status, update armed, power off"
-            card_close 30 poweroff
+            say "exit $status, update armed, restart"
+            card_close 30 recovery
             fix_card off
             rm -rf "$lock"
-            dead_mark poweroff update
-            mt_off
+            dead_mark restart update
+            mt_restart
             exit 0
         fi
         if [ -e "$t/funeos.recovery" ]; then

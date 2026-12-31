@@ -452,10 +452,10 @@ int main(int argc, char** argv)
         if (percent->page(s.status))
             l.push_back(percent->text());
 #endif
-        done = s.status == fd::kUpdDone;
         low = s.status == fd::kUpdPlug;
+        done = s.status == fd::kUpdDone;
         if (done)
-            l = {"powering off"};
+            l = {"restarting"};
         if (s.status == "waiting for charge")
             l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
         if (s.status == fd::kUpdComputer)
@@ -505,12 +505,12 @@ int main(int argc, char** argv)
                 say("funeos-writer: funeos.nosystem not written");
             return kMenuRc;
         }
-        if (end == fd::UpdEnd::Reboot) {
-            say("funeos-writer: end " + std::to_string((int)end) + ", restarting");
-            sync();
-            syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, nullptr);
-            say(std::string("funeos-writer: restart: ") + strerror(errno));
-        }
+    }
+    if (end == fd::UpdEnd::Reboot) {
+        say("funeos-writer: end " + std::to_string((int)end) + ", restarting");
+        sync();
+        syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, nullptr);
+        say(std::string("funeos-writer: restart: ") + strerror(errno));
     }
     if (end == fd::UpdEnd::PowerOff && low) {
         sleep(kDoneS);
@@ -519,11 +519,12 @@ int main(int argc, char** argv)
         pressed(fds);
         for (unsigned i = 0; i < kComputerS && !pressed(fds); i++)
             sleep(1);
-    } else if (end == fd::UpdEnd::PowerOff && done && !h.charger()) {
-        draw({"done", "hold power to turn the player on"});
+    } else if (!kRk && end == fd::UpdEnd::Reboot && !h.charger()) {
+        draw(done ? std::vector<std::string>{"done", "hold power to turn the player on"}
+                  : std::vector<std::string>{"hold power to turn the player on"});
         sleep(kDoneS);
     }
-    if (end != fd::UpdEnd::PowerOff)
+    if (end != fd::UpdEnd::PowerOff && (kRk || end != fd::UpdEnd::Reboot))
         draw({"powering off"});
     say("funeos-writer: end " + std::to_string((int)end));
     return end == fd::UpdEnd::PowerOff ? 0 : 1;

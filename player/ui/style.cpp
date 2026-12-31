@@ -5959,6 +5959,8 @@ int Style::rest_ids(uint16_t* out) const
     int n = 4;
     if (pr_.laid || lk_.on)
         out[n++] = kStyD;
+    if (sides_[front_].screen == (int)Screen::Np)
+        out[n++] = kStyArt;
     if (lyric_side(sides_[front_]))
         std::rotate(out + 1, out + 2, out + n);
     return n;

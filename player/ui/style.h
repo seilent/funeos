@@ -47,7 +47,7 @@ namespace style {
 constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT = 353, kStyRingFrom = 354,
                    kStyArt = 355, kStyMark = 356, kStyText2 = 357, kStyRing = 358, kStyD = 359;
 constexpr uint16_t kStyIds = 11;
-constexpr int kStyRest = 5, kStyDrag = 9;
+constexpr int kStyRest = 6, kStyDrag = 9;
 
 constexpr int px_of(fx t) { return t >> kFxBits; }
 constexpr int ms_of(fx t) { return px_of(t); }

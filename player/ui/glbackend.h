@@ -1711,6 +1711,7 @@ private:
     bool left_land(Frame& f);
     bool old_land(const Frame& f, const GlStale& stale);
     bool old_known(const Frame& f) const;
+    bool old_warm(const Frame& f, const GlStale& stale) const;
     bool old_same(const Frame& f, const FrameSources& src, const GlStale& stale) const;
     GlStale left_, left_ask_, left_seen_;
     LeftOp lefts_[32];

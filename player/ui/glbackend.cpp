@@ -5854,6 +5854,14 @@ bool GlBackend::old_known(const Frame& f) const
     return old_asks_ >= kLeftAsks && std::strcmp(old_run_, f.label) == 0;
 }
 
+bool GlBackend::old_warm(const Frame& f, const GlStale& stale) const
+{
+    for (int i = 0; i < f.n; i++)
+        if (stale[(size_t)i] && !in_sets(f.ops[i].layer))
+            return false;
+    return true;
+}
+
 bool GlBackend::old_same(const Frame& f, const FrameSources& src, const GlStale& stale) const
 {
     for (int i = 0; i < f.n; i++) {
@@ -6542,7 +6550,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                       gl_route(board::GlKey::Post) == board::GlRoute::Held &&
                       gl_route(board::GlKey::Cap) == board::GlRoute::End,
                   "every board holds a late layer and an unready post and cuts a frame past the cap");
-    bool same = t == Try::Stale && run.path == GpuPath::None && run.rest && o.lead < 0 && old_same(f, src, stale);
+    const bool unseen = t == Try::Stale && old_same(f, src, stale), still = unseen && old_warm(f, stale);
+    bool same = unseen && run.path == GpuPath::None && run.rest && o.lead < 0;
     bool old = same || (t == Try::Stale && (left_late_ || old_known(f)));
     if (same && log_info_on())
         log_info("funeos: gl start %s: a waiting layer is drawn as it was, its shown part is the same\n", f.label);
@@ -6814,6 +6823,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             if (GpuUps& u = ups_ring_[(ups_at_ - 1) % std::size(ups_ring_)]; seq && log_info_on() && u.seq == seq)
                 u.over = prof::mono_ns();
             sent_keys_.clear();
+            if (still)
+                stale.reset();
             run.post_stale = stale.any() || left_.any() || miss_.cut >= 0;
             run.land = o.land;
             run.end_posted = (f.flags & kFrameEnd) != 0;

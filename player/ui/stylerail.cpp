@@ -12536,8 +12536,8 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (Rect b = battery_level(); !b.empty()) {
         int dx = edge_of(sides_[front_]) - px_of(tok::rail_contentX1);
         bool covered = pull && edge <= b.x0 + dx;
-        int ba = !running() && narrow_ >= 0 && mr && mg >= kOne ? 0 : 256;
-        dx -= menu_d(now);
+        int d = menu_d(now), ba = !running() && narrow_ >= 0 && mr && mg >= kOne && !d ? 0 : 256;
+        dx -= d;
         if (Op* o = ba > 0 && !covered ? f.add(OpKind::Fill, (uint16_t)(first + kOpBattery)) : nullptr) {
             o->src = {b.x0 + dx, b.y0, b.x1 + dx, b.y1};
             o->rgb = shown_.status.charging ? r.key : r.text2;

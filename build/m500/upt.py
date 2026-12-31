@@ -16,6 +16,7 @@ CHANGE = b"FNM500C1"
 NAMES = ("boot", "initboot", "rootfs")
 CAPS = (100663296, 33554432, 805306368)
 TOTAL = 1 << 30
+STATEMENT_ROOM = 208
 RELEASE_AT = 24 + 64 * len(NAMES)
 SLOT_AT = RELEASE_AT + 64
 TEXT_AT = SLOT_AT + 12
@@ -245,6 +246,8 @@ def cmd_pack(seq, release, changes, boot, initboot, rootfs, upt):
         at += blocks(size)
     if at > TOTAL:
         die("%d bytes, above %d" % (at, TOTAL))
+    if max(-os.path.getsize(p) % HEAD for p in files) < STATEMENT_ROOM:
+        die("no entry leaves %d bytes behind it for the inner statement: change the size of %s" % (STATEMENT_ROOM, files[-1]))
     struct.pack_into("<I", head, HEAD - 4, zlib.crc32(bytes(head[:HEAD - 4])))
     if os.path.lexists(upt + ".tmp"):
         os.unlink(upt + ".tmp")

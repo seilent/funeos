@@ -58,7 +58,7 @@ constexpr std::array<uint8_t, 101> volume_table()
 
 inline constexpr std::array<uint8_t, 101> kVolumeSteps = volume_table();
 
-inline int volume_percent(int control)
+constexpr int volume_percent(int control)
 {
     if constexpr (board::kVolumeCurve) {
         int s = 100;
@@ -69,24 +69,60 @@ inline int volume_percent(int control)
     return (std::clamp(control, 0, fa::kMaxVolume) * 100 + fa::kMaxVolume / 2) / fa::kMaxVolume;
 }
 
-inline int percent_volume(int pct)
+constexpr int percent_volume(int pct)
 {
     if constexpr (board::kVolumeCurve)
         return kVolumeSteps[(size_t)std::clamp(pct, 0, 100)];
     return (std::clamp(pct, 0, 100) * fa::kMaxVolume + 50) / 100;
 }
 
-inline int scale_n(int p, int top)
+inline constexpr bool kVolumeHalves = board::kVolumeCurve && !board::kHosted &&
+                                      (board::kVolumeLaw != board::VolumeLaw::Index || fa::kDspFineGain);
+
+constexpr int old_level(int p, int m)
+{
+    int at = 99 + (p - 1) * (m - 1), s = at / 99, r = at % 99;
+    int n = kVolumeSteps[(size_t)s];
+    return r ? n + r * (kVolumeSteps[(size_t)s + 1] - n) / 99 : n;
+}
+
+constexpr int scale_level(int p, int m)
+{
+    int top = kVolumeSteps[(size_t)m], k = kVolumeSpan - 98;
+    if (p >= k)
+        return top - (100 - p);
+    int knee = top - (100 - k), low = std::min(knee - (k - 1), (int)kVolumeSteps[1]);
+    return low + (knee - low) * (p - 1) / (k - 1);
+}
+
+constexpr bool scale_holds()
+{
+    for (const char* s = tok::settings_maxVolumeSteps; *s; s += *s == ',') {
+        int m = 0;
+        while (*s >= '0' && *s <= '9')
+            m = m * 10 + (*s++ - '0');
+        int most = m <= (kVolumeSpan > 132 ? 55 : 65) ? 1 : 2, last = 0;
+        for (int p = 1; p <= 100; p++) {
+            int n = scale_level(p, m);
+            if (n <= last || (p > 1 && n - last > most) || n > old_level(p, m) ||
+                (m == 100 && n != kVolumeSteps[(size_t)p]))
+                return false;
+            last = n;
+        }
+    }
+    return true;
+}
+
+static_assert(!board::kVolumeCurve || scale_holds(),
+              "every limit has 100 levels, none over the old one, 0.5 dB apart up to 65 or 55, 1 dB at most");
+
+constexpr int old_scale_n(int p, int top)
 {
     p = std::clamp(p, 0, 100);
     if constexpr (board::kVolumeCurve) {
         if (!p)
             return 0;
-        int m = std::max(1, volume_percent(top));
-        int at = 99 + (p - 1) * (m - 1), s = at / 99, r = at % 99;
-        int n = kVolumeSteps[(size_t)s];
-        if (r)
-            n += r * (kVolumeSteps[(size_t)s + 1] - n) / 99;
+        int n = old_level(p, std::max(1, volume_percent(top)));
         if constexpr (board::kVolumeLaw == board::VolumeLaw::Index && std::size(board::kVolumeIndexDb2) > 1 &&
                       !fa::kDspFineGain)
             n = fa::kMaxVolume + board::kVolumeIndexDb2[fa::volume_index(n)];
@@ -95,10 +131,19 @@ inline int scale_n(int p, int top)
     return percent_volume(p);
 }
 
+constexpr int scale_n(int p, int top)
+{
+    p = std::clamp(p, 0, 100);
+    if constexpr (kVolumeHalves)
+        return p ? scale_level(p, std::max(1, volume_percent(top))) : 0;
+    return old_scale_n(p, top);
+}
+
 int volume_step(int control, int detents, int pct);
 int snap_volume(int n, int dir);
 int scale_p(int n, int top);
 int full_scale_n(int value);
+int under_gain(int n, int raise);
 int replay_gain(const LibTrack& t, ReplayGain mode);
 int replay_gain(const TrackView& t, ReplayGain mode);
 int tube_offset(const LibTrack& t, ReplayGain mode);
@@ -196,7 +241,8 @@ public:
     bool area_act(Act a, PrevTo to = PrevTo::ByTime) const;
     bool restore_open() const { return restore_open_; }
     void restore_close() { restore_open_ = false; }
-    void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
+    void start_volume(bool headphones, int power_level = 0, int power_number = 0, int max_pct = 100,
+                      int gain = fa::kFullScaleHigh);
     void start_jack_in();
     void audio_up();
     bool restore(Resume mode = Resume::Position);

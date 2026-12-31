@@ -13,6 +13,7 @@ namespace fd {
 namespace {
 
 constexpr int kPrebufferMs = 100, kBandMs = 30;
+constexpr int kUsbFirstVolume = board::kVolumeCurve ? percent_volume(1) : 60;
 
 }
 

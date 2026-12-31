@@ -67,7 +67,7 @@ bool App::take_setting(const std::string& key, const std::string& value, int64_t
         return false;
     }
     std::string text = key + "=" + value + "\n";
-    uint8_t was = prefs().hold_set, got = parse_prefs(text).hold_set;
+    uint8_t was = prefs().hold_set, got = parse_prefs(WireText{text}).hold_set;
     if (key == "accentHue")
         text = std::string("accentOff=") + (prefs().accent_off ? "on" : "off") + "\n" + text;
     else if (key == "holdSet")
@@ -79,7 +79,7 @@ bool App::take_setting(const std::string& key, const std::string& value, int64_t
     std::vector<std::string> kept, refused, left, extra(std::begin(kSyncExtra), std::end(kSyncExtra));
     extra.insert(extra.end(), {"led", "dseeHx", "dcPhase", "vinyl", "whenIdle", "streaming"});
     merge_prefs(text, extra, kept, refused, now, true, true, false, kPrefsApplied, &left);
-    std::map<std::string, std::string> have = sync_settings(prefs_text(base_prefs()));
+    std::map<std::string, std::string> have = sync_settings(prefs_text(base_prefs()).s);
     auto it = have.find(key);
     if (it != have.end() && it->second == value)
         return true;
@@ -98,7 +98,7 @@ bool App::put_setting(const std::string& key, const std::string& value, int64_t 
 
 std::string App::setting_now(const std::string& key) const
 {
-    std::string text = prefs_text(base_prefs());
+    std::string text = prefs_text(base_prefs()).s;
     std::map<std::string, std::string> all = ini_map(text), said = sync_settings(text);
     auto at = said.find(key);
     return sync_value(key, at != said.end() ? at->second : all[key], eqs_.data_dir());
@@ -118,7 +118,7 @@ void App::settings_return(int64_t now)
 {
     if (!set_owed_ || !set_owed_->given || !prefs_ || prefs_->unread() || settings_.editing())
         return;
-    std::map<std::string, std::string> back, plain = sync_settings(prefs_text(Prefs{}));
+    std::map<std::string, std::string> back, plain = sync_settings(prefs_text(Prefs{}).s);
     {
         std::lock_guard<std::mutex> l(set_owed_->mu);
         back.swap(set_owed_->back);

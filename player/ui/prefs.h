@@ -234,6 +234,7 @@ struct Prefs {
     int balance = 0;
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
+    int power_on_level = 0;
     ReplayGain replaygain = ReplayGain::Off;
     Normalization normalization = Normalization::Off;
     int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
@@ -286,7 +287,7 @@ struct Prefs {
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
                dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&
-               max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && normalization == o.normalization && crossfade_s == o.crossfade_s &&
+               max_volume == o.max_volume && power_on_volume == o.power_on_volume && power_on_level == o.power_on_level && replaygain == o.replaygain && normalization == o.normalization && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && bass == o.bass && dsee == o.dsee && dc_phase == o.dc_phase && vinyl == o.vinyl && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&
@@ -328,9 +329,16 @@ Prefs overlay_base(const Prefs& in, const Prefs& base, const Overlay& o);
 uint32_t overlay_key(const Overlay& o, const std::string& key);
 
 int balance_limit();
-std::string prefs_text(const Prefs& p);
-std::string prefs_file_text(const Prefs& p);
-std::string prefs_backup_text(const Prefs& p);
+struct FileText {
+    std::string s;
+};
+struct WireText {
+    std::string s;
+};
+
+WireText prefs_text(const Prefs& p);
+FileText prefs_file_text(const Prefs& p);
+FileText prefs_backup_text(const Prefs& p);
 std::map<std::string, std::string> ini_map(const std::string& text);
 std::vector<std::string> ini_words(const std::string& value);
 bool hold_set_of(const std::string& value, uint8_t& out, uint8_t of = kLockAll);
@@ -372,8 +380,7 @@ bool led_level_of(const std::string& word, LedLevel& out);
 const char* led_pick_word(LedSlot s, int8_t pick);
 std::vector<int8_t> led_picks(LedSlot s);
 const char* saver_mode_word(SaverMode m);
-int power_on_n(int power, int max);
-int power_on_at(int n, int max);
+void power_on_pick(Prefs& p, int number);
 void gain_raise(Prefs& p, const Prefs& before);
 void power_on_keep(Prefs& p, const Prefs& before);
 Prefs import_volume(const Prefs& cur, const Prefs& back);
@@ -390,7 +397,8 @@ struct PrefsRead {
     bool companion = false;
 };
 
-Prefs parse_prefs(const std::string& text, PrefsRead* read = nullptr);
+Prefs parse_prefs(const FileText& text, PrefsRead* read = nullptr);
+Prefs parse_prefs(const WireText& text, PrefsRead* read = nullptr);
 bool fit_audio(Prefs& p, const PrefsRead& read);
 bool fit_priority(Prefs& p, const PrefsRead& read, bool detect);
 bool fit_background(Prefs& p, const PrefsRead& read);
@@ -402,7 +410,7 @@ public:
     void load();
     const Prefs& get() const { return p_; }
     const PrefsRead& read() const { return read_; }
-    const std::string& text() const { return text_; }
+    const std::string& text() const { return text_.s; }
     void set_owed(std::shared_ptr<SettingsOwed> o) { owed_ = std::move(o); }
     void touch() { dirty_ = true; }
     uint32_t rev() const { return rev_; }
@@ -421,17 +429,17 @@ private:
     enum class Got : uint8_t { Text, None, Failed };
 
     static int64_t delay();
-    std::string less_gone(const std::string& text) const;
+    FileText less_gone(const FileText& file) const;
     Got take_text(bool tell);
     Got count_read(Got got);
-    bool under_text(std::string& out);
+    bool under_text(FileText& out);
 
     Persist* persist_ = nullptr;
     std::string dir_;
     Prefs p_;
     Prefs base_;
     PrefsRead read_;
-    std::string text_;
+    FileText text_;
     Disk disk_ = Disk::Ours;
     std::shared_ptr<SettingsOwed> owed_;
     bool told_ = false;

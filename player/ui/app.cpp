@@ -22164,7 +22164,8 @@ void App::log_prefs(const Prefs& was, const Prefs& now, LogBy by)
     ChgLog* log = log_;
     std::string data = eqs_.data_dir();
     persist_->call([log, was, now, by, data, owed = set_owed_] {
-        std::map<std::string, std::string> a = sync_settings(prefs_text(was)), b = sync_settings(prefs_text(now));
+        std::map<std::string, std::string> a = sync_settings(prefs_text(was).s),
+                                           b = sync_settings(prefs_text(now).s);
         std::map<std::string, std::string> moved;
         for (const auto& kv : b) {
             auto o = a.find(kv.first);

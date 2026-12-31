@@ -25421,8 +25421,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
     bool jack_open = board::kJackNeedsAwake && jack_used() && jack.state() != JackState::In;
     int64_t jack_open_at = -1;
-    player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_volume,
-                        prefs.get().max_volume, (int)prefs.get().output_gain);
+    player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_level,
+                        prefs.get().power_on_volume, prefs.get().max_volume, (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
     player.set_line_jack(jack.state() != JackState::Out);
     player.set_jack_output(prefs.get().jack_output);

@@ -11,8 +11,6 @@ namespace fd {
 
 class Player;
 
-constexpr int kUsbFirstVolume = 60;
-
 class UacLink {
 public:
     UacLink(UacRelay& relay, fa::Engine* eng, Player* player) : relay_(relay), eng_(eng), player_(player) {}

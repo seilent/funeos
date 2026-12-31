@@ -420,48 +420,77 @@ bool pick_stands(const Prefs& p, bool detect)
 
 bool boot_output_bt(const Prefs& p, bool jack_in, bool detect) { return output_bt(p, jack_in) || pick_stands(p, detect); }
 
+namespace {
+
 int power_on_n(int power, int max) { return scale_n(power, percent_volume(max)); }
 
-int power_on_at(int n, int max)
+int pick_under(int n, int max, int (*law)(int, int))
 {
-    int best = -1;
+    int top = percent_volume(max), best = -1;
     for (int s : token_steps(tok::settings_powerOnSteps))
-        if (s > 0 && (best < 0 || (power_on_n(s, max) <= n && power_on_n(s, max) > power_on_n(best, max))))
+        if (s > 0 && (best < 0 || (law(s, top) <= n && law(s, top) > law(best, top))))
             best = s;
     return best;
+}
+
+int power_on_at(int n, int max) { return pick_under(n, max, scale_n); }
+
+bool old_fits(int number, int n, int max)
+{
+    int top = percent_volume(max);
+    return old_scale_n(number, top) == old_scale_n(pick_under(n, max, old_scale_n), top);
+}
+
+int old_number(const Prefs& p)
+{
+    if (p.power_on_level <= 0 || old_fits(p.power_on_volume, p.power_on_level, p.max_volume))
+        return p.power_on_volume;
+    return pick_under(p.power_on_level, p.max_volume, old_scale_n);
+}
+
+void power_on_set(Prefs& p, int n)
+{
+    p.power_on_level = board::kVolumeCurve ? std::min(n, percent_volume(p.max_volume)) : n;
+    if (power_on_n(p.power_on_volume, p.max_volume) != p.power_on_level)
+        p.power_on_volume = power_on_at(p.power_on_level, p.max_volume);
+}
+
+}
+
+void power_on_pick(Prefs& p, int number)
+{
+    int n = power_on_n(number, p.max_volume);
+    bool shown = number == p.power_on_volume && p.power_on_level > 0;
+    p.power_on_volume = number;
+    p.power_on_level = shown ? std::min(n, p.power_on_level) : n;
 }
 
 void gain_raise(Prefs& p, const Prefs& before)
 {
     int raise = full_scale_n((int)p.output_gain) - full_scale_n((int)before.output_gain);
-    if (raise <= 0 || p.power_on_volume <= 0)
-        return;
-    p.power_on_volume = power_on_at(power_on_n(p.power_on_volume, p.max_volume) - raise, p.max_volume);
+    if (raise > 0 && p.power_on_level > 0)
+        power_on_set(p, under_gain(p.power_on_level, raise));
 }
 
 void power_on_keep(Prefs& p, const Prefs& before)
 {
-    if (p.max_volume == before.max_volume || p.power_on_volume <= 0)
-        return;
-    p.power_on_volume = power_on_at(power_on_n(p.power_on_volume, before.max_volume), p.max_volume);
+    if (p.max_volume != before.max_volume && p.power_on_level > 0)
+        power_on_set(p, p.power_on_level);
 }
 
 Prefs import_volume(const Prefs& cur, const Prefs& back)
 {
     Prefs p = cur;
     p.max_volume = std::min(back.max_volume, cur.max_volume);
-    if (cur.power_on_volume <= 0)
+    if (cur.power_on_level <= 0)
         return p;
-    int n = power_on_n(cur.power_on_volume, cur.max_volume);
-    if (back.power_on_volume > 0)
-        n = std::min(n, power_on_n(back.power_on_volume, back.max_volume));
-    p.power_on_volume = power_on_at(n, p.max_volume);
+    power_on_set(p, back.power_on_level > 0 ? std::min(cur.power_on_level, back.power_on_level) : cur.power_on_level);
     if (!board::kVolumeCurve && p.power_on_volume > p.max_volume) {
         int best = 0;
         for (int s : token_steps(tok::settings_powerOnSteps))
             if (s > 0 && s <= p.max_volume && s > best)
                 best = s;
-        p.power_on_volume = best;
+        power_on_pick(p, best);
     }
     return p;
 }
@@ -501,7 +530,9 @@ void set_usb_debug_marker(const std::string& path)
     g_marked.store(-1);
 }
 
-std::string prefs_text(const Prefs& p)
+namespace {
+
+std::string prefs_lines(const Prefs& p, bool file)
 {
     std::string o;
     auto kv = [&](const char* k, const std::string& v) {
@@ -634,10 +665,11 @@ std::string prefs_text(const Prefs& p)
     kv("balance", std::to_string(p.balance));
     if (board::kVolumeCurve)
         kv("volumeLaw", "steps");
-    int listed = p.power_on_volume > 0 ? power_on_at(power_on_n(p.power_on_volume, p.max_volume), 100) : 0;
+    int listed = p.power_on_level > 0 ? power_on_at(p.power_on_level, 100) : 0;
     kv("maxVolume", std::to_string(p.max_volume));
     kv("powerOnVolume", std::to_string(listed));
-    kv("powerOnScale", std::to_string(p.power_on_volume));
+    kv("powerOnScale", std::to_string(file ? old_number(p) : p.power_on_volume));
+    kv("powerOnLevel", std::to_string(p.power_on_level));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
     kv("normalization", kNormalizations[(int)p.normalization]);
     kv("crossfade", std::to_string(p.crossfade_s));
@@ -690,16 +722,20 @@ std::string prefs_text(const Prefs& p)
     return o;
 }
 
-std::string prefs_file_text(const Prefs& p)
-{
-    if (kUsbWebKept || p.usb_mode != UsbMode::Web)
-        return prefs_text(p);
-    Prefs q = p;
-    q.usb_mode = p.usb_before;
-    return prefs_text(q);
 }
 
-std::string prefs_backup_text(const Prefs& p)
+WireText prefs_text(const Prefs& p) { return {prefs_lines(p, false)}; }
+
+FileText prefs_file_text(const Prefs& p)
+{
+    if (kUsbWebKept || p.usb_mode != UsbMode::Web)
+        return {prefs_lines(p, true)};
+    Prefs q = p;
+    q.usb_mode = p.usb_before;
+    return {prefs_lines(q, true)};
+}
+
+FileText prefs_backup_text(const Prefs& p)
 {
     Prefs q = p;
     if (!kUsbWebKept && p.usb_mode == UsbMode::Web)
@@ -714,7 +750,7 @@ std::string prefs_backup_text(const Prefs& p)
     q.dev_name.clear();
     q.lyrics_mode = false;
     q.airplane = false;
-    std::string t = prefs_text(q), form = "saverLyricsForm=words\n";
+    std::string t = prefs_lines(q, true), form = "saverLyricsForm=words\n";
     size_t at = t.find(form);
     if (at != std::string::npos)
         t.erase(at, form.size());
@@ -723,7 +759,7 @@ std::string prefs_backup_text(const Prefs& p)
         if (at != std::string::npos)
             t.erase(at + 1, t.find('\n', at + 1) - at);
     }
-    return t;
+    return {t};
 }
 
 std::map<std::string, std::string> ini_map(const std::string& text)
@@ -821,7 +857,7 @@ bool sync_value_ok(const std::string& key, const std::string& value)
     if (value.find_first_of("\r\n") != std::string::npos || value != trim(value))
         return false;
     std::map<std::string, std::string> m =
-        sync_settings(prefs_text(parse_prefs("whenIdleDefault=sleep\n" + key + "=" + value + "\n")));
+        sync_settings(prefs_text(parse_prefs(WireText{"whenIdleDefault=sleep\n" + key + "=" + value + "\n"})).s);
     auto it = m.find(key);
     return it != m.end() && it->second == value;
 }
@@ -965,13 +1001,15 @@ bool fit_style(Prefs& p, bool faces, const PrefsRead& read)
     return true;
 }
 
-Prefs parse_prefs(const std::string& text, PrefsRead* read)
+namespace {
+
+Prefs parse_lines(const std::string& text, bool file, PrefsRead* read)
 {
     Prefs p;
     PrefsRead r;
-    bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false;
+    bool steps = false, has_max = false, has_power = false, has_scale = false, scale_last = false, has_level = false;
     bool prompt_default = false, has_seconds = false, has_minor = false, idle_marked = false;
-    int max_in = 0, power_in = 0, scale_in = 0, seconds_in = 0, hold_in = -1;
+    int max_in = 0, power_in = 0, scale_in = 0, level_in = 0, seconds_in = 0, hold_in = -1;
     size_t at = 0;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
@@ -1372,6 +1410,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             has_scale = true;
             scale_in = n;
             scale_last = true;
+        } else if (k == "powerOnLevel") {
+            has_level = true;
+            level_in = std::clamp(n, 0, fa::kMaxVolume);
         } else if (k == "crossfade") {
             p.crossfade_s = step_nearest(token_steps(tok::settings_crossfadeSteps), n);
         }
@@ -1393,13 +1434,22 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         p.usb_mode = UsbMode::Prompt;
     if (has_max)
         p.max_volume = volume_in(tok::settings_maxVolumeSteps, max_in);
+    int level = 0;
     if (has_scale && scale_last) {
         p.power_on_volume = step_nearest(token_steps(tok::settings_powerOnSteps), scale_in);
+        level = (file ? old_scale_n : scale_n)(p.power_on_volume, percent_volume(p.max_volume));
     } else if (has_power) {
         int s = volume_in(tok::settings_powerOnSteps, power_in);
-        p.power_on_volume = s > 0 && board::kVolumeCurve
-                                ? power_on_at(percent_volume(std::min(s, p.max_volume)), p.max_volume)
-                                : s;
+        level = percent_volume(board::kVolumeCurve ? std::min(s, p.max_volume) : s);
+        p.power_on_volume = s > 0 && board::kVolumeCurve ? power_on_at(level, p.max_volume) : s;
+    }
+    if (file) {
+        bool fits = has_scale && scale_last && old_fits(p.power_on_volume, level_in, p.max_volume);
+        if (level_in > 0 && (level > 0 || !(has_scale || has_power)))
+            level = fits || !level ? level_in : std::min(level, level_in);
+        power_on_set(p, level);
+    } else {
+        p.power_on_level = has_level ? level_in : level;
     }
     if (!has_minor)
         p.auto_notice = false;
@@ -1412,16 +1462,15 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
     return p;
 }
 
-namespace {
-
-std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now)
+FileText fit_text(const FileText& file, const Prefs& was, const Prefs& now)
 {
     const std::pair<const char*, const char*> steps[] = {
         {"volumeStep", tok::settings_volumeSteps},        {"brightness", tok::settings_brightnessSteps},
         {"saverSeconds", tok::settings_saverSteps},       {"screenOffSeconds", tok::settings_screenOffSteps},
         {"idleShutdownMinutes", tok::settings_idleSteps}, {"crossfade", tok::settings_crossfadeSteps}};
-    std::string written = prefs_file_text(now), out;
-    std::map<std::string, std::string> before = ini_map(prefs_file_text(was)), after = ini_map(written), changed;
+    const std::string& text = file.s;
+    std::string written = prefs_file_text(now).s, out;
+    std::map<std::string, std::string> before = ini_map(prefs_file_text(was).s), after = ini_map(written), changed;
     for (const auto& [k, v] : after) {
         auto it = before.find(k);
         if (it == before.end() || it->second != v)
@@ -1464,10 +1513,14 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
             out += '\n';
         out += line + "\n";
     }
-    return out;
+    return {out};
 }
 
 }
+
+Prefs parse_prefs(const FileText& text, PrefsRead* read) { return parse_lines(text.s, true, read); }
+
+Prefs parse_prefs(const WireText& text, PrefsRead* read) { return parse_lines(text.s, false, read); }
 
 namespace {
 
@@ -1550,11 +1603,11 @@ PrefStore::Got PrefStore::take_text(bool tell)
     std::vector<uint8_t> in;
     errno = 0;
     if (read_file(path(), in, cap)) {
-        text_.assign(in.begin(), in.end());
+        text_.s.assign(in.begin(), in.end());
         return Got::Text;
     }
     int e = errno;
-    text_.clear();
+    text_.s.clear();
     if (e == ENOENT)
         return Got::None;
     if (tell)
@@ -1607,7 +1660,7 @@ void PrefStore::load()
     rev_++;
 }
 
-bool PrefStore::under_text(std::string& out)
+bool PrefStore::under_text(FileText& out)
 {
     if (disk_ == Disk::Unread) {
         Got got = take_text(false);
@@ -1626,8 +1679,16 @@ bool PrefStore::under_text(std::string& out)
         log_event("funeos: settings.ini read now, this run's changes go on top, the rest counts from the next start\n");
     }
     out = fit_text(text_, base_, p_);
+    if (p_.power_on_level == base_.power_on_level) {
+        Prefs had = parse_prefs(text_), next = parse_prefs(out), low = next;
+        if (had.power_on_level > 0) {
+            power_on_set(low, std::min(low.power_on_level, had.power_on_level));
+            gain_raise(low, had);
+            out = fit_text(out, next, low);
+        }
+    }
     base_ = p_;
-    if (out == text_)
+    if (out.s == text_.s)
         return false;
     text_ = out;
     return true;
@@ -1659,14 +1720,14 @@ void PrefStore::fit(const Prefs& p)
         rev_++;
         return;
     }
-    std::string s = fit_text(text_, p_, p);
+    FileText s = fit_text(text_, p_, p);
     p_ = p;
     rev_++;
-    if (s == text_)
+    if (s.s == text_.s)
         return;
     text_ = s;
     if (persist_)
-        persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
+        persist_->write(path(), std::vector<uint8_t>(s.s.begin(), s.s.end()), "", board::kDataMode);
 }
 
 bool PrefStore::tick(int64_t now)
@@ -1677,7 +1738,7 @@ bool PrefStore::tick(int64_t now)
     return true;
 }
 
-std::string PrefStore::less_gone(const std::string& text) const
+FileText PrefStore::less_gone(const FileText& file) const
 {
     std::set<std::string> gone;
     if (owed_) {
@@ -1685,8 +1746,9 @@ std::string PrefStore::less_gone(const std::string& text) const
         gone = owed_->gone;
     }
     if (gone.empty())
-        return text;
-    std::map<std::string, std::string> plain = ini_map(prefs_text(Prefs{})), now = ini_map(text);
+        return file;
+    const std::string& text = file.s;
+    std::map<std::string, std::string> plain = ini_map(prefs_file_text(Prefs{}).s), now = ini_map(text);
     std::string out;
     for (size_t at = 0; at < text.size();) {
         size_t nl = text.find('\n', at), end = nl == std::string::npos ? text.size() : nl + 1;
@@ -1695,7 +1757,7 @@ std::string PrefStore::less_gone(const std::string& text) const
             out.append(text, at, end - at);
         at = end;
     }
-    return out;
+    return {out};
 }
 
 uint64_t PrefStore::flush()
@@ -1706,12 +1768,12 @@ uint64_t PrefStore::flush()
     dirty_ = false;
     if (!persist_)
         return 0;
-    std::string s;
+    FileText s;
     if (disk_ == Disk::Ours)
         s = text_ = less_gone(prefs_file_text(p_));
     else if (!under_text(s))
         return 0;
-    return persist_->write(path(), std::vector<uint8_t>(s.begin(), s.end()), "", board::kDataMode);
+    return persist_->write(path(), std::vector<uint8_t>(s.s.begin(), s.s.end()), "", board::kDataMode);
 }
 
 bool PrefStore::first_start()
@@ -1726,7 +1788,7 @@ bool PrefStore::first_start()
     std::string mark = dir_ + "/" + kIdentDir + "/setup";
     Prefs p = p_;
     bool done = false;
-    if (text_.empty()) {
+    if (text_.s.empty()) {
         p.setup_done = false;
         set(p, 0);
         dirty_ = true;

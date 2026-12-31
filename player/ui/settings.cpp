@@ -313,7 +313,7 @@ Prefs SettingsPage::merge(const Prefs& to)
 {
     if (prefs_ == base_)
         return to;
-    std::map<std::string, std::string> was = ini_map(prefs_text(base_)), is = ini_map(prefs_text(prefs_));
+    std::map<std::string, std::string> was = ini_map(prefs_text(base_).s), is = ini_map(prefs_text(prefs_).s);
     auto moved = [&](const std::string& k) {
         auto a = was.find(k), b = is.find(k);
         return (a == was.end()) != (b == is.end()) || (a != was.end() && a->second != b->second);
@@ -327,10 +327,13 @@ Prefs SettingsPage::merge(const Prefs& to)
                 text += line + "\n";
         }
     };
-    take(prefs_text(to), false);
-    take(prefs_text(prefs_), true);
+    take(prefs_text(to).s, false);
+    take(prefs_text(prefs_).s, true);
+    Prefs out = parse_prefs(WireText{text});
+    out.power_on_level = (prefs_.power_on_level != base_.power_on_level ? prefs_ : to).power_on_level;
+    out.power_on_volume = (out.power_on_level == prefs_.power_on_level ? prefs_ : to).power_on_volume;
     base_ = prefs_;
-    return parse_prefs(text);
+    return out;
 }
 
 bool SettingsPage::editable(const SRow& r) const
@@ -1843,7 +1846,7 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         p.max_volume = v;
         break;
     case Key::PowerOnVolume:
-        p.power_on_volume = v;
+        power_on_pick(p, v);
         break;
     case Key::Filter:
         p.filter = v;
@@ -2262,6 +2265,8 @@ void SettingsPage::end_pick(bool revert, int64_t now)
         return;
     if (revert && row_kind(edit_key_) == RowKind::Live)
         put(edit_key_, prefs_, get(edit_key_, original_));
+    if (revert && edit_key_ == Key::PowerOnVolume)
+        prefs_.power_on_level = original_.power_on_level;
     end_edit(false, now);
 }
 

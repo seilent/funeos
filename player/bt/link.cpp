@@ -136,7 +136,7 @@ void BtLink::route(bool alt, int64_t now, const char* why)
     int bt = alt && player_ ? bt_level() : -1;
     if (!alt && player_) {
         int raise = std::max(0, full_scale_n(player_->full_scale()) - full_scale_n(jack_fs_));
-        int jack = jack_n_ < 0 ? fa::kSafeVolume : std::max(0, jack_n_ - raise);
+        int jack = jack_n_ < 0 ? fa::kSafeVolume : under_gain(jack_n_, raise);
         player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack}), now, true);
     }
     log_event("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",

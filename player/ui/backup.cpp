@@ -38,7 +38,7 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "nothingPicture",   "nothingText",         "nothingSubtext",
                                               "pullTiles",        "pullIcons",           "wb",
                                               "onlineLyrics",     "onlinePhotos",        "minorUpdates",
-                                              "btReceiver",       "listenStats"};
+                                              "btReceiver",       "listenStats",         "powerOnLevel"};
 const char* const kImportMarks[] = {"volumeLaw",          "output",            "dre",             "lyricsMode",
                                     "saverDelay",         "saverLyrics",       "saverDrift",      "saverLyricsForm",
                                     "saverLyricsDefault", "backgroundDefault", "whenIdleDefault", "usbPromptDefault",
@@ -173,7 +173,7 @@ void App::export_settings(int64_t now)
         if (it != rels.end())
             *k = dir_of(*k) + "/" + base_of(it->second);
     }
-    add("settings.ini", prefs_backup_text(saved));
+    add("settings.ini", prefs_backup_text(saved).s);
     for (auto& kv : ears)
         for (std::string* k : {&kv.second.key, &kv.second.preset}) {
             auto it = rels.find(*k);
@@ -294,7 +294,7 @@ std::string App::import_lost() const
 {
     std::string out;
     std::vector<std::string> rows = import_rows();
-    for (const auto& kv : ini_map(prefs_backup_text(Prefs{}))) {
+    for (const auto& kv : ini_map(prefs_backup_text(Prefs{}).s)) {
         const std::string& k = kv.first;
         bool named = listed(kImportMarks, std::size(kImportMarks), k) || listed(kImportOwn, std::size(kImportOwn), k) ||
                      data_key_is(k, DataTag::Secret) ||
@@ -362,9 +362,9 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
         return it == moved.end() || it->second.empty() ? std::string("off") : it->second;
     };
     Prefs cur = prefs();
-    std::map<std::string, std::string> known = ini_map(prefs_text(cur));
-    std::map<std::string, std::string> own = ini_map(prefs_backup_text(cur));
-    for (const char* k : {"usbMode", "pullTiles", "pullIcons"})
+    std::map<std::string, std::string> known = ini_map(prefs_text(cur).s);
+    std::map<std::string, std::string> own = ini_map(prefs_backup_text(cur).s);
+    for (const char* k : {"usbMode", "pullTiles", "pullIcons", "powerOnScale"})
         known[k] = own[k];
     std::vector<std::pair<std::string, std::string>> lines;
     std::string role_to, rx_to;
@@ -383,7 +383,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     for (auto& kv : settings)
         if (same && kv.first == "uiStyle")
             style_line = "uiStyle=" + kv.second + "\n";
-    Prefs styled = parse_prefs(prefs_text(cur) + style_line, &style_read);
+    Prefs styled = parse_prefs(WireText{prefs_text(cur).s + style_line}, &style_read);
     fit_style(styled, style_faces_, style_read);
     bool rail_to = styled.ui_style != style::UiStyle::Base, into_rail = rail_to && !style_on();
     bool style_stays = into_rail && known["btReceiver"] == "on" && import_bt_linked();
@@ -442,7 +442,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
             kv.second = "fune";
         bool differs = known[k] != kv.second;
         if ((!same && board_key(k)) || import_lacks(k, kv.second)) {
-            if (differs)
+            if (differs && k != "powerOnLevel")
                 left.push_back(k);
             continue;
         }
@@ -627,27 +627,30 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     for (const auto& kv : lines)
         text += kv.first + "=" + kv.second + "\n";
     std::string law = known.count("volumeLaw") ? "volumeLaw=" + known["volumeLaw"] + "\n" : "";
-    Prefs want = parse_prefs(prefs_text(cur) + text), back = parse_prefs(law + text);
+    Prefs back = parse_prefs(FileText{law + text});
     Prefs got = import_volume(cur, back);
-    int max = got.max_volume, power = got.power_on_volume;
-    OutputGain gain = (int)want.output_gain < (int)cur.output_gain ? want.output_gain : cur.output_gain;
+    int max = got.max_volume;
+    OutputGain want = line.count("outputGain") ? back.output_gain : cur.output_gain;
+    OutputGain gain = std::min(want, cur.output_gain);
     for (const auto& kv : lines)
         if ((kv.first == "maxVolume" && back.max_volume != max) ||
             ((kv.first == "powerOnScale" || kv.first == "powerOnVolume") &&
-             power_on_n(back.power_on_volume, back.max_volume) != power_on_n(power, max)) ||
-            (kv.first == "outputGain" && want.output_gain != gain))
+             back.power_on_level != got.power_on_level) ||
+            (kv.first == "outputGain" && want != gain))
             stay(kv.first);
     auto render = [&](bool plan) {
         std::string t;
         for (const auto& kv : lines) {
             const std::string& k = kv.first;
-            if (k == "maxVolume" || k == "powerOnVolume" || k == "powerOnScale" || k == "outputGain")
+            if (k == "maxVolume" || k == "powerOnVolume" || k == "powerOnScale" || k == "powerOnLevel" ||
+                k == "outputGain")
                 continue;
             bool para = k == "eqHeadphones" || k == "eqBluetooth", graph = k == "eqGraphicHeadphones" || k == "eqGraphicBluetooth";
             t += k + "=" + (para || graph ? remap(kv.second, graph, plan) : kv.second) + "\n";
         }
         if (same) {
-            t += "maxVolume=" + std::to_string(max) + "\npowerOnScale=" + std::to_string(power) + "\n";
+            t += "maxVolume=" + std::to_string(max) + "\npowerOnScale=" + std::to_string(got.power_on_volume) +
+                 "\npowerOnLevel=" + std::to_string(got.power_on_level) + "\n";
             if (known.count("outputGain"))
                 t += std::string("outputGain=") + gain_word(gain) + "\n";
         }

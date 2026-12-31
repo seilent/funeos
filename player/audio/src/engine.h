@@ -45,7 +45,7 @@ inline void balance_raw(int raw, int half_db, int& left, int& right)
     right = std::min(kMaxVolume, raw + std::max(0, -half_db));
 }
 
-inline int volume_index(int value)
+constexpr int volume_index(int value)
 {
     int db2 = std::max(0, std::min(kMaxVolume, value)) - kMaxVolume;
     int i = int(sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0]) - 1;
@@ -71,7 +71,8 @@ inline int volume_level(int n)
 {
     n = std::max(0, std::min(kMaxVolume, n));
     if constexpr (!kDspFineGain && sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
-        return n ? std::max(0, kMaxVolume + fd::board::kVolumeIndexDb2[volume_index(n)]) : 0;
+        if (int i = volume_index(n))
+            return kMaxVolume + fd::board::kVolumeIndexDb2[i];
     return n;
 }
 

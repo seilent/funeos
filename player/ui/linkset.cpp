@@ -4,6 +4,7 @@
 #include <ctime>
 #include <iterator>
 #include <map>
+#include <utility>
 
 #include "../board/board.h"
 #include "../core/log.h"
@@ -338,7 +339,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     if (import)
         info.held = 0;
     std::vector<LiveRow> rows = live_rows(fonts_, import ? open_rows(cur) : cur, info);
-    std::map<std::string, std::string> same = import ? ini_map(prefs_text(cur)) : std::map<std::string, std::string>();
+    std::map<std::string, std::string> same;
+    if (import)
+        same = ini_map(prefs_text(cur).s);
     std::string lines, seconds, base_lines;
     bool mode = false, mode_ok = false, locked = false;
     uint8_t locks = cur.hold_set;
@@ -419,7 +422,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         if (ok && !base_only && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
         if (ok && k == "hold") {
-            locks = uint8_t(parse_prefs(line + "\n").hold_set | (locks & kHoldActs));
+            locks = uint8_t(parse_prefs(WireText{line + "\n"}).hold_set | (locks & kHoldActs));
         } else if (ok && lock >= 0) {
             uint8_t bits = kHoldClasses[lock].bits;
             locks = trim(std::string_view(line).substr(eq + 1)) == "on" ? locks | bits : locks & ~bits;
@@ -458,7 +461,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         return proto::err::refused;
     }
     if (!seconds.empty() && !mode) {
-        Prefs old = parse_prefs("saverSeconds=" + seconds + "\n");
+        Prefs old = parse_prefs(WireText{"saverSeconds=" + seconds + "\n"});
         std::vector<std::pair<const char*, std::string>> mapped;
         if (old.saver_mode == SaverMode::Off || cur.saver_mode == SaverMode::Off)
             mapped.push_back({"saverMode", saver_mode_word(old.saver_mode)});
@@ -475,8 +478,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         kept.push_back("accentOff");
     }
     PrefsRead read;
-    Prefs merged = parse_prefs(prefs_text(cur) + lines, &read);
-    std::map<std::string, std::string> a = ini_map(prefs_text(cur)), b = ini_map(prefs_text(merged));
+    Prefs merged = parse_prefs(WireText{prefs_text(cur).s + lines}, &read);
+    std::map<std::string, std::string> a = ini_map(prefs_text(cur).s), b = ini_map(prefs_text(merged).s);
     for (const auto& kv : b)
         a.emplace(kv.first, "");
     auto in_kept = [&kept](const char* k) { return std::find(kept.begin(), kept.end(), k) != kept.end(); };
@@ -496,8 +499,9 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         kept.clear();
         return proto::err::refused;
     }
-    if (!in_kept("powerOnScale"))
-        power_on_keep(merged, cur);
+    if (in_kept("powerOnScale") && !in_kept("powerOnLevel"))
+        power_on_pick(merged, std::exchange(merged.power_on_volume, cur.power_on_volume));
+    power_on_keep(merged, cur);
     gain_raise(merged, cur);
     fit_style(merged, style_faces_, read);
     if (apply && merged != cur) {
@@ -505,7 +509,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
         settings_.set_prefs(prefs(), now);
     }
     if (apply && to_base.any())
-        store_prefs(overlay_view(prefs(), parse_prefs(prefs_text(cur) + base_lines), to_base), now, to_base.mask);
+        store_prefs(overlay_view(prefs(), parse_prefs(WireText{prefs_text(cur).s + base_lines}), to_base), now,
+                    to_base.mask);
     ov_refused_ = held;
     return 0;
 }
@@ -1078,7 +1083,7 @@ std::string App::link_settings(int64_t now, bool web, LinkPages pages) const
     std::shared_ptr<const Snapshot> s = link_library();
     if (!web && shown.artists == ArtistsBy::Album && s && s->tracks() && !link_artist_list())
         shown.artists = ArtistsBy::Track;
-    std::string out, all = prefs_text(shown);
+    std::string out, all = prefs_text(shown).s;
     size_t at = 0;
     while (at < all.size()) {
         size_t nl = all.find('\n', at);

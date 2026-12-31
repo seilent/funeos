@@ -322,6 +322,8 @@ int full_scale_n(int value)
     return value >= fa::kFullScaleHigh ? 0 : value == (int)OutputGain::Mid ? -12 : -24;
 }
 
+int under_gain(int n, int raise) { return n > 0 ? std::max(1, n - raise) : n; }
+
 int replay_gain(const LibTrack& t, ReplayGain mode)
 {
     if (mode == ReplayGain::Off || t.depth == 1)
@@ -572,7 +574,8 @@ int Player::snap(int n, bool dac) const
     if (!board::kVolumeCurve || (headset() && !dac))
         return snap_volume(n, 0);
     n = std::clamp(n, 0, fa::kMaxVolume);
-    return n ? scale_n(scale_p(n, max_), max_) : 0;
+    int at = n ? scale_n(scale_p(n, max_), max_) : 0;
+    return kVolumeHalves ? std::min(at, n) : at;
 }
 
 int Player::number_of(int n, int num) const
@@ -710,7 +713,21 @@ void Player::attach(Persist* persist, const std::string& data_dir, const std::st
     root_ = root;
 }
 
-void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
+namespace {
+
+int old_snap(int n, int top)
+{
+    if (!board::kVolumeCurve || n <= 0)
+        return std::max(0, n);
+    int p = 100;
+    while (p > 1 && old_scale_n(p, top) > n)
+        p--;
+    return old_scale_n(p, top);
+}
+
+}
+
+void Player::start_volume(bool headphones, int power_level, int power_number, int max_pct, int gain)
 {
     max_ = percent_volume(max_pct);
     if (host_) {
@@ -730,7 +747,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         log_event("funeos: headphone volume saved at 100 %% by an older version, starts at %d %%\n",
                   kHeadsetStartPercent);
     }
-    if (jack < 0 && saved && (v == headset_vol_ || v == snap(std::min(headset_vol_, max_))))
+    if (jack < 0 && saved && (v == headset_vol_ || v == old_snap(std::min(headset_vol_, max_), max_)))
         jack = fa::kSafeVolume;
     if (jack >= 0)
         v = std::min(v, jack);
@@ -738,10 +755,11 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     levels_wrote_ = fa::encode_levels(levels_);
     if (!levels_.empty() && headset_vol_ >= 0)
         levels_[0].volume = std::min(levels_[0].volume, headset_vol_);
-    bool fixed = power_on > 0;
+    bool fixed = power_level > 0;
     if (fixed) {
-        v = level_top_ = scale_n(power_on, max_);
-        num = power_on;
+        v = power_level;
+        level_top_ = std::max(v, percent_volume(1));
+        num = power_number;
     } else if (!saved) {
         v = fa::kSafeVolume;
     }
@@ -749,7 +767,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     int ref = fixed ? gain : at < 0 ? fa::kFullScaleHigh : at;
     int lower = full_scale_n(eff) - full_scale_n(ref);
     if (board::kHasFullScale && (saved || fixed) && lower > 0) {
-        v = std::max(0, snap(v) - lower);
+        v = under_gain(snap(v), lower);
         touched_ = now_;
         fprintf(stderr, "funeos: volume lowered %d for gain %s (set at %s)\n", lower, gain_word((OutputGain)eff),
                 gain_word((OutputGain)ref));
@@ -768,7 +786,7 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
             phone_fs_ = pg;
             int step = full_scale_n(eff) - full_scale_n(pg >= 0 ? pg : at < 0 ? fa::kFullScaleHigh : at);
             if (board::kHasFullScale && step > 0)
-                pv = std::max(0, snap(pv) - step);
+                pv = under_gain(snap(pv), step);
             if (fixed)
                 pv = std::min(pv, v);
             int full = snap(std::min(pv, max_));
@@ -879,18 +897,18 @@ void Player::set_full_scale(int value)
     int raise = full_scale_n(value) - full_scale_n(fs_);
     if (raise > 0) {
         bool held = clamped_;
-        set_volume(vol_ - raise, now_);
+        set_volume(under_gain(vol_, raise), now_);
         if (held) {
-            saved_vol_ = snap(std::max(0, saved_vol_ - raise));
+            saved_vol_ = under_gain(saved_vol_, raise);
             saved_num_ = number_of(saved_vol_, saved_num_);
             clamped_ = true;
         }
-        own_vol_ = own_vol_ < 0 ? -1 : snap(std::max(0, own_vol_ - raise));
-        jack_vol_ = jack_vol_ < 0 ? -1 : std::max(0, jack_vol_ - raise);
+        own_vol_ = under_gain(own_vol_, raise);
+        jack_vol_ = under_gain(jack_vol_, raise);
         back_moved();
         if (phone_vol_ >= 0) {
-            int kept = saved_phone_ >= 0 ? snap(std::max(0, saved_phone_ - raise)) : -1;
-            set_phone_to(snap(std::max(0, phone_vol_ - raise)), phone_num_);
+            int kept = saved_phone_ >= 0 ? snap(under_gain(saved_phone_, raise)) : -1;
+            set_phone_to(snap(under_gain(phone_vol_, raise)), phone_num_);
             saved_phone_ = kept;
         }
     }
@@ -1304,8 +1322,8 @@ void Player::set_usb_out(bool in, int64_t now)
         if (!headset() && !clamped_)
             usb_vol_ = vol_;
         int raise = std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_));
-        wired_own_ = wired_own_ < 0 ? -1 : std::max(0, wired_own_ - raise);
-        wired_vol_ = wired_vol_ < 0 ? -1 : std::max(0, wired_vol_ - raise);
+        wired_own_ = under_gain(wired_own_, raise);
+        wired_vol_ = under_gain(wired_vol_, raise);
         own_vol_ = std::min(own_vol_, wired_own_);
         own_num_ = own_vol_ < 0 ? 0 : number_of(own_vol_, own_num_);
     }
@@ -3626,6 +3644,8 @@ void Player::set_number(int p, int64_t now)
     p = std::clamp(p, 0, 100);
     bool scaled = board::kVolumeCurve && !headset();
     int v = std::min(scale_n(p, scaled ? max_ : fa::kMaxVolume), volume_cap());
+    if (scaled && p == num_)
+        v = std::min(v, vol_);
     if (over_limit(v, vol_))
         return;
     if (scaled)
@@ -3708,7 +3728,7 @@ int Player::jack_level() const
         return saved_vol_;
     if (!usb_ || wired_vol_ < 0)
         return vol_;
-    return std::max(0, wired_vol_ - std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_)));
+    return under_gain(wired_vol_, std::max(0, full_scale_n(fs_) - full_scale_n(wired_fs_)));
 }
 
 int Player::headset_start(const std::string& address) const

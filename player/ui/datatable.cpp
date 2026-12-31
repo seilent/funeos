@@ -147,6 +147,7 @@ const std::vector<DataKey>& data_keys()
         {"maxVolume", D, true, false, true},
         {"powerOnVolume", D, true, false, true},
         {"powerOnScale", D, true, false, true},
+        {"powerOnLevel", D, true, false, true},
         {"replaygain", U, false, true},
         {"normalization", U, false, true},
         {"crossfade", U},

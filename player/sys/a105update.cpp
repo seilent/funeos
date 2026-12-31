@@ -756,7 +756,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     uint32_t floor = env.own_seq;
     if constexpr (!kAb) {
         struct stat ss;
-        if (lstat((file + ".sig").c_str(), &ss) != 0)
+        if (!h.marked && lstat((file + ".sig").c_str(), &ss) != 0)
             return "no file";
         uint32_t top = std::max(env.own_seq, env.image_seq);
         if (top == UINT32_MAX)
@@ -764,7 +764,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         floor = top + 1;
     }
     UptSig sg;
-    if (upt_sig(file + ".sig", r.file_sha, (uint64_t)st.st_size, h.seq, older ? 0 : floor, sg) != UptError::Ok)
+    if (upt_sig(file + ".sig", h, r.file_sha, (uint64_t)st.st_size, older ? 0 : floor, sg) != UptError::Ok)
         return "statement seq differs from the container";
     if (sg.sign == UptSign::Unsigned)
         return "unsigned, " + sg.why;
@@ -1584,7 +1584,7 @@ bool Engine::source(std::string& why)
     if (!back && cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
         floor = std::max(floor, env_.own_seq);
     UptSig sg;
-    UptError se = begun ? UptError::Ok : upt_sig(copy_ + ".sig", sha, r_.file_size, head_.seq, floor, sg);
+    UptError se = begun ? UptError::Ok : upt_sig(copy_ + ".sig", head_, sha, r_.file_size, floor, sg);
     if (se != UptError::Ok || (!begun && sg.sign == UptSign::Older)) {
         log("statement seq " + std::to_string(sg.seq) + ", floor " + std::to_string(floor));
         why = "seq";
@@ -2097,7 +2097,8 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
         return UpdCard::Unreadable;
     std::vector<uint8_t> buf(kChunk);
     sig::Sha256 h;
-    bool ok = true;
+    UptHeader head;
+    bool ok = true, form = upt_open(fd, n, head) == UptError::Ok;
     for (;;) {
         if (go && !go()) {
             ok = false;
@@ -2117,12 +2118,11 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
     h.end(sha);
     if (!ok)
         return UpdCard::Unreadable;
-    if (memcmp(sha, r.file_sha, 32) != 0)
+    if (!form || memcmp(sha, r.file_sha, 32) != 0)
         return UpdCard::Other;
     UptSig sg;
     uint32_t floor = r.source & kRecOlder ? (uint32_t)r.floor : std::max((uint32_t)r.floor, env.own_seq);
-    if (upt_sig(f + ".sig", sha, n, r.seq, floor, sg) != UptError::Ok ||
-        sg.sign == UptSign::Older)
+    if (upt_sig(f + ".sig", head, sha, n, floor, sg) != UptError::Ok || sg.sign == UptSign::Older)
         return UpdCard::Other;
     return sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env.test_ok) ? UpdCard::NotSigned
                                                                                            : UpdCard::Ready;
@@ -2548,7 +2548,7 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool 
         },
         nullptr, older);
     sig::FwStatement s;
-    if (why == "older" && version && sig::fw_sidecar((file + ".sig").c_str(), s) && fw_name_ok(s.version))
+    if (why == "older" && version && upt_statement(file, s) && fw_name_ok(s.version))
         *version = s.version;
     if (umount(at.c_str()) != 0)
         fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));

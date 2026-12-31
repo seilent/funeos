@@ -732,6 +732,18 @@ std::string pl_trailer(const std::string& statement)
     return t + std::string(kPlEnd, kMagicLen);
 }
 
+bool fw_marked(const uint8_t* p, size_t n, std::string& statement)
+{
+    statement.clear();
+    if (n < kFwTrailerTail || memcmp(p + n - kMagicLen, kFwEnd, kMagicLen) != 0)
+        return false;
+    uint32_t len = 0;
+    Reader r{p + n - kFwTrailerTail, 4};
+    if (r.le(len) && len <= kFwStatementMax && len <= n - kFwTrailerTail)
+        statement.assign((const char*)p + n - kFwTrailerTail - len, len);
+    return true;
+}
+
 #ifndef _WIN32
 
 namespace {

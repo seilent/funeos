@@ -1,8 +1,15 @@
 #include "upttext.h"
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <utility>
 
 #include "../board/board.h"
+#include "../lib/util.h"
+#include "../sig/sig.h"
+#include "a105upt.h"
 
 namespace fd {
 
@@ -105,6 +112,79 @@ std::string init_result_text(const std::string& word)
     if (word == "tries")
         return "the update did not finish";
     return upt_result_text(word);
+}
+
+bool upt_read(int fd, uint8_t* p, size_t n, uint64_t at)
+{
+    while (n > 0) {
+        ssize_t r = pread(fd, p, n, (off_t)at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        p += r;
+        at += (uint64_t)r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
+{
+    size_t at = 0;
+    switch (upt_parse(raw, file_size, kUptBoard, crc32(raw, kUptCrcAt), out, at)) {
+    case UptFault::Ok:
+        return UptError::Ok;
+    case UptFault::Magic:
+        return UptError::Magic;
+    case UptFault::Version:
+        return UptError::Version;
+    case UptFault::Crc:
+        return UptError::Crc;
+    case UptFault::Total:
+    case UptFault::Size:
+    case UptFault::End:
+        return UptError::Size;
+    case UptFault::Count:
+    case UptFault::Release:
+    case UptFault::Changes:
+    case UptFault::Name:
+    case UptFault::Offset:
+        break;
+    }
+    return UptError::Layout;
+}
+
+UptError upt_open(int fd, uint64_t file_size, UptHeader& out)
+{
+    uint8_t raw[kUptHead];
+    if (file_size < kUptHead)
+        return UptError::Size;
+    if (!upt_read(fd, raw, sizeof raw, 0))
+        return UptError::Io;
+    UptError r = upt_head(raw, file_size, out);
+    if (r == UptError::Ok &&
+        !upt_inside(out, raw, [fd](uint8_t* p, size_t n, uint64_t at) { return upt_read(fd, p, n, at); }))
+        return UptError::Io;
+    return r;
+}
+
+bool upt_marked(const std::string& path, UptHeader& h)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    struct stat st;
+    bool ok = fd >= 0 && fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
+              upt_open(fd, (uint64_t)st.st_size, h) == UptError::Ok && h.marked;
+    if (fd >= 0)
+        close(fd);
+    return ok;
+}
+
+bool upt_statement(const std::string& path, sig::FwStatement& s)
+{
+    UptHeader h;
+    return upt_marked(path, h) ? sig::parse_fw((const uint8_t*)h.inside.data(), h.inside.size(), s)
+                               : sig::fw_sidecar((path + ".sig").c_str(), s);
 }
 
 }

@@ -23,21 +23,6 @@ constexpr size_t kChunk = 1u << 20;
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
 
-bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
-{
-    while (n > 0) {
-        ssize_t r = pread(fd, p, n, (off_t)at);
-        if (r < 0 && errno == EINTR)
-            continue;
-        if (r <= 0)
-            return false;
-        p += r;
-        at += (uint64_t)r;
-        n -= (size_t)r;
-    }
-    return true;
-}
-
 }
 
 const char* upt_error_name(UptError e)
@@ -67,43 +52,19 @@ const char* upt_error_name(UptError e)
     return "unknown";
 }
 
-UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
-{
-    size_t at = 0;
-    switch (upt_parse(raw, file_size, kUptBoard, crc32(raw, kUptCrcAt), out, at)) {
-    case UptFault::Ok:
-        return UptError::Ok;
-    case UptFault::Magic:
-        return UptError::Magic;
-    case UptFault::Version:
-        return UptError::Version;
-    case UptFault::Crc:
-        return UptError::Crc;
-    case UptFault::Total:
-    case UptFault::Size:
-    case UptFault::End:
-        return UptError::Size;
-    case UptFault::Count:
-    case UptFault::Release:
-    case UptFault::Changes:
-    case UptFault::Name:
-    case UptFault::Offset:
-        break;
-    }
-    return UptError::Layout;
-}
-
 UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, const std::atomic<bool>* cancel,
                   const std::function<void()>& tick)
 {
     if (file_size < kUptHead)
         return UptError::Size;
     std::vector<uint8_t> buf(kChunk);
-    if (!read_all(fd, buf.data(), kUptHead, 0))
+    if (!upt_read(fd, buf.data(), kUptHead, 0))
         return UptError::Io;
     UptError r = upt_head(buf.data(), file_size, out);
     if (r != UptError::Ok)
         return r;
+    if (!upt_inside(out, buf.data(), [fd](uint8_t* p, size_t n, uint64_t at) { return upt_read(fd, p, n, at); }))
+        return UptError::Io;
     sig::Sha256 whole;
     sig::Sha256 part[kUptBoard.entries];
     for (uint64_t at = 0; at < file_size;) {
@@ -112,9 +73,16 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
         if (tick)
             tick();
         size_t n = (size_t)std::min<uint64_t>(kChunk, file_size - at);
-        if (!read_all(fd, buf.data(), n, at))
+        if (!upt_read(fd, buf.data(), n, at))
             return UptError::Io;
+        if (at == 0) {
+            uint8_t again[32];
+            sig::sha256(buf.data(), kUptHead, again);
+            if (memcmp(again, out.sha, sizeof again) != 0)
+                return UptError::Io;
+        }
         whole.add(buf.data(), n);
+        upt_fill(out, buf.data(), n, at);
         for (size_t i = 0; i < kUptBoard.entries; i++) {
             const UptEntry& e = out.e[i];
             uint64_t a = std::max(at, e.off), b = std::min(at + n, e.off + e.size);
@@ -133,24 +101,28 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
     return UptError::Ok;
 }
 
-UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size, uint64_t head_seq, uint32_t floor,
+UptError upt_sig(const std::string& sig_path, const UptHeader& head, const uint8_t* sha, uint64_t size, uint32_t floor,
                  UptSig& out)
 {
     out = UptSig{};
-    int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (sfd < 0)
-        return UptError::Ok;
-    struct stat st;
-    std::vector<uint8_t> b(sig::kFwStatementMax + 1);
-    ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
-    close(sfd);
     sig::FwStatement s;
-    out.why = n > 0 ? sig::fw_problem(b.data(), (size_t)n, board::kName, size, sha, s) : "statement unreadable";
+    if (head.marked) {
+        out.why = upt_inside_why(head, board::kName, size, s);
+    } else {
+        int sfd = ::open(sig_path.c_str(), O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+        if (sfd < 0)
+            return UptError::Ok;
+        struct stat st;
+        std::vector<uint8_t> b(sig::kFwStatementMax + 1);
+        ssize_t n = fstat(sfd, &st) == 0 && S_ISREG(st.st_mode) ? read(sfd, b.data(), b.size()) : -1;
+        close(sfd);
+        out.why = n > 0 ? sig::fw_problem(b.data(), (size_t)n, board::kName, size, sha, s) : "statement unreadable";
+    }
     if (!out.why.empty())
         return UptError::Ok;
     out.version = s.version;
     out.seq = s.seq;
-    if (s.seq != head_seq)
+    if (s.seq != head.seq)
         return UptError::Seq;
     if (sig::check_seq(s, floor) != sig::FwCheck::Ok)
         out.sign = UptSign::Older;
@@ -257,7 +229,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     }
     info->version.clear();
     UptSig s;
-    UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
+    UptError e = upt_sig(path + ".sig", head, sha, (uint64_t)st.st_size, floor, s);
     std::string why;
     SlotMatch m = SlotMatch::Other;
     if constexpr (board::card_stage(board::kUpdateKind)) {
@@ -423,7 +395,10 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     uint64_t have = avail + file_size(to) + file_size(to + ".sig");
     if (need + (board::card_stage(board::kUpdateKind) ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
         return "no room";
-    if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
+    UptHeader head;
+    bool alone = upt_marked(path, head) && file_size(path + ".sig") == 0;
+    if (!copy_part(path, to, io) || (alone ? unlink((to + ".sig").c_str()) != 0 && errno != ENOENT
+                                           : !copy_part(path + ".sig", to + ".sig", io)))
         return io.cancel && io.cancel->load() ? "cancelled" : "copy failed";
     int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     bool ok = d >= 0 && io.sync(d) == 0;

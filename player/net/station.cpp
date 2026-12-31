@@ -264,6 +264,7 @@ bool Station::room_locked()
         fail_locked("not enough memory");
         return false;
     }
+    fprintf(stderr, "funeos: radio: no memory for the stream, try %u of %u\n", (unsigned)rooms_, (unsigned)kStationRooms);
     st_ = St::Waiting;
     again_ = net_now_ms() + kGaps[0];
     return false;

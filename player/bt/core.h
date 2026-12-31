@@ -444,10 +444,12 @@ private:
     struct Write {
         uint32_t id = 0;
         int64_t at = -1000000, gap = kBtVolumeGapMs, ready_at = -1, probe_at = -1000000;
-        int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0, louder = 0;
+        int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0, louder = 0,
+            lower = -1;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false,
              met = false;
-        bool knob = false, knob_sent = false, probed = false, again = false, below = false;
+        bool knob = false, knob_sent = false, probed = false, again = false, below = false,
+             kept = false;
         std::vector<uint8_t> last;
         std::vector<std::pair<int64_t, int>> owed;
         std::string failed;

@@ -6957,12 +6957,18 @@ int BtCore::initial_arg(const std::string& s)
 
 bool BtCore::initial_echo(const BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
 {
-    if (daemon_pct_ < 0 || (c.transport != "A2DP-sink" && c.transport != "A2DP-source") || v.empty())
+    bool source = c.transport == "A2DP-source";
+    if (v.empty() || (!source && (daemon_pct_ < 0 || c.transport != "A2DP-sink")))
         return false;
-    int want = bluealsa_v(daemon_pct_);
-    for (uint8_t b : v)
-        if (b != want)
+    int want = source ? 0 : bluealsa_v(daemon_pct_);
+    for (uint8_t b : v) {
+        if (source)
+            want = std::max(want, (b & 0x80) ? 0 : (int)(b & 0x7f));
+        else if (b != want)
             return false;
+    }
+    if (source && daemon_pct_ < 0 && pcm_v(c, pcm_level(c)) - want > kBtSettleV)
+        return false;
     Write& w = writes_[c.path];
     w.last = v;
     w.written = want;
@@ -7074,7 +7080,20 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
         w.last = v;
         return;
     }
+    if (source && peak < own && !near && !c.volume_ready && !(w.below && peak == own - 1) &&
+        (!w.kept || (peak == w.lower && w.pending >= 0)) && (!answers(c, now) || now < window_end(c))) {
+        w.kept = true;
+        w.lower = peak;
+        log_event("funeos: bluetooth headphones start at their own level %d of 127, not taken, %d written again\n", peak,
+                  own);
+        w.pending = pcm_level(c);
+        w.retry = false;
+        write_volume(now);
+        return;
+    }
     if (source && peak < own && (now - w.probe_at < kBtVolumeSettleMs || (w.below && peak == own - 1))) {
+        if (!(w.below && peak == own - 1))
+            w.lower = peak;
         if (!w.again) {
             w.again = true;
             w.pending = pcm_level(c);
@@ -7156,6 +7175,8 @@ void BtCore::level_again(const std::string& device, int64_t now, bool fresh)
             Write& w = writes_[c.path];
             level_unsure(c, w);
             w.louder = 0;
+            if (fresh)
+                w.kept = false;
             w.pending = pcm_level(c);
             w.retry = false;
         }
@@ -7203,8 +7224,12 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num, const std::string&
     m_.volume_cap = std::clamp(cap, 1, 255);
     m_.number = std::clamp(num, 0, 100);
     dirty_ = true;
-    if (!headset.empty())
+    bool turned = moved;
+    if (!headset.empty()) {
+        auto own = levels_own_.find(headset);
+        turned = m_.volume != (own != levels_own_.end() ? own->second : new_level_);
         levels_own_[headset] = m_.volume;
+    }
     for (auto& c : m_.pcms) {
         if (stray(c) || (!headset.empty() && c.device != headset && levels_own_.count(c.device)))
             continue;
@@ -7212,6 +7237,8 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num, const std::string&
         writes_[c.path].retry = false;
         writes_[c.path].knob = true;
         writes_[c.path].louder = 0;
+        if (turned)
+            writes_[c.path].lower = -1;
         if (moved) {
             writes_[c.path].held = -1;
             writes_[c.path].holds = 0;
@@ -7222,6 +7249,7 @@ void BtCore::set_volume(int n, int64_t now, int cap, int num, const std::string&
 
 void BtCore::write_volume(int64_t now)
 {
+    std::string low;
     for (auto& c : m_.pcms) {
         auto it = writes_.find(c.path);
         if (it == writes_.end())
@@ -7231,7 +7259,11 @@ void BtCore::write_volume(int64_t now)
         w.gap = sink ? kBtSinkGapMs : kBtVolumeGapMs;
         if (w.ready_at >= 0 && now >= w.ready_at) {
             w.ready_at = -1;
-            if (answers(c, w.at) && (c.volume_ready ? !level_stands(c) : level_proven(c))) {
+            auto l = levels_.find(c.device);
+            if (answers(c, w.at) && w.pending < 0 && w.lower >= 0 && w.lower < pcm_v(c, pcm_level(c)) &&
+                l != levels_.end() && l->second == w.lower && !level_stands(c)) {
+                low = c.path;
+            } else if (answers(c, w.at) && (c.volume_ready ? !level_stands(c) : level_proven(c))) {
                 c.volume_ready = !c.volume_ready;
                 dirty_ = true;
             }
@@ -7273,6 +7305,10 @@ void BtCore::write_volume(int64_t now)
         if (turn)
             w.owed.emplace_back(now, w.written);
         w.id = set(kBluealsa, c.path, "org.bluealsa.PCM1", "Volume", BtArg::var(w.last));
+    }
+    if (BtPcm* c = low.empty() ? nullptr : pcm(low)) {
+        int peak = std::exchange(writes_[low].lower, -1);
+        peer_volume(*c, std::vector<uint8_t>(c->channels, (uint8_t)peak), now);
     }
 }
 

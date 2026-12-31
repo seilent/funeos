@@ -6969,12 +6969,10 @@ template <class P> struct PageLoop {
 };
 
 #ifdef FD_BOARD_A105
-const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
-    "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
-    "the end of storage is not empty", "storage is unsafe to write", "internal storage unreadable",
-    "partitions differ from fune's setup", "state old/bad/none", "no room for fune", "internal storage unreadable",
-    "formatting failed", "internal storage could not be written",
-    "could not switch to android", "stock copy running"};
+const char* const kSetupWhys[] = {"storage layout damaged", "storage layout changed", "storage layout not known",
+    "storage not supported", "not enough space", "internal storage unreadable", "internal storage could not be written",
+    "formatting failed", "setup failed", "restore failed", "original storage layout not found",
+    "could not switch to android", "try again in a minute"};
 
 void setup_words(const std::vector<SizeChoice>& sizes, std::vector<std::string>& values, std::vector<std::string>& items)
 {
@@ -7097,7 +7095,7 @@ std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
     if (!k.repair_primary && !k.repair_backup)
         return "";
     if (!disk.ext_csd(ext) || !reliable_writes(ext))
-        return "storage is unsafe to write";
+        return "storage not supported";
     return setup_battery_ok() ? "" : battery_line() + ", plug in";
 }
 
@@ -7168,7 +7166,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
             if (!w.empty())
                 return w;
             if (dev.empty())
-                return std::string("no funeos partition");
+                return std::string("storage layout damaged");
             return setup_format(disk, k, format_io(dev, run + "/format"));
         });
     };
@@ -7185,7 +7183,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
         page.choice(why, t0);
         tell("choice");
     } else if (pl.run == SetupRun::Restore && (!disk.ext_csd(ext) || !reliable_writes(ext))) {
-        fail("storage is unsafe to write", t0);
+        fail("storage not supported", t0);
     } else if (pl.run == SetupRun::Restore) {
         start("restoring android storage", "restoring", [&] {
             sync();
@@ -7206,7 +7204,9 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
             return setup_restore(disk, k, io);
         });
     } else {
-        fail(!k.why.empty() ? k.why : mode == "error" ? "two funeos partitions" : "no funeos partition", t0);
+        if (k.why.empty())
+            fprintf(stderr, "funeos: setup %s\n", mode == "error" ? "two funeos partitions" : "no funeos partition");
+        fail(k.why.empty() ? "storage layout damaged" : k.why, t0);
     }
     return lp.loop(
         page,
@@ -7218,7 +7218,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
                 Split s = k.sizes[(size_t)page.pick()].split;
                 start("setting up storage", "writing", [&disk, &k, s, run]() mutable {
                     if (!fresh_guid(s.guid))
-                        return std::string("no random guid");
+                        return std::string("setup failed");
                     std::string w = stop_copy(run + "/funeos-stockcopy.pid");
                     if (!w.empty())
                         return w;

@@ -641,15 +641,14 @@ void show_update(RecoveryPage& page, const UpdShow& s, const char* title)
     if (s.capacity >= 0 || s.unread) {
         std::string cap = std::to_string(s.capacity) + "%, needs " + std::to_string(s.floor) + "%";
         rows.push_back({"battery", s.unread ? "unreadable" : cap});
-        rows.push_back({"charger", "plug in to go on"});
+        rows.push_back({"charger", "plug in to continue"});
     } else if (s.writes) {
         rows.push_back({"do not power off", ""});
     }
-    if (s.key != UpdKey::Nothing || !s.writes)
-        rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancels"
-                                     : s.key == UpdKey::PowersOff ? "powers off"
-                                     : s.key == UpdKey::Back      ? "back to the menu"
-                                                                  : "does nothing"});
+    if (s.key != UpdKey::Nothing)
+        rows.push_back({"power key", s.key == UpdKey::Cancels     ? "cancel"
+                                     : s.key == UpdKey::PowersOff ? "power off"
+                                                                  : "back to menu"});
     page.status_page(title, s.status, rows);
 }
 

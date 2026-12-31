@@ -27,6 +27,7 @@ constexpr size_t kAlignBytes = 4096;
 constexpr uint32_t kZeroHead = 8, kTailChunk = 2048;
 constexpr uint64_t kGiB = 2097152;
 constexpr const char* kNotWritten = "internal storage could not be written";
+constexpr const char *kDamaged = "storage layout damaged", *kSetupFailed = "setup failed";
 
 const char* shape_name(const GptCopy& c)
 {
@@ -180,7 +181,7 @@ std::string tail_check(BlockDev& d, const DiskCheck& k)
                 continue;
             const uint8_t* s = buf.data() + (size_t)i * kSector;
             if (std::any_of(s, s + kSector, [](uint8_t v) { return v != 0; }))
-                return "the end of storage is not empty";
+                return failed("the end of storage is not empty", "storage layout not known");
         }
         at += m;
     }
@@ -307,7 +308,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
         return k;
     }
     if (!gpt_mbr_ok(k.lba0.data())) {
-        fail(k, "protective mbr");
+        fail(k, failed("protective mbr", kDamaged));
         return k;
     }
     k.primary = gpt_read(d, true);
@@ -315,7 +316,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     k.rec = record_read(d);
     for (const GptCopy* c : {&k.primary, &k.backup})
         if (c->valid && c->shape == GptShape::Invalid) {
-            fail(k, std::string(c->primary ? "primary " : "backup ") + c->why);
+            fail(k, failed(std::string(c->primary ? "primary " : "backup ") + c->why, kDamaged));
             return k;
         }
     GptShape p = shape_of(k.primary), b = shape_of(k.backup);
@@ -325,7 +326,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     bool again = shape_of(k.primary) == GptShape::Old && rs == SetupState::SplitStarted;
     for (const GptCopy* c : {&k.primary, &k.backup})
         if (tracked && !again && shape_of(*c) == GptShape::New && !(gpt_split_of(*c) == k.rec.split)) {
-            fail(k, "partitions differ from fune's setup");
+            fail(k, failed("partitions differ from fune's setup", "storage layout changed"));
             return k;
         }
     using S = GptShape;
@@ -358,7 +359,8 @@ DiskCheck setup_check(BlockDev& d, bool full)
         hit = false;
     }
     if (!hit) {
-        fail(k, std::string("state ") + shape_name(k.primary) + "/" + shape_name(k.backup) + "/" + state_word(rs));
+        std::string shapes = std::string(shape_name(k.primary)) + "/" + shape_name(k.backup);
+        fail(k, failed("state " + shapes + "/" + state_word(rs), kDamaged));
         return k;
     }
     if (k.action != SetupAction::Offer && k.action != SetupAction::OfferAgain)
@@ -370,7 +372,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
             return k;
         }
         if (!reliable_writes(ext)) {
-            fail(k, "storage is unsafe to write");
+            fail(k, failed("no reliable writes", "storage not supported"));
             return k;
         }
         std::string t = k.rec.valid ? "" : tail_check(d, k);
@@ -381,7 +383,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     }
     k.sizes = gpt_sizes(k.primary, n);
     if (k.sizes.empty()) {
-        fail(k, "no room for fune");
+        fail(k, "not enough space");
         return k;
     }
     k.pick = 0;
@@ -431,14 +433,14 @@ SetupPlan setup_plan(const DiskCheck& k, const std::string& mode, bool restore)
 std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s)
 {
     if (k.action != SetupAction::Offer && k.action != SetupAction::OfferAgain)
-        return "not in setup";
+        return failed("not in setup", kSetupFailed);
     uint64_t n = d.sectors();
     SetupRecord r = k.rec;
     if (!split_originals(k, n, r.orig_primary, r.orig_backup))
-        return "no original table";
+        return failed("no original table", kSetupFailed);
     GptCopy op = gpt_parse(r.orig_primary, true, n);
     if (!gpt_split(op, s, n, r.new_primary, r.new_backup))
-        return "split out of range";
+        return failed("split out of range", kSetupFailed);
     if (!zero_sectors(d, op.parts[kStockParts - 1].first, kZeroHead) || !zero_sectors(d, s.funeos_first, kGptAlign))
         return failed("zero write", kNotWritten);
     r.state = SetupState::SplitStarted;
@@ -493,7 +495,7 @@ std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io)
 {
     const GptCopy& c = shape_of(k.primary) == GptShape::New ? k.primary : k.backup;
     if (shape_of(c) != GptShape::New)
-        return "no funeos entry";
+        return failed("no funeos entry", kDamaged);
     const GptPart& f = c.parts[kStockParts];
     int rc = io.run(mke2fs_args(io, f.first, f.last));
     if (rc != 0)
@@ -527,12 +529,12 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
     uint64_t n = d.sectors();
     if (k.action != SetupAction::Normal && k.action != SetupAction::FinishRestore &&
         k.action != SetupAction::Restored)
-        return "not restorable";
+        return failed("not restorable", "restore failed");
     SetupRecord r = k.rec;
     if (k.action != SetupAction::Restored) {
         Sectors op, ob;
         if (!originals(k, io.setup_dir, n, op, ob))
-            return "no original table";
+            return failed("no original table", "original storage layout not found");
         GptCopy o = gpt_parse(op, true, n);
         if (io.start_screen)
             io.start_screen();
@@ -689,7 +691,7 @@ std::string stop_copy(const std::string& pid_file, int term_ms, int kill_ms)
             usleep(50000);
         }
     }
-    return gone() ? "" : "stock copy running";
+    return gone() ? "" : failed("stock copy running", "try again in a minute");
 }
 
 }

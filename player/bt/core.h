@@ -41,6 +41,7 @@ constexpr int kBtSettleV = 8;
 constexpr int kBtPickupV = 13;
 constexpr int kBtTakenV = 4;
 constexpr int kBtHeldWrites = 2;
+constexpr int kBtReturnHolds = 3;
 constexpr int kBtLouderWrites = 3;
 constexpr int kBtFullV = 127;
 constexpr int64_t kBtPositionMs = 1000;
@@ -446,7 +447,7 @@ private:
         uint32_t id = 0;
         int64_t at = -1000000, gap = kBtVolumeGapMs, ready_at = -1, probe_at = -1000000;
         int pending = -1, sent = -1, written = -1, held = -1, stored = -1, holds = 0, louder = 0,
-            lower = -1;
+            lower = -1, back = 0;
         bool settle = false, arm = false, armed = false, retry = false, retried = false, picked = false,
              met = false;
         bool knob = false, knob_sent = false, probed = false, again = false, below = false,
@@ -707,6 +708,7 @@ private:
     void peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now);
     void write_volume(int64_t now);
     void level_again(const std::string& device, int64_t now, bool fresh);
+    void level_unpicked(const std::string& device);
     void level_unsure(BtPcm& c, Write& w);
     void level_heard(const std::string& device, const BtProps& p);
     bool level_stands(const BtPcm& c) const;

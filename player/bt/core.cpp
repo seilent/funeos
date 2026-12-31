@@ -4018,6 +4018,7 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
                 hold_mute(d->path);
             } else {
                 d->player.clear();
+                level_unpicked(d->path);
             }
         }
         return;
@@ -7155,16 +7156,20 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     }
     bool hold = false;
     if (!source && !w.picked) {
+        if (peak == ours)
+            return;
         bool up = peak > ours, far = std::abs(peak - ours) > kBtPickupV, early = now < window_end(c);
         bool step = far && w.met && w.held > ours && w.held - ours <= kBtPickupV && peak > w.held &&
                     peak - w.held <= kBtPickupV;
-        hold = (far && !step) || (up && !w.met && (early || fresh || peak == w.stored));
+        hold = w.back > 0 || (far && !step) || (up && !w.met && (early || fresh || peak == w.stored));
         bool same = w.held >= 0 && std::abs(peak - w.held) <= (up ? 0 : kBtTakenV);
         if (same && now - w.at < kBtVolumeSettleMs && (up || w.pending >= 0 || w.id != 0)) {
             if (!up)
                 w.last = volume_bytes(c, pcm_level(c));
             return;
         }
+        if (w.back > 0 && answers(c, now))
+            w.back = answers(c, now - kBtVolumeSettleMs) ? 0 : w.back - 1;
         w.holds = hold && same ? w.holds + 1 : 0;
         hold = hold && (up || w.holds < kBtHeldWrites);
         w.held = hold ? peak : -1;
@@ -7210,6 +7215,19 @@ void BtCore::level_again(const std::string& device, int64_t now, bool fresh)
             w.retry = false;
         }
     write_volume(now);
+}
+
+void BtCore::level_unpicked(const std::string& device)
+{
+    for (const auto& c : m_.pcms) {
+        auto w = writes_.find(c.path);
+        if (c.device != device || c.transport != "A2DP-sink" || w == writes_.end())
+            continue;
+        w->second.picked = w->second.met = false;
+        w->second.stored = w->second.held = -1;
+        w->second.holds = 0;
+        w->second.back = kBtReturnHolds;
+    }
 }
 
 void BtCore::level_unsure(BtPcm& c, Write& w)

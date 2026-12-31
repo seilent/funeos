@@ -42,12 +42,13 @@ public:
     static bool fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap);
     bool setup(uint32_t in_rate, uint32_t out_rate);
     bool setup_twice(uint32_t in_rate, const FilterRow& row);
-    bool setup_servo(uint32_t rate);
+    bool setup_servo(uint32_t rate, bool exact = false);
     bool servo_at(uint32_t rate)
     {
         if (!active_ || !servo_)
             return false;
         in_rate_ = out_rate_ = rate;
+        exact_ = false;
         set_drift(0);
         reset();
         return true;
@@ -95,6 +96,7 @@ private:
     uint32_t produce(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t produce_half(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t produce_twice(int32_t* out, uint32_t cap, uint32_t end);
+    uint32_t produce_exact(int32_t* out, uint32_t cap, uint32_t end);
     uint32_t back() const { return taps_ - 1 - ahead_; }
 
     int32_t* coef_ = nullptr;
@@ -111,6 +113,7 @@ private:
     uint32_t halves_ = 0;
     uint32_t half_have_[kRsHalves] = {};
     bool active_ = false, servo_ = false, fold_ = false, half_ = false, twice_ = false;
+    bool exact_ = false;
 };
 
 }

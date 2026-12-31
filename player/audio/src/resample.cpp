@@ -283,7 +283,7 @@ bool Resampler::setup(uint32_t in_rate, uint32_t out_rate)
         reset();
         return true;
     }
-    servo_ = twice_ = false;
+    servo_ = twice_ = exact_ = false;
     drift_ = 0;
     in_rate_ = in_rate;
     out_rate_ = out_rate;
@@ -339,7 +339,7 @@ bool Resampler::setup_twice(uint32_t in_rate, const FilterRow& row)
     active_ = false;
     if (!in_rate || !row.taps || 2 * row.taps > cap_)
         return false;
-    servo_ = half_ = false;
+    servo_ = half_ = exact_ = false;
     drift_ = 0;
     in_rate_ = in_rate;
     out_rate_ = 2 * in_rate;
@@ -364,13 +364,14 @@ bool Resampler::steps(uint32_t& out, uint32_t& in) const
     return true;
 }
 
-bool Resampler::setup_servo(uint32_t rate)
+bool Resampler::setup_servo(uint32_t rate, bool exact)
 {
     if ((kRsServoPhases + 1) * kRsServoTaps > cap_)
         return false;
     bool same = active_ && servo_ && rate == in_rate_;
     in_rate_ = out_rate_ = rate;
     servo_ = true;
+    exact_ = exact;
     fold_ = half_ = twice_ = false;
     phases_ = kRsServoPhases;
     taps_ = kRsServoTaps;
@@ -561,8 +562,19 @@ uint32_t Resampler::produce_twice(int32_t* out, uint32_t cap, uint32_t end)
     return made;
 }
 
+uint32_t Resampler::produce_exact(int32_t* out, uint32_t cap, uint32_t end)
+{
+    uint32_t top = std::min(end, have_ > ahead_ ? have_ - ahead_ : 0);
+    uint32_t made = pos_ < top ? std::min(cap, top - pos_) : 0;
+    memcpy(out, buf_ + size_t(pos_) * 2, size_t(made) * 2 * sizeof(int32_t));
+    pos_ += made;
+    return made;
+}
+
 uint32_t Resampler::produce(int32_t* out, uint32_t cap, uint32_t end)
 {
+    if (exact_ && !frac_ && step_q_ == 1 && !step_r_)
+        return produce_exact(out, cap, end);
     if (twice_)
         return produce_twice(out, cap, end);
     if (half_ && taps_ == 64)

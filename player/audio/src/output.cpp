@@ -3132,6 +3132,12 @@ void Engine::output_loop()
         if (!open)
             return true;
         stage_end();
+        if (live && live_paced && !live_wait) {
+            if (block - fill < kRsServoTaps / 2 && write_block(fill, blk_bypass))
+                fill = 0;
+            if (block - fill >= kRsServoTaps / 2)
+                fill += live_rs_.flush(work_ + size_t(fill) * info.channels, block - fill);
+        }
         if (fill && write_block(fill, blk_bypass))
             fill = 0;
         if (!fill)
@@ -3216,7 +3222,7 @@ void Engine::output_loop()
         live_cap_frames_ = live_cap;
         live_gen = gen;
         ramp_in = false;
-        live_rs_.setup_servo(f.rate);
+        live_rs_.setup_servo(f.rate, paced);
         live_wait = true;
         gap.rate = 0;
         prime_to = at + si.buffer;

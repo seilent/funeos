@@ -172,7 +172,7 @@ ScrobFacts scrob_facts(const App& app, const LinkServer& link, const NetService*
     f.key = std::move(key);
     if (app.prefs().companion)
         f.phone = app.prefs().companion_phone;
-    f.defer = link.scrob_defer(now);
+    f.defer = link.scrob_defer(now) || (sys && sys->power_pending());
     f.reader = link.card_reader();
     f.card_peer = link.card_linked();
     f.netoff = net && net->netoff();

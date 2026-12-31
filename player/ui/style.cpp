@@ -6862,7 +6862,7 @@ bool Style::list_item(const Side& sd, int row, Item& out) const
     case Screen::Playlists: {
         const Playlist& p = l.lists->lists[i];
         out.title = p.name;
-        out.sub = count_label((uint32_t)p.tracks.size(), "song", "songs");
+        out.sub = count_label((uint32_t)p.tracks.size(), "song", "songs") + list_tail(p, l.lists->counted);
         out.album = list_album(*s, p);
         break;
     }

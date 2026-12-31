@@ -97,9 +97,9 @@ public:
     bool rows_local() const override { return true; }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }
     void start();
-    void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
+    void open(std::shared_ptr<const Snapshot> s, const Playlist& p, bool counted, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void refresh(const Playlist* p, int64_t now, bool unreadable = false, bool keep = false);
+    void refresh(const Playlist* p, bool counted, int64_t now, bool unreadable = false, bool keep = false);
     void rename(const std::string& source, const std::string& name);
     const std::string& source() const { return source_; }
     const std::string& name() const { return name_; }
@@ -129,7 +129,9 @@ private:
     int held_row_ = -1;
     TrackRows rows_;
     ListView list_;
-    std::string shown_count_;
+    std::string count_text() const;
+
+    std::string shown_count_, tail_;
 };
 
 struct HistorySvc {

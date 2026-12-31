@@ -42,7 +42,8 @@ void PlaylistRows::fill(int row, Row& out) const
     bool bare = favs && row == 1 && favs->ready() && p->tracks.empty() && !p->skipped;
     out.secondary = bad    ? kListUnreadable
                     : bare ? "tap the heart on now playing"
-                           : songs_label(p ? p->tracks.size() : 0);
+                    : p    ? songs_label(p->tracks.size()) + list_tail(*p, set_ && set_->counted)
+                           : songs_label(0);
     if (src && !bad && set_ && list_twin(*set_, *src, out.primary))
         out.secondary += ", internal storage";
     out.accent = src && player && !player->empty() && !player->origin().empty() &&
@@ -306,7 +307,7 @@ void ListPage::start()
     list_.press_rows = true;
 }
 
-void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now)
+void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, bool counted, int64_t now)
 {
     snap_ = s;
     rows_.s = std::move(s);
@@ -320,8 +321,14 @@ void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
     list_.scroll().set(0);
-    shown_count_ = songs_label(rows_.tracks.size());
+    tail_ = list_tail(p, counted);
+    shown_count_ = count_text();
     dirty_ = true;
+}
+
+std::string ListPage::count_text() const
+{
+    return unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size()) + (rows_.tracks.empty() ? "" : tail_);
 }
 
 void ListPage::rename(const std::string& source, const std::string& name)
@@ -341,16 +348,21 @@ void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     uint32_t n = snap_ ? snap_->tracks() : 0;
     rows_.tracks.erase(std::remove_if(rows_.tracks.begin(), rows_.tracks.end(), [n](uint32_t t) { return t >= n; }),
                        rows_.tracks.end());
-    shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
+    shown_count_ = count_text();
     list_.reset_model(&rows_, now);
     held_row_ = list_.focus_row();
     dirty_ = true;
 }
 
-void ListPage::refresh(const Playlist* p, int64_t now, bool unreadable, bool keep)
+void ListPage::refresh(const Playlist* p, bool counted, int64_t now, bool unreadable, bool keep)
 {
     std::vector<uint32_t> next = p && !unreadable ? p->tracks : std::vector<uint32_t>{};
     uint64_t held = std::exchange(held_, 0);
+    std::string tail = p ? list_tail(*p, counted) : std::string();
+    if (std::exchange(tail_, tail) != tail && next == rows_.tracks && unreadable == unreadable_) {
+        shown_count_ = count_text();
+        dirty_ = true;
+    }
     if (next == rows_.tracks && unreadable == unreadable_)
         return;
     unreadable_ = unreadable;
@@ -363,7 +375,7 @@ void ListPage::refresh(const Playlist* p, int64_t now, bool unreadable, bool kee
             list_.set_focus(std::clamp(focus, 0, rows_.count() - 1), 0, now, false);
         list_.ensure_visible(now);
     }
-    shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
+    shown_count_ = count_text();
     dirty_ = true;
 }
 

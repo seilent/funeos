@@ -29,7 +29,7 @@ struct UnreadList {
 
 struct PlaylistSet {
     uint64_t stamp = 0;
-    bool scanned = false;
+    bool scanned = false, counted = true;
     std::vector<Playlist> lists;
     std::vector<UnreadList> unread;
     std::vector<std::string> order;
@@ -78,6 +78,7 @@ std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);
 bool writable_list(const std::string& source);
+std::string list_tail(const Playlist& p, bool counted);
 
 class ListDoc {
 public:

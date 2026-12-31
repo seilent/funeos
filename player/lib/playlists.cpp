@@ -587,6 +587,18 @@ void ListDoc::land(const ListDoc& d)
     fold_passes_ += d.fold_passes_;
 }
 
+std::string list_tail(const Playlist& p, bool counted)
+{
+    std::string s;
+    if (p.tracks.empty())
+        return s;
+    if (counted && p.skipped)
+        s = ", " + std::to_string(p.skipped) + " not found";
+    if (!writable_list(p.source) && m3u_fold(p.source) != m3u_fold(kFavoritesFile))
+        s += ", read only";
+    return s;
+}
+
 void ListDoc::resolve(const Snapshot* snap, const std::string& data_dir, const std::vector<std::string>& not_read,
                       const KeyTable* keys, std::vector<M3uItem>* owed)
 {

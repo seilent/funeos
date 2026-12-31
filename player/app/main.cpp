@@ -8117,6 +8117,11 @@ std::string fonts_dir();
         app.set_library(snap, no_new ? std::vector<uint32_t>{} : newest_albums(*snap, dirs.data, kNewest),
                         Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap), cv);
         app.set_artist_list(album_artist_list(snap));
+        if (*board::kUserArea) {
+            AreaNews none;
+            none.scanned = true;
+            app.area_news(none);
+        }
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";
         if (!none && load_playlists(dirs.data, snap->head().paths_stamp, lists)) {
@@ -13657,7 +13662,7 @@ std::string fonts_dir();
             if (kind == "plview" && how == "empty") {
                 acts.push_back({at, [&app](int t) {
                                     Playlist none;
-                                    app.list_page().refresh(&none, t);
+                                    app.list_page().refresh(&none, true, t);
                                 }});
                 at += 600;
             }

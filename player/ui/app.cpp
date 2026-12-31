@@ -16329,6 +16329,8 @@ void App::apply_lists(int64_t now)
         playlists_.set_playlists(nullptr, now);
         hub_.set_playlists(nullptr, now);
     }
+    if (style_on() && lists_ && !pending_lists_ && lists_sure() != lists_sure_ && page_settled())
+        show_lists(now);
     if (!pending_lists_ || songs_pend() || !(off_ || storage_ || page_settled()))
         return;
     std::shared_ptr<const PlaylistSet> p = std::move(pending_lists_);
@@ -16413,10 +16415,22 @@ void App::shift_list(const std::string& source, int d, int64_t now)
     (top() == PageId::Playlists ? playlists_.pane() : hub_.pane()).ensure_visible(now);
 }
 
+bool App::lists_sure() const
+{
+    return lists_ && lists_->scanned && !scan_not_read_ &&
+           (!*board::kUserArea || (area_scanned_ && lib_area_ == area_stamp_ && area_not_read_.empty()));
+}
+
 void App::show_lists(int64_t now, bool keep)
 {
     pled_rev_ = pled_.rev();
     shown_lists_ = pled_.merge(lists_);
+    lists_sure_ = lists_sure();
+    if (shown_lists_ && shown_lists_->counted != lists_sure_) {
+        auto s = std::make_shared<PlaylistSet>(*shown_lists_);
+        s->counted = lists_sure_;
+        shown_lists_ = std::move(s);
+    }
     lists_count();
     hub_.set_playlists(shown_lists_, now);
     if (in_stack(PageId::Playlists))
@@ -16424,7 +16438,7 @@ void App::show_lists(int64_t now, bool keep)
     if (in_stack(PageId::List)) {
         list_favs_rev_ = favs_ ? favs_->rev() : 0;
         const std::string& src = list_page_.source();
-        list_page_.refresh(shown_list(src), now,
+        list_page_.refresh(shown_list(src), lists_counted(), now,
                            favs_ && m3u_fold(src) == m3u_fold(favs_->list().source) && favs_->unreadable(), keep);
     }
 }
@@ -49608,6 +49622,8 @@ const char* App::style_term(bool pan) const
             return t;
         if (pending_lists_ && !songs_pend() && page_settled())
             return "pending_lists_ && !songs_pend() && page_settled()";
+        if (lists_ && !pending_lists_ && lists_sure() != lists_sure_ && page_settled())
+            return "lists_ && lists_sure() != lists_sure_ && page_settled()";
         if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
             return t;
         if ((at_top(PageId::Eq) && eq_.stale()) ||
@@ -49778,6 +49794,8 @@ const char* App::animating_term(bool pan) const
         return "hearts_.rev() != favs_rev_ && page_settled()";
     if (pled_.rev() != pled_rev_ && page_settled())
         return "pled_.rev() != pled_rev_ && page_settled()";
+    if (lists_ && lists_sure() != lists_sure_ && page_settled())
+        return "lists_ && lists_sure() != lists_sure_ && page_settled()";
     if (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && page_settled() && !pressed_item())
         return "favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ &...";
     if (phase_ == Phase::Page && top() == PageId::Hub && hub_.lists_stale(player_))
@@ -60158,9 +60176,9 @@ bool App::sheet_push(int item, PageId& to, uint32_t& idx) const
 void App::load_list(const Playlist& pl, int64_t now)
 {
     list_favs_rev_ = favs_ ? favs_->rev() : 0;
-    list_page_.open(hub_.library(), pl, now);
+    list_page_.open(hub_.library(), pl, lists_counted(), now);
     if (favs_ && m3u_fold(pl.source) == m3u_fold(favs_->list().source) && favs_->unreadable())
-        list_page_.refresh(&pl, now, true);
+        list_page_.refresh(&pl, lists_counted(), now, true);
 }
 
 void App::open_list(const Playlist& pl, int row, int64_t now)
@@ -72454,7 +72472,7 @@ void App::frame_at(int64_t now, Presenter& p)
             close_overlay(now);
     }
     bool favs_new = favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && !pressed_item();
-    if ((pled_.rev() != pled_rev_ || favs_new) && page_settled())
+    if ((pled_.rev() != pled_rev_ || favs_new || (lists_ && lists_sure() != lists_sure_)) && page_settled())
         show_lists(now, favs_new && list_page_.source() == favs_->list().source);
     if (over_ == Over::Sheet && sheet_.np_keys && !over_closing_ && player_)
         np_keys_tick(now, p.show_at(now, false));
@@ -77533,7 +77551,7 @@ bool App::rest_draws(int64_t now) { return !rows_run() && page_gate() && !list_w
 
 bool App::rest_stale() const
 {
-    return hearts_.rev() != favs_rev_ || pled_.rev() != pled_rev_ ||
+    return hearts_.rev() != favs_rev_ || pled_.rev() != pled_rev_ || (lists_ && lists_sure() != lists_sure_) ||
            (favs_ && in_stack(PageId::List) && favs_->rev() != list_favs_rev_ && !pressed_item()) ||
            (top() == PageId::Hub && hub_.lists_stale(player_)) ||
            ((top() == PageId::Hub || top() == PageId::Books) && hub_at(top()).scan_stale(now_));

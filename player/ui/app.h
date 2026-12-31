@@ -4941,6 +4941,8 @@ private:
     bool area_only() const;
     bool fetch_area() const;
     bool area_stale() const;
+    bool lists_sure() const;
+    bool lists_counted() const { return shown_lists_ && shown_lists_->counted; }
     std::string pages_status() const;
     void area_exits(int64_t now);
     std::string card_status() const;
@@ -7253,7 +7255,7 @@ private:
     bool eq_gone_ = false;
     uint32_t mounts_seen_ = 0, back_gen_ = 0, lib_gen_ = 0, lib_seq_ = 0, arrive_misses_ = 0, play_owed_ = 0;
     uint32_t log_mounts_ = 0, log_gen_ = 0, log_ready_mounts_ = 0;
-    bool lib_ready_ = false;
+    bool lib_ready_ = false, lists_sure_ = false;
     CardView pending_card_;
     std::string card_dir_, status_, lib_card_;
     bool gone_pop_ = false, unfinished_ = false;

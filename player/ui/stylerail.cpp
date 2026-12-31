@@ -15105,8 +15105,17 @@ bool Style::album_text(const Side& sd, std::string& title, std::string& artist, 
         std::string len = h ? std::to_string(h) + " h" : std::string();
         if (min % 60)
             len += (h ? " " : "") + std::to_string(min % 60) + " min";
-        if (!len.empty())
-            third += ", " + len;
+        std::string tail = list_tail(p, ls->counted);
+        size_t cut = tail.empty() ? tail.size() : tail.find(", ", 2);
+        if (cut < tail.size()) {
+            artist = third + tail.substr(0, cut);
+            third = tail.substr(cut + 2) + (len.empty() ? "" : ", " + len);
+        } else if (!tail.empty() && !len.empty()) {
+            artist = third + tail;
+            third = len;
+        } else {
+            third += len.empty() ? tail : ", " + len;
+        }
         return true;
     }
     if (const ShelfBook* b = (Screen)sd.screen == Screen::Album ? sd.lib.epub(sd.item) : nullptr) {

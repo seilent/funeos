@@ -22917,9 +22917,41 @@ uint64_t App::first_state() const
     const WifiModel& m = wifi_page_.model();
     int64_t wall = wall_ ? wall_() : (int64_t)time(nullptr);
     int32_t zone = playlog_ && playlog_->has_zone() ? playlog_->zone_s() : INT32_MAX;
+    bool waits = !wifi_page_.waits().empty();
     return stamp_mix({(uint64_t)first_path_.back(), prefs_rev_, (uint64_t)m.connected, hash64(m.ssid),
+                      (uint64_t)m.join, (uint64_t)m.no_address, (uint64_t)waits,
+                      (uint64_t)(waits && shown(PageId::FirstStart) ? wifi_wait_.s : 0),
                       (uint64_t)hub_.scanning(), (uint64_t)zone_first(), (uint64_t)apps_installed(),
                       (uint64_t)(wall / 60), (uint64_t)(int64_t)place_, (uint64_t)(int64_t)zone});
+}
+
+bool App::first_joined() const
+{
+    const WifiModel& m = wifi_page_.model();
+    return first_open_ && first_path_.back() == FirstStep::Wifi && m.join_seq != first_join_ &&
+           m.join != WifiJoin::Connecting && m.join != WifiJoin::WrongKey && m.connected && !m.ip.empty() &&
+           m.ssid == m.join_ssid;
+}
+
+void App::first_join(int64_t now)
+{
+    bool page = shown(PageId::Wifi) && stack_.size() > 1 && stack_[stack_.size() - 2].id == PageId::FirstStart;
+    if (!first_joined() || !(page || shown(PageId::FirstStart)) || !page_settled() || over_ != Over::None || off_ ||
+        storage_ || lock_shown_ || finger_) {
+        first_join_at_ = -1;
+        return;
+    }
+    if (first_join_at_ < 0)
+        first_join_at_ = now;
+    if (now - first_join_at_ < ms(tok::motion_pairConnectedHold))
+        return;
+    first_join_at_ = -1;
+    if (page) {
+        pop_page(now);
+        return;
+    }
+    log_event("funeos: setup goes on, wi-fi connected\n");
+    first_next(now);
 }
 
 bool App::first_waits() const { return (first_open_ || first_due_) && !style_on(); }
@@ -22983,8 +23015,15 @@ void App::first_rows(int64_t now)
     case FirstStep::Wifi: {
         const WifiModel& m = wifi_page_.model();
         lead = "connect to wi-fi";
-        bool on = prefs().wifi_radio && m.connected;
-        row(K::Wifi, "wi-fi", on ? wifi_shown(m.ssid) : "not connected", on);
+        bool radio = prefs().wifi_radio, waits = radio && !wifi_page_.waits().empty();
+        bool on = radio && m.connected && !waits;
+        row(K::Wifi, "wi-fi",
+            waits                                   ? wait_word(shown(PageId::FirstStart) ? wifi_wait_.s : 0)
+            : on && !m.no_address                   ? wifi_shown(m.ssid)
+            : on                                    ? "no ip address"
+            : radio && m.join == WifiJoin::WrongKey ? "wrong password"
+                                                    : "not connected",
+            on && !m.no_address);
         break;
     }
     case FirstStep::Date:
@@ -23029,6 +23068,8 @@ void App::first_rows(int64_t now)
 
 void App::first_show(int64_t now)
 {
+    first_join_ = wifi_page_.model().join_seq;
+    first_join_at_ = -1;
     first_rows(now);
     first_page_.open(now);
 }
@@ -23048,6 +23089,8 @@ void App::first_pick(SettingsPage::Key k, int64_t now)
             p.wifi_radio = true;
             apply_prefs(p, now);
         }
+        if (first_joined())
+            first_join_ = wifi_page_.model().join_seq;
         wifi_page_.open(now);
         first_net_ = true;
         push_page(PageId::Wifi, now);
@@ -41369,7 +41412,7 @@ bool App::reversible() const
         return over_motion() && !over_closing_ && rise_seq_ == motion_seq_;
     if (phase_ == Phase::NpEnter)
         return move_.live();
-    return pending_page_ != PageId::UsbDac &&
+    return pending_page_ != PageId::UsbDac && pending_page_ != PageId::FirstStart &&
            ((phase_ == Phase::PageExit && !popping_ && top() == turn_from_) || phase_ == Phase::HomeExit);
 }
 
@@ -45120,11 +45163,16 @@ void App::tick_at(int64_t now, bool frame_only)
     web_tick(now);
     settings_return(now);
     sync_tick(now);
-    if (first_open_ && shown(PageId::FirstStart)) {
-        first_clock(now);
+    waited(wifi_wait_, wifi_page_.waits(), now);
+    wifi_page_.set_wait(held(PageId::Wifi) ? wifi_wait_.s : 0, now);
+    if (first_open_ &&
+        (shown(PageId::FirstStart) || (shown(PageId::Wifi) && first_path_.back() == FirstStep::Wifi))) {
+        if (shown(PageId::FirstStart))
+            first_clock(now);
         if (first_state() != first_key_)
             first_rows(now);
     }
+    first_join(now);
     if (held(PageId::UsbDac)) {
         usb_dac_rows(now);
         if (std::exchange(usb_dac_up_, usb_dac_.up) && !usb_dac_.up && !usb_dac_.failed && usb_dac_rise_ >= 0)
@@ -45467,8 +45515,6 @@ void App::tick_at(int64_t now, bool frame_only)
         about_card(now);
     static const std::string copying = "logs", none;
     waited(logs_wait_, sys_ && sys_->logs_copying() ? copying : none, now);
-    waited(wifi_wait_, wifi_page_.waits(), now);
-    wifi_page_.set_wait(held(PageId::Wifi) ? wifi_wait_.s : 0, now);
     waited(bt_wait_, bt_page_.waits(), now);
     bt_page_.set_wait(held(PageId::Bt) ? bt_wait_.s : 0, now);
     if (shown(PageId::Settings))
@@ -46141,6 +46187,8 @@ int64_t App::wake_step() const
     int64_t pair_at = pair_due_ ? pair_leave_at(now_) : -1;
     if (pair_at >= 0)
         take(std::max(pair_at, now_ + 1));
+    if (first_join_at_ >= 0)
+        take(std::max(first_join_at_ + ms(tok::motion_pairConnectedHold), now_ + 1));
     if ((phase_ == Phase::Page || phase_ == Phase::Np) && over_ == Over::None && !off_)
         if (const ThumbFade* f = page_fade(top()))
             take(f->wake_at(now_));
@@ -46227,7 +46275,8 @@ int64_t App::wake_step() const
     if (!off_) {
         if (shown(PageId::Settings) && logs_wait_.from >= 0)
             take(logs_wait_.next(now_));
-        if (shown(PageId::Wifi) && wifi_wait_.from >= 0)
+        if ((shown(PageId::Wifi) || (shown(PageId::FirstStart) && first_path_.back() == FirstStep::Wifi)) &&
+            wifi_wait_.from >= 0)
             take(wifi_wait_.next(now_));
         if (shown(PageId::Bt) && bt_wait_.from >= 0)
             take(bt_wait_.next(now_));

@@ -1837,6 +1837,10 @@ public:
     void shot_play_tile(int64_t now) { play_tile(now, false); }
     void shot_play_open(int64_t now);
     void shot_first_next(int64_t now) { first_next(now); }
+    int shot_first_step() const
+    {
+        return shown(PageId::FirstStart) ? (int)first_path_.back() : shown(PageId::Wifi) ? -1 : -2;
+    }
     void shot_untimed() { wall_timed_ = false; }
     void shot_first_end(int64_t now) { first_end(now); }
     void shot_bt_press(int key, int64_t now) { style_bt_press({key, {}}, now); }
@@ -3984,6 +3988,8 @@ private:
     bool zone_first() const;
     bool first_clock_due() const;
     void first_clock(int64_t now);
+    bool first_joined() const;
+    void first_join(int64_t now);
     int64_t net_now() const;
     bool apps_installed() const;
     uint64_t first_state() const;
@@ -9799,6 +9805,8 @@ private:
     std::vector<FirstStep> first_path_;
     bool first_due_ = false, first_open_ = false, first_net_ = false, first_zoned_ = false;
     uint64_t first_key_ = 0;
+    uint32_t first_join_ = 0;
+    int64_t first_join_at_ = -1;
     WebSend* web_send_ = nullptr;
     WebModel web_m_;
     WebNow web_now_, web_np_;

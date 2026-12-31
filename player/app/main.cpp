@@ -18806,7 +18806,9 @@ std::string fonts_dir();
         int at = 400;
         if (board::kHasWifi) {
             app.set_wifi(&shot_wifi_send);
-            if (how != "nonet")
+            if (how == "join")
+                acts.push_back({at - 200, [&app](int t) { app.wifi_model(shot_wifi("disconnected"), t); }});
+            else if (how != "nonet")
                 acts.push_back({at - 200, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
         }
         if (how == "late") {
@@ -18849,6 +18851,99 @@ std::string fonts_dir();
                                             (long long)shot_wall);
                                 broken = broken || shot_wall != kShotWall;
                             }});
+        } else if (how == "join") {
+            std::string to = f.size() > 4 ? f[4] : "next";
+            auto step = [&acts, &app, &broken](int when, int want) {
+                acts.push_back({when, [&app, &broken, want](int) {
+                                    int is = app.shot_first_step();
+                                    if (is != want)
+                                        fprintf(stderr, "funeos: shot firststart: step %d, not %d\n", is, want);
+                                    broken = broken || is != want;
+                                }});
+            };
+            auto model = [&acts, &app](int when, WifiJoin j, bool in, const char* ip) {
+                acts.push_back({when, [&app, j, in, ip](int t) {
+                                    WifiModel m = shot_wifi("disconnected");
+                                    m.join = j;
+                                    m.join_seq = 1;
+                                    m.join_ssid = "NORTHWIND_5";
+                                    m.join_sec = WifiSec::Psk;
+                                    m.nets[2].saved = in ? 3 : -1;
+                                    if (in) {
+                                        m.saved.push_back({3, "NORTHWIND_5"});
+                                        m.saved_count = 4;
+                                        m.connected = true;
+                                        m.current = 3;
+                                        m.ssid = "NORTHWIND_5";
+                                        m.ip = ip;
+                                    }
+                                    app.wifi_model(m, t);
+                                }});
+            };
+            const int wifi = (int)FirstStep::Wifi, date = (int)FirstStep::Date;
+            auto open = [&acts, &app](int when) {
+                acts.push_back({when, [&app](int t) {
+                                    app.first_page().focus_on(SettingsPage::Key::Wifi, t);
+                                    app.event({Ev::KnobSelect, t}, t);
+                                }});
+            };
+            at += 1000;
+            if (to == "turn") {
+                acts.push_back({at, [&app](int t) { app.shot_first_next(t); }});
+                acts.push_back({at + 80, [&app](int t) { app.event({Ev::KnobDouble, t}, t); }});
+                step(at + 2000, wifi);
+                key(at + 2000, Ev::KnobDouble);
+                step(at + 4000, (int)FirstStep::Welcome);
+                at += 4000;
+            } else {
+                open(at);
+                at += 1500;
+                model(at, WifiJoin::Connecting, false, "");
+                if (to == "early" || to == "step") {
+                    acts.push_back({at + 500, [&app](int t) { app.back(t); }});
+                    step(at + 2500, wifi);
+                }
+                if (to == "sheet") {
+                    key(at + 500, Ev::KnobCw);
+                    acts.push_back({at + 1000, [&app](int t) { app.open_sheet(t); }});
+                }
+                if (to == "dark")
+                    acts.push_back({at + 500, [&app](int t) { app.screen_off(t); }});
+                at += 6500;
+                if (to == "wrong") {
+                    model(at, WifiJoin::WrongKey, false, "");
+                    at += 5000;
+                    step(at, -1);
+                } else if (to != "page" && to != "step") {
+                    model(at, WifiJoin::None, true, "");
+                    at += 2000;
+                    step(at, to == "early" ? wifi : -1);
+                    model(at, WifiJoin::None, true, "192.0.2.20");
+                    if (to == "sheet" || to == "dark") {
+                        at += 3000;
+                        step(at, -1);
+                        if (to == "dark")
+                            acts.push_back({at, [&app](int t) { app.wake(t); }});
+                        else
+                            key(at, Ev::KnobDouble);
+                    }
+                    step(at + 200, to == "early" ? wifi : -1);
+                    if (to != "connected") {
+                        at += 4000;
+                        step(at, date);
+                    }
+                    if (to == "back") {
+                        acts.push_back({at, [&app](int t) { app.back(t); }});
+                        at += 5000;
+                        step(at, wifi);
+                        open(at);
+                        at += 5000;
+                        step(at, -1);
+                    } else if (to != "next" && to != "early" && to != "connected" && to != "sheet" && to != "dark") {
+                        broken = true;
+                    }
+                }
+            }
         } else if (!how.empty() && how != "nonet") {
             broken = true;
         }

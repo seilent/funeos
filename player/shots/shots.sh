@@ -691,7 +691,10 @@ shot_list+=(lymode:1000:th vol:300:lines:th history:500:th saver:4000:th)
 shot_list+=(lymode:1000:hi lymode:1000:lo saver:4000:hi saver:4000:lo)
 [[ $board == a105 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(jackout:1200 jackout:3000)
 [[ $board != ap80 && $board != pb ]] && shot_list+=(settings:500:clock:joined firststart:900:2 firststart:900:2:nonet
-    firststart:900:2:pick:0 firststart:900:2:pick:1 firststart:900:2:late)
+    firststart:900:2:pick:0 firststart:900:2:pick:1 firststart:900:2:late firststart:300:1:join:connected
+    firststart:300:1:join:page firststart:300:1:join:step firststart:300:1:join:next firststart:300:1:join:early
+    firststart:300:1:join:back firststart:300:1:join:wrong firststart:300:1:join:sheet firststart:300:1:join:dark
+    firststart:300:1:join:turn)
 [[ $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(wifi:500:unavailable wifi:500:leftout
     settings:500:about:kfixoff)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending

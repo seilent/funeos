@@ -1006,13 +1006,13 @@ motion.t4hSub 220 ms
 motion.t4hPeekDelay 50 ms
 motion.t4hPeek 200 ms
 motion.t4mDelay -12 ms
-motion.t4m 360 ms
+motion.t4m 320 ms
 motion.t4mFade 233 ms
-motion.morphPop 400 ms
-motion.morphPush 450 ms
+motion.morphPop 320 ms
+motion.morphPush 510 ms
 motion.t3mTileDelay -44 ms
 motion.t3mTile 595 ms
-motion.t3mLabelDelay -16 ms
+motion.t3mLabelDelay -10 ms
 motion.t3mLabel 510 ms
 motion.t3mBaseDelay 14 ms
 motion.t3mBase 600 ms

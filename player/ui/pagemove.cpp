@@ -78,14 +78,10 @@ constexpr Key kT3Rows[] = {{0, F(0.79)},    {17, F(0.796)},  {33, F(0.805)},  {5
                            {250, F(0.948)}, {267, F(0.959)}, {283, F(0.967)}, {300, F(0.972)}, {317, F(0.98)},
                            {333, F(0.986)}, {350, F(0.99)},  {367, F(0.992)}, {383, F(0.996)}, {400, F(0.998)},
                            {417, F(1.0)}};
-constexpr Key kT3OldHeader[] = {{0, F(1.0)}, {17, F(1.10)}, {33, F(1.13)}, {50, F(1.215)}, {67, F(1.31)}};
-constexpr fx kT3OldHeaderX = F(0.4), kT3OldRise = F(-55.8);
-constexpr int kT3OldOut = 83;
-
 constexpr int kLeaveHold = 14, kLeaveOut = 100;
 constexpr Key kLeaveWordA[] = {
     {0, F(1.0)}, {kLeaveHold, F(1.0)}, {kLeaveOut, F(1.0 - 0.0078 * (kLeaveOut - kLeaveHold))}, {kLeaveOut, 0}};
-constexpr fx kLeaveWordS1 = F(1.0 + 0.00462 * kLeaveOut), kLeaveRise = F(-0.681 * kLeaveOut), kLeaveWordX = F(0.367);
+constexpr fx kLeaveWordS1 = F(1.0 + 0.00462 * kLeaveOut), kLeaveRise = F(-0.55 * kLeaveOut), kLeaveWordX = F(0.367);
 constexpr Key kT3List[] = {{0, F(1.0)}, {117, F(1.11)}, {200, F(1.19)}};
 constexpr Key kT3ListA[] = {{0, F(1.0)}, {33, F(0.94)}, {83, F(0.65)}, {150, F(0.35)}, {200, F(0.14)}, {233, 0}};
 constexpr Key kT3Thumb[] = {{33, 0}, {100, F(0.4306)}, {200, F(0.7222)}, {300, F(0.9167)}, {383, F(1.0)}};
@@ -179,7 +175,7 @@ constexpr Key kT4mZoom[] = {{138, F(1.370)}, {154, F(1.317)}, {171, F(1.254)}, {
 constexpr Key kT4mZoomA[] = {{138, F(0.11)}, {154, F(0.39)}, {171, F(0.60)}, {188, F(0.73)}, {204, F(0.78)},
                              {221, F(0.86)}, {238, F(0.91)}, {254, F(0.94)}, {271, F(0.98)}, {288, F(0.98)},
                              {304, F(1.0)}};
-constexpr int kT4mHeader = 304, kT4mCutIn = 288, kT3cBackIn = 321;
+constexpr int kT4mHeader = 304, kT4mCutIn = 288, kT4mWordOut = 348, kT3cBackIn = 321;
 constexpr Key kT3cBackA[] = {{0, 0}, {17, F(0.05)}, {33, F(0.13)}, {50, F(0.20)}, {67, F(0.26)}, {83, F(0.34)},
                              {100, F(0.42)}, {117, F(0.48)}, {133, F(0.59)}, {150, F(0.67)}, {167, F(0.75)},
                              {183, F(0.84)}, {200, F(0.91)}, {217, F(1.0)}};
@@ -647,14 +643,14 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
             append(Leg{Part::Word, Prop::A, kOne, 0, delay + kT3RowWordEnd, 0, Curve::Linear});
             return delay + kT3RowWordEnd;
         } else {
-            int l = ms(tok::motion_morphPush);
+            int ld = ms(tok::motion_t3mLabelDelay), l = ms(tok::motion_morphPush);
             if (morph_) {
-                ramp(Part::Word, Prop::S, e.morph_s0, e.morph_s1, delay + t4md, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::X, e.morph_x0, e.morph_x1, delay + t4md, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::Y, e.morph_y0, e.morph_y1, delay + t4md, l, Curve::CubicOut);
+                ramp(Part::Word, Prop::S, e.morph_s0, e.morph_s1, delay + ld, l, Curve::EaseOut);
+                ramp(Part::Word, Prop::X, e.morph_x0, e.morph_x1, delay + ld, l, Curve::EaseOut);
+                ramp(Part::Word, Prop::Y, e.morph_y0, e.morph_y1, delay + ld, l, Curve::EaseOut);
             }
-            step(Part::Word, Prop::A, kOne, 0, delay + t4md + l);
-            return delay + t4md + l;
+            step(Part::Word, Prop::A, kOne, 0, delay + ld + l);
+            return delay + ld + l;
         }
     case WordLeg::Pop:
         if (e.morph_kind == MorphKind::Row) {
@@ -693,9 +689,9 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
         } else {
             int l = ms(tok::motion_morphPop);
             if (morph_) {
-                ramp(Part::Word, Prop::S, e.morph_s0, e.morph_s1, delay + t4md, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::X, e.morph_x0, e.morph_x1, delay + t4md, l, Curve::CubicOut);
-                ramp(Part::Word, Prop::Y, e.morph_y0, e.morph_y1, delay + t4md, l, Curve::CubicOut);
+                ramp(Part::Word, Prop::S, e.morph_s0, e.morph_s1, delay + t4md, l, Curve::EaseOut);
+                ramp(Part::Word, Prop::X, e.morph_x0, e.morph_x1, delay + t4md, l, Curve::EaseOut);
+                ramp(Part::Word, Prop::Y, e.morph_y0, e.morph_y1, delay + t4md, l, Curve::EaseOut);
             }
             keys(Part::Word, Prop::A, kT4PivWordA, nkeys(kT4PivWordA), Curve::Linear, delay);
             return delay + kT4PivWordOut;
@@ -704,13 +700,13 @@ int PageMove::word_legs(WordLeg k, const MoveEnds& e, int delay)
         int ld = ms(tok::motion_t3mLabelDelay), ll = ms(tok::motion_t3mLabel);
         int bd = ms(tok::motion_t3mBaseDelay), bl = ms(tok::motion_t3mBase);
         int end = std::max(ld + ll, bd + bl);
-        word(ld, ll, ld, ll, bd, bl, Curve::EaseOut, Curve::EaseOut, Curve::CubicOut, end);
+        word(ld, ll, ld, ll, ld, ll, Curve::EaseOut, Curve::EaseOut, Curve::EaseOut, end);
         return delay + end;
     }
     case WordLeg::Shrink: {
         int l = ms(tok::motion_t4m);
-        word(t4md, l, t4md, l, t4md, l, Curve::CubicOut, Curve::CubicOut, Curve::CubicOut, t4md + l);
-        return delay + t4md + l;
+        word(t4md, l, t4md, l, t4md, l, Curve::EaseOut, Curve::EaseOut, Curve::EaseOut, kT4mWordOut);
+        return delay + kT4mWordOut;
     }
     }
     return delay;
@@ -1313,13 +1309,7 @@ void PageMove::row_push(const MoveEnds& e, const MoveForms& f)
     step(Part::Leave, Prop::A, kOne, 0, 0);
     step(Part::LeavePivots, Prop::A, kOne, 0, 0);
     if (e.lhead) {
-        step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
-        keys(Part::LeaveWord, Prop::S, kT3OldHeader, nkeys(kT3OldHeader));
-        ramp(Part::LeaveWord, Prop::Y, 0, fx_mul(kT3OldRise, e.px_u), 0, kT3OldOut, Curve::Linear);
-        set(Part::LeaveWord, Prop::A, kOne);
-        step(Part::LeaveWord, Prop::A, kOne, 0, kT3OldOut);
-        set(Part::LeaveWord, Prop::PX, fx_mul(kT3OldHeaderX, e.sw));
-        set(Part::LeaveWord, Prop::PY, e.lhead_base);
+        leave_rise(e);
     } else if (e.morph_header_out) {
         step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
     }

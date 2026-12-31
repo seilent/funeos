@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -24,6 +25,7 @@ P256_DER = bytes.fromhex("06082a8648ce3d030107")
 END = b"FNFWEND1"
 PL_END = b"FNPLEND1"
 STATEMENT_MAX = 512
+BLOCK = 4096
 
 
 def fail(msg):
@@ -92,7 +94,7 @@ def sign(a):
     distinct(a.key, a.image, a.out)
     point = public_point(a.key)
     kid = hashlib.sha256(point).digest()[:8]
-    size, sha = sha256_file(a.image)
+    size, sha = head_sum(a.image) if a.head else sha256_file(a.image)
     if a.size is not None:
         size = a.size
     if not 0 <= a.seq <= 0xFFFFFFFF:
@@ -188,6 +190,104 @@ def trailer(data, what):
     return f, body
 
 
+def container(path):
+    with open(path, "rb") as f:
+        total = os.fstat(f.fileno()).st_size
+        h = f.read(BLOCK)
+        n = struct.unpack_from("<I", h, 12)[0] if len(h) == BLOCK else 0
+        if not re.fullmatch(rb"FN[A-Z0-9]{4}U1", h[:8]) or not 0 < n <= 32 or \
+                struct.unpack_from("<I", h, BLOCK - 4)[0] != zlib.crc32(h[: BLOCK - 4]):
+            fail(f"{path} is no firmware container")
+        fills, at = [], BLOCK
+        for i in range(n):
+            off, size = struct.unpack_from("<QQ", h, 24 + 64 * i + 16)
+            if off != at or not 0 < size <= total - off:
+                fail(f"{path}: entry {i} is not behind the one before it")
+            end = off + size
+            at = -(-end // BLOCK) * BLOCK
+            f.seek(end)
+            fills.append((end, f.read(at - end)))
+    if at != total or fills[-1][0] + len(fills[-1][1]) != total:
+        fail(f"{path} is {total} bytes, its entries end at {at}")
+    return h, total, fills
+
+
+def head_sum(path):
+    h, total, _ = container(path)
+    return total, hashlib.sha256(h).digest()
+
+
+def fill_statement(fill):
+    if fill[-8:] != END or len(fill) < 12:
+        return b""
+    n = struct.unpack("<I", fill[-12:-8])[0]
+    return fill[-12 - n : -12] if 0 < n <= min(STATEMENT_MAX, len(fill) - 12) else b""
+
+
+def fill_at(path):
+    _, total, fills = container(path)
+    at, s1 = 0, b""
+    for end, fill in fills:
+        got = b"" if s1 else fill_statement(fill)
+        if got:
+            at, s1 = end + len(fill) - 12 - len(got), got
+            fill = fill[: -12 - len(got)]
+        if fill.strip(b"\0"):
+            fail(f"{path}: the fill at {end} is not zero")
+    return at, s1, total, fills
+
+
+def patched(image, out, at, data):
+    tmp = out + ".tmp"
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+    except FileExistsError:
+        fail(f"{tmp} exists: read it, then remove it")
+    try:
+        with os.fdopen(fd, "wb") as o:
+            with open(image, "rb") as i:
+                shutil.copyfileobj(i, o, 1 << 20)
+            o.seek(at)
+            o.write(data)
+            o.flush()
+            os.fsync(o.fileno())
+        os.replace(tmp, out)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
+def inside(a):
+    distinct(a.image, a.statement, a.out)
+    s1 = read(a.statement)
+    f = statement(s1, a.statement)
+    if (f["size"], f["sha"]) != head_sum(a.image):
+        fail(f"{a.statement} is not a statement over the head of {a.image}")
+    _, old, _, fills = fill_at(a.image)
+    if old:
+        fail(f"{a.image} holds a statement already")
+    data = s1 + struct.pack("<I", len(s1)) + END
+    at = next((end + len(b) - len(data) for end, b in fills if len(b) >= len(data)), 0)
+    if not at:
+        fail(f"{a.image}: no fill behind an entry has room for the {len(data)} bytes of a statement")
+    patched(a.image, a.out, at, data)
+    print(f"fwstate.py: {a.out} {a.image} with its statement at {at}, {len(data)} bytes")
+
+
+def outside(a):
+    distinct(a.image, a.out, *([a.statement] if a.statement else []))
+    at, s1, total, _ = fill_at(a.image)
+    if not s1:
+        fail(f"{a.image} holds no statement")
+    f = statement(s1, f"the statement in {a.image}")
+    if (f["size"], f["sha"]) != head_sum(a.image):
+        fail(f"the statement in {a.image} is not one over its head")
+    patched(a.image, a.out, at, bytes(len(s1) + 12))
+    if a.statement:
+        write(a.statement, s1)
+    print(f"fwstate.py: {a.out} the {total} bytes of {a.image} without the statement at {at}")
+
+
 def strip(a):
     distinct(a.image, a.out)
     data = read(a.image)
@@ -213,7 +313,7 @@ def der_int(v):
 def check(a):
     st = read(a.statement)
     f = statement(st, a.statement)
-    size, sha = sha256_file(a.image)
+    size, sha = head_sum(a.image) if a.head else sha256_file(a.image)
     if f["board"] != a.board or f["size"] != size or f["sha"] != sha:
         fail(f"{a.statement} is not a {a.board} statement over the {size} bytes of {a.image}")
     keys = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fw-keys")
@@ -1130,6 +1230,7 @@ def main():
     s.add_argument("--seq", type=int, required=True)
     s.add_argument("--image", required=True)
     s.add_argument("--size", type=int)
+    s.add_argument("--head", action="store_true")
     s.add_argument("--out", required=True)
     t = sub.add_parser("test-key")
     t.add_argument("--seed", required=True)
@@ -1144,6 +1245,14 @@ def main():
     e.add_argument("--image", required=True)
     e.add_argument("--statement", required=True)
     e.add_argument("--out", required=True)
+    n = sub.add_parser("inside")
+    n.add_argument("--image", required=True)
+    n.add_argument("--statement", required=True)
+    n.add_argument("--out", required=True)
+    o = sub.add_parser("outside")
+    o.add_argument("--image", required=True)
+    o.add_argument("--out", required=True)
+    o.add_argument("--statement")
     x = sub.add_parser("strip")
     x.add_argument("--image", required=True)
     x.add_argument("--out", required=True)
@@ -1206,11 +1315,16 @@ def main():
     c.add_argument("--statement", required=True)
     c.add_argument("--board", required=True)
     c.add_argument("--testkey", action="store_true")
+    c.add_argument("--head", action="store_true")
     a = p.parse_args()
     if a.cmd == "sign":
         sign(a)
     elif a.cmd == "embed":
         embed(a)
+    elif a.cmd == "inside":
+        inside(a)
+    elif a.cmd == "outside":
+        outside(a)
     elif a.cmd == "strip":
         strip(a)
     elif a.cmd == "plsign":

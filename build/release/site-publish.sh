@@ -975,6 +975,8 @@ stage() {
             [[ -n $name ]] || continue
             [[ ! -e $a/$kf_dir/$name ]] ||
                 die "$b is built in $a for $rev and $lhost:$ldir/signed.txt signs no $v $b: sign it or remove the file $a/$kf_dir/$name"
+            [[ $kf_inside == 0 || ! -e $a/work/out/$name ]] ||
+                die "$b is built in $a for $rev and $lhost:$ldir/signed.txt signs no $v $b: sign it or remove the file $a/work/out/$name"
             continue
         fi
         bs+=("$b")
@@ -1034,8 +1036,27 @@ stage() {
             rm -f "${run:?}/iso" "${run:?}/s1"
             [[ $(awk '$1 == "iso" {print $2}' "$rec") == "$iso" ]] || die "strip of $name gives ISO $iso, $rec names another"
         else
-            "$a/$board_outdir/host/funeos-fwsig" "$r/$name" "$r/$name.sig" "$seq" ||
+            fa=()
+            ((kf_inside == 0)) || fa=(--sidecar)
+            "$a/$board_outdir/host/funeos-fwsig" "${fa[@]}" "$r/$name" "$r/$name.sig" "$seq" ||
                 die "$a/$board_outdir/host/funeos-fwsig refuses $name.sig over $name"
+        fi
+        if ((kf_inside)); then
+            python3 "$repo/build/sign/fwstate.py" outside --image "$r/$name" --out "$run/built" --statement "$run/s1" > /dev/null ||
+                die "$r/$name does not give back its inner statement"
+            iso=$(sha "$run/built")
+            rm -rf "${run:?}/hs"
+            mkdir "$run/hs"
+            cp "$repo/build/sign/fwstate.py" "$run/hs/"
+            cp -R "$tree/build/sign/fw-keys" "$run/hs/fw-keys"
+            python3 "$run/hs/fwstate.py" check --head --image "$r/$name" --statement "$run/s1" --board "$b" ||
+                die "the inner statement of $b does not check against git archive $v's release tables"
+            python3 "$repo/build/sign/fwstate.py" same "$run/s1" "$r/$name.sig" ||
+                die "the inner statement and $name.sig of $b name another key, board, version or seq"
+            rm -rf "${run:?}/built" "${run:?}/s1" "${run:?}/hs"
+            [[ $(awk '$1 == "built" {print $2}' "$rec") == "$iso" ]] || die "$name without its inner statement is $iso, $rec names another"
+            [[ -f $a/$name.sha256 && $(cut -c1-64 "$a/$name.sha256") == "$iso" ]] ||
+                die "$name without its inner statement is $iso, $a/$name.sha256 names another: release-build.sh did not build it"
         fi
         if ((kf_seq)); then
             cs=$("$a/$board_image/fw.sh" seq "$r/$name") || die "$a/$board_image/fw.sh seq refuses $r/$name"

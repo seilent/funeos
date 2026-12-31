@@ -111,6 +111,7 @@ for b in $(board_names); do
     FUNEOS_PLAYER_OUT=$tmp/po kind_file "$repo" "$b" || die "build/lib/trait.sh reads no release file of $b"
     u=$kf_name
     [[ -z $u ]] || kind_devroot "$repo/$kf_dir/$u"
+    [[ -z $u || $kf_inside == 0 ]] || kind_devroot "$repo/work/out/$u"
     ups+=" $u"
     [[ -z $k ]] || ksrcs+=("$b ${u:--} ${kt:--} $k")
     [[ -z $ka || ($ka =~ ^build/[a-z0-9/]+/build\.sh$ && -f $repo/$ka) ]] ||

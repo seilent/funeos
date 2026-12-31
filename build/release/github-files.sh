@@ -26,16 +26,17 @@ for f in "${files[@]}"; do
     board=${name%.*}
     [[ $board != a30-a40-a50 ]] || board=a345
     [[ -f $f.sig ]] || die "no $f.sig"
-    if [[ $(tail -c 8 "$f" | tr -c 'A-Z0-9' '.') == FNFWEND1 ]]; then
-        cp "$f" "$tmp/file"
-    else
-        "${st[@]}" embed --image "$f" --statement "$f.sig" --out "$tmp/file" > /dev/null
+    cp "$f" "$tmp/file"
+    "${st[@]}" check --image "$tmp/file" --statement "$f.sig" --board "$board" > /dev/null
+    head=()
+    if [[ ! $(head -c 8 "$f" | tr -c 'A-Z0-9' '.') =~ ^FN[A-Z0-9]{4}U1$ ]]; then
         "${st[@]}" strip --image "$tmp/file" --out "$tmp/body" > /dev/null
-        cmp "$tmp/body" "$f" || die "$name without its signature is not $f"
+        python3 "$repo/build/release/fwlist.py" s1 --image "$tmp/file" --out "$tmp/s1"
+    else
+        head=(--head)
+        "${st[@]}" outside --image "$tmp/file" --out "$tmp/body" --statement "$tmp/s1" > /dev/null
     fi
-    "${st[@]}" strip --image "$tmp/file" --out "$tmp/body" > /dev/null
-    python3 "$repo/build/release/fwlist.py" s1 --image "$tmp/file" --out "$tmp/s1"
-    line=$("${st[@]}" check --image "$tmp/body" --statement "$tmp/s1" --board "$board")
+    line=$("${st[@]}" check "${head[@]}" --image "$tmp/body" --statement "$tmp/s1" --board "$board")
     [[ $line == *" version $version seq "* ]] || die "$name is not of $version: $line"
     mv "$tmp/file" "$out/$name"
     echo "$(sha256sum < "$out/$name" | cut -c1-64)  $name"

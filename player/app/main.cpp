@@ -23993,7 +23993,6 @@ long file_kb(const std::string& p)
     return stat(p.c_str(), &st) == 0 ? (long)(st.st_size / 1024) : -1;
 }
 
-#if FD_NET
 bool image_seq_read(uint32_t& out)
 {
     std::string s = read_small(FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + "/etc/funeos/seq");
@@ -24004,7 +24003,18 @@ bool image_seq_read(uint32_t& out)
     out = (uint32_t)strtoull(s.c_str(), nullptr, 10);
     return true;
 }
-#endif
+
+bool older_next(const std::string& hand)
+{
+    unsigned long seq = 0;
+    return sscanf(hand.c_str(), "%*s %*s %lu", &seq) != 1 || seq < sig::running_seq() || !sig::running_seq();
+}
+
+bool older_image()
+{
+    uint32_t seq = 0;
+    return !image_seq_read(seq) || seq < sig::running_seq() || !sig::running_seq();
+}
 
 constexpr bool kLedOffAsleep = board::kLedKind == board::LedKind::Regs;
 
@@ -24607,6 +24617,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #else
     const uint32_t svc_chunks = 0, radio_chunks = 0;
 #endif
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
+    if (argc == 1 || safe)
+        fa::AlsaMixer::hold_room();
+#endif
     fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks, radio_chunks, board::kRtGrant);
     fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
@@ -25187,6 +25201,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             dac = usb_route.get();
         }
         route = std::make_unique<fa::RouteSink>(dac, &bt_pipe);
+        if constexpr (fa::kCodecHalves)
+            crash::before_record(fa::AlsaMixer::fall);
         mixer = std::make_unique<fa::BoardMixer>(board::kPcmCard);
         mixer->bind_fine(sink.get());
         engine = fa::board_engine(route.get(), mixer.get());
@@ -26620,6 +26636,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return;
         if (!mixer->open() && board::kMixerStrict) {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
+            player.set_output_refused(mixer->refused());
             engine->cancel_start();
             if (sys)
                 sys->bridge_up();
@@ -26817,6 +26834,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::map<std::string, uint32_t> multi;
     std::vector<Event> evs;
     bool powered_off = false, installing = false, rebooting = false;
+    [[maybe_unused]] bool older = false;
     struct MainPanel : PowerPanel {
         Presenter& p;
         Backlight& light;
@@ -28878,7 +28896,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n", mark = "/funeos.rescue";
-            bool install = fw_pl_install(hand);
+            bool install = fw_pl_install(hand), was = !install || older_next(hand);
             constexpr bool pl = board::kUpdateKind == board::UpdateKind::A105Ab ||
                                 (board::kPlayerPkg && !board::kRescue);
             if (pl && !(board::kRecoveryMenu && hand.empty())) {
@@ -28886,15 +28904,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (hand.compare(0, 7, "player ") == 0)
                     hand = "install " + hand.substr(7);
             }
-            if (!write_atomic(dirs.run + mark, hand.data(), hand.size()))
+            if (!write_atomic(dirs.run + mark, hand.data(), hand.size())) {
                 fprintf(stderr, "funeos: %s%s not written\n", dirs.run.c_str(), mark.c_str());
-            else
+            } else {
                 installing = install;
+                older = was;
+            }
             running = false;
         }
         if (running && !powered_off && !app.power_shown() && app.builtin_wanted()) {
             if (!write_atomic(dirs.run + "/funeos.player", "remove\n", 7))
                 fprintf(stderr, "funeos: %s/funeos.player not written\n", dirs.run.c_str());
+            else
+                older = older_image();
             running = false;
         }
 #ifdef FD_BOARD_A105
@@ -29505,6 +29527,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (batrec)
             batrec->mark("exit", battery_sample());
         persist.stop();
+#if defined(FD_ALSA) && !defined(FD_BOARD_PB)
+        if (older && mixer)
+            mixer->hand_back();
+#endif
         if (rebooting && sys) {
             rd.stopped = true;
             relay.stop();

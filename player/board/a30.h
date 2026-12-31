@@ -75,9 +75,11 @@ constexpr unsigned kPcmCard = 0, kPcmDevice = 4;
 constexpr const char* kPcmName = "";
 constexpr const char* kCtlLeft = "master volume";
 constexpr const char* kCtlRight = "";
-constexpr const char* kCtlBalanceL = "l balance volume";
-constexpr const char* kCtlBalanceR = "r balance volume";
-constexpr bool kBalanceSamples = false;
+constexpr const char* kCtlBalanceL = "";
+constexpr const char* kCtlBalanceR = "";
+constexpr const char* kCtlHalfL = "l balance volume";
+constexpr const char* kCtlHalfR = "r balance volume";
+constexpr bool kBalanceSamples = true;
 constexpr const char* kCtlMute = "playback mute";
 constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
@@ -88,6 +90,7 @@ constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "output device";
+constexpr LevelLayout kCodecLevels{13, 27, 1, 3, 5};
 #if defined(FD_BOARD_A40)
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017";
 constexpr CodecTable kCodecTables[] = {
@@ -204,12 +207,12 @@ constexpr bool kMixerReadback = false;
 constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
 constexpr int kVolumeIndexDb2[] = {
-    -255, -141, -139, -137, -135, -133, -131, -129, -127, -125, -123, -121, -119, -117, -115, -113, -111, -109, -107,
-    -105, -103, -101, -99, -97, -96, -95, -94, -93, -92, -91, -90, -89, -88, -87, -86, -85, -84, -83, -82, -81, -80,
-    -79, -78, -77, -76, -75, -74, -73, -72, -71, -70, -69, -68, -67, -66, -65, -64, -63, -62, -61, -60, -59, -58, -57,
-    -56, -55, -54, -53, -52, -51, -50, -49, -48, -47, -46, -45, -44, -43, -42, -41, -40, -39, -38, -37, -36, -35, -34,
-    -33, -32, -31, -30, -29, -28, -27, -26, -25, -24, -23, -22, -21, -20, -19, -18, -17, -16, -15, -14, -13, -12, -11,
-    -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0};
+    -255, -238, -236, -234, -232, -230, -228, -226, -224, -222, -220, -218, -216, -214, -212, -210, -208, -206, -204,
+    -202, -200, -198, -196, -194, -192, -190, -188, -186, -184, -182, -180, -178, -176, -174, -172, -170, -168, -166,
+    -164, -162, -160, -158, -156, -154, -152, -150, -148, -146, -144, -142, -140, -138, -136, -134, -132, -130, -128,
+    -126, -124, -122, -120, -118, -116, -114, -112, -110, -108, -106, -104, -102, -100, -98, -96, -94, -92, -90, -88,
+    -86, -84, -82, -80, -78, -76, -74, -72, -70, -68, -66, -64, -62, -60, -58, -56, -54, -52, -50, -48, -46, -44, -42,
+    -40, -38, -36, -34, -32, -30, -28, -26, -24, -22, -20, -18, -16, -14, -12, -10, -8, -6, -4, -2, 0};
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.009, 0.0185, {10.7, 15.7, 30.5, 60.3}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.3, 3.9, 5.4, 7.7, 8.3},

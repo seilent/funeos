@@ -378,6 +378,11 @@ std::string fmt(const board::CodecTable& v)
     return "{" + fmt(v.file) + "," + fmt(v.port) + "," + fmt(v.bytes) + "}";
 }
 
+std::string fmt(const board::LevelLayout& v)
+{
+    return "{" + fmt(v.cols) + "," + fmt(v.sets) + "," + fmt(v.sdin1) + "," + fmt(v.play) + "," + fmt(v.hpout) + "}";
+}
+
 std::string fmt(const board::NvpSet& v)
 {
     return "{" + fmt(v.name) + "," + fmt(v.mid) + "," + fmt(v.kas) + "}";
@@ -532,12 +537,12 @@ int values()
     FD_TRAIT(kHoldSpan) FD_TRAIT(kHoldTravel) FD_TRAIT(kPowerSpan)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
-    FD_TRAIT(kBalanceSamples)
+    FD_TRAIT(kBalanceSamples) FD_TRAIT(kCtlHalfL) FD_TRAIT(kCtlHalfR)
     FD_TRAIT(kCodecSys) FD_TRAIT(kCodecPower) FD_TRAIT(kCodecGain) FD_TRAIT(kCodecHardMute) FD_TRAIT(kCodecLoader)
     FD_TRAIT(kCtlMute) FD_TRAIT(kCodecSzcParam) FD_TRAIT(kCodecPcmMuteMs) FD_TRAIT(kCodecRampMuteMs)
     FD_TRAIT(kCodecDsdMuteMs) FD_TRAIT(kPrepareAtWrite) FD_TRAIT(kCtlPort) FD_TRAIT(kPortLevelMs)
     FD_TRAIT(kBtAskMs)
-    FD_TRAIT(kCodecKernel)
+    FD_TRAIT(kCodecKernel) FD_TRAIT(kCodecLevels)
     FD_TRAIT(kCodecTables) FD_TRAIT(kCtlFilter) FD_TRAIT(kFilterFile) FD_TRAIT(kDacRateFile) FD_TRAIT(kFilterWords) FD_TRAIT(kCtlDop)
     FD_TRAIT(kCtlDre) FD_TRAIT(kCtlNos) FD_TRAIT(kNosFilter) FD_TRAIT(kHasDre)
     FD_TRAIT(kCtlFullScale) FD_TRAIT(kHasFullScale) FD_TRAIT(kCtlRouteKept) FD_TRAIT(kGainDefault)

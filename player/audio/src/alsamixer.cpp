@@ -7,6 +7,10 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <pthread.h>
+#include <sound/asound.h>
+#include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <tinyalsa/asoundlib.h>
 #include <unistd.h>
 #include "codectab.h"
@@ -38,7 +42,84 @@ bool set_once(struct mixer_ctl* c, int value, int& last)
     return true;
 }
 
+struct Fall {
+    std::atomic<int> wake{-1};
+    int ctl = -1;
+    snd_ctl_elem_value mute{}, level{};
+} fall_;
+
+void fall_elem(snd_ctl_elem_value& e, const char* name, long value)
+{
+    e.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
+    snprintf(reinterpret_cast<char*>(e.id.name), sizeof e.id.name, "%s", name);
+    e.value.integer.value[0] = value;
+}
+
+void* fall_main(void*)
+{
+    uint64_t n = 0;
+    ssize_t r;
+    while ((r = read(fall_.wake.load(), &n, sizeof n)) < 0 && errno == EINTR)
+        ;
+    if (r != sizeof n)
+        return nullptr;
+    ioctl(fall_.ctl, SNDRV_CTL_IOCTL_ELEM_WRITE, &fall_.mute);
+    ioctl(fall_.ctl, SNDRV_CTL_IOCTL_ELEM_WRITE, &fall_.level);
+    return nullptr;
+}
+
+void fall_ready(unsigned card)
+{
+    if (fall_.wake.load() >= 0)
+        return;
+    fall_elem(fall_.mute, fd::board::kCtlMute, 1);
+    fall_elem(fall_.level, fd::board::kCtlLeft, 0);
+    fall_.ctl = ::open(("/dev/snd/controlC" + std::to_string(card)).c_str(), O_RDWR | O_CLOEXEC);
+    int wake = fall_.ctl < 0 ? -1 : eventfd(0, EFD_CLOEXEC);
+    fall_.wake.store(wake);
+    pthread_attr_t a;
+    pthread_attr_init(&a);
+    pthread_attr_setdetachstate(&a, PTHREAD_CREATE_DETACHED);
+    pthread_attr_setstacksize(&a, 65536);
+    pthread_t th;
+    int e = wake < 0 ? errno : pthread_create(&th, &a, fall_main, nullptr);
+    pthread_attr_destroy(&a);
+    if (!e) {
+        fd::plat::name_thread(th, "fd-fall");
+        return;
+    }
+    fprintf(stderr, "funeos: no mute at a crash: %s\n", strerror(e));
+    fall_.wake.store(-1);
+    if (wake >= 0)
+        ::close(wake);
+    if (fall_.ctl >= 0)
+        ::close(fall_.ctl);
+}
+
 bool tables_written = false;
+TableRoom room;
+
+constexpr const fd::board::LevelLayout& kLevels = fd::board::kCodecLevels;
+constexpr bool kBigTable = fd::board::kCodecTables[0].bytes > 32768;
+
+constexpr bool is_levels(const fd::board::CodecTable& t)
+{
+    return kCodecHalves && t.bytes == level_bytes(kLevels);
+}
+
+static_assert(kCodecHalves == is_levels(fd::board::kCodecTables[0]), "our level rows go into the first codec table");
+
+std::string table_mark(const std::string& root, const fd::board::CodecTable& t)
+{
+    const char* name = strrchr(t.port, '/');
+    return root + "/run/funeos-table-" + (name ? name + 1 : t.port);
+}
+
+TableLoad load_table(const std::string& root, const fd::board::CodecTable& t, TableAs as)
+{
+    return load_codec_table((root + t.file).c_str(), (root + t.port).c_str(), t.bytes, *fd::board::kCodecKernel != '\0',
+                            table_mark(root, t), as, kLevels, room, root);
+}
 
 #if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr bool kRouteKept = true;
@@ -69,25 +150,6 @@ bool AlsaMixer::open()
             return false;
         }
     }
-    for (const fd::board::CodecTable& t : fd::board::kCodecTables) {
-        if (tables_written || !*t.file)
-            continue;
-        const char* name = strrchr(t.port, '/');
-        std::string mark = table_root_ + "/run/funeos-table-" + (name ? name + 1 : t.port);
-        TableLoad l = load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes, pinned,
-                                       mark.c_str());
-        if (l == TableLoad::Failed) {
-            fprintf(stderr, "funeos: codec table %s%s not loaded, codec left closed\n", table_root_.c_str(), t.file);
-            closed_ = true;
-            return false;
-        }
-        if (l == TableLoad::Kept)
-            fprintf(stderr, "funeos: codec table %s%s kept from this boot\n", table_root_.c_str(), t.file);
-        else if (l == TableLoad::Unmarked)
-            fprintf(stderr, "funeos: codec table %s%s written, its mark %s not written\n", table_root_.c_str(), t.file,
-                    mark.c_str());
-    }
-    tables_written = true;
     if (*fd::board::kInternalCardId) {
         int c = find_card(kSoundDir, fd::board::kInternalCardId);
         if (c < 0)
@@ -99,8 +161,8 @@ bool AlsaMixer::open()
         return false;
     left_ = find_ctl(mixer_, fd::board::kCtlLeft, 0);
     right_ = find_ctl(mixer_, fd::board::kCtlRight, 0);
-    bal_l_ = *fd::board::kCtlBalanceL ? find_ctl(mixer_, fd::board::kCtlBalanceL, 0) : nullptr;
-    bal_r_ = *fd::board::kCtlBalanceR ? find_ctl(mixer_, fd::board::kCtlBalanceR, 0) : nullptr;
+    half_l_ = *fd::board::kCtlHalfL ? find_ctl(mixer_, fd::board::kCtlHalfL, 0) : nullptr;
+    half_r_ = *fd::board::kCtlHalfR ? find_ctl(mixer_, fd::board::kCtlHalfR, 0) : nullptr;
     mute_ = *fd::board::kCtlMute ? find_ctl(mixer_, fd::board::kCtlMute, fd::board::kNumidMute) : nullptr;
     port_ = find_ctl(mixer_, fd::board::kCtlPort, fd::board::kNumidPort);
     filter_ = find_ctl(mixer_, fd::board::kCtlFilter, fd::board::kNumidFilter);
@@ -116,16 +178,95 @@ bool AlsaMixer::open()
         !(left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || !*fd::board::kCtlMute) && port_ &&
           (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre) &&
           (nos_ || !*fd::board::kCtlNos) && (fs_ || !fd::board::kHasFullScale) &&
-          (bal_l_ || !*fd::board::kCtlBalanceL) && (bal_r_ || !*fd::board::kCtlBalanceR))) {
+          (half_l_ || !*fd::board::kCtlHalfL) && (half_r_ || !*fd::board::kCtlHalfR))) {
         fprintf(stderr, "funeos: mixer controls missing on %s\n", fd::board::kName);
         mixer_close(mixer_);
         mixer_ = nullptr;
-    } else if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index && left_) {
+    } else if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index && !kCodecHalves && left_) {
         set_once(left_, 0, index_set_[0]);
         if (*fd::board::kCtlRight && right_)
             set_once(right_, 0, index_set_[1]);
     }
+    if constexpr (kCodecHalves) {
+        if (mixer_ && !(set_mute(true) && write_index(0) && write_half(0))) {
+            fprintf(stderr, "funeos: codec not muted for its table, codec left closed\n");
+            closed_ = true;
+        } else if (mixer_ && !load_tables()) {
+            closed_ = true;
+        }
+        if (mixer_ && closed_) {
+            room.release();
+            mixer_close(mixer_);
+            mixer_ = nullptr;
+        }
+        if (mixer_)
+            fall_ready(card_);
+    }
     return mixer_ != nullptr;
+}
+
+bool AlsaMixer::load_tables()
+{
+    for (const fd::board::CodecTable& t : fd::board::kCodecTables) {
+        if (tables_written || !*t.file)
+            continue;
+        std::string mark = table_mark(table_root_, t);
+        TableLoad l = load_table(table_root_, t, is_levels(t) ? TableAs::Levels : TableAs::File);
+        if (l == TableLoad::Failed || l == TableLoad::Unfit || l == TableLoad::Refused) {
+            refused_ = l == TableLoad::Refused;
+            fprintf(stderr, "funeos: codec table %s%s %s, codec left closed\n", table_root_.c_str(), t.file,
+                    l == TableLoad::Unfit ? "fails its checks" : "not loaded");
+            room.release();
+            return false;
+        }
+        if (l == TableLoad::Kept)
+            fprintf(stderr, "funeos: codec table %s%s kept from this boot\n", table_root_.c_str(), t.file);
+        else if (l == TableLoad::Unmarked)
+            fprintf(stderr, "funeos: codec table %s%s written, its mark %s not written\n", table_root_.c_str(), t.file,
+                    mark.c_str());
+    }
+    room.release();
+    tables_written = true;
+    return true;
+}
+
+void AlsaMixer::hold_room(const std::string& root)
+{
+    if constexpr (kBigTable) {
+        std::string mark = table_mark(root, fd::board::kCodecTables[0]);
+        level_mark_carry(mark, root);
+        if (!level_mark_stands(mark) && !room.take() && TableRoom::clear(root) && !room.take())
+            fprintf(stderr, "funeos: no large memory block for the codec table at the start\n");
+    }
+}
+
+void AlsaMixer::fall()
+{
+    int fd = fall_.wake.load();
+    uint64_t one = 1;
+    if (fd >= 0 && write(fd, &one, sizeof one) < 0)
+        return;
+}
+
+bool AlsaMixer::hand_back()
+{
+    if constexpr (kCodecHalves) {
+        if (!mixer_ || !tables_written)
+            return true;
+        const fd::board::CodecTable& t = fd::board::kCodecTables[0];
+        TableLoad l = TableLoad::Failed;
+        if (set_mute(true) && write_index(0) && write_half(0))
+            l = load_table(table_root_, t, TableAs::Back);
+        tables_written = false;
+        if (l == TableLoad::Failed || l == TableLoad::Refused) {
+            fprintf(stderr, "funeos: codec table %s%s not given back for the older version\n", table_root_.c_str(),
+                    t.file);
+            return false;
+        }
+        fprintf(stderr, "funeos: codec table %s%s given back for the older version%s\n", table_root_.c_str(), t.file,
+                l == TableLoad::Unmarked ? ", its mark not written, it loads again" : "");
+    }
+    return true;
 }
 
 AlsaMixer::~AlsaMixer()
@@ -160,25 +301,26 @@ bool AlsaMixer::set_volume(int value)
 bool AlsaMixer::write_volume(int value)
 {
     if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index) {
-        int l = 0, r = 0;
-        balance_raw(0, balance_, l, r);
-        bool a = !bal_l_ || set_once(bal_l_, std::min(l, mixer_ctl_get_range_max(bal_l_)), bal_set_[0]);
-        bool b = !bal_r_ || set_once(bal_r_, std::min(r, mixer_ctl_get_range_max(bal_r_)), bal_set_[1]);
-        if constexpr (kDspFineGain) {
-            int i = volume_index_up(value);
-            int db2 = fd::board::kVolumeIndexDb2[i] + kMaxVolume - std::clamp(value, 0, kMaxVolume);
+        int i = volume_index_up(value);
+        int db2 = fd::board::kVolumeIndexDb2[i] + kMaxVolume - std::clamp(value, 0, kMaxVolume);
+        if constexpr (kCodecHalves) {
+            if (!i || db2 > 1)
+                return write_index(0);
+            if (i > index_set_[0])
+                return write_half(db2) && write_index(i);
+            return write_index(i) && write_half(db2);
+        } else {
             if (i > index_set_[0]) {
                 bool more = db2 > fine_set_;
                 if (!write_fine(db2))
                     return false;
                 if (more)
                     sleep_us(kFineRiseUs);
-                return write_index(i) && a && b;
+                return write_index(i);
             }
             bool c = write_index(i);
-            return write_fine(db2) && c && a && b;
+            return write_fine(db2) && c;
         }
-        return write_index(volume_index(value)) && a && b;
     }
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
     int l = 0, r = 0;
@@ -193,6 +335,11 @@ bool AlsaMixer::write_index(int i)
     bool c = set_once(left_, i, index_set_[0]);
     bool d = !*fd::board::kCtlRight || set_once(right_, i, index_set_[1]);
     return c && d;
+}
+
+bool AlsaMixer::write_half(int steps)
+{
+    return half_l_ && half_r_ && set_once(half_l_, steps, half_set_[0]) && set_once(half_r_, steps, half_set_[1]);
 }
 
 bool AlsaMixer::write_fine(int db2)

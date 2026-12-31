@@ -24804,6 +24804,7 @@ SettingsInfo App::settings_info() const
     i.headset = d && bt_.role == BtRole::Headphones;
     i.full_scale = player_ && player_->has_full_scale();
     i.no_output = player_ && player_->no_output();
+    i.output_refused = player_ && player_->output_refused();
     i.nos = player_ ? player_->has_nos() : board::kNosFilter >= 0;
     i.bass_quiet = player_ && player_->bass_quiet(d && d->absolute);
     i.fx = player_ && player_->has_fx();

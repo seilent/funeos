@@ -270,6 +270,8 @@ public:
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }
     virtual void bind_fine(Sink*) {}
+    virtual bool hand_back() { return true; }
+    virtual bool refused() const { return false; }
 };
 
 inline uint32_t out_bytes(OutFormat f)

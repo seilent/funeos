@@ -759,7 +759,8 @@ void SettingsPage::row_words(SRow& r) const
         r.sub = kNoRoom;
     if (fx_key(r.key) && get(r.key, prefs_) && (info_.fx_failed || !info_.fx_jack))
         r.sub = info_.fx_failed ? "turn it off and on again" : "off on Bluetooth headphones";
-    if (r.key == Key::CardState && info_.card_why == CardWhy::Out && info_.card_left)
+    if ((r.key == Key::CardState && info_.card_why == CardWhy::Out && info_.card_left) ||
+        (r.key == Key::SampleRate && info_.output_refused))
         r.sub = "restart to try again";
     r.cut = scrob_named(r.key);
     if (r.swatch || r.cut)

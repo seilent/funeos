@@ -72,6 +72,8 @@ trait kCtlRight ""
 trait kCtlBalanceL ""
 trait kCtlBalanceR ""
 trait kBalanceSamples 0
+trait kCtlHalfL ""
+trait kCtlHalfR ""
 trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""
@@ -87,6 +89,7 @@ trait kCtlPort ""
 trait kPortLevelMs 0
 trait kBtAskMs 25000
 trait kCodecKernel ""
+trait kCodecLevels {0,0,0,0,0}
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
 trait kFilterFile ""

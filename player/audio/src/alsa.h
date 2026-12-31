@@ -167,8 +167,14 @@ public:
     bool route_kept() const override { return mixer_ && route_kept_; }
     bool paths_settled(uint32_t& v) override;
     void bind_fine(Sink* s) override { fine_ = s; }
+    bool hand_back() override;
+    bool refused() const override { return refused_; }
+    static void hold_room(const std::string& root = "");
+    static void fall();
 
 private:
+    bool load_tables();
+    bool write_half(int steps);
     bool write_volume(int value);
     bool write_index(int i);
     bool write_fine(int db2);
@@ -186,9 +192,9 @@ private:
     struct mixer_ctl* nos_ = nullptr;
     struct mixer_ctl* fs_ = nullptr;
     struct mixer_ctl* settled_ = nullptr;
-    struct mixer_ctl* bal_l_ = nullptr;
-    struct mixer_ctl* bal_r_ = nullptr;
-    int bal_set_[2] = {-1, -1};
+    struct mixer_ctl* half_l_ = nullptr;
+    struct mixer_ctl* half_r_ = nullptr;
+    int half_set_[2] = {-1, -1};
     int index_set_[2] = {-1, -1};
     Sink* fine_ = nullptr;
     int fine_set_ = 0;
@@ -197,7 +203,7 @@ private:
     bool muted_ = false;
     bool hard_mute_ = false;
     bool route_kept_ = false;
-    bool closed_ = false;
+    bool closed_ = false, refused_ = false;
 };
 
 class SysMixer : public Mixer {

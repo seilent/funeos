@@ -80,6 +80,10 @@ struct CodecTable {
     size_t bytes;
 };
 
+struct LevelLayout {
+    int cols, sets, sdin1, play, hpout;
+};
+
 struct NvpSet {
     const char* name;
     uint64_t mid;

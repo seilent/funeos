@@ -585,7 +585,7 @@ void Engine::stop()
     }
     mix_started_ = false;
     if (mixer_ && orig_volume_ >= 0 && !mix_held_)
-        mixer_->set_volume(fd::board::kPortLevelMs > 0 ? 0
+        mixer_->set_volume(fd::board::kPortLevelMs > 0 || kCodecHalves ? 0
                            : orig_volume_ > 0          ? std::min(orig_volume_, kSafeVolume)
                                                        : kSafeVolume);
     if (mixer_ && fd::board::kDop && !mix_held_)

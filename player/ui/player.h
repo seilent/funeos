@@ -77,7 +77,8 @@ constexpr int percent_volume(int pct)
 }
 
 inline constexpr bool kVolumeHalves = board::kVolumeCurve && !board::kHosted &&
-                                      (board::kVolumeLaw != board::VolumeLaw::Index || fa::kDspFineGain);
+                                      (board::kVolumeLaw != board::VolumeLaw::Index || fa::kDspFineGain ||
+                                       fa::kCodecHalves);
 
 constexpr int old_level(int p, int m)
 {
@@ -97,11 +98,13 @@ constexpr int scale_level(int p, int m)
 
 constexpr bool scale_holds()
 {
+    constexpr int row = std::size(board::kVolumeIndexDb2) > 1 ? 1 : 0;
+    constexpr int silent = fa::kCodecHalves ? fa::kMaxVolume + board::kVolumeIndexDb2[row] - 2 : 0;
     for (const char* s = tok::settings_maxVolumeSteps; *s; s += *s == ',') {
         int m = 0;
         while (*s >= '0' && *s <= '9')
             m = m * 10 + (*s++ - '0');
-        int most = m <= (kVolumeSpan > 132 ? 55 : 65) ? 1 : 2, last = 0;
+        int most = m <= (kVolumeSpan > 132 ? 55 : 65) ? 1 : 2, last = silent;
         for (int p = 1; p <= 100; p++) {
             int n = scale_level(p, m);
             if (n <= last || (p > 1 && n - last > most) || n > old_level(p, m) ||
@@ -123,9 +126,8 @@ constexpr int old_scale_n(int p, int top)
         if (!p)
             return 0;
         int n = old_level(p, std::max(1, volume_percent(top)));
-        if constexpr (board::kVolumeLaw == board::VolumeLaw::Index && std::size(board::kVolumeIndexDb2) > 1 &&
-                      !fa::kDspFineGain)
-            n = fa::kMaxVolume + board::kVolumeIndexDb2[fa::volume_index(n)];
+        if constexpr (fa::kCodecHalves)
+            n -= n < fa::kMaxVolume - 96 && n % 2;
         return n;
     }
     return percent_volume(p);
@@ -683,6 +685,8 @@ public:
     std::vector<std::string> remote_paths() const;
     bool buffering() const { return buffering_ || (eng_ && session_.holding()); }
     bool no_output() const { return no_output_ || (eng_ && eng_->down()); }
+    void set_output_refused(bool on) { refused_ = on; }
+    bool output_refused() const { return refused_ && no_output(); }
     bool output_waits() const { return wait_out_; }
     bool dsd_source() const;
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
@@ -962,7 +966,7 @@ private:
     uint32_t link_off_ = 0;
     mutable int64_t link_high_ = -1;
     mutable std::unordered_set<uint64_t> missing_;
-    bool buffering_ = false, no_output_ = false, wait_out_ = false;
+    bool buffering_ = false, no_output_ = false, wait_out_ = false, refused_ = false;
     PlayThrough through_ = PlayThrough::Off;
     uint32_t through_key_ = 0;
     mutable std::vector<uint32_t> rows_;

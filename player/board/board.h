@@ -190,6 +190,9 @@ constexpr const char* kDacRateFile = "";
 constexpr const char* kJackSwitch2 = "";
 constexpr int kOutputPortPcm2 = -1;
 constexpr int kPortLevelMs = 0;
+constexpr const char* kCtlHalfL = "";
+constexpr const char* kCtlHalfR = "";
+constexpr LevelLayout kCodecLevels{0, 0, 0, 0, 0};
 constexpr int kBtAskMs = 25000;
 constexpr std::array<const char*, 0> kFilterWords{};
 constexpr std::array<const char*, 0> kLedRegs{};
@@ -279,6 +282,12 @@ static_assert(!fd::board::kPcmRateMax || fd::board::kMixRateMax <= fd::board::kP
               "the mix rate stays at or under the PCM ceiling");
 static_assert(!fd::board::kBalanceSamples || (*fd::board::kCtlBalanceL == '\0' && *fd::board::kCtlBalanceR == '\0'),
               "a sample balance board has no balance controls");
+static_assert((*fd::board::kCtlHalfL != '\0') == (*fd::board::kCtlHalfR != '\0') &&
+                  (*fd::board::kCtlHalfL != '\0') == (fd::board::kCodecLevels.cols > 0),
+              "a codec that plays our own level rows has the two half dB controls");
+static_assert(!*fd::board::kCtlHalfL ||
+                  (fd::board::kBalanceSamples && fd::board::kVolumeLaw == fd::board::VolumeLaw::Index),
+              "the half dB controls belong to the level, the balance is in the samples");
 static_assert(!fd::board::kLpaSleep || fd::board::kLpaLong, "a play sleep board plays the long buffer");
 static_assert(!fd::board::kIdleSleep || fd::board::kSleep, "a board that sleeps by itself has the sleep");
 static_assert(!fd::board::kLpaIdleWake || fd::board::kLpaLong, "an idle wake board plays the long buffer");

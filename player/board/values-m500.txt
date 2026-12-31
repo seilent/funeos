@@ -77,6 +77,8 @@ trait kCtlRight "Plat Right Playback Volume"
 trait kCtlBalanceL ""
 trait kCtlBalanceR ""
 trait kBalanceSamples 1
+trait kCtlHalfL ""
+trait kCtlHalfR ""
 trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""
@@ -92,6 +94,7 @@ trait kCtlPort "Output Select"
 trait kPortLevelMs 600
 trait kBtAskMs 25000
 trait kCodecKernel ""
+trait kCodecLevels {0,0,0,0,0}
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
 trait kFilterFile "/sys/devices/platform/sa_sound_setting/digital_filter"

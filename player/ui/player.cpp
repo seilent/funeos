@@ -3298,7 +3298,7 @@ void Player::set_phone_volume(int n, int64_t now)
 int Player::headset_start() const
 {
     if (headset_vol_ < 0)
-        return vol_;
+        return std::min(vol_, percent_volume(kSavedFullPercent));
     int jack = clamped_ ? saved_vol_ : vol_;
     return std::min(headset_vol_, jack == link_at_ ? link_vol_ : jack);
 }

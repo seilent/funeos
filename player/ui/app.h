@@ -7425,7 +7425,7 @@ private:
     int sv_text_on_ = -1, sv_art_on_ = -1;
     bool sv_np_late_ = false, sv_np_zoom_ = false;
     uint32_t sv_early_ = 0, mv_early_ = 0;
-    int64_t mv_wait_at_ = -1;
+    int64_t mv_wait_at_ = -1, mv_share_at_ = -1, mv_share_ = 0;
     int sv_in_ = 0;
     bool sv_strip_ = true;
     bool sv_copy_ = false, sv_fade_on_ = false, sv_page_owed_ = false;

@@ -15120,11 +15120,14 @@ bool Saver::strips_owed() const
     return waits_ || std::any_of(strips_.begin(), strips_.end(), [](const StripPic& p) { return !p.whole; });
 }
 
-bool Saver::strip_next(StripSlice& s) const
+bool Saver::strip_next(StripSlice& s, int64_t now, bool later) const
 {
     for (size_t i = 0; i < strips_.size(); i++) {
         const StripPic& p = strips_[i];
         if (p.sent || p.place < 0 || (p.job && !p.job->done.load(std::memory_order_acquire)))
+            continue;
+        const bool wait = mv_later(p, now);
+        if (wait && !later)
             continue;
         const StripPlaces::Place& at = places_->at(p.place);
         s = StripSlice{};
@@ -15136,6 +15139,7 @@ bool Saver::strip_next(StripSlice& s) const
         s.h = p.h;
         s.y0 = p.row;
         s.stride = p.w;
+        s.later = wait;
         if (p.name.of == StripOf::Mv) {
             s.cov = p.cov;
             s.px = p.px;
@@ -27309,6 +27313,12 @@ void Saver::mv_marks()
         if ((p.stays && lives) || mv_ran_ <= p.last + kMvStayMs)
             p.mark = strips_mark_;
     }
+}
+
+bool Saver::mv_later(const StripPic& p, int64_t now) const
+{
+    const bool blur = p.keep && p.keep == mv_blur_;
+    return p.name.of == StripOf::Mv && !blur && p.due > now + ms(tok::motion_saverFade);
 }
 
 bool Saver::mv_owes(int64_t now) const

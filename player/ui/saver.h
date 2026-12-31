@@ -552,7 +552,7 @@ public:
     struct StripSlice {
         int id = -1, buffer = 0, w = 0, h = 0, y0 = 0, stride = 0;
         Rect at;
-        bool turned = false, edge = false;
+        bool turned = false, edge = false, later = false;
         const uint8_t* cov = nullptr;
         const Pix* px = nullptr;
     };
@@ -564,7 +564,7 @@ public:
     void strips_lost(int buffer);
     void strips_shut(int buffer, bool shut);
     bool strips_owed() const;
-    bool strip_next(StripSlice& s) const;
+    bool strip_next(StripSlice& s, int64_t now, bool later) const;
     void strip_sent(int id, int y1);
     bool strip_copying(int& id, int& buffer, Rect& at) const;
     void strip_whole(int id, int64_t now);
@@ -1761,6 +1761,7 @@ private:
     const MvOwn& mv_own(const MvPic& p);
     StripPic& mv_piece(const MvPic& p, const MvOwn& own, size_t band, int64_t at);
     void mv_note(const Op& o, int64_t at);
+    bool mv_later(const StripPic& p, int64_t now) const;
     void mv_marks();
     struct MvFx {
         int ew = 0, eh = 0, lw = 0, lh = 0, gw = 0, gh = 0;

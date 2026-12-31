@@ -18469,11 +18469,18 @@ void App::strips_put(int64_t& budget)
 {
     if (!saver_held_ || (t16_at_ >= 0 && saver_.moving(now_)))
         return;
+    constexpr bool kShares = Backend::spans();
+    constexpr int64_t kShare = 16 * 1024;
+    if (std::exchange(mv_share_at_, now_) != now_)
+        mv_share_ = kShare;
     Saver::StripSlice s;
-    while (saver_.strip_next(s)) {
-        int64_t rows = budget / ((s.at.x1 - s.at.x0) * (int64_t)sizeof(uint32_t));
+    while (saver_.strip_next(s, now_, !kShares || mv_share_ > 0)) {
+        const int64_t row = (s.at.x1 - s.at.x0) * (int64_t)sizeof(uint32_t);
+        int64_t rows = budget / row;
         if (rows < kCellRows)
             return;
+        if (kShares && s.later)
+            rows = std::min(rows, std::max<int64_t>(mv_share_ / row, kCellRows));
         int y1 = s.y0 + (int)std::min<int64_t>(rows, s.at.y1 - s.at.y0);
         uint16_t layer = (uint16_t)(kSaverText + s.buffer);
         int64_t sent = s.cov ? backend_.cells_piece(layer, s.at, s.turned, CellPic<uint8_t>{s.cov, s.w, s.h, s.stride},
@@ -18483,6 +18490,7 @@ void App::strips_put(int64_t& budget)
         if (sent <= 0)
             return;
         budget -= sent;
+        mv_share_ -= kShares && s.later ? sent : 0;
         saver_.strip_sent(s.id, y1);
     }
 }

@@ -253,7 +253,7 @@ private:
     bool lay_aside(const std::string& jpg, uint8_t& had);
     bool lay_back(const std::string& jpg, uint8_t had, bool placed);
     void lay_off(const std::string& jpg);
-    void remove_dir(const std::string& path);
+    bool remove_dir(const std::string& path);
     void sync_gone();
     bool write_fresh(const std::string& path, const std::vector<uint8_t>& b);
     int64_t file_mtime(const std::string& path);

@@ -420,6 +420,7 @@ trait kFxVinylShare 4.1
 trait kFxRoot "/usr/libexec/funeos-fx"
 trait kFxLib "/usr/lib/funeos/fx/libSoundServiceFw.so"
 trait kFxSha "2f4110acb2175c09c3cba62cda0cc7f588169bf8a434a53157e5668819806204"
+trait kFxBuild "012289984df7cafd1a70908c0720bf77612fc819"
 trait kFxTables "/usr/lib/funeos/fx/DseeAi_HP_ICX1291"
 trait kFxVinyl "/usr/lib/funeos/fx/vinylcoeff.csv"
 trait kUpdateFile "a30.upg"

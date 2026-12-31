@@ -416,6 +416,7 @@ constexpr double kFxVinylShare = 4.1;
 constexpr const char* kFxRoot = "/usr/libexec/funeos-fx";
 constexpr const char* kFxLib = "/usr/lib/funeos/fx/libSoundServiceFw.so";
 constexpr const char* kFxSha = "2f4110acb2175c09c3cba62cda0cc7f588169bf8a434a53157e5668819806204";
+constexpr const char* kFxBuild = "012289984df7cafd1a70908c0720bf77612fc819";
 constexpr const char* kFxTables = "/usr/lib/funeos/fx/DseeAi_HP_ICX1291";
 constexpr const char* kFxVinyl = "/usr/lib/funeos/fx/vinylcoeff.csv";
 constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;

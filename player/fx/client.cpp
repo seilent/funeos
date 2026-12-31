@@ -5,7 +5,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <elf.h>
 #include <fcntl.h>
+#include <link.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -17,6 +19,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../lib/hex.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
 
@@ -55,6 +58,48 @@ bool vinyl_whole(size_t w)
     return false;
 }
 
+}
+
+std::string fx_lib_build(const std::string& path)
+{
+    alignas(8) uint8_t head[4096];
+    int f = ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (f < 0)
+        return "";
+    ssize_t got;
+    do
+        got = pread(f, head, sizeof head, 0);
+    while (got < 0 && errno == EINTR);
+    ::close(f);
+    const size_t n = got > 0 ? (size_t)got : 0;
+    ElfW(Ehdr) e;
+    if (n < sizeof e)
+        return "";
+    memcpy(&e, head, sizeof e);
+    if (memcmp(e.e_ident, ELFMAG, SELFMAG) != 0 || e.e_phentsize != sizeof(ElfW(Phdr)) || e.e_phoff > n ||
+        e.e_phnum > (n - e.e_phoff) / sizeof(ElfW(Phdr)))
+        return "";
+    for (size_t i = 0; i < e.e_phnum; i++) {
+        ElfW(Phdr) p;
+        memcpy(&p, head + e.e_phoff + i * sizeof p, sizeof p);
+        if (p.p_type != PT_NOTE || p.p_offset > n || p.p_filesz > n - p.p_offset)
+            continue;
+        size_t at = p.p_offset;
+        const size_t end = at + p.p_filesz;
+        ElfW(Nhdr) h;
+        while (end - at >= sizeof h) {
+            memcpy(&h, head + at, sizeof h);
+            at += sizeof h;
+            const size_t name = ((size_t)h.n_namesz + 3) & ~(size_t)3, desc = ((size_t)h.n_descsz + 3) & ~(size_t)3;
+            if (name > end - at || desc > end - at - name)
+                return "";
+            if (h.n_type == NT_GNU_BUILD_ID && h.n_namesz == 4 && h.n_descsz <= 32 &&
+                !memcmp(head + at, "GNU", 4))
+                return hex_str(head + at + name, h.n_descsz);
+            at += name + desc;
+        }
+    }
+    return "";
 }
 
 bool FxClient::fail(const char* step)

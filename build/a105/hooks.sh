@@ -628,6 +628,9 @@ hook_verify_extra() {
     m=$("$repo/build/lib/trait.sh" "$b" kFxSha)
     [[ $a == /vendor/* && $(debugfs -R "cat ${a#/vendor}" "$stock/vendor.img" 2> /dev/null | sha256sum | cut -d' ' -f1) == "$m" ]] ||
         die "$a in $stock/vendor.img is not sha256 kFxSha $m"
+    debugfs -R "cat ${a#/vendor}" "$stock/vendor.img" 2> /dev/null > "$t/fxlib" || die "$a was not read from $stock/vendor.img"
+    fx_build "$t/fxlib"
+    rm -f "$t/fxlib"
     a=$("$repo/build/lib/trait.sh" "$b" kFxTables)
     p=$("$repo/build/lib/trait.sh" "$b" kFxVinyl)
     while read -r a m; do
@@ -638,7 +641,7 @@ $a.bin dfc87d4b071c8b6a295690daefc2df889e827c393ae0411d54bcd14d5d3956f4
 $a.dcfg ab7841e844f83d9a7dc5dc63c757b8d3d4a43940a20bf061e39a4b3d73cce4f7
 $p 3817b64c64c71c7e356b4fcdf9f988a1875ddcb898cd2f7e2704b3b10fe851c6
 EOF
-    echo "fw-a105: kFxLib, kFxTables and kFxVinyl sha256 checked in the stock vendor.img"
+    echo "fw-a105: kFxLib, kFxTables and kFxVinyl sha256 and kFxBuild checked in the stock vendor.img"
     echo "fw-a105: $(wc -l < "$vfw") firmware links as kernel/boards/a105/vendor-fw.txt, targets md5 checked in the stock vendor.img"
     local w o v n=0 f=$t/ext4.img ok=(has_journal ext_attr resize_inode dir_index filetype extent 64bit flex_bg ea_inode mmp
         inline_data encrypt metadata_csum_seed large_dir sparse_super large_file uninit_bg dir_nlink extra_isize huge_file

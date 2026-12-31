@@ -642,7 +642,7 @@ int values()
     FD_TRAIT(kUserArea)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kFormatTable) FD_TRAIT(kRecoveryCard) FD_TRAIT(kMkfsExfat)
     FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kFsckMemKb) FD_TRAIT(kUpdateKind)
-    FD_TRAIT(kFxId) FD_TRAIT(kFxShare) FD_TRAIT(kFxDcShare) FD_TRAIT(kFxVinylShare) FD_TRAIT(kFxRoot) FD_TRAIT(kFxLib) FD_TRAIT(kFxSha) FD_TRAIT(kFxTables) FD_TRAIT(kFxVinyl)
+    FD_TRAIT(kFxId) FD_TRAIT(kFxShare) FD_TRAIT(kFxDcShare) FD_TRAIT(kFxVinylShare) FD_TRAIT(kFxRoot) FD_TRAIT(kFxLib) FD_TRAIT(kFxSha) FD_TRAIT(kFxBuild) FD_TRAIT(kFxTables) FD_TRAIT(kFxVinyl)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
     FD_TRAIT(kNvpSet) FD_TRAIT(kNvpSets) FD_TRAIT(kImageInstallSeq) FD_TRAIT(kArmProven) FD_TRAIT(kMenuProven)
     FD_TRAIT(kImageCardOnly) FD_TRAIT(kRecoveryCardRw)
@@ -767,6 +767,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kFxRoot", board::kFxRoot);
     text("kFxLib", board::kFxLib);
     text("kFxSha", board::kFxSha);
+    text("kFxBuild", board::kFxBuild);
     text("kFxTables", board::kFxTables);
     text("kFxVinyl", board::kFxVinyl);
     flag("kExfatReadOnly", board::kExfatReadOnly);

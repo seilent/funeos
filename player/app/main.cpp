@@ -25267,8 +25267,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             fp.vinyl.clear();
         if (access(fp.exe.c_str(), X_OK) == 0 && access(fp.lib.c_str(), R_OK) == 0 &&
             access((fp.tables + ".bin").c_str(), R_OK) == 0 && access((fp.tables + ".dcfg").c_str(), R_OK) == 0) {
-            fx = std::make_unique<FxClient>(fp);
-            engine->set_fx_port(fx.get());
+            const std::string build = fx_lib_build(fp.lib);
+            if (build == board::kFxBuild) {
+                fx = std::make_unique<FxClient>(fp);
+                engine->set_fx_port(fx.get());
+            } else {
+                log_event("funeos: sony's sound effects left out, their library is build %s\n",
+                          build.empty() ? "unread" : build.c_str());
+            }
         }
     }
 #endif

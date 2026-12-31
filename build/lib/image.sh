@@ -1239,6 +1239,13 @@ stage_inputs() {
         die "the ids of the accounts ${accts[*]} are not distinct"
 }
 
+fx_build() {
+    local w m
+    w=$(LC_ALL=C readelf -n "$1" 2> /dev/null | sed -n 's/^ *Build ID: //p') || true
+    m=$("$repo/build/lib/trait.sh" "$b" kFxBuild)
+    [[ -n $m && $w == "$m" ]] || die "$1 is build ${w:-unread}, not kFxBuild ${m:-unread}"
+}
+
 fx_verify() {
     local pre=$1 lib=${2:-} n r w
     n=$(fx_id)
@@ -1250,6 +1257,7 @@ fx_verify() {
         die "$r holds more or other than funeos-fx at 0:0 755: ${w//$'\n'/ }"
     [[ -z $lib || $(sha256sum < "$lib" | cut -c1-64) == $("$repo/build/lib/trait.sh" "$b" kFxSha) ]] ||
         die "${lib#"$t/rn"} is not sha256 kFxSha"
+    [[ -z $lib ]] || fx_build "$lib"
     echo "fw-$b: $r holds funeos-fx alone, 0:0 755, user and group fx $n"
 }
 

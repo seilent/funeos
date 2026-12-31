@@ -421,6 +421,7 @@ trait kFxVinylShare 0
 trait kFxRoot ""
 trait kFxLib ""
 trait kFxSha ""
+trait kFxBuild ""
 trait kFxTables ""
 trait kFxVinyl ""
 trait kUpdateFile "m500.upt"

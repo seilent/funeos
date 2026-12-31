@@ -17,6 +17,8 @@ struct FxPaths {
     int id = 0;
 };
 
+std::string fx_lib_build(const std::string& path);
+
 class FxClient : public fa::FxPort {
 public:
     explicit FxClient(FxPaths p) : p_(std::move(p)) {}

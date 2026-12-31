@@ -115,6 +115,7 @@ constexpr double kFxVinylShare = 0;
 constexpr const char* kFxRoot = "";
 constexpr const char* kFxLib = "";
 constexpr const char* kFxSha = "";
+constexpr const char* kFxBuild = "";
 constexpr const char* kFxTables = "";
 constexpr const char* kFxVinyl = "";
 constexpr bool kMsgDrm = false;
@@ -227,7 +228,8 @@ static_assert(fd::board::kMem.prefetch > 0, "a prefetch board has a prefetch win
 static_assert(fd::board::kMem.prefetch == 0, "a prefetch window needs FD_PREFETCH");
 #endif
 #ifdef FD_SONYFX
-static_assert(fd::board::kFxId > 0 && *fd::board::kFxLib, "an FD_SONYFX board names its effects helper's id and library");
+static_assert(fd::board::kFxId > 0 && *fd::board::kFxLib && *fd::board::kFxBuild,
+              "an FD_SONYFX board names its effects helper's id, the library and its build");
 #else
 static_assert(fd::board::kFxId == 0, "a board without FD_SONYFX names no effects helper");
 #endif

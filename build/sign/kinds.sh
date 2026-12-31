@@ -22,20 +22,25 @@ kind_form() {
         Sidecar) kf_dir=work/out kf_parts=("" .sig) kf_trailer=0 kf_id=0 kf_seq=1 kf_fields=6 ;;
         *) die "update kind $1 has no signed file set" ;;
     esac
+    kf_inside=0
 }
 kind_file() {
-    local t=$1/build/lib/trait.sh s
+    local t=$1/build/lib/trait.sh s u
     kf_name=$("$t" "$2" kUpdateFile) || return 1
     s=$("$t" "$2" kSignFile 2> /dev/null) || s=
     kf_kind=
+    u=$("$t" "$2" kUpdateKind) || return 1
     if [[ -n $s ]]; then
         kf_name=$s kf_kind=Sidecar
     elif [[ -n $kf_name ]]; then
-        kf_kind=$("$t" "$2" kUpdateKind) || return 1
+        kf_kind=$u
     else
         return 0
     fi
     kind_form "$kf_kind"
+    case $u in
+        A105Ab | NwRec | InitUpt | RkRec) kf_dir=work/out/release kf_parts=("" .sig .sha256) kf_inside=1 ;;
+    esac
 }
 kr_read=0
 kind_remote() {
@@ -163,7 +168,7 @@ kind_prev() {
             die "no $f and $f.sig, the kept copy of $b's newest published version below seq $seq ($pv)"
     fi
     [[ $(sha256sum < "$f.sig" | cut -c1-64) == "$sig" ]] || die "$f.sig is not the SIGSHA of $pv $b in $ledger"
-    "$fwsig" "$f" "$f.sig" "$ps" > /dev/null || rc=$?
+    "$fwsig" --sidecar "$f" "$f.sig" "$ps" > /dev/null || rc=$?
     ((rc == 0)) || die "$fwsig refuses $f at seq $ps, rc $rc"
     kp_env=${pl#* }=$f kp_rec="prev $f $(sha256sum < "$f" | cut -c1-64)"
 }

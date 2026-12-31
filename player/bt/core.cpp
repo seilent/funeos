@@ -3272,7 +3272,10 @@ void BtCore::fail(BtRow row, int64_t now)
         return;
     while (!restarts_.empty() && now - restarts_.front() >= 60000)
         restarts_.pop_front();
-    bool light = row == BtRow::Bluealsad && connected_;
+    static constexpr const char* kRows[] = {"bluealsad", "bluetoothd", "bus", "hci", "init", "policy"};
+    printf("funeos: bluetooth stack lost at %lld ms, %s, %zu restarts in a minute\n", (long long)now, kRows[int(row)],
+           restarts_.size());
+    bool light = row == BtRow::Bluealsad && connected_, call = false;
     if (starting_) {
         starting_ = false;
         if (!light && !m_.up && m_.pcms.empty())
@@ -3292,7 +3295,10 @@ void BtCore::fail(BtRow row, int64_t now)
         post(BtEvent::Lost, "");
         dirty_ = true;
     } else {
+        std::string t = !sw_.active ? redo_target_ : sw_.role == BtRole::Headphones ? sw_.target : std::string();
+        call = m_.role == BtRole::Receiver && !handoff_.target.empty();
         drop_stack(true, kBtStackLost);
+        redo_target_ = t;
     }
     if (restarts_.size() >= 3) {
         m_.off = true;
@@ -3300,6 +3306,7 @@ void BtCore::fail(BtRow row, int64_t now)
         drop_stack(true, kBtStackLost);
         return;
     }
+    entry_ = entry_ || call;
     row_ = light ? BtRow::Bluealsad : row;
     redo_at_ = now + kBackoff[std::min(fails_, 2)];
     fails_++;
@@ -3338,6 +3345,7 @@ void BtCore::redo(int64_t now)
             begin_switch(m_.role, "", true, now);
         return;
     }
+    redo_target_ = t;
     port_.run({"stop"}, nullptr);
     if (port_.run({"init"}, nullptr) != 0) {
         fail(BtRow::Init, now);
@@ -4471,6 +4479,8 @@ void BtCore::role_setup(int64_t now)
         ready();
         return;
     }
+    std::string t = redo_target_;
+    redo_target_.clear();
     if (none_role()) {
         if (wanted(now))
             go_none(now);
@@ -4493,7 +4503,9 @@ void BtCore::role_setup(int64_t now)
         run_boot(now);
         return;
     }
-    begin_switch(m_.role, "", true, now);
+    const BtDevice* d = t.empty() ? nullptr : dev(t);
+    bool call = m_.role == BtRole::Headphones && d && d->paired && !removing_.count(t);
+    begin_switch(m_.role, call ? t : "", !call, now);
 }
 
 void BtCore::ready()
@@ -5642,6 +5654,12 @@ bool BtCore::disconnecting(const std::string& path) const
 
 void BtCore::disconnect(const std::string& path)
 {
+    if (redo_target_ == path)
+        redo_target_.clear();
+    if (handoff_.target == path || (!ready_ && path == m_.last_phone)) {
+        handoff_ = Handoff();
+        entry_ = false;
+    }
     if (BtDevice* d = dev(path)) {
         d->rx = BtRx();
         src_unbook(path);
@@ -5695,6 +5713,10 @@ void BtCore::clear_device(const std::string& path)
     trust_drop(path);
     if (handoff_.target == path)
         handoff_ = Handoff();
+    if (redo_target_ == path)
+        redo_target_.clear();
+    if (sw_.target == path)
+        sw_.target.clear();
     auto learned_at = std::find(m_.phones_a2dp.begin(), m_.phones_a2dp.end(), path);
     if (learned_at != m_.phones_a2dp.end())
         m_.phones_a2dp.erase(learned_at);

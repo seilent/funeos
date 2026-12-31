@@ -497,7 +497,7 @@ rescue_lib lib/section.cpp
 rescue_lib lib/util.cpp
 rescue_lib sys/backlight.cpp
 rescue_lib sys/fwlist.cpp
-rescue_lib sys/upttext.cpp initupt
+rescue_lib sys/upttext.cpp initupt|dx160
 rescue_lib ui/accent.cpp
 rescue_lib ui/palette.cpp
 rescue_lib ui/frame.cpp

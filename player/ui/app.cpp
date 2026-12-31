@@ -44317,7 +44317,7 @@ void App::tick_at(int64_t now, bool frame_only)
     if (!style_on()) {
         np_.set_covers_ahead(np_gpu_ahead());
         np_.set_rest_whole(backend_.master_whole(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver()));
-        np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
+        np_.set_keep(np_ops_gate() && phase_ == Phase::Np && !wake_unseen(now));
         np_lyric_tick(now);
         np_room_ = np_turn_room();
         if (off_ || phase_ != Phase::Np || over_ != Over::None || saver_.visible(now) || np_.lyrics_shown() || !gpu_p_ ||
@@ -49426,7 +49426,7 @@ bool App::wake_whole(int64_t now)
         return lock_text_gen_ == lock_.text_gen() && lock_want_[1] == lock_ver_ && !lock_.owed() &&
                (lock_ground_at_ < 0 || lock_ground_a(now) >= 256);
     const bool owes = words && (np_.line_owed() || (np_.by_ops() && np_.lyric_short()));
-    return !np_.backdrop_fading(now) && !np_.lyric_parted() && !owes;
+    return !np_.kept() && !np_.backdrop_fading(now) && !np_.lyric_parted() && !owes;
 }
 
 bool App::link_at_rest() const

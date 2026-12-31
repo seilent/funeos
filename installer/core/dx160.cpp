@@ -37,7 +37,7 @@ enum class DxPut { Ok, Cut, Failed, Tries, Journal };
 namespace {
 
 constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kBootBoundMs = 640000;
-constexpr uint64_t kBlank = 4ull << 20, kPropMax = 64ull << 10;
+constexpr uint64_t kBindMs = 30000, kBlank = 4ull << 20, kPropMax = 64ull << 10;
 constexpr int kTries = 2;
 constexpr const char* kUserdata = "userdata";
 constexpr const char* kResource = "resource";
@@ -494,6 +494,7 @@ void dx160_records(const std::string& data, UnitStatus& st)
 Flow::Step Flow::dx160_step(const Seen& s)
 {
     dx_.on = true;
+    dx_.bare_at = 0;
     if (dx_.boot_at)
         return dx_boot(s);
     bool loader = s.kind == UnitKind::DX160Loader;
@@ -550,6 +551,21 @@ Flow::Step Flow::dx_none(const Seen& s)
     Step w;
     if (want_ == "install" && !dx_release(w))
         return w;
+    if (io_.rk_bare && io_.rk_bare()) {
+        DriverRun run = io_.ui.driver_run();
+        if (dx_.staged && gate_ == Gate::Driver && run != DriverRun::None)
+            return again(kPollMs);
+        if (!dx_driver(w))
+            return w;
+        uint64_t t = io_.clock.now_ms() + 1;
+        dx_.bare_at = dx_.bare_at && run != DriverRun::Runs ? dx_.bare_at : t;
+        if (t - dx_.bare_at < kBindMs) {
+            wait_line(kM500LoaderBack);
+            return again(kPollMs);
+        }
+        return told(Outcome::Stopped, "driver", kDX160Replug, state_name());
+    }
+    dx_.bare_at = 0;
     dx_offer();
     show(s.others ? Gate::OtherBoard : Gate::DX160Loader, {kDX160PlayHold, kDX160EitherAdb});
     return again();
@@ -1230,6 +1246,8 @@ bool Flow::dx_driver(Step& w)
 
 FlowResult Flow::dx_end(FlowResult r)
 {
+    if (dx_.staged && dx_.inf.empty())
+        dx_.inf = io_.rk_inf();
     if (!dx_.inf.empty())
         io_.log.line("driver: the loader mode package is " + dx_.inf + "; it serves every Rockchip device in loader "
                      "mode (2207:330a) on this computer, its certificate stays in the Root and TrustedPublisher "
@@ -1390,6 +1408,10 @@ bool Flow::dx_open(Rkusb& rk, const Seen& s, Step& w)
     dx_.reset = false;
     dx_.words = "";
     RkError e = rk.open(s.dev);
+    if (e.ok() && dx_.staged && dx_.inf.empty()) {
+        dx_.inf = io_.rk_inf();
+        drop(Gate::Driver);
+    }
     if (!e.ok() && e.status == RkStatus::Usb && !rk.cut()) {
         w = open_failed(e.usb, s.dev, e.step);
         return false;

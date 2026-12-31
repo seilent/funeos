@@ -68,6 +68,8 @@ struct Choices {
     uint64_t dx160_all = 0, dx160_small = 0;
 };
 
+enum class DriverRun { None, Runs, Failed };
+
 class Ui {
 public:
     virtual ~Ui() = default;
@@ -94,6 +96,7 @@ public:
     virtual void gate_off() {}
     virtual void clear_note() {}
     virtual void driver(const UsbDevice&) {}
+    virtual DriverRun driver_run() { return DriverRun::None; }
 };
 
 enum class Outcome { Done, Stopped, Cancelled, Failed };
@@ -127,7 +130,7 @@ struct FlowIo {
     std::function<std::string(DX160Release&)> fetch_dx160;
     std::function<std::string(M500Release&)> fetch_m500;
     std::function<std::string()> mtk_inf, rk_inf, m500_inf;
-    std::function<bool()> m500_bare;
+    std::function<bool()> rk_bare, m500_bare;
     std::function<void(const std::string&)> release_say;
 
     bool sony_release() const
@@ -191,7 +194,7 @@ struct DxRun {
     std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait, inf;
     std::string sys, set_fw, newest;
     const char* words = "";
-    uint64_t emmc = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
+    uint64_t emmc = 0, bare_at = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
     bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
     bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
     bool reset = false, staged = false, sys_read = false, older = false;

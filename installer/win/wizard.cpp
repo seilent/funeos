@@ -126,7 +126,7 @@ struct App {
     std::string mode = "install", folder, release_dir, stop_state;
     HANDLE worker = nullptr, driver = nullptr, answered = nullptr, report_ev = nullptr;
     Choices choice;
-    volatile LONG cancel = 0, report = 0;
+    volatile LONG cancel = 0, report = 0, driver_run = 0;
     CRITICAL_SECTION lock;
     std::vector<std::string> driver_log;
     DriverDev driver_dev;
@@ -324,6 +324,8 @@ public:
         g->driver_dev = driver_ok_ ? dev : DriverDev();
         LeaveCriticalSection(&g->lock);
     }
+
+    DriverRun driver_run() override { return (DriverRun)g->driver_run; }
 
     void tick() override { service(); }
 
@@ -1301,6 +1303,7 @@ void handle(const Event& e)
         CloseHandle(g->driver);
         g->driver = nullptr;
         g->driver_busy = false;
+        InterlockedExchange(&g->driver_run, (LONG)(e.text.empty() ? DriverRun::None : DriverRun::Failed));
         g->quit = false;
         if (!e.text.empty() && !has_picture(g->target, st(g->target).gate)) {
             st(g->target).status = e.text;
@@ -1461,8 +1464,11 @@ void command(HWND h, Page p, int id)
     case IDC_DRIVER:
         if (g->driver_busy)
             break;
+        InterlockedExchange(&g->driver_run, (LONG)DriverRun::Runs);
         g->driver = CreateThread(nullptr, 0, driver_work, nullptr, 0, nullptr);
         g->driver_busy = g->driver != nullptr;
+        if (!g->driver_busy)
+            InterlockedExchange(&g->driver_run, (LONG)DriverRun::None);
         apply(p);
         break;
     case IDC_BROWSE:

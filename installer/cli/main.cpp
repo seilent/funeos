@@ -128,6 +128,8 @@ public:
         if (!driver_dev(d, dev_))
             dev_ = DriverDev();
     }
+
+    DriverRun driver_run() override { return run_; }
 #endif
 
     void say(const std::string& line) override
@@ -301,6 +303,7 @@ private:
         fflush(stdout);
         std::string log, why;
         bool ok = drivers_elevate(nullptr, dev_, g_here, log, why);
+        run_ = ok ? DriverRun::None : DriverRun::Failed;
         for (const std::string& l : lines_of(log))
             log_.line("driver: " + l);
         if (!ok)
@@ -309,6 +312,7 @@ private:
     }
 
     DriverDev dev_;
+    DriverRun run_ = DriverRun::None;
 #endif
     Clock& clock_;
     Log& log_;

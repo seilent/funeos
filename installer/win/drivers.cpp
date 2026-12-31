@@ -577,6 +577,7 @@ void driver_hooks(FlowIo& io)
 {
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
     io.rk_inf = [] { return driver_store_inf(kRkInf); };
+    io.rk_bare = [] { return driver_service(kRockVid, kRockLoaderPid) == "none"; };
     if (!kM500Ships)
         return;
     io.m500_inf = [] { return driver_store_inf(kM500Inf); };

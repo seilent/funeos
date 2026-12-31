@@ -1746,6 +1746,7 @@ private:
     };
     std::pair<int, int> run_ink(const GlyphRun& r);
     std::pair<int, int> tight_ink(const GlyphRun& r);
+    void top_ink(GlyphRun& r);
     void plain_layout(int64_t now);
     bool edge_step(int64_t now);
     bool edge_held() const;

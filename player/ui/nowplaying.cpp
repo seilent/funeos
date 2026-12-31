@@ -1944,6 +1944,8 @@ const std::vector<GlyphRun>& NowPlaying::wrapped(int i, int form)
                             sung ? kRowTurns : INT_MAX);
         }
         wrap_done_[form][k] = std::all_of(out.begin(), out.end(), [](const GlyphRun& r) { return r.complete; });
+        if (!out.empty())
+            top_ink(out[0]);
         if (form_words(i, form)) {
             word_segs(i, form, t, segs_[form][k]);
             inks_.erase(std::remove_if(inks_.begin(), inks_.end(),
@@ -3514,8 +3516,11 @@ void NowPlaying::wrap_plain()
             if (credit)
                 plain_from_ = plain_lines_.size();
             for (GlyphRun& w : rows) {
-                if (plain_lines_.empty())
-                    plain_.head = std::clamp(((w.ink_top64 + 63) >> 6) - px64(plain_mid(0)), 0, px(s.npLyricPitch));
+                if (plain_lines_.empty()) {
+                    top_ink(w);
+                    plain_.head = std::clamp(((w.ink_top64 + 63) >> 6) - px64(plain_mid(0)), 0,
+                                             std::max(0, px(np_lay().lyric_top) - lyric_band().y0));
+                }
                 plain_.x1 = std::max(plain_.x1, plain_right(w));
                 plain_lines_.push_back(std::move(w));
             }
@@ -3569,6 +3574,17 @@ void NowPlaying::lyrics_retimed()
     line_track_ = kNone;
     slide_at_ = -1;
     mark(kSiteLyricsRetimed);
+}
+
+void NowPlaying::top_ink(GlyphRun& r)
+{
+    constexpr uint8_t kLatinMarks = 0xC3, kLatinMore = 0xE1;
+    auto marked = [](char c) { return (uint8_t)c >= kLatinMarks && (uint8_t)c <= kLatinMore; };
+    if (!r.is_plain || std::none_of(r.plain.begin(), r.plain.end(), marked))
+        return;
+    int top = 0, bottom = 0;
+    fonts_.ink_rows(r.st, r.plain.c_str(), top, bottom);
+    r.ink_top64 = std::max(0, -top) * 64;
 }
 
 void NowPlaying::plain_layout(int64_t now)

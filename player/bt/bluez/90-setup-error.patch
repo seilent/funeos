@@ -1,0 +1,30 @@
+a2dp: do not refuse a Set Configuration for an old error
+
+A close or an abort from the other side ends the pending calls of a setup with
+an error. The setup can live on, held by a discovery that still runs, and the
+next Set Configuration was refused with that old error, so a codec change from
+the other side failed. The error now ends with the calls it was for, and a new
+Set Configuration starts without one. A setup whose channel is gone keeps its
+error for the answers that are still to come.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -378,6 +378,8 @@
+ 		finalize(s);
+ 		finalize = va_arg(args, GSourceFunc);
+ 	}
++	if (err < 0 && s->chan)
++		setup_error_set(s, NULL);
+ 	setup_unref(s);
+ 	va_end(args);
+ }
+@@ -838,6 +840,7 @@
+ 	a2dp_stream->stream = stream;
+ 	setup->sep = a2dp_sep;
+ 	setup->stream = stream;
++	setup_error_set(setup, NULL);
+ 	setup->setconf_cb = cb;
+ 
+ 	for (; caps != NULL; caps = g_slist_next(caps)) {

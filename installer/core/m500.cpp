@@ -367,13 +367,11 @@ bool Flow::m5_release(Step& w)
     else
         wait_line(text);
     std::string why = head ? release_check(head->dir, release_policy(), m5_.rel) : io_.fetch_m500(m5_.rel);
-    if (head)
-        m5_.rel.given = head->given;
     if (!why.empty()) {
         io_.log.line(why);
         w = io_.ui.cancelled() ? cancelled()
                                : told(Outcome::Failed, "release",
-                                      head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
+                                      head ? fill(kA30ReleaseBad, {head->upt, why, rerun_word()})
                                            : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
                                       state_name());
         return false;
@@ -1182,7 +1180,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         if (!e) {
             fb.close();
             return told(Outcome::Failed, "release",
-                        fill(kA30ReleaseBad, {m5_.rel.given, std::string("no entry ") + kEntries[i], rerun_word()}),
+                        fill(kA30ReleaseBad, {m5_.rel.upt, std::string("no entry ") + kEntries[i], rerun_word()}),
                         state_name());
         }
         parts.push_back(slot_part(kParts[i], slot));
@@ -1200,7 +1198,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         std::string why = entry_read(m5_.rel, *entries[i], data);
         if (!why.empty()) {
             fb.close();
-            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {m5_.rel.given, why, rerun_word()}),
+            return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {m5_.rel.upt, why, rerun_word()}),
                         state_name());
         }
         wait_line(fill(kM500Writing, {std::to_string(i + 1), std::to_string(parts.size())}));
@@ -1389,9 +1387,13 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     const std::string dir = kM500UpdateDir, apply = dir + "/apply";
     const std::string names[2] = {dir + "/" + kM500Board.file, dir + "/" + kM500Board.sig};
     const std::string files[2] = {r.upt, r.sig};
+    const int count = r.sig.empty() ? 1 : 2;
     uint64_t sizes[2] = {r.size, 0};
-    if (!file_size(r.sig, sizes[1]))
+    if (count == 2 && !file_size(r.sig, sizes[1]))
         return fail(r.sig + " did not read.");
+    Step w;
+    if (sig_missing(a, r, kM500Board, kM500Seq, w))
+        return w;
     auto pulled = [&](bool failed) {
         return lost() || (failed && m5_left(kPulledMs));
     };
@@ -1421,7 +1423,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
                                    (!ran ? a.error() : "exit " + std::to_string(rc)) + ").");
     const UptEntry* tree = r.entry("rootfs");
     if (!tree)
-        return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r.given, "no entry rootfs", rerun_word()}),
+        return told(Outcome::Failed, "release", fill(kA30ReleaseBad, {r.upt, "no entry rootfs", rerun_word()}),
                     state_name());
     uint64_t total = sizes[0] + sizes[1], need = total + kM500UnpackFactor * tree->size, done = 0, said = 0;
     if (kb * 1024 < need)
@@ -1439,13 +1441,13 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
         wait_line(fill(words, {mb(done), mb(total)}));
     };
     const std::string parts[2] = {names[0] + ".part", names[1] + ".part"}, shas[2] = {r.sha_hex, sig_sha};
-    why = send_files(a, parts, files, 2, 0600, kChunk, [&](uint64_t n) {
+    why = send_files(a, parts, files, count, 0600, kChunk, [&](uint64_t n) {
         done += n;
         tick(kM500Copying);
     });
     done = said = 0;
     if (why.empty())
-        why = check_files(a, parts, sizes, shas, 2, [&](uint64_t n) {
+        why = check_files(a, parts, sizes, shas, count, [&](uint64_t n) {
             done += n;
             tick(kM500Checking);
         });
@@ -1455,8 +1457,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
         return cancelled();
     if (!why.empty())
         return m5_stop("copy", fill(kM500NotCopied, {why, io_.ui.retry(true)}));
-    cmd = "mv " + quoted(names[0] + ".part") + " " + quoted(names[0]) + " && mv " + quoted(names[1] + ".part") + " " +
-          quoted(names[1]) + " && sync";
+    cmd = move_files(parts, names, count);
     ran = sh(a, cmd, out, rc);
     if (ran && rc == 0 && !j_.add("pushed", r.sha_hex))
         return journal_failed();

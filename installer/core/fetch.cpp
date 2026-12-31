@@ -53,7 +53,7 @@ constexpr uint64_t kWaitS[] = {5, 10, 20, 30}, kCountS = 5, kSilentS = 10, kTick
 constexpr uint64_t kBusyMs = 600000, kLostMs = 180000;
 
 struct Entry {
-    std::string version, published, sha, sig_sha;
+    std::string version, published, sha, sig_sha, sig;
     uint32_t seq = 0;
     uint64_t size = 0, sig_size = 0;
     bool image = false, a105 = false;
@@ -78,7 +78,7 @@ struct Units {
 };
 
 struct Get {
-    std::string sha, version, base, sig_sha;
+    std::string sha, version, base, sig_sha, sig;
     uint64_t size = 0, sig_size = 0, seq = 0;
     bool latest = false;
 };
@@ -137,6 +137,7 @@ std::vector<Entry> entries_of(const std::vector<FeedRow>& rows)
             e.sha = r.sha;
             e.sig_size = r.sig_size;
             e.sig_sha = r.sig_sha;
+            e.sig = r.sig;
         }
         size_t at = feed_index(r.board);
         if (at < kFeedCount)
@@ -583,9 +584,14 @@ std::string fetch_pair(const std::string& data, const ReleaseIn& in, const Get& 
         return "the folder " + dir + " could not be made";
     Progress pr{in, g.version};
     uint64_t cap = g.size ? g.size : b.total, sig_cap = g.sig_size ? g.sig_size : sig::kFwStatementMax;
-    pr.total = cap + sig_cap;
-    if (fetch_file(in, g.base + b.file, path_join(dir, b.file), b.file, g.size, cap, g.sha, pr, log, why))
-        fetch_file(in, g.base + b.sig, path_join(dir, b.sig), b.sig, g.sig_size, sig_cap, g.sig_sha, pr, log, why);
+    pr.total = cap + (g.sig.empty() ? sig_cap : 0);
+    if (!fetch_file(in, g.base + b.file, path_join(dir, b.file), b.file, g.size, cap, g.sha, pr, log, why))
+        return why;
+    std::string sig = path_join(dir, b.sig);
+    if (g.sig.empty())
+        fetch_file(in, g.base + b.sig, sig, b.sig, g.sig_size, sig_cap, g.sig_sha, pr, log, why);
+    else if (!write_file(sig, g.sig))
+        why = sig + " did not write";
     return why;
 }
 
@@ -618,6 +624,7 @@ void pins_wanted(const Feed& f, const Entry* latest, bool dev, const std::vector
             g.size = e->size;
             g.sig_size = e->sig_size;
             g.sig_sha = e->sig_sha;
+            g.sig = e->sig;
         }
         gets.push_back(g);
     }
@@ -730,8 +737,8 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
         why = kNotListed;
     std::vector<Get> gets;
     if (e && why.empty()) {
-        Get g{e->sha, e->version, feed.origin + "/fw/" + e->version + "/", e->sig_sha, e->size, e->sig_size, e->seq,
-              true};
+        Get g{e->sha, e->version, feed.origin + "/fw/" + e->version + "/", e->sig_sha, e->sig, e->size,
+              e->sig_size, e->seq, true};
         Held h = load(data, g, out.latest, why, log);
         out.has_latest = h == Held::Ok;
         if (h == Held::Missing) {
@@ -879,6 +886,7 @@ std::string board_fetch(const std::string& data, const ReleaseIn& in, const Sony
     g.version = e->version;
     g.base = e->base;
     g.sig_sha = e->sig_sha;
+    g.sig = e->sig;
     g.size = e->size;
     g.sig_size = e->sig_size;
     g.seq = e->seq;

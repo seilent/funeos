@@ -161,6 +161,7 @@ extern const char* const kA30LostWriting;
 extern const char* const kA30LostCut;
 extern const char* const kA30NoRelease;
 extern const char* const kA30ReleaseBad;
+extern const char* const kSigMissing;
 extern const char* const kA30NoSession;
 extern const char* const kA30NoSessionCut;
 extern const char* const kA30OtherDevice;

@@ -142,70 +142,13 @@ std::string head_why(const uint8_t* raw, uint64_t file_size, const UptBoard& b, 
     return "container size";
 }
 
-std::string unpacked_dir() { return path_join(data_dir(), "unpacked"); }
-
-std::string board_pair(const std::string& dir, const UptBoard& b, Release& out)
+std::string board_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, Release& out)
 {
     out.dir = dir;
-    out.upt = out.given = path_join(dir, b.file);
+    out.upt = path_join(dir, b.file);
     out.sig = path_join(dir, b.sig);
     if (!file_size(out.upt, out.size))
         return std::string("no ") + b.file + " in " + dir;
-    std::vector<uint8_t> buf(kChunk);
-    size_t n = (size_t)std::min<uint64_t>(out.size, sig::kFwStatementMax + sig::kFwTrailerTail);
-    FILE* in = open_file(out.upt, "rb");
-    std::string inside;
-    uint64_t body = out.size;
-    if (in && seek_file(in, out.size - n) && fread(buf.data(), 1, n, in) == n)
-        body -= sig::fw_tail(buf.data(), n, inside);
-    if (!in || inside.empty()) {
-        if (in)
-            fclose(in);
-        return "";
-    }
-    Release to;
-    to.dir = unpacked_dir();
-    to.upt = path_join(to.dir, b.file);
-    to.sig = path_join(to.dir, b.sig);
-    std::string part = to.upt + ".part";
-    bool ok = make_dirs(to.dir) && remove_file(part);
-    if (absolute_path(dir) != absolute_path(to.dir))
-        ok = ok && remove_file(to.sig) && remove_file(to.upt);
-    uint64_t room = 0;
-    if (ok && free_space(to.dir, room) && room < body) {
-        fclose(in);
-        return std::string("not enough free space for a copy of ") + b.file;
-    }
-    FILE* f = ok && seek_file(in, 0) ? open_new(part) : nullptr;
-    ok = f;
-    for (uint64_t at = 0; ok && at < body;) {
-        size_t want = (size_t)std::min<uint64_t>(kChunk, body - at);
-        ok = fread(buf.data(), 1, want, in) == want && fwrite(buf.data(), 1, want, f) == want;
-        at += want;
-    }
-    ok = ok && flush_file(f);
-    ok = f && fclose(f) == 0 && ok;
-    fclose(in);
-    ok = ok && remove_file(to.sig) && rename_file(part, to.upt) && write_file(to.sig, inside);
-    if (!ok)
-        remove_file(part);
-    if (!ok)
-        return std::string("cannot write a copy of ") + b.file + " in " + to.dir;
-    out.dir = to.dir;
-    out.upt = to.upt;
-    out.sig = to.sig;
-    out.size = body;
-    return "";
-}
-
-std::string board_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, Release& out)
-{
-    std::string pair = board_pair(dir, b, out);
-    if (!pair.empty())
-        return pair;
-    std::string st;
-    if (!read_file(out.sig, st))
-        return std::string("no ") + b.sig + " in " + dir;
     if (out.size < kUptHead)
         return std::string(b.file) + " is too small";
     FILE* f = open_file(out.upt, "rb");
@@ -226,8 +169,15 @@ std::string board_check(const std::string& dir, const ReleasePolicy& p, const Up
             why = head_why(buf.data(), out.size, b, out.head);
             if (!why.empty())
                 break;
+            if (!upt_inside(out.head, buf.data(), [f](uint8_t* p, size_t n, uint64_t off) {
+                    return seek_file(f, off) && fread(p, 1, n, f) == n;
+                }) || !seek_file(f, want)) {
+                why = "the space behind an entry did not read";
+                break;
+            }
         }
         whole.add(buf.data(), want);
+        upt_fill(out.head, buf.data(), want, at);
         for (size_t i = 0; i < b.entries; i++) {
             const UptEntry& e = out.head.e[i];
             uint64_t lo = std::max(at, e.off), hi = std::min(at + want, e.off + e.size);
@@ -248,12 +198,24 @@ std::string board_check(const std::string& dir, const ReleasePolicy& p, const Up
             return std::string(b.file) + ": entry " + out.head.e[i].name + " does not match its hash";
     }
     sig::FwStatement s;
-    why = sig::fw_problem((const uint8_t*)st.data(), st.size(), b.board, out.size, out.sha, s);
+    std::string from = b.file, st;
+    if (out.head.marked) {
+        why = upt_inside_why(out.head, b.board, out.size, s);
+        sig::FwStatement side;
+        if (!read_file(out.sig, st) ||
+            !sig::fw_problem((const uint8_t*)st.data(), st.size(), b.board, out.size, out.sha, side).empty() ||
+            side.seq != s.seq)
+            out.sig.clear();
+    } else {
+        from = b.sig;
+        if (!read_file(out.sig, st))
+            return "no " + from + " in " + dir;
+        why = sig::fw_problem((const uint8_t*)st.data(), st.size(), b.board, out.size, out.sha, s);
+    }
     if (!why.empty())
-        return std::string(b.sig) + ": " + why;
+        return from + ": " + why;
     if (s.seq != out.head.seq)
-        return std::string(b.sig) + ": seq " + std::to_string(s.seq) + ", the container's " +
-               std::to_string(out.head.seq);
+        return from + ": seq " + std::to_string(s.seq) + ", the container's " + std::to_string(out.head.seq);
     out.seq = s.seq;
     out.version = s.version;
     out.test_signed = sig::test_key(sig::Purpose::Firmware, s.id);
@@ -269,9 +231,11 @@ std::string board_check(const std::string& dir, const ReleasePolicy& p, const Up
 
 std::string board_head(const std::string& dir, const UptBoard& b, Release& out)
 {
-    std::string pair = board_pair(dir, b, out);
-    if (!pair.empty())
-        return pair;
+    out.dir = dir;
+    out.upt = path_join(dir, b.file);
+    out.sig = path_join(dir, b.sig);
+    if (!file_size(out.upt, out.size))
+        return std::string("no ") + b.file + " in " + dir;
     if (out.size < kUptHead)
         return std::string(b.file) + " is too small";
     FILE* f = open_file(out.upt, "rb");
@@ -286,18 +250,6 @@ std::string board_head(const std::string& dir, const UptBoard& b, Release& out)
     return why.empty() ? "" : std::string(b.file) + ": " + why;
 }
 
-}
-
-void unpacked_clear(const std::string& given)
-{
-    std::string dir = unpacked_dir();
-    if (!given.empty() && absolute_path(given) == absolute_path(dir))
-        return;
-    for (const UptBoard* b : {&kA105Board, &kA30Board, &kA40Board, &kA50Board, &kA345Board, &kDX160Board, &kM500Board})
-        for (const std::string& f : {std::string(b->file), std::string(b->sig)}) {
-            remove_file(path_join(dir, f));
-            remove_file(path_join(dir, f + ".part"));
-        }
 }
 
 std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out)

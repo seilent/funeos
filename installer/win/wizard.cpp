@@ -1721,7 +1721,7 @@ bool shot_state(const std::string& name)
         {"card-novolume", Page::Stop, Gate::None, fill(kCardNoVolume, {kRerun}), "Nothing on the player was changed."},
         {"card-nowrite", Page::Stop, Gate::None, fill(kCardNoWrite, {"Select Retry to try again."}),
          "Nothing on the player was changed."},
-        {"card-exfat", Page::Stop, Gate::None, fill(kCardExfat, {releases, kRerun}),
+        {"card-exfat", Page::Stop, Gate::None, fill(kCardExfat, {releases, kRerun, "a105.upt and a105.upt.sig"}),
          "Nothing on the player was changed."},
         {"card-space", Page::Stop, Gate::None, fill(kCardSpace, {"421", "180", kRerun}),
          "Nothing on the player was changed."},

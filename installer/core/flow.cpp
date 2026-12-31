@@ -2454,6 +2454,11 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     return now();
 }
 
+std::string Flow::card_names(const Release& r)
+{
+    return std::string(kA105Board.file) + (r.sig.empty() ? "" : std::string(" and ") + kA105Board.sig);
+}
+
 Flow::Step Flow::card_step(Adb& a, bool funeos)
 {
     bool ready = true, stuck = false, exrw = false;
@@ -2486,7 +2491,7 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
     }
     io_.log.line("the card: " + why);
     if (type == "exfat" && !exrw)
-        return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()}));
+        return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word(), card_names(*rel_)}));
     if (type == "exfat")
         io_.log.line("the card: exfat, and funeOS on the player writes exfat (/etc/funeos/exfat.rw)");
     if (j_.get("card_pushed") == rel_->sha_hex)
@@ -2552,10 +2557,15 @@ std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::s
 Flow::Step Flow::card_push(Adb& a, const std::string& dir)
 {
     const std::string retry = io_.ui.retry(true);
-    const std::string names[2] = {kA105Board.file, kA105Board.sig}, files[2] = {rel_->upt, rel_->sig};
+    const std::string names[2] = {dir + "/" + kA105Board.file, dir + "/" + kA105Board.sig};
+    const std::string files[2] = {rel_->upt, rel_->sig};
+    const int count = rel_->sig.empty() ? 1 : 2;
     uint64_t sizes[2] = {rel_->size, 0}, kb = 0, card_kb = 0, freed = 0, done = 0, said = 0;
-    if (!file_size(rel_->sig, sizes[1]))
+    if (count == 2 && !file_size(rel_->sig, sizes[1]))
         return fail(rel_->sig + " did not read.");
+    Step w;
+    if (sig_missing(a, *rel_, kA105Board, kFuneosSeq, w))
+        return w;
     std::string out, fs, blocks, used, avail, why;
     int rc = -1;
     bool ran = sh(a, "df -k " + quoted(dir), out, rc);
@@ -2570,7 +2580,7 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
         return lost() ? reconnect() : stop("card_copy", fill(kCardNotCopied, {a.error(), retry}));
     for (int i = 0; i < 2; i++) {
         SyncStat st;
-        if (a.stat(dir + "/" + names[i], st) && (st.mode & 0170000) == 0100000)
+        if (a.stat(names[i], st) && (st.mode & 0170000) == 0100000)
             freed += st.size;
     }
     a.sync_end();
@@ -2583,13 +2593,13 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
                                                     std::to_string(kb * 1024 / kMb), rerun_word()}));
     std::string rm = "rm -f";
     for (const std::string& n : names)
-        rm += " " + quoted(dir + "/" + n) + " " + quoted(dir + "/" + n + ".part");
+        rm += " " + quoted(n) + " " + quoted(n + ".part");
     ran = sh(a, rm, out, rc);
     if (!ran || rc != 0)
         why = !ran ? a.error() : "rm -f: exit " + std::to_string(rc);
-    const std::string parts[2] = {dir + "/" + names[0] + ".part", dir + "/" + names[1] + ".part"};
+    const std::string parts[2] = {names[0] + ".part", names[1] + ".part"};
     if (why.empty())
-        why = send_files(a, parts, files, 2, 0644, kPushChunk, [&](uint64_t n) {
+        why = send_files(a, parts, files, count, 0644, kPushChunk, [&](uint64_t n) {
             done += n;
             uint64_t t = io_.clock.now_ms() + 1;
             if (!said || t - said >= kProgressMs || done == total) {
@@ -2602,9 +2612,7 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
         return reconnect();
     if (!why.empty() && io_.ui.cancelled())
         return cancelled();
-    std::string mv = "mv " + quoted(dir + "/" + names[0] + ".part") + " " + quoted(dir + "/" + names[0]) + " && mv " +
-                     quoted(dir + "/" + names[1] + ".part") + " " + quoted(dir + "/" + names[1]) + " && sync";
-    ran = why.empty() && sh(a, mv, out, rc);
+    ran = why.empty() && sh(a, move_files(parts, names, count), out, rc);
     if (why.empty() && (!ran || rc != 0))
         why = !ran ? a.error() : "mv: exit " + std::to_string(rc);
     if (lost())
@@ -2620,7 +2628,7 @@ std::string Flow::card_files(Adb& a, const std::string& dir)
     file_size(rel_->sig, sizes[1]);
     const std::string paths[2] = {dir + "/" + kA105Board.file, dir + "/" + kA105Board.sig};
     const std::string shas[2] = {rel_->sha_hex, sha256_file(rel_->sig)};
-    return check_files(a, paths, sizes, shas, 2, [](uint64_t) {});
+    return check_files(a, paths, sizes, shas, rel_->sig.empty() ? 1 : 2, [](uint64_t) {});
 }
 
 std::string Flow::send_files(Adb& a, const std::string* dest, const std::string* src, int n, uint32_t mode,
@@ -2649,6 +2657,23 @@ std::string Flow::send_files(Adb& a, const std::string* dest, const std::string*
     }
     a.sync_end();
     return why;
+}
+
+bool Flow::sig_missing(Adb& a, const Release& r, const UptBoard& b, const char* seq_file, Step& w)
+{
+    uint64_t seq = 0;
+    if (!r.sig.empty() || !fb_number(sh_text(a, "cat " + quoted(seq_file)), seq) || !seq || seq >= kSigInsideSeq)
+        return false;
+    w = told(Outcome::Stopped, "release", fill(kSigMissing, {b.file, b.sig, rerun_word()}), state_name());
+    return true;
+}
+
+std::string Flow::move_files(const std::string* from, const std::string* to, int n)
+{
+    std::string cmd;
+    for (int i = 0; i < n; i++)
+        cmd += "mv " + quoted(from[i]) + " " + quoted(to[i]) + " && ";
+    return cmd + "sync";
 }
 
 std::string Flow::check_files(Adb& a, const std::string* path, const uint64_t* size, const std::string* sha, int n,
@@ -4476,11 +4501,11 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
 #else
         const char* words = exfat ? kCardCheckFirstExfat : kCardCheckFirst;
 #endif
-        return unmounted(stop("card_check", fill(words, {dir_of(rel_->upt), rerun_word()})));
+        return unmounted(stop("card_check", fill(words, {dir_of(rel_->upt), rerun_word(), card_names(*rel_)})));
     };
     auto by_hand = [&](const std::string& cause) {
         io_.log.line("the card: exfat, " + cause);
-        return unmounted(stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()})));
+        return unmounted(stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word(), card_names(*rel_)})));
     };
     Step w = unmounted(now());
     if (w.kind == 2)

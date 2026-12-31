@@ -132,7 +132,7 @@ const char* const kCardNoVolume =
     "player, then {0}.";
 const char* const kCardExfat =
     "funeOS was not copied to the player's microSD card because the card is formatted as exFAT. Put the card in a card "
-    "reader on this computer, copy a105.upt and a105.upt.sig from {0} to the card's top folder, put the card back in "
+    "reader on this computer, copy {2} from {0} to the card's top folder, put the card back in "
     "the player and {1}.";
 const char* const kCardSmall =
     "The microSD card in the player holds {1} MB, and funeOS needs {0} MB. Put a bigger microSD card in the player, "
@@ -147,19 +147,19 @@ const char* const kCardCheckFirst =
     "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
     "reader on this computer and find its drive letter in File Explorer. Right-click Command Prompt in the Start "
     "menu and select Run as administrator. Run chkdsk <the card's letter>: /f to check and repair the card. Then copy "
-    "a105.upt and a105.upt.sig from {0} to the card's top folder, put the card back in the player and {1}.";
+    "{2} from {0} to the card's top folder, put the card back in the player and {1}.";
 #else
 const char* const kCardCheckFirst =
     "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
     "reader on this computer. Find the card's partition with lsblk, by the card's size. Unmount it with sudo umount "
     "/dev/<card partition>. Only then run sudo fsck.vfat -a /dev/<card partition> to check and repair the card. Then "
-    "mount the card, copy a105.upt and a105.upt.sig from {0} to its top folder, put the card back in the player and "
+    "mount the card, copy {2} from {0} to its top folder, put the card back in the player and "
     "{1}.";
 const char* const kCardCheckFirstExfat =
     "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
     "reader on this computer. Find the card's partition with lsblk, by the card's size. Unmount it with sudo umount "
     "/dev/<card partition>. Only then run sudo fsck.exfat -p /dev/<card partition> to check and repair the card. Then "
-    "mount the card, copy a105.upt and a105.upt.sig from {0} to its top folder, put the card back in the player and "
+    "mount the card, copy {2} from {0} to its top folder, put the card back in the player and "
     "{1}.";
 #endif
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
@@ -296,6 +296,8 @@ const char* const kA30NoSessionCutNoBand =
     "The player did not answer in download mode ({0}). Unplug it and leave it off, then run the installer again to "
     "finish.";
 const char* const kA30NoRelease = "No funeOS release for this player was found ({0}). {1}";
+const char* const kSigMissing =
+    "No {1} found beside {0}. The funeOS version on the player needs both files. Put {1} there, then {2}.";
 const char* const kA30ReleaseBad = "{0} failed its check ({1}). Put the whole file there, then {2}.";
 const char* const kA30NoSession = "The player did not answer in download mode ({0}). Unplug it, hold Power until the "
                                   "logo appears, then run the installer again.";

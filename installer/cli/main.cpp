@@ -895,11 +895,9 @@ int run(const std::vector<std::string>& argv, bool wizard)
     if (!lock.take(data, why))
         return fail(why);
 #ifdef _WIN32
-    if (wizard) {
-        unpacked_clear(args.release_dir);
+    if (wizard)
         return wizard_main(
             {data, args.release_dir, args.feed, args.backup, args.gpt, FUNEOS_INSTALL_VERSION, g_token, g_here});
-    }
 #endif
     if (args.words[0] == "status")
         return status(data, args);
@@ -909,7 +907,6 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fbcheck(data, args);
     if (args.words[0] == "dx160check")
         return dx160check(data, args);
-    unpacked_clear(args.release_dir);
     return flow(data, args);
 }
 

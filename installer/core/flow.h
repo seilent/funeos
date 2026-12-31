@@ -389,10 +389,13 @@ private:
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
     Step card_step(Adb& a, bool funeos);
     std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type, bool& exrw);
+    static std::string card_names(const Release& r);
     Step card_push(Adb& a, const std::string& dir);
     std::string card_files(Adb& a, const std::string& dir);
     std::string send_files(Adb& a, const std::string* dest, const std::string* src, int n, uint32_t mode, size_t chunk,
                            const std::function<void(uint64_t)>& sent);
+    bool sig_missing(Adb& a, const Release& r, const UptBoard& b, const char* seq_file, Step& w);
+    static std::string move_files(const std::string* from, const std::string* to, int n);
     std::string check_files(Adb& a, const std::string* path, const uint64_t* size, const std::string* sha, int n,
                             const std::function<void(uint64_t)>& read);
     Step fastboot_step(const Seen& s);

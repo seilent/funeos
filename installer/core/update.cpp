@@ -358,12 +358,16 @@ Flow::Step Flow::up_push(Adb& a, const Seen& s, const Release& r, const UptBoard
     const std::string dir = kUpDir;
     const std::string names[2] = {dir + "/" + b.file, dir + "/" + b.sig};
     const std::string files[2] = {r.upt, r.sig};
+    const int count = r.sig.empty() ? 1 : 2;
     uint64_t sizes[2] = {r.size, 0};
-    if (!file_size(r.sig, sizes[1]))
+    if (count == 2 && !file_size(r.sig, sizes[1]))
         return fail(r.sig + " did not read.");
+    Step w;
+    if (sig_missing(a, r, b, kFuneosSeq, w))
+        return w;
     if (!ow_.rel && j_.get("pushed") == r.sha_hex) {
         bool held = a.sync_start();
-        for (int i = 0; i < 2 && held; i++) {
+        for (int i = 0; i < count && held; i++) {
             SyncStat st;
             held = a.stat(names[i], st) && (st.mode & 0170000) == 0100000 && st.size == (uint32_t)sizes[i];
         }
@@ -400,15 +404,14 @@ Flow::Step Flow::up_push(Adb& a, const Seen& s, const Release& r, const UptBoard
         wait_line(fill(words, {mb_up(sent), mb_up(total)}));
     };
     const std::string parts[2] = {names[0] + ".part", names[1] + ".part"}, shas[2] = {r.sha_hex, sha256_file(r.sig)};
-    why = send_files(a, parts, files, 2, 0600, kUpChunk, [&](uint64_t n) { tick(kM500Copying, n); });
+    why = send_files(a, parts, files, count, 0600, kUpChunk, [&](uint64_t n) { tick(kM500Copying, n); });
     sent = said = 0;
     if (why.empty())
-        why = check_files(a, parts, sizes, shas, 2, [&](uint64_t n) { tick(kM500Checking, n); });
+        why = check_files(a, parts, sizes, shas, count, [&](uint64_t n) { tick(kM500Checking, n); });
     if (pulled(!why.empty()))
         return reconnect();
     if (why.empty()) {
-        cmd = "mv " + quoted(parts[0]) + " " + quoted(names[0]) + " && mv " + quoted(parts[1]) + " " +
-              quoted(names[1]) + " && sync";
+        cmd = move_files(parts, names, count);
         ran = sh(a, cmd, out, rc);
         if (pulled(!ran))
             return reconnect();

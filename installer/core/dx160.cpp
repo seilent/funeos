@@ -620,8 +620,6 @@ bool Flow::dx_release(Step& w)
     auto take = [&] {
         std::string why = head ? release_check(head->dir, release_policy(), dx_.rel)
                                : io_.fetch_dx160(head_word(dx_.cut), dx_.rel);
-        if (head)
-            dx_.rel.given = head->given;
         for (const DX160Head& h : dx_.rel.heads) {
             std::vector<uint8_t> img;
             std::string b = why.empty() && h.kind == "boot" ? dx160_boot(dx_.rel, h, img) : "";
@@ -641,7 +639,7 @@ bool Flow::dx_release(Step& w)
     if (!why.empty()) {
         io_.log.line(why);
         bool gone = !head && why == kNotListed;
-        text = head                    ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
+        text = head                    ? fill(kA30ReleaseBad, {head->upt, why, rerun_word()})
                : !gone                 ? fill(kNotDownloaded, {why, io_.ui.retry(true)})
                : !io_.a105_why.empty() ? io_.a105_why
                                        : fill(kA30NoRelease, {kDX160Board.file, io_.ui.release_folder()});
@@ -2082,9 +2080,9 @@ bool Flow::dx_stage(DxStage& st, Step& w)
                                  : fill(kDX160SameRelease, {io_.ui.release_folder()});
         w = told(Outcome::Failed, "release",
                  outdated ? fill(kInstallerOutdated, {kDownloadUrl})
-                 : other  ? fill(kDX160ReleaseOther, {dx_.rel.given, dx_.rel.version, then})
-                 : files  ? fill(kDX160ReleaseFiles, {dx_.rel.given, then})
-                          : fill(kA30ReleaseBad, {dx_.rel.given, why, rerun_word()}),
+                 : other  ? fill(kDX160ReleaseOther, {dx_.rel.upt, dx_.rel.version, then})
+                 : files  ? fill(kDX160ReleaseFiles, {dx_.rel.upt, then})
+                          : fill(kA30ReleaseBad, {dx_.rel.upt, why, rerun_word()}),
                  state_name());
         return false;
     }

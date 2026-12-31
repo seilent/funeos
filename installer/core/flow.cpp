@@ -2449,7 +2449,7 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     }
     if (!j_.add("preflight", "done"))
         return journal_failed();
-    if (c != 0)
+    if (c != 0 && !m->has(p.version))
         note(fill(kVersionNote, {m->version, p.version}));
     return now();
 }

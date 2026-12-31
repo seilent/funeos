@@ -85,10 +85,15 @@ struct MiscIo {
     int direct = O_DIRECT;
 };
 
+struct StockSet {
+    std::string version, vbmeta_md5, m4_os_md5, vendor_md5;
+};
+
 struct StockRows {
     std::string version, vendor_md5, m4_os_md5, vbmeta_md5;
     uint64_t vendor_bytes = 0, m4_os_bytes = 0, vbmeta_bytes = 0;
     std::vector<std::pair<std::string, uint64_t>> parts;
+    std::vector<StockSet> also;
 };
 
 struct StockCopyIo {

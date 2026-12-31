@@ -14,7 +14,7 @@ MODELS = [f"icx1293_{i:03d}" for i in range(6)]
 IMAGES = [("m4_os.img", 40960), ("vendor.img", 209715200)]
 RELOCK = [("vbmeta", 4096), ("boot", 50331648), ("dtbo", 4194304), ("system", 3145728000), ("vendor", 209715200),
           ("bootloader", 6963200)]
-KINDS = {"version", "m4_os.img", "vendor.img", "relock", "part", "bootb"}
+KINDS = {"version", "m4_os.img", "vendor.img", "also", "relock", "part", "bootb"}
 
 
 def stop(why):
@@ -68,7 +68,7 @@ def service(d):
 
 old = [line.split() for line in open(table) if line.strip()]
 for r in old:
-    if len(r) < 3 or r[1] not in KINDS or (r[1] == "bootb" and len(r) != 4):
+    if len(r) < 3 or r[1] not in KINDS or (r[1] == "bootb" and len(r) != 4) or (r[1] == "also" and len(r) != 6):
         stop(f"{table}: row {' '.join(r)} not known")
 parts = [r for r in old if r[0] == MODELS[0] and r[1] == "part"]
 if len(parts) != 28:
@@ -97,7 +97,8 @@ for m in MODELS:
     for r in bootb:
         if r[3].startswith("stock-") and r[2] != boot:
             stop(f"{table}: bootb {r[2]} {r[3]} is not {m}'s stock boot {boot}")
-    out += rows
+    also = [" ".join(r) for r in old if r[0] == m and r[1] == "also"]
+    out += rows[:3] + also + rows[3:]
     out += [" ".join([m] + r[1:]) for r in parts]
     out += [" ".join(r) for r in bootb]
 with open(dest + ".tmp", "w") as f:

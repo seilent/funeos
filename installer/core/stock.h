@@ -25,14 +25,20 @@ struct StockPart {
     uint64_t start = 0, size = 0;
 };
 
+struct StockSet {
+    std::string version, vbmeta, m4_os, vendor;
+};
+
 struct StockModel {
     std::string id, version;
     StockImage m4_os, vendor;
+    std::vector<StockSet> also;
     std::vector<StockRelock> relock;
     std::vector<StockPart> parts;
     std::vector<std::pair<std::string, std::string>> bootb;
     const StockRelock* relock_row(const std::string& name) const;
     const StockPart* part(const std::string& name) const;
+    bool has(const std::string& version) const;
 };
 
 struct StockTable {

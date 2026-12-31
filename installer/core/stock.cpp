@@ -101,6 +101,12 @@ std::string row(StockModel& m, const std::vector<std::string>& w)
         return image_row(m.m4_os, w, kM4osBytes);
     if (kind == "vendor.img")
         return image_row(m.vendor, w, kVendorBytes);
+    if (kind == "also") {
+        if (w.size() != 6 || !version_text(w[2]) || !md5_text(w[3]) || !md5_text(w[4]) || !md5_text(w[5]))
+            return "want <model> also <n.n.n> <vbmeta md5> <m4_os.img md5> <vendor.img md5>";
+        m.also.push_back({w[2], w[3], w[4], w[5]});
+        return "";
+    }
     if (kind == "relock") {
         uint64_t n = 0;
         if (w.size() != 5 || !number(w[3], n) || !md5_text(w[4]))
@@ -150,6 +156,14 @@ const StockPart* StockModel::part(const std::string& name) const
         if (p.name == name)
             return &p;
     return nullptr;
+}
+
+bool StockModel::has(const std::string& v) const
+{
+    for (const StockSet& s : also)
+        if (version_cmp(v, s.version) == 0)
+            return true;
+    return false;
 }
 
 const StockModel* StockTable::find(const std::string& id) const

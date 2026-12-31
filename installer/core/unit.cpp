@@ -192,7 +192,7 @@ void stock_orientation(StatusIo& io, UnitStatus& st, const std::string& slot)
         return;
     }
     int c = version_cmp(st.version, m->version);
-    if (c != 0)
+    if (c != 0 && !m->has(st.version))
         st.notes.push_back(fill(kVersionNote, {m->version, st.version}));
     Orientation o = Orientation::stock_on(slot);
     if (o.valid())

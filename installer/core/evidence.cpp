@@ -253,7 +253,13 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         c.why = o.s_part("vendor") + ": " + vwhy;
     else if (!mr)
         c.why = o.s_part("m4_os") + ": " + mwhy;
-    bool vendor_ok = v == m.vendor.md5;
+    const StockSet* also = nullptr;
+    for (const StockSet& s : m.also)
+        if (c.read_ok && v == s.vendor && m4 == s.m4_os)
+            also = &s;
+    if (also)
+        c.reads.push_back("vendor and m4_os are Sony " + also->version + "'s");
+    bool vendor_ok = v == m.vendor.md5 || also;
     if (c.read_ok && !vendor_ok && !with_system) {
         std::string out, want = instwords::avb_model(m.id, o.s_slot());
         int rc = -1, models = 0;
@@ -280,7 +286,7 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
             c.reads.push_back("avbcheck names no " + want);
         vendor_ok = ran && rc == 0 && named && passed;
     }
-    c.source_ok = c.read_ok && vendor_ok && m4 == m.m4_os.md5;
+    c.source_ok = c.read_ok && vendor_ok && (m4 == m.m4_os.md5 || also);
     std::vector<std::string> differ;
     bool by_vbmeta = true;
     for (const StockRelock& r : m.relock) {
@@ -291,7 +297,8 @@ StockCheck check_stock_slot(Adb& a, const StockModel& m, const Orientation& o, b
         if (r.name == "vendor")
             got = v;
         else if (ok)
-            c.reads.push_back(o.s_part(r.name) + " " + got + ", row " + r.md5);
+            c.reads.push_back(o.s_part(r.name) + " " + got + ", row " +
+                              (also && r.name == "vbmeta" ? also->vbmeta : r.md5));
         if (!ok) {
             c.read_ok = false;
             if (c.why.empty())

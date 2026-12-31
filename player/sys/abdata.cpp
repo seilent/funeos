@@ -183,6 +183,7 @@ namespace {
 
 struct CopyPair {
     std::string kind, src, dst, src_name, row_md5, full;
+    std::string version;
     uint64_t row_bytes = 0, size = 0;
 };
 
@@ -835,6 +836,8 @@ bool stock_rows(const std::string& table, const std::string& model, StockRows& o
         } else if (f[1] == "m4_os.img" && f.size() == 4 && md5_text(f[2])) {
             out.m4_os_md5 = f[2];
             out.m4_os_bytes = count_of(f[3]);
+        } else if (f[1] == "also" && f.size() == 6 && md5_text(f[3]) && md5_text(f[4]) && md5_text(f[5])) {
+            out.also.push_back({f[2], f[3], f[4], f[5]});
         } else if (f[1] == "part" && f.size() == 5) {
             out.parts.emplace_back(f[2], count_of(f[4]));
         } else if (f[1] == "relock" && f.size() == 5 && f[2] == "vbmeta" && md5_text(f[4])) {
@@ -938,6 +941,12 @@ int stock_copy(const StockCopyIo& c)
             fed.update(d, n);
             return !halted(c);
         };
+        p.version = rows.version;
+        for (const StockSet& s : rows.also)
+            if (have != p.row_md5 && have == (p.kind == "vendor" ? s.vendor_md5 : s.m4_os_md5)) {
+                p.row_md5 = have;
+                p.version = s.version;
+            }
         std::string avb =
             p.kind == "vendor" && (have != p.row_md5 || !zero) ? stock_avb(c, false, p.size, feed).vendor : "";
         if (avb == "stopped")
@@ -949,6 +958,9 @@ int stock_copy(const StockCopyIo& c)
             return refuse(p.src_name + " not zero after " + std::to_string(p.row_bytes) + " bytes" + also);
         p.full = avb.empty() ? whole.hex() : fed.hex();
     }
+    if (pairs[0].version != pairs[1].version)
+        return refuse(pairs[0].src_name + " is Sony " + pairs[0].version + ", " + pairs[1].src_name + " is Sony " +
+                      pairs[1].version);
     int rc = 0;
     for (const CopyPair& p : pairs) {
         std::string line = instwords::kStockCopy + p.kind + " ";

@@ -269,7 +269,15 @@ export class Music {
 
   addInto(target, src) {
     const extra = src.view ? revs(this.app, src.view) : {};
-    return this.app.request('PL_EDIT', Object.assign({ op: 'add' }, target, src, extra)).catch(this.fail('add to playlist'));
+    return this.put(Object.assign({ op: 'add' }, target, src, extra));
+  }
+
+  put(body) {
+    return this.app.request('PL_EDIT', body).then((r) => {
+      if (r)
+        this.say(r.added ? '' : 'already in ' + (body.favorites ? FAVORITES : r.name));
+      return r;
+    }, this.fail('add to playlist'));
   }
 
   say(text) {
@@ -381,7 +389,7 @@ export class Music {
       const send = (body) => {
         shut();
         const extra = src.view ? revs(this.app, src.view) : {};
-        this.app.request('PL_EDIT', Object.assign(body, src, extra)).catch(this.fail('add to playlist'));
+        this.put(Object.assign(body, src, extra));
       };
       const fav = el('button', 'pick f-sb10', FAVORITES);
       fav.onclick = () => send({ op: 'add', favorites: true });

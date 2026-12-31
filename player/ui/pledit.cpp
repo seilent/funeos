@@ -671,7 +671,7 @@ size_t PlaylistEdits::add_bytes(const std::string& source, const std::vector<uin
         return list_add_bytes(d, *snap_, tracks, false, false);
     }
     Edit* e = load(source);
-    return e ? list_add_bytes(e->d, *snap_, tracks, false, false) : 0;
+    return e ? list_add_bytes(e->d, *snap_, tracks, false, true) : 0;
 }
 
 bool PlaylistEdits::internal(const std::vector<uint32_t>& tracks) const
@@ -687,7 +687,7 @@ int PlaylistEdits::add(const std::string& source, const std::vector<uint32_t>& t
     Edit* e = snap_ ? load(source) : nullptr;
     if (!e)
         return -1;
-    int n = e->d.add(*snap_, tracks, false, false);
+    int n = e->d.add(*snap_, tracks, false, true);
     if (n)
         save(*e, by);
     return n;

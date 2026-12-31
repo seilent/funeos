@@ -1338,8 +1338,9 @@ constexpr NoticeRow kNoticeRows[] = {
     {"logs copied", "*", "Logs copied, {b}", true},
     {"logs downloaded", "*", "Logs downloaded, {b}", true},
     {"added to *", kCountWords, "{b} added to {a}"},
+    {"added to *", "* already there", "Added to {a}, {b} already there"},
     {"added to favorites", "*", nullptr},
-    {"already in favorites", "*", nullptr},
+    {"already in *", "*", "Already in {a}"},
     {"removed from favorites", "*", nullptr},
     {"disliked", "*", nullptr},
     {"dislike removed", "*", nullptr},
@@ -38562,11 +38563,13 @@ void App::run_pick(int i, int64_t now)
         return;
     show_lists(now);
     log_info("funeos: add to playlist, %d of %zu songs, %.2f ms\n", n, tracks.size(), (prof::mono_ns() - t0) / 1e6);
-    const bool favs = favs_ && src == favs_->list().source, had = !n && favs;
-    size_t in = favs ? tracks.size() : (size_t)std::max(n, 0);
-    bool part = !had && in && in < sheet_.queued;
-    toast_.show(now, had ? "already in favorites" : "added to " + name,
-                part ? std::to_string(in) + " of " + songs_label(sheet_.queued) : sheet_.title);
+    size_t all = std::unordered_set<uint32_t>(tracks.begin(), tracks.end()).size(),
+           had = src.empty() || (size_t)n >= all ? 0 : all - (size_t)n;
+    std::string more = !n                              ? sheet_.title
+                       : tracks.size() < sheet_.queued ? std::to_string(n) + " of " + songs_label(sheet_.queued)
+                       : had                           ? songs_label(had) + " already there"
+                                                       : sheet_.title;
+    toast_.show(now, (n ? "added to " : "already in ") + name, more);
 }
 
 void App::run_entry_verb(const std::string& verb, int64_t now)

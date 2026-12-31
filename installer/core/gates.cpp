@@ -656,7 +656,8 @@ const char* const kDX160BackFirst = "To put iBasso's firmware back, {0}. After t
 const char* const kDX160RestoreCut =
     "A restore of iBasso's firmware on this player was interrupted. To finish it, {0}.";
 const char* const kDX160AsItWas = "The player holds iBasso's firmware as it was. Run install again.";
-const char* const kDX160RestoreAsk = "Restore iBasso's firmware. funeOS and its data on the player are erased.";
+const char* const kDX160RestoreAsk = "Restore iBasso's firmware. funeOS and the player's internal storage are erased, "
+                                     "music included.";
 const char* const kDX160CopyBack = "Android starts as new. Copy your files back from {0}.";
 const char* const kDX160OlderSet =
     "The newest backup ({0}) cannot be used, so the older one of {1} ({2}) is restored.";

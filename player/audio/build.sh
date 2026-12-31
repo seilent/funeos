@@ -142,7 +142,11 @@ if ((lsmode == 0)); then
     cp "$opus/COPYING" "$lic/opus.txt"
     cp "$opusfile/COPYING" "$lic/opusfile.txt"
     cp "$wavpack/COPYING" "$lic/wavpack.txt"
-    [[ $board == pb ]] || cp "$tinyalsa/NOTICE" "$lic/tinyalsa.txt"
+    [[ $board == pb ]] || {
+        cat "$tinyalsa/NOTICE"
+        echo
+        sed -n '2,/^\*\*\//{/^\*\*\//!s/^\*\* \{0,1\}//p}' "$tinyalsa/src/pcm_hw.c"
+    } > "$lic/tinyalsa.txt"
     sed -n '/^This software is available as a choice/,$p' "$drflac/dr_flac.h" | sed '$d' > "$lic/dr_libs.txt"
 fi
 

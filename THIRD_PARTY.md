@@ -486,13 +486,17 @@ These parts of the images are not built here.
 - ALAC: Copyright (c) 2011 Apple Inc. All rights reserved.
 - libogg, Tremor: Copyright (c) 2002, Xiph.org Foundation.
 - Opus: Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO, Gregory
-  Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon.
+  Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon. Copyright (c) 2013, Koen Vos. All rights reserved.
+  Copyright (c) 2013 Parrot, Copyright (c) 2014 Vidyo, Copyright (c) 2017 Google Inc.
 - opusfile: Copyright (c) 1994-2013 Xiph.Org Foundation and contributors.
-- WavPack: Copyright (c) 1998 - 2025 David Bryant. All rights reserved.
-- tinyalsa: Copyright 2011, The Android Open Source Project.
+- WavPack: Copyright (c) 1998 - 2026 David Bryant, Copyright (c) 1998 - 2013 Conifer Software. All rights reserved.
+- tinyalsa: Copyright 2011, The Android Open Source Project, Copyright (c) 2019-2020, The Linux Foundation.
 - libjpeg-turbo: Copyright (C)2009-2023 D. R. Commander. All Rights Reserved. Copyright (C)2015 Viktor Szathmáry.
   All Rights Reserved. This software is based in part on the work of the Independent JPEG Group (copyright (C)
-  1991-2020, Thomas G. Lane, Guido Vollbeding).
+  1991-2020, Thomas G. Lane, Guido Vollbeding). Copyright (C) 2015, 2020 Google, Inc., 2019-2020 Arm Limited, 2015-2016,
+  2018 Matthieu Darbois, 2011-2016 Siarhei Siamashka, 2015 Intel Corporation, 2013-2014 Linaro Limited, 2013-2014 MIPS
+  Technologies, Inc., 2009, 2012 Pierre Ossman for Cendio AB, 2009-2011 Nokia Corporation and/or its subsidiary(-ies),
+  1999-2006 MIYASAKA Masaru, and the other holders its sources name.
 - libspng: Copyright (c) 2018-2023, Randy <randy408@protonmail.com>. All rights reserved.
 - zlib: (C) 1995-2024 Jean-loup Gailly and Mark Adler.
 - dr_libs: Copyright 2023 David Reid.

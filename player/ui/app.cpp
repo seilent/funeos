@@ -56655,7 +56655,9 @@ Chrome* App::chrome_look(bool leave, ChromeLook& l)
     for (int i = 0; i < ch->pivots(); i++) {
         ChromePart p = pv;
         if (grows && leave)
-            p = ChromePart{0, 0, kOne, !(start && m.start_drawn && i == act)};
+            p = ChromePart{0, 0, kOne,
+                           i == act ? !(start && m.start_drawn)
+                                    : !v.reversed() || pv.hidden || v.moving(Part::Word, at)};
         if ((k == MoveKind::T4m || k == MoveKind::T4a) && !leave && i == act && v.at(Part::Word, Prop::A, at) > 0)
             p.hidden = true;
         if (m.morph && i == mp && (morphing || leave) && (leave || drawn || k != MoveKind::T4)) {

@@ -2563,9 +2563,6 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
     uint64_t sizes[2] = {rel_->size, 0}, kb = 0, card_kb = 0, freed = 0, done = 0, said = 0;
     if (count == 2 && !file_size(rel_->sig, sizes[1]))
         return fail(rel_->sig + " did not read.");
-    Step w;
-    if (sig_missing(a, *rel_, kA105Board, kFuneosSeq, w))
-        return w;
     std::string out, fs, blocks, used, avail, why;
     int rc = -1;
     bool ran = sh(a, "df -k " + quoted(dir), out, rc);

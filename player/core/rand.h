@@ -2,9 +2,9 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <mutex>
 #include <poll.h>
 #include <sys/random.h>
 #include <unistd.h>
@@ -17,55 +17,59 @@ inline std::atomic<bool> g_random_ready{false};
 
 constexpr size_t kRandomSeed = 16;
 
+struct RandomSeed {
+    std::mutex m;
+    uint8_t b[kRandomSeed] = {};
+    size_t got = 0;
+};
+
+inline RandomSeed g_random_seed;
+
+inline bool random_gather()
+{
+    if (g_random_ready.load(std::memory_order_acquire))
+        return true;
+    RandomSeed& s = g_random_seed;
+    std::lock_guard<std::mutex> l(s.m);
+    if (g_random_ready.load(std::memory_order_relaxed))
+        return true;
+    if (s.got < sizeof s.b) {
+        int fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (fd < 0)
+            return false;
+        ssize_t r = read(fd, s.b + s.got, sizeof s.b - s.got);
+        int e = r < 0 ? errno : EAGAIN;
+        close(fd);
+        if (r > 0)
+            s.got += (size_t)r;
+        if (s.got < sizeof s.b) {
+            errno = e;
+            return false;
+        }
+    }
+    int fd = open("/dev/urandom", O_WRONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    ssize_t r = write(fd, s.b, sizeof s.b);
+    int e = r < 0 ? errno : EIO;
+    close(fd);
+    if (r != (ssize_t)sizeof s.b) {
+        errno = e;
+        return false;
+    }
+    explicit_bzero(s.b, sizeof s.b);
+    s.got = 0;
+    g_random_ready.store(true, std::memory_order_release);
+    return true;
+}
+
+inline bool random_waits() { return !board::kGetrandom && !g_random_ready.load(std::memory_order_acquire); }
+
 inline ssize_t urandom_fill(void* b, size_t n)
 {
-    int fd;
-    if (!g_random_ready.load(std::memory_order_acquire)) {
-        char t[16];
-        fd = open("/proc/sys/kernel/random/entropy_avail", O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
-            return -1;
-        ssize_t r = read(fd, t, sizeof t - 1);
-        int e = errno;
-        close(fd);
-        if (r < 0) {
-            errno = e;
-            return -1;
-        }
-        t[r] = 0;
-        char* end;
-        errno = 0;
-        long bits = strtol(t, &end, 10);
-        if (errno || end == t || (*end && *end != '\n')) {
-            errno = EIO;
-            return -1;
-        }
-        if (bits < (long)kRandomSeed * 8) {
-            errno = EAGAIN;
-            return -1;
-        }
-        uint8_t s[kRandomSeed];
-        fd = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
-        if (fd < 0)
-            return -1;
-        r = read(fd, s, sizeof s);
-        e = r < 0 ? errno : EAGAIN;
-        close(fd);
-        if (r == (ssize_t)sizeof s) {
-            fd = open("/dev/urandom", O_WRONLY | O_CLOEXEC);
-            r = fd < 0 ? -1 : write(fd, s, sizeof s);
-            e = r < 0 ? errno : EIO;
-            if (fd >= 0)
-                close(fd);
-        }
-        explicit_bzero(s, sizeof s);
-        if (r != (ssize_t)sizeof s) {
-            errno = e;
-            return -1;
-        }
-        g_random_ready.store(true, std::memory_order_release);
-    }
-    fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (!random_gather())
+        return -1;
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return -1;
     size_t got = 0;

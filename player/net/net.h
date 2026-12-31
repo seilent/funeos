@@ -189,6 +189,8 @@ private:
     void fail_all(NetResult res, const std::string& why);
     void seed(int64_t now);
     bool tls_waits() const;
+    void random_watch();
+    void random_read();
     void arm(int fd, uint64_t tag, uint32_t ev, uint32_t& have);
     void timers(int64_t now);
     int64_t next_deadline() const;
@@ -205,7 +207,7 @@ private:
     NetClock* clock_;
     std::unique_ptr<TlsContext> tls_;
     bool tls_up_ = false;
-    int64_t seed_at_ = -1;
+    int64_t seed_at_ = -1, random_from_ = -1;
     std::atomic<bool> down_{false};
     std::thread th_;
     mutable std::mutex mu_, smu_;
@@ -216,7 +218,7 @@ private:
     uint64_t next_id_ = 1;
     uint32_t holds_ = 0;
     bool held_ = false, page_ = false;
-    int ep_ = -1, wake_ = -1;
+    int ep_ = -1, wake_ = -1, random_fd_ = -1;
     NetStats st_;
 
     std::map<uint64_t, std::unique_ptr<Req>> reqs_;
@@ -239,7 +241,7 @@ private:
     uint64_t sntp_x_ = 0;
     int64_t sntp_until_ = -1, sntp_retry_at_ = -1, sntp_miss_at_ = -1;
     size_t sntp_retries_ = 0, sntp_late_ = 0;
-    bool sntp_done_ = false, sntp_got_ = false;
+    bool sntp_done_ = false, sntp_got_ = false, sntp_held_ = false;
 };
 
 int64_t net_now_ms();

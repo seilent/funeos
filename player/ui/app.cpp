@@ -726,6 +726,7 @@ void App::start(int64_t now)
     saver_.set_position([this] { return saver_position(); });
     saver_.set_position_at([this](int64_t at) { return saver_position_at(at); });
     saver_.set_running([this] { return saver_running(); });
+    saver_.set_seeking([this] { return ramp_.on() || (player_ && player_->position_held()); });
     saver_.set_art([this] { return saver_art(); });
     artist_.start();
     album_.start();

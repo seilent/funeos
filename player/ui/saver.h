@@ -139,7 +139,7 @@ public:
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
-    static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000, kMvWholeMs = 1200;
+    static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000, kMvWholeMs = 1200, kMvJoinMs = 3000;
     static constexpr int64_t kMvSliceNs = 2000000, kMvNearNs = 4000000, kMvFreshNs = 300000, kMvNearMs = 500;
     static constexpr size_t kWarmQueued = 128;
     static_assert(kPhases > 0 && Fonts::kPhaseSteps % kPhases == 0, "a lane phase is a whole font phase step");
@@ -245,6 +245,7 @@ public:
     const Words* wanted_words() const { return want_words_.get(); }
     void set_position_at(std::function<int64_t(int64_t at)> f) { pos_at_ = std::move(f); }
     void set_running(std::function<bool()> f) { run_ = std::move(f); }
+    void set_seeking(std::function<bool()> f) { seeking_ = std::move(f); }
     enum class Cover : uint8_t { Ready, Wait, None, Failed };
     struct Art {
         std::shared_ptr<const Image> full;
@@ -1652,7 +1653,9 @@ private:
         bool block = false;
         int bdx = 0, bdy = 0;
         int64_t cover_off = -1, leave_ms = -1;
-        bool fall = false;
+        bool fall = false, joined = false, mute = false, risen = false;
+        int probed = 0;
+        bool awaits() const { return joined && ready && in_at < 0 && leave < 0 && !mute; }
         uint32_t drawn = 0, covers = 0, cuts = 0, cover_by = 0;
         MvReach reach;
     };
@@ -1675,7 +1678,7 @@ private:
     void mv_glyph_reach(Weight wt, bool serif, int cls, int p, int& up, int& dn);
     std::vector<uint8_t> mv_rule_cov_;
     CoverRuns mv_rule_runs_, mv_rule_row_;
-    void mv_rule_ops(Frame& f, int64_t pos, int a, uint16_t& op, uint16_t end, int tail) const;
+    void mv_rule_ops(Frame& f, int64_t pos, int64_t now, int a, uint16_t& op, uint16_t end, int tail) const;
     struct MvPlanJob {
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
@@ -1746,14 +1749,15 @@ private:
         uint32_t no = 0;
         std::vector<MvBand> bands;
     };
-    static constexpr int kMvSweepMs = 50, kMvSweeps = (int)(kLeadMs / kMvSweepMs), kMvProbes = 3;
+    static constexpr int kMvSweepMs = 50, kMvSweeps = (int)(kLeadMs / kMvSweepMs), kMvProbes = 3,
+                         kMvJoinProbes = (tok::motion_mvSmallIn >> kFxBits) / (kMvProbes * kMvSweepMs) + 1;
     std::vector<MvOwn> mv_own_;
     std::unique_ptr<Frame> mv_probe_;
     static constexpr int64_t kMvStayMs = 100, kMvLeftMs = 400;
     int64_t mv_ran_ = 0, mv_ran_at_ = 0;
     uint32_t mv_ran_gen_ = 0;
     int mv_sweep_ = 0, mv_sweep_at_ = 0;
-    bool mv_probing_ = false;
+    bool mv_probing_ = false, mv_join_due_ = false;
     bool mv_blur_in() const;
     const MvSlot* mv_slot_of(uint16_t id) const;
     bool mv_pic(uint16_t id, MvPic& p) const;
@@ -1780,6 +1784,11 @@ private:
     void mv_end_covered(const MvSlot& m, int64_t pos, uint32_t mask);
     void mv_text_drop();
     void mv_leave(int64_t now);
+    void mv_jump(int64_t now, int64_t pos);
+    bool mv_joins(const MvPlan& p, int phrase) const;
+    int mv_join_a(const MvSlot& s, int64_t now) const;
+    bool mv_sent(const MvSlot& s, int64_t now) const;
+    void mv_join_step(int64_t now, int64_t pos, bool all);
     const MvSlot* mv_find(int phrase) const;
     void mv_card_swap(int64_t now, int64_t pos);
     int mv_card_fade(int64_t now) const;
@@ -1991,7 +2000,7 @@ private:
     static inline std::atomic<uint32_t> tile_drops_{0};
     std::function<int64_t()> pos_;
     std::function<int64_t(int64_t)> pos_at_;
-    std::function<bool()> run_;
+    std::function<bool()> run_, seeking_;
     std::shared_ptr<const Words> want_words_;
     bool trim_ = true, cjk_ = true;
     mutable std::unordered_map<uint64_t, Rows> rows_;
@@ -2123,7 +2132,7 @@ private:
     bool mv_in_ = true, mv_swap_ = false;
     int64_t mv_dip_at_ = -1, mv_up_at_ = -1, mv_drawn_ = INT64_MIN;
     int mv_drawn_calm_ = 256, mv_drawn_on_ = 256;
-    int64_t mv_push_from_ = -1, mv_seek_ = -1, mv_last_pos_ = -1, mv_last_now_ = -1, mv_card_at_ = -1,
+    int64_t mv_push_from_ = -1, mv_from_ = -1, mv_from_at_ = -1, mv_last_pos_ = -1, mv_last_now_ = -1, mv_card_at_ = -1,
             mv_card_ready_at_ = -1, mv_clk_pos_ = -1, mv_clk_at_ = -1, mv_clk_top_ = -1, mv_clk_step_ = 0,
             mv_last_raw_ = -1;
     bool mv_clk_run_ = false;

@@ -10890,6 +10890,14 @@ void App::np_pose_from(const NpCaught* from)
     if (!from || !mv_.np)
         return;
     move_.from(Part::NpRing, Prop::A, from->ring);
+    if (from->rest) {
+        if (!from->ring) {
+            mv_.np_shift = move_.t0() + ms(tok::motion_t8OutEnd) - from->at;
+            move_.later(-mv_.np_shift);
+        }
+        log_info("funeos: t8 from a fade: alpha %d\n", alpha256(from->ring));
+        return;
+    }
     Xform plane;
     plane.d = mv_.np_d;
     plane.eye = mv_.np_eye;
@@ -12176,6 +12184,7 @@ void App::lyrics_fade(int64_t now, bool key)
             np_.step(now);
             return;
         }
+        fade_seen_ = FadeSeen{np_.lyrics_mode(), false, 256, np_.shown_track()};
         np_pose_end();
         if (std::exchange(keep_view_at_, -1) < 0 || !np_.view_held()) {
             np_drop_view();
@@ -12192,6 +12201,7 @@ void App::lyrics_fade(int64_t now, bool key)
         bd_yield_ = key;
         return;
     }
+    fade_seen_ = FadeSeen{np_.lyrics_mode(), false, 256, np_.shown_track()};
     fonts_.begin_frame(-1);
     layer0_gen_++;
     np_content(layer_[0], var_alpha_, now);
@@ -12295,6 +12305,7 @@ App::FadeLeg App::lyrics_leg(int64_t now)
     FadeLeg l;
     int d = ms(tok::motion_variantFade);
     bool second = lyrics_second(now);
+    l.second = second;
     if (np_.view_held() && second != var_second_) {
         bool late = np_.lyric_late();
         fonts_.begin_frame(-1);
@@ -12338,6 +12349,7 @@ App::FadeLeg App::variant_leg(int64_t now)
     l.ask = var_go_at_ < 0;
     int64_t e = l.ask ? 0 : now - var_go_at_;
     l.held = l.ask || e < out;
+    l.second = !l.held;
     if (!l.held && var_in_at_ < 0) {
         if (np_view_owed() && now - var_go_at_ < kNpVarWaitMs) {
             var_in_wait_ = true;
@@ -12423,16 +12435,15 @@ void App::np_back(int64_t now, const NpCaught* from)
         mv_end(now);
         return;
     }
-    if (var_at_ >= 0) {
-        if (lyr_fade_ && np_.lyrics_mode()) {
-            lyrics_hold_at_ = -1;
-            reverse_lyrics(now);
-            set_lyrics_want(false, now);
-            return;
-        }
-        land_np_fade();
+    if (var_at_ >= 0 && lyr_fade_ && np_.lyrics_mode()) {
+        lyrics_hold_at_ = -1;
+        reverse_lyrics(now);
+        set_lyrics_want(false, now);
+        return;
     }
     if (np_.lyrics_shown()) {
+        if (var_at_ >= 0)
+            land_np_fade();
         lyrics_hold_at_ = -1;
         lyr_hand_track_ = kNone;
         lyrics_fade(now, true);
@@ -12456,6 +12467,7 @@ void App::end_np_fade()
     var_at_ = var_go_at_ = var_in_at_ = -1;
     var_lyr_ = var_drawn_ = var_in_wait_ = lyr_fade_ = false;
     lyr_back_at_ = lyr_turn_at_ = -1;
+    fade_seen_ = FadeSeen();
     np_.set_mark_live(true);
     np_drop_view();
     std::vector<uint8_t>().swap(var_alpha_);
@@ -48271,6 +48283,25 @@ void App::leave_freeze(int64_t now)
         front_stamp(now, at);
 }
 
+App::NpCaught App::np_fade_catch(const FadeSeen& seen, bool lyrics, int64_t now)
+{
+    bool cut = !lyrics && !seen.second;
+    if (lyrics) {
+        bool shown = seen.lyrics != seen.second;
+        if (np_.lyrics_mode() != shown) {
+            np_.set_lyrics_mode(shown);
+            np_.step(now);
+        }
+        cut = shown && (lyrics_.pending || np_.shown_track() != seen.track);
+    }
+    NpCaught c;
+    c.at = now;
+    c.rest = true;
+    c.ring = cut ? 0 : (fx)seen.a << 8;
+    std::fill(std::begin(c.a), std::end(c.a), c.ring);
+    return c;
+}
+
 void App::close_now_playing(int64_t now, const NpCaught* from)
 {
     if (phase_ != Phase::Np || over_ != Over::None)
@@ -48279,7 +48310,14 @@ void App::close_now_playing(int64_t now, const NpCaught* from)
         flip_hold_ = true;
     turns_++;
     np_.see_held();
+    const FadeSeen last = fade_seen_;
+    const bool fades = var_at_ >= 0 && !from, lyric = lyr_fade_, aim = np_.lyrics_shown();
     end_np_fade();
+    NpCaught caught;
+    if (fades) {
+        caught = np_fade_catch(last, lyric, now);
+        from = &caught;
+    }
     strip_.drop();
     stack_pop();
     show_page_thumb(now);
@@ -48332,7 +48370,7 @@ void App::close_now_playing(int64_t now, const NpCaught* from)
         g.npstale_var += np_.variant();
     }
 #endif
-    bd_exit_view_ = !phone_track() && np_.lyrics_shown();
+    bd_exit_view_ = !phone_track() && aim;
     lyr_hand_track_ = kNone;
     lyr_quiet_ = false;
     fonts_.begin_frame(kGlyphCap);
@@ -67013,6 +67051,10 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     if (sh == fd::Shown::Held && !o.extra.empty())
         page_full_ = true;
     var_drawn_ = sh != fd::Shown::Held && !toast_on_;
+    if (sh != fd::Shown::Held) {
+        fade_seen_.second = leg.second;
+        fade_seen_.a = leg.a;
+    }
     if (leg.done) {
         end_np_fade();
         full_redraw("np_fade_show");
@@ -83614,23 +83656,13 @@ void App::draw_np_variant(int64_t now, Presenter& p)
             blend_scaled_premul(s, m.data(), d, kOne, 0, 0, a);
         }
     };
-    Surface from = layer_[0].surface(), to = layer_[1].surface();
-    bool done;
-    if (var_in_) {
-        int out = ms(tok::motion_nowPlayingFade), in = ms(tok::motion_nowPlayingIn);
-        if (e < out)
-            page(dst, from, var_alpha_, 256 - alpha256(curve(Curve::Pop, progress(e, out))));
-        else
-            page(dst, to, np_alpha_, alpha256(curve(Curve::EaseIn, progress(e - out, in))));
-        done = e >= out + in;
-    } else {
-        int d = ms(tok::motion_variantFade);
-        if (e < d)
-            page(dst, from, var_alpha_, 256 - alpha256(curve(Curve::Decel, progress(e, d))));
-        else
-            page(dst, to, np_alpha_, alpha256(curve(Curve::Decel, progress(e - d, d))));
-        done = lyr_back_at_ < 0 ? e >= 2 * d : e <= 0;
-    }
+    int out = ms(var_in_ ? tok::motion_nowPlayingFade : tok::motion_variantFade),
+        in = ms(var_in_ ? tok::motion_nowPlayingIn : tok::motion_variantFade);
+    const bool second = e >= out;
+    const int a = second ? alpha256(curve(var_in_ ? Curve::EaseIn : Curve::Decel, progress(e - out, in)))
+                         : 256 - alpha256(curve(var_in_ ? Curve::Pop : Curve::Decel, progress(e, out)));
+    page(dst, layer_[second].surface(), second ? np_alpha_ : var_alpha_, a);
+    bool done = lyr_back_at_ < 0 ? e >= out + in : e <= 0;
     strip_drawn_ = nav_on() && strip_.visible(now);
     if (strip_drawn_) {
         dc.set_clip(kScreen);
@@ -83643,6 +83675,8 @@ void App::draw_np_variant(int64_t now, Presenter& p)
         toast_drawn_rect_ = toast_.rect();
     }
     p.present_warp();
+    fade_seen_.second = second;
+    fade_seen_.a = a;
     backend_.page_cpu("np variant");
     backend_.direct(kScreen);
     if (done) {

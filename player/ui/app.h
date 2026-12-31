@@ -2948,6 +2948,7 @@ public:
         int64_t at = 0, dark = 0;
         int edge = INT_MIN;
         fx a[NowPlaying::kParts] = {}, ring = 0;
+        bool rest = false;
     };
     void open_now_playing(int64_t now, bool knob = false);
     void style_np(int64_t now);
@@ -5043,9 +5044,15 @@ private:
     void lyrics_follow(int64_t now);
     void reverse_lyrics(int64_t now);
     struct FadeLeg {
-        bool ask = false, held = false, wait = false, done = false;
+        bool ask = false, held = false, wait = false, done = false, second = false;
         int a = 256;
     };
+    struct FadeSeen {
+        bool lyrics = false, second = false;
+        int a = 256;
+        uint32_t track = kNone;
+    };
+    NpCaught np_fade_catch(const FadeSeen& seen, bool lyrics, int64_t now);
     int64_t lyrics_pos(int64_t now) const;
     bool lyrics_second(int64_t now) const;
     void lyrics_at_turn(int64_t now);
@@ -10238,6 +10245,7 @@ private:
             keep_view_at_ = -1;
     bool var_in_ = false, var_lyr_ = false, var_drawn_ = false, var_in_wait_ = false, lyr_fade_ = false,
          var_second_ = false;
+    FadeSeen fade_seen_;
     std::string sheet_bt_path_;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;

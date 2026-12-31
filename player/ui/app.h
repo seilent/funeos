@@ -7787,6 +7787,7 @@ private:
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif
+    int64_t gpu_lead_ = 0;
     void frame_at(int64_t now, Presenter& p);
     bool frame_storage(int64_t now);
     void frame_services(int64_t now);
@@ -8535,7 +8536,6 @@ private:
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     LayerBuf over_scr_{0, 0};
     uint32_t peek_gen_ = 0;
-    int64_t gpu_lead_ = 0;
     bool pane_arrive_key();
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;

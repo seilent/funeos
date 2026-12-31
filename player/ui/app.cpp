@@ -21107,6 +21107,7 @@ void ops_over(Frame& f, int from, int a)
 
 void App::mv_frame_ops(Frame& f, int64_t at, int a, int tail, MvPage page_as)
 {
+    at = at > now_ ? at : now_ + gpu_lead_;
     const int from = f.n, twin_a = a, dark = saver_.mv_dark(at);
     const bool twin = page_as == MvPage::Twin, under = page_as == MvPage::Under,
                held = page_as != MvPage::Flat && backend_.scratch().plates;
@@ -71880,11 +71881,7 @@ void App::step_root(int64_t t)
 
 void App::frame(int64_t now, Presenter& p, int64_t motion)
 {
-#ifdef FD_GL
     gpu_lead_ = motion >= 0 ? motion - now : 0;
-#else
-    (void)motion;
-#endif
 #if defined(FD_GL) && !defined(FD_ALSA)
     if (shot_rig)
         shot_rig(*this, p, gpu_p_);

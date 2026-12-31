@@ -79,9 +79,9 @@ void SetupPage::error(const std::string& why, int64_t now)
     lay();
     if constexpr (board::kSetupForm == board::SetupForm::Format) {
         why_ = why;
-        open(Over::Error, "storage check failed", {why, "format", "power off"}, 1, 1, now);
+        open(Over::Error, "storage error", {why, "format", "power off"}, 1, 1, now);
     } else {
-        open(Over::Error, "storage check failed", {why, "power off", "reboot to fastboot"}, 0, 1, now);
+        open(Over::Error, "storage error", {why, "power off", "reboot to fastboot"}, 0, 1, now);
     }
 }
 
@@ -95,7 +95,7 @@ void SetupPage::choice(const std::string& why, int64_t now)
     std::vector<std::string> items = {"erase and format", "boot android", "reboot to fastboot", "power off"};
     if (!why_.empty())
         items.insert(items.begin(), why_);
-    open(Over::Choice, why_.empty() ? kEraseData : "storage check failed", items, 3, why_.empty() ? 0 : 1, now);
+    open(Over::Choice, why_.empty() ? kEraseData : "storage error", items, 3, why_.empty() ? 0 : 1, now);
 }
 
 void SetupPage::open_sheet(int64_t now)

@@ -363,7 +363,7 @@ void UacRelay::run()
         dop_now_ = false;
         log_event("funeos: usb audio stream format %d rate %d bits %d\n", in.format, in.rate, in.bits);
         post({UacEvent::Start, p[0], uint32_t(in.rate), in.bits});
-        bool dop_rate = in.rate == 176400 || in.rate == 352800, gone = false;
+        bool dop_rate = in.rate >= 176400, gone = false;
         int64_t zero_since = -1;
         uint64_t heard = 0;
         HostSteer steer(dev_, ring_, target_ms_, p[1], in.rate);

@@ -836,6 +836,8 @@ const char* const kM500OldRestore =
 const char* const kM500OldLoader =
     "The player's bootloader is too old for this. If funeOS starts, set Settings > connect > USB DEBUGGING to ON, "
     "restart the player and run the installer again.";
+const char* const kM500MusicNote =
+    "Music on the internal storage stays on the player, but shows only in funeOS v0.6.3 and later.";
 const char* const kM500FallBack =
     "If funeOS does not start, restart the player until HiBy's firmware starts, up to 7 times.";
 const char* const kM500EraseAsk =

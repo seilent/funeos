@@ -15,7 +15,7 @@ namespace fd::inst {
 namespace {
 
 constexpr const char *kUpDir = "/data/funeos/update", *kUpStuck = "not_updated", *kUpFailed = "up_failed";
-constexpr uint32_t kUpFirstSeq = 5000000, kUpOlderSeq = 6001000;
+constexpr uint32_t kUpFirstSeq = 5000000, kUpOlderSeq = 6001000, kM500MusicSeq = 6003000;
 constexpr uint64_t kUpMs = 900000, kUpLeaveMs = 60000, kUpRecordMs = 120000, kUpTickMs = 2000, kUpMb = 1000000;
 constexpr uint64_t kUpReadMs = 20000;
 constexpr uint64_t kUpArmIdleMs = 120000, kUpArmMs = 180000, kUpSpare = 64ull << 20, kUpPollMs = 2000;
@@ -137,7 +137,10 @@ bool Flow::own_version(const FuneosRead& f, const Release& r, const char* needs,
         return false;
     }
     if (v != Against::Same) {
-        note(fill(back ? kUpToOlder : kUpFromTo, {version_words(f), r.version}));
+        std::string line = fill(back ? kUpToOlder : kUpFromTo, {version_words(f), r.version});
+        if (back && flow_board() == Board::M500 && f.runs() >= kM500MusicSeq && r.seq < kM500MusicSeq)
+            line += std::string("\n") + kM500MusicNote;
+        note(line);
         gate_ = Gate::None;
         return true;
     }

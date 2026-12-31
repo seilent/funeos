@@ -2043,6 +2043,8 @@ bool shot_state(const std::string& name)
          fill(kM500FwOther, {"1.41", "1.30"}) + " " + fill(kM500FwFirst, {"1.41"}) + "\n\n" + kM500EraseAsk + " " +
              ask_words(Ask::Erase),
          ""},
+        {"m500-older", Page::Writing, Gate::Wait, fill(kM500Copying, {"12", "86"}),
+         fill(kUpToOlder, {"v0.6.3", "v0.6.2.2"}) + "\n" + kM500MusicNote},
         {"m500-writing", Page::Writing, Gate::Wait, fill(kM500Restart2, {}), kM500Restarts},
         {"m500-setup", Page::Writing, Gate::Wait, kM500SetupShown, kM500Restarts},
         {"m500-copy", Page::Writing, Gate::Wait, fill(kM500Checking, {"12", "86"}), ""},

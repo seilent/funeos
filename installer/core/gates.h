@@ -456,6 +456,7 @@ extern const char* const kM500NotFound;
 extern const char* const kM500NoHiby;
 extern const char* const kM500OldLoader;
 extern const char* const kM500OldRestore;
+extern const char* const kM500MusicNote;
 extern const char* const kM500FallBack;
 extern const char* const kM500Restored;
 extern const char* const kM500StateHiby;

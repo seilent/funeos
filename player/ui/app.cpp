@@ -54885,13 +54885,19 @@ void App::np_lyric_tick(int64_t now, bool behind)
                    : np_pose_                            ? Gate::Pose
                                                          : Gate::Wait,
                    np_sheets_whole(), warm, np, rest && !np_rest_late_, backend_.tick_budget(), now);
-    const bool unseen = wake_unseen(now);
+    const bool unseen = wake_unseen(now) || (wg_.light >= 0 && now < wake_give());
     np_.lyric_in(np && clear && over_ == Over::None && !storage_ && !po_ && var_at_ < 0 && np_lyric_view() &&
                      (unseen || !cpu),
                  unseen, now + 2 * period_ns_ / 1000000 <= wg_.light, now >= wg_.light, now);
     lyr_start_.turn[0] += prof::mono_ns() - lay_from;
-    uint16_t ids[NowPlaying::kLyrSheets];
+    uint16_t ids[NowPlaying::kLyrSheets + 1], ground = 0;
+    uint32_t ver = 0;
     int n = warm ? np_.lyric_sheets(ids, NowPlaying::kLyrSheets) : 0;
+    if (n > 0 && wg_.on && wg_.back && np_.stage_layer(0, ground, ver)) {
+        std::copy_backward(ids + 1, ids + n, ids + n + 1);
+        ids[1] = ground;
+        n++;
+    }
     backend_.lyric_window(backend_.tick_budget(), timed);
     if (np_.lyric_slow())
         backend_.lyric_slow();

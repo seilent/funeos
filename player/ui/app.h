@@ -4630,10 +4630,8 @@ private:
     bool lock_ground_whole() const;
     int lock_ground_a(int64_t now) const;
     bool wake_unseen(int64_t now) const { return wg_.press >= 0 && (wg_.light < 0 || now < wg_.last); }
-    bool wake_back(int64_t now) const
-    {
-        return !wg_.back && wg_.last >= 0 && now >= std::max(wg_.last, wg_.light - 5 * period_ns_ / 2000000);
-    }
+    int64_t wake_give() const { return std::max(wg_.last, wg_.light - 5 * period_ns_ / 2000000); }
+    bool wake_back(int64_t now) const { return !wg_.back && wg_.last >= 0 && now >= wake_give(); }
     void wake_ground(const char* how, uint64_t key, int64_t at);
     bool lock_whole(uint16_t id, uint32_t version) const;
     void lock_hide();
@@ -6215,7 +6213,7 @@ private:
     uint32_t np_sheets_whole() const;
     bool np_lyrics_behind() const;
     void np_lyric_tick(int64_t now, bool behind = false);
-    uint16_t lyr_warm_[NowPlaying::kLyrSheets] = {};
+    uint16_t lyr_warm_[NowPlaying::kLyrSheets + 1] = {};
     int lyr_warm_n_ = 0;
     bool np_exit_pend() const;
     bool np_exit_wait() const;

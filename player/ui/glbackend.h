@@ -1510,7 +1510,7 @@ private:
     bool master_ext(int key, const LayerRef& r, Rect view);
     bool upload_half(int key, const LayerRef& r, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
-    void masters(const Frame& f, const FrameSources& src, int64_t& budget);
+    void masters(const Frame& f, const FrameSources& src, int64_t& budget, bool parts = false);
     void strips(const Frame& f, const FrameSources& src, int64_t& budget);
     void strip_put(int k, uint16_t layer, const PaintedExt& e, const FrameSources& src, int64_t& budget);
     bool group_source(const Frame& f, int i, int end, const FrameSources& fs, Rect area, GlGroup& g);

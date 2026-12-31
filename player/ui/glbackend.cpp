@@ -4205,7 +4205,7 @@ void GlBackend::strip_put(int k, uint16_t layer, const PaintedExt& e, const Fram
     budget -= up;
 }
 
-void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget)
+void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget, bool parts)
 {
     if (!open_ || master_.empty())
         return;
@@ -4213,19 +4213,18 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
     int done[kGpuKeys + 1];
     int n = 0;
     const Op* level1 = nullptr;
-    for (int i = 0; i < f.n; i++) {
-        const Op& o = f.ops[i];
+    auto put = [&](const Op& o, int i) {
         int key = o.kind == OpKind::Quad || o.kind == OpKind::Strip ? master_key(o.layer) : 0;
         if (!key || std::find(done, done + n, key) != done + n)
-            continue;
+            return;
         done[n++] = key;
         if (gpu_key_def(key).piece) {
             level1 = twins_->op_key(o) ? level1 : &o;
-            continue;
+            return;
         }
         LayerRef r;
         if (!src.layer(o.layer, r) || !layer_px(r) || unbound(key, r))
-            continue;
+            return;
         MasterRec& m = master_[(size_t)key];
         master_sync(key, r, r.gen);
         if (gpu_key_def(key).packed && !table_.bound(key))
@@ -4236,7 +4235,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
                 }
         if ((key == gl::NpMix && m.l.rows < m.l.t.h && mix_flatten(key, m, o.version)) ||
             (budget <= 0 && named_end_ < 0))
-            continue;
+            return;
         bool half = gpu_half(key);
         auto send = [&](int64_t& part) {
             if (half)
@@ -4247,11 +4246,19 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
         };
         auto holds = [&](const Op& q) { return q.layer == o.layer && q.version == m.l.ver && op_shown(q); };
         bool done = budget > 0 && send(budget);
-        if (!done && named_end_ >= 0 && std::any_of(f.ops + i, f.ops + f.n, holds) &&
+        if (!done && named_end_ >= 0 && (holds(o) || std::any_of(f.ops + i, f.ops + f.n, holds)) &&
             (strict_ || !m.stale_ok || !whole(key, gpu_key((uint16_t)key, m.l))))
             by_clock((int64_t)(half ? kGpuPackW : m.l.t.w) * (int64_t)sizeof(uint32_t), send, half);
         if (!half)
             master_ink(key);
+    };
+    RetainedOps ro;
+    for (int i = 0; i < f.n; i++) {
+        ro.n = 0;
+        if (!src.retained(f.ops[i], ro) && !parts)
+            put(f.ops[i], i);
+        for (int k = 0; k < ro.n; k++)
+            put(ro.ops[k], i);
     }
     if (level1) {
         uint64_t at = table_.upload();
@@ -5330,6 +5337,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     }
     if (!clock)
         return left;
+    masters(f, src, budget, true);
     for (int j = 0; j < n; j++)
         if (picks[j].named) {
             Pick q = picks[j];

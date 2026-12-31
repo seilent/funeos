@@ -758,7 +758,7 @@ void Engine::output_loop()
         int n;
     } lv_due[kLevelDues] = {};
     uint32_t lv_dues = 0;
-    bool usb_on = false, gain_on = false;
+    bool usb_on = false, gain_on = false, gain_log = false;
     int32_t usb_g[2] = {-1, -1}, usb_hist[2] = {kUnityGain, kUnityGain};
     uint64_t fade_at = 0, fade_sent = 0;
     uint32_t start_frames = 0;
@@ -2393,6 +2393,8 @@ void Engine::output_loop()
         int32_t to[2], from[2];
         usb_target(ch, to);
         usb_from(to, from);
+        if (std::exchange(gain_log, false) && debug_.load(std::memory_order_relaxed))
+            fprintf(stderr, "funeos: output gain %d %d to %d %d of %d\n", from[0], from[1], to[0], to[1], kUnityGain);
         usb_g[0] = to[0];
         usb_g[1] = to[1];
         if (ch == 2 && (from[0] != from[1] || to[0] != to[1]))
@@ -2894,6 +2896,7 @@ void Engine::output_loop()
         usb_on = usb && on_dac;
         usb_route_on_.store(usb_on);
         gain_on = usb_on || (fd::board::kBalanceSamples && on_dac);
+        gain_log = true;
         usb_g[0] = usb_g[1] = -1;
         start_fill = on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
@@ -3449,6 +3452,7 @@ void Engine::output_loop()
         hist_head = hist_count = 0;
         fade_at = 0;
         stage_rs_.reset();
+        gain_log = true;
         usb_g[0] = usb_g[1] = -1;
         eq_restart();
         pre_cur = -1;
@@ -5707,6 +5711,7 @@ void Engine::output_loop()
                 hist_head = hist_count = 0;
                 eq_restart();
                 pre_cur = -1;
+                gain_log = true;
                 blk_tube = r->tube;
                 xf_restart();
                 tb_restart();

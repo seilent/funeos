@@ -139,7 +139,7 @@ public:
     static constexpr int kChains = 7;
     static constexpr int64_t secs_ms(fx s) { return ((int64_t)s * 1000 + kHalf) >> kFxBits; }
     static constexpr int kPhases = board::kSaverPhases;
-    static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000;
+    static constexpr int64_t kLeadMs = 1500, kPageAheadMs = 1000, kMvWholeMs = 1200;
     static constexpr int64_t kMvSliceNs = 2000000, kMvNearNs = 4000000, kMvFreshNs = 300000, kMvNearMs = 500;
     static constexpr size_t kWarmQueued = 128;
     static_assert(kPhases > 0 && Fonts::kPhaseSteps % kPhases == 0, "a lane phase is a whole font phase step");

@@ -24017,7 +24017,7 @@ void Saver::mv_want(int64_t now)
     };
     auto slice = [&](int k) -> int64_t {
         int64_t left = p.lines[(size_t)k].show - pos;
-        if (!sliced_ || !reap_ || !fonts_.worker() || lag_of(k) > 0 || left < kLeadMs)
+        if (!sliced_ || !reap_ || !fonts_.worker() || lag_of(k) > 0 || left < kMvWholeMs)
             return -1;
         for (int x = low; x <= high; x++)
             if (x != k && !passed(x) && !mv_find(x) && mv_ahead_.phrase != x && !waits(x) &&

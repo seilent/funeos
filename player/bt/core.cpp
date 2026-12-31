@@ -5364,6 +5364,8 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     }
     bool hold = false;
     if (!source && !w.picked) {
+        if (peak == ours)
+            return;
         bool up = peak > ours, far = std::abs(peak - ours) > kBtPickupV, early = now < window_end(c);
         bool step = far && w.met && w.held > ours && w.held - ours <= kBtPickupV && peak > w.held &&
                     peak - w.held <= kBtPickupV;

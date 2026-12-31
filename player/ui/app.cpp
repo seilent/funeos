@@ -29487,7 +29487,7 @@ void App::menu_pair_feed(style::PullFeed& p, int64_t now)
         if (m.wait.empty()) {
             m.held.clear();
             for (const BtDevice& d : bt_.devices) {
-                if (d.paired || !bt_audio_sink(d))
+                if ((d.paired && !(d.window_paired && d.source_paired)) || !bt_audio_sink(d))
                     continue;
                 const char* state = d.path == target               ? "Connecting"
                                     : d.path == bt_.pair_timed_out ? "Timed out"

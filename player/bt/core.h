@@ -97,8 +97,9 @@ struct BtDevice {
     uint32_t cls = 0;
     bool paired = false, bonded = false, trusted = false, connected = false, resolved = false, avrcp = false;
     std::vector<std::string> uuids;
-    int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
+    int64_t connected_at = -1, paired_at = -1, avrcp_at = -1, list_by = -1;
     bool window_paired = false, source_paired = false, checked = false;
+    bool list_asked = false, guess = false;
     bool absolute = false, by_run = false, by_call = false, own_connect = false, shut = false;
     bool both = false, out = false;
     BtWay runs = BtWay::None;
@@ -540,6 +541,12 @@ private:
         return m_.pending == BtWindow::Both && ready_ && !sw_.active && pol_.phase == 0 && !exiting_ && !suspending();
     }
     bool menu_late(const BtDevice& d) const;
+    bool mine(const BtDevice& d) const;
+    bool no_list(const BtDevice& d) const;
+    int64_t list_due(const BtDevice& d) const;
+    void guess_sink(BtDevice& d);
+    void list_none(BtDevice& d, int64_t now);
+    void list_again(BtDevice& d, int64_t now);
     bool tapped(const std::string& path) const;
     bool takes_phones() const { return m_.window == BtWindow::Receiver || m_.window == BtWindow::Both; }
     bool searching() const { return m_.window == BtWindow::Source || (m_.window == BtWindow::Both && search_); }

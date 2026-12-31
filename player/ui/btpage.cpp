@@ -344,7 +344,7 @@ std::vector<BtPage::HRow> BtPage::search_rows() const
     std::vector<HRow> v;
     const std::string& target = tap_.empty() ? m_.pair_target : tap_;
     for (const BtDevice& d : m_.devices) {
-        if (d.paired || !bt_audio_sink(d))
+        if ((d.paired && !(d.window_paired && d.source_paired)) || !bt_audio_sink(d))
             continue;
         HRow h;
         h.path = d.path;

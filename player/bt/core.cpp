@@ -72,6 +72,7 @@ const int kKeyAuthP192 = 5, kKeyAuthP256 = 8;
 const char* const kAvrcpTarget = "0000110c-0000-1000-8000-00805f9b34fb";
 const char* const kAvrcpController = "0000110e-0000-1000-8000-00805f9b34fb";
 const int64_t kTrustRetry[] = {1000, 2000, 4000};
+const char* const kPnp = "00001200-0000-1000-8000-00805f9b34fb";
 const char* const kNotPaired = "could not pair";
 const char* const kUnpaired = "no longer paired";
 
@@ -672,7 +673,7 @@ void BtCore::retarget(int64_t now)
         m_.pending = BtWindow::None;
         m_.pair_target.clear();
         for (auto& d : m_.devices)
-            if (d.window_paired && !(d.source_paired && d.paired_at >= 0 && now - d.paired_at < kBtResolveMs)) {
+            if (d.window_paired && !mine(d)) {
                 d.window_paired = d.source_paired = false;
                 if (d.path != m_.last_phone)
                     remove_device(d.path, "scope exit before its services");
@@ -711,7 +712,7 @@ void BtCore::link_cut(int64_t now)
         m_.pending = BtWindow::None;
     m_.pair_target.clear();
     for (auto& d : m_.devices)
-        if (d.window_paired && !(d.source_paired && d.paired_at >= 0 && now - d.paired_at < kBtResolveMs)) {
+        if (d.window_paired && !mine(d)) {
             d.window_paired = d.source_paired = false;
             if (d.path != m_.last_phone)
                 remove_device(d.path, "scope exit before its services");
@@ -1019,7 +1020,75 @@ bool BtCore::menu_late(const BtDevice& d) const
 {
     auto it = menu_devs_.find(d.path);
     return it != menu_devs_.end() && d.window_paired && d.paired && !d.resolved && !d.uuids.empty() &&
-           d.paired_at >= 0 && (it->second || bt_source(d) || bt_sink(d)) && !removing_.count(d.path) && !gated();
+           d.paired_at >= 0 && (it->second || bt_source(d) || bt_sink(d)) && !no_list(d) && !removing_.count(d.path) &&
+           !gated();
+}
+
+bool BtCore::mine(const BtDevice& d) const { return d.source_paired || (hosted_ && own(d.path)); }
+
+bool BtCore::no_list(const BtDevice& d) const
+{
+    return d.uuids.empty() || (mine(d) && !d.resolved && !bt_source(d) && !bt_sink(d));
+}
+
+int64_t BtCore::list_due(const BtDevice& d) const
+{
+    if (!d.window_paired || !d.paired || d.paired_at < 0 || !no_list(d) || removing_.count(d.path) ||
+        (mine(d) && gated()))
+        return -1;
+    return d.list_by > d.paired_at ? d.list_by : d.paired_at + (d.connected || !mine(d) ? kBtResolveMs : kBtGoneMs);
+}
+
+void BtCore::guess_sink(BtDevice& d)
+{
+    int i = known_at(d.path);
+    bool to = i >= 0 && (known_[i].kind == BtWay::To || known_[i].way == BtWay::To);
+    if (!d.paired || !d.bonded || d.window_paired || !d.uuids.empty() || (!to && ((d.cls >> 8) & 0x1f) != 0x04) ||
+        app_phone(d) || unanswered(d.path) || removing_.count(d.path))
+        return;
+    d.uuids.push_back(kBtSinkUuid);
+    d.guess = true;
+}
+
+void BtCore::list_none(BtDevice& d, int64_t now)
+{
+    bool menu = menu_devs_.erase(d.path) != 0;
+    if (menu)
+        menu_tail_ = now + kBtGoneMs;
+    log_event("funeos: bluetooth %s kept as headphones at %lld ms, no services listed yet, link %s\n",
+              bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
+              d.connected ? "up" : "down");
+    d.uuids.push_back(kBtSinkUuid);
+    d.guess = true;
+    d.window_paired = false;
+    left_.erase(d.path);
+    way_next_.erase(d.path);
+    if (m_.pair_target == d.path)
+        m_.pair_target.clear();
+    known_top(d);
+    if (m_.window == BtWindow::Source)
+        close_window();
+    if (act_at_ > d.paired_at && act_dev_ != d.path) {
+        d.source_paired = false;
+        dirty_ = true;
+        return;
+    }
+    headset_bond(d, menu);
+}
+
+void BtCore::list_again(BtDevice& d, int64_t now)
+{
+    if (d.window_paired && mine(d))
+        d.list_by = now + kBtGoneMs;
+    if (!d.guess || d.list_asked || hosted_ || !d.paired || cut_.count(d.path) || removing_.count(d.path) ||
+        d.path != allowed_headset_ || m_.role != BtRole::Headphones || !m_.output_bt || none_role() || !ready_ ||
+        sw_.active || gated() || suspending() || run_.active)
+        return;
+    d.list_asked = true;
+    if (searching())
+        resume_later(d.path, Kind::Once);
+    else
+        run_start(Kind::Once, d.path, now + kBtGoneMs, now);
 }
 
 bool BtCore::tapped(const std::string& path) const
@@ -1692,7 +1761,7 @@ bool BtCore::asks(const BtDevice& d) const
 
 bool BtCore::ask_unresolved(const BtDevice& d) const
 {
-    return d.paired && !d.resolved && !d.uuids.empty() && d.paired_at >= 0 && asks(d) &&
+    return d.paired && !d.resolved && !no_list(d) && d.paired_at >= 0 && asks(d) &&
            !(held_bond_ && held_dev_ == d.path) && !gated();
 }
 
@@ -2972,6 +3041,12 @@ uint32_t BtCore::call(const std::string& dest, const std::string& path, const st
     }
     bool dev1 = iface == "org.bluez.Device1";
     bool dial = dev1 && (method == "Connect" || method == "ConnectProfile" || method == "Pair");
+    const BtDevice* keyed = dev1 && method == "CancelPairing" ? dev(path) : nullptr;
+    if (keyed && keyed->bonded) {
+        log_event("funeos: bluetooth pairing of %s has its key, not cancelled\n",
+                  bt_masked(keyed->address.empty() ? path.c_str() : keyed->address.c_str()).c_str());
+        return 0;
+    }
     if (dest == kBluez && early_shut(path) && (dial || (!dev1 && !(iface == kProps && dev(path))))) {
         if (method != "Get")
             log_info("funeos: bluetooth %s not sent, the pairing waits for the answer\n", method.c_str());
@@ -4324,6 +4399,10 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             trust_own_ = false;
         }
         const BtDevice* got = dev(path);
+        log_event("funeos: bluetooth pair %s ended at %lld ms, %s, %s, link %s, %zu services listed\n",
+                  bt_masked(got && !got->address.empty() ? got->address.c_str() : path.c_str()).c_str(), (long long)now,
+                  r.ok ? "ok" : r.error.c_str(), got && got->bonded ? "key stored" : "no key",
+                  got && got->connected ? "up" : "down", got ? got->uuids.size() : 0);
         if (!r.ok && !(got && got->paired))
             menu_devs_.erase(path);
         source_ended(path, now);
@@ -6479,6 +6558,13 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (new_uuids)
         was_uuids = d.uuids;
     strs(p, "UUIDs", d.uuids);
+    bool guessed = d.guess && new_uuids && !d.uuids.empty();
+    if (new_uuids)
+        d.guess = false;
+    if (!d.paired) {
+        d.list_by = -1;
+        d.list_asked = false;
+    }
     if (fresh && pend_bad_)
         ask_join(d);
     bool keyed = fresh && keyed_.erase(d.address) != 0;
@@ -6530,6 +6616,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             watch_ = Watch();
         if (was_conn)
             sink_again();
+        if (was_conn)
+            list_again(d, now);
         if (was_conn && d.path == early_ && (!d.paired || !early_key_))
             early_fail("link dropped", kNotPaired, false, true);
         if (was_conn)
@@ -6547,6 +6635,10 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (!fresh && d.paired != was_paired)
         key_once_.erase(d.path);
     if (d.paired && !was_paired) {
+        if (!fresh)
+            log_event("funeos: bluetooth paired %s at %lld ms, link %s, %zu services listed\n",
+                      bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
+                      d.connected ? "up" : "down", d.uuids.size());
         m_.pin_needed.erase(d.path);
         source_ended(d.path, now);
     }
@@ -6595,6 +6687,12 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             remove_device(d.path, "paired outside a window");
         }
     }
+    guess_sink(d);
+    if (guessed && !hosted_ && d.paired && d.resolved && !bt_source(d) && !bt_sink(d) && !removing_.count(d.path)) {
+        post(BtEvent::PairFailed, d.path);
+        menu_drop(d, "listed no audio");
+        return;
+    }
     if (!sink_check_.empty() && d.path == sink_check_ && d.resolved) {
         sink_check_.clear();
         if (bt_sink_only(d)) {
@@ -6635,7 +6733,7 @@ void BtCore::check_device(BtDevice& d, int64_t now)
         return;
     }
     const char* want = peer_uuid(m_.role);
-    if (d.window_paired && pin_refused(d))
+    if (d.window_paired && (pin_refused(d) || no_list(d)))
         return;
     if (d.window_paired) {
         UserAct act(user_, hosted_ && own(d.path));
@@ -6652,7 +6750,8 @@ void BtCore::check_device(BtDevice& d, int64_t now)
             return;
         bool bonding = d.path == m_.bonding;
         bool head = menu ? sink && !source
-                         : !fits && m_.role == BtRole::Receiver && (bonding || m_.window == BtWindow::Receiver) && sink;
+                         : !fits && m_.role == BtRole::Receiver && sink &&
+                               (bonding || m_.window == BtWindow::Receiver || d.source_paired);
         if (asks(d) && (fits || head)) {
             ask_bond(d);
             return;
@@ -6781,6 +6880,7 @@ void BtCore::headset_bond(BtDevice& d, bool menu)
 {
     act_dev_ = d.path;
     act_at_ = ticked_;
+    d.source_paired = false;
     m_.last_headset = d.path;
     m_.last_headset_adapter = m_.address;
     allowed_headset_ = d.path;
@@ -8130,6 +8230,8 @@ void BtCore::tick(int64_t now)
     if (pair_hangs() && now >= pair_by_) {
         for (const auto& p : pairs_) {
             const BtDevice* d = dev(p.second);
+            if (d && d->bonded)
+                continue;
             printf("funeos: bluetooth pair %s still running after %lld ms, cancelled\n",
                    bt_masked(d && !d->address.empty() ? d->address.c_str() : p.second.c_str()).c_str(),
                    (long long)kBtPairMs);
@@ -8142,8 +8244,8 @@ void BtCore::tick(int64_t now)
         if (m_.window == BtWindow::Companion) {
             close_companion("");
         } else {
-            if (m_.window == BtWindow::Source && pair_held()) {
-                const BtDevice* d = dev(m_.pair_target);
+            const BtDevice* d = dev(m_.pair_target);
+            if (m_.window == BtWindow::Source && pair_held() && !(d && d->bonded)) {
                 printf("funeos: bluetooth pair %s still running at the search end, cancelled\n",
                        bt_masked(d && !d->address.empty() ? d->address.c_str() : m_.pair_target.c_str()).c_str());
                 call(kBluez, m_.pair_target, "org.bluez.Device1", "CancelPairing");
@@ -8195,7 +8297,29 @@ void BtCore::tick(int64_t now)
             run_fire(now);
     }
     for (auto& d : m_.devices) {
-        if (d.window_paired && d.uuids.empty() && d.paired_at >= 0 && now - d.paired_at >= kBtResolveMs) {
+        int64_t list = list_due(d);
+        if (list >= 0 && now >= list && mine(d)) {
+            list_none(d, now);
+            continue;
+        }
+        if (list >= 0 && now >= list && !d.list_asked &&
+            call(kBluez, d.path, "org.bluez.Device1", "ConnectProfile", {BtArg::str(kPnp)})) {
+            d.list_asked = true;
+            d.list_by = now + 2 * kBtResolveMs;
+            if (d.path == m_.bonding)
+                bonding_end_ = std::max(bonding_end_, d.list_by);
+            log_event("funeos: bluetooth %s listed no services at %lld ms, link %s, asked again\n",
+                      bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
+                      d.connected ? "up" : "down");
+            continue;
+        }
+        if (list >= 0 && now >= list && d.path == m_.bonding && bt_kind(d) == BtWay::To &&
+            !(held_bond_ && held_dev_ == d.path)) {
+            end_bonding();
+            list_none(d, now);
+            continue;
+        }
+        if (list >= 0 && now >= list) {
             d.window_paired = d.source_paired = false;
             post(BtEvent::PairFailed, d.path);
             if (d.path == m_.bonding)
@@ -8335,7 +8459,8 @@ int64_t BtCore::next_at() const
     }
     for (auto& d : m_.devices) {
         min(rx_due(d));
-        if ((d.window_paired && d.uuids.empty() && d.paired_at >= 0) || ask_unresolved(d))
+        min(list_due(d));
+        if (ask_unresolved(d))
             min(d.paired_at + kBtResolveMs);
         if (menu_late(d))
             min(d.paired_at + 2 * kBtResolveMs);

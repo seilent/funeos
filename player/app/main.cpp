@@ -24458,8 +24458,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         mount_poll();
             }
         }
-        app.set_idle_hold(uac.live() ||
-                          (sys && (sys->external_power() || (sys->usb_audio() && sys->usb_configured()))));
+        app.set_idle_hold(uac.live() || (sys && (sys->external_power() || sys->held_on() ||
+                                                 (sys->usb_audio() && sys->usb_configured()))));
 #if FD_NET
         app.set_download_hold(svc && svc->download_hold(nms));
 #endif

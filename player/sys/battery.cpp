@@ -142,6 +142,7 @@ void Battery::set(const Facts& f)
     mv_ = f.mv;
     status_ = f.status;
     cap_ = board::kBatteryGauge ? raw_ : paced(raw_);
+    onbatt_ = f.onbatt;
     ext_ = ext_power(ac_, usb_, f.onbatt, status_);
     powered_ = !f.onbatt && (ac_ >= 0 || usb_ >= 0 ? ac_ == 1 || usb_ == 1 : status_ == "Charging") &&
                (!board::kExtNeedsCharging || charging());

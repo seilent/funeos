@@ -1,0 +1,92 @@
+a2dp: hold a setup until the end of an Open or a Suspend is handled
+
+The end of an Open and of a Suspend first tells the calls that wait and then
+goes on with the setup. The call that was told can be the last one that held
+it, so the rest read a freed setup. Seen by reading: a disconnect while the
+endpoint already asks for the audio, and then a refused Open, or a start that
+was cancelled for one stream while another one is suspended. The setup is now
+held over all of it.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -1363,6 +1363,8 @@
+ 	if (!setup)
+ 		return;
+ 
++	setup_ref(setup);
++
+ 	if (setup->reconfigure)
+ 		setup->reconfigure = FALSE;
+ 
+@@ -1375,8 +1377,7 @@
+ 		update_last_used(setup->chan, a2dp_sep, stream);
+ 
+ 	finalize_config(setup);
+-
+-	return;
++	setup_unref(setup);
+ }
+ 
+ static bool suspend_timeout(struct a2dp_stream *stream)
+@@ -1488,21 +1489,24 @@
+ 	if (!setup)
+ 		return TRUE;
+ 
++	setup_ref(setup);
+ 	start = setup->start;
+ 	setup->start = FALSE;
+ 
+ 	finalize_suspend(setup);
+ 
+ 	if (!start)
+-		return TRUE;
++		goto done;
+ 
+-	start_err = avdtp_start(session, a2dp_stream->stream);
++	start_err = avdtp_start(session, stream);
+ 	if (start_err < 0 && start_err != -EINPROGRESS) {
+ 		error("avdtp_start: %s (%d)", strerror(-start_err),
+ 								-start_err);
+ 		finalize_setup_errno(setup, start_err, finalize_resume, NULL);
+ 	}
+ 
++done:
++	setup_unref(setup);
+ 	return TRUE;
+ }
+ 
+@@ -1531,6 +1535,7 @@
+ 	if (!setup)
+ 		return;
+ 
++	setup_ref(setup);
+ 	start = setup->start;
+ 	setup->start = FALSE;
+ 
+@@ -1542,18 +1547,21 @@
+ 	finalize_suspend(setup);
+ 
+ 	if (!start)
+-		return;
++		goto done;
+ 
+ 	if (err) {
+ 		finalize_resume(setup);
+-		return;
++		goto done;
+ 	}
+ 
+-	start_err = avdtp_start(session, a2dp_stream->stream);
++	start_err = avdtp_start(session, stream);
+ 	if (start_err < 0 && start_err != -EINPROGRESS) {
+ 		error("avdtp_start: %s (%d)", strerror(-start_err), -start_err);
+ 		finalize_setup_errno(setup, start_err, finalize_suspend, NULL);
+ 	}
++
++done:
++	setup_unref(setup);
+ }
+ 
+ static gboolean close_ind(struct avdtp *session, struct avdtp_local_sep *sep,

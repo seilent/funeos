@@ -1,0 +1,64 @@
+avdtp: finish a discovery once, and keep the session while a message is handled
+
+The callback at the end of a discovery can drop the last hold of the session.
+With no local endpoint left the session is closed at once, which finished the
+same discovery again and freed it twice, and the message handler went on with a
+freed session. The discovery now leaves the session before its callback runs,
+and the handler holds the session until it returns. A session that outlives its
+channel no longer removes the watch of that channel a second time.
+
+A callback can now begin a new discovery. 90-setup-ref.patch ends one that is
+left when its setup goes, so the two belong together.
+
+Written for funeOS.
+
+--- a/profiles/audio/avdtp.c
++++ b/profiles/audio/avdtp.c
+@@ -1078,6 +1078,8 @@
+ 	if (!discover)
+ 		return;
+ 
++	session->discover = NULL;
++
+ 	avdtp_error_init(&avdtp_err, AVDTP_ERRNO, err);
+ 
+ 	if (discover->id > 0)
+@@ -1090,7 +1092,6 @@
+ 		discover->cb(session, session->seps, err ? &avdtp_err : NULL,
+ 							discover->user_data);
+ 	g_free(discover);
+-	session->discover = NULL;
+ }
+ 
+ static void release_stream(struct avdtp_stream *stream, struct avdtp *session)
+@@ -2255,7 +2256,7 @@
+ 	return PARSE_SUCCESS;
+ }
+ 
+-static gboolean session_cb(GIOChannel *chan, GIOCondition cond,
++static gboolean session_handle(GIOChannel *chan, GIOCondition cond,
+ 				gpointer data)
+ {
+ 	struct avdtp *session = data;
+@@ -2372,6 +2373,21 @@
+ 	return FALSE;
+ }
+ 
++static gboolean session_cb(GIOChannel *chan, GIOCondition cond,
++				gpointer data)
++{
++	struct avdtp *session = data;
++	gboolean ret;
++
++	session->ref++;
++	ret = session_handle(chan, cond, data);
++	if (!ret)
++		session->io_id = 0;
++	avdtp_unref(session);
++
++	return ret;
++}
++
+ static uint16_t get_version(struct avdtp *session)
+ {
+ 	const sdp_record_t *rec;

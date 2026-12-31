@@ -1,0 +1,133 @@
+a2dp: forget a stream in its setup when it ends
+
+The setup went on naming a stream that had ended when something else still held
+it. The next transport channel was then matched against freed memory, and a
+start that was waiting for the old stream started the next one. The setup now
+drops a stream that is closed, aborted, refused or lost with its link.
+
+A transport channel that comes for a stream that has ended is closed, and no
+longer blocks the next one. When both sides set a stream at the same time, the
+stream we asked for is the one that is handed on when it is accepted, and not
+the one of the other side.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -599,6 +599,16 @@
+ 	return NULL;
+ }
+ 
++static void setup_forget_stream(struct a2dp_setup *setup,
++					struct avdtp_stream *stream)
++{
++	if (setup->stream != stream)
++		return;
++
++	setup->stream = NULL;
++	setup->start = FALSE;
++}
++
+ static bool match_stream_session(const void *data, const void *user_data)
+ {
+ 	const struct a2dp_stream *stream = data;
+@@ -688,10 +698,10 @@
+ {
+ 	struct a2dp_sep *sep = user_data;
+ 	struct a2dp_stream *a2dp_stream;
++	struct a2dp_setup *setup;
+ 	struct btd_device *dev = NULL;
+ 
+ 	if (new_state == AVDTP_STATE_OPEN) {
+-		struct a2dp_setup *setup;
+ 		int err;
+ 
+ 		setup = find_setup_by_stream(stream);
+@@ -716,6 +726,10 @@
+ 	if (new_state != AVDTP_STATE_IDLE)
+ 		return;
+ 
++	setup = find_setup_by_stream(stream);
++	if (setup)
++		setup_forget_stream(setup, stream);
++
+ 	a2dp_stream = queue_find(sep->streams, match_stream, stream);
+ 	if (a2dp_stream) {
+ 		dev = avdtp_get_device(a2dp_stream->session);
+@@ -1110,6 +1124,7 @@
+ 	if (err) {
+ 		if (setup) {
+ 			setup_ref(setup);
++			setup_forget_stream(setup, stream);
+ 			setup_error_set(setup, err);
+ 			invalidate_remote_cache(setup, err);
+ 			finalize_config(setup);
+@@ -1129,11 +1144,12 @@
+ 	if (!setup)
+ 		return;
+ 
+-	/* Notify D-Bus interface of the new stream */
++	setup->stream = stream;
++
+ 	if (a2dp_sep->type == AVDTP_SEP_TYPE_SOURCE) {
+-		sink_new_stream(service, session, setup->stream);
++		sink_new_stream(service, session, stream);
+ 	} else {
+-		source_new_stream(service, session, setup->stream);
++		source_new_stream(service, session, stream);
+ 	}
+ 
+ 	/* Notify Endpoint */
+@@ -1523,6 +1539,7 @@
+ 	if (!setup)
+ 		return TRUE;
+ 
++	setup->start = FALSE;
+ 	finalize_setup_errno(setup, -ECONNRESET, finalize_suspend,
+ 							finalize_resume, NULL);
+ 
+@@ -1667,6 +1684,9 @@
+ 	if (!setup)
+ 		return;
+ 
++	setup->start = FALSE;
++	setup_forget_stream(setup, stream);
++
+ 	setup_ref(setup);
+ 	finalize_setup_errno(setup, -ECONNRESET, finalize_suspend,
+ 							finalize_resume,
+@@ -1701,6 +1721,7 @@
+ 	}
+ 	if (setup->opening == stream)
+ 		setup_unref_open(setup);
++	setup_forget_stream(setup, stream);
+ 
+ 	setup_reconfigure(setup);
+ 
+@@ -1936,6 +1957,7 @@
+ 		avdtp_abort(setup->session, NULL);
+ 		avdtp_unref(setup->session);
+ 		setup->session = NULL;
++		setup->stream = NULL;
+ 		setup_unref_open(setup);
+ 		setup_unref(setup);
+ 	}
+@@ -2690,6 +2712,9 @@
+ 		goto drop;
+ 	}
+ 
++	if (!setup->stream)
++		goto drop;
++
+ 	bt_io_get(io, &err, BT_IO_OPT_OMTU, &omtu, BT_IO_OPT_IMTU, &imtu,
+ 							BT_IO_OPT_INVALID);
+ 	if (err) {
+@@ -2713,6 +2738,8 @@
+ 	return;
+ 
+ drop:
++	g_io_channel_unref(setup->io);
++	setup->io = NULL;
+ 	setup_unref_open(setup);
+ 	g_io_channel_shutdown(io, TRUE, NULL);
+ 

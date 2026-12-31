@@ -1,0 +1,270 @@
+a2dp: answer a Set Configuration for the stream it was made for
+
+The answer to a Set Configuration from the other side was given for whatever
+stream and endpoint the setup named by then. A second command, a start or a
+codec change in between made it answer for another stream, which was then listed
+twice, or for none at all. A lost link left it without a session to read. The
+request now keeps its own session, endpoint and stream, and a second one is
+refused until the first is answered, and so is a transport channel. A
+configuration that is refused here is answered at once and no longer from the
+idle queue.
+
+A refused stream was freed, but the endpoint went on naming it, and the
+transport stayed when the endpoint had accepted it. The next link then had no
+way to set that codec. Now the endpoint forgets the stream and the transport
+goes. The hold a refused stream has on the session ends with the endpoint or
+with the channel, whichever goes first; it was kept for good when the link ended
+first. The endpoints leave the list of the adapter one by one when it goes, so
+the end of a channel in between does not read a freed one.
+
+An accept that can not be sent leaves the stream listed, so the end of the link
+clears it like any other.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -105,6 +105,9 @@
+ 	struct avdtp_stream *stream;
+ 	struct avdtp_error *err;
+ 	avdtp_set_configuration_cb setconf_cb;
++	struct avdtp *ind_session;
++	struct a2dp_sep *ind_sep;
++	struct avdtp_stream *ind_stream;
+ 	GSList *seps;
+ 	GSList *caps;
+ 	gboolean reconfigure;
+@@ -690,6 +693,22 @@
+ 		a2dp_stream_free(astream);
+ }
+ 
++static void a2dp_streams_drop(GSList *seps, struct avdtp *session)
++{
++	for (; seps != NULL; seps = seps->next) {
++		struct a2dp_sep *sep = seps->data;
++		struct a2dp_stream *stream;
++
++		stream = queue_find(sep->streams, match_stream_session,
++								session);
++		if (!stream)
++			continue;
++
++		queue_remove(sep->streams, stream);
++		a2dp_stream_free(stream);
++	}
++}
++
+ static void stream_state_changed(struct avdtp_stream *stream,
+ 					avdtp_state_t old_state,
+ 					avdtp_state_t new_state,
+@@ -740,53 +759,60 @@
+ 		sep->endpoint->clear_configuration(sep, dev, sep->user_data);
+ }
+ 
+-static gboolean auto_config(gpointer data)
++static void auto_config(struct a2dp_setup *setup, gboolean accepted)
+ {
+-	struct a2dp_setup *setup = data;
+-	struct btd_device *dev = NULL;
++	struct avdtp *session = setup->ind_session;
++	struct a2dp_sep *sep = setup->ind_sep;
++	struct avdtp_stream *stream = setup->ind_stream;
++	struct btd_device *dev = avdtp_get_device(session);
+ 	struct btd_service *service;
+-	struct a2dp_stream *stream;
++	struct a2dp_stream *a2dp_stream;
+ 
+-	dev = avdtp_get_device(setup->session);
++	setup->ind_session = NULL;
++	setup->ind_sep = NULL;
++	setup->ind_stream = NULL;
++	setup->sep = sep;
++	setup->stream = stream;
+ 
+-	if (setup->sep->type == AVDTP_SEP_TYPE_SOURCE)
++	if (sep->type == AVDTP_SEP_TYPE_SOURCE)
+ 		service = btd_device_get_service(dev, A2DP_SINK_UUID);
+ 	else
+ 		service = btd_device_get_service(dev, A2DP_SOURCE_UUID);
+ 
+-	if (service == NULL) {
+-		error("Unable to find btd service");
+-		return FALSE;
++	a2dp_stream = queue_find(sep->streams, match_stream, stream);
++
++	if (!setup->session || !service || !a2dp_stream) {
++		error("Set Configuration lost its link, service or stream");
++		setup_error_init(setup, AVDTP_MEDIA_CODEC, AVDTP_BAD_STATE);
+ 	}
+ 
+-	/* Check if configuration was aborted */
+-	stream = queue_find(setup->sep->streams, match_stream, setup->stream);
+-	if (!stream)
+-		return FALSE;
++	if (!setup->err) {
++		avdtp_stream_add_cb(session, stream, stream_state_changed, sep);
+ 
+-	if (setup->err != NULL)
+-		goto done;
++		if (sep->type == AVDTP_SEP_TYPE_SOURCE)
++			sink_new_stream(service, session, stream);
++		else
++			source_new_stream(service, session, stream);
++	}
+ 
+-	avdtp_stream_add_cb(setup->session, setup->stream,
+-				stream_state_changed, setup->sep);
++	setup->setconf_cb(session, stream, setup->err);
+ 
+-	if (setup->sep->type == AVDTP_SEP_TYPE_SOURCE) {
+-		sink_new_stream(service, setup->session, setup->stream);
+-	} else {
+-		source_new_stream(service, setup->session, setup->stream);
++	if (setup->err) {
++		setup->stream = NULL;
++		if (a2dp_stream)
++			a2dp_stream->stream = NULL;
++		if (accepted)
++			sep->endpoint->clear_configuration(sep, dev,
++							sep->user_data);
+ 	}
+ 
+-done:
+-	if (setup->setconf_cb)
+-		setup->setconf_cb(setup->session, setup->stream, setup->err);
+-
+ 	finalize_config(setup);
+ 
+-	setup_error_set(setup, NULL);
++	if (setup->session)
++		setup_error_set(setup, NULL);
+ 
++	avdtp_unref(session);
+ 	setup_unref(setup);
+-
+-	return FALSE;
+ }
+ 
+ static void endpoint_setconf_cb(struct a2dp_setup *setup, uint8_t error_code)
+@@ -794,7 +820,7 @@
+ 	if (error_code != 0)
+ 		setup_error_init(setup, AVDTP_MEDIA_CODEC, error_code);
+ 
+-	auto_config(setup);
++	auto_config(setup, error_code == 0);
+ 	setup_unref(setup);
+ }
+ 
+@@ -856,6 +882,10 @@
+ 	else
+ 		DBG("Source %p: Set_Configuration_Ind", sep);
+ 
++	setup = find_setup_by_session(session);
++	if (setup && setup->ind_stream)
++		return FALSE;
++
+ 	a2dp_stream = a2dp_stream_get(a2dp_sep, session);
+ 	if (!a2dp_stream)
+ 		return FALSE;
+@@ -869,6 +899,9 @@
+ 	setup->stream = stream;
+ 	setup_error_set(setup, NULL);
+ 	setup->setconf_cb = cb;
++	setup->ind_session = avdtp_ref(session);
++	setup->ind_sep = a2dp_sep;
++	setup->ind_stream = stream;
+ 
+ 	for (; caps != NULL; caps = g_slist_next(caps)) {
+ 		struct avdtp_service_capability *cap = caps->data;
+@@ -915,7 +948,7 @@
+ 	}
+ 
+ done:
+-	g_idle_add(auto_config, setup);
++	auto_config(setup, FALSE);
+ 	return TRUE;
+ }
+ 
+@@ -1962,6 +1995,11 @@
+ 		setup_unref(setup);
+ 	}
+ 
++	if (chan->session) {
++		a2dp_streams_drop(chan->server->sources, chan->session);
++		a2dp_streams_drop(chan->server->sinks, chan->session);
++	}
++
+ 	g_free(chan);
+ }
+ 
+@@ -2712,7 +2750,7 @@
+ 		goto drop;
+ 	}
+ 
+-	if (!setup->stream)
++	if (!setup->stream || setup->ind_stream)
+ 		goto drop;
+ 
+ 	bt_io_get(io, &err, BT_IO_OPT_OMTU, &omtu, BT_IO_OPT_IMTU, &imtu,
+@@ -2776,7 +2814,7 @@
+ 		struct a2dp_setup *setup;
+ 
+ 		setup = find_setup_by_session(chan->session);
+-		if (!setup || !setup->stream)
++		if (!setup || !setup->stream || setup->ind_stream)
+ 			goto drop;
+ 
+ 		if (setup->io || avdtp_stream_get_transport(setup->stream,
+@@ -2893,6 +2931,16 @@
+ 	}
+ }
+ 
++static void a2dp_unregister_seps(GSList **seps)
++{
++	while (*seps != NULL) {
++		GSList *l = *seps;
++
++		a2dp_unregister_sep(l->data);
++		*seps = g_slist_delete_link(*seps, l);
++	}
++}
++
+ static void a2dp_server_unregister(struct a2dp_server *server)
+ {
+ 	servers = g_slist_remove(servers, server);
+@@ -3752,8 +3800,7 @@
+ 	if (!server)
+ 		return;
+ 
+-	g_slist_free_full(server->sources,
+-					(GDestroyNotify) a2dp_unregister_sep);
++	a2dp_unregister_seps(&server->sources);
+ 
+ 	if (server->source_record_id) {
+ 		adapter_service_remove(server->adapter,
+@@ -3799,7 +3846,7 @@
+ 	if (!server)
+ 		return;
+ 
+-	g_slist_free_full(server->sinks, (GDestroyNotify) a2dp_unregister_sep);
++	a2dp_unregister_seps(&server->sinks);
+ 
+ 	if (server->sink_record_id) {
+ 		adapter_service_remove(server->adapter, server->sink_record_id);
+--- a/profiles/audio/avdtp.c
++++ b/profiles/audio/avdtp.c
+@@ -1506,12 +1506,9 @@
+ 		return;
+ 	}
+ 
+-	if (!avdtp_send(session, session->in_cmd.transaction,
++	avdtp_send(session, session->in_cmd.transaction,
+ 			AVDTP_MSG_TYPE_ACCEPT,
+-			AVDTP_SET_CONFIGURATION, NULL, 0)) {
+-		stream_free(stream);
+-		return;
+-	}
++			AVDTP_SET_CONFIGURATION, NULL, 0);
+ 
+ 	session->streams = g_slist_append(session->streams, stream);
+ 

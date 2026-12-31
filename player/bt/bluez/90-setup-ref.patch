@@ -1,0 +1,149 @@
+a2dp: let an abort drop only the references that are left for it
+
+A setup is held by each call that waits, by a running discovery and by each open
+answer of an endpoint. When a stream was aborted, by the end of the link or of
+the local endpoint too, the abort dropped one reference without knowing whose.
+The setup was then freed under a discovery or an answer, which went on with
+freed memory, or a call that waited was never told, and the device could not be
+connected again. A transport channel that failed before its Open did the same.
+
+Only two references are left for an abort: the one of a cancelled call, and the
+one an Open takes for its transport channel when that channel never comes. Both
+are marked now, and nothing else is dropped. An abort from the other side and
+the end of the channel give the second one back too.
+
+A setup that is freed or loses its session ends a discovery that still points at
+it. This needs 90-discover-once.patch: without it a setup freed inside the
+callback of a discovery would free that discovery twice.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -113,6 +113,8 @@
+ 	GIOChannel *io;
+ 	guint id;
+ 	int ref;
++	struct avdtp_stream *opening;
++	gboolean canceled;
+ };
+ 
+ struct a2dp_server {
+@@ -289,8 +291,10 @@
+ 	queue_destroy(s->eps, NULL);
+ 
+ 	setups = g_slist_remove(setups, s);
+-	if (s->session)
++	if (s->session) {
++		avdtp_abort(s->session, NULL);
+ 		avdtp_unref(s->session);
++	}
+ 	g_slist_free_full(s->cb, g_free);
+ 	g_slist_free_full(s->caps, g_free);
+ 	g_free(s->err);
+@@ -309,6 +313,15 @@
+ 	setup_free(setup);
+ }
+ 
++static void setup_unref_open(struct a2dp_setup *setup)
++{
++	if (!setup->opening)
++		return;
++
++	setup->opening = NULL;
++	setup_unref(setup);
++}
++
+ static struct a2dp_setup_cb *setup_cb_new(struct a2dp_setup *setup)
+ {
+ 	struct a2dp_setup_cb *cb;
+@@ -1270,6 +1283,10 @@
+ 
+ 	setup->stream = stream;
+ 
++	if (setup->opening)
++		setup_unref(setup);
++	setup->opening = stream;
++
+ 	if (!err && setup->chan)
+ 		update_last_used(setup->chan, a2dp_sep, stream);
+ 
+@@ -1650,9 +1667,13 @@
+ 	if (!setup)
+ 		return;
+ 
++	setup_ref(setup);
+ 	finalize_setup_errno(setup, -ECONNRESET, finalize_suspend,
+ 							finalize_resume,
+ 							finalize_config, NULL);
++	if (setup->opening == stream)
++		setup_unref_open(setup);
++	setup_unref(setup);
+ 
+ 	return;
+ }
+@@ -1673,8 +1694,15 @@
+ 	if (!setup)
+ 		return;
+ 
+-	if (setup_reconfigure(setup))
+-		return;
++	setup_ref(setup);
++	if (setup->canceled) {
++		setup->canceled = FALSE;
++		setup_unref(setup);
++	}
++	if (setup->opening == stream)
++		setup_unref_open(setup);
++
++	setup_reconfigure(setup);
+ 
+ 	setup_unref(setup);
+ }
+@@ -1899,14 +1927,16 @@
+ 	queue_destroy(chan->seps, remove_remote_sep);
+ 	free(chan->last_used);
+ 
+-	setup = find_setup_by_session(chan->session);
++	setup = chan->session ? find_setup_by_session(chan->session) : NULL;
+ 	if (setup) {
+ 		setup->chan = NULL;
+ 		setup_ref(setup);
+ 		/* Finalize pending commands before we NULL setup->session */
+ 		finalize_setup_errno(setup, -ENOTCONN, finalize_all, NULL);
++		avdtp_abort(setup->session, NULL);
+ 		avdtp_unref(setup->session);
+ 		setup->session = NULL;
++		setup_unref_open(setup);
+ 		setup_unref(setup);
+ 	}
+ 
+@@ -2678,12 +2708,12 @@
+ 	g_io_channel_unref(setup->io);
+ 	setup->io = NULL;
+ 
+-	setup_unref(setup);
++	setup_unref_open(setup);
+ 
+ 	return;
+ 
+ drop:
+-	setup_unref(setup);
++	setup_unref_open(setup);
+ 	g_io_channel_shutdown(io, TRUE, NULL);
+ 
+ }
+@@ -3460,8 +3490,12 @@
+ 
+ 			if (!setup->cb) {
+ 				DBG("aborting setup %p", setup);
+-				if (!avdtp_abort(setup->session, setup->stream))
++				if (!avdtp_abort(setup->session,
++							setup->stream) &&
++						!setup->canceled) {
++					setup->canceled = TRUE;
+ 					return TRUE;
++				}
+ 			}
+ 
+ 			setup_unref(setup);

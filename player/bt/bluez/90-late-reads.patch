@@ -1,0 +1,68 @@
+a2dp, media: forget an endpoint and a transport when they go
+
+A codec change waits for the old stream to close and then sets the new endpoint.
+When the local endpoints went in between, it read a freed one. The setups now
+drop an endpoint that goes, also from the list a selection takes its next one
+from, and the change ends with the error it has for a missing endpoint.
+
+A stream that ends takes its transport with it, also while the endpoint has not
+answered SetConfiguration yet. An answer with an error then removed the freed
+transport again. The open request now drops a transport that goes.
+
+Written for funeOS.
+
+--- a/profiles/audio/a2dp.c
++++ b/profiles/audio/a2dp.c
+@@ -1537,7 +1537,7 @@
+ 		goto failed;
+ 	}
+ 
+-	if (!sep->lsep) {
++	if (!sep || !sep->lsep) {
+ 		error("no valid local SEP");
+ 		posix_err = -EINVAL;
+ 		goto failed;
+@@ -2803,6 +2803,7 @@
+ static void a2dp_unregister_sep(struct a2dp_sep *sep)
+ {
+ 	struct a2dp_server *server = sep->server;
++	GSList *l;
+ 
+ 	if (sep->destroy) {
+ 		sep->destroy(sep->user_data);
+@@ -2811,6 +2812,14 @@
+ 
+ 	avdtp_unregister_sep(server->seps, &server->seid_pool, sep->lsep);
+ 
++	for (l = setups; l != NULL; l = l->next) {
++		struct a2dp_setup *setup = l->data;
++
++		if (setup->sep == sep)
++			setup->sep = NULL;
++		queue_remove(setup->eps, sep);
++	}
++
+ 	queue_destroy(sep->streams, a2dp_stream_free);
+ 	g_free(sep);
+ 
+--- a/profiles/audio/media.c
++++ b/profiles/audio/media.c
+@@ -345,9 +345,18 @@
+ static void endpoint_remove_transport(struct media_endpoint *endpoint,
+ 					struct media_transport *transport)
+ {
++	GSList *l;
++
+ 	if (!endpoint || !transport)
+ 		return;
+ 
++	for (l = endpoint->requests; l; l = l->next) {
++		struct endpoint_request *request = l->data;
++
++		if (request->transport == transport)
++			request->transport = NULL;
++	}
++
+ 	endpoint->transports = g_slist_remove(endpoint->transports, transport);
+ 	media_transport_destroy(transport);
+ }

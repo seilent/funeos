@@ -5724,8 +5724,8 @@ Rect damage_walks(const Frame& prev, const Frame& next, const FrameSources& src,
         rank_p[common++] = match[i];
         const Op& po = prev.ops[p->op];
         const Op& no = next.ops[e.op];
-        if (Rect r; e.depth == 0 && fill_slid(po, no, r)) {
-            put(r);
+        if (Rect r; chain_same(prev, *p, next, e) && fill_slid(po, no, r)) {
+            put(chain(next, r, e.groups, e.depth));
         } else if (!po.same(no) || !chain_same(prev, *p, next, e)) {
             put(p->b);
             put(e.b);

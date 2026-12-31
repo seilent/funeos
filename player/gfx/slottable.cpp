@@ -1241,7 +1241,9 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 if (prefix) {
                     if (u == own || u->ahead >= u->rows)
                         continue;
-                    if (int end = copy_end(*u); !own && room && u->cols > 0 && end - u->ahead <= board::kGlOwnAhead) {
+                    if (int end = copy_end(*u); !own && room && u->cols > 0 &&
+                                                (end - u->ahead <= board::kGlOwnAhead ||
+                                                 (u->ahead > 0 && !(u->kind & kSlotPart)))) {
                         own = u;
                         y0 = u->ahead;
                         y1 = end;

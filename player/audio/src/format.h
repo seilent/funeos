@@ -10,6 +10,8 @@ constexpr int kDsdClasses = 5;
 constexpr uint8_t kMp3Bytes = 4;
 constexpr uint8_t kLossyBytes = 2;
 
+enum class DsdPcm : uint8_t { Full, Mix, Pipe };
+
 struct PcmFormat {
     uint32_t rate = 0;
     uint8_t channels = 0;

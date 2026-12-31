@@ -61,13 +61,13 @@ protected:
     bool exact_ = false;
 };
 
-constexpr uint8_t dsd_mode_of(bool dop, bool mix)
+constexpr uint8_t dsd_mode_of(bool dop, DsdPcm pcm)
 {
-    return dop ? 2 : mix ? 3 : 1;
+    return dop ? 2 : pcm == DsdPcm::Full ? 1 : pcm == DsdPcm::Mix ? 3 : 4;
 }
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false, SeekData* seek = nullptr,
-                                      bool exact = false, bool mix = false, bool limited = true);
+                                      bool exact = false, DsdPcm pcm = DsdPcm::Full, bool limited = true);
 bool dop_file(const std::string& path);
 uint32_t dsd_pcm_file_rate(const std::string& path);
 
@@ -81,7 +81,7 @@ std::unique_ptr<Decoder> make_caf();
 std::unique_ptr<Decoder> make_vorbis();
 std::unique_ptr<Decoder> make_opus();
 std::unique_ptr<Decoder> make_ape(bool any_level = false);
-std::unique_ptr<Decoder> make_wavpack(bool dop, bool mix, int64_t at = 0);
+std::unique_ptr<Decoder> make_wavpack(bool dop, DsdPcm pcm, int64_t at = 0);
 
 class DsdProbe {
 public:
@@ -89,8 +89,8 @@ public:
     virtual void frames(const int32_t* l, const int32_t* r, uint32_t n) = 0;
 };
 
-std::unique_ptr<Decoder> make_dsd(bool dop, bool mix, DsdProbe* probe = nullptr);
-std::unique_ptr<Decoder> make_dsd_stream(bool dop, bool mix, uint32_t channels, uint32_t dsd_rate, uint64_t bytes);
+std::unique_ptr<Decoder> make_dsd(bool dop, DsdPcm pcm, DsdProbe* probe = nullptr);
+std::unique_ptr<Decoder> make_dsd_stream(bool dop, DsdPcm pcm, uint32_t channels, uint32_t dsd_rate, uint64_t bytes);
 
 
 }

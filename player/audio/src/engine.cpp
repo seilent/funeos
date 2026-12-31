@@ -859,6 +859,8 @@ void Engine::set_lane_gain(MixLaneId lane, int32_t q)
 void Engine::reroute()
 {
     push_out(OutputCmd{OutputCmd::Reroute, 0, 0, false, 0});
+    if constexpr (kDsdPipeHalf)
+        dec_w_.wake(WakeCmd);
 }
 
 void Engine::push_out(const OutputCmd& c)
@@ -1588,7 +1590,8 @@ void Engine::prime_loop()
         std::shared_ptr<StreamSource> src;
         std::string path;
         uint32_t begin_ms;
-        bool dop, mix;
+        bool dop;
+        DsdPcm pcm;
         {
             std::unique_lock<std::mutex> lk(prime_mu_);
             prime_cv_.wait(lk, [&]() { return quit_.load() || prime_next_; });
@@ -1601,7 +1604,7 @@ void Engine::prime_loop()
             path = std::move(prime_path_);
             begin_ms = prime_begin_ms_;
             dop = prime_dop_;
-            mix = prime_mix_;
+            pcm = prime_pcm_;
         }
         auto gone = [&]() { return quit_.load() || prime_want_.load() != id; };
         FnWaiter waiter([&](StreamSource& s, int64_t off, int64_t n) {
@@ -1623,7 +1626,7 @@ void Engine::prime_loop()
             int64_t head = src->size() >= 0 ? std::min<int64_t>(kPrimeHead, src->size()) : kPrimeHead;
             if (waiter.wait(*src, 0, head)) {
                 fd::crash::PathScope at(path.c_str());
-                dec = make_decoder(src.get(), err, dop, nullptr, false, mix);
+                dec = make_decoder(src.get(), err, dop, nullptr, false, pcm);
                 if (!dec && err.empty())
                     err = "open failed";
                 if (dec && begin_ms && !dec->seek(uint64_t(begin_ms) * dec->format().rate / 1000)) {
@@ -1660,7 +1663,7 @@ void Engine::prime_loop()
 }
 
 void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
-                        bool dop, bool mix)
+                        bool dop, DsdPcm pcm)
 {
     std::unique_ptr<Decoder> old;
     std::string named = path;
@@ -1675,7 +1678,7 @@ void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const st
         prime_path_.swap(named);
         prime_begin_ms_ = begin_ms;
         prime_dop_ = dop;
-        prime_mix_ = mix;
+        prime_pcm_ = pcm;
     }
     old.reset();
     prime_cv_.notify_all();
@@ -2167,13 +2170,17 @@ void Engine::decode_loop()
     } hist[32] = {};
     uint32_t hn = 0;
     struct DecFlags {
-        bool dop, mix;
+        bool dop;
+        DsdPcm pcm;
         uint8_t mode;
     };
     auto dec_flags = [&]() {
         bool dop = dop_.load();
-        bool mix = mix_scope() && !dop;
-        return DecFlags{dop, mix, dsd_mode_of(dop, mix)};
+        DsdPcm pcm = dop                           ? DsdPcm::Full
+                     : mix_scope()                 ? DsdPcm::Mix
+                     : kDsdPipeHalf && !next_dac() ? DsdPcm::Pipe
+                                                   : DsdPcm::Full;
+        return DecFlags{dop, pcm, dsd_mode_of(dop, pcm)};
     };
     bool held = false, shut = false, waits = false;
     uint32_t wait_gen = 0;
@@ -3022,7 +3029,7 @@ void Engine::decode_loop()
             prime_src = src;
             prime_index = i + 1;
             DecFlags f = dec_flags();
-            prime_post(prime_job, src, e.path, e.begin_ms, f.dop, f.mix);
+            prime_post(prime_job, src, e.path, e.begin_ms, f.dop, f.pcm);
             return;
         }
         prime_drop();
@@ -3038,7 +3045,7 @@ void Engine::decode_loop()
         if (o->open_current(e.path)) {
             sd = slot_for(o, e);
             DecFlags f = dec_flags();
-            d = make_decoder(o->current(), err, f.dop, sd, e.exact, f.mix, heavy);
+            d = make_decoder(o->current(), err, f.dop, sd, e.exact, f.pcm, heavy);
         }
         if (d && !d->route(!next_dac(), pipe_codec())) {
             err = d->error();
@@ -3419,7 +3426,7 @@ void Engine::decode_loop()
             name_dec(&p);
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
-                          : make_decoder(ra->current(), err, f.dop, sd, queue[i].exact, f.mix);
+                          : make_decoder(ra->current(), err, f.dop, sd, queue[i].exact, f.pcm);
             if (dec && !dec->route(!next_dac(), pipe_codec())) {
                 err = dec->error();
                 dec.reset();
@@ -3476,6 +3483,28 @@ void Engine::decode_loop()
         free_sources("the end of the queue");
         cur = i;
         end_pending = true;
+    };
+    auto open_again = [&]() {
+        uint32_t fl = floor_gen;
+        drop_tail();
+        flush_all(true);
+        while (flushes() != flush_sent() && !quit_)
+            sleep_us(1000);
+        PlayPos p = play_pos();
+        Hist* h = p.gen >= fl ? find_hist(p.gen) : nullptr;
+        uint64_t to = p.frame;
+        bool first = false;
+        if (!h) {
+            for (Hist& x : hist)
+                if (x.gen >= fl && !x.dead && (!h || x.gen < h->gen))
+                    h = &x;
+            to = h ? h->at : 0;
+            first = h && h->fresh;
+        }
+        if (h && h->track < queue.size())
+            open_track(h->track, to, h->rate, first);
+        else
+            open_track(cur, 0, 0, false);
     };
     auto area_back = [&]() {
         if (!held || !shut || (live_tok && !live_mix) || held_track >= queue.size() || !in_area(queue[held_track].path))
@@ -3820,6 +3849,14 @@ void Engine::decode_loop()
             fx_set(fx_facts());
             fx_wait();
         }
+        if (PcmFormat f = kDsdPipeHalf && dec && !held ? dec->format() : PcmFormat{}; dsd_class(f) && !(f.pad & kDopFlag)) {
+            uint32_t dsd = (f.rate % 11025 ? 3072000u : 2822400u) << (dsd_class(f) - 1);
+            DecFlags w = dec_flags();
+            if (!(w.dop && dop_rate(dsd)) && f.rate != dsd_pcm_rate(dsd, w.pcm)) {
+                open_again();
+                continue;
+            }
+        }
         if (uint32_t n = fx_seq_.load(std::memory_order_acquire); fx_dead || fx_seen != n) {
             if (fx_dead)
                 fprintf(stderr, "funeos: sound effects stopped: %s\n", fx->why().c_str());
@@ -3834,26 +3871,7 @@ void Engine::decode_loop()
             fx_dead = false;
             FxFacts w = fx_facts();
             if (dec && !held && (cut || (w != fx_want && !(fx_late && w.on())))) {
-                uint32_t fl = floor_gen;
-                drop_tail();
-                flush_all(true);
-                while (flushes() != flush_sent() && !quit_)
-                    sleep_us(1000);
-                PlayPos p = play_pos();
-                Hist* h = p.gen >= fl ? find_hist(p.gen) : nullptr;
-                uint64_t to = p.frame;
-                bool first = false;
-                if (!h) {
-                    for (Hist& x : hist)
-                        if (x.gen >= fl && !x.dead && (!h || x.gen < h->gen))
-                            h = &x;
-                    to = h ? h->at : 0;
-                    first = h && h->fresh;
-                }
-                if (h && h->track < queue.size())
-                    open_track(h->track, to, h->rate, first);
-                else
-                    open_track(cur, 0, 0, false);
+                open_again();
                 continue;
             }
             fx_set(w);

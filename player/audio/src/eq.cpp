@@ -1123,7 +1123,7 @@ double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd)
 int eq_budget(bool pipe, PipeCodec codec, uint32_t rate, int dsd, double load)
 {
     const fd::board::EqCost& c = fd::board::kEqCost;
-    double top = pipe && c.pipe_budget > 0 ? c.pipe_budget : dsd && c.dsd_budget > 0 ? c.dsd_budget : c.budget;
+    double top = dsd && c.dsd_budget > 0 ? c.dsd_budget : pipe && c.pipe_budget > 0 ? c.pipe_budget : c.budget;
     double room = top - eq_fixed(pipe, codec, rate, dsd) - load;
     if (room <= 0)
         return 0;

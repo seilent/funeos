@@ -790,7 +790,7 @@ private:
     void prime_loop();
     void stop_prime();
     void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
-                    bool dop, bool mix);
+                    bool dop, DsdPcm pcm);
     void prime_cancel();
     bool prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd);
     std::string prime_error(uint32_t id);
@@ -1074,7 +1074,8 @@ private:
     std::shared_ptr<StreamSource> prime_src_;
     std::string prime_path_;
     uint32_t prime_begin_ms_ = 0;
-    bool prime_dop_ = false, prime_mix_ = false;
+    bool prime_dop_ = false;
+    DsdPcm prime_pcm_ = DsdPcm::Full;
     std::unique_ptr<Decoder> prime_dec_;
     std::string prime_err_;
     std::atomic<uint32_t> primes_{0};

@@ -313,8 +313,8 @@ bool open_dff(DsdHead& h, std::string& err)
 template <typename Ix>
 class DsdCore : public Decoder {
 public:
-    DsdCore(bool dop, bool mix, DsdProbe* probe, const DsdHead& h)
-        : probe_(probe), dsf_(h.dsf), lsb_(h.lsb), want_dop_(dop), mix_(mix), channels_(h.channels),
+    DsdCore(bool dop, DsdPcm pcm, DsdProbe* probe, const DsdHead& h)
+        : probe_(probe), dsf_(h.dsf), lsb_(h.lsb), want_dop_(dop), pcm_(pcm), channels_(h.channels),
           dsd_rate_(h.dsd_rate), block_(h.block), data_(h.data), bytes_(h.bytes)
     {
     }
@@ -325,9 +325,9 @@ public:
         if (!k_ || !channels_ || channels_ > 2)
             return fail(err, "dsd rate or channels");
         dop_ = want_dop_ && dop_rate(dsd_rate_);
-        uint32_t d = dop_ ? 1 : dsd_decim(dsd_rate_, mix_);
+        uint32_t d = dop_ ? 1 : dsd_decim(dsd_rate_, pcm_);
         step_ = dop_ ? 2 : k_ * d;
-        fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_, mix_);
+        fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_, pcm_);
         fmt_.channels = uint8_t(channels_);
         fmt_.bytes = 4;
         fmt_.bits = 24;
@@ -853,7 +853,8 @@ private:
 
     Source* src_ = nullptr;
     DsdProbe* probe_ = nullptr;
-    bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, mix_ = false, dop_ = false;
+    bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, dop_ = false;
+    DsdPcm pcm_ = DsdPcm::Full;
     uint32_t channels_ = 0, dsd_rate_ = 0, block_ = 0, k_ = 0, step_ = 0, taps_ = 0;
     uint64_t data_ = 0, bytes_ = 0, pos_ = 0, out_ = 0;
     uint32_t fill_ = 0, at_ = 0, skip_ = 0, within_ = 0, blk_at_ = 0, run_[2] = {0, 0};
@@ -886,19 +887,19 @@ private:
 };
 
 
-std::unique_ptr<Decoder> dsd_core(bool dop, bool mix, DsdProbe* probe, const DsdHead& h)
+std::unique_ptr<Decoder> dsd_core(bool dop, DsdPcm pcm, DsdProbe* probe, const DsdHead& h)
 {
     bool use = dop && dop_rate(h.dsd_rate);
-    bool wide = offsets(use ? 2 : dsd_rate_ratio(h.dsd_rate) * dsd_decim(h.dsd_rate, mix), use);
+    bool wide = offsets(use ? 2 : dsd_rate_ratio(h.dsd_rate) * dsd_decim(h.dsd_rate, pcm), use);
     if constexpr (kOffsets)
         if (wide)
-            return std::unique_ptr<Decoder>(new DsdCore<uint16_t>(dop, mix, probe, h));
-    return std::unique_ptr<Decoder>(new DsdCore<uint8_t>(dop, mix, probe, h));
+            return std::unique_ptr<Decoder>(new DsdCore<uint16_t>(dop, pcm, probe, h));
+    return std::unique_ptr<Decoder>(new DsdCore<uint8_t>(dop, pcm, probe, h));
 }
 
 class DsdDecoder : public Decoder {
 public:
-    DsdDecoder(bool dop, bool mix, DsdProbe* probe) : probe_(probe), want_dop_(dop), mix_(mix) {}
+    DsdDecoder(bool dop, DsdPcm pcm, DsdProbe* probe) : probe_(probe), want_dop_(dop), pcm_(pcm) {}
     bool open(Source* src, std::string& err) override
     {
         DsdHead h;
@@ -911,7 +912,7 @@ public:
                                           : fail(err, "dsd header");
         if (!ok)
             return false;
-        core_ = dsd_core(want_dop_, mix_, probe_, h);
+        core_ = dsd_core(want_dop_, pcm_, probe_, h);
         if (!core_->open(src, err))
             return false;
         fmt_ = core_->format();
@@ -924,24 +925,25 @@ public:
 
 private:
     DsdProbe* probe_ = nullptr;
-    bool want_dop_ = false, mix_ = false;
+    bool want_dop_ = false;
+    DsdPcm pcm_ = DsdPcm::Full;
     std::unique_ptr<Decoder> core_;
 };
 
 }
 
-std::unique_ptr<Decoder> make_dsd(bool dop, bool mix, DsdProbe* probe)
+std::unique_ptr<Decoder> make_dsd(bool dop, DsdPcm pcm, DsdProbe* probe)
 {
-    return std::unique_ptr<Decoder>(new DsdDecoder(dop, mix, probe));
+    return std::unique_ptr<Decoder>(new DsdDecoder(dop, pcm, probe));
 }
 
-std::unique_ptr<Decoder> make_dsd_stream(bool dop, bool mix, uint32_t channels, uint32_t dsd_rate, uint64_t bytes)
+std::unique_ptr<Decoder> make_dsd_stream(bool dop, DsdPcm pcm, uint32_t channels, uint32_t dsd_rate, uint64_t bytes)
 {
     DsdHead h;
     h.channels = channels;
     h.dsd_rate = dsd_rate;
     h.bytes = bytes;
-    return dsd_core(dop, mix, nullptr, h);
+    return dsd_core(dop, pcm, nullptr, h);
 }
 
 }

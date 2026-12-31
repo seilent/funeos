@@ -1,8 +1,10 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 
 #include "../../board/board.h"
 #include "dsd512fir.h"
+#include "format.h"
 
 namespace fa {
 
@@ -27,6 +29,7 @@ static_assert(!fd::board::kPcmRateMax || (kDsdOut441 <= fd::board::kPcmRateMax &
               "both DSD families convert at or under the PCM ceiling");
 constexpr uint32_t kDsdMix441 = dsd_mix_rate(352800), kDsdMix48 = dsd_mix_rate(384000);
 constexpr uint32_t kDsdMaxStep = 16;
+constexpr bool kDsdPipeHalf = kDsdOut441 > 176400;
 
 constexpr uint32_t kFirTaps = sizeof kDsd512Fir / sizeof kDsd512Fir[0];
 constexpr uint32_t kFirHalfTaps = sizeof kDsd512FirHalf / sizeof kDsd512FirHalf[0];
@@ -48,24 +51,26 @@ constexpr uint32_t table_bytes(uint32_t k, uint32_t d)
     return k >= 4 ? 48 : k >= 2 ? 32 : 24;
 }
 
-inline uint32_t dsd_decim(uint32_t dsd_rate, bool mix)
+inline uint32_t dsd_decim(uint32_t dsd_rate, DsdPcm pcm)
 {
     bool f441 = dsd_rate % 2822400 == 0;
     uint32_t d = f441 ? 352800 / kDsdOut441 : 384000 / kDsdOut48;
-    if (!mix)
+    uint32_t k = dsd_rate_ratio(dsd_rate);
+    if (pcm == DsdPcm::Pipe)
+        return k <= 4 ? std::max<uint32_t>(d, 2) : d;
+    if (pcm == DsdPcm::Full)
         return d;
     uint32_t m = f441 ? 352800 / kDsdMix441 : 384000 / kDsdMix48;
-    uint32_t k = dsd_rate_ratio(dsd_rate);
     while (m > d && k * m > kDsdMaxStep)
         m /= 2;
     return m;
 }
 
-inline uint32_t dsd_pcm_rate(uint32_t dsd_rate, bool mix)
+inline uint32_t dsd_pcm_rate(uint32_t dsd_rate, DsdPcm pcm)
 {
     if (!dsd_rate_ratio(dsd_rate))
         return 0;
-    return (dsd_rate % 2822400 == 0 ? 352800 : 384000) / dsd_decim(dsd_rate, mix);
+    return (dsd_rate % 2822400 == 0 ? 352800 : 384000) / dsd_decim(dsd_rate, pcm);
 }
 
 constexpr uint8_t kDsdIdle = 0x69;

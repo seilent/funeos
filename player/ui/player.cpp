@@ -4720,7 +4720,8 @@ uint32_t Player::rate_of(uint32_t t) const
     const LibTrack& lt = snap_->track(t);
     if (lt.depth != 1)
         return lt.rate;
-    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate, mix_scope_);
+    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate)
+                                         : fa::dsd_pcm_rate(lt.rate, mix_scope_ ? fa::DsdPcm::Mix : fa::DsdPcm::Full);
 }
 
 void Player::drain()
@@ -6192,8 +6193,9 @@ bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::strin
     if (!failed) {
         fa::FileSource src(path);
         std::string err;
-        std::unique_ptr<fa::Decoder> d = src.ok() ? fa::make_decoder(&src, err, false, nullptr, false, false, false)
-                                                  : nullptr;
+        std::unique_ptr<fa::Decoder> d;
+        if (src.ok())
+            d = fa::make_decoder(&src, err, false, nullptr, false, fa::DsdPcm::Full, false);
         failed = !d || d->dsd();
         why = d ? "dsd" : err.empty() ? "not opened" : err;
         uint64_t pos = 0;

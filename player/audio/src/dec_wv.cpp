@@ -291,7 +291,7 @@ WavpackStreamReader64 g_wv_reader = {wv_read, wv_write, wv_pos, wv_abs, wv_rel, 
 
 class WvDecoder : public Decoder {
 public:
-    WvDecoder(bool dop, bool mix, int64_t at) : dop_(dop), mix_(mix), at_(at), bytes_(this) {}
+    WvDecoder(bool dop, DsdPcm pcm, int64_t at) : dop_(dop), pcm_(pcm), at_(at), bytes_(this) {}
     ~WvDecoder() override
     {
         core_.reset();
@@ -410,7 +410,7 @@ public:
         terms_ = io_.f_terms;
         mode_ = io_.f_mode;
         if (dsd_) {
-            core_ = make_dsd_stream(dop_, mix_, ch_, dsd_rate_, total_);
+            core_ = make_dsd_stream(dop_, pcm_, ch_, dsd_rate_, total_);
             if (!core_->open(&bytes_, err))
                 return false;
             fmt_ = core_->format();
@@ -674,7 +674,8 @@ private:
         cnt_ += n - from;
     }
 
-    bool dop_, mix_;
+    bool dop_;
+    DsdPcm pcm_;
     int64_t at_;
     WvIo io_;
     Bytes bytes_;
@@ -694,9 +695,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_wavpack(bool dop, bool mix, int64_t at)
+std::unique_ptr<Decoder> make_wavpack(bool dop, DsdPcm pcm, int64_t at)
 {
-    return std::unique_ptr<Decoder>(new WvDecoder(dop, mix, at));
+    return std::unique_ptr<Decoder>(new WvDecoder(dop, pcm, at));
 }
 
 }

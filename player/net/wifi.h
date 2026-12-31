@@ -159,6 +159,7 @@ private:
     std::string link_ip_;
     uint32_t link_gen_ = 0;
     bool want_ = false, raised_ = false, attached_ = false, scan_wanted_ = false, dead_ = false;
+    bool down_again_ = false;
     std::vector<std::string> helpers_;
     pid_t hpid_ = -1;
     int hfd_ = -1;

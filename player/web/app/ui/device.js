@@ -106,12 +106,19 @@ export class Device {
     this.loading = false;
     this.again = false;
     this.refusedPlaying = false;
+    this.upAt = 0;
     this.uqAt = 0;
     this.uqT = 0;
     this.uqTick = 0;
     this.progT = 0;
     app.uploads.on(() => {
       this.uqSoon();
+      const b = app.uploads.batch;
+      const at = b && ['done', 'cancelled'].includes(b.state) ? b.endAt || 0 : 0;
+      const ended = at && at !== this.upAt;
+      this.upAt = at;
+      if (ended)
+        this.refresh('card', 'trash');
       if (this.noteBox && this.noteBox.isConnected)
         this.drawNote();
     });

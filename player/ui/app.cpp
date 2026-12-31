@@ -49581,8 +49581,11 @@ void App::wake_look(int64_t now)
     now_ = now;
     if (tiles_.pump())
         art_ready();
-    if (style_on())
+    if (style_on()) {
+        if constexpr (board::kStyleUi)
+            style_.art_wake(now);
         return;
+    }
     backdrop_tick(now);
     if (lock_shown_ && lock_ground_take(true, true))
         lock_warm_set();

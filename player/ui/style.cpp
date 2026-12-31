@@ -9386,6 +9386,16 @@ Style::Look Style::cover_look() const
     return cells_[np_cell_[0]].lost || cell_shows(np_cell_[0]) ? Look::Cover : Look::Card;
 }
 
+void Style::art_wake(int64_t now)
+{
+    int c = np_cell_[0];
+    if (dark_ || lk_.on || busy() || tm_.to >= 0 || page() != Screen::Np || c < 0 || cells_[c].full ||
+        !tiles_.cover_slot(cells_[c].id))
+        return;
+    write_cells();
+    cover_late(now);
+}
+
 void Style::cover_late(int64_t now)
 {
     if (!drawn_ || busy() || sides_[front_].screen != (int)Screen::Np) {

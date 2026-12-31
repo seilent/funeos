@@ -1504,6 +1504,7 @@ public:
         for (Cell& c : cells_)
             c.bare = false;
     }
+    void art_wake(int64_t now);
     void set_shown(bool shown, int64_t)
     {
         up_ = shown;
@@ -4879,6 +4880,7 @@ struct NoStyle {
     void rise_row(int row);
     const Now& now() const;
     void art_ready();
+    void art_wake(int64_t now);
     void set_shown(bool shown, int64_t now);
     void set_lock(bool on, const std::string& clock, const std::string& date, int64_t now);
     void lock_touch(const Event& e, int64_t now);

@@ -1005,8 +1005,7 @@ Seen Flow::look()
 #endif
         return s;
     }
-    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb && k != UnitKind::DX160Mtp && board != Board::A30) {
+    if (driver_missing(d, k)) {
         s.state = "nodriver";
         s.dev = d;
         return s;

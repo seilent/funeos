@@ -129,6 +129,7 @@ std::string key_cid(const std::string& key);
 bool unit_key_ok(const std::string& key);
 std::string lower(std::string s);
 std::string udev_command();
+bool driver_missing(const UsbDevice& d, UnitKind k);
 std::string no_driver_text(const UsbDevice& d);
 std::string cmdline_value(const std::string& cmdline, const std::string& key);
 std::string bootconfig_value(const std::string& text, const std::string& key);

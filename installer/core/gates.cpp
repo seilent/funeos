@@ -81,6 +81,8 @@ const char* const kKeepAwake = "Keep this computer awake and its lid open while 
 const char* const kPcBattery = "This computer's battery is under {0} %. Connect its charger.";
 const char* const kDriverCli = "Windows needs a driver for USB debugging. Type yes below, then select Yes in the "
                                "Windows prompt. A standard account needs an administrator's password here.";
+const char* const kDriverMode =
+    "Windows has no driver for this USB mode. On the player: Settings > connect > USB MODE: CHARGE.";
 const char* const kDriverLoader =
     "Windows needs a driver for the player in bootloader mode. Select Install driver, then Yes in the Windows prompt. "
     "A standard account needs an administrator's password here.";

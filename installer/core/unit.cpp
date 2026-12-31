@@ -58,13 +58,13 @@ bool nothing_read(const UsbDevice& d)
     return d.serial.empty() && d.serial_named && d.manufacturer.empty() && d.product.empty();
 }
 
-bool a105_pid(uint16_t pid) { return pid == kFuneosPid || pid == kFuneosMtpPid || pid == kFuneosWebPid; }
+bool funeos_pid(uint16_t pid) { return pid == kFuneosPid || pid == kFuneosMtpPid || pid == kFuneosWebPid; }
 
 bool a105_ids(const UsbDevice& d)
 {
     if (d.vid == kSonyVid)
         return stock_pid(d.pid);
-    return d.vid == kGoogleVid && a105_pid(d.pid) && d.bcd == kA105Bcd;
+    return d.vid == kGoogleVid && funeos_pid(d.pid) && d.bcd == kA105Bcd;
 }
 
 bool a30_sony_pid(uint16_t pid)
@@ -76,7 +76,7 @@ bool a30_ids(const UsbDevice& d)
 {
     bool sony = d.vid == kSonyVid &&
                 (a30_sony_pid(d.pid) || (kA40Ships && d.pid == kA40SonyPid) || d.pid == kA50SonyPid);
-    bool funeos = d.vid == kGoogleVid && d.pid == kFuneosPid &&
+    bool funeos = d.vid == kGoogleVid && funeos_pid(d.pid) &&
                   (d.bcd == kA30Bcd || (kA40Ships && d.bcd == kA40Bcd) || d.bcd == kA50Bcd);
     return sony || funeos || (d.vid == kMtkVid && d.pid == kMtkPid);
 }
@@ -585,13 +585,13 @@ UnitKind unit_kind(const UsbDevice& d)
         return UnitKind::A50Sony;
     if (d.vid == kSonyVid && a30_sony_pid(d.pid))
         return UnitKind::A30Sony;
-    if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA30Bcd &&
+    if (d.vid == kGoogleVid && funeos_pid(d.pid) && d.bcd == kA30Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a30_", 0) == 0))
         return UnitKind::A30Funeos;
-    if (d.vid == kGoogleVid && d.pid == kFuneosPid && kA40Ships && d.bcd == kA40Bcd &&
+    if (d.vid == kGoogleVid && funeos_pid(d.pid) && kA40Ships && d.bcd == kA40Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a40_", 0) == 0))
         return UnitKind::A40Funeos;
-    if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA50Bcd &&
+    if (d.vid == kGoogleVid && funeos_pid(d.pid) && d.bcd == kA50Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a50_", 0) == 0))
         return UnitKind::A50Funeos;
     if (d.vid == kRockVid && d.pid == kRockLoaderPid)
@@ -603,7 +603,7 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) &&
         (d.serial.rfind("fune_dx160_", 0) == 0 || (d.bcd == kDX160Bcd && d.serial.empty())))
         return UnitKind::DX160Funeos;
-    if (kM500Ships && d.vid == kGoogleVid && d.pid == m500_guess::kInitPid &&
+    if (kM500Ships && d.vid == kGoogleVid && (d.pid == m500_guess::kInitPid || d.pid == kFuneosMtpPid) &&
         (d.serial.rfind(kM500Serial, 0) == 0 || d.serial == kM500OldSerial ||
          (d.bcd == m500_guess::kInitBcd && d.serial.empty())))
         return UnitKind::M500Init;
@@ -620,9 +620,9 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kUbootVid && d.pid == kUbootPid && d.iface(0xff, 0x42, 0x03))
         return UnitKind::Fastboot;
     bool named = d.serial.empty() || d.serial.rfind("fune_a105_", 0) == 0 || d.serial.rfind("funeos_a105_", 0) == 0;
-    if (d.vid == kGoogleVid && a105_pid(d.pid) && adb && named)
+    if (d.vid == kGoogleVid && funeos_pid(d.pid) && adb && named)
         return UnitKind::Funeos;
-    if (d.vid == kGoogleVid && a105_pid(d.pid) && !adb && named && (!d.serial.empty() || d.bcd == kA105Bcd))
+    if (d.vid == kGoogleVid && funeos_pid(d.pid) && !adb && named && (!d.serial.empty() || d.bcd == kA105Bcd))
         return UnitKind::FuneosNoAdb;
     if (d.vid == kAudioVid && d.pid == kAudioPid && d.product == kA105Product && named)
         return adb && d.access != UsbError::NoDriver ? UnitKind::Funeos : UnitKind::FuneosNoAdb;
@@ -727,9 +727,22 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
     return units[0];
 }
 
+bool driver_missing(const UsbDevice& d, UnitKind k)
+{
+    if (d.access != UsbError::NoDriver || unit_board(k) == Board::A30)
+        return false;
+    if (k == UnitKind::M500Init || k == UnitKind::DX160Funeos)
+        return d.iface(0xff, 0x42, 0x01) != nullptr;
+    return k != UnitKind::StockMtp && k != UnitKind::StockRecovery && k != UnitKind::FuneosNoAdb &&
+           k != UnitKind::DX160Mtp;
+}
+
 std::string no_driver_text(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
+    bool mode = d.vid == kGoogleVid && (d.pid == kFuneosMtpPid || d.pid == kFuneosWebPid);
+    if (mode && k != UnitKind::M500Android)
+        return kDriverMode;
     return k == UnitKind::Fastboot || k == UnitKind::M500Fastboot ? kDriverLoader
            : k == UnitKind::DX160Loader                           ? kDriverRk
            : k == UnitKind::A30Download                           ? kDriverDownload
@@ -1020,8 +1033,7 @@ UnitStatus unit_status(StatusIo& io)
 #endif
         return st;
     }
-    if (d.access == UsbError::NoDriver && k != UnitKind::StockMtp && k != UnitKind::StockRecovery &&
-        k != UnitKind::FuneosNoAdb && k != UnitKind::DX160Mtp && unit_board(k) != Board::A30) {
+    if (driver_missing(d, k)) {
         st.state = k == UnitKind::StockAdb         ? "stock-nodriver"
                    : k == UnitKind::Fastboot       ? "fastboot-nodriver"
                    : unit_board(k) == Board::DX160 ? "dx160-nodriver"

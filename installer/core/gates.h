@@ -46,6 +46,7 @@ std::string fill(const std::string& text, const std::vector<std::string>& args);
 extern const char* const kKeepAwake;
 extern const char* const kPcBattery;
 extern const char* const kDriverCli;
+extern const char* const kDriverMode;
 extern const char* const kDriverLoader;
 extern const char* const kDriverDownload;
 extern const char* const kDriverRk;

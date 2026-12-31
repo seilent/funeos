@@ -282,7 +282,7 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
     case S::Data:
         return v.data;
     case S::DataCard:
-        return v.data && v.card_rw;
+        return (v.data || v.save) && v.card_rw;
     case S::Restore:
         return v.data && v.card && !v.kept_two && v.backups > 0;
     case S::KeepOld:
@@ -302,9 +302,9 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
     case S::Safe:
         return v.data && v.system;
     case S::Unfixed:
-        return !v.mounted && (v.unfixed == "check" || v.unfixed == "failed");
+        return v.unfixed == "check" || v.unfixed == "failed";
     case S::Failed:
-        return !v.mounted && (v.unfixed == "failed" || v.unfixed == "empty");
+        return v.unfixed == "failed" || v.unfixed == "empty";
     case S::Upt:
         return v.card && v.image;
     case S::Own:
@@ -335,6 +335,11 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
             out.back().asks = {!v.upt_older.empty()     ? "install older " + v.upt_older + "?"
                                : !v.upt_version.empty() ? "install " + v.upt_version + "?"
                                                         : "install " + v.upt + "?"};
+        } else if (v.mounted && (r.show == S::Unfixed || r.show == S::Failed)) {
+            out.back().sub = !v.start    ? "some data can still be read, but not backed up"
+                             : v.card_rw ? "back up to the card first, under data"
+                             : v.card    ? "back up first, with a card that is not read only"
+                                         : "back up first, with a card in the player";
         } else if (strcmp(r.id, "usbdebug") == 0) {
             out.back().value = v.usb_on ? "on" : "off";
             if (v.usb_on)

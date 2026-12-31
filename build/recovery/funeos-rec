@@ -19,7 +19,6 @@ case $board in
     m500) . "$r/usr/libexec/funeos-m500-clock.sh" && . "$r/usr/libexec/funeos-m500-storage.sh" ;;
     dx160)
         . "$r/usr/libexec/funeos-dx160.sh"
-        e2only=1
         flasher=$r/usr/bin/funeos-writer
         ;;
 esac
@@ -411,6 +410,7 @@ copy_logs() {
         echo "logs not copied: storage not mounted"
         return 1
     }
+    data_on || return 1
     s=$(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null)
     case $s in
         rw*) ;;
@@ -489,9 +489,10 @@ copy_left() {
 
 data_seen() {
     local x
-    for x in funeos funeos.old funeos.new; do
+    for x in funeos funeos.old funeos.new media; do
         [ ! -d "$ud/$x" ] || [ -L "$ud/$x" ] || seen=1
     done
+    [ -z "$(ls -A "$ud/lost+found" 2> /dev/null)" ] || lost=1
 }
 
 userdata() {
@@ -512,12 +513,13 @@ own_ud() {
 
 mount_ud() {
     if [ "$board" = dx160 ]; then
-        dev=$node seen= own=
+        dev=$node seen= own= lost=
         ! own_ud || own=1 e2done=1
         if data_mark "${node##*/}" "$ud"; then
             if [ "${mark:-${seen:+dx160}}" != dx160 ]; then
                 next=
-                [ -n "$mark" ] || [ -z "$own" ] || next=empty
+                [ -n "$mark" ] || [ -z "$own" ] || next=${lost:+failed}
+                [ -n "$mark" ] || [ -z "$own" ] || next=${next:-empty}
             elif data_mount "$ud"; then
                 data_marked "$ud" && return 0
                 next=
@@ -560,7 +562,7 @@ repair_storage() {
     }
     force=
     if mounted "$ud"; then
-        copy_left || {
+        copy_left || { [ "$board" = dx160 ] && [ -s "$unfixed" ]; } || {
             echo "storage already mounted"
             return 1
         }
@@ -608,6 +610,15 @@ repair_storage() {
         fi
         [ $rc = 8 ] && [ -z "$other" ] || break
     done
+    if [ "$board" = dx160 ] && [ "${1:-}" = all ] && [ $rc -ge 4 ] && [ $rc -lt 8 ]; then
+        bounded_run 240 say "$t/fsck.log" true e2fsck $how "$node"
+        rc=$?
+        if kill -0 "$bounded_pid" 2> /dev/null; then
+            echo "$bounded_pid" > "$t/fsck.pid"
+            echo "storage not repaired: e2fsck still running after 240 s"
+            return 1
+        fi
+    fi
     left= e2done=
     [ $rc = 0 ] || e2done=1
     [ $rc = 0 ] || say "e2fsck exit $rc: $(tail -n 3 "$t/fsck.log" | tr '\n' ' ')"
@@ -626,6 +637,12 @@ repair_storage() {
         echo "${left:-storage not mounted after the check}"
         return 1
     fi
+    if [ "$board" = dx160 ] && [ -n "$left" ]; then
+        unfixed_as "$next"
+        storage_in
+        echo "$left"
+        return 1
+    fi
     if [ "${1:-}" != boot ]; then
         storage_in
         copy_left && {
@@ -642,8 +659,9 @@ repair_storage() {
 }
 
 format_dx160() {
-    local w=
-    case $(cat "$unfixed" 2> /dev/null) in
+    local w= was i
+    was=$(cat "$unfixed" 2> /dev/null)
+    case $was in
         failed | empty) ;;
         *)
             echo "storage not formatted: no repair has failed"
@@ -655,6 +673,15 @@ format_dx160() {
         echo "storage not formatted: storage partition not found"
         return 1
     }
+    if mounted "$ud"; then
+        sync
+        for i in 1 2 3; do
+            data_off
+            ! mounted "$r/data" && umount "$ud" && break
+            sleep 1
+        done
+        ! mounted "$ud" || data_on
+    fi
     if mounted "$ud" || grep -q "^$node " "$r/proc/mounts"; then
         echo "storage not formatted: it is mounted"
         return 1
@@ -671,10 +698,29 @@ format_dx160() {
     mkdir -p "$ud"
     next=failed
     if mount_ud; then
-        rm -f "$unfixed"
-        storage_in
-        echo "storage not formatted: it works again"
-        return 1
+        if [ "$was" = failed ] && umount "$ud"; then
+            : > "$t/fsck.log"
+            bounded_run 240 say "$t/fsck.log" true e2fsck -fn "$node"
+            rc=$?
+            if kill -0 "$bounded_pid" 2> /dev/null; then
+                echo "$bounded_pid" > "$t/fsck.pid"
+                echo "storage not formatted: storage check still running"
+                return 1
+            fi
+            if [ $rc -lt 4 ] || [ $rc -ge 8 ]; then
+                if ! mount_ud || [ $rc != 0 ]; then
+                    ! mounted "$ud" || storage_in
+                    echo "storage not formatted: storage check exit $rc"
+                    return 1
+                fi
+            fi
+        fi
+        if mounted "$ud"; then
+            rm -f "$unfixed"
+            storage_in
+            echo "storage not formatted: it works again"
+            return 1
+        fi
     fi
     [ -n "$next" ] || {
         rm -f "$unfixed"

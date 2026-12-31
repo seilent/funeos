@@ -832,9 +832,11 @@ void Rescue::refresh()
     view_.system = (rescue_board() == kRescueDx160 && !exists(env_.run + "/funeos.nosystem")) ||
                    (rescue_board() == kRescueM500 &&
                     access((env_.data_mount + "/rootfs/start").c_str(), X_OK) == 0);
-    view_.unfixed = rescue_board() == kRescueM500 && !data_.mounted
+    view_.unfixed = (rescue_board() & kRescueRec) && (!data_.mounted || rescue_board() == kRescueDx160)
                         ? trim(read_small(env_.run + "/funeos-rescue.unfixed"))
                         : "";
+    view_.save = view_.data && !view_.unfixed.empty();
+    view_.data = view_.data && !view_.save;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
@@ -902,12 +904,12 @@ std::string Rescue::line_for(RescuePage p) const
             return std::string(kStorageOther) + "\v" + rescue_key_hint();
         return rescue_top_line(args_, view_.start, data_.held,
                                !(rescue_board() & (kRescueFlat | kRescueNw | kRescueRec)) ? ""
-                               : !view_.data                                 ? data_.why
+                               : !view_.data && !view_.save                  ? data_.why
                                                                              : card_line(card_));
     case RescuePage::Settings:
         return view_.data ? kSettingsLine : data_.why;
     case RescuePage::Data:
-        return !view_.data ? data_.why
+        return !view_.data && !view_.save ? data_.why
              : view_.kept_two ? kDataKeptTwo
                               : card_line(card_);
     case RescuePage::Reset:
@@ -1710,7 +1712,8 @@ void Rescue::pick(const std::string& id, int64_t now)
             verb(Job::Write, r, {"--older"}, r->title, now);
         else if (strcmp(r->id, "backup") == 0 && card_.state == "rw" && card_.why == "unchecked")
             toast("not backed up", card_line(card_), now);
-        else if (std::string why; strcmp(r->id, "logs") == 0 && !(why = rescue_logs_why(card_, view_.data)).empty()) {
+        else if (std::string why; strcmp(r->id, "logs") == 0 &&
+                                  !(why = rescue_logs_why(card_, view_.data || view_.save)).empty()) {
             if ((why == kLogsCardErrors || why == kLogsNotChecked) &&
                 !write_atomic(env_.data + "/logs.want", "0\n", 2, "", 0600))
                 fprintf(stderr, "funeos-rescue: logs.want not written\n");

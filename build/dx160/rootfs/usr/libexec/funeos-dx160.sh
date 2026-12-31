@@ -85,7 +85,7 @@ data_mark() {
 data_marked() {
     mark=
     read -r mark 2> /dev/null < "$1/.funeos-data"
-    [ "$mark" = dx160 ] || mark_again "$1" dx160 funeos funeos.old funeos.new
+    [ "$mark" = dx160 ] || mark_again "$1" dx160 funeos funeos.old funeos.new media
 }
 
 data_open() {

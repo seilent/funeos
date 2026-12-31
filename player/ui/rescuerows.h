@@ -74,7 +74,7 @@ struct RescueView {
     bool start = true, reboot = false;
     bool card = false, card_rw = false;
     bool mounted = false, data = false, kept_two = false, usb_on = false, player = false, image = false, own = true;
-    bool system = false;
+    bool system = false, save = false;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;

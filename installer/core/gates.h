@@ -349,6 +349,8 @@ extern const char* const kDX160Restarting;
 extern const char* const kDX160CutRelease;
 extern const char* const kDX160ReleaseOther;
 extern const char* const kDX160ReleaseFiles;
+extern const char* const kDX160SameRelease;
+extern const char* const kDX160BackFirst;
 extern const char* const kDX160RestoreCut;
 extern const char* const kDX160AsItWas;
 extern const char* const kDX160RestoreAsk;

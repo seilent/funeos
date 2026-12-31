@@ -2077,10 +2077,14 @@ bool Flow::dx_stage(DxStage& st, Step& w)
                            : "dx160 the writer for firmware " + fw + " did not compose: " + fault);
     }
     if (other || files || !why.empty()) {
+        bool wrote = flow_wrote(), outdated = why.empty() && !wrote && !io_.release_dx160;
+        std::string then = wrote ? fill(kDX160BackFirst, {io_.ui.restore_ibasso(false), io_.ui.install_funeos()})
+                                 : fill(kDX160SameRelease, {io_.ui.release_folder()});
         w = told(Outcome::Failed, "release",
-                 other   ? fill(kDX160ReleaseOther, {dx_.rel.given, dx_.rel.version, rerun_word()})
-                 : files ? fill(kDX160ReleaseFiles, {dx_.rel.given, rerun_word()})
-                         : fill(kA30ReleaseBad, {dx_.rel.given, why, rerun_word()}),
+                 outdated ? fill(kInstallerOutdated, {kDownloadUrl})
+                 : other  ? fill(kDX160ReleaseOther, {dx_.rel.given, dx_.rel.version, then})
+                 : files  ? fill(kDX160ReleaseFiles, {dx_.rel.given, then})
+                          : fill(kA30ReleaseBad, {dx_.rel.given, why, rerun_word()}),
                  state_name());
         return false;
     }

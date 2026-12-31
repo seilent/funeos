@@ -2484,10 +2484,11 @@ bool DevTree::Surf::offscreen(App& a, const char* id, DevOff& off)
         return false;
     char* end = nullptr;
     uint64_t key = strtoull(p + 2, &end, 16);
+    long col = -1;
     if (!strncmp(end, ".c", 2))
-        (void)strtol(end + 2, &end, 10);
+        col = strtol(end + 2, &end, 10);
     int row = -1, c = 0;
-    if (*end || !m->find(key, row, c))
+    if (*end || !m->find(key, row, c) || (col >= 0 && col != c))
         return false;
     int first = v->first_visible(), last = v->last_visible();
     off.dir = row < first || (row == first && row <= last) ? -1 : 1;

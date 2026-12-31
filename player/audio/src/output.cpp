@@ -2375,19 +2375,24 @@ void Engine::output_loop()
         t[1] = at(v - std::max(0, -b));
     };
 
+    auto usb_from = [&](const int32_t (&to)[2], int32_t (&from)[2]) {
+        from[0] = usb_g[0] < 0 ? to[0] : usb_g[0];
+        from[1] = usb_g[1] < 0 ? to[1] : usb_g[1];
+    };
+
     auto usb_cut = [&]() {
         if (!gain_on || dop)
             return false;
-        int32_t t[2];
-        usb_target(info.channels, t);
-        return t[0] != kUnityGain || t[1] != kUnityGain ||
-               (usb_g[0] >= 0 && (usb_g[0] != kUnityGain || usb_g[1] != kUnityGain));
+        int32_t to[2], from[2];
+        usb_target(info.channels, to);
+        usb_from(to, from);
+        return to[0] != kUnityGain || to[1] != kUnityGain || from[0] != kUnityGain || from[1] != kUnityGain;
     };
 
     auto usb_gain = [&](int32_t* w, uint32_t frames, uint32_t ch) {
-        int32_t to[2];
+        int32_t to[2], from[2];
         usb_target(ch, to);
-        const int32_t from[2] = {usb_g[0] < 0 ? to[0] : usb_g[0], usb_g[1] < 0 ? to[1] : usb_g[1]};
+        usb_from(to, from);
         usb_g[0] = to[0];
         usb_g[1] = to[1];
         if (ch == 2 && (from[0] != from[1] || to[0] != to[1]))
@@ -2428,6 +2433,22 @@ void Engine::output_loop()
         if (pre != kUnityGain)
             gain_run(pre, l, m * ch);
         line_bytes(eqsp->line, kSplitDelay * ch, eqsp->bytes, info.format);
+    };
+
+    auto work_out = [&](const int32_t* w, uint32_t samples) {
+        if (info.format == OutFormat::S16) {
+            int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
+            for (uint32_t i = 0; i < samples; i++)
+                o[i] = int16_t(sat((int64_t(w[i]) + (tpdf.next() >> 4) + (1 << 11)) >> 12, -32768, 32767));
+        } else if (info.format == OutFormat::S24) {
+            int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
+            for (uint32_t i = 0; i < samples; i++)
+                o[i] = std::clamp((w[i] >> 4) + ((w[i] >> 3) & 1), -(1 << 23), (1 << 23) - 1);
+        } else {
+            int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
+            for (uint32_t i = 0; i < samples; i++)
+                o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
+        }
     };
 
     auto write_block = [&](uint32_t frames, bool bypass) -> uint32_t {
@@ -2521,26 +2542,20 @@ void Engine::output_loop()
             }
             if (gain_on && !dop)
                 usb_gain(w, frames, ch);
-            if (info.format == OutFormat::S16) {
-                int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int16_t(sat((int64_t(w[i]) + (tpdf.next() >> 4) + (1 << 11)) >> 12, -32768, 32767));
-            } else if (info.format == OutFormat::S24) {
-                int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = std::clamp((w[i] >> 4) + ((w[i] >> 3) & 1), -(1 << 23), (1 << 23) - 1);
-            } else {
-                int32_t* o = reinterpret_cast<int32_t*>(outbuf_);
-                for (uint32_t i = 0; i < samples; i++)
-                    o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
-            }
+            work_out(w, samples);
         } else {
-            if (gain_on && !dop)
-                usb_g[0] = usb_g[1] = kUnityGain;
             if (shift) {
                 size_t fb = size_t(ch) * out_bytes(info.format);
                 out = delay_ahead(outbuf_, size_t(frames) * fb, eqsp->bytes, kSplitDelay * fb);
                 out_work(eqsp->bytes, kSplitDelay * ch, eqsp->line);
+            }
+            if (usb_cut()) {
+                out_work(out, samples, w);
+                usb_gain(w, frames, ch);
+                work_out(w, samples);
+                out = outbuf_;
+            } else if (gain_on && !dop) {
+                usb_g[0] = usb_g[1] = kUnityGain;
             }
         }
         if (quiet && quiet_left && !mixed) {
@@ -2587,8 +2602,8 @@ void Engine::output_loop()
             reopen_from = 0;
         }
         keep_history(out, frames);
-        usb_hist[0] = gain_on && !bypass && !dop ? usb_g[0] : kUnityGain;
-        usb_hist[1] = gain_on && !bypass && !dop ? usb_g[1] : kUnityGain;
+        usb_hist[0] = gain_on && !dop ? usb_g[0] : kUnityGain;
+        usb_hist[1] = gain_on && !dop ? usb_g[1] : kUnityGain;
         if constexpr (fd::board::kHybrid)
             if (mixed)
                 mx_.clean_at = written + mixed + kHistFrames;
@@ -3434,6 +3449,7 @@ void Engine::output_loop()
         hist_head = hist_count = 0;
         fade_at = 0;
         stage_rs_.reset();
+        usb_g[0] = usb_g[1] = -1;
         eq_restart();
         pre_cur = -1;
         xf_restart();
@@ -3991,6 +4007,7 @@ void Engine::output_loop()
                         hist_head = hist_count = 0;
                         line_cut = true;
                         tail_from = 0;
+                        usb_g[0] = usb_g[1] = -1;
                         if (!i)
                             at_start = true;
                         if (lost) {

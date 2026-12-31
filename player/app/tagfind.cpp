@@ -538,7 +538,8 @@ bool TagFind::busy(const NetDone& d, int64_t now)
         return false;
     if (busy_from_ < 0)
         busy_from_ = now;
-    again_at_ = now + std::max(api_wait_s(d.resp, false) * 1000, kTagFindGapMs);
+    again_at_ =
+        std::max(now + std::max(api_wait_s(d.resp, false) * 1000, kFetchGapMs), sent_at_ + kTagFindGapMs);
     if (used_)
         used_(std::min(again_at_, now + kTagFindHoldMs));
     Ask& a = asks_.front();

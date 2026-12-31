@@ -889,10 +889,10 @@ std::string board_fetch(const std::string& data, const ReleaseIn& in, const Sony
 }
 
 template <class R>
-std::string newest_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b, R& out,
-                         Log& log)
+std::string own_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
+                      const std::string& sha, R& out, Log& log)
 {
-    return board_fetch(data, in, feed, b, "", out,
+    return board_fetch(data, in, feed, b, sha, out,
                        [&](const std::string& want) {
                            std::string why = release_check(release_folder(data, want), release_policy(), out);
                            return why.empty() && out.sha_hex != want
@@ -911,15 +911,22 @@ std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyF
                        [&](const std::string& want) { return sony_check(data, want, b, out); }, log);
 }
 
-std::string dx160_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, DX160Release& out,
-                        Log& log)
+std::string dx160_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed,
+                        const std::string& sha, DX160Release& out, Log& log)
 {
-    return newest_fetch(data, in, feed, kDX160Board, out, log);
+    std::string why = own_fetch(data, in, feed, kDX160Board, sha, out, log);
+    bool named = sha.empty() || std::any_of(feed.all.begin(), feed.all.end(), [&](const FeedImage& x) {
+                     return x.board == kDX160Board.board && x.sha == sha;
+                 });
+    if (why.empty() || named)
+        return why;
+    log.line(why);
+    return kNotListed;
 }
 
 std::string m500_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, M500Release& out, Log& log)
 {
-    return newest_fetch(data, in, feed, kM500Board, out, log);
+    return own_fetch(data, in, feed, kM500Board, "", out, log);
 }
 
 bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b)

@@ -639,8 +639,8 @@ const char* const kDX160FirstWriter =
     "and keep holding Play until the next step shows.";
 const char* const kDX160Starts = "The player holds this funeOS, which is starting now.";
 const char* const kDX160Restarting = "The player is restarting into {0}. Keep the cable in.";
-const char* const kDX160CutRelease = "An install of funeOS {0} on this player was interrupted. Put that dx160.upt "
-                                     "beside the installer to finish it, or restore iBasso's firmware.";
+const char* const kDX160CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, use "
+                                     "that dx160.upt: {1} To put iBasso's firmware back instead, {2}.";
 const char* const kDX160ReleaseOther = "{0} is funeOS {1}, from a different release than this installer. Put the "
                                        "dx160.upt from the same release as the installer beside it, then {2}.";
 const char* const kDX160ReleaseFiles = "The funeOS files inside {0} cannot be used. Put the dx160.upt from the same "

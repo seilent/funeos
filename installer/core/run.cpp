@@ -35,6 +35,11 @@ bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
     return false;
 }
 
+bool dx160_on(const std::string& data, const SonyFeed& feed)
+{
+    return feed.of(kDX160Board) || !dx160_cut(data).empty();
+}
+
 }
 
 std::string no_release(const std::string& dir)
@@ -91,7 +96,8 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
         Board own = player_board(pick);
         if ((sony || own == Board::DX160 || own == Board::M500) && in.dir.empty()) {
             env.a105_why = a105_fetch(data, in, false, env.a105, env.feed, log);
-            listed = !env.a105.cancelled && sony && sony_on(data, env.feed, *sony);
+            listed = !env.a105.cancelled && ((sony && sony_on(data, env.feed, *sony)) ||
+                                             (own == Board::DX160 && dx160_on(data, env.feed)));
         }
         if (env.a105.cancelled)
             return env.a105_why;
@@ -135,9 +141,9 @@ void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log
             return sony_fetch(data, in, env.feed, board, sha, out, log);
         };
     };
-    if (player_board(io.pick) == Board::DX160 && env.feed.of(kDX160Board))
-        io.fetch_dx160 = [&data, &in, &env, &log](DX160Release& out) {
-            return dx160_fetch(data, in, env.feed, out, log);
+    if (player_board(io.pick) == Board::DX160 && dx160_on(data, env.feed))
+        io.fetch_dx160 = [&data, &in, &env, &log](const std::string& sha, DX160Release& out) {
+            return dx160_fetch(data, in, env.feed, sha, out, log);
         };
     if (player_board(io.pick) == Board::M500)
         io.fetch_m500 = [&data, &in, &env, &log](M500Release& out) {

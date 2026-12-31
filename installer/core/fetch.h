@@ -62,8 +62,8 @@ std::string feed_newest(const std::string& data, const ReleaseIn& in, const std:
 std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log);
 std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
                        const std::string& sha, A30Release& out, Log& log);
-std::string dx160_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, DX160Release& out,
-                        Log& log);
+std::string dx160_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed,
+                        const std::string& sha, DX160Release& out, Log& log);
 std::string m500_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, M500Release& out, Log& log);
 bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b);
 std::string sony_check(const std::string& data, const std::string& sha, const UptBoard& b, A30Release& out);

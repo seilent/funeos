@@ -7,6 +7,7 @@
 #include "../../player/sig/sig.h"
 #include "../../player/sys/ext4.h"
 #include "adb.h"
+#include "fetch.h"
 #include "flow.h"
 #include "ops.h"
 #include "os.h"
@@ -463,6 +464,7 @@ std::vector<DX160Known> dx160_known(const std::string& data)
             k.open = j.flow_open();
             k.cut = journal_broken(j) || (k.open && j.has("write"));
             k.serial = j.kept("serial");
+            k.release = j.get("release");
             std::string f = j.flow();
             std::string run = f == "dx160-restore" ? "a restore of iBasso's firmware"
                               : f == "dx160-update" ? "an update"
@@ -477,6 +479,14 @@ std::vector<DX160Known> dx160_known(const std::string& data)
         out.push_back(k);
     }
     return out;
+}
+
+std::string dx160_cut(const std::string& data)
+{
+    for (const DX160Known& k : dx160_known(data))
+        if (k.cut && sony_kept(data, head_word(k.release), kDX160Board))
+            return k.release;
+    return "";
 }
 
 void dx160_records(const std::string& data, UnitStatus& st)
@@ -604,26 +614,40 @@ bool Flow::dx_release(Step& w)
         io_.release_say(text);
     else
         wait_line(text);
-    std::string why = head ? release_check(head->dir, release_policy(), dx_.rel) : io_.fetch_dx160(dx_.rel);
-    if (head)
-        dx_.rel.given = head->given;
-    for (const DX160Head& h : dx_.rel.heads) {
-        std::vector<uint8_t> img;
-        std::string b = why.empty() && h.kind == "boot" ? dx160_boot(dx_.rel, h, img) : "";
-        if (!b.empty())
-            why = "the boot image for firmware " + h.fw + ": " + b;
+    if (!head && !dx_.looked)
+        dx_.cut = dx160_cut(io_.data);
+    dx_.looked = true;
+    auto take = [&] {
+        std::string why = head ? release_check(head->dir, release_policy(), dx_.rel)
+                               : io_.fetch_dx160(head_word(dx_.cut), dx_.rel);
+        if (head)
+            dx_.rel.given = head->given;
+        for (const DX160Head& h : dx_.rel.heads) {
+            std::vector<uint8_t> img;
+            std::string b = why.empty() && h.kind == "boot" ? dx160_boot(dx_.rel, h, img) : "";
+            if (!b.empty())
+                why = "the boot image for firmware " + h.fw + ": " + b;
+        }
+        if (why.empty())
+            why = entry_read(dx_.rel, *dx_.rel.entry("logo"), dx_.logo);
+        return why.empty() && dx_.logo.size() < kBmpHead ? "entry logo is under 54 bytes" : why;
+    };
+    std::string why = take();
+    if (!why.empty() && !bound_ && !dx_.cut.empty() && !io_.ui.cancelled()) {
+        io_.log.line(why);
+        dx_.cut.clear();
+        why = take();
     }
-    if (why.empty())
-        why = entry_read(dx_.rel, *dx_.rel.entry("logo"), dx_.logo);
-    if (why.empty() && dx_.logo.size() < kBmpHead)
-        why = "entry logo is under 54 bytes";
     if (!why.empty()) {
         io_.log.line(why);
-        w = io_.ui.cancelled() ? cancelled()
-                               : told(Outcome::Failed, "release",
-                                      head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
-                                           : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
-                                      state_name());
+        bool gone = !head && why == kNotListed;
+        text = head                    ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
+               : !gone                 ? fill(kNotDownloaded, {why, io_.ui.retry(true)})
+               : !io_.a105_why.empty() ? io_.a105_why
+                                       : fill(kA30NoRelease, {kDX160Board.file, io_.ui.release_folder()});
+        w = dx_exit(io_.ui.cancelled()         ? cancelled()
+                    : gone && !dx_.cut.empty() ? dx_cut_stop(dx_.cut)
+                                               : told(Outcome::Failed, "release", text, state_name()));
         return false;
     }
     dx_.checked = true;
@@ -645,6 +669,8 @@ bool Flow::dx_fw_ok(const std::string& fw, Step& w)
             newest = h.fw;
     }
     io_.log.line("dx160 iBasso firmware " + journal_shown(fw) + " is in no ibasso row");
+    if (!bound_ && !dx_.cut.empty() && dx_swap("", w))
+        return false;
     w = told(Outcome::Stopped, "firmware",
              older ? fill(kDX160FwOld, {fw, newest}) : fill(kDX160FwUnknown, {journal_shown(fw), known}),
              state_name());
@@ -869,7 +895,12 @@ Flow::Step Flow::dx_funeos(const Seen& s)
         }
         if (!dx_reads(a, w))
             return w;
-        if (want_ == "install" && (dx_.expect.empty() || dx_.key == dx_.expect)) {
+        std::vector<DX160Known> known = dx160_known(io_.data);
+        bool cut = std::any_of(known.begin(), known.end(),
+                               [&](const DX160Known& k) { return k.cut && k.key == dx_.key; });
+        if (want_ == "install" && !cut && (dx_.expect.empty() || dx_.key == dx_.expect)) {
+            if (!dx_.cut.empty() && dx_swap("", w))
+                return w;
             Own own = own_ready(a, s, dx_.rel, kDX160Board);
             if (own != Own::No)
                 return own_ask(a, s, own);
@@ -963,14 +994,17 @@ bool Flow::dx_mode(Step& w)
     }
     if (wrote) {
         if (head_word(line) != dx_.rel.sha_hex) {
-            std::string v = line.substr(std::min(line.size(), head_word(line).size() + 1));
-            w = told(Outcome::Stopped, "other_release", fill(kDX160CutRelease, {journal_shown(head_word(v))}),
-                     state_name());
+            if (line.empty() || !dx_swap(line, w))
+                w = dx_cut_stop(line);
             return false;
         }
+        if (!dx_.cut.empty())
+            note(fill(kPinKept, {dx_.rel.version}));
         kind_ = "dx160-resume";
         return true;
     }
+    if (!dx_.cut.empty() && dx_swap("", w))
+        return false;
     if (dx_.head == "unknown") {
         w = told(Outcome::Stopped, "unknown_head", fill(kDX160StockUnknown, {versions(dx_.rel.heads)}),
                  state_name());
@@ -986,6 +1020,26 @@ bool Flow::dx_mode(Step& w)
         j_.add("stop", "stale");
     start_flow(mode);
     return true;
+}
+
+bool Flow::dx_swap(const std::string& line, Step& w)
+{
+    if (io_.release_dx160)
+        return false;
+    usb_.close();
+    dx_.cut = line;
+    dx_.checked = dx_.props = dx_.reset = false;
+    w = now();
+    return true;
+}
+
+Flow::Step Flow::dx_cut_stop(const std::string& line)
+{
+    std::string v = line.substr(std::min(line.size(), head_word(line).size() + 1));
+    return told(Outcome::Stopped, "other_release",
+                fill(kDX160CutRelease,
+                     {journal_shown(head_word(v)), io_.ui.release_folder(), io_.ui.restore_ibasso(false)}),
+                state_name());
 }
 
 bool Flow::dx_battery(Adb* a, Step& w)

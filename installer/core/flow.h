@@ -127,7 +127,7 @@ struct FlowIo {
     std::string logs_dir;
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_sony[kSonyCount];
-    std::function<std::string(DX160Release&)> fetch_dx160;
+    std::function<std::string(const std::string&, DX160Release&)> fetch_dx160;
     std::function<std::string(M500Release&)> fetch_m500;
     std::function<std::string()> mtk_inf, rk_inf, m500_inf;
     std::function<bool()> rk_bare, m500_bare;
@@ -162,11 +162,12 @@ std::vector<A30Known> a30_known(const std::string& data);
 void a30_status(const std::string& data, UnitStatus& st);
 
 struct DX160Known {
-    std::string key, label, serial, bad;
+    std::string key, label, serial, bad, release;
     bool cut = false, open = false;
 };
 
 std::vector<DX160Known> dx160_known(const std::string& data);
+std::string dx160_cut(const std::string& data);
 void dx160_records(const std::string& data, UnitStatus& st);
 
 struct SetDrop {
@@ -192,12 +193,12 @@ struct DxRun {
     DX160Release rel;
     std::vector<uint8_t> logo;
     std::string fw, debuggable, serial, cid, cache, key, expect, layout, why, depart, head, dir, note, wait, inf;
-    std::string sys, set_fw, newest;
+    std::string sys, set_fw, newest, cut;
     const char* words = "";
     uint64_t emmc = 0, bare_at = 0, left_at = 0, boot_at = 0, total = 0, done = 0, said = 0;
     bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
     bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
-    bool reset = false, staged = false, sys_read = false, older = false;
+    bool reset = false, staged = false, sys_read = false, older = false, looked = false;
 };
 
 constexpr int kM500CutsMax = 5;
@@ -536,6 +537,8 @@ private:
     std::string dx_head(Adb& a, bool& refused);
     bool dx_bind(const Seen& s, Step& w);
     bool dx_mode(Step& w);
+    bool dx_swap(const std::string& line, Step& w);
+    Step dx_cut_stop(const std::string& line);
     bool dx_asks(Adb* a, Step& w);
     bool dx_battery(Adb* a, Step& w);
     bool dx_restore_asks(Step& w);

@@ -267,6 +267,7 @@ constexpr const char* kAxpVoltage = "";
 constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr const char* kChargeRegs = "/sys/bus/i2c/devices/0-006a/charge_info";
+constexpr bool kChargeSpeedHidden = true;
 constexpr const char* kChargeNow = "/sys/class/power_supply/bq25890-charger/constant_charge_current";
 constexpr int kDrainLowMv = 3500, kDrainOffMv = 3400;
 constexpr const char* kChargerStatus = "/sys/class/power_supply/bq25890-charger/status";

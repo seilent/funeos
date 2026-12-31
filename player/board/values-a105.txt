@@ -502,6 +502,7 @@ trait kFilterCost 0.0005
 trait kChargeLimit 1
 trait kChargeLimitPref "4080"
 trait kChargeLimitWord "4.08 v"
+trait kChargeSpeedHidden 0
 trait kChargeSpeedRow 1
 trait kRoomByFree 1
 trait kAdbToggle 1

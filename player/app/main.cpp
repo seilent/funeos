@@ -1241,6 +1241,14 @@ const std::vector<MotionCase>& motion_cases()
         {"setvalue", 7000, {S::Home, 0}, {set_open}},
         {"setvalueup", 8600, {S::Home, 0},
          {set_open, motion_path(4800, 360, 1272, 360, 960, 30), motion_path(6800, 360, 1272, 360, 640, 14)}},
+        {"valueeaten", 10400, {S::Home, 1, true},
+         {set_open,
+          {4800, {}, kRaw, Ev::NextDown},
+          {4960, {}, kRaw, Ev::Next},
+          {6600, {}, kEdge},
+          {7600, {}, kEdge},
+          {9000, {}, kRaw, Ev::NextDown},
+          {9080, {}, kRaw, Ev::Next}}},
         {"setdraft", 7000, {S::Home, 0}, {set_open}},
         {"setstep", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {out_tap}})},
         {"setstepback", 7000, {S::Home, 0}, join({{set_open}, vol_up(4400), vol_up(4700), {{5400, {}, kEdge}}})},
@@ -18639,6 +18647,7 @@ std::string fonts_dir();
                 }
                 static const std::pair<const char*, SK> set_keys[] = {
                     {"setvalue", SK::Resume},           {"setvalueup", SK::Resume},
+                    {"valueeaten", SK::Resume},
                     {"setdraft", SK::Replaygain},       {"setstep", SK::Crossfade},
                     {"setstepback", SK::Crossfade},    {"setabout", SK::About},            {"setswapclose", SK::About},
                     {"setfolders", SK::Folders},       {"setthrough", SK::PlayThrough},    {"setstale", SK::Resume},
@@ -19524,6 +19533,16 @@ std::string fonts_dir();
                                                 (int)(player.track() != *was));
                                     }});
                 }
+                if (name == "valueeaten") {
+                    acts.push_back({end + 4880, [&app](int t) { app.screen_off(t); }});
+                    acts.push_back({end + 5800, [&app](int t) { app.wake(t); }});
+                    auto was = std::make_shared<uint32_t>(0);
+                    acts.push_back({end + 8900, [&player, was](int) { *was = player.track(); }});
+                    acts.push_back({end + 9800, [&player, was](int) {
+                                        fprintf(stderr, "funeos: shot style next after a value skips %d\n",
+                                                (int)(player.track() != *was));
+                                    }});
+                }
                 if (name == "asktwo") {
                     app.set_sys(&shot_sys);
                     update_at(end + 600, false);
@@ -20067,6 +20086,9 @@ std::string fonts_dir();
                         "foldskip: Next goes down over a row's actions at 2400, a question takes its lift, Cancel at "
                         "4200, Next at 6080 has to skip, 8000 ms; foldeaten: the same with the screen off at 2480, "
                         "the lift in the dark and the screen on at 3400, Next at 5080 has to skip, 7000 ms; "
+                        "valueeaten: Next goes down over an open value at 4800, the screen off at 4880, the lift in "
+                        "the dark and the screen on at 5800, edge backs at 6600 and 7600, Next at 9080 has to skip, "
+                        "10400 ms; "
                         "askheld: askbtplay's question opens while Play is down, the hold comes under it, 5200 ms; "
                         "askbtplay and askbtusb: the question before music starts while a phone is kept, or before "
                         "USB audio, at 600 and Cancel at 3000, 5200 ms; "

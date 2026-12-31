@@ -29218,10 +29218,10 @@ void App::style_set_hold(const style::SetPress& p, int64_t now)
     if constexpr (board::kStyleUi) {
         bool opened = false;
         if (at_top(PageId::Settings) && over_ == Over::None) {
-            settings_.focus_on((SettingsPage::Key)p.key, now, p.svc);
+            bool row = p.key != style::kWifiKey && settings_.focus_on((SettingsPage::Key)p.key, now, p.svc);
             style_pressing_ = true;
             style_.lift_press(now);
-            opened = rebuild_hold(now);
+            opened = row && rebuild_hold(now);
             style_pressing_ = false;
         } else if (over_ == Over::None && (at_top(PageId::Web) || at_top(PageId::Wifi) || at_top(PageId::Bt) ||
                                            style_eq_page())) {

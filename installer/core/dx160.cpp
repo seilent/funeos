@@ -578,14 +578,19 @@ bool Flow::dx_release(Step& w)
     if (dx_.checked)
         return true;
     const DX160Release* head = io_.release_dx160;
-    if (!head) {
+    if (!head && !io_.fetch_dx160) {
         w = told(Outcome::Failed, "release", fill(kA30NoRelease, {kDX160Board.file, io_.ui.release_folder()}),
                  state_name());
         return false;
     }
-    wait_line(std::string("Checking ") + kDX160Board.file + ".");
-    std::string why = release_check(head->dir, release_policy(), dx_.rel);
-    dx_.rel.given = head->given;
+    std::string text = std::string("Checking ") + kDX160Board.file + ".";
+    if (io_.release_say)
+        io_.release_say(text);
+    else
+        wait_line(text);
+    std::string why = head ? release_check(head->dir, release_policy(), dx_.rel) : io_.fetch_dx160(dx_.rel);
+    if (head)
+        dx_.rel.given = head->given;
     for (const DX160Head& h : dx_.rel.heads) {
         std::vector<uint8_t> img;
         std::string b = why.empty() && h.kind == "boot" ? dx160_boot(dx_.rel, h, img) : "";
@@ -598,7 +603,11 @@ bool Flow::dx_release(Step& w)
         why = "entry logo is under 54 bytes";
     if (!why.empty()) {
         io_.log.line(why);
-        w = told(Outcome::Failed, "release", fill(kA30ReleaseBad, {head->given, why, rerun_word()}), state_name());
+        w = io_.ui.cancelled() ? cancelled()
+                               : told(Outcome::Failed, "release",
+                                      head ? fill(kA30ReleaseBad, {head->given, why, rerun_word()})
+                                           : fill(kNotDownloaded, {why, io_.ui.retry(true)}),
+                                      state_name());
         return false;
     }
     dx_.checked = true;

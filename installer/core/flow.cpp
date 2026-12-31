@@ -899,7 +899,7 @@ std::vector<std::string> Flow::offered() const
     for (size_t i = 0; i < kSonyCount; i++)
         if (sony_ships(*kSonyBoards[i]) && (io_.release_sony[i] || !io_.sony_why[i].empty() || io_.fetch_sony[i]))
             on.push_back(kSonyBoards[i]->board);
-    if (io_.release_dx160)
+    if (io_.release_dx160 || io_.fetch_dx160)
         on.push_back("dx160");
     if (io_.release_m500 || io_.fetch_m500)
         on.push_back("m500");
@@ -961,7 +961,7 @@ Seen Flow::look()
     }
     const UsbDevice& d = p.dev;
     Board board = unit_board(p.kind);
-    if (run == Board::Any && board == Board::DX160 && !io_.release_dx160) {
+    if (run == Board::Any && board == Board::DX160 && !io_.release_dx160 && !io_.fetch_dx160) {
         s.state = "none";
         s.others = p.others + 1;
         return s;

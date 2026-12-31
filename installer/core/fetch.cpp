@@ -355,6 +355,8 @@ bool clear_pair(const std::string& dir)
     for (const UptBoard* b : kSonyBoards)
         if (sony_ships(*b))
             clear(*b);
+    if (kDX160Ships)
+        clear(kDX160Board);
     if (kM500Ships)
         clear(kM500Board);
     return gone;
@@ -886,6 +888,20 @@ std::string board_fetch(const std::string& data, const ReleaseIn& in, const Sony
     return why;
 }
 
+template <class R>
+std::string newest_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b, R& out,
+                         Log& log)
+{
+    return board_fetch(data, in, feed, b, "", out,
+                       [&](const std::string& want) {
+                           std::string why = release_check(release_folder(data, want), release_policy(), out);
+                           return why.empty() && out.sha_hex != want
+                                      ? std::string(b.file) + " is not the file the release list names"
+                                      : why;
+                       },
+                       log);
+}
+
 }
 
 std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
@@ -895,15 +911,15 @@ std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyF
                        [&](const std::string& want) { return sony_check(data, want, b, out); }, log);
 }
 
+std::string dx160_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, DX160Release& out,
+                        Log& log)
+{
+    return newest_fetch(data, in, feed, kDX160Board, out, log);
+}
+
 std::string m500_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, M500Release& out, Log& log)
 {
-    return board_fetch(data, in, feed, kM500Board, "", out,
-                       [&](const std::string& want) {
-                           std::string why = release_check(release_folder(data, want), release_policy(), out);
-                           return why.empty() && out.sha_hex != want ? "m500.upt is not the file the release list names"
-                                                                     : why;
-                       },
-                       log);
+    return newest_fetch(data, in, feed, kM500Board, out, log);
 }
 
 bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b)

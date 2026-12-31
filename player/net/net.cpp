@@ -30,7 +30,7 @@ namespace fd {
 
 namespace {
 
-constexpr uint64_t kTagWake = 1, kTagConn = 2, kTagDns = 3, kTagSntp = 4;
+constexpr uint64_t kTagWake = 1, kTagConn = 2, kTagDns = 3, kTagSntp = 4, kTagRandom = 5;
 constexpr size_t kReadBytes = 16384;
 
 uint64_t tag(uint64_t type, uint64_t id) { return type << 56 | id; }
@@ -207,6 +207,7 @@ bool NetService::start(std::string& err)
         down_ = true;
         return false;
     }
+    random_from_ = mono_ms();
     if (!tls_up_)
         line("tls waits for the kernel entropy pool: %s", err.c_str());
     err.clear();
@@ -222,6 +223,7 @@ bool NetService::start(std::string& err)
     e.events = EPOLLIN;
     e.data.u64 = tag(kTagWake, 0);
     epoll_ctl(ep_, EPOLL_CTL_ADD, wake_, &e);
+    random_watch();
     reload();
     kick(wake_);
     th_ = std::thread([this] { loop(); });
@@ -240,7 +242,7 @@ void NetService::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
-    for (int* f : {&ep_, &wake_})
+    for (int* f : {&ep_, &wake_, &random_fd_})
         if (*f >= 0) {
             ::close(*f);
             *f = -1;
@@ -514,6 +516,8 @@ void NetService::loop()
             if (quit_)
                 break;
         }
+        if (random_fd_ >= 0 && !random_waits())
+            random_read();
         seed(mono_ms());
         schedule();
         for (Req* r : slots_)
@@ -543,6 +547,8 @@ void NetService::loop()
                     lookup_read(it->second.get());
             } else if (type == kTagSntp) {
                 sntp_read();
+            } else if (type == kTagRandom) {
+                random_read();
             }
         }
         timers(mono_ms());
@@ -696,6 +702,8 @@ void NetService::commands()
 
 NetService::Req* NetService::pick(int slot)
 {
+    if (random_fd_ >= 0)
+        return nullptr;
     auto best = [&](auto pred) -> Req* {
         Req* b = nullptr;
         for (Req* r : queue_)
@@ -727,6 +735,39 @@ NetService::Req* NetService::pick(int slot)
     return r;
 }
 
+void NetService::random_watch()
+{
+    if (!random_waits())
+        return;
+    random_fd_ = open("/dev/random", O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    epoll_event e{};
+    e.events = EPOLLIN;
+    e.data.u64 = tag(kTagRandom, 0);
+    if (random_fd_ >= 0 && epoll_ctl(ep_, EPOLL_CTL_ADD, random_fd_, &e) == 0)
+        return;
+    fprintf(stderr, "funeos: net random not watched: %s\n", strerror(errno));
+    if (random_fd_ >= 0)
+        ::close(random_fd_);
+    random_fd_ = -1;
+}
+
+void NetService::random_read()
+{
+    if (!random_gather() && errno == EAGAIN)
+        return;
+    bool ready = !random_waits();
+    if (ready)
+        line("random ready after %lld ms", (long long)(mono_ms() - random_from_));
+    else
+        fprintf(stderr, "funeos: net random not ready: %s\n", strerror(errno));
+    epoll_ctl(ep_, EPOLL_CTL_DEL, random_fd_, nullptr);
+    ::close(random_fd_);
+    random_fd_ = -1;
+    seed_at_ = -1;
+    if (sntp_held_ && link_.load() && !off_ && sntp_fd_ < 0)
+        sntp_send();
+}
+
 bool NetService::tls_waits() const
 {
     return !tls_up_ && std::any_of(queue_.begin(), queue_.end(), [](Req* q) { return q->raw ? q->rc.tls : true; });
@@ -734,7 +775,7 @@ bool NetService::tls_waits() const
 
 void NetService::seed(int64_t now)
 {
-    if (!tls_waits() || now < seed_at_)
+    if (!tls_waits() || random_fd_ >= 0 || now < seed_at_)
         return;
     std::string err;
     bool entropy = false;
@@ -1783,6 +1824,7 @@ void NetService::sntp_reset()
 {
     sntp_done_ = false;
     sntp_got_ = false;
+    sntp_held_ = false;
     sntp_retry_at_ = -1;
     sntp_miss_at_ = -1;
     sntp_retries_ = 0;
@@ -1790,6 +1832,9 @@ void NetService::sntp_reset()
 
 void NetService::sntp_send()
 {
+    sntp_held_ = random_fd_ >= 0;
+    if (sntp_held_)
+        return;
     resolve(o_.sntp_host, [this](int rc, uint32_t addr, const std::string& why) {
         if (rc) {
             sntp_end(false, "dns " + why);
@@ -1891,7 +1936,7 @@ int64_t NetService::next_deadline() const
         at_most(l.second->until);
     at_most(sntp_until_);
     at_most(sntp_retry_at_);
-    if (tls_waits())
+    if (tls_waits() && random_fd_ < 0)
         at_most(std::max<int64_t>(seed_at_, 0));
     return at;
 }

@@ -6652,7 +6652,8 @@ bool Style::plan_time(int k, bool carried, int64_t now, int& x, fx& p, bool& lat
     bool leaves = r->to[k] == kRowAway, comes = r->from[k] == kRowAway;
     if (leaves && comes && carried)
         return false;
-    if (comes && (!leaves || t < r->new_at[k])) {
+    bool out = comes ? !leaves || t < r->new_at[k] : leaves && !carried && t < r->back;
+    if (out) {
         int from = leaves ? r->old_at[k] : 0;
         x = fx_round(fx_mul(fx_int(kTimeOut), part(from)));
         p = 0;

@@ -35,3 +35,5 @@ v0.6.2 A30, A40, A50: updates from the card
 v0.6.2.1 Fixed loud wired volume after Bluetooth
 v0.6.2.1 Fixed missing covers and playlists
 v0.6.2.1 Fixed Rail typing freeze, M500 USB drops
+v0.6.2.2 Fixed Wi-Fi possibly staying on
+v0.6.2.2 Fixed glitches on the way back to Home

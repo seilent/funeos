@@ -10073,8 +10073,7 @@ bool Style::art_soon(int cell) const
 
 bool Style::waking(int64_t now) const
 {
-    constexpr int kLightMs = 120;
-    return woke_at_ >= 0 && now - woke_at_ < kLightMs;
+    return woke_at_ >= 0 && (seen_at_ < 0 || now < seen_at_);
 }
 
 bool Style::cell_first(int i) const

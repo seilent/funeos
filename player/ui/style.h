@@ -1319,6 +1319,7 @@ public:
         lit_at_ = on ? -1 : dark_ ? now : lit_at_;
         if (on != dark_) {
             woke_at_ = on ? -1 : now;
+            seen_at_ = on ? -1 : seen_at_;
             first_ = !on;
             art_owed_ = true;
         }
@@ -1326,6 +1327,7 @@ public:
             wait_again(now);
         dark_ = on;
     }
+    void set_light(int64_t at) { seen_at_ = at; }
     void set_status(const Status& s) { status_ = s; }
     void set_scan(bool on) { scan_ = on; }
     void set_home(const Home& h) { home_ = h; }
@@ -4500,7 +4502,7 @@ private:
     std::string in_by_;
     int ahead_ = 0;
     bool landed_ = false, drawn_ = false, posted_ = false, dark_ = false, first_ = false;
-    int64_t lit_at_ = -1, woke_at_ = -1;
+    int64_t lit_at_ = -1, woke_at_ = -1, seen_at_ = -1;
     Now prov_;
     uint32_t prov_from_ = kNone, prov_id_ = 0;
     bool prov_on_ = false, primed_ = false, prov_cut_ = false;
@@ -4774,6 +4776,7 @@ struct NoStyle {
     uint32_t ground() const;
     void set_lib(const Lib& l);
     void set_dark(bool on, int64_t now);
+    void set_light(int64_t at);
     void set_status(const Status& s);
     void set_scan(bool on);
     void set_home(const Home& h);

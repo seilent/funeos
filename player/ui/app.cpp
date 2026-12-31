@@ -49329,6 +49329,12 @@ void App::wake(int64_t now)
         lock_wakes_ = lock;
         backdrop_tick(now);
         lock_wakes_ = false;
+    } else if constexpr (board::kStyleUi) {
+        if (lit)
+            style_.set_light(now);
+#ifndef FD_ALSA
+        style_.set_light(now + 100);
+#endif
     }
     for (BusyBand* b : {&mount_band_, &rescan_band_})
         if (b->t0 >= 0)
@@ -49375,6 +49381,8 @@ void App::wake_look(int64_t now)
 
 void App::light_due(int64_t first, int64_t light, int64_t last)
 {
+    if constexpr (board::kStyleUi)
+        style_.set_light(light);
     if (wg_.press < 0)
         return;
     wg_.first = first;

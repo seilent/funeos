@@ -175,18 +175,23 @@ bool touch_name_match(const char* name)
     return false;
 }
 
-static bool foreign_device(const char* event)
+static bool sysfs_name(const char* event, char (&name)[128])
 {
     int fd = ::open((std::string("/sys/class/input/") + event + "/device/name").c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return false;
-    char name[128] = "";
     ssize_t n = ::read(fd, name, sizeof name - 1);
     ::close(fd);
     if (n <= 0)
         return false;
-    name[strcspn(name, "\n")] = 0;
-    return !(*board::kInputTouch[0] && touch_name_match(name)) && !key_device(name) &&
+    name[name[n - 1] == '\n' ? n - 1 : n] = 0;
+    return true;
+}
+
+static bool foreign_device(const char* event)
+{
+    char name[128];
+    return sysfs_name(event, name) && !(*board::kInputTouch[0] && touch_name_match(name)) && !key_device(name) &&
            !(*board::kInputRing && !strcmp(name, board::kInputRing)) &&
            !(board::inline_remote() && !strcmp(name, board::kInputRemote));
 }
@@ -368,12 +373,13 @@ int Input::open_avrcp()
         bool known = false;
         for (const Dev& d : devs_)
             known = known || d.path == p;
-        if (known)
+        char name[128] = "";
+        if (known || (sysfs_name(e->d_name, name) && !avrcp_name(name)))
             continue;
         int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0)
             continue;
-        char name[128] = "";
+        name[0] = 0;
         ioctl(fd, EVIOCGNAME(sizeof name - 1), name);
         if (!avrcp_name(name)) {
             ::close(fd);

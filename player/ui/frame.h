@@ -58,7 +58,6 @@ struct Op {
     bool known = false;
     Seam seam = Seam::None;
     bool solid = false, luma = false, under = false, stands = false, rims = false, smooth = false, soft = false;
-    bool turn = false;
     uint8_t inner = 0;
     int level = 0;
     int ox = 0, oy = 0;

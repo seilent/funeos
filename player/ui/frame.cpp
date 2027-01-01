@@ -61,9 +61,7 @@ struct Walk {
 
 uint32_t tag(const Op& o) { return (uint32_t)o.kind << 16 | o.id; }
 
-bool ringed(const Op& o) { return o.sample == Sample::Linear || o.turn; }
-
-Rect sampled(const Op& o, Rect r) { return xform_bounds(o.xf, ringed(o) ? r.grow(1) : r); }
+Rect sampled(const Op& o, Rect r) { return xform_bounds(o.xf, o.sample == Sample::Linear ? r.grow(1) : r); }
 
 bool sampled_since(const Op& o, uint32_t from, const FrameSources& src, Rect& out)
 {
@@ -74,7 +72,7 @@ bool sampled_since(const Op& o, uint32_t from, const FrameSources& src, Rect& ou
     if (n < 0)
         seen = all.intersect(o.src);
     for (int i = 0; i < n; i++)
-        seen = seen.unite(parts[i].intersect(o.src.grow(ringed(o))));
+        seen = seen.unite(parts[i].intersect(o.src.grow(o.sample == Sample::Linear)));
     out = seen.empty() ? Rect{} : sampled(o, seen);
     return true;
 }
@@ -4532,7 +4530,7 @@ bool Op::same(const Op& o) const
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
-           solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims && turn == o.turn &&
+           solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
            smooth == o.smooth && soft == o.soft && inner == o.inner && ox == o.ox && oy == o.oy &&
            grain == o.grain;
 }
@@ -6315,8 +6313,6 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
         h.put(o.stands);
     if (o.area)
         h.put(o.area);
-    if (o.turn)
-        h.put(o.turn);
     if (o.cut)
         h.put(o.cut);
     if (o.seam != Seam::None)

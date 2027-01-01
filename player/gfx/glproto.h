@@ -12,7 +12,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 34;
+constexpr uint32_t kProto = 33;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -233,12 +233,9 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
             ((uint32_t)d.op > (uint32_t)GlOp::ScrimOver && d.op != GlOp::Mix &&
              (d.op != GlOp::Own || board::kGlOwnAhead == 0)) ||
-            d.alpha > kGlAlphaOne || (uint32_t)d.filter > (uint32_t)GlFilter::Turn ||
+            d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Unground ||
             !rect_in(d.clip, t.w, t.h, true))
-            return false;
-        if (d.filter == GlFilter::Turn && ((d.op != GlOp::Quad && d.op != GlOp::StripMix) || gl_toned(d) || d.mode ||
-                                           (uint32_t)d.fmt >= (uint32_t)GlFmt::Ground))
             return false;
         if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
             return false;
@@ -342,7 +339,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 34 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+static_assert(kProto == 33 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&

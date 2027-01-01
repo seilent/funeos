@@ -355,44 +355,6 @@ const char* kFsStripMixX = "precision mediump float;\n"
                            "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)); u.a = max(u.a, opq.y);\n"
                            "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
-const char* kFsTurn = FRAG("uniform sampler2D s0;\n"
-                           "uniform float a;\n"
-                           "uniform float k;\n"
-                           "uniform vec4 c0;\n"
-                           "uniform vec4 opq;\n"
-                           "varying highp vec2 v0;\n"
-                           "varying highp vec2 v1;\n"
-                           "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 0.5;\n"
-                           "  t += texture2D(s0, clamp(v1, c0.xy, c0.zw)) * 0.5; t.a = max(t.a, opq.x);\n"
-                           "  vec4 c = t * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
-
-const char* kFsTurnCover = FRAG("uniform sampler2D s0;\n"
-                                "uniform vec4 col;\n"
-                                "uniform float a;\n"
-                                "uniform float k;\n"
-                                "uniform vec4 c0;\n"
-                                "uniform vec4 sel;\n"
-                                "varying highp vec2 v0;\n"
-                                "varying highp vec2 v1;\n"
-                                "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 0.5;\n"
-                                "  t += texture2D(s0, clamp(v1, c0.xy, c0.zw)) * 0.5; float c = dot(t, sel) * a;\n"
-                                "  gl_FragColor = vec4(col.rgb * c, c * k); }\n");
-
-const char* kFsTurnMix = FRAG("uniform sampler2D s0;\n"
-                              "uniform sampler2D s1;\n"
-                              "uniform float a;\n"
-                              "uniform float k;\n"
-                              "uniform vec4 c0;\n"
-                              "uniform vec4 c1;\n"
-                              "uniform vec4 opq;\n"
-                              "varying highp vec2 v0;\n"
-                              "varying highp vec2 v1;\n"
-                              "varying highp vec2 v2;\n"
-                              "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)); t.a = max(t.a, opq.x);\n"
-                              "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)) * 0.5;\n"
-                              "  u += texture2D(s1, clamp(v2, c1.xy, c1.zw)) * 0.5; u.a = max(u.a, opq.y);\n"
-                              "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
-
 const char* kFsScrimOver = FRAG("uniform sampler2D s0;\n"
                                 "uniform sampler2D s1;\n"
                                 "uniform vec4 col;\n"
@@ -644,7 +606,6 @@ struct Gpu {
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
     Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain, shots, shotsl;
-    Prog turn, turncover, turnmix;
     std::vector<Grain> grains;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
@@ -982,56 +943,12 @@ void sub_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r)
                        (r.y1 - r.y0) / (float)b.h);
 }
 
-float half_step(float v)
-{
-    int e = 0;
-    std::frexp(v, &e);
-    return fd::board::kGlFragHigh || v <= 0 ? 0.0f : std::ldexp(1.0f, e - 12);
-}
-
-void half_span(float& lo, float& hi)
-{
-    auto near = [](float v) {
-        float s = 2 * half_step(v);
-        return s > 0 ? std::floor(v / s + 0.5f) * s : v;
-    };
-    float a = near(lo), b = near(hi);
-    if (a <= b) {
-        lo = a;
-        hi = b;
-    }
-}
-
-void tap_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r, bool linear, bool half = false)
+void tap_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r, bool linear)
 {
     float e = linear ? 0.5f : 0.0f;
-    if (loc >= 0 && half) {
-        float x0 = (r.x0 + e) / (float)b.w, x1 = (r.x1 - e) / (float)b.w;
-        float y0 = (r.y0 + e) / (float)b.h, y1 = (r.y1 - e) / (float)b.h;
-        half_span(x0, x1);
-        half_span(y0, y1);
-        g.gl.Uniform4f(loc, x0, y0, x1, y1);
-    } else if (loc >= 0)
+    if (loc >= 0)
         g.gl.Uniform4f(loc, (r.x0 + e) / (float)b.w, (r.y0 + e) / (float)b.h, (r.x1 - e) / (float)b.w,
                        (r.y1 - e) / (float)b.h);
-}
-
-void turn_taps(const GlDraw& d, const fd::GlRect& s, float vw, float* off)
-{
-    for (int e = 0; e < 2; e++) {
-        float x = d.m[0] * (float)e + d.m[4] / 2 + d.m[12], w = d.m[3] * (float)e + d.m[7] / 2 + d.m[15];
-        float px = std::fabs(d.m[0] * w - x * d.m[3]) * vw / 2, texels = (float)(s.x1 - s.x0) * w * w;
-        float t = texels < 4 * px ? texels / px : 4.0f;
-        off[e] = t <= 1 ? 0.0f : t <= 2 ? (t - 1) / 2 : t / 4;
-    }
-}
-
-void turn_rect(Gpu& g, GLint loc, const Buf& b, const fd::GlRect& r, float o0, float o1)
-{
-    float x = (r.x0 + o0) / (float)b.w, y = r.y0 / (float)b.h;
-    float w = (r.x1 - r.x0 + o1 - o0) / (float)b.w, h = (r.y1 - r.y0) / (float)b.h;
-    float bx = half_step(x), by = half_step(y);
-    g.gl.Uniform4f(loc, x + bx, y + by, w + half_step(x + w) - bx, h + half_step(y + h) - by);
 }
 
 const Prog* straight_of(const Gpu& g, const GlDraw& d, const Prog& p)
@@ -1056,7 +973,7 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
     case GlOp::ScrimMix:
         return g.scrim;
     case GlOp::StripMix:
-        return d.filter == GlFilter::Turn ? g.turnmix : g.mix;
+        return g.mix;
     case GlOp::ScrimOver:
         return g.over;
     case GlOp::Strip:
@@ -1069,11 +986,10 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
         if (d.gain != fd::kGlAlphaOne || d.lift)
             return g.expo;
         if (fd::gl_lane(d.fmt) >= 0)
-            return d.filter == GlFilter::Turn ? g.turncover : g.cover;
+            return g.cover;
         return d.fmt == fd::GlFmt::Ground     ? g.ground
                : d.fmt == fd::GlFmt::Reground ? g.reground
                : d.fmt == fd::GlFmt::Unground ? g.unground
-               : d.filter == GlFilter::Turn   ? g.turn
                                               : g.tex;
     }
 }
@@ -1322,9 +1238,7 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
     float m[16];
     std::copy(d.m, d.m + 16, m);
     float lo[2] = {0, 0}, span[2] = {1, 1};
-    const bool turn = d.filter == GlFilter::Turn;
-    bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && !turn && fd::gl_upright(d.m) && g.vw > 0 &&
-                g.vh > 0;
+    bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && fd::gl_upright(d.m) && g.vw > 0 && g.vh > 0;
     float from[2] = {}, to[2] = {};
     if (fd::gl_grain(d) && snap && whole_px(g, d, from, to)) {
         const fd::GlRect& s = d.sub[0];
@@ -1352,7 +1266,7 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
             m[ax ? 13 : 12] = 2 * s0 / size - 1;
         }
     }
-    GLint f = d.filter == GlFilter::Nearest ? GL_NEAREST : GL_LINEAR;
+    GLint f = d.filter == GlFilter::Linear ? GL_LINEAR : GL_NEAREST;
     auto setup = [&](const Prog& q) {
         g.gl.UniformMatrix4fv(q.m, 1, 0, m);
         g.gl.Uniform1f(q.k, on || g.group == 1 ? 1 : 0);
@@ -1380,12 +1294,7 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
             bind_unit(g, k, b, f);
             GLint st = k ? q.st1 : q.st0;
             const fd::GlRect sr = lift(d.sub[k], b.top);
-            if (turn && k == fd::gl_srcs(d.op) - 1) {
-                float off[2];
-                turn_taps(d, sr, g.vw, off);
-                turn_rect(g, st, b, sr, -off[0], -off[1]);
-                turn_rect(g, k ? q.st2 : q.st1, b, sr, off[0], off[1]);
-            } else if (!snap) {
+            if (!snap) {
                 sub_rect(g, st, b, sr);
             } else if (st >= 0) {
                 float bias = g.tie + (d.filter == GlFilter::Linear ? g.lin_off : 0.0f);
@@ -1394,7 +1303,7 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
                                span[0] * w / (float)b.w, span[1] * h / (float)b.h);
             }
             tap_rect(g, k ? q.c1 : q.c0, b, lift(fd::gl_tap(d, k), b.top),
-                     d.filter != GlFilter::Nearest || snap || &b != &own, turn && !fd::board::kGlFragHigh);
+                     d.filter == GlFilter::Linear || snap || &b != &own);
         }
         if (q.ex >= 0)
             g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, d.scrim_k / (float)fd::kGlAlphaOne,
@@ -1859,15 +1768,6 @@ void warm(Gpu& g)
         }
     const fd::GlCell two[] = {{0, 0, n, 1}, {0, 2, 1, n}};
     d.fmt = fd::GlFmt::Premul;
-    d.filter = GlFilter::Turn;
-    for (GlOp op : {GlOp::Quad, GlOp::StripMix}) {
-        d.op = op;
-        draw(g, d, d.clip);
-    }
-    d.op = GlOp::Quad;
-    d.fmt = fd::GlFmt::Cover;
-    draw(g, d, d.clip);
-    d.fmt = fd::GlFmt::Premul;
     d.filter = GlFilter::Nearest;
     d.mode = fd::gl_cell_mode(0, 2);
     for (GlOp op : {GlOp::Quad, GlOp::ScrimMix}) {
@@ -2147,9 +2047,6 @@ void up(Gpu& g)
     g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     g.over = make_prog(g, fd::board::kGlFragHigh ? kFsScrimOver : kFsScrimOverX);
-    g.turn = make_prog(g, kFsTurn);
-    g.turncover = make_prog(g, kFsTurnCover);
-    g.turnmix = make_prog(g, kFsTurnMix, kVsMix);
     if constexpr (kWin)
         win().copy = make_prog(g, kFsCopy);
     if constexpr (kUp)
@@ -3018,7 +2915,7 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
         const GlDraw& d = c.draws[i];
         p.work += std::max(0, std::min(d.clip.x1, c.damage.x1) - std::max(d.clip.x0, c.damage.x0)) *
                   std::max(0, std::min(d.clip.y1, c.damage.y1) - std::max(d.clip.y0, c.damage.y0));
-        int n = fd::gl_srcs(d.op), lane = n == 1 ? fd::gl_lane(d.fmt) : -1, e = d.filter != GlFilter::Nearest;
+        int n = fd::gl_srcs(d.op), lane = n == 1 ? fd::gl_lane(d.fmt) : -1, e = d.filter == GlFilter::Linear;
         for (int k = 0; k < n; k++) {
             const fd::GlRect& r = fd::gl_tap(d, k);
             p.src.push_back(PendSrc{d.src[k], fd::GlRect{r.x0 - e, r.y0 - e, r.x1 + e, r.y1 + e},

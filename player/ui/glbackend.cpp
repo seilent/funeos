@@ -5878,7 +5878,7 @@ bool GlBackend::old_same(const Frame& f, const FrameSources& src, const GlStale&
         int n = src.damage_bands(o.layer, ver, o.version, parts, DamageLog::kParts);
         if (n < 0)
             n = src.damage(o.layer, ver, o.version, parts[0]) ? 1 : -1;
-        Rect in = o.src.grow(o.sample == Sample::Linear || o.turn);
+        Rect in = o.src.grow(o.sample == Sample::Linear);
         if (n < 0 || std::any_of(parts, parts + n, [&](Rect r) { return !r.intersect(in).empty(); }))
             return false;
     }
@@ -6719,7 +6719,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                              (unsigned)g.blend, g.alpha, c.x0, c.y0, c.x1, c.y1, (long long)(a / 1000),
                              blend ? " blended" : "", g.op != GlOp::Fill && (g.src[0] & kGpuBandSrc) ? " band 1" : "",
                              g.op != GlOp::Fill && (g.src[0] & kGpuHeldSrc) ? " held 1" : "", of.c_str());
-                linear += g.filter != GlFilter::Nearest;
+                linear += g.filter == GlFilter::Linear;
                 fills += g.op == GlOp::Fill;
             }
             log_info("funeos: gl frame %s: %u draws, %lld kpx, %lld kpx blended, %u linear, %u fills, %d parts, "

@@ -426,6 +426,8 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return is(item, "close player") || is(item, "keep in background") ? kClsSys : kClsUnclassed;
     case K::FwPick:
         return is(item, kYes) || is(item, kNo) ? kClsFw : kClsUnclassed;
+    case K::FwWait:
+        return is(item, "cancel") ? kClsFw : kClsUnclassed;
     case K::FwKeep:
     case K::BuiltIn:
     case K::GoBack:

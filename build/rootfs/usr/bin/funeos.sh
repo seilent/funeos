@@ -4717,6 +4717,18 @@ card_wait() {
     cnt=1
 }
 
+check_stop() {
+    local p= x i=0
+    read -r p x 2> /dev/null < "$t/funeos.fatck"
+    [ -n "$p" ] && named "$p" funeos-fatck || return 0
+    say "card check $p of funeos still running, stopped"
+    kill "$p" 2> /dev/null
+    while named "$p" funeos-fatck && [ $i -lt 50 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
 card_loose() {
     local x= y=
     read -r x y 2> /dev/null < "$t/funeos-rescue.card"
@@ -4780,12 +4792,13 @@ rcard() {
             return 0
         fi
     fi
+    check_stop
     for f in "$t/funeos.fatck" "$t/funeos.fatfix"; do
         [ -e "$f" ] || continue
         p=
         read -r p x 2> /dev/null < "$f"
         if named "$p" funeos-fatck; then
-            rrec busy card check running
+            rrec none card not responding
             return 0
         fi
         rm -f "$f"
@@ -4914,12 +4927,13 @@ mt_card() {
             return 1
         fi
     fi
+    check_stop
     for f in "$t/funeos.fatck" "$t/funeos.fatfix"; do
         [ -e "$f" ] || continue
         p=
         read -r p x 2> /dev/null < "$f"
         if named "$p" funeos-fatck; then
-            mt_rec busy card check running
+            mt_rec none card not responding
             return 1
         fi
         rm -f "$f"

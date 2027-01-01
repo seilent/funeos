@@ -12667,7 +12667,7 @@ bool App::quiet_waits(const PlArm& a) const
 bool App::quiet_idle(int64_t now) const
 {
     return sys_ && !po_ && !download_hold_ && now - std::max(quiet_from_, last_input_) >= kQuietIdleMs &&
-           sys_->battery_ok() && !quiet_waits(arm_);
+           sys_->battery_ok() && !quiet_waits(arm_) && !check_waits();
 }
 
 int64_t App::quiet_until() const
@@ -12682,9 +12682,9 @@ bool App::go_waits(bool transfer) const
 {
     return !sys_ || !card_mounted() || !upd_art_ || !sys_->battery_ok() || quiet_waits(go_) ||
            (transfer && ((link_ && link_->latched()) || upd_art_->copying() || download_hold_)) || sys_->exported() ||
-           sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run() || sys_->poweroff_wanted() ||
-           update_hold() || (sys_->update_checking() && !sys_->pl_running()) || upt_push_ || upt_pushed_ ||
-           upt_ready_ || rescue_ || po_;
+           sys_->usb_mtp_up() || sys_->card_changing() || sys_->card_run() || check_waits() ||
+           sys_->poweroff_wanted() || update_hold() || (sys_->update_checking() && !sys_->pl_running()) || upt_push_ ||
+           upt_pushed_ || upt_ready_ || rescue_ || po_;
 }
 
 void App::pl_drop(const std::string& name, bool copy)
@@ -12978,7 +12978,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         std::string line;
         if (!quiet_idle(now))
             break;
-        if (sys_->usb_mtp_up() || sys_->exported() || sys_->card_changing() || sys_->card_run() ||
+        if (sys_->usb_mtp_up() || sys_->exported() || sys_->card_changing() || sys_->card_run() || check_waits() ||
             sys_->poweroff_wanted() || storage_ || over_ != Over::None || kbd_.active()) {
             quiet_from_ = now;
             break;
@@ -15752,6 +15752,10 @@ void App::dialog_act(const std::string& item, int64_t now)
             fw_go(dialog_ == DialogKind::FwKeep, now);
         else if (item == kNo && dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_kept();
+        return;
+    }
+    if (dialog_ == DialogKind::FwWait) {
+        fw_wait_end();
         return;
     }
     if (dialog_ == DialogKind::BuiltIn) {
@@ -21536,6 +21540,7 @@ bool App::lock_keeps() const
     case DialogKind::ImportSettings:
     case DialogKind::SvcKeys:
     case DialogKind::AppAsk:
+    case DialogKind::FwWait:
     case DialogKind::LineOut:
     case DialogKind::BtPlay:
     case DialogKind::AutoNotice:
@@ -25693,6 +25698,10 @@ void App::fw_go(bool keep, int64_t now)
         toast_.show(now, "update firmware", "card busy, try again");
         return;
     }
+    if (check_waits()) {
+        fw_wait(keep ? FwWait::Keep : FwWait::Pick, now);
+        return;
+    }
     UptStamp ks;
     if (hand && fw_pick_.package && !fw_pick_.kept.empty() &&
         !(upt_stamp(sys_->pl_back_dir() + "/" + fw_pick_.kept, ks) && ks.size == fw_pick_.kept_size &&
@@ -25724,6 +25733,92 @@ void App::fw_go(bool keep, int64_t now)
     kbd_.close();
     rescue_line_ = line;
     rescue_ = true;
+}
+
+bool App::check_waits() const { return board::kRescue && sys_ && sys_->card_check_ends(); }
+
+void App::fw_wait(FwWait w, int64_t now)
+{
+    log_event("funeos: the install waits for the card check\n");
+    fw_wait_ = w;
+    fw_wait_img_ = w == FwWait::Back ? go_img_ : fw_pick_;
+    fw_wait_shown_ = fw_wait_over_ = false;
+    fw_wait_at_ = now;
+    fw_wait_s_ = 0;
+    upd_hold_ = true;
+}
+
+bool App::fw_wait_open() const
+{
+    return over_ == Over::Dialog && !over_closing_ && dialog_ == DialogKind::FwWait;
+}
+
+void App::fw_wait_end()
+{
+    if (fw_wait_ == FwWait::None)
+        return;
+    if (fw_wait_ == FwWait::Pick && fw_wait_img_.package) {
+        fw_pick_ = fw_wait_img_;
+        pl_kept();
+    }
+    log_event("funeos: the install no longer waits for the card check, cancelled\n");
+    fw_wait_ = FwWait::None;
+    upd_hold_ = false;
+}
+
+std::string App::fw_wait_stop() const
+{
+    if (!card_mounted())
+        return "no card";
+    return !fw_wait_img_.package && root_ro() ? card_ro_sub() : "";
+}
+
+void App::fw_wait_tick(int64_t now)
+{
+    if (fw_wait_ == FwWait::None)
+        return;
+    upd_hold_ = true;
+    bool open = fw_wait_open();
+    if (!open && over_ == Over::None)
+        fw_wait_shown_ = false;
+    bool busy = sys_ && (sys_->card_check_ends() || sys_->card_run() || sys_->card_changing());
+    if (busy && !fw_wait_over_) {
+        int s = (int)((now - fw_wait_at_) / 1000);
+        if (!fw_wait_shown_) {
+            if (off_ || po_ || over_ != Over::None || !page_settled() || kbd_.active())
+                return;
+            fw_wait_shown_ = true;
+            fw_wait_s_ = s;
+            open_dialog(DialogKind::FwWait, "checking the card", {"continues by itself when done", "cancel"}, 1, now, 1,
+                        {std::to_string(s) + " s"});
+        } else if (open && s != fw_wait_s_ && !off_ && !over_moving_) {
+            fw_wait_s_ = s;
+            menu_.lead_parts({std::to_string(s) + " s"});
+            over_dirty_ = true;
+        }
+        return;
+    }
+    fw_wait_over_ = true;
+    if (open) {
+        close_overlay(now);
+        return;
+    }
+    if (po_ || rescue_ || over_ != Over::None || !page_settled())
+        return;
+    FwWait w = fw_wait_;
+    fw_wait_ = FwWait::None;
+    log_event("funeos: the card check ended after %lld s, the install goes on\n",
+              (long long)(now - fw_wait_at_) / 1000);
+    if (std::string why = fw_wait_stop(); !why.empty() && !sys_->exported()) {
+        upd_hold_ = false;
+        toast_.show(now, fw_wait_img_.title + (w == FwWait::Keep ? " not kept" : " not installed"), why);
+        return;
+    }
+    (w == FwWait::Back ? go_img_ : fw_pick_) = fw_wait_img_;
+    if (w == FwWait::Back)
+        go_yes(now);
+    else
+        fw_go(w == FwWait::Keep, now);
 }
 
 void App::go_read()
@@ -25763,6 +25858,10 @@ void App::go_check(int64_t now)
 
 void App::go_yes(int64_t now)
 {
+    if (!board::kPlayerKeepData && check_waits()) {
+        fw_wait(FwWait::Back, now);
+        return;
+    }
     std::string line, v, t = go_img_.title + " not installed";
     uint32_t s = 0;
     sig::PrevLine p;
@@ -38488,11 +38587,14 @@ ListEdit App::card_write_check() const
 {
     if (!card_ok() || (persist_ && persist_->holding()))
         return ListEdit::Card;
+    return root_ro() ? ListEdit::ReadOnly : ListEdit::Ok;
+}
+
+bool App::root_ro() const
+{
     errno = 0;
     int w = root_access_ ? root_access_(root_.c_str(), W_OK) : ::access(root_.c_str(), W_OK);
-    if (w != 0 && errno == EROFS)
-        return ListEdit::ReadOnly;
-    return ListEdit::Ok;
+    return w != 0 && errno == EROFS;
 }
 
 const char* App::card_ro_sub() const
@@ -39829,6 +39931,8 @@ void App::overlay_back(int64_t now)
             return;
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_kept();
+        if (dialog_ == DialogKind::FwWait)
+            fw_wait_end();
         format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat && !board::kExfatReadOnly;
         if (dialog_ == DialogKind::TagLeave) {
             discard_slot_ = -1;
@@ -45548,8 +45652,8 @@ void App::tick_at(int64_t now, bool frame_only)
         go_check(now);
     }
     if (upd_hold_ && !upd_wait_ && !upd_confirmed_ && !(sys_ && sys_->update_busy()) && !update_pending_ &&
-        !update_open() && !fw_pending_ && !fw_asking_ && !fw_open() && !go_checking_ && !go_ask_ && !go_open() &&
-        !rescue_)
+        !update_open() && !fw_pending_ && !fw_asking_ && !fw_open() && fw_wait_ == FwWait::None && !go_checking_ &&
+        !go_ask_ && !go_open() && !rescue_)
         upd_hold_ = false;
     phone_out_tick(now);
     if (upd_art_ && (update_hold() || phone_guard()) != upd_art_on_) {
@@ -45568,15 +45672,16 @@ void App::tick_at(int64_t now, bool frame_only)
     if (notice_again_ && over_ == Over::Sheet && sheet_.firmware)
         close_row_sheet(!style_draws(), now);
 #endif
-    if (fw_pending_ && !po_ && over_ == Over::None && page_settled()) {
+    if (fw_pending_ && fw_wait_ == FwWait::None && !po_ && over_ == Over::None && page_settled()) {
         fw_pending_ = false;
         open_fw_sheet(now);
     }
-    if (fw_asking_ && !po_ && over_ == Over::None && page_settled()) {
+    if (fw_asking_ && fw_wait_ == FwWait::None && !po_ && over_ == Over::None && page_settled()) {
         fw_asking_ = false;
         fw_pick_ = fw_next_;
         fw_ask(fw_pick_, fw_keep_, now);
     }
+    fw_wait_tick(now);
     pl_tick(now);
     if (!backup_ask_.empty() && !off_ && !po_ && over_ == Over::None && page_settled()) {
         backup_pick_ = std::move(backup_ask_);
@@ -46307,6 +46412,8 @@ int64_t App::wake_step() const
         take(now_ + (60 - wall_() % 60) * 1000);
     if (power_new_ || (dac_go_ && !style_view_up()))
         take(now_ + 1);
+    if (fw_wait_ != FwWait::None)
+        take(now_ + 1000 - (now_ - fw_wait_at_) % 1000);
     if (plug_at_ >= 0)
         take(std::max(plug_at_, now_ + 100));
     if (status_shown() || over_ == Over::PullDown)

@@ -3070,11 +3070,13 @@ public:
 private:
     using LayerBuf = std::conditional_t<board::kMipPan, Layer, Buffer>;
 
+    enum class FwWait { None, Pick, Keep, Back };
     enum class DialogKind {
         Power, Usb, Leave, Update, Delete, Format, PairCode, Discard, EqDelete, DeleteSong, Check, ImportSettings,
         BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
-        AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
-        WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut, LyricsNone,
+        AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, FwWait, WebPair,
+        WebForgetAll, WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice,
+        LineOut, LyricsNone,
         ClearHistory, ClearStats, ScrobSignOut, ClearQueue, ClearFavs, BtLeave, BtPlay, TagLeave, SyncAsk, DacLeave,
 #ifdef FD_IMAGE_NOTICE
         ImageNotice,
@@ -3970,6 +3972,12 @@ private:
     void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
                    const char* no, int64_t now, bool mixed_sub = false);
     void fw_go(bool keep, int64_t now);
+    bool check_waits() const;
+    void fw_wait(FwWait w, int64_t now);
+    bool fw_wait_open() const;
+    void fw_wait_tick(int64_t now);
+    void fw_wait_end();
+    std::string fw_wait_stop() const;
     void open_news(int64_t now);
     void pl_tick(int64_t now);
     void pl_done(const PlDone& d, int64_t now);
@@ -4286,6 +4294,7 @@ private:
     std::vector<std::string> info_lines(const Snapshot& lib, uint32_t track, int& path_row);
     void list_stamp();
     ListEdit card_write_check() const;
+    bool root_ro() const;
     const char* card_ro_sub() const;
     ListEdit list_check(const std::string& src, bool open = true);
     ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, std::string& name, int& added,
@@ -7648,8 +7657,12 @@ private:
     UptInfo upd_info_;
     std::string upt_shown_;
     FwList fw_list_;
-    FwImage fw_pick_, fw_next_;
+    FwImage fw_pick_, fw_next_, fw_wait_img_;
     std::string fw_checking_, rescue_line_;
+    FwWait fw_wait_ = FwWait::None;
+    bool fw_wait_shown_ = false, fw_wait_over_ = false;
+    int64_t fw_wait_at_ = -1;
+    int fw_wait_s_ = 0;
     bool fw_pending_ = false, fw_asking_ = false, fw_keep_ = false, fw_recovery_ = false, fw_norec_ = false,
          keepk_own_ = false;
     bool pkg_ = false, unit_low_ = false, low_told_ = false, back_told_ = false, builtin_ask_ = false, builtin_ = false;

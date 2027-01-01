@@ -1039,6 +1039,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.fwpick";
     case K::FwKeep:
         return "dialog.fwkeep";
+    case K::FwWait:
+        return "dialog.fwwait";
     case K::WebPair:
         return "dialog.webpair";
     case K::WebForgetAll:

@@ -12037,6 +12037,12 @@ std::string fonts_dir();
                     key(at + 240, Ev::KnobCcw);
                     at += 240;
                 }
+                if (turns == "wait") {
+                    acts.push_back({at, [&](int) { shot_sys.card_check = true; }});
+                    key(at + 1000, Ev::KnobCcw);
+                    key(at + 1120, Ev::KnobSelect);
+                    at += 13500;
+                }
                 if (turns.compare(0, 4, "drag") == 0 || turns.compare(0, 3, "cut") == 0)
                     at = pane_drag(at + 1000, turns);
             } else if (m == "notice") {

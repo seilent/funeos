@@ -285,7 +285,7 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:record settings:500:fwpick settings:500:fwkeep settings:500:updated:2:long
     settings:500:fwpick:busy)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:imagelong settings:500:package:imageunsigned
-    settings:500:package:image3
+    settings:500:package:image3 settings:500:package:image:wait
     settings:500:package:image:norescue:turn settings:500:package:image:norescue:turn2
     settings:500:package:image:norescue:dragbody settings:500:package:image:norescue:dragnotes)
 [[ $board == v1 || $board == r1 || $board == ap80 || $board == a105 ]] && shot_list+=(

@@ -64,6 +64,12 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
         RowDesc d = row_desc(s.key, info.bt_role);
         if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme || s.key == K::DynamicColor)
             continue;
+        if (s.key == K::UsbHost) {
+            d.kind = kind::info;
+            d.ini = false;
+            d.values.clear();
+            d.words.clear();
+        }
         bool held = (info.held & SettingsPage::held_bit(s.key)) != 0;
         if (((s.key == K::UsbMode && s.read_only) || held) && !d.has(flag::readOnly))
             d.flags.insert(d.flags.begin(), flag::readOnly);

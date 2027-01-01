@@ -5,5 +5,6 @@ a30 listed v0.6.0
 a40 listed v0.6.0
 a50 listed v0.6.0
 m500 listed v0.6.2
+dx160 listed v0.6.3
 key fb3096b0c8747260
 key c2b7ab2ca5a66a2f

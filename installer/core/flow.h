@@ -209,7 +209,7 @@ constexpr int kM500CutsMax = 5;
 
 struct M5Run {
     M500Release rel;
-    std::string model, slot, read_fw, inode, wait, inf, init, idle;
+    std::string model, slot, read_fw, inode, wait, inf, init, idle, boot_id;
     uint64_t left_at = 0, boot_at = 0, cut_at = 0, cut_from = 0, seen_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
     bool home = false, wiped = false, staged = false, loader = false;

@@ -21,6 +21,7 @@ constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 150
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
 constexpr uint64_t kSetupShownMs = 120000;
 constexpr uint64_t kSeqMs = 40000;
+constexpr uint64_t kOrderlyMs = 75000;
 constexpr size_t kMapCap = 32 * 1024;
 constexpr uint64_t kMapMs = 30000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
@@ -28,6 +29,36 @@ constexpr const char *kUserdata = "userdata", *kMetadata = "metadata";
 constexpr const char* kOwnStarts = "7";
 constexpr const char* kM500HibySlot = "/mnt/ud/funeos/hiby.slot";
 constexpr const char* kM500SlotTool = "/usr/libexec/funeos-m500slot";
+constexpr const char* kM500BootId = "/proc/sys/kernel/random/boot_id";
+constexpr const char* kM500Held = "/tmp/funeos/restart.held";
+constexpr const char* kChargerOn =
+    "e=/sys/bus/i2c/devices/2-004b/mp2731_charge_enable; [ ! -e $e ] || echo 1 > $e; "
+    "l=/sys/class/power_supply/mp2731-charger/charge_control_limit; "
+    "[ \"$(cat $l 2> /dev/null)\" != 1000000 ] || echo 4000000 > $l";
+constexpr const char* kOrderlyRestart = R"sh(b=/m500w/busybox r={0} h={1}
+f() { PATH=/bin:/usr/bin:/sbin:/usr/sbin FUNEOS_DATA_DIR=/data/funeos $b chroot $r /bin/sh /usr/bin/funeos.sh $1; }
+c() { $b awk '$2 ~ "/mnt/sd_0$" { print $2 }' /proc/mounts; }
+o=1 i=0
+$b grep -q " $r/proc " /proc/mounts || o=0
+while [ $o = 1 ] && [ $i -lt 3 ]; do f stop && o=0; i=$((i + 1)); done
+i=0
+while [ $o = 0 ] && [ -n "$(c)" ] && [ $i -lt 10 ]; do
+for m in $(c); do $b umount $m; done
+[ -z "$(c)" ] || $b sleep 1
+i=$((i + 1))
+done
+sync
+if [ $o = 0 ] && [ -z "$(c)" ] && [ -z "$($b pidof funeos)" ]; then
+{2}
+sync
+$b reboot -f
+$b sleep 20
+fi
+echo "stop $o card $(c)" > $h
+until f restart; do
+$b sleep 5
+[ -e $h ] || break
+done)sh";
 constexpr char kFormatMark[] = "funeos-userdata-format-1";
 constexpr size_t kFormatMarkLen = 4096;
 const char* const kParts[] = {"boot", "init_boot"};
@@ -226,9 +257,7 @@ void charger_on(Adb& a, Log& log)
 {
     std::string out;
     int rc = -1;
-    bool ran = sh(a, "e=/sys/bus/i2c/devices/2-004b/mp2731_charge_enable; [ ! -e $e ] || echo 1 > $e; "
-                     "l=/sys/class/power_supply/mp2731-charger/charge_control_limit; "
-                     "[ \"$(cat $l 2> /dev/null)\" != 1000000 ] || echo 4000000 > $l", out, rc);
+    bool ran = sh(a, kChargerOn, out, rc);
     if (!ran || rc != 0)
         log.line("m500 the charger was not set back before the restart (" + (ran ? "exit " + std::to_string(rc) : a.error()) + ")");
 }
@@ -239,6 +268,17 @@ void link_power_off(Adb& a, Log& log)
     int rc = -1;
     if (sh(a, "if [ -e " + f + " ]; then echo 0 > " + f + " && cat " + f + "; else echo none; fi", out, rc))
         log.line("m500 usb link power management: " + journal_shown(trimmed(out)) + ", exit " + std::to_string(rc));
+}
+
+void orderly_restart(Adb& a, Log& log)
+{
+    std::string out, script = fill(kOrderlyRestart, {kM500Rootfs, kM500Held, kChargerOn});
+    int rc = -1;
+    bool ran = sh(a, "b=/m500w/busybox; rm -f " + quoted(kM500Held) + "; (trap '' HUP; exec $b setsid $b sh -c " +
+                         quoted(script) + ") > /dev/null 2>&1 < /dev/null & $b sleep 1; echo sent",
+                  out, rc);
+    if (!ran || trimmed(out) != "sent")
+        log.line("m500 the restart was not sent (" + (ran ? "exit " + std::to_string(rc) : a.error()) + ")");
 }
 
 bool window_off(Adb& a, Log& log)
@@ -1626,14 +1666,33 @@ Flow::Step Flow::m5_restart(Adb& a, const Seen& s)
     if (!j_.add("reboot", "apply"))
         return journal_failed();
     charger_on(a, io_.log);
-    a.reboot();
-    lost_at_ = usb_.lost;
-    if (!gone(s.dev.id, kLeaveMs, s.kind))
+    m5_.boot_id = m5_.fune ? sh_text(a, "cat " + quoted(kM500BootId)) : "";
+    m5_.wait = first_install(j_, kind_) ? std::string(kM500Restart3) : std::string(kInstalling) + " " + kA30CableIn;
+    bool left = false;
+    if (m5_.fune) {
+        wait_line(m5_.wait);
+        orderly_restart(a, io_.log);
+        if (!j_.add("waits"))
+            return journal_failed();
+        lost_at_ = usb_.lost;
+        std::string held;
+        for (uint64_t t = 0; !left && held.empty() && t < kOrderlyMs; t += kPollMs) {
+            left = gone(s.dev.id, kPollMs, s.kind);
+            held = left ? "" : sh_text(a, "cat " + quoted(kM500Held));
+            left = left || lost();
+        }
+        if (!held.empty())
+            io_.log.line("m500 the player did not restart: " + journal_shown(held));
+    } else {
+        a.reboot();
+        lost_at_ = usb_.lost;
+        left = gone(s.dev.id, kLeaveMs, s.kind);
+    }
+    if (!left)
         return j_.add("waits") ? told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name())
                                : journal_failed();
     lost_at_ = usb_.lost;
     m5_.boot_at = io_.clock.now_ms() + 1;
-    m5_.wait = first_install(j_, kind_) ? std::string(kM500Restart3) : std::string(kInstalling) + " " + kA30CableIn;
     wait_line(m5_.wait);
     return again();
 }
@@ -1671,6 +1730,8 @@ Flow::Step Flow::m5_boot(const Seen& s)
         return j_.add("done", unix_text()) ? done("done", kM500Restored) : journal_failed();
     if (restore)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
+    if (applied && seen == "none" && !m5_.boot_id.empty() && !j_.add("reboot", "apply"))
+        return journal_failed();
     if (applied && seen == "none")
         return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
     if (!applied && seen == "none" && funeos_kept(j_))
@@ -1697,6 +1758,8 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
         }
         m5_.boot_at = 0;
         io_.log.line("m500 after the apply: no adb, seq unread");
+        if (!m5_.boot_id.empty() && !j_.add("reboot", "apply"))
+            return journal_failed();
         if (!j_.add("seen", word))
             return journal_failed();
         return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
@@ -1705,6 +1768,23 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
     Step w;
     if (!adb_up(s, a, w, false))
         return w;
+    std::string now_boot = m5_.boot_id.empty() ? "" : sh_text(a, "cat " + quoted(kM500BootId));
+    if (!m5_.boot_id.empty() && now_boot == m5_.boot_id) {
+        std::string held = sh_text(a, "cat " + quoted(kM500Held));
+        if (held.empty() && !over) {
+            wait_line(m5_.wait);
+            return again(kPollMs);
+        }
+        m5_.boot_at = 0;
+        io_.log.line("m500 the player did not restart: " +
+                     (held.empty() ? std::string("no record") : journal_shown(held)));
+        return told(Outcome::Failed, "restart", fill(kM500NoRestart, {rerun_word()}), state_name());
+    }
+    if (!m5_.boot_id.empty() && !now_boot.empty()) {
+        m5_.boot_id.clear();
+        if (!j_.add("reboot", "apply"))
+            return journal_failed();
+    }
     if (!m5_ours(a, s, w))
         return w;
     Stage st = stage_of(a);

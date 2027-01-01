@@ -188,7 +188,7 @@ constexpr int kM500CutsMax = 5;
 
 struct M5Run {
     M500Release rel;
-    std::string model, slot, read_fw, inode, wait, inf, init;
+    std::string model, slot, read_fw, inode, wait, inf, init, idle;
     uint64_t left_at = 0, boot_at = 0, cut_at = 0, cut_from = 0, seen_at = 0;
     bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
     bool home = false, wiped = false, staged = false;
@@ -565,6 +565,7 @@ private:
     void m5_mode(bool android);
     bool m5_driver(Step& w);
     bool m5_known(Adb& a, const Seen& s, Step& w);
+    bool m5_idle(Adb& a, const Seen& s, Step& w);
     std::string m5_reads(Fastboot& fb, const std::string& var);
     bool m5_put_in(int slot) const;
     bool m5_spent(Fastboot& fb, int slot);

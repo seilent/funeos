@@ -54,7 +54,18 @@ constexpr uint64_t kPartSizes[] = {0x6000000, 0x800000};
 constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
 constexpr const char *kFwProp = "ro.build.version.subversion", *kFwBuildProp = "ro.fota.version";
-constexpr const char *kFwOldest = "1.30", *kFwTested = "1.41_20260825-1628", *kFwNewest = "1.50";
+constexpr const char *kFwOldest = "1.30", *kFwTested = "1.41_20260825-1628";
+constexpr const char* kMapParts[] = {"odm", "product", "system", "system_dlkm", "system_ext", "vendor", "vendor_dlkm"};
+struct FwMap {
+    const char* fw;
+    uint64_t sectors[7];
+};
+constexpr FwMap kFwMaps[] = {
+    {"1.20", {2688, 559944, 2466928, 856, 1552624, 1973016, 121936}},
+    {"1.40", {2696, 559944, 2469312, 856, 1597608, 2017240, 122184}},
+    {"1.41", {2696, 559944, 2469312, 856, 1654592, 2017240, 122184}},
+    {"1.50", {2704, 559952, 2489040, 856, 1657848, 2142544, 122408}},
+};
 constexpr const char* kPartSha = "head -c {0} /dev/block/by-name/{1} | sha256sum";
 }
 

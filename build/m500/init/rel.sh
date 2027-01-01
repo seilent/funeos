@@ -510,7 +510,7 @@ log "rel start"
 $B mkdir /m500.ld
 for PASS in 1 2 3 4 5 6; do
   while read M; do
-    [ -e /m500.ld/$M ] && continue
+    [ -e /m500.ld/$M ] || [ -e /m500w/mods/$M ] && continue
     if $B insmod /lib/modules/$M $(modargs $M) 2> /m500.err; then
       : > /m500.ld/$M
     fi
@@ -518,7 +518,7 @@ for PASS in 1 2 3 4 5 6; do
 done
 NF=0
 while read M; do
-  [ -e /m500.ld/$M ] || NF=$((NF + 1))
+  [ -e /m500.ld/$M ] || [ -e /m500w/mods/$M ] || NF=$((NF + 1))
 done < /lib/modules/modules.load.recovery
 log "modules done fails=$NF"
 mods /m500w/modules.list

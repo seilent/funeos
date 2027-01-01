@@ -281,6 +281,12 @@ void App::link_cancel(int64_t now)
 {
     now = step_time(now);
     idle_from_ = std::max(idle_from_, now);
+    if (edit_cancel(now))
+        log_info("funeos: companion cancels the local edit\n");
+}
+
+bool App::edit_cancel(int64_t now)
+{
     bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.led || sheet_.playlists || sheet_.zone ||
                row_field() || over_ == Over::Adjust || over_ == Over::Picker;
     adjust_close(true, now);
@@ -316,8 +322,7 @@ void App::link_cancel(int64_t now)
         any = true;
         dialog_dismiss(now);
     }
-    if (any)
-        log_info("funeos: companion cancels the local edit\n");
+    return any;
 }
 
 #ifndef FD_ALSA

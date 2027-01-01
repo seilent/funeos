@@ -1031,6 +1031,7 @@ public:
     std::string phone_owner() const;
     void link_live(const std::string& device, bool quiet, int64_t now);
     void link_cancel(int64_t now);
+    bool edit_cancel(int64_t now);
     uint8_t link_set(const std::string& text, std::vector<std::string>& kept, std::vector<std::string>& refused,
                      int64_t now, bool web = false, LinkPages pages = LinkPages::None, LogBy by = LogBy::Unit);
     uint8_t merge_prefs(const std::string& text, const std::vector<std::string>& extra, std::vector<std::string>& kept,
@@ -6921,6 +6922,7 @@ private:
     void headset_edges(const BtModel& m);
     void pick_to(bool on, int64_t now);
     void eq_headset(int64_t now);
+    void eq_let_go(int64_t now);
     void eq_cap();
     void eq_peaks();
     bool art_gated(int64_t now) const;
@@ -9446,7 +9448,8 @@ private:
     int style_curve_out_ = -1, style_curve_band_ = -1, style_eq_band_ = 0, style_eq_edit_ = 0, style_eq_base_ = 0;
     EqSnap style_eq_snap_;
     int style_eq_col_ = -1, style_eq_out_ = -1;
-    bool style_eq_drag_ = false;
+    bool style_eq_drag_ = false, style_eq_cut_ = false;
+    int64_t eq_cut_at_ = -1;
     uint32_t style_take_ = 0, style_mark_shows_ = 0;
     int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1, style_seek_key_ = -1,
         style_fold_keys_ = 0;

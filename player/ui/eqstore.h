@@ -112,7 +112,7 @@ enum class EqField { Type, Freq, Gain, Q };
 enum class EqRefusal { None, Busy, Name, Profile, Exists, Full, NotFound, ReadOnly };
 
 struct EqSnap {
-    std::string key, preset, origin, gorigin;
+    std::string key, preset, origin, gorigin, headset;
     EqProfileI custom;
     bool graphic = false, on = true, follow = false;
     int gains[fa::kEqStageBands] = {};

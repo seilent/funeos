@@ -64,6 +64,16 @@ public:
         }
     }
     bool end_pick(int64_t now);
+    bool let_go()
+    {
+        bool open = editing_ || field_on_ || pick_on_;
+        if (editing_)
+            confirm();
+        apply_field();
+        if (pick_on_)
+            keep_pick(true);
+        return open;
+    }
     std::string pick_title() const;
     Act event(const Event& e, int64_t now);
     bool draw_content(Canvas& c, int64_t now, bool hide_focus);

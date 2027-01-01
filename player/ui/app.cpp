@@ -32245,6 +32245,8 @@ void App::style_eq_column(int64_t now)
                 style_offset_apply(a.gain10 * kLyrOffsetStep - kOffsetSpan);
             return;
         }
+        if (style_eq_cut_)
+            return;
         style_eq_drag_ = a.drag;
         if (!style_eq_page())
             return;
@@ -41151,6 +41153,8 @@ void App::event(const Event& in, int64_t now)
             return;
         if (up)
             vol_seen_ &= (uint8_t)~v;
+        if ((in.kind == Ev::VolUp || in.kind == Ev::VolDown) && in.pressed() <= eq_cut_at_)
+            return;
     }
     if (pad_only(in) && !pad_keyboard())
         return;
@@ -41190,6 +41194,7 @@ void App::event_at(const Event& e, int64_t now)
     if (!held_replay_ && (e.kind == Ev::TouchDown || e.kind == Ev::TouchUp))
         finger_ = e.kind == Ev::TouchDown;
     if (!held_replay_ && e.kind == Ev::TouchDown) {
+        style_eq_cut_ = false;
         lat_at_ = now;
         lat_seq_ = frame_seq_;
     }
@@ -73520,6 +73525,26 @@ void App::headset_edges(const BtModel& m)
         pick_gone_ = true;
 }
 
+void App::eq_let_go(int64_t now)
+{
+    const int slot = eq_correction_slot(1);
+    bool open = kbd_.active() && kbd_.request().target == KbTarget::EqValue && eq_value_out_ == slot;
+    for (EqPane* q : {eq_pane(), &eq_.eq_pane(), &bt_page_.eq_pane(), &usb_dac_page_.eq_pane()})
+        if (q && q->output() == slot)
+            open = q->let_go() || open;
+    if (EqPane* q = eq_pane(); q && q->output() == slot) {
+        open = open || style_eq_col_ >= 0;
+        style_eq_col_ = -1;
+        style_eq_drag_ = false;
+        style_eq_cut_ = true;
+        touch_lost(now);
+    }
+    if (open)
+        eq_cut_at_ = now;
+    if (open && edit_cancel(now))
+        log_info("funeos: other headphones, the open eq value is closed\n");
+}
+
 void App::eq_headset(int64_t now)
 {
     const BtDevice* d = nullptr;
@@ -73531,6 +73556,7 @@ void App::eq_headset(int64_t now)
     eqs_.set_headset_name(d ? d->alias : "");
     if (id == eqs_.headset())
         return;
+    eq_let_go(now);
     eqs_.set_headset(id, now);
     apply_eq();
 }

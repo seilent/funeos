@@ -3298,12 +3298,15 @@ EqSnap EqStore::snapshot(int out) const
     s.graphic = graphic_[out];
     s.on = on_[out];
     s.follow = following(out);
+    s.headset = out == kEqSlots - 1 ? headset_ : std::string();
     std::copy(gains_[out], gains_[out] + fa::kEqStageBands, s.gains);
     return s;
 }
 
 void EqStore::restore(int out, const EqSnap& s, int64_t now)
 {
+    if (out == kEqSlots - 1 && s.headset != headset_)
+        return;
     if (s.follow && own(out)) {
         unfork(now);
         return;

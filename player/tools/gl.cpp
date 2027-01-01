@@ -341,6 +341,16 @@ const char* kFsStripMix = FRAG("uniform sampler2D s0;\n"
                                "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
                                "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
 
+const char* kFsStripLaid = "precision highp float;\n"
+                           "uniform sampler2D s0;\n"
+                           "uniform sampler2D s1;\n"
+                           "uniform vec4 cp;\n"
+                           "uniform vec4 c1;\n"
+                           "varying highp vec2 v0;\n"
+                           "varying highp vec2 v1;\n"
+                           "void main() { vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw));\n"
+                           "  gl_FragColor = (texture2D(s0, v0) * (1.0 - u.a) + u) * cp; }\n";
+
 const char* kFsStripMixX = "precision mediump float;\n"
                            "uniform sampler2D s0;\n"
                            "uniform sampler2D s1;\n"
@@ -604,7 +614,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, mixn[3], mixin[3];
+    Prog fill, tex, expo, tone, strip, cover, ground, reground, unground, scrim, over, mix, laid, mixn[3], mixin[3];
     Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain, shots, shotsl;
     std::vector<Grain> grains;
     std::vector<Prog> linked;
@@ -973,7 +983,7 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
     case GlOp::ScrimMix:
         return g.scrim;
     case GlOp::StripMix:
-        return g.mix;
+        return kBare && !fd::gl_upright(d.m) ? g.laid : g.mix;
     case GlOp::ScrimOver:
         return g.over;
     case GlOp::Strip:
@@ -2046,6 +2056,8 @@ void up(Gpu& g)
     g.unground = make_prog(g, kFsUnground);
     g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
+    if constexpr (kBare)
+        g.laid = make_prog(g, kFsStripLaid);
     g.over = make_prog(g, fd::board::kGlFragHigh ? kFsScrimOver : kFsScrimOverX);
     if constexpr (kWin)
         win().copy = make_prog(g, kFsCopy);
@@ -2128,6 +2140,8 @@ void up(Gpu& g)
         for (const Prog* p : {&g.texb, &g.coverb[0], &g.coverb[1], &g.coverb[2], &g.coverb[3]})
             if (p->cp < 0 || p->s0 < 0 || p->st0 < 0)
                 init_fail(gp::kErrGl, "program locations");
+        if (g.laid.cp < 0 || g.laid.s0 < 0 || g.laid.s1 < 0 || g.laid.st0 < 0 || g.laid.st1 < 0 || g.laid.c1 < 0)
+            init_fail(gp::kErrGl, "program locations");
         for (const Prog* p : {&g.shots, &g.shotsl})
             if (p->cp < 0 || p->up < 0 || p->s0 < 0 || p->s1 < 0 || p->st0 < 0 || p->st1 < 0 || p->st2 < 0 ||
                 (p == &g.shots ? p->wt : p->lim) < 0)

@@ -166,7 +166,12 @@ st_libffi() {
 
 st_glib() {
     env_for $small
+    rm -rf "$S/glib-2.88.4"
     unpack glib-2.88.4.tar.xz glib-2.88.4
+    local p
+    for p in "$here"/glib/*.patch; do
+        patch -d "$S/glib-2.88.4" -p1 -s --fuzz=0 --no-backup-if-mismatch < "$p" || { echo "bt/build.sh: $p does not apply" >&2; exit 1; }
+    done
     rm -rf "$B/glib"
     meson setup "$B/glib" "$S/glib-2.88.4" --cross-file "$cross" --prefix=/usr --libdir=lib --sysconfdir=/etc \
         --localstatedir=/var --buildtype=plain \
@@ -569,7 +574,7 @@ stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac lda
 [[ $bt_arch != a32 ]] || stages=(zlib pcre2 libffi glib expat dbus ncurses readline sbc fdk aptx ldac ldacdec alsa bluez bluealsa host)
 
 key() {
-    { cd "$here" && sha256sum build.sh ldacdec.h && echo "$fdk_type"
+    { cd "$here" && sha256sum build.sh ldacdec.h glib/*.patch && echo "$fdk_type"
         [[ $bt_arch == mips ]] || echo "$tc_sha ${tc_cpu[*]}"
         [[ $1 != ldacrt ]] || sha256sum tools/ldacrt.c
         [[ $1 != bluealsa && $1 != aptxrt && $1 != asrsrt ]] || sha256sum patches/*.patch

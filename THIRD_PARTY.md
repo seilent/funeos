@@ -54,7 +54,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | BlueZ daemon and internal libraries, patched (`player/bt/bluez/`) | 5.87 | GPL-2.0-or-later and LGPL-2.1-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
-| GLib | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
+| GLib, patched (`player/bt/glib/`) | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | libdbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later; parts of `dbus/dbus-hash.c` Tcl license, `dbus/dbus-sha.c` Python Cryptography Toolkit terms, `dbus/dbus-server-launchd.h` MIT (all in `dbus.txt`) | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
@@ -65,7 +65,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 |---|---|---|---|---|
 | bluez-alsa, patched (`player/bt/build.sh`, `player/bt/patches/`) | 5.0.0 | MIT | https://github.com/arkq/bluez-alsa | `bluez-alsa-5.0.0.tar.gz` |
 | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
-| GLib | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
+| GLib, patched (`player/bt/glib/`) | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | PCRE2 | 10.49 | BSD-3-Clause with the PCRE2 exception | https://github.com/PCRE2Project/pcre2 | `pcre2-10.49.tar.bz2` |
 | libffi | 3.8.0 | MIT; `src/dlmalloc.c` public domain | https://github.com/libffi/libffi | `libffi-3.8.0.tar.gz` |
 | SBC | 2.2 | LGPL-2.1-or-later | https://www.kernel.org/pub/linux/bluetooth/ | `sbc-2.2.tar.xz` |
@@ -161,7 +161,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `hciattach` | BlueZ tools, `hciattach` only | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh`) |
 | `btmgmt` | BlueZ tools, `btmgmt` only | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh`) |
 | `hciattach`, `btmgmt` | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
-| `btmgmt` | GLib | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
+| `btmgmt` | GLib, patched (`player/bt/glib/`) | 2.88.4 | LGPL-2.1-or-later; parts of `glib/gutilsprivate.c` MIT, `glib/valgrind.h` BSD style (both in `glib.txt`) | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
 | `mkfs.exfat`, `fsck.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/exfatprogs-fsck-fd.patch`, `build/pkg/exfatprogs-fsck-nomem.patch`, `build/pkg/exfatprogs-fsck-names.patch`, `build/pkg/exfatprogs-fsck-one.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |

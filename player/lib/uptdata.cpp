@@ -23,9 +23,12 @@ bool UptData::open(const UptEntry& e, Read read)
 {
     read_ = std::move(read);
     off_ = e.off;
-    full_ = 0;
+    full_ = part_ = 0;
     ends_.clear();
     held_k_ = SIZE_MAX;
+    const uint64_t all = e.from + e.full + e.rest;
+    if (e.from > all || e.full > all - e.from)
+        return false;
     std::vector<uint64_t> ends;
     in_.resize((size_t)e.pieces * 4);
     if (e.pieces && !read_(off_, in_.data(), in_.size()))
@@ -42,7 +45,9 @@ bool UptData::open(const UptEntry& e, Read read)
     if (e.pieces && end != e.size)
         return false;
     ends_ = std::move(ends);
-    full_ = e.full;
+    full_ = all;
+    from_ = e.from;
+    part_ = e.full;
     return true;
 }
 
@@ -55,8 +60,9 @@ bool UptData::piece(size_t k, uint8_t* p)
 
 bool UptData::get(uint64_t at, uint8_t* p, size_t n)
 {
-    if (at > full_ || n > full_ - at)
+    if (at > part_ || n > part_ - at)
         return false;
+    at += from_;
     if (ends_.empty())
         return n == 0 || read_(off_ + at, p, n);
     while (n) {

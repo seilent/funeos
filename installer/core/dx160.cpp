@@ -2513,7 +2513,7 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
     const DX160Head& boot = *dx_.rel.row("boot", j_.get("fw"));
     const UptEntry& system = *dx_.rel.entry("system");
     auto rel_len = [&](const std::string& p) {
-        return p == "backup" ? system.size : p == "boot" ? boot.len : p == "recovery" ? (uint64_t)st.writer.size() : 0;
+        return p == "backup" ? system.full : p == "boot" ? boot.len : p == "recovery" ? (uint64_t)st.writer.size() : 0;
     };
     for (const char* p : kBeforeParts) {
         std::vector<uint64_t> at = {part_len(p, 0)};
@@ -2530,7 +2530,7 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
         std::string want = res                             ? sha_of(st.patch.data(), st.patch.size())
                            : p == std::string("boot")     ? boot.sha
                            : p == std::string("recovery") ? sha_of(st.writer.data(), st.writer.size())
-                                                          : hex(system.sha, sizeof system.sha);
+                                                          : hex(system.full_sha, sizeof system.full_sha);
         std::string got = res ? whole : sum_of(reads, std::string(p) + " " + std::to_string(rel_len(p)));
         std::string saved = sum_of(st.saved, p);
         if (got != want)

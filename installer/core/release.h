@@ -123,6 +123,7 @@ std::string release_head(const std::string& dir, DX160Release& out);
 std::string release_head(const std::string& dir, M500Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
+bool entry_data(const std::string& path, const UptEntry& e, uint64_t at, uint64_t n, std::vector<uint8_t>& out);
 std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out);
 std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out);
 std::string dx160_kernel_fw(const DX160Release& r, const uint8_t* boot, size_t n);

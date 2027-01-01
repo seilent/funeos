@@ -4,7 +4,6 @@
 #include <sstream>
 
 #include "../../player/lib/nwa.h"
-#include "../../player/lib/uptdata.h"
 #include "../../player/sig/sig.h"
 #include "../../player/sys/ext4.h"
 #include "a30rule.h"
@@ -727,15 +726,7 @@ bool file_part(const std::string& path, uint64_t at, uint64_t n, const std::stri
 bool entry_part(const std::string& path, const UptEntry& e, uint64_t at, uint64_t n, const std::string& sha,
                 std::vector<uint8_t>& out)
 {
-    out.assign((size_t)n, 0);
-    FILE* f = open_file(path, "rb");
-    UptData data;
-    bool ok = f && data.open(e, [f](uint64_t off, uint8_t* p, size_t m) {
-        return seek_file(f, off) && fread(p, 1, m, f) == m;
-    }) && data.get(at, out.data(), out.size());
-    if (f)
-        fclose(f);
-    return ok && mem_sha(out) == sha;
+    return entry_data(path, e, at, n, out) && mem_sha(out) == sha;
 }
 
 struct StockLogo {

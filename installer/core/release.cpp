@@ -6,6 +6,7 @@
 
 #include "../../player/lib/hex.h"
 #include "../../player/lib/rksha1.h"
+#include "../../player/lib/uptdata.h"
 #include "gpt.h"
 #include "os.h"
 #include "stock.h"
@@ -274,15 +275,20 @@ std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160R
     if (!why.empty())
         return why;
     std::vector<uint8_t> text;
-    why = entry_read(out, *out.entry("heads"), text);
+    for (const UptEntry& e : out.head.e) {
+        if (e.pieces && why.empty())
+            why = entry_read(out, e, text);
+    }
+    if (why.empty())
+        why = entry_read(out, *out.entry("heads"), text);
     if (!why.empty())
         return std::string(kDX160Board.file) + ": " + why;
-    why = dx160_heads(std::string(text.begin(), text.end()), out.entry("boots")->size, out.heads);
+    why = dx160_heads(std::string(text.begin(), text.end()), out.entry("boots")->full, out.heads);
     const UptEntry& sys = *out.entry("system");
     for (const DX160Head& h : out.heads) {
         const DX160Head* b = h.kind == "funeos" && h.seq == out.seq ? out.row("boot", h.fw) : nullptr;
-        if (why.empty() && b && (b->len != h.len || b->sha != h.sha || h.system_len != sys.size ||
-                                 h.system_sha != hex(sys.sha, sizeof sys.sha)))
+        if (why.empty() && b && (b->len != h.len || b->sha != h.sha || h.system_len != sys.full ||
+                                 h.system_sha != hex(sys.full_sha, sizeof sys.full_sha)))
             why = "the funeos row of seq " + std::to_string(h.seq) + " and firmware " + h.fw +
                   " is not this file's boot image and system";
     }
@@ -306,18 +312,27 @@ const DX160Head* DX160Release::row(const std::string& kind, const std::string& f
     return nullptr;
 }
 
-std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out)
+bool entry_data(const std::string& path, const UptEntry& e, uint64_t at, uint64_t n, std::vector<uint8_t>& out)
 {
-    out.assign((size_t)e.size, 0);
-    FILE* f = open_file(r.upt, "rb");
-    bool ok = f && seek_file(f, e.off) && fread(out.data(), 1, out.size(), f) == out.size();
+    out.assign((size_t)n, 0);
+    FILE* f = open_file(path, "rb");
+    UptData data;
+    bool ok = f && data.open(e, [f](uint64_t off, uint8_t* p, size_t m) {
+        return seek_file(f, off) && fread(p, 1, m, f) == m;
+    }) && data.get(at, out.data(), out.size());
     if (f)
         fclose(f);
+    return ok;
+}
+
+std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out)
+{
+    bool ok = entry_data(r.upt, e, 0, e.full, out);
     uint8_t sha[32];
     sig::sha256(out.data(), out.size(), sha);
-    std::string why = !ok                                 ? "entry " + e.name + " did not read"
-                      : memcmp(sha, e.sha, sizeof sha) != 0 ? "entry " + e.name + " does not match its hash"
-                                                            : "";
+    std::string why = !ok                                      ? "entry " + e.name + " did not read"
+                      : memcmp(sha, e.full_sha, sizeof sha) != 0 ? "entry " + e.name + " does not match its hash"
+                                                                 : "";
     if (!why.empty())
         out.clear();
     return why;
@@ -327,13 +342,9 @@ std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<ui
 {
     out.clear();
     const UptEntry* e = r.entry("boots");
-    if (b.kind != "boot" || !e || b.off + b.len > e->size)
+    if (b.kind != "boot" || !e || b.off + b.len > e->full)
         return "no boot row inside the boots entry";
-    out.assign((size_t)b.len, 0);
-    FILE* f = open_file(r.upt, "rb");
-    bool ok = f && seek_file(f, e->off + b.off) && fread(out.data(), 1, out.size(), f) == out.size();
-    if (f)
-        fclose(f);
+    bool ok = entry_data(r.upt, *e, b.off, b.len, out);
     uint8_t sha[32];
     sig::sha256(out.data(), out.size(), sha);
     std::string why = !ok                              ? "the image did not read"

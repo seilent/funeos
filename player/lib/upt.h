@@ -14,7 +14,7 @@ namespace fd {
 
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
 constexpr size_t kUptMagic = 8, kUptEntriesAt = 24, kUptCrcAt = kUptHead - 4, kUptChangeAt = kUptMagic + 4;
-constexpr size_t kUptPackAt = kUptMagic + 8 + 32 + 4;
+constexpr size_t kUptPackRow = 8 + 32;
 constexpr char kUptPack[] = "FNPACK01";
 constexpr uint64_t kUptPiece = 1ull << 20;
 constexpr uint32_t kUptVersion = 2, kUptPacked = 3, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA40 = 0,
@@ -33,6 +33,7 @@ struct UptBoard {
     uint64_t total;
     uint32_t min_seq;
     const char* packed = nullptr;
+    uint64_t unit = kUptHead;
 };
 
 inline constexpr const char* kA105Names[] = {"system", "dtbo", "dtbo-004", "vbmeta", "boot"};
@@ -62,7 +63,7 @@ inline constexpr UptBoard kA345Board = {"a345", "NW-A30, NW-A40 and NW-A50", "a3
 inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"};
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
-                             std::size(kDX160Names), kDX160Names, kDX160Caps, 256ull << 20, kMinSeqDX160};
+                             std::size(kDX160Names), kDX160Names, kDX160Caps, 256ull << 20, kMinSeqDX160, "boots", 1};
 inline constexpr const char* kM500Names[] = {"boot", "initboot", "rootfs"};
 inline constexpr uint64_t kM500Caps[] = {100663296, 33554432, 805306368};
 inline constexpr UptBoard kM500Board = {"m500", "HiBy M500", "m500.upt", "m500.upt.sig", "FNM500U1", "FNM500C1",
@@ -71,20 +72,47 @@ inline constexpr uint64_t kM500UnpackFactor = 5;
 
 constexpr size_t upt_changes_at(const UptBoard& b) { return kUptEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 
+constexpr size_t upt_packed_from(const UptBoard& b)
+{
+    size_t i = 0;
+    while (i < b.entries && !(b.packed && std::string_view(b.names[i]) == b.packed))
+        i++;
+    return i;
+}
+
+constexpr size_t upt_pack_size(const UptBoard& b)
+{
+    return kUptMagic + (b.entries - upt_packed_from(b)) * kUptPackRow + 4;
+}
+
+constexpr size_t upt_pack_at(const UptBoard& b)
+{
+    return b.changes ? kUptCrcAt - upt_pack_size(b) : upt_changes_at(b);
+}
+
 static_assert(upt_changes_at(kA105Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA30Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA40Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA50Board) + kUptChangeAt <= kUptCrcAt &&
-              upt_changes_at(kA345Board) + kUptPackAt <= kUptCrcAt &&
-              upt_changes_at(kDX160Board) + kUptChangeAt <= kUptCrcAt &&
+              upt_pack_at(kA345Board) + upt_pack_size(kA345Board) <= kUptCrcAt &&
+              upt_changes_at(kDX160Board) + kUptChangeAt < upt_pack_at(kDX160Board) &&
               upt_changes_at(kM500Board) + kUptChangeAt <= kUptCrcAt);
 
 struct UptEntry {
     std::string name;
-    uint64_t off = 0, size = 0, full = 0;
+    uint64_t off = 0, size = 0, full = 0, from = 0, rest = 0;
     uint8_t sha[32] = {}, full_sha[32] = {};
     uint32_t pieces = 0;
 };
+
+inline UptEntry upt_slice(const UptEntry& e, uint64_t from, uint64_t n)
+{
+    UptEntry s = e;
+    s.from = e.from + from;
+    s.full = n;
+    s.rest = e.rest + (e.full - from - n);
+    return s;
+}
 
 struct UptHeader {
     uint32_t version = 0;
@@ -178,9 +206,13 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
     if (!text(raw + kUptEntriesAt + b.entries * kUptEntrySize, kUptRelease, out.release) || out.release.empty())
         return UptFault::Release;
     const uint8_t* c = raw + upt_changes_at(b);
-    size_t room = kUptCrcAt - upt_changes_at(b);
-    if (pack) {
-        if (memcmp(c, kUptPack, kUptMagic) != 0 || !zero(c + kUptPackAt, room - kUptPackAt))
+    const uint8_t* k = raw + upt_pack_at(b);
+    const size_t held = upt_pack_size(b), first = upt_packed_from(b);
+    size_t room = kUptCrcAt - upt_changes_at(b) - (pack ? held : 0);
+    if (pack && memcmp(k, kUptPack, kUptMagic) != 0)
+        return UptFault::Changes;
+    if (pack && !b.changes) {
+        if (!zero(k + held, room))
             return UptFault::Changes;
     } else if (!zero(c, room)) {
         uint32_t n = le32(c + kUptMagic);
@@ -208,10 +240,11 @@ inline UptFault upt_parse(const uint8_t* raw, uint64_t file_size, const UptBoard
             return UptFault::Size;
         e.full = e.size;
         memcpy(e.full_sha, e.sha, sizeof e.full_sha);
-        if (pack && e.name == b.packed) {
-            e.full = le64(c + kUptMagic);
-            memcpy(e.full_sha, c + kUptMagic + 8, sizeof e.full_sha);
-            if (e.full == 0 || e.full > b.caps[at] || e.full % kUptHead || le32(c + kUptMagic + 40) != kUptPiece)
+        if (pack && at >= first) {
+            const uint8_t* row = k + kUptMagic + (at - first) * kUptPackRow;
+            e.full = le64(row);
+            memcpy(e.full_sha, row + 8, sizeof e.full_sha);
+            if (e.full == 0 || e.full > b.caps[at] || e.full % b.unit || le32(k + held - 4) != kUptPiece)
                 return UptFault::Size;
             e.pieces = (uint32_t)((e.full + kUptPiece - 1) / kUptPiece);
             if ((uint64_t)e.pieces * 4 >= e.size)

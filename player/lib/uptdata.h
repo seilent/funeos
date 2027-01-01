@@ -18,7 +18,7 @@ private:
     bool piece(size_t k, uint8_t* p);
 
     Read read_;
-    uint64_t off_ = 0, full_ = 0;
+    uint64_t off_ = 0, full_ = 0, from_ = 0, part_ = 0;
     std::vector<uint64_t> ends_;
     std::vector<uint8_t> in_, held_;
     size_t held_k_ = SIZE_MAX;

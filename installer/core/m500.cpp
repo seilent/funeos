@@ -431,8 +431,28 @@ bool Flow::m5_props(Adb& a, const Seen& s, Step& w)
     }
     if (want_ == "install" && !m5_known(a, s, w))
         return false;
+    if (want_ == "install")
+        m5_touch(a);
     m5_.props = true;
     return true;
+}
+
+void Flow::m5_touch(Adb& a)
+{
+    std::string out, name, touch;
+    int rc = -1, inputs = 0;
+    if (!sh(a, "getevent -lp | grep -e name: -e ABS_MT_POSITION_X", out, rc))
+        return;
+    for (const std::string& l : lines_of(out)) {
+        size_t at = l.find('"'), end = l.rfind('"');
+        if (l.find("ABS_MT_POSITION_X") != std::string::npos) {
+            touch += (touch.empty() ? "" : ", ") + journal_shown(name);
+        } else if (l.find("name:") != std::string::npos) {
+            name = at == end ? "" : l.substr(at + 1, end - at - 1);
+            inputs++;
+        }
+    }
+    io_.log.line("m500 touch: " + (touch.empty() ? "none of " + std::to_string(inputs) + " inputs" : touch));
 }
 
 bool Flow::m5_known(Adb& a, const Seen& s, Step& w)

@@ -604,6 +604,7 @@ private:
     void m5_mode(bool android);
     bool m5_driver(Step& w);
     bool m5_known(Adb& a, const Seen& s, Step& w);
+    void m5_touch(Adb& a);
     std::string m5_reads(Fastboot& fb, const std::string& var);
     bool m5_cut(Fastboot& fb, Step& w);
     bool m5_put_in(int slot) const;

@@ -11,6 +11,7 @@ namespace fd {
 
 #ifdef FD_GL
 static_assert(board::kBackend == board::BackendKind::Gl, "an FD_GL board draws through the gl backend");
+constexpr bool kStripAhead = board::kGlOwnCopy;
 #else
 static_assert(board::kBackend == board::BackendKind::Cpu, "a board without FD_GL draws through the cpu backend");
 #endif

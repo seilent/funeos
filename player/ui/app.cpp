@@ -55202,6 +55202,10 @@ void App::np_page_step()
         return;
     bool np = top() == PageId::Np;
     PageId id = e->id;
+    if (kStripAhead && !np && page_gradient(id) && !accent_off()) {
+        int64_t left = ahead_left();
+        backend_.strip_rest(move_src_, kMvPgGround, left);
+    }
     UnderKey k;
     bool built = false;
     if (!np_page_holds(*e, np) && !np_page_rows(id, e->serial, k, built)) {

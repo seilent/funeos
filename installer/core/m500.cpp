@@ -21,6 +21,8 @@ constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 150
 constexpr uint64_t kBackBoundMs = 60000, kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000;
 constexpr uint64_t kSetupShownMs = 120000;
 constexpr uint64_t kSeqMs = 40000;
+constexpr size_t kMapCap = 32 * 1024;
+constexpr uint64_t kMapMs = 30000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char *kUserdata = "userdata", *kMetadata = "metadata";
 constexpr const char* kOwnStarts = "7";
@@ -112,6 +114,56 @@ unsigned fw_number(const std::string& fw)
 bool fw_fits(const std::string& fw) { return fw_number(fw) >= fw_number(m500_guess::kFwOldest); }
 
 std::string fw_name(const std::string& fw) { return fw.substr(0, fw.find('_')); }
+
+constexpr bool maps_differ()
+{
+    for (const auto& a : m500_guess::kFwMaps)
+        for (const auto& b : m500_guess::kFwMaps) {
+            bool same = true;
+            for (size_t i = 0; i < std::size(a.sectors); i++)
+                same = same && a.sectors[i] == b.sectors[i];
+            if (same && &a != &b)
+                return false;
+        }
+    return true;
+}
+static_assert(maps_differ());
+static_assert(std::size(m500_guess::kMapParts) == std::size(m500_guess::kFwMaps[0].sectors));
+
+bool map_fw(const std::string& text, const std::string& slot, std::string& fw)
+{
+    constexpr size_t kn = std::size(m500_guess::kMapParts);
+    uint64_t size[kn] = {};
+    int seen[kn] = {}, at = -1, heads = 0;
+    bool right = false;
+    for (const std::string& line : lines_of(text)) {
+        std::string l = trimmed(line);
+        unsigned long long from = 0, to = 0;
+        if (l.rfind("Slot ", 0) == 0) {
+            heads++;
+            right = l == std::string("Slot ") + (slot == "a" ? "0:" : "1:");
+        } else if (l.rfind("Name: ", 0) == 0) {
+            at = -1;
+            for (size_t i = 0; i < kn; i++)
+                if (l.substr(6) == std::string(m500_guess::kMapParts[i]) + "_" + slot) {
+                    at = (int)i;
+                    seen[i]++;
+                }
+        } else if (at >= 0 && sscanf(l.c_str(), "%llu .. %llu linear", &from, &to) == 2) {
+            if (from != size[at] || to < from)
+                return false;
+            size[at] = to + 1;
+        }
+    }
+    if (heads != 1 || !right || std::any_of(seen, seen + kn, [](int n) { return n != 1; }))
+        return false;
+    for (const auto& m : m500_guess::kFwMaps)
+        if (std::equal(size, size + kn, m.sectors)) {
+            fw = m.fw;
+            return true;
+        }
+    return false;
+}
 
 std::string fw_text(const std::string& fw)
 {
@@ -819,6 +871,9 @@ Flow::Step Flow::m5_android(const Seen& s)
         return w;
     if (!m5_.bound && !m5_bind(s, w))
         return w;
+    m5_.idle.clear();
+    if (!j_.get("idle_slot").empty())
+        j_.add("idle_slot");
     dx_label("fw", m5_.read_fw);
     dx_label("android_slot", m5_.slot);
     M5Slots k = slots_of(j_);
@@ -855,6 +910,42 @@ bool Flow::m5_driver(Step& w)
     return false;
 }
 
+bool Flow::m5_idle(Adb& a, const Seen& s, Step& w)
+{
+    int other = 1 - slot_index(m5_.slot), rc = -1;
+    if (other > 1)
+        return true;
+    std::string map, log, letter = slot_letter(other), fw;
+    bool ran = a.run("lpdump --slot=" + std::to_string(other) + " 2>&1", map, rc, kMapMs, kMapCap);
+    bool held = ran && rc == 0 && map_fw(map, letter, fw);
+    if (ran)
+        ran = a.run("logcat -d -s update_engine > /dev/null && echo read && logcat -d -s update_engine | "
+                    "grep -e 'not cleaning up' -e 'state: Initiated'; true",
+                    log, rc, kMapMs, kMapCap);
+    if (!ran && a.restarted()) {
+        w = session_lost(s);
+        return false;
+    }
+    if (!ran && lost()) {
+        w = reconnect();
+        return false;
+    }
+    std::vector<std::string> l = lines_of(ran ? log : "");
+    bool read = !l.empty() && trimmed(l[0]) == "read", open = l.size() > 1;
+    std::string said = open ? l[1].substr(std::min(l[1].find("update_engine"), l[1].size())) : "";
+    for (const std::string& x : lines_of(held ? "" : map))
+        io_.log.line("m500 map " + journal_shown(trimmed(x)));
+    io_.log.line("m500 slot " + letter + " holds the sizes of HiBy " + (held ? fw : "no known version") +
+                 ", update log " +
+                 (!read ? "did not read" : open ? journal_shown(said) : "names no open update"));
+    bool idle = held && fw_number(fw) < fw_number(m5_.read_fw) && read && !open;
+    m5_.idle = idle ? letter : "";
+    if (j_.get("idle_slot") == m5_.idle || j_.add("idle_slot", m5_.idle))
+        return true;
+    w = journal_failed();
+    return false;
+}
+
 Flow::Step Flow::m5_enter(Adb& a, const Seen& s)
 {
     Step w;
@@ -870,6 +961,8 @@ Flow::Step Flow::m5_enter(Adb& a, const Seen& s)
         if (first_install(j_, kind_))
             note(kM500Restarts);
     }
+    if (m5_.init.empty() && kind_ == "m500-install" && !m5_idle(a, s, w))
+        return w;
     lock_owner_.clear();
     if (!m5_.init.empty())
         charger_on(a, io_.log);
@@ -1046,14 +1139,14 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
         return false;
     }
     const char *code = "", *text = nullptr;
-    const bool newest = m5_.home && fw_number(fw) == fw_number(m500_guess::kFwNewest);
+    const bool idle = m5_.home && (m5_.idle == there || (flow_wrote() && j_.get("idle_slot") == there));
     const std::string snapshot = m5_reads(fb, "snapshot-update-status");
     if ((!m5_.home && !live) || snapshot != "none" ||
-        (!live && !newest && m5_reads(fb, "slot-unbootable:" + there) != "no" && !m5_spent(fb, to))) {
+        (!live && !idle && m5_reads(fb, "slot-unbootable:" + there) != "no" && !m5_spent(fb, to))) {
         code = "updating";
         text = snapshot == "merging" ? kM500Merging : kM500Updating;
     } else if (!live && !m5_put_in(to) && m5_reads(fb, "slot-successful:" + there) != "yes" &&
-               !(newest && m5_reads(fb, "slot-unbootable:" + there) == "yes")) {
+               !(idle && m5_reads(fb, "slot-unbootable:" + there) == "yes")) {
         code = "one_system";
         text = kM500UpdateFirst;
     } else if (m5_.home && m5_reads(fb, "slot-successful:" + here) != "yes") {

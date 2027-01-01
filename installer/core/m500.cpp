@@ -1046,12 +1046,14 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
         return false;
     }
     const char *code = "", *text = nullptr;
+    const bool newest = m5_.home && fw_number(fw) == fw_number(m500_guess::kFwNewest);
     const std::string snapshot = m5_reads(fb, "snapshot-update-status");
     if ((!m5_.home && !live) || snapshot != "none" ||
-        (!live && m5_reads(fb, "slot-unbootable:" + there) != "no" && !m5_spent(fb, to))) {
+        (!live && !newest && m5_reads(fb, "slot-unbootable:" + there) != "no" && !m5_spent(fb, to))) {
         code = "updating";
         text = snapshot == "merging" ? kM500Merging : kM500Updating;
-    } else if (!live && !m5_put_in(to) && m5_reads(fb, "slot-successful:" + there) != "yes") {
+    } else if (!live && !m5_put_in(to) && m5_reads(fb, "slot-successful:" + there) != "yes" &&
+               !(newest && m5_reads(fb, "slot-unbootable:" + there) == "yes")) {
         code = "one_system";
         text = kM500UpdateFirst;
     } else if (m5_.home && m5_reads(fb, "slot-successful:" + here) != "yes") {

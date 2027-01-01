@@ -777,12 +777,16 @@ void Marks::load_books(MarkSet& s)
     s.books_ro = false;
     s.books_unread = false;
     s.rekey_seen = 0;
+    if (!s.unit)
+        unit_ok_[2] = false;
     const std::string& dir = dir_at(s);
     if (dir.empty())
         return;
     int err = 0;
     std::string kept;
     BooksAt at = read_books(dir + "/" + kBooksFile, s.books, s.save, s.repeat, err);
+    if (!s.unit)
+        unit_ok_[2] = at == BooksAt::Ok;
     if (at == BooksAt::Bad && persist_ && keep_aside(*persist_, dir, kBooksFile, kept, err)) {
         fprintf(stderr, "funeos: %s/%s is bad, kept as %s, book spots start empty\n", dir.c_str(), kBooksFile,
                 kept.c_str());

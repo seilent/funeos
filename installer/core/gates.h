@@ -446,6 +446,7 @@ extern const char* const kM500EraseNoFiles;
 extern const char* const kM500RestoreAsk;
 extern const char* const kM500Unknown;
 extern const char* const kM500Updating;
+extern const char* const kM500Merging;
 extern const char* const kM500TooOld;
 extern const char* const kM500FwUnread;
 extern const char* const kM500FwOther;

@@ -137,6 +137,8 @@ public:
     bool page_pend(uint64_t card, uint64_t epoch, uint64_t after, size_t count, std::vector<LogRec>& out, bool& more);
     bool ahead(uint64_t origin);
     uint64_t card() const;
+    uint64_t card(const std::string& dir) const;
+    uint32_t named() const { return named_.load(); }
     uint64_t area() const;
     bool findable(uint64_t card);
     uint32_t opened() const { return opened_.load(); }
@@ -236,7 +238,7 @@ private:
     std::vector<pid_t> in_;
     std::atomic<bool> hold_{false}, audible_{false};
     std::atomic<pid_t> tid_{0};
-    std::atomic<uint32_t> opened_{0}, swaps_{0}, holds_{0};
+    std::atomic<uint32_t> opened_{0}, swaps_{0}, holds_{0}, named_{0};
     std::shared_ptr<Recon> recon_[2], recon_next_[2], recon_late_[2];
     std::atomic<bool> recon_queued_[2] = {};
     bool wired_ = false;

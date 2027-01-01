@@ -2356,6 +2356,7 @@ void ChgLog::mount(const std::string& root, const std::string& dir, const CardPi
         recon_next_[0]->d.hint.reset();
     s->want = s->usable;
     open(s);
+    named_++;
 }
 
 void ChgLog::mount_area(const std::string& root, const std::string& dir, uint64_t id)
@@ -4190,6 +4191,12 @@ uint64_t ChgLog::card() const
 {
     std::lock_guard<std::mutex> l(mu_);
     return card_ && !card_->gone && card_->usable ? card_->id : 0;
+}
+
+uint64_t ChgLog::card(const std::string& dir) const
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return card_ && !card_->gone && card_->usable && card_->dir == dir ? card_->id : 0;
 }
 
 uint64_t ChgLog::area() const

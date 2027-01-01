@@ -45211,6 +45211,11 @@ void App::tick_at(int64_t now, bool frame_only)
     }
     if (marks_) {
         uint32_t was = marks_->offsets_rev();
+        if (marks_->unnamed() && !pending_) {
+            MountSeq m = mount_seq_ ? mount_seq_() : MountSeq{};
+            if (m.done >= m.want && !m.unread)
+                marks_->card_named();
+        }
         marks_->poll();
         if (marks_->offsets_rev() != was)
             lyrics_offset_seen();

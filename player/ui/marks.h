@@ -84,6 +84,8 @@ public:
     void set_card_root(const std::string& root) { root_ = root; }
     void set_unit(const std::string& dir, const std::string& cards);
     void set_library(std::shared_ptr<const Snapshot> s);
+    bool unnamed() const;
+    void card_named();
     void poll();
     void set_synced(LogKind kind, bool on);
     void load();
@@ -227,7 +229,7 @@ private:
     std::string root_;
     bool card_keep_[3] = {true, true, true};
     uint64_t card_ = 0;
-    uint32_t card_gen_ = 0;
+    uint32_t card_gen_ = 0, named_ = 0;
     bool unit_only_ = false;
     bool unit_ok_[3] = {}, unit_bad_[2] = {}, reading_ = false, replaying_ = false;
     std::vector<std::function<void()>> verbs_;

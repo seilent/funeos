@@ -726,7 +726,8 @@ void Marks::attach_card(const std::string& dir)
     flush();
     unit_only_ = false;
     dir_ = dir;
-    card_ = log_ ? log_->card() : 0;
+    named_ = log_ ? log_->named() : 0;
+    card_ = log_ ? log_->card(dir_) : 0;
     load();
 }
 
@@ -1991,6 +1992,18 @@ void Marks::merge_card()
             box->read = r;
         },
         false);
+}
+
+bool Marks::unnamed() const { return log_ && !dir_.empty() && named_ != log_->named(); }
+
+void Marks::card_named()
+{
+    named_ = log_->named();
+    uint64_t card = log_->card(dir_);
+    if (!card || card == card_)
+        return;
+    card_ = card;
+    merge_card();
 }
 
 void Marks::poll()

@@ -38,3 +38,6 @@ v0.6.2.1 Fixed Rail typing freeze, M500 USB drops
 v0.6.2.2 Fixed Wi-Fi possibly staying on
 v0.6.2.2 Fixed glitches on the way back to Home
 v0.6.2.3 Fixed install over HiBy firmware 1.50
+v0.6.3 Tag editing, EPUB reader, internet radio
+v0.6.3 Firmware download, custom pull down menu
+v0.6.3 Even volume steps at every MAX VOLUME

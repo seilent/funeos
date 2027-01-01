@@ -6,9 +6,10 @@ Subject: [PATCH] usb: gadget: f_uac2: stop a stream before it starts again
 Local change, no upstream commit.
 
 A host may set alternate setting 1 while it is set already. The start then
-queued the requests that were still queued and allocated a second feedback
-request, which broke the endpoint's request list. The stream is stopped
-first now; the stop does nothing when no stream runs.
+queued the requests that were still queued, which the controller driver
+refused with an error line each, and sent a second feedback request round
+beside the first. The stream is stopped first now; the stop does nothing
+when no stream runs.
 ---
 diff --git a/drivers/usb/gadget/function/f_uac2.c b/drivers/usb/gadget/function/f_uac2.c
 --- a/drivers/usb/gadget/function/f_uac2.c

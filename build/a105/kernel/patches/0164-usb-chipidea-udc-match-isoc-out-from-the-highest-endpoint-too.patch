@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 2 Jan 2027 05:30:00 +0900
+Subject: [PATCH] usb: chipidea: udc: match ISOC OUT from the highest endpoint
+ too
+
+Local change, no upstream commit.
+
+USB 2.0, 9.6.6, wants an explicit feedback endpoint to have the same number
+as its data endpoint. With only ISOC IN taken from the highest endpoint, the
+USB audio function had its data on endpoint 1 OUT and its feedback on
+endpoint 7 IN. ISOC OUT is taken from the highest endpoint as well now, so
+both are endpoint 7.
+---
+ drivers/usb/chipidea/udc.c |    7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/usb/chipidea/udc.c b/drivers/usb/chipidea/udc.c
+--- a/drivers/usb/chipidea/udc.c
++++ b/drivers/usb/chipidea/udc.c
+@@ -1710,7 +1710,7 @@
+ 			 struct usb_gadget_driver *driver);
+ static int ci_udc_stop(struct usb_gadget *gadget);
+ 
+-/* Match ISOC IN from the highest endpoint */
++/* Match ISOC from the highest endpoint */
+ static struct usb_ep *ci_udc_match_ep(struct usb_gadget *gadget,
+ 			      struct usb_endpoint_descriptor *desc,
+ 			      struct usb_ss_ep_comp_descriptor *comp_desc)
+@@ -1718,9 +1718,10 @@
+ 	struct ci_hdrc *ci = container_of(gadget, struct ci_hdrc, gadget);
+ 	struct usb_ep *ep;
+ 
+-	if (usb_endpoint_xfer_isoc(desc) && usb_endpoint_dir_in(desc)) {
++	if (usb_endpoint_xfer_isoc(desc)) {
+ 		list_for_each_entry_reverse(ep, &ci->gadget.ep_list, ep_list) {
+-			if (ep->caps.dir_in && !ep->claimed)
++			if ((usb_endpoint_dir_in(desc) ? ep->caps.dir_in :
++			     ep->caps.dir_out) && !ep->claimed)
+ 				return ep;
+ 		}
+ 	}

@@ -154,3 +154,5 @@
 0158-Input-gpio_keys-hold-suspend-for-1-s-after-a-key.patch
 0160-ASoC-fsl_rpmsg_i2s-keep-a-message-2-ms-behind-a-period-report.patch
 0161-Bluetooth-L2CAP-Answer-a-connection-request-pending-until-the-encryption-key-size-is-read.patch
+0163-usb-chipidea-udc-workaround-for-endpoint-conflict-issue.patch
+0164-usb-chipidea-udc-match-isoc-out-from-the-highest-endpoint-too.patch

@@ -222,6 +222,7 @@ void Sys::start(int64_t now)
         std::string line;
         if (init_result(data_ + "/update", line, info))
             update_note(UpdateNote::Result, ("result " + line).c_str(), info);
+        tree_kept_ = exists(data_ + "/hiby.kept");
     }
     if constexpr (board::kPlayerPkg) {
         std::string res = data_ + "/player.result", line = read_mark(res), keep = run_note("funeos.nokeep");
@@ -900,6 +901,14 @@ bool Sys::pl_refuse(const std::string& line)
     }
     std::string t = line + "\n";
     return write_atomic(p, t.data(), t.size(), p + ".tmp", 0600);
+}
+
+void Sys::tree_told()
+{
+    std::string p = data_ + "/hiby.kept";
+    tree_kept_ = false;
+    if (::rename(p.c_str(), (p + ".told").c_str()) != 0)
+        log_event("funeos: %s not renamed: %s\n", p.c_str(), strerror(errno));
 }
 
 bool Sys::set_pl_went(const std::string& line)

@@ -1403,7 +1403,7 @@ compile() {
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${wrk[@]}" "${sobj0[@]}" "${mobj0[@]}" \
         -Wl,--gc-sections -lpthread
     [[ ${pred[initupt]} == 1 ]] && pool binary "$dir/funeos-m500-flash" "$cxx" "$@" "$ob/tools_m500flash.cpp.o" \
-        "$ob/lib_util.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
+        "$ob/tools_m500fit.cpp.o" "$ob/lib_util.cpp.o" "$ob"/zlib_*.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,mip,warp,xform}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"

@@ -23,6 +23,7 @@
 #include "../lib/upt.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
+#include "m500fit.h"
 
 using namespace fd::sig;
 
@@ -51,8 +52,12 @@ constexpr size_t kHeld = 96u << 20;
 constexpr uint32_t kTryMax = 3;
 constexpr size_t kBoot = 0, kInitboot = 1, kRootfs = 2;
 constexpr const char* kSlotTool = "/usr/libexec/funeos-m500slot";
+constexpr const char* kSums = "/m500w/ksums";
+constexpr const char* kMods = "/m500w/mods";
+constexpr size_t kSumsMax = 1u << 20, kModMax = 8u << 20;
 constexpr const fd::UptBoard& kPack = fd::kM500Board;
 constexpr const char* kTree[] = {"vendor_boot", "dtbo"};
+constexpr size_t kVendor = 0;
 constexpr const char* kSteps[] = {"unpack", "boot", "initboot", "swap"};
 constexpr const char* kFaults[] = {"ok",      "magic", "version", "crc",    "count", "release",
                                    "changes", "total", "name",    "offset", "size",  "end"};
@@ -84,8 +89,11 @@ int usage()
     fprintf(stderr, "usage: funeos-m500-flash install [--older] FILE\n"
                     "       funeos-m500-flash apply DATADIR\n"
                     "       funeos-m500-flash follow a|b\n"
+                    "       funeos-m500-flash fits a|b\n"
                     "follow: vendor_boot and dtbo of slot a or b copied to the running slot, 'same' when equal,\n"
-                    "        'copied' when a restart is needed\n");
+                    "        'copied' when a restart is needed, 'kept: WHY' when nothing was written because the\n"
+                    "        modules in that vendor_boot do not fit this kernel\n"
+                    "fits:   the check alone, 'fits' or 'kept: WHY'\n");
     return kUsage;
 }
 
@@ -791,6 +799,55 @@ int read_part(const std::string& path, Image& out)
     return kOk;
 }
 
+int fit(const Image& m, const std::string& name, bool& fits)
+{
+    std::string sums;
+    if (read_reg(kSums, kSumsMax, sums) <= 0)
+        return fail(kFile, std::string(kSums) + " not read");
+    DIR* d = opendir(kMods);
+    if (!d)
+        return fail(kFile, err(kMods));
+    std::vector<fd::FitFile> own;
+    bool ok = true;
+    while (dirent* e = readdir(d)) {
+        std::string n = e->d_name;
+        if (n.size() <= 3 || n.compare(n.size() - 3, 3, ".ko") != 0)
+            continue;
+        own.push_back({n, ""});
+        ok = read_reg(std::string(kMods) + "/" + n, kModMax, own.back().data) > 0 && ok;
+    }
+    closedir(d);
+    if (!ok || own.empty())
+        return fail(kFile, std::string("modules in ") + kMods + " not read");
+    fd::FitResult r = fd::vendor_fits(m.data.get(), m.size, sums, own);
+    if (r.fit == fd::Fit::Fault)
+        return fail(kFile, r.why);
+    fits = r.fit == fd::Fit::Yes;
+    for (const std::string& note : r.notes)
+        say(name + ": " + note);
+    if (fits)
+        say(name + " fits, " + std::to_string(r.mods) + " modules, " + std::to_string(r.sums) + " sums, " +
+            std::to_string(r.own) + " modules of ours");
+    else
+        printf("kept: %s\n", r.why.c_str());
+    return kOk;
+}
+
+int fits_verb(const std::string& from)
+{
+    Image m;
+    bool fits = false;
+    std::string src = std::string("/dev/block/by-name/") + kTree[kVendor] + "_" + from;
+    int rc = read_part(src, m);
+    if (rc == kOk)
+        rc = fit(m, src, fits);
+    if (rc != kOk)
+        return finish(rc);
+    if (fits)
+        printf("fits\n");
+    return kOk;
+}
+
 int follow(const std::string& from)
 {
     constexpr size_t kn = std::size(kTree);
@@ -810,6 +867,11 @@ int follow(const std::string& from)
         if (want[i].size != was[i].size)
             return finish(fail(kNode, src[i] + " and " + dst[i] + " differ in size"));
     }
+    bool fits = memcmp(want[kVendor].sha, was[kVendor].sha, kShaLen) == 0;
+    if (!fits && (rc = fit(want[kVendor], src[kVendor], fits)) != kOk)
+        return finish(rc);
+    if (!fits)
+        return kOk;
     auto put = [&](const Image& m, size_t i, const std::string& name) {
         int r = write_image(m.data.get(), m.size, m.sha, dst[i], name, kPartBad);
         return r == kPartBad ? write_image(m.data.get(), m.size, m.sha, dst[i], name, kPartBad) : r;
@@ -1027,8 +1089,10 @@ int main(int argc, char** argv)
         if (!abs_ok(arg))
             return usage();
         data = arg;
-    } else if (verb == "follow") {
-        return arg == "a" || arg == "b" ? follow(arg) : usage();
+    } else if (verb == "follow" || verb == "fits") {
+        if (arg != "a" && arg != "b")
+            return usage();
+        return verb == "fits" ? fits_verb(arg) : follow(arg);
     } else if (verb != "install") {
         return usage();
     }

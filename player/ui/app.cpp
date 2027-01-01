@@ -1254,6 +1254,7 @@ constexpr NoticeRow kNoticeRows[] = {
     {"phone app", "busy, try again", "Bluetooth busy, try again"},
     {"bluetooth", "unavailable", "Bluetooth unavailable"},
     {"wi-fi", "unavailable", "Wi-Fi unavailable"},
+    {"wi-fi may not work", "with this hiby firmware", "Wi-Fi may not work with this HiBy firmware"},
     {"usb audio", "unavailable", "USB audio unavailable"},
     {"bluetooth connected", "disconnect first", "Disconnect Bluetooth first"},
     {"bluetooth playing", "pause first", "Pause Bluetooth first"},
@@ -13103,6 +13104,15 @@ void App::pl_tick(int64_t now)
     if (!pl_toasts_.empty() && !off_ && last_input_ > pl_toast_at_ && !toast_up(now)) {
         toast_.show(now, pl_toasts_.front().first, pl_toasts_.front().second);
         pl_toasts_.erase(pl_toasts_.begin());
+    }
+    if (sys_->tree_kept() && !off_ && !po_ && !first_waits() && over_ == Over::None && page_settled() &&
+        !kbd_.active() && !rescue_ && !toast_up(now)) {
+        if (tree_at_ < 0) {
+            tree_at_ = now;
+        } else if (last_input_ > tree_at_) {
+            sys_->tree_told();
+            toast_.show(now, "wi-fi may not work", "with this hiby firmware");
+        }
     }
 #ifdef FD_IMAGE_NOTICE
     if (pl_prompt_due_ && !pl_prompt_.package && !upt_go_.empty() && !notice_now())

@@ -378,6 +378,7 @@ tools tools/drmprobe.cpp bgal
 tools tools/abrefill.cpp ab
 tools tools/writer.cpp bcb&!ab
 tools tools/m500flash.cpp initupt
+tools tools/m500fit.cpp initupt
 tools tools/kernbench.cpp bgal
 tools tools/gcprobe.cpp bgal
 tools tools/gc2d.cpp bgal

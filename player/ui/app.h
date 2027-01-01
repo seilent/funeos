@@ -7680,7 +7680,7 @@ private:
     int upd_open_ = 0;
     bool upd_mine_ = false, upd_ask_ = false, upd_back_ = false;
 #endif
-    int64_t quiet_from_ = 0, pl_toast_at_ = 0;
+    int64_t quiet_from_ = 0, pl_toast_at_ = 0, tree_at_ = -1;
     int bt_short_ = 0, own_short_ = 0;
     bool pl_start_ = true, pl_prompt_due_ = false, pl_ok_ = false, quiet_hold_ = false, pl_dark_ = false;
     bool pl_go_job_ = false, pl_arm_job_ = false;

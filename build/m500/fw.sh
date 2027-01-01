@@ -30,8 +30,9 @@ Firmware: the fw row of build/m500/kernel.txt names the one accepted HiBy firmwa
 loads. Kernel: \$FUNEOS_M500_KERNEL (default the dir in build/m500/kernel/kernel.txt), the stage
 build/m500/kernel/build.sh writes: boot.img, Image, config, vmlinux.symvers and Module.symvers, each checked against
 its row there, and its ktree against the recipe's ktree line. pack makes the init_boot image with
-build/m500/init/mkrel.sh from the player output, the image's busybox and adbd, and the HiBy modules in
-\$FUNEOS_WORK/m500/1.10/modules, each checked against build/m500/init/mods.sha256.
+build/m500/init/mkrel.sh from the player output, the image's busybox and adbd, the HiBy modules in
+\$FUNEOS_WORK/m500/1.10/modules, each checked against build/m500/init/mods.sha256, and the symbol sums of boot.img,
+taken from vmlinux.symvers by build/m500/init/ksums.py.
 Scratch: \$FUNEOS_M500_SCRATCH (default \$FUNEOS_WORK/m500-fw). Output: \$FUNEOS_WORK/out/m500/ (boot.img,
 init_boot.img, system.img, rootfs.tgz, md5.txt, build.txt, verified.txt) and \$FUNEOS_WORK/out/m500.upt.
 rootfs stages the root and packs it as system.img, ext4, for the image checks. pack copies the kernel's boot.img and

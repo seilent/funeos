@@ -4,6 +4,8 @@ set -eu
 : "${SLOT:?SLOT is the funeos-m500slot binary}"
 : "${MODDIR:?MODDIR holds the .ko files named in modules.list, audio.list and gpu.list}"
 : "${OUT:?OUT is the image output dir}"
+: "${BOOTIMG:?BOOTIMG is the boot.img of the kernel stage}"
+: "${SYMVERS:?SYMVERS is the vmlinux.symvers of the same stage}"
 : "${EXTRA:?EXTRA is the recovery list build/m500/recovery/extra.sh writes}"
 HERE=$(cd "$(dirname "$0")" && pwd)
 T=${TMPDIR:-/tmp}/m500rel
@@ -50,12 +52,13 @@ export FUNEOS_ADBD_OUT
 (cd "$REPO" && "$REPO/build/pkg/adbd/build.sh" a64) || exit 1
 ADBD=$FUNEOS_ADBD_OUT/a64/adbd
 "$HERE/../../lib/adbdcheck.sh" "$ADBD" a64
+python3 -I $HERE/ksums.py "$BOOTIMG" "$SYMVERS" $T/ksums || exit 1
 python3 -I $HERE/mkcpio6.py $T/rel.cpio $HERE/rel.sh \
     755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$HERE/rb.sh \
     644:m500w/nodes.sh=$HERE/nodes.sh 644:etc/mdev.conf=$HERE/mdev.conf \
     755:usr/libexec/funeos-m500-flash=$FLASH 755:usr/libexec/funeos-m500slot=$SLOT \
     644:m500w/modules.list=$HERE/modules.list 644:m500w/audio.list=$HERE/audio.list \
-    644:m500w/gpu.list=$HERE/gpu.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
+    644:m500w/ksums=$T/ksums 644:m500w/gpu.list=$HERE/gpu.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
 lz4 -l -9 -c $T/rel.cpio > $T/rel.cpio.lz4
 mkbootimg --header_version 4 --ramdisk $T/rel.cpio.lz4 --os_version 13.0.0 --os_patch_level 2024-12 -o $OUT/init_boot_m500rel.img
 ls -la $OUT/init_boot_m500rel.img

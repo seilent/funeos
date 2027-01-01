@@ -135,6 +135,8 @@ public:
         (void)seq;
     }
 #endif
+    virtual bool tree_kept() const { return false; }
+    virtual void tree_told() {}
     virtual bool set_pl_went(const std::string& line)
     {
         (void)line;
@@ -315,6 +317,8 @@ public:
     uint32_t image_left_seq() const override { return s_.image_left_seq(); }
     void set_notice_mark(const std::string& version, uint32_t seq) override { s_.set_notice_mark(version, seq); }
 #endif
+    bool tree_kept() const override { return s_.tree_kept(); }
+    void tree_told() override { s_.tree_told(); }
     bool set_pl_went(const std::string& line) override { return s_.set_pl_went(line); }
     bool pl_went(sig::WentLine& w) const override { return s_.pl_went(w); }
     bool pl_drop_marks(bool& any) override { return s_.pl_drop_marks(any); }

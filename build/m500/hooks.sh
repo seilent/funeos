@@ -5,7 +5,8 @@ initboot_build() {
     FONTS=$po/fonts OUT=$dir/init/extra bash "$repo/build/m500/recovery/extra.sh" ||
         die "build/m500/recovery/extra.sh failed"
     TMPDIR=$dir/init/tmp BUSYBOX=$bb/bin/busybox FLASH=$po/$arch/funeos-m500-flash SLOT=$po/$arch/funeos-m500slot \
-        MODDIR=$work/m500/1.10/modules EXTRA=$dir/init/extra/extra.txt OUT=$dir/init bash "$repo/build/m500/init/mkrel.sh" ||
+        BOOTIMG=$kernel/boot.img SYMVERS=$kernel/vmlinux.symvers MODDIR=$work/m500/1.10/modules \
+        EXTRA=$dir/init/extra/extra.txt OUT=$dir/init bash "$repo/build/m500/init/mkrel.sh" ||
         die "build/m500/init/mkrel.sh failed"
 }
 
@@ -83,6 +84,8 @@ hook_kernel() {
             s=$(grep '\.ko$' <<< "$n" | sed 's|.*/||' | LC_ALL=C sort | tr '\n' ' ')
             [[ $s == "$(cut -c67- "$repo/build/m500/init/mods.sha256" | LC_ALL=C sort | tr '\n' ' ')" ]] ||
                 die "$1 holds other modules than build/m500/init/mods.sha256 names: $s"
+            python3 -I "$repo/build/m500/init/ksums.py" "$out/boot.img" "$kernel/vmlinux.symvers" "$t/ksums" ||
+                die "no table of the sums of $out/boot.img"
             while read -r n s; do
                 lz4 -dc "$t/ramdisk" | cpio -i --quiet --to-stdout "$n" 2> /dev/null | cmp -s - "$s" ||
                     die "$1: $n is not $s"
@@ -95,6 +98,7 @@ etc/mdev.conf $repo/build/m500/init/mdev.conf
 m500w/modules.list $repo/build/m500/init/modules.list
 m500w/audio.list $repo/build/m500/init/audio.list
 m500w/gpu.list $repo/build/m500/init/gpu.list
+m500w/ksums $t/ksums
 m500w/mounts.list $repo/build/m500/init/mounts.list
 m500w/adbd ${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}/$arch/adbd
 usr/libexec/funeos-m500-flash $po/$arch/funeos-m500-flash

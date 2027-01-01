@@ -280,6 +280,8 @@ public:
     uint32_t notice_mark() const { return notice_mark_; }
     void set_notice_mark(const std::string& version, uint32_t seq);
 #endif
+    bool tree_kept() const { return tree_kept_; }
+    void tree_told();
     bool set_pl_went(const std::string& line);
     bool pl_went(sig::WentLine& w) const;
     bool pl_drop_marks(bool& any);
@@ -534,7 +536,7 @@ private:
     LogCopier logs_;
     bool want_read_ = false, want_ = false, want_run_ = false;
     std::string fw_build_, fw_version_, data_, run_;
-    bool card_left_ = false, kfix_left_ = false;
+    bool card_left_ = false, kfix_left_ = false, tree_kept_ = false;
     uint32_t fw_seq_ = 0;
 #ifdef FD_IMAGE_NOTICE
     uint32_t notice_mark_ = 0;

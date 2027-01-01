@@ -228,6 +228,7 @@ const std::vector<DataPath>& data_paths()
         {"bt/machine-id", K},
         {"hiby.slot", K},
         {"hiby.tree", K},
+        {"hiby.kept*", K},
         {"scrob/auth*", S},
         {"web/", S},
         {"sync/", S},

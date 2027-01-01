@@ -681,8 +681,15 @@ if [ $UM = 1 ]; then
     [ -n "$OUT" ] || OUT=$($FLASH follow $HS 2>&1)
     log "follow $HS, slot $SUF: $(printf '%s\n' "$OUT" | $B tr '\n' ' ')"
     case "$OUT" in
+      *"kept: "*)
+        TREE=1
+        printf '%s\n' "${OUT#*kept: }" > $UD/funeos/hiby.kept
+        echo $HS > $UD/funeos/hiby.tree
+        $B sync
+        ;;
       *same)
         TREE=1
+        $B rm -f $UD/funeos/hiby.kept $UD/funeos/hiby.kept.told
         echo $HS > $UD/funeos/hiby.tree
         $B sync
         ;;

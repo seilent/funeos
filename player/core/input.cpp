@@ -175,6 +175,22 @@ bool touch_name_match(const char* name)
     return false;
 }
 
+static bool foreign_device(const char* event)
+{
+    int fd = ::open((std::string("/sys/class/input/") + event + "/device/name").c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    char name[128] = "";
+    ssize_t n = ::read(fd, name, sizeof name - 1);
+    ::close(fd);
+    if (n <= 0)
+        return false;
+    name[strcspn(name, "\n")] = 0;
+    return !(*board::kInputTouch[0] && touch_name_match(name)) && !key_device(name) &&
+           !(*board::kInputRing && !strcmp(name, board::kInputRing)) &&
+           !(board::inline_remote() && !strcmp(name, board::kInputRemote));
+}
+
 TouchCal touch_cal(int x0, int x1, int y0, int y1)
 {
     return {x0, x1, y0, y1, false};
@@ -242,6 +258,8 @@ void Input::open_all(bool log_touch)
         return;
     while (dirent* e = readdir(dir)) {
         if (strncmp(e->d_name, "event", 5))
+            continue;
+        if (!*board::kInputPad && !pad_io_ && foreign_device(e->d_name))
             continue;
         std::string p = input_dir_ + "/" + e->d_name;
         int fd = ::open(p.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);

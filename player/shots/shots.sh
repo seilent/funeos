@@ -1368,6 +1368,7 @@ stylemotion_list+=(npspace=style:np:1000:1:play:pos110:clock:upnext:moves:npspac
     npdragchange=style:np:1000:1:play:pos110:clock:upnext:moves:npdragchange:still:accentoff:$hold_scheme
     npskip2=style:np:1000:1:play:pos110:clock:upnext:moves:npskip2:still:accentoff:$hold_scheme
     nptapshift=style:np:1000:1:play:pos110:clock:upnext:moves:nptapshift:still:accentoff:$hold_scheme
+    nptaptwo=style:np:1000:1:play:pos110:clock:upnext:moves:nptaptwo:still:accentoff:$hold_scheme
     nprowsmid=style:np:1000:1:play:pos110:clock:upnext:moves:nprowsmid:still:accentoff:$hold_scheme
     nprowlate=style:np:1000:1:play:pos110:clock:upnext:moves:nprowlate:still:accentoff:$hold_scheme
     nppressswap=style:np:1000:1:play:pos110:clock:upnext:moves:nppressswap:still:accentoff:$hold_scheme

@@ -8256,7 +8256,7 @@ Act Style::event(const Event& e, int64_t now)
             return Act::Play;
         }
         next_t_ = t;
-        press_.next = press_.row == t.n && press_.side == tapped;
+        press_.next = press_.next || (press_.row == t.n && press_.side == tapped);
         if (row_busy(t.n)) {
             next_at_ = now;
             log_info("funeos: style next row %d waits for the rows at %lld\n", t.n, (long long)now);

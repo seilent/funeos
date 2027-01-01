@@ -1825,6 +1825,7 @@ const std::vector<MotionCase>& motion_cases()
         {"homejump", 2000, {S::Home, 1, true}, {{600, {}, kKey, Ev::Prev}}},
         {"npskip2", 2500, np110, {{680, {}, kKey, Ev::Next}, {900, {}, kKey, Ev::Next}}},
         {"nptapshift", 2500, np110, {{680, {}, kKey, Ev::Next}, {820, {H::Next, 1}}}},
+        {"nptaptwo", 3000, np110, {{600, {H::Next, 0}}, {820, {H::Next, 1}}}},
         {"nprowsmid", 2500, np110, {{680, {}, kKey, Ev::Next}, {800, {}, MotionAct::Queue}}},
         {"nprowlate", 2500, np110, {{680, {}, kKey, Ev::Next}}},
         {"nppressswap", 2500, np110, {motion_press(1000, {H::Next, 0}, 380)}},
@@ -22749,6 +22750,7 @@ std::string fonts_dir();
                         "second, which restarts it, 2000 ms; "
                         "npdragchange: Next at 600 and npdrag's drag from 700, 2500 ms; npskip2: Next at 680 and "
                         "900, 2500 ms; nptapshift: Next at 680 and a tap on up next row 2 at 820, 2500 ms; "
+                        "nptaptwo: taps on up next row 1 at 600 and row 2 at 820, 3000 ms; "
                         "nprowsmid: Next at 680 and a song added next at 800, 2500 ms; nprowlate: Next at 680 and "
                         "the new song's up next row 2 removed at 680, 2500 ms; nppressswap: up next row 1 removed at "
                         "980 and touched from 1000 to 1380, 2500 ms; npendmenu, 3 s before the end: Play "

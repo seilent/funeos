@@ -76,7 +76,8 @@ bool joins(const Op& n, const Op& o)
         n.sample != o.sample || n.blend != o.blend || n.frozen != o.frozen || n.gain != o.gain || n.lift != o.lift ||
         n.post_a != o.post_a || n.post_v != o.post_v || n.copy != o.copy || n.known != o.known || n.under || o.under ||
         n.ox != o.ox || n.oy != o.oy || n.luma != o.luma || n.solid != o.solid || n.cut != o.cut ||
-        n.stands != o.stands || n.turn != o.turn || (n.cut && n.rgb != o.rgb) || !same(n.clip, o.clip))
+        n.stands != o.stands || n.turn != o.turn || n.plate != o.plate || n.lit != o.lit ||
+        ((n.cut || n.plate) && n.rgb != o.rgb) || !same(n.clip, o.clip))
         return false;
     Rect a = o.src, b = n.src;
     return (a.y0 == b.y0 && a.y1 == b.y1 && (a.x1 == b.x0 || b.x1 == a.x0)) ||
@@ -122,7 +123,7 @@ Rect rect_of(const GlRect& r) { return {r.x0, r.y0, r.x1, r.y1}; }
 
 bool solid(const GlDraw& g)
 {
-    return g.alpha == kGlAlphaOne &&
+    return g.alpha == kGlAlphaOne && (g.bare != kGlPlate || g.scrim_k == kGlAlphaOne) &&
            ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) || (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
             (g.op == GlOp::Strip && g.fmt == GlFmt::Opaque) ||
             ((g.op == GlOp::ScrimMix || g.op == GlOp::ScrimOver) && g.fmt == GlFmt::Opaque) ||
@@ -217,6 +218,8 @@ void fuse(GlFrameCmd& c, float tw, float th, int skip)
         return;
     if (b.op != GlOp::Fill && (b.op != GlOp::Strip || b.alpha != kGlAlphaOne))
         return;
+    if (a.bare && !b.bare)
+        return;
     Rect ra, rb;
     if (!screen_rect(a.m, tw, th, ra) || !screen_rect(b.m, tw, th, rb) || !same(ra, rb))
         return;
@@ -246,7 +249,7 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
         return;
     if (b.op != GlOp::Quad || (b.fmt != GlFmt::Premul && b.fmt != GlFmt::Opaque) || b.blend != GlBlend::Over ||
         b.filter != GlFilter::Nearest || gl_toned(b) || b.src[0] == 0 ||
-        b.sub[1].x0 < b.sub[1].x1 || solid(b))
+        b.sub[1].x0 < b.sub[1].x1 || solid(b) || a.bare != b.bare)
         return;
     Rect ra, rb;
     if (!screen_rect(a.m, tw, th, ra) || !screen_rect(b.m, tw, th, rb) || ra.x0 != rb.x0 || ra.x1 != rb.x1)
@@ -314,6 +317,159 @@ Rect open_box(Rect d, const std::vector<Rect>& rs, bool any = false)
                 return box;
         }
     return box;
+}
+
+constexpr int kGlassSeam = 2, kGlassHidden = glass_px(160) * glass_px(100);
+constexpr size_t kGlassPieces = 6;
+
+void glass_cut(std::vector<Rect>& rs, Rect d)
+{
+    std::vector<Rect> kept;
+    for (const Rect& r : rs) {
+        const Rect h = r.intersect(d);
+        if (h.empty()) {
+            kept.push_back(r);
+            continue;
+        }
+        for (const Rect& p : {Rect{r.x0, r.y0, r.x1, h.y0}, Rect{r.x0, h.y0, h.x0, h.y1}, Rect{h.x1, h.y0, r.x1, h.y1},
+                              Rect{r.x0, h.y1, r.x1, r.y1}})
+            if (!p.empty())
+                kept.push_back(p);
+    }
+    rs.swap(kept);
+}
+
+Rect glass_reach(const GlDraw& g, float tw, float th, Rect all)
+{
+    float lo[2] = {tw, th}, hi[2] = {};
+    for (int k = 0; k < 4; k++) {
+        const float u = (float)(k & 1), v = (float)(k >> 1);
+        float at[2];
+        if (g.m[3] * u + g.m[7] * v + g.m[15] <= 0 || !gl_corner(g.m, u, v, tw, th, &at[0], &at[1]))
+            return all;
+        for (int i = 0; i < 2; i++) {
+            lo[i] = std::min(lo[i], at[i]);
+            hi[i] = std::max(hi[i], at[i]);
+        }
+    }
+    return Rect{(int)std::floor(std::max(lo[0], 0.0f)), (int)std::floor(std::max(lo[1], 0.0f)),
+                (int)std::ceil(std::min(hi[0], tw)), (int)std::ceil(std::min(hi[1], th))}
+        .intersect(all);
+}
+
+bool glass_page(const GlDraw& g)
+{
+    return g.op == GlOp::Quad && g.fmt == GlFmt::Opaque && g.alpha == kGlAlphaOne && !gl_toned(g) && !gl_cells(g) &&
+           g.sub[1].x0 >= g.sub[1].x1;
+}
+
+bool glass_even(const GlDraw& g, Rect r)
+{
+    const GlRect& s = g.sub[0];
+    return g.filter == GlFilter::Nearest && s.x1 - s.x0 == r.x1 - r.x0 && s.y1 - s.y0 == r.y1 - r.y0;
+}
+
+bool glass_scaled(const GlDraw& g, float tw, float th, Rect d)
+{
+    Box b;
+    if (g.filter != GlFilter::Linear || !gl_upright(g.m) || g.m[0] < 0 || g.m[5] < 0 || !axis_box(g.m, tw, th, b))
+        return false;
+    const GlRect& s = g.sub[0];
+    const double x = (b.x1 - b.x0) / (s.x1 - s.x0) / 2, y = (b.y1 - b.y0) / (s.y1 - s.y0) / 2;
+    return d.x0 + 0.5 >= b.x0 + x && d.x1 - 0.5 <= b.x1 - x && d.y0 + 0.5 >= b.y0 + y && d.y1 - 0.5 <= b.y1 - y;
+}
+
+Rect glass_hides(const GlDraw& g, float tw, float th)
+{
+    Rect r;
+    Box b;
+    if (!solid(g) || g.bare == kGlAdd)
+        return {};
+    if (!screen_rect(g.m, tw, th, r)) {
+        if (!gl_upright(g.m) || !axis_box(g.m, tw, th, b))
+            return {};
+        r = {(int)std::ceil(b.x0) + 1, (int)std::ceil(b.y0) + 1, (int)std::floor(b.x1) - 1,
+             (int)std::floor(b.y1) - 1};
+    }
+    return r.intersect(rect_of(g.clip));
+}
+
+void glass_trim(GlFrameCmd& c, float tw, float th)
+{
+    auto area = [](const Rect& r) { return (r.x1 - r.x0) * (r.y1 - r.y0); };
+    std::vector<Rect> hides, over, left, cut;
+    for (uint32_t i = 0; i < c.count; i++)
+        hides.push_back(glass_hides(c.draws[i], tw, th));
+    for (uint32_t i = c.count - 1; i-- > 0;) {
+        if (c.draws[i].bare != kGlLit)
+            continue;
+        const Rect d = rect_of(c.draws[i].clip);
+        over.clear();
+        for (size_t k = i + 1; k < hides.size(); k++)
+            if (const Rect h = hides[k].intersect(d); !h.empty() && area(h) >= kGlassHidden)
+                over.push_back(h);
+        std::sort(over.begin(), over.end(), [&](const Rect& p, const Rect& q) { return area(p) > area(q); });
+        left.assign(1, d);
+        for (const Rect& h : over) {
+            cut = left;
+            glass_cut(cut, h);
+            if (cut.size() <= kGlassPieces && c.count + cut.size() <= (size_t)kGlMaxDraws + 1)
+                left.swap(cut);
+        }
+        const GlDraw g = c.draws[i];
+        GlDraw *from = c.draws + i + 1, *end = c.draws + c.count;
+        if (left.empty())
+            std::copy(from, end, from - 1);
+        else if (left.size() > 1)
+            std::copy_backward(from, end, end + left.size() - 1);
+        c.count = (uint32_t)(c.count + left.size() - 1);
+        for (size_t k = 0; k < left.size(); k++) {
+            c.draws[i + k] = g;
+            c.draws[i + k].clip = gl_of(left[k]);
+        }
+    }
+}
+
+void glass_fuse(GlFrameCmd& c, float tw, float th)
+{
+    if (!c.count || c.draws[c.count - 1].op != GlOp::Glass || c.ground)
+        return;
+    const Rect all{0, 0, (int)tw, (int)th};
+    std::vector<Rect> open{all}, laid;
+    auto meets = [](const std::vector<Rect>& rs, Rect d) {
+        return std::any_of(rs.begin(), rs.end(), [d](const Rect& r) { return !r.intersect(d).empty(); });
+    };
+    for (uint32_t i = 0; i + 1 < c.count; i++) {
+        GlDraw& g = c.draws[i];
+        Rect r;
+        const bool flat = screen_rect(g.m, tw, th, r);
+        const Rect d = rect_of(g.clip).intersect(flat ? r.intersect(all) : glass_reach(g, tw, th, all));
+        if (d.empty())
+            continue;
+        const bool fill = g.op == GlOp::Fill && flat && solid(g);
+        const bool lone = !meets(open, d) && !meets(laid, flat ? d : d.grow(-kGlassSeam));
+        if (g.bare == kGlBare && (g.op == GlOp::Quad || g.op == GlOp::Strip) && lone) {
+            g.bare = kGlAdd;
+        } else if (g.bare == kGlBare &&
+                   (fill || (glass_page(g) && ((flat && glass_even(g, r)) || glass_scaled(g, tw, th, d))))) {
+            g.bare = kGlLit;
+            g.clip = gl_of(d);
+            glass_cut(open, d);
+        } else if (g.bare == kGlBare) {
+            open.push_back(d);
+        } else if ((!g.bare || g.bare == kGlPlate) && flat && solid(g)) {
+            glass_cut(open, d);
+        }
+        if (g.bare == kGlLit && fill)
+            glass_cut(laid, d);
+        else
+            laid.push_back(d);
+    }
+    Rect box;
+    for (const Rect& r : open)
+        box = box.unite(r);
+    c.draws[c.count - 1].clip = gl_of(box);
+    glass_trim(c, tw, th);
 }
 
 }
@@ -906,6 +1062,8 @@ struct Lower {
                 stale.set((size_t)ids[k]);
         }
         used = at - i;
+        const bool bare = (copy || glass_ground(b)) &&
+                          std::all_of(ids, ids + n, [&](int k) { return glass_ground(f.ops[k]); });
         Rect area = shifted(b.clip, dx, dy).intersect(clip).intersect(rr).intersect(target());
         std::vector<Rect> parts{area};
         if (Rect hole = solid_hole(at, i1, dx, dy, area); !hole.empty())
@@ -922,6 +1080,7 @@ struct Lower {
             g->alpha = (uint32_t)ga;
             g->filter = step == 2 ? GlFilter::Linear : GlFilter::Nearest;
             g->color = copy ? 0 : b.rgb & 0xFFFFFF;
+            g->bare = bare;
             for (int k = 0; k < kGlSrcs; k++) {
                 int j = k < n ? k : 0;
                 g->src[k] = src[j].slot;
@@ -995,6 +1154,11 @@ struct Lower {
             top = i;
             if (o.kind == OpKind::End)
                 continue;
+            if (f.glassed(i)) {
+                if (o.a > 0)
+                    glass(i, o);
+                continue;
+            }
             if ((cuts & kGlCutMix) && o.kind != OpKind::Group) {
                 int used = mix_run(i, i1, gm, dx, dy, ga, clip);
                 if (used > 0) {
@@ -1110,6 +1274,89 @@ struct Lower {
         return sub.x1 > sub.x0;
     }
 
+    bool glass_ground(const Op& o) const
+    {
+        if (!f.glass.on || into)
+            return false;
+        return o.kind == OpKind::Fill ? !o.layer && !o.veil && (o.rgb & 0xFFFFFF) == c.ground
+                                      : o.kind == OpKind::Quad && (o.bare || f.glass.ground(o.layer));
+    }
+
+    void glass(int at, const Op& o)
+    {
+        GlSrc src;
+        if (!s.source(o, src)) {
+            fail(GlLowered::Missing, at, o, 3);
+            return;
+        }
+        if (src.hold) {
+            fail(GlLowered::Hold, at, o, 4);
+            miss.slot = src.slot;
+            return;
+        }
+        if (src.stale)
+            stale.set((size_t)at);
+        GlDraw* g = add();
+        if (!g)
+            return;
+        const GlassLook& k = f.glass;
+        g->op = GlOp::Glass;
+        g->filter = GlFilter::Linear;
+        g->fmt = GlFmt::Opaque;
+        g->clip = gl_of(target());
+        for (int i = 0; i < 2; i++) {
+            Op part = o;
+            part.src = i ? k.was : k.tile;
+            part.src.y1 += k.lit;
+            g->src[i] = src.slot;
+            g->sub[i] = gl_sub(part, src);
+        }
+        g->color = k.rail & 0xFFFFFF;
+        glass_put(*g, {k.a, k.b, k.p, k.y, k.song, k.back ? 1.0f : 0.0f, k.light, (float)k.edge, (float)k.lit,
+                       k.level, (float)k.tab.x0, (float)k.tab.y0, (float)k.tab.y1, k.drift.x, k.drift.y});
+    }
+
+    void plate(const Op& o, const double* gm, fx dx, fx dy, int ga, Rect dc)
+    {
+        double to[9];
+        std::copy(gm, gm + 9, to);
+        Rect at = o.src;
+        if (o.kind == OpKind::Quad) {
+            Xform q = o.xf;
+            q.x += dx;
+            q.y += dy;
+            double qf[9] = {};
+            q.forward(qf, false);
+            mat3_mul(gm, qf, to);
+        } else {
+            at = shifted(o.src, dx, dy);
+            dc = dc.intersect(mapped(gm, at));
+        }
+        if (at.empty() || dc.empty())
+            return;
+        GlDraw* g = add();
+        if (!g)
+            return;
+        const GlassPlate p = glass_plate((dc.x0 + dc.x1) / 2 >= f.glass.edge, (float)o.lit / 255, o.rgb,
+                                         o.sung);
+        const float open = f.glass.level * f.glass.light;
+        g->op = GlOp::Fill;
+        if (into) {
+            const GlassWay t = glass_way((float)o.own_a, (float)o.a, (float)o.way / 256);
+            g->color = 0xFF000000u | glass_between(o.own, glass_rgb(p, kGlassFlat), t.to);
+            g->alpha = (uint32_t)times(ga, (int)std::lround(t.a));
+        } else {
+            g->color = 0xFF000000u | glass_rgb(p, 0);
+            g->gain = (uint32_t)std::lround(p.gain * kGlAlphaOne);
+            g->alpha = (uint32_t)times(ga, o.a);
+            g->bare = kGlPlate;
+            g->scrim = o.own & 0xFFFFFF;
+            g->scrim_k = open < 1 ? (uint32_t)times(ga, o.own_a) : g->alpha;
+        }
+        g->clip = gl_of(dc);
+        rect_matrix(to, at, g->m, tw, th);
+    }
+
     void leaf(int from, int at, const Op& o, const double* gm, fx dx, fx dy, int ga, Rect clip, Rect sclip)
     {
         if (o.a <= 0)
@@ -1118,6 +1365,10 @@ struct Lower {
         Rect dc = mapped(gm, oc).intersect(sclip).intersect(target());
         if (dc.empty())
             return;
+        if (board::kStyleUi && f.glass.on && o.plate == 1) {
+            plate(o, gm, dx, dy, ga, dc);
+            return;
+        }
         if (o.kind == OpKind::Fill && o.layer) {
             const Rect* rs = nullptr;
             int nr = 0;
@@ -1153,9 +1404,10 @@ struct Lower {
             g->op = GlOp::Fill;
             g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
             g->alpha = (uint32_t)times(ga, o.a);
+            g->bare = glass_ground(o) ? kGlBare : f.glass.on && o.veil ? kGlVeil : 0;
             g->clip = gl_of(dc);
             rect_matrix(gm, rr, g->m, tw, th);
-            if (into || composed_at >= 0 || !page_dim(c, tw, th))
+            if (into || composed_at >= 0 || f.glass.on || !page_dim(c, tw, th))
                 fuse(c, tw, th, composed_at);
             return;
         }
@@ -1310,6 +1562,7 @@ struct Lower {
                 return;
             g->op = o.kind == OpKind::Strip ? GlOp::Strip : GlOp::Quad;
             g->src[0] = src.slot;
+            g->bare = glass_ground(o);
             g->sub[0] = cut;
             g->alpha = (uint32_t)times(ga, o.a);
             g->gain = (uint32_t)o.gain;
@@ -1493,6 +1746,7 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
             drop_covered(out, l.tw, l.th);
             first_plain(out);
             no_clear(out, l.tw, l.th);
+            glass_fuse(out, l.tw, l.th);
         }
         used = l.cut_used;
         if (over)

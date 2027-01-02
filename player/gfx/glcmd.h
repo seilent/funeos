@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "../board/board.h"
+#include "glass.h"
 
 namespace fd {
 
@@ -18,7 +19,8 @@ enum class GlOp : uint32_t {
     StripMix = 5,
     ScrimOver = 6,
     Mix = 7,
-    Own = 9
+    Own = 9,
+    Glass = 10
 };
 
 constexpr uint32_t kGlOwnDrop = 2;
@@ -60,6 +62,7 @@ constexpr uint32_t kGlCmdReadback = 2;
 constexpr uint32_t kGlCmdSlotRead = 4;
 constexpr uint32_t kGlCmdIssue = 8;
 constexpr float kGlLinOff = -64.0f / 4096;
+constexpr uint32_t kGlBare = 1, kGlVeil = 2, kGlLit = 3, kGlAdd = 4, kGlPlate = 5;
 
 struct GlRect {
     int32_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -85,7 +88,26 @@ struct GlDraw {
     uint32_t gain = kGlAlphaOne;
     int32_t lift = 0;
     uint32_t rec = 0;
+    uint32_t bare = 0;
 };
+
+struct GlGlass {
+    float a = 0, b = 0, p = 0, y = 0, song = 1, back = 0, light = 1, edge = 0, lit = 0, level = 1, tab_x = 0,
+          tab_y0 = 0, tab_y1 = 0, dx = 0, dy = 0;
+};
+
+inline void glass_put(GlDraw& d, const GlGlass& v)
+{
+    const float m[16] = {v.a,     v.b,    v.p,   v.dx,    v.y,     v.song,   v.back,   v.dy,
+                         v.light, v.edge, v.lit, v.level, v.tab_x, v.tab_y0, v.tab_y1, 0};
+    std::copy(m, m + 16, d.m);
+}
+
+inline GlGlass glass_of(const GlDraw& d)
+{
+    const float* m = d.m;
+    return {m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10], m[11], m[12], m[13], m[14], m[3], m[7]};
+}
 
 struct GlCell {
     uint16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
@@ -158,7 +180,10 @@ struct GlPostParts {
 
 constexpr int gl_srcs(GlOp op)
 {
-    return op == GlOp::Fill ? 0 : op == GlOp::Mix ? 3 : op == GlOp::StripMix || op == GlOp::ScrimOver ? 2 : 1;
+    return op == GlOp::Fill ? 0
+           : op == GlOp::Mix ? 3
+           : op == GlOp::StripMix || op == GlOp::ScrimOver || op == GlOp::Glass ? 2
+                                                                                : 1;
 }
 
 inline const GlRect& gl_tap(const GlDraw& d, int k)

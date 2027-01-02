@@ -67,6 +67,9 @@ constexpr GLenum kCommandsDone = 0x9117, kSignaled = 0x911A, kWaitExpired = 0x91
                  kWaitFailed = 0x911D;
 constexpr GLenum kPackBuffer = 0x88EB, kStreamRead = 0x88E1;
 constexpr GLbitfield kMapRead = 1;
+constexpr GLenum kOneMinusDstAlpha = 0x0305;
+constexpr GLint kRepeat = 0x2901;
+constexpr int kToFrame = 0, kToGroup = 1, kToGround = 2, kToVeil = 3, kToGlass = 4, kToAdd = 5;
 constexpr uint64_t kSyncMaxNs = 10000000000ull;
 constexpr GLenum kBgra = 0x80E1;
 constexpr uint32_t kHalfTexels = 1024;
@@ -295,6 +298,119 @@ const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
                             "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
                             "  vec4 c = vec4(t.rgb * col.a + col.rgb * t.a, t.a) * a;\n"
                             "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kVsGlass =
+    "attribute vec2 p;\n"
+    "uniform mat4 m;\n"
+    "uniform vec4 st0;\n"
+    "uniform vec4 c0;\n"
+    "uniform vec4 c1;\n"
+    "uniform vec4 c2;\n"
+    "uniform vec4 col;\n"
+    "uniform vec4 rec;\n"
+    "uniform vec4 ex;\n"
+    "uniform vec4 wt;\n"
+    "uniform vec4 opq;\n"
+    "uniform vec4 sel;\n"
+    "uniform float k;\n"
+    "uniform float a;\n"
+    "varying highp vec2 v0;\n"
+    "varying highp vec2 v1;\n"
+    "varying highp vec2 v2;\n"
+    "varying highp vec4 v3;\n"
+    "varying highp vec2 v4;\n"
+    "varying highp vec2 v5;\n"
+    "float ease(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }\n"
+    "void main() { float y = p.y, mid = abs(y - 0.55), low = y + wt.w;\n"
+    "  float go = mix(c2.x, c2.y, ease(c2.z - opq.z * abs(y - c2.w))) * (1.0 - rec.x) + wt.z;\n"
+    "  float turn = (wt.y - go) * (1.0 - rec.x);\n"
+    "  float from = clamp(turn - opq.w, 0.0, rec.w), to = clamp(turn + opq.w, 0.0, rec.w);\n"
+    "  float x = from * min(p.x, 1.0) + (to - from) * clamp(p.x - 1.0, 0.0, 1.0)\n"
+    "    + (rec.w - to) * max(p.x - 2.0, 0.0);\n"
+    "  float side = x * ex.w, u = 1.0 - abs(mod((x + go) / ex.x, 2.0) - 1.0);\n"
+    "  low = low - 2.0 * max(low - 1.0, 0.0) + 2.0 * max(low - 2.0, 0.0);\n"
+    "  vec2 at = clamp(vec2(u, low), opq.xy, 1.0 - opq.xy), down = vec2(0.0, rec.x * ex.y);\n"
+    "  v0 = c0.xy + at * c0.zw + down;\n"
+    "  v1 = c1.xy + at * c1.zw + down;\n"
+    "  v2 = vec2(x, y * ex.z) * wt.x;\n"
+    "  float open = mix(ease((k * sel.z - 1.0 + side) * sel.x), ease((k * sel.w - mid) * sel.y), rec.x) * rec.z;\n"
+    "  v3 = vec4(col.rgb * (rec.x * (1.0 - open)) - 0.5 / 255.0, 1.0);\n"
+    "  float song = mix(ease((a * sel.z - mix(1.0 - side, side, rec.y)) * sel.x), ease((a * sel.w - mid) * sel.y),\n"
+    "    rec.x);\n"
+    "  v4 = vec2(open, song);\n"
+    "  v5 = st0.xy + vec2(x / rec.w, y) * st0.zw;\n"
+    "  gl_Position = m * vec4(x / rec.w, y, 0.0, 1.0); }\n";
+
+const char* kVsPlate =
+    "attribute vec2 p;\n"
+    "uniform mat4 m;\n"
+    "uniform vec4 st0;\n"
+    "uniform vec4 c0;\n"
+    "uniform vec4 c1;\n"
+    "uniform vec4 c2;\n"
+    "uniform vec4 col;\n"
+    "uniform vec4 rec;\n"
+    "uniform vec4 ex;\n"
+    "uniform vec4 wt;\n"
+    "uniform vec4 opq;\n"
+    "uniform vec4 sel;\n"
+    "uniform float k;\n"
+    "uniform float a;\n"
+    "varying highp vec2 v0;\n"
+    "varying highp vec2 v1;\n"
+    "varying highp vec2 v2;\n"
+    "varying highp vec4 v3;\n"
+    "varying highp vec2 v4;\n"
+    "float ease(float x) { x = clamp(x, 0.0, 1.0); return x * x * (3.0 - 2.0 * x); }\n"
+    "void main() { vec4 to = m * vec4(p, 0.0, 1.0);\n"
+    "  vec2 at = to.xy / to.w, s = at * 0.5 + 0.5;\n"
+    "  float x = s.x * rec.w, y = s.y, mid = abs(y - 0.55), side = x * ex.w;\n"
+    "  float low = min(y, 1.0) + wt.w;\n"
+    "  float go = mix(c2.x, c2.y, ease(c2.z - opq.z * abs(y - c2.w))) * (1.0 - rec.x) + wt.z;\n"
+    "  float u = 1.0 - abs(mod((x + go) / ex.x, 2.0) - 1.0);\n"
+    "  low = low - 2.0 * max(low - 1.0, 0.0) + 2.0 * max(low - 2.0, 0.0);\n"
+    "  vec2 in_tile = clamp(vec2(u, low), opq.xy, 1.0 - opq.xy);\n"
+    "  v0 = c0.xy + in_tile * c0.zw;\n"
+    "  v1 = c1.xy + in_tile * c1.zw;\n"
+    "  v2 = vec2(x, y * ex.z) * wt.x;\n"
+    "  float open = mix(ease((k * sel.z - 1.0 + side) * sel.x), ease((k * sel.w - mid) * sel.y), rec.x) * rec.z;\n"
+    "  float song = mix(ease((a * sel.z - mix(1.0 - side, side, rec.y)) * sel.x), ease((a * sel.w - mid) * sel.y),\n"
+    "    rec.x);\n"
+    "  v3 = mix(st0, vec4(col.rgb, 1.0) * wt.y, open) - vec4(vec3(0.5 / 255.0), 0.0);\n"
+    "  v4 = vec2(open * col.a * wt.y, song);\n"
+    "  gl_Position = vec4(at, 0.0, 1.0); }\n";
+
+std::string plate_fs(bool two)
+{
+    std::string f = FRAG("uniform sampler2D s0;\n"
+                         "uniform sampler2D s1;\n"
+                         "varying highp vec2 v0;\n"
+                         "varying highp vec2 v2;\n"
+                         "varying highp vec4 v3;\n"
+                         "varying highp vec2 v4;\n");
+    f += two ? "varying highp vec2 v1;\n" : "";
+    f += "void main() { vec3 n = texture2D(s1, v2).rgb * (1.0 / 255.0) + v3.rgb;\n";
+    f += two ? "  vec3 c = mix(texture2D(s0, v1).rgb, texture2D(s0, v0).rgb, v4.y);\n"
+             : "  vec3 c = texture2D(s0, v0).rgb;\n";
+    f += "  gl_FragColor = vec4(c * v4.x + n, v3.a); }\n";
+    return f;
+}
+
+std::string glass_fs(bool page, bool two)
+{
+    std::string f = FRAG("uniform sampler2D s0;\n"
+                         "uniform sampler2D s1;\n"
+                         "varying highp vec2 v0;\n"
+                         "varying highp vec2 v2;\n"
+                         "varying highp vec4 v3;\n"
+                         "varying highp vec2 v4;\n");
+    f += two ? "varying highp vec2 v1;\n" : "";
+    f += page ? "uniform sampler2D s2;\nvarying highp vec2 v5;\n" : "";
+    f += "void main() { vec4 n = texture2D(s1, v2) * (1.0 / 255.0) + v3;\n";
+    f += two ? "  vec4 c = mix(texture2D(s0, v1), texture2D(s0, v0), v4.y);\n" : "  vec4 c = texture2D(s0, v0);\n";
+    f += page ? "  gl_FragColor = c * v4.x + n + texture2D(s2, v5); }\n" : "  gl_FragColor = c * v4.x + n; }\n";
+    return f;
+}
 
 const char* kFsTexX = "precision mediump float;\n"
                       "uniform sampler2D s0;\n"
@@ -570,6 +686,8 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
     return n;
 }
 
+uint32_t g_making = gp::kLates;
+
 [[noreturn]] void init_fail(uint32_t err, const char* fmt, ...)
 {
     gp::Hello h;
@@ -578,6 +696,14 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
     va_start(ap, fmt);
     vsnprintf(h.why, sizeof h.why, fmt, ap);
     va_end(ap);
+    if (g_making != gp::kLates) {
+        say("program %s not made: %s", gp::kLateNames[g_making], h.why);
+        gp::Ack a;
+        a.type = gp::kMade;
+        a.id = g_making;
+        send_msg(&a, sizeof a);
+        _exit(1);
+    }
     say("init failed: %s", h.why);
     send_msg(&h, sizeof h);
     _exit(1);
@@ -646,6 +772,10 @@ struct Gpu {
     Prog texin, expoin, tonein, coverin, expol, tonel, expolin, tonelin, texb, coverb[4], grain, shots, shotsl;
     Prog turn, turncover, turnmix;
     std::vector<Grain> grains;
+    Prog glass[2][2];
+    Prog plate[2];
+    Buf noise;
+    uint32_t last = 0;
     std::vector<Prog> linked;
     std::vector<std::pair<uint32_t, fd::GlRect>> after;
     std::set<uint32_t> bound;
@@ -656,6 +786,7 @@ struct Gpu {
     int issue_slow = 0;
     uint64_t msgs = 0;
     GLint max_tex = 0;
+    uint32_t made = 0;
     std::vector<double> draw_us;
     std::vector<float> issue_us;
     std::vector<std::string> issue_last;
@@ -937,12 +1068,20 @@ void blend(Gpu& g, bool on)
         g.gl.Disable(GL_BLEND);
 }
 
-void target_kind(Gpu& g, bool group)
+void target_kind(Gpu& g, int kind)
 {
-    if (g.group == (int)group)
+    if (g.group == kind)
         return;
-    g.group = group;
-    if (group)
+    g.group = kind;
+    if (kind == kToGlass)
+        g.gl.BlendFuncSeparate(kOneMinusDstAlpha, GL_ONE, GL_ZERO, GL_ZERO);
+    else if (kind == kToAdd)
+        g.gl.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, GL_ONE);
+    else if (kind == kToVeil)
+        g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
+    else if (kind == kToGround)
+        g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE_MINUS_SRC_ALPHA);
+    else if (kind == kToGroup)
         g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
     else
         g.gl.BlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ZERO);
@@ -1317,7 +1456,7 @@ fd::GlRect inside(const Gpu& g, const GlDraw& d, const float* m, const fd::GlRec
 void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells = nullptr)
 {
     const Prog& p = lean_of(g, d, prog_of(g, d));
-    bool on = blend_of(d);
+    bool on = blend_of(d) || d.bare == fd::kGlAdd;
     float a = d.alpha / (float)fd::kGlAlphaOne;
     float m[16];
     std::copy(d.m, d.m + 16, m);
@@ -1355,7 +1494,7 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
     GLint f = d.filter == GlFilter::Nearest ? GL_NEAREST : GL_LINEAR;
     auto setup = [&](const Prog& q) {
         g.gl.UniformMatrix4fv(q.m, 1, 0, m);
-        g.gl.Uniform1f(q.k, on || g.group == 1 ? 1 : 0);
+        g.gl.Uniform1f(q.k, on || g.group == kToGroup ? 1 : 0);
         if (q.a >= 0)
             g.gl.Uniform1f(q.a, a);
         float ca = (d.color >> 24) / 255.0f;
@@ -1404,13 +1543,13 @@ void draw(Gpu& g, const GlDraw& d, const fd::GlRect& r, const fd::GlCell* cells 
         if (q.cp >= 0 && q.up < 0) {
             const bool tint = &p == &g.cover;
             g.gl.Uniform4f(q.cp, tint ? r * a : a, tint ? gr * a : a, tint ? bl * a : a,
-                           on || g.group == 1 ? a : 0);
+                           on || g.group == kToGroup ? a : 0);
         } else if (q.cp >= 0) {
             const float one = (float)fd::kGlAlphaOne, by = (1 - d.scrim_k / one) * a, gain = d.gain / one * by,
                         low = (d.scrim & 255) / 255.0f * (a - by),
                         off = ((float)d.lift + 1.0f / 512) / 255.0f * by + low;
             g.gl.Uniform4f(q.cp, gain, gain, gain, 0);
-            g.gl.Uniform4f(q.up, off, off, off, on || g.group == 1 ? a : 0);
+            g.gl.Uniform4f(q.up, off, off, off, on || g.group == kToGroup ? a : 0);
             if (q.lim >= 0)
                 g.gl.Uniform4f(q.lim, low, low + by, 0, 0);
         }
@@ -1482,7 +1621,7 @@ void mix_state(Gpu& g, const GlDraw& d, int n, const Prog& p)
         col[i] = ((d.color >> sh & 0xFF) * left + (d.scrim >> sh & 0xFF) * dim * a) / 255.0f;
     }
     g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
-    g.gl.Uniform1f(p.k, on || g.group == 1 ? a : 0);
+    g.gl.Uniform1f(p.k, on || g.group == kToGroup ? a : 0);
     g.gl.Uniform4f(p.col, col[0], col[1], col[2], 0);
     g.gl.Uniform4f(p.wt, w[0], w[1], w[2], 0);
     GLint f = d.filter == GlFilter::Linear ? GL_LINEAR : GL_NEAREST;
@@ -1522,6 +1661,184 @@ void draw_mix(Gpu& g, const GlDraw& d, const fd::GlRect& r)
     mix_state(g, d, n, p);
     scissor(g, r);
     corners(g, p, at, strips);
+}
+
+void glass_folds(std::vector<float>& ys, float low, float y0, float tall)
+{
+    constexpr float end = 0.5f / fd::kGlassTall;
+    for (int turn = 0; turn < 4; turn++)
+        for (float edge : {-end, 0.0f, end})
+            if (const float y = ((float)turn + edge - low - y0) / tall; y > 0 && y < 1)
+                ys.push_back(y);
+    std::sort(ys.begin(), ys.end());
+}
+
+const std::vector<float>& glass_mesh(int cols, int rows, float low)
+{
+    static std::map<std::pair<int, int>, std::vector<float>> made;
+    static std::vector<float> moved;
+    std::vector<float>& at = low > 0 ? moved : made[{cols, rows}];
+    if (low > 0)
+        at.clear();
+    if (!at.empty())
+        return at;
+    const float end = 0.5f / fd::kGlassTall;
+    std::vector<float> xs, ys{0, end};
+    for (float from : {0.0f, 2.0f})
+        for (int i = 0; i <= cols; i++)
+            xs.push_back(from + (float)i / (float)cols);
+    for (int i = 1; i < rows; i++)
+        ys.push_back((float)i / (float)rows);
+    ys.insert(ys.end(), {1 - end, 1});
+    if (low > 0)
+        glass_folds(ys, low, 0, 1);
+    for (size_t r = 0; r + 1 < ys.size(); r++) {
+        at.insert(at.end(), {xs.front(), ys[r]});
+        for (float x : xs)
+            at.insert(at.end(), {x, ys[r], x, ys[r + 1]});
+        at.insert(at.end(), {xs.back(), ys[r + 1]});
+    }
+    return at;
+}
+
+void draw_glass(Gpu& g, const GlDraw& d, const GlDraw& on, const fd::GlRect& r, bool dry = false)
+{
+    const fd::GlGlass v = fd::glass_of(d);
+    const bool page = on.op == GlOp::Quad;
+    const Prog& p = g.glass[page][v.song < 1];
+    Buf& b = g.bufs[d.src[0]];
+    const float bw = (float)b.w, bh = (float)b.h, h = (float)(d.sub[0].y1 - d.sub[0].y0) - v.lit,
+                w = (float)(d.sub[0].x1 - d.sub[0].x0);
+    float m[16];
+    fd::gl_rect(m, dry ? -2 * g.vw : 0, 0, g.vw, g.vh, g.vw, g.vh);
+    use(g, p);
+    blend(g, on.op == GlOp::Glass);
+    if (page) {
+        Buf& own = g.bufs[on.src[0]];
+        Buf& o = pic_at(own, on.sub[0].y0);
+        const fd::GlRect s = lift(on.sub[0], o.top);
+        const float ow = (float)o.w, oh = (float)o.h;
+        const bool fine = on.filter == GlFilter::Linear;
+        float x0 = (on.m[12] + 1) * g.vw / 2, y0 = (on.m[13] + 1) * g.vh / 2, kx = 1, ky = 1, off = 0;
+        if (fine) {
+            kx = (float)(s.x1 - s.x0) / (on.m[0] * g.vw / 2);
+            ky = (float)(s.y1 - s.y0) / (on.m[5] * g.vh / 2);
+            off = g.tie + g.lin_off;
+        } else {
+            x0 = std::round(x0);
+            y0 = std::round(y0);
+        }
+        bind_unit(g, 2, o, fine ? GL_LINEAR : GL_NEAREST);
+        g.gl.Uniform4f(p.st0, ((float)s.x0 + off - x0 * kx) / ow, ((float)s.y0 + off - y0 * ky) / oh, g.vw * kx / ow,
+                       g.vh * ky / oh);
+    }
+    bind_unit(g, 1, g.noise, GL_NEAREST);
+    bind_unit(g, 0, b, GL_LINEAR);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, m);
+    const GLint at[2] = {p.c0, p.c1};
+    for (int k = 0; k < 2; k++)
+        g.gl.Uniform4f(at[k], (float)d.sub[k].x0 / bw, (float)d.sub[k].y0 / bh, w / bw, h / bh);
+    g.gl.Uniform4f(p.c2, v.a, v.b, v.p * (1 + fd::kGlassLag), v.y / g.vh);
+    g.gl.Uniform4f(p.col, (float)(d.color >> 16 & 0xFF) / 255.0f, (float)(d.color >> 8 & 0xFF) / 255.0f,
+                   (float)(d.color & 0xFF) / 255.0f, 0);
+    g.gl.Uniform4f(p.ex, fd::kGlassWide, v.lit / bh, g.vh, 1 / fd::kGlassPage);
+    const float turn = fd::kGlassWide * std::round(((v.a + v.b) / 2 + v.dx + g.vw / 2) / fd::kGlassWide),
+                low = v.dy / g.vh;
+    g.gl.Uniform4f(p.wt, 1.0f / fd::kGlassGrain, turn, v.dx, low);
+    g.gl.Uniform4f(p.opq, 0.5f / w, 0.5f / h, fd::kGlassLag, 0.5f / w * fd::kGlassWide);
+    g.gl.Uniform4f(p.sel, 1 / fd::kGlassRun, 1 / fd::kGlassRail, 1 + fd::kGlassRun, 1 + fd::kGlassRail);
+    g.gl.Uniform1f(p.k, v.level);
+    g.gl.Uniform1f(p.a, v.song);
+    const int all = (int)g.vw, tall = (int)g.vh, edge = (int)v.edge;
+    const bool tab = v.tab_y0 < v.tab_y1;
+    const int x = tab ? std::min((int)v.tab_x, edge) : edge, y0 = tab ? (int)v.tab_y0 : 0, y1 = tab ? (int)v.tab_y1 : 0;
+    const fd::GlRect wide[] = {{0, 0, edge, y0}, {0, y0, x, y1}, {0, y1, edge, tall}},
+                     lit[] = {{edge, 0, all, tall}, {x, y0, edge, y1}};
+    const bool waves = v.song < 1 || v.level < 1, shifts = v.a != v.b;
+    auto part = [&](const fd::GlRect& q, bool rail) {
+        const fd::GlRect o{std::max(q.x0, r.x0), std::max(q.y0, r.y0), std::min(q.x1, r.x1), std::min(q.y1, r.y1)};
+        if (o.x0 >= o.x1 || o.y0 >= o.y1)
+            return;
+        const std::vector<float>& mesh = rail ? glass_mesh(1, waves ? 40 : 1, low)
+                                              : glass_mesh(!waves ? 1 : shifts ? 10 : 16, shifts ? 20 : 1, low);
+        g.gl.Uniform4f(p.rec, rail, v.back, v.light, g.vw);
+        g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, mesh.data());
+        scissor(g, o);
+        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, (GLsizei)(mesh.size() / 2));
+    };
+    for (const fd::GlRect& q : wide)
+        part(q, false);
+    for (const fd::GlRect& q : lit)
+        part(q, true);
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+}
+
+const std::vector<float>& plate_mesh(int rows, const float* m, float low)
+{
+    constexpr int kCols = 8;
+    static std::map<int, std::vector<float>> made;
+    static std::vector<float> moved;
+    const bool flat = fd::gl_upright(m);
+    const float top = (m[13] + 1) / 2, tall = m[5] / 2, foot = flat ? (1 - top) / tall : 1;
+    const bool over = foot > 0 && foot < 0.999f, folds = over || (low > 0 && flat);
+    std::vector<float>& at = folds ? moved : made[rows];
+    if (folds)
+        at.clear();
+    if (!at.empty())
+        return at;
+    std::vector<float> ys;
+    for (int r = 0; r <= rows; r++)
+        ys.push_back((float)r / (float)rows);
+    if (folds) {
+        if (over)
+            ys.push_back(foot);
+        glass_folds(ys, low, top, tall);
+    }
+    for (size_t r = 0; r + 1 < ys.size(); r++) {
+        const float y0 = ys[r], y1 = ys[r + 1];
+        at.insert(at.end(), {0, y0});
+        for (int i = 0; i <= kCols; i++)
+            at.insert(at.end(), {(float)i / kCols, y0, (float)i / kCols, y1});
+        at.insert(at.end(), {1, y1});
+    }
+    return at;
+}
+
+void draw_plate(Gpu& g, const GlDraw& look, const GlDraw& d)
+{
+    const fd::GlGlass v = fd::glass_of(look);
+    const Prog& p = g.plate[v.song < 1];
+    Buf& b = g.bufs[look.src[0]];
+    const float bw = (float)b.w, bh = (float)b.h, h = (float)(look.sub[0].y1 - look.sub[0].y0) - v.lit,
+                w = (float)(look.sub[0].x1 - look.sub[0].x0), gain = (float)d.gain / fd::kGlAlphaOne,
+                own = (float)d.scrim_k / fd::kGlAlphaOne;
+    const bool rail = (float)(d.clip.x0 + d.clip.x1) / 2 >= v.edge;
+    use(g, p);
+    blend(g, std::min(d.alpha, d.scrim_k) < fd::kGlAlphaOne);
+    bind_unit(g, 1, g.noise, GL_NEAREST);
+    bind_unit(g, 0, b, GL_LINEAR);
+    g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+    const GLint at[2] = {p.c0, p.c1};
+    for (int k = 0; k < 2; k++)
+        g.gl.Uniform4f(at[k], (float)look.sub[k].x0 / bw, ((float)look.sub[k].y0 + v.lit) / bh, w / bw, h / bh);
+    g.gl.Uniform4f(p.c2, v.a, v.b, v.p * (1 + fd::kGlassLag), v.y / g.vh);
+    g.gl.Uniform4f(p.col, (float)(d.color >> 16 & 0xFF) / 255.0f, (float)(d.color >> 8 & 0xFF) / 255.0f,
+                   (float)(d.color & 0xFF) / 255.0f, gain);
+    g.gl.Uniform4f(p.st0, (float)(d.scrim >> 16 & 0xFF) / 255.0f * own, (float)(d.scrim >> 8 & 0xFF) / 255.0f * own,
+                   (float)(d.scrim & 0xFF) / 255.0f * own, own);
+    g.gl.Uniform4f(p.rec, rail, v.back, v.light, g.vw);
+    g.gl.Uniform4f(p.ex, fd::kGlassWide, 0, g.vh, 1 / fd::kGlassPage);
+    g.gl.Uniform4f(p.wt, 1.0f / fd::kGlassGrain, (float)d.alpha / fd::kGlAlphaOne, v.dx, v.dy / g.vh);
+    g.gl.Uniform4f(p.opq, 0.5f / w, 0.5f / h, fd::kGlassLag, 0);
+    g.gl.Uniform4f(p.sel, 1 / fd::kGlassRun, 1 / fd::kGlassRail, 1 + fd::kGlassRun, 1 + fd::kGlassRail);
+    g.gl.Uniform1f(p.k, v.level);
+    g.gl.Uniform1f(p.a, v.song);
+    const bool waves = v.song < 1 || v.level < 1 || v.a != v.b;
+    const std::vector<float>& mesh =
+        plate_mesh(!waves ? 1 : d.clip.y1 - d.clip.y0 > fd::glass_px(160) ? 40 : 6, d.m, v.dy / g.vh);
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, mesh.data());
+    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, (GLsizei)(mesh.size() / 2));
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
 }
 
 double mono_us()
@@ -1617,7 +1934,7 @@ int draw_shots(Gpu& g, const GlDraw* d, int count, const fd::GlRect& damage)
         return 0;
     const int from = blend_of(d[1]) ? 1 : 2;
     auto like = [&](int k) {
-        return k < count && d[k].gain == o.gain && d[k].lift == o.lift && d[k].scrim == o.scrim &&
+        return k < count && !d[k].bare && d[k].gain == o.gain && d[k].lift == o.lift && d[k].scrim == o.scrim &&
                d[k].scrim_k == o.scrim_k && blend_of(d[k]) == (k >= from) &&
                d[k].alpha == (k < from ? o.alpha : d[from].alpha);
     };
@@ -1640,7 +1957,7 @@ int draw_shots(Gpu& g, const GlDraw* d, int count, const fd::GlRect& damage)
     float m[16];
     fd::gl_rect(m, 0, 0, g.vw, g.vh, g.vw, g.vh);
     g.gl.UniformMatrix4fv(p.m, 1, 0, m);
-    g.gl.Uniform4f(p.up, off, off, off, g.group == 1 ? 1 : 0);
+    g.gl.Uniform4f(p.up, off, off, off, g.group == kToGroup ? 1 : 0);
     if (fits) {
         g.gl.Uniform4f(p.cp, gain * (1 - mix), gain * (1 - mix), gain * (1 - mix), 0);
         g.gl.Uniform4f(p.wt, gain * mix, gain * mix, gain * mix, 0);
@@ -2244,9 +2561,155 @@ void up(Gpu& g)
         init_fail(gp::kErrGl, "program locations");
     g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);
-    target_kind(g, false);
+    target_kind(g, kToFrame);
     g.gl.Enable(GL_SCISSOR_TEST);
     warm(g);
+}
+
+GLuint noise_texture(Gl& gl)
+{
+    constexpr int n = fd::kGlassGrain;
+    std::vector<uint32_t> px;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++)
+            px.push_back(0x01010101u * (uint32_t)fd::glass_grain(x, y));
+    const GLuint t = own_texture(gl, px.data(), n);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, kRepeat);
+    gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, kRepeat);
+    return t;
+}
+
+struct GroundProg {
+    bool page = false, part = false, two = false;
+};
+
+GroundProg ground_prog(gp::Late k)
+{
+    return {k == gp::Late::GroundPage || k == gp::Late::GroundPageTwo,
+            k == gp::Late::GroundPart || k == gp::Late::GroundPartTwo, k >= gp::Late::GroundFillTwo};
+}
+
+void warm_ground(Gpu& g, GroundProg k)
+{
+    const int n = 16;
+    const uint32_t px[n * n] = {};
+    uint32_t page = 0, tile = 0, onto = 0;
+    for (const auto& [id, b] : g.bufs) {
+        if (fd::board::kGlOwnCopy && b.role == gp::Role::Target && b.fbo && id != g.last)
+            onto = id;
+        if (b.role != gp::Role::Layer || !(b.owned ? b.own : b.tex) || b.w < (uint32_t)n || b.h < (uint32_t)n)
+            continue;
+        uint32_t& to = b.fourcc == DRM_FORMAT_XRGB8888 ? page : tile;
+        if (!to && (b.fourcc == DRM_FORMAT_XRGB8888 || b.fourcc == DRM_FORMAT_ARGB8888))
+            to = id;
+    }
+    GLuint plain = 0, dst = 0, fbo = 0;
+    if (!tile) {
+        Buf b;
+        b.tex = plain = own_texture(g.gl, px, n);
+        b.w = b.h = n;
+        b.fourcc = DRM_FORMAT_ARGB8888;
+        g.bufs[0] = b;
+    }
+    if (!g.noise.tex)
+        g.noise.tex = noise_texture(g.gl);
+    if (!onto) {
+        dst = own_texture(g.gl, px, n);
+        g.gl.GenFramebuffers(1, &fbo);
+    }
+    std::fill(std::begin(g.unit_tex), std::end(g.unit_tex), 0u);
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, onto ? g.bufs[onto].fbo : fbo);
+    if (!onto)
+        g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dst, 0);
+    if (!onto && g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+        init_fail(gp::kErrWarm, "warm up fbo incomplete");
+    const int w = onto ? (int)g.bufs[onto].w : n, h = onto ? (int)g.bufs[onto].h : n;
+    g.gl.Viewport(0, 0, w, h);
+    g.vw = (float)w;
+    g.vh = (float)h;
+    GlDraw look, on;
+    look.op = GlOp::Glass;
+    look.src[0] = look.src[1] = tile;
+    look.sub[0] = look.sub[1] = fd::GlRect{0, 0, n / 2, n};
+    fd::GlGlass v;
+    v.edge = g.vw;
+    v.lit = (float)n / 2;
+    v.song = k.two ? 0.5f : 1.0f;
+    fd::glass_put(look, v);
+    const fd::GlRect px1{0, 0, 1, 1};
+    target_kind(g, k.part ? kToGroup : kToFrame);
+    if (k.part) {
+        on.bare = fd::kGlPlate;
+        on.clip = px1;
+        fd::gl_rect(on.m, onto ? -2 * g.vw : 0, 0, g.vw, g.vh, g.vw, g.vh);
+        scissor(g, px1);
+        for (uint32_t own : {fd::kGlAlphaOne, 0u}) {
+            on.scrim_k = own;
+            draw_plate(g, look, on);
+        }
+    } else {
+        on.op = k.page ? GlOp::Quad : GlOp::Fill;
+        on.src[0] = page ? page : tile;
+        on.sub[0] = fd::GlRect{0, 0, n, n};
+        fd::gl_rect(on.m, 0, 0, n, n, g.vw, g.vh);
+        draw_glass(g, look, on, px1, onto != 0);
+    }
+    g.gl.Flush();
+    if (GLenum e = g.gl.GetError())
+        init_fail(gp::kErrWarm, "warm up gl error 0x%x", e);
+    g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+    if (fbo && g.gl.DeleteFramebuffers)
+        g.gl.DeleteFramebuffers(1, &fbo);
+    if (!tile)
+        g.bufs.erase(0);
+    if (plain || dst) {
+        const GLuint ts[] = {plain, dst};
+        g.gl.DeleteTextures(2, ts);
+        std::fill(std::begin(g.unit_tex), std::end(g.unit_tex), 0u);
+    }
+}
+
+const Prog& late_prog(Gpu& g, gp::Late k)
+{
+    const GroundProg of = ground_prog(k);
+    if (of.part)
+        return g.plate[of.two] = make_prog(g, plate_fs(of.two).c_str(), kVsPlate);
+    return g.glass[of.page][of.two] = make_prog(g, glass_fs(of.page, of.two).c_str(), kVsGlass);
+}
+
+bool late_whole(const Prog& p, gp::Late k)
+{
+    const GroundProg of = ground_prog(k);
+    return p.s0 >= 0 && p.s1 >= 0 && p.c0 >= 0 && p.c2 >= 0 && p.col >= 0 && p.rec >= 0 && p.ex >= 0 && p.wt >= 0 &&
+           p.opq >= 0 && p.sel >= 0 && (p.s2 >= 0 || !of.page) && (p.c1 >= 0 || !of.two) &&
+           (p.st0 >= 0 || !(of.page || of.part));
+}
+
+void on_make(Gpu& g, const gp::Make& m)
+{
+    if (m.id >= gp::kLates || !gp::late_ground(m.id) || g.made >> m.id & 1)
+        bad("make", m.type, sizeof m);
+    const gp::Late k = (gp::Late)m.id;
+    const double t = mono_us();
+    if constexpr (kBgal)
+        bgal::set_at("make", m.id);
+    if (uint32_t e = drain(g.gl))
+        say("gl error 0x%x stood before program %s", e, gp::kLateNames[m.id]);
+    g_making = m.id;
+    const Prog& p = late_prog(g, k);
+    if (!late_whole(p, k))
+        init_fail(gp::kErrGl, "program locations");
+    warm_ground(g, ground_prog(k));
+    g_making = gp::kLates;
+    g.made |= 1u << m.id;
+    say("program %s made in %.1f ms", gp::kLateNames[m.id], (mono_us() - t) / 1000);
+    gp::Ack a;
+    a.type = gp::kMade;
+    a.id = m.id;
+    a.ok = 1;
+    if (!send_msg(&a, sizeof a))
+        _exit(4);
 }
 
 void own_free(Gpu& g, Buf& b)
@@ -3266,7 +3729,17 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         g.gl.Finish();
         at = mono_us();
     }
-    target_kind(g, t.role == gp::Role::Group);
+    target_kind(g, t.role == gp::Role::Group ? kToGroup : kToFrame);
+    const GlDraw* const look = !fd::board::kStyleUi ? c.draws + c.count
+                                                    : std::find_if(c.draws, c.draws + c.count, [](const GlDraw& d) {
+                                                          return d.op == GlOp::Glass;
+                                                      });
+    const bool glass = look != c.draws + c.count;
+    if (const uint32_t need = glass && fd::glass_of(*look).song < 1 ? gp::kLateGroundTwo : gp::kLateGroundOne;
+        glass && (g.made & need) != need)
+        bad("frame", f.type, (ssize_t)n);
+    if (t.role == gp::Role::Target)
+        g.last = c.target;
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     g.gl.Viewport(0, 0, (GLsizei)t.w, (GLsizei)t.h);
@@ -3281,9 +3754,16 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         g.issue_us.assign(c.count, 0.0f);
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
+        if (glass)
+            target_kind(g, d.op == GlOp::Glass     ? kToGlass
+                           : d.bare == fd::kGlVeil ? kToVeil
+                           : d.bare == fd::kGlAdd  ? kToAdd
+                           : d.bare == fd::kGlPlate ? kToGroup
+                           : d.bare                ? kToGround
+                                                   : kToGroup);
         if constexpr (kBare) {
             const double from = issue ? mono_us() : 0;
-            if (const int n = draw_shots(g, &d, (int)(c.count - i), c.damage)) {
+            if (const int n = d.bare ? 0 : draw_shots(g, &d, (int)(c.count - i), c.damage)) {
 #if FD_DEVCTL
                 static bool said = false;
                 if (!std::exchange(said, true))
@@ -3302,7 +3782,11 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             continue;
         double i_at = issue ? mono_us() : 0;
         scissor(g, r);
-        if (d.op == GlOp::Mix)
+        if (glass && (d.op == GlOp::Glass || d.bare == fd::kGlLit))
+            draw_glass(g, *look, d, r);
+        else if (glass && d.bare == fd::kGlPlate)
+            draw_plate(g, *look, d);
+        else if (d.op == GlOp::Mix)
             draw_mix(g, d, r);
         else
             draw(g, d, r, gp::frame_cells(f));
@@ -3446,6 +3930,8 @@ int main()
         }
         if (type == gp::kForget && n == (ssize_t)sizeof(gp::Forget))
             on_forget(g, *(const gp::Forget*)buf);
+        else if (type == gp::kMake && n == (ssize_t)sizeof(gp::Make))
+            on_make(g, *(const gp::Make*)buf);
         else if (type == gp::kFrame && n >= (ssize_t)gp::kFrameHead)
             on_frame(g, *(const gp::Frame*)buf, (size_t)n);
         else if (kUp && type == gp::kSpans && n >= (ssize_t)sizeof(gp::SpanMsg))

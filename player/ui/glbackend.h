@@ -1060,6 +1060,7 @@ public:
     bool layer_near(uint16_t layer) const;
     bool warm_drag(int64_t end);
     void rest_step(const RestTick& tick);
+    void late_step(const RestTick& tick);
     void own_style(bool on);
     void own_leave(bool on);
     bool own_leaving() const;

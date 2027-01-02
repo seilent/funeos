@@ -28,6 +28,7 @@ gfx/font.cpp
 gfx/font.h
 gfx/fontcase.h
 gfx/fontkey.h
+gfx/glass.h
 gfx/glyph.cpp
 gfx/glyph.h
 gfx/kernels.cpp

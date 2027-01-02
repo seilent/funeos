@@ -9,6 +9,7 @@
 #include "../core/fx.h"
 #include "../gfx/canvas.h"
 #include "../gfx/compose.h"
+#include "../gfx/glass.h"
 #include "../gfx/mip.h"
 #include "../gfx/xform.h"
 
@@ -59,7 +60,12 @@ struct Op {
     Seam seam = Seam::None;
     bool solid = false, luma = false, under = false, stands = false, rims = false, smooth = false, soft = false;
     bool turn = false;
+    bool veil = false, pane = false, bare = false, wipe = false;
     uint8_t inner = 0;
+    uint8_t plate = 0, lit = 0;
+    bool sung = false;
+    uint32_t own = 0;
+    int own_a = 256, way = 256;
     int level = 0;
     int ox = 0, oy = 0;
     GrainPic grain;
@@ -97,6 +103,27 @@ struct DamageList {
     }
 };
 
+struct GlassLook {
+    bool on = false, back = false;
+    Rect tile, was, tab;
+    uint32_t rail = 0;
+    int lit = 0, edge = kPortraitW;
+    uint16_t page = 0;
+    uint32_t turn = 0;
+    float a = 0, b = 0, p = 0, y = 0, song = 1, light = 1, level = 1;
+    GlassDrift drift;
+
+    bool same(const GlassLook& o) const
+    {
+        return on == o.on && (!on || (back == o.back && same_rect(tile, o.tile) && same_rect(was, o.was) &&
+                                      same_rect(tab, o.tab) && lit == o.lit && edge == o.edge && page == o.page &&
+                                      turn == o.turn && a == o.a && b == o.b && p == o.p && y == o.y &&
+                                      song == o.song && light == o.light && level == o.level && rail == o.rail &&
+                                      drift.x == o.drift.x && drift.y == o.drift.y));
+    }
+    bool ground(uint16_t layer) const { return layer == page || layer == page + 1; }
+};
+
 struct Frame {
     static constexpr int kOps = board::kFrameOps, kHoms = 8;
     uint32_t ground = 0;
@@ -112,6 +139,7 @@ struct Frame {
     int phase = 0, over = 0;
     uint32_t flags = 0;
     uint32_t run = 0;
+    GlassLook glass;
 
     Frame() = default;
     Frame(const Frame& o) { *this = o; }
@@ -134,6 +162,7 @@ struct Frame {
         over = o.over;
         flags = o.flags;
         run = o.run;
+        glass = o.glass;
         for (Op* op = ops; op < ops + n; op++)
             for (int k = 0; op->xf.hom && k < nh; k++)
                 if (op->xf.hom == o.homs + k)
@@ -155,7 +184,9 @@ struct Frame {
         over = ov;
         flags = fl;
         run = 0;
+        glass = {};
     }
+    bool glassed(int i) const { return glass.on && i == n - 1; }
     Op* add(OpKind k, uint16_t id)
     {
         if (n >= kOps) {
@@ -599,6 +630,8 @@ struct FrameScratch {
     uint32_t held_rebuilds[4] = {};
     uint64_t held_px = 0;
     Rect held_stale_rect;
+    std::unique_ptr<FrameScratch> glass_sc[3];
+    std::unique_ptr<Buffer> glass_px[3];
 
     FrameScratch();
     ~FrameScratch();

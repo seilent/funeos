@@ -23,6 +23,7 @@
 
 #include "../core/crash.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/memledger.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
@@ -768,7 +769,8 @@ bool GlClient::start()
     busy_at_ = t;
     inflight_ = 0;
     done_base_ = stats_.done;
-    caps_ = 0;
+    caps_ = made_ = 0;
+    making_ = gp::kLates;
     send_errno_ = 0;
     fault_ = GlFault::None;
     why_.clear();
@@ -1047,6 +1049,20 @@ void GlClient::on_msg(const unsigned char* m, ssize_t n, int fd)
         it->second.acked = true;
         return;
     }
+    if (type == gp::kMade && n == (ssize_t)sizeof(gp::Ack) && fd < 0) {
+        gp::Ack a;
+        memcpy(&a, m, sizeof a);
+        if (making_ == gp::kLates || a.id != making_)
+            return bad("no such program asked for,");
+        const char* name = gp::kLateNames[a.id];
+        if (!a.ok)
+            return fail(GlFault::Init, std::string("program ") + name + " not made");
+        log_event("funeos: gl made %s at %lld ms, in %.1f ms\n", name, (long long)(now() / 1000000),
+                  (now() - make_at_) / 1e6);
+        made_ |= 1u << a.id;
+        making_ = gp::kLates;
+        return;
+    }
     if constexpr (board::kGlUpSpans > 0)
         if (type == gp::kMissed && n == (ssize_t)sizeof(gp::Missed) && fd < 0) {
             gp::Missed a;
@@ -1181,6 +1197,9 @@ void GlClient::service()
                 break;
             }
     }
+    if (state_ == GlState::Up && making_ != gp::kLates && t >= make_until_)
+        fail(GlFault::Hung, std::string("program ") + gp::kLateNames[making_] + ": no answer in " +
+                                std::to_string(cfg_.hung_ns / 1000000) + " ms");
     if (state_ == GlState::Up) {
         for (Pend& p : frames_) {
             if (p.done && p.signaled)
@@ -1217,6 +1236,8 @@ int64_t GlClient::next_deadline() const
         for (const auto& kv : imps_)
             if (!kv.second.acked || kv.second.forgetting)
                 d = std::min(d, kv.second.deadline);
+        if (making_ != gp::kLates)
+            d = std::min(d, make_until_);
         for (const Pend& p : frames_)
             if (!(p.done && p.signaled))
                 d = std::min(d, p.late ? p.hung_at : p.late_at);
@@ -1322,6 +1343,21 @@ bool GlClient::forget(uint32_t id)
         return false;
     it->second.forgetting = true;
     it->second.deadline = now() + cfg_.ack_ns;
+    return true;
+}
+
+bool GlClient::make(uint32_t late)
+{
+    if (state_ != GlState::Up || making_ != gp::kLates || late >= gp::kLates || !(gp::kLateGround >> late & 1) ||
+        made_ >> late & 1)
+        return false;
+    gp::Make m;
+    m.id = late;
+    if (send(&m, sizeof m) != GlRefuse::None)
+        return false;
+    making_ = late;
+    make_at_ = now();
+    make_until_ = make_at_ + cfg_.hung_ns;
     return true;
 }
 

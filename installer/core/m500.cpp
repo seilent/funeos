@@ -90,11 +90,6 @@ std::string flow_write(const Journal& j, const std::string& part)
     return v;
 }
 
-struct M5Slots {
-    int hiby = -1, live = -1, put = -1;
-    bool seen = false, touched = false, ran = false;
-};
-
 M5Slots slots_of(const Journal& j)
 {
     M5Slots k;
@@ -123,6 +118,18 @@ M5Slots slots_of(const Journal& j)
         }
     }
     return k;
+}
+
+bool unswitched(const Journal& j, int slot)
+{
+    bool wrote = false;
+    for (const auto& l : j.lines()) {
+        if (l.first == "write" && head_word(l.second) == slot_part(kParts[0], slot))
+            wrote = true;
+        else if (l.first == "switch" && slot_index(head_word(l.second)) == slot)
+            wrote = false;
+    }
+    return wrote;
 }
 
 bool flow_has(const Journal& j, const std::string& key, const std::string& value)
@@ -1109,6 +1116,14 @@ bool Flow::m5_whole(Fastboot& fb, int slot)
            m5_reads(fb, "slot-unbootable:" + slot_letter(slot)) == "no";
 }
 
+bool Flow::m5_hiby(Fastboot& fb, int slot)
+{
+    if (m5_reads(fb, "slot-successful:" + slot_letter(slot)) != "yes")
+        return false;
+    std::string starts = m5_reads(fb, "slot-retry-count:" + slot_letter(slot));
+    return starts.size() == 1 && starts[0] >= '0' && starts[0] < kOwnStarts[0];
+}
+
 int Flow::m5_signs(Fastboot& fb, int slot)
 {
     std::string here = slot_letter(slot), other = slot_letter(1 - slot);
@@ -1123,9 +1138,8 @@ int Flow::m5_signs(Fastboot& fb, int slot)
     return hiby ? 1 - slot : -1;
 }
 
-bool Flow::m5_home(Fastboot& fb, int slot, bool live, int& to, Step& w)
+bool Flow::m5_home(Fastboot& fb, int slot, const M5Slots& k, bool live, int& to, Step& w)
 {
-    M5Slots k = slots_of(j_);
     to = k.hiby;
     bool record = k.hiby == slot || live;
     if (!record)
@@ -1156,15 +1170,21 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
 {
     M5Slots k = slots_of(j_);
     std::string here = slot_letter(slot);
+    int android = slot_index(m5_.slot);
+    const bool read = k.hiby >= 0 && (android == k.hiby || m5_.runs == 1 - k.hiby);
+    if (kind_ == "m500-restore" && k.hiby >= 0 && !read && !flow_wrote() && !unswitched(j_, 1 - k.hiby) &&
+        !m5_hiby(fb, k.hiby) && m5_hiby(fb, 1 - k.hiby) && m5_reads(fb, "snapshot-update-status") == "none") {
+        io_.log.line("m500 the record names slot " + slot_letter(k.hiby) + " HiBy's, the player does not");
+        k = M5Slots();
+    }
     bool live = k.live == slot && k.hiby == 1 - slot &&
                 (m5_.runs == slot || m5_reads(fb, "slot-successful:" + here) != "yes" ||
                  m5_reads(fb, "slot-retry-count:" + here) == kOwnStarts);
     if (m5_cut(fb, w))
         return false;
     if (kind_ == "m500-restore")
-        return m5_home(fb, slot, live, to, w);
-    int android = slot_index(m5_.slot);
-    if (k.hiby < 0 || (android < 0 && k.hiby != slot && !live)) {
+        return m5_home(fb, slot, k, live, to, w);
+    if (k.hiby < 0 || (android != k.hiby && k.hiby != slot && (!live || m5_hiby(fb, slot)))) {
         w = m5_stop("not_seen", fill(kM500NotSeen, {io_.ui.restore_hiby(false)}));
         return false;
     }
@@ -1193,11 +1213,17 @@ bool Flow::m5_slots(Fastboot& fb, int slot, int& to, Step& w)
         code = "first_start";
         text = kM500FirstStart;
     }
+    const bool sure = text || read || m5_hiby(fb, k.hiby);
     if (m5_cut(fb, w))
         return false;
     if (text) {
         w = m5_stop(code, text);
         fb.reboot();
+        return false;
+    }
+    if (!sure) {
+        io_.log.line("m500 the player does not confirm that HiBy's firmware is in slot " + slot_letter(k.hiby));
+        w = m5_stop("not_seen", fill(kM500NotSeen, {io_.ui.restore_hiby(false)}));
         return false;
     }
     bool stale = m5_.home && !j_.get("rootfs_inode").empty();

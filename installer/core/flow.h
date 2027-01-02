@@ -207,6 +207,11 @@ struct DxRun {
 
 constexpr int kM500CutsMax = 5;
 
+struct M5Slots {
+    int hiby = -1, live = -1, put = -1;
+    bool seen = false, touched = false, ran = false;
+};
+
 struct M5Run {
     M500Release rel;
     std::string model, slot, read_fw, inode, wait, inf, init, idle, boot_id;
@@ -611,8 +616,9 @@ private:
     bool m5_put_in(int slot) const;
     bool m5_spent(Fastboot& fb, int slot);
     bool m5_whole(Fastboot& fb, int slot);
+    bool m5_hiby(Fastboot& fb, int slot);
     int m5_signs(Fastboot& fb, int slot);
-    bool m5_home(Fastboot& fb, int slot, bool live, int& to, Step& w);
+    bool m5_home(Fastboot& fb, int slot, const M5Slots& k, bool live, int& to, Step& w);
     bool m5_slots(Fastboot& fb, int slot, int& to, Step& w);
     bool m5_asks(Adb* a, bool android, Step& w);
     bool m5_battery(Adb* a, bool android, Step& w);

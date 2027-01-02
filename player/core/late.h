@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 
 namespace fd {
@@ -37,6 +38,23 @@ private:
     std::string dir_;
     bool staged_ = false, late_ = false, audio_mark_ = false, radios_ = false, audio_ = false;
     int64_t home_ = -1, wait_ms_ = 0, poll_at_ = 0;
+    int fd_ = -1;
+};
+
+class SoundGate {
+public:
+    ~SoundGate() { close(); }
+    void start(const char* dir, std::function<bool()> absent, int64_t now, int64_t wait_ms);
+    int fd() const { return fd_; }
+    void read();
+    bool waits(int64_t now);
+    int64_t next_at() const { return fd_ < 0 ? -1 : until_; }
+
+private:
+    void close();
+
+    std::function<bool()> absent_;
+    int64_t from_ = 0, until_ = 0;
     int fd_ = -1;
 };
 

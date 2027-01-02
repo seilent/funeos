@@ -25179,6 +25179,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<fa::RouteSink> usb_route;
     std::unique_ptr<fa::BoardMixer> mixer;
 #endif
+    SoundGate sound_gate;
     fa::PipeSink bt_pipe;
     bt_pipe.require(board::kRtGrant);
     std::unique_ptr<fa::RouteSink> route;
@@ -25221,6 +25222,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
             engine->set_rt_required(board::kRtGrant);
+            if (sys_on && !board::kLateStage)
+                sound_gate.start(fa::kSoundDev, [&mixer] { return mixer->absent(); }, now_ns() / 1000000, kLateWaitMs);
+            if (sound_gate.fd() >= 0)
+                watch(sound_gate.fd());
         } else {
             fprintf(stderr, "funeos: no audio output on %s\n", board::kName);
         }
@@ -26656,6 +26661,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 sys->bridge_up();
             return;
         }
+        if (!mixer->ok())
+            fprintf(stderr, "funeos: no sound mixer on %s, output and volume are not set\n", board::kName);
         engine->set_mixer(mixer->ok() ? mixer.get() : nullptr);
         if (!engine->start(10)) {
             fprintf(stderr, "funeos: audio engine start failed\n");
@@ -27448,6 +27455,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(bt_cover->next_at(nms));
         if (late.next_at() >= 0)
             limit(late.next_at());
+        if (sound_gate.next_at() >= 0)
+            limit(sound_gate.next_at());
         if (lib_watch.next_at() >= 0)
             limit(lib_watch.next_at());
 #if FD_NET
@@ -28034,6 +28043,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
             } else if (late.fd() >= 0 && fd == late.fd()) {
                 late.read();
+            } else if (sound_gate.fd() >= 0 && fd == sound_gate.fd()) {
+                sound_gate.read();
             } else {
 #if FD_DEVCTL
                 size_t had = evs.size();
@@ -29380,7 +29391,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             motiondump_done(pd);
 #endif
         }
-        if (late.audio(now_ns() / 1000000)) {
+        if (!sound_gate.waits(now_ns() / 1000000) && late.audio(now_ns() / 1000000)) {
             int64_t t = now_ns();
             start_audio();
             log_info("funeos: audio start took %lld us\n", (long long)((now_ns() - t) / 1000));

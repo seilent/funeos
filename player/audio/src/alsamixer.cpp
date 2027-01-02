@@ -205,6 +205,14 @@ bool AlsaMixer::open()
     return mixer_ != nullptr;
 }
 
+bool AlsaMixer::absent() const
+{
+    if (mixer_ || closed_ || !fd::board::kPcmCleared)
+        return false;
+    int c = *fd::board::kInternalCardId ? find_card(kSoundDir, fd::board::kInternalCardId) : int(card_);
+    return c < 0 || access((std::string(kSoundDev) + "/controlC" + std::to_string(c)).c_str(), F_OK) != 0;
+}
+
 bool AlsaMixer::load_tables()
 {
     for (const fd::board::CodecTable& t : fd::board::kCodecTables) {

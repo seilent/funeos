@@ -1,6 +1,7 @@
 #include "late.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <sys/inotify.h>
@@ -140,6 +141,55 @@ int64_t LateGate::next_at() const
 }
 
 void LateGate::close()
+{
+    if (fd_ >= 0)
+        ::close(fd_);
+    fd_ = -1;
+}
+
+void SoundGate::start(const char* dir, std::function<bool()> absent, int64_t now, int64_t wait_ms)
+{
+    close();
+    absent_ = std::move(absent);
+    if (!absent_())
+        return;
+    fd_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd_ < 0 || inotify_add_watch(fd_, dir, IN_CREATE | IN_MOVED_TO) < 0) {
+        fprintf(stderr, "funeos: sound card not there, %s not watched: %s\n", dir, strerror(errno));
+        close();
+        return;
+    }
+    if (!absent_()) {
+        close();
+        return;
+    }
+    from_ = now;
+    until_ = now + wait_ms;
+    fprintf(stderr, "funeos: sound card not there yet, the audio start waits for it\n");
+}
+
+void SoundGate::read()
+{
+    if (fd_ < 0)
+        return;
+    alignas(inotify_event) char buf[4096];
+    while (::read(fd_, buf, sizeof buf) > 0) {
+    }
+}
+
+bool SoundGate::waits(int64_t now)
+{
+    if (fd_ < 0)
+        return false;
+    bool gone = absent_();
+    if (gone && now < until_)
+        return true;
+    fprintf(stderr, "funeos: sound card %s after %lld ms\n", gone ? "not there" : "there", (long long)(now - from_));
+    close();
+    return false;
+}
+
+void SoundGate::close()
 {
     if (fd_ >= 0)
         ::close(fd_);

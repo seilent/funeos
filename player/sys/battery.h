@@ -7,6 +7,7 @@
 #include <memory>
 #include <pthread.h>
 #include <string>
+#include <type_traits>
 
 #include "../board/board.h"
 
@@ -96,6 +97,12 @@ private:
         char status[32] = {};
     };
     struct Shared;
+    struct Unplug {
+        bool cable = false;
+        int from = -1, raw = -1, rest = -1;
+        int64_t at = 0;
+    };
+    struct NoUnplug {};
     static void read_cable(const BatteryPaths& p, Facts& f);
     static void read_level(const BatteryPaths& p, Facts& f);
     static void read_heat(const BatteryPaths& p, Facts& f);
@@ -122,6 +129,7 @@ private:
     int cap_ = -1, raw_ = -1, ac_ = -1, usb_ = -1, lowbatt_ = 0, flags_ = 0, low_n_ = 0, quiet_ = 0, mv_ = 0;
     int heat_ = kNoHeat, heat_n_ = 0, heat_kinds_ = 0, flow_n_ = 0, flow_ = -1;
     DrainWatch drains_;
+    [[no_unique_address]] std::conditional_t<board::kBatteryGauge, NoUnplug, Unplug> unplug_;
     std::array<int, kHeatKinds> heat_raw_{};
     bool ext_ = false, powered_ = false, fired_ = false, poll_ = false, hurry_ = false, drain_ = false;
     bool drain_told_ = false;

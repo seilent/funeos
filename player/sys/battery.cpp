@@ -9,6 +9,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
+#include <type_traits>
 #include <unistd.h>
 #include <utility>
 
@@ -22,7 +23,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kBatteryStack = 65536;
-constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000;
+constexpr int64_t kLevelStepMs = 60000, kLevelGapMs = 300000, kShownHoldMs = 8000, kUnplugHoldMs = 900000;
 constexpr int kLowLevel = 16, kHeatPolls = 4, kFlowPolls = 4;
 constexpr int64_t kSettleMs = 30000, kHeatGapMs = board::kHeatScale.empty() ? 60000 : 90000, kHeatSleptMs = 1000;
 
@@ -70,6 +71,30 @@ int heat_tenths(int raw)
         return t[i][1] + (int)((int64_t)(t[i][0] - raw) * (t[i][1] - t[i - 1][1]) / (t[i - 1][0] - t[i][0]));
     }
     return raw;
+}
+
+template <class U> int unplugged(U& u, int raw, int shown, bool cable, bool gap, int64_t now)
+{
+    if constexpr (std::is_empty_v<U>) {
+        return raw;
+    } else {
+        int was = std::exchange(u.raw, raw);
+        if (std::exchange(u.cable, cable) != cable) {
+            u.from = cable ? -1 : shown;
+            u.rest = -1;
+            u.at = now;
+        }
+        if (cable || raw < kLowLevel || u.from <= raw)
+            return raw;
+        if (u.rest < 0 && (gap || now - u.at >= kUnplugHoldMs)) {
+            u.rest = std::max(gap ? was : raw, kLowLevel + 1);
+            log_event("funeos: battery %d %% after the unplug, shown %d %%\n", u.rest, shown);
+        }
+        int level = u.rest < 0 ? u.from
+                               : kLowLevel + (u.from - kLowLevel) * (std::min(raw, u.rest) - kLowLevel) /
+                                                 (u.rest - kLowLevel);
+        return std::max(raw, std::min(level, 2 * raw - kLowLevel));
+    }
 }
 
 }
@@ -203,13 +228,14 @@ int Battery::paced(int raw)
     int64_t now = clock_ms(CLOCK_BOOTTIME);
     bool up = charging(), gap = now - std::exchange(level_at_, now) >= kLevelGapMs;
     bool as_read = raw < 0 || cap_ < 0 || gap || status_ == "Full" || (!up && std::min(raw, cap_) < kLowLevel);
-    if (as_read || (up ? raw <= cap_ : raw >= cap_)) {
+    int to = raw < 0 ? raw : unplugged(unplug_, raw, cap_, on_cable(), gap, now);
+    if (as_read || (up ? to <= cap_ : to >= cap_)) {
         paced_at_ = now;
-        return as_read ? raw : cap_;
+        return as_read ? to : cap_;
     }
     int64_t n = (now - paced_at_) / kLevelStepMs;
     paced_at_ += n * kLevelStepMs;
-    return up ? (int)std::min<int64_t>(raw, cap_ + n) : (int)std::max<int64_t>(raw, cap_ - n);
+    return up ? (int)std::min<int64_t>(to, cap_ + n) : (int)std::max<int64_t>(to, cap_ - n);
 }
 
 void Battery::show_status()

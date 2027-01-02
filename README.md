@@ -1,6 +1,7 @@
 # funeOS
 
-A Zune HD style music player for the TempoTec V1, the HiBy R1 and the Sony NW-A105.
+A Zune HD style music player with 60 fps animations, for the TempoTec V1, the HiBy R1 and M500 and the Sony players
+listed under [Devices](#devices).
 
 <table>
 <tr><td align="center"><img src="media/turnstile.gif" width="180"><br>Turnstile</td><td align="center"><img src="media/lyrics.gif" width="180"><br>Lyrics</td><td align="center"><img src="media/saver.gif" width="180"><br>Saver</td></tr>
@@ -13,47 +14,59 @@ A Zune HD style music player for the TempoTec V1, the HiBy R1 and the Sony NW-A1
 
 Taken on the NW-A105.
 
+## Bluetooth
+
+- Headphones and speakers over LDAC, aptX HD, aptX, AAC and SBC, with the best codec picked automatically
+- Car pairing support
+- Song tags over Bluetooth: title, artist and album
+
 ## Install
 
-Images are on [funeos.com](https://funeos.com). For the NW-A105 there is also funeos-install.exe, a Windows installer
-that downloads the image and takes you through a backup and the install.
+Images and install steps for each player: [the download page](https://funeos.com/download/).
 
-Updates come from funeos.com, the card or the phone. AUTO UPDATE: Settings > system > ABOUT > UPDATE FIRMWARE. Off by
-default.
+Updates over Wi-Fi, from the card or the phone, with optional automatic updates: Settings > system > ABOUT > UPDATE
+FIRMWARE.
 
 ## funeCOMP
 
-funeOS works best with [funeCOMP](https://github.com/seilent/funecomp), the Android app. Over Bluetooth, the phone
-controls playback, the queue, the library, settings and EQ, and sends the player lyrics and artist photos. Music on
-the phone plays on the V1 through its headphone jack.
-
-To pair: Settings > system > PHONE APP, then PAIR PHONE APP. The APK is on [funeos.com](https://funeos.com).
+Android companion app: [funeCOMP](https://github.com/seilent/funecomp). Control of playback, the queue, the library,
+settings and EQ over Bluetooth, and lyrics and artist photos from the phone.
 
 ## Web UI
 
-Over Wi-Fi, in the Zune desktop's style: Settings > connect > WEB UI.
+The library and playlists in a browser, with uploads to the player, in the Zune desktop's style. Over Wi-Fi: Settings >
+connect > WEB UI. Over USB: Settings > connect > USB MODE > WEB UI.
 
 ## Playback
 
-- FLAC, ALAC, AAC, MP3, Opus, Vorbis, WAV, AIFF, APE, WavPack, DSF and DFF, gapless, up to 384 kHz (192 kHz on the NW-A105)
-- Parametric and graphic EQ, ReplayGain, crossfeed and crossfade
-- Bluetooth headphones over LDAC, aptX, AAC or SBC, and USB DAC on the V1 and R1
+- FLAC, ALAC, AAC, MP3, Opus, Vorbis, WAV, AIFF, APE, WavPack, DSF and DFF, gapless, up to 384 kHz (192 kHz on the
+  Sony players and the M500)
+- Parametric and graphic EQ, sound filters, ReplayGain, crossfeed and crossfade
+- USB DAC mode, and output to a USB DAC
+- Internet radio
 - Audiobooks with chapters, resume and 0.75x to 2x
+- EPUB books
+- Tag editor
 - Scrobbling to Last.fm and ListenBrainz
+- Lyrics from LRCLIB and NetEase, artist photos and covers from MusicBrainz, Deezer, TheAudioDB and Discogs
 
 ## Recovery
 
-The V1 and R1 have a recovery that needs no PC: hold Play at boot, or pick RECOVERY in the power menu. A safe version
-of the firmware stays on the card for recovery to flash back. Recovery also has safe mode, the built in player after a
-player update, backup and restore to the card, resets and log copies. I hope you never need it.
+- Install of a version from the card
+- Safe mode
+- Backup and restore to the card
+- Resets
 
-On the NW-A105, recovery is in the power menu under REBOOT > RECOVERY, for installing an image from the card or
-booting Android.
+Opened from the power menu, or by holding Play at boot on the V1 and R1. I hope you never need it.
 
 ## Devices
 
-On the bench: the Sony NW-A30 and NW-A50 series, the iBasso DX160 and the Hidizs AP80. Other devices come once I have
-them.
+- TempoTec V1
+- HiBy R1 and M500
+- Sony NW-A105
+- Sony NW-A30, NW-A40 and NW-A50 series
+
+On the bench: the iBasso DX160 and the Hidizs AP80. Other devices come once I have them.
 
 ## Music in the Screenshots
 

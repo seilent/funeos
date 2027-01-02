@@ -167,6 +167,7 @@ struct Prefs {
     style::UiStyle ui_style = style::UiStyle::Base;
     style::ColorScheme color_scheme = board::kStyleScheme;
     bool dynamic_color = board::kStyleDynamic;
+    bool kasumi = false;
     std::string nothing_picture, nothing_text, nothing_subtext;
     int brightness = (int)(tok::settings_brightnessDefault >> kFxBits);
     int wb = 0;
@@ -271,7 +272,7 @@ struct Prefs {
     }
     bool operator==(const Prefs& o) const
     {
-        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && dynamic_color == o.dynamic_color && brightness == o.brightness && wb == o.wb &&
+        return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && dynamic_color == o.dynamic_color && kasumi == o.kasumi && brightness == o.brightness && wb == o.wb &&
                nothing_picture == o.nothing_picture && nothing_text == o.nothing_text &&
                nothing_subtext == o.nothing_subtext &&
                saver_mode == o.saver_mode && screen_off_s == o.screen_off_s && idle_min == o.idle_min && when_idle == o.when_idle && sleep_pause == o.sleep_pause && charge_limit == o.charge_limit && charge_speed == o.charge_speed &&

@@ -10,6 +10,7 @@
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
+#include "../gfx/glass.h"
 #include "../gfx/wrap.h"
 #include "accent.h"
 #if FD_DEVCTL
@@ -454,6 +455,8 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     art_late_ = art_left_ = false;
     press_drawn_ = verb_drawn_ = {};
+    glass_edge_ = -1;
+    glass_tab_ = {};
     bool moves = running() && (sign_hot(move_.from) || sign_hot(move_.to));
     bool rests = !running() && (sign_hot(front_) || (narrow_ >= 0 && sign_hot(narrow_)));
     sign_built_ = moves ? 2 : rests ? 1 : 0;
@@ -564,6 +567,73 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
                  fx_round(fx_mul(fx_int(256), fold_g(now))), fold_.on ? fold_edge(now) : -1,
                  fold_.on ? fold_cut(now) : 0, verb_drawn_.x0, verb_drawn_.y0, verb_drawn_.x1, verb_drawn_.y1);
 #endif
+}
+
+static_assert(!board::kStyleUi || kGlassPage == px_of(tok::rail_x0), "the ground's waves cross the page to the rail");
+static_assert(kGlassTall == kGlassH, "the ground's mesh has a row where its tile ends");
+
+uint32_t Style::rail_ink() const
+{
+    constexpr uint32_t kBrightest = 0x787878;
+    constexpr double kSign = 3;
+    const Roles& r = roles_;
+    if (!glass_on() || key_contrast(r.key, kBrightest) >= kSign)
+        return r.key;
+    fx lo = 0, hi = kOne;
+    for (int i = 0; i < 7; i++) {
+        const fx mid = (lo + hi) / 2;
+        (key_contrast(key_mix(r.key, r.light, mid), kBrightest) >= kSign ? hi : lo) = mid;
+    }
+    return key_mix(r.key, r.light, fx_mul(hi, (fx)std::lround(glass_level(frame_now_) * kOne)));
+}
+
+void Style::glass(Frame& f, uint16_t first, uint16_t ground, int64_t now) const
+{
+    if (!glass_on() || glass_edge_ < 0 || f.n >= Frame::kOps)
+        return;
+    const GlassRun& g = glass_;
+    GlassLook k;
+    k.on = true;
+    k.back = g.back;
+    k.tile = glass_rect(2 * g.shown);
+    k.was = glass_rect(2 * (1 - g.shown));
+    k.lit = glass_rect(1).y0 - glass_rect(0).y0;
+    k.edge = glass_edge_;
+    k.tab = glass_tab_;
+    k.page = kStyP0;
+    k.rail = roles_.rail;
+    k.level = (float)glass_level(now);
+    k.turn = g.turn;
+    k.a = k.b = (float)g.x;
+    double low = g.y;
+    if (const GlassGo go = glass_go(); go.y) {
+        low += go.y * swipe_d(now) / swipe_span();
+    } else if (go.x) {
+        const int ms = (int)std::max<int64_t>(move_.end - move_.at, 1);
+        const bool swipes = sw_.on && sw_.goal >= 0;
+        const bool across = sw_.side == SwipeSide::Left || sw_.side == SwipeSide::Right;
+        k.b = (float)(g.x + go.x);
+        k.p = swipes ? (float)(swipe_d(now) / swipe_span())
+                     : (float)soft(std::clamp<int64_t>(now - move_.at, 0, ms), ms) / kOne;
+        k.y = (float)(!swipes ? move_.lat : across ? sw_.lat : kPortraitH);
+    }
+    k.drift.y = (float)std::fmod(low, 2.0 * kPortraitH);
+    if (running() && wipes()) {
+        const float at = (float)(now - move_.at) / (float)std::max<int64_t>(move_.end - move_.at, 1);
+        k.light = std::clamp(move_.kind == Kind::Out ? 1 - at : at, 0.0f, 1.0f);
+    }
+    if (g.at >= 0)
+        k.song = std::clamp((float)(now - g.at) / kGlassMs, 0.0f, 1.0f);
+    Op* o = f.add(OpKind::Quad, ground);
+    if (!o)
+        return;
+    const fx scale = fx_div(fx_int(kPortraitH), fx_int(kGlassH));
+    o->layer = kStyGlass;
+    o->version = glass_gen_;
+    o->src = k.tile;
+    o->xf = Xform::at(-fx_mul(scale, fx_int(k.tile.x0)), -fx_mul(scale, fx_int(k.tile.y0)));
+    o->xf.scale = scale;
+    f.glass = k;
 }
 
 void Style::scrub_ops(Frame& f, uint16_t first, int64_t now) const
@@ -2018,6 +2088,7 @@ void Style::card_song(Frame& f, uint16_t first, const PullCard& c, int64_t now) 
             o->src = veil_box(at, a);
             o->rgb = roles_.dark;
             o->a = kVeilA;
+            o->veil = true;
         }
     if (moves)
         track_cover(f, first, c.home ? is : card_cell(is, hero_cell_[0], c.size), at, kScreen, now);
@@ -4119,7 +4190,7 @@ void Style::paint_ask(Canvas& c) const
         if (i < titles)
             draw_line(c, kQuestTitle, qu_.title[(size_t)i], left, s.y0 + kSignWordBase, roles_.light, false);
         else
-            draw_line(c, kTextValue, qu_.info[(size_t)(i - titles)], left, s.y0 + kSignWordBase, roles_.text2, false);
+            draw_line(c, kTextValue, qu_.info[(size_t)(i - titles)], left, s.y0 + kSignWordBase, pane_sub(), false);
     }
     int x0 = left + px_of(tok::rail_toastInset), x1 = px_of(tok::rail_contentX1) - px_of(tok::rail_toastInset);
     int wide = (x1 - x0) * 64;
@@ -4826,7 +4897,7 @@ void Style::paint_quest(Canvas& c) const
             if (at < t)
                 put(i, kQuestTitle, qu_.title[at], roles_.light);
             else
-                put(i, kTextValue, qu_.info[at - t], roles_.text2);
+                put(i, kTextValue, qu_.info[at - t], pane_sub());
         }
         x += px_of(tok::rail_toastInset);
         for (int i = 0; i < qu_.n; i++) {
@@ -4835,7 +4906,7 @@ void Style::paint_quest(Canvas& c) const
         }
         x -= px_of(tok::rail_toastInset);
         for (int r = g.lo(pr_.win); r < g.hi(pr_.win); r++)
-            put(g.slot(r), kTextValue, qu_.rows[(size_t)r], roles_.text2);
+            put(g.slot(r), kTextValue, qu_.rows[(size_t)r], pane_sub());
         return;
     }
     for (const Quest* q : {&qu_, &qo_}) {
@@ -4848,7 +4919,7 @@ void Style::paint_quest(Canvas& c) const
         }
         base += kQuestGap + fonts_.ascent(kTextValue.px) - kQuestLine;
         for (const std::string& l : q->info) {
-            draw_line(c, kTextValue, l, x, base, roles_.text2, false);
+            draw_line(c, kTextValue, l, x, base, pane_sub(), false);
             base += kQuestInfo;
         }
         if (q->level) {
@@ -5110,7 +5181,7 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
         auto at = [&](fx from, int v) { return fx_round(from + fx_mul(k, fx_int(v))); };
         if (Op* o = w > 0 && seen ? f.add(OpKind::Fill, (uint16_t)(first + kListIds + 6)) : nullptr) {
             o->src = {at(bx, in), at(by, in), at(bx, in + w), at(by, box.y1 - box.y0 - in)};
-            o->rgb = shown_.status.charging ? roles_.key : ink;
+            o->rgb = shown_.status.charging ? rail_ink() : ink;
             o->clip = view;
         }
     }
@@ -5149,7 +5220,7 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
         Rect b = battery_level();
         if (Op* o = b.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kListIds + 6))) {
             o->src = {b.x0 + dx, b.y0, b.x1 + dx, b.y1};
-            o->rgb = shown_.status.charging ? roles_.key : roles_.text2;
+            o->rgb = shown_.status.charging ? rail_ink() : pane_sub();
             o->clip = view;
         }
     }
@@ -5193,11 +5264,12 @@ void Style::pull_status_ops(Frame& f, uint16_t first, int e, int64_t now) const
 void Style::paint_pull_head(Canvas& c) const
 {
     const Roles& r = roles_;
+    const uint32_t sub = pane_sub();
     if (!c.clip().intersect(kClockSlot).empty())
         draw_line(c, {Weight::StyleMedium, px_of(tok::rail_statusText)}, head_clock_, kClockSlot.x0,
-                  kClockSlot.y0 + px_of(tok::rail_statusBaseline) - kHeadTop, r.text2, false);
+                  kClockSlot.y0 + px_of(tok::rail_statusBaseline) - kHeadTop, sub, false);
     if (!c.clip().intersect(kMarkSlot).empty())
-        paint_battery(c, kMarkSlot.x1, kMarkSlot.y0 - kHeadTop, head_battery_, head_power_);
+        paint_battery(c, kMarkSlot.x1, kMarkSlot.y0 - kHeadTop, head_battery_, head_power_, sub);
     for (int i = 0; i < 2; i++) {
         const PullHead& h = head_[i];
         auto pair = [&](Rect s, int base, const std::string& name, const std::string& value) {
@@ -5205,7 +5277,7 @@ void Style::paint_pull_head(Canvas& c) const
             draw_line(c, kHeadLine, fit(kHeadLine, name, kHeadW * 64 - (w64 ? w64 + kPullGap * 64 : 0)), s.x0, base,
                       r.light, false);
             if (w64)
-                draw_line(c, kHeadLine, value, s.x1, base, r.text2, true);
+                draw_line(c, kHeadLine, value, s.x1, base, sub, true);
         };
         if (Rect s = head_slot(i); !c.clip().intersect(s).empty()) {
             if (h.percent >= 0)
@@ -5353,7 +5425,7 @@ void Style::paint_pull_list(Canvas& c) const
     const Roles& r = roles_;
     for (int i = 0; i < kDevSlots; i++)
         if (pr_.cell_on[i])
-            paint_pull_text(c, text_slot(i), pr_.cells[i], r.light, r.text2);
+            paint_pull_text(c, text_slot(i), pr_.cells[i], r.light, pane_sub());
     if (pr_.pick >= 0)
         paint_pull_text(c, kPickSlot, pr_.picked, r.on_key, r.on_key);
     else
@@ -5929,7 +6001,7 @@ void Style::paint_mix(Canvas& c) const
     int base = kPickSlot.y0 + fonts_.ascent(kToastTitle.px);
     draw_line(c, kToastTitle, name, 0, base, roles_.light, false);
     draw_line(c, kToastTitle, name, kMixX, base, roles_.on_key, false);
-    draw_line(c, kHeadLine, kMixHint, 2 * kMixX, kPickSlot.y0 + fonts_.ascent(kHeadLine.px), roles_.text2, false);
+    draw_line(c, kHeadLine, kMixHint, 2 * kMixX, kPickSlot.y0 + fonts_.ascent(kHeadLine.px), pane_sub(), false);
 }
 
 void Style::pull_line(int y, int64_t now)
@@ -7193,6 +7265,7 @@ void Style::lock_cover(Frame& f, uint16_t first, fx x, fx y, fx w, Rect view, in
             o->src = veil_box(at, a);
             o->rgb = roles_.dark;
             o->a = kVeilA;
+            o->veil = true;
             o->clip = view;
         }
 }
@@ -7933,6 +8006,7 @@ void Style::flight_ops(Frame& f, uint16_t first, int64_t t, const Fly& at, Rect 
                 bool up = sw_.on && sw_.side == SwipeSide::Bottom && sides_[move_.from].screen != (int)Screen::Np;
                 int part = up ? fx_round(fx_mul(fx_int(256), kOne - p)) : 256;
                 o->a = kVeilA * (bare || own ? 256 - fade_a(bare ? ms - t : t) : part) / 256;
+                o->veil = true;
             }
 }
 
@@ -8096,6 +8170,7 @@ void Style::np_cover(Frame& f, uint16_t first, int side, int64_t now, bool stand
             o->src = veil_box(art, a);
             o->rgb = roles_.dark;
             o->a = kVeilA;
+            o->veil = true;
             o->clip = view;
         }
 }
@@ -8996,6 +9071,7 @@ void Style::track_cover(Frame& f, uint16_t first, int cell, Rect art, Rect view,
                 o->rgb = r.dark;
                 o->a = a;
                 o->clip = view;
+                o->veil = true;
             }
 }
 
@@ -9727,7 +9803,10 @@ void Style::col_ops(Frame& f, uint16_t first, int side, Rect view, int64_t now) 
         int cx = (r.x0 + r.x1) / 2, half = px_of(tok::rail_eqBarW) / 2, zero = col_y(0) - s, y = col_y(gain10) - s;
         r.y0 -= s;
         r.y1 -= s;
-        fill(id, r, key_mix(roles_.dark, roles_.card, g), 256);
+        if (glass_on())
+            fill(id, r, roles_.card, fx_round(fx_mul(fx_int(256), g)));
+        else
+            fill(id, r, key_mix(roles_.dark, roles_.card, g), 256);
         int over = std::min(y, zero), num = over - fonts_.ascent(kEqGain.px) - fonts_.descent(kEqGain.px);
         fill(id + 1, {cx, over, cx + 1, r.y1}, roles_.track, 256);
         fill(id == kOpColPick ? kOpColTrack : kOpColTrack + 1, {cx, r.y0, cx + 1, num}, roles_.track, 256);
@@ -10056,6 +10135,8 @@ void Style::curve_pic(Frame& f, uint16_t first, const Side& sd, Rect view, int64
         o->version = p.ver;
         o->stand = p.stand();
         fx k = kOne * 4 / kPicPart;
+        o->bare = true;
+        o->known = glass_on();
         o->src = {kPicRim, kPicRim, kPicRim + kPicW, kPicRim + kPicH};
         o->xf = Xform::at(fx_int(kPicAt.x0) - k * kPicRim, fx_int(kPicAt.y0 - s) - k * kPicRim);
         o->xf.scale = k;
@@ -10080,8 +10161,13 @@ void Style::curve_pic(Frame& f, uint16_t first, const Side& sd, Rect view, int64
         fill({d.x - d.half, y - d.half, d.x + d.half, y + d.half}, d.rgb);
     }
     for (int k = 0; k < kCurveTiles; k++)
-        if (pic_.tiles >> k & 1)
+        if (int n = f.n; pic_.tiles >> k & 1) {
             set_quad(f, id++, layer, curve_cell(sd, k), 0, kCurveTileY - s, view, 256);
+            for (; n < f.n; n++) {
+                f.ops[n].bare = true;
+                f.ops[n].known = glass_on() && !p.stand();
+            }
+        }
     f.add(OpKind::End, 0);
 }
 
@@ -11050,6 +11136,8 @@ int64_t Style::wake_at(int64_t now) const
         w = w < 0 ? now + kStepMs : std::min(w, now + kStepMs);
     if (int64_t pw = pic_.last + ms_of(tok::rail_answerMs); pic_.on && pic_.stale && !cdrag_.on)
         w = w < 0 ? pw : std::min(w, pw);
+    if (int64_t gw = glass_wake(now); gw >= 0)
+        w = w < 0 ? gw : std::min(w, gw);
     if (next_wake_ >= 0)
         w = w < 0 ? next_wake_ : std::min(w, next_wake_);
     if (scrub_on_ && scrub_to_ >= 0 && scrub_to_ != scrub_at_)
@@ -11468,6 +11556,7 @@ void Style::vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rec
     int h = fx_round(fx_lerp(fx_int(kDigitH), fx_int(kNumberH), vw)), row = mid - h / 2;
     clip = clip.intersect({kScreen.x0, row, kScreen.x1, row + h});
     fx k = fx_lerp(kOne, fx_div(tok::rail_menuNumber, tok::rail_volNumber), vw);
+    const uint32_t ink = rail_ink();
     auto number = [&](int v, int dy) {
         const int* adv = in ? number_w64_ : digit_w64_;
         std::string s = std::to_string(v);
@@ -11492,7 +11581,7 @@ void Style::vol_number(Frame& f, uint16_t& id, fx cx, int mid, fx vw, int a, Rec
                     int x = (cx / (kOne / 64) + x64 + 32) >> 6;
                     o->xf = Xform::at(fx_int(x - m.x0), fx_int(row + dy - m.y0));
                 }
-                o->rgb = roles_.key;
+                o->rgb = ink;
                 o->a = a;
                 o->clip = clip;
             }
@@ -11527,7 +11616,9 @@ void Style::tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int 
         o->clip = clip;
     if (Op* o = in ? nullptr : f.add(OpKind::Fill, first)) {
         o->src = c;
-        o->rgb = roles_.rail;
+        o->rgb = glass_tab_.empty() ? rail_rgb() : roles_.rail;
+        o->pane = glass_on() && glass_tab_.empty();
+        glass_tab_ = glass_tab_.empty() ? c : glass_tab_;
     }
     int full = tab_full(is, now), mid = (c.y0 + c.y1) / 2;
     switch (is.kind) {
@@ -11568,7 +11659,7 @@ void Style::tab_ops(Frame& f, uint16_t first, const TabRun& t, int64_t now, int 
             o->version = mark_gen_;
             o->src = m;
             o->xf = Xform::at(fx_int(x1 - hold_w_[is.word] - m.x0), fx_int(mid - kDigitH / 2 - m.y0));
-            o->rgb = roles_.key;
+            o->rgb = rail_ink();
             o->clip = clip;
         }
         break;
@@ -11969,7 +12060,7 @@ void Style::paint_tab(Canvas& c) const
         int base = (kDigitH + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
         Rect s = tab_slot(i);
         if (!tval_.text[(size_t)i].empty() && !c.clip().intersect(s).empty())
-            draw_line(c, st, tval_.text[(size_t)i], s.x0, s.y0 + base, section ? roles_.on_key : roles_.key, false);
+            draw_line(c, st, tval_.text[(size_t)i], s.x0, s.y0 + base, section ? roles_.on_key : rail_ink(), false);
     }
 }
 
@@ -13382,6 +13473,7 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
             o->src = veil_box(art, a);
             o->rgb = r.dark;
             o->a = kVeilA;
+            o->veil = true;
             o->clip = view;
         }
     press_ops(f, first, side, cut, false, now);
@@ -14612,6 +14704,7 @@ void Style::screen_ops(Frame& f, uint16_t first, int64_t now) const
 void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     const Roles& r = roles_;
+    const uint32_t sign = rail_ink();
     int rx0 = px_of(tok::rail_x0), rx1 = px_of(tok::rail_x1), lx = 0, la = 0;
     const FormRun* mr = menu_run();
     bool pull = !mr && pr_.on;
@@ -14686,11 +14779,14 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     auto rail_id = [&](int id, int past) { return (uint16_t)(first + (one ? kPullIds + past : id)); };
     if (Op* o = f.add(OpKind::Fill, rail_id(kRailGround, 0))) {
         o->src = {edge - fx_round(fx_mul(fx_int(kSetWide), map_wide(now))), kScreen.y0, rx1, kScreen.y1};
-        o->rgb = r.rail;
+        o->rgb = rail_rgb();
+        o->pane = glass_on();
+        glass_edge_ = o->src.x0 + slide;
     }
     bool loud = lfade > 0;
     map_ops(f, (uint16_t)(first + kRailMap), away, (loud ? 256 - lfade : 256) * stays / 256, now);
-    if (live && stays > 0 && !held_still_ && rest_at_ >= 0 && !busy() && stack_.back().screen == Screen::Home) {
+    if (live && stays > 0 && !held_still_ && !glass_wanted() && !glass_on() && rest_at_ >= 0 && !busy() &&
+        stack_.back().screen == Screen::Home) {
         int ia = fx_round(fx_mul(fx_int(stays), tok::rail_idleA));
         int64_t travel = kScreen.y1 + px_of(tok::rail_idleBand3);
         for (int j = 0; j < kIdleBands; j++) {
@@ -14797,10 +14893,10 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         bool old = turn && i == 1;
         ys[i] = key_mid({s.top, s.bottom}) - kMarkSide / 2;
         dys[i] = old ? turn_from_ + fx_round(fx_mul(fx_int(-kMarkRoll - turn_from_), p)) : 0;
-        glyph((uint16_t)(kRailGlyphs + i), marks[i], ys[i], dys[i], 256, r.key, kScreen);
+        glyph((uint16_t)(kRailGlyphs + i), marks[i], ys[i], dys[i], 256, sign, kScreen);
     }
     if (turn)
-        glyph(kRailTurn, now_mark, ys[1], in, 256, r.key, kScreen);
+        glyph(kRailTurn, now_mark, ys[1], in, 256, sign, kScreen);
     auto reach = [&](Rect c, int y) { return c.y0 < y + kMarkSide + pad && c.y1 > y - pad && c.x0 < c.x1; };
     for (size_t i = 0; i < kGlyphs && pf > 0; i++)
         if (reach(prog, ys[i]))
@@ -14823,13 +14919,14 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         int wa = 256 - std::max(lfade, pfade), ga = wa * under / 256 * stays / 256;
         for (int k = 0; k < 2; k++) {
             Rect part = k ? gap : on;
-            uint32_t ink = k ? r.key : r.on_key;
+            uint32_t ink = k ? sign : r.on_key;
             if (part.empty() || ga <= 0)
                 continue;
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailWait + k))) {
                 o->src = part;
                 o->a = ga;
-                o->rgb = k ? r.rail : r.key;
+                o->rgb = k ? rail_rgb() : r.key;
+                o->pane = k && glass_on();
             }
             if (!reach(part, ys[1]))
                 continue;
@@ -14904,7 +15001,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         Rect t{px_of(tok::rail_tickX0) + away, top, px_of(tok::rail_tickX1) + away, bottom};
         if (Op* o = t.x0 < rx1 && under > 0 ? f.add(OpKind::Fill, (uint16_t)(first + kRailTicks + nt)) : nullptr) {
             o->src = t;
-            o->rgb = r.key;
+            o->rgb = sign;
             o->a = under;
         }
         ticks[nt++] = t;
@@ -15335,7 +15432,7 @@ void Style::paint_status(Canvas& c, int right) const
     TextStyle st{Weight::StyleMedium, px_of(tok::rail_statusText)};
     int base = px_of(tok::rail_statusBaseline);
     draw_line(c, st, s.clock, px_of(tok::rail_contentX0), base, r.text2, false);
-    paint_battery(c, right, 0, battery_word(), shown_.status.power);
+    paint_battery(c, right, 0, battery_word(), shown_.status.power, r.text2);
 }
 
 std::string Style::battery_word() const
@@ -15344,13 +15441,12 @@ std::string Style::battery_word() const
     return s.battery < 0 ? "" : s.percent ? std::to_string(std::min(s.battery, 100)) + "%" : "-";
 }
 
-void Style::paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power) const
+void Style::paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power, uint32_t ink) const
 {
-    const Roles& r = roles_;
     if (word.size() > 1) {
         int w64 = draw_line(c, {Weight::StyleMedium, px_of(tok::rail_statusText)}, word, right,
-                            dy + px_of(tok::rail_statusBaseline), r.text2, true);
-        paint_power(c, right - (w64 + 63) / 64, dy, power);
+                            dy + px_of(tok::rail_statusBaseline), ink, true);
+        paint_power(c, right - (w64 + 63) / 64, dy, power, ink);
     }
     if (word != "-")
         return;
@@ -15358,22 +15454,22 @@ void Style::paint_battery(Canvas& c, int right, int dy, const std::string& word,
     Rect b = battery_box(right);
     b.y0 += dy;
     b.y1 += dy;
-    c.fill({b.x0, b.y0, b.x1, b.y0 + k}, r.text2);
-    c.fill({b.x0, b.y1 - k, b.x1, b.y1}, r.text2);
-    c.fill({b.x0, b.y0 + k, b.x0 + k, b.y1 - k}, r.text2);
-    c.fill({b.x1 - k, b.y0 + k, b.x1, b.y1 - k}, r.text2);
-    c.fill({b.x1, cy - nh / 2, right, cy - nh / 2 + nh}, r.text2);
-    paint_power(c, b.x0, dy, power);
+    c.fill({b.x0, b.y0, b.x1, b.y0 + k}, ink);
+    c.fill({b.x0, b.y1 - k, b.x1, b.y1}, ink);
+    c.fill({b.x0, b.y0 + k, b.x0 + k, b.y1 - k}, ink);
+    c.fill({b.x1 - k, b.y0 + k, b.x1, b.y1 - k}, ink);
+    c.fill({b.x1, cy - nh / 2, right, cy - nh / 2 + nh}, ink);
+    paint_power(c, b.x0, dy, power, ink);
 }
 
-void Style::paint_power(Canvas& c, int right, int dy, PowerSign p) const
+void Style::paint_power(Canvas& c, int right, int dy, PowerSign p, uint32_t ink) const
 {
     if (p == PowerSign::None)
         return;
     Coverage sign;
     glyph_coverage(power_glyph(p == PowerSign::Plugged), px_of(tok::rail_batteryH), sign);
     int cy = dy + px_of(tok::rail_statusH) / 2;
-    draw_centered(c, sign, right - kPowerStep + kPowerCellW / 3, cy, roles_.text2, 256);
+    draw_centered(c, sign, right - kPowerStep + kPowerCellW / 3, cy, ink, 256);
 }
 
 Rect Style::battery_box(int right) const
@@ -15510,7 +15606,7 @@ void Style::paint_form(Canvas& c) const
         t.x1 = t.x0 + w.w - kTabPad;
         int base = t.y0 + fonts_.ascent(kToastTitle.px);
         line(kToastTitle, w.a, t, base, r.light);
-        line(kToastArtist, w.b, t, base + fonts_.descent(kToastTitle.px) + fonts_.ascent(kToastArtist.px), r.text2);
+        line(kToastArtist, w.b, t, base + fonts_.descent(kToastTitle.px) + fonts_.ascent(kToastArtist.px), pane_sub());
     }
 }
 

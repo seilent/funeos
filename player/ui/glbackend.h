@@ -806,6 +806,15 @@ public:
     int64_t window_bytes(int64_t budget) const;
     bool window_fits(int64_t ns) const;
     bool gpu_off() const { return p_ && p_->gpu_off(); }
+    bool ground_made([[maybe_unused]] bool two) const
+    {
+#ifdef FD_ALSA
+        const uint32_t need = two ? glproto::kLateGroundTwo : glproto::kLateGroundOne;
+        return p_ && (p_->gpu_made() & need) == need;
+#else
+        return true;
+#endif
+    }
     bool gpu_ready() const { return p_ && p_->gpu_up(); }
     bool holds_down() const { return board::kGlLoss == board::GlLoss::End && !(p_ && p_->gpu_up()); }
     void lost();

@@ -177,6 +177,7 @@ public:
     static constexpr bool leaned() { return false; }
     static void screen(const Presenter*) {}
     static constexpr bool gpu_off() { return false; }
+    static constexpr bool ground_made(bool) { return true; }
     static constexpr bool gpu_ready() { return true; }
 
     static constexpr void warm(Warm, const uint16_t*, int) {}

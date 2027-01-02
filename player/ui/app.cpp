@@ -583,6 +583,7 @@ App::App(Fonts& fonts, TileCache& tiles)
                 return backend_.layer_whole(id, v) ? v : backend_.layer_held(id);
             }
         });
+        style_.set_ground_made([this](bool two) { return backend_.ground_made(two); });
         style_.set_copied([this](uint16_t id, Rect r) { return backend_.copy_in(id, r) == 0; });
         style_.set_copy_rows([this](uint16_t id) { return backend_.copy_rows(id); });
         style_.set_copy_ask([this](uint16_t id, uint32_t v, Rect r) {
@@ -14531,6 +14532,7 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
             Frame f;
             f.reset(style_.ground(), "style", (int)phase_, (int)Over::None, kFrameFull);
             style_.ops(f, op_ids(OpFamily::Style).first, now, false);
+            style_.glass(f, op_ids(OpFamily::Style).first, op_ids(OpFamily::Ground).first, now);
             FrameScratch sc;
             frame_draw(f, c, style_.src(), sc);
             return;
@@ -27602,6 +27604,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         f.reset(style_.ground(), "style", (int)phase_, (int)Over::None,
                 (page_full_ ? kFrameFull : 0u) | still);
         style_.ops(f, op_ids(OpFamily::Style).first, now, style_parts_shown());
+        style_.glass(f, op_ids(OpFamily::Style).first, op_ids(OpFamily::Ground).first, now);
         if (old)
             style_.scrub_turn();
         if (!f.over_cap)
@@ -27792,6 +27795,7 @@ void App::style_feed(int64_t now)
         st.power = battery_.power;
         style_vol_was_ = vol_pct();
         style_.set_dark(off_, now);
+        style_.set_ground_gpu(!backend_.gpu_off());
         if (!off_)
             style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
@@ -44730,6 +44734,7 @@ void App::tick_at(int64_t now, bool frame_only)
         bool waits = false;
         if constexpr (board::kStyleUi) {
             waits = style_waits(rt);
+            rt.ground = style_.glass_wanted();
             backend_.set_paint_ticks(!rt.page_wait ? 1 : style_.rows_wait(now) ? kSweepWaitPaint : kStyleWaitPaint);
             uint64_t sent = backend_.stats().upload;
             wait_wakes_ = !waits ? 0 : sent != wait_sent_ ? 2 : std::max(wait_wakes_ - 1, 0);
@@ -46161,6 +46166,8 @@ int64_t App::wake_step() const
     if (cardlog_)
         take(cardlog_->due(now_));
     take(seek_wake());
+    if (ground_touched())
+        take(last_input_ + kGroundFloorMs);
     if (nav_rep_ && !off_)
         take(nav_rep_at_);
     if (!off_ && !po_ && off_after_s() > 0 && !screen_hold(now_))
@@ -67975,6 +67982,7 @@ void App::style_keys_draw(Frame& f, uint16_t id, Rect r, int dx, int a, bool key
 {
     if (Op* o = f.add(OpKind::Quad, id)) {
         o->layer = kOvKeys;
+        o->bare = true;
         o->version = keys_named_ = keys_version();
         o->src = r;
         o->xf = Xform::at(fx_int(dx), 0);

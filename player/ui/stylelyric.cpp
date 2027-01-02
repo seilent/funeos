@@ -1693,6 +1693,7 @@ void Style::lyric_head(Frame& f, uint16_t first, int side, int64_t now) const
                 o->rgb = roles_.dark;
                 o->a = fx_round(fx_mul(fx_int(256), tok::rail_veilA));
                 o->clip = view;
+                o->veil = true;
             }
     }
 }

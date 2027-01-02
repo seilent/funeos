@@ -45,8 +45,9 @@ struct AlbumArtistList;
 namespace style {
 
 constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT = 353, kStyRingFrom = 354,
-                   kStyArt = 355, kStyMark = 356, kStyText2 = 357, kStyRing = 358, kStyD = 359;
-constexpr uint16_t kStyIds = 11;
+                   kStyArt = 355, kStyMark = 356, kStyText2 = 357, kStyRing = 358, kStyD = 359,
+                   kStyGlass = 360;
+constexpr uint16_t kStyIds = 12;
 constexpr int kStyRest = 6, kStyDrag = 9;
 
 constexpr int px_of(fx t) { return t >> kFxBits; }
@@ -435,6 +436,17 @@ constexpr bool all_apart(Rect (*at)(int), int n)
 
 static_assert(all_inside(cell_rect, kCells, kArtW, kArtH), "every cover cell sits inside the StyArt extent");
 static_assert(all_apart(cell_rect, kCells), "no two cover cells overlap");
+constexpr int kGlassW = 81, kGlassH = 96, kGlassGap = 2, kGlassTiles = 4,
+              kGlassSheetH = kGlassTiles * (kGlassH + kGlassGap) - kGlassGap, kGlassShift = glass_px(380),
+              kGlassRise = glass_px(128), kGlassMs = 620;
+constexpr Rect glass_rect(int i)
+{
+    int y = i * (kGlassH + kGlassGap);
+    return {0, y, kGlassW, y + kGlassH};
+}
+
+static_assert(all_inside(glass_rect, kGlassTiles, kGlassW, kGlassSheetH) && all_apart(glass_rect, kGlassTiles),
+              "the ground's tiles lie apart in the StyGlass extent");
 static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph cell sits inside the StyMark extent");
 static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
@@ -1294,6 +1306,11 @@ public:
     void land(int64_t now);
     void set_scheme(ColorScheme c, bool black);
     void set_dynamic(bool on);
+    void set_kasumi(bool on) { kasumi_ = on; }
+    void set_ground_gpu(bool on) { ground_gpu_ = on; }
+    void set_ground_made(std::function<bool(bool two)> made) { ground_made_ = std::move(made); }
+    bool glass_wanted() const { return board::kStyleUi && on() && kasumi_ && black_ && ground_gpu_ && !dark_; }
+    bool glass_on() const { return black_ && glass_.shown >= 0 && (glass_.level > 0 || glass_.level_at >= 0); }
     ColorScheme scheme() const { return scheme_; }
     bool black() const { return black_; }
     uint32_t ground() const { return roles_.dark; }
@@ -1534,6 +1551,7 @@ public:
     }
 #endif
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    void glass(Frame& f, uint16_t first, uint16_t ground, int64_t now) const;
     const FrameSources& src() const { return src_; }
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h) { held_ = std::move(h); }
@@ -1998,6 +2016,20 @@ private:
     struct Small {
         int cell = -1, host = -1, side = 0;
         uint32_t sharp = 0;
+    };
+    struct GlassWork;
+    struct GlassRun {
+        std::shared_ptr<GlassWork> work;
+        uint64_t key = 0;
+        uint32_t turn = 0;
+        int shown = -1, next = -1;
+        double x = 0, y = 0;
+        int64_t at = -1, end = -1, level_at = -1;
+        double level = 0;
+        bool back = false, rise = false, slept = false, moved = false;
+    };
+    struct GlassGo {
+        int x = 0, y = 0;
     };
     struct Keys {
         uint32_t track = kNone, album = kNone;
@@ -4372,6 +4404,22 @@ private:
     int small_host(int cell) const;
     bool waking(int64_t now) const;
     static constexpr int kFirstMost = 500;
+    bool glass_moves(int64_t now) const
+    {
+        return glass_on() && (glass_.level_at >= 0 || (glass_.at >= 0 && now < glass_.end));
+    }
+    double glass_level(int64_t now) const;
+    void glass_turn(bool rise, int64_t now);
+    int64_t glass_wake(int64_t now) const;
+    GlassGo glass_go() const;
+    void glass_arrive();
+    uint32_t rail_ink() const;
+    uint32_t pane_sub() const { return glass_on() ? roles_.light : roles_.text2; }
+    uint32_t rail_rgb() const { return glass_on() ? roles_.dark : roles_.rail; }
+    int glass_depth() const;
+    void glass_step(int64_t now);
+    void glass_make(int cell, uint64_t key);
+    void glass_land();
     bool copy_cell(int to);
     int twin_cell(int to) const;
     bool art_calm() const;
@@ -4421,11 +4469,12 @@ private:
     void strip_key(Frame& f, uint16_t first, Rect art, Rect view, int64_t t, bool prev, uint32_t rgb) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c, int right = px_of(tok::rail_contentX1)) const;
-    void paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power) const;
+    void paint_battery(Canvas& c, int right, int dy, const std::string& word, PowerSign power,
+                       uint32_t ink) const;
     std::string battery_word() const;
     Rect battery_box(int right = px_of(tok::rail_contentX1)) const;
     Rect battery_level() const;
-    void paint_power(Canvas& c, int right, int dy, PowerSign p) const;
+    void paint_power(Canvas& c, int right, int dy, PowerSign p, uint32_t ink) const;
     void paint_home(Canvas& c, const Side& sd) const;
     void paint_hero(Canvas& c) const;
     void paint_form(Canvas& c) const;
@@ -4761,6 +4810,14 @@ private:
     Cell cells_[kCells];
     bool art_owed_ = false, art_holds_ = false;
     Small small_;
+    GlassRun glass_;
+    bool kasumi_ = false, ground_gpu_ = true;
+    Buffer glass_tiles_{0, 0};
+    uint32_t glass_gen_ = 0;
+    DamageLog glass_log_;
+    std::function<bool(bool)> ground_made_;
+    mutable int glass_edge_ = -1;
+    mutable Rect glass_tab_;
     uint32_t pl_owed_ = 0, photo_seen_ = 0;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;
@@ -4783,6 +4840,11 @@ struct NoStyle {
     void land(int64_t now);
     void set_scheme(ColorScheme c, bool black);
     void set_dynamic(bool on);
+    void set_kasumi(bool on);
+    void set_ground_gpu(bool on);
+    void set_ground_made(std::function<bool(bool two)> made);
+    bool glass_wanted() const;
+    bool glass_on() const;
     ColorScheme scheme() const;
     bool black() const;
     uint32_t ground() const;
@@ -4894,6 +4956,7 @@ struct NoStyle {
     bool unready() const;
     bool side_next(uint16_t id) const;
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    void glass(Frame& f, uint16_t first, uint16_t ground, int64_t now) const;
     const FrameSources& src() const;
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h);

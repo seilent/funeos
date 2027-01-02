@@ -40,3 +40,4 @@ v0.6.2.2 Fixed glitches on the way back to Home
 v0.6.3 Tag editing, EPUB reader, internet radio
 v0.6.3 Firmware download, custom pull down menu
 v0.6.3 Even volume steps at every MAX VOLUME
+v0.6.3.1 KASUMI background for the Rail style

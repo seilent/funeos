@@ -90,6 +90,9 @@ public:
     bool imported(uint32_t id) const;
     bool known(uint32_t id) const { return imps_.count(id) > 0; }
     bool forget(uint32_t id);
+    bool make(uint32_t late);
+    uint32_t made() const { return made_; }
+    uint32_t making() const { return making_; }
     GlRefuse frame(uint32_t seq, const GlFrameCmd& cmd);
     GlRefuse spans(uint32_t seq);
     void named(const char* name) { next_name_ = name; }
@@ -189,7 +192,8 @@ private:
     const char* next_name_ = "";
     Pend sent_, done_;
     const char* mark_ = nullptr;
-    uint32_t caps_ = 0;
+    uint32_t caps_ = 0, made_ = 0, making_ = glproto::kLates;
+    int64_t make_at_ = 0, make_until_ = 0;
     int64_t init_at_ = 0, started_at_ = 0, reap_until_ = 0, reap_win_ = 0;
     uint64_t done_base_ = 0;
     std::atomic<bool> pend_drop_{false}, live_{false}, well_{false};

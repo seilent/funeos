@@ -263,11 +263,18 @@ int64_t GpuDevice::gpu_last_ns(int64_t now, int64_t& due, uint32_t& seq) const
     return flip_gpu_ns_;
 }
 
+void GpuDevice::gpu_make(uint32_t late)
+{
+    if (late_want_.exchange(late, std::memory_order_acq_rel) != late)
+        static_cast<Presenter&>(*this).scan_wake();
+}
+
 void GpuDevice::gpu_service()
 {
     Presenter& s = static_cast<Presenter&>(*this);
     GlClient& g = *gl_;
     g.service();
+    const bool made = late_made_.exchange(g.made(), std::memory_order_acq_rel) != g.made();
     GpuMail& mail = mail_out_;
     mail.clear();
     names_out_.clear();
@@ -345,7 +352,9 @@ void GpuDevice::gpu_service()
                 flat_bad_.push_back(c.target);
         }
     }
-    bool wake = false, came_up = false;
+    if (!mail.n)
+        g.make(late_want_.load(std::memory_order_acquire));
+    bool wake = made, came_up = false;
     {
         auto lk = s.scan_lock();
         flat_lost_.insert(flat_lost_.end(), flat_bad_.begin(), flat_bad_.end());
@@ -604,6 +613,8 @@ bool GpuDevice::gpu_mark(const GlClient& g, const char* word)
 
 void GpuDevice::gpu_lost(const GlClient& g)
 {
+    if (glproto::late_ground(g.making()))
+        ground_lost_.store(g.making(), std::memory_order_release);
     if constexpr (board::kGlLoss == board::GlLoss::End)
         crash::end(std::string("gl end: ") + gl_fault_name(g.fault()) + ": " + g.why());
     bool marked = gpu_mark(g, g.fault() == GlFault::Init ? "init" : "exit");
@@ -912,7 +923,8 @@ int GpuDevice::gpu_in_flight() const
 void GpuDevice::gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int un)
 {
     Rect all = Rect{parts.united.x0, parts.united.y0, parts.united.x1, parts.united.y1};
-    uint32_t need = parts.covers ? 0 : (uint32_t)un;
+    const bool lit = c.count && c.draws[c.count - 1].op == GlOp::Glass;
+    uint32_t need = (parts.covers ? 0 : (uint32_t)un) + lit;
     for (uint32_t d = 0; d < c.count; d++) {
         const GlDraw& g = c.draws[d];
         Rect cl = Rect{g.clip.x0, g.clip.y0, g.clip.x1, g.clip.y1}.intersect(all);
@@ -934,6 +946,7 @@ void GpuDevice::gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int
             GlDraw& f = c.draws[n++];
             f = GlDraw{};
             f.op = GlOp::Fill;
+            f.bare = lit ? kGlBare : 0;
             f.color = 0xFF000000u | (c.ground & 0xFFFFFFu);
             f.clip = GlRect{p.x0, p.y0, p.x1, p.y1};
             gl_rect(f.m, (float)p.x0, (float)p.y0, (float)(p.x1 - p.x0), (float)(p.y1 - p.y0), kPortraitW, kPortraitH);
@@ -949,6 +962,10 @@ void GpuDevice::gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int
             o.clip = GlRect{cl.x0, cl.y0, cl.x1, cl.y1};
         }
         parts.out[k] = GlRect{p.x0, p.y0, p.x1, p.y1};
+    }
+    if (lit) {
+        c.draws[n] = gsplit_.draws[gsplit_.count - 1];
+        c.draws[n++].clip = GlRect{};
     }
     c.count = n;
     c.flags |= kGlCmdNoClear;

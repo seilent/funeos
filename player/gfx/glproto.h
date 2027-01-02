@@ -12,7 +12,7 @@
 namespace fd::glproto {
 
 constexpr uint32_t kProtoCells = 20;
-constexpr uint32_t kProto = 33;
+constexpr uint32_t kProto = 63;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -41,7 +41,31 @@ enum Type : uint32_t {
     kQuit = 8,
     kSpans = 9,
     kMissed = 10,
+    kMake = 11,
+    kMade = 12,
 };
+
+enum class Late : uint32_t {
+    GroundFill,
+    GroundPage,
+    GroundPart,
+    GroundFillTwo,
+    GroundPageTwo,
+    GroundPartTwo,
+    Count,
+};
+
+constexpr uint32_t kLates = (uint32_t)Late::Count;
+constexpr const char* kLateNames[kLates] = {"ground fill",     "ground page",     "ground part",
+                                            "ground fill two", "ground page two", "ground part two"};
+
+constexpr uint32_t late_bit(Late k) { return 1u << (uint32_t)k; }
+
+constexpr uint32_t kLateGroundOne =
+    board::kStyleUi ? late_bit(Late::GroundFill) | late_bit(Late::GroundPage) | late_bit(Late::GroundPart) : 0;
+constexpr uint32_t kLateGroundTwo = kLateGroundOne << 3, kLateGround = kLateGroundOne | kLateGroundTwo;
+
+constexpr bool late_ground(uint32_t id) { return id < kLates && (kLateGround >> id & 1); }
 
 enum Err : uint32_t {
     kErrNone = 0,
@@ -85,6 +109,11 @@ struct Ack {
     uint32_t type = 0;
     uint32_t id = 0;
     uint32_t ok = 0;
+};
+
+struct Make {
+    uint32_t type = kMake;
+    uint32_t id = 0;
 };
 
 struct Forget {
@@ -230,16 +259,21 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
         return false;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
+        const bool plate = d.bare == kGlPlate;
+        if (plate && (d.op != GlOp::Fill || d.gain > kGlAlphaOne || d.lift || d.scrim > 0xFFFFFF ||
+                      d.scrim_k > kGlAlphaOne || !board::kStyleUi))
+            return false;
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
             ((uint32_t)d.op > (uint32_t)GlOp::ScrimOver && d.op != GlOp::Mix &&
-             (d.op != GlOp::Own || board::kGlOwnAhead == 0)) ||
-            d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
+             (d.op != GlOp::Own || board::kGlOwnAhead == 0) && (d.op != GlOp::Glass || !board::kStyleUi)) ||
+            d.bare > kGlPlate || d.alpha > kGlAlphaOne ||
+            (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Unground ||
             !rect_in(d.clip, t.w, t.h, true))
             return false;
         if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
             return false;
-        if ((d.gain != kGlAlphaOne || d.lift) &&
+        if ((d.gain != kGlAlphaOne || d.lift) && !plate &&
             (d.op != GlOp::Quad || d.fmt != GlFmt::Opaque || d.gain > kGlGainMax || d.lift < -255 || d.lift > 255))
             return false;
         if ((d.fmt == GlFmt::Ground || d.fmt == GlFmt::Reground) &&
@@ -249,6 +283,13 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
             return false;
         if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1))
             return false;
+        if (d.op == GlOp::Glass) {
+            const float lit = glass_of(d).lit;
+            if (t.role != Role::Target || !(lit > 0) || !(2 * lit >= (float)(d.sub[0].y1 - d.sub[0].y0)) ||
+                !(lit < (float)(d.sub[0].y1 - d.sub[0].y0)) ||
+                d.sub[1].y1 - d.sub[1].y0 != d.sub[0].y1 - d.sub[0].y0 || d.src[1] != d.src[0])
+                return false;
+        }
         if (d.op == GlOp::Mix) {
             if (d.fmt != GlFmt::Opaque || d.scrim_k > kGlAlphaOne || d.mode || d.rec)
                 return false;
@@ -263,8 +304,9 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells 
             if (d.op == GlOp::ScrimOver &&
                 (d.fmt != GlFmt::Opaque || d.filter != GlFilter::Nearest || d.blend != GlBlend::Over))
                 return false;
-            if ((d.scrim || d.scrim_k) && (d.op != GlOp::Quad || d.fmt != GlFmt::Opaque ||
-                                           (d.scrim & ~(kGlLuma | 255)) || d.scrim_k > kGlAlphaOne))
+            if ((d.scrim || d.scrim_k) && !plate &&
+                (d.op != GlOp::Quad || d.fmt != GlFmt::Opaque || (d.scrim & ~(kGlLuma | 255)) ||
+                 d.scrim_k > kGlAlphaOne))
                 return false;
             if ((!gl_celled(d.op) && d.mode > (d.op == GlOp::Own ? kGlOwnDrop : 0)) ||
                 (d.fmt == GlFmt::Reground || d.fmt == GlFmt::Unground ? d.rec >> 24 : d.rec))
@@ -339,10 +381,10 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == 33 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
-                  sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
+static_assert(kProto == 63 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
+                  sizeof(GlDraw) == 220 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
-                  sizeof(Quit) == 4 && kFrameHead == 40 &&
+                  sizeof(Make) == 8 && sizeof(Quit) == 4 && kFrameHead == 40 &&
                   sizeof(Frame) == kFrameHead + kGlMaxDraws * sizeof(GlDraw) + kGlCells * sizeof(GlCell) &&
                   offsetof(GlCell, y0) == 2 && offsetof(GlCell, x1) == 4 && offsetof(GlCell, y1) == 6 &&
                   sizeof(SpanMsg) == 8 &&

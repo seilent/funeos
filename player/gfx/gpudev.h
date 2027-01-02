@@ -149,6 +149,13 @@ public:
     int64_t gpu_last_ns(int64_t now, int64_t& due, uint32_t& seq) const;
     bool gpu_up() const { return gpu_up_.load(); }
     bool gpu_off() const;
+    uint32_t gpu_made() const { return late_made_.load(std::memory_order_acquire); }
+    void gpu_make(uint32_t late);
+    const char* gpu_ground_lost() const
+    {
+        const uint32_t id = ground_lost_.load(std::memory_order_acquire);
+        return id < glproto::kLates ? glproto::kLateNames[id] : nullptr;
+    }
     bool gpu_after() const;
     void gpu_files();
     void gpu_word_room(int w, int h);
@@ -339,7 +346,8 @@ private:
 #endif
     std::string gpu_off_;
     std::atomic<bool> gpu_up_{false}, gpu_offed_{false}, gpu_short_{false}, gpu_gave_{false}, gpu_book_{false};
-    std::atomic<uint32_t> lost_gen_{0};
+    std::atomic<uint32_t> lost_gen_{0}, late_made_{0}, late_want_{glproto::kLates},
+        ground_lost_{glproto::kLates};
     bool gpu_gone_ = false, gpu_imported_ = false, gpu_keep_ = false, gpu_off_said_ = false;
     GpuStats gstats_;
     uint32_t gpu_seq_ = 0, flat_seq_ = 0, cut_seq_ = 0;

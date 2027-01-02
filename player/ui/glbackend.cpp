@@ -2350,6 +2350,16 @@ bool GlBackend::warm_drag(int64_t end)
     return up > 0 || (left > 0 && left != was);
 }
 
+void GlBackend::late_step(const RestTick& tick)
+{
+    if (!tick.ground || !owed_armed_ || !edge_quiet_ || tick.pan || tick.pan_wait || tick.page_wait ||
+        tick.wait_n > 0 || tick.held || tick.rest_wait || run_.in_hold || tick.drawing || tick.first)
+        return;
+    const uint32_t left = glproto::kLateGround & ~p_->gpu_made();
+    if (left)
+        p_->gpu_make((uint32_t)__builtin_ctz(left));
+}
+
 void GlBackend::rest_step(const RestTick& tick)
 {
     landed_ = tick.landed;
@@ -2409,8 +2419,13 @@ void GlBackend::rest_step(const RestTick& tick)
                  table_.owed_forced(), table_.owed_left());
         owed_from_ = -1;
     }
-    if (tick.pan || !p_ || p_->gpu_off() || !open() || !due())
+    if (tick.pan || !p_ || p_->gpu_off() || !open())
         return;
+    const bool owes = due();
+    if (!owes) {
+        late_step(tick);
+        return;
+    }
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
          run = run_.seq != 0 && run_.uploads && !own,

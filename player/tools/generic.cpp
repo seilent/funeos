@@ -24,6 +24,7 @@
 #include "../gfx/font.h"
 #include "../gfx/fontcase.h"
 #include "../gfx/fontkey.h"
+#include "../gfx/glass.h"
 #include "../gfx/glyph.h"
 #include "../gfx/kernels.h"
 #include "../gfx/mempresent.h"

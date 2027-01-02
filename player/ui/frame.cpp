@@ -1,6 +1,7 @@
 #include "frame.h"
 
 #include <algorithm>
+#include <array>
 #include <climits>
 #include <cmath>
 #include <cstdio>
@@ -11,6 +12,7 @@
 #include "../core/prof.h"
 #include "../gfx/backdrop.h"
 #include "../gfx/compose.h"
+#include "../gfx/glass.h"
 #include "../gfx/kernels.h"
 #include "../gfx/pairs.h"
 #include "tokens.h"
@@ -4531,8 +4533,9 @@ bool Op::same(const Op& o) const
            known == o.known && under == o.under && covers == o.covers && cut == o.cut && level == o.level &&
            area == o.area && over_of == o.over_of && stand == o.stand && seam == o.seam &&
            solid == o.solid && luma == o.luma && stands == o.stands && rims == o.rims &&
-           smooth == o.smooth && soft == o.soft && inner == o.inner && ox == o.ox && oy == o.oy &&
-           grain == o.grain;
+           smooth == o.smooth && soft == o.soft && veil == o.veil && pane == o.pane && bare == o.bare &&
+           plate == o.plate && lit == o.lit && sung == o.sung && own == o.own && own_a == o.own_a && way == o.way &&
+           inner == o.inner && ox == o.ox && oy == o.oy && grain == o.grain;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -5773,8 +5776,9 @@ Rect damage_of(const Frame& prev, const Frame& next, const FrameSources& src, Wa
         out->whole = false;
     }
     constexpr uint32_t marks = kFrameFull | kFrameRest | kFrameEnd;
-    if (prev.n == 0 || prev.ground != next.ground || (next.flags & kFrameFull) || prev.over_cap || next.over_cap ||
-        prev.over_depth || next.over_depth || prev.phase != next.phase || prev.over != next.over ||
+    if (prev.n == 0 || prev.ground != next.ground || !prev.glass.same(next.glass) || (next.flags & kFrameFull) ||
+        prev.over_cap || next.over_cap || prev.over_depth || next.over_depth || prev.phase != next.phase ||
+        prev.over != next.over ||
         (prev.flags & ~marks) != (next.flags & ~marks) || frame_over_scratch(prev) || frame_over_scratch(next))
         return whole();
     if (!walk(prev, 0, prev.n, pws) || !walk(next, 0, next.n, nws))
@@ -6160,8 +6164,207 @@ bool frame_level_bake(const Op* q, int n, Canvas& c, const FrameSources& src, Fr
 }
 #endif
 
+namespace {
+
+#ifndef FD_ALSA
+using GlassRgb = std::array<float, 3>;
+
+GlassRgb glass_tap(const Surface& s, Rect t, float u, float v)
+{
+    const int w = t.x1 - t.x0, h = t.y1 - t.y0;
+    const float x = std::clamp(u * (float)w, 0.5f, (float)w - 0.5f) - 0.5f,
+                y = std::clamp(v * (float)h, 0.5f, (float)h - 0.5f) - 0.5f;
+    const int x0 = (int)x, y0 = (int)y, x1 = std::min(x0 + 1, w - 1), y1 = std::min(y0 + 1, h - 1);
+    const float right = x - (float)x0, low = y - (float)y0;
+    GlassRgb out{};
+    auto add = [&](int px, int py, float k) {
+        const uint32_t c = LiveF::unpack(s.at(t.x0 + px, t.y0 + py));
+        for (int i = 0; i < 3; i++)
+            out[(size_t)i] += k * (float)(c >> (16 - 8 * i) & 255) / 255;
+    };
+    add(x0, y0, (1 - right) * (1 - low));
+    add(x1, y0, right * (1 - low));
+    add(x0, y1, (1 - right) * low);
+    add(x1, y1, right * low);
+    return out;
+}
+
+GlassRgb glass_at(const GlassLook& g, const Surface& s, float x, float y, const Op* part = nullptr)
+{
+    const float v = y / kPortraitH;
+    const bool lit = x >= (float)g.edge || (x >= (float)g.tab.x0 && y >= (float)g.tab.y0 && y < (float)g.tab.y1);
+    const float q = glass_ease(g.p * (1 + kGlassLag) - kGlassLag * std::fabs(v - g.y / kPortraitH));
+    const float u = (x + (lit ? 0 : g.a + (g.b - g.a) * q) + g.drift.x) / kGlassWide;
+    const float at = 1 - std::fabs(u - 2 * std::floor(u / 2) - 1), down = glass_mirror(v + g.drift.y / kPortraitH);
+    auto rect = [&](Rect t) {
+        t.y0 += lit || part ? g.lit : 0;
+        t.y1 += lit || part ? g.lit : 0;
+        return t;
+    };
+    GlassRgb c = glass_tap(s, rect(g.tile), at, down);
+    if (g.song < 1) {
+        const float side = x / kGlassPage, d = g.back ? side : 1 - side;
+        const float m = lit ? glass_ease((g.song * (1 + kGlassRail) - std::fabs(v - 0.55f)) / kGlassRail)
+                            : glass_ease((g.song * (1 + kGlassRun) - d) / kGlassRun);
+        const GlassRgb was = glass_tap(s, rect(g.was), at, down);
+        for (size_t i = 0; i < 3; i++)
+            c[i] = was[i] + (c[i] - was[i]) * m;
+    }
+    const float open = glass_open(lit, g.level, x / kGlassPage, v) * g.light;
+    const float grain = ((float)glass_grain((int)x, (int)y) / 255 - 0.5f) / 255;
+    if (part) {
+        const float on = (float)part->lit / 255;
+        const GlassPlate to = glass_plate(lit, on, part->rgb, part->sung);
+        const float t = glass_way((float)part->own_a, (float)part->a, open).to;
+        for (size_t i = 0; i < 3; i++) {
+            const float own = (float)(part->own >> (16 - 8 * i) & 255) / 255;
+            c[i] = own + (c[i] * to.gain + to.add[i] - own) * t + grain;
+        }
+        return c;
+    }
+    for (int i = 0; i < 3; i++) {
+        const float under = lit ? (float)(g.rail >> (16 - 8 * i) & 255) / 255 : 0;
+        float& one = c[(size_t)i];
+        one = under + (one - under) * open + grain;
+    }
+    return c;
+}
+#endif
+
+bool glass_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
+{
+    auto plain = std::make_unique<Frame>(f);
+    plain->n--;
+    plain->glass = {};
+#ifdef FD_ALSA
+    for (int i = 0; i < plain->n; i++) {
+        Op& o = plain->ops[i];
+        if (o.pane)
+            o.rgb = f.glass.rail;
+        if (o.plate != 1)
+            continue;
+        const Rect b = op_bounds(o);
+        const bool rail = (b.x0 + b.x1) / 2 >= f.glass.edge;
+        const GlassWay t = glass_way((float)o.own_a, (float)o.a, (float)o.way / 256);
+        o.rgb = glass_between(
+            o.own, glass_rgb(glass_plate(rail, (float)o.lit / 255, o.rgb, o.sung), kGlassFlat), t.to);
+        o.a = (int)std::lround(t.a);
+    }
+#else
+    std::vector<Op> parts;
+    auto like = [](const Op& p, const Op& o) {
+        return p.rgb == o.rgb && p.lit == o.lit && p.sung == o.sung && p.own == o.own && p.own_a == o.own_a &&
+               p.a == o.a;
+    };
+    for (int i = 0; i < plain->n; i++) {
+        Op& o = plain->ops[i];
+        if (o.plate == 1) {
+            if (std::none_of(parts.begin(), parts.end(), [&](const Op& p) { return like(p, o); }))
+                parts.push_back(o);
+            const Rect b = op_bounds(o);
+            const int x = (b.x0 + b.x1) / 2, y = (b.y0 + b.y1) / 2;
+            const float open = f.glass.light * glass_open(x >= f.glass.edge, f.glass.level,
+                                                          (float)x / kGlassPage, (float)y / kPortraitH);
+            o.rgb = 0;
+            o.a = (int)std::lround(glass_way((float)o.own_a, (float)o.a, open).a);
+        }
+    }
+#endif
+    const bool ok = frame_draw(*plain, c, src, sc);
+#ifndef FD_ALSA
+    LayerRef l;
+    if (!src.layer(f.ops[f.n - 1].layer, l))
+        return ok;
+    std::bitset<Frame::kOps> bare;
+    for (int i = 0; i < plain->n; i++) {
+        Op& o = plain->ops[i];
+        if (o.plate)
+            continue;
+        if (o.kind == OpKind::Quad && (o.bare || f.glass.ground(o.layer))) {
+            Op fill;
+            fill.id = o.id;
+            fill.src = op_bounds(o);
+            fill.clip = o.clip;
+            fill.a = o.a;
+            o = fill;
+            bare.set((size_t)i);
+        } else if (o.kind == OpKind::Fill && !o.layer && !o.veil && o.rgb == f.ground) {
+            bare.set((size_t)i);
+        }
+    }
+    const Surface to = c.surface();
+    for (int k = 0; k < 2; k++) {
+        plain->ground = k ? 0xFFFFFF : 0;
+        for (int i = 0; i < plain->n; i++)
+            if (bare[(size_t)i])
+                plain->ops[i].rgb = plain->ground;
+        if (!sc.glass_px[k]) {
+            sc.glass_px[k] = std::make_unique<Buffer>();
+            sc.glass_sc[k] = std::make_unique<FrameScratch>();
+        }
+        Canvas part(sc.glass_px[k]->surface());
+        part.set_clip(c.clip());
+        frame_draw(*plain, part, src, *sc.glass_sc[k]);
+    }
+    const Surface dark = sc.glass_px[0]->surface(), white = sc.glass_px[1]->surface();
+    const Rect r = c.clip().intersect(to.rect()).intersect(kScreen);
+    for (int y = r.y0; y < r.y1; y++)
+        for (int x = r.x0; x < r.x1; x++) {
+            const uint32_t d = LiveF::unpack(dark.at(x, y)), w = LiveF::unpack(white.at(x, y)),
+                           p = LiveF::unpack(to.at(x, y));
+            if (d == w)
+                continue;
+            const GlassRgb g = glass_at(f.glass, l.s, (float)x + 0.5f, (float)y + 0.5f);
+            uint32_t out = 0;
+            for (int sh = 16, i = 0; i < 3; sh -= 8, i++) {
+                const int open = std::max((int)(w >> sh & 255) - (int)(d >> sh & 255), 0);
+                const float v = (float)(p >> sh & 255) + g[(size_t)i] * (float)open;
+                out |= (uint32_t)std::clamp((int)(v + 0.5f), 0, 255) << sh;
+            }
+            to.at(x, y) = LiveF::pack(out);
+        }
+    plain->ground = 0;
+    for (int i = 0; i < plain->n; i++)
+        if (bare[(size_t)i])
+            plain->ops[i].rgb = 0;
+    for (const Op& q : parts) {
+        for (int i = 0; i < plain->n; i++)
+            if (f.ops[i].plate == 1)
+                plain->ops[i].rgb = like(f.ops[i], q) ? 0xFFFFFF : 0;
+        if (!sc.glass_px[2]) {
+            sc.glass_px[2] = std::make_unique<Buffer>();
+            sc.glass_sc[2] = std::make_unique<FrameScratch>();
+        }
+        const Surface mask = sc.glass_px[2]->surface();
+        Canvas part(mask);
+        part.set_clip(c.clip());
+        frame_draw(*plain, part, src, *sc.glass_sc[2]);
+        for (int y = r.y0; y < r.y1; y++)
+            for (int x = r.x0; x < r.x1; x++) {
+                const uint32_t d = LiveF::unpack(dark.at(x, y)), w = LiveF::unpack(mask.at(x, y)),
+                               p = LiveF::unpack(to.at(x, y));
+                if (d == w)
+                    continue;
+                const GlassRgb g = glass_at(f.glass, l.s, (float)x + 0.5f, (float)y + 0.5f, &q);
+                uint32_t out = 0;
+                for (int sh = 16, i = 0; i < 3; sh -= 8, i++) {
+                    const int open = std::max((int)(w >> sh & 255) - (int)(d >> sh & 255), 0);
+                    const float v = (float)(p >> sh & 255) + g[(size_t)i] * (float)open;
+                    out |= (uint32_t)std::clamp((int)(v + 0.5f), 0, 255) << sh;
+                }
+                to.at(x, y) = LiveF::pack(out);
+            }
+    }
+#endif
+    return ok;
+}
+
+}
+
 bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
+    if (f.glass.on)
+        return glass_draw(f, c, src, sc);
     bool ink_on = sc.ink_on;
     sc.ink_on = false;
     sc.plated = plate_step(f, src, sc);
@@ -6323,6 +6526,14 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
         h.put(o.inner);
         h.put(o.ox);
         h.put(o.oy);
+    }
+    if (o.plate) {
+        h.put(o.plate);
+        h.put(o.lit);
+        h.put(o.sung);
+        h.put(o.own);
+        h.put(o.own_a);
+        h.put(o.way);
     }
     if (o.over_of)
         h.put(o.over_of);

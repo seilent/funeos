@@ -545,6 +545,8 @@ std::string prefs_lines(const Prefs& p, bool file)
     kv("uiStyle", kUiStyles[(int)p.ui_style]);
     kv("colorScheme", kColorSchemes[(int)p.color_scheme]);
     kv("dynamicColor", p.dynamic_color ? "on" : "off");
+    if (board::kStyleListed)
+        kv("kasumi", p.kasumi ? "on" : "off");
     kv("nothingPicture", p.nothing_picture);
     kv("nothingText", p.nothing_text);
     kv("nothingSubtext", p.nothing_subtext);
@@ -792,7 +794,7 @@ bool setting_here(const std::string& key)
         return board::kFxId > 0;
     if (in({"streaming", "onlineLyrics", "onlinePhotos"}))
         return board::kHasWifi;
-    if (in({"uiStyle", "colorScheme", "dynamicColor", "nothingText", "nothingSubtext"}))
+    if (in({"uiStyle", "colorScheme", "dynamicColor", "kasumi", "nothingText", "nothingSubtext"}))
         return board::kStyleListed;
     return key == "apps"            ? board::kHasWifi && board::kSvcBoard != 0
            : key == "whenIdle"      ? board::kSleep
@@ -1147,6 +1149,8 @@ Prefs parse_lines(const std::string& text, bool file, PrefsRead* read)
         } else if (k == "dynamicColor") {
             if (v == "on" || v == "off")
                 p.dynamic_color = v == "on";
+        } else if (k == "kasumi") {
+            p.kasumi = v == "on";
         } else if (k == "nothingPicture") {
             p.nothing_picture = card_picture_name(v) ? v : std::string();
         } else if (k == "nothingText" || k == "nothingSubtext") {

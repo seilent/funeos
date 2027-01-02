@@ -22059,6 +22059,7 @@ void App::set_prefs(PrefStore* p)
                 key_down_(style_on());
         }
         style_.set_dynamic(prefs().dynamic_color);
+        style_.set_kasumi(prefs().kasumi);
         style_.set_card({prefs().nothing_picture, prefs().nothing_text, prefs().nothing_subtext});
     }
     eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
@@ -22409,6 +22410,7 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
     if constexpr (board::kStyleUi) {
         style_want_ = {p.ui_style, p.color_scheme, p.background == Background::Black};
         style_.set_dynamic(p.dynamic_color);
+        style_.set_kasumi(p.kasumi);
         style_.set_card({p.nothing_picture, p.nothing_text, p.nothing_subtext});
     }
     if (!(p.pull == old.pull))

@@ -660,6 +660,7 @@ private:
     Act activate(int64_t now);
     Act act_on(int row, int64_t now);
     std::vector<int> codes(Key k) const;
+    bool kasumi_row() const { return board::kStyleUi && info_.styled; }
     int get(Key k, const Prefs& p) const;
     void put(Key k, Prefs& p, int v) const;
     bool editable(const SRow& r) const;

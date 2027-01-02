@@ -28971,6 +28971,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         prof::ev_close();
         bool due_now = false;
 #ifdef FD_GL
+        if (const char* lost = p.gpu_ground_lost(); lost && prefs.get().kasumi) {
+            Prefs plain = prefs.get();
+            plain.kasumi = false;
+            prefs.set(plain, nms);
+            log_event("funeos: kasumi turned off, its gpu program %s could not be made\n", lost);
+        }
         if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended()) {
                 present_lost = true;

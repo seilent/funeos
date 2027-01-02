@@ -140,7 +140,8 @@ const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "picture", "original"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
-const char* kBackgroundNames[] = {"gray", "black"};
+const char* kBackgroundNames[] = {"gray", "black", "kasumi"};
+constexpr int kKasumi = 2;
 const char* kStyleNames[] = {"fune", "rail (wip)", "flood", "strip"};
 const char* kSchemeNames[] = {"teal", "red"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
@@ -567,7 +568,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
     if (board::kBackgroundRow)
-        row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
+        row(Key::Background, "background", kBackgroundNames[get(Key::Background, prefs_)], false);
     if (!host && (board::kBootLogo || (board::kBootLogoOwn && info_.boot_own)))
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kScaleRow)
@@ -1579,7 +1580,6 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::FourthKey:
     case Key::ColorScheme:
     case Key::DynamicColor:
-    case Key::Background:
     case Key::HoldScreen:
     case Key::HoldVolume:
     case Key::HoldPlay:
@@ -1589,6 +1589,9 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::HoldLowPower:
     case Key::MinorUpdates:
         n = 2;
+        break;
+    case Key::Background:
+        n = kasumi_row() ? kKasumi + 1 : 2;
         break;
     case Key::UiStyle:
         for (style::UiStyle s : {style::UiStyle::Base, style::UiStyle::Rail, style::UiStyle::Flood, style::UiStyle::Strip})
@@ -1703,7 +1706,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::DynamicColor:
         return p.dynamic_color;
     case Key::Background:
-        return (int)p.background;
+        return kasumi_row() && p.kasumi && p.background == Background::Black ? kKasumi : (int)p.background;
     case Key::UsbMode:
         return (int)p.usb_mode;
     case Key::UsbDebug:
@@ -1926,6 +1929,8 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Background:
         p.background = v ? Background::Black : Background::Gray;
+        if (kasumi_row())
+            p.kasumi = v == kKasumi;
         break;
     case Key::Companion:
         p.companion = v != 0;
@@ -2111,6 +2116,8 @@ SettingsPage::Values SettingsPage::values(Key k) const
     std::vector<std::string> w = row_desc(k == Key::LedLevel ? Key::Led : k, info_.bt_role).words;
     if (k == Key::Sleep && info_.end_track)
         w.insert(w.begin(), "END OF TRACK");
+    if (k == Key::Background && kasumi_row())
+        w.push_back(row_upper(kBackgroundNames[kKasumi]));
     if (k == Key::Accent)
         for (int h : c)
             w.push_back(h == kAccentOff ? "off" : std::to_string(h));

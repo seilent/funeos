@@ -184,7 +184,7 @@ constexpr Term kTerms[] = {{"aac", "AAC"}, {"adb", "adb"}, {"android", "Android"
                            {"bluetooth", "Bluetooth"}, {"chu", "Chu"}, {"dop", "DoP"}, {"dsd", "DSD"},
                            {"eq", "EQ"}, {"exfat", "exFAT"}, {"ext2", "ext2"}, {"ext3", "ext3"},
                            {"ext4", "ext4"}, {"fat32", "FAT32"}, {"gpu", "GPU"}, {"hfs", "HFS"},
-                           {"jan", "Jan"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
+                           {"jan", "Jan"}, {"kasumi", "KASUMI"}, {"ldac", "LDAC"}, {"listenbrainz", "ListenBrainz"},
                            {"meier", "Meier"}, {"moy", "Moy"}, {"mtp", "MTP"}, {"mv", "MV"}, {"ntfs", "NTFS"}, {"pcm", "PCM"},
                            {"pin", "PIN"},
                            {"replaygain", "ReplayGain"}, {"sbc", "SBC"}, {"ui", "UI"}, {"usb", "USB"},

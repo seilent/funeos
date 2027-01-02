@@ -40,6 +40,7 @@ const std::vector<DataKey>& data_keys()
         {"uiStyle", U, true},
         {"colorScheme", U, true},
         {"dynamicColor", U, true},
+        {"kasumi", U, true},
         {"nothingPicture", U},
         {"nothingText", U},
         {"nothingSubtext", U},

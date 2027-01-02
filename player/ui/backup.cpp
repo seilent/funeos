@@ -38,7 +38,8 @@ const std::vector<std::string> kImportKeys = {"eqHeadphones",     "eqBluetooth",
                                               "nothingPicture",   "nothingText",         "nothingSubtext",
                                               "pullTiles",        "pullIcons",           "wb",
                                               "onlineLyrics",     "onlinePhotos",        "minorUpdates",
-                                              "btReceiver",       "listenStats",         "powerOnLevel"};
+                                              "btReceiver",       "listenStats",         "powerOnLevel",
+                                              "kasumi"};
 const char* const kImportMarks[] = {"volumeLaw",          "output",            "dre",             "lyricsMode",
                                     "saverDelay",         "saverLyrics",       "saverDrift",      "saverLyricsForm",
                                     "saverLyricsDefault", "backgroundDefault", "whenIdleDefault", "usbPromptDefault",

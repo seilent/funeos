@@ -1,22 +1,27 @@
 #include "style.h"
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <iterator>
+#include <thread>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
+#include "../core/plat.h"
 #include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "../gfx/glyph.h"
 #include "../gfx/wrap.h"
 #include "../lib/library.h"
 #include "../lib/thumbs.h"
+#include "../lib/util.h"
 #include "app.h"
 #include "steps.h"
 #include "tiles.h"
@@ -376,6 +381,9 @@ void Style::choose(UiStyle s, ColorScheme c, bool black)
     form_ph_ = 0;
     down_ = menu_down_ = false;
     edge_.reset();
+    glass_ = GlassRun{};
+    glass_tiles_ = Buffer(0, 0);
+    glass_log_.clear();
     if (!on()) {
         scheme_ = c;
         black_ = black;
@@ -416,7 +424,7 @@ void Style::make_canvas()
 void Style::mem_note()
 {
     if constexpr (board::kMem.ledger) {
-        size_t n = art_.pix.size() + mark_.pix.size();
+        size_t n = art_.pix.size() + mark_.pix.size() + glass_tiles_.pix.size();
         mem::set(this, mem::Class::Style, n * sizeof(Pix), n * sizeof(Pix));
     }
 }
@@ -1284,6 +1292,7 @@ void Style::prepare(int64_t now)
         seq_++;
     write_cells();
     lyric_step(now);
+    glass_step(now);
     swipe_step(nw, now);
     if (busy() && !sw_.on && move_.at < 0 && (move_.cut || sg_.phase == Veil::None)) {
         if (move_.asked < 0)
@@ -5231,7 +5240,7 @@ const char* Style::motion_term(int64_t now, bool shown, bool* idle) const
                               runs(sw_.moved, now, kSwipeStill));
     follows = follows || (lk_.on && (lk_.at >= 0 || lk_.due || runs(lk_.moved, now, kSwipeStill)));
     if ((running() && !sw_.on && now < move_.end) || follows || (tm_.at >= 0 && now < tm_.end) ||
-        (rv_.at >= 0 && now < rv_.end) || lyric_moves(now) || cover_runs(now) || form ||
+        glass_moves(now) || (rv_.at >= 0 && now < rv_.end) || lyric_moves(now) || cover_runs(now) || form ||
         recent_moving(now) || pins_moving(now))
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_answerMs)) || runs(veil_at_, now, px_of(tok::rail_panelMs)) ||
@@ -5299,7 +5308,8 @@ std::string Style::keys_line() const
 bool Style::idles() const
 {
     Screen top = stack_.back().screen;
-    return !held_still_ && !idle_out_ && (top == Screen::Home || (top == Screen::Np && !shown_.now.valid));
+    return !held_still_ && !idle_out_ &&
+           ((top == Screen::Home && !glass_wanted() && !glass_on()) || (top == Screen::Np && !shown_.now.valid));
 }
 
 void Style::idle_start(int64_t now)
@@ -5330,6 +5340,11 @@ void Style::idle_step(int64_t now)
 {
     if (rest_at_ < 0 || idle_next_ < 0 || idle_held_)
         return;
+    if (glass_wanted() || glass_on()) {
+        idle_.fill(IdleBand{});
+        idle_next_ = now;
+        return;
+    }
     const int hs[] = {px_of(tok::rail_idleBand0), px_of(tok::rail_idleBand1), px_of(tok::rail_idleBand2),
                       px_of(tok::rail_idleBand3)};
     std::uniform_int_distribution<int> pick(0, (int)std::size(hs) - 1);
@@ -5441,6 +5456,8 @@ void Style::land(int64_t now)
         veil_at_ = now;
     }
     bool stays = sw_.goal >= 0 && !sw_.taken, rows = move_.kind == Kind::Rows;
+    if (!stays)
+        glass_arrive();
     settle();
     home_hold_ = HomeHold{};
     recent_end();
@@ -5989,6 +6006,8 @@ int Style::move_ids(uint16_t* out) const
                     artist_side(sides_[move_.to]))) ||
         tm_.to >= 0 || rv_.to >= 0 || in || covers_wait() || (!busy() && covers_side(sides_[front_])))
         out[n++] = kStyArt;
+    if (glass_.next >= 0 || glass_on())
+        out[n++] = kStyGlass;
     if (text2_waits() || in)
         out[n++] = kStyText2;
     return n;
@@ -10347,6 +10366,16 @@ bool Style::StyleSrc::layer(uint16_t id, LayerRef& r) const
 {
     if (!own_layer(id))
         return st->keys_src_ && st->keys_src_->layer(id, r);
+    if (st->on() && id == kStyGlass && !st->glass_tiles_.pix.empty()) {
+        r.s = st->glass_tiles_.surface();
+        r.mask = nullptr;
+        r.fmt = LayerFmt::Opaque;
+        r.bind = LayerBind::Live;
+        r.gen = st->glass_gen_;
+        r.stale_ok = r.stale_start = st->glass_.shown >= 0;
+        r.keyed = false;
+        return true;
+    }
     if (!st->on() || (id != kStyArt && id != kStyMark))
         return false;
     bool art = id == kStyArt;
@@ -10399,6 +10428,8 @@ bool Style::StyleSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) con
         return st->keys_src_ && st->keys_src_->damage(id, v0, v1, r);
     if (id == kStyArt)
         return st->on() && st->art_log_.span(v0, v1, r);
+    if (id == kStyGlass)
+        return st->on() && st->glass_log_.span(v0, v1, r);
     return st->painted(id) && st->pl_[pl_of(id)].log.span(v0, v1, r);
 }
 
@@ -10408,6 +10439,8 @@ int Style::StyleSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* o
         return st->keys_src_ ? st->keys_src_->damage_bands(id, v0, v1, out, cap) : -1;
     if (id == kStyArt)
         return st->on() ? st->art_log_.bands(v0, v1, out, cap, true) : -1;
+    if (id == kStyGlass)
+        return st->on() ? st->glass_log_.bands(v0, v1, out, cap) : -1;
     return st->painted(id) ? st->pl_[pl_of(id)].log.bands(v0, v1, out, cap) : -1;
 }
 
@@ -10530,6 +10563,313 @@ int Style::draw_tabular(Canvas& c, const TextStyle& st, const std::string& s, in
     GlyphRun g = fonts_.run(t, s, Dir::Auto);
     fonts_.draw(c, g, right ? x * 64 - g.width64 : x * 64, base, rgb, 256);
     return g.width64;
+}
+
+namespace {
+
+constexpr int kGlassCols = 27, kGlassRows = 32, kGlassReach = 8, kGlassPer = kGlassW / kGlassCols;
+constexpr int kGlassTaps = 140, kGlassPoll = 16, kGlassAsk = 100;
+static_assert(kGlassW == kGlassPer * kGlassCols && kGlassH == kGlassPer * kGlassRows,
+              "a tile of the ground holds whole cells");
+constexpr double kGlassBlur = 2, kGlassWideBlur = 18.0 / 26, kGlassTallBlur = 18.0 / 20;
+
+using GlassPx = std::array<float, 3>;
+using GlassMap = std::array<GlassPx, (size_t)kGlassCols * kGlassRows>;
+using GlassPic = std::array<Pix, (size_t)kGlassW * kGlassH>;
+
+int glass_fold(int i, int n) { return i < 0 ? -1 - i : i >= n ? 2 * n - 1 - i : i; }
+
+float glass_lin(float c) { return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f); }
+
+float glass_srgb(float c)
+{
+    c = std::clamp(c, 0.0f, 1.0f);
+    return c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1 / 2.4f) - 0.055f;
+}
+
+void glass_blur(const GlassPx* in, int n, int step, GlassPx* out, int to, int out_step, double sigma)
+{
+    const double per = (double)to / n;
+    for (int i = 0; i < to; i++) {
+        const double at = (i + 0.5) / per - 0.5;
+        const int mid = (int)std::lround(at);
+        double sum = 0, v[3] = {};
+        for (int k = mid - kGlassReach; k <= mid + kGlassReach; k++) {
+            const double w = std::exp(-(k - at) * (k - at) / (2 * sigma * sigma));
+            const GlassPx& p = in[glass_fold(k, n) * step];
+            for (int c = 0; c < 3; c++)
+                v[c] += w * p[(size_t)c];
+            sum += w;
+        }
+        for (int c = 0; c < 3; c++)
+            out[i * out_step][(size_t)c] = (float)(v[c] / sum);
+    }
+}
+
+GlassMap glass_capped(const GlassMap& in, float lo, float hi, float chroma)
+{
+    GlassMap out;
+    std::array<float, (size_t)kGlassCols * kGlassRows> y;
+    for (size_t i = 0; i < in.size(); i++) {
+        for (size_t c = 0; c < 3; c++)
+            out[i][c] = glass_lin(in[i][c]);
+        y[i] = 0.2126f * out[i][0] + 0.7152f * out[i][1] + 0.0722f * out[i][2];
+    }
+    const auto [least, most] = std::minmax_element(y.begin(), y.end());
+    const float from = *least, span = *most - *least;
+    for (size_t i = 0; i < in.size(); i++) {
+        const float want = lo + (hi - lo) * (span > 1e-4f ? (y[i] - from) / span : 0.5f);
+        const float gain = want / std::max(y[i], 1e-3f);
+        float over = 0;
+        for (float& v : out[i]) {
+            v = want + (v * gain - want) * chroma;
+            over = std::max(over, v);
+        }
+        const float k = over > 1 ? std::clamp((1 - want) / std::max(over - want, 1e-4f), 0.0f, 1.0f) : 1.0f;
+        for (float& v : out[i])
+            v = glass_srgb(want + (v - want) * k);
+    }
+    return out;
+}
+
+void glass_pic(const GlassMap& in, float gain, float lift, GlassPic& out)
+{
+    std::array<GlassPx, (size_t)kGlassW * kGlassRows> wide;
+    std::array<GlassPx, kGlassH> tall;
+    for (int y = 0; y < kGlassRows; y++)
+        glass_blur(&in[(size_t)(y * kGlassCols)], kGlassCols, 1, &wide[(size_t)(y * kGlassW)], kGlassW, 1,
+                   kGlassWideBlur);
+    for (int x = 0; x < kGlassW; x++) {
+        glass_blur(&wide[(size_t)x], kGlassRows, kGlassW, tall.data(), kGlassH, 1, kGlassTallBlur);
+        for (int y = 0; y < kGlassH; y++) {
+            uint32_t rgb = 0;
+            for (float v : tall[(size_t)y])
+                rgb = rgb << 8 | (uint32_t)std::clamp((int)std::lround((v * gain + lift) * 255), 0, 255);
+            out[(size_t)(y * kGlassW + x)] = LiveF::pack(rgb);
+        }
+    }
+}
+
+}
+
+struct Style::GlassWork {
+    std::thread th;
+    std::atomic<bool> done{false};
+    uint64_t key = 0;
+    GlassMap cell{};
+    GlassPic pic[2];
+
+    ~GlassWork()
+    {
+        if (th.joinable())
+            th.join();
+    }
+    void run()
+    {
+        GlassMap wide, soft;
+        for (int y = 0; y < kGlassRows; y++)
+            glass_blur(&cell[(size_t)(y * kGlassCols)], kGlassCols, 1, &wide[(size_t)(y * kGlassCols)], kGlassCols, 1,
+                       kGlassBlur);
+        for (int x = 0; x < kGlassCols; x++)
+            glass_blur(&wide[(size_t)x], kGlassRows, kGlassCols, &soft[(size_t)x], kGlassRows, kGlassCols, kGlassBlur);
+        glass_pic(glass_capped(soft, 0.005f, 0.052f, 1.15f), 1, 0, pic[0]);
+        glass_pic(glass_capped(soft, 0.055f, 0.185f, 1), 0.86f, 0.055f, pic[1]);
+    }
+};
+
+int Style::glass_depth() const
+{
+    const Entry& e = dest();
+    const int under = (int)(stack_.size() + vback_.size());
+    return &e == &vent_ ? under : &e == &vunder_ ? under - 1 : (int)(&e - stack_.data());
+}
+
+void Style::glass_make(int cell, uint64_t key)
+{
+    auto w = std::make_shared<GlassWork>();
+    const Surface s = art_.surface();
+    const Rect r = cell_box(cell);
+    const int side = r.x1 - r.x0, step = std::max(side / kGlassTaps, 1);
+    std::array<int, (size_t)kGlassCols * kGlassRows> n{};
+    for (int y = 0; y < side; y += step)
+        for (int x = 0; x < side; x += step) {
+            const uint32_t c = LiveF::unpack(s.at(r.x0 + x, r.y0 + y));
+            const size_t i = (size_t)(y * kGlassRows / side * kGlassCols + x * kGlassCols / side);
+            for (int k = 0; k < 3; k++)
+                w->cell[i][(size_t)k] += (float)(c >> (16 - 8 * k) & 255);
+            n[i]++;
+        }
+    for (size_t i = 0; i < n.size(); i++)
+        for (float& v : w->cell[i])
+            v /= (float)std::max(n[i], 1) * 255;
+    w->key = key;
+    w->th = std::thread([p = w.get()] {
+        lower_priority(10, false);
+        p->run();
+        p->done.store(true, std::memory_order_release);
+    });
+    plat::name_thread(w->th.native_handle(), "fd-glass");
+    glass_.work = std::move(w);
+}
+
+void Style::glass_land()
+{
+    GlassRun& g = glass_;
+    const std::shared_ptr<GlassWork> w = std::move(g.work);
+    g.key = w->key;
+    const int slot = g.shown == 0 ? 1 : 0;
+    if (glass_tiles_.pix.empty()) {
+        glass_tiles_ = Buffer(kGlassW, kGlassSheetH);
+        mem_note();
+    }
+    const Surface s = glass_tiles_.surface();
+    auto each = [&](int of, auto to) {
+        for (int k = 0; k < 2; k++) {
+            const Rect r = glass_rect(2 * of + k);
+            for (int y = 0; y < kGlassH; y++)
+                for (int x = 0; x < kGlassW; x++)
+                    to(s.at(r.x0 + x, r.y0 + y), w->pic[k][(size_t)(y * kGlassW + x)]);
+        }
+    };
+    bool moved = g.shown < 0;
+    if (!moved)
+        each(g.shown, [&](Pix& p, Pix v) { moved = moved || p != v; });
+    if (!moved)
+        return;
+    each(slot, [](Pix& p, Pix v) { p = v; });
+    glass_log_.add(glass_gen_, glass_gen_ + 1, glass_rect(2 * slot).unite(glass_rect(2 * slot + 1)));
+    glass_gen_++;
+    g.next = slot;
+    seq_++;
+}
+
+double Style::glass_level(int64_t now) const
+{
+    const GlassRun& g = glass_;
+    const double gone = g.level_at < 0 ? 0 : (double)std::max<int64_t>(now - g.level_at, 0) / kGlassMs;
+    return std::clamp(g.level + (g.rise ? gone : -gone), 0.0, 1.0);
+}
+
+void Style::glass_turn(bool rise, int64_t now)
+{
+    GlassRun& g = glass_;
+    if (rise == g.rise)
+        return;
+    g.level = glass_level(now);
+    g.rise = rise;
+    g.level_at = now;
+    seq_++;
+    if (rise)
+        bump(pl_[pl_of(kStyD)], extent_rect(kStyD));
+    log_info("funeos: style ground %s at %lld\n", rise ? "in" : "out", (long long)now);
+}
+
+Style::GlassGo Style::glass_go() const
+{
+    if (!running() || (move_.kind != Kind::Push && move_.kind != Kind::Back))
+        return {};
+    const bool swipes = sw_.on && sw_.goal >= 0;
+    if (swipes && (sw_.side == SwipeSide::Bottom || sw_.side == SwipeSide::Rows))
+        return {0, kGlassRise};
+    const bool left = move_.kind == Kind::Push || (swipes && sw_.side == SwipeSide::Right);
+    return {left ? kGlassShift : -kGlassShift, 0};
+}
+
+void Style::glass_arrive()
+{
+    const GlassGo go = glass_go();
+    GlassRun& g = glass_;
+    g.moved = g.moved || go.x || go.y;
+    g.x = std::fmod(g.x + go.x + 2 * kGlassWide, 2 * kGlassWide);
+    g.y = std::fmod(g.y + go.y, 2.0 * kPortraitH);
+}
+
+int64_t Style::glass_wake(int64_t now) const
+{
+    const GlassRun& g = glass_;
+    if (!glass_wanted())
+        return -1;
+    if (g.work)
+        return now + kGlassPoll;
+    if (g.next >= 0)
+        return now + (ground_made_ && ground_made_(glass_on() && !g.slept) ? kGlassPoll : kGlassAsk);
+    return g.at < 0 ? -1 : std::max(now + 1, g.end);
+}
+
+void Style::glass_step(int64_t now)
+{
+    if constexpr (!board::kStyleUi)
+        return;
+    GlassRun& g = glass_;
+    if (!g.moved && !busy())
+        g.x = kGlassShift * glass_depth();
+    if (tm_.to >= 0)
+        g.back = tm_.prev;
+    if (dark_ || !black_) {
+        g.rise = g.rise && black_;
+        g.level = g.rise ? 1 : 0;
+        g.at = g.end = g.level_at = -1;
+        g.slept = true;
+        return;
+    }
+    if (g.at >= 0 && now >= g.end) {
+        g.at = g.end = -1;
+        seq_++;
+    }
+    if (const double level = glass_level(now); g.level_at >= 0 && level == (g.rise ? 1 : 0)) {
+        g.level = level;
+        g.level_at = -1;
+        seq_++;
+        if (!g.rise)
+            bump(pl_[pl_of(kStyD)], extent_rect(kStyD));
+    }
+    if (!glass_wanted()) {
+        glass_turn(false, now);
+        return;
+    }
+    if (g.work && g.work->done.load(std::memory_order_acquire))
+        glass_land();
+    const bool two = glass_on() && !g.slept;
+    if (g.next >= 0 && g.at < 0 && whole_(kStyGlass, glass_gen_) && (tm_.to < 0 || tm_.at >= 0) &&
+        ground_made_ && ground_made_(two)) {
+        if (two) {
+            g.at = now;
+            g.end = now + kGlassMs;
+        }
+        g.shown = std::exchange(g.next, -1);
+        g.turn++;
+        seq_++;
+        log_info("funeos: style ground tile %d at %lld from the %s\n", g.shown, (long long)now,
+                 g.at < 0 ? "start" : g.back ? "left" : "right");
+    }
+    if (g.work || g.next >= 0)
+        return;
+    const int cell = hero_cell_[0];
+    const Cell& cl = cells_[std::max(cell, 0)];
+    const uint64_t key = cl.card          ? std::hash<std::string>{}(shown_.card.picture) | 1
+                         : cl.key         ? cl.key
+                         : cl.id != kNone ? (uint64_t)cl.id + 1
+                                          : 0;
+    if (cell >= 0 && (cl.lost || (!key && !shown_.now.phone))) {
+        g.key = 0;
+        g.slept = false;
+        glass_turn(false, now);
+        return;
+    }
+    if (cell >= 0 && cl.art && !cl.owed && key && key != g.key) {
+        if (g.at >= 0)
+            return;
+        glass_make(cell, key);
+#ifndef FD_ALSA
+        g.work->th.join();
+        glass_land();
+#endif
+        if (g.work || g.next >= 0)
+            return;
+    }
+    g.slept = false;
+    if (g.shown >= 0)
+        glass_turn(true, now);
 }
 
 }

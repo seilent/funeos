@@ -29098,7 +29098,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             const char* why = shown                 ? (drift && !board::kGpuDriftHz ? nullptr : term)
                               : app.pictures_wait() ? "page wait"
                                                     : nullptr;
-            gpu_floor.tick(now_ns() / 1000000, !why && lights ? "wake" : why, why && drift);
+            const bool touched = app.ground_touched();
+            gpu_floor.tick(now_ns() / 1000000, why ? why : lights ? "wake" : touched ? "ground touch" : nullptr,
+                           why && drift && !touched);
         }
         bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {

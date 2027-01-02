@@ -276,6 +276,7 @@ enum class OpFamily : uint8_t {
     ListInk,
     MovePane,
     MoveMv,
+    Ground,
     Count
 };
 
@@ -298,7 +299,8 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {342 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 22},
                                                        {364 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 61},
                                                        {425 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1},
-                                                       {426 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 93}};
+                                                       {426 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 93},
+                                                       {519 + 2 * Frame::kOps + NowPlaying::kLyrQuads, 1}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -319,7 +321,7 @@ inline constexpr OpFamily kPanMvOps[] = {OpFamily::Home, OpFamily::HomeItems, Op
 inline constexpr OpFamily kListMvOps[] = {OpFamily::ListInk, OpFamily::Nav, OpFamily::MoveMv};
 inline constexpr OpFamily kOverMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Overlay, OpFamily::Adjust,
                                           OpFamily::NpLyr, OpFamily::Nav};
-inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
+inline constexpr OpFamily kStyleOps[] = {OpFamily::Style, OpFamily::Ground};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
 
@@ -383,7 +385,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {kLayerIt
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {kNpStrip0, kNpStripIds},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 6},  {349, 11},
+                                                            {274, 11}, {285, 8},  {293, 6},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 2}, {424, 6},
                                                             {313, 20}, {333, 6},   {339, 1},  {kListInk, 1},
                                                             {kListArt, kListArts}, {kJumpLetter, 1},
@@ -393,7 +395,7 @@ constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
 static_assert(layer_ids(LayerBlock::Style).first == style::kStyP0 &&
                   layer_ids(LayerBlock::Style).count == style::kStyIds &&
-                  style::kStyD == style::kStyP0 + style::kStyIds - 1,
+                  style::kStyGlass == style::kStyP0 + style::kStyIds - 1,
               "the style layers are the Style block");
 
 static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 2 &&
@@ -2925,6 +2927,15 @@ public:
     bool rt_slides() const { return phase_ == Phase::Np && np_.slide_busy(); }
     void set_rt_give(std::function<void()> f) { rt_give_ = std::move(f); }
     void set_light_hook(std::function<void()> f) { light_hook_ = std::move(f); }
+    static constexpr int kGroundFloorMs = 300;
+    bool ground_touched() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_on() && style_.glass_on() && touch_down() && screen_on() &&
+                   now_ - last_input_ < kGroundFloorMs;
+        else
+            return false;
+    }
     void render_power(Canvas& c);
     bool rescue_wanted() const { return rescue_; }
     const std::string& rescue_line() const { return rescue_line_; }

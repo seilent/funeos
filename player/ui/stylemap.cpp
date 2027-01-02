@@ -1013,7 +1013,7 @@ void Style::map_ops(Frame& f, uint16_t first, int dx, int a, int64_t now) const
     Rect r{x0, y0, x1, y1};
     if (Op* o = r.empty() ? nullptr : f.add(OpKind::Fill, first)) {
         o->src = r;
-        o->rgb = roles_.key;
+        o->rgb = rail_ink();
         o->a = part(a, g);
     }
 }

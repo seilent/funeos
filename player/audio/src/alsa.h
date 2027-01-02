@@ -14,6 +14,7 @@ struct mixer_ctl;
 namespace fa {
 
 constexpr const char* kSoundDir = "/sys/class/sound";
+constexpr const char* kSoundDev = "/dev/snd";
 constexpr unsigned kUsbCard = ~0u;
 
 int find_card(const char* sound_dir, const char* id);
@@ -85,7 +86,7 @@ public:
 
     bool retune(const PcmFormat& in, SinkInfo& info) override;
     uint32_t pcm_rate() const { return pcm_rate_; }
-    void set_sound_dir(const std::string& dir, const std::string& dev = "/dev/snd")
+    void set_sound_dir(const std::string& dir, const std::string& dev = kSoundDev)
     {
         sound_dir_ = dir;
         dev_dir_ = dev;
@@ -120,7 +121,7 @@ private:
     PcmFormat in_{};
     RateStage stage_;
     const FilterRow* filter_ = nullptr;
-    std::string sound_dir_ = kSoundDir, dev_dir_ = "/dev/snd";
+    std::string sound_dir_ = kSoundDir, dev_dir_ = kSoundDev;
     uint32_t rate_ = 0, pcm_rate_ = 0, lo_ = 0, hi_ = 0, ceil_ = 0;
     int internal_ = -1;
     void (*recover_)(void*, uint32_t) = nullptr;
@@ -148,6 +149,7 @@ public:
     ~AlsaMixer() override;
     bool open();
     bool ok() const { return mixer_ != nullptr; }
+    bool absent() const;
     bool get_volume(int& left, int& right) override;
     bool set_volume(int value) override;
     bool get_mute(bool& on) override;
@@ -212,6 +214,7 @@ public:
     ~SysMixer() override;
     bool open();
     bool ok() const { return ok_; }
+    bool absent() const { return false; }
     bool get_volume(int& left, int& right) override;
     bool set_volume(int value) override;
     bool get_mute(bool& on) override;

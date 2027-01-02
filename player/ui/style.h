@@ -2711,7 +2711,11 @@ private:
         std::string word;
         fx lit = 0;
         uint32_t tint = 0;
-        bool operator==(const CurveFace& o) const { return word == o.word && lit == o.lit && tint == o.tint; }
+        bool glass = false;
+        bool operator==(const CurveFace& o) const
+        {
+            return word == o.word && lit == o.lit && tint == o.tint && glass == o.glass;
+        }
     };
     struct CurveDot {
         int x = 0, y = 0, half = 0;
@@ -4415,8 +4419,10 @@ private:
     void glass_arrive();
     uint32_t rail_ink() const;
     uint32_t pane_sub() const { return glass_on() ? roles_.light : roles_.text2; }
+    uint32_t toast_sub() const { return glass_on() ? roles_.light : roles_.toast_sub; }
     uint32_t rail_rgb() const { return glass_on() ? roles_.dark : roles_.rail; }
     int glass_depth() const;
+    void glass_parts(Frame& f, uint16_t first, const GlassLook& k) const;
     void glass_step(int64_t now);
     void glass_make(int cell, uint64_t key);
     void glass_land();

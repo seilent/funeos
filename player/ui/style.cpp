@@ -10761,6 +10761,8 @@ void Style::glass_turn(bool rise, int64_t now)
     seq_++;
     if (rise)
         bump(pl_[pl_of(kStyD)], extent_rect(kStyD));
+    if (rise && curve_.on)
+        curve_bump(false, true);
     log_info("funeos: style ground %s at %lld\n", rise ? "in" : "out", (long long)now);
 }
 
@@ -10822,6 +10824,8 @@ void Style::glass_step(int64_t now)
         seq_++;
         if (!g.rise)
             bump(pl_[pl_of(kStyD)], extent_rect(kStyD));
+        if (!g.rise && curve_.on)
+            curve_bump(false, true);
     }
     if (!glass_wanted()) {
         glass_turn(false, now);
